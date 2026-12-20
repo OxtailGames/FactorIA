@@ -35,6 +35,18 @@ struct ShapeData {
     };
     std::vector<Node> nodes;           // nodes[0] = root (mesh only)
     std::vector<std::uint32_t> order;  // triangle indices (index of the first of its three entries / 3), BVH order
+    // A mesh made of pieces, each with a BVH of its own (a VoxelVolume's chunks, voxel_collider.cpp): `geometry` then holds only the bounds
+    // of the whole and `nodes` is empty. An edit of one piece builds that piece's shape again and nothing else.
+    std::vector<std::shared_ptr<const ShapeData>> parts;
+    // Calls fn(piece) for every BVH of the mesh: the parts, or the mesh itself.
+    template <class Fn>
+    void for_each_part(Fn&& fn) const {
+        if (parts.empty()) {
+            fn(*this);
+        } else {
+            for (const std::shared_ptr<const ShapeData>& p : parts) fn(*p);
+        }
+    }
 
     Vec3 tri_vertex(std::uint32_t tri, int k) const { return geometry->positions[geometry->indices[tri * 3 + k]]; }
     // Calls fn(triangle) for every triangle whose bounds overlap [lo, hi] (model space), in a fixed order.
@@ -61,7 +73,7 @@ struct ShapeData {
 std::shared_ptr<ShapeData> make_shape_data(std::shared_ptr<const MeshGeometry> geometry, bool hull, bool bvh);
 
 // First hit of the ray origin + dir * t (t in [0, maxT], dir unit, in MODEL space) with the triangles. Returns false for
-// a miss. `tri` is the hit triangle; the normal is the triangle's, facing the ray origin.
+// a miss. `tri` is the hit triangle (its index in its part, for a mesh of parts); the normal is the triangle's, facing the ray origin.
 bool ray_triangles(const ShapeData& data, Vec3 origin, Vec3 dir, float maxT, float& t, std::uint32_t& tri,
                    Vec3& normal);
 

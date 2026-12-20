@@ -94,7 +94,7 @@ TEST_CASE("voxel render: a volume is drawn, and a dig shows in the next picture"
     add_sun(w);
     Entity ground = add_ground(w, {40, 12, 40});
     const Image first = g.render(w);
-    CHECK(differing(first, empty) > 2000);  // a good share of the 320 x 180 picture
+    CHECK(differing(first, empty) > 2000);      // a good share of the 320 x 180 picture
     CHECK(differing(g.render(w), first) == 0);  // nothing changed: the same picture, nothing made again
     // a dig in the middle of the visible part
     VoxelVolume& v = *w.get<VoxelVolume>(ground);
@@ -107,7 +107,8 @@ TEST_CASE("voxel render: a volume is drawn, and a dig shows in the next picture"
     CHECK(differing(g.render(w), empty) == 0);
 }
 
-TEST_CASE("voxel render: an edit uploads again only the chunks whose mesh changed, and a destroyed volume frees its chunks") {
+TEST_CASE(
+    "voxel render: an edit uploads again only the chunks whose mesh changed, and a destroyed volume frees its chunks") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
     World w;
@@ -124,7 +125,8 @@ TEST_CASE("voxel render: an edit uploads again only the chunks whose mesh change
     CHECK(g.renderer.voxel_meshes() - meshes0 == std::size_t(meshed));
     g.render(w);
     CHECK(g.renderer.voxel_uploads() - uploads0 == std::uint64_t(meshed));  // a frame with no edit uploads nothing
-    for (const VoxelCoord cell : {VoxelCoord{10, 3, 10}, VoxelCoord{31, 3, 10}}) {  // inside a chunk; on the border of two
+    for (const VoxelCoord cell :
+         {VoxelCoord{10, 3, 10}, VoxelCoord{31, 3, 10}}) {  // inside a chunk; on the border of two
         const std::vector<std::uint32_t> before = versions(v);
         const std::uint64_t uploadsBefore = g.renderer.voxel_uploads();
         REQUIRE(voxel_volume_set(v, cell, 0).value() == 1);
@@ -136,6 +138,11 @@ TEST_CASE("voxel render: an edit uploads again only the chunks whose mesh change
         CHECK(changed < meshed);
         CHECK(g.renderer.voxel_uploads() - uploadsBefore == std::uint64_t(changed));
     }
+    // the renderer's asset cache emptied (a project reload): every chunk is uploaded again, none stays missing
+    const std::uint64_t beforeClear = g.renderer.voxel_uploads();
+    g.renderer.clear_asset_cache();
+    g.render(w);
+    CHECK(g.renderer.voxel_uploads() - beforeClear == std::uint64_t(meshed));
     w.destroy(ground);
     w.flush();
     g.render(w);
@@ -169,10 +176,10 @@ TEST_CASE("voxel render: the level of detail follows the distance, one level for
     add_camera(w);
     add_sun(w);
     Entity ground = add_ground(w, {40, 12, 40});
-    w.get<VoxelVolume>(ground)->lodDistances.push_back(9.0f);  // the entity's origin is 7.9 m from the camera, then 13.5 m
+    w.get<VoxelVolume>(ground)->lodDistances.push_back(9.0f);  // the volume's box is 3 m from the camera, then 10.4 m
     const Image atFive = g.render(w);
     const std::uint64_t u1 = g.renderer.voxel_uploads();
-    w.get<Transform>(ground)->position = {-1.0f, 0.0f, -12.0f};
+    w.get<Transform>(ground)->position = {-1.0f, 0.0f, -20.0f};
     const Image atTwelve = g.render(w);
     const std::uint64_t u2 = g.renderer.voxel_uploads();
     CHECK(u2 > u1);  // the coarse meshes were uploaded when they were first drawn
@@ -181,6 +188,72 @@ TEST_CASE("voxel render: the level of detail follows the distance, one level for
     CHECK(g.renderer.voxel_uploads() == u2);
     CHECK(differing(back, atFive) == 0);
     CHECK(differing(atTwelve, atFive) > 0);
+}
+
+TEST_CASE("voxel render: the level is picked by the distance to the volume's box, 0 for a camera inside it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // A volume 20 x 10 x 20 m with the camera (0, 6, 0) inside it, and its origin (the entity's position) 16 m from the camera: a level
+    // that follows the origin would be the coarse one, the one that follows the box is the finest for any distance above 0.
+    auto picture = [&](float distance) {
+        World w;
+        add_camera(w);
+        add_sun(w);
+        Entity ground = add_ground(w, {80, 40, 80}, {-10.0f, -2.0f, -10.0f});
+        w.get<VoxelVolume>(ground)->lodDistances.push_back(distance);
+        return g.render(w);
+    };
+    CHECK(differing(picture(5.0f), picture(100.0f)) == 0);
+    CHECK(differing(picture(0.001f), picture(100.0f)) == 0);  // inside the box the distance is exactly 0
+}
+
+TEST_CASE("voxel render: two blended chunks of one volume sort by their own distance, from either side") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    const std::string file = fs::path_to_utf8(g.projectDir / fs::path_from_utf8("panes.voxel.json"));
+    VoxelDoc doc = *make_voxel_doc({64, 16, 16});
+    doc.frames.clear();
+    doc.frames.push_back(VoxelFrame{});
+    doc.grids.clear();
+    VoxelGrid grid(64, 16, 16);  // two chunks along x; a red pane in the first one and a blue one in the second
+    for (int y = 0; y < 16; ++y)
+        for (int z = 0; z < 16; ++z) {
+            grid.set(4, y, z, 1);
+            grid.set(40, y, z, 2);
+        }
+    doc.grids.push_back(grid);
+    doc.voxelSize = 0.25f;
+    doc.palette[1] = VoxelColor{255, 0, 0, 255};
+    doc.palette[2] = VoxelColor{0, 0, 255, 255};
+    doc.materials[1].transparency = 0.5f;
+    doc.materials[2].transparency = 0.5f;
+    REQUIRE(fs::write_text(file, voxel_doc_to_json(doc).dump(2)).ok());
+    clear_voxel_doc_cache();
+    // The camera looks along the volume's x axis from one end, then from the other; the pane nearer to it is drawn over the other one.
+    auto centre = [&](float x, float yaw) {
+        World w;
+        Entity cam = make(w, "cam", {x, 2.0f, 2.0f});
+        w.get<Transform>(cam)->rotation = {0, yaw, 0};
+        auto& c = w.add<Camera>(cam);
+        c.projection = Projection::Perspective;
+        c.fov = 60;
+        c.farPlane = 200.0f;
+        w.settings().ambientLight = Color{1.0f, 1.0f, 1.0f, 1};
+        Entity e = make(w, "panes", {0, 0, 0});
+        w.add<VoxelVolume>(e).document = file;
+        VoxelVolume& v = *w.get<VoxelVolume>(e);
+        voxel_volume_ensure_built(v);
+        int blended = 0;
+        for (const VoxelChunkMesh& ch : voxel_volume_chunks(v)) blended += ch.transparent ? 1 : 0;
+        CHECK(blended == 2);
+        const Image img = g.render(w);
+        return img.pixel(img.width / 2, img.height / 2);
+    };
+    const Color fromLeft = centre(-8.0f, -90.0f);  // the red pane (x = 1 m) is the nearer one
+    const Color fromRight = centre(24.0f, 90.0f);  // the blue pane (x = 10 m) is the nearer one
+    CHECK(fromLeft.r > fromLeft.b);
+    CHECK(fromRight.b > fromRight.r);
+    clear_voxel_doc_cache();
 }
 
 TEST_CASE("voxel render: a transparent palette entry is blended over what is behind it") {

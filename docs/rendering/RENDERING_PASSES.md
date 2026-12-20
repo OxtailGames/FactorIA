@@ -177,20 +177,26 @@ backend-specific in it.
   the corners is in the vertex colours. A volume has no lightmap and takes no part in baked or probe GI (`lightmapScale` 0, no GI contribution).
 - **Transparent colours.** A palette entry with `transparency` above 0 (or a colour alpha below 255) is drawn blended. Blending is decided per
   mesh, so its triangles are taken out of the chunk into a second mesh of the same chunk that blends and does not cast a shadow; the opaque ones
-  stay in the first. Two blended chunks sort by distance like any blended mesh.
+  stay in the first. A blended piece sorts by the distance from the camera to the middle of its own chunk, so two blended chunks of one volume
+  draw far one first like any two blended meshes (blended meshes are sorted whole, not per triangle: inside one chunk the order is the mesh's).
 - **Level of detail.** With `lodDistances` the mesher makes, in the same job as the chunk, one coarser mesh per distance (2 x 2 x 2 cells
-  merged into one, then 4 x 4 x 4...), and the renderer picks the level like `MeshRenderer.lods` does, from the camera distance to the entity's
-  ORIGIN: every chunk of a volume has the same distance, so the whole volume is at one level and two chunks never meet at different resolutions
+  merged into one, then 4 x 4 x 4...), and the renderer picks the level like `MeshRenderer.lods` does, from the distance of the camera to the volume's
+  box (the box of its cells in world space, 0 while the camera is inside it): every chunk of a volume has the same distance, so the whole
+  volume is at one level, one that stays the finest while you stand in a big volume, and two chunks never meet at different resolutions
   (no seams, no cross-fade: the switch is hard). A level without triangles is drawn as the next finer one that has some. The price is on the edit
   side: a chunk reads a margin of `2^n` cells around it (`3 * 2^n` for `smooth`, n = the number of distances), so a dig near a chunk border
   re-meshes its neighbours too, and the coarse levels are uploaded only when a camera first reaches their distance. The chunks are not
   members of the entity's `LodGroup`: a volume that is the child of a `LodGroup` gets only its last chunk linked, so do not put one there.
 - **Who updates the volume.** One owner meshes a volume: `voxel_volume_update` called by the simulation's fixed step (what a game with
   dig scripts gets). A volume nobody calls it for is built by the renderer (and by the physics) with `voxel_volume_ensure_built`, which does
-  nothing once `voxel_volume_update` was called for that volume, so a picture and a collider do not depend on the frame rate. The first frame of a
+  nothing while `voxel_volume_update` keeps being called for that volume, so a picture and a collider do not depend on the frame rate.
+  When the calls stop (a paused game, the editor's edit mode, where a command edits the volume and nothing steps) the renderer builds the
+  edit itself after `kVoxelDrivenGraceReads` frames, and the volume is the simulation's again at its next `voxel_volume_update`. The first frame of a
   big volume builds up to `kVoxelVolumeChunksPerUpdate` chunks and waits for them; the rest appear over the next frames. After a big edit
   `voxel_volume_update` waits for the jobs of the previous update on the main thread (docs in `voxel_volume.h`, "The adopt hitch").
-- **Not exercised here.** The renderer code has no backend-specific part; the tests ran on Metal. The D3D11 and GL (llvmpipe) paths run the
-  same mesh pipeline, but the voxel tests were not run on them by the author.
 
-Collision is in the physics page: a volume with `collision` is a static triangle mesh made of the box cover of its chunks (the `VoxelVolume` entry of `docs.components`).
+Collision is in the physics page: a volume with `collision` is a static triangle mesh made of the box cover of its chunks, one piece (with its
+own BVH) per chunk, with only the faces that show; a dig makes the pieces of the chunks it touched again and wakes the sleeping bodies near
+them, not the ones elsewhere on the volume. The cost is the boxes of the touched chunks: one radius-6 dig into a 256 x 64 x 256 volume (128 chunks, 0.25 m cells) took about 4 to 15 ms to mesh and make the colliders of the 1 to 4 chunks it touched (`-O1` debug build, Apple M-series; a first step, all 128 chunks, 217 ms). There is no cap on the number of chunks of a
+volume (a first build costs all of them, once); `kVoxelBoxCoverMaxBoxes` caps the boxes of one chunk. A `Terrain3D` with `collision` on the same
+entity takes the collider and the volume does not collide (a warning says it). Details: the `VoxelVolume` entry of `docs.components`.

@@ -9736,7 +9736,7 @@ declare module "factoria" {
      */
     smooth: boolean;
     /**
-     * true: the volume is static ground: a few large boxes per 32-cell chunk cover its solid cells, and together they are one static triangle-mesh collider of the entity (no Collider3D needed; one that has its own Collider3D keeps that one). A chunk that changes gets its boxes again, and the volume's collision mesh is built again from them. A RigidBody3D that is not static on the entity is refused. false (default): the volume has no collider of its own. Needs the Physics3D feature.
+     * true: the volume is static ground: a few large boxes per 32-cell chunk cover its solid cells, and together they are one static triangle-mesh collider of the entity (no Collider3D needed; one that has its own Collider3D keeps that one, and so does a Terrain3D with collision on the same entity: the volume then does not collide and a warning says so, put it on its own entity). Only the box faces that show are in the mesh. A chunk that changes gets its boxes and its piece of the mesh again, and only the sleeping bodies near it wake. A RigidBody3D that is not static on the entity is refused. false (default): the volume has no collider of its own. Needs the Physics3D feature.
      * @since unreleased
      */
     collision: boolean;
@@ -9746,7 +9746,7 @@ declare module "factoria" {
      */
     castShadows: boolean;
     /**
-     * Camera distances in metres, ascending, from which the volume is drawn with coarser cells: past the first distance 2 x 2 x 2 cells are merged into one, past the second 4 x 4 x 4, and so on. The distance is from the camera to the entity's origin and the whole volume uses one level, so chunks never meet at different resolutions. [] (default) = always full detail. At most 4 distances. A flat array of numbers, e.g. [40, 120]. The more distances, the more chunks an edit near a chunk border re-meshes (the margin is 2^n cells for blocks and 3 x 2^n for smooth, n = the number of distances). Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * Camera distances in metres, ascending, from which the volume is drawn with coarser cells: past the first distance 2 x 2 x 2 cells are merged into one, past the second 4 x 4 x 4, and so on. The distance is from the camera to the volume's box (0 while the camera is inside it) and the whole volume uses one level, so chunks never meet at different resolutions. [] (default) = always full detail. At most 4 distances. A flat array of numbers, e.g. [40, 120]. The more distances, the more chunks an edit near a chunk border re-meshes (the margin is 2^n cells for blocks and 3 x 2^n for smooth, n = the number of distances). Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
      * @since unreleased
      */
     get lodDistances(): Float32Array;

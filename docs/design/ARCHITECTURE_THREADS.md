@@ -248,13 +248,18 @@ run every engine on the main thread. A second `Engine::init` of the same engine 
     Measured (Release, macOS, 15 runs): `physics.raycast3d_1000` (10 000 rays in a settled pile of 1000 bodies)
     318 ms before, 13.4 ms after; `physics.overlap3d_1000` (2000 spheres) 21.8 ms before, 3.9 ms after.
   - *Voxel volume* (`voxel_collider.cpp`, M107.3e): an entity with a `VoxelVolume` (`collision` on), no `Collider3D` of its own and no
-    `Terrain3D` is one static body of kind `Mesh`. Its triangles are the box cover of each chunk (`VoxelChunkMesh::boxes`, 12 triangles
-    a box, in the volume's local space `(cell - pivot) * voxelSize`), kept per chunk with the `version` they were made from: only the
-    chunks whose version changed are written again, but the BVH of `make_shape_data` has no partial update, so ANY changed chunk builds
-    the whole volume's BVH again (the cost of a dig is the triangles of the volume, once per edit, not per step). `Physics3D::sync`
-    calls `voxel_volume_ensure_built` first, which meshes the dirty chunks itself unless the simulation calls `voxel_volume_update`
-    (one owner, `voxel_volume.h`). A non-static `RigidBody3D` on the entity is refused with a message. Faces shared by two boxes of the
-    cover stay in the mesh (a body sliding over a seam can touch an inner edge).
+    `Terrain3D` (one on the entity takes the collider, with a one-time warning) is one static body of kind `Mesh`: the body model is one
+    per entity (the index, joints, the character controller and the queries find a body by its entity), so the chunks are not bodies of their
+    own but the PARTS of its shape (`ShapeData::parts`, one piece per chunk with its triangles and BVH). The triangles are the box cover of
+    each chunk (`VoxelChunkMesh::boxes`, in the volume's local space `(cell - pivot) * voxelSize`), only the box faces that are not fully
+    covered by solid cells of the grid (`voxel_volume_cells`), kept per chunk with the `version` they were made from: an edit makes the
+    parts of the chunks whose version changed again and nothing else, so the cost of a dig is the boxes of those chunks and not of the
+    volume. The `ShapeData` of the body is one object for the life of the entry (the body's bounds are those of the whole volume), so a
+    dig does not change the body's signature and wakes nothing by itself: `wake_near_voxel_edit` wakes the sleeping bodies whose bounds meet
+    the box of the changed chunks, like `wake_near_edit` does for a heightfield. Not bounded: the number of chunks (a first build costs
+    all of them, once); `kVoxelBoxCoverMaxBoxes` caps the boxes of one chunk. Measured (debug build `-O1`, Apple M-series): a radius-6 dig into a 256 x 64 x 256 volume of 128 chunks (0.25 m cells) costs 4 to 15 ms of step for the 1 to 4 chunks it touches (meshing and parts together; the edit itself 0.01 ms), the first step of the whole volume 217 ms, a step without an edit 0.00 ms.
+    `Physics3D::sync` calls `voxel_volume_ensure_built` first, which meshes the dirty chunks itself unless the simulation keeps calling
+    `voxel_volume_update` (one owner, `voxel_volume.h`). A non-static `RigidBody3D` on the entity is refused with a message.
   - *3D heightfield* (`heightfield3d.h`, `physics3d_heightfield.cpp`, M94.4f): `Collider3D.shape = heightfield` with a
     `Heightfield3D` on the same entity (rows x columns samples, `cellSize`, `heightScale`/`heightOffset`, `heights` and
     optional `holes` as typed arrays, `fa/core/typed_array.h`; plain arrays in scene files) is one static body of kind

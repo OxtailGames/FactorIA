@@ -69,7 +69,8 @@ std::size_t Assets::voxel_mesh_count() const {
     return n;
 }
 
-void Assets::voxel_look(std::uint64_t volume, const VoxelPalette& palette, const std::array<VoxelMaterial, 256>& materials) {
+void Assets::voxel_look(std::uint64_t volume, const VoxelPalette& palette,
+                        const std::array<VoxelMaterial, 256>& materials) {
     VoxelSet& set = voxelSets_[volume];
     set.seen = voxelStamp_;
     if (set.palTex && std::memcmp(set.palette.data(), palette.data(), sizeof(VoxelPalette)) == 0 &&
@@ -166,7 +167,8 @@ MeshAsset* Assets::voxel_mesh(const std::string& name) {
     if (!e) {
         note_failure("mesh", name,
                      std::format("MeshRenderer.mesh '{}' is not a chunk of a VoxelVolume this frame draws", name),
-                     "A \"voxel:\" mesh belongs to the renderer: a VoxelVolume entity draws its own chunks, set no MeshRenderer.mesh to it.");
+                     "A \"voxel:\" mesh belongs to the renderer: a VoxelVolume entity draws its own chunks, set no "
+                     "MeshRenderer.mesh to it.");
         return placeholderMesh_.get();
     }
     if (!e->pm.asset) {
@@ -197,8 +199,8 @@ MeshAsset* Assets::voxel_mesh(const std::string& name) {
 
 // For each active entity with a VoxelVolume: its chunks as meshes of the scene. A chunk's pieces (the MeshRenderers, the meshes in Assets)
 // are made again only when the chunk's version changed, so a frame with no edit costs a walk over the chunks. The distance that picks the
-// level of detail is the one from the camera to the entity's origin (the item's), the same for every chunk: a volume is at one level at a
-// time, so two chunks never meet at different resolutions.
+// level of detail is the one from the camera to the volume's box (0 inside it), the same for every chunk: a volume is at one level at a
+// time, so two chunks never meet at different resolutions. A blended piece sorts by the distance to its own chunk's middle.
 void RenderScene::add_voxel_volumes(World& world, Assets& assets, Entity scopeRoot) {
     world.each<VoxelVolume>([&](Entity e, VoxelVolume& v) {
         if (!entity_active_in_scope(world, scopeRoot, e)) return;
@@ -220,14 +222,27 @@ void RenderScene::add_voxel_volumes(World& world, Assets& assets, Entity scopeRo
             std::memcpy(&bits, &d, sizeof bits);
             sig = mix(sig, bits);
         }
-        if (cache.volumeId != info.id || cache.epoch != info.epoch || cache.sig != sig || cache.chunks.size() != chunks.size()) {
-            if (cache.volumeId != 0 && (cache.volumeId != info.id || cache.epoch != info.epoch)) assets.voxel_release(cache.volumeId);
+        if (cache.volumeId != info.id || cache.epoch != info.epoch || cache.sig != sig ||
+            cache.chunks.size() != chunks.size()) {
+            if (cache.volumeId != 0 && (cache.volumeId != info.id || cache.epoch != info.epoch))
+                assets.voxel_release(cache.volumeId);
             cache.volumeId = info.id;
             cache.epoch = info.epoch;
             cache.sig = sig;
             cache.chunks.clear();
             cache.chunks.resize(chunks.size());
         }
+        // The volume's box and a chunk's middle in the local space (cell - pivot) * voxelSize: the distances of the pieces (SceneMesh).
+        const Vec3 volMin = (Vec3{0, 0, 0} - info.pivot) * info.voxelSize;
+        const Vec3 volMax =
+            (Vec3{float(info.size.x), float(info.size.y), float(info.size.z)} - info.pivot) * info.voxelSize;
+        const auto chunkCentre = [&](const VoxelCoord& ch) {
+            const auto mid = [](int c, int size) {
+                return 0.5f * float(c * kVoxelChunk + std::min((c + 1) * kVoxelChunk, size));
+            };
+            return (Vec3{mid(ch.x, info.size.x), mid(ch.y, info.size.y), mid(ch.z, info.size.z)} - info.pivot) *
+                   info.voxelSize;
+        };
         assets.voxel_touch(info.id);
         assets.voxel_look(info.id, voxel_volume_palette(v), voxel_volume_materials(v));
         for (std::size_t i = 0; i < chunks.size(); ++i) {
@@ -249,12 +264,14 @@ void RenderScene::add_voxel_volumes(World& world, Assets& assets, Entity scopeRo
                     piece = std::make_unique<MeshRenderer>();
                     MeshRenderer& r = *piece;
                     r.mesh = Assets::voxel_name(info.id, index, 0, blended != 0);
-                    r.filter = MeshFilter::Nearest;  // the palette texel is read at its centre: no neighbour in the colour
+                    r.filter =
+                        MeshFilter::Nearest;  // the palette texel is read at its centre: no neighbour in the colour
                     r.castShadows = v.castShadows && blended == 0;
                     r.lightmapScale = 0.0f;  // no lightmap is baked for a volume that can change
                     r.receiveGI = false;
                     r.contributeGI = false;
-                    r.lodCrossFade = 0.0f;  // a hard switch: both levels would otherwise draw over each other for a while
+                    r.lodCrossFade =
+                        0.0f;  // a hard switch: both levels would otherwise draw over each other for a while
                     r.lods = Json::array();
                     for (std::size_t k = 0; k < c.lods.size() && k < v.lodDistances.size(); ++k) {
                         // The finest level that has triangles at or below this one: a thin part that a coarser level lost stays drawn.
@@ -277,6 +294,10 @@ void RenderScene::add_voxel_volumes(World& world, Assets& assets, Entity scopeRo
                 SceneMesh& sm = meshes_.emplace_back();
                 sm.mr = piece->get();
                 sm.entity = e;
+                sm.voxelDist = true;
+                sm.voxelMin = volMin;
+                sm.voxelMax = volMax;
+                sm.voxelCentre = chunkCentre(c.chunk);
             }
         }
     });

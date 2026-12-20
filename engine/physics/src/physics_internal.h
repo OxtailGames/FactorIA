@@ -304,21 +304,28 @@ struct UnionFind {
 
 struct Physics3DTestAccess;  // the manifold tests call collide() on hand-made bodies
 
-// The triangles of a VoxelVolume's box cover, per chunk, and the shape made from them (voxel_collider.cpp).
+// The collider of a VoxelVolume's box cover (voxel_collider.cpp): one ShapeData per chunk (its own triangles and BVH) under one
+// ShapeData of parts, so an edit builds the shapes of the chunks that changed and nothing else.
 struct VoxelChunkTris {
-    std::uint32_t version = 0;  // VoxelChunkMesh::version these triangles were made from
-    std::vector<Vec3> positions;
-    std::vector<std::uint32_t> indices;  // local to `positions`
+    std::uint32_t version = 0;              // VoxelChunkMesh::version the part was made from
+    std::shared_ptr<const ShapeData> part;  // null: the chunk holds nothing solid
 };
 struct VoxelShape {
     std::uint64_t volumeId = 0;  // VoxelVolumeInfo::id and epoch: another one starts every chunk again
     std::uint32_t epoch = 0;
     std::uint64_t seen = 0;  // the sync that last found the entity
     std::vector<VoxelChunkTris> chunks;
-    std::shared_ptr<const ShapeData> data;  // null: nothing solid
+    std::shared_ptr<ShapeData>
+        whole;  // the parts of the chunks, one object for the life of the entry (a stable shape for the body)
+    std::shared_ptr<const ShapeData> data;  // `whole`, or null when nothing is solid
     std::string problem;
-    std::uint64_t rebuilds = 0;  // chunks whose triangles were made again, over the life of the entry
-    std::uint64_t bvhBuilds = 0;
+    std::uint64_t rebuilds = 0;   // chunks whose boxes were read again, over the life of the entry
+    std::uint64_t bvhBuilds = 0;  // chunk shapes (triangles and BVH) built, over the life of the entry
+};
+// What one voxel_shape call changed, in the volume's local space: the box of the chunks whose shape was made again.
+struct VoxelEdit {
+    bool changed = false;
+    Vec3 lo{0, 0, 0}, hi{0, 0, 0};
 };
 
 class Physics3D {
@@ -608,6 +615,8 @@ private:
     static Contact heightfield_contact(const Body& field, const Body& other, float margin, bool manifold);
     // Wakes the sleeping bodies near the part of `field` that an edit changed (model-space cell rectangle and heights).
     void wake_near_edit(const Body& field, const HeightfieldEdit& edit);
+    // The same for a VoxelVolume body: the box (local space of the volume) of the chunks whose collider was made again.
+    void wake_near_voxel_edit(const Body& volume, const VoxelEdit& edit);
     static Contact core_contact(const Core& A, const Core& B, float margin);
     static Contact tri_contact(const Core& tri, const Core& other, float margin);
     static void add_capsule_points(const Body& a, const Body& b, Contact& c);
@@ -846,11 +855,12 @@ private:
     std::shared_ptr<const ShapeData> shape_data(World& world, const std::string& mesh, bool bvh, std::string& problem);
     void prune_procedural_shapes(
         const World& world);  // drops the shapes of procedural meshes that were destroyed or updated
-    // ---- VoxelVolume colliders (voxel_collider.cpp): one static triangle mesh per volume, made of the box cover of its chunks
+    // ---- VoxelVolume colliders (voxel_collider.cpp): one static mesh body per volume whose shape is made of one piece per chunk
     std::unordered_map<std::uint64_t, VoxelShape> voxelShapes_;  // entity bits -> shape
-    // The shape of the volume on `e` (null when it has no solid cell or a problem: `problem` says why).
+    std::unordered_set<std::uint64_t> voxelTerrainWarned_;  // entities warned about a Terrain3D that takes the collider
+    // The shape of the volume on `e` (null when it has no solid cell or a problem: `problem` says why). `edit` says what was made again.
     std::shared_ptr<const ShapeData> voxel_shape(Entity e, VoxelVolume& volume, std::uint64_t stamp,
-                                                 std::string& problem);
+                                                 std::string& problem, VoxelEdit& edit);
     // ---- navigation
     struct NavState {
         Entity e;

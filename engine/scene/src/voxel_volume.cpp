@@ -221,7 +221,11 @@ struct VoxelRuntime {
     std::shared_ptr<Batch> batch;
     std::string sourceError;
     bool driven =
-        false;  // voxel_volume_update was called (the simulation owns the updates, voxel_volume_ensure_built stays out)
+        false;  // voxel_volume_update was called (the simulation owns the updates, voxel_volume_ensure_built stays out)...
+    // ...for as long as it keeps calling: the calls of voxel_volume_ensure_built since the last voxel_volume_update. Past
+    // kVoxelDrivenGraceReads of them nobody is driving (the fixed step stopped: a paused game, the editor's edit mode) and the passive
+    // users build the volume again.
+    std::uint32_t idleReads = 0;
 
     std::size_t chunk_count() const { return meshes.size(); }
     // The cells a chunk's meshes read around it. The coarser levels read one of their own cells (2^level of ours) around the chunk
@@ -572,12 +576,20 @@ VoxelUpdateResult update_volume(VoxelVolume& volume, const VoxelUpdateOptions& o
 }  // namespace
 
 VoxelUpdateResult voxel_volume_update(VoxelVolume& volume, const VoxelUpdateOptions& options) {
-    runtime_of(volume).driven = true;
+    VoxelRuntime& rt = runtime_of(volume);
+    rt.driven = true;
+    rt.idleReads = 0;
     return update_volume(volume, options);
 }
 
 bool voxel_volume_ensure_built(VoxelVolume& volume) {
-    if (runtime_of(volume).driven) return false;
+    VoxelRuntime& rt = runtime_of(volume);
+    if (rt.driven) {
+        if (rt.idleReads < kVoxelDrivenGraceReads) {
+            ++rt.idleReads;
+            return false;
+        }
+    }
     VoxelUpdateOptions o;
     o.wait = true;
     update_volume(volume, o);
@@ -628,6 +640,18 @@ VoxelVolumeInfo voxel_volume_info(const VoxelVolume& volume) {
     info.epoch = rt->epoch;
     info.error = first_error(*rt);
     return info;
+}
+
+VoxelCellView voxel_volume_cells(const VoxelVolume& volume) {
+    VoxelCellView view;
+    const VoxelRuntime* rt = runtime_of(volume);
+    if (!rt || !has_cells(*rt)) return view;
+    const std::size_t want = cell_count(rt->size);
+    const std::size_t have = !volume.voxels.empty() ? volume.voxels.size() : rt->shown.cells.size();
+    if (have != want) return view;
+    view.cells = cells_of(volume, *rt);
+    view.size = rt->size;
+    return view;
 }
 
 const VoxelPalette& voxel_volume_palette(const VoxelVolume& volume) {

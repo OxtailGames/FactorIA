@@ -38,8 +38,8 @@ Entity add_slab(World& w, bool collision = true) {
     return e;
 }
 
-Entity add_ball(World& w, Vec3 at) {
-    Entity ball = w.create("ball", "ball");
+Entity add_ball(World& w, Vec3 at, const char* id = "ball") {
+    Entity ball = w.create(id, id);
     w.get<Transform>(ball)->position = at;
     Collider3D& c = w.add<Collider3D>(ball);
     c.shape = ColliderShape3D::Sphere;
@@ -54,6 +54,17 @@ int triangles_of(const Physics& physics, const World& world) {
     for (std::size_t i = 0; i < state.size(); ++i) {
         const Json& b = state[i];
         if (b.contains("shapes") && b["shapes"].size() > 0) return b["shapes"][0]["triangles"].get<int>();
+    }
+    return -1;
+}
+
+// The first shape's field in debug_state (-1: none).
+int shape_field(const Physics& physics, const World& world, const char* field) {
+    const Json state = physics.debug_state(world);
+    for (std::size_t i = 0; i < state.size(); ++i) {
+        const Json& b = state[i];
+        if (b.contains("shapes") && b["shapes"].size() > 0 && b["shapes"][0].contains(field))
+            return b["shapes"][0][field].get<int>();
     }
     return -1;
 }
@@ -98,16 +109,19 @@ TEST_CASE("voxel collider: the shape is the cover of the chunks, and an edit cha
     Entity ground = add_slab(s.world);
     s.run(2);
     const int trianglesBefore = triangles_of(s.physics, s.world);
-    // 4 chunks of one box each (a full slab): 12 triangles per box
-    CHECK(trianglesBefore == 4 * 12);
+    // 4 chunks of one box each (a full slab): the 4 faces of a box that show (the faces between two chunks are inside the ground)
+    // are 2 triangles each
+    CHECK(trianglesBefore == 4 * 4 * 2);
     VoxelVolume& v = *s.world.get<VoxelVolume>(ground);
-    REQUIRE(voxel_volume_set(v, {10, 4, 10}, 0).value() == 1);  // a hole in the middle of one chunk: its cover is several boxes
+    REQUIRE(voxel_volume_set(v, {10, 4, 10}, 0).value() ==
+            1);  // a hole in the middle of one chunk: its cover is several boxes
     s.run(2);
     const int trianglesAfter = triangles_of(s.physics, s.world);
     CHECK(trianglesAfter > trianglesBefore);
 }
 
-TEST_CASE("voxel collider: a moving body on a volume with collision is refused with a message, and no volume is a no-op") {
+TEST_CASE(
+    "voxel collider: a moving body on a volume with collision is refused with a message, and no volume is a no-op") {
     Sim s;
     Entity ground = add_slab(s.world);
     s.world.add<RigidBody3D>(ground);  // dynamic by default
@@ -120,4 +134,47 @@ TEST_CASE("voxel collider: a moving body on a volume with collision is refused w
     Entity empty = s.world.create("empty", "empty");
     s.world.add<VoxelVolume>(empty).collision = true;
     s.run(2);
+}
+
+TEST_CASE(
+    "voxel collider: a dig makes the collider of the chunks it touched again, and wakes only the bodies near them") {
+    Sim s;
+    Entity ground = s.world.create("ground", "ground");
+    VoxelVolume& v = s.world.add<VoxelVolume>(ground);
+    v.voxelSize = 0.25f;
+    v.collision = true;
+    REQUIRE(voxel_volume_create(v, {100, 8, 100}).ok());  // 4 x 1 x 4 chunks, 25 m by 2 m by 25 m
+    REQUIRE(voxel_volume_box(v, {0, 0, 0}, {99, 7, 99}, 1).ok());
+    Entity nearBall = add_ball(s.world, {3.0f, 6.0f, 3.0f}, "near");
+    Entity farBall = add_ball(s.world, {20.0f, 6.0f, 20.0f}, "far");
+    (void)nearBall;
+    (void)farBall;
+    s.run(480);
+    auto awake = [&](const char* id) {
+        const Json state = s.physics.debug_state(s.world);
+        for (const Json& b : state)
+            if (b["entity"] == id) return b["awake"].get<bool>();
+        return true;
+    };
+    REQUIRE_FALSE(awake("near"));  // both rest on the slab and fell asleep
+    REQUIRE_FALSE(awake("far"));
+    CHECK(shape_field(s.physics, s.world, "parts") == 16);
+    const int built = shape_field(s.physics, s.world, "partBuilds");
+    CHECK(built == 16);  // the first build: every chunk once
+    // a dig inside one chunk: that chunk's collider only, and the sleeping ball beyond the chunk stays asleep
+    REQUIRE(voxel_volume_set(v, {11, 7, 11}, 0).value() == 1);
+    s.run(1);
+    CHECK(shape_field(s.physics, s.world, "partBuilds") == built + 1);
+    CHECK(awake("near"));
+    CHECK_FALSE(awake("far"));
+    // a dig on the border of two chunks: both chunks (each reads the cell next to it)
+    s.run(300);
+    const int before = shape_field(s.physics, s.world, "partBuilds");
+    REQUIRE(voxel_volume_set(v, {31, 7, 50}, 0).value() == 1);
+    s.run(1);
+    CHECK(shape_field(s.physics, s.world, "partBuilds") == before + 2);
+    // a frame with no edit makes nothing again
+    s.run(5);
+    CHECK(shape_field(s.physics, s.world, "partBuilds") == before + 2);
+    CHECK(shape_field(s.physics, s.world, "parts") == 16);
 }

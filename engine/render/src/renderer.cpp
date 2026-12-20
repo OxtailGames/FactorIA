@@ -1077,6 +1077,8 @@ void Renderer::clear_asset_cache() {
     impl_->instanceParams.clear();       // it points at materials the cache below frees
     impl_->lightAtlas.invalidate_all();  // the project changed: cookies and profiles are read again
     impl_->assets->clear();
+    impl_->renderScene
+        .forget_voxels();  // the chunk meshes went with the assets: the cached versions must not say they are still there
 }
 Renderer::TerrainUploads Renderer::terrain_uploads() const {
     TerrainUploads out;

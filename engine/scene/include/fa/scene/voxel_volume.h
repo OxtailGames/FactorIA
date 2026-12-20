@@ -15,10 +15,12 @@
 // WHO CALLS voxel_volume_update (M107.3e). One owner moves a volume's meshes on: the simulation, which calls voxel_volume_update every
 // fixed step (so what the volume shows and collides with is a function of the steps, never of the frame rate). A volume that
 // nobody drives (a scene opened in the editor, a world a test draws without running the engine) is built by its passive users, the
-// renderer and the physics, which call voxel_volume_ensure_built from their hooks: it does nothing once a volume was ever passed
-// to voxel_volume_update (the owner took over, whatever the result of its calls), and otherwise meshes up to
-// kVoxelVolumeChunksPerUpdate dirty chunks and adopts them at once (a bigger volume appears over the next frames, the same
-// chunks every time). Passive users only READ voxel_volume_chunks().
+// renderer and the physics, which call voxel_volume_ensure_built from their hooks. While the owner calls voxel_volume_update it does
+// nothing (whatever the result of those calls); once it has been called kVoxelDrivenGraceReads times with no update between (the
+// fixed step stopped: a paused game, the editor's edit mode where a command edits a volume and nothing steps) the volume is built
+// like one nobody drives, so an edit still shows: ensure_built meshes up to kVoxelVolumeChunksPerUpdate dirty chunks and adopts them
+// at once (a bigger volume appears over the next frames, the same chunks every time). A caller of voxel_volume_update that wants a
+// volume to stay its own for good just keeps calling it. Passive users only READ voxel_volume_chunks().
 // THE ADOPT HITCH. voxel_volume_update adopts the results of the jobs of the update before with jobs::wait_all, on the calling
 // thread. After an edit that dirties many chunks at once (a flood fill, voxel.from_model, a whole new grid) the next update waits
 // for those meshing jobs: that frame stalls for the time of the slowest job. Keep big edits to a few chunks per frame
@@ -58,6 +60,9 @@ namespace fa {
 inline constexpr int kVoxelVolumeSmoothing = 1;
 // The widest sphere radius of voxel_volume_sphere, in cells: the box (2 r + 1)^3 stays within kVoxelMaxCells, as in voxel_sphere.
 inline constexpr int kVoxelVolumeMaxRadius = 127;
+// How many calls of voxel_volume_ensure_built a driven volume tolerates between two voxel_volume_update calls before the passive users
+// build it again. Each frame's render and each physics sync is one call; a 144 Hz picture over a 60 Hz fixed step is 3 to 4.
+inline constexpr std::uint32_t kVoxelDrivenGraceReads = 6;
 // Chunks a voxel_volume_update submits at most when VoxelUpdateOptions::maxChunks is not given: a cap in chunks, never in time.
 inline constexpr int kVoxelVolumeChunksPerUpdate = 64;
 // Most lodDistances of a VoxelVolume.
@@ -123,8 +128,8 @@ struct VoxelVolumeInfo {
 };
 
 // Reads the volume and starts and adopts mesh jobs (see the header comment). Safe to call every frame: with nothing changed it
-// compares a few numbers. Creates the runtime state on the first call, and the first call makes the volume simulation-driven
-// (voxel_volume_ensure_built then leaves it alone).
+// compares a few numbers. Creates the runtime state on the first call, and a call makes the volume simulation-driven
+// (voxel_volume_ensure_built then leaves it alone while the calls go on, see "WHO CALLS voxel_volume_update").
 VoxelUpdateResult voxel_volume_update(VoxelVolume& volume, const VoxelUpdateOptions& options = {});
 
 // For the passive users (the renderer, the physics; see "WHO CALLS voxel_volume_update"): builds what a volume nobody drives needs,
@@ -142,6 +147,20 @@ VoxelUpdateResult voxel_volume_build_all(VoxelVolume& volume);
 // volume without cells. The span is valid until the next update or edit.
 std::span<const VoxelChunkMesh> voxel_volume_chunks(const VoxelVolume& volume);
 VoxelVolumeInfo voxel_volume_info(const VoxelVolume& volume);
+
+// The cells the chunk entries were last made for (read-only, no update is started): a reader that needs the cell NEXT to a chunk's
+// boxes (the physics, to leave out the faces between two solid boxes). Empty (no cells) before the first update, for a volume whose
+// cell array does not match its size, or for a volume without cells. Valid until the next update or edit.
+struct VoxelCellView {
+    const std::uint8_t* cells = nullptr;
+    VoxelCoord size;
+    bool solid(int x, int y, int z) const {  // a cell outside the volume is empty
+        if (!cells || x < 0 || y < 0 || z < 0 || x >= size.x || y >= size.y || z >= size.z) return false;
+        return cells[std::size_t(x) + std::size_t(size.x) * (std::size_t(z) + std::size_t(size.z) * std::size_t(y))] !=
+               0;
+    }
+};
+VoxelCellView voxel_volume_cells(const VoxelVolume& volume);
 
 // The palette and the materials the cells are drawn with: the document's, or the engine's default one (voxel_default_palette) when
 // the volume has no document. Valid until the next update or edit.
