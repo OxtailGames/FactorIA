@@ -15912,6 +15912,35 @@ Capabilities: read, state
 | `visible` | boolean | no | Whether the layer shows. Default true. |
 | `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
 
+## assets
+
+### `voxel.bake` (modifies state)
+
+Not released yet (on main after 0.71.0).
+
+Build a voxel document (*.voxel.json) into a .glb model with a palette picture, LOD files and a collider hint.
+
+Capabilities: read, writeProject
+
+Meshes one frame of the document and writes, next to it: <name>.glb (one submesh per distinct palette material), <name>.palette.png (16 x 16 pixels, palette entry i at pixel (i % 16, i / 16), pixel 0 transparent; the .glb's uvs point at the centres of its pixels, so use nearest or linear filtering) and, with `lods` > 0, <name>.lod1.glb ... (each level halves the resolution of the one before). The model's origin is the document's `pivot` cell, scaled by the voxel size (`voxelSize` overrides the document's), the same rule a VoxelVolume uses. By default the visible layers are baked, as a blocky mesh with merged faces and ambient occlusion in the vertex colours; `smooth` makes marching cubes instead (no occlusion, features thinner than two cells can disappear). The same document and options give the same bytes. Options, outputs and the recipe: docs/MODELING.md, command table (voxel.bake).
+
+assets.json records provenance and the recipe (with every option), so assets.regenerate and project.validate know when the files are stale, and `factoria export` bakes stale documents first with the options of their last bake. A file that nothing baked is never replaced unless overwrite is true. The result has the triangle counts and bounds, `meshRenderer` ({mesh, lods: [{mesh, distance}]}) to copy into a MeshRenderer, and `collider`: the greedy box cover of the cells (boxCount, boxes: [{min, size}] in model units, at most 256 listed) and a suggested box Collider3D around the model. Emissive light of a palette entry is not baked. Example: {"path":"assets/voxels/tree.voxel.json","lods":2}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document to bake (project-relative, under assets/, ending in .voxel.json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `frame` | integer | no | The frame to bake, 0 to the last frame of the document (default 0). |
+| `layers` | array | no | Layers to bake, by name or index; later layers win where they have a cell. Default: the visible layers. |
+| `smooth` | boolean | no | Marching cubes instead of the blocky mesh (default false). |
+| `smoothing` | integer | no | With `smooth`: passes of the 3 x 3 x 3 average, 0 to 2 (default 1). |
+| `ambientOcclusion` | boolean | no | Blocky only: bake ambient occlusion into the vertex colours (default true; true with `smooth` is an error). |
+| `lods` | integer | no | LOD files besides the full mesh, 0 to 7 (default 0): each halves the resolution of the one before. |
+| `voxelSize` | number | no | World units per cell, 0.0001 to 1000 (default: the document's voxelSize). |
+| `dryRun` | boolean | no | Mesh everything and report the counts, bounds and files, but write nothing. |
+| `overwrite` | boolean | no | Replace a file at an output that no voxel bake made. |
+
+## scene
+
 ### `voxel.boolean` (modifies state)
 
 Not released yet (on main after 0.71.0).

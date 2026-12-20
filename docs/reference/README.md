@@ -473,6 +473,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`vector.ungroup`](commands/assets.md#vectorungroup-modifies-state): Dissolve SVG groups, keeping what is in them where it was. _Since 0.16.0._
 - [`vfx.create`](commands/assets.md#vfxcreate-modifies-state): Write a new effect document (*.vfx.json) with one burst emitter, as a starting point to edit. _Since 0.17.0._
 - [`vfx.edit`](commands/assets.md#vfxedit-modifies-state): Change one field of an effect document by JSON pointer (set, remove, add to an array, move inside an array); the result must still be a valid effect. _Since 0.17.0._
+- [`voxel.bake`](commands/assets.md#voxelbake-modifies-state): Build a voxel document (*.voxel.json) into a .glb model with a palette picture, LOD files and a collider hint. _Not released yet._
 
 ### [audio](commands/audio.md)
 
