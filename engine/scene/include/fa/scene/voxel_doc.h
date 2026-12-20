@@ -23,7 +23,8 @@
 // where (cw, cd, ch) is the chunk's own extent (32 unless the chunk is cut by the grid's edge). The walk becomes a byte stream
 // of PAIRS (n, v): the next n + 1 cells (1..256) all hold the palette index v. The pairs cover exactly cw * cd * ch cells
 // (a stream that is short or runs past the chunk is an error); a writer joins equal neighbours and splits a run at 256, so
-// the same cells always give the same text. The stream is written as standard base64 with padding. A full chunk of one colour
+// the same cells always give the same text (the reader accepts other, non-canonical base64 and RLE with the same cells, so
+// this holds for what the writer writes, not for every file). The stream is written as standard base64 with padding. A full chunk of one colour
 // is 128 pairs = 256 bytes = 344 characters; the worst case (no two neighbours equal) is 65536 bytes.
 //
 // Errors are the engine's usual teaching errors: the file, the JSON pointer, what is wrong, how to fix it, and a "did you mean"
@@ -94,16 +95,18 @@ struct VoxelFrame {
 };
 
 struct VoxelDoc {
-    VoxelCoord size{1, 1, 1};              // cells; voxel_grid_size_ok
-    float voxelSize = kVoxelDefaultSize;   // world units per cell side, 0.0001..1000
-    Vec3 pivot{0, 0, 0};                   // cells: the model's origin
-    VoxelPalette palette{};                // index 0 is never used (stays the default colour)
+    VoxelCoord size{1, 1, 1};             // cells; voxel_grid_size_ok
+    float voxelSize = kVoxelDefaultSize;  // world units per cell side, 0.0001..1000
+    Vec3 pivot{0, 0, 0};                  // cells: the model's origin
+    VoxelPalette palette{};               // index 0 is never used (stays the default colour)
     std::array<VoxelMaterial, 256> materials{};
-    std::vector<VoxelLayer> layers;        // 1..kVoxelMaxLayers
-    std::vector<VoxelFrame> frames;        // 1..kVoxelMaxFrames
+    std::vector<VoxelLayer> layers;  // 1..kVoxelMaxLayers
+    std::vector<VoxelFrame> frames;  // 1..kVoxelMaxFrames
     // One grid of `size` per (frame, layer): grids[frame * layers.size() + layer]. Always frames x layers entries.
     std::vector<VoxelGrid> grids;
 
+    // These do not check their indices (frame < frames.size(), layer < layers.size()). Removing or inserting a layer or a frame
+    // means laying `grids` out again, because the grid of (frame, layer) is at frame * layers.size() + layer.
     VoxelGrid& grid(std::size_t frame, std::size_t layer) { return grids[frame * layers.size() + layer]; }
     const VoxelGrid& grid(std::size_t frame, std::size_t layer) const { return grids[frame * layers.size() + layer]; }
 };
@@ -134,6 +137,9 @@ Result<std::shared_ptr<const VoxelDoc>> load_voxel_doc(std::string_view path);
 // the cache and comparing content without waiting for the wall clock.
 Result<std::shared_ptr<const VoxelDoc>> load_voxel_doc_at(std::string_view path, std::int64_t nowNs);
 void clear_voxel_doc_cache();  // forgets every cached document (tests)
+
+// The frame that shows for a requested one (VoxelVolume.frame): a number past the last frame shows the last, a negative one 0.
+int voxel_doc_clamp_frame(const VoxelDoc& doc, int frame);
 
 // The visible layers of `frame` drawn into one grid of the document's size: a later layer wins over an earlier one wherever
 // it is not empty (index != 0). A frame outside the document gives an empty grid.

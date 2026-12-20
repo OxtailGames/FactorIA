@@ -2704,8 +2704,9 @@ static void register_meshes_and_lights(TypeRegistry& r) {
          "voxel.set_at, "
          "...) copies the document's frame into `voxels` and `sizeX/Y/Z`, and from then on the cells are saved with "
          "the "
-         "scene and a save keeps the holes. The transform places the cell [0, 0, 0] corner at the document's pivot; "
-         "one "
+         "scene and a save keeps the holes. The document's `pivot` point (in cells) sits at the entity's origin, so "
+         "the "
+         "transform moves, turns and scales the volume around it; one "
          "cell is `voxelSize` world units. Needs the Mesh3D feature.",
          "3D")
         .asset_field(
