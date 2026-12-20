@@ -678,6 +678,10 @@ Json cmd_from_model(const Json& a, Engine::Impl& I) {
     // A texture inside the file: decode it and give its materials a private key.
     for (std::size_t e = 0; e < gltf->embedded.size(); ++e) {
         const GltfEmbeddedImage& emb = gltf->embedded[e];
+        bool used = false;  // some submesh of the material that owns this image has no texture file of its own
+        for (std::size_t s = 0; s < mesh.submeshes.size() && s < gltf->submeshMaterial.size(); ++s)
+            if (gltf->submeshMaterial[s] == emb.material && mesh.submeshes[s].material.texture.empty()) used = true;
+        if (!used) continue;
         auto img = decode_image(emb.bytes.data(), emb.bytes.size(), I.world.import_limits());
         if (!img.ok()) {
             warnings.push_back("The texture embedded in the model (image " + std::to_string(e) + ") was not decoded (" +
@@ -1259,7 +1263,8 @@ void register_voxel_commands(Engine& engine, Engine::Impl& I) {
         "middle of the base. "
         "Refuses to replace a file unless `overwrite`. Result: {path, model, size, voxelSize, changed (filled cells), "
         "triangles, colorsUsed, "
-        "written, dryRun, restore}. Example: voxel.from_model "
+        "written, dryRun, restore, warnings (optional: textures that did not load, whose cells take the material's "
+        "base colour)}. Example: voxel.from_model "
         "{\"path\":\"assets/voxels/crate.voxel.json\",\"model\":\"assets/models/crate.glb\",\"resolution\":32}",
         R"({"type":"object","additionalProperties":false,"required":["path","model"],"properties":{)" +
             std::string(kDocPath) + R"(,
@@ -1325,7 +1330,8 @@ void register_voxel_commands(Engine& engine, Engine::Impl& I) {
         "`layer` and `frame`), "
         "`colors` / `materials` (palette entries as voxel.set_palette takes them), `removeLayer` or `removeFrame` (an "
         "index). The file is written in "
-        "its canonical form. Result: {path, changed, written, dryRun, restore} where `restore` undoes this restore. "
+        "its canonical form: a hand-written file comes back with the same cells and settings, re-serialized, not "
+        "byte for byte. Result: {path, changed, written, dryRun, restore} where `restore` undoes this restore. "
         "Example: voxel.restore {\"path\":\"assets/voxels/tree.voxel.json\",\"cells\":[[3,0,2,0]]}",
         schema_text(
             "\"path\"",

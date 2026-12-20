@@ -58,8 +58,8 @@ Result<std::vector<VoxelChange>> voxel_box(VoxelGrid& grid, VoxelCoord a, VoxelC
 Result<std::vector<VoxelChange>> voxel_sphere(VoxelGrid& grid, VoxelCoord centre, int radius, std::uint8_t value);
 
 // Flood fill: the cells 6-connected to `from` that hold the same value as `from` (empty included, bounded by the grid) get `value`.
-// An error when `from` is outside the grid. Nothing changes when `value` is already the value of `from`. Peak memory on a large region: one flag byte per cell plus a 12-byte queue entry per region cell (about 210 MB at
-// kVoxelMaxCells). Written in breadth-first
+// An error when `from` is outside the grid. Nothing changes when `value` is already the value of `from`. Peak memory on a large region: one flag byte per cell plus a 12-byte queue entry per region cell (13 bytes per cell: about 218 MB, 208 MiB, at
+// kVoxelMaxCells, besides the grid and the returned changes at sizeof(VoxelChange) each). Written in breadth-first
 // order, neighbours -x +x -y +y -z +z.
 Result<std::vector<VoxelChange>> voxel_fill(VoxelGrid& grid, VoxelCoord from, std::uint8_t value);
 

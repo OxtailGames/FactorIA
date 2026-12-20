@@ -41,12 +41,12 @@ namespace fa::assets_detail {
 namespace {
 
 constexpr const char* kCommand = "assets.bake_stack";
-constexpr int kMaxSlices = 256;                        // SpriteStack.slices
-constexpr int kMaxCellSize = 16;                       // pixels per voxel
-constexpr int kMaxSheetSide = 16384;                   // pixels
-constexpr std::int64_t kMaxSheetPixels = 1ll << 24;    // 16 million pixels (64 MB of RGBA) per sheet
+constexpr int kMaxSlices = 256;                      // SpriteStack.slices
+constexpr int kMaxCellSize = 16;                     // pixels per voxel
+constexpr int kMaxSheetSide = 16384;                 // pixels
+constexpr std::int64_t kMaxSheetPixels = 1ll << 24;  // 16 million pixels (64 MB of RGBA) per sheet
 constexpr int kDefaultModelSlices = 16;
-constexpr int kDefaultMaxRowPixels = 4096;             // the default `columns` stops a row at this width
+constexpr int kDefaultMaxRowPixels = 4096;  // the default `columns` stops a row at this width
 
 [[noreturn]] void bad(const std::string& pointer, const std::string& what, const std::string& hint) {
     arg_error(kCommand, pointer, what, hint);
@@ -59,7 +59,7 @@ const std::vector<std::string> kColliders = {"auto", "box", "circle", "none"};
 struct Spec {
     std::string voxel, model;
     std::string out, normalOut, prefabOut;
-    int slices = 0;  // 0 = the document's height / kDefaultModelSlices
+    int slices = 0;   // 0 = the document's height / kDefaultModelSlices
     int columns = 0;  // 0 = as many as fit a row of kDefaultMaxRowPixels
     int cellSize = 1;
     int frame = 0;
@@ -69,6 +69,7 @@ struct Spec {
     std::string collider = "auto";
     bool dryRun = false;
     bool overwrite = false;
+    std::vector<std::string> notes;  // warnings about arguments that have no effect
 };
 
 std::int64_t int_arg(const Json& a, const char* key, std::int64_t lo, std::int64_t hi, std::int64_t def,
@@ -76,8 +77,8 @@ std::int64_t int_arg(const Json& a, const char* key, std::int64_t lo, std::int64
     if (!a.contains(key) || a[key].is_null()) return def;
     const Json& v = a[key];
     if (!v.is_number_integer() || v.get<long long>() < lo || v.get<long long>() > hi)
-        bad(std::string("/") + key, std::format("expected a whole number from {} to {}, got {}.", lo, hi, describe_json_value(v)),
-            hint);
+        bad(std::string("/") + key,
+            std::format("expected a whole number from {} to {}, got {}.", lo, hi, describe_json_value(v)), hint);
     return v.get<long long>();
 }
 
@@ -108,7 +109,8 @@ Spec parse_spec(const Json& a) {
                    {"voxel", "model", "slices", "columns", "cellSize", "frame", "normals", "out", "prefab",
                     "pixelsPerUnit", "dryRun", "overwrite", "ai", "author", "license"});
     Spec s;
-    const bool hasVoxel = a.contains("voxel") && !a["voxel"].is_null(), hasModel = a.contains("model") && !a["model"].is_null();
+    const bool hasVoxel = a.contains("voxel") && !a["voxel"].is_null(),
+               hasModel = a.contains("model") && !a["model"].is_null();
     if (hasVoxel == hasModel)
         bad(hasVoxel ? "/model" : "/voxel",
             hasVoxel ? "`voxel` and `model` are both given: a sheet is made from one source."
@@ -132,10 +134,12 @@ Spec parse_spec(const Json& a) {
     }
     const std::size_t slash = stem.find_last_of('/');
     stem = slash == std::string::npos ? stem : stem.substr(slash + 1);
-    s.slices = int(int_arg(a, "slices", 1, kMaxSlices, 0,
-                           "A SpriteStack holds 1 to 256 slices. A voxel document gives one slice per layer of its height "
-                           "(leave `slices` out); a model is voxelized to this many."));
-    s.columns = int(int_arg(a, "columns", 1, kMaxSlices, 0, "Cells per row of the sheet, 1 to 256; leave it out to fill a row."));
+    s.slices =
+        int(int_arg(a, "slices", 1, kMaxSlices, 0,
+                    "A SpriteStack holds 1 to 256 slices. A voxel document gives one slice per layer of its height "
+                    "(leave `slices` out); a model is voxelized to this many."));
+    s.columns = int(
+        int_arg(a, "columns", 1, kMaxSlices, 0, "Cells per row of the sheet, 1 to 256; leave it out to fill a row."));
     s.cellSize = int(int_arg(a, "cellSize", 1, kMaxCellSize, 1, "Pixels per voxel side: 1 (default) to 16."));
     s.frame = int(int_arg(a, "frame", 0, kVoxelMaxFrames - 1, 0, "The 0-based animation frame of the document."));
     s.normals = bool_arg(a, "normals");
@@ -145,7 +149,8 @@ Spec parse_spec(const Json& a) {
         const Json& v = a["pixelsPerUnit"];
         if (!v.is_number() || !(v.get<double>() >= 0.01) || v.get<double>() > 10000)
             bad("/pixelsPerUnit", "expected a number from 0.01 to 10000, got " + describe_json_value(v) + ".",
-                "Pixels of the sheet per world unit: 1 draws a texel as one unit (a SpriteStack with no `size`), 16 suits "
+                "Pixels of the sheet per world unit: 1 draws a texel as one unit (a SpriteStack with no `size`), 16 "
+                "suits "
                 "16-pixel-per-unit pixel art.");
         s.pixelsPerUnit = v.get<double>();
     }
@@ -167,9 +172,11 @@ Spec parse_spec(const Json& a) {
                 const std::string given = v["collider"].is_string() ? v["collider"].get<std::string>() : std::string();
                 if (std::find(kColliders.begin(), kColliders.end(), given) == kColliders.end())
                     bad("/prefab/collider",
-                        "expected \"auto\", \"box\", \"circle\" or \"none\", got " + describe_json_value(v["collider"]) + ".",
+                        "expected \"auto\", \"box\", \"circle\" or \"none\", got " +
+                            describe_json_value(v["collider"]) + ".",
                         (given.empty() ? std::string() : did_you_mean(given, kColliders) + " ") +
-                            "auto (default) picks a circle for a round footprint and a box otherwise; none writes no collider.");
+                            "auto (default) picks a circle for a round footprint and a box otherwise; none writes no "
+                            "collider.");
                 s.collider = given;
             }
             if (v.contains("out") && !v["out"].is_null()) {
@@ -184,6 +191,10 @@ Spec parse_spec(const Json& a) {
                 "Example: \"prefab\": true, or \"prefab\": {\"collider\": \"box\"}.");
         }
     }
+    if (!s.model.empty() && s.frame != 0)
+        s.notes.push_back("`frame` " + std::to_string(s.frame) + " is ignored: a model has no animation frames.");
+    if (!s.prefab && a.contains("pixelsPerUnit") && !a["pixelsPerUnit"].is_null())
+        s.notes.push_back("`pixelsPerUnit` is ignored without `prefab`: only the prefab uses it.");
     return s;
 }
 
@@ -237,8 +248,9 @@ Sheets build_sheets(const VoxelGrid& g, const VoxelPalette& palette, int columns
                 if (normals) n = voxel_normal(g, x, k, z);
                 for (int dy = 0; dy < cellSize; ++dy)
                     for (int dx = 0; dx < cellSize; ++dx) {
-                        const std::size_t at =
-                            (std::size_t(y0 + z * cellSize + dy) * std::size_t(out.color.width) + std::size_t(x0 + x * cellSize + dx)) * 4;
+                        const std::size_t at = (std::size_t(y0 + z * cellSize + dy) * std::size_t(out.color.width) +
+                                                std::size_t(x0 + x * cellSize + dx)) *
+                                               4;
                         out.color.rgba[at] = c.r;
                         out.color.rgba[at + 1] = c.g;
                         out.color.rgba[at + 2] = c.b;
@@ -260,7 +272,7 @@ struct Source {
     VoxelGrid grid;
     VoxelPalette palette{};
     double voxelSize = 0;
-    std::vector<std::string> inputs;    // project files read (recorded in the recipe)
+    std::vector<std::string> inputs;  // project files read (recorded in the recipe)
     std::vector<std::string> warnings;
 };
 
@@ -269,7 +281,8 @@ Source read_voxel(const Spec& s) {
     if (!loaded.ok()) bad("/voxel", loaded.error().message, loaded.error().hint);
     const VoxelDoc& doc = **loaded;
     if (s.frame >= int(doc.frames.size()))
-        bad("/frame", std::format("the document has {} frame(s), so frame {} does not exist.", doc.frames.size(), s.frame),
+        bad("/frame",
+            std::format("the document has {} frame(s), so frame {} does not exist.", doc.frames.size(), s.frame),
             std::format("Use a frame from 0 to {}.", doc.frames.size() - 1));
     Source out;
     out.grid = voxel_doc_flatten(doc, s.frame);
@@ -277,11 +290,14 @@ Source read_voxel(const Spec& s) {
     out.voxelSize = doc.voxelSize;
     out.inputs.push_back(s.voxel);
     if (out.grid.sy > kMaxSlices)
-        bad("/voxel", std::format("the document is {} voxels high, and a SpriteStack holds at most {} slices.", out.grid.sy, kMaxSlices),
+        bad("/voxel",
+            std::format("the document is {} voxels high, and a SpriteStack holds at most {} slices.", out.grid.sy,
+                        kMaxSlices),
             "Cut it with voxel.resize, or bake a model of it with fewer slices.");
     if (s.slices != 0 && s.slices != out.grid.sy)
         bad("/slices",
-            std::format("the document is {} voxels high, which is {} slices; `slices` says {}.", out.grid.sy, out.grid.sy, s.slices),
+            std::format("the document is {} voxels high, which is {} slices; `slices` says {}.", out.grid.sy,
+                        out.grid.sy, s.slices),
             "Leave `slices` out for a voxel document (one slice per layer of height), or change its height with "
             "voxel.resize.");
     return out;
@@ -309,17 +325,19 @@ Source read_model(const Spec& s, const std::string& projectDir) {
             textures[t] = std::make_shared<const Image>(std::move(img.value()));
             out.inputs.push_back(t);
         } else {
-            out.warnings.push_back("The texture '" + t + "' was not loaded (" + img.error().message +
-                                   "); the cells that use it take the material's base colour. " +
-                                   (img.error().hint.empty() ? "Put the texture in the project next to the model." : img.error().hint));
+            out.warnings.push_back(
+                "The texture '" + t + "' was not loaded (" + img.error().message +
+                "); the cells that use it take the material's base colour. " +
+                (img.error().hint.empty() ? "Put the texture in the project next to the model." : img.error().hint));
         }
     }
     for (std::size_t e = 0; e < gltf->embedded.size(); ++e) {
         const GltfEmbeddedImage& emb = gltf->embedded[e];
         auto img = decode_image(emb.bytes.data(), emb.bytes.size(), limits);
         if (!img.ok()) {
-            out.warnings.push_back("The texture embedded in the model (image " + std::to_string(e) + ") was not decoded (" +
-                                   img.error().message + "); the cells that use it take the material's base colour.");
+            out.warnings.push_back("The texture embedded in the model (image " + std::to_string(e) +
+                                   ") was not decoded (" + img.error().message +
+                                   "); the cells that use it take the material's base colour.");
             continue;
         }
         const std::string key = "embedded:" + std::to_string(e);
@@ -347,7 +365,9 @@ Source read_model(const Spec& s, const std::string& projectDir) {
     auto res = voxelize(*input, opt);
     if (!res.ok()) bad("/model", res.error().message, res.error().hint);
     if (res->grid.sy > kMaxSlices)
-        bad("/slices", std::format("the model voxelized to {} slices, more than the {} a SpriteStack holds.", res->grid.sy, kMaxSlices),
+        bad("/slices",
+            std::format("the model voxelized to {} slices, more than the {} a SpriteStack holds.", res->grid.sy,
+                        kMaxSlices),
             "Use `slices` 256 or less.");
     out.grid = std::move(res->grid);
     out.palette = res->palette;
@@ -407,7 +427,8 @@ Json build_prefab(const Spec& s, const VoxelGrid& g, int columns, std::vector<st
         footprint(0, 1, x0, x1, z0, z1, filled);
         if (filled == 0) {
             footprint(0, g.sy, x0, x1, z0, z1, filled);
-            warnings.push_back("The base slice (slice 0) is empty, so the collider takes the footprint of the whole stack.");
+            warnings.push_back(
+                "The base slice (slice 0) is empty, so the collider takes the footprint of the whole stack.");
         }
         if (filled > 0) {
             const double bw = double(x1 - x0 + 1), bh = double(z1 - z0 + 1);
@@ -434,10 +455,12 @@ Json build_prefab(const Spec& s, const VoxelGrid& g, int columns, std::vector<st
 
 // ---- the command -------------------------------------------------------------------------------------------------------------
 
-void write_png(const std::string& projectDir, const std::string& rel, const Image& img, bool opaque, const Json& provenance) {
+void write_png(const std::string& projectDir, const std::string& rel, const Image& img, bool opaque,
+               const Json& provenance) {
     std::vector<std::uint8_t> png = opaque ? encode_png_rgb(img) : encode_png(img);
     std::string err;
-    if (!write_png_with_recipe(project_write_file(projectDir, rel), std::move(png), provenance.value("recipe", Json()), &err))
+    if (!write_png_with_recipe(project_write_file(projectDir, rel), std::move(png), provenance.value("recipe", Json()),
+                               &err))
         fail("failed", err);
     auto r = assets::update_entry(rel, [&](Json& e) {
         e.erase("analysis");
@@ -445,7 +468,8 @@ void write_png(const std::string& projectDir, const std::string& rel, const Imag
         e["provenance"] = provenance;
     });
     if (!r.ok())
-        fail("failed", "'" + rel + "' was written, but assets.json was not updated: " + r.error().message, r.error().hint);
+        fail("failed", "'" + rel + "' was written, but assets.json was not updated: " + r.error().message,
+             r.error().hint);
     embed_recorded_source(projectDir, rel);
 }
 
@@ -459,7 +483,11 @@ Json bake_stack(const std::string& projectDir, const Json& a) {
         const stdfs::path file = project_write_file(projectDir, f);
         std::error_code ec;
         if (!s.overwrite && stdfs::exists(file, ec))
-            fail("exists", "'" + f + "' already exists.", "Pass overwrite: true to replace it, or choose another `out`.");
+            fail("exists", "'" + f + "' already exists.",
+                 s.prefab && f == s.prefabOut ? "Pass overwrite: true to replace it (the whole prefab, including what "
+                                                "was changed in it by hand), or "
+                                                "choose another `out`."
+                                              : "Pass overwrite: true to replace it, or choose another `out`.");
     }
     require_usable_manifest(projectDir);
 
@@ -467,8 +495,9 @@ Json bake_stack(const std::string& projectDir, const Json& a) {
     Source src = s.voxel.empty() ? read_model(s, projectDir) : read_voxel(s);
     const VoxelGrid& g = src.grid;
     if (g.filled() == 0)
-        fail("empty", "There is nothing to draw: the " + std::string(s.voxel.empty() ? "model voxelized to" : "document's frame has") +
-                          " no filled voxel.",
+        fail("empty",
+             "There is nothing to draw: the " +
+                 std::string(s.voxel.empty() ? "model voxelized to" : "document's frame has") + " no filled voxel.",
              s.voxel.empty() ? "Check that the model has triangles and a height, or raise `slices`."
                              : "Add voxels with voxel.box or voxel.set, or choose another `frame`.");
     const int slices = g.sy;
@@ -476,15 +505,17 @@ Json bake_stack(const std::string& projectDir, const Json& a) {
     int columns = s.columns;
     if (columns == 0) columns = std::clamp(kDefaultMaxRowPixels / std::max(1, cw), 1, slices);
     if (columns > slices) {
-        src.warnings.push_back(std::format("`columns` {} is more than the {} slices; the sheet has {} columns.", columns, slices, slices));
+        src.warnings.push_back(
+            std::format("`columns` {} is more than the {} slices; the sheet has {} columns.", columns, slices, slices));
         columns = slices;
     }
     const int rows = (slices + columns - 1) / columns;
     const std::int64_t width = std::int64_t(columns) * cw, height = std::int64_t(rows) * ch;
     if (width > kMaxSheetSide || height > kMaxSheetSide || width * height > kMaxSheetPixels)
         bad("/cellSize",
-            std::format("the sheet would be {}x{} pixels ({} cells of {}x{}); the most is {} on a side and {} million pixels.", width,
-                        height, slices, cw, ch, kMaxSheetSide, kMaxSheetPixels >> 20),
+            std::format(
+                "the sheet would be {}x{} pixels ({} cells of {}x{}); the most is {} on a side and {} million pixels.",
+                width, height, slices, cw, ch, kMaxSheetSide, kMaxSheetPixels >> 20),
             "Lower `cellSize`, use fewer `slices`, or set `columns` so the cells make a squarer sheet.");
 
     Json result = Json::object({{"sheet", Json::object({{"path", s.out},
@@ -500,6 +531,7 @@ Json bake_stack(const std::string& projectDir, const Json& a) {
                                 {"dryRun", s.dryRun}});
     if (s.normals) result["normalMap"] = s.normalOut;
     std::vector<std::string> warnings = src.warnings;
+    warnings.insert(warnings.end(), s.notes.begin(), s.notes.end());
     Json prefabDoc;
     if (s.prefab) {
         prefabDoc = build_prefab(s, g, columns, warnings);
@@ -509,7 +541,8 @@ Json bake_stack(const std::string& projectDir, const Json& a) {
         const Sheets sheets = build_sheets(g, src.palette, columns, s.cellSize, s.normals);
         const bool ai = a.contains("ai") ? bool_arg(a, "ai") : [&] {
             const Json e = assets::entry(s.voxel.empty() ? s.model : s.voxel);
-            return e.is_object() && e.contains("provenance") && e["provenance"].is_object() && e["provenance"].value("ai", false);
+            return e.is_object() && e.contains("provenance") && e["provenance"].is_object() &&
+                   e["provenance"].value("ai", false);
         }();
         const std::string author = tooling_detail::arg_string(a, "author", false, ai ? "" : "factoria");
         const std::string license = tooling_detail::arg_string(a, "license", false, "CC0-1.0");
@@ -532,8 +565,8 @@ Json bake_stack(const std::string& projectDir, const Json& a) {
                  {"kind", "image"},
                  {"provider", "factoria assets.bake_stack"},
                  {"license", license},
-                 {"notes", std::format("SpriteStack sheet baked from '{}': {} slices of {}x{} px, {} column(s).{}", source, slices, cw, ch,
-                                       columns, extra)},
+                 {"notes", std::format("SpriteStack sheet baked from '{}': {} slices of {}x{} px, {} column(s).{}",
+                                       source, slices, cw, ch, columns, extra)},
                  {"date", assets::today()},
                  {"source", source}});
             if (!author.empty()) p["author"] = author;
@@ -546,26 +579,33 @@ Json bake_stack(const std::string& projectDir, const Json& a) {
                       provenance_for(" This is its tangent-space normal sheet (+Y up the picture)."));
         if (s.prefab) {
             std::string perr;
-            if (!tooling_detail::write_file(project_write_file(projectDir, s.prefabOut), dump_scene_json(prefabDoc), &perr))
+            if (!tooling_detail::write_file(project_write_file(projectDir, s.prefabOut), dump_scene_json(prefabDoc),
+                                            &perr))
                 fail("failed",
-                     "The sheet was baked and recorded, but the prefab '" + s.prefabOut + "' could not be written: " + perr,
-                     "Check that the folder is writable and the file is not open in another program, then call again with "
+                     "The sheet was baked and recorded, but the prefab '" + s.prefabOut +
+                         "' could not be written: " + perr,
+                     "Check that the folder is writable and the file is not open in another program, then call again "
+                     "with "
                      "overwrite: true.");
         }
-        result["$image"] = Json::object({{"path", fs::path_to_utf8(project_file(projectDir, s.out))}, {"mimeType", "image/png"}});
+        result["$image"] =
+            Json::object({{"path", fs::path_to_utf8(project_file(projectDir, s.out))}, {"mimeType", "image/png"}});
     }
     result["warnings"] = warnings;
     Json next = Json::array();
-    next.push_back(std::format("Draw it with a SpriteStack: texture \"{}\", slices {}, columns {}{}. The view is from above: voxel x runs "
-                               "right and voxel z DOWN the picture, so the side of the model facing +Z is the bottom of each cell. "
-                               "Slice 0 is the bottom one.",
-                               s.out, slices, columns,
-                               s.normals ? std::format(", normalMap \"{}\" and lit true (with a Light2D)", s.normalOut) : std::string()));
+    next.push_back(std::format(
+        "Draw it with a SpriteStack: texture \"{}\", slices {}, columns {}{}. The view is from above: voxel x runs "
+        "right and voxel z DOWN the picture, so the side of the model facing +Z is the bottom of each cell. "
+        "Slice 0 is the bottom one.",
+        s.out, slices, columns,
+        s.normals ? std::format(", normalMap \"{}\" and lit true (with a Light2D)", s.normalOut) : std::string()));
     if (s.prefab)
         next.push_back("The prefab '" + s.prefabOut +
-                       "' has the SpriteStack (one voxel = one pixel of the sheet at pixelsPerUnit) and a Collider2D from the base slice's "
+                       "' has the SpriteStack (one voxel = one pixel of the sheet at pixelsPerUnit) and a Collider2D "
+                       "from the base slice's "
                        "footprint. Place it with scene.spawn {\"prefab\": ...} or a scene entry {\"prefab\": ...}.");
-    next.push_back("Make it again after changing the source with assets.regenerate (the recipe is in the provenance of assets.json).");
+    next.push_back("Make it again after changing the source with assets.regenerate (the recipe is in the provenance of "
+                   "assets.json).");
     result["nextSteps"] = next;
     return result;
 }
@@ -585,89 +625,131 @@ void register_bake_stack_command(CommandRegistry& registry, const std::string& p
     info.name = kCommand;
     info.category = "assets";
     info.readOnly = false;
-    info.summary = "Turn a voxel document or a 3D model into the slice sheet of a SpriteStack (a pseudo-3D top-down sprite), with an "
+    info.summary = "Turn a voxel document or a 3D model into the slice sheet of a SpriteStack (a pseudo-3D top-down "
+                   "sprite), with an "
                    "optional normal sheet and prefab.";
     info.description =
-        "Writes the PNG sheet a SpriteStack draws: slice k is the layer y = k of the voxel document (slice 0 = the bottom one) and is "
-        "cell k of the sheet, `columns` cells per row, left to right and then top to bottom. No GPU is needed. A `model` (.glb, .gltf) "
-        "is voxelized first, `slices` cells high. `normals` also writes the normal sheet, `prefab` a prefab with the SpriteStack and "
+        "Writes the PNG sheet a SpriteStack draws: slice k is the layer y = k of the voxel document (slice 0 = the "
+        "bottom one) and is "
+        "cell k of the sheet, `columns` cells per row, left to right and then top to bottom. No GPU is needed. A "
+        "`model` (.glb, .gltf) "
+        "is voxelized first, `slices` cells high. `normals` also writes the normal sheet, `prefab` a prefab with the "
+        "SpriteStack and "
         "a Collider2D, and the recipe goes to assets.json so assets.regenerate repeats it. Example: "
-        "{\"voxel\":\"assets/voxels/crate.voxel.json\",\"normals\":true,\"prefab\":true,\"pixelsPerUnit\":16}" FA_COMMAND_DETAILS
-        "The view is from ABOVE: voxel x runs to the right of the picture and voxel z DOWN it (+Z is the bottom row of a cell); a pixel "
-        "is the palette colour of the voxel, an empty one is transparent, and `cellSize` pixels make one voxel (nearest neighbour). "
-        "The normal sheet is <out without .png>_n.png, the same layout in tangent space like Sprite.normalMap (R, G, B = x, y, z of "
-        "the unit normal as round((v * 0.5 + 0.5) * 255), +x right, +y UP the picture, +z toward the viewer): a filled voxel's normal "
-        "is the sum of its exposed faces (the top face is +z; a side face whose neighbour in the slice is empty points away from the "
-        "voxel), a voxel with none exposed or an empty one is flat (128, 128, 255). The prefab is <out without .png>.prefab.json: "
-        "spacing and size set so one voxel is cellSize pixels of the sheet at `pixelsPerUnit`, lit when there are normals, and a "
+        "{\"voxel\":\"assets/voxels/"
+        "crate.voxel.json\",\"normals\":true,\"prefab\":true,\"pixelsPerUnit\":16}" FA_COMMAND_DETAILS
+        "The view is from ABOVE: voxel x runs to the right of the picture and voxel z DOWN it (+Z is the bottom row of "
+        "a cell); a pixel "
+        "is the palette colour of the voxel, an empty one is transparent, and `cellSize` pixels make one voxel "
+        "(nearest neighbour). A `columns` larger than the slice count is clipped to it, with a warning. "
+        "The normal sheet is <out without .png>_n.png, the same layout in tangent space like Sprite.normalMap (R, G, B "
+        "= x, y, z of "
+        "the unit normal as round((v * 0.5 + 0.5) * 255), +x right, +y UP the picture, +z toward the viewer): a filled "
+        "voxel's normal "
+        "is the sum of its exposed faces (the top face is +z; a side face whose neighbour in the slice is empty points "
+        "away from the "
+        "voxel), a voxel with none exposed or an empty one is flat (128, 128, 255). The prefab is <out without "
+        ".png>.prefab.json: "
+        "spacing and size set so one voxel is cellSize pixels of the sheet at `pixelsPerUnit`, lit when there are "
+        "normals, and a "
         "Collider2D from the footprint of the base slice (auto: a circle for a round footprint, a box otherwise). "
-        "Result: {sheet: {path, width, height, cell: {w, h}, slices, columns, rows}, size: [x, y, z] voxels, voxelSize, normalMap?, "
-        "prefab?, written, dryRun, warnings, nextSteps}. `dryRun` measures and reports and writes nothing. A voxel document gives one "
-        "slice per voxel of height (at most 256); `slices` must then be left out or equal to it. Details: docs ASSETS_BAKE_STACK.md.";
+        "Result: {sheet: {path, width, height, cell: {w, h}, slices, columns, rows}, size: [x, y, z] voxels, "
+        "voxelSize, normalMap?, "
+        "prefab?, written, dryRun, warnings, nextSteps}. `dryRun` measures and reports and writes nothing. A voxel "
+        "document gives one "
+        "slice per voxel of height (at most 256); `slices` must then be left out or equal to it. Details: docs "
+        "ASSETS_BAKE_STACK.md.";
     info.inputSchema = Json::object(
         {{"type", "object"},
          {"additionalProperties", false},
          {"properties",
           Json::object(
-              {{"voxel", Json::object({{"type", "string"},
-                                       {"description", "The voxel document to bake (.voxel.json). Exactly one of `voxel` and `model`."}})},
+              {{"voxel",
+                Json::object({{"type", "string"},
+                              {"description",
+                               "The voxel document to bake (.voxel.json). Exactly one of `voxel` and `model`."}})},
                {"model", Json::object({{"type", "string"},
-                                       {"description", "A glTF model (.glb, .gltf) to voxelize and bake. Exactly one of `voxel` and "
-                                                       "`model`."}})},
-               {"slices", Json::object({{"type", "integer"},
-                                        {"minimum", 1},
-                                        {"maximum", 256},
-                                        {"description", "A model: how many cells high it is voxelized (default 16). A voxel document: leave "
-                                                        "out (one slice per voxel of height) or give its height."}})},
-               {"columns", Json::object({{"type", "integer"},
-                                         {"minimum", 1},
-                                         {"maximum", 256},
-                                         {"description", "Cells per row of the sheet. Default: as many as fit a row of 4096 pixels (at most "
-                                                         "all the slices)."}})},
-               {"cellSize", Json::object({{"type", "integer"},
-                                          {"minimum", 1},
-                                          {"maximum", 16},
-                                          {"default", 1},
-                                          {"description", "Pixels per voxel side: the cell is sizeX x sizeZ voxels times this, scaled with "
-                                                          "nearest neighbour."}})},
-               {"frame", Json::object({{"type", "integer"},
-                                       {"minimum", 0},
-                                       {"default", 0},
-                                       {"description", "The animation frame of the voxel document to bake (its visible layers flattened)."}})},
-               {"normals", Json::object({{"type", "boolean"},
-                                         {"default", false},
-                                         {"description", "Also write the normal sheet <out without .png>_n.png for a lit SpriteStack."}})},
-               {"out", Json::object({{"type", "string"},
-                                     {"x-fa-path", "write"},
-                                     {"description", "The PNG sheet under assets/. Default assets/sprites/<name>.stack.png."}})},
-               {"prefab", Json::object(
-                              {{"description", "true or {collider, out}: also write a prefab (<out without .png>.prefab.json) with the "
-                                               "SpriteStack and a Collider2D from the base slice's footprint."},
-                               {"oneOf", Json::array({Json::object({{"type", "boolean"}}),
-                                                      Json::object({{"type", "object"},
-                                                                    {"additionalProperties", false},
-                                                                    {"properties",
-                                                                     Json::object({{"collider", Json::object({{"type", "string"},
-                                                                                                              {"description", "auto (default), box, circle or none."}})},
-                                                                                   {"out", Json::object({{"type", "string"},
-                                                                                                         {"x-fa-path", "write"},
-                                                                                                         {"description", "Where to write the prefab, ending in .prefab.json."}})}})}})})}})},
-               {"pixelsPerUnit", Json::object({{"type", "number"},
-                                               {"minimum", 0.01},
-                                               {"maximum", 10000},
-                                               {"default", 1},
-                                               {"description", "Prefab only: pixels of the sheet per world unit. The slice size and the "
-                                                               "spacing are set from it (1 = one texel per unit, as a SpriteStack with no "
-                                                               "`size`)."}})},
-               {"dryRun", Json::object({{"type", "boolean"},
-                                        {"default", false},
-                                        {"description", "Measure and report; write nothing."}})},
-               {"overwrite", Json::object({{"type", "boolean"},
-                                           {"default", false},
-                                           {"description", "Replace the sheet, normal sheet and prefab when they exist."}})},
-               {"ai", Json::object({{"type", "boolean"},
-                                    {"description", "Override the AI disclosure. Default: true when the source is recorded as AI-made."}})},
-               {"author", Json::object({{"type", "string"}, {"description", "Who gets the credit in the provenance record."}})},
+                                       {"description",
+                                        "A glTF model (.glb, .gltf) to voxelize and bake. Exactly one of `voxel` and "
+                                        "`model`."}})},
+               {"slices",
+                Json::object({{"type", "integer"},
+                              {"minimum", 1},
+                              {"maximum", 256},
+                              {"description",
+                               "A model: how many cells high it is voxelized (default 16). A voxel document: leave "
+                               "out (one slice per voxel of height) or give its height."}})},
+               {"columns",
+                Json::object({{"type", "integer"},
+                              {"minimum", 1},
+                              {"maximum", 256},
+                              {"description",
+                               "Cells per row of the sheet. Default: as many as fit a row of 4096 pixels (at most "
+                               "all the slices)."}})},
+               {"cellSize",
+                Json::object(
+                    {{"type", "integer"},
+                     {"minimum", 1},
+                     {"maximum", 16},
+                     {"default", 1},
+                     {"description", "Pixels per voxel side: the cell is sizeX x sizeZ voxels times this, scaled with "
+                                     "nearest neighbour."}})},
+               {"frame",
+                Json::object({{"type", "integer"},
+                              {"minimum", 0},
+                              {"default", 0},
+                              {"description",
+                               "The animation frame of the voxel document to bake (its visible layers flattened)."}})},
+               {"normals",
+                Json::object(
+                    {{"type", "boolean"},
+                     {"default", false},
+                     {"description", "Also write the normal sheet <out without .png>_n.png for a lit SpriteStack."}})},
+               {"out", Json::object(
+                           {{"type", "string"},
+                            {"x-fa-path", "write"},
+                            {"description", "The PNG sheet under assets/. Default assets/sprites/<name>.stack.png."}})},
+               {"prefab",
+                Json::object(
+                    {{"description",
+                      "true or {collider, out}: also write a prefab (<out without .png>.prefab.json) with the "
+                      "SpriteStack and a Collider2D from the base slice's footprint."},
+                     {"oneOf",
+                      Json::array({Json::object({{"type", "boolean"}}),
+                                   Json::object(
+                                       {{"type", "object"},
+                                        {"additionalProperties", false},
+                                        {"properties",
+                                         Json::object(
+                                             {{"collider",
+                                               Json::object({{"type", "string"},
+                                                             {"description", "auto (default), box, circle or none."}})},
+                                              {"out", Json::object({{"type", "string"},
+                                                                    {"x-fa-path", "write"},
+                                                                    {"description", "Where to write the prefab, ending "
+                                                                                    "in .prefab.json."}})}})}})})}})},
+               {"pixelsPerUnit",
+                Json::object(
+                    {{"type", "number"},
+                     {"minimum", 0.01},
+                     {"maximum", 10000},
+                     {"default", 1},
+                     {"description", "Prefab only: pixels of the sheet per world unit. The slice size and the "
+                                     "spacing are set from it (1 = one texel per unit, as a SpriteStack with no "
+                                     "`size`)."}})},
+               {"dryRun",
+                Json::object(
+                    {{"type", "boolean"}, {"default", false}, {"description", "Measure and report; write nothing."}})},
+               {"overwrite",
+                Json::object({{"type", "boolean"},
+                              {"default", false},
+                              {"description", "Replace the sheet, normal sheet and prefab when they exist."}})},
+               {"ai",
+                Json::object({{"type", "boolean"},
+                              {"description",
+                               "Override the AI disclosure. Default: true when the source is recorded as AI-made."}})},
+               {"author",
+                Json::object({{"type", "string"}, {"description", "Who gets the credit in the provenance record."}})},
                {"license", Json::object({{"type", "string"},
                                          {"default", "CC0-1.0"},
                                          {"description", "License of the sheet for the provenance record."}})}})}});
