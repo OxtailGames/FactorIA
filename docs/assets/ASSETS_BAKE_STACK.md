@@ -17,9 +17,9 @@ assets.bake_stack {"model":"assets/models/tree.glb","slices":24,"cellSize":2,"ou
 |---|---|
 | `voxel` / `model` | Exactly one. `voxel`: a `.voxel.json` (its visible layers of `frame`, flattened). `model`: a `.glb` or `.gltf`, voxelized `slices` cells high with its colours and textures (the same voxelizer as `voxel.from_model`). |
 | `slices` | A model: how many cells high it is voxelized, 1 to 256 (default 16). A voxel document: leave it out; it has one slice per voxel of height (at most 256), and a different number is an error. |
-| `columns` | Cells per row of the sheet. Default: as many as fit a row of 4096 pixels, at most all the slices. |
+| `columns` | Cells per row of the sheet. Default: as many as fit a row of 4096 pixels, at most all the slices. A larger number is clipped to the slice count, with a warning. |
 | `cellSize` | Pixels per voxel side, 1 (default) to 16, scaled with nearest neighbour. |
-| `frame` | The animation frame of the document to bake (default 0). |
+| `frame` | The animation frame of the document to bake (default 0). Ignored, with a warning, for a `model`. |
 | `normals` | Also write the normal sheet `<out without .png>_n.png`. |
 | `out` | The sheet, under `assets/`. Default `assets/sprites/<name>.stack.png`. |
 | `prefab` | `true` or `{collider, out}`: also write `<out without .png>.prefab.json`. |

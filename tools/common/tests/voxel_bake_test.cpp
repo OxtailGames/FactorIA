@@ -375,3 +375,11 @@ TEST_CASE("export bakes again a stale voxel document, and leaves one that was ne
     REQUIRE_FALSE(bad.ok());
     CHECK(bad.error().message.find("assets/voxels/tri.voxel.json") != std::string::npos);
 }
+
+TEST_CASE("voxel.bake: a document whose suffix is in capitals bakes next to its stem") {
+    AssetsProject p;
+    write_doc(p, three_cubes(), "assets/voxels/Big.VOXEL.JSON");
+    p.ok("voxel.bake", Json{{"path", "assets/voxels/Big.VOXEL.JSON"}});
+    CHECK(p.exists("assets/voxels/Big.glb"));
+    CHECK(p.exists("assets/voxels/Big.palette.png"));
+}
