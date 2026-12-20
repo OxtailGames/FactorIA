@@ -150,6 +150,7 @@ Profiler stay closed). Two editors open at once share the file: the last one to 
 | Graphics | (View > Graphics, a window) the project's `render.graphicsPreset`, `render.upscaler` (mode, quality, sharpness) and `render.dynamicResolution` (enabled, target, scale range) and `render.latency` (mode, boost) and `render.frameGeneration` (mode, minBaseFps), `render.rayTracing` and `render.pathTracer` in `factoria.json`, and, for a retro look, the **Low resolution** group (`render.lowRes`: size, scaling, filter, pixel aspect, HUD) and the **Display screen** group (`render.screen`: none, CRT, LCD, composite, VHS or text, with the settings of the chosen mode), with Save and Revert ([Graphics settings window](editor/EDITOR_PANELS_WORLD.md#graphics-settings-window)). |
 | Lightmap | (View > Lightmap, a window) bakes the scene's baked lights, its sky, its lit meshes and its light probes into lightmaps on a job thread: the bake options, a progress bar with the phase, Cancel, the pages, texels and probes of the result, a Show probes toggle for the probe gizmo and teaching errors; a finished bake sets `SceneSettings.lightmaps` as one undo step ([Lightmap panel](editor/EDITOR_PANELS_WORLD.md#lightmap-panel)). |
 | World Map | (View > World Map) paints a `*.worldmap.json` (elevation, rainfall, hand sculpt) in a 2D view or on the 3D terrain and rebuilds the target `Terrain` under the brush; a stroke is one Ctrl+Z step through the map's own history, Build and Generate full world (`terrain.from_map`) ask first ([World Map panel](editor/EDITOR_PANELS_WORLD.md#world-map-panel)). |
+| Voxel | (View > Voxel, or double click a `*.voxel.json` in the Project panel) edits a voxel document: palette, layers, frames and one Y slice to paint on; every edit is a `voxel.*` command and one Ctrl+Z step ([Voxel panel](#voxel-panel)). |
 | Terrain tool | (View > Terrain tool, a tab next to Inspector) brushes on the selected `Terrain`: sculpt (raise, lower, smooth, flatten), paint a layer, cut and fill holes; radius, strength, falloff, a cursor ring on the ground, `[` `]` for the radius; a stroke is one undo step and Save writes the terrain files ([Terrain tool](editor/EDITOR_PANELS_WORLD.md#terrain-tool)). |
 | Foliage tool | (View > Foliage tool, a tab next to Inspector) a brush on the selected `Foliage`: add or remove instances (Ctrl swaps them), radius, density and mesh, Scatter all and Clear (it asks first), a cursor ring on the terrain; a stroke is one undo step, Esc takes it back ([Foliage tool](editor/EDITOR_FOLIAGE.md#foliage-tool)). |
 | Tilemap tool | (View > Tilemap tool, a tab next to Inspector) paints the selected `Tilemap` layer (a map's layers are listed in the panel): brush, line, rectangle, flood fill, eraser, picker (Alt+click), stamp and drag-select copy, a terrain brush, a palette of the tileset picture (click a tile, drag a block as a stamp, flips, animated and solid marks), and the `logic` layer with the names of `rules.values`; ghost tiles show the stroke before you release; a stroke is one undo step and Esc takes it back ([Tilemap tool](editor/EDITOR_TILEMAP.md)). |
@@ -178,6 +179,34 @@ Compiling a snippet needs sokol-shdc: the factoria downloads carry it next to `f
 gets it with `factoria setup shaders` ([SHADERS.md](SHADERS.md)). The
 [Inspector](#hierarchy-and-inspector) edits a MeshRenderer's `material` and `materialParams` and shows a build error under
 the material field.
+
+## Voxel panel
+
+View > Voxel opens a voxel document (`*.voxel.json`, [MODELING_VOXELS.md](modeling/MODELING_VOXELS.md)): type its path and press Open, or
+double click it in the Project panel. The panel shows, from the top:
+
+- **Info**: the path, the size in cells, `voxelSize`, the pivot and the number of layers and frames, and a **Bake** button that runs
+  `voxel.bake` (a `.glb` with a palette picture, LODs and a collider hint). A bake is not an undo step: it writes new files and the
+  document stays as it was.
+- **Palette**: one swatch per colour (index 1 up; index 0 is "no cell"). Click a swatch to pick the index the left button paints.
+  The colour picker and the Roughness, Metalness, Emissive and Transparent sliders change that entry when you let go of them
+  (`voxel.set_palette`: one step per change, not one per frame of the drag). `+ Colour` adds a grey entry at the end.
+- **Layers**: a checkbox shows or hides a layer, a click selects it, `+ Layer` adds one (`voxel.add_layer`), `Remove` takes the
+  selected one out of every frame, and the Name field renames it. A layer cannot be locked: the document has no such setting.
+- **Frames**: a click selects a frame, `+ Frame` adds an empty one, `Duplicate` copies the selected one (`voxel.add_frame`), `Remove`
+  deletes it, and Duration changes its length in seconds.
+- **Slice**: the cells of one Y layer of the selected layer and frame as a grid of x (columns) by z (rows, z = 0 at the top). The Y
+  slider picks the slice and Zoom the size of a cell. The other visible layers show dimmed under the selected one. Hold the left
+  button and drag to paint the picked palette index, hold the right button to erase (Esc cancels the stroke). The stroke is
+  drawn at once but written when you let go: **one `voxel.set` and one undo step** however many cells it crossed.
+
+The panel never writes the file itself, so it has no unsaved state: closing the editor or the project asks nothing about it. Every
+edit is a `voxel.*` command (the Console and the AI can make the same one), and the undo entry of an edit is the `restore` the command
+returned, put back with `voxel.restore`, so Redo works too. Showing or hiding a layer, renaming it and a frame's duration have no
+command of their own: the panel replaces the document with the edited one through `voxel.restore {doc}`, which is also one step. When a command
+says `restoreSkipped` (it could not keep the previous file) the edit is done but cannot be undone, and the panel says so in yellow.
+The file is read again a few times a second, so an edit from the Console or the AI shows at once. While the game runs the panel is
+read only. The tools that paint in the 3D viewport come in a later part.
 
 ## Undo entries
 

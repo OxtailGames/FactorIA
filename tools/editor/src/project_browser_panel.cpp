@@ -447,6 +447,8 @@ void Editor::draw_project_tile(const BrowserFile& f, ImVec2 size, const MeaningH
         open_graph_document(f.path);
     if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ends_with(f.path, ".timeline.json"))
         open_timeline_document(f.path);
+    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ends_with(f.path, ".voxel.json"))
+        open_voxel_document(f.path);
     if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ends_with(f.path, ".table.json"))
         open_table_document(f.path);
     if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && ends_with(to_lower(f.path), ".dialogue"))

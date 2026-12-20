@@ -110,6 +110,7 @@
 #include "setup_job.h"
 #include "undo_stack.h"
 #include "spline_ui.h"
+#include "voxel_ui.h"
 #include "world_map_ui.h"
 
 struct sapp_event;
@@ -1191,6 +1192,16 @@ public:
     void worldmap_request_overlays();
     Entity worldmap_target();
     WorldMapUi worldMap_;
+    // Voxel panel (voxel_panel.cpp; View > Voxel): a *.voxel.json as a palette, layers, frames and one Y slice to paint on. Every edit is a
+    // voxel.* command run by voxel_run, which pushes ONE undo entry ({"$voxel": the command's `restore`}, applied by voxel.restore); the
+    // commands write the file, so the panel has no unsaved state. The viewport tools (107.4b) edit through voxel_run too.
+    void draw_voxel_panel();
+    bool open_voxel_document(const std::string& rel);  // *.voxel.json; false and a toast on failure
+    bool voxel_run(const char* command,
+                   const Json& args);  // runs a voxel.* command; its result is in voxel_.lastResult
+    void voxel_reload(bool force);
+    void voxel_apply_undo(const Json& entry, bool forward);
+    VoxelUi voxel_;
     // Foliage tool (foliage_tool.cpp; View > Foliage tool): add or erase the instances of the selected Foliage with the same brush. A
     // stroke is sent as a few foliage.paint pieces (rate-limited: each rewrites the whole instances file) and is ONE undo step
     // ([foliage.redo] / [foliage.undo]) pushed at the release.
@@ -1757,7 +1768,7 @@ public:
     bool showTable_ = false;
     bool showDialogue_ = false;
     bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showFoliageTool_ = false,
-         showTilemapTool_ = false, showSplineTool_ = false, showWorldMap_ = false;
+         showTilemapTool_ = false, showSplineTool_ = false, showWorldMap_ = false, showVoxel_ = false;
     bool showLevelGen_ = false;
     bool showDressup_ = false;
     DressupUi dressup_;

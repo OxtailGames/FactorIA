@@ -279,6 +279,10 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         with(toggle("World Map", showWorldMap_), "menu:worldmap",
              "Paint the elevation, the rainfall and a sculpt layer of a world map in a 2D view or on the terrain "
              "in the viewport; the terrain follows tile by tile; one stroke is one undo step"));
+    view.push_back(with(
+        toggle("Voxel", showVoxel_), "menu:voxel",
+        "Edit a voxel document (*.voxel.json): its palette, layers and frames, and one slice of cells to paint; one "
+        "stroke is one undo step. Double click a *.voxel.json in the Project panel to open it"));
     view.push_back(menu::separator());
     view.push_back(toggle("Show colliders", showColliders_));
     view.push_back(

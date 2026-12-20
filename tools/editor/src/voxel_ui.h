@@ -1,0 +1,51 @@
+// The state of the Voxel panel (voxel_panel.cpp; View > Voxel): the open document, what is picked in it and the stroke being drawn.
+// Lives inside the Editor; closing the project replaces it with a new one. The viewport tools (package 107.4b) read `doc`, `sel` and
+// `path` from here and send their edits through Editor::voxel_run, which gives them the undo entry and the reload.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "fa/core/json.h"
+#include "fa/scene/voxel_doc.h"
+#include "voxel_model.h"
+
+namespace fa::editor {
+
+struct VoxelUi {
+    std::string path;      // the project path typed in the Open field
+    std::string openPath;  // the document that is open ("" = none)
+    std::shared_ptr<const VoxelDoc> doc;  // what the file holds now (read again after every command and a few times a second)
+    std::string error;     // why the document did not open or load
+    std::string status;    // the last thing that happened (a toast says the same for errors)
+    std::string noUndoNote;  // set when the last edit said `restoreSkipped`: it cannot be undone
+    Json lastResult;         // the result of the last command voxel_run ran
+    VoxelSelection sel;
+    VoxelStroke stroke;
+    bool focused = false;
+    int lastPoll = 0;
+    // the slice view
+    float cellPx = 12.0f;
+    int strokeButton = -1;  // the mouse button of the stroke in progress (0 left, 1 right), -1 none
+    bool hasHover = false;
+    VoxelSliceHit hover{};
+    // the palette widgets keep their values while a drag is on (committed when the widget is released)
+    bool paletteEditing = false;
+    std::array<float, 4> editColor{0, 0, 0, 1};
+    VoxelMaterial editMaterial{};
+    // the layer and frame widgets
+    std::string renameBuf;
+    int renameLayer = -1;
+    float editDuration = 0.1f;
+    bool durationEditing = false;
+    // the slice cache: the neighbouring layers at the sliceY of the frame, rebuilt when one of these changes
+    std::vector<std::uint8_t> ghost;
+    std::uint64_t docVersion = 0;  // counts the documents loaded; the cache below belongs to one of them
+    std::uint64_t ghostVersion = ~std::uint64_t{0};
+    int ghostFrame = -1, ghostLayer = -1, ghostY = -1;
+};
+
+}  // namespace fa::editor
