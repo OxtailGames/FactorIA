@@ -153,7 +153,7 @@ as it is. `restore` is `null` on a `dryRun` and when nothing changed.
 
 - A cell edit returns the list of changed cells with their previous values (`cells`, with `layer` and `frame`).
 - An edit of more than 100 000 cells returns the **whole previous document** (`doc`) instead of the list.
-- `voxel.resize`, `voxel.from_model`, `voxel.create` with `overwrite` and `voxel.restore` itself return the whole previous document (`doc`). A
+- `voxel.resize`, `voxel.from_model`, `voxel.create` with `overwrite` return the whole previous document (`doc`). A
   command that creates a new file returns a restore that **deletes** it (`doc: null`).
 - An overwrite of a file that did not parse returns its raw text, `{text}` (a corrupt file is exactly what `overwrite` is for); over
   8 MiB the text is not kept and the result says so in `restoreSkipped`.
@@ -162,7 +162,7 @@ as it is. `restore` is `null` on a `dryRun` and when nothing changed.
   `removeFrame`.
 - A restore is the document written in the **canonical form**: when the old file was valid but written by hand or by another tool
   (other key order, other RLE splits, spaces), restoring brings back the same cells and settings, **not the same bytes**. A file the engine wrote
-  itself comes back byte for byte.
+  itself comes back byte for byte. (`voxel.restore` itself returns the restore of the payload kind it was given: see the last bullet.)
 - `voxel.restore` returns the restore of the restore, so an undo can be undone.
 
 ## Components

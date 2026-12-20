@@ -156,3 +156,51 @@ top-down or three-quarter game that turns with its entity and still looks solid.
 - **Cost and counts.** A stack of N slices is N quads (at most 256); `stats.sprites` counts the stack once. The slices are built on the
   thread that gathers, not as jobs. Its `entity.bounds()` and the editor's picking cover the base slice and the top one, measured in the
   entity's turned space (a box that turns with it, a little larger than the stack's outline when it turns).
+
+## Voxel volumes
+
+A `VoxelVolume` (M107) draws a grid of cubes, from a `*.voxel.json` document or from its own `voxels`, and a game can dig into it at run
+time (`voxel_volume_set`, `_box`, `_sphere`; the cells and the meshing are in `fa/scene/voxel_volume.h`). The renderer draws its chunks with
+the same pipeline as a `MeshRenderer`, so a volume is lit, shadowed (`castShadows`), culled, sorted and batched like any mesh, with nothing
+backend-specific in it.
+
+- **One mesh per chunk.** A volume is cut into 32 x 32 x 32 cell chunks; each chunk with triangles is one mesh at the entity's matrix (the
+  entity's transform moves, turns and scales the whole volume). A chunk is uploaded to the GPU the first time it is drawn and again only when
+  its mesh was replaced (`VoxelChunkMesh::version`): a dig re-uploads the chunks it changed, and the neighbours that read the changed cells
+  (one cell around for blocks, three for `smooth`), not the volume. A frame with no edit makes and uploads nothing. The meshes of an entity
+  that is destroyed, hidden or has no more cells are freed at the next frame. `Renderer::voxel_uploads()` counts the uploads and
+  `voxel_meshes()` the chunk meshes held.
+- **Colour and material.** Every cell is a palette index. The renderer makes three 16 x 16 pictures from the volume's palette, read at the
+  centre of a texel with a nearest filter (no mip, so no neighbour colour bleeds in): the base colour (palette colour, its alpha times one
+  minus the entry's `transparency`), roughness and metalness (the entry's `roughness` and `metalness`, in the glTF layout) and the emission
+  (the colour times the entry's `emissive`). They are made again only when the palette or a material changes. The baked ambient occlusion of
+  the corners is in the vertex colours. A volume has no lightmap and takes no part in baked or probe GI (`lightmapScale` 0, no GI contribution).
+- **Transparent colours.** A palette entry with `transparency` above 0 (or a colour alpha below 255) is drawn blended. Blending is decided per
+  mesh, so its triangles are taken out of the chunk into a second mesh of the same chunk that blends and does not cast a shadow; the opaque ones
+  stay in the first. A blended piece sorts by the distance from the camera to the middle of its own chunk, so two blended chunks of one volume
+  draw far one first like any two blended meshes (blended meshes are sorted whole, not per triangle: inside one chunk the order is the mesh's).
+- **Level of detail.** With `lodDistances` the mesher makes, in the same job as the chunk, one coarser mesh per distance (2 x 2 x 2 cells
+  merged into one, then 4 x 4 x 4...), and the renderer picks the level like `MeshRenderer.lods` does, from the distance of the camera to the volume's
+  box (the box of its cells in world space, 0 while the camera is inside it): every chunk of a volume has the same distance, so the whole
+  volume is at one level, one that stays the finest while you stand in a big volume, and two chunks never meet at different resolutions
+  (no seams, no cross-fade: the switch is hard). A level without triangles is drawn as the next finer one that has some. The price is on the edit
+  side: a chunk reads a margin of `2^n` cells around it (`3 * 2^n` for `smooth`, n = the number of distances), so a dig near a chunk border
+  re-meshes its neighbours too, and the coarse levels are uploaded only when a camera first reaches their distance. The chunks are not
+  members of the entity's `LodGroup`: a volume that is the child of a `LodGroup` gets only its last chunk linked, so do not put one there.
+- **Who updates the volume.** One owner meshes a volume: `voxel_volume_update` called by the simulation's fixed step (what a game with
+  dig scripts gets). A volume nobody calls it for is built by the renderer (and by the physics) with `voxel_volume_ensure_built`, which does
+  nothing while `voxel_volume_update` keeps being called for that volume, so a picture and a collider do not depend on the frame rate.
+  The Engine also calls it once per frame in the editor's edit mode (paused, no fixed step, where a command edits the volume), so that
+  an edit shows there; that is not simulation. A game paused with `game.pause` is not that case: an edit made while it is paused shows
+  from the next step on, whatever number of frames is drawn meanwhile. A volume the Engine updated is never built by the renderer
+  again, however many frames are drawn between two steps.
+  A driven volume none of whose chunks was adopted yet is built by the renderer too: the first update after a load only starts the
+  jobs and the next adopts them, so the first frame after a load (or a single capture frame) draws the volume instead of an empty one. That build takes up to
+  `kVoxelVolumeChunksPerUpdate` chunks of a big volume and waits for them; the rest appear over the next steps (or frames, while paused). After a big edit
+  `voxel_volume_update` waits for the jobs of the previous update on the main thread (docs in `voxel_volume.h`, "The adopt hitch").
+
+Collision is in the physics page: a volume with `collision` is a static triangle mesh made of the box cover of its chunks, one piece (with its
+own BVH) per chunk, with only the faces that show; a dig makes the pieces of the chunks it touched again and wakes the sleeping bodies near
+them, not the ones elsewhere on the volume. The cost is the boxes of the touched chunks: one radius-6 dig into a 256 x 64 x 256 volume (128 chunks, 0.25 m cells) took about 4 to 15 ms to mesh and make the colliders of the 1 to 4 chunks it touched (`-O1` debug build, Apple M-series; a first step, all 128 chunks, 217 ms). There is no cap on the number of chunks of a
+volume (a first build costs all of them, once); `kVoxelBoxCoverMaxBoxes` caps the boxes of one chunk. A `Terrain3D` with `collision` on the same
+entity takes the collider and the volume does not collide (a warning says it). Details: the `VoxelVolume` entry of `docs.components`.

@@ -875,6 +875,10 @@ public:
     bool foliage_loading() const;
     void wait_foliage_loaded();
     std::uint64_t foliage_loads() const;  // files read since the renderer was made
+    // VoxelVolume chunks (M107.3e): meshes uploaded to the GPU since the renderer was made (a chunk is uploaded when it is first drawn and
+    // again when its mesh was replaced, a coarser level when it is first drawn), and chunk meshes held (drawn or not).
+    std::uint64_t voxel_uploads() const;
+    std::size_t voxel_meshes() const;
 
     // Background loading (scene.preload, assets.preload, scene.load {async: true}; docs/PERFORMANCE.md, "Background
     // loading"). The renderer prepares the files it draws from off the main thread: an IoQueue item reads the file and a

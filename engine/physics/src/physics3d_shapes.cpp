@@ -160,14 +160,16 @@ Physics3D::Contact Physics3D::mesh_contact(const Body& mesh, const Body& other, 
         mhi = max(mhi, l);
     }
     auto world = [&](Vec3 v) { return mesh.center + frame_to_world(mesh.ax, v * mesh.gscale); };
-    d.query(mlo, mhi, [&](std::uint32_t tri) {
-        Core T;
-        T.kind = Core::Triangle;
-        T.a = world(d.tri_vertex(tri, 0));
-        T.b = world(d.tri_vertex(tri, 1));
-        T.c = world(d.tri_vertex(tri, 2));
-        const Contact c = tri_contact(T, X, margin);
-        if (c.hit && (!best.hit || c.depth > best.depth + 1e-7f)) best = c;
+    d.for_each_part([&](const ShapeData& part) {
+        part.query(mlo, mhi, [&](std::uint32_t tri) {
+            Core T;
+            T.kind = Core::Triangle;
+            T.a = world(part.tri_vertex(tri, 0));
+            T.b = world(part.tri_vertex(tri, 1));
+            T.c = world(part.tri_vertex(tri, 2));
+            const Contact c = tri_contact(T, X, margin);
+            if (c.hit && (!best.hit || c.depth > best.depth + 1e-7f)) best = c;
+        });
     });
     if (!best.hit || !manifold || (other.kind != Body::Kind::Box && other.kind != Body::Kind::Convex)) return best;
     // Candidate points: the box corners / hull vertices nearest the surface (lowest along the contact normal).

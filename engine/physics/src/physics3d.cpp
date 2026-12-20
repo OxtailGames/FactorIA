@@ -704,7 +704,8 @@ void Physics3D::sync(World& world) {
     std::unordered_set<std::uint64_t>& joinTargets = sc_.joinTargets;
     joinTargets.clear();
     std::vector<std::pair<std::uint64_t, HeightfieldEdit>> fieldEdits;  // heightfields edited since the last sync
-    const std::vector<Entity> ents = world.entities();                  // one list per sync (no in-place walk in order)
+    std::vector<std::pair<std::uint64_t, VoxelEdit>> voxelEdits;  // voxel volumes whose chunk colliders were made again
+    const std::vector<Entity> ents = world.entities();            // one list per sync (no in-place walk in order)
     for (Entity e : ents)
         if (const Joint3D* j = std::as_const(world).get<Joint3D>(e); j && !j->connected.is_null())
             joinTargets.insert(j->connected.bits());
@@ -720,13 +721,32 @@ void Physics3D::sync(World& world) {
         // terrain, not for every entity of the sync.
         std::optional<Collider3D> terrainCollider;
         const Terrain3D* terrain = nullptr;
-        if (!ownCollider)
+        VoxelVolume* voxels =
+            nullptr;  // M107.3e: a VoxelVolume with `collision` on is its own static mesh collider (voxel_collider.cpp)
+        if (!ownCollider) {
             if (const Terrain3D* t = std::as_const(world).get<Terrain3D>(e); t && t->collision) {
+                if (const VoxelVolume* v = std::as_const(world).get<VoxelVolume>(e); v && v->collision) {
+                    const auto [warned, first] = voxelTerrainWarned_.try_emplace(e.bits(), stamp);
+                    warned->second = stamp;  // still both components: the sweep below keeps the entry
+                    if (first)
+                        FA_WARN(
+                            "physics",
+                            "entity '{}' has a Terrain3D with collision on and a VoxelVolume with collision on. An "
+                            "entity has one automatic collider and the terrain's is used: the voxel volume does not "
+                            "collide. Put the VoxelVolume on its own entity, or turn collision off on one of them.",
+                            world.id_of(e));
+                }
                 terrain = t;
                 terrainCollider.emplace();
                 terrainCollider->shape = ColliderShape3D::Heightfield;
                 col = &*terrainCollider;
+            } else if (VoxelVolume* v = world.get<VoxelVolume>(e); v && v->collision) {
+                voxels = v;
+                terrainCollider.emplace();
+                terrainCollider->shape = ColliderShape3D::Mesh;
+                col = &*terrainCollider;
             }
+        }
         CharacterController3D* cc = world.get<CharacterController3D>(e);
         Joint3D* jt = world.get<Joint3D>(e);
         if ((!rb && !col && !cc) || world.pending_destroy(e)) continue;  // pending destroy: never seen -> swept below
@@ -780,7 +800,19 @@ void Physics3D::sync(World& world) {
         std::shared_ptr<const ShapeData> shapeData;
         if (col && !cc) {
             const bool isStatic = !rb || rb->type == BodyType::Static;
-            if (col->shape == ColliderShape3D::Mesh && !isStatic)
+            if (voxels && !isStatic)
+                problem = std::format(
+                    "entity '{}' has a VoxelVolume with collision on and a {} RigidBody3D. A voxel volume is static "
+                    "geometry (its collider is a triangle mesh, which a moving body cannot be). Set the RigidBody3D "
+                    "type to static, or remove the RigidBody3D.",
+                    world.id_of(e), rb->type == BodyType::Dynamic ? "dynamic" : "kinematic");
+            else if (voxels) {
+                VoxelEdit edit;
+                shapeData = voxel_shape(e, *voxels, stamp, problem, edit);
+                if (edit.changed && existed) voxelEdits.push_back({key, edit});
+                if (!shapeData && problem.empty())
+                    col = nullptr;  // nothing solid (yet): no collider, and no body of its own
+            } else if (col->shape == ColliderShape3D::Mesh && !isStatic)
                 problem = std::format(
                     "entity '{}' has a Collider3D with shape \"mesh\" on a {} RigidBody3D. Triangle meshes are only "
                     "for "
@@ -1022,6 +1054,11 @@ void Physics3D::sync(World& world) {
             wake(b);
         }
     }
+    for (auto it = voxelShapes_.begin();
+         it != voxelShapes_.end();)  // volumes that left the world or turned collision off
+        it = it->second.seen == stamp ? std::next(it) : voxelShapes_.erase(it);
+    for (auto it = voxelTerrainWarned_.begin(); it != voxelTerrainWarned_.end();)  // the entity lost one of the two
+        it = it->second == stamp ? std::next(it) : voxelTerrainWarned_.erase(it);
     // Sweep destroyed entities / removed components, keeping creation order. What rested on them is woken first.
     bool any = false;
     for (Body& b : bodies_)
@@ -1047,6 +1084,30 @@ void Physics3D::sync(World& world) {
     bp_sync_update();
     for (const auto& [key, edit] : fieldEdits)  // (the tree knows the new boxes now)
         if (auto it = index_.find(key); it != index_.end()) wake_near_edit(bodies_[it->second], edit);
+    for (const auto& [key, edit] : voxelEdits)
+        if (auto it = index_.find(key); it != index_.end()) wake_near_voxel_edit(bodies_[it->second], edit);
+}
+
+// A dig or a fill changes the ground in the chunks whose collider was made again: the sleeping bodies whose bounds meet the box of those
+// chunks wake (the cells of a chunk, in the volume's local space), and whatever fell asleep with them. The bodies elsewhere keep resting.
+void Physics3D::wake_near_voxel_edit(const Body& volume, const VoxelEdit& edit) {
+    if (!volume.hasShape || !edit.changed) return;
+    Aabb3 box{Vec3{1e30f}, Vec3{-1e30f}};
+    for (int i = 0; i < 8; ++i) {
+        const Vec3 corner{(i & 1) ? edit.hi.x : edit.lo.x, (i & 2) ? edit.hi.y : edit.lo.y,
+                          (i & 4) ? edit.hi.z : edit.lo.z};
+        const Vec3 w = volume.center + frame_to_world(volume.ax, corner * volume.gscale);
+        box.lo = min(box.lo, w);
+        box.hi = max(box.hi, w);
+    }
+    box = aabb_grow(box, 0.1f);  // a resting body hovers a hair above the surface; the contact margin reaches further
+    std::vector<std::uint32_t> near;
+    query_candidates(box, near);
+    for (const std::uint32_t k : near) {
+        Body& b = bodies_[k];
+        if (&b == &volume || !b.asleep || !b.enabled || !b.hasShape || !aabb_overlap(tight_box(b), box)) continue;
+        wake(b);
+    }
 }
 
 // An edit of a heightfield changes the ground under some bodies only: the sleeping bodies whose bounds meet the box of the
@@ -3029,7 +3090,18 @@ void Physics3D::debug_state(const World& world, Json& out) const {
                 default:
                     s["kind"] = b.kind == Body::Kind::Convex ? "convex" : "mesh";
                     s["mesh"] = b.meshName;
-                    s["triangles"] = b.data ? int(b.data->geometry->indices.size() / 3) : 0;
+                    int triangles = 0;
+                    if (b.data)
+                        b.data->for_each_part(
+                            [&](const ShapeData& part) { triangles += int(part.geometry->indices.size() / 3); });
+                    s["triangles"] = triangles;
+                    if (b.data &&
+                        !b.data->parts
+                             .empty()) {  // a VoxelVolume: its pieces and how many were built over the entry's life
+                        s["parts"] = int(b.data->parts.size());
+                        if (auto vs = voxelShapes_.find(b.e.bits()); vs != voxelShapes_.end())
+                            s["partBuilds"] = std::int64_t(vs->second.bvhBuilds);
+                    }
                     s["size"] = Json::array({b.half.x * 2, b.half.y * 2, b.half.z * 2});  // bounding box
                     s["rotation"] = Json::array({rot.x, rot.y, rot.z});
                     break;

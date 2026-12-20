@@ -972,6 +972,16 @@ void Assets::set_accel_input(bool on) {
         }
         pm.version = 0;
     }
+    for (auto& [id, set] : voxelSets_) {  // the meshes were made without accelBuildInput: made again when drawn
+        for (auto& [k, entry] : set.meshes) {
+            destroy_procedural(entry.pm);
+            if (entry.pm.asset) {
+                entry.pm.asset->parts.clear();
+                ++entry.pm.asset->geometryVersion;
+            }
+            entry.uploaded.reset();
+        }
+    }
 }
 
 void Assets::destroy_mesh(MeshAsset& m) {
@@ -1109,6 +1119,8 @@ void Assets::clear() {
     zeroUv1Vertices_ = 0;
     for (auto& [k, pm] : procedural_) destroy_procedural(pm);
     procedural_.clear();
+    for (auto& [id, set] : voxelSets_) destroy_voxel_set(set);
+    voxelSets_.clear();
     meshStore_ = nullptr;
     meshStoreSerial_ = 0;
     for (auto& [k, m] : materials_)
@@ -2170,6 +2182,7 @@ MeshAsset* Assets::sprite_quad(const TextureAsset* tex, const Rect& region, bool
 
 MeshAsset* Assets::mesh(const std::string& name) {
     if (MeshStore::is_id(name)) return procedural_mesh(name);
+    if (is_voxel_name(name)) return voxel_mesh(name);
     std::string key = name.empty() ? std::string("cube") : name;
     auto it = meshes_.find(key);
     if (it != meshes_.end()) {
@@ -2519,7 +2532,7 @@ MeshAsset* Assets::procedural_mesh(const std::string& id) {
         pm.asset->key = id;
     }
     if (pm.version != e->version || pm.asset->parts.empty()) {
-        upload_procedural(pm, *e);
+        upload_procedural(pm, e->data);
         pm.version = e->version;
     }
     // Textures are looked up on every use: a run-time texture can be destroyed and a file can be reloaded under the part.
@@ -2528,8 +2541,7 @@ MeshAsset* Assets::procedural_mesh(const std::string& id) {
     return pm.asset.get();
 }
 
-void Assets::upload_procedural(ProceduralMesh& pm, const MeshStore::Entry& e) {
-    const MeshData& d = e.data;
+void Assets::upload_procedural(ProceduralMesh& pm, const MeshData& d) {
     const std::size_t n = d.vertex_count();
     std::vector<MeshVertex> verts(n);
     for (std::size_t i = 0; i < n; ++i) {

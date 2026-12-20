@@ -25,9 +25,11 @@ struct MeshKey {
     bool collision = false;
     float voxelSize = kVoxelDefaultSize;
     Vec3 pivot{0, 0, 0};
+    int lodLevels = 0;  // coarser levels made per chunk (VoxelVolume::lodDistances, at most kVoxelVolumeMaxLods)
+    std::array<std::uint8_t, 256> part{};  // 1 = a palette entry that is drawn blended (VoxelChunkMesh::transparent)
     bool same(const MeshKey& o) const {
         return smooth == o.smooth && collision == o.collision && voxelSize == o.voxelSize && pivot.x == o.pivot.x &&
-               pivot.y == o.pivot.y && pivot.z == o.pivot.z;
+               pivot.y == o.pivot.y && pivot.z == o.pivot.z && lodLevels == o.lodLevels && part == o.part;
     }
 };
 
@@ -41,10 +43,13 @@ struct ChunkSlot {
     VoxelCoord size;
     bool smooth = false;
     bool collision = false;
+    int lodLevels = 0;
     // output
     bool finished = false;
     std::string error;
     std::shared_ptr<const MeshData> mesh;
+    std::shared_ptr<const MeshData> transparent;
+    std::vector<VoxelChunkMesh::Lod> lods;
     std::shared_ptr<const std::vector<VoxelBox>> boxes;
 };
 
@@ -53,6 +58,65 @@ struct Batch {
     std::vector<std::shared_ptr<ChunkSlot>> slots;  // in chunk order
     std::vector<jobs::Handle> handles;
 };
+
+// The triangles of `m` whose part is `wantPart`, with the vertices they use (in order of first use); empty when none.
+ModelMesh pick_part(const ModelMesh& m, std::uint32_t wantPart) {
+    ModelMesh out;
+    std::vector<std::uint32_t> remap(m.positions.size(), 0xFFFFFFFFu);
+    const bool colors = !m.colors.empty();
+    for (std::size_t t = 0; t < m.triangle_count(); ++t) {
+        const std::uint32_t part = t < m.triParts.size() ? m.triParts[t] : 0;
+        if (part != wantPart) continue;
+        for (int k = 0; k < 3; ++k) {
+            const std::uint32_t v = m.indices[t * 3 + std::size_t(k)];
+            if (remap[v] == 0xFFFFFFFFu) {
+                remap[v] = std::uint32_t(out.positions.size());
+                out.positions.push_back(m.positions[v]);
+                out.normals.push_back(m.normals[v]);
+                out.uvs.push_back(m.uvs[v]);
+                if (colors) out.colors.push_back(m.colors[v]);
+            }
+            out.indices.push_back(remap[v]);
+        }
+        out.triParts.push_back(0);
+    }
+    return out;
+}
+
+// A ModelMesh as the shared MeshData a chunk entry holds; null for an empty mesh. Returns false and sets `error` on a failure.
+bool to_mesh_data(const ModelMesh& m, std::shared_ptr<const MeshData>& out, std::string& error) {
+    out.reset();
+    if (m.empty()) return true;
+    MeshInput in;
+    in.positions.reserve(m.positions.size() * 3);
+    in.normals.reserve(m.normals.size() * 3);
+    in.uvs.reserve(m.uvs.size() * 2);
+    in.colors.reserve(m.colors.size() * 4);
+    for (const Vec3& p : m.positions) in.positions.insert(in.positions.end(), {p.x, p.y, p.z});
+    for (const Vec3& n : m.normals) in.normals.insert(in.normals.end(), {n.x, n.y, n.z});
+    for (const Vec2& t : m.uvs) in.uvs.insert(in.uvs.end(), {t.x, t.y});
+    for (const Vec4& c : m.colors) in.colors.insert(in.colors.end(), {c.x, c.y, c.z, c.w});
+    in.indices = m.indices;
+    in.hasIndices = true;
+    Result<MeshData> md = build_mesh_data(in);
+    if (!md.ok()) {
+        error = md.error().to_string();
+        return false;
+    }
+    out = std::make_shared<const MeshData>(std::move(md.value()));
+    return true;
+}
+
+// Splits `m` into the opaque and the blended triangles (part 0 and 1 of VoxelMeshOptions::partOf) and makes both meshes.
+bool make_pair(const ModelMesh& m, std::shared_ptr<const MeshData>& opaque, std::shared_ptr<const MeshData>& blended,
+               std::string& error) {
+    const bool anyBlended = std::find(m.triParts.begin(), m.triParts.end(), 1u) != m.triParts.end();
+    if (!anyBlended) {
+        blended.reset();
+        return to_mesh_data(m, opaque, error);
+    }
+    return to_mesh_data(pick_part(m, 0), opaque, error) && to_mesh_data(pick_part(m, 1), blended, error);
+}
 
 void run_chunk(ChunkSlot& s) {
     try {
@@ -63,26 +127,38 @@ void run_chunk(ChunkSlot& s) {
             s.finished = true;
             return;
         }
-        const ModelMesh& m = r.value();
-        if (!m.empty()) {
-            MeshInput in;
-            in.positions.reserve(m.positions.size() * 3);
-            in.normals.reserve(m.normals.size() * 3);
-            in.uvs.reserve(m.uvs.size() * 2);
-            in.colors.reserve(m.colors.size() * 4);
-            for (const Vec3& p : m.positions) in.positions.insert(in.positions.end(), {p.x, p.y, p.z});
-            for (const Vec3& n : m.normals) in.normals.insert(in.normals.end(), {n.x, n.y, n.z});
-            for (const Vec2& t : m.uvs) in.uvs.insert(in.uvs.end(), {t.x, t.y});
-            for (const Vec4& c : m.colors) in.colors.insert(in.colors.end(), {c.x, c.y, c.z, c.w});
-            in.indices = m.indices;
-            in.hasIndices = true;
-            Result<MeshData> md = build_mesh_data(in);
-            if (!md.ok()) {
-                s.error = md.error().to_string();
+        if (!make_pair(r.value(), s.mesh, s.transparent, s.error)) {
+            s.finished = true;
+            return;
+        }
+        // The coarser levels: the window downsampled by 2^n, meshed with chunks 32 / 2^n cells wide (the same space as the chunk).
+        for (int level = 1; level <= s.lodLevels; ++level) {
+            const int f = 1 << level;
+            Result<VoxelGrid> down = voxel_downsample(s.window, f);
+            if (!down.ok()) {
+                s.error = down.error().to_string();
                 s.finished = true;
                 return;
             }
-            s.mesh = std::make_shared<const MeshData>(std::move(md.value()));
+            VoxelMeshOptions o = s.options;
+            o.voxelSize = s.options.voxelSize * float(f);
+            o.origin = s.options.origin * (1.0f / float(f));
+            o.cellOffset = {s.lo.x / f, s.lo.y / f, s.lo.z / f};
+            o.fullSize = {(s.size.x + f - 1) / f, (s.size.y + f - 1) / f, (s.size.z + f - 1) / f};
+            o.chunkCells = kVoxelChunk / f;
+            Result<ModelMesh> lr = s.smooth ? voxel_mesh_smooth_chunk(down.value(), s.chunk.x, s.chunk.y, s.chunk.z, o)
+                                            : voxel_mesh_chunk(down.value(), s.chunk.x, s.chunk.y, s.chunk.z, o);
+            if (!lr.ok()) {
+                s.error = lr.error().to_string();
+                s.finished = true;
+                return;
+            }
+            VoxelChunkMesh::Lod lod;
+            if (!make_pair(lr.value(), lod.mesh, lod.transparent, s.error)) {
+                s.finished = true;
+                return;
+            }
+            s.lods.push_back(std::move(lod));
         }
         if (s.collision) {
             const VoxelBox region{
@@ -107,6 +183,8 @@ void run_chunk(ChunkSlot& s) {
     } catch (const std::exception& e) {
         s.error = std::string("the meshing job failed: ") + e.what();
         s.mesh.reset();
+        s.transparent.reset();
+        s.lods.clear();
         s.boxes.reset();
     }
     s.finished = true;
@@ -142,10 +220,21 @@ struct VoxelRuntime {
     std::uint32_t epoch = 1;
     std::shared_ptr<Batch> batch;
     std::string sourceError;
+    // voxel_volume_update was called: the Engine owns this volume's updates for good (every fixed step, and every frame it does not
+    // step) and voxel_volume_ensure_built stays out, so what the volume shows and collides with never depends on the frame rate.
+    bool driven = false;
+    // The epoch whose first chunk results were adopted (0 = none yet). The first update after a load only STARTS the jobs and the
+    // next one adopts them, so until this equals `epoch` the passive users build the volume even when it is driven: the first
+    // frame after a load (or a single capture frame) shows it.
+    std::uint32_t builtEpoch = 0;
 
     std::size_t chunk_count() const { return meshes.size(); }
-    int border_above() const { return key.smooth ? kVoxelVolumeSmoothing + 2 : 1; }
-    int border_below() const { return key.smooth ? kVoxelVolumeSmoothing + 1 : 1; }
+    // The cells a chunk's meshes read around it. The coarser levels read one of their own cells (2^level of ours) around the chunk
+    // for blocks, 3 for the smooth mesh, so the margin grows with the number of levels (a multiple of 2^levels: the downsampled
+    // windows stay aligned).
+    int lod_margin() const { return key.lodLevels > 0 ? (key.smooth ? 3 : 1) * (1 << key.lodLevels) : 0; }
+    int border_above() const { return std::max(key.smooth ? kVoxelVolumeSmoothing + 2 : 1, lod_margin()); }
+    int border_below() const { return std::max(key.smooth ? kVoxelVolumeSmoothing + 1 : 1, lod_margin()); }
 };
 
 VoxelRuntimeSlot::VoxelRuntimeSlot() = default;
@@ -307,6 +396,14 @@ void sync(VoxelVolume& vol, VoxelRuntime& rt) {
     key.collision = vol.collision;
     key.voxelSize = effective_voxel_size(vol, rt);
     key.pivot = rt.doc ? rt.doc->pivot : Vec3{0, 0, 0};
+    key.lodLevels = int(std::min(vol.lodDistances.size(), kVoxelVolumeMaxLods));
+    {
+        const VoxelPalette& palette = rt.doc ? rt.doc->palette : voxel_default_palette();
+        for (std::size_t i = 0; i < 256; ++i) {
+            const bool blended = palette[i].a < 255 || (rt.doc && rt.doc->materials[i].transparency > 0.0f);
+            key.part[i] = blended ? 1 : 0;
+        }
+    }
     if (!rt.haveKey || !key.same(rt.key)) {
         const bool first = !rt.haveKey;
         rt.key = key;
@@ -353,17 +450,20 @@ int adopt(VoxelRuntime& rt) {
                 waited.ok() ? "the meshing job did not run" : "the meshing job failed: " + waited.error().to_string();
         rt.chunkErrors[std::size_t(s->index)] = error;
         m.mesh = error.empty() ? s->mesh : nullptr;
+        m.transparent = error.empty() ? s->transparent : nullptr;
+        m.lods = error.empty() ? std::move(s->lods) : std::vector<VoxelChunkMesh::Lod>{};
         m.boxes = error.empty() ? s->boxes : nullptr;
         ++m.version;
         ++adopted;
     }
+    if (adopted > 0) rt.builtEpoch = rt.epoch;
     return adopted;
 }
 
 int submit(VoxelVolume& vol, VoxelRuntime& rt, int maxChunks) {
     if (!has_cells(rt)) return 0;
     const std::uint8_t* cells = cells_of(vol, rt);
-    const int margin = rt.border_above();
+    const int margin = std::max(rt.border_above(), rt.border_below());
     const int smoothing = rt.key.smooth ? kVoxelVolumeSmoothing : 0;
     int budget = maxChunks <= 0 ? std::numeric_limits<int>::max() : maxChunks;
     auto batch = std::make_shared<Batch>();
@@ -378,6 +478,7 @@ int submit(VoxelVolume& vol, VoxelRuntime& rt, int maxChunks) {
         slot->size = rt.size;
         slot->smooth = rt.key.smooth;
         slot->collision = rt.key.collision;
+        slot->lodLevels = rt.key.lodLevels;
         const int c[3] = {slot->chunk.x, slot->chunk.y, slot->chunk.z};
         const int full[3] = {rt.size.x, rt.size.y, rt.size.z};
         int lo[3], hi[3];
@@ -401,6 +502,7 @@ int submit(VoxelVolume& vol, VoxelRuntime& rt, int maxChunks) {
         slot->options.smoothing = smoothing;
         slot->options.cellOffset = slot->lo;
         slot->options.fullSize = rt.size;
+        slot->options.partOf = rt.key.part;
         batch->handles.push_back(jobs::submit("scene.voxel_mesh", [slot]() { run_chunk(*slot); }));
         batch->slots.push_back(std::move(slot));
     }
@@ -455,7 +557,9 @@ const VoxelPalette& voxel_default_palette() {
     return palette;
 }
 
-VoxelUpdateResult voxel_volume_update(VoxelVolume& volume, const VoxelUpdateOptions& options) {
+namespace {
+
+VoxelUpdateResult update_volume(VoxelVolume& volume, const VoxelUpdateOptions& options) {
     VoxelRuntime& rt = runtime_of(volume);
     VoxelUpdateResult out;
     const std::uint32_t epochBefore = rt.epoch;
@@ -469,6 +573,28 @@ VoxelUpdateResult voxel_volume_update(VoxelVolume& volume, const VoxelUpdateOpti
     out.changed = out.adopted > 0 || rt.epoch != epochBefore || rt.chunk_count() != chunksBefore;
     out.error = first_error(rt);
     return out;
+}
+
+}  // namespace
+
+VoxelUpdateResult voxel_volume_update(VoxelVolume& volume, const VoxelUpdateOptions& options) {
+    VoxelRuntime& rt = runtime_of(volume);
+    rt.driven = true;
+    return update_volume(volume, options);
+}
+
+bool voxel_volume_ensure_built(VoxelVolume& volume) {
+    VoxelRuntime& rt = runtime_of(volume);
+    if (rt.driven && rt.builtEpoch == rt.epoch) return false;
+    VoxelUpdateOptions o;
+    o.wait = true;
+    update_volume(volume, o);
+    return true;
+}
+
+bool voxel_volume_transparent(const VoxelVolume& volume, std::uint8_t index) {
+    const VoxelRuntime* rt = runtime_of(volume);
+    return rt && rt->haveKey && rt->key.part[index] != 0;
 }
 
 VoxelUpdateResult voxel_volume_build_all(VoxelVolume& volume) {
@@ -510,6 +636,18 @@ VoxelVolumeInfo voxel_volume_info(const VoxelVolume& volume) {
     info.epoch = rt->epoch;
     info.error = first_error(*rt);
     return info;
+}
+
+VoxelCellView voxel_volume_cells(const VoxelVolume& volume) {
+    VoxelCellView view;
+    const VoxelRuntime* rt = runtime_of(volume);
+    if (!rt || !has_cells(*rt)) return view;
+    const std::size_t want = cell_count(rt->size);
+    const std::size_t have = !volume.voxels.empty() ? volume.voxels.size() : rt->shown.cells.size();
+    if (have != want) return view;
+    view.cells = cells_of(volume, *rt);
+    view.size = rt->size;
+    return view;
 }
 
 const VoxelPalette& voxel_volume_palette(const VoxelVolume& volume) {

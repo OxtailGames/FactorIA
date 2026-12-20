@@ -76,22 +76,21 @@ public:
         }
         std::sort(order.begin(), order.end());
         std::vector<std::size_t> keep;  // sequence of the first write of every cell that really changed
-        Changes merged = out_;
         for (std::size_t i = 0; i < order.size();) {
             std::size_t j = i;
             while (j + 1 < order.size() && order[j + 1].first == order[i].first) ++j;
             const std::size_t first = order[i].second, last = order[j].second;
             if (out_[first].before != out_[last].after) {
-                merged[first].after = out_[last].after;
+                out_[first].after = out_[last].after;  // folded in place: no second copy of the log
                 keep.push_back(first);
             }
             i = j + 1;
         }
         std::sort(keep.begin(), keep.end());
-        Changes result;
-        result.reserve(keep.size());
-        for (std::size_t k : keep) result.push_back(merged[k]);
-        return result;
+        for (std::size_t i = 0; i < keep.size(); ++i)
+            out_[i] = out_[keep[i]];  // keep[i] >= i: never overwrites a pending entry
+        out_.resize(keep.size());
+        return std::move(out_);
     }
 
 private:

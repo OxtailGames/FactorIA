@@ -37,7 +37,7 @@ std::string normalized(const std::string& rel) {
 
 std::string stem_of(const std::string& rel) {
     const std::string n = normalized(rel);
-    if (ends_with(n, kVoxelDocSuffix)) return n.substr(0, n.size() - std::strlen(kVoxelDocSuffix));
+    if (ends_with(to_lower(n), kVoxelDocSuffix)) return n.substr(0, n.size() - std::strlen(kVoxelDocSuffix));
     const auto dot = n.rfind('.');
     return dot == std::string::npos ? n : n.substr(0, dot);
 }
@@ -368,7 +368,7 @@ VoxelBakeStatus voxel_bake_status(const std::string& projectDir, const std::stri
 Result<VoxelBakeResult> bake_voxel_document(const std::string& projectDir, const std::string& relIn,
                                             const VoxelBakeOptions& given) {
     const std::string rel = normalized(relIn);
-    if (!ends_with(rel, kVoxelDocSuffix))
+    if (!ends_with(to_lower(rel), kVoxelDocSuffix))
         return make_error("'" + rel + "' is not a voxel document (its name must end in " + kVoxelDocSuffix + ").",
                           std::string("Name it like \"") + kExample + "\".");
     auto loaded = load_doc(projectDir, rel);
@@ -742,7 +742,7 @@ Json voxel_bake_command(const std::string& projectDir, const Json& a) {
         bad("/path", "is required: the voxel document to bake.",
             std::string("Example: {\"path\":\"") + kExample + "\"}.");
     const std::string rel = normalized(a["path"].get<std::string>());
-    if (!ends_with(rel, kVoxelDocSuffix))
+    if (!ends_with(to_lower(rel), kVoxelDocSuffix))
         bad("/path", "'" + rel + "' is not a voxel document (its name must end in " + kVoxelDocSuffix + ").",
             std::string("Example: \"") + kExample + "\".");
     std::error_code ec;

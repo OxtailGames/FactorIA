@@ -1516,7 +1516,7 @@ Voxelise a glTF model into a new voxel document, with its colours.
 
 Capabilities: read, state
 
-Reads a .glb or .gltf (vertex colours, material colours and base textures), fills the cells its triangles touch and, with `solid`, its inside; colours are reduced to at most `maxColors` palette entries. Pass exactly one of `resolution` (cells along the longest side) and `voxelSize` (a cell in the model's units). The document gets one layer and one frame and its pivot at the middle of the base. Refuses to replace a file unless `overwrite`. Result: {path, model, size, voxelSize, changed (filled cells), triangles, colorsUsed, written, dryRun, restore}. Example: voxel.from_model {"path":"assets/voxels/crate.voxel.json","model":"assets/models/crate.glb","resolution":32}
+Reads a .glb or .gltf (vertex colours, material colours and base textures), fills the cells its triangles touch and, with `solid`, its inside; colours are reduced to at most `maxColors` palette entries. Pass exactly one of `resolution` (cells along the longest side) and `voxelSize` (a cell in the model's units). The document gets one layer and one frame and its pivot at the middle of the base. Refuses to replace a file unless `overwrite`. Result: {path, model, size, voxelSize, changed (filled cells), triangles, colorsUsed, written, dryRun, restore, warnings (optional: textures that did not load, whose cells take the material's base colour)}. Example: voxel.from_model {"path":"assets/voxels/crate.voxel.json","model":"assets/models/crate.glb","resolution":32}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1663,7 +1663,7 @@ Put back a voxel document edit: run the `restore` another voxel command returned
 
 Capabilities: read, state
 
-Pass exactly one of: `doc` (the whole document to write; null deletes the file), `text` (the raw bytes of the file, kept when an overwrite replaced a file that did not parse), `cells` ([[x, y, z, color], ...] with `layer` and `frame`), `colors` / `materials` (palette entries as voxel.set_palette takes them), `removeLayer` or `removeFrame` (an index). The file is written in its canonical form. Result: {path, changed, written, dryRun, restore} where `restore` undoes this restore. Example: voxel.restore {"path":"assets/voxels/tree.voxel.json","cells":[[3,0,2,0]]}
+Pass exactly one of: `doc` (the whole document to write; null deletes the file), `text` (the raw bytes of the file, kept when an overwrite replaced a file that did not parse), `cells` ([[x, y, z, color], ...] with `layer` and `frame`), `colors` / `materials` (palette entries as voxel.set_palette takes them), `removeLayer` or `removeFrame` (an index). The file is written in its canonical form: a hand-written file comes back with the same cells and settings, re-serialized, not byte for byte. Result: {path, changed, written, dryRun, restore} where `restore` undoes this restore. Example: voxel.restore {"path":"assets/voxels/tree.voxel.json","cells":[[3,0,2,0]]}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

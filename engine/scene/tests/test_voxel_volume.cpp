@@ -757,6 +757,38 @@ TEST_CASE("voxel volume: the default palette is the same everywhere and has no r
     CHECK(p[16] == VoxelColor{255, 0, 0, 255});  // the first hue at full saturation and value
 }
 
+TEST_CASE("voxel volume: a driven volume stays the owner's, however many passive reads come between two updates") {
+    for (const int reads : {0, 3, 500}) {
+        CAPTURE(reads);
+        VoxelVolume v = own_volume(false);
+        CHECK(voxel_volume_ensure_built(v));  // nobody drives it: meshed at once
+        voxel_volume_update(v, {true, 0});    // the Engine takes over
+        REQUIRE(voxel_volume_set(v, {5, 5, 5}, 0).value() == 1);
+        const std::vector<std::uint32_t> before = versions(v);
+        for (int i = 0; i < reads; ++i) CHECK_FALSE(voxel_volume_ensure_built(v));  // frames drawn since the last step
+        CHECK(versions(v) == before);  // the edit waits for the owner's update, at any frame rate
+        voxel_volume_update(v);
+        voxel_volume_update(v);
+        CHECK(versions(v) != before);
+    }
+}
+
+TEST_CASE("voxel volume: the cell view reads the cells the chunks were made for") {
+    VoxelVolume v = own_volume(false);
+    CHECK(voxel_volume_cells(v).cells == nullptr);  // before the first update
+    voxel_volume_build_all(v);
+    const VoxelCellView view = voxel_volume_cells(v);
+    REQUIRE(view.cells != nullptr);
+    CHECK(view.size == VoxelCoord{70, 40, 36});
+    for (const VoxelCoord c :
+         {VoxelCoord{0, 0, 0}, VoxelCoord{10, 3, 20}, VoxelCoord{69, 39, 35}, VoxelCoord{33, 20, 7}})
+        CHECK(view.solid(c.x, c.y, c.z) == (voxel_volume_get(v, c) != 0));
+    CHECK_FALSE(view.solid(-1, 0, 0));
+    CHECK_FALSE(view.solid(70, 0, 0));
+    CHECK_FALSE(view.solid(0, 40, 0));
+    CHECK_FALSE(view.solid(0, 0, 36));
+}
+
 TEST_CASE("voxel volume: a sphere centred near the end of the int range changes nothing and does not overflow") {
     VoxelVolume v = own_volume(false);
     const int big = std::numeric_limits<int>::max();
@@ -793,4 +825,26 @@ TEST_CASE("voxel volume: a side outside 0..1024 is a problem with its own pointe
     CHECK(pointers.count("/sizeX") == 1);
     CHECK(pointers.count("/sizeY") == 1);
     CHECK(pointers.count("/sizeZ") == 0);
+}
+
+TEST_CASE("voxel volume: after a load and ONE update of the simulation, the passive users still get the chunks built") {
+    VoxelVolume v = own_volume(false);
+    // The engine's fixed step calls voxel_volume_update with the default options: it only STARTS the jobs of a new volume.
+    const VoxelUpdateResult first = voxel_volume_update(v);
+    CHECK(first.submitted > 0);
+    CHECK(first.adopted == 0);
+    for (const VoxelChunkMesh& c : voxel_volume_chunks(v)) CHECK(c.version == 0);
+    // The frame drawn before the second step (or the only one, a capture) builds it, although the volume is driven.
+    CHECK(voxel_volume_ensure_built(v));
+    int built = 0;
+    for (const VoxelChunkMesh& c : voxel_volume_chunks(v)) built += c.version > 0 ? 1 : 0;
+    CHECK(built > 0);
+    // From then on the owner is left alone again: an edit waits for its next update.
+    const std::vector<std::uint32_t> before = versions(v);
+    REQUIRE(voxel_volume_set(v, {5, 5, 5}, 0).value() == 1);
+    CHECK_FALSE(voxel_volume_ensure_built(v));
+    CHECK(versions(v) == before);
+    voxel_volume_update(v);
+    voxel_volume_update(v);
+    CHECK(versions(v) != before);
 }

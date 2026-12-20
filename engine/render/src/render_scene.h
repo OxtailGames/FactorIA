@@ -4,6 +4,7 @@
 // (Renderer::Impl::gather_meshes). docs/design/ARCHITECTURE_RENDERING.md, "Rendering".
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <deque>
@@ -15,6 +16,7 @@
 #include "fa/scene/world.h"
 #include "fa/render/billboard.h"
 #include "mesh_batch.h"
+#include "renderer_voxel.h"
 
 namespace fa::render {
 
@@ -170,7 +172,26 @@ struct SceneMesh {
     bool billboard = false;
     BillboardDraw bb;
     Mat4 entityModel;  // World::drawn_matrix of the entity (a Billboard's `model` is already placed)
+    // A piece of a VoxelVolume chunk (M107.3e), where `model` is the matrix of the whole volume. voxelDist: the sort distance of the piece is
+    // the one to voxelCentre (the middle of the chunk, in the volume's local space), not to the entity's origin, so two blended chunks of one
+    // volume sort apart. The LOD level is picked by the distance to the volume's box voxelMin..voxelMax (local space; 0 inside it).
+    bool voxelDist = false;
+    Vec3 voxelCentre{0, 0, 0}, voxelMin{0, 0, 0}, voxelMax{0, 0, 0};
 };
+
+// The distance from `cam` to the world box of the local box lo..hi placed by `model` (0 when `cam` is inside it): the box is the one that
+// bounds its 8 corners, so a turned volume is measured to a box a little larger than itself.
+inline float voxel_box_distance(const Mat4& model, Vec3 lo, Vec3 hi, Vec3 cam) {
+    Vec3 wlo{3.0e38f, 3.0e38f, 3.0e38f}, whi{-3.0e38f, -3.0e38f, -3.0e38f};
+    for (int i = 0; i < 8; ++i) {
+        const Vec3 w = model.transform_point(Vec3{(i & 1) ? hi.x : lo.x, (i & 2) ? hi.y : lo.y, (i & 4) ? hi.z : lo.z});
+        wlo = Vec3{std::min(wlo.x, w.x), std::min(wlo.y, w.y), std::min(wlo.z, w.z)};
+        whi = Vec3{std::max(whi.x, w.x), std::max(whi.y, w.y), std::max(whi.z, w.z)};
+    }
+    const Vec3 d{std::max({wlo.x - cam.x, 0.0f, cam.x - whi.x}), std::max({wlo.y - cam.y, 0.0f, cam.y - whi.y}),
+                 std::max({wlo.z - cam.z, 0.0f, cam.z - whi.z})};
+    return length(d);
+}
 
 // A LodGroup of the scene (M75.1) with the sphere that bounds the meshes of its whole subtree, in world space.
 struct SceneLodGroup {
@@ -186,6 +207,9 @@ struct SceneLodGroup {
 
 class RenderScene {
 public:
+    // Forgets what the scene kept of the VoxelVolumes (the chunk versions the meshes in Assets were made from): called when Assets drops
+    // every mesh (Renderer::clear_asset_cache), so the next frame puts them in again.
+    void forget_voxels() { voxelCache_.clear(); }
     // Gathers every MeshRenderer that is active (and, with `scopeRoot`, inside that subtree: Renderer::capture_world), with
     // the asset lookups on this thread and the matrices, flashes, boxes and hashes as jobs ("render.mesh_matrices",
     // "render.mesh_cull"). The order is the world's own, whatever the job threads. `wantTargets` also lists, per mesh, the
@@ -247,6 +271,10 @@ private:
     std::deque<MeshRenderer>
         hlodRenderers_;  // the MeshRenderers of the proxy meshes (SceneMesh::mr points here); pointers stay good
     std::deque<MeshRenderer> billboardRenderers_;  // the same for the sprites of the Billboards (SceneMesh::billboard)
+    // The chunks of the VoxelVolumes (M107.3e): entity bits -> the MeshRenderers its chunks are drawn with (SceneMesh::mr points into them),
+    // kept between frames; an entity no whole-world build found is dropped (voxelBuild_ counts those builds).
+    std::unordered_map<std::uint64_t, VoxelEntityCache> voxelCache_;
+    std::uint64_t voxelBuild_ = 0;
     bool anyLods_ = false;
     std::unordered_set<std::string>
         hlodChecked_;  // the .glb/.gltf proxy paths looked for on disk since the last asset reload
@@ -254,6 +282,7 @@ private:
     std::uint64_t hlodChecks_ = 0;
     void add_hlod_proxies(World& world, Assets& assets, Entity scopeRoot);
     void add_billboards(World& world, Assets& assets, Entity scopeRoot);
+    void add_voxel_volumes(World& world, Assets& assets, Entity scopeRoot);
     void build_lod_groups(World& world, Entity scopeRoot);
     Entity scope_;
     bool built_ = false;
