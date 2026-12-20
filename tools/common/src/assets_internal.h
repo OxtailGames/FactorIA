@@ -169,7 +169,8 @@ void register_reference_brief_command(
     const std::string& projectDir);  // style.reference_brief (style_reference_brief.cpp)
 void register_bake_sheet_command(CommandRegistry& registry, const std::string& projectDir);  // assets.bake_sheet
 void register_bake_directions_command(CommandRegistry& registry,
-                                      const std::string& projectDir);  // assets.bake_directions
+                                      const std::string& projectDir);                        // assets.bake_directions
+void register_bake_stack_command(CommandRegistry& registry, const std::string& projectDir);  // assets.bake_stack
 void register_contact_sheet_command(CommandRegistry& registry, const std::string& projectDir);  // assets.contact_sheet
 void register_review_commands(CommandRegistry& registry,
                               const std::string& projectDir);  // review.sheet, review.pick, review.list, review.info
@@ -405,10 +406,11 @@ inline constexpr const char* kPngRecipeKey = "factoria.recipe";
 // Every maker of a picture writes the chunk. assets.regenerate runs a recipe taken from a picture only for the makers whose
 // written files can be listed from the arguments alone (kPngRecipeMakers): a copied picture is not trusted to pick the command,
 // nor the files it overwrites.
-inline constexpr std::array<std::string_view, 12> kPngRecipeMakers = {
+inline constexpr std::array<std::string_view, 13> kPngRecipeMakers = {
     "assets.bake_sheet",      "assets.slice_sheet",      "assets.pack_atlas", "assets.animate_svg",
     "assets.rasterize_svg",   "assets.generate_texture", "assets.draw_icon",  "image.bake",
-    "assets.bake_directions", "image.tileset.extract",   "sprite.generate",   "kit.compose"};
+    "assets.bake_directions", "image.tileset.extract",   "sprite.generate",   "kit.compose",
+    "assets.bake_stack"};
 // Writers of the chunk whose recipe is shown by assets.inspect but never run from a picture: their output names (every
 // store/capsules/** file, a rig's prefab and parts) are not fixed by the arguments of one picture.
 inline constexpr std::array<std::string_view, 2> kPngRecipeShownOnly = {"assets.draw_capsules", "vector.to_rig"};
@@ -448,6 +450,9 @@ AtlasPaths atlas_paths(const std::string& outArg, const std::string& tableArg);
 // the sheet of each variant (`out`, or <out>_<variant>.png) and, with `prefab`, its prefab. Throws CommandError like the command when
 // the arguments are not valid.
 std::vector<std::pair<std::string, std::string>> directions_files_written(const Json& args);
+// assets.bake_stack (assets_bake_stack.cpp): the sheet, the normal sheet (`normals`) and the prefab (`prefab`) the arguments write, as
+// {JSON pointer into the arguments, project path}. Throws CommandError like the command when the arguments are not valid.
+std::vector<std::pair<std::string, std::string>> stack_files_written(const Json& args);
 // image.tileset.extract (image_tile_commands.cpp): the picture it cuts, the sheet it writes and the tilemap file (empty without one),
 // with the command's defaults; throws CommandError for a path that is not valid.
 struct ExtractPaths {

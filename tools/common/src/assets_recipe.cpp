@@ -339,6 +339,10 @@ PngRecipeKeys png_recipe_keys(std::string_view command) {
         return {{"model", "out", "directions", "angle", "projection", "clips", "fps", "size", "pixelSize", "palette",
                  "knobs", "variants", "prefab", "overwrite", "ai", "author", "license"},
                 {}};
+    if (command == "assets.bake_stack")
+        return {{"voxel", "model", "slices", "columns", "cellSize", "frame", "normals", "out", "prefab",
+                 "pixelsPerUnit", "dryRun", "overwrite", "ai", "author", "license"},
+                {}};
     if (command == "image.tileset.extract")
         return {{"image", "tileSize", "offset", "flips", "rotations", "tolerance", "crop", "columns", "out", "tilemap",
                  "overwrite"},
@@ -465,6 +469,11 @@ std::vector<Written> files_written(const std::string& projectDir, const std::str
     if (command == "assets.bake_directions") {
         std::vector<Written> out;
         for (auto& [pointer, path] : directions_files_written(args)) out.push_back({"/args" + pointer, path});
+        return out;
+    }
+    if (command == "assets.bake_stack") {
+        std::vector<Written> out;
+        for (auto& [pointer, path] : stack_files_written(args)) out.push_back({"/args" + pointer, path});
         return out;
     }
     if (command == "image.tileset.extract") {

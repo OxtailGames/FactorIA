@@ -12,6 +12,7 @@
 #include "asset_test_helpers.h"
 #include "rig2d_internal.h"
 #include "audio_test_wav.h"
+#include "fa/scene/voxel_doc.h"
 #include "fa/tooling/audio_analysis.h"
 #include "fa/tooling/validate.h"
 #include "fa_test_paths.h"
@@ -151,6 +152,14 @@ TEST_CASE("every recipe command writes an assets.json that passes schemas/assets
     run(p, "assets.rasterize_svg", {{"path", "assets/raw.png"}, {"svg", kSvg}, {"width", 64}, {"ai", false}});
     run(p, "assets.slice_sheet",
         {{"path", "assets/raw.png"}, {"columns", 2}, {"rows", 1}, {"out", "assets/raw_grid.png"}});
+    {
+        VoxelDoc stackDoc = make_voxel_doc({2, 2, 2}).value();
+        stackDoc.palette[1] = VoxelColor{200, 40, 40, 255};
+        stackDoc.grid(0, 0).set(0, 0, 0, 1);
+        write_all(p.file("assets/voxels/box.voxel.json"), voxel_doc_to_json(stackDoc).dump());
+        run(p, "assets.bake_stack",
+            {{"voxel", "assets/voxels/box.voxel.json"}, {"out", "assets/sprites/box.stack.png"}});
+    }
     run(p, "assets.draw_icon",
         Json::parse(
             R"({"background":{"shape":"rounded","color":"#223355"},"layers":[{"type":"circle","x":50,"y":50,"radius":30,"fill":"#ffcc44"}]})"));
