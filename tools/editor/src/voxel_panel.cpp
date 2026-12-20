@@ -230,7 +230,6 @@ void Editor::draw_voxel_panel() {
     ImGui::TextDisabled("size %d x %d x %d cells, voxelSize %g, pivot (%g, %g, %g), %d layers, %d frames", doc.size.x,
                         doc.size.y, doc.size.z, double(doc.voxelSize), double(doc.pivot.x), double(doc.pivot.y),
                         double(doc.pivot.z), int(doc.layers.size()), int(doc.frames.size()));
-    ImGui::BeginDisabled(!editable);
     // The bake runs in a child `factoria` on a worker thread (child_command_job.h), so the window keeps drawing: it can take seconds
     // for a big document. It reads the file when it starts: an edit made while it runs may not be in the model (bake again).
     const bool baking = voxelBakeJob_.running();
