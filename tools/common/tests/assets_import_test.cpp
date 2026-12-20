@@ -4,8 +4,10 @@
 #include <cstring>
 
 #include "asset_test_helpers.h"
+#include "assets_internal.h"
 #include "fa/audio/analysis.h"
 #include "fa/core/asset_manifest.h"
+#include "fa/scene/voxel_doc.h"
 #include "fa/tooling/audio_analysis.h"
 #include "fa/tooling/validate.h"
 
@@ -1046,4 +1048,283 @@ TEST_CASE("assets.import: a source that cannot be read gives a warning and the f
     const Json prov = p.manifest()["assets"]["assets/broken.png"]["provenance"];
     CHECK(prov["origin"] == "imported");
     CHECK(prov["license"] == "CC0");
+}
+
+// ---- MagicaVoxel (.vox) -----------------------------------------------------------------------------------
+
+namespace {
+
+using VDict = std::vector<std::pair<std::string, std::string>>;
+
+Bytes vchunk(const char* id, const Bytes& content = {}, const Bytes& children = {}) {
+    Bytes b;
+    b.v.insert(b.v.end(), id, id + 4);
+    b.u32(unsigned(content.v.size())).u32(unsigned(children.v.size())).add(content).add(children);
+    return b;
+}
+
+Bytes vstr(const std::string& s) {
+    Bytes b;
+    b.u32(unsigned(s.size()));
+    b.v.insert(b.v.end(), s.begin(), s.end());
+    return b;
+}
+
+Bytes vdict(const VDict& d) {
+    Bytes b;
+    b.u32(unsigned(d.size()));
+    for (const auto& [k, v] : d) b.add(vstr(k)).add(vstr(v));
+    return b;
+}
+
+// A model of the given size with voxels {x, y, z, colour index}.
+Bytes vmodel(int sx, int sy, int sz, const std::vector<std::array<int, 4>>& voxels) {
+    Bytes xyzi;
+    xyzi.u32(unsigned(voxels.size()));
+    for (const auto& v : voxels) xyzi.u8(unsigned(v[0])).u8(unsigned(v[1])).u8(unsigned(v[2])).u8(unsigned(v[3]));
+    return vchunk("SIZE", Bytes().u32(unsigned(sx)).u32(unsigned(sy)).u32(unsigned(sz))).add(vchunk("XYZI", xyzi));
+}
+
+Bytes vtrn(unsigned id, unsigned child, int layer, const std::vector<VDict>& frames) {
+    Bytes b;
+    b.u32(id).add(vdict({})).u32(child).u32(0xffffffffu).u32(unsigned(layer)).u32(unsigned(frames.size()));
+    for (const VDict& f : frames) b.add(vdict(f));
+    return vchunk("nTRN", b);
+}
+
+Bytes vgrp(unsigned id, const std::vector<unsigned>& kids) {
+    Bytes b;
+    b.u32(id).add(vdict({})).u32(unsigned(kids.size()));
+    for (unsigned k : kids) b.u32(k);
+    return vchunk("nGRP", b);
+}
+
+Bytes vshp(unsigned id, const std::vector<unsigned>& models) {
+    Bytes b;
+    b.u32(id).add(vdict({})).u32(unsigned(models.size()));
+    for (unsigned m : models) b.u32(m).add(vdict({}));
+    return vchunk("nSHP", b);
+}
+
+std::vector<std::uint8_t> vox_file(unsigned version, const Bytes& body) {
+    Bytes b;
+    b.v.insert(b.v.end(), {'V', 'O', 'X', ' '});
+    b.u32(version).add(vchunk("MAIN", {}, body));
+    return b.v;
+}
+
+assets_detail::ImportRequest vox_request(ImportLimits limits = {}) {
+    assets_detail::ImportRequest r;
+    r.source = "hero.vox";
+    r.dest = "assets/hero.voxel.json";
+    r.limits = limits;
+    return r;
+}
+
+// Imports the bytes and reads the document back (the importer's output must parse).
+VoxelDoc vox_doc(const std::vector<std::uint8_t>& bytes, Json* details = nullptr,
+                 std::vector<std::string>* warnings = nullptr) {
+    auto out = assets_detail::import_vox_bytes(bytes, vox_request());
+    INFO((out.ok() ? std::string() : out.error().message));
+    REQUIRE(out.ok());
+    REQUIRE(out->files.size() == 1);
+    CHECK(out->files[0].path == "assets/hero.voxel.json");
+    if (details) *details = out->details;
+    if (warnings) *warnings = out->warnings;
+    auto json = parse_json(std::string(out->files[0].bytes.begin(), out->files[0].bytes.end()), "hero.voxel.json");
+    REQUIRE(json.ok());
+    auto doc = parse_voxel_doc(*json, "hero.voxel.json");
+    INFO((doc.ok() ? std::string() : doc.error().message));
+    REQUIRE(doc.ok());
+    return *doc;
+}
+
+std::string vox_error(const std::vector<std::uint8_t>& bytes, ImportLimits limits = {}) {
+    auto out = assets_detail::import_vox_bytes(bytes, vox_request(limits));
+    REQUIRE_FALSE(out.ok());
+    CHECK_FALSE(out.error().hint.empty());
+    return out.error().message;
+}
+
+bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+// A 3 x 2 x 3 model (x, y, z in MagicaVoxel's Z-up axes), an L with a different colour in each cell.
+const std::vector<std::array<int, 4>> kLShape = {{0, 0, 0, 1}, {1, 0, 0, 2}, {2, 0, 0, 3}, {0, 1, 0, 4}, {0, 0, 2, 5}};
+
+}  // namespace
+
+TEST_CASE("vox: one model, the axes become Y up without a mirror, and the default palette is MagicaVoxel's") {
+    Json details;
+    const VoxelDoc doc = vox_doc(vox_file(150, vmodel(3, 2, 3, kLShape)), &details);
+    // MagicaVoxel (x, y, z) -> engine cell (x, z, maxY - y): a 3 x 3 x 2 grid.
+    CHECK(doc.size == VoxelCoord{3, 3, 2});
+    REQUIRE(doc.grids.size() == 1);
+    const VoxelGrid& g = doc.grid(0, 0);
+    CHECK(g.filled() == 5);
+    CHECK(g.get(0, 0, 1) == 1);
+    CHECK(g.get(1, 0, 1) == 2);
+    CHECK(g.get(2, 0, 1) == 3);
+    CHECK(g.get(0, 0, 0) == 4);  // MagicaVoxel +Y (away from the viewer) is the engine's -Z
+    CHECK(g.get(0, 2, 1) == 5);  // MagicaVoxel +Z (up) is the engine's +Y
+    CHECK(doc.pivot.x == 0.0f);
+    CHECK(doc.pivot.y == 0.0f);
+    CHECK(doc.pivot.z == 2.0f);
+    // The default palette: colour index 1 is white, 2 is ffffcc, the last one (255) is 111111.
+    CHECK(doc.palette[1] == VoxelColor{255, 255, 255, 255});
+    CHECK(doc.palette[2] == VoxelColor{255, 255, 204, 255});
+    CHECK(doc.palette[255] == VoxelColor{0x11, 0x11, 0x11, 255});
+    CHECK(details["palette"] == "default");
+    CHECK(doc.layers.size() == 1);
+    CHECK(doc.frames.size() == 1);
+}
+
+TEST_CASE("vox: the RGBA chunk is the palette, entry i for colour index i + 1") {
+    Bytes rgba;
+    for (int i = 0; i < 256; ++i) rgba.u8(unsigned(i)).u8(unsigned(255 - i)).u8(7).u8(i == 1 ? 128u : 255u);
+    Json details;
+    const VoxelDoc doc =
+        vox_doc(vox_file(150, vmodel(2, 2, 2, {{0, 0, 0, 1}, {1, 0, 0, 2}}).add(vchunk("RGBA", rgba))), &details);
+    CHECK(doc.palette[1] == VoxelColor{0, 255, 7, 255});
+    CHECK(doc.palette[2] == VoxelColor{1, 254, 7, 128});
+    CHECK(doc.palette[255] == VoxelColor{254, 1, 7, 255});
+    CHECK(details["palette"] == "file");
+}
+
+TEST_CASE("vox: MATL becomes the metal, rough and emit of the palette entry") {
+    Bytes body = vmodel(1, 1, 1, {{0, 0, 0, 2}});
+    body.add(vchunk("MATL", Bytes().u32(2).add(vdict({{"_type", "_metal"}, {"_metal", "0.75"}, {"_rough", "0.25"}}))));
+    body.add(vchunk("MATL", Bytes().u32(3).add(vdict({{"_type", "_emit"}, {"_emit", "0.5"}, {"_flux", "2"}}))));
+    const VoxelDoc doc = vox_doc(vox_file(200, body));
+    CHECK(doc.materials[2].metalness == doctest::Approx(0.75));
+    CHECK(doc.materials[2].roughness == doctest::Approx(0.25));
+    CHECK(doc.materials[3].emissive == doctest::Approx(0.5));
+    CHECK(doc.materials[1] == VoxelMaterial{});
+}
+
+TEST_CASE("vox: models are placed by their transforms, on their own layers, hidden layers stay hidden") {
+    Bytes body = vmodel(2, 2, 2, {{0, 0, 0, 1}}).add(vmodel(2, 2, 2, {{1, 1, 1, 2}}));
+    body.add(vtrn(0, 1, -1, {{}}));
+    body.add(vgrp(1, {2, 4}));
+    body.add(vtrn(2, 3, 0, {{{"_t", "0 0 0"}}}));
+    body.add(vshp(3, {0}));
+    body.add(vtrn(4, 5, 1, {{{"_t", "4 0 0"}}}));
+    body.add(vshp(5, {1}));
+    body.add(vchunk("LAYR", Bytes().u32(0).add(vdict({{"_name", "base"}})).u32(0xffffffffu)));
+    body.add(vchunk("LAYR", Bytes().u32(1).add(vdict({{"_name", "top"}, {"_hidden", "1"}})).u32(0xffffffffu)));
+    std::vector<std::string> warnings;
+    const VoxelDoc doc = vox_doc(vox_file(200, body), nullptr, &warnings);
+    // Model 0's voxel (0,0,0) sits at (-1,-1,-1), model 1's (1,1,1) at (0,0,0) + (4,0,0); the bounds are x -1..4, y and z -1..0.
+    CHECK(doc.size == VoxelCoord{6, 2, 2});
+    REQUIRE(doc.layers.size() == 2);
+    CHECK(doc.layers[0].name == "base");
+    CHECK(doc.layers[0].visible);
+    CHECK(doc.layers[1].name == "top");
+    CHECK_FALSE(doc.layers[1].visible);
+    CHECK(doc.grid(0, 0).filled() == 1);
+    CHECK(doc.grid(0, 0).get(0, 0, 1) == 1);
+    CHECK(doc.grid(0, 1).filled() == 1);
+    CHECK(doc.grid(0, 1).get(5, 1, 0) == 2);
+    CHECK(doc.pivot.x == 1.0f);
+    CHECK_FALSE(warnings.empty());  // the hidden layer is named
+}
+
+TEST_CASE("vox: a rotation of the node turns the model and a keyframe makes a frame") {
+    // _r = 33: row 0 takes the y column, row 1 the x column negated, row 2 the z column: (x, y, z) -> (y, -x, z).
+    Bytes body = vmodel(3, 1, 1, {{0, 0, 0, 1}, {2, 0, 0, 2}});
+    body.add(vtrn(0, 1, 0, {{{"_r", "33"}}}));
+    body.add(vshp(1, {0}));
+    const VoxelDoc turned = vox_doc(vox_file(200, body));
+    CHECK(turned.size == VoxelCoord{1, 1, 3});
+    CHECK(turned.grid(0, 0).get(0, 0, 0) == 1);
+    CHECK(turned.grid(0, 0).get(0, 0, 2) == 2);
+
+    Bytes anim = vmodel(2, 2, 2, {{0, 0, 0, 1}});
+    anim.add(vtrn(0, 1, 0, {{{"_t", "0 0 0"}}, {{"_t", "2 0 0"}, {"_f", "5"}}}));
+    anim.add(vshp(1, {0}));
+    std::vector<std::string> warnings;
+    const VoxelDoc moving = vox_doc(vox_file(200, anim), nullptr, &warnings);
+    REQUIRE(moving.frames.size() == 2);
+    CHECK(moving.size == VoxelCoord{4, 2, 2});
+    CHECK(moving.grid(0, 0).get(0, 0, 1) == 1);
+    CHECK(moving.grid(1, 0).get(2, 0, 1) == 1);
+    CHECK_FALSE(warnings.empty());
+}
+
+TEST_CASE("vox: the importer is registered, writes <name>.voxel.json with provenance, and reads back") {
+    AssetsProject p;
+    const std::vector<std::uint8_t> bytes = vox_file(150, vmodel(3, 2, 3, kLShape));
+    const Json r = p.ok("assets.import", {{"source", art(p, "hero.vox", std::string(bytes.begin(), bytes.end()))}});
+    CHECK(r["importer"] == "vox");
+    CHECK(r["path"] == "assets/hero.voxel.json");
+    REQUIRE(p.exists("assets/hero.voxel.json"));
+    auto doc = load_voxel_doc((p.file("assets/hero.voxel.json")).string());
+    REQUIRE(doc.ok());
+    CHECK((*doc)->grid(0, 0).filled() == 5);
+    CHECK(p.manifest()["assets"]["assets/hero.voxel.json"]["provenance"]["origin"] == "imported");
+    CommandResult wrong = p.call("assets.import", {{"source", art(p, "b.vox", std::string(bytes.begin(), bytes.end()))},
+                                                   {"path", "assets/b.png"}});
+    REQUIRE_FALSE(wrong.ok);
+    CHECK(contains(wrong.error["message"].get<std::string>(), ".voxel.json"));
+}
+
+TEST_CASE("vox: damaged files are refused with the chunk and the byte, never imported wrong") {
+    const std::vector<std::uint8_t> good = vox_file(150, vmodel(3, 2, 3, kLShape));
+    // Not a .vox file, an unknown version, a header with nothing after it.
+    CHECK(contains(vox_error({'P', 'N', 'G', ' ', 0, 0, 0, 0}), "not a MagicaVoxel"));
+    CHECK(contains(vox_error(vox_file(99, vmodel(1, 1, 1, {{0, 0, 0, 1}}))), "version is 99"));
+    CHECK(contains(vox_error({'V', 'O', 'X', ' ', 150, 0, 0, 0}), "ends"));
+    // Cut short: the MAIN chunk says more bytes follow than the file has.
+    const std::string cut = vox_error(std::vector<std::uint8_t>(good.begin(), good.end() - 9));
+    CHECK(contains(cut, "MAIN"));
+    CHECK(contains(cut, "cut short"));
+    // A chunk whose size runs past the end of its parent: the XYZI of the model (its size field is 4 bytes at +4).
+    std::vector<std::uint8_t> big = good;
+    for (std::size_t i = 20; i + 8 < big.size(); ++i)
+        if (big[i] == 'X' && big[i + 1] == 'Y' && big[i + 2] == 'Z' && big[i + 3] == 'I') {
+            big[i + 4] = 0xff;
+            big[i + 5] = 0xff;
+            big[i + 6] = 0xff;
+            big[i + 7] = 0x7f;
+        }
+    const std::string past = vox_error(big);
+    CHECK(contains(past, "XYZI chunk at byte"));
+    CHECK(contains(past, "claims"));
+    // More voxels than the model has cells, and more voxels than the import limit allows.
+    Bytes tooMany = vchunk("SIZE", Bytes().u32(1).u32(1).u32(1));
+    tooMany.add(vchunk("XYZI", Bytes().u32(2).u8(0).u8(0).u8(0).u8(1).u8(0).u8(0).u8(0).u8(1)));
+    CHECK(contains(vox_error(vox_file(150, tooMany)), "more than the 1 cells"));
+    ImportLimits tight;
+    tight.maxDecompressedBytes = 16;
+    const std::string limit = vox_error(good, tight);
+    CHECK(contains(limit, "maxDecompressedBytes"));
+    CHECK(contains(limit, "5 voxels"));
+    ImportLimits fewNodes;
+    fewNodes.maxNodes = 2;
+    Bytes graph = vmodel(1, 1, 1, {{0, 0, 0, 1}});
+    graph.add(vtrn(0, 1, 0, {{}})).add(vgrp(1, {2})).add(vtrn(2, 3, 0, {{}})).add(vshp(3, {0}));
+    CHECK(contains(vox_error(vox_file(200, graph), fewNodes), "maxNodes"));
+    // A node that is its own ancestor, a missing node, a missing model, a rotation that is not one of the 48.
+    Bytes loop = vmodel(1, 1, 1, {{0, 0, 0, 1}});
+    loop.add(vtrn(0, 1, 0, {{}})).add(vgrp(1, {0}));
+    const std::string looped = vox_error(vox_file(200, loop));
+    CHECK(contains(looped, "loops"));
+    CHECK(contains(looped, "node 0"));
+    Bytes missing = vmodel(1, 1, 1, {{0, 0, 0, 1}});
+    missing.add(vtrn(0, 7, 0, {{}}));
+    CHECK(contains(vox_error(vox_file(200, missing)), "node 7"));
+    Bytes noModel = vmodel(1, 1, 1, {{0, 0, 0, 1}});
+    noModel.add(vtrn(0, 1, 0, {{}})).add(vshp(1, {4}));
+    CHECK(contains(vox_error(vox_file(200, noModel)), "uses model 4"));
+    Bytes badRotation = vmodel(1, 1, 1, {{0, 0, 0, 1}});
+    badRotation.add(vtrn(0, 1, 0, {{{"_r", "5"}}})).add(vshp(1, {0}));
+    const std::string rot = vox_error(vox_file(200, badRotation));
+    CHECK(contains(rot, "node 0"));
+    CHECK(contains(rot, "rotation"));
+    // Models too far apart for one document, a palette chunk of the wrong size.
+    Bytes far = vmodel(1, 1, 1, {{0, 0, 0, 1}});
+    far.add(vtrn(0, 1, 0, {{}})).add(vgrp(1, {2, 4})).add(vtrn(2, 3, 0, {{}})).add(vshp(3, {0}));
+    far.add(vtrn(4, 5, 0, {{{"_t", "5000 0 0"}}})).add(vshp(5, {0}));
+    CHECK(contains(vox_error(vox_file(200, far)), "span"));
+    CHECK(contains(vox_error(vox_file(150, vmodel(1, 1, 1, {{0, 0, 0, 1}}).add(vchunk("RGBA", Bytes().zeros(8))))),
+                   "RGBA chunk"));
 }

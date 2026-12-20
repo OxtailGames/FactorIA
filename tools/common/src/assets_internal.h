@@ -5,6 +5,7 @@
 //   assets_import.cpp    the command assets.import: where a file goes, what is recorded, the plain copy of the formats
 //                        the engine reads as they are
 //   assets_aseprite.cpp  Aseprite -> sprite sheet PNG with clips          assets_obj.cpp  OBJ (+ MTL) -> glTF
+//   assets_vox.cpp       MagicaVoxel .vox -> a voxel document
 //   assets_sheet.cpp     the command assets.slice_sheet                   assets_fbx.cpp  FBX -> glb through a converter
 //   assets_video.cpp     mp4/mov/webm... -> MPEG-1 .mpg through ffmpeg
 #pragma once
@@ -71,6 +72,10 @@ struct ImportRequest {
 Result<ImportOutput> import_aseprite(const ImportRequest& request);
 // import_aseprite on the bytes of the file (request.source only names it in errors): what the fuzz target `aseprite` calls.
 Result<ImportOutput> import_aseprite_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
+// A MagicaVoxel .vox file -> a voxel document `request.dest` (<name>.voxel.json; assets_vox.cpp, docs/assets/ASSETS_IMPORT.md, "MagicaVoxel").
+Result<ImportOutput> import_vox(const ImportRequest& request);
+// import_vox on the bytes of the file (request.source only names it in errors): what the fuzz target `vox` calls.
+Result<ImportOutput> import_vox_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
 // An animated GIF -> one PNG sprite sheet with a clip (assets_gif.cpp, docs/assets/ASSETS_IMPORT.md, "GIF").
 Result<ImportOutput> import_gif(const ImportRequest& request);
 // What assets.import does, for the commands that are an importer of one format (assets.import_gif): `a` has assets.import's keys.
