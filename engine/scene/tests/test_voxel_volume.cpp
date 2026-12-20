@@ -813,6 +813,9 @@ TEST_CASE("voxel volume: a world radius over 127 cells is refused by the range c
     CHECK(half.error().message.find("it must be 0..127") != std::string::npos);
     CHECK(half.error().message.find("128 cells") == std::string::npos);
     CHECK(voxel_volume_sphere_world(v, space, {1, 1, 1}, 127.0f * oneCell, 0).ok());
+    // 127.3 would round to 127 but is refused: the range is checked on the number the caller gave.
+    CHECK_FALSE(voxel_volume_sphere_world(v, space, {1, 1, 1}, 127.3f * oneCell, 0).ok());
+    CHECK(voxel_volume_sphere_world(v, space, {1, 1, 1}, 126.9f * oneCell, 0).ok());
 }
 
 TEST_CASE("voxel volume: a side outside 0..1024 is a problem with its own pointer") {

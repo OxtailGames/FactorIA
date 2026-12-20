@@ -345,6 +345,35 @@ TEST_CASE("voxel.from_model warns about a texture that does not load, naming it"
             .result.contains("warnings"));
 }
 
+TEST_CASE("voxel.from_model warns about an embedded picture it cannot decode only when a submesh would have used it") {
+    Fixture f;
+    const std::string textured =
+        R"({"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1],"baseColorTexture":{"index":0}}})";
+    const std::string plain = R"({"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}})";
+    const std::string pictures =
+        R"(,"textures":[{"source":0}],"images":[{"uri":"data:image/png;base64,bm90YXBuZyEh"}]})";
+    for (bool drawn : {true, false}) {
+        // The picture (9 bytes of text, not an image) is owned by material 0 when drawn, else by material 1, which no primitive uses.
+        std::string g = cube_gltf();
+        const std::string mats = R"("materials":[{"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}}])";
+        g.replace(g.find(mats), mats.size(),
+                  "\"materials\":[" + (drawn ? textured + "," + plain : plain + "," + textured) + "]");
+        g.replace(g.rfind('}'), 1, pictures);
+        const std::string name = drawn ? "drawn" : "unused";
+        f.p.write("assets/models/" + name + ".gltf", g);
+        auto r = f.call("voxel.from_model", Json{{"path", "assets/voxels/" + name + ".voxel.json"},
+                                                 {"model", "assets/models/" + name + ".gltf"},
+                                                 {"resolution", 4}});
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        if (drawn) {
+            REQUIRE(r.result.contains("warnings"));
+            CHECK(r.result["warnings"][0].get<std::string>().find("was not decoded") != std::string::npos);
+        } else {
+            CHECK_FALSE(r.result.contains("warnings"));
+        }
+    }
+}
+
 TEST_CASE("voxel.resize: anchor, pivot shift, every layer and frame, restore, limits and errors") {
     Fixture f;
     f.ok("voxel.create", Json{{"path", kDoc},
@@ -552,6 +581,17 @@ TEST_CASE(
     CHECK(r.result["changed"] == 1);
     CHECK(load()->layers[1].name == "crown");
     CHECK_FALSE(load()->layers[1].visible);
+    // The restore is the same command with the old values, not the whole document.
+    CHECK(r.result["restore"]["command"] == "voxel.set_layer");
+    CHECK_FALSE(r.result["restore"]["args"].contains("doc"));
+    CHECK(r.result["restore"]["args"]["name"] == "leaves");
+    CHECK(r.result["restore"]["args"]["visible"] == true);
+    CHECK(r.result["restore"].dump().size() < 200);
+    auto undone = f.undo(r.result["restore"]);
+    CHECK(f.p.text(kDoc) == full);
+    CHECK(undone.result["restore"]["command"] == "voxel.set_layer");  // and undoing the undo is light too
+    f.undo(undone.result["restore"]);
+    CHECK(load()->layers[1].name == "crown");
     f.undo(r.result["restore"]);
     CHECK(f.p.text(kDoc) == full);
     CHECK(f.ok("voxel.set_layer", Json{{"path", kDoc}, {"layer", 1}, {"name", "leaves"}}).result["restore"].is_null());
@@ -571,17 +611,33 @@ TEST_CASE(
     // set_frame
     auto fr = f.ok("voxel.set_frame", Json{{"path", kDoc}, {"frame", 1}, {"duration", 0.5}});
     CHECK(load()->frames[1].duration == 0.5f);
+    CHECK(fr.result["restore"]["command"] == "voxel.set_frame");
+    CHECK_FALSE(fr.result["restore"]["args"].contains("doc"));
     f.undo(fr.result["restore"]);
     CHECK(f.p.text(kDoc) == full);
     CHECK(f.err("voxel.set_frame", Json{{"path", kDoc}, {"frame", 2}, {"duration", 1}}).find("/frame") !=
           std::string::npos);
     CHECK(f.err("voxel.set_frame", Json{{"path", kDoc}, {"frame", 0}, {"duration", 0}}).find("/duration") !=
           std::string::npos);
+    // A hand-written duration the parser accepts (above 0) is one the restore can set back.
+    {
+        Json hand = Json::parse(full);
+        hand["frames"][1]["duration"] = 0.0005;
+        f.p.write(kDoc, hand.dump());
+        const std::string handText = f.p.text(kDoc);
+        auto tiny = f.ok("voxel.set_frame", Json{{"path", kDoc}, {"frame", 1}, {"duration", 0.5}});
+        CHECK(load()->frames[1].duration == 0.5f);
+        f.undo(tiny.result["restore"]);
+        CHECK(load()->frames[1].duration == 0.0005f);
+        f.p.write(kDoc, full);
+    }
 
     // set_info
     auto info = f.ok("voxel.set_info", Json{{"path", kDoc}, {"voxelSize", 0.25}, {"pivot", Json::array({1.5, 0, 2})}});
     CHECK(load()->voxelSize == 0.25f);
     CHECK(load()->pivot.x == 1.5f);
+    CHECK(info.result["restore"]["command"] == "voxel.set_info");
+    CHECK_FALSE(info.result["restore"]["args"].contains("doc"));
     f.undo(info.result["restore"]);
     CHECK(f.p.text(kDoc) == full);
     CHECK(f.err("voxel.set_info", Json{{"path", kDoc}}).find("nothing to change") != std::string::npos);

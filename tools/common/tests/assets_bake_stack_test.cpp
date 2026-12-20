@@ -330,3 +330,36 @@ TEST_CASE("assets.bake_stack: arguments with no effect and a columns beyond the 
     REQUIRE_FALSE(again.ok);
     CHECK(message(again).find("including what was changed in it by hand") != std::string::npos);
 }
+
+namespace {
+
+// cube_gltf() with an embedded picture that cannot be decoded (a data URI of 9 bytes of text), owned by a material. `drawn` says whether
+// the cube is drawn with that material (else with a plain second one, and the picture's owner has no submesh).
+std::string cube_with_bad_embedded_picture(bool drawn) {
+    std::string g = cube_gltf();
+    const std::string prim = R"("indices":1})";
+    const std::string textured =
+        R"({"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1],"baseColorTexture":{"index":0}}})";
+    const std::string plain = R"({"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}})";
+    g.replace(g.find(prim), prim.size(), R"("indices":1,"material":0})");
+    g.insert(g.rfind('}'), std::string(R"(,"materials":[)") +
+                               (drawn ? textured + "," + plain : plain + "," + textured) + "]" +
+                               R"(,"textures":[{"source":0}],"images":[{"uri":"data:image/png;base64,bm90YXBuZyEh"}])");
+    return g;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "assets.bake_stack: an embedded picture that cannot be decoded warns only when a submesh would have used it") {
+    AssetsProject p;
+    // The cube is drawn with the material that owns the picture: its colour is baked instead, and the report says so.
+    REQUIRE(fs::write_text(p.dir + "/assets/models/used.gltf", cube_with_bad_embedded_picture(true)).ok());
+    Json r = p.ok("assets.bake_stack", Json{{"model", "assets/models/used.gltf"}, {"slices", 4}, {"dryRun", true}});
+    REQUIRE(r.contains("warnings"));
+    CHECK(r["warnings"].dump().find("was not decoded") != std::string::npos);
+    // The picture belongs to a material no submesh is drawn with: nothing is lost, no warning about it.
+    REQUIRE(fs::write_text(p.dir + "/assets/models/unused.gltf", cube_with_bad_embedded_picture(false)).ok());
+    r = p.ok("assets.bake_stack", Json{{"model", "assets/models/unused.gltf"}, {"slices", 4}, {"dryRun", true}});
+    CHECK((!r.contains("warnings") || r["warnings"].dump().find("was not decoded") == std::string::npos));
+}

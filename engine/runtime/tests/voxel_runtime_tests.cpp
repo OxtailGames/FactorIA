@@ -201,8 +201,49 @@ TEST_CASE("voxel commands: arguments that are wrong say what to pass") {
     CHECK(has(error_of(e, "voxel.raycast",
                        Json::parse(R"({"entity":"wall","origin":[0,0,0],"direction":[0,1,0],"maxDistance":0})")),
               "/maxDistance"));
+    // The range is checked on the radius as given: 127.3 cells (12.73 m of 0.1) is refused though it rounds to 127.
+    CHECK(has(error_of(e, "voxel.dig", Json::parse(R"({"entity":"wall","position":[1,1,1],"radius":12.73})")), "127"));
+    CHECK(has(error_of(e, "voxel.fill_sphere",
+                       Json::parse(R"({"entity":"wall","position":[1,1,1],"radius":12.73,"value":2})")),
+              "127"));
     // The exact cap of voxel_volume_sphere_world: 127.5 cells is refused by the check that names the range, not by "128 cells".
     CHECK(has(error_of(e, "voxel.dig", Json::parse(R"({"entity":"wall","position":[1,1,1],"radius":12.75})")), "127"));
+}
+
+TEST_CASE("voxel commands: a volume with no cells is an error for get_at and raycast, as for set_at") {
+    TempProject p;
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    Entity none = e.world().create("none", "none");
+    e.world().add<Transform>(none);
+    e.world().add<VoxelVolume>(none);
+    Entity broken = e.world().create("broken", "broken");
+    e.world().add<Transform>(broken);
+    e.world().add<VoxelVolume>(broken).document = "assets/models/missing.voxel.json";
+    for (const char* id : {"none", "broken"}) {
+        const Json who = Json::object({{"entity", id}});
+        Json get = who, ray = who, set = who;
+        get["cell"] = Json::parse("[0,0,0]");
+        set["cell"] = Json::parse("[0,0,0]");
+        set["value"] = 1;
+        ray["origin"] = Json::parse("[0,2,0]");
+        ray["direction"] = Json::parse("[0,-1,0]");
+        const std::string setErr = error_of(e, "voxel.set_at", set);
+        CHECK_FALSE(setErr.empty());
+        const std::string getErr = error_of(e, "voxel.get_at", get);
+        CHECK(getErr.find(id) != std::string::npos);
+        CHECK((getErr.find("no cells to read") != std::string::npos ||
+               getErr.find("missing.voxel.json") != std::string::npos));
+        const std::string rayErr = error_of(e, "voxel.raycast", ray);
+        CHECK(rayErr.find("voxel.raycast") != std::string::npos);
+        CHECK(rayErr.find("hint") != std::string::npos);
+    }
+    for (const char* name : {"voxel.get_at", "voxel.set_at", "voxel.dig", "voxel.fill_sphere", "voxel.raycast"}) {
+        const std::string d = e.commands().info(name)->description;
+        CHECK(d.find("*.voxel.json") != std::string::npos);
+        CHECK(d.find("voxel.") != std::string::npos);
+    }
 }
 
 TEST_CASE("voxel.raycast: hits the first filled cell with its face, the cell before it and the world point") {
@@ -256,7 +297,9 @@ TEST_CASE("voxel volume: the engine meshes a volume in the fixed step, and a dig
 
     // Cell (5, 5, 5) is deep inside chunk 0: only that chunk changes.
     call_ok(e, "voxel.dig", Json::parse(R"({"entity":"wall","position":[0.55,0.55,0.55],"radius":0.2})"));
-    e.step(3);
+    e.step(1);  // the first step after the edit starts the meshing, only the next one adopts it
+    CHECK(versions(e, wall) == built);
+    e.step(1);
     std::vector<std::uint32_t> after = versions(e, wall);
     std::set<int> bumped;
     for (std::size_t i = 0; i < after.size(); ++i)

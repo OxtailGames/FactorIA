@@ -381,7 +381,7 @@ Tools: `audio.music_state` (what every player does) and `audio.music` (the same 
 ## Voxel volumes
 
 `voxel` reads and edits the cells of a `VoxelVolume` (a grid of cubes drawn in 3D; the component, its document and the
-`voxel.*` commands that edit a `.voxel.json` file are in [COMPONENTS.md](../COMPONENTS.md), repository only, not in the binary; `docs.components` serves them). The same five calls exist as
+`voxel.*` commands that edit a `.voxel.json` file (`voxel.set`, `voxel.sphere`, ...) are in [MODELING_VOXELS.md](../modeling/MODELING_VOXELS.md)). The same five calls exist as
 the game commands `voxel.get_at`, `voxel.set_at`, `voxel.dig`, `voxel.fill_sphere` and `voxel.raycast`. They need the
 Mesh3D feature. `entity` is the Entity with the component (or its id). A point is a world point (`Vec3`, `{x, y, z}` or
 `[x, y, z]`) and radii and distances are world units, so the entity's position, rotation and scale count; a cell is
@@ -394,15 +394,19 @@ Mesh3D feature. `entity` is the Entity with the component (or its id). A point i
 - `voxel.dig(entity, point, radius)` empties the cells within `radius` of `point` and returns how many it emptied.
   `voxel.fillSphere(entity, point, radius, value)` fills them with a colour (1..255) and returns how many changed. The
   radius is rounded to whole cells of the volume (`voxelSize` times the entity's scale); under half a cell it is the one
-  cell, and more than 127 cells throws.
+  cell. The number you pass is checked before it is rounded: more than 127 cells throws, so 127.3 cells throws too and
+  127 does not.
 - `voxel.raycast(entity, origin, direction, maxDistance = 100)` returns `null`, or `{ cell, before, value, distance,
   point, normal }` for the first filled cell the ray enters: `before` is the cell in front of it (where a block would be
   added), `point` and `normal` are in the world.
 
 The first edit copies the document's cells into the component (`voxels`, `sizeX/Y/Z`), so a scene saved afterwards keeps
 the holes and `frame` no longer matters. The engine meshes the chunks an edit touched (and rebuilds their colliders) in
-the fixed step after the scripts, on jobs: an edit shows from the next step on, and a call changes the cells at once, so
-a `voxel.getAt` right after a `voxel.dig` already reads 0. A cell outside the volume is ignored. The result is the same
+the fixed step after the scripts, on jobs: the step that runs the edit starts the meshing (a call from outside a step, the
+first step after it) and the NEXT step adopts the result before its physics (the volumes are updated before the physics
+step), so a dig made by a script in step N is drawn in the frame after step N + 1 and its collider is already in the physics
+of step N + 1. The editor's edit mode runs no fixed steps: it meshes a volume once per frame. A call changes the cells at once, so a `voxel.getAt` right after a `voxel.dig` already reads 0. A volume with
+no cells (a document that cannot be loaded, none at all) throws from `getAt` and `raycast`, as `setAt` does. A cell outside the volume is ignored. The result is the same
 with any number of job threads.
 
 ```js
