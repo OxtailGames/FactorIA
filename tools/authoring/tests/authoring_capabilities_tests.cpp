@@ -154,12 +154,18 @@ TEST_CASE("capabilities: the vfx and mesh tools are what they were when the runt
         return info->capabilities;
     };
     // Inside the capability set of a game script (game_player(): read + state), as when the runtime had them...
-    for (const char* n : {"mesh.create", "mesh.update", "mesh.destroy", "mesh.list", "mesh.info", "vfx.check",
-                          "vfx.budget", "vfx.filmstrip", "crowd.budget", "level.check_progression"})
+    for (const char* n :
+         {"mesh.create", "mesh.update", "mesh.destroy", "mesh.list", "mesh.info", "vfx.check", "vfx.budget",
+          "vfx.filmstrip", "crowd.budget", "level.check_progression", "voxel.info", "voxel.check"})
         CHECK_MESSAGE(capability_sets::game_player().has_all(caps(n)), n);
     // ...and outside it: mesh.save writes a .glb at the caller's path.
     CHECK_FALSE(capability_sets::game_player().has_all(caps("mesh.save")));
     CHECK(caps("mesh.save").has(Capability::WriteProject));
+    // The voxel document commands write project files.
+    for (const char* n : {"voxel.create", "voxel.set", "voxel.box", "voxel.from_model", "voxel.restore"}) {
+        CHECK_FALSE_MESSAGE(capability_sets::game_player().has_all(caps(n)), n);
+        CHECK_MESSAGE(caps(n).has(Capability::WriteProject), n);
+    }
     e.shutdown();
 }
 

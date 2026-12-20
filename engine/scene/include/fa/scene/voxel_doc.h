@@ -32,8 +32,8 @@
 //
 // ---- everything M107 adds, and who owns it ("planned" until the file exists) ----
 // Document commands (write project files; tools/authoring/src/voxel_commands.cpp, package 107.2c, planned): voxel.create,
-//   voxel.info, voxel.set, voxel.box, voxel.sphere, voxel.fill, voxel.extrude, voxel.mirror, voxel.paint, voxel.boolean,
-//   voxel.from_heightmap, voxel.from_model, voxel.set_palette, voxel.layer, voxel.frame, voxel.restore. Each returns the
+//   voxel.info, voxel.set, voxel.box, voxel.sphere, voxel.fill, voxel.extrude_face, voxel.mirror, voxel.paint, voxel.boolean,
+//   voxel.from_heightmap, voxel.from_model, voxel.set_palette, voxel.add_layer, voxel.add_frame, voxel.restore, voxel.check. Each returns the
 //   `restore` payload of its inverse.
 // voxel.bake (the document to a .glb model with a palette texture and LOD files; tools/common/src/voxel_bake.cpp, 107.3c, planned).
 // The edit kernel those commands call (voxel_ops.h / voxel_ops.cpp in engine/scene, 107.2a, planned); the voxeliser behind
