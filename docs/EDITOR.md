@@ -187,7 +187,10 @@ double click it in the Project panel. The panel shows, from the top:
 
 - **Info**: the path, the size in cells, `voxelSize`, the pivot and the number of layers and frames, and a **Bake** button that runs
   `voxel.bake` (a `.glb` with a palette picture, LODs and a collider hint). A bake is not an undo step: it writes new files and the
-  document stays as it was.
+  document stays as it was. It runs in a child `factoria` process on a worker thread (the one the Project panel's actions use), so
+  the window keeps drawing: the panel says "Baking..." with a **Cancel bake** button, and the Project panel lists the files when it
+  ends. It reads the document when it starts: an edit made while it runs may not be in the model (bake again). The editor needs the
+  `factoria` executable next to it; without one the panel shows the error.
 - **Palette**: one swatch per colour (index 1 up; index 0 is "no cell"). Click a swatch to pick the index the left button paints.
   The colour picker and the Roughness, Metalness, Emissive and Transparent sliders change that entry when you let go of them
   (`voxel.set_palette`: one step per change, not one per frame of the drag). `+ Colour` adds a grey entry at the end.
@@ -196,7 +199,9 @@ double click it in the Project panel. The panel shows, from the top:
 - **Frames**: a click selects a frame, `+ Frame` adds an empty one, `Duplicate` copies the selected one (`voxel.add_frame`), `Remove`
   deletes it, and Duration changes its length in seconds.
 - **Slice**: the cells of one Y layer of the selected layer and frame as a grid of x (columns) by z (rows, z = 0 at the top). The Y
-  slider picks the slice and Zoom the size of a cell. The other visible layers show dimmed under the selected one. Hold the left
+  slider picks the slice and Zoom the size of a cell. The other visible layers show dimmed under the selected one (the ghost is kept per
+  document, frame, layer and Y; on a big slice, more than 2^18 cells read for one Y, it is not drawn while the Y thumb is held and
+  appears when you let go). Hold the left
   button and drag to paint the picked palette index, hold the right button to erase (Esc cancels the stroke). The stroke is
   drawn at once but written when you let go: **one `voxel.set` and one undo step** however many cells it crossed.
 
@@ -204,8 +209,43 @@ The panel never writes the file itself, so it has no unsaved state: closing the 
 edit is a `voxel.*` command (the Console and the AI can make the same one), and the undo entry of an edit is the `restore` the command
 returned, put back with `voxel.restore`, so Redo works too. Layers and frames are edited with `voxel.set_layer`, `voxel.set_frame`, `voxel.remove_layer` and `voxel.remove_frame`, each one step. When a command
 says `restoreSkipped` (it could not keep the previous file) the edit is done but cannot be undone, and the panel says so in yellow.
-The file is read again a few times a second, so an edit from the Console or the AI shows at once. While the game runs the panel is
-read only. The tools that paint in the 3D viewport come in a later part.
+The file is looked at about every 0.3 s of the editor's clock, so an edit from the Console or the AI shows at once. While the game runs
+the panel and the viewport tools are read only.
+
+### Viewport tools
+
+The **Viewport tool** section of the panel (or the keys 1 to 5 with the mouse over the viewport) picks what the left button does in the
+3D viewport while the panel has a document open. **Off** (the default) leaves the viewport as it is: it selects entities. The other
+modes swallow the left click over the viewport and never select or move an entity:
+
+| Mode (key) | Click or drag | With Shift |
+|---|---|---|
+| **Add** (1) | puts the palette index on the cell in front of the face under the mouse, on every cell the drag crosses | removes the voxel under the mouse |
+| **Remove** (2) | removes the voxel under the mouse | adds, like Add |
+| **Paint** (3) | recolours the voxels under the mouse (never adds one; `voxel.set` with the cells the layer holds) | none |
+| **Box** (4) | press on one cell, release on another: fills the box between them (`voxel.box`, a "W x H x D" label shows its size) | carves it (colour 0) |
+| **Extrude** (5) | click a face: pushes it out one layer (`voxel.extrude_face`) | pushes it in one layer |
+
+Alt+click picks the colour of the voxel under the mouse (it becomes the palette index the tools write), `[` and `]` step that index,
+and Esc takes an open stroke back. Edits go to the **selected layer and frame**, with the selected palette index.
+**One stroke is one command and one undo step**: the cells a drag crosses are kept (each once) and sent as one `voxel.set` when the
+button is let go; a stroke is cancelled, with nothing written, by Esc, by changing the mode, by opening another document and by closing
+the panel. A drag casts a ray for every few pixels the mouse moved, so a very fast drag can skip a cell.
+
+**What the mouse points at.** The document stands at the world origin, with no rotation and no scale: the cell (x, y, z) fills the world
+box from `(x, y, z) - pivot` to `(x + 1, y + 1, z + 1) - pivot`, times `voxelSize`. The ray of the pixel walks the cells of the visible
+layers of the shown frame (the 3D grid DDA of `voxel.raycast`) and meets the **ground**, the plane y = 0 (the row of cells at the
+pivot's Y) inside the document's footprint. The nearer of the two wins, a voxel on a tie. Add and a filling Box act on the cell in
+front of the face that was hit, or on the ground cell; the other modes act on the voxel that was hit and have no target on the ground
+(an empty document is built from the ground). A cell outside the grid, or a voxel that is on another layer than the selected one, does nothing and
+the panel says why (`voxel.resize` makes a document bigger).
+
+**The model in the viewport.** While the panel is open, "Show the model in the viewport" draws the visible layers of the shown frame:
+the greedy mesh of `voxel.bake`'s mesher, rebuilt only when the document or the frame changes. It is drawn as flat-shaded overlay
+triangles sorted back to front, not as a scene entity: the editor has no way to show a mesh that is not in the scene, and a stand-in
+entity would be saved into it. So the model has no depth test against the scene (it is over the other entities), and past 12000
+triangles, or a grid of more than about four million cells, only the document's box is drawn. The cell the mouse points at is outlined
+and a Box or Extrude shows what it will do. The preview and the highlight are not part of the scene and are not saved.
 
 ## Undo entries
 

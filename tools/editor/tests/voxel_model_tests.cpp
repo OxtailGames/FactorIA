@@ -4,6 +4,7 @@
 #include <string>
 
 #include "doctest.h"
+#include "fa/scene/voxel_mesh.h"
 #include "voxel_model.h"
 
 using namespace fa;
@@ -160,4 +161,254 @@ TEST_CASE("voxel undo: the entry is {$voxel: restore}") {
 
     const Json skipped = Json::object({{"restore", nullptr}, {"restoreSkipped", "the old file is over 8 MiB."}});
     CHECK(voxel_no_undo_note(skipped) == "This edit cannot be undone: the old file is over 8 MiB.");
+}
+
+// ---- the viewport tool
+
+TEST_CASE("voxel pick: a ray down onto a voxel gives its top face, the cell before it and a miss goes to the ground") {
+    VoxelGrid g(4, 4, 4);
+    g.set(1, 0, 1, 2);
+    // voxelSize 0.5, pivot (0, 0, 0): cell (1, 0, 1) is the box [0.5, 1] x [0, 0.5] x [0.5, 1] in the world
+    const VoxelPick top = voxel_pick(g, 0.5f, {0, 0, 0}, {0.75f, 3.0f, 0.75f}, {0, -1, 0});
+    REQUIRE(top.valid);
+    CHECK_FALSE(top.ground);
+    CHECK(top.cell == VoxelCoord{1, 0, 1});
+    CHECK(top.normal == VoxelCoord{0, 1, 0});
+    CHECK(top.before == VoxelCoord{1, 1, 1});
+
+    // the side: a ray along +x from x = -1 enters through the -x face
+    const VoxelPick side = voxel_pick(g, 0.5f, {0, 0, 0}, {-1.0f, 0.25f, 0.75f}, {1, 0, 0});
+    REQUIRE(side.valid);
+    CHECK(side.cell == VoxelCoord{1, 0, 1});
+    CHECK(side.normal == VoxelCoord{-1, 0, 0});
+    CHECK(side.before == VoxelCoord{0, 0, 1});
+
+    // an empty cell column next to it: the ground row (y = floor(pivot.y) = 0), the face is +y
+    const VoxelPick ground = voxel_pick(g, 0.5f, {0, 0, 0}, {1.75f, 3.0f, 0.25f}, {0, -1, 0});
+    REQUIRE(ground.valid);
+    CHECK(ground.ground);
+    CHECK(ground.cell == VoxelCoord{3, 0, 0});
+    CHECK(ground.before == ground.cell);
+    CHECK(ground.normal == VoxelCoord{0, 1, 0});
+
+    // outside the footprint, upwards and a zero direction: nothing
+    CHECK_FALSE(voxel_pick(g, 0.5f, {0, 0, 0}, {5.0f, 3.0f, 5.0f}, {0, -1, 0}).valid);
+    CHECK_FALSE(voxel_pick(g, 0.5f, {0, 0, 0}, {0.75f, 3.0f, 0.75f}, {0, 1, 0}).valid);
+    CHECK_FALSE(voxel_pick(g, 0.5f, {0, 0, 0}, {0.75f, 3.0f, 0.75f}, {0, 0, 0}).valid);
+}
+
+TEST_CASE("voxel pick: the pivot moves the document and the ground; a voxel in front of the ground wins") {
+    VoxelGrid g(4, 4, 4);
+    g.set(2, 1, 2, 1);
+    // pivot (2, 1, 2) at voxelSize 1: cell (2, 1, 2) is the box [0, 1]^3 of the world, the ground y = 0 is the row y = 1
+    const VoxelPick hit = voxel_pick(g, 1.0f, {2, 1, 2}, {0.5f, 5.0f, 0.5f}, {0, -1, 0});
+    REQUIRE(hit.valid);
+    CHECK_FALSE(hit.ground);
+    CHECK(hit.cell == VoxelCoord{2, 1, 2});
+    const VoxelPick ground = voxel_pick(g, 1.0f, {2, 1, 2}, {-1.5f, 5.0f, -1.5f}, {0, -1, 0});
+    REQUIRE(ground.valid);
+    CHECK(ground.ground);
+    CHECK(ground.cell == VoxelCoord{0, 1, 0});
+    // a pivot below the grid has no ground row
+    CHECK_FALSE(voxel_pick(g, 1.0f, {2, -3, 2}, {-1.5f, 5.0f, -1.5f}, {0, -1, 0}).valid);
+    // a slanted ray that meets the ground before a voxel farther along takes the ground
+    VoxelGrid wall(8, 4, 1);
+    wall.set(7, 0, 0, 1);
+    const VoxelPick slanted = voxel_pick(wall, 1.0f, {0, 0, 0}, {1.5f, 2.0f, 0.5f}, {0.2f, -1, 0});
+    REQUIRE(slanted.valid);
+    CHECK(slanted.ground);
+}
+
+TEST_CASE("voxel pick: the target cell of each mode") {
+    VoxelGrid g(3, 3, 3);
+    g.set(1, 0, 1, 2);
+    const VoxelPick top = voxel_pick(g, 1.0f, {0, 0, 0}, {1.5f, 5.0f, 1.5f}, {0, -1, 0});
+    REQUIRE(top.valid);
+    VoxelCoord at;
+    CHECK(voxel_pick_target(top, VoxelToolMode::Add, false, g, at));
+    CHECK(at == VoxelCoord{1, 1, 1});
+    CHECK(voxel_pick_target(top, VoxelToolMode::Remove, false, g, at));
+    CHECK(at == VoxelCoord{1, 0, 1});
+    CHECK(voxel_pick_target(top, VoxelToolMode::Add, true, g, at));  // Shift: Add removes
+    CHECK(at == VoxelCoord{1, 0, 1});
+    CHECK(voxel_pick_target(top, VoxelToolMode::Remove, true, g, at));  // and Remove adds
+    CHECK(at == VoxelCoord{1, 1, 1});
+    CHECK(voxel_pick_target(top, VoxelToolMode::Paint, false, g, at));
+    CHECK(at == VoxelCoord{1, 0, 1});
+    CHECK(voxel_pick_target(top, VoxelToolMode::Box, false, g, at));  // a box starts in the air in front of the face
+    CHECK(at == VoxelCoord{1, 1, 1});
+    CHECK(voxel_pick_target(top, VoxelToolMode::Box, true, g, at));  // a carving box starts on the voxel
+    CHECK(at == VoxelCoord{1, 0, 1});
+    CHECK(voxel_pick_target(top, VoxelToolMode::Extrude, false, g, at));
+    CHECK(at == VoxelCoord{1, 0, 1});
+    CHECK_FALSE(voxel_pick_target(top, VoxelToolMode::Off, false, g, at));
+
+    // the top row of the grid: the cell in front of its top face lies outside, so Add has no target there
+    g.set(1, 2, 1, 3);
+    const VoxelPick roof = voxel_pick(g, 1.0f, {0, 0, 0}, {1.5f, 9.0f, 1.5f}, {0, -1, 0});
+    REQUIRE(roof.valid);
+    CHECK(roof.cell == VoxelCoord{1, 2, 1});
+    CHECK_FALSE(voxel_pick_target(roof, VoxelToolMode::Add, false, g, at));
+    CHECK(voxel_pick_target(roof, VoxelToolMode::Remove, false, g, at));
+
+    // the ground: Add and a filling box have a target, the others do not
+    const VoxelPick ground = voxel_pick(g, 1.0f, {0, 0, 0}, {0.5f, 5.0f, 0.5f}, {0, -1, 0});
+    REQUIRE(ground.valid);
+    REQUIRE(ground.ground);
+    CHECK(voxel_pick_target(ground, VoxelToolMode::Add, false, g, at));
+    CHECK(at == VoxelCoord{0, 0, 0});
+    CHECK_FALSE(voxel_pick_target(ground, VoxelToolMode::Remove, false, g, at));
+    CHECK_FALSE(voxel_pick_target(ground, VoxelToolMode::Paint, false, g, at));
+    CHECK_FALSE(voxel_pick_target(ground, VoxelToolMode::Extrude, false, g, at));
+    CHECK_FALSE(voxel_pick_target(VoxelPick{}, VoxelToolMode::Add, false, g, at));
+
+    // a ray that starts inside a voxel has no face: nothing to build on or push
+    VoxelPick inside = top;
+    inside.normal = {0, 0, 0};
+    inside.before = inside.cell;
+    CHECK_FALSE(voxel_pick_target(inside, VoxelToolMode::Add, false, g, at));
+}
+
+TEST_CASE("voxel tool: face names and box sizes") {
+    CHECK(voxel_face_name({1, 0, 0}) == "+x");
+    CHECK(voxel_face_name({0, -1, 0}) == "-y");
+    CHECK(voxel_face_name({0, 0, 1}) == "+z");
+    CHECK(voxel_face_name({0, 0, 0}).empty());
+    CHECK(voxel_face_name({1, 1, 0}).empty());
+    CHECK(voxel_box_cell_count({0, 0, 0}, {0, 0, 0}) == 1);
+    CHECK(voxel_box_cell_count({3, 1, 0}, {0, 2, 1}) == 4 * 2 * 2);  // corners in any order
+    CHECK(voxel_box_cell_count({0, 0, 0}, {1000000, 1000000, 1000000}) == (std::uint64_t(1000001) * 1000001 * 1000001));
+    CHECK(voxel_tool_has_opposite(VoxelToolMode::Add));
+    CHECK_FALSE(voxel_tool_has_opposite(VoxelToolMode::Paint));
+    CHECK_FALSE(voxel_tool_has_opposite(VoxelToolMode::Off));
+}
+
+TEST_CASE("voxel tool stroke: add, remove and paint send one voxel.set with each cell once") {
+    VoxelToolStroke s;
+    s.begin(VoxelToolMode::Add, false, 1, 2, 7);
+    CHECK(s.active());
+    CHECK(s.add_cell({1, 0, 1}));
+    CHECK(s.add_cell({2, 0, 1}));
+    CHECK_FALSE(s.add_cell({1, 0, 1}));  // crossed again
+    const VoxelToolCall add = s.call("a.voxel.json");
+    CHECK(add.command == "voxel.set");
+    CHECK(add.args["layer"] == 1);
+    CHECK(add.args["frame"] == 2);
+    REQUIRE(add.args["cells"].size() == 2);
+    CHECK(add.args["cells"][0] == Json::array({1, 0, 1, 7}));
+    CHECK(add.args["cells"][1] == Json::array({2, 0, 1, 7}));
+    CHECK(s.active());  // call() does not end it
+    CHECK(s.finish("a.voxel.json").command == "voxel.set");
+    CHECK_FALSE(s.active());
+    CHECK(s.finish("a.voxel.json").command.empty());
+
+    s.begin(VoxelToolMode::Remove, false, 0, 0, 7);
+    s.add_cell({3, 3, 3});
+    CHECK(s.call("p").args["cells"][0] == Json::array({3, 3, 3, 0}));
+    s.begin(VoxelToolMode::Remove, true, 0, 0, 7);  // Shift: Remove adds
+    s.add_cell({3, 3, 3});
+    CHECK(s.call("p").args["cells"][0] == Json::array({3, 3, 3, 7}));
+    s.begin(VoxelToolMode::Add, true, 0, 0, 7);  // Shift: Add removes
+    s.add_cell({3, 3, 3});
+    CHECK(s.call("p").args["cells"][0] == Json::array({3, 3, 3, 0}));
+    s.begin(VoxelToolMode::Paint, true, 0, 0, 4);  // Paint has no opposite
+    s.add_cell({0, 0, 0});
+    CHECK_FALSE(s.opposite());
+    CHECK(s.call("p").args["cells"][0] == Json::array({0, 0, 0, 4}));
+    s.cancel();
+    CHECK(s.call("p").command.empty());
+    CHECK_FALSE(s.add_cell({0, 0, 0}));  // not active
+}
+
+TEST_CASE("voxel tool stroke: box corners in any order and extrude with its face") {
+    VoxelToolStroke s;
+    s.begin(VoxelToolMode::Box, false, 0, 0, 3);
+    CHECK(s.empty());
+    s.set_corner_a({4, 0, 2});
+    CHECK_FALSE(s.empty());  // a click without a drag is a box of one cell
+    CHECK(s.call("p").args["from"] == Json::array({4, 0, 2}));
+    CHECK(s.call("p").args["to"] == Json::array({4, 0, 2}));
+    s.set_corner_b({1, 2, 2});
+    CHECK(s.has_corner_b());
+    const VoxelToolCall box = s.finish("p");
+    CHECK(box.command == "voxel.box");
+    CHECK(box.args["from"] == Json::array({4, 0, 2}));
+    CHECK(box.args["to"] == Json::array({1, 2, 2}));
+    CHECK(box.args["color"] == 3);
+    CHECK_FALSE(box.args.contains("cells"));
+
+    s.begin(VoxelToolMode::Box, true, 0, 0, 3);  // Shift: carve
+    s.set_corner_a({0, 0, 0});
+    CHECK(s.call("p").args["color"] == 0);
+
+    s.begin(VoxelToolMode::Extrude, false, 2, 1, 3);
+    CHECK(s.empty());
+    s.set_face({1, 0, 1}, {0, 1, 0});
+    const VoxelToolCall up = s.finish("p");
+    CHECK(up.command == "voxel.extrude_face");
+    CHECK(up.args["cell"] == Json::array({1, 0, 1}));
+    CHECK(up.args["face"] == "+y");
+    CHECK(up.args["layers"] == 1);
+    CHECK(up.args["layer"] == 2);
+    s.begin(VoxelToolMode::Extrude, true, 0, 0, 3);
+    s.set_face({1, 0, 1}, {-1, 0, 0});
+    const VoxelToolCall in = s.finish("p");
+    CHECK(in.args["face"] == "-x");
+    CHECK(in.args["layers"] == -1);
+
+    s.begin(VoxelToolMode::Box, false, 0, 0, 3);
+    CHECK_FALSE(s.add_cell({0, 0, 0}));  // a box has no cell list
+}
+
+TEST_CASE("voxel preview: the greedy mesh of the visible layers, with the colours of the palette") {
+    auto made = make_voxel_doc({4, 4, 4});
+    REQUIRE(made.ok());
+    VoxelDoc doc = *made;
+    doc.voxelSize = 0.5f;
+    doc.pivot = {2, 0, 2};
+    doc.palette[1] = {200, 10, 10, 255};
+    doc.palette[2] = {10, 200, 10, 255};
+    doc.layers.push_back({"hidden", false});
+    doc.grids.clear();
+    for (std::size_t i = 0; i < 2; ++i) doc.grids.emplace_back(4, 4, 4);
+    doc.grids[0].set(0, 0, 0, 1);
+    doc.grids[1].set(3, 3, 3, 2);  // on a hidden layer: neither drawn nor picked
+    const VoxelPreview p = voxel_preview_build(doc, 0, 5);
+    CHECK(p.version == 5);
+    CHECK(p.frame == 0);
+    CHECK_FALSE(p.tooBig);
+    CHECK(p.triangles() == 12);  // one cube: six quads
+    REQUIRE(p.colors.size() == 12);
+    for (const VoxelColor& c : p.colors) CHECK(c == doc.palette[1]);
+    CHECK(p.visible.get(3, 3, 3) == 0);
+    CHECK(p.visible.get(0, 0, 0) == 1);
+    CHECK(p.boundsMin.x == doctest::Approx(-1.0f));
+    CHECK(p.boundsMax.x == doctest::Approx(1.0f));
+    CHECK(p.boundsMax.y == doctest::Approx(2.0f));
+    for (const Vec3& n : p.normals) CHECK(length(n) == doctest::Approx(1.0f));
+    // the cell (0, 0, 0) is the box from (-1, 0, -1) to (-0.5, 0.5, -0.5): every vertex is on it
+    for (const Vec3& v : p.positions) {
+        CHECK(v.x >= -1.0f - 1e-5f);
+        CHECK(v.x <= -0.5f + 1e-5f);
+    }
+    CHECK(voxel_index_of_uv(voxel_palette_uv(0)) == 0);
+    CHECK(voxel_index_of_uv(voxel_palette_uv(37)) == 37);
+    CHECK(voxel_index_of_uv(voxel_palette_uv(255)) == 255);
+
+    // an empty frame gives no triangles; a frame that does not exist gives an empty grid
+    CHECK(voxel_preview_build(doc, 9, 6).triangles() == 0);
+}
+
+TEST_CASE("voxel ghost: the reads one Y costs, in 64 bits") {
+    auto made = make_voxel_doc({8, 4, 5});
+    REQUIRE(made.ok());
+    VoxelDoc doc = *made;
+    CHECK(voxel_ghost_cost(doc, 0) == 0);  // one layer: no neighbours
+    doc.layers.push_back({"b", true});
+    doc.layers.push_back({"c", false});
+    CHECK(voxel_ghost_cost(doc, 0) == 8 * 5);  // the hidden layer is not read
+    CHECK(voxel_ghost_cost(doc, 1) == 8 * 5);
+    doc.size = {1 << 20, 4, 1 << 20};  // 2^40 cells a layer: a 32-bit product would wrap
+    CHECK(voxel_ghost_cost(doc, 0) == (std::uint64_t{1} << 40));
+    CHECK(voxel_ghost_cost(doc, 0) > kVoxelGhostDragCost);
 }

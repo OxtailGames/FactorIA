@@ -362,6 +362,7 @@ void Editor::draw_viewport() {
     if (worldMap_.stroke.active() && worldMap_.strokeFrom3d && !worldmap_tool_active()) worldmap_stroke_end();
     if (foliage_.stroke.active() && !foliage_tool_active()) foliage_stroke_end();
     if (tilemap_.stroke.active && !tilemap_tool_active()) tilemap_stroke_end();
+    if (voxel_.tool.active() && !voxel_tool_active()) voxel_tool_cancel();  // the tool went away mid-stroke: nothing is sent
     if (spline_.drag.active && !spline_tool_active())
         spline_end_drag(false);  // the tool went away mid-drag: as the release
     spline_tool_keys();
@@ -372,6 +373,11 @@ void Editor::draw_viewport() {
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = bone_tools_frame(*r, imgMin, sz, hovered);
+        } else if (voxel_tool_active()) {  // the voxel tool: the click adds, removes or paints cells of the open document
+            gizmo_end_drag(false);
+            gizmoShapes_.clear();
+            gizmoHover_ = {};
+            onHandle = voxel_tool_frame(*r, imgMin, sz, hovered);
         } else if (worldmap_tool_active()) {  // the World Map brush paints the painted map, and the terrain with it
             gizmo_end_drag(false);
             gizmoShapes_.clear();
@@ -640,6 +646,7 @@ void Editor::draw_viewport() {
     terrain_tool_draw(dl, *r, imgMin, sz);
     worldmap_tool_draw(dl, *r, imgMin, sz);
     foliage_tool_draw(dl, *r, imgMin, sz);
+    voxel_tool_draw(dl, *r, imgMin, sz);
     tilemap_tool_draw(dl, *r, imgMin, sz);
     spline_tool_draw(dl, *r, imgMin, sz);
     gizmo_draw(dl);
