@@ -1250,6 +1250,126 @@ TEST_CASE("vox: a rotation of the node turns the model and a keyframe makes a fr
     CHECK_FALSE(warnings.empty());
 }
 
+// A model of the given size with some voxels, as a node 0 (turned by `r`) over a shape; the cells come out of the document.
+VoxelDoc turned_vox(int sx, int sy, int sz, const std::vector<std::array<int, 4>>& voxels, const char* r) {
+    Bytes body = vmodel(sx, sy, sz, voxels);
+    body.add(vtrn(0, 1, 0, {{{"_r", r}}}));
+    body.add(vshp(1, {0}));
+    return vox_doc(vox_file(200, body));
+}
+
+TEST_CASE("vox: the _r byte is the matrix's rows, applied to the box of each voxel (cells worked out by hand)") {
+    // The format text's own example, R = [0 1 0; 0 0 -1; -1 0 0], is the byte (1 << 0) | (2 << 2) | (1 << 5) | (1 << 6) = 105.
+    // A vector is the column R * v: (x, y, z) -> (y, -z, -x). The model is 3 x 2 x 4 and turns about the grid line
+    // floor(size / 2) = (1, 1, 2); a voxel p is the box [p - pivot, p - pivot + 1], so with m = p - pivot the turned box starts
+    // at the cell (m.y, -m.z - 1, -m.x - 1). With the transpose, (x, y, z) -> (-z, x, -y), the cells would be elsewhere.
+    //   A (0,0,0): m (-1,-1,-2) -> (-1, 1, 0)    B (2,0,0): m (1,-1,-2) -> (-1, 1, -2)
+    //   C (0,1,0): m (-1,0,-2)  -> (0, 1, 0)     D (0,0,3): m (-1,-1,1) -> (-1, -2, 0)
+    // The bounds are x -1..0, y -2..1, z -2..0, and an engine cell is (x - minX, z - minZ, maxY - y).
+    const VoxelDoc doc = turned_vox(3, 2, 4, {{0, 0, 0, 1}, {2, 0, 0, 2}, {0, 1, 0, 3}, {0, 0, 3, 4}}, "105");
+    CHECK(doc.size == VoxelCoord{2, 3, 4});
+    const VoxelGrid& g = doc.grid(0, 0);
+    CHECK(g.filled() == 4);
+    CHECK(g.get(0, 2, 0) == 1);
+    CHECK(g.get(0, 0, 0) == 2);
+    CHECK(g.get(1, 2, 0) == 3);
+    CHECK(g.get(0, 2, 3) == 4);
+    CHECK(doc.pivot.x == 1.0f);
+    CHECK(doc.pivot.y == 2.0f);
+    CHECK(doc.pivot.z == 2.0f);
+}
+
+TEST_CASE("vox: a mirror (determinant -1) and a half turn of an even model move the boxes, not the cell numbers") {
+    // Mirror of x, the byte 4 * 1 | 16 = 20: the 3 wide model (pivot line 1) has its boxes x [-1,0], [0,1], [1,2] relative to
+    // the line mirrored to [0,1], [-1,0], [-2,-1]: the voxels 0 and 2 land in the cells 0 and -2, and the model fills -2..0.
+    const VoxelDoc mirrored = turned_vox(3, 1, 1, {{0, 0, 0, 1}, {2, 0, 0, 2}}, "20");
+    CHECK(mirrored.size == VoxelCoord{3, 1, 1});
+    CHECK(mirrored.grid(0, 0).filled() == 2);
+    CHECK(mirrored.grid(0, 0).get(2, 0, 0) == 1);
+    CHECK(mirrored.grid(0, 0).get(0, 0, 0) == 2);
+    // A half turn about z (the byte 4 | 16 | 32 = 52) of a model 2 wide (pivot line 1): its boxes x [-1,0] and [0,1] swap and the
+    // model keeps its footprint; with the cell numbers turned the two voxels would land in the same cell.
+    const VoxelDoc half = turned_vox(2, 1, 1, {{0, 0, 0, 1}, {1, 0, 0, 2}}, "52");
+    CHECK(half.size == VoxelCoord{2, 1, 1});
+    CHECK(half.grid(0, 0).filled() == 2);
+    CHECK(half.grid(0, 0).get(1, 0, 0) == 1);
+    CHECK(half.grid(0, 0).get(0, 0, 0) == 2);
+}
+
+TEST_CASE("vox: the IMAP chunk keeps every colour and warns about the voxel it has no slot for") {
+    Bytes rgba;
+    for (int i = 0; i < 256; ++i) rgba.u8(unsigned(10 + i % 200)).u8(unsigned(i)).u8(0).u8(255);
+    Bytes swap;  // the identity (display slot i shows colour i + 1) with the first two slots swapped
+    for (int i = 0; i < 256; ++i) swap.u8(i == 0 ? 2u : i == 1 ? 1u : unsigned((i + 1) & 255));
+    Bytes body = vmodel(2, 1, 1, {{0, 0, 0, 1}, {1, 0, 0, 2}}).add(vchunk("RGBA", rgba)).add(vchunk("IMAP", swap));
+    const VoxelDoc doc = vox_doc(vox_file(150, body));
+    // File colour 1 is shown as slot 2 and colour 2 as slot 1, and each keeps its RGBA entry.
+    CHECK(doc.grid(0, 0).get(0, 0, 0) == 2);
+    CHECK(doc.grid(0, 0).get(1, 0, 0) == 1);
+    CHECK(doc.palette[2] == VoxelColor{10, 0, 0, 255});
+    CHECK(doc.palette[1] == VoxelColor{11, 1, 0, 255});
+    CHECK(doc.palette[3] == VoxelColor{12, 2, 0, 255});
+    // Colour 5 shown in the 256th slot has no place in a palette of 255: its voxel is left out, and the result says so.
+    Bytes last;
+    for (int i = 0; i < 256; ++i) last.u8(i == 4 ? 0u : i == 255 ? 5u : unsigned((i + 1) & 255));
+    std::vector<std::string> warnings;
+    const VoxelDoc dropped = vox_doc(
+        vox_file(150, vmodel(2, 1, 1, {{0, 0, 0, 1}, {1, 0, 0, 5}}).add(vchunk("IMAP", last))), nullptr, &warnings);
+    CHECK(dropped.grid(0, 0).filled() == 1);
+    REQUIRE(warnings.size() == 1);
+    CHECK(contains(warnings[0], "IMAP"));
+    CHECK(contains(warnings[0], "1 voxel "));
+}
+
+TEST_CASE("vox: a node count and a voxel count are budgets of the whole file, over all the frames") {
+    // One group of 3000 children that all are the same shape, under a node with 256 keyframes: 3002 nodes a frame, which the
+    // limit of 200000 allows, but 768000 in the 256 frames, which it does not (and which would be 768000 placements in memory).
+    Bytes body = vmodel(1, 1, 1, {{0, 0, 0, 1}});
+    std::vector<VDict> keys;
+    for (int i = 0; i < 256; ++i) keys.push_back({{"_f", std::to_string(i)}});
+    body.add(vtrn(0, 1, 0, keys));
+    body.add(vgrp(1, std::vector<unsigned>(3000, 2)));
+    body.add(vshp(2, {0}));
+    const std::string many = vox_error(vox_file(200, body));
+    CHECK(contains(many, "maxNodes"));
+    // 1100 copies of a model of 262144 voxels (64 x 64 x 64): more than the 2^28 voxels of work the importer takes.
+    std::vector<std::array<int, 4>> all;
+    for (int z = 0; z < 64; ++z)
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 64; ++x) all.push_back({x, y, z, 1});
+    Bytes big = vmodel(64, 64, 64, all);
+    big.add(vtrn(0, 1, 0, {{}}));
+    big.add(vgrp(1, std::vector<unsigned>(1100, 2)));
+    big.add(vshp(2, {0}));
+    const std::string voxels = vox_error(vox_file(200, big));
+    CHECK(contains(voxels, "voxels in all"));
+}
+
+TEST_CASE(
+    "vox: a rotation with text after the number, a layer id at the end of the range and names that are not UTF-8") {
+    Bytes bad = vmodel(1, 1, 1, {{0, 0, 0, 1}});
+    bad.add(vtrn(0, 1, 0, {{{"_r", "4abc"}}})).add(vshp(1, {0}));
+    CHECK(contains(vox_error(vox_file(200, bad)), "rotation"));
+
+    Bytes high = vmodel(1, 1, 1, {{0, 0, 0, 1}});
+    high.add(vtrn(0, 1, 0x7fffffff, {{}})).add(vshp(1, {0}));
+    const VoxelDoc big = vox_doc(vox_file(200, high));
+    REQUIRE(big.layers.size() == 1);
+    CHECK(big.layers[0].name == "Layer 2147483648");
+
+    // Two names that differ only in bytes that are not UTF-8 are the same text once they are valid: the second gets a suffix.
+    Bytes names = vmodel(1, 1, 1, {{0, 0, 0, 1}}).add(vmodel(1, 1, 1, {{0, 0, 0, 2}}));
+    names.add(vtrn(0, 1, -1, {{}})).add(vgrp(1, {2, 4}));
+    names.add(vtrn(2, 3, 0, {{}})).add(vshp(3, {0}));
+    names.add(vtrn(4, 5, 1, {{{"_t", "2 0 0"}}})).add(vshp(5, {1}));
+    names.add(vchunk("LAYR", Bytes().u32(0).add(vdict({{"_name", "a\xff"}})).u32(0xffffffffu)));
+    names.add(vchunk("LAYR", Bytes().u32(1).add(vdict({{"_name", "a\xfe"}})).u32(0xffffffffu)));
+    const VoxelDoc doc = vox_doc(vox_file(200, names));  // parse_voxel_doc refuses two layers of the same name
+    REQUIRE(doc.layers.size() == 2);
+    CHECK(doc.layers[0].name == "a\xEF\xBF\xBD");
+    CHECK(doc.layers[1].name == "a\xEF\xBF\xBD (2)");
+}
+
 TEST_CASE("vox: the importer is registered, writes <name>.voxel.json with provenance, and reads back") {
     AssetsProject p;
     const std::vector<std::uint8_t> bytes = vox_file(150, vmodel(3, 2, 3, kLShape));

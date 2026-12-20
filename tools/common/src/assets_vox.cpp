@@ -1,6 +1,5 @@
 // MagicaVoxel (.vox, versions 150 and 200) -> a voxel document (<name>.voxel.json, engine/scene/include/fa/scene/voxel_doc.h).
-// File format: https://github.com/ephtracy/voxel-model/blob/master/MagicaVoxel-file-format-vox.txt (and its scene graph
-// extension). Everything in the file is read from a byte vector and every size and count is checked BEFORE the memory it asks
+// MagicaVoxel .vox format (with its scene graph extension). Everything in the file is read from a byte vector and every size and count is checked BEFORE the memory it asks
 // for is allocated, because the file comes from anyone (fuzz target `vox`).
 //
 // WHAT IS READ. MAIN holds the chunks SIZE + XYZI (one model each, in order), RGBA (the palette), IMAP (the order MagicaVoxel
@@ -11,9 +10,12 @@
 // viewer. A voxel at MagicaVoxel (x, y, z) becomes the engine cell (x, z, maxY - y): the up axis moves from z to y and the depth
 // axis is flipped, so the model keeps its handedness (it is turned, never mirrored) and its front still faces the viewer.
 //
-// PLACEMENT. A model of size (sx, sy, sz) turns about its cell floor(size / 2): a voxel at index p of a model sits in its scene
-// at M * (p - floor(size / 2)) + t, where M is the 3 x 3 matrix of the `_r` byte of its nTRN nodes (the 24 rotations and the 24
-// mirrors) and t their `_t`, the nodes of the path from the root multiplied together. The document is one grid at the bounds of
+// PLACEMENT. A model of size (sx, sy, sz) turns about the grid line floor(size / 2) of each axis, and a voxel is the box
+// [p, p + 1]: the centre of voxel p, p + 1/2 - floor(size / 2), becomes M * (p + 1/2 - floor(size / 2)) + t, and the cell is the
+// one that contains it. M is the 3 x 3 matrix of the `_r` byte of its nTRN nodes (the 24 rotations and the 24 mirrors; the
+// byte lists the matrix's ROWS and a vector is the column M * v) and t their `_t`, the nodes of the path from the root
+// multiplied together. The even and the odd sizes are the same formula; a turn that negates an axis moves the box by the
+// size it has, never the cell index alone. The document is one grid at the bounds of
 // all the placed models (their boxes, not only their filled cells); its `pivot` is MagicaVoxel's origin in cells.
 #include <algorithm>
 #include <array>
@@ -26,6 +28,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -38,45 +41,70 @@ namespace fa::assets_detail {
 
 namespace {
 
-constexpr int kMaxDepth = 64;                                 // nodes between the root and a shape
+constexpr int kMaxDepth = 64;                                       // nodes between the root and a shape
 constexpr std::uint64_t kMaxPlacedVoxels = std::uint64_t(1) << 28;  // voxels written in all frames (work, not memory)
 
 // The palette MagicaVoxel uses when a file has no RGBA chunk: entry i is the colour of colour index i + 1 (the order of the
 // chunk), 0xRRGGBB, all opaque. Entry 255 is colour index 0, which is never drawn.
 constexpr std::array<std::uint32_t, 256> kDefaultPalette = {
-    0xffffff, 0xffffcc, 0xffff99, 0xffff66, 0xffff33, 0xffff00, 0xffccff, 0xffcccc,
-    0xffcc99, 0xffcc66, 0xffcc33, 0xffcc00, 0xff99ff, 0xff99cc, 0xff9999, 0xff9966,
-    0xff9933, 0xff9900, 0xff66ff, 0xff66cc, 0xff6699, 0xff6666, 0xff6633, 0xff6600,
-    0xff33ff, 0xff33cc, 0xff3399, 0xff3366, 0xff3333, 0xff3300, 0xff00ff, 0xff00cc,
-    0xff0099, 0xff0066, 0xff0033, 0xff0000, 0xccffff, 0xccffcc, 0xccff99, 0xccff66,
-    0xccff33, 0xccff00, 0xccccff, 0xcccccc, 0xcccc99, 0xcccc66, 0xcccc33, 0xcccc00,
-    0xcc99ff, 0xcc99cc, 0xcc9999, 0xcc9966, 0xcc9933, 0xcc9900, 0xcc66ff, 0xcc66cc,
-    0xcc6699, 0xcc6666, 0xcc6633, 0xcc6600, 0xcc33ff, 0xcc33cc, 0xcc3399, 0xcc3366,
-    0xcc3333, 0xcc3300, 0xcc00ff, 0xcc00cc, 0xcc0099, 0xcc0066, 0xcc0033, 0xcc0000,
-    0x99ffff, 0x99ffcc, 0x99ff99, 0x99ff66, 0x99ff33, 0x99ff00, 0x99ccff, 0x99cccc,
-    0x99cc99, 0x99cc66, 0x99cc33, 0x99cc00, 0x9999ff, 0x9999cc, 0x999999, 0x999966,
-    0x999933, 0x999900, 0x9966ff, 0x9966cc, 0x996699, 0x996666, 0x996633, 0x996600,
-    0x9933ff, 0x9933cc, 0x993399, 0x993366, 0x993333, 0x993300, 0x9900ff, 0x9900cc,
-    0x990099, 0x990066, 0x990033, 0x990000, 0x66ffff, 0x66ffcc, 0x66ff99, 0x66ff66,
-    0x66ff33, 0x66ff00, 0x66ccff, 0x66cccc, 0x66cc99, 0x66cc66, 0x66cc33, 0x66cc00,
-    0x6699ff, 0x6699cc, 0x669999, 0x669966, 0x669933, 0x669900, 0x6666ff, 0x6666cc,
-    0x666699, 0x666666, 0x666633, 0x666600, 0x6633ff, 0x6633cc, 0x663399, 0x663366,
-    0x663333, 0x663300, 0x6600ff, 0x6600cc, 0x660099, 0x660066, 0x660033, 0x660000,
-    0x33ffff, 0x33ffcc, 0x33ff99, 0x33ff66, 0x33ff33, 0x33ff00, 0x33ccff, 0x33cccc,
-    0x33cc99, 0x33cc66, 0x33cc33, 0x33cc00, 0x3399ff, 0x3399cc, 0x339999, 0x339966,
-    0x339933, 0x339900, 0x3366ff, 0x3366cc, 0x336699, 0x336666, 0x336633, 0x336600,
-    0x3333ff, 0x3333cc, 0x333399, 0x333366, 0x333333, 0x333300, 0x3300ff, 0x3300cc,
-    0x330099, 0x330066, 0x330033, 0x330000, 0x00ffff, 0x00ffcc, 0x00ff99, 0x00ff66,
-    0x00ff33, 0x00ff00, 0x00ccff, 0x00cccc, 0x00cc99, 0x00cc66, 0x00cc33, 0x00cc00,
-    0x0099ff, 0x0099cc, 0x009999, 0x009966, 0x009933, 0x009900, 0x0066ff, 0x0066cc,
-    0x006699, 0x006666, 0x006633, 0x006600, 0x0033ff, 0x0033cc, 0x003399, 0x003366,
-    0x003333, 0x003300, 0x0000ff, 0x0000cc, 0x000099, 0x000066, 0x000033, 0xee0000,
-    0xdd0000, 0xbb0000, 0xaa0000, 0x880000, 0x770000, 0x550000, 0x440000, 0x220000,
-    0x110000, 0x00ee00, 0x00dd00, 0x00bb00, 0x00aa00, 0x008800, 0x007700, 0x005500,
-    0x004400, 0x002200, 0x001100, 0x0000ee, 0x0000dd, 0x0000bb, 0x0000aa, 0x000088,
-    0x000077, 0x000055, 0x000044, 0x000022, 0x000011, 0xeeeeee, 0xdddddd, 0xbbbbbb,
-    0xaaaaaa, 0x888888, 0x777777, 0x555555, 0x444444, 0x222222, 0x111111, 0x000000,
+    0xffffff, 0xffffcc, 0xffff99, 0xffff66, 0xffff33, 0xffff00, 0xffccff, 0xffcccc, 0xffcc99, 0xffcc66, 0xffcc33,
+    0xffcc00, 0xff99ff, 0xff99cc, 0xff9999, 0xff9966, 0xff9933, 0xff9900, 0xff66ff, 0xff66cc, 0xff6699, 0xff6666,
+    0xff6633, 0xff6600, 0xff33ff, 0xff33cc, 0xff3399, 0xff3366, 0xff3333, 0xff3300, 0xff00ff, 0xff00cc, 0xff0099,
+    0xff0066, 0xff0033, 0xff0000, 0xccffff, 0xccffcc, 0xccff99, 0xccff66, 0xccff33, 0xccff00, 0xccccff, 0xcccccc,
+    0xcccc99, 0xcccc66, 0xcccc33, 0xcccc00, 0xcc99ff, 0xcc99cc, 0xcc9999, 0xcc9966, 0xcc9933, 0xcc9900, 0xcc66ff,
+    0xcc66cc, 0xcc6699, 0xcc6666, 0xcc6633, 0xcc6600, 0xcc33ff, 0xcc33cc, 0xcc3399, 0xcc3366, 0xcc3333, 0xcc3300,
+    0xcc00ff, 0xcc00cc, 0xcc0099, 0xcc0066, 0xcc0033, 0xcc0000, 0x99ffff, 0x99ffcc, 0x99ff99, 0x99ff66, 0x99ff33,
+    0x99ff00, 0x99ccff, 0x99cccc, 0x99cc99, 0x99cc66, 0x99cc33, 0x99cc00, 0x9999ff, 0x9999cc, 0x999999, 0x999966,
+    0x999933, 0x999900, 0x9966ff, 0x9966cc, 0x996699, 0x996666, 0x996633, 0x996600, 0x9933ff, 0x9933cc, 0x993399,
+    0x993366, 0x993333, 0x993300, 0x9900ff, 0x9900cc, 0x990099, 0x990066, 0x990033, 0x990000, 0x66ffff, 0x66ffcc,
+    0x66ff99, 0x66ff66, 0x66ff33, 0x66ff00, 0x66ccff, 0x66cccc, 0x66cc99, 0x66cc66, 0x66cc33, 0x66cc00, 0x6699ff,
+    0x6699cc, 0x669999, 0x669966, 0x669933, 0x669900, 0x6666ff, 0x6666cc, 0x666699, 0x666666, 0x666633, 0x666600,
+    0x6633ff, 0x6633cc, 0x663399, 0x663366, 0x663333, 0x663300, 0x6600ff, 0x6600cc, 0x660099, 0x660066, 0x660033,
+    0x660000, 0x33ffff, 0x33ffcc, 0x33ff99, 0x33ff66, 0x33ff33, 0x33ff00, 0x33ccff, 0x33cccc, 0x33cc99, 0x33cc66,
+    0x33cc33, 0x33cc00, 0x3399ff, 0x3399cc, 0x339999, 0x339966, 0x339933, 0x339900, 0x3366ff, 0x3366cc, 0x336699,
+    0x336666, 0x336633, 0x336600, 0x3333ff, 0x3333cc, 0x333399, 0x333366, 0x333333, 0x333300, 0x3300ff, 0x3300cc,
+    0x330099, 0x330066, 0x330033, 0x330000, 0x00ffff, 0x00ffcc, 0x00ff99, 0x00ff66, 0x00ff33, 0x00ff00, 0x00ccff,
+    0x00cccc, 0x00cc99, 0x00cc66, 0x00cc33, 0x00cc00, 0x0099ff, 0x0099cc, 0x009999, 0x009966, 0x009933, 0x009900,
+    0x0066ff, 0x0066cc, 0x006699, 0x006666, 0x006633, 0x006600, 0x0033ff, 0x0033cc, 0x003399, 0x003366, 0x003333,
+    0x003300, 0x0000ff, 0x0000cc, 0x000099, 0x000066, 0x000033, 0xee0000, 0xdd0000, 0xbb0000, 0xaa0000, 0x880000,
+    0x770000, 0x550000, 0x440000, 0x220000, 0x110000, 0x00ee00, 0x00dd00, 0x00bb00, 0x00aa00, 0x008800, 0x007700,
+    0x005500, 0x004400, 0x002200, 0x001100, 0x0000ee, 0x0000dd, 0x0000bb, 0x0000aa, 0x000088, 0x000077, 0x000055,
+    0x000044, 0x000022, 0x000011, 0xeeeeee, 0xdddddd, 0xbbbbbb, 0xaaaaaa, 0x888888, 0x777777, 0x555555, 0x444444,
+    0x222222, 0x111111, 0x000000,
 };
+
+// The text with every byte that is not part of a valid UTF-8 sequence replaced by U+FFFD, so that what is compared for
+// uniqueness is what the document will hold (the JSON writer would do the same, after the check).
+std::string sanitize_utf8(const std::string& s) {
+    if (is_valid_utf8(s)) return s;
+    auto cont = [&](std::size_t i, unsigned lo, unsigned hi) {
+        return i < s.size() && static_cast<unsigned char>(s[i]) >= lo && static_cast<unsigned char>(s[i]) <= hi;
+    };
+    std::string out;
+    for (std::size_t i = 0; i < s.size();) {
+        const unsigned c = static_cast<unsigned char>(s[i]);
+        std::size_t n = 0;
+        if (c < 0x80)
+            n = 1;
+        else if (c >= 0xC2 && c <= 0xDF)
+            n = cont(i + 1, 0x80, 0xBF) ? 2 : 0;
+        else if (c >= 0xE0 && c <= 0xEF) {
+            const unsigned lo = c == 0xE0 ? 0xA0 : 0x80, hi = c == 0xED ? 0x9F : 0xBF;
+            n = cont(i + 1, lo, hi) && cont(i + 2, 0x80, 0xBF) ? 3 : 0;
+        } else if (c >= 0xF0 && c <= 0xF4) {
+            const unsigned lo = c == 0xF0 ? 0x90 : 0x80, hi = c == 0xF4 ? 0x8F : 0xBF;
+            n = cont(i + 1, lo, hi) && cont(i + 2, 0x80, 0xBF) && cont(i + 3, 0x80, 0xBF) ? 4 : 0;
+        }
+        if (n == 0) {
+            out += "\xEF\xBF\xBD";
+            ++i;
+        } else {
+            out.append(s, i, n);
+            i += n;
+        }
+    }
+    return out;
+}
 
 struct Mat {
     int m[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
@@ -92,8 +120,7 @@ Mat operator*(const Mat& a, const Mat& b) {
 
 Vec mat_apply(const Mat& a, const Vec& v) {
     Vec r{};
-    for (int i = 0; i < 3; ++i)
-        r[std::size_t(i)] = a.m[i][0] * v[0] + a.m[i][1] * v[1] + a.m[i][2] * v[2];
+    for (int i = 0; i < 3; ++i) r[std::size_t(i)] = a.m[i][0] * v[0] + a.m[i][1] * v[1] + a.m[i][2] * v[2];
     return r;
 }
 
@@ -249,7 +276,8 @@ std::uint32_t read_u32(const std::vector<std::uint8_t>& b, std::size_t at) {
            std::uint32_t(b[at + 3]) << 24;
 }
 
-const char* kResave = "Re-save the file from MagicaVoxel 0.99 or newer (File > Save), or export the model as glTF or OBJ.";
+const char* kResave =
+    "Re-save the file from MagicaVoxel 0.99 or newer (File > Save), or export the model as glTF or OBJ.";
 
 Result<Parsed> parse(const std::vector<std::uint8_t>& b, const std::string& file, const ImportLimits& limits) {
     auto fail = [&](const std::string& what, const std::string& hint) { return make_error(file + ": " + what, hint); };
@@ -257,29 +285,29 @@ Result<Parsed> parse(const std::vector<std::uint8_t>& b, const std::string& file
         return make_error(std::format("{}: the {} chunk at byte {} {}.", file, id, at, what), hint);
     };
     if (b.size() < 4 || std::string_view(reinterpret_cast<const char*>(b.data()), 4) != "VOX ")
-        return fail("this is not a MagicaVoxel (.vox) file: it does not start with \"VOX \".",
-                    "Import a file saved by MagicaVoxel (File > Save). Other voxel formats (.qb, .vxl, .kv6) are not read: "
-                    "open them in MagicaVoxel and save a .vox.");
-    if (b.size() < 8)
-        return fail("the file ends in its header (byte 4: the version is missing).", kResave);
+        return fail(
+            "this is not a MagicaVoxel (.vox) file: it does not start with \"VOX \".",
+            "Import a file saved by MagicaVoxel (File > Save). Other voxel formats (.qb, .vxl, .kv6) are not read: "
+            "open them in MagicaVoxel and save a .vox.");
+    if (b.size() < 8) return fail("the file ends in its header (byte 4: the version is missing).", kResave);
     Parsed out;
     out.version = read_u32(b, 4);
     if (out.version != 150 && out.version != 200)
         return fail(std::format("the file version is {}, and only 150 and 200 (MagicaVoxel 0.98 and 0.99) are read.",
                                 out.version),
                     kResave);
-    if (b.size() < 20)
-        return fail("the file ends before its MAIN chunk (byte 8).", kResave);
+    if (b.size() < 20) return fail("the file ends before its MAIN chunk (byte 8).", kResave);
     if (chunk_name(b, 8) != "MAIN")
         return fail(std::format("byte 8 is the {} chunk, but a .vox file starts with a MAIN chunk.", chunk_name(b, 8)),
                     kResave);
     const std::uint64_t mainContent = read_u32(b, 12), mainChildren = read_u32(b, 16);
     if (mainContent > b.size() - 20 || mainChildren > b.size() - 20 - mainContent)
-        return chunk_fail("MAIN", 8,
-                          std::format("says it holds {} bytes of chunks, but the file has only {} after it (the file is "
-                                      "cut short)",
-                                      mainContent + mainChildren, b.size() - 20),
-                          std::string("Copy the whole file again, or ") + kResave);
+        return chunk_fail(
+            "MAIN", 8,
+            std::format("says it holds {} bytes of chunks, but the file has only {} after it (the file is "
+                        "cut short)",
+                        mainContent + mainChildren, b.size() - 20),
+            std::string("Copy the whole file again, or ") + kResave);
     std::size_t pos = 20 + std::size_t(mainContent);
     const std::size_t end = pos + std::size_t(mainChildren);
 
@@ -295,16 +323,15 @@ Result<Parsed> parse(const std::vector<std::uint8_t>& b, const std::string& file
         const std::uint64_t cs = read_u32(b, pos + 4), ch = read_u32(b, pos + 8);
         const std::size_t body = pos + 12;
         if (cs > end - body)
-            return chunk_fail(id, pos,
-                              std::format("claims {} bytes of data, but only {} are left in the file", cs, end - body),
-                              std::string("The chunk size is wrong or the file is cut short. Copy the file again, or ") +
-                                  kResave);
+            return chunk_fail(
+                id, pos, std::format("claims {} bytes of data, but only {} are left in the file", cs, end - body),
+                std::string("The chunk size is wrong or the file is cut short. Copy the file again, or ") + kResave);
         if (ch > end - body - cs)
-            return chunk_fail(id, pos,
-                              std::format("claims {} bytes of child chunks, but only {} are left in the file", ch,
-                                          end - body - std::size_t(cs)),
-                              std::string("The chunk size is wrong or the file is cut short. Copy the file again, or ") +
-                                  kResave);
+            return chunk_fail(
+                id, pos,
+                std::format("claims {} bytes of child chunks, but only {} are left in the file", ch,
+                            end - body - std::size_t(cs)),
+                std::string("The chunk size is wrong or the file is cut short. Copy the file again, or ") + kResave);
         Cur c(b, body, body + std::size_t(cs));
         auto short_data = [&] {
             return chunk_fail(id, pos, "holds less data than its contents need (its size is wrong)", kResave);
@@ -332,14 +359,15 @@ Result<Parsed> parse(const std::vector<std::uint8_t>& b, const std::string& file
             const std::uint64_t cells = std::uint64_t(sx) * std::uint64_t(sy) * std::uint64_t(sz);
             if (std::uint64_t(n) > cells)
                 return chunk_fail(id, pos,
-                                  std::format("lists {} voxels, more than the {} cells of its {} x {} x {} model", n, cells,
-                                              sx, sy, sz),
+                                  std::format("lists {} voxels, more than the {} cells of its {} x {} x {} model", n,
+                                              cells, sx, sy, sz),
                                   std::string("The file is damaged. ") + kResave);
             if (std::uint64_t(n) * 4 > c.left())
-                return chunk_fail(id, pos,
-                                  std::format("lists {} voxels ({} bytes) but holds only {} bytes (the file is cut short)",
-                                              n, std::uint64_t(n) * 4, c.left()),
-                                  std::string("Copy the whole file again, or ") + kResave);
+                return chunk_fail(
+                    id, pos,
+                    std::format("lists {} voxels ({} bytes) but holds only {} bytes (the file is cut short)", n,
+                                std::uint64_t(n) * 4, c.left()),
+                    std::string("Copy the whole file again, or ") + kResave);
             totalVoxels += n;
             if (auto fit = check_import_limit(limits, ImportLimit::DecompressedBytes, totalVoxels * 4, file,
                                               std::format("{} voxels (4 bytes each)", totalVoxels));
@@ -363,7 +391,8 @@ Result<Parsed> parse(const std::vector<std::uint8_t>& b, const std::string& file
             haveSize = false;
         } else if (id == "RGBA") {
             if (cs != 1024)
-                return chunk_fail(id, pos, std::format("holds {} bytes, but a palette is 256 colours of 4 bytes (1024)", cs),
+                return chunk_fail(id, pos,
+                                  std::format("holds {} bytes, but a palette is 256 colours of 4 bytes (1024)", cs),
                                   kResave);
             std::array<VoxelColor, 256> pal{};
             for (std::size_t i = 0; i < 256; ++i) {
@@ -372,7 +401,8 @@ Result<Parsed> parse(const std::vector<std::uint8_t>& b, const std::string& file
             }
             out.rgba = pal;
         } else if (id == "IMAP") {
-            if (cs != 256) return chunk_fail(id, pos, std::format("holds {} bytes, but its table has 256", cs), kResave);
+            if (cs != 256)
+                return chunk_fail(id, pos, std::format("holds {} bytes, but its table has 256", cs), kResave);
             std::array<std::uint8_t, 256> map{};
             for (std::size_t i = 0; i < 256; ++i) map[i] = b[body + i];
             out.imap = map;
@@ -420,7 +450,7 @@ Result<Parsed> parse(const std::vector<std::uint8_t>& b, const std::string& file
                     if (const std::string* r = dict_get(d, rKey)) {
                         char* e = nullptr;
                         const long v = std::strtol(r->c_str(), &e, 10);
-                        if (e == r->c_str() || !decode_rotation(v, t.m))
+                        if (e == r->c_str() || *e != 0 || !decode_rotation(v, t.m))
                             return chunk_fail(
                                 id, pos,
                                 std::format("(node {}) has the rotation \"{}\", which is not one of the 48 turns and "
@@ -449,7 +479,8 @@ Result<Parsed> parse(const std::vector<std::uint8_t>& b, const std::string& file
                     if (!c.dict(fd)) return short_data();
                     TrnFrame t;
                     std::uint32_t f = 0;
-                    if (const std::string* fs = dict_get(fd, "_f")) f = std::uint32_t(std::strtoul(fs->c_str(), nullptr, 10));
+                    if (const std::string* fs = dict_get(fd, "_f"))
+                        f = std::uint32_t(std::strtoul(fs->c_str(), nullptr, 10));
                     if (auto e = transform(fd, "_r", "_t", f, t)) return *e;
                     node.frames.push_back(t);
                 }
@@ -467,7 +498,8 @@ Result<Parsed> parse(const std::vector<std::uint8_t>& b, const std::string& file
                     Dict fd;
                     if (!c.dict(fd)) return short_data();
                     std::uint32_t f = 0;
-                    if (const std::string* fs = dict_get(fd, "_f")) f = std::uint32_t(std::strtoul(fs->c_str(), nullptr, 10));
+                    if (const std::string* fs = dict_get(fd, "_f"))
+                        f = std::uint32_t(std::strtoul(fs->c_str(), nullptr, 10));
                     node.shapes.emplace_back(f, model);
                 }
             }
@@ -505,12 +537,21 @@ const K* pick(const std::vector<K>& keys, std::uint32_t f, Get frame_of) {
     return best ? best : first;
 }
 
+std::optional<Error> too_many_placed(const std::string& file) {
+    return make_error(
+        std::format("{}: the scene places over {} voxels in all (its models are repeated by many nodes or "
+                    "frames), and at most {} are imported.",
+                    file, kMaxPlacedVoxels, kMaxPlacedVoxels),
+        "Import the models that are repeated once, or keep fewer frames.");
+}
+
 struct Walk {
     const Parsed& p;
     const std::string& file;
     const ImportLimits& limits;
+    std::uint64_t& visits;  // nodes visited in ALL the frames: maxNodes covers the whole file
+    std::uint64_t& voxels;  // voxels of the models placed in ALL the frames so far
     std::uint32_t frame = 0;
-    std::uint64_t visits = 0;
     std::set<std::uint32_t> hidden;  // transform nodes skipped because MagicaVoxel hides them
     std::vector<std::uint32_t> path;
     std::vector<Placement> out;
@@ -518,19 +559,23 @@ struct Walk {
     std::optional<Error> go(std::uint32_t id, std::size_t from, const Mat& m, const Vec& t, std::int32_t layer) {
         const auto it = p.nodes.find(id);
         if (it == p.nodes.end())
-            return make_error(std::format("{}: the node at byte {} refers to the node {}, which no chunk defines.", file,
-                                          from, id),
-                              std::string("The file is damaged. ") + kResave);
+            return make_error(
+                std::format("{}: the node at byte {} refers to the node {}, which no chunk defines.", file, from, id),
+                std::string("The file is damaged. ") + kResave);
         const Node& n = it->second;
         if (std::find(path.begin(), path.end(), id) != path.end())
             return make_error(std::format("{}: the scene graph loops: the {} chunk at byte {} (node {}) is its own "
                                           "ancestor.",
-                                          file, n.type == 'T' ? "nTRN" : n.type == 'G' ? "nGRP" : "nSHP", n.at, id),
+                                          file,
+                                          n.type == 'T'   ? "nTRN"
+                                          : n.type == 'G' ? "nGRP"
+                                                          : "nSHP",
+                                          n.at, id),
                               std::string("A scene cannot contain itself. ") + kResave);
         if (path.size() >= std::size_t(kMaxDepth))
-            return make_error(std::format("{}: the scene graph is nested more than {} nodes deep at byte {}.", file,
-                                          kMaxDepth, n.at),
-                              "Flatten the groups in MagicaVoxel, or re-save the file.");
+            return make_error(
+                std::format("{}: the scene graph is nested more than {} nodes deep at byte {}.", file, kMaxDepth, n.at),
+                "Flatten the groups in MagicaVoxel, or re-save the file.");
         if (auto fit = check_import_limit(limits, ImportLimit::Nodes, ++visits, file,
                                           std::format("a scene graph that visits {} nodes", visits));
             !fit.ok())
@@ -557,19 +602,34 @@ struct Walk {
                 if (result) break;
             }
         } else {
-            const auto* k = pick(n.shapes, frame, [](const std::pair<std::uint32_t, std::uint32_t>& x) { return x.first; });
+            const auto* k =
+                pick(n.shapes, frame, [](const std::pair<std::uint32_t, std::uint32_t>& x) { return x.first; });
             if (k->second >= p.models.size())
-                result = make_error(std::format("{}: the nSHP chunk at byte {} (node {}) uses model {}, but the file has "
-                                                "{} models.",
-                                                file, n.at, id, k->second, p.models.size()),
-                                    std::string("The file is damaged. ") + kResave);
-            else
-                out.push_back({k->second, m, t, layer});
+                result =
+                    make_error(std::format("{}: the nSHP chunk at byte {} (node {}) uses model {}, but the file has "
+                                           "{} models.",
+                                           file, n.at, id, k->second, p.models.size()),
+                               std::string("The file is damaged. ") + kResave);
+            else {
+                voxels += p.models[k->second].count;
+                if (voxels > kMaxPlacedVoxels)
+                    result = too_many_placed(file);
+                else
+                    out.push_back({k->second, m, t, layer});
+            }
         }
         path.pop_back();
         return result;
     }
 };
+
+// The cell of a voxel: its box [p, p + 1] turned about the grid line `half` of the model and moved by the placement. Doubled
+// coordinates keep the half cells exact, and the shift rounds down.
+Vec place_cell(const Placement& pl, const Vec& p, const Vec& half) {
+    const Vec v{2 * (p[0] - half[0]) + 1, 2 * (p[1] - half[1]) + 1, 2 * (p[2] - half[2]) + 1};
+    const Vec w = mat_apply(pl.m, v);
+    return {(w[0] >> 1) + pl.t[0], (w[1] >> 1) + pl.t[1], (w[2] >> 1) + pl.t[2]};
+}
 
 std::string cell_count(std::uint64_t n) { return std::to_string(n); }
 
@@ -589,9 +649,10 @@ Result<ImportOutput> build(const Parsed& p, const std::vector<std::uint8_t>& b, 
         for (const auto& s : n.shapes) frameSet.insert(s.first);
     }
     if (frameSet.size() > std::size_t(kVoxelMaxFrames))
-        return make_error(std::format("{}: the animation has {} keyframes, and a voxel document holds at most {} frames.",
-                                      file, frameSet.size(), kVoxelMaxFrames),
-                          "Keep fewer keyframes in MagicaVoxel, or split the animation into several files.");
+        return make_error(
+            std::format("{}: the animation has {} keyframes, and a voxel document holds at most {} frames.", file,
+                        frameSet.size(), kVoxelMaxFrames),
+            "Keep fewer keyframes in MagicaVoxel, or split the animation into several files.");
     const std::vector<std::uint32_t> frames(frameSet.begin(), frameSet.end());
     std::vector<std::vector<Placement>> placed(frames.size());
     std::set<std::uint32_t> hiddenNodes;
@@ -603,9 +664,10 @@ Result<ImportOutput> build(const Parsed& p, const std::vector<std::uint8_t>& b, 
             placed[0].push_back(pl);
         }
         if (p.models.size() > 1)
-            out.warnings.push_back(std::format("The file has {} models and no scene graph, so they are all placed at the "
-                                               "origin, on top of each other (a later one wins where two overlap).",
-                                               p.models.size()));
+            out.warnings.push_back(
+                std::format("The file has {} models and no scene graph, so they are all placed at the "
+                            "origin, on top of each other (a later one wins where two overlap).",
+                            p.models.size()));
     } else {
         std::set<std::uint32_t> children;
         for (const auto& [id, n] : p.nodes) {
@@ -625,8 +687,9 @@ Result<ImportOutput> build(const Parsed& p, const std::vector<std::uint8_t>& b, 
                 return make_error(file + ": every scene node is the child of another one: the scene graph has no root.",
                                   std::string("A scene cannot contain itself. ") + kResave);
         }
+        std::uint64_t visits = 0, placedVoxels = 0;
         for (std::size_t fi = 0; fi < frames.size(); ++fi) {
-            Walk w{p, file, request.limits};
+            Walk w{p, file, request.limits, visits, placedVoxels};
             w.frame = frames[fi];
             if (auto e = w.go(root, 0, Mat{}, Vec{}, 0)) return *e;
             placed[fi] = std::move(w.out);
@@ -651,32 +714,29 @@ Result<ImportOutput> build(const Parsed& p, const std::vector<std::uint8_t>& b, 
             usedLayers.insert(pl.layer);
             const Vec half{md.sx / 2, md.sy / 2, md.sz / 2};
             for (int corner = 0; corner < 8; ++corner) {
-                Vec v{(corner & 1) ? md.sx - 1 : 0, (corner & 2) ? md.sy - 1 : 0, (corner & 4) ? md.sz - 1 : 0};
-                for (std::size_t i = 0; i < 3; ++i) v[i] -= half[i];
-                const Vec w = mat_apply(pl.m, v);
+                const Vec w = place_cell(
+                    pl, Vec{(corner & 1) ? md.sx - 1 : 0, (corner & 2) ? md.sy - 1 : 0, (corner & 4) ? md.sz - 1 : 0},
+                    half);
                 for (std::size_t i = 0; i < 3; ++i) {
-                    lo[i] = std::min(lo[i], w[i] + pl.t[i]);
-                    hi[i] = std::max(hi[i], w[i] + pl.t[i]);
+                    lo[i] = std::min(lo[i], w[i]);
+                    hi[i] = std::max(hi[i], w[i]);
                 }
             }
         }
     if (usedModels.empty())
         return make_error(file + ": the file has no voxels (every model is empty).",
                           "Put some voxels in the model in MagicaVoxel and save again.");
-    if (work > kMaxPlacedVoxels)
-        return make_error(std::format("{}: the scene places {} voxels in all (its models are repeated by many nodes or "
-                                      "frames), and at most {} are imported.",
-                                      file, work, kMaxPlacedVoxels),
-                          "Import the models that are repeated once, or keep fewer frames.");
+    if (work > kMaxPlacedVoxels) return *too_many_placed(file);
     const std::int64_t spanX = hi[0] - lo[0] + 1, spanY = hi[1] - lo[1] + 1, spanZ = hi[2] - lo[2] + 1;
     // Engine cells: (x, z, maxY - y).
     const std::int64_t ex = spanX, ey = spanZ, ez = spanY;
     if (ex > kVoxelMaxSide || ey > kVoxelMaxSide || ez > kVoxelMaxSide ||
         !voxel_grid_size_ok(int(ex), int(ey), int(ez)))
-        return make_error(std::format("{}: the placed models span {} x {} x {} cells (width, height, depth), and a voxel "
-                                      "document holds at most {} cells a side and {} cells in all.",
-                                      file, ex, ey, ez, kVoxelMaxSide, kVoxelMaxCells),
-                          "Move the models closer together in MagicaVoxel, or import them one by one.");
+        return make_error(
+            std::format("{}: the placed models span {} x {} x {} cells (width, height, depth), and a voxel "
+                        "document holds at most {} cells a side and {} cells in all.",
+                        file, ex, ey, ez, kVoxelMaxSide, kVoxelMaxCells),
+            "Move the models closer together in MagicaVoxel, or import them one by one.");
     if (usedLayers.size() > std::size_t(kVoxelMaxLayers))
         return make_error(std::format("{}: the scene uses {} layers, and a voxel document holds at most {}.", file,
                                       usedLayers.size(), kVoxelMaxLayers),
@@ -699,7 +759,7 @@ Result<ImportOutput> build(const Parsed& p, const std::vector<std::uint8_t>& b, 
     doc.pivot = Vec3{float(-lo[0]), float(-lo[2]), float(hi[1] + 1)};
 
     // Colour indices: IMAP says which file index each shown index stands for.
-    std::array<int, 256> shown{};  // colour index in the file -> index in the document (0 = none)
+    std::array<int, 256> shown{};   // colour index in the file -> index in the document (0 = none)
     std::array<int, 256> source{};  // index in the document -> colour index in the file
     for (int i = 0; i < 256; ++i) {
         shown[std::size_t(i)] = i;
@@ -719,8 +779,9 @@ Result<ImportOutput> build(const Parsed& p, const std::vector<std::uint8_t>& b, 
             for (int v = 1; v < 256; ++v) shown[std::size_t(v)] = (1 + inverse[std::size_t(v)]) & 0xFF;
             for (int d = 1; d < 256; ++d) source[std::size_t(d)] = (*p.imap)[std::size_t(d - 1)];
         } else {
-            out.warnings.push_back("The IMAP chunk (the order MagicaVoxel shows the palette in) is not a permutation, so "
-                                   "it was ignored.");
+            out.warnings.push_back(
+                "The IMAP chunk (the order MagicaVoxel shows the palette in) is not a permutation, so "
+                "it was ignored.");
         }
     }
     for (int d = 1; d < 256; ++d) {
@@ -752,10 +813,11 @@ Result<ImportOutput> build(const Parsed& p, const std::vector<std::uint8_t>& b, 
     std::map<std::int32_t, std::size_t> layerSlot;
     std::set<std::string> names;
     for (std::int32_t id : usedLayers) {
-        std::string name = "Layer " + std::to_string(id + 1);
+        std::string name = "Layer " + std::to_string(std::int64_t(id) + 1);
         bool hidden = false;
         if (const auto it = p.layers.find(id); it != p.layers.end()) {
-            if (!it->second.name.empty()) name = it->second.name;
+            const std::string clean = sanitize_utf8(it->second.name);
+            if (!clean.empty()) name = clean;
             hidden = it->second.hidden;
         }
         std::string unique = name;
@@ -767,6 +829,14 @@ Result<ImportOutput> build(const Parsed& p, const std::vector<std::uint8_t>& b, 
     doc.frames.assign(frames.size(), VoxelFrame{});
     doc.grids.assign(frames.size() * doc.layers.size(), VoxelGrid(int(ex), int(ey), int(ez)));
 
+    std::uint64_t uncoloured = 0;  // voxels whose colour index shows as 0 (no colour): counted once per model
+    for (std::uint32_t mi : usedModels) {
+        const Model& md = p.models[mi];
+        for (std::uint32_t i = 0; i < md.count; ++i) {
+            const std::size_t at = md.at + std::size_t(i) * 4;
+            if (b[at] < md.sx && b[at + 1] < md.sy && b[at + 2] < md.sz && shown[b[at + 3]] == 0) ++uncoloured;
+        }
+    }
     std::uint64_t filled = 0;
     for (std::size_t fi = 0; fi < frames.size(); ++fi)
         for (const Placement& pl : placed[fi]) {
@@ -779,8 +849,8 @@ Result<ImportOutput> build(const Parsed& p, const std::vector<std::uint8_t>& b, 
                 if (b[at] >= md.sx || b[at + 1] >= md.sy || b[at + 2] >= md.sz) continue;
                 const int color = shown[b[at + 3]];
                 if (color == 0) continue;
-                const Vec w = mat_apply(pl.m, Vec{b[at] - half[0], b[at + 1] - half[1], b[at + 2] - half[2]});
-                const std::int64_t mx = w[0] + pl.t[0], my = w[1] + pl.t[1], mz = w[2] + pl.t[2];
+                const Vec w = place_cell(pl, Vec{b[at], b[at + 1], b[at + 2]}, half);
+                const std::int64_t mx = w[0], my = w[1], mz = w[2];
                 const int cx = int(mx - lo[0]), cy = int(mz - lo[2]), cz = int(hi[1] - my);
                 grid.set(cx, cy, cz, std::uint8_t(color));
             }
@@ -791,19 +861,29 @@ Result<ImportOutput> build(const Parsed& p, const std::vector<std::uint8_t>& b, 
         out.warnings.push_back(std::format("{} hidden object{} (the eye icon in MagicaVoxel's scene) {} left out.",
                                            hiddenNodes.size(), hiddenNodes.size() == 1 ? "" : "s",
                                            hiddenNodes.size() == 1 ? "was" : "were"));
+    if (uncoloured)
+        out.warnings.push_back(std::format("{} voxel{} use{} colour index 0 or the colour that the IMAP chunk shows as "
+                                           "the 256th, and a document has no "
+                                           "room for either: {} left out.",
+                                           uncoloured, uncoloured == 1 ? "" : "s", uncoloured == 1 ? "s" : "",
+                                           uncoloured == 1 ? "it was" : "they were"));
     if (p.dropped)
-        out.warnings.push_back(std::format("{} voxels lie outside the size of their model and were left out.", p.dropped));
+        out.warnings.push_back(
+            std::format("{} voxels lie outside the size of their model and were left out.", p.dropped));
     if (frames.size() > 1)
         out.warnings.push_back(std::format(
-            "The file animates the scene ({} keyframes): each became a frame of {} s. MagicaVoxel moves things smoothly "
+            "The file animates the scene ({} keyframes): each became a frame of {} s. MagicaVoxel moves things "
+            "smoothly "
             "between keyframes, a frame here is the scene exactly at its keyframe; the durations are not carried over.",
             frames.size(), kVoxelDefaultDuration));
     if (usedModels.size() < p.models.size())
-        out.warnings.push_back(std::format("{} of the {} models are empty or not placed in the scene and were left out.",
-                                           p.models.size() - usedModels.size(), p.models.size()));
+        out.warnings.push_back(
+            std::format("{} of the {} models are empty or not placed in the scene and were left out.",
+                        p.models.size() - usedModels.size(), p.models.size()));
     for (const auto& [id, info] : p.layers)
         if (info.hidden && usedLayers.count(id))
-            out.warnings.push_back("The layer \"" + doc.layers[layerSlot[id]].name + "\" is hidden in the file: it is in the "
+            out.warnings.push_back("The layer \"" + doc.layers[layerSlot[id]].name +
+                                   "\" is hidden in the file: it is in the "
                                    "document with visible: false.");
 
     const std::string text = dump_json(voxel_doc_to_json(doc));

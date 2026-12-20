@@ -315,10 +315,14 @@ with `"document": "assets/<name>.voxel.json"`; the document's `pivot` is MagicaV
 - **Palette.** The RGBA chunk is the palette; a file without one gets MagicaVoxel's default palette (`details.palette` says
   `"file"` or `"default"`). Colour index `i` of the file is palette entry `i` of the document, in the order MagicaVoxel shows it
   (the IMAP chunk). The palette's alpha comes with it.
+  A document has 255 colours, so the voxels of colour index 0 and of the colour that IMAP shows as the 256th are left out, and
+  the result warns with their number.
 - **Materials.** A MATL chunk becomes the `metalness`, `roughness` and `emissive` of its palette entry (`_metal`, `_rough`, and
   `_emit` for an emissive type, each clamped to 0..1). Glass, density and the other properties are left out without a warning.
-- **Placement.** Each model turns about its cell `floor(size / 2)`. The scene's transform nodes (nTRN) give each model a position
-  (`_t`) and an orientation (`_r`: all 24 rotations and the 24 mirrors), multiplied down the groups. All models share ONE grid,
+- **Placement.** Each model turns about the grid line `floor(size / 2)` of every axis, and a voxel is the box of one cell: a
+  half turn of a model 2 cells wide swaps its two columns, a mirror moves the model by its width. The scene's transform nodes
+  (nTRN) give each model a position (`_t`) and an orientation (`_r`: all 24 rotations and the 24 mirrors; the byte lists the
+  rows of the matrix, applied to a column vector), multiplied down the groups. All models share ONE grid,
   as big as their boxes together; where two overlap the later one wins. A file with several models and no scene graph puts them
   on top of each other, with a warning. A `_r` byte that is not one of the 48 is an error that names the node.
 - **Layers.** MagicaVoxel layers (LAYR) are the document's layers, with their names (made unique) and visibility: a hidden layer
@@ -328,7 +332,8 @@ with `"document": "assets/<name>.voxel.json"`; the document's `pivot` is MagicaV
   A frame is the scene exactly at its keyframe: MagicaVoxel's interpolation between keyframes is not carried, and every frame
   lasts the document's default 0.1 s. The result warns when there is more than one.
 - **Limits.** A voxel count, a model, a node or a layer count above what `importLimits` allows is refused BEFORE memory is allocated
-  (`maxDecompressedBytes`, `maxNodes`, `maxLayers`), as are a document larger than 1024 cells a side or 16 Mi cells, more than 64
+  (`maxDecompressedBytes`, `maxNodes`, `maxLayers`; the nodes are counted over all the frames together, so a group repeated by
+  many keyframes is refused as a whole), as are more than 2^28 voxels placed in all (a model repeated by many nodes or frames), a document larger than 1024 cells a side or 16 Mi cells, more than 64
   layers and more than 256 frames. A scene whose models are further apart than that is an error ("span"); a scene that
   contains itself is an error that names the node. A cut-short or damaged file is an error that names the chunk and the byte,
   with the way to fix it.
