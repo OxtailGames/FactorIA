@@ -824,3 +824,46 @@ TEST_CASE("Light2D buffer: a scene without point lights or without lit visuals d
     g.render(noLight);
     CHECK(g.renderer.stats().drawCalls == unlitCalls);
 }
+
+// ------------------------------------------------------------------------------------------------------- sprite stacks (M107)
+
+TEST_CASE("sprite stacks: a lit stack with a normal sheet is lit slice by slice and turns with the entity") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // A sheet of two 16 x 16 cells: cell 0 (the base) has normals tilted towards +x, cell 1 (above it) flat ones.
+    save(solid(32, 16, Color::white()), "assets/stack_sheet.png");
+    Image normals = solid(32, 16, Color{(0.7071f + 1) * 0.5f, 0.5f, (0.7071f + 1) * 0.5f, 1});
+    for (int y = 0; y < 16; ++y)
+        for (int x = 16; x < 32; ++x) normals.set_pixel(x, y, Color{0.5f, 0.5f, 1.0f, 1});
+    save(normals, "assets/stack_sheet_n.png");
+    World w;
+    camera_at(w);
+    w.settings().ambientLight = Color{0, 0, 0, 1};
+    sun(w, 180, 30);  // travels left: comes from +x, 30 degrees above the picture
+    const float rotations[3] = {0, 90, 45};
+    for (int i = 0; i < 3; ++i) {
+        Entity e = make(w, "stack", {-100.0f + 100.0f * float(i), 0, 0});
+        w.get<Transform>(e)->rotation.z = rotations[i];
+        auto& st = w.add<SpriteStack>(e);
+        st.texture = "assets/stack_sheet.png";
+        st.normalMap = "assets/stack_sheet_n.png";
+        st.slices = 2;
+        st.columns = 2;
+        st.spacing = 24;
+        st.pivot = {0.5f, 0.5f};
+        st.lit = true;
+    }
+    Image img = g.render(w);
+    const float L_z = std::sin(radians(30.0f)), L_x = std::cos(radians(30.0f));
+    for (int i = 0; i < 3; ++i) {
+        INFO("rotation " << rotations[i]);
+        const int px = 160 - 100 + 100 * i;
+        const float a = radians(rotations[i]);
+        const float base = std::max(0.0f, 0.7071f * std::cos(a) * L_x + 0.7071f * L_z);
+        CHECK(brightness(img, px, 90) == doctest::Approx(base).epsilon(0.06));      // cell 0: the tilted normals
+        CHECK(brightness(img, px, 90 - 24) == doctest::Approx(L_z).epsilon(0.06));  // cell 1, 24 units UP: flat normals
+        CHECK(brightness(img, px + 40, 90 - 24) < 0.02f);                           // nothing beside the stack
+        if (rotations[i] != 45) CHECK(brightness(img, px, 90 - 12) < 0.02f);        // the gap between two slices
+    }
+    CHECK(g.renderer.stats().sprites == 3);  // a stack counts once, whatever its slices
+}

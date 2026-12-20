@@ -233,7 +233,7 @@ Entity shape(World& w, Vec3 pos, Vec2 size, Color c, int layer = 0, const char* 
 // Sprites (plain, lit, ySorted by position), shapes (one with a gradient ramp), a tilemap, text, an emitter of each space, a 2D
 // light. Returns the number of Sprites / Shape2D / ParticleEmitters that every camera draws (the ones with no tag).
 struct SceneCounts {
-    int sprites = 0, shapes = 0, emitters = 0;
+    int sprites = 0, shapes = 0, emitters = 0, stacks = 0;
 };
 SceneCounts build_scene(World& w) {
     SceneCounts n;
@@ -257,6 +257,18 @@ SceneCounts build_scene(World& w) {
     for (int i = 0; i < 6; ++i) {
         shape(w, Vec3{float(i * 40 - 100), float(i * 11 - 30), 0}, {30, 20}, Color::hex(0xe02020), i % 2);
         ++n.shapes;
+    }
+    for (int i = 0; i < 4; ++i) {  // sprite stacks (M107): plain, turned, lit, among the sprites by position.y
+        Entity e = make(w, "stack", Vec3{float(i * 45 - 70), float(i * 13 - 25), 0});
+        w.get<Transform>(e)->rotation.z = float(i * 30);
+        auto& st = w.add<SpriteStack>(e);
+        st.texture = checker;
+        st.slices = 4;
+        st.columns = 2;
+        st.spacing = 2.5f;
+        st.lit = i == 2;
+        st.layer = i % 2;
+        ++n.stacks;
     }
     {
         Entity e = shape(w, {0, 0, 0}, {60, 40}, Color{1, 0, 0, 1}, 1);
@@ -331,6 +343,8 @@ TEST_CASE("Scene2D: one camera gives the lists of the old path and builds each e
     CHECK(run.work.shapesCopied == 0);
     CHECK(run.work.emittersCopied == 0);
     CHECK(run.work.emittersBuilt == n.emitters + 1);
+    CHECK(run.work.stacksBuilt == n.stacks);
+    CHECK(run.work.stacksCopied == 0);
 }
 
 TEST_CASE("Scene2D: a single destination keeps no tables and gives the lists of the old path") {
@@ -379,6 +393,53 @@ TEST_CASE("Scene2D: split screen, render target and view cameras share what they
     CHECK(run.work.shapesCopied == 2 * n.shapes);
     CHECK(run.work.emittersBuilt == n.emitters + 1);
     CHECK(run.work.emittersCopied == 2 * n.emitters);
+    CHECK(run.work.stacksBuilt == n.stacks);
+    CHECK(run.work.stacksCopied == 2 * n.stacks);
+}
+
+TEST_CASE(
+    "Scene2D: a SpriteStack is one item of one quad per slice, bottom first, lifted along +Y and sorted by its base") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    Entity cam = camera_entity(w, "cam", {0, 0, 0});
+    const std::string sheet = write_checker("s2d_checker.png", Color::hex(0xffffff), Color::hex(0x404040));
+    Entity e = make(w, "stack", {10, 20, 0});
+    w.get<Transform>(e)->rotation.z = 90;  // the slices turn, the lift stays on the world's +Y
+    auto& st = w.add<SpriteStack>(e);
+    st.texture = sheet;
+    st.slices = 4;
+    st.columns = 2;  // a 2 x 2 sheet of 16 x 16 cells
+    st.spacing = 3;
+    st.pivot = {0.5f, 0.5f};
+    Rig rig(g);
+    Run run;
+    gather_all(w, rig, {ortho(cam, {0, 0})}, false, run);
+    const QuadList& list = run.frames[0].world;
+    REQUIRE(list.items.size() == 1);  // ONE item for the stack
+    const QuadItem& it = list.items[0];
+    CHECK(it.quadCount == 4);
+    CHECK(it.secondary == doctest::Approx(20.0f));  // the base's y, whatever the slice
+    CHECK(run.stats.sprites == 1);
+    TextureAsset* tex = rig.assets.texture(sheet);
+    for (int k = 0; k < 4; ++k) {
+        INFO("slice " << k);
+        float cx = 0, cy = 0, u0 = 1e9f, v0 = 1e9f;
+        for (int c = 0; c < 4; ++c) {
+            const Vertex2D& v = list.raw[it.firstVert + std::size_t(k) * 4 + std::size_t(c)];
+            cx += v.x / 4;
+            cy += v.y / 4;
+            u0 = std::min(u0, v.u);
+            v0 = std::min(v0, v.v);
+        }
+        CHECK(cx == doctest::Approx(10.0f).epsilon(1e-4));
+        CHECK(
+            cy ==
+            doctest::Approx(20.0f + 3.0f * float(k)).epsilon(1e-4));  // k * spacing above the base, bottom slice first
+        const Vec2 lo = tex->uv(float(k % 2) * 16, float(k / 2) * 16);  // the k-th cell: left to right, top to bottom
+        CHECK(u0 == doctest::Approx(lo.x).epsilon(1e-4));
+        CHECK(v0 == doctest::Approx(lo.y).epsilon(1e-4));
+    }
 }
 
 TEST_CASE(
