@@ -138,7 +138,7 @@ top-down or three-quarter game that turns with its entity and still looks solid.
 
 - **The sheet.** `texture` holds `slices` equal cells, `columns` per row (0 = one row), and `ceil(slices / columns)` rows; a cell is the picture's
   width divided by the columns and its height divided by the rows (use whole pixels: a fractional cell filters into its neighbour; with `pixelArt` false every slice reads half a texel inside its cell, so the
-  linear filter does not mix in the next cell, and a cell narrower than 2 texels is read whole) Cell 0 is the
+  linear filter does not mix in the next cell, and a cell narrower than 2 texels is read whole). Cell 0 is the
   BOTTOM slice, then the cells run left to right and top to bottom. With no `texture` every slice is a solid quad of `color` (32 x 32 unless `size`
   says). A `normalMap` has the same layout and makes a lit stack shade slice by slice.
 - **The lift.** Slice `k` is drawn with the entity's own matrix, lifted by `k * spacing` world units along the world's +Y (the screen's up axis for an
@@ -160,11 +160,12 @@ top-down or three-quarter game that turns with its entity and still looks solid.
 - **Cost and counts.** A stack of N slices is N quads (at most 256); `stats.sprites` counts the stack once, and `stats.stacks` and
   `stats.stackSlices` (`game.render_stats`) count the stacks drawn and their quads, summed over the cameras. From 32 stacks in a camera the
   quads are built as jobs (`render.gather_stacks`, joined in the order of the stacks, so the picture does not depend on the thread count).
+  The stack's `entity.bounds()` and the editor's picking cover the base slice and the top one, measured in the
+  entity's turned space (a box that turns with it, a little larger than the stack's outline when it turns).
 - **Motion.** The velocity image (temporal antialiasing, the temporal upscalers, the per-object motion blur) takes ONE motion for the whole
   item, the base's: every slice moves as the base did. A stack that only moves is exact; one that turns or scales between two frames has an
   error in its upper slices (they turn about their own lifted point in the history) that grows with the lift, so a fast-spinning tall stack
-  may ghost a little under the temporal effects. Its `entity.bounds()` and the editor's picking cover the base slice and the top one, measured in the
-  entity's turned space (a box that turns with it, a little larger than the stack's outline when it turns).
+  may ghost a little under the temporal effects.
 
 ## Voxel volumes
 
@@ -177,7 +178,8 @@ backend-specific in it.
   entity's transform moves, turns and scales the whole volume). A chunk is uploaded to the GPU the first time it is drawn and again only when
   its mesh was replaced (`VoxelChunkMesh::version`): a dig re-uploads the chunks it changed, and the neighbours that read the changed cells
   (one cell around for blocks, three for `smooth`), not the volume. A frame with no edit makes and uploads nothing. The meshes of an entity
-  that is destroyed, hidden or has no more cells are freed at the next frame. `Renderer::voxel_uploads()` counts the uploads and
+  that is destroyed, hidden or has no more cells are freed at the next frame. A world that is no longer drawn keeps its chunk meshes on the
+  GPU until 600 full builds of another world have passed (`kVoxelForeignGraceBuilds`), and keeps them indefinitely if nothing else builds. `Renderer::voxel_uploads()` counts the uploads and
   `voxel_meshes()` the chunk meshes held.
 - **Colour and material.** Every cell is a palette index. The renderer makes three 16 x 16 pictures from the volume's palette, read at the
   centre of a texel with a nearest filter (no mip, so no neighbour colour bleeds in): the base colour (palette colour, its alpha times one

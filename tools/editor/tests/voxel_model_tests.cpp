@@ -443,5 +443,7 @@ TEST_CASE("voxel undo: a light restore is the command itself with the old values
     CHECK_FALSE(
         voxel_undo_entry(Json::object({{"restore", Json::object({{"command", "voxel."}, {"args", Json::object()}})}})));
     CHECK_FALSE(voxel_undo_entry(
+        Json::object({{"restore", Json::object({{"command", "voxel.bake"}, {"args", Json::object()}})}})));
+    CHECK_FALSE(voxel_undo_entry(
         Json::object({{"restore", Json::object({{"command", "scene.save"}, {"args", Json::object()}})}})));
 }

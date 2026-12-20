@@ -194,7 +194,8 @@ std::optional<Json> voxel_undo_entry(const Json& commandResult) {
         return std::nullopt;
     const std::string command =
         r["command"].get<std::string>();  // voxel.restore, or the command itself with the old values
-    if (command.rfind("voxel.", 0) != 0 || command.size() == 6) return std::nullopt;
+    static const char* const allowed[] = {"voxel.restore", "voxel.set_layer", "voxel.set_frame", "voxel.set_info"};
+    if (std::find(std::begin(allowed), std::end(allowed), command) == std::end(allowed)) return std::nullopt;
     return Json::object({{"$voxel", r}});
 }
 
