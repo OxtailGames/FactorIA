@@ -250,12 +250,14 @@ void sync(VoxelVolume& vol, VoxelRuntime& rt) {
     if (own) {
         const VoxelCoord want{vol.sizeX, vol.sizeY, vol.sizeZ};
         if (!voxel_grid_size_ok(want.x, want.y, want.z)) {
-            rt.sourceError = "VoxelVolume.voxels holds " + std::to_string(vol.voxels.size()) + " cells but sizeX, sizeY, sizeZ are " +
-                             std::to_string(want.x) + ", " + std::to_string(want.y) + ", " + std::to_string(want.z) +
-                             ", not a size of 1.." + std::to_string(kVoxelMaxSide) + " cells per side";
+            rt.sourceError = "VoxelVolume.voxels holds " + std::to_string(vol.voxels.size()) +
+                             " cells but sizeX, sizeY, sizeZ are " + std::to_string(want.x) + ", " +
+                             std::to_string(want.y) + ", " + std::to_string(want.z) + ", not a size of 1.." +
+                             std::to_string(kVoxelMaxSide) + " cells per side";
         } else if (cell_count(want) != vol.voxels.size()) {
-            rt.sourceError = "VoxelVolume.voxels holds " + std::to_string(vol.voxels.size()) + " cells but sizeX * sizeY * sizeZ = " +
-                             std::to_string(want.x) + " * " + std::to_string(want.y) + " * " + std::to_string(want.z) + " = " +
+            rt.sourceError = "VoxelVolume.voxels holds " + std::to_string(vol.voxels.size()) +
+                             " cells but sizeX * sizeY * sizeZ = " + std::to_string(want.x) + " * " +
+                             std::to_string(want.y) + " * " + std::to_string(want.z) + " = " +
                              std::to_string(cell_count(want));
         } else {
             size = want;
@@ -281,10 +283,12 @@ void sync(VoxelVolume& vol, VoxelRuntime& rt) {
     // The chunk grid.
     if (!(size == rt.size)) {
         rt.size = size;
-        rt.chunks = has_cells(rt) ? VoxelCoord{(size.x + kVoxelChunk - 1) / kVoxelChunk, (size.y + kVoxelChunk - 1) / kVoxelChunk,
-                                               (size.z + kVoxelChunk - 1) / kVoxelChunk}
-                                  : VoxelCoord{};
-        const std::size_t n = has_cells(rt) ? std::size_t(rt.chunks.x) * std::size_t(rt.chunks.y) * std::size_t(rt.chunks.z) : 0;
+        rt.chunks = has_cells(rt)
+                        ? VoxelCoord{(size.x + kVoxelChunk - 1) / kVoxelChunk, (size.y + kVoxelChunk - 1) / kVoxelChunk,
+                                     (size.z + kVoxelChunk - 1) / kVoxelChunk}
+                        : VoxelCoord{};
+        const std::size_t n =
+            has_cells(rt) ? std::size_t(rt.chunks.x) * std::size_t(rt.chunks.y) * std::size_t(rt.chunks.z) : 0;
         rt.meshes.assign(n, VoxelChunkMesh{});
         for (std::size_t i = 0; i < n; ++i) {
             const int cx = int(i % std::size_t(rt.chunks.x));
@@ -345,7 +349,8 @@ int adopt(VoxelRuntime& rt) {
         VoxelChunkMesh& m = rt.meshes[std::size_t(s->index)];
         std::string error = s->error;
         if (!s->finished && error.empty())
-            error = waited.ok() ? "the meshing job did not run" : "the meshing job failed: " + waited.error().to_string();
+            error =
+                waited.ok() ? "the meshing job did not run" : "the meshing job failed: " + waited.error().to_string();
         rt.chunkErrors[std::size_t(s->index)] = error;
         m.mesh = error.empty() ? s->mesh : nullptr;
         m.boxes = error.empty() ? s->boxes : nullptr;
@@ -385,7 +390,8 @@ int submit(VoxelVolume& vol, VoxelRuntime& rt, int maxChunks) {
         for (int y = lo[1]; y < hi[1]; ++y) {
             for (int z = lo[2]; z < hi[2]; ++z) {
                 const std::size_t from =
-                    std::size_t(lo[0]) + std::size_t(rt.size.x) * (std::size_t(z) + std::size_t(rt.size.z) * std::size_t(y));
+                    std::size_t(lo[0]) +
+                    std::size_t(rt.size.x) * (std::size_t(z) + std::size_t(rt.size.z) * std::size_t(y));
                 std::memcpy(slot->window.cells.data() + slot->window.index(0, y - lo[1], z - lo[2]), cells + from,
                             std::size_t(hi[0] - lo[0]));
             }
@@ -403,9 +409,7 @@ int submit(VoxelVolume& vol, VoxelRuntime& rt, int maxChunks) {
     return submitted;
 }
 
-int count_dirty(const VoxelRuntime& rt) {
-    return int(std::count(rt.dirty.begin(), rt.dirty.end(), std::uint8_t(1)));
-}
+int count_dirty(const VoxelRuntime& rt) { return int(std::count(rt.dirty.begin(), rt.dirty.end(), std::uint8_t(1))); }
 
 std::string first_error(const VoxelRuntime& rt) {
     if (!rt.sourceError.empty()) return rt.sourceError;
@@ -529,7 +533,8 @@ void voxel_volume_reload(VoxelVolume& volume) {
 VoxelSpace voxel_volume_space(const VoxelVolume& volume, const Mat4& entityWorld) {
     VoxelSpace s;
     const VoxelRuntime* rt = runtime_of(volume);
-    const float vs = rt ? effective_voxel_size(volume, *rt) : (volume.voxelSize > 0 ? volume.voxelSize : kVoxelDefaultSize);
+    const float vs =
+        rt ? effective_voxel_size(volume, *rt) : (volume.voxelSize > 0 ? volume.voxelSize : kVoxelDefaultSize);
     const Vec3 pivot = rt && rt->doc ? rt->doc->pivot : Vec3{0, 0, 0};
     float sum = 0;
     bool ok = true;
@@ -584,11 +589,14 @@ Result<void> voxel_volume_materialize(VoxelVolume& volume) {
     VoxelRuntime& rt = runtime_of(volume);
     sync(volume, rt);
     if (!volume.voxels.empty()) {
-        if (!rt.sourceError.empty() && !has_cells(rt)) return Error{rt.sourceError, "Set sizeX, sizeY, sizeZ to the shape of voxels, or empty voxels."};
+        if (!rt.sourceError.empty() && !has_cells(rt))
+            return Error{rt.sourceError, "Set sizeX, sizeY, sizeZ to the shape of voxels, or empty voxels."};
         return {};
     }
     if (!has_cells(rt)) {
-        if (!rt.docError.empty()) return Error{rt.docError, "Fix the document path of the VoxelVolume, or give it cells with voxel_volume_create."};
+        if (!rt.docError.empty())
+            return Error{rt.docError,
+                         "Fix the document path of the VoxelVolume, or give it cells with voxel_volume_create."};
         return Error{"this VoxelVolume has no cells to edit: it has no document and no voxels",
                      "Set `document` to a *.voxel.json, or create an empty volume of a given size first."};
     }
@@ -610,9 +618,12 @@ Result<void> voxel_volume_materialize(VoxelVolume& volume) {
 std::uint8_t voxel_volume_get(VoxelVolume& volume, VoxelCoord cell) {
     VoxelRuntime& rt = runtime_of(volume);
     sync(volume, rt);
-    if (!has_cells(rt) || cell.x < 0 || cell.y < 0 || cell.z < 0 || cell.x >= rt.size.x || cell.y >= rt.size.y || cell.z >= rt.size.z)
+    if (!has_cells(rt) || cell.x < 0 || cell.y < 0 || cell.z < 0 || cell.x >= rt.size.x || cell.y >= rt.size.y ||
+        cell.z >= rt.size.z)
         return 0;
-    return cells_of(volume, rt)[std::size_t(cell.x) + std::size_t(rt.size.x) * (std::size_t(cell.z) + std::size_t(rt.size.z) * std::size_t(cell.y))];
+    return cells_of(volume,
+                    rt)[std::size_t(cell.x) +
+                        std::size_t(rt.size.x) * (std::size_t(cell.z) + std::size_t(rt.size.z) * std::size_t(cell.y))];
 }
 
 namespace {
@@ -638,7 +649,8 @@ struct Writer {
 
     void write(int x, int y, int z, std::uint8_t value) {
         if (x < 0 || y < 0 || z < 0 || x >= rt.size.x || y >= rt.size.y || z >= rt.size.z) return;
-        const std::size_t i = std::size_t(x) + std::size_t(rt.size.x) * (std::size_t(z) + std::size_t(rt.size.z) * std::size_t(y));
+        const std::size_t i =
+            std::size_t(x) + std::size_t(rt.size.x) * (std::size_t(z) + std::size_t(rt.size.z) * std::size_t(y));
         const std::uint8_t before = vol.voxels.cdata()[i];
         if (before == value) return;
         vol.voxels.set(i, value);
@@ -654,7 +666,8 @@ struct Writer {
 
 }  // namespace
 
-Result<int> voxel_volume_set(VoxelVolume& volume, VoxelCoord cell, std::uint8_t value, std::vector<VoxelChange>* changes) {
+Result<int> voxel_volume_set(VoxelVolume& volume, VoxelCoord cell, std::uint8_t value,
+                             std::vector<VoxelChange>* changes) {
     Result<VoxelRuntime*> r = begin_edit(volume);
     if (!r.ok()) return r.error();
     Writer w{volume, *r.value(), changes};
@@ -663,12 +676,14 @@ Result<int> voxel_volume_set(VoxelVolume& volume, VoxelCoord cell, std::uint8_t 
     return w.count;
 }
 
-Result<int> voxel_volume_box(VoxelVolume& volume, VoxelCoord a, VoxelCoord b, std::uint8_t value, std::vector<VoxelChange>* changes) {
+Result<int> voxel_volume_box(VoxelVolume& volume, VoxelCoord a, VoxelCoord b, std::uint8_t value,
+                             std::vector<VoxelChange>* changes) {
     Result<VoxelRuntime*> r = begin_edit(volume);
     if (!r.ok()) return r.error();
     VoxelRuntime& rt = *r.value();
     Writer w{volume, rt, changes};
-    const int lo[3] = {std::max(0, std::min(a.x, b.x)), std::max(0, std::min(a.y, b.y)), std::max(0, std::min(a.z, b.z))};
+    const int lo[3] = {std::max(0, std::min(a.x, b.x)), std::max(0, std::min(a.y, b.y)),
+                       std::max(0, std::min(a.z, b.z))};
     const int hi[3] = {std::min(rt.size.x - 1, std::max(a.x, b.x)), std::min(rt.size.y - 1, std::max(a.y, b.y)),
                        std::min(rt.size.z - 1, std::max(a.z, b.z))};
     for (int y = lo[1]; y <= hi[1]; ++y)
@@ -678,9 +693,11 @@ Result<int> voxel_volume_box(VoxelVolume& volume, VoxelCoord a, VoxelCoord b, st
     return w.count;
 }
 
-Result<int> voxel_volume_sphere(VoxelVolume& volume, VoxelCoord centre, int radius, std::uint8_t value, std::vector<VoxelChange>* changes) {
+Result<int> voxel_volume_sphere(VoxelVolume& volume, VoxelCoord centre, int radius, std::uint8_t value,
+                                std::vector<VoxelChange>* changes) {
     if (radius < 0 || radius > kVoxelVolumeMaxRadius) {
-        return Error{"the sphere radius is " + std::to_string(radius) + " cells, it must be 0.." + std::to_string(kVoxelVolumeMaxRadius),
+        return Error{"the sphere radius is " + std::to_string(radius) + " cells, it must be 0.." +
+                         std::to_string(kVoxelVolumeMaxRadius),
                      "Use several smaller spheres, or voxel_volume_box for a large cuboid."};
     }
     Result<VoxelRuntime*> r = begin_edit(volume);
@@ -688,13 +705,19 @@ Result<int> voxel_volume_sphere(VoxelVolume& volume, VoxelCoord centre, int radi
     VoxelRuntime& rt = *r.value();
     Writer w{volume, rt, changes};
     const std::int64_t r2 = std::int64_t(radius) * radius;
-    const int lo[3] = {std::max(0, centre.x - radius), std::max(0, centre.y - radius), std::max(0, centre.z - radius)};
-    const int hi[3] = {std::min(rt.size.x - 1, centre.x + radius), std::min(rt.size.y - 1, centre.y + radius),
-                       std::min(rt.size.z - 1, centre.z + radius)};
+    // int64 so a centre near INT_MAX / INT_MIN (a script can pass any number) cannot overflow; the box is clipped to the grid.
+    const std::int64_t c3[3] = {centre.x, centre.y, centre.z};
+    const int sz3[3] = {rt.size.x, rt.size.y, rt.size.z};
+    int lo[3], hi[3];
+    for (int i = 0; i < 3; ++i) {
+        lo[i] = int(std::max<std::int64_t>(0, c3[i] - radius));
+        hi[i] = int(std::min<std::int64_t>(sz3[i] - 1, c3[i] + radius));
+    }
     for (int y = lo[1]; y <= hi[1]; ++y) {
         for (int z = lo[2]; z <= hi[2]; ++z) {
             for (int x = lo[0]; x <= hi[0]; ++x) {
-                const std::int64_t dx = x - centre.x, dy = y - centre.y, dz = z - centre.z;
+                const std::int64_t dx = std::int64_t(x) - centre.x, dy = std::int64_t(y) - centre.y,
+                                   dz = std::int64_t(z) - centre.z;
                 if (dx * dx + dy * dy + dz * dz <= r2) w.write(x, y, z, value);
             }
         }
@@ -710,12 +733,14 @@ Result<int> voxel_volume_sphere_world(VoxelVolume& volume, const VoxelSpace& spa
                      "Give the entity a non-zero scale."};
     }
     const double cells = double(worldRadius) / double(space.cellWorldSize);
-    if (!std::isfinite(cells) || cells < 0.0 || cells > double(kVoxelVolumeMaxRadius) + 0.5) {
-        return Error{"the sphere radius " + std::to_string(worldRadius) + " is " + std::to_string(cells) + " cells of this volume, it must be 0.." +
-                         std::to_string(kVoxelVolumeMaxRadius),
-                     "One cell is " + std::to_string(space.cellWorldSize) + " world units wide here; use a smaller radius."};
+    if (!std::isfinite(cells) || cells < 0.0 || cells > double(kVoxelVolumeMaxRadius)) {
+        return Error{"the sphere radius " + std::to_string(worldRadius) + " is " + std::to_string(cells) +
+                         " cells of this volume, it must be 0.." + std::to_string(kVoxelVolumeMaxRadius),
+                     "One cell is " + std::to_string(space.cellWorldSize) +
+                         " world units wide here; use a smaller radius."};
     }
-    return voxel_volume_sphere(volume, voxel_world_to_voxel(space, worldCentre), int(std::lround(cells)), value, changes);
+    return voxel_volume_sphere(volume, voxel_world_to_voxel(space, worldCentre), int(std::lround(cells)), value,
+                               changes);
 }
 
 VoxelVolumeHit voxel_volume_raycast(VoxelVolume& volume, const VoxelSpace& space, Vec3 worldOrigin, Vec3 worldDirection,
@@ -731,12 +756,16 @@ VoxelVolumeHit voxel_volume_raycast(VoxelVolume& volume, const VoxelSpace& space
     const Vec3 dirCell = space.toCell.transform_dir(dirUnit);  // cells per world unit along the ray
     const float cellsPerUnit = length(dirCell);
     if (!std::isfinite(cellsPerUnit) || !(cellsPerUnit > 0.0f)) return out;
-    const VoxelRayHit hit = voxel_raycast_cells(cells_of(volume, rt), rt.size, originCell, dirCell, maxDistance * cellsPerUnit);
+    const VoxelRayHit hit =
+        voxel_raycast_cells(cells_of(volume, rt), rt.size, originCell, dirCell, maxDistance * cellsPerUnit);
     if (!hit.hit) return out;
     out.hit = true;
     out.cell = hit.cell;
     out.before = hit.before;
-    out.value = cells_of(volume, rt)[std::size_t(hit.cell.x) + std::size_t(rt.size.x) * (std::size_t(hit.cell.z) + std::size_t(rt.size.z) * std::size_t(hit.cell.y))];
+    out.value = cells_of(
+        volume,
+        rt)[std::size_t(hit.cell.x) +
+            std::size_t(rt.size.x) * (std::size_t(hit.cell.z) + std::size_t(rt.size.z) * std::size_t(hit.cell.y))];
     out.distance = hit.distance / cellsPerUnit;
     out.point = worldOrigin + dirUnit * out.distance;
     const Vec3 nc{float(hit.normal.x), float(hit.normal.y), float(hit.normal.z)};
@@ -756,26 +785,43 @@ std::vector<WorldProblem> voxel_volume_problems(const VoxelVolume& v) {
         out.push_back(WorldProblem{true, std::move(pointer), std::move(message), std::move(hint)});
     };
     const double sx = std::max(0, v.sizeX), sy = std::max(0, v.sizeY), sz = std::max(0, v.sizeZ);
+    const std::int32_t sides[3] = {v.sizeX, v.sizeY, v.sizeZ};
+    const char* const sideNames[3] = {"sizeX", "sizeY", "sizeZ"};
+    bool sideBad = false;
+    for (int i = 0; i < 3; ++i) {
+        if (sides[i] >= 0 && sides[i] <= kVoxelMaxSide) continue;
+        sideBad = true;
+        problem(std::string("/") + sideNames[i],
+                std::string("VoxelVolume.") + sideNames[i] + " is " + std::to_string(sides[i]) + ", not a size of 0.." +
+                    std::to_string(kVoxelMaxSide) + " cells",
+                "A side is at most 1024 cells; split a larger volume into several VoxelVolume entities.");
+    }
     const double product = sx * sy * sz;
-    if (product > double(kVoxelMaxCells)) {
-        problem("/sizeX",
-                "VoxelVolume.sizeX * sizeY * sizeZ = " + std::to_string(v.sizeX) + " * " + std::to_string(v.sizeY) + " * " +
-                    std::to_string(v.sizeZ) + " is more than the " + std::to_string(kVoxelMaxCells) + " cells a volume may hold",
-                "Make the volume smaller (at most 1024 cells per side and 16777216 cells in all), or split it into several "
-                "VoxelVolume entities.");
+    if (sideBad) {
+        // the sides are reported above; the product and the length of `voxels` say nothing more
+    } else if (product > double(kVoxelMaxCells)) {
+        problem(
+            "/sizeX",
+            "VoxelVolume.sizeX * sizeY * sizeZ = " + std::to_string(v.sizeX) + " * " + std::to_string(v.sizeY) + " * " +
+                std::to_string(v.sizeZ) + " is more than the " + std::to_string(kVoxelMaxCells) +
+                " cells a volume may hold",
+            "Make the volume smaller (at most 1024 cells per side and 16777216 cells in all), or split it into several "
+            "VoxelVolume entities.");
     } else if (!v.voxels.empty() && std::size_t(product) != v.voxels.size()) {
         problem("/voxels",
-                "VoxelVolume.voxels holds " + std::to_string(v.voxels.size()) + " cells but sizeX * sizeY * sizeZ = " +
-                    std::to_string(v.sizeX) + " * " + std::to_string(v.sizeY) + " * " + std::to_string(v.sizeZ) + " = " +
-                    std::to_string(std::size_t(product)),
-                product == 0 ? "sizeX, sizeY and sizeZ are 0: set them to the shape of the array, or make voxels [] to show the document."
-                             : "Set sizeX, sizeY and sizeZ so their product is the length of voxels (the cell (x, y, z) is at x + sizeX * "
+                "VoxelVolume.voxels holds " + std::to_string(v.voxels.size()) +
+                    " cells but sizeX * sizeY * sizeZ = " + std::to_string(v.sizeX) + " * " + std::to_string(v.sizeY) +
+                    " * " + std::to_string(v.sizeZ) + " = " + std::to_string(std::size_t(product)),
+                product == 0 ? "sizeX, sizeY and sizeZ are 0: set them to the shape of the array, or make voxels [] to "
+                               "show the document."
+                             : "Set sizeX, sizeY and sizeZ so their product is the length of voxels (the cell (x, y, "
+                               "z) is at x + sizeX * "
                                "(z + sizeZ * y)), or make voxels [] to show the document.");
     }
     if (v.lodDistances.size() > kVoxelVolumeMaxLods) {
         problem("/lodDistances",
-                "VoxelVolume.lodDistances has " + std::to_string(v.lodDistances.size()) + " distances, but the most is " +
-                    std::to_string(kVoxelVolumeMaxLods),
+                "VoxelVolume.lodDistances has " + std::to_string(v.lodDistances.size()) +
+                    " distances, but the most is " + std::to_string(kVoxelVolumeMaxLods),
                 "Keep the four that matter, for example [40, 120, 300, 700].");
     }
     float previous = 0.0f;
@@ -783,14 +829,15 @@ std::vector<WorldProblem> voxel_volume_problems(const VoxelVolume& v) {
         const float d = v.lodDistances.cdata()[i];
         if (!std::isfinite(d) || !(d > 0.0f)) {
             problem("/lodDistances/" + std::to_string(i),
-                    "VoxelVolume.lodDistances[" + std::to_string(i) + "] is " + std::to_string(d) + ", not a distance in metres above 0",
+                    "VoxelVolume.lodDistances[" + std::to_string(i) + "] is " + std::to_string(d) +
+                        ", not a distance in metres above 0",
                     "Write the camera distances in metres, ascending, for example [40, 120].");
             break;
         }
         if (i > 0 && !(d > previous)) {
             problem("/lodDistances/" + std::to_string(i),
-                    "VoxelVolume.lodDistances[" + std::to_string(i) + "] is " + std::to_string(d) + ", not above the one before it (" +
-                        std::to_string(previous) + ")",
+                    "VoxelVolume.lodDistances[" + std::to_string(i) + "] is " + std::to_string(d) +
+                        ", not above the one before it (" + std::to_string(previous) + ")",
                     "List the distances from the nearest to the farthest, for example [40, 120].");
             break;
         }

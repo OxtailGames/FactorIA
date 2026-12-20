@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <set>
 #include <string>
 #include <vector>
@@ -73,7 +74,8 @@ VoxelDoc sample_doc(VoxelCoord size, int frames = 1) {
     for (int f = 0; f < frames; ++f) doc.grids.push_back(sample_grid(size, f));
     doc.pivot = {size.x * 0.5f, 0, size.z * 0.5f};
     doc.voxelSize = 0.25f;
-    for (int i = 1; i <= 4; ++i) doc.palette[std::size_t(i)] = VoxelColor{std::uint8_t(40 * i), 90, std::uint8_t(250 - 40 * i), 255};
+    for (int i = 1; i <= 4; ++i)
+        doc.palette[std::size_t(i)] = VoxelColor{std::uint8_t(40 * i), 90, std::uint8_t(250 - 40 * i), 255};
     return doc;
 }
 
@@ -174,7 +176,7 @@ TEST_CASE("voxel volume: a volume meshes its document and does nothing once noth
     std::size_t triangles = 0;
     for (const VoxelChunkMesh& c : voxel_volume_chunks(v)) {
         CHECK(c.version == 1);
-        CHECK(c.boxes == nullptr);  // collision is off
+        CHECK(c.boxes == nullptr);     // collision is off
         if (c.chunk.y == 1) continue;  // the ground is lower than 32 cells: the upper chunks are empty
         REQUIRE(c.mesh != nullptr);
         triangles += c.mesh->triangle_count();
@@ -240,9 +242,9 @@ TEST_CASE("voxel volume: an edit dirties its chunk and the neighbours that read 
         // Four cells in: no neighbour reads it.
         CHECK(edit({36, 10, 10}, 9) == std::set<int>{chunk_of(v, 1, 0, 0)});
         // A corner cell: the three borders at once (2 x 2 x 2 chunks).
-        CHECK(edit({32, 32, 32}, 9) ==
-              std::set<int>{chunk_of(v, 0, 0, 0), chunk_of(v, 1, 0, 0), chunk_of(v, 0, 1, 0), chunk_of(v, 1, 1, 0),
-                            chunk_of(v, 0, 0, 1), chunk_of(v, 1, 0, 1), chunk_of(v, 0, 1, 1), chunk_of(v, 1, 1, 1)});
+        CHECK(edit({32, 32, 32}, 9) == std::set<int>{chunk_of(v, 0, 0, 0), chunk_of(v, 1, 0, 0), chunk_of(v, 0, 1, 0),
+                                                     chunk_of(v, 1, 1, 0), chunk_of(v, 0, 0, 1), chunk_of(v, 1, 0, 1),
+                                                     chunk_of(v, 0, 1, 1), chunk_of(v, 1, 1, 1)});
         // A cell outside the volume changes nothing.
         CHECK(voxel_volume_set(v, {-1, 0, 0}, 3).value() == 0);
         CHECK(voxel_volume_set(v, {70, 0, 0}, 3).value() == 0);
@@ -262,7 +264,8 @@ TEST_CASE("voxel volume: meshes kept up to date by edits equal the meshes built 
             auto near_border = [&](int border, int limit) {
                 return std::clamp(border + int(rng.next_u32() % 9) - 4, 0, limit - 1);
             };
-            const VoxelCoord at{i % 3 == 0 ? near_border(32, 70) : near_border(64, 70), near_border(32, 40), near_border(32, 36)};
+            const VoxelCoord at{i % 3 == 0 ? near_border(32, 70) : near_border(64, 70), near_border(32, 40),
+                                near_border(32, 36)};
             REQUIRE(voxel_volume_set(v, at, std::uint8_t(rng.next_u32() % 4 == 0 ? 0 : 1 + rng.next_u32() % 4)).ok());
             if (i % 7 == 0) REQUIRE(voxel_volume_update(v, {true, 0}).error.empty());
         }
@@ -513,13 +516,16 @@ TEST_CASE("voxel volume: world coordinates follow the entity's transform and the
     const Vec3 hitCentre = voxel_cell_to_world(space, {1.5f, 1.5f, 6.5f});
     const Result<int> dug = voxel_volume_sphere_world(v, space, hitCentre, 1.0f, 0);
     REQUIRE(dug.ok());
-    CHECK(dug.value() == 6);  // the cell and its 4 floor neighbours (the cell above is air): (1,1,6) (1,0,6) (0,1,6) (2,1,6) (1,1,5) (1,1,7)
+    CHECK(
+        dug.value() ==
+        6);  // the cell and its 4 floor neighbours (the cell above is air): (1,1,6) (1,0,6) (0,1,6) (2,1,6) (1,1,5) (1,1,7)
     CHECK_FALSE(voxel_volume_info(v).fromDocument);
     CHECK(voxel_volume_get(v, {1, 1, 6}) == 0);
     CHECK(voxel_volume_get(v, {1, 0, 6}) == 0);
     CHECK(voxel_volume_get(v, {0, 0, 6}) == 1);  // 2 cells away
     CHECK(voxel_volume_get(v, {3, 1, 6}) == 1);
-    CHECK_FALSE(voxel_volume_raycast(v, space, {centre.x, centre.y + 20, centre.z}, {0, -1, 0}, 100).hit);  // a hole through the floor
+    CHECK_FALSE(voxel_volume_raycast(v, space, {centre.x, centre.y + 20, centre.z}, {0, -1, 0}, 100)
+                    .hit);  // a hole through the floor
     const Vec3 beside = voxel_cell_to_world(space, {4.5f, 0.5f, 6.5f});
     CHECK(voxel_volume_raycast(v, space, {beside.x, beside.y + 20, beside.z}, {0, -1, 0}, 100).hit);
     // A transform that cannot be inverted is refused, with the way out.
@@ -551,7 +557,8 @@ TEST_CASE("voxel volume: collision boxes cover the solid cells of each chunk and
                 for (int y = b.min.y; y <= b.max.y; ++y)
                     for (int z = b.min.z; z <= b.max.z; ++z)
                         for (int x = b.min.x; x <= b.max.x; ++x)
-                            ++mark[std::size_t(x) + std::size_t(vol.sizeX) * (std::size_t(z) + std::size_t(vol.sizeZ) * std::size_t(y))];
+                            ++mark[std::size_t(x) +
+                                   std::size_t(vol.sizeX) * (std::size_t(z) + std::size_t(vol.sizeZ) * std::size_t(y))];
             }
         }
         return mark;
@@ -622,8 +629,9 @@ TEST_CASE("voxel volume: the dug cells survive a scene save and load, and the st
     TempDir tmp("fa_voxel_volume");
     const std::string docPath = write_doc(tmp, "a.voxel.json", sample_doc({40, 20, 40}));
     World w;
-    const Json scene = Json::parse(R"({"format":"factoria.scene/1","entities":[{"id":"hill","components":{"VoxelVolume":{"document":)" +
-                                   Json(docPath).dump() + "}}}]}");
+    const Json scene = Json::parse(
+        R"({"format":"factoria.scene/1","entities":[{"id":"hill","components":{"VoxelVolume":{"document":)" +
+        Json(docPath).dump() + "}}}]}");
     REQUIRE(load_scene(w, scene, "volume.scene.json").ok());
     VoxelVolume* vol = w.get<VoxelVolume>(w.find("hill"));
     REQUIRE(vol != nullptr);
@@ -729,7 +737,8 @@ TEST_CASE("voxel volume: the checks of a volume's fields name the pointer and th
                                          "bad.scene.json");
     CHECK_FALSE(report.ok());
     bool named = false;
-    for (const auto& m : report.messages) named = named || m.to_string().find("/VoxelVolume/voxels") != std::string::npos;
+    for (const auto& m : report.messages)
+        named = named || m.to_string().find("/VoxelVolume/voxels") != std::string::npos;
     INFO(report.summary());
     CHECK(named);
 }
@@ -746,4 +755,42 @@ TEST_CASE("voxel volume: the default palette is the same everywhere and has no r
     CHECK(p[1] == VoxelColor{0, 0, 0, 255});
     CHECK(p[15] == VoxelColor{255, 255, 255, 255});
     CHECK(p[16] == VoxelColor{255, 0, 0, 255});  // the first hue at full saturation and value
+}
+
+TEST_CASE("voxel volume: a sphere centred near the end of the int range changes nothing and does not overflow") {
+    VoxelVolume v = own_volume(false);
+    const int big = std::numeric_limits<int>::max();
+    for (const VoxelCoord c :
+         {VoxelCoord{big, big, big}, VoxelCoord{-big - 1, 0, 0}, VoxelCoord{0, big - 3, 0}, VoxelCoord{0, 0, -big}}) {
+        const Result<int> r = voxel_volume_sphere(v, c, 100, 0);
+        REQUIRE(r.ok());
+        CHECK(r.value() == 0);
+    }
+    // A centre just outside still reaches in by its radius.
+    const Result<int> edge = voxel_volume_sphere(v, {-1, 5, 5}, 2, 0);
+    REQUIRE(edge.ok());
+    CHECK(edge.value() > 0);
+}
+
+TEST_CASE("voxel volume: a world radius over 127 cells is refused by the range check, not by the rounded cell count") {
+    VoxelVolume v = own_volume(false);
+    const VoxelSpace space = voxel_volume_space(v, Mat4::identity());
+    const float oneCell = space.cellWorldSize;
+    const auto half = voxel_volume_sphere_world(v, space, {1, 1, 1}, 127.5f * oneCell, 0);
+    REQUIRE_FALSE(half.ok());
+    CHECK(half.error().message.find("it must be 0..127") != std::string::npos);
+    CHECK(half.error().message.find("128 cells") == std::string::npos);
+    CHECK(voxel_volume_sphere_world(v, space, {1, 1, 1}, 127.0f * oneCell, 0).ok());
+}
+
+TEST_CASE("voxel volume: a side outside 0..1024 is a problem with its own pointer") {
+    VoxelVolume v;
+    v.sizeX = 2000;
+    v.sizeY = -3;
+    const auto ps = voxel_volume_problems(v);
+    std::set<std::string> pointers;
+    for (const WorldProblem& p : ps) pointers.insert(p.pointer);
+    CHECK(pointers.count("/sizeX") == 1);
+    CHECK(pointers.count("/sizeY") == 1);
+    CHECK(pointers.count("/sizeZ") == 0);
 }
