@@ -562,6 +562,8 @@ void Editor::at_build_tools_script() {
     at_section_SP(at);
     section("WM");
     at_section_WM(at);
+    section("V1");
+    at_section_V1(at);
 
     // ------------------------------------------------------------------------------------------------------ done
     keep = true;

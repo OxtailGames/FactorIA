@@ -1,19 +1,23 @@
 // The Voxel panel (View > Voxel): a voxel document (*.voxel.json, docs/modeling/MODELING_VOXELS.md) as its info, a palette editor, a
 // list of layers and of frames, and a slice view (one Y layer of the selected layer and frame) to paint on. The panel never writes the
 // file: every edit is a voxel.* command (Editor::voxel_run), so an AI can make the same edit, and each edit is ONE entry of the
-// editor's undo stack, {"$voxel": the `restore` the command returned}, applied with voxel.restore. A drag on the slice collects its cells
+// editor's undo stack, {"$voxel": the `restore` the command returned}, run as its own command (voxel.restore, or voxel.set_layer with the old values). A drag on the slice collects its cells
 // (VoxelStroke) and is sent as ONE voxel.set when the button is released.
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 
 #include "editor_internal.h"
+#include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "imgui_internal.h"
 
 namespace fa::editor {
 
 namespace {
+
+constexpr double kVoxelPollSeconds = 0.3;  // how often the open file is looked at for a change made outside the panel
+constexpr double kVoxelBakeTimeoutSeconds = 900;  // a safety net far above a bake: the command's own caps decide
 
 std::string normal_path(std::string p) {
     std::replace(p.begin(), p.end(), '\\', '/');
@@ -39,6 +43,7 @@ bool Editor::open_voxel_document(const std::string& rel) {
     if (!engine_) return false;
     VoxelUi& u = voxel_;
     u.stroke.cancel();
+    u.tool.cancel();
     u.strokeButton = -1;
     u.openPath = normal_path(rel);
     u.path = u.openPath;
@@ -59,9 +64,39 @@ bool Editor::open_voxel_document(const std::string& rel) {
     return true;
 }
 
+// The result of the child factoria that baked a document: the Project panel lists the new files, the panel says what happened. A result
+// of another project (opened meanwhile) is dropped.
+void Editor::poll_voxel_bake() {
+    std::optional<ChildCommandOutcome> done = voxelBakeJob_.take_result();
+    if (!done) return;
+    VoxelUi& u = voxel_;
+    const bool mine = voxelBakeProject_ == projectDir_;
+    const std::string doc = voxelBakePath_;
+    if (!mine) return;
+    if (done->cancelled) {
+        u.status = "Bake cancelled: a file it had not finished may be left half written.";
+        project_files_changed();
+        return;
+    }
+    if (!done->ok) {
+        u.status = "Bake failed: " + done->error + (done->hint.empty() ? std::string() : " " + done->hint);
+        notify(u.status, 2);
+        project_files_changed();  // a failed bake may have written some of its files
+        return;
+    }
+    u.status = "Baked " + (done->value.contains("output") && done->value["output"].is_string()
+                               ? done->value["output"].get<std::string>()
+                               : doc);
+    CommandResult r;
+    r.ok = true;
+    r.result = done->value;
+    after_command("voxel.bake", voxel_bake_args(doc), r);
+    project_files_changed();
+}
+
 void Editor::voxel_reload(bool force) {
     VoxelUi& u = voxel_;
-    u.lastPoll = int(uiFrame_);
+    u.lastPollAt = time_;
     if (u.openPath.empty()) {
         u.doc.reset();
         return;
@@ -113,18 +148,19 @@ bool Editor::voxel_run(const char* command, const Json& args) {
 void Editor::voxel_apply_undo(const Json& entry, bool forward) {
     VoxelUi& u = voxel_;
     const Json args = voxel_undo_args(entry);
-    if (args.is_null() || !engine_) {
+    const std::string command = voxel_undo_command(entry);
+    if (args.is_null() || command.empty() || !engine_) {
         notify("That voxel edit is no longer usable.", 1);
         return;
     }
-    const CommandResult r = engine_->commands().call("voxel.restore", args);
+    const CommandResult r = engine_->commands().call(command, args);
     if (!r.ok) {
         notify("Could not " + std::string(forward ? "redo" : "undo") +
                    " the voxel edit: " + command_error_text(r.error),
                2);
         return;
     }
-    after_command("voxel.restore", args, r);
+    after_command(command, args, r);
     if (auto back = voxel_undo_entry(r.result))
         (forward ? undo_ : redo_).push_back(*back);
     else
@@ -135,6 +171,7 @@ void Editor::voxel_apply_undo(const Json& entry, bool forward) {
         u.path = doc;
     }
     u.stroke.cancel();
+    u.tool.cancel();
     u.strokeButton = -1;
     u.paletteEditing = u.durationEditing = false;
     u.renameLayer = -1;
@@ -150,11 +187,13 @@ void Editor::draw_voxel_panel() {
     if (!open || !showVoxel_) {
         u.focused = false;
         u.stroke.cancel();  // a stroke never outlives the window it was drawn in
+        u.tool.cancel();
         u.strokeButton = -1;
         ImGui::End();
         return;
     }
     u.focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    u.drawnFrame = uiFrame_;
     const bool editable = play_ == PlayState::Edit;
 
     // ---- open
@@ -175,7 +214,7 @@ void Editor::draw_voxel_panel() {
         return;
     }
     // The file may change behind our back (the Console, an AI): look a few times a second, never in the middle of a stroke.
-    if (int(uiFrame_) - u.lastPoll >= 20 && !u.stroke.active()) voxel_reload(false);
+    if (time_ - u.lastPollAt >= kVoxelPollSeconds && !u.stroke.active()) voxel_reload(false);
     if (!u.doc) {
         ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1), "%s", u.error.c_str());
         ImGui::End();
@@ -195,23 +234,30 @@ void Editor::draw_voxel_panel() {
     ImGui::TextDisabled("size %d x %d x %d cells, voxelSize %g, pivot (%g, %g, %g), %d layers, %d frames", doc.size.x,
                         doc.size.y, doc.size.z, double(doc.voxelSize), double(doc.pivot.x), double(doc.pivot.y),
                         double(doc.pivot.z), int(doc.layers.size()), int(doc.frames.size()));
-    ImGui::BeginDisabled(!editable);
+    // The bake runs in a child `factoria` on a worker thread (child_command_job.h), so the window keeps drawing: it can take seconds
+    // for a big document. It reads the file when it starts: an edit made while it runs may not be in the model (bake again).
+    const bool baking = voxelBakeJob_.running();
+    ImGui::BeginDisabled(!editable || baking);
     if (ImGui::Button("Bake")) {
-        const CommandResult r = engine_->commands().call("voxel.bake", voxel_bake_args(path));
-        if (r.ok) {
-            u.status = "Baked " + (r.result.contains("output") && r.result["output"].is_string()
-                                       ? r.result["output"].get<std::string>()
-                                       : std::string("the model"));
-            project_files_changed();
-        } else {
-            u.status = "Bake failed: " + command_error_text(r.error);
-            notify(u.status, 2);
-        }
+        voxelBakePath_ = path;
+        voxelBakeProject_ = projectDir_;
+        if (voxelBakeJob_.start(fs::path_from_utf8(projectDir_), "voxel.bake", voxel_bake_args(path),
+                                kVoxelBakeTimeoutSeconds))
+            u.status = "Baking...";
+        else
+            u.status = "Another bake is still running.";
     }
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(
-            "voxel.bake: the document becomes a .glb model with a palette picture, LODs and a collider hint");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("voxel.bake: the document becomes a .glb model with a palette picture, LODs and a collider "
+                          "hint (it runs in the "
+                          "background)");
+    if (baking) {
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel bake")) voxelBakeJob_.cancel();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Stops the bake; a file it had not finished may be left half written.");
+    }
     if (!u.status.empty()) {
         ImGui::SameLine();
         ImGui::TextDisabled("%s", u.status.c_str());
@@ -355,6 +401,50 @@ void Editor::draw_voxel_panel() {
                       voxel_set_frame_args(path, u.sel.frame, std::clamp(u.editDuration, 0.001f, 3600.0f)));
         }
     }
+
+    // ---- the viewport tool
+    if (ImGui::CollapsingHeader("Viewport tool", ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::Checkbox("Show the model in the viewport", &u.showPreview);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(
+                "Draws the visible layers of the shown frame over the scene, at the world origin (pivot and voxel size "
+                "applied). Not part of the scene: nothing is saved.");
+        static const VoxelToolMode modes[] = {VoxelToolMode::Off,   VoxelToolMode::Add, VoxelToolMode::Remove,
+                                              VoxelToolMode::Paint, VoxelToolMode::Box, VoxelToolMode::Extrude};
+        // each tip is one literal: neighbouring literals in an array are what -Wstring-concatenation reports
+        // clang-format off
+        static const char* tips[] = {
+            "The viewport selects entities as usual.",
+            "Click or drag: puts the selected palette entry on the face under the mouse (or on the ground, y = 0). Shift removes. Key 1.",
+            "Click or drag: removes the voxel under the mouse. Shift adds. Key 2.",
+            "Click or drag: recolours the voxels under the mouse with the selected palette entry (never adds one). Key 3.",
+            "Press on one corner, release on the other: fills the box between the two cells (voxel.box). Shift carves it. Key 4.",
+            "Click a face: pushes it out one layer (voxel.extrude_face). Shift pushes it in. Key 5."};
+        // clang-format on
+        for (int i = 0; i < 6; ++i) {
+            if (i > 0) ImGui::SameLine();
+            if (ImGui::RadioButton(voxel_tool_mode_name(modes[i]), u.toolMode == modes[i])) {
+                u.tool.cancel();
+                u.toolMode = modes[i];
+                u.toolStatus.clear();
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tips[i]);
+        }
+        if (u.toolMode != VoxelToolMode::Off) {
+            ImGui::TextDisabled(
+                "Edits go to layer \"%s\", frame %d, with palette index %d. Shift = the opposite, Alt+click picks the "
+                "colour, [ and ] change the index, Esc takes a stroke back.",
+                doc.layers[std::size_t(u.sel.layer)].name.c_str(), u.sel.frame, u.sel.color);
+            if (!editable) ImGui::TextDisabled("The tool is read-only while the game runs.");
+            if (voxelBakeJob_.running())
+                ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.4f, 1),
+                                   "A bake is running and reads this document: the tool waits for it.");
+            if (!doc.layers.empty() && !doc.layers[std::size_t(u.sel.layer)].visible)
+                ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.4f, 1),
+                                   "The selected layer is hidden: show it or select another layer to edit.");
+            if (!u.toolStatus.empty()) ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.4f, 1), "%s", u.toolStatus.c_str());
+        }
+    }
     ImGui::EndDisabled();
 
     // ---- the slice
@@ -364,14 +454,21 @@ void Editor::draw_voxel_panel() {
     }
     ImGui::SetNextItemWidth(220);
     ImGui::SliderInt("Y", &u.sel.sliceY, 0, std::max(0, doc.size.y - 1));
+    const bool draggingY = ImGui::IsItemActive();
     ImGui::SameLine();
     ImGui::SetNextItemWidth(120);
     ImGui::SliderFloat("Zoom", &u.cellPx, 2.0f, 40.0f, "%.0f px");
     ImGui::TextDisabled("Left drag paints index %d, right drag erases. A stroke is one undo step.", u.sel.color);
     u.sel.clamp(doc);
 
-    if (u.ghostVersion != heldVersion || u.ghostFrame != u.sel.frame || u.ghostLayer != u.sel.layer ||
-        u.ghostY != u.sel.sliceY) {
+    const std::size_t ghostCells = std::size_t(doc.size.x) * std::size_t(doc.size.z);
+    if (draggingY && voxel_ghost_cost(doc, u.sel.layer) > kVoxelGhostDragCost) {
+        // A big slice over many layers: no ghost while the thumb is held, it is built when the slider is let go (the key below
+        // is left stale on purpose).
+        if (u.ghost.size() != ghostCells || u.ghostVersion != ~std::uint64_t{0}) u.ghost.assign(ghostCells, 0);
+        u.ghostVersion = ~std::uint64_t{0};
+    } else if (u.ghostVersion != heldVersion || u.ghostFrame != u.sel.frame || u.ghostLayer != u.sel.layer ||
+               u.ghostY != u.sel.sliceY) {
         u.ghost = voxel_ghost_slice(doc, u.sel.frame, u.sel.layer, u.sel.sliceY);
         u.ghostVersion = heldVersion;
         u.ghostFrame = u.sel.frame;

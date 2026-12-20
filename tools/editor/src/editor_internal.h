@@ -1193,14 +1193,32 @@ public:
     Entity worldmap_target();
     WorldMapUi worldMap_;
     // Voxel panel (voxel_panel.cpp; View > Voxel): a *.voxel.json as a palette, layers, frames and one Y slice to paint on. Every edit is a
-    // voxel.* command run by voxel_run, which pushes ONE undo entry ({"$voxel": the command's `restore`}, applied by voxel.restore); the
+    // voxel.* command run by voxel_run, which pushes ONE undo entry ({"$voxel": the command's `restore`}, run as its own command); the
     // commands write the file, so the panel has no unsaved state. The viewport tools (107.4b) edit through voxel_run too.
     void draw_voxel_panel();
     bool open_voxel_document(const std::string& rel);  // *.voxel.json; false and a toast on failure
     bool voxel_run(const char* command,
                    const Json& args);  // runs a voxel.* command; its result is in voxel_.lastResult
     void voxel_reload(bool force);
+    void poll_voxel_bake();  // every frame: the child factoria's bake result
     void voxel_apply_undo(const Json& entry, bool forward);
+    // The viewport tool (voxel_tool.cpp): add, remove, paint, box and extrude on the open document, one stroke = one voxel.* command = one
+    // undo entry. The document sits at the world origin (voxel_model.h, "the viewport tool"). Edit mode only.
+    bool voxel_tool_available(
+        std::string* why = nullptr);  // the panel is visible with a document, the game is not running, no bake runs
+    void
+    voxel_tool_keys();  // 1 to 5 pick the mode and [ ] the palette entry, also while the mode is Off (viewport.cpp, every frame)
+    bool voxel_tool_active();  // the Voxel panel is open with a document, a mode is picked and the game is not running
+    bool voxel_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
+    void voxel_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    void voxel_tool_refresh();  // builds the preview mesh again when the document or the frame changed
+    // The entry points the frame function calls with the mouse's world ray; the autotest calls them with rays of its own.
+    VoxelPick voxel_tool_pick(Vec3 origin, Vec3 dir);
+    bool voxel_tool_press(Vec3 origin, Vec3 dir, bool opposite);  // starts a stroke; false when the ray has no target
+    void voxel_tool_drag(Vec3 origin, Vec3 dir);                  // adds what the ray points at to the stroke
+    bool voxel_tool_release();  // sends the stroke as one command; false when nothing was sent
+    void voxel_tool_cancel();   // drops the stroke, sends nothing
+    bool voxel_tool_resolve(const VoxelPick& pick, VoxelToolMode mode, bool opposite, VoxelCoord& at, std::string* why);
     VoxelUi voxel_;
     // Foliage tool (foliage_tool.cpp; View > Foliage tool): add or erase the instances of the selected Foliage with the same brush. A
     // stroke is sent as a few foliage.paint pieces (rate-limited: each rewrites the whole instances file) and is ONE undo step
@@ -1787,6 +1805,8 @@ public:
     ProjectBrowser projBrowser_;
     BrowserActionUi browserAct_;
     ChildCommandJob browserJob_;
+    ChildCommandJob voxelBakeJob_;                  // the Voxel panel's Bake (voxel_panel.cpp)
+    std::string voxelBakePath_, voxelBakeProject_;  // the document and the project that bake was started for
     bool showProjectDialog_ = false, showValidation_ = false, showDocs_ = false;
     bool showQuitDialog_ = false, showReloadConfirm_ = false;
     // Engine update (fa/editor/update.h): checked once when the editor opens. While a newer release is offered the
@@ -2529,6 +2549,7 @@ public:
     void at_section_U3(AtScript& at);  // autotest_fx_preview.cpp: the Inspector's UiMotion and Text reveal previews
     void at_section_SP(AtScript& at);  // autotest_spline.cpp: the spline tool
     void at_section_WM(AtScript& at);  // autotest_world_map.cpp: the World Map panel
+    void at_section_V1(AtScript& at);  // autotest_voxel.cpp: the Voxel panel's viewport tool
     void at_section_D4(AtScript& at);  // autotest_dressup.cpp: the Dress-up window
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
     void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View > Viewport view

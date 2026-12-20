@@ -1283,6 +1283,7 @@ void Editor::on_frame(double dt) {
     poll_disk_update();
     poll_recipe_sources();
     poll_browser_action();
+    poll_voxel_bake();
     if (dt > 0) fps_ = fps_ * 0.9 + (1.0 / dt) * 0.1;
     if ((!pendingOpen_.empty() || pendingWelcome_) &&
         !has_unsaved_dialogue() &&   // with dialogue edits draw_dialogue_project_ask() asks first
