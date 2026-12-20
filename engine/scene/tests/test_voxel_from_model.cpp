@@ -243,3 +243,79 @@ TEST_CASE("voxel_from_model: the output is the same on every run") {
     CHECK(a.palette == b.palette);
     CHECK(a.stats.colorsUsed <= 3);
 }
+
+TEST_CASE("voxel_from_model: a face a float rounding past the last cell is still met") {
+    MeshData m;
+    add_box(m, {0, 0, 0}, {1, 1, 0.3f}, Color(0, 1, 0), "green");
+    auto r = run(m, res(10));
+    CHECK(r.grid.sx == 10);
+    CHECK(r.grid.sy == 10);
+    CHECK(r.grid.sz == 3);
+    CHECK(r.grid.filled() == 300);
+    CHECK(r.grid.get(5, 5, 1) != 0);
+}
+
+TEST_CASE("voxel_from_model: an open mesh leaks and the inside stays empty") {
+    MeshData m = unit_cube();
+    m.indices.erase(m.indices.begin() + 18, m.indices.begin() + 24);  // the +Y face (quad 3)
+    m.submeshes[0].count -= 6;
+    auto r = run(m, res(4));
+    CHECK(r.grid.filled() == 52);  // the shell without the 4 cells only the top face touched
+    CHECK(r.grid.get(1, 1, 1) == 0);
+    CHECK(r.grid.get(1, 3, 1) == 0);
+}
+
+TEST_CASE("voxel_from_model: degenerate and non-finite triangles") {
+    MeshData m = unit_cube();
+    m.indices.insert(m.indices.end(), {0, 0, 1});  // a triangle with no area
+    m.submeshes[0].count += 3;
+    CHECK(run(m, res(4)).grid.filled() == 64);
+    MeshData flat;
+    flat.positions = {0, 0, 0, 1, 0, 0, 2, 0, 0};
+    flat.indices = {0, 1, 2};
+    MeshSubmesh s;
+    s.count = kSubmeshToEnd;
+    flat.submeshes.push_back(s);
+    auto in = voxelize_input_from_mesh(flat);
+    REQUIRE(in.ok());
+    auto r = voxelize(in.value(), res(4));
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("zero area") != std::string::npos);
+    MeshData nan = unit_cube();
+    nan.positions[4] = std::nanf("");
+    auto in2 = voxelize_input_from_mesh(nan);
+    REQUIRE(in2.ok());
+    auto r2 = voxelize(in2.value(), res(4));
+    REQUIRE_FALSE(r2.ok());
+    CHECK(r2.error().message.find("/triangles/") != std::string::npos);
+}
+
+TEST_CASE("voxel_from_model: a fixed palette never picks an entry of alpha 0") {
+    const MeshData q = textured_quad();
+    VoxelizeOptions f = res(2);
+    VoxelPalette pal{};
+    for (auto& c : pal) c = {255, 255, 255, 0};  // would be nearest to white, but unused
+    pal[4] = {0, 0, 0, 255};
+    f.palette = pal;
+    auto fx = run(q, f, {{"t.png", tex2x2()}});
+    for (std::uint8_t c : fx.grid.cells) CHECK(c == 4);
+    VoxelizeOptions none = res(2);
+    VoxelPalette dead{};
+    for (auto& c : dead) c.a = 0;
+    none.palette = dead;
+    auto in = voxelize_input_from_mesh(q);
+    REQUIRE(in.ok());
+    CHECK_FALSE(voxelize(in.value(), none).ok());
+}
+
+TEST_CASE("voxel_from_model: a solid two-material model colours the inside from the nearest surface") {
+    MeshData m;
+    add_box(m, {0, 0, 0}, {1, 1, 1}, Color(1, 0, 0), "red");
+    add_box(m, {1, 0, 0}, {2, 1, 1}, Color(0, 0, 1), "blue");
+    auto r = run(m, res(8));
+    REQUIRE(r.grid.sx == 8);
+    CHECK(r.grid.filled() == 8 * 4 * 4);
+    CHECK(r.palette[r.grid.get(1, 1, 1)] == VoxelColor{255, 0, 0, 255});
+    CHECK(r.palette[r.grid.get(6, 2, 2)] == VoxelColor{0, 0, 255, 255});
+    CHECK(r.stats.colorsUsed == 2);
+}

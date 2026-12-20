@@ -44,6 +44,7 @@
 namespace fa {
 
 constexpr std::size_t kVoxelizeMaxTriangles = std::size_t{1} << 22;
+// (One test is about 50-100 ns, so the cap is some 15-30 s of one core in the worst case; a normal model is far below it.)
 constexpr std::size_t kVoxelizeMaxWork = std::size_t{1} << 28;
 
 // What a triangle is made of: a colour factor and an optional decoded base colour texture.

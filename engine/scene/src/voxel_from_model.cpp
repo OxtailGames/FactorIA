@@ -94,6 +94,8 @@ std::array<float, 3> sample_color(const VoxelizeTriangle& t, const VoxelizeMater
         const Image& img = *m.texture;
         double u = w[0] * t.uv[0].x + w[1] * t.uv[1].x + w[2] * t.uv[2].x;
         double v = w[0] * t.uv[0].y + w[1] * t.uv[1].y + w[2] * t.uv[2].y;
+        if (!std::isfinite(u)) u = 0;
+        if (!std::isfinite(v)) v = 0;
         u -= std::floor(u);
         v -= std::floor(v);
         const int x = std::clamp(int(u * img.width), 0, img.width - 1);
@@ -101,11 +103,15 @@ std::array<float, 3> sample_color(const VoxelizeTriangle& t, const VoxelizeMater
         const std::uint8_t* px = &img.rgba[(std::size_t(y) * std::size_t(img.width) + std::size_t(x)) * 4];
         for (int k = 0; k < 3; ++k) c[k] *= float(px[k]) / 255.0f;
     }
+    for (float& f : c)
+        if (!std::isfinite(f)) f = 0;
     return {c[0], c[1], c[2]};
 }
 
 std::uint32_t pack(const std::array<float, 3>& c) {
-    auto q = [](float f) { return std::uint32_t(std::clamp(int(std::lround(double(f) * 255.0)), 0, 255)); };
+    auto q = [](float f) {
+        return std::uint32_t(std::clamp(int(std::lround(std::clamp(double(f), 0.0, 1.0) * 255.0)), 0, 255));
+    };
     return (q(c[0]) << 16) | (q(c[1]) << 8) | q(c[2]);
 }
 
@@ -208,6 +214,14 @@ Result<VoxelizeResult> voxelize(const VoxelizeInput& input, const VoxelizeOption
                           "decimate the model first (model.decimate) or voxelise a simpler one");
     if (input.materials.empty())
         return make_error("the input has triangles but no material", "add at least one material");
+    for (std::size_t mi = 0; mi < input.materials.size(); ++mi) {
+        const Image* img = input.materials[mi].texture.get();
+        if (img && !img->empty() && img->rgba.size() < std::size_t(img->width) * std::size_t(img->height) * 4)
+            return make_error("/materials/" + std::to_string(mi) + "/texture: the image is " +
+                                  std::to_string(img->width) + " x " + std::to_string(img->height) +
+                                  " but holds only " + std::to_string(img->rgba.size()) + " bytes of pixels",
+                              "decode the texture again (width * height * 4 bytes of RGBA are needed)");
+    }
 
     // ---- bounds
     V3 lo = to_v3(input.triangles[0].p[0]), hi = lo;
@@ -224,6 +238,20 @@ Result<VoxelizeResult> voxelize(const VoxelizeInput& input, const VoxelizeOption
             lo = {std::min(lo.x, double(p.x)), std::min(lo.y, double(p.y)), std::min(lo.z, double(p.z))};
             hi = {std::max(hi.x, double(p.x)), std::max(hi.y, double(p.y)), std::max(hi.z, double(p.z))};
         }
+    }
+    {
+        bool anyArea = false;
+        for (const VoxelizeTriangle& t : input.triangles) {
+            const V3 a = to_v3(t.p[0]), n = cross(to_v3(t.p[1]) - a, to_v3(t.p[2]) - a);
+            if (dot(n, n) > 0) {
+                anyArea = true;
+                break;
+            }
+        }
+        if (!anyArea)
+            return make_error("every triangle has zero area (" + std::to_string(input.triangles.size()) +
+                                  " triangles read)",
+                              "the mesh is points or lines: use a mesh with surfaces");
     }
     const V3 ext = hi - lo;
     const double longest = std::max({ext.x, ext.y, ext.z});
@@ -281,7 +309,10 @@ Result<VoxelizeResult> voxelize(const VoxelizeInput& input, const VoxelizeOption
     constexpr float kNone = std::numeric_limits<float>::infinity();
     std::vector<float> best(ncell, kNone);
     std::vector<std::uint32_t> rgb(ncell, 0);
-    const double h = vs * 0.5, eps = vs * 1e-9;
+    const double h = vs * 0.5,
+                 eps =
+                     vs *
+                     1e-3;  // larger than the 1e-4 slack of dim(): a face that sticks out of the last cell is still met
     for (const VoxelizeTriangle& t : input.triangles) {
         const V3 a = to_v3(t.p[0]), b = to_v3(t.p[1]), c = to_v3(t.p[2]);
         const V3 n = cross(b - a, c - a);
@@ -304,6 +335,7 @@ Result<VoxelizeResult> voxelize(const VoxelizeInput& input, const VoxelizeOption
     }
     std::vector<std::uint8_t> filled(ncell, 0);
     for (std::size_t i = 0; i < ncell; ++i) filled[i] = best[i] != kNone;
+    std::vector<float>().swap(best);
 
     // ---- inside
     if (opt.solid) {
@@ -374,6 +406,7 @@ Result<VoxelizeResult> voxelize(const VoxelizeInput& input, const VoxelizeOption
             else
                 distinct.push_back({v, 1});
         }
+        std::vector<std::uint32_t>().swap(all);
     }
     std::vector<std::uint32_t> keys;
     keys.reserve(distinct.size());
@@ -390,6 +423,8 @@ Result<VoxelizeResult> voxelize(const VoxelizeInput& input, const VoxelizeOption
         std::vector<std::pair<std::size_t, std::size_t>> boxes;
         if (!distinct.empty()) boxes.push_back({0, distinct.size()});
         std::vector<Key> work2 = distinct;
+        std::vector<std::uint32_t> boxRange;  // widest channel range of each box and its channel, kept from the split
+        std::vector<int> boxCh;
         auto range_of_box = [&](std::pair<std::size_t, std::size_t> bx, int& chBest) {
             std::uint32_t best2 = 0;
             chBest = 0;
@@ -406,18 +441,24 @@ Result<VoxelizeResult> voxelize(const VoxelizeInput& input, const VoxelizeOption
             }
             return best2;
         };
+        auto measure = [&](std::size_t b) {
+            int ch = 0;
+            const std::uint32_t rg = boxes[b].second - boxes[b].first < 2 ? 0 : range_of_box(boxes[b], ch);
+            boxRange[b] = rg;
+            boxCh[b] = ch;
+        };
+        boxRange.assign(boxes.size(), 0);
+        boxCh.assign(boxes.size(), 0);
+        for (std::size_t b = 0; b < boxes.size(); ++b) measure(b);
         while (int(boxes.size()) < opt.maxColors) {
             std::size_t pick = boxes.size();
             std::uint32_t pickRange = 0;
             int pickCh = 0;
             for (std::size_t b = 0; b < boxes.size(); ++b) {
-                if (boxes[b].second - boxes[b].first < 2) continue;
-                int ch;
-                const std::uint32_t rg = range_of_box(boxes[b], ch);
-                if (rg > pickRange) {
-                    pickRange = rg;
+                if (boxRange[b] > pickRange) {
+                    pickRange = boxRange[b];
                     pick = b;
-                    pickCh = ch;
+                    pickCh = boxCh[b];
                 }
             }
             if (pick == boxes.size()) break;
@@ -438,6 +479,10 @@ Result<VoxelizeResult> voxelize(const VoxelizeInput& input, const VoxelizeOption
             }
             boxes[pick] = {bx.first, split};
             boxes.push_back({split, bx.second});
+            boxRange.push_back(0);
+            boxCh.push_back(0);
+            measure(pick);
+            measure(boxes.size() - 1);
         }
         for (std::size_t b = 0; b < boxes.size(); ++b) {
             std::uint64_t total = 0, sum[3] = {0, 0, 0};
