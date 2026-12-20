@@ -724,6 +724,7 @@ bool Editor::boot(const std::string& dirIn) {
     table_ = TableUi{};        // its file, rows and "Used by" scan belong to the old project
     dialogue_ = DialogueUi{};  // its file and buffer belong to the old project
     worldMap_ = WorldMapUi{};  // its map, jobs and overlays too (the jobs join their threads)
+    voxel_ = VoxelUi{};        // its document and stroke belong to the old project
     anim_ = AnimUi{};
     undo_.clear();
     redo_.clear();
@@ -1964,6 +1965,7 @@ void Editor::step_history(bool forward) {
         {"$table", &Editor::table_apply_undo},        // table_panel.cpp
         {"$dialogue", &Editor::dialogue_apply_undo},  // dialogue_panel.cpp
         {"$worldmap", &Editor::worldmap_apply_undo},  // world_map_panel.cpp
+        {"$voxel", &Editor::voxel_apply_undo},        // voxel_panel.cpp
     };
     if (from.back().kind == UndoEntry::Kind::Special) {
         for (const Special& sp : kSpecials) {
@@ -2050,7 +2052,7 @@ std::uint64_t Editor::panels_mask() const {
         showVector_,      showSound_,     showMusic_,         showModeler_,      showParticle_,    showLevelGen_,
         showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,     showTerrainTool_, showCells_,
         showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showTilemapTool_, showDialogue_,
-        showTable_,       showDressup_,   showSplineTool_,    showWorldMap_};
+        showTable_,       showDressup_,   showSplineTool_,    showWorldMap_,     showVoxel_};
     std::uint64_t mask = 0;
     for (std::size_t i = 0; i < std::size(flags); ++i)
         if (flags[i]) mask |= std::uint64_t(1) << i;
@@ -2064,7 +2066,7 @@ void Editor::set_panels_mask(std::uint64_t mask) {
         &showVector_,      &showSound_,     &showMusic_,         &showModeler_,      &showParticle_,    &showLevelGen_,
         &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
         &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showTilemapTool_, &showDialogue_,
-        &showTable_,       &showDressup_,   &showSplineTool_,    &showWorldMap_};
+        &showTable_,       &showDressup_,   &showSplineTool_,    &showWorldMap_,     &showVoxel_};
     for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = ((mask >> i) & 1) != 0;
 }
 
@@ -2310,6 +2312,7 @@ void Editor::build_ui() {
             spline_end_drag(false);
         worldmap_update();  // also while the panel is closed: a stroke in flight and the workers' results are taken
         if (showWorldMap_) draw_world_map_panel();
+        if (showVoxel_) draw_voxel_panel();
         if (pendingFocus_) {
             ImGui::SetWindowFocus(pendingFocus_);
             pendingFocus_ = nullptr;

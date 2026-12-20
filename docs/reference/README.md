@@ -859,10 +859,15 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`voxel.info`](commands/scene.md#voxelinfo): Read a voxel document: size, palette, layers, frames and how many cells use each colour. _Not released yet._
 - [`voxel.mirror`](commands/scene.md#voxelmirror-modifies-state): Mirror a layer along an axis: copy one half onto the other, or flip it. _Not released yet._
 - [`voxel.paint`](commands/scene.md#voxelpaint-modifies-state): Recolour filled cells (never adds a cell) inside a box, a sphere or a list of cells. _Not released yet._
+- [`voxel.remove_frame`](commands/scene.md#voxelremove_frame-modifies-state): Remove an animation frame (with its cells in every layer) from a voxel document. _Not released yet._
+- [`voxel.remove_layer`](commands/scene.md#voxelremove_layer-modifies-state): Remove a layer (with its cells in every frame) from a voxel document. _Not released yet._
 - [`voxel.replace_color`](commands/scene.md#voxelreplace_color-modifies-state): Change every cell of one palette index to another index (0 removes them). _Not released yet._
 - [`voxel.resize`](commands/scene.md#voxelresize-modifies-state): Change the size of a voxel document: cut or pad every layer and frame, keeping the cells on a side. _Not released yet._
 - [`voxel.restore`](commands/scene.md#voxelrestore-modifies-state): Put back a voxel document edit: run the `restore` another voxel command returned. _Not released yet._
 - [`voxel.set`](commands/scene.md#voxelset-modifies-state): Write a list of cells of a voxel document. _Not released yet._
+- [`voxel.set_frame`](commands/scene.md#voxelset_frame-modifies-state): Change the duration of an animation frame of a voxel document. _Not released yet._
+- [`voxel.set_info`](commands/scene.md#voxelset_info-modifies-state): Change the voxel size or the pivot of a voxel document. _Not released yet._
+- [`voxel.set_layer`](commands/scene.md#voxelset_layer-modifies-state): Rename a layer of a voxel document or show or hide it. _Not released yet._
 - [`voxel.set_palette`](commands/scene.md#voxelset_palette-modifies-state): Set palette colours and colour properties (emissive, roughness, metalness, transparency). _Not released yet._
 - [`voxel.sphere`](commands/scene.md#voxelsphere-modifies-state): Fill the cells within a radius of a centre cell with a colour. _Not released yet._
 - [`water.add_lake`](commands/scene.md#wateradd_lake-modifies-state): Make a lake or pond: a rectangle of water at a height. _Since 0.66.0._
