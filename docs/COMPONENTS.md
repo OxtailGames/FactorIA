@@ -11170,7 +11170,7 @@ Capabilities: read
 
 Reads the project (scenes, prefabs, scripts, factoria.json, assets.json, materials, timelines, songs, dialogues, locale tables) and answers from the references between files. Give ONE of: `path` (a file: returns {uses, usedBy}, each entry with the other file, its kind and the JSON pointer or script line), `unused` (assets nothing reaches), `rename` {from, to} (every reference that would point nowhere), `delete` (a file or folder: what breaks). With none, returns the totals and the references that match a file only in another case. Changes nothing. Example: {"path":"assets/hero.png"}
 
-Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "rewrite", "table", "song", "material", "string"...); the tables a data table's `row` columns point at ("table"); the files a .gltf names in its buffers and images ("buffer", "image"), the voice recordings ("voice") and the scripts ("call") a .dialogue file uses, the `mtllib` of an .obj ("mtllib") and the `map_*` textures of an .mtl ("map"). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
+Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "rewrite", "table", "song", "material", "string"...); the `document` of a VoxelVolume ("voxel"); the tables a data table's `row` columns point at ("table"); the files a .gltf names in its buffers and images ("buffer", "image"), the voice recordings ("voice") and the scripts ("call") a .dialogue file uses, the `mtllib` of an .obj ("mtllib") and the `map_*` textures of an .mtl ("map"). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
 `unused` roots: factoria.json and what it names, every script (*.js), everything under store/, and every *.worldmap.json (so the pictures and biomes it names are used). A candidate is an asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, rewrite rules, table, song, dialogue or locale table outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a script loads by a name it builds at run time look unused: check the list before deleting.
 `rename` / `delete` take a file or a folder. They return `breaks` (file, pointer or line, kind), and for rename `fixes` (references to a file that is missing today and would work after the rename) and `toExists`. A rename of a script (or of a folder with scripts) also lists, with kind "outgoing", the script's own relative imports and "./x" literals that the move to another folder stops resolving (`names` is the file they reached). No command moves a file and updates its references: after moving or copying the file (fs.write, fs.delete) edit each reference listed (scene.set_component, fs.edit) and run project.validate. Lists are cut at 200 entries (`total` says how many).
 
@@ -15976,7 +15976,7 @@ Write a new voxel document (*.voxel.json): an empty grid, one layer and one fram
 
 Capabilities: read, state
 
-Creates the model file the voxel commands edit (docs/MODELING_VOXELS.md): `size` cells x, y, z (each 1 to 1024, at most 16777216 in all; +Y is up), `voxelSize` world units per cell (default 0.1), `pivot` in cells (default the middle of the base) and an optional `palette` of colours for the indices 1, 2, ... It refuses to replace a file unless `overwrite` is true. Result: {path, size, changed, written, dryRun, restore}; restore deletes the new file or puts the replaced document back. Example: voxel.create {"path":"assets/voxels/tree.voxel.json","size":[16,24,16],"palette":["#5d4037","#2e7d32"]}
+Creates the model file the voxel commands edit (docs/modeling/MODELING_VOXELS.md): `size` cells x, y, z (each 1 to 1024, at most 16777216 in all; +Y is up), `voxelSize` world units per cell (default 0.1), `pivot` in cells (default the middle of the base) and an optional `palette` of colours for the indices 1, 2, ... It refuses to replace a file unless `overwrite` is true. Result: {path, size, changed, written, dryRun, restore}; restore deletes the new file or puts the replaced document back. Example: voxel.create {"path":"assets/voxels/tree.voxel.json","size":[16,24,16],"palette":["#5d4037","#2e7d32"]}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -16144,6 +16144,23 @@ Every cell of the layer and frame holding `from` gets `to`. Result: {path, layer
 | `to` | integer | yes | The palette index to write; 0 removes the cells. |
 | `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
 | `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+### `voxel.resize` (modifies state)
+
+Not released yet (on main after 0.71.0).
+
+Change the size of a voxel document: cut or pad every layer and frame, keeping the cells on a side.
+
+Capabilities: read, state
+
+`size` is the new [x, y, z] in cells (each 1 to 1024, at most 16777216 in all; the whole document at most 67108864 cells). `anchor` says which side keeps its cells: "min" (default; the cells stay at the low end, the new space is added or cut at the high end), "center" or "max", for all three axes or per axis {"y":"max"}. A cell that falls outside the new grid is dropped (counted in droppedCells). The pivot moves by the same shift as the cells, so the model keeps its place around its origin. Applies to every layer and frame. Result: {path, oldSize, size, shift, changed (1, or 0 when the size is the same), droppedCells, written, dryRun, restore}; restore holds the whole previous document ({doc}). Example: voxel.resize {"path":"assets/voxels/tree.voxel.json","size":[16,32,16],"anchor":{"y":"min","x":"center","z":"center"}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `size` | array | yes | The new size in cells [x, y, z]. Each 1 to 1024 and at most 16777216 cells in all. |
+| `anchor` | any | no | Which side keeps its cells: "min" (default), "center" or "max", for all axes, or an object {"x":..., "y":..., "z":...} with the axes to change from min. |
 | `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
 
 ### `voxel.restore` (modifies state)

@@ -329,8 +329,11 @@ struct Builder {
                     it.key(), it.value(), pointer + "/components/" + pointer_escape(it.key()),
                     [&](const std::string& ptr, const FieldInfo& f, const Json& value) {
                         done.insert(ptr);
-                        if (value.is_string())
-                            reference(from, value.get<std::string>(), f.assetType, ptr, 0, false, true, perFile);
+                        if (value.is_string()) {
+                            const std::string& named = value.get_ref<const std::string&>();
+                            reference(from, named, ends_with(to_lower(named), ".voxel.json") ? "voxel" : f.assetType,
+                                      ptr, 0, false, true, perFile);
+                        }
                     });
         };
         if (prefab) {
@@ -360,6 +363,7 @@ struct Builder {
     // The edge kind of a JSON document with no special reader.
     static std::string json_kind(const std::string& lower) {
         if (ends_with(lower, ".timeline.json")) return "timeline";
+        if (ends_with(lower, ".voxel.json")) return "voxel";
         if (ends_with(lower, ".rewrite.json")) return "rewrite";
         if (ends_with(lower, ".daycycle.json")) return "daycycle";
         if (ends_with(lower, ".weather.json")) return "weather";
@@ -389,6 +393,8 @@ struct Builder {
     }
 
     void json_file(const std::string& rel) {
+        if (ends_with(to_lower(rel), ".voxel.json"))
+            return;  // names no other file: its strings are colours, names and cells
         std::error_code ec;
         const stdfs::path p = fs::os_path(fs::path_from_utf8(dir) / fs::path_from_utf8(rel));
         const auto size = stdfs::file_size(p, ec);
@@ -728,7 +734,7 @@ bool plain_candidate(const std::string& path) {
     const std::string type = asset_type_of(path);
     if (type != "other" && type != "script") return true;
     if (assets::kind_of(path) != assets::AssetKind::Other) return true;
-    return ends_with(lower, ".timeline.json") || ends_with(lower, ".rewrite.json") ||
+    return ends_with(lower, ".timeline.json") || ends_with(lower, ".voxel.json") || ends_with(lower, ".rewrite.json") ||
            ends_with(lower, ".daycycle.json") || ends_with(lower, ".weather.json") ||
            ends_with(lower, ".visemes.json") || ends_with(lower, ".moods.json") || ends_with(lower, ".worldmap.json") ||
            ends_with(lower, ".biomes.json") || ends_with(lower, kTableSuffix) || ends_with(lower, ".song.json") ||
@@ -987,7 +993,9 @@ void register_project_graph_commands(CommandRegistry& registry, const std::strin
         "(\"manifest\": "
         "weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project "
         "path "
-        "(\"timeline\", \"rewrite\", \"table\", \"song\", \"material\", \"string\"...); the tables a data table's "
+        "(\"timeline\", \"rewrite\", \"table\", \"song\", \"material\", \"string\"...); the `document` of a "
+        "VoxelVolume "
+        "(\"voxel\"); the tables a data table's "
         "`row` columns "
         "point at (\"table\"); the files a .gltf names in its buffers and images "
         "(\"buffer\", "

@@ -473,3 +473,35 @@ TEST_CASE("project.graph: a rewrite document is named by a script and unused whe
     CHECK(has(r.result["unused"], "rules/spare.rewrite.json"));  // a candidate nothing names
     CHECK_FALSE(has(r.result["unused"], "rules/cave.rewrite.json"));
 }
+
+TEST_CASE("project.graph: a VoxelVolume uses a voxel document (kind voxel), which names no file itself") {
+    testing::TempDir tmp;
+    put(tmp, "factoria.json", R"({"format":"factoria.project/1","name":"g","mainScene":"scenes/main.scene.json"})");
+    put(tmp, "scenes/main.scene.json", R"({"format":"factoria.scene/1","entities":[
+        {"id":"tree","components":{"VoxelVolume":{"document":"assets/voxels/tree.voxel.json"}}},
+        {"id":"gone","components":{"VoxelVolume":{"document":"assets/voxels/gone.voxel.json"}}}]})");
+    put(tmp, "assets/voxels/tree.voxel.json",
+        R"({"format":"factoria.voxel/1","size":[2,2,2],"palette":["#ff0000"],"layers":[{"name":"assets/not.a.reference.png"}]})");
+    put(tmp, "assets/voxels/spare.voxel.json", R"({"format":"factoria.voxel/1","size":[2,2,2]})");
+    CommandRegistry registry;
+    register_project_graph_commands(registry, tmp.str());
+
+    auto r = call(registry, R"({"path":"assets/voxels/tree.voxel.json"})");
+    REQUIRE(r.ok);
+    CHECK(has_path(r.result["usedBy"], "scenes/main.scene.json", "voxel"));
+    for (const Json& e : r.result["usedBy"]["items"])
+        CHECK(e["pointer"] == "/entities/0/components/VoxelVolume/document");
+    CHECK(r.result["uses"]["items"].empty());  // the strings of a document are not references
+
+    r = call(registry, R"({"path":"scenes/main.scene.json"})");
+    REQUIRE(r.ok);
+    bool missing = false;
+    for (const Json& e : r.result["uses"]["items"])
+        if (e["path"] == "assets/voxels/gone.voxel.json") missing = e["missing"] == true && e["kind"] == "voxel";
+    CHECK(missing);
+
+    r = call(registry, R"({"unused":true})");
+    REQUIRE(r.ok);
+    CHECK(has(r.result["unused"], "assets/voxels/spare.voxel.json"));  // a document nothing names is a candidate
+    CHECK_FALSE(has(r.result["unused"], "assets/voxels/tree.voxel.json"));
+}
