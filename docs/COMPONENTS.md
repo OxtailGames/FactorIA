@@ -16058,7 +16058,7 @@ Dig a round hole in a VoxelVolume at a world point.
 
 Capabilities: read, state
 
-Empties every cell of the VoxelVolume of `entity` within `radius` world units of `position` (a sphere, in the volume's own scale: the radius is rounded to whole cells, at most 127, and a radius under half a cell digs the one cell at `position`; the radius before rounding is at most 127 cells, so 127.3 is refused). The chunks it touches are meshed again by the fixed steps (and their colliders rebuilt): the first fixed step that runs after the edit starts the meshing and the next one shows it. To edit a *.voxel.json file use voxel.sphere with value 0. Result: {changed, cell}: the number of cells emptied and the cell of the centre. Example: voxel.dig {"entity":"wall","position":[4,1.5,-2],"radius":0.5}
+Empties every cell of the VoxelVolume of `entity` within `radius` world units of `position` (a sphere, in the volume's own scale: the radius is rounded to whole cells, at most 127, and a radius under half a cell digs the one cell at `position`; the radius before rounding is at most 127 cells, so 127.3 is refused). The chunks it touches are meshed again by the fixed steps (and their colliders rebuilt): the fixed step that runs the edit (a script's) or the first one after it (a call from outside) starts the meshing, and the next step adopts the result before its physics: the new mesh is drawn and the collider is in the physics from that next step on. The editor's edit mode runs no fixed steps and meshes once per frame. To edit a *.voxel.json file use voxel.sphere with value 0. Result: {changed, cell}: the number of cells emptied and the cell of the centre. Example: voxel.dig {"entity":"wall","position":[4,1.5,-2],"radius":0.5}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -16118,7 +16118,7 @@ Fill a ball of a VoxelVolume with one palette colour at a world point.
 
 Capabilities: read, state
 
-Sets every cell of the VoxelVolume of `entity` within `radius` world units of `position` to `value` (1..255), empty cells included: it builds, where voxel.dig removes. The radius is rounded to whole cells (before rounding at most 127 cells: 127.3 is refused); cells outside the volume are ignored. The chunks it touches are meshed again by the fixed steps: the first fixed step that runs after the edit starts the meshing and the next one shows it. To edit a *.voxel.json file use voxel.sphere. Result: {changed, cell}: the number of cells that changed and the cell of the centre. Example: voxel.fill_sphere {"entity":"wall","position":[4,1.5,-2],"radius":0.5,"value":4}
+Sets every cell of the VoxelVolume of `entity` within `radius` world units of `position` to `value` (1..255), empty cells included: it builds, where voxel.dig removes. The radius is rounded to whole cells (before rounding at most 127 cells: 127.3 is refused); cells outside the volume are ignored. The chunks it touches are meshed again by the fixed steps: the fixed step that runs the edit (a script's) or the first one after it (a call from outside) starts the meshing, and the next step adopts the result before its physics: the new mesh is drawn and the collider is in the physics from that next step on. The editor's edit mode runs no fixed steps and meshes once per frame. To edit a *.voxel.json file use voxel.sphere. Result: {changed, cell}: the number of cells that changed and the cell of the centre. Example: voxel.fill_sphere {"entity":"wall","position":[4,1.5,-2],"radius":0.5,"value":4}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -16389,7 +16389,7 @@ Set one cell of a VoxelVolume to a palette index (0 digs it).
 
 Capabilities: read, state
 
-Writes `value` into the cell that holds the world point `position`, or the cell `cell` [x, y, z] (give one), of the VoxelVolume of `entity`. The first edit copies the document's frame into the component, so a scene saved afterwards keeps the change (the *.voxel.json file itself is not changed: to edit the file use voxel.set). A cell outside the volume changes nothing. The chunks it touches are meshed again by the fixed steps: the first fixed step that runs after the edit starts the meshing and the next one shows it. Result: {changed, cell}: changed is 1 when the cell really changed, else 0. Example: voxel.set_at {"entity":"wall","position":[4,1.5,-2],"value":5}
+Writes `value` into the cell that holds the world point `position`, or the cell `cell` [x, y, z] (give one), of the VoxelVolume of `entity`. The first edit copies the document's frame into the component, so a scene saved afterwards keeps the change (the *.voxel.json file itself is not changed: to edit the file use voxel.set). A cell outside the volume changes nothing. The chunks it touches are meshed again by the fixed steps: the fixed step that runs the edit (a script's) or the first one after it (a call from outside) starts the meshing, and the next step adopts the result before its physics: the new mesh is drawn and the collider is in the physics from that next step on. The editor's edit mode runs no fixed steps and meshes once per frame. Result: {changed, cell}: changed is 1 when the cell really changed, else 0. Example: voxel.set_at {"entity":"wall","position":[4,1.5,-2],"value":5}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -16408,13 +16408,13 @@ Change the duration of an animation frame of a voxel document.
 
 Capabilities: read, state
 
-`frame` is the index, `duration` the seconds it shows (0.001 to 3600). Result: {path, frame, duration, changed, written, dryRun, restore}; restore is {command: "voxel.set_frame", args} with the previous duration. Example: voxel.set_frame {"path":"assets/voxels/tree.voxel.json","frame":1,"duration":0.2}
+`frame` is the index, `duration` the seconds it shows (above 0, up to 3600). Result: {path, frame, duration, changed, written, dryRun, restore}; restore is {command: "voxel.set_frame", args} with the previous duration. Example: voxel.set_frame {"path":"assets/voxels/tree.voxel.json","frame":1,"duration":0.2}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `frame` | integer | yes | The frame's index. |
-| `duration` | number | yes | Seconds the frame shows, 0.001 to 3600. |
+| `duration` | number | yes | Seconds the frame shows, above 0 to 3600. |
 | `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
 
 ### `voxel.set_info` (modifies state)

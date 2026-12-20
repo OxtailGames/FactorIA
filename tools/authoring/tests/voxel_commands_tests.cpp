@@ -619,6 +619,18 @@ TEST_CASE(
           std::string::npos);
     CHECK(f.err("voxel.set_frame", Json{{"path", kDoc}, {"frame", 0}, {"duration", 0}}).find("/duration") !=
           std::string::npos);
+    // A hand-written duration the parser accepts (above 0) is one the restore can set back.
+    {
+        Json hand = Json::parse(full);
+        hand["frames"][1]["duration"] = 0.0005;
+        f.p.write(kDoc, hand.dump());
+        const std::string handText = f.p.text(kDoc);
+        auto tiny = f.ok("voxel.set_frame", Json{{"path", kDoc}, {"frame", 1}, {"duration", 0.5}});
+        CHECK(load()->frames[1].duration == 0.5f);
+        f.undo(tiny.result["restore"]);
+        CHECK(load()->frames[1].duration == 0.0005f);
+        f.p.write(kDoc, full);
+    }
 
     // set_info
     auto info = f.ok("voxel.set_info", Json{{"path", kDoc}, {"voxelSize", 0.25}, {"pivot", Json::array({1.5, 0, 2})}});

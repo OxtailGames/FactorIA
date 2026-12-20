@@ -160,6 +160,9 @@ Every command that writes returns `restore`: a `{command, args}` call that puts 
 - `voxel.remove_layer` and `voxel.remove_frame` return the whole previous document (`doc`), so a removed layer or frame comes back with its cells and
   position. `voxel.set_layer`, `voxel.set_frame` and `voxel.set_info` return a light restore, the same command with the previous values
   (name and visibility, duration, voxel size and pivot), so an editor that keeps one undo step per click holds a few bytes, not the document.
+  They address the layer or frame by its index, so they hold only while the document still has the same layers and frames, which is the
+  last-in-first-out undo of an editor; applied after a layer or frame was added or removed they can hit another one (a restore that
+  holds the whole document, like `remove_layer`'s, has no such limit).
 - A palette edit returns the previous values of the entries it named; `voxel.add_layer` and `voxel.add_frame` return `removeLayer` and
   `removeFrame`.
 - A restore is the document written in the **canonical form**: when the old file was valid but written by hand or by another tool

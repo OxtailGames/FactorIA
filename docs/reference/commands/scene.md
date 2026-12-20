@@ -1705,13 +1705,13 @@ Change the duration of an animation frame of a voxel document.
 
 Capabilities: read, state
 
-`frame` is the index, `duration` the seconds it shows (0.001 to 3600). Result: {path, frame, duration, changed, written, dryRun, restore}; restore is {command: "voxel.set_frame", args} with the previous duration. Example: voxel.set_frame {"path":"assets/voxels/tree.voxel.json","frame":1,"duration":0.2}
+`frame` is the index, `duration` the seconds it shows (above 0, up to 3600). Result: {path, frame, duration, changed, written, dryRun, restore}; restore is {command: "voxel.set_frame", args} with the previous duration. Example: voxel.set_frame {"path":"assets/voxels/tree.voxel.json","frame":1,"duration":0.2}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `frame` | integer | yes | The frame's index. |
-| `duration` | number | yes | Seconds the frame shows, 0.001 to 3600. |
+| `duration` | number | yes | Seconds the frame shows, above 0 to 3600. |
 | `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
 
 ## `voxel.set_info` (modifies state)

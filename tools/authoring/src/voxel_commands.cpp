@@ -978,7 +978,11 @@ Json cmd_set_frame(const Json& a) {
     const std::size_t at = required_frame(a, doc);
     if (!present(a, "duration"))
         bad("/duration", "nothing to change: pass `duration`.", "E.g. {\"frame\": 0, \"duration\": 0.2} (seconds).");
-    const float d = float(number_arg(a, "duration", 0.001, 3600, kVoxelDefaultDuration));
+    // The document's parser accepts every duration above 0 up to 3600, so a hand-written 0.0005 must be settable back by a restore.
+    const float d = float(number_arg(a, "duration", 0.0, 3600, kVoxelDefaultDuration));
+    if (!(d > 0.0f))
+        bad("/duration", "is " + a["duration"].dump() + ", it must be above 0 and at most 3600.",
+            "Write the seconds the frame shows, e.g. 0.1.");
     const float oldDuration = doc.frames[at].duration;
     const bool changed = doc.frames[at].duration != d;
     doc.frames[at].duration = d;
@@ -1494,13 +1498,13 @@ void register_voxel_commands(Engine& engine, Engine::Impl& I) {
             false),
         false, cmd_set_layer);
     add("voxel.set_frame", "Change the duration of an animation frame of a voxel document.",
-        "`frame` is the index, `duration` the seconds it shows (0.001 to 3600). Result: {path, frame, duration, "
+        "`frame` is the index, `duration` the seconds it shows (above 0, up to 3600). Result: {path, frame, duration, "
         "changed, "
         "written, dryRun, restore}; restore is {command: \"voxel.set_frame\", args} with the previous duration. "
         "Example: voxel.set_frame {\"path\":\"assets/voxels/tree.voxel.json\",\"frame\":1,\"duration\":0.2}",
         schema_text(
             "\"path\",\"frame\",\"duration\"",
-            R"("frame":{"type":"integer","minimum":0,"description":"The frame's index."},"duration":{"type":"number","description":"Seconds the frame shows, 0.001 to 3600."})",
+            R"("frame":{"type":"integer","minimum":0,"description":"The frame's index."},"duration":{"type":"number","description":"Seconds the frame shows, above 0 to 3600."})",
             false),
         false, cmd_set_frame);
     add("voxel.remove_layer", "Remove a layer (with its cells in every frame) from a voxel document.",
