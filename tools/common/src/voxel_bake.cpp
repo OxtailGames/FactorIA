@@ -164,7 +164,8 @@ Result<std::vector<std::size_t>> chosen_layers(const VoxelDoc& doc, const VoxelB
             if (doc.layers[i].visible) out.push_back(i);
         if (out.empty())
             return make_error("every layer of the document is hidden, so there is nothing to bake.",
-                              "Show a layer, or name the layers to bake: {\"layers\": [\"" + doc.layers[0].name + "\"]}.");
+                              "Show a layer, or name the layers to bake: {\"layers\": [\"" + doc.layers[0].name +
+                                  "\"]}.");
         return out;
     }
     std::vector<std::string> names;
@@ -183,7 +184,8 @@ Result<std::vector<std::size_t>> chosen_layers(const VoxelDoc& doc, const VoxelB
                               did_you_mean(want, names) + " Layers: " + join(names, ", ") + " (indexes 0 to " +
                                   std::to_string(doc.layers.size() - 1) + ").");
         if (!seen.insert(index).second)
-            return make_error("/layers/" + std::to_string(k) + ": layer '" + doc.layers[index].name + "' is listed twice.",
+            return make_error("/layers/" + std::to_string(k) + ": layer '" + doc.layers[index].name +
+                                  "' is listed twice.",
                               "List every layer once.");
     }
     out.assign(seen.begin(), seen.end());
@@ -238,7 +240,8 @@ MeshMaterial material_of(const MaterialGroup& g, const std::string& name, const 
 
 // ModelMesh (one part per material group) to the MeshData mesh_to_glb writes: triangles sorted by part (a stable counting sort), one submesh
 // per part that has triangles.
-Result<MeshData> to_mesh_data(const ModelMesh& mesh, const std::vector<MaterialGroup>& groups, const std::string& texture) {
+Result<MeshData> to_mesh_data(const ModelMesh& mesh, const std::vector<MaterialGroup>& groups,
+                              const std::string& texture) {
     const std::size_t parts = groups.size();
     std::vector<std::size_t> counts(parts, 0);
     for (std::uint32_t p : mesh.triParts) ++counts[std::min<std::size_t>(p, parts - 1)];
@@ -269,6 +272,14 @@ Result<MeshData> to_mesh_data(const ModelMesh& mesh, const std::vector<MaterialG
     auto data = build_mesh_data(in);
     if (!data.ok()) return data.error();
     return std::move(*data);
+}
+
+// Whether the manifest entry `entry` records a voxel.bake of the document `rel`.
+bool baked_from(const Json& entry, const std::string& rel) {
+    const Json recipe = assets_detail::recipe_of(entry);
+    if (!recipe.is_object() || recipe.value("command", std::string()) != kCommand) return false;
+    const auto args = recipe.find("args");
+    return args != recipe.end() && args->is_object() && args->value("path", std::string()) == rel;
 }
 
 bool is_regular(const stdfs::path& p) {
@@ -308,6 +319,7 @@ VoxelBakeStatus voxel_bake_status(const std::string& projectDir, const std::stri
         return status;
     }
     status.output = voxel_document_output(rel);
+    status.recorded = baked_from(manifest_entry(projectDir, status.output), rel);
     auto file = resolve_project_path(projectDir, status.output);
     if (!file.ok() || !is_regular(*file)) {
         status.state = VoxelBakeState::Missing;
@@ -372,22 +384,20 @@ Result<VoxelBakeResult> bake_voxel_document(const std::string& projectDir, const
     if (options.keepRecorded) {
         if (auto r = recorded_options(projectDir, rel, result.output)) {
             r->overwrite = options.overwrite;
-            r->onlyIfNeeded = options.onlyIfNeeded;
             r->dryRun = options.dryRun;
             options = std::move(*r);
         }
     }
-    if (options.onlyIfNeeded && voxel_bake_status(projectDir, rel).state == VoxelBakeState::Fresh) return result;
     if (!starts_with(result.output, "assets/"))
         return make_error(rel + ": the model would be written to '" + result.output + "', outside assets/.",
                           std::string("Keep the document under assets/, e.g. \"") + kExample + "\".");
     if (options.frame < 0 || std::size_t(options.frame) >= doc.frames.size())
-        return make_error("/frame: the document has " + std::to_string(doc.frames.size()) + " frame" +
+        return make_error(rel + ": /frame: the document has " + std::to_string(doc.frames.size()) + " frame" +
                               (doc.frames.size() == 1 ? "" : "s") + " (0 to " + std::to_string(doc.frames.size() - 1) +
                               "), not frame " + std::to_string(options.frame) + ".",
                           "Bake an existing frame, e.g. {\"frame\": 0}.");
     auto layers = chosen_layers(doc, options);
-    if (!layers.ok()) return layers.error();
+    if (!layers.ok()) return make_error(rel + ": " + layers.error().message, layers.error().hint);
     for (std::size_t l : *layers) result.layers.push_back(doc.layers[l].name);
     result.frame = options.frame;
     result.voxelSize = options.voxelSize ? *options.voxelSize : double(doc.voxelSize);
@@ -400,24 +410,28 @@ Result<VoxelBakeResult> bake_voxel_document(const std::string& projectDir, const
     // the palette entries a model with these cells uses decide the submeshes: one per distinct material
     std::vector<MaterialGroup> groups;
     std::array<std::uint8_t, 256> partOf{};
+    std::vector<std::string> emissiveEntries;
     {
         std::array<bool, 256> used{};
         for (std::uint8_t c : grid.cells) used[c] = true;
         for (int i = 1; i < 256; ++i) {
             if (!used[std::size_t(i)]) continue;
             MaterialGroup g{doc.materials[std::size_t(i)], doc.palette[std::size_t(i)].a < 255};
+            if (g.material.emissive > 0) emissiveEntries.push_back(std::to_string(i));
+            g.material.emissive = 0;  // not baked, so it does not split submeshes
             auto at = std::find(groups.begin(), groups.end(), g);
             if (at == groups.end()) {
                 groups.push_back(g);
                 at = groups.end() - 1;
             }
             partOf[std::size_t(i)] = std::uint8_t(at - groups.begin());
-            if (g.material.emissive > 0)
-                result.warnings.push_back("Palette entry " + std::to_string(i) +
-                                          " has emissive light, which the baked model does not carry (the palette picture "
-                                          "is its only colour).");
         }
     }
+    if (!emissiveEntries.empty())
+        result.warnings.push_back(
+            "Palette entries " + join(emissiveEntries, ", ") +
+            " have emissive light, which the baked model does not carry (the palette picture is its "
+            "only colour).");
     if (groups.empty()) groups.push_back({});
 
     VoxelMeshOptions mo;
@@ -465,16 +479,19 @@ Result<VoxelBakeResult> bake_voxel_document(const std::string& projectDir, const
     ModelLodSpec lodSpec;
     for (std::size_t n = 1; n < meshes.size(); ++n) {
         if (meshes[n].empty()) {
-            result.warnings.push_back("LOD" + std::to_string(n) + " and the levels after it have no triangles (the model is too " +
-                                      "small to halve " + std::to_string(n) + " times), so " + std::to_string(meshes.size() - n) +
-                                      " LOD file(s) were not made.");
+            result.warnings.push_back("LOD" + std::to_string(n) +
+                                      " and the levels after it have no triangles (the model is too " +
+                                      "small to halve " + std::to_string(n) + " times), so " +
+                                      std::to_string(meshes.size() - n) + " LOD file(s) were not made.");
             break;
         }
         const std::string path = voxel_lod_output(rel, int(n));
         auto data = to_mesh_data(meshes[n], groups, result.palette);
-        if (!data.ok()) return make_error(rel + ": LOD" + std::to_string(n) + ": " + data.error().message, data.error().hint);
+        if (!data.ok())
+            return make_error(rel + ": LOD" + std::to_string(n) + ": " + data.error().message, data.error().hint);
         auto bytes = mesh_to_glb(*data, path);
-        if (!bytes.ok()) return make_error(rel + ": cannot write '" + path + "': " + bytes.error().message, bytes.error().hint);
+        if (!bytes.ok())
+            return make_error(rel + ": cannot write '" + path + "': " + bytes.error().message, bytes.error().hint);
         VoxelBakeLod lod;
         lod.file = path;
         lod.level = int(n);
@@ -494,7 +511,8 @@ Result<VoxelBakeResult> bake_voxel_document(const std::string& projectDir, const
     result.meshRenderer = Json::object({{"mesh", result.output}});
     if (!result.lods.empty()) {
         Json lodList = Json::array();
-        for (const VoxelBakeLod& l : result.lods) lodList.push_back(Json::object({{"mesh", l.file}, {"distance", l.distance}}));
+        for (const VoxelBakeLod& l : result.lods)
+            lodList.push_back(Json::object({{"mesh", l.file}, {"distance", l.distance}}));
         result.meshRenderer["lods"] = lodList;
     }
 
@@ -540,10 +558,11 @@ Result<VoxelBakeResult> bake_voxel_document(const std::string& projectDir, const
         for (const auto& f : files) targets.push_back(f.first);
         for (std::size_t i = 0; i < targets.size(); ++i) {
             if (!is_regular(i == 0 ? *outPath : extraPaths[i - 1])) continue;
-            const Json recipe = assets_detail::recipe_of(manifest_entry(projectDir, targets[i]));
-            if (recipe.is_null() || recipe.value("command", std::string()) != kCommand)
-                return make_error("'" + targets[i] + "' already exists and was not baked by a voxel document.",
-                                  "Pass overwrite: true to replace it, or move the document so its files land elsewhere.");
+            if (!baked_from(manifest_entry(projectDir, targets[i]), rel))
+                return make_error(
+                    "'" + targets[i] + "' already exists and was not baked from '" + rel + "'.",
+                    "Pass overwrite: true to replace it (export: run voxel.bake {path, overwrite: true} once), "
+                    "or move the document so its files land elsewhere.");
         }
     }
     try {
@@ -563,13 +582,15 @@ Result<VoxelBakeResult> bake_voxel_document(const std::string& projectDir, const
             bool unchanged = false;
             if (auto old = tooling_detail::read_file(extraPaths[i])) unchanged = *old == text;
             if (!unchanged && !tooling_detail::write_file(extraPaths[i], text, &err))
-                return make_error("Cannot write '" + files[i].first + "': " + err, "Check that the folder is writable.");
+                return make_error("Cannot write '" + files[i].first + "': " + err,
+                                  "Check that the folder is writable.");
         }
         // the files the last bake made that this one does not (fewer LODs) are removed
         if (previousProv.is_object() && previousProv.value("extras", Json()).is_array())
             for (const Json& e : previousProv["extras"]) {
                 if (!e.is_string() || now.count(e.get<std::string>())) continue;
                 const std::string old = e.get<std::string>();
+                if (!baked_from(manifest_entry(projectDir, old), rel)) continue;  // not ours: leave it alone
                 auto path = assets_detail::project_write_path(projectDir, old);
                 if (path.ok() && starts_with(old, "assets/")) {
                     std::error_code rec;
@@ -578,23 +599,24 @@ Result<VoxelBakeResult> bake_voxel_document(const std::string& projectDir, const
                 (void)assets::update_entry(old, [](Json& en) { en = Json::object(); });
             }
 
-        const bool madeHere = previousProv.is_object() && previousProv.value("provider", std::string()) == "factoria voxel.bake";
+        const bool madeHere =
+            previousProv.is_object() && previousProv.value("provider", std::string()) == "factoria voxel.bake";
         std::string license = "CC0-1.0", author = "factoria";
         if (madeHere && previousProv.contains("license") && previousProv["license"].is_string())
             license = previousProv["license"].get<std::string>();
         if (madeHere && previousProv.contains("author") && previousProv["author"].is_string())
             author = previousProv["author"].get<std::string>();
-        Json prov = Json::object(
-            {{"origin", "original"},
-             {"ai", false},
-             {"kind", "model3d"},
-             {"provider", "factoria voxel.bake"},
-             {"license", license},
-             {"author", author},
-             {"source", rel},
-             {"notes", std::format("Built from the voxel document '{}': frame {}, {} triangles{}.", rel, options.frame,
-                                   result.triangles, options.smooth ? ", smooth" : "")},
-             {"date", assets::today()}});
+        Json prov =
+            Json::object({{"origin", "original"},
+                          {"ai", false},
+                          {"kind", "model3d"},
+                          {"provider", "factoria voxel.bake"},
+                          {"license", license},
+                          {"author", author},
+                          {"source", rel},
+                          {"notes", std::format("Built from the voxel document '{}': frame {}, {} triangles{}.", rel,
+                                                options.frame, result.triangles, options.smooth ? ", smooth" : "")},
+                          {"date", assets::today()}});
         prov["recipe"] = assets_detail::make_recipe(projectDir, kCommand, recipe_args_of(rel, options), {rel});
         Json list = Json::array();
         for (const std::string& e : result.extras) list.push_back(e);
@@ -605,8 +627,9 @@ Result<VoxelBakeResult> bake_voxel_document(const std::string& projectDir, const
             extraProv.erase("extras");
             const bool picture = ends_with(e, ".png");
             extraProv["kind"] = picture ? "image" : "model3d";
-            extraProv["notes"] = picture ? "The palette picture of '" + result.output + "', made from the voxel document '" + rel + "'."
-                                         : "A level of detail of '" + result.output + "', made from the voxel document '" + rel + "'.";
+            extraProv["notes"] =
+                picture ? "The palette picture of '" + result.output + "', made from the voxel document '" + rel + "'."
+                        : "A level of detail of '" + result.output + "', made from the voxel document '" + rel + "'.";
             auto done = assets::update_entry(e, [&](Json& en) {
                 en.erase("analysis");
                 en["provenance"] = extraProv;
@@ -646,7 +669,7 @@ std::vector<std::string> list_voxel_documents(const std::string& projectDir) {
                 it.disable_recursion_pending();
             continue;
         }
-        if (ends_with(name, kVoxelDocSuffix)) out.push_back(rel);
+        if (ends_with(to_lower(name), kVoxelDocSuffix)) out.push_back(rel);
     }
     std::sort(out.begin(), out.end());
     return out;
@@ -655,11 +678,19 @@ std::vector<std::string> list_voxel_documents(const std::string& projectDir) {
 Result<std::vector<VoxelBakeResult>> bake_voxel_documents_if_needed(const std::string& projectDir) {
     std::vector<VoxelBakeResult> baked;
     for (const std::string& rel : list_voxel_documents(projectDir)) {
-        if (voxel_bake_status(projectDir, rel).state == VoxelBakeState::Fresh) continue;
+        // Only a document that was baked before (its .glb has a voxel.bake recipe) is made again: one that a VoxelVolume meshes at
+        // run time may be huge, empty or outside assets/, and nobody asked to bake it. A document that does not load is project.validate's.
+        const VoxelBakeStatus status = voxel_bake_status(projectDir, rel);
+        if (!status.recorded) continue;
+        if (status.state != VoxelBakeState::Stale && status.state != VoxelBakeState::Missing) continue;
         VoxelBakeOptions o;
         o.keepRecorded = true;
+        o.overwrite =
+            true;  // its files carry this document's recipe (checked above), so replacing them is what the bake is for
         auto r = bake_voxel_document(projectDir, rel, o);
-        if (!r.ok()) return make_error(r.error().message, r.error().hint);
+        if (!r.ok())
+            return make_error("export: " + rel + " is baked but could not be baked again: " + r.error().message,
+                              r.error().hint);
         baked.push_back(std::move(*r));
     }
     return baked;
@@ -674,42 +705,42 @@ namespace fa::assets_detail {
 namespace {
 
 Json result_json(const VoxelBakeResult& r, const char* reason) {
-    Json out = Json::object({{"document", r.document},
-                             {"output", r.output},
-                             {"palette", r.palette},
-                             {"reason", reason},
-                             {"frame", r.frame},
-                             {"layers", r.layers},
-                             {"voxelSize", round5(r.voxelSize)},
-                             {"vertices", r.vertices},
-                             {"triangles", r.triangles},
-                             {"bounds", Json::object({{"min", vec_json(r.bmin)},
-                                                      {"max", vec_json(r.bmax)},
-                                                      {"size", vec_json({r.bmax.x - r.bmin.x, r.bmax.y - r.bmin.y,
-                                                                         r.bmax.z - r.bmin.z})}})},
-                             {"bytes", r.bytes},
-                             {"sha256", r.sha256},
-                             {"written", r.written},
-                             {"meshRenderer", r.meshRenderer},
-                             {"collider", r.collider}});
+    Json out = Json::object(
+        {{"document", r.document},
+         {"output", r.output},
+         {"palette", r.palette},
+         {"reason", reason},
+         {"frame", r.frame},
+         {"layers", r.layers},
+         {"voxelSize", round5(r.voxelSize)},
+         {"vertices", r.vertices},
+         {"triangles", r.triangles},
+         {"bounds",
+          Json::object({{"min", vec_json(r.bmin)},
+                        {"max", vec_json(r.bmax)},
+                        {"size", vec_json({r.bmax.x - r.bmin.x, r.bmax.y - r.bmin.y, r.bmax.z - r.bmin.z})}})},
+         {"bytes", r.bytes},
+         {"sha256", r.sha256},
+         {"written", r.written},
+         {"meshRenderer", r.meshRenderer},
+         {"collider", r.collider}});
     Json lods = Json::array();
     for (const VoxelBakeLod& l : r.lods)
-        lods.push_back(Json::object(
-            {{"level", l.level}, {"file", l.file}, {"triangles", l.triangles}, {"distance", l.distance}}));
+        lods.push_back(
+            Json::object({{"level", l.level}, {"file", l.file}, {"triangles", l.triangles}, {"distance", l.distance}}));
     out["lods"] = lods;
     if (r.dryRun) out["dryRun"] = true;
     if (!r.warnings.empty()) out["warnings"] = r.warnings;
     return out;
 }
 
-Json prop(const char* type, const std::string& what) {
-    return Json::object({{"type", type}, {"description", what}});
-}
+Json prop(const char* type, const std::string& what) { return Json::object({{"type", type}, {"description", what}}); }
 
 Json voxel_bake_command(const std::string& projectDir, const Json& a) {
     VoxelBakeOptions options = options_of(a);
     if (!a.contains("path") || !a["path"].is_string())
-        bad("/path", "is required: the voxel document to bake.", std::string("Example: {\"path\":\"") + kExample + "\"}.");
+        bad("/path", "is required: the voxel document to bake.",
+            std::string("Example: {\"path\":\"") + kExample + "\"}.");
     const std::string rel = normalized(a["path"].get<std::string>());
     if (!ends_with(rel, kVoxelDocSuffix))
         bad("/path", "'" + rel + "' is not a voxel document (its name must end in " + kVoxelDocSuffix + ").",
@@ -730,9 +761,11 @@ Json voxel_bake_command(const std::string& projectDir, const Json& a) {
     if (options.dryRun)
         steps.push_back("Nothing was written. Call voxel.bake again without dryRun to write " + baked->output + ".");
     else
-        steps.push_back("Use '" + baked->output + "' as the `mesh` of a MeshRenderer (result.meshRenderer has its `lods`) and "
-                        "draw it with the palette picture the .glb already references; result.collider lists the boxes of "
-                        "the cells for a Collider3D.");
+        steps.push_back(
+            "Use '" + baked->output +
+            "' as the `mesh` of a MeshRenderer (result.meshRenderer has its `lods`) and "
+            "draw it with the palette picture the .glb already references; result.collider lists the boxes of "
+            "the cells for a Collider3D.");
     result["nextSteps"] = steps;
     return result;
 }
@@ -744,43 +777,61 @@ void register_voxel_bake_commands(CommandRegistry& registry, const std::string& 
     info.name = "voxel.bake";
     info.category = "assets";
     info.readOnly = false;
-    info.summary = "Build a voxel document (*.voxel.json) into a .glb model with a palette picture, LOD files and a collider hint.";
-    info.description =
-        "Meshes one frame of the document and writes, next to it: <name>.glb (one submesh per distinct palette material), "
-        "<name>.palette.png (16 x 16 pixels, palette entry i at pixel (i % 16, i / 16), pixel 0 transparent; the .glb's uvs point at "
-        "the centres of its pixels, so use nearest or linear filtering) and, with `lods` > 0, <name>.lod1.glb ... (each level halves "
-        "the resolution of the one before). The model's origin is the document's `pivot` cell, scaled by the voxel size (`voxelSize` "
-        "overrides the document's), the same rule a VoxelVolume uses. By default the visible layers are baked, as a blocky mesh with "
-        "merged faces and ambient occlusion in the vertex colours; `smooth` makes marching cubes instead (no occlusion, features "
-        "thinner than two cells can disappear). The same document and options give the same bytes. Options, outputs and the "
-        "recipe: docs/MODELING.md, command table (voxel.bake)." FA_COMMAND_DETAILS
-        "assets.json records provenance and the recipe (with every option), so assets.regenerate and project.validate know when the files are stale, and "
-        "`factoria export` bakes stale documents first with the options of their last bake. A file that nothing baked is never "
-        "replaced unless overwrite is true. The result has the triangle counts and bounds, `meshRenderer` ({mesh, lods: [{mesh, "
-        "distance}]}) to copy into a MeshRenderer, and `collider`: the greedy box cover of the cells (boxCount, boxes: [{min, size}] in "
-        "model units, at most 256 listed) and a suggested box Collider3D around the model. Emissive light of a palette entry is not "
-        "baked. Example: {\"path\":\"assets/voxels/tree.voxel.json\",\"lods\":2}";
+    info.summary = "Build a voxel document (*.voxel.json) into a .glb model with a palette picture, LOD files and a "
+                   "collider hint.";
+    info.description = "Meshes one frame of the document and writes, next to it: <name>.glb (one submesh per distinct "
+                       "palette material), "
+                       "<name>.palette.png (16 x 16 pixels, palette entry i at pixel (i % 16, i / 16), pixel 0 "
+                       "transparent; the .glb's uvs point at "
+                       "the centres of its pixels, so use nearest or linear filtering) and, with `lods` > 0, "
+                       "<name>.lod1.glb ... (each level halves "
+                       "the resolution of the one before). The model's origin is the document's `pivot` cell, scaled "
+                       "by the voxel size (`voxelSize` "
+                       "overrides the document's), the same rule a VoxelVolume uses. By default the visible layers are "
+                       "baked, as a blocky mesh with "
+                       "merged faces and ambient occlusion in the vertex colours; `smooth` makes marching cubes "
+                       "instead (no occlusion, features "
+                       "thinner than two cells can disappear). The same document and options give the same bytes. "
+                       "Options, outputs and the "
+                       "recipe: docs/MODELING.md, command table (voxel.bake)." FA_COMMAND_DETAILS
+                       "assets.json records provenance and the recipe (with every option), so assets.regenerate and "
+                       "project.validate know when the files are stale, and "
+                       "`factoria export` bakes stale documents first with the options of their last bake. A file that "
+                       "nothing baked is never "
+                       "replaced unless overwrite is true. The result has the triangle counts and bounds, "
+                       "`meshRenderer` ({mesh, lods: [{mesh, "
+                       "distance}]}) to copy into a MeshRenderer, and `collider`: the greedy box cover of the cells "
+                       "(boxCount, boxes: [{min, size}] in "
+                       "model units, at most 256 listed) and a suggested box Collider3D around the model. Emissive "
+                       "light of a palette entry is not "
+                       "baked. Example: {\"path\":\"assets/voxels/tree.voxel.json\",\"lods\":2}";
     info.inputSchema = Json::object(
         {{"type", "object"},
          {"additionalProperties", false},
          {"required", Json::array({"path"})},
          {"properties",
           Json::object(
-              {{"path", assets_detail::path_property("write", "The voxel document to bake (project-relative, under assets/, "
-                                                              "ending in .voxel.json).")},
+              {{"path",
+                assets_detail::path_property("write", "The voxel document to bake (project-relative, under assets/, "
+                                                      "ending in .voxel.json).")},
                {"frame", prop("integer", "The frame to bake, 0 to the last frame of the document (default 0).")},
-               {"layers", Json::object({{"type", "array"},
-                                        {"items", Json::object({{"type", Json::array({"string", "integer"})}})},
-                                        {"description", "Layers to bake, by name or index; later layers win where they have a "
-                                                        "cell. Default: the visible layers."}})},
+               {"layers",
+                Json::object({{"type", "array"},
+                              {"items", Json::object({{"type", Json::array({"string", "integer"})}})},
+                              {"description", "Layers to bake, by name or index; later layers win where they have a "
+                                              "cell. Default: the visible layers."}})},
                {"smooth", prop("boolean", "Marching cubes instead of the blocky mesh (default false).")},
                {"smoothing", prop("integer", "With `smooth`: passes of the 3 x 3 x 3 average, 0 to 2 (default 1).")},
-               {"ambientOcclusion", prop("boolean", "Blocky only: bake ambient occlusion into the vertex colours (default "
-                                                    "true; true with `smooth` is an error).")},
-               {"lods", prop("integer", "LOD files besides the full mesh, 0 to 7 (default 0): each halves the resolution of "
-                                        "the one before.")},
-               {"voxelSize", prop("number", "World units per cell, 0.0001 to 1000 (default: the document's voxelSize).")},
-               {"dryRun", prop("boolean", "Mesh everything and report the counts, bounds and files, but write nothing.")},
+               {"ambientOcclusion",
+                prop("boolean", "Blocky only: bake ambient occlusion into the vertex colours (default "
+                                "true; true with `smooth` is an error).")},
+               {"lods",
+                prop("integer", "LOD files besides the full mesh, 0 to 7 (default 0): each halves the resolution of "
+                                "the one before.")},
+               {"voxelSize",
+                prop("number", "World units per cell, 0.0001 to 1000 (default: the document's voxelSize).")},
+               {"dryRun",
+                prop("boolean", "Mesh everything and report the counts, bounds and files, but write nothing.")},
                {"overwrite", prop("boolean", "Replace a file at an output that no voxel bake made.")}})}});
     registry.add(info, [projectDir](const Json& args) {
         return voxel_bake_command(projectDir, args.is_null() ? Json::object() : args);

@@ -3,6 +3,9 @@
 // and `factoria export` baking a stale document.
 #include <doctest.h>
 
+#include <algorithm>
+#include <set>
+
 #include "asset_test_helpers.h"
 #include "fa/core/json.h"
 #include "fa/scene/gltf_mesh.h"
@@ -92,7 +95,8 @@ TEST_CASE("voxel.bake: a three colour model bakes to a .glb with the right trian
     const Json recipe = p.manifest()["assets"]["assets/voxels/tri.glb"]["provenance"]["recipe"];
     CHECK(recipe["command"] == "voxel.bake");
     CHECK(recipe["args"]["path"] == kDoc);
-    CHECK(p.manifest()["assets"]["assets/voxels/tri.glb"]["provenance"]["extras"][0] == "assets/voxels/tri.palette.png");
+    CHECK(p.manifest()["assets"]["assets/voxels/tri.glb"]["provenance"]["extras"][0] ==
+          "assets/voxels/tri.palette.png");
 }
 
 TEST_CASE("voxel.bake: the palette picture holds the palette colours where the uvs point") {
@@ -128,7 +132,8 @@ TEST_CASE("voxel.bake: LOD files, with the MeshRenderer hint") {
     CHECK(r["lods"][0]["distance"].get<double>() < r["lods"][1]["distance"].get<double>());
     REQUIRE(r["meshRenderer"]["lods"].size() == 2);
     CHECK(r["meshRenderer"]["lods"][0]["mesh"] == "assets/voxels/tri.lod1.glb");
-    CHECK(load_glb(p, "assets/voxels/tri.lod1.glb").data.triangle_count() == std::size_t(r["lods"][0]["triangles"].get<int>()));
+    CHECK(load_glb(p, "assets/voxels/tri.lod1.glb").data.triangle_count() ==
+          std::size_t(r["lods"][0]["triangles"].get<int>()));
     CHECK(p.exists("assets/voxels/tri.lod2.glb"));
     CHECK(p.manifest()["assets"].contains("assets/voxels/tri.lod1.glb"));
     // fewer LODs the next time removes the file the last bake made
@@ -159,7 +164,8 @@ TEST_CASE("voxel.bake: the same document gives the same bytes twice") {
     AssetsProject p;
     write_doc(p, checker());
     p.ok("voxel.bake", args({{"lods", 1}}));
-    const std::string glb = read_all(p.file("assets/voxels/tri.glb")), png = read_all(p.file("assets/voxels/tri.palette.png")),
+    const std::string glb = read_all(p.file("assets/voxels/tri.glb")),
+                      png = read_all(p.file("assets/voxels/tri.palette.png")),
                       lod = read_all(p.file("assets/voxels/tri.lod1.glb"));
     p.ok("voxel.bake", args({{"lods", 1}}));
     CHECK(read_all(p.file("assets/voxels/tri.glb")) == glb);
@@ -242,7 +248,91 @@ TEST_CASE("voxel.bake: errors name the pointer and say how to fix it") {
     CHECK(voxel_bake_status(p.dir, "assets/voxels/bad.voxel.json").state == VoxelBakeState::Broken);
 }
 
-TEST_CASE("export bakes a stale voxel document first") {
+TEST_CASE("voxel.bake: a palette entry past the first row, and emission that does not split submeshes") {
+    AssetsProject p;
+    VoxelDoc doc = *make_voxel_doc({4, 4, 4});
+    doc.palette[17] = {10, 20, 30, 255};
+    doc.palette[35] = {40, 50, 60, 255};
+    doc.palette[36] = {40, 50, 60, 255};
+    doc.materials[17].roughness = 0.2f;  // a material of its own
+    doc.materials[35].emissive = 0.5f;
+    doc.materials[36].emissive = 0.9f;
+    doc.grid(0, 0).set(0, 0, 0, 17);
+    doc.grid(0, 0).set(2, 0, 0, 35);
+    doc.grid(0, 0).set(0, 0, 2, 36);
+    write_doc(p, doc);
+    const Json r = p.ok("voxel.bake", args());
+    const Image png = read_png(p.file("assets/voxels/tri.palette.png"));
+    CHECK(get(png, 1, 1) == Rgba{10, 20, 30, 255});
+    CHECK(get(png, 3, 2) == Rgba{40, 50, 60, 255});
+    const GltfMesh m = load_glb(p, "assets/voxels/tri.glb");
+    std::set<std::pair<int, int>> texels;
+    for (std::size_t v = 0; v < m.data.vertex_count(); ++v)
+        texels.insert({int(m.data.uvs[v * 2] * 16.0f), int(m.data.uvs[v * 2 + 1] * 16.0f)});
+    CHECK(texels == std::set<std::pair<int, int>>{{1, 1}, {3, 2}, {4, 2}});
+    CHECK(m.data.submeshes.size() == 2);  // entries 35 and 36 differ only in emission: one submesh
+    REQUIRE(r["warnings"].size() == 1);
+    const std::string w = r["warnings"][0].get<std::string>();
+    CHECK(w.find("35, 36") != std::string::npos);
+}
+
+TEST_CASE("voxel.bake: a file made from another document is never replaced or deleted") {
+    AssetsProject p;
+    write_doc(p, checker(), "assets/voxels/tree.voxel.json");
+    write_doc(p, checker(), "assets/voxels/tree.lod1.voxel.json");
+    p.ok("voxel.bake", {{"path", "assets/voxels/tree.voxel.json"}, {"lods", 1}});
+    // tree.lod1.voxel.json bakes to tree.lod1.glb, which tree.voxel.json made
+    auto refused = p.call("voxel.bake", {{"path", "assets/voxels/tree.lod1.voxel.json"}});
+    CHECK_FALSE(refused.ok);
+    CHECK(refused.error.dump().find("tree.lod1.glb") != std::string::npos);
+    // a foreign entry listed among the extras is left alone when the LOD count drops
+    Json manifest = p.manifest();
+    manifest["assets"]["assets/voxels/tree.glb"]["provenance"]["extras"].push_back("assets/voxels/keep.glb");
+    write_all(p.file("assets.json"), manifest.dump(2));
+    write_all(p.file("assets/voxels/keep.glb"), "x");
+    p.ok("voxel.bake", {{"path", "assets/voxels/tree.voxel.json"}, {"lods", 0}});
+    CHECK(p.exists("assets/voxels/keep.glb"));
+    CHECK_FALSE(p.exists("assets/voxels/tree.lod1.glb"));
+}
+
+TEST_CASE("voxel.bake: project.validate warns about a lost bake file and an unrecorded .glb, not about a document "
+          "never baked") {
+    AssetsProject p;
+    write_doc(p, three_cubes());
+    auto warns = [&](const char* needle) {
+        for (const ValidationIssue& w : validate_project(p.dir).warnings)
+            if (w.file == kDoc && w.message.find(needle) != std::string::npos) return true;
+        return false;
+    };
+    CHECK_FALSE(warns("bake"));
+    CHECK_FALSE(warns(".glb"));
+    p.ok("voxel.bake", args());
+    CHECK_FALSE(warns("bake"));
+    std::filesystem::remove(p.file("assets/voxels/tri.palette.png"));
+    CHECK(warns("incomplete"));
+    p.ok("voxel.bake", args());
+    CHECK_FALSE(warns("incomplete"));
+    write_all(p.file("assets.json"), "{\"assets\":{}}");
+    CHECK(warns("not recorded"));
+    write_all(p.file("assets/voxels/tri.glb"), "x");
+    CHECK(voxel_bake_status(p.dir, kDoc).state == VoxelBakeState::Unrecorded);
+    CHECK(warns("not recorded"));
+}
+
+TEST_CASE("voxel.bake: errors name the document, and list_voxel_documents ignores the case of the suffix") {
+    AssetsProject p;
+    write_doc(p, three_cubes());
+    auto r = p.call("voxel.bake", args({{"frame", 3}}));
+    CHECK_FALSE(r.ok);
+    CHECK(r.error.dump().find("tri.voxel.json: /frame") != std::string::npos);
+    r = p.call("voxel.bake", args({{"layers", {"bodyy"}}}));
+    CHECK(r.error.dump().find("tri.voxel.json: /layers/0") != std::string::npos);
+    write_doc(p, three_cubes(), "assets/voxels/Big.VOXEL.JSON");
+    const auto list = list_voxel_documents(p.dir);
+    CHECK(std::find(list.begin(), list.end(), "assets/voxels/Big.VOXEL.JSON") != list.end());
+}
+
+TEST_CASE("export bakes again a stale voxel document, and leaves one that was never baked") {
     TempDir tmp;
     const std::string dir = tmp.sub("game");
     auto created = create_project(dir, "2d-platformer");
@@ -250,15 +340,38 @@ TEST_CASE("export bakes a stale voxel document first") {
     const std::string player = tmp.sub("fake_player/factoria_player");
     write_all(player, fake_player_script());
     write_all(std::filesystem::path(dir) / kDoc, dump_json(voxel_doc_to_json(three_cubes())));
+    // an empty document that was never baked would fail a bake: export skips it
+    write_all(std::filesystem::path(dir) / "assets/voxels/empty.voxel.json",
+              dump_json(voxel_doc_to_json(*make_voxel_doc({2, 2, 2}))));
     REQUIRE(voxel_bake_status(dir, kDoc).state == VoxelBakeState::Missing);
     ExportOptions o;
     o.projectDir = dir;
     o.platform = "linux";
     o.outDir = tmp.sub("out");
     o.playerBinary = player;
+    auto never = export_project(o);
+    REQUIRE_MESSAGE(never.ok(), (never.ok() ? "" : never.error().to_string()));
+    CHECK(voxel_bake_status(dir, kDoc).state == VoxelBakeState::Missing);
+    CHECK_FALSE(std::filesystem::exists(std::filesystem::path(dir) / "assets/voxels/tri.glb"));
+
+    // baked once, then edited: export makes it again
+    REQUIRE(bake_voxel_document(dir, kDoc).ok());
+    VoxelDoc edited = three_cubes();
+    edited.grid(0, 0).set(1, 1, 1, 3);
+    write_all(std::filesystem::path(dir) / kDoc, dump_json(voxel_doc_to_json(edited)));
+    REQUIRE(voxel_bake_status(dir, kDoc).state == VoxelBakeState::Stale);
+    o.outDir = tmp.sub("out2");
     auto r = export_project(o);
     REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
     CHECK(voxel_bake_status(dir, kDoc).state == VoxelBakeState::Fresh);
-    CHECK(std::filesystem::exists(tmp.path / "out/game-linux/game/assets/voxels/tri.glb"));
-    CHECK(std::filesystem::exists(tmp.path / "out/game-linux/game/assets/voxels/tri.palette.png"));
+    CHECK(std::filesystem::exists(tmp.path / "out2/game-linux/game/assets/voxels/tri.glb"));
+    CHECK(std::filesystem::exists(tmp.path / "out2/game-linux/game/assets/voxels/tri.palette.png"));
+
+    // baked, then emptied: the export fails and names the document
+    VoxelDoc empty = *make_voxel_doc({4, 4, 4});
+    write_all(std::filesystem::path(dir) / kDoc, dump_json(voxel_doc_to_json(empty)));
+    o.outDir = tmp.sub("out3");
+    auto bad = export_project(o);
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().message.find("assets/voxels/tri.voxel.json") != std::string::npos);
 }

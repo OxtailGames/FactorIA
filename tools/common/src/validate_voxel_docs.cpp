@@ -7,6 +7,7 @@
 #include "assets_internal.h"
 #include "fa/core/strings.h"
 #include "fa/scene/voxel_doc.h"
+#include "fa/tooling/voxel_bake.h"
 #include "util.h"
 
 namespace fa::assets_detail {
@@ -80,15 +81,38 @@ std::shared_ptr<const VoxelDoc> load_one(const std::string& projectDir, const st
     return std::make_shared<const VoxelDoc>(std::move(*doc));
 }
 
+// The bake of a document that loaded: a lost file of a bake made before, or a .glb next to it that no voxel.bake recorded. A document
+// that was never baked is fine (a VoxelVolume meshes it at run time); a stale bake is check_recipes' warning, with its regenerate command.
+void check_voxel_bake(const std::string& projectDir, const std::string& rel, std::vector<ValidationIssue>& warnings) {
+    const VoxelBakeStatus status = voxel_bake_status(projectDir, rel);
+    const std::string bake = "factoria call voxel.bake '" + Json::object({{"path", rel}}).dump() + "'";
+    switch (status.state) {
+        case VoxelBakeState::Missing:
+            if (!status.recorded) break;
+            warnings.push_back({rel, "", "The bake of this document is incomplete: " + status.reason,
+                                "Make it again with: " + bake + " (factoria export does it too)."});
+            break;
+        case VoxelBakeState::Unrecorded:
+            warnings.push_back({rel, "", "The .glb next to the document is not recorded as its bake: " + status.reason,
+                                "Bake it again with: factoria call voxel.bake '" +
+                                    Json::object({{"path", rel}, {"overwrite", true}}).dump() +
+                                    "' to record the recipe (this replaces the file)."});
+            break;
+        case VoxelBakeState::Broken:  // load_one reported it
+        case VoxelBakeState::Stale:
+        case VoxelBakeState::Fresh: break;
+    }
+}
+
 }  // namespace
 
 void check_voxel_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
                            std::vector<ValidationIssue>& warnings) {
-    (void)warnings;  // the checks that need a loaded document (a bake that is out of date) add their warnings in the loop below
     for (const std::string& rel : list_voxel_documents(projectDir)) {
         const std::shared_ptr<const VoxelDoc> doc = load_one(projectDir, rel, errors);
         if (!doc) continue;
         // Checks of a document that loaded go here, one call each, with `rel` and `doc`.
+        check_voxel_bake(projectDir, rel, warnings);
     }
 }
 
