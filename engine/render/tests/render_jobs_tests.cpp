@@ -342,14 +342,15 @@ TEST_CASE("render jobs: a big 2D frame (sprites, meshes, skins, tilemap, particl
     Gfx& g = gfx();
     REQUIRE(g.ok);
     check_same_frames(build_2d, 4, false,
-                      {"render.gather_sprites", "render.gather_tilemap", "scene.particles", "render.gather_particles",
-                       "render.flatten_quads"});
+                      {"render.gather_sprites", "render.gather_stacks", "render.gather_tilemap", "scene.particles",
+                       "render.gather_particles", "render.flatten_quads"});
     // The scene is far above every 2D threshold, so these frames were split into many chunks.
     World w;
     build_2d(w);
     g.render(w, 1.0f / 30.0f);
     const RenderStats s = g.renderer.stats();
     CHECK(s.sprites >= 3000);
+    CHECK(s.stacks == 40);
     CHECK(s.particles >= 2048);
     g.renderer.clear_asset_cache();
 }

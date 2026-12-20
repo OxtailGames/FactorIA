@@ -416,12 +416,16 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
     if (world.any<Billboard>()) add_billboards(world, assets, scopeRoot);
     if (wholeWorld) {
         ++voxelBuild_;
-        assets.voxel_begin_build();
+        assets.voxel_begin_build(&world, voxelBuild_);
     }
     if (world.any<VoxelVolume>()) add_voxel_volumes(world, assets, scopeRoot);
-    if (wholeWorld) {  // what no volume of this world asked for (destroyed, hidden, another scene) is freed
-        for (auto it = voxelCache_.begin(); it != voxelCache_.end();)
-            it = it->second.seen == voxelBuild_ ? std::next(it) : voxelCache_.erase(it);
+    if (wholeWorld) {  // what no volume of this world asked for (destroyed, hidden, another scene) is freed; another world's stay
+        for (auto it = voxelCache_.begin(); it != voxelCache_.end();) {
+            const bool ours = it->first.first == &world;
+            const bool gone =
+                ours ? it->second.seen != voxelBuild_ : voxelBuild_ - it->second.seen > kVoxelForeignGraceBuilds;
+            it = gone ? voxelCache_.erase(it) : std::next(it);
+        }
         assets.voxel_sweep();
     }
 

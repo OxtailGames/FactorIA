@@ -168,6 +168,48 @@ TEST_CASE(
     CHECK(g.renderer.voxel_meshes() == meshes0);  // the chunks of a destroyed entity are freed with it
 }
 
+TEST_CASE("voxel render: two worlds one renderer draws alternately keep their chunks, and a destroyed volume frees "
+          "only its own") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // The edit world and a preview of the editor: entities with the same index and generation, so the same entity bits.
+    World a, b;
+    for (World* w : {&a, &b}) {
+        add_camera(*w);
+        add_sun(*w);
+    }
+    Entity groundA = add_ground(a, {40, 12, 40});
+    Entity groundB = add_ground(b, {70, 16, 40}, {-1.0f, 0.0f, -6.0f});
+    REQUIRE(groundA.bits() == groundB.bits());
+    const std::uint64_t uploads0 = g.renderer.voxel_uploads();
+    const std::size_t meshes0 = g.renderer.voxel_meshes();
+    g.render(a);
+    const std::uint64_t uploadsA = g.renderer.voxel_uploads() - uploads0;
+    g.render(b);
+    const std::uint64_t uploadsBoth = g.renderer.voxel_uploads() - uploads0;
+    const std::size_t meshesBoth = g.renderer.voxel_meshes() - meshes0;
+    REQUIRE(uploadsA > 0);
+    REQUIRE(uploadsBoth > uploadsA);
+    CHECK(meshesBoth == std::size_t(uploadsBoth));
+    for (int i = 0; i < 4; ++i) {  // the same two, again and again: nothing is freed, nothing is uploaded
+        g.render(a);
+        g.render(b);
+    }
+    CHECK(g.renderer.voxel_uploads() - uploads0 == uploadsBoth);
+    CHECK(g.renderer.voxel_meshes() - meshes0 == meshesBoth);
+    // A's volume goes away: drawing A frees A's chunks and leaves B's.
+    a.destroy(groundA);
+    a.flush();
+    g.render(a);
+    CHECK(g.renderer.voxel_meshes() - meshes0 == meshesBoth - std::size_t(uploadsA));
+    g.render(b);
+    CHECK(g.renderer.voxel_uploads() - uploads0 == uploadsBoth);  // B's chunks were still there
+    b.destroy(groundB);  // frees the chunks the renderer holds, for the tests after this one
+    b.flush();
+    g.render(b);
+    CHECK(g.renderer.voxel_meshes() == meshes0);
+}
+
 TEST_CASE("voxel render: the level of detail follows the distance, one level for the whole volume") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

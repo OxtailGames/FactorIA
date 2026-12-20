@@ -177,7 +177,7 @@ struct Sprite {
     bool flipX = false;
     bool flipY = false;
     std::int32_t layer =
-        0;  // draw order: higher layers draw on top; ties sort by position.y (lower y on top) then creation
+        0;  // draw order: higher layers draw on top; ties sort by position.y (lower y on top), then by kind and creation
     RenderSpace space = RenderSpace::World;
     bool pixelArt = true;  // nearest-neighbour filtering when true, linear otherwise
     BlendMode blend = BlendMode::Alpha;
@@ -240,7 +240,7 @@ struct Billboard {
 // cells (cell 0, the bottom slice, first) and the renderer draws each cell as one quad, every slice `spacing` world units
 // above the one below along the screen's up axis (the world's +Y, before the entity's rotation), so a turning stack looks
 // like a solid. One draw item, sorted by the position of its base like a Sprite. Fields named like those of Sprite mean the
-// same. The system that draws it is 107.1a; this struct only declares the data.
+// same. The renderer draws it (scene2d.cpp); sprite_stack.h holds the layout both it and entity.bounds() read.
 struct SpriteStack {
     std::string texture;       // asset path of the slice sheet; "" draws solid slices of `color`
     std::string normalMap;     // optional sheet with the same layout as `texture`; needs lit

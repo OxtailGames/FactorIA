@@ -1348,7 +1348,8 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          "What the renderer drew in the picture now: draw calls, triangles, lights, shadow casters, texture memory.",
          "Draws a frame first when none was drawn since the last change (a headless run or an on-demand render may not "
          "have "
-         "drawn one yet), then returns {drawCalls, sprites, shapes, textGlyphs, particles, meshes, meshesCulled, "
+         "drawn one yet), then returns {drawCalls, sprites, stacks, stackSlices, shapes, textGlyphs, particles, "
+         "meshes, meshesCulled, "
          "meshBatches, "
          "triangles, views, shadowCasters, lights, lightsDropped, lightsCulled, lightClusters, lightClusterEntries, "
          "lightClusterClipped, lightMaxPerCluster, decals, decalsDropped, decalClusterClipped, volumetricCameras, "

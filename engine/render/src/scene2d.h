@@ -85,6 +85,7 @@ private:
         const QuadList* donor = nullptr;
         Vec3 pos{};         // where the entity is drawn: the perspective sort key is the distance from the camera
         int particles = 0;  // an emitter's live particles, for the stats
+        int slices = 0;     // a SpriteStack's slices, for the stats
     };
     // The slot of `e` in `table`. A round with one destination keeps no slots (nothing is shared): a scratch slot, reset.
     Slot& slot_of(std::vector<Slot>& table, const World& world, Entity e);

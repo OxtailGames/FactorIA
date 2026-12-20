@@ -30,6 +30,8 @@ namespace fa {
 Json RenderStats::to_json() const {
     return Json{{"drawCalls", drawCalls},
                 {"sprites", sprites},
+                {"stacks", stacks},
+                {"stackSlices", stackSlices},
                 {"shapes", shapes},
                 {"textGlyphs", textGlyphs},
                 {"particles", particles},

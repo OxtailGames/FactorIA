@@ -43,11 +43,17 @@ void Assets::destroy_voxel_set(VoxelSet& set) {
     }
 }
 
-void Assets::voxel_touch(std::uint64_t volume) { voxelSets_[volume].seen = voxelStamp_; }
+void Assets::voxel_touch(std::uint64_t volume, const void* owner) {
+    VoxelSet& set = voxelSets_[volume];
+    set.seen = voxelStamp_;
+    set.owner = owner;
+}
 
 void Assets::voxel_sweep() {
     for (auto it = voxelSets_.begin(); it != voxelSets_.end();) {
-        if (it->second.seen != voxelStamp_) {
+        // The volumes of the world being built that this build did not touch, and those of any world that no build touched for a long time.
+        const bool ours = it->second.owner == voxelOwner_;
+        if (ours ? it->second.seen != voxelStamp_ : voxelStamp_ - it->second.seen > kVoxelForeignGraceBuilds) {
             destroy_voxel_set(it->second);
             it = voxelSets_.erase(it);
         } else {
@@ -207,7 +213,7 @@ void RenderScene::add_voxel_volumes(World& world, Assets& assets, Entity scopeRo
         voxel_volume_ensure_built(v);
         const VoxelVolumeInfo info = voxel_volume_info(v);
         const std::span<const VoxelChunkMesh> chunks = voxel_volume_chunks(v);
-        VoxelEntityCache& cache = voxelCache_[e.bits()];
+        VoxelEntityCache& cache = voxelCache_[{&world, e.bits()}];
         cache.seen = voxelBuild_;
         if (!info.valid || chunks.empty()) {
             if (cache.volumeId != 0) assets.voxel_release(cache.volumeId);
@@ -243,7 +249,7 @@ void RenderScene::add_voxel_volumes(World& world, Assets& assets, Entity scopeRo
             return (Vec3{mid(ch.x, info.size.x), mid(ch.y, info.size.y), mid(ch.z, info.size.z)} - info.pivot) *
                    info.voxelSize;
         };
-        assets.voxel_touch(info.id);
+        assets.voxel_touch(info.id, &world);
         assets.voxel_look(info.id, voxel_volume_palette(v), voxel_volume_materials(v));
         for (std::size_t i = 0; i < chunks.size(); ++i) {
             const VoxelChunkMesh& c = chunks[i];

@@ -8,9 +8,11 @@
 #include <atomic>
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "fa/scene/world.h"
@@ -273,7 +275,9 @@ private:
     std::deque<MeshRenderer> billboardRenderers_;  // the same for the sprites of the Billboards (SceneMesh::billboard)
     // The chunks of the VoxelVolumes (M107.3e): entity bits -> the MeshRenderers its chunks are drawn with (SceneMesh::mr points into them),
     // kept between frames; an entity no whole-world build found is dropped (voxelBuild_ counts those builds).
-    std::unordered_map<std::uint64_t, VoxelEntityCache> voxelCache_;
+    // Keyed by the world it was found in (an address, only compared: never dereferenced) and the entity's bits: two worlds drawn by one
+    // renderer have entities with the same bits.
+    std::map<std::pair<const World*, std::uint64_t>, VoxelEntityCache> voxelCache_;
     std::uint64_t voxelBuild_ = 0;
     bool anyLods_ = false;
     std::unordered_set<std::string>
