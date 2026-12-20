@@ -23,8 +23,8 @@ namespace fa::editor {
 
 namespace {
 
-constexpr int kMaxDragSteps = 64;     // rays cast between the mouse of the last frame and this one
-constexpr float kDragStepPx = 6.0f;   // pixels between two of them
+constexpr int kMaxDragSteps = 64;             // rays cast between the mouse of the last frame and this one
+constexpr float kDragStepPx = 6.0f;           // pixels between two of them
 constexpr std::size_t kMaxDrawnCells = 2000;  // pending cells drawn as boxes
 
 ImU32 with_alpha(ImU32 c, int a) { return (c & 0x00FFFFFFu) | (ImU32(std::clamp(a, 0, 255)) << 24); }
@@ -65,7 +65,8 @@ bool Editor::voxel_tool_resolve(const VoxelPick& pick, VoxelToolMode mode, bool 
             else if (voxel_tool_fills(mode, opposite))
                 *why = "That cell is outside the document (voxel.resize makes it bigger).";
             else
-                *why = "Nothing to " + std::string(mode == VoxelToolMode::Paint ? "paint" : "change") + " on the ground: aim at a voxel.";
+                *why = "Nothing to " + std::string(mode == VoxelToolMode::Paint ? "paint" : "change") +
+                       " on the ground: aim at a voxel.";
         }
         return false;
     }
@@ -75,7 +76,8 @@ bool Editor::voxel_tool_resolve(const VoxelPick& pick, VoxelToolMode mode, bool 
         const int layer = std::clamp(u.sel.layer, 0, std::max(0, int(doc.layers.size()) - 1));
         if (doc.grid(std::size_t(frame), std::size_t(layer)).get(at.x, at.y, at.z) == 0) {
             if (why)
-                *why = "That voxel is on another layer: pick its layer in the Layers list (edits go to the selected layer).";
+                *why = "That voxel is on another layer: pick its layer in the Layers list (edits go to the selected "
+                       "layer).";
             return false;
         }
     }
@@ -215,7 +217,8 @@ namespace {
 void box_corners(const VoxelDoc& doc, VoxelCoord lo, VoxelCoord hi, Vec3 out[8]) {
     const float vs = doc.voxelSize;
     for (int i = 0; i < 8; ++i)
-        out[i] = Vec3{(float(i & 1 ? hi.x + 1 : lo.x) - doc.pivot.x) * vs, (float(i & 2 ? hi.y + 1 : lo.y) - doc.pivot.y) * vs,
+        out[i] = Vec3{(float(i & 1 ? hi.x + 1 : lo.x) - doc.pivot.x) * vs,
+                      (float(i & 2 ? hi.y + 1 : lo.y) - doc.pivot.y) * vs,
                       (float(i & 4 ? hi.z + 1 : lo.z) - doc.pivot.z) * vs};
 }
 
@@ -223,7 +226,8 @@ void box_corners(const VoxelDoc& doc, VoxelCoord lo, VoxelCoord hi, Vec3 out[8])
 
 void Editor::voxel_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
     VoxelUi& u = voxel_;
-    if (!engine_ || r.target_width() <= 0 || !showVoxel_ || !u.doc || !u.showPreview || play_ != PlayState::Edit) return;
+    if (!engine_ || r.target_width() <= 0 || !showVoxel_ || !u.doc || !u.showPreview || play_ != PlayState::Edit)
+        return;
     voxel_tool_refresh();
     const VoxelDoc& doc = *u.doc;
     const VoxelPreview& pv = u.preview;
@@ -256,9 +260,8 @@ void Editor::voxel_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
             if (dot(pv.normals[t], toEye) <= 0.0f) continue;  // a face turned away
             items.push_back({ortho ? dot(c - eye, forward) : length_sq(eye - c), t});
         }
-        std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) {
-            return a.depth != b.depth ? a.depth > b.depth : a.tri < b.tri;
-        });
+        std::sort(items.begin(), items.end(),
+                  [](const Item& a, const Item& b) { return a.depth != b.depth ? a.depth > b.depth : a.tri < b.tri; });
         const Vec3 light = normalize(Vec3{0.4f, 0.8f, 0.45f});
         const ImDrawListFlags oldFlags = dl->Flags;
         dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;  // no seam between the two triangles of a quad
@@ -274,7 +277,8 @@ void Editor::voxel_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
 
     // ---- the box of the document, and a note when only that is drawn
     auto edges = [&](const Vec3 c[8], ImU32 col, float width) {
-        static const int e[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3}, {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+        static const int e[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3},
+                                     {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
         for (const auto& pair : e) {
             if (!r.in_front_of_camera(c[pair[0]]) || !r.in_front_of_camera(c[pair[1]])) continue;
             dl->AddLine(map.to_screen(c[pair[0]]), map.to_screen(c[pair[1]]), col, width);
@@ -294,7 +298,7 @@ void Editor::voxel_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
         const bool opp = s.active() ? s.opposite() : (ImGui::GetIO().KeyShift && voxel_tool_has_opposite(mode));
         const bool fills = voxel_tool_fills(mode, opp);
         const ImU32 col = fills ? IM_COL32(110, 235, 110, 255)
-                                : (mode == VoxelToolMode::Paint ? IM_COL32(90, 190, 255, 255)
+                                : (mode == VoxelToolMode::Paint     ? IM_COL32(90, 190, 255, 255)
                                    : mode == VoxelToolMode::Extrude ? IM_COL32(255, 210, 70, 255)
                                                                     : IM_COL32(255, 100, 90, 255));
         auto cube = [&](VoxelCoord lo, VoxelCoord hi, ImU32 c, float w) {
@@ -339,13 +343,14 @@ void Editor::voxel_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
                 }
             }
             char text[96];
-            std::snprintf(text, sizeof text, "%s  x %d  y %d  z %d%s", voxel_tool_mode_name(mode), u.target.x, u.target.y,
-                          u.target.z, u.pick.ground ? "  (ground)" : "");
+            std::snprintf(text, sizeof text, "%s  x %d  y %d  z %d%s", voxel_tool_mode_name(mode), u.target.x,
+                          u.target.y, u.target.z, u.pick.ground ? "  (ground)" : "");
             const ImVec2 mp = ImGui::GetIO().MousePos;
             dl->AddText(ImVec2(mp.x + 14, mp.y + 14), col, text);
         }
         if (!u.toolStatus.empty())
-            dl->AddText(ImVec2(imgMin.x + 8, imgMin.y + size.y - 24), IM_COL32(255, 200, 100, 255), u.toolStatus.c_str());
+            dl->AddText(ImVec2(imgMin.x + 8, imgMin.y + size.y - 24), IM_COL32(255, 200, 100, 255),
+                        u.toolStatus.c_str());
     }
     dl->PopClipRect();
 }

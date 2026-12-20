@@ -45,7 +45,9 @@ int count_cells(const VoxelDoc& d, std::size_t layer = 0) {
     return n;
 }
 
-int cell_at(const VoxelDoc& d, int x, int y, int z, std::size_t layer = 0) { return int(d.grid(0, layer).get(x, y, z)); }
+int cell_at(const VoxelDoc& d, int x, int y, int z, std::size_t layer = 0) {
+    return int(d.grid(0, layer).get(x, y, z));
+}
 
 struct V1State {
     std::size_t undo0 = 0, depth = 0;
@@ -72,8 +74,8 @@ void Editor::at_section_V1(AtScript& at) {
         const bool sent = voxel_tool_release();
         at_check(sent == (grows > 0), std::string(what) + ": the release sends the stroke");
         at_check(!u.tool.active(), std::string(what) + ": ...and closes it");
-        at_check(undo_depth() == before + grows, std::string(what) + ": the stroke is ONE undo step: " +
-                                                     std::to_string(undo_depth() - before));
+        at_check(undo_depth() == before + grows,
+                 std::string(what) + ": the stroke is ONE undo step: " + std::to_string(undo_depth() - before));
     };
 
     // ---- the document
@@ -81,9 +83,10 @@ void Editor::at_section_V1(AtScript& at) {
         stop();
         voxel_ = VoxelUi{};
         const CommandResult c = engine_->commands().call(
-            "voxel.create", Json::parse(std::string(R"({"path":")") + kVoxelPath +
-                                        R"(","size":[4,4,4],"voxelSize":1,"pivot":[2,0,2],"palette":["#ff0000","#00ff00"],)"
-                                        R"("overwrite":true})"));
+            "voxel.create",
+            Json::parse(std::string(R"({"path":")") + kVoxelPath +
+                        R"(","size":[4,4,4],"voxelSize":1,"pivot":[2,0,2],"palette":["#ff0000","#00ff00"],)"
+                        R"("overwrite":true})"));
         at_check(c.ok, "voxel.create makes the document of the section: " + c.error.dump());
         at_check(open_voxel_document(kVoxelPath), "the panel opens it");
         showVoxel_ = true;
@@ -96,7 +99,8 @@ void Editor::at_section_V1(AtScript& at) {
         ImGuiWindow* w = ImGui::FindWindowByName("Voxel");
         at_check(w != nullptr && w->Active, "the Voxel window is drawn");
         at_check(voxel_.doc != nullptr && voxel_.doc->size.x == 4, "the panel holds the 4 x 4 x 4 document");
-        at_check(!voxel_tool_active(), "the tool is off until a mode is picked: the viewport selects entities as usual");
+        at_check(!voxel_tool_active(),
+                 "the tool is off until a mode is picked: the viewport selects entities as usual");
         voxel_.toolMode = VoxelToolMode::Add;
         at_check(voxel_tool_active(), "picking Add turns the tool on");
     });
@@ -114,7 +118,8 @@ void Editor::at_section_V1(AtScript& at) {
     step(2, [this, stroke, project_file] {
         stroke(VoxelToolMode::Add, false, 2, {above(1, 1)}, 1, "Add on a face");
         const auto d = read_doc(project_file(kVoxelPath));
-        at_check(d && cell_at(*d, 1, 1, 1) == 2 && count_cells(*d) == 3, "the new voxel sits on top of the one under the ray");
+        at_check(d && cell_at(*d, 1, 1, 1) == 2 && count_cells(*d) == 3,
+                 "the new voxel sits on top of the one under the ray");
     });
     // Paint recolours and never adds: the ray over (1, 0, 1) hits the voxel at (1, 1, 1) now, so aim at the side of the column.
     step(2, [this, project_file] {
@@ -123,7 +128,8 @@ void Editor::at_section_V1(AtScript& at) {
         u.toolMode = VoxelToolMode::Paint;
         u.sel.color = 2;
         const std::size_t before = undo_depth();
-        at_check(voxel_tool_press(side, Vec3{1, 0, 0}, false), "Paint: the press on a voxel starts a stroke: " + u.toolStatus);
+        at_check(voxel_tool_press(side, Vec3{1, 0, 0}, false),
+                 "Paint: the press on a voxel starts a stroke: " + u.toolStatus);
         at_check(voxel_tool_release() && undo_depth() == before + 1, "Paint: one command, one undo step");
         const auto d = read_doc(project_file(kVoxelPath));
         at_check(d && cell_at(*d, 1, 0, 1) == 2 && cell_at(*d, 2, 0, 1) == 1 && count_cells(*d) == 3,
@@ -200,8 +206,8 @@ void Editor::at_section_V1(AtScript& at) {
         at_check(undo_depth() == m->depth, "...on the same stack");
         while (undo_depth() > m->undo0) undo();
         d = read_doc(project_file(kVoxelPath));
-        at_check(d && count_cells(*d) == 0, "Undo of every stroke gives the empty document back: " +
-                                                std::to_string(d ? count_cells(*d) : -1));
+        at_check(d && count_cells(*d) == 0,
+                 "Undo of every stroke gives the empty document back: " + std::to_string(d ? count_cells(*d) : -1));
         while (undo_depth() < m->depth) redo();
         d = read_doc(project_file(kVoxelPath));
         bool same = d != nullptr;
@@ -225,7 +231,8 @@ void Editor::at_section_V1(AtScript& at) {
     step(4, [this] {
         const VoxelUi& u = voxel_;
         const std::size_t i = 3 + 4 * 3;  // x + size.x * z of (3, 3, 3)
-        at_check(u.ghostVersion == u.docVersion && u.ghost.size() == 16, "the ghost was built from the document on screen");
+        at_check(u.ghostVersion == u.docVersion && u.ghost.size() == 16,
+                 "the ghost was built from the document on screen");
         at_check(u.ghost.size() == 16 && int(u.ghost[i]) == 2, "the layer above shows in the ghost of layer 0");
         at_check(voxel_run("voxel.set_layer", voxel_set_layer_args(kVoxelPath, 1, "", 0)), "the layer is hidden");
     });
@@ -253,8 +260,10 @@ void Editor::at_section_V1(AtScript& at) {
     }
     step(3, [this] {
         ImGuiWindow* w = ImGui::FindWindowByName("Voxel");
-        at_check(w != nullptr && w->Active && !w->Hidden && !w->SkipItems, "the Voxel panel drew every mode without an ImGui error");
-        at_check(voxel_.preview.version == voxel_.docVersion || voxel_.preview.triangles() == 0 || voxel_.toolMode == VoxelToolMode::Off,
+        at_check(w != nullptr && w->Active && !w->Hidden && !w->SkipItems,
+                 "the Voxel panel drew every mode without an ImGui error");
+        at_check(voxel_.preview.version == voxel_.docVersion || voxel_.preview.triangles() == 0 ||
+                     voxel_.toolMode == VoxelToolMode::Off,
                  "the preview belongs to the document");
         voxel_ = VoxelUi{};
         showVoxel_ = false;

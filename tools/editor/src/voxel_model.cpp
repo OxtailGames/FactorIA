@@ -274,10 +274,12 @@ bool voxel_tool_fills(VoxelToolMode mode, bool opposite) {
     return false;
 }
 
-bool voxel_pick_target(const VoxelPick& pick, VoxelToolMode mode, bool opposite, const VoxelGrid& grid, VoxelCoord& out) {
+bool voxel_pick_target(const VoxelPick& pick, VoxelToolMode mode, bool opposite, const VoxelGrid& grid,
+                       VoxelCoord& out) {
     if (!pick.valid || mode == VoxelToolMode::Off) return false;
     if (voxel_tool_fills(mode, opposite)) {
-        if (!pick.ground && pick.normal == VoxelCoord{}) return false;  // the ray started inside the cell: no face to build on
+        if (!pick.ground && pick.normal == VoxelCoord{})
+            return false;  // the ray started inside the cell: no face to build on
         if (!grid.in_bounds(pick.before.x, pick.before.y, pick.before.z)) return false;
         out = pick.before;
         return true;
@@ -300,9 +302,9 @@ std::string voxel_face_name(VoxelCoord n) {
 std::uint64_t voxel_box_cell_count(VoxelCoord a, VoxelCoord b) {
     constexpr std::uint64_t cap = std::uint64_t{1} << 62;
     std::uint64_t n = 1;
-    for (std::int64_t side : {std::int64_t(std::abs(std::int64_t(a.x) - b.x)) + 1,
-                              std::int64_t(std::abs(std::int64_t(a.y) - b.y)) + 1,
-                              std::int64_t(std::abs(std::int64_t(a.z) - b.z)) + 1}) {
+    for (std::int64_t side :
+         {std::int64_t(std::abs(std::int64_t(a.x) - b.x)) + 1, std::int64_t(std::abs(std::int64_t(a.y) - b.y)) + 1,
+          std::int64_t(std::abs(std::int64_t(a.z) - b.z)) + 1}) {
         if (n > cap / std::uint64_t(side)) return cap;
         n *= std::uint64_t(side);
     }

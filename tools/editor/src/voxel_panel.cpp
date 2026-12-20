@@ -238,20 +238,22 @@ void Editor::draw_voxel_panel() {
     if (ImGui::Button("Bake")) {
         voxelBakePath_ = path;
         voxelBakeProject_ = projectDir_;
-        if (voxelBakeJob_.start(fs::path_from_utf8(projectDir_), "voxel.bake", voxel_bake_args(path), kVoxelBakeTimeoutSeconds))
+        if (voxelBakeJob_.start(fs::path_from_utf8(projectDir_), "voxel.bake", voxel_bake_args(path),
+                                kVoxelBakeTimeoutSeconds))
             u.status = "Baking...";
         else
             u.status = "Another bake is still running.";
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip(
-            "voxel.bake: the document becomes a .glb model with a palette picture, LODs and a collider hint (it runs in the "
-            "background)");
+        ImGui::SetTooltip("voxel.bake: the document becomes a .glb model with a palette picture, LODs and a collider "
+                          "hint (it runs in the "
+                          "background)");
     if (baking) {
         ImGui::SameLine();
         if (ImGui::Button("Cancel bake")) voxelBakeJob_.cancel();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Stops the bake; a file it had not finished may be left half written.");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Stops the bake; a file it had not finished may be left half written.");
     }
     if (!u.status.empty()) {
         ImGui::SameLine();
@@ -404,8 +406,8 @@ void Editor::draw_voxel_panel() {
             ImGui::SetTooltip(
                 "Draws the visible layers of the shown frame over the scene, at the world origin (pivot and voxel size "
                 "applied). Not part of the scene: nothing is saved.");
-        static const VoxelToolMode modes[] = {VoxelToolMode::Off,   VoxelToolMode::Add,   VoxelToolMode::Remove,
-                                              VoxelToolMode::Paint, VoxelToolMode::Box,   VoxelToolMode::Extrude};
+        static const VoxelToolMode modes[] = {VoxelToolMode::Off,   VoxelToolMode::Add, VoxelToolMode::Remove,
+                                              VoxelToolMode::Paint, VoxelToolMode::Box, VoxelToolMode::Extrude};
         // each tip is one literal: neighbouring literals in an array are what -Wstring-concatenation reports
         // clang-format off
         static const char* tips[] = {

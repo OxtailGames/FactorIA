@@ -1212,8 +1212,8 @@ public:
     VoxelPick voxel_tool_pick(Vec3 origin, Vec3 dir);
     bool voxel_tool_press(Vec3 origin, Vec3 dir, bool opposite);  // starts a stroke; false when the ray has no target
     void voxel_tool_drag(Vec3 origin, Vec3 dir);                  // adds what the ray points at to the stroke
-    bool voxel_tool_release();                                    // sends the stroke as one command; false when nothing was sent
-    void voxel_tool_cancel();                                     // drops the stroke, sends nothing
+    bool voxel_tool_release();  // sends the stroke as one command; false when nothing was sent
+    void voxel_tool_cancel();   // drops the stroke, sends nothing
     bool voxel_tool_resolve(const VoxelPick& pick, VoxelToolMode mode, bool opposite, VoxelCoord& at, std::string* why);
     VoxelUi voxel_;
     // Foliage tool (foliage_tool.cpp; View > Foliage tool): add or erase the instances of the selected Foliage with the same brush. A
@@ -1801,7 +1801,7 @@ public:
     ProjectBrowser projBrowser_;
     BrowserActionUi browserAct_;
     ChildCommandJob browserJob_;
-    ChildCommandJob voxelBakeJob_;  // the Voxel panel's Bake (voxel_panel.cpp)
+    ChildCommandJob voxelBakeJob_;                  // the Voxel panel's Bake (voxel_panel.cpp)
     std::string voxelBakePath_, voxelBakeProject_;  // the document and the project that bake was started for
     bool showProjectDialog_ = false, showValidation_ = false, showDocs_ = false;
     bool showQuitDialog_ = false, showReloadConfirm_ = false;

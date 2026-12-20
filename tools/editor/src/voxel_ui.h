@@ -52,12 +52,13 @@ struct VoxelUi {
     VoxelToolMode toolMode = VoxelToolMode::Off;
     bool showPreview = true;  // draw the document's mesh in the viewport
     VoxelToolStroke tool;
-    VoxelPick pick;            // under the mouse in the last frame the tool ran
-    bool hasPick = false;      // `pick` is current (the mouse is over the viewport)
-    bool hasTarget = false;    // the mode has a cell at `pick`
-    VoxelCoord target;         // that cell
-    std::string toolStatus;    // why the last click did nothing ("" = nothing to say)
-    float lastMouseX = 0.0f, lastMouseY = 0.0f;  // the mouse of the previous frame of a stroke (the drag fills in between)
+    VoxelPick pick;          // under the mouse in the last frame the tool ran
+    bool hasPick = false;    // `pick` is current (the mouse is over the viewport)
+    bool hasTarget = false;  // the mode has a cell at `pick`
+    VoxelCoord target;       // that cell
+    std::string toolStatus;  // why the last click did nothing ("" = nothing to say)
+    float lastMouseX = 0.0f,
+          lastMouseY = 0.0f;  // the mouse of the previous frame of a stroke (the drag fills in between)
     VoxelPreview preview;
 };
 

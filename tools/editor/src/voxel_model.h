@@ -127,7 +127,6 @@ Json voxel_undo_args(const Json& entry);
 // The sentence the panel shows when a command result says its edit cannot be undone ("" when it can).
 std::string voxel_no_undo_note(const Json& commandResult);
 
-
 // ======================================================================================================== the viewport tool ==
 // The tool of the 3D viewport (voxel_tool.cpp; Voxel panel > Viewport tool). WHERE THE DOCUMENT SITS: at the world origin, no
 // rotation or scale. Cell (x, y, z) is the box from ((x, y, z) - pivot) * voxelSize to ((x + 1, y + 1, z + 1) - pivot) * voxelSize,
@@ -145,15 +144,17 @@ struct VoxelPick {
     bool valid = false;
     bool ground = false;  // the ray hit the ground plane, not a cell
     VoxelCoord cell;      // the filled cell that was hit (ground: the cell of the ground row under the point)
-    VoxelCoord normal;    // the face the ray entered through, a unit step (ground: +y); 0,0,0 when the ray started inside the cell
-    VoxelCoord before;    // cell + normal: the empty cell in front of the face (ground: the same cell)
+    VoxelCoord
+        normal;  // the face the ray entered through, a unit step (ground: +y); 0,0,0 when the ray started inside the cell
+    VoxelCoord before;  // cell + normal: the empty cell in front of the face (ground: the same cell)
     friend bool operator==(const VoxelPick&, const VoxelPick&) = default;
 };
 // The pick of the world ray (origin, dir) in `grid` (the visible layers of a frame) placed as described above.
 VoxelPick voxel_pick(const VoxelGrid& grid, float voxelSize, Vec3 pivot, Vec3 worldOrigin, Vec3 worldDir);
 // The cell a mode writes at for a pick, or false when it has none there. A mode that fills (voxel_tool_fills) takes the empty cell in
 // front of the face, and that cell must lie in the grid; every other mode takes the filled cell that was hit, and the ground has none.
-bool voxel_pick_target(const VoxelPick& pick, VoxelToolMode mode, bool opposite, const VoxelGrid& grid, VoxelCoord& out);
+bool voxel_pick_target(const VoxelPick& pick, VoxelToolMode mode, bool opposite, const VoxelGrid& grid,
+                       VoxelCoord& out);
 // Does the mode, with the Shift state, write into the empty cell in front of a face (Add, Remove with Shift, Box that fills)?
 bool voxel_tool_fills(VoxelToolMode mode, bool opposite);
 // The face name voxel.extrude_face takes ("+x", "-x", "+y", "-y", "+z", "-z") of a unit step, "" for anything else.
@@ -211,8 +212,8 @@ private:
 struct VoxelPreview {
     std::uint64_t version = ~std::uint64_t{0};  // the docVersion it was built from
     int frame = -1;
-    VoxelGrid visible;           // the visible layers of the frame flattened: what the pick walks
-    std::vector<Vec3> positions;  // world space
+    VoxelGrid visible;                   // the visible layers of the frame flattened: what the pick walks
+    std::vector<Vec3> positions;         // world space
     std::vector<std::uint32_t> indices;  // three per triangle
     std::vector<Vec3> normals;           // one per triangle
     std::vector<VoxelColor> colors;      // one per triangle
