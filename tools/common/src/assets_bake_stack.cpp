@@ -69,6 +69,7 @@ struct Spec {
     std::string collider = "auto";
     bool dryRun = false;
     bool overwrite = false;
+    std::vector<std::string> notes;  // warnings about arguments that have no effect
 };
 
 std::int64_t int_arg(const Json& a, const char* key, std::int64_t lo, std::int64_t hi, std::int64_t def,
@@ -190,6 +191,10 @@ Spec parse_spec(const Json& a) {
                 "Example: \"prefab\": true, or \"prefab\": {\"collider\": \"box\"}.");
         }
     }
+    if (!s.model.empty() && s.frame != 0)
+        s.notes.push_back("`frame` " + std::to_string(s.frame) + " is ignored: a model has no animation frames.");
+    if (!s.prefab && a.contains("pixelsPerUnit") && !a["pixelsPerUnit"].is_null())
+        s.notes.push_back("`pixelsPerUnit` is ignored without `prefab`: only the prefab uses it.");
     return s;
 }
 
@@ -479,7 +484,10 @@ Json bake_stack(const std::string& projectDir, const Json& a) {
         std::error_code ec;
         if (!s.overwrite && stdfs::exists(file, ec))
             fail("exists", "'" + f + "' already exists.",
-                 "Pass overwrite: true to replace it, or choose another `out`.");
+                 s.prefab && f == s.prefabOut ? "Pass overwrite: true to replace it (the whole prefab, including what "
+                                                "was changed in it by hand), or "
+                                                "choose another `out`."
+                                              : "Pass overwrite: true to replace it, or choose another `out`.");
     }
     require_usable_manifest(projectDir);
 
@@ -523,6 +531,7 @@ Json bake_stack(const std::string& projectDir, const Json& a) {
                                 {"dryRun", s.dryRun}});
     if (s.normals) result["normalMap"] = s.normalOut;
     std::vector<std::string> warnings = src.warnings;
+    warnings.insert(warnings.end(), s.notes.begin(), s.notes.end());
     Json prefabDoc;
     if (s.prefab) {
         prefabDoc = build_prefab(s, g, columns, warnings);
@@ -632,7 +641,7 @@ void register_bake_stack_command(CommandRegistry& registry, const std::string& p
         "The view is from ABOVE: voxel x runs to the right of the picture and voxel z DOWN it (+Z is the bottom row of "
         "a cell); a pixel "
         "is the palette colour of the voxel, an empty one is transparent, and `cellSize` pixels make one voxel "
-        "(nearest neighbour). "
+        "(nearest neighbour). A `columns` larger than the slice count is clipped to it, with a warning. "
         "The normal sheet is <out without .png>_n.png, the same layout in tangent space like Sprite.normalMap (R, G, B "
         "= x, y, z of "
         "the unit normal as round((v * 0.5 + 0.5) * 255), +x right, +y UP the picture, +z toward the viewer): a filled "

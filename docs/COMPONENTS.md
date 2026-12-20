@@ -3959,7 +3959,7 @@ Capabilities: read, writeProject
 
 Writes the PNG sheet a SpriteStack draws: slice k is the layer y = k of the voxel document (slice 0 = the bottom one) and is cell k of the sheet, `columns` cells per row, left to right and then top to bottom. No GPU is needed. A `model` (.glb, .gltf) is voxelized first, `slices` cells high. `normals` also writes the normal sheet, `prefab` a prefab with the SpriteStack and a Collider2D, and the recipe goes to assets.json so assets.regenerate repeats it. Example: {"voxel":"assets/voxels/crate.voxel.json","normals":true,"prefab":true,"pixelsPerUnit":16}
 
-The view is from ABOVE: voxel x runs to the right of the picture and voxel z DOWN it (+Z is the bottom row of a cell); a pixel is the palette colour of the voxel, an empty one is transparent, and `cellSize` pixels make one voxel (nearest neighbour). The normal sheet is <out without .png>_n.png, the same layout in tangent space like Sprite.normalMap (R, G, B = x, y, z of the unit normal as round((v * 0.5 + 0.5) * 255), +x right, +y UP the picture, +z toward the viewer): a filled voxel's normal is the sum of its exposed faces (the top face is +z; a side face whose neighbour in the slice is empty points away from the voxel), a voxel with none exposed or an empty one is flat (128, 128, 255). The prefab is <out without .png>.prefab.json: spacing and size set so one voxel is cellSize pixels of the sheet at `pixelsPerUnit`, lit when there are normals, and a Collider2D from the footprint of the base slice (auto: a circle for a round footprint, a box otherwise). Result: {sheet: {path, width, height, cell: {w, h}, slices, columns, rows}, size: [x, y, z] voxels, voxelSize, normalMap?, prefab?, written, dryRun, warnings, nextSteps}. `dryRun` measures and reports and writes nothing. A voxel document gives one slice per voxel of height (at most 256); `slices` must then be left out or equal to it. Details: docs ASSETS_BAKE_STACK.md.
+The view is from ABOVE: voxel x runs to the right of the picture and voxel z DOWN it (+Z is the bottom row of a cell); a pixel is the palette colour of the voxel, an empty one is transparent, and `cellSize` pixels make one voxel (nearest neighbour). A `columns` larger than the slice count is clipped to it, with a warning. The normal sheet is <out without .png>_n.png, the same layout in tangent space like Sprite.normalMap (R, G, B = x, y, z of the unit normal as round((v * 0.5 + 0.5) * 255), +x right, +y UP the picture, +z toward the viewer): a filled voxel's normal is the sum of its exposed faces (the top face is +z; a side face whose neighbour in the slice is empty points away from the voxel), a voxel with none exposed or an empty one is flat (128, 128, 255). The prefab is <out without .png>.prefab.json: spacing and size set so one voxel is cellSize pixels of the sheet at `pixelsPerUnit`, lit when there are normals, and a Collider2D from the footprint of the base slice (auto: a circle for a round footprint, a box otherwise). Result: {sheet: {path, width, height, cell: {w, h}, slices, columns, rows}, size: [x, y, z] voxels, voxelSize, normalMap?, prefab?, written, dryRun, warnings, nextSteps}. `dryRun` measures and reports and writes nothing. A voxel document gives one slice per voxel of height (at most 256); `slices` must then be left out or equal to it. Details: docs ASSETS_BAKE_STACK.md.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -16268,6 +16268,38 @@ Casts a ray in the world from `origin` along `direction` (any length) up to `max
 
 ## scene
 
+### `voxel.remove_frame` (modifies state)
+
+Not released yet (on main after 0.71.0).
+
+Remove an animation frame (with its cells in every layer) from a voxel document.
+
+Capabilities: read, state
+
+`frame` is the index. The last frame cannot be removed. Result: {path, frame, changed, written, dryRun, restore}; restore holds the whole previous document ({doc}), so undoing brings the frame back with its cells and position. Example: voxel.remove_frame {"path":"assets/voxels/tree.voxel.json","frame":1}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `frame` | integer | yes | The frame's index. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+### `voxel.remove_layer` (modifies state)
+
+Not released yet (on main after 0.71.0).
+
+Remove a layer (with its cells in every frame) from a voxel document.
+
+Capabilities: read, state
+
+`layer` is an index or a name. The last layer cannot be removed. Result: {path, layer, name, changed, written, dryRun, restore}; restore holds the whole previous document ({doc}), so undoing brings the layer back with its cells and position. Example: voxel.remove_layer {"path":"assets/voxels/tree.voxel.json","layer":"fruit"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `layer` | any | yes | The layer's index or name. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
 ### `voxel.replace_color` (modifies state)
 
 Not released yet (on main after 0.71.0).
@@ -16366,6 +16398,58 @@ Writes `value` into the cell that holds the world point `position`, or the cell 
 | `value` | integer | yes | Palette index to write: 0 = empty, 1..255 = a colour of the palette. |
 
 ## scene
+
+### `voxel.set_frame` (modifies state)
+
+Not released yet (on main after 0.71.0).
+
+Change the duration of an animation frame of a voxel document.
+
+Capabilities: read, state
+
+`frame` is the index, `duration` the seconds it shows (0.001 to 3600). Result: {path, frame, duration, changed, written, dryRun, restore}; restore holds the whole previous document ({doc}). Example: voxel.set_frame {"path":"assets/voxels/tree.voxel.json","frame":1,"duration":0.2}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `frame` | integer | yes | The frame's index. |
+| `duration` | number | yes | Seconds the frame shows, 0.001 to 3600. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+### `voxel.set_info` (modifies state)
+
+Not released yet (on main after 0.71.0).
+
+Change the voxel size or the pivot of a voxel document.
+
+Capabilities: read, state
+
+`voxelSize` is the world units of one cell side (0.0001 to 1000); `pivot` is where the model's origin sits, in cells [x, y, z] (numbers, not only whole). The cells do not move. One of them is needed. Result: {path, voxelSize, pivot, changed, written, dryRun, restore}; restore holds the whole previous document ({doc}). Example: voxel.set_info {"path":"assets/voxels/tree.voxel.json","voxelSize":0.05,"pivot":[8,0,8]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `voxelSize` | number | no | World units of one cell side, 0.0001 to 1000. |
+| `pivot` | array | no | Where the model's origin sits, in cells [x, y, z]. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+### `voxel.set_layer` (modifies state)
+
+Not released yet (on main after 0.71.0).
+
+Rename a layer of a voxel document or show or hide it.
+
+Capabilities: read, state
+
+`layer` is an index or a name; `name` (unique, not empty) and `visible` are each optional but one is needed. Result: {path, layer, name, visible, changed, written, dryRun, restore}; restore holds the whole previous document ({doc}). Example: voxel.set_layer {"path":"assets/voxels/tree.voxel.json","layer":"leaves","visible":false}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `layer` | any | yes | The layer's index or name. |
+| `name` | string | no | The new name, unique in the document. |
+| `visible` | boolean | no | Whether the layer shows. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
 
 ### `voxel.set_palette` (modifies state)
 

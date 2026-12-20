@@ -146,8 +146,7 @@ TEST_CASE("voxel commands: get_at, set_at, dig and fill_sphere by world point an
     CHECK(call_ok(e, "voxel.get_at", Json::parse(R"({"entity":"wall","cell":[1,1,1]})"))["value"] == 9);
     CHECK(call_ok(e, "voxel.set_at", Json::parse(R"({"entity":"wall","cell":[1,1,1],"value":9})"))["changed"] == 0);
     CHECK(call_ok(e, "voxel.set_at", Json::parse(R"({"entity":"wall","cell":[900,1,1],"value":9})"))["changed"] == 0);
-    CHECK(call_ok(e, "voxel.set_at",
-                  Json::parse(R"({"entity":"wall","position":[0.15,0.15,0.15],"value":0})"))["changed"] == 1);
+    CHECK(call_ok(e, "voxel.set_at", Json::parse(R"({"entity":"wall","position":[0.15,0.15,0.15],"value":0})"))["changed"] == 1);
     CHECK(call_ok(e, "voxel.get_at", Json::parse(R"({"entity":"wall","cell":[1,1,1]})"))["value"] == 0);
 
     // A sphere of 0.1 m is one cell of radius: the centre and its six neighbours (dx^2 + dy^2 + dz^2 <= 1).
@@ -157,8 +156,7 @@ TEST_CASE("voxel commands: get_at, set_at, dig and fill_sphere by world point an
     CHECK(call_ok(e, "voxel.get_at", Json::parse(R"({"entity":"wall","cell":[20,20,20]})"))["value"] == 0);
     CHECK(call_ok(e, "voxel.get_at", Json::parse(R"({"entity":"wall","cell":[21,20,20]})"))["value"] == 0);
     CHECK(call_ok(e, "voxel.get_at", Json::parse(R"({"entity":"wall","cell":[21,21,20]})"))["value"] == 3);
-    r = call_ok(e, "voxel.fill_sphere",
-                Json::parse(R"({"entity":"wall","position":[2.05,2.05,2.05],"radius":0.1,"value":8})"));
+    r = call_ok(e, "voxel.fill_sphere", Json::parse(R"({"entity":"wall","position":[2.05,2.05,2.05],"radius":0.1,"value":8})"));
     CHECK(r["changed"] == 7);
     CHECK(call_ok(e, "voxel.get_at", Json::parse(R"({"entity":"wall","cell":[20,20,20]})"))["value"] == 8);
 
@@ -183,24 +181,17 @@ TEST_CASE("voxel commands: arguments that are wrong say what to pass") {
     CHECK(has(error_of(e, "voxel.get_at", Json::parse(R"({"entity":"plain","cell":[0,0,0]})")), "no VoxelVolume"));
     CHECK(has(error_of(e, "voxel.get_at", Json::parse(R"({"entity":"wal","cell":[0,0,0]})")), "wall"));  // did you mean
     CHECK(has(error_of(e, "voxel.get_at", Json::parse(R"({"entity":"wall"})")), "exactly one of"));
-    CHECK(has(error_of(e, "voxel.get_at", Json::parse(R"({"entity":"wall","cell":[0,0,0],"position":[0,0,0]})")),
-              "exactly one of"));
+    CHECK(has(error_of(e, "voxel.get_at", Json::parse(R"({"entity":"wall","cell":[0,0,0],"position":[0,0,0]})")), "exactly one of"));
     CHECK(has(error_of(e, "voxel.get_at", Json::parse(R"({"entity":"wall","cell":[0.5,0,0]})")), "/cell/0"));
     CHECK(has(error_of(e, "voxel.get_at", Json::parse(R"({"entity":"wall","cell":[2000000000,0,0]})")), "/cell/0"));
-    CHECK(has(error_of(e, "voxel.get_at", Json::parse(R"({"entity":"wall","position":[1,2]})")),
-              "position"));  // the schema names it
+    CHECK(has(error_of(e, "voxel.get_at", Json::parse(R"({"entity":"wall","position":[1,2]})")), "position"));  // the schema names it
     CHECK(has(error_of(e, "voxel.set_at", Json::parse(R"({"entity":"wall","cell":[0,0,0]})")), "value"));
     CHECK(has(error_of(e, "voxel.set_at", Json::parse(R"({"entity":"wall","cell":[0,0,0],"value":256})")), "/value"));
-    CHECK(has(
-        error_of(e, "voxel.fill_sphere", Json::parse(R"({"entity":"wall","position":[1,1,1],"radius":1,"value":0})")),
-        "value"));
+    CHECK(has(error_of(e, "voxel.fill_sphere", Json::parse(R"({"entity":"wall","position":[1,1,1],"radius":1,"value":0})")), "value"));
     CHECK(has(error_of(e, "voxel.dig", Json::parse(R"({"entity":"wall","position":[1,1,1],"radius":-1})")), "/radius"));
     CHECK(has(error_of(e, "voxel.dig", Json::parse(R"({"entity":"wall","position":[1,1,1],"radius":100})")), "127"));
-    CHECK(has(error_of(e, "voxel.raycast", Json::parse(R"({"entity":"wall","origin":[0,0,0],"direction":[0,0,0]})")),
-              "/direction"));
-    CHECK(has(error_of(e, "voxel.raycast",
-                       Json::parse(R"({"entity":"wall","origin":[0,0,0],"direction":[0,1,0],"maxDistance":0})")),
-              "/maxDistance"));
+    CHECK(has(error_of(e, "voxel.raycast", Json::parse(R"({"entity":"wall","origin":[0,0,0],"direction":[0,0,0]})")), "/direction"));
+    CHECK(has(error_of(e, "voxel.raycast", Json::parse(R"({"entity":"wall","origin":[0,0,0],"direction":[0,1,0],"maxDistance":0})")), "/maxDistance"));
     // The exact cap of voxel_volume_sphere_world: 127.5 cells is refused by the check that names the range, not by "128 cells".
     CHECK(has(error_of(e, "voxel.dig", Json::parse(R"({"entity":"wall","position":[1,1,1],"radius":12.75})")), "127"));
 }
@@ -213,8 +204,7 @@ TEST_CASE("voxel.raycast: hits the first filled cell with its face, the cell bef
     make_wall(e);
 
     // Straight down on the top face (y = 4.0 m) of the cell column x 0.55, z 0.55.
-    Json r = call_ok(e, "voxel.raycast",
-                     Json::parse(R"({"entity":"wall","origin":[0.55,6,0.55],"direction":[0,-2,0],"maxDistance":10})"));
+    Json r = call_ok(e, "voxel.raycast", Json::parse(R"({"entity":"wall","origin":[0.55,6,0.55],"direction":[0,-2,0],"maxDistance":10})"));
     REQUIRE(r["hit"] == true);
     CHECK(r["cell"] == Json::parse("[5,39,5]"));
     CHECK(r["before"] == Json::parse("[5,40,5]"));
@@ -223,12 +213,8 @@ TEST_CASE("voxel.raycast: hits the first filled cell with its face, the cell bef
     CHECK(r["point"][1].get<double>() == doctest::Approx(4.0).epsilon(0.001));
     CHECK(r["normal"][1].get<double>() == doctest::Approx(1.0).epsilon(0.001));
 
-    CHECK(call_ok(
-              e, "voxel.raycast",
-              Json::parse(R"({"entity":"wall","origin":[0.55,6,0.55],"direction":[0,-1,0],"maxDistance":1})"))["hit"] ==
-          false);
-    CHECK(call_ok(e, "voxel.raycast",
-                  Json::parse(R"({"entity":"wall","origin":[0.55,6,0.55],"direction":[0,1,0]})"))["hit"] == false);
+    CHECK(call_ok(e, "voxel.raycast", Json::parse(R"({"entity":"wall","origin":[0.55,6,0.55],"direction":[0,-1,0],"maxDistance":1})"))["hit"] == false);
+    CHECK(call_ok(e, "voxel.raycast", Json::parse(R"({"entity":"wall","origin":[0.55,6,0.55],"direction":[0,1,0]})"))["hit"] == false);
 
     // A hole is seen through: the ray goes down the dug column to the floor of the hole.
     call_ok(e, "voxel.dig", Json::parse(R"({"entity":"wall","position":[0.55,3.95,0.55],"radius":0.1})"));
@@ -244,9 +230,8 @@ TEST_CASE("voxel volume: the engine meshes a volume in the fixed step, and a dig
     REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
     Entity wall = make_wall(e);
 
-    for (const VoxelChunkMesh& c : voxel_volume_chunks(*e.world().get<VoxelVolume>(wall)))
-        CHECK(c.version == 0);  // nothing meshes before a step
-    e.step(3);                  // the first step starts the jobs, the next one adopts them
+    for (const VoxelChunkMesh& c : voxel_volume_chunks(*e.world().get<VoxelVolume>(wall))) CHECK(c.version == 0);  // nothing meshes before a step
+    e.step(3);  // the first step starts the jobs, the next one adopts them
     std::vector<std::uint32_t> built = versions(e, wall);
     REQUIRE(built.size() == 12);
     for (std::uint32_t v : built) CHECK(v > 0);
@@ -308,13 +293,10 @@ std::vector<std::string> run_voxel_game(const TempProject& p, const std::string&
     std::vector<std::string> out;
     for (int frame = 0; frame < 12; ++frame) {
         const double x = 0.5 + 0.5 * frame;
-        call_ok(e, "voxel.dig",
-                Json::object(
-                    {{"entity", "wall"}, {"position", Json::array({x, 1.0 + 0.1 * frame, 1.0})}, {"radius", 0.4}}));
+        call_ok(e, "voxel.dig", Json::object({{"entity", "wall"}, {"position", Json::array({x, 1.0 + 0.1 * frame, 1.0})}, {"radius", 0.4}}));
         if (frame % 3 == 0)
             call_ok(e, "voxel.fill_sphere",
-                    Json::object(
-                        {{"entity", "wall"}, {"position", Json::array({x, 1.0, 1.0})}, {"radius", 0.2}, {"value", 7}}));
+                    Json::object({{"entity", "wall"}, {"position", Json::array({x, 1.0, 1.0})}, {"radius", 0.2}, {"value", 7}}));
         e.step(1);
         out.push_back(state_hash(e) + ":" + std::to_string(mesh_hash(e, wall)));
     }
@@ -365,8 +347,7 @@ TEST_CASE("voxel script API: dig a hole, raycast, and the state hash changes") {
 
     CHECK(eval_js(e, "voxel.setAt(wall, { cell: [0, 0, 0] }, 12)").get<int>() == 1);
     CHECK(eval_js(e, "voxel.getAt(wall, { cell: [0, 0, 0] })").get<int>() == 12);
-    CHECK(eval_js(e, "voxel.fillSphere(wall, [0.55, 3.95, 0.55], 0.1, 5)").get<int>() ==
-          6);  // the cell above is outside the volume
+    CHECK(eval_js(e, "voxel.fillSphere(wall, [0.55, 3.95, 0.55], 0.1, 5)").get<int>() == 6);  // the cell above is outside the volume
 
     // Mistakes throw with what to pass.
     auto thrown = [&](const std::string& code) {

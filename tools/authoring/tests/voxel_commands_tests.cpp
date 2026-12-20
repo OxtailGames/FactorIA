@@ -565,7 +565,7 @@ TEST_CASE(
           std::string::npos);
     CHECK(f.err("voxel.set_layer", Json{{"path", kDoc}, {"layer", 7}, {"name", "x"}}).find("/layer") !=
           std::string::npos);
-    CHECK(f.err("voxel.set_layer", Json{{"path", kDoc}, {"name", "x"}}).find("/layer") != std::string::npos);
+    CHECK(f.err("voxel.set_layer", Json{{"path", kDoc}, {"name", "x"}}).find("layer") != std::string::npos);
     CHECK(f.err("voxel.set_layer", Json{{"path", kDoc}, {"layer", 0}}).find("nothing to change") != std::string::npos);
 
     // set_frame

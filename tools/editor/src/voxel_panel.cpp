@@ -9,6 +9,7 @@
 
 #include "editor_internal.h"
 #include "fa/core/strings.h"
+#include "imgui_internal.h"
 
 namespace fa::editor {
 

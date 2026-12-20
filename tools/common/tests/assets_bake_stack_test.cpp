@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -270,4 +271,62 @@ TEST_CASE("assets.bake_stack: both or neither of voxel and model, and a wrong sl
     REQUIRE_FALSE(r.ok);
     CHECK(message(r).find("cellSize") != std::string::npos);
     CHECK_FALSE(p.exists(kSheet));
+}
+
+TEST_CASE(
+    "assets.bake_stack: the sheet limits, a frame out of range and a bad model are errors that name the argument") {
+    AssetsProject p;
+    // 32 x 256 x 32 voxels at 16 pixels: cells of 512 x 512, 256 slices.
+    VoxelDoc big = make_voxel_doc({32, 256, 32}).value();
+    big.palette[1] = VoxelColor{255, 0, 0, 255};
+    big.grid(0, 0).set(0, 0, 0, 1);
+    put_doc(p, "assets/voxels/big.voxel.json", big);
+    Json a = Json{{"voxel", "assets/voxels/big.voxel.json"}, {"cellSize", 16}, {"columns", 32}};
+    CommandResult r = p.call("assets.bake_stack", a);  // 16384 x 4096 = 64 million pixels
+    REQUIRE_FALSE(r.ok);
+    CHECK(message(r).find("/cellSize") != std::string::npos);
+    CHECK(message(r).find("million pixels") != std::string::npos);
+    a["columns"] = 256;  // 131072 pixels wide
+    r = p.call("assets.bake_stack", a);
+    REQUIRE_FALSE(r.ok);
+    CHECK(message(r).find("/cellSize") != std::string::npos);
+    CHECK(message(r).find("16384") != std::string::npos);
+
+    put_doc(p, "assets/voxels/crate.voxel.json", crate_doc());
+    a = crate_args();
+    a["frame"] = 3;
+    r = p.call("assets.bake_stack", a);
+    REQUIRE_FALSE(r.ok);
+    CHECK(message(r).find("/frame") != std::string::npos);
+    CHECK(message(r).find("frame(s)") != std::string::npos);
+
+    REQUIRE(fs::write_text(p.dir + "/assets/models/bad.glb", "not a model").ok());
+    r = p.call("assets.bake_stack", Json{{"model", "assets/models/bad.glb"}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(message(r).find("/model") != std::string::npos);
+}
+
+TEST_CASE("assets.bake_stack: arguments with no effect and a columns beyond the slices warn; an existing prefab hint "
+          "says overwrite replaces it all") {
+    AssetsProject p;
+    REQUIRE(fs::write_text(p.dir + "/assets/models/cube.gltf", cube_gltf()).ok());
+    Json r = p.ok("assets.bake_stack", Json{{"model", "assets/models/cube.gltf"},
+                                            {"slices", 4},
+                                            {"frame", 2},
+                                            {"pixelsPerUnit", 8},
+                                            {"columns", 9},
+                                            {"dryRun", true}});
+    std::string all = r["warnings"].dump();
+    CHECK(all.find("`frame` 2 is ignored") != std::string::npos);
+    CHECK(all.find("`pixelsPerUnit` is ignored without `prefab`") != std::string::npos);
+    CHECK(all.find("`columns` 9 is more than the 4 slices") != std::string::npos);
+
+    put_doc(p, "assets/voxels/crate.voxel.json", crate_doc());
+    Json a = crate_args();
+    a["prefab"] = true;
+    p.ok("assets.bake_stack", a);
+    std::filesystem::remove(std::filesystem::path(fs::path_from_utf8(p.dir)) / kSheet);  // the prefab stays
+    const CommandResult again = p.call("assets.bake_stack", a);
+    REQUIRE_FALSE(again.ok);
+    CHECK(message(again).find("including what was changed in it by hand") != std::string::npos);
 }
