@@ -18,6 +18,10 @@ inline std::optional<Error> check_options(const VoxelMeshOptions& o) {
     if (!std::isfinite(o.origin.x) || !std::isfinite(o.origin.y) || !std::isfinite(o.origin.z)) {
         return make_error("the origin is not finite", "The origin is a cell coordinate such as (8, 0, 8).");
     }
+    if (!std::isfinite(o.aoStrength)) {
+        return make_error("aoStrength is " + std::to_string(o.aoStrength) + ", it must be a finite number",
+                          "Pass 0 (no ambient occlusion shading) to 1 (the full table); other values are clamped.");
+    }
     return std::nullopt;
 }
 

@@ -3468,7 +3468,7 @@
   // voxel.getAt(entity, where) / setAt(entity, where, value) / dig(entity, point, radius) / fillSphere(entity, point, radius, value) /
   // raycast(entity, origin, direction, maxDistance): the cells of a VoxelVolume (docs/SCRIPTING.md, "Voxel volumes") through the
   // voxel.* game commands. `where` is a world point (Vec3, {x, y, z} or [x, y, z]) or { cell: [x, y, z] }; radius and distances
-  // are world units. The meshes are built by the engine in the fixed step: an edit shows on the next step.
+  // are world units. The engine meshes the chunks in the fixed steps: the step that runs the edit (a script's) or the first one after it (a call from outside) starts the meshing and the next one shows it.
   const voxelWhere = (where, fn) => {
     if (isObj(where) && !Array.isArray(where) && !(where instanceof Entity) && where.cell !== undefined) {
       const c = where.cell;

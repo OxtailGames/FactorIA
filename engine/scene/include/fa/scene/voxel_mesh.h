@@ -1,6 +1,8 @@
 // Voxel meshing (M107): turns a VoxelGrid (voxel_grid.h) into triangles, and into the boxes a collider is made of. Pure and
 // GPU-free: the output depends only on the inputs (every loop walks cells in the grid's ORDER, no clock, no random numbers,
-// no hash-map iteration), so a baked model and a runtime volume mesh the same grid to the same bits.
+// no hash-map iteration), so a baked model and a runtime volume mesh the same grid to the same bits WITH THE SAME BINARY ON THE SAME PLATFORM (the
+// float arithmetic of positions and normals can differ in the last bit between compilers and CPUs, e.g. fused multiply-add on arm64; the
+// topology, the indices and the integer density never do).
 //
 // CONVENTIONS are model_kernel.h's: positions in world units = (cell - options.origin) * options.voxelSize, +Y up, triangles
 // counter-clockwise seen from outside, unit normals, one `triParts` entry per triangle.
@@ -92,7 +94,7 @@ struct VoxelMeshOptions {
     int chunkCells = 0;
 };
 
-// The whole grid as a blocky mesh. An empty or all-air grid gives an empty mesh. Errors: voxelSize not above 0 (finite), or
+// The whole grid as a blocky mesh. An empty or all-air grid gives an empty mesh. Errors: voxelSize not above 0 (finite), aoStrength or the origin not finite, or
 // more than kVoxelMeshMaxVertices vertices.
 Result<ModelMesh> voxel_mesh_greedy(const VoxelGrid& grid, const VoxelMeshOptions& options);
 
@@ -104,7 +106,8 @@ Result<ModelMesh> voxel_mesh_chunk(const VoxelGrid& grid, int cx, int cy, int cz
 // cells, a tie going to the lowest index. factor 1 copies the grid. Errors: factor below 1, or a result that is not a valid grid.
 Result<VoxelGrid> voxel_downsample(const VoxelGrid& grid, int factor);
 
-// `levels` blocky meshes (clamped to 1..8): LOD n is the grid downsampled by 2^n and meshed with voxelSize * 2^n and the origin
+// `levels` blocky meshes (clamped to 1..8): LOD n is the grid downsampled n times by 2 (each LOD from the previous one, so
+// a block's "half filled" rule applies at every step, not once over a 2^n block) and meshed with voxelSize * 2^n and the origin
 // divided by 2^n, so every LOD sits at the same place in world units. LOD 0 is voxel_mesh_greedy(grid, options).
 Result<std::vector<ModelMesh>> voxel_mesh_lods(const VoxelGrid& grid, const VoxelMeshOptions& options, int levels);
 

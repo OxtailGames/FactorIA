@@ -125,6 +125,15 @@ TEST_CASE("voxel mesh: an empty grid, a zero-sized grid and bad options") {
     CHECK_FALSE(r.ok());
     bad.voxelSize = NAN;
     CHECK_FALSE(voxel_mesh_smooth(filled_box(1, 1, 1), bad).ok());
+    VoxelMeshOptions nan;
+    nan.aoStrength = NAN;
+    auto rn = voxel_mesh_greedy(filled_box(1, 1, 1), nan);
+    REQUIRE_FALSE(rn.ok());
+    CHECK(rn.error().message.find("aoStrength") != std::string::npos);
+    CHECK_FALSE(rn.error().hint.empty());
+    CHECK_FALSE(voxel_mesh_lods(filled_box(1, 1, 1), nan, 2).ok());
+    nan.aoStrength = INFINITY;
+    CHECK_FALSE(voxel_mesh_chunk(filled_box(1, 1, 1), 0, 0, 0, nan).ok());
 }
 
 TEST_CASE("voxel mesh: the origin is the pivot, positions are in world units") {
@@ -392,7 +401,12 @@ TEST_CASE("voxel mesh: downsample takes the majority colour and fills a block wh
     CHECK(dd->cells[0] == 0);
     CHECK(dd->cells[1] == 9);
     CHECK((*voxel_downsample(odd, 1)) == odd);
-    CHECK_FALSE(voxel_downsample(odd, 0).ok());
+    auto zero = voxel_downsample(odd, 0);
+    REQUIRE_FALSE(zero.ok());
+    CHECK(zero.error().message.find("at least 1") != std::string::npos);
+    CHECK_FALSE(zero.error().hint.empty());
+    CHECK_FALSE(voxel_downsample(odd, -4).ok());
+    CHECK(voxel_downsample(VoxelGrid{}, 2)->sx == 0);  // an empty grid stays empty, no error
 }
 
 TEST_CASE("voxel mesh: LODs of an 8x8x8 cube sit at the same place in world units") {
@@ -486,6 +500,80 @@ VoxelGrid sphere_grid(int s, float radius, std::uint8_t color = 5) {
 }
 
 }  // namespace
+
+TEST_CASE("voxel smooth: the vertex cap is refused with an error") {
+    VoxelGrid g(100, 100, 100);  // a 3D checkerboard: about 3 M cut edges at smoothing 0 against a cap of 2 M vertices
+    for (int y = 0; y < 100; ++y) {
+        for (int z = 0; z < 100; ++z) {
+            for (int x = 0; x < 100; ++x) {
+                if ((x + y + z) % 2 == 0) g.set(x, y, z, 1);
+            }
+        }
+    }
+    auto r = voxel_mesh_smooth(g, {});
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("smooth mesh") != std::string::npos);
+    CHECK(r.error().message.find("vertices") != std::string::npos);
+    CHECK_FALSE(r.error().hint.empty());
+}
+
+TEST_CASE("voxel mesh: the box cover cap is refused with an error") {
+    VoxelGrid g(170, 170, 170);  // a 3D checkerboard: 2.4 M isolated cells, one box each, against a cap of 2 M
+    for (int y = 0; y < 170; ++y) {
+        for (int z = 0; z < 170; ++z) {
+            for (int x = 0; x < 170; ++x) {
+                if ((x + y + z) % 2 == 0) g.set(x, y, z, 1);
+            }
+        }
+    }
+    auto r = voxel_box_cover(g);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("boxes") != std::string::npos);
+    CHECK_FALSE(r.error().hint.empty());
+    // A region below the cap still works.
+    auto part = voxel_box_cover(g, VoxelBox{{0, 0, 0}, {19, 19, 19}});
+    REQUIRE(part.ok());
+    CHECK(part->size() == 4000);
+}
+
+TEST_CASE("voxel mesh: partOf sets the part of every triangle, in the chunk and the smooth mesh") {
+    VoxelGrid g(40, 4, 4);
+    for (int y = 0; y < 4; ++y) {
+        for (int z = 0; z < 4; ++z) {
+            for (int x = 0; x < 40; ++x) g.set(x, y, z, x < 32 ? 1 : 2);
+        }
+    }
+    VoxelMeshOptions o;
+    o.partOf[1] = 3;
+    o.partOf[2] = 5;
+    // Chunk 1 holds the cells x 32..39 (colour 2) only.
+    const ModelMesh c1 = must(voxel_mesh_chunk(g, 1, 0, 0, o));
+    REQUIRE_FALSE(c1.empty());
+    CHECK(c1.triParts.size() == c1.triangle_count());
+    for (std::uint32_t p : c1.triParts) CHECK(p == 5);
+    const ModelMesh c0 = must(voxel_mesh_chunk(g, 0, 0, 0, o));
+    CHECK(c0.triParts.size() == c0.triangle_count());
+    for (std::uint32_t p : c0.triParts) CHECK(p == 3);
+    // The whole mesh has both.
+    const ModelMesh all = must(voxel_mesh_greedy(g, o));
+    CHECK(all.triParts.size() == all.triangle_count());
+    CHECK(std::count(all.triParts.begin(), all.triParts.end(), 3u) > 0);
+    CHECK(std::count(all.triParts.begin(), all.triParts.end(), 5u) > 0);
+    // The smooth mesh takes the part of the nearest filled cell's palette entry.
+    for (int passes = 0; passes <= 1; ++passes) {
+        o.smoothing = passes;
+        const ModelMesh sm = must(voxel_mesh_smooth(g, o));
+        REQUIRE_FALSE(sm.empty());
+        CHECK(sm.triParts.size() == sm.triangle_count());
+        CHECK(std::count(sm.triParts.begin(), sm.triParts.end(), 3u) > 0);
+        CHECK(std::count(sm.triParts.begin(), sm.triParts.end(), 5u) > 0);
+        for (std::uint32_t p : sm.triParts) CHECK((p == 3 || p == 5));
+        const ModelMesh sc = must(voxel_mesh_smooth_chunk(g, 1, 0, 0, o));
+        REQUIRE_FALSE(sc.empty());
+        CHECK(sc.triParts.size() == sc.triangle_count());
+        for (std::uint32_t p : sc.triParts) CHECK((p == 3 || p == 5));
+    }
+}
 
 TEST_CASE("voxel smooth: a sphere is closed, manifold, outward and uses the palette uv") {
     const VoxelGrid g = sphere_grid(16, 6);

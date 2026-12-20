@@ -148,8 +148,8 @@ commands above. The import's options and what it reports are in [Assets: importi
 
 ## Undo: the `restore` contract
 
-Every command that writes returns `restore`: a `{command, args}` call of `voxel.restore` that puts the file back. `factoria call` it
-as it is. `restore` is `null` on a `dryRun` and when nothing changed.
+Every command that writes returns `restore`: a `{command, args}` call that puts the file back, a `voxel.restore` call (or, for `voxel.set_layer`,
+`voxel.set_frame` and `voxel.set_info`, the same command with the old values). `factoria call` it as it is. `restore` is `null` on a `dryRun` and when nothing changed.
 
 - A cell edit returns the list of changed cells with their previous values (`cells`, with `layer` and `frame`).
 - An edit of more than 100 000 cells returns the **whole previous document** (`doc`) instead of the list.
@@ -157,18 +157,28 @@ as it is. `restore` is `null` on a `dryRun` and when nothing changed.
   command that creates a new file returns a restore that **deletes** it (`doc: null`).
 - An overwrite of a file that did not parse returns its raw text, `{text}` (a corrupt file is exactly what `overwrite` is for); over
   8 MiB the text is not kept and the result says so in `restoreSkipped`.
-- `voxel.set_layer`, `voxel.set_frame`, `voxel.remove_layer`, `voxel.remove_frame` and `voxel.set_info` return the whole previous document (`doc`), so a removed layer or frame comes back with its cells and position.
+- `voxel.remove_layer` and `voxel.remove_frame` return the whole previous document (`doc`), so a removed layer or frame comes back with its cells and
+  position. `voxel.set_layer`, `voxel.set_frame` and `voxel.set_info` return a light restore, the same command with the previous values
+  (name and visibility, duration, voxel size and pivot), so an editor that keeps one undo step per click holds a few bytes, not the document.
 - A palette edit returns the previous values of the entries it named; `voxel.add_layer` and `voxel.add_frame` return `removeLayer` and
   `removeFrame`.
 - A restore is the document written in the **canonical form**: when the old file was valid but written by hand or by another tool
   (other key order, other RLE splits, spaces), restoring brings back the same cells and settings, **not the same bytes**. A file the engine wrote
-  itself comes back byte for byte. (`voxel.restore` itself returns the restore of the payload kind it was given: see the last bullet.)
-- `voxel.restore` returns the restore of the restore, so an undo can be undone.
+  itself comes back byte for byte.
+- `voxel.restore` returns the restore of what it replaced, so an undo can be undone: `doc` or `text` give back the file it overwrote (`{doc}`, `{text}`,
+  or `doc: null` when there was no file), `cells` the previous values of those cells, `colors`/`materials` the previous entries, and
+  `removeLayer`/`removeFrame` the whole previous document (`doc`).
 
 ## Components
 
-- **`VoxelVolume`**: the model in 3D, drawn, collidable and diggable by scripts. `document` is the project path of the
-  `*.voxel.json`; `frame` picks the animation frame; the cells the game changes are saved with the scene. Fields and meaning:
+- **`VoxelVolume`**: the model in 3D. `document` is the project path of the `*.voxel.json` and `frame` picks the animation frame.
+  `smooth` meshes it with marching cubes instead of blocks, `lodDistances` draws coarser cells from the given camera distances,
+  `collision` makes it static ground (boxes per 32-cell chunk, one static mesh collider of the entity; needs Physics3D), and
+  `castShadows` lets it shadow the scene. The engine meshes it in the fixed step, one chunk at a time. Scripts and games dig in it
+  with the game commands `voxel.get_at`, `voxel.set_at`, `voxel.dig`, `voxel.fill_sphere` and `voxel.raycast` (`voxel.getAt`, `setAt`,
+  `dig`, `fillSphere` and `raycast` in a script: [Scripting: voxel volumes](../scripting/SCRIPTING_AUDIO_WORLD.md#voxel-volumes)). The first edit copies the
+  document's frame into the component (`voxels`, `sizeX/Y/Z`), and a scene saved afterwards keeps the holes; the `*.voxel.json` file is not
+  changed by them. Fields and meaning:
   [Components, VoxelVolume](../COMPONENTS.md#voxelvolume) (repository only, not in the binary; `docs.components` serves it).
 - **`SpriteStack`**: a sheet of slices drawn as a stack of sprites that looks solid when it turns. Its fields:
   [Components, SpriteStack](../COMPONENTS.md#spritestack) (repository only, not in the binary; `docs.components` serves it).

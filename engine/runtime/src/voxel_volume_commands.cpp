@@ -25,22 +25,40 @@ double round4(double v) { return std::round(v * 10000.0) / 10000.0; }
 Json vec_json(Vec3 v) { return Json::array({round4(double(v.x)), round4(double(v.y)), round4(double(v.z))}); }
 Json cell_json(VoxelCoord c) { return Json::array({c.x, c.y, c.z}); }
 
-constexpr double kMaxCoord = 1.0e9;  // cells and world numbers a command takes: beyond it is a mistake, never an overflow
+constexpr double kMaxCoord =
+    1.0e9;  // cells and world numbers a command takes: beyond it is a mistake, never an overflow
 constexpr double kMaxWorld = 1.0e7;
 
 // The VoxelVolume of the argument `entity`.
 Entity volume_entity(Engine::Impl& I, const Json& a, const char* command) {
     const Entity e = need_entity(I.world, a, "entity");
     if (!I.world.get<VoxelVolume>(e))
-        throw CommandError("invalid_argument",
-                           std::format("{}: '{}' has no VoxelVolume component.", command, I.world.id_of(e)),
-                           "Add one: scene.add_component {\"id\": \"" + I.world.id_of(e) +
-                               "\", \"component\": \"VoxelVolume\", \"data\": {\"document\": \"assets/models/castle.voxel.json\"}}.");
+        throw CommandError(
+            "invalid_argument", std::format("{}: '{}' has no VoxelVolume component.", command, I.world.id_of(e)),
+            "Add one: scene.add_component {\"id\": \"" + I.world.id_of(e) +
+                "\", \"component\": \"VoxelVolume\", \"data\": {\"document\": \"assets/models/castle.voxel.json\"}}.");
     return e;
 }
 
+// Throws the teaching error of a volume that has no cells to read (a document that cannot be loaded, no document and no cells), the
+// one voxel.set_at gives. Call it after the volume was read once (voxel_volume_get syncs it).
+void need_cells(Engine::Impl& I, Entity e, const char* command) {
+    const VoxelVolumeInfo info = voxel_volume_info(*I.world.get<VoxelVolume>(e));
+    if (info.valid) return;
+    if (!info.error.empty())
+        throw CommandError("invalid_argument", std::format("{}: {}", command, info.error),
+                           "Fix the `document` path of the VoxelVolume of '" + I.world.id_of(e) +
+                               "', or give it cells (a `voxels` array with sizeX, sizeY, sizeZ).");
+    throw CommandError(
+        "invalid_argument",
+        std::format("{}: the VoxelVolume of '{}' has no cells to read: it has no document and no voxels.", command,
+                    I.world.id_of(e)),
+        "Set `document` to a *.voxel.json file (scene.set_component).");
+}
+
 // A [x, y, z] of finite numbers (|n| <= limit) in the argument `key`.
-std::array<double, 3> triple_arg(const Json& a, const char* key, const char* command, double limit, const char* example) {
+std::array<double, 3> triple_arg(const Json& a, const char* key, const char* command, double limit,
+                                 const char* example) {
     const auto it = a.find(key);
     if (it == a.end() || !it->is_array() || it->size() != 3)
         throw CommandError("invalid_argument",
@@ -50,8 +68,8 @@ std::array<double, 3> triple_arg(const Json& a, const char* key, const char* com
         const Json& n = (*it)[i];
         if (!n.is_number() || !std::isfinite(n.get<double>()) || std::fabs(n.get<double>()) > limit)
             throw CommandError("invalid_argument",
-                               std::format("{}: `{}`[{}] must be a finite number of at most {}, got {} (/{}/{}).", command, key,
-                                           i, limit, describe_json_value(n), key, i),
+                               std::format("{}: `{}`[{}] must be a finite number of at most {}, got {} (/{}/{}).",
+                                           command, key, i, limit, describe_json_value(n), key, i),
                                example);
         v[i] = n.get<double>();
     }
@@ -59,7 +77,8 @@ std::array<double, 3> triple_arg(const Json& a, const char* key, const char* com
 }
 
 // The palette index in `key`: an integer 0..255 (1..255 when `allowZero` is false).
-std::uint8_t value_arg(const Json& a, const char* key, const char* command, bool allowZero, bool required, int fallback) {
+std::uint8_t value_arg(const Json& a, const char* key, const char* command, bool allowZero, bool required,
+                       int fallback) {
     const auto it = a.find(key);
     if (it == a.end() || it->is_null()) {
         if (required)
@@ -82,12 +101,13 @@ VoxelCoord cell_of(Engine::Impl& I, Entity e, const Json& a, const char* command
     const bool hasCell = a.contains("cell") && !a["cell"].is_null();
     const bool hasPos = a.contains("position") && !a["position"].is_null();
     if (hasCell == hasPos)
-        throw CommandError("invalid_argument",
-                           std::format("{}: give exactly one of `cell` and `position`, got {}.", command,
-                                       hasCell ? "both" : "neither"),
-                           std::format("`position` is a world point, `cell` the cell numbers. Example: {} {{\"entity\": \"wall\", "
-                                       "\"position\": [4, 1.5, -2]}}.",
-                                       command));
+        throw CommandError(
+            "invalid_argument",
+            std::format("{}: give exactly one of `cell` and `position`, got {}.", command,
+                        hasCell ? "both" : "neither"),
+            std::format("`position` is a world point, `cell` the cell numbers. Example: {} {{\"entity\": \"wall\", "
+                        "\"position\": [4, 1.5, -2]}}.",
+                        command));
     const char* example = "Example: \"cell\": [3, 10, 4] (whole numbers).";
     if (hasCell) {
         const auto v = triple_arg(a, "cell", command, kMaxCoord, example);
@@ -104,7 +124,8 @@ VoxelCoord cell_of(Engine::Impl& I, Entity e, const Json& a, const char* command
     voxel_volume_get(vol, {0, 0, 0});  // reads the document: the space below knows its voxel size and pivot
     const VoxelSpace space = voxel_volume_space(vol, I.world.world_matrix(e));
     if (!space.valid)
-        throw CommandError("invalid_argument", std::format("{}: the transform of '{}' cannot be inverted.", command, I.world.id_of(e)),
+        throw CommandError("invalid_argument",
+                           std::format("{}: the transform of '{}' cannot be inverted.", command, I.world.id_of(e)),
                            "Give the entity a non-zero scale.");
     return voxel_world_to_voxel(space, Vec3{float(p[0]), float(p[1]), float(p[2])});
 }
@@ -112,15 +133,16 @@ VoxelCoord cell_of(Engine::Impl& I, Entity e, const Json& a, const char* command
 // The edit of a sphere: centre `position` (world), `radius` in world units.
 Json sphere_edit(Engine::Impl& I, const Json& a, const char* command, bool dig) {
     const Entity e = volume_entity(I, a, command);
-    const auto c = triple_arg(a, "position", command, kMaxWorld,
-                              std::format("Example: {} {{\"entity\": \"wall\", \"position\": [4, 1.5, -2], \"radius\": 0.5}}.", command)
-                                  .c_str());
+    const auto c = triple_arg(
+        a, "position", command, kMaxWorld,
+        std::format("Example: {} {{\"entity\": \"wall\", \"position\": [4, 1.5, -2], \"radius\": 0.5}}.", command)
+            .c_str());
     const auto rit = a.find("radius");
     if (rit == a.end() || !rit->is_number() || !std::isfinite(rit->get<double>()) || rit->get<double>() < 0.0 ||
         rit->get<double>() > kMaxWorld)
         throw CommandError("invalid_argument",
-                           std::format("{}: `radius` must be a number of world units from 0, got {} (/radius).", command,
-                                       rit == a.end() ? std::string("nothing") : describe_json_value(*rit)),
+                           std::format("{}: `radius` must be a number of world units from 0, got {} (/radius).",
+                                       command, rit == a.end() ? std::string("nothing") : describe_json_value(*rit)),
                            "Example: \"radius\": 0.5. One cell is the VoxelVolume's voxelSize wide (0.1 by default).");
     const std::uint8_t value = dig ? std::uint8_t(0) : value_arg(a, "value", command, false, true, 1);
     VoxelVolume& vol = *I.world.get<VoxelVolume>(e);
@@ -137,10 +159,19 @@ Json sphere_edit(Engine::Impl& I, const Json& a, const char* command, bool dig) 
 
 void register_voxel_volume_commands(Engine& /*engine*/, Engine::Impl& I) {
     I.commands.add(
-        {"voxel.get_at", "Read the palette index of one cell of a VoxelVolume (0 = empty).",
+        {"voxel.get_at",
+         "Read the palette index of one cell of a VoxelVolume in the scene (0 = empty). For a *.voxel.json file use "
+         "voxel.info.",
          "Reads the cell of the VoxelVolume of `entity` that holds the world point `position`, or the cell `cell` "
-         "[x, y, z] (give one). Result: {value, cell, inside}: `value` is the palette index (0 = empty; 0 also for a cell "
-         "outside the volume, then `inside` is false). A volume that still shows its document is read from the document. "
+         "[x, y, z] (give one). Result: {value, cell, inside}: `value` is the palette index (0 = empty; 0 also for a "
+         "cell "
+         "outside the volume, then `inside` is false). A volume that still shows its document is read from the "
+         "document; a "
+         "volume with no cells (a document that cannot be loaded, or none at all) is an error, as for voxel.set_at. "
+         "These voxel.get_at, "
+         "set_at, dig, fill_sphere and raycast commands act on a VoxelVolume in the running scene; to edit a "
+         "*.voxel.json file use "
+         "voxel.set, voxel.box, voxel.sphere ... (docs/modeling/MODELING_VOXELS.md). "
          "Example: voxel.get_at {\"entity\":\"wall\",\"position\":[4,1.5,-2]}",
          parse_schema(R"({"type":"object","additionalProperties":false,"required":["entity"],"properties":{
                "entity":{"type":"string","description":"The entity (id or name) with the VoxelVolume component."},
@@ -152,6 +183,7 @@ void register_voxel_volume_commands(Engine& /*engine*/, Engine::Impl& I) {
             const VoxelCoord cell = cell_of(I, e, a, "voxel.get_at");
             VoxelVolume& vol = *I.world.get<VoxelVolume>(e);
             const std::uint8_t v = voxel_volume_get(vol, cell);
+            need_cells(I, e, "voxel.get_at");
             const VoxelVolumeInfo info = voxel_volume_info(vol);
             const bool inside = info.valid && cell.x >= 0 && cell.y >= 0 && cell.z >= 0 && cell.x < info.size.x &&
                                 cell.y < info.size.y && cell.z < info.size.z;
@@ -160,10 +192,15 @@ void register_voxel_volume_commands(Engine& /*engine*/, Engine::Impl& I) {
 
     I.commands.add(
         {"voxel.set_at", "Set one cell of a VoxelVolume to a palette index (0 digs it).",
-         "Writes `value` into the cell that holds the world point `position`, or the cell `cell` [x, y, z] (give one), of the "
-         "VoxelVolume of `entity`. The first edit copies the document's frame into the component, so a scene saved afterwards "
-         "keeps the change. A cell outside the volume changes nothing. The chunks it touches are meshed again in the next "
-         "fixed step. Result: {changed, cell}: changed is 1 when the cell really changed, else 0. Example: "
+         "Writes `value` into the cell that holds the world point `position`, or the cell `cell` [x, y, z] (give one), "
+         "of the "
+         "VoxelVolume of `entity`. The first edit copies the document's frame into the component, so a scene saved "
+         "afterwards "
+         "keeps the change (the *.voxel.json file itself is not changed: to edit the file use voxel.set). A cell "
+         "outside the volume "
+         "changes nothing. The chunks it touches are meshed again by the fixed steps: the first fixed step that runs "
+         "after the edit starts the meshing and the next one shows it. Result: {changed, cell}: changed is 1 when the "
+         "cell really changed, else 0. Example: "
          "voxel.set_at {\"entity\":\"wall\",\"position\":[4,1.5,-2],\"value\":5}",
          parse_schema(R"({"type":"object","additionalProperties":false,"required":["entity","value"],"properties":{
                "entity":{"type":"string","description":"The entity (id or name) with the VoxelVolume component."},
@@ -176,19 +213,24 @@ void register_voxel_volume_commands(Engine& /*engine*/, Engine::Impl& I) {
             const VoxelCoord cell = cell_of(I, e, a, "voxel.set_at");
             const std::uint8_t value = value_arg(a, "value", "voxel.set_at", true, true, 0);
             Result<int> r = voxel_volume_set(*I.world.get<VoxelVolume>(e), cell, value);
-            if (!r.ok())
-                throw CommandError("invalid_argument", "voxel.set_at: " + r.error().message, r.error().hint);
+            if (!r.ok()) throw CommandError("invalid_argument", "voxel.set_at: " + r.error().message, r.error().hint);
             return Json::object({{"changed", r.value()}, {"cell", cell_json(cell)}});
         });
 
     I.commands.add(
         {"voxel.dig", "Dig a round hole in a VoxelVolume at a world point.",
-         "Empties every cell of the VoxelVolume of `entity` within `radius` world units of `position` (a sphere, in the "
-         "volume's own scale: the radius is rounded to whole cells, at most 127, and a radius under half a cell digs the one cell "
-         "at `position`). The chunks it touches are meshed again in the next fixed step (and their colliders rebuilt). Result: "
+         "Empties every cell of the VoxelVolume of `entity` within `radius` world units of `position` (a sphere, in "
+         "the "
+         "volume's own scale: the radius is rounded to whole cells, at most 127, and a radius under half a cell digs "
+         "the one cell "
+         "at `position`; the radius before rounding is at most 127 cells, so 127.3 is refused). The chunks it touches "
+         "are meshed again by the fixed steps (and their "
+         "colliders rebuilt): the first fixed step that runs after the edit starts the meshing and the next one shows "
+         "it. To edit a *.voxel.json file use voxel.sphere with value 0. Result: "
          "{changed, cell}: the number of cells emptied and the cell of the centre. Example: "
          "voxel.dig {\"entity\":\"wall\",\"position\":[4,1.5,-2],\"radius\":0.5}",
-         parse_schema(R"({"type":"object","additionalProperties":false,"required":["entity","position","radius"],"properties":{
+         parse_schema(
+             R"({"type":"object","additionalProperties":false,"required":["entity","position","radius"],"properties":{
                "entity":{"type":"string","description":"The entity (id or name) with the VoxelVolume component."},
                "position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"World point [x, y, z] in metres: the centre of the hole."},
                "radius":{"type":"number","minimum":0,"description":"Radius of the hole in world units (metres); at most 127 cells of the volume."}}})"),
@@ -197,12 +239,17 @@ void register_voxel_volume_commands(Engine& /*engine*/, Engine::Impl& I) {
 
     I.commands.add(
         {"voxel.fill_sphere", "Fill a ball of a VoxelVolume with one palette colour at a world point.",
-         "Sets every cell of the VoxelVolume of `entity` within `radius` world units of `position` to `value` (1..255), "
-         "empty cells included: it builds, where voxel.dig removes. The radius is rounded to whole cells (at most 127); cells "
-         "outside the volume are ignored. The chunks it touches are meshed again in the next fixed step. Result: {changed, cell}: "
+         "Sets every cell of the VoxelVolume of `entity` within `radius` world units of `position` to `value` "
+         "(1..255), "
+         "empty cells included: it builds, where voxel.dig removes. The radius is rounded to whole cells (before "
+         "rounding at most 127 "
+         "cells: 127.3 is refused); cells outside the volume are ignored. The chunks it touches are meshed again by "
+         "the fixed steps: the first fixed step that runs after the edit starts the meshing and the next one shows it. "
+         "To edit a *.voxel.json file use voxel.sphere. Result: {changed, cell}: "
          "the number of cells that changed and the cell of the centre. Example: "
          "voxel.fill_sphere {\"entity\":\"wall\",\"position\":[4,1.5,-2],\"radius\":0.5,\"value\":4}",
-         parse_schema(R"({"type":"object","additionalProperties":false,"required":["entity","position","radius","value"],"properties":{
+         parse_schema(
+             R"({"type":"object","additionalProperties":false,"required":["entity","position","radius","value"],"properties":{
                "entity":{"type":"string","description":"The entity (id or name) with the VoxelVolume component."},
                "position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"World point [x, y, z] in metres: the centre of the ball."},
                "radius":{"type":"number","minimum":0,"description":"Radius of the ball in world units (metres); at most 127 cells of the volume."},
@@ -212,12 +259,20 @@ void register_voxel_volume_commands(Engine& /*engine*/, Engine::Impl& I) {
 
     I.commands.add(
         {"voxel.raycast", "Shoot a ray at a VoxelVolume and report the first filled cell it enters.",
-         "Casts a ray in the world from `origin` along `direction` (any length) up to `maxDistance` world units against the "
-         "cells of the VoxelVolume of `entity`. Result: {hit: false} on a miss; else {hit: true, cell, before, value, distance, "
-         "point, normal}: the filled `cell` and its palette `value`, the `before` cell the ray was in (where a block would be "
-         "added), the world `distance` and `point` of the face hit and the world `normal` of that face (zero when the ray starts "
-         "inside the cell). Example: voxel.raycast {\"entity\":\"wall\",\"origin\":[0,2,0],\"direction\":[0,-1,0],\"maxDistance\":10}",
-         parse_schema(R"({"type":"object","additionalProperties":false,"required":["entity","origin","direction"],"properties":{
+         "Casts a ray in the world from `origin` along `direction` (any length) up to `maxDistance` world units "
+         "against the "
+         "cells of the VoxelVolume of `entity`. Result: {hit: false} on a miss; else {hit: true, cell, before, value, "
+         "distance, "
+         "point, normal}: the filled `cell` and its palette `value`, the `before` cell the ray was in (where a block "
+         "would be "
+         "added), the world `distance` and `point` of the face hit and the world `normal` of that face (zero when the "
+         "ray starts "
+         "inside the cell). A volume with no cells is an error. A game command on a VoxelVolume in the scene: a "
+         "*.voxel.json file has no "
+         "ray command. Example: voxel.raycast "
+         "{\"entity\":\"wall\",\"origin\":[0,2,0],\"direction\":[0,-1,0],\"maxDistance\":10}",
+         parse_schema(
+             R"({"type":"object","additionalProperties":false,"required":["entity","origin","direction"],"properties":{
                "entity":{"type":"string","description":"The entity (id or name) with the VoxelVolume component."},
                "origin":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"World point [x, y, z] the ray starts at."},
                "direction":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"World direction [x, y, z]; any length but not [0, 0, 0]."},
@@ -225,11 +280,13 @@ void register_voxel_volume_commands(Engine& /*engine*/, Engine::Impl& I) {
          true, "game"},
         [&I](const Json& a) {
             const Entity e = volume_entity(I, a, "voxel.raycast");
-            const char* example = "Example: voxel.raycast {\"entity\":\"wall\",\"origin\":[0,2,0],\"direction\":[0,-1,0]}.";
+            const char* example =
+                "Example: voxel.raycast {\"entity\":\"wall\",\"origin\":[0,2,0],\"direction\":[0,-1,0]}.";
             const auto o = triple_arg(a, "origin", "voxel.raycast", kMaxWorld, example);
             const auto d = triple_arg(a, "direction", "voxel.raycast", kMaxWorld, example);
             if (d[0] == 0.0 && d[1] == 0.0 && d[2] == 0.0)
-                throw CommandError("invalid_argument", "voxel.raycast: `direction` is [0, 0, 0], a ray needs a direction (/direction).",
+                throw CommandError("invalid_argument",
+                                   "voxel.raycast: `direction` is [0, 0, 0], a ray needs a direction (/direction).",
                                    "Example: \"direction\": [0, -1, 0] shoots down.");
             double maxDistance = 100.0;
             if (a.contains("maxDistance") && !a["maxDistance"].is_null()) {
@@ -237,17 +294,20 @@ void register_voxel_volume_commands(Engine& /*engine*/, Engine::Impl& I) {
                 maxDistance = m.is_number() ? m.get<double>() : std::nan("");
                 if (!std::isfinite(maxDistance) || maxDistance <= 0.0 || maxDistance > kMaxWorld)
                     throw CommandError("invalid_argument",
-                                       std::format("voxel.raycast: `maxDistance` must be a number above 0 (at most {}), got {} (/maxDistance).",
+                                       std::format("voxel.raycast: `maxDistance` must be a number above 0 (at most "
+                                                   "{}), got {} (/maxDistance).",
                                                    kMaxWorld, describe_json_value(m)),
                                        "Example: \"maxDistance\": 50.");
             }
             VoxelVolume& vol = *I.world.get<VoxelVolume>(e);
             voxel_volume_get(vol, {0, 0, 0});
+            need_cells(I, e, "voxel.raycast");
             const VoxelSpace space = voxel_volume_space(vol, I.world.world_matrix(e));
             if (!space.valid)
-                throw CommandError("invalid_argument",
-                                   std::format("voxel.raycast: the transform of '{}' cannot be inverted.", I.world.id_of(e)),
-                                   "Give the entity a non-zero scale.");
+                throw CommandError(
+                    "invalid_argument",
+                    std::format("voxel.raycast: the transform of '{}' cannot be inverted.", I.world.id_of(e)),
+                    "Give the entity a non-zero scale.");
             const VoxelVolumeHit h =
                 voxel_volume_raycast(vol, space, Vec3{float(o[0]), float(o[1]), float(o[2])},
                                      Vec3{float(d[0]), float(d[1]), float(d[2])}, float(maxDistance));

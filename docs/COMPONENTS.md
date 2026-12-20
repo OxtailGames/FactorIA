@@ -16058,7 +16058,7 @@ Dig a round hole in a VoxelVolume at a world point.
 
 Capabilities: read, state
 
-Empties every cell of the VoxelVolume of `entity` within `radius` world units of `position` (a sphere, in the volume's own scale: the radius is rounded to whole cells, at most 127, and a radius under half a cell digs the one cell at `position`). The chunks it touches are meshed again in the next fixed step (and their colliders rebuilt). Result: {changed, cell}: the number of cells emptied and the cell of the centre. Example: voxel.dig {"entity":"wall","position":[4,1.5,-2],"radius":0.5}
+Empties every cell of the VoxelVolume of `entity` within `radius` world units of `position` (a sphere, in the volume's own scale: the radius is rounded to whole cells, at most 127, and a radius under half a cell digs the one cell at `position`; the radius before rounding is at most 127 cells, so 127.3 is refused). The chunks it touches are meshed again by the fixed steps (and their colliders rebuilt): the first fixed step that runs after the edit starts the meshing and the next one shows it. To edit a *.voxel.json file use voxel.sphere with value 0. Result: {changed, cell}: the number of cells emptied and the cell of the centre. Example: voxel.dig {"entity":"wall","position":[4,1.5,-2],"radius":0.5}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -16118,7 +16118,7 @@ Fill a ball of a VoxelVolume with one palette colour at a world point.
 
 Capabilities: read, state
 
-Sets every cell of the VoxelVolume of `entity` within `radius` world units of `position` to `value` (1..255), empty cells included: it builds, where voxel.dig removes. The radius is rounded to whole cells (at most 127); cells outside the volume are ignored. The chunks it touches are meshed again in the next fixed step. Result: {changed, cell}: the number of cells that changed and the cell of the centre. Example: voxel.fill_sphere {"entity":"wall","position":[4,1.5,-2],"radius":0.5,"value":4}
+Sets every cell of the VoxelVolume of `entity` within `radius` world units of `position` to `value` (1..255), empty cells included: it builds, where voxel.dig removes. The radius is rounded to whole cells (before rounding at most 127 cells: 127.3 is refused); cells outside the volume are ignored. The chunks it touches are meshed again by the fixed steps: the first fixed step that runs after the edit starts the meshing and the next one shows it. To edit a *.voxel.json file use voxel.sphere. Result: {changed, cell}: the number of cells that changed and the cell of the centre. Example: voxel.fill_sphere {"entity":"wall","position":[4,1.5,-2],"radius":0.5,"value":4}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -16176,11 +16176,11 @@ Reads a .glb or .gltf (vertex colours, material colours and base textures), fill
 
 Not released yet (on main after 0.71.0).
 
-Read the palette index of one cell of a VoxelVolume (0 = empty).
+Read the palette index of one cell of a VoxelVolume in the scene (0 = empty). For a *.voxel.json file use voxel.info.
 
 Capabilities: read
 
-Reads the cell of the VoxelVolume of `entity` that holds the world point `position`, or the cell `cell` [x, y, z] (give one). Result: {value, cell, inside}: `value` is the palette index (0 = empty; 0 also for a cell outside the volume, then `inside` is false). A volume that still shows its document is read from the document. Example: voxel.get_at {"entity":"wall","position":[4,1.5,-2]}
+Reads the cell of the VoxelVolume of `entity` that holds the world point `position`, or the cell `cell` [x, y, z] (give one). Result: {value, cell, inside}: `value` is the palette index (0 = empty; 0 also for a cell outside the volume, then `inside` is false). A volume that still shows its document is read from the document; a volume with no cells (a document that cannot be loaded, or none at all) is an error, as for voxel.set_at. These voxel.get_at, set_at, dig, fill_sphere and raycast commands act on a VoxelVolume in the running scene; to edit a *.voxel.json file use voxel.set, voxel.box, voxel.sphere ... (docs/modeling/MODELING_VOXELS.md). Example: voxel.get_at {"entity":"wall","position":[4,1.5,-2]}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -16258,7 +16258,7 @@ Shoot a ray at a VoxelVolume and report the first filled cell it enters.
 
 Capabilities: read
 
-Casts a ray in the world from `origin` along `direction` (any length) up to `maxDistance` world units against the cells of the VoxelVolume of `entity`. Result: {hit: false} on a miss; else {hit: true, cell, before, value, distance, point, normal}: the filled `cell` and its palette `value`, the `before` cell the ray was in (where a block would be added), the world `distance` and `point` of the face hit and the world `normal` of that face (zero when the ray starts inside the cell). Example: voxel.raycast {"entity":"wall","origin":[0,2,0],"direction":[0,-1,0],"maxDistance":10}
+Casts a ray in the world from `origin` along `direction` (any length) up to `maxDistance` world units against the cells of the VoxelVolume of `entity`. Result: {hit: false} on a miss; else {hit: true, cell, before, value, distance, point, normal}: the filled `cell` and its palette `value`, the `before` cell the ray was in (where a block would be added), the world `distance` and `point` of the face hit and the world `normal` of that face (zero when the ray starts inside the cell). A volume with no cells is an error. A game command on a VoxelVolume in the scene: a *.voxel.json file has no ray command. Example: voxel.raycast {"entity":"wall","origin":[0,2,0],"direction":[0,-1,0],"maxDistance":10}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -16389,7 +16389,7 @@ Set one cell of a VoxelVolume to a palette index (0 digs it).
 
 Capabilities: read, state
 
-Writes `value` into the cell that holds the world point `position`, or the cell `cell` [x, y, z] (give one), of the VoxelVolume of `entity`. The first edit copies the document's frame into the component, so a scene saved afterwards keeps the change. A cell outside the volume changes nothing. The chunks it touches are meshed again in the next fixed step. Result: {changed, cell}: changed is 1 when the cell really changed, else 0. Example: voxel.set_at {"entity":"wall","position":[4,1.5,-2],"value":5}
+Writes `value` into the cell that holds the world point `position`, or the cell `cell` [x, y, z] (give one), of the VoxelVolume of `entity`. The first edit copies the document's frame into the component, so a scene saved afterwards keeps the change (the *.voxel.json file itself is not changed: to edit the file use voxel.set). A cell outside the volume changes nothing. The chunks it touches are meshed again by the fixed steps: the first fixed step that runs after the edit starts the meshing and the next one shows it. Result: {changed, cell}: changed is 1 when the cell really changed, else 0. Example: voxel.set_at {"entity":"wall","position":[4,1.5,-2],"value":5}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -16408,7 +16408,7 @@ Change the duration of an animation frame of a voxel document.
 
 Capabilities: read, state
 
-`frame` is the index, `duration` the seconds it shows (0.001 to 3600). Result: {path, frame, duration, changed, written, dryRun, restore}; restore holds the whole previous document ({doc}). Example: voxel.set_frame {"path":"assets/voxels/tree.voxel.json","frame":1,"duration":0.2}
+`frame` is the index, `duration` the seconds it shows (0.001 to 3600). Result: {path, frame, duration, changed, written, dryRun, restore}; restore is {command: "voxel.set_frame", args} with the previous duration. Example: voxel.set_frame {"path":"assets/voxels/tree.voxel.json","frame":1,"duration":0.2}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -16425,7 +16425,7 @@ Change the voxel size or the pivot of a voxel document.
 
 Capabilities: read, state
 
-`voxelSize` is the world units of one cell side (0.0001 to 1000); `pivot` is where the model's origin sits, in cells [x, y, z] (numbers, not only whole). The cells do not move. One of them is needed. Result: {path, voxelSize, pivot, changed, written, dryRun, restore}; restore holds the whole previous document ({doc}). Example: voxel.set_info {"path":"assets/voxels/tree.voxel.json","voxelSize":0.05,"pivot":[8,0,8]}
+`voxelSize` is the world units of one cell side (0.0001 to 1000); `pivot` is where the model's origin sits, in cells [x, y, z] (numbers, not only whole). The cells do not move. One of them is needed. Result: {path, voxelSize, pivot, changed, written, dryRun, restore}; restore is {command: "voxel.set_info", args} with the previous voxelSize and pivot. Example: voxel.set_info {"path":"assets/voxels/tree.voxel.json","voxelSize":0.05,"pivot":[8,0,8]}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -16442,7 +16442,7 @@ Rename a layer of a voxel document or show or hide it.
 
 Capabilities: read, state
 
-`layer` is an index or a name; `name` (unique, not empty) and `visible` are each optional but one is needed. Result: {path, layer, name, visible, changed, written, dryRun, restore}; restore holds the whole previous document ({doc}). Example: voxel.set_layer {"path":"assets/voxels/tree.voxel.json","layer":"leaves","visible":false}
+`layer` is an index or a name; `name` (unique, not empty) and `visible` are each optional but one is needed. Result: {path, layer, name, visible, changed, written, dryRun, restore}; restore is a light one: {command: "voxel.set_layer", args} with the previous name and visibility. Example: voxel.set_layer {"path":"assets/voxels/tree.voxel.json","layer":"leaves","visible":false}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

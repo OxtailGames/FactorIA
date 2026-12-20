@@ -1705,7 +1705,7 @@ Change the duration of an animation frame of a voxel document.
 
 Capabilities: read, state
 
-`frame` is the index, `duration` the seconds it shows (0.001 to 3600). Result: {path, frame, duration, changed, written, dryRun, restore}; restore holds the whole previous document ({doc}). Example: voxel.set_frame {"path":"assets/voxels/tree.voxel.json","frame":1,"duration":0.2}
+`frame` is the index, `duration` the seconds it shows (0.001 to 3600). Result: {path, frame, duration, changed, written, dryRun, restore}; restore is {command: "voxel.set_frame", args} with the previous duration. Example: voxel.set_frame {"path":"assets/voxels/tree.voxel.json","frame":1,"duration":0.2}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1722,7 +1722,7 @@ Change the voxel size or the pivot of a voxel document.
 
 Capabilities: read, state
 
-`voxelSize` is the world units of one cell side (0.0001 to 1000); `pivot` is where the model's origin sits, in cells [x, y, z] (numbers, not only whole). The cells do not move. One of them is needed. Result: {path, voxelSize, pivot, changed, written, dryRun, restore}; restore holds the whole previous document ({doc}). Example: voxel.set_info {"path":"assets/voxels/tree.voxel.json","voxelSize":0.05,"pivot":[8,0,8]}
+`voxelSize` is the world units of one cell side (0.0001 to 1000); `pivot` is where the model's origin sits, in cells [x, y, z] (numbers, not only whole). The cells do not move. One of them is needed. Result: {path, voxelSize, pivot, changed, written, dryRun, restore}; restore is {command: "voxel.set_info", args} with the previous voxelSize and pivot. Example: voxel.set_info {"path":"assets/voxels/tree.voxel.json","voxelSize":0.05,"pivot":[8,0,8]}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1739,7 +1739,7 @@ Rename a layer of a voxel document or show or hide it.
 
 Capabilities: read, state
 
-`layer` is an index or a name; `name` (unique, not empty) and `visible` are each optional but one is needed. Result: {path, layer, name, visible, changed, written, dryRun, restore}; restore holds the whole previous document ({doc}). Example: voxel.set_layer {"path":"assets/voxels/tree.voxel.json","layer":"leaves","visible":false}
+`layer` is an index or a name; `name` (unique, not empty) and `visible` are each optional but one is needed. Result: {path, layer, name, visible, changed, written, dryRun, restore}; restore is a light one: {command: "voxel.set_layer", args} with the previous name and visibility. Example: voxel.set_layer {"path":"assets/voxels/tree.voxel.json","layer":"leaves","visible":false}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

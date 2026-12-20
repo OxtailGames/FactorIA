@@ -901,8 +901,15 @@ Json cmd_add_frame(const Json& a) {
     return out;
 }
 
-// ---- layer, frame and document settings: voxel.set_layer, set_frame, remove_layer, remove_frame, set_info. Their restore is the whole
-// previous document ({doc}): a rename or a removal changes the file's layout, so the cells are not enough to put it back.
+// ---- layer, frame and document settings: voxel.set_layer, set_frame, remove_layer, remove_frame, set_info. The restore of remove_layer and
+// remove_frame is the whole previous document ({doc}): a removal drops cells, so only the document puts them back. The restore of set_layer,
+// set_frame and set_info is LIGHT: the same command with the old values (an undo stack that holds one per click stays small).
+
+Json light_restore_result(Json out, const char* command, Json args, bool dryRun, bool changed) {
+    out["restore"] =
+        (dryRun || !changed) ? Json(nullptr) : Json::object({{"command", command}, {"args", std::move(args)}});
+    return out;
+}
 
 Json doc_restore_result(Json out, const std::string& path, const Json& before, bool dryRun, bool changed) {
     out["restore"] =
@@ -928,7 +935,8 @@ Json cmd_set_layer(const Json& a) {
     if (!present(a, "name") && !present(a, "visible"))
         bad("/name", "nothing to change: pass `name`, `visible` or both.",
             "E.g. {\"layer\": 0, \"name\": \"trunk\", \"visible\": false}.");
-    const Json before = voxel_doc_to_json(doc);
+    const Json oldName = doc.layers[at].name;
+    const bool oldVisible = doc.layers[at].visible;
     bool changed = false;
     if (present(a, "name")) {
         if (!a["name"].is_string() || a["name"].get<std::string>().empty())
@@ -951,14 +959,16 @@ Json cmd_set_layer(const Json& a) {
     }
     const bool write = !dryRun && changed;
     if (write) save_doc(path, doc);
-    return doc_restore_result(Json::object({{"path", path},
-                                            {"layer", at},
-                                            {"name", doc.layers[at].name},
-                                            {"visible", doc.layers[at].visible},
-                                            {"changed", changed ? 1 : 0},
-                                            {"written", write},
-                                            {"dryRun", dryRun}}),
-                              path, before, dryRun, changed);
+    return light_restore_result(
+        Json::object({{"path", path},
+                      {"layer", at},
+                      {"name", doc.layers[at].name},
+                      {"visible", doc.layers[at].visible},
+                      {"changed", changed ? 1 : 0},
+                      {"written", write},
+                      {"dryRun", dryRun}}),
+        "voxel.set_layer", Json::object({{"path", path}, {"layer", at}, {"name", oldName}, {"visible", oldVisible}}),
+        dryRun, changed);
 }
 
 Json cmd_set_frame(const Json& a) {
@@ -969,18 +979,19 @@ Json cmd_set_frame(const Json& a) {
     if (!present(a, "duration"))
         bad("/duration", "nothing to change: pass `duration`.", "E.g. {\"frame\": 0, \"duration\": 0.2} (seconds).");
     const float d = float(number_arg(a, "duration", 0.001, 3600, kVoxelDefaultDuration));
-    const Json before = voxel_doc_to_json(doc);
+    const float oldDuration = doc.frames[at].duration;
     const bool changed = doc.frames[at].duration != d;
     doc.frames[at].duration = d;
     const bool write = !dryRun && changed;
     if (write) save_doc(path, doc);
-    return doc_restore_result(Json::object({{"path", path},
-                                            {"frame", at},
-                                            {"duration", d},
-                                            {"changed", changed ? 1 : 0},
-                                            {"written", write},
-                                            {"dryRun", dryRun}}),
-                              path, before, dryRun, changed);
+    return light_restore_result(
+        Json::object({{"path", path},
+                      {"frame", at},
+                      {"duration", d},
+                      {"changed", changed ? 1 : 0},
+                      {"written", write},
+                      {"dryRun", dryRun}}),
+        "voxel.set_frame", Json::object({{"path", path}, {"frame", at}, {"duration", oldDuration}}), dryRun, changed);
 }
 
 // Removes layer or frame `index` (every grid of it), keeping at least one of each.
@@ -1023,7 +1034,8 @@ Json cmd_set_info(const Json& a) {
     if (!present(a, "voxelSize") && !present(a, "pivot"))
         bad("/voxelSize", "nothing to change: pass `voxelSize`, `pivot` or both.",
             "E.g. {\"voxelSize\": 0.05, \"pivot\": [8, 0, 8]}.");
-    const Json before = voxel_doc_to_json(doc);
+    const float oldSize = doc.voxelSize;
+    const Vec3 oldPivot = doc.pivot;
     bool changed = false;
     if (present(a, "voxelSize")) {
         const float v = float(number_arg(a, "voxelSize", 0.0001, 1000, kVoxelDefaultSize));
@@ -1051,13 +1063,17 @@ Json cmd_set_info(const Json& a) {
     }
     const bool write = !dryRun && changed;
     if (write) save_doc(path, doc);
-    return doc_restore_result(Json::object({{"path", path},
-                                            {"voxelSize", doc.voxelSize},
-                                            {"pivot", Json::array({doc.pivot.x, doc.pivot.y, doc.pivot.z})},
-                                            {"changed", changed ? 1 : 0},
-                                            {"written", write},
-                                            {"dryRun", dryRun}}),
-                              path, before, dryRun, changed);
+    return light_restore_result(
+        Json::object({{"path", path},
+                      {"voxelSize", doc.voxelSize},
+                      {"pivot", Json::array({doc.pivot.x, doc.pivot.y, doc.pivot.z})},
+                      {"changed", changed ? 1 : 0},
+                      {"written", write},
+                      {"dryRun", dryRun}}),
+        "voxel.set_info",
+        Json::object(
+            {{"path", path}, {"voxelSize", oldSize}, {"pivot", Json::array({oldPivot.x, oldPivot.y, oldPivot.z})}}),
+        dryRun, changed);
 }
 
 // voxel.resize: new sizeX/Y/Z for the document; every grid of every layer and frame is cut or padded, the cells kept on the side `anchor` names.
@@ -1469,8 +1485,8 @@ void register_voxel_commands(Engine& engine, Engine::Impl& I) {
         false, cmd_add_frame);
     add("voxel.set_layer", "Rename a layer of a voxel document or show or hide it.",
         "`layer` is an index or a name; `name` (unique, not empty) and `visible` are each optional but one is needed. "
-        "Result: {path, layer, name, visible, changed, written, dryRun, restore}; restore holds the whole previous "
-        "document ({doc}). "
+        "Result: {path, layer, name, visible, changed, written, dryRun, restore}; restore is a light one: "
+        "{command: \"voxel.set_layer\", args} with the previous name and visibility. "
         "Example: voxel.set_layer {\"path\":\"assets/voxels/tree.voxel.json\",\"layer\":\"leaves\",\"visible\":false}",
         schema_text(
             "\"path\",\"layer\"",
@@ -1480,7 +1496,7 @@ void register_voxel_commands(Engine& engine, Engine::Impl& I) {
     add("voxel.set_frame", "Change the duration of an animation frame of a voxel document.",
         "`frame` is the index, `duration` the seconds it shows (0.001 to 3600). Result: {path, frame, duration, "
         "changed, "
-        "written, dryRun, restore}; restore holds the whole previous document ({doc}). "
+        "written, dryRun, restore}; restore is {command: \"voxel.set_frame\", args} with the previous duration. "
         "Example: voxel.set_frame {\"path\":\"assets/voxels/tree.voxel.json\",\"frame\":1,\"duration\":0.2}",
         schema_text(
             "\"path\",\"frame\",\"duration\"",
@@ -1508,7 +1524,8 @@ void register_voxel_commands(Engine& engine, Engine::Impl& I) {
         "in cells "
         "[x, y, z] (numbers, not only whole). The cells do not move. One of them is needed. Result: {path, voxelSize, "
         "pivot, "
-        "changed, written, dryRun, restore}; restore holds the whole previous document ({doc}). "
+        "changed, written, dryRun, restore}; restore is {command: \"voxel.set_info\", args} with the previous "
+        "voxelSize and pivot. "
         "Example: voxel.set_info {\"path\":\"assets/voxels/tree.voxel.json\",\"voxelSize\":0.05,\"pivot\":[8,0,8]}",
         schema_text(
             "\"path\"",

@@ -335,6 +335,12 @@ Source read_model(const Spec& s, const std::string& projectDir) {
         const GltfEmbeddedImage& emb = gltf->embedded[e];
         auto img = decode_image(emb.bytes.data(), emb.bytes.size(), limits);
         if (!img.ok()) {
+            // Only a picture some submesh would have used is worth a warning (voxel.from_model's rule): a material no submesh
+            // draws with, or one that has a texture file of its own, loses nothing.
+            bool used = false;
+            for (std::size_t m = 0; m < mesh.submeshes.size() && m < gltf->submeshMaterial.size(); ++m)
+                if (gltf->submeshMaterial[m] == emb.material && mesh.submeshes[m].material.texture.empty()) used = true;
+            if (!used) continue;
             out.warnings.push_back("The texture embedded in the model (image " + std::to_string(e) +
                                    ") was not decoded (" + img.error().message +
                                    "); the cells that use it take the material's base colour.");
