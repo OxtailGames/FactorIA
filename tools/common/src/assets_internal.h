@@ -5,6 +5,7 @@
 //   assets_import.cpp    the command assets.import: where a file goes, what is recorded, the plain copy of the formats
 //                        the engine reads as they are
 //   assets_aseprite.cpp  Aseprite -> sprite sheet PNG with clips          assets_obj.cpp  OBJ (+ MTL) -> glTF
+//   assets_vox.cpp       MagicaVoxel .vox -> a voxel document
 //   assets_sheet.cpp     the command assets.slice_sheet                   assets_fbx.cpp  FBX -> glb through a converter
 //   assets_video.cpp     mp4/mov/webm... -> MPEG-1 .mpg through ffmpeg
 #pragma once
@@ -71,6 +72,10 @@ struct ImportRequest {
 Result<ImportOutput> import_aseprite(const ImportRequest& request);
 // import_aseprite on the bytes of the file (request.source only names it in errors): what the fuzz target `aseprite` calls.
 Result<ImportOutput> import_aseprite_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
+// A MagicaVoxel .vox file -> a voxel document `request.dest` (<name>.voxel.json; assets_vox.cpp, docs/assets/ASSETS_IMPORT.md, "MagicaVoxel").
+Result<ImportOutput> import_vox(const ImportRequest& request);
+// import_vox on the bytes of the file (request.source only names it in errors): what the fuzz target `vox` calls.
+Result<ImportOutput> import_vox_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
 // An animated GIF -> one PNG sprite sheet with a clip (assets_gif.cpp, docs/assets/ASSETS_IMPORT.md, "GIF").
 Result<ImportOutput> import_gif(const ImportRequest& request);
 // What assets.import does, for the commands that are an importer of one format (assets.import_gif): `a` has assets.import's keys.
@@ -185,6 +190,8 @@ void register_model_commands(
 void register_building_commands(
     CommandRegistry& registry,
     const std::string& projectDir);  // building.generate (assets_building.cpp, docs/modeling/MODELING_SHAPES.md)
+void register_voxel_bake_commands(CommandRegistry& registry,
+                                  const std::string& projectDir);  // voxel.bake (voxel_bake.cpp, docs/MODELING.md)
 void register_rock_commands(
     CommandRegistry& registry,
     const std::string& projectDir);  // rock.create_set (assets_rock.cpp, docs/modeling/MODELING_SHAPES.md)
@@ -541,6 +548,10 @@ void check_vfx_documents(const std::string& projectDir, std::vector<ValidationIs
 // error (file, JSON pointer, fix), so is a sound, music or font file it names that is not in the project; the parser's warnings are warnings.
 void check_timeline_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
                               std::vector<ValidationIssue>& warnings);
+// project.validate: every *.voxel.json anywhere in the project (same folders as the timelines) that does not load is an error (file,
+// JSON pointer, fix; docs/modeling/MODELING_VOXELS.md). The scene side (a VoxelVolume whose document is missing) is validate.cpp's.
+void check_voxel_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
+                           std::vector<ValidationIssue>& warnings);
 // project.validate: every *.rewrite.json anywhere in the project (same folders as the timelines): a document that does not parse is an error
 // (file, JSON pointer, fix); the parser's warnings and the rules that can never match are warnings. The names of the Tilemaps' rules.values
 // in scenes and prefabs, except the names a document defines in its own "values" (`projectValues`, `projectNumbers`) count as known names: tilemap.rewrite takes them from the Tilemap it runs on.

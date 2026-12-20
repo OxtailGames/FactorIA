@@ -49,7 +49,7 @@ constexpr CategoryPurpose kPurposes[] = {
     {"render", "Procedural meshes: create, inspect and free them."},
     {"review", "Review sheets: the choices a person makes by number, listed and recorded."},
     {"scene", "Edit the running world: entities, components, parents, prefabs, tilemaps, skins, scene load and "
-              "background loads."},
+              "background loads; voxel documents `voxel.*`, docs/modeling/MODELING_VOXELS.md."},
     {"screen", "Pretend device screen features (safe area, notch)."},
     {"script", "Scripts: evaluate JavaScript, reload modules, list errors, trace."},
     {"setup", "Check what an export needs on this computer (`setup_install` is the user's call: an AI is refused, tell "

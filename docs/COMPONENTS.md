@@ -4460,7 +4460,7 @@ Calls the provider that ai.json assigns to "voice" (assets.voice) to speak `text
 
 Since 0.1.6.
 
-Bring a file made elsewhere (Aseprite, PSD, OBJ, FBX, PNG, WAV, glTF, MP4...) into the project's assets/ folder and record where it came from.
+Bring a file made elsewhere (Aseprite, PSD, MagicaVoxel, OBJ, FBX, PNG, WAV, glTF, MP4...) into the project's assets/ folder and record where it came from.
 
 Capabilities: read, writeProject, process
 
@@ -4472,6 +4472,7 @@ Example: {"source":"C:/art/hero.aseprite","license":"CC0","author":"Ana"}.
 
 - .gif: an animated GIF becomes ONE PNG sprite sheet with a `sheet` entry and one clip (its frames in a grid, the frame delays kept as repeated frames or as the average speed; `name` names the clip, `timing` "exact" or "average"; assets.import_gif is the same importer; assets.export_gif goes the other way).
 - .aseprite .ase: becomes an image document (<name>.image.json, one PNG per layer and changing cel in <name>.layers/) and the sprite sheet is baked from it: layers (hidden ones kept hidden; groups are flattened, their visibility and opacity kept), cels (a cel the file links to an earlier frame is a `link`), frame durations, tags (name, range, direction, repeat count) and blend modes. An indexed file stays an INDEXED document with its palette when the colors fit (opaque, at most 81); otherwise the layers are pixels layers and the result says why. Tags become the clips of the baked sheet's `sheet` entry (frames in a grid, `columns` per row, default ceil(sqrt(cells)); a reverse, ping-pong or repeated tag gets extra cells so it plays that way), so a SpriteAnimator plays a tag by clip name. A file with one frame and no tags bakes a plain PNG. Edit the result with image.* (image.pixel, image.draw, image.edit and image.paint take a `frame`; image.frame.* and image.tag.* change the animation). Not kept: tilemap layers, reference layers, cel z-indexes, the blend mode of a group and the 'divide' blend mode (the result warns). Pass flat: true for the old result: ONE PNG sprite sheet and the `sheet` entry of assets.json (columns, rows, frameWidth, frameHeight, frames and a clip per tag, fps from the frame durations), no document and no layers; hidden layers are left out, blend modes other than normal are drawn as normal and ping-pong or reverse tags become forward clips (the result says so). The result lists the Sprite and SpriteAnimator settings that play the sheet.
+- .vox: a MagicaVoxel model becomes a voxel document (<name>.voxel.json): the palette (the file's, or MagicaVoxel's default), the models placed by the scene's transforms (all 48 turns and mirrors of the `_r` byte) in one grid, layers (hidden ones stay hidden), animation keyframes as frames and the materials' metal, rough and emit. MagicaVoxel's Z-up becomes the engine's Y-up without mirroring; hidden objects are left out and the result warns. Versions 150 and 200 are read.
 - .psd: the layers become an image document (<name>.image.json, one PNG per layer in <name>.layers/; names, opacity, visibility, blend modes, clipping, groups and layer masks are kept) and the PNG is baked from it; a file whose layers cannot be read imports its merged image as a PNG with a warning.
 - .obj (with its .mtl and textures): becomes a .gltf with an embedded buffer and the textures next to it; polygons are triangulated, objects/groups/materials become separate meshes, missing normals give flat shading, and the result has the bounds so you can scale it.
 - .fbx: converted to .glb by FBX2glTF ($FACTORIA_FBX2GLTF or PATH) or by Blender (PATH or its install folder). With neither installed the error says where to get them.
@@ -4486,7 +4487,7 @@ Files land in assets/ (models in assets/models/, sounds in assets/audio/, fonts 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `source` | string | yes | The file to import: an absolute path on this machine, or a path relative to the project folder. Not a URL: download it first. Path the command reads. |
-| `path` | string | no | Where it lands, under assets/ (a path ending in / is a folder). Default: assets/<name>.<ext>, or assets/models/, assets/audio/, assets/fonts/, assets/video/, assets/luts/ or assets/lights/ for those kinds. The extension is the importer's output (.png for Aseprite and PSD, .gltf for OBJ, .glb for FBX, .mpg for a video). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `path` | string | no | Where it lands, under assets/ (a path ending in / is a folder). Default: assets/<name>.<ext>, or assets/models/, assets/audio/, assets/fonts/, assets/video/, assets/luts/ or assets/lights/ for those kinds. The extension is the importer's output (.png for Aseprite and PSD, .gltf for OBJ, .glb for FBX, .mpg for a video, .voxel.json for MagicaVoxel). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `license` | string | no | License or terms of the file, e.g. "CC0", "CC-BY 4.0", "bought from itch.io, single project". Recorded in assets.json. |
 | `author` | string | no | Who made it. Recorded in assets.json for the credits. |
 | `sourceUrl` | string | no | Where the file came from (a page URL). Recorded as the provenance source instead of the local path. |
@@ -11169,7 +11170,7 @@ Capabilities: read
 
 Reads the project (scenes, prefabs, scripts, factoria.json, assets.json, materials, timelines, songs, dialogues, locale tables) and answers from the references between files. Give ONE of: `path` (a file: returns {uses, usedBy}, each entry with the other file, its kind and the JSON pointer or script line), `unused` (assets nothing reaches), `rename` {from, to} (every reference that would point nowhere), `delete` (a file or folder: what breaks). With none, returns the totals and the references that match a file only in another case. Changes nothing. Example: {"path":"assets/hero.png"}
 
-Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "rewrite", "table", "song", "material", "string"...); the tables a data table's `row` columns point at ("table"); the files a .gltf names in its buffers and images ("buffer", "image"), the voice recordings ("voice") and the scripts ("call") a .dialogue file uses, the `mtllib` of an .obj ("mtllib") and the `map_*` textures of an .mtl ("map"). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
+Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "rewrite", "table", "song", "material", "string"...); the `document` of a VoxelVolume ("voxel"); the tables a data table's `row` columns point at ("table"); the files a .gltf names in its buffers and images ("buffer", "image"), the voice recordings ("voice") and the scripts ("call") a .dialogue file uses, the `mtllib` of an .obj ("mtllib") and the `map_*` textures of an .mtl ("map"). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
 `unused` roots: factoria.json and what it names, every script (*.js), everything under store/, and every *.worldmap.json (so the pictures and biomes it names are used). A candidate is an asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, rewrite rules, table, song, dialogue or locale table outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a script loads by a name it builds at run time look unused: check the list before deleting.
 `rename` / `delete` take a file or a folder. They return `breaks` (file, pointer or line, kind), and for rename `fixes` (references to a file that is missing today and would work after the rename) and `toExists`. A rename of a script (or of a folder with scripts) also lists, with kind "outgoing", the script's own relative imports and "./x" literals that the move to another folder stops resolving (`names` is the file they reached). No command moves a file and updates its references: after moving or copying the file (fs.write, fs.delete) edit each reference listed (scene.set_component, fs.edit) and run project.validate. Lists are cut at 200 entries (`total` says how many).
 
@@ -15912,6 +15913,35 @@ Capabilities: read, state
 | `visible` | boolean | no | Whether the layer shows. Default true. |
 | `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
 
+## assets
+
+### `voxel.bake` (modifies state)
+
+Not released yet (on main after 0.71.0).
+
+Build a voxel document (*.voxel.json) into a .glb model with a palette picture, LOD files and a collider hint.
+
+Capabilities: read, writeProject
+
+Meshes one frame of the document and writes, next to it: <name>.glb (one submesh per distinct palette material), <name>.palette.png (16 x 16 pixels, palette entry i at pixel (i % 16, i / 16), pixel 0 transparent; the .glb's uvs point at the centres of its pixels, so use nearest or linear filtering) and, with `lods` > 0, <name>.lod1.glb ... (each level halves the resolution of the one before). The model's origin is the document's `pivot` cell, scaled by the voxel size (`voxelSize` overrides the document's), the same rule a VoxelVolume uses. By default the visible layers are baked, as a blocky mesh with merged faces and ambient occlusion in the vertex colours; `smooth` makes marching cubes instead (no occlusion, features thinner than two cells can disappear). The same document and options give the same bytes. Options, outputs and the recipe: docs/MODELING.md, command table (voxel.bake).
+
+assets.json records provenance and the recipe (with every option), so assets.regenerate and project.validate know when the files are stale, and `factoria export` bakes stale documents first with the options of their last bake. A file that nothing baked is never replaced unless overwrite is true. The result has the triangle counts and bounds, `meshRenderer` ({mesh, lods: [{mesh, distance}]}) to copy into a MeshRenderer, and `collider`: the greedy box cover of the cells (boxCount, boxes: [{min, size}] in model units, at most 256 listed) and a suggested box Collider3D around the model. Emissive light of a palette entry is not baked. Example: {"path":"assets/voxels/tree.voxel.json","lods":2}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document to bake (project-relative, under assets/, ending in .voxel.json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `frame` | integer | no | The frame to bake, 0 to the last frame of the document (default 0). |
+| `layers` | array | no | Layers to bake, by name or index; later layers win where they have a cell. Default: the visible layers. |
+| `smooth` | boolean | no | Marching cubes instead of the blocky mesh (default false). |
+| `smoothing` | integer | no | With `smooth`: passes of the 3 x 3 x 3 average, 0 to 2 (default 1). |
+| `ambientOcclusion` | boolean | no | Blocky only: bake ambient occlusion into the vertex colours (default true; true with `smooth` is an error). |
+| `lods` | integer | no | LOD files besides the full mesh, 0 to 7 (default 0): each halves the resolution of the one before. |
+| `voxelSize` | number | no | World units per cell, 0.0001 to 1000 (default: the document's voxelSize). |
+| `dryRun` | boolean | no | Mesh everything and report the counts, bounds and files, but write nothing. |
+| `overwrite` | boolean | no | Replace a file at an output that no voxel bake made. |
+
+## scene
+
 ### `voxel.boolean` (modifies state)
 
 Not released yet (on main after 0.71.0).
@@ -15975,7 +16005,7 @@ Write a new voxel document (*.voxel.json): an empty grid, one layer and one fram
 
 Capabilities: read, state
 
-Creates the model file the voxel commands edit (docs/MODELING_VOXELS.md): `size` cells x, y, z (each 1 to 1024, at most 16777216 in all; +Y is up), `voxelSize` world units per cell (default 0.1), `pivot` in cells (default the middle of the base) and an optional `palette` of colours for the indices 1, 2, ... It refuses to replace a file unless `overwrite` is true. Result: {path, size, changed, written, dryRun, restore}; restore deletes the new file or puts the replaced document back. Example: voxel.create {"path":"assets/voxels/tree.voxel.json","size":[16,24,16],"palette":["#5d4037","#2e7d32"]}
+Creates the model file the voxel commands edit (docs/modeling/MODELING_VOXELS.md): `size` cells x, y, z (each 1 to 1024, at most 16777216 in all; +Y is up), `voxelSize` world units per cell (default 0.1), `pivot` in cells (default the middle of the base) and an optional `palette` of colours for the indices 1, 2, ... It refuses to replace a file unless `overwrite` is true. Result: {path, size, changed, written, dryRun, restore}; restore deletes the new file or puts the replaced document back. Example: voxel.create {"path":"assets/voxels/tree.voxel.json","size":[16,24,16],"palette":["#5d4037","#2e7d32"]}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -16143,6 +16173,23 @@ Every cell of the layer and frame holding `from` gets `to`. Result: {path, layer
 | `to` | integer | yes | The palette index to write; 0 removes the cells. |
 | `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
 | `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+### `voxel.resize` (modifies state)
+
+Not released yet (on main after 0.71.0).
+
+Change the size of a voxel document: cut or pad every layer and frame, keeping the cells on a side.
+
+Capabilities: read, state
+
+`size` is the new [x, y, z] in cells (each 1 to 1024, at most 16777216 in all; the whole document at most 67108864 cells). `anchor` says which side keeps its cells: "min" (default; the cells stay at the low end, the new space is added or cut at the high end), "center" or "max", for all three axes or per axis {"y":"max"}. A cell that falls outside the new grid is dropped (counted in droppedCells). The pivot moves by the same shift as the cells, so the model keeps its place around its origin. Applies to every layer and frame. Result: {path, oldSize, size, shift, changed (1, or 0 when the size is the same), droppedCells, written, dryRun, restore}; restore holds the whole previous document ({doc}). Example: voxel.resize {"path":"assets/voxels/tree.voxel.json","size":[16,32,16],"anchor":{"y":"min","x":"center","z":"center"}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `size` | array | yes | The new size in cells [x, y, z]. Each 1 to 1024 and at most 16777216 cells in all. |
+| `anchor` | any | no | Which side keeps its cells: "min" (default), "center" or "max", for all axes, or an object {"x":..., "y":..., "z":...} with the axes to change from min. |
 | `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
 
 ### `voxel.restore` (modifies state)
