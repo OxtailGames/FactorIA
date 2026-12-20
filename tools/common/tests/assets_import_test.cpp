@@ -1258,14 +1258,14 @@ VoxelDoc turned_vox(int sx, int sy, int sz, const std::vector<std::array<int, 4>
     return vox_doc(vox_file(200, body));
 }
 
-TEST_CASE("vox: the _r byte is the matrix's rows, applied to the box of each voxel (cells worked out by hand)") {
+TEST_CASE("vox: the _r byte is the matrix's rows; a model turns about its centre (cells worked out by hand)") {
     // The format text's own example, R = [0 1 0; 0 0 -1; -1 0 0], is the byte (1 << 0) | (2 << 2) | (1 << 5) | (1 << 6) = 105.
-    // A vector is the column R * v: (x, y, z) -> (y, -z, -x). The model is 3 x 2 x 4 and turns about the grid line
-    // floor(size / 2) = (1, 1, 2); a voxel p is the box [p - pivot, p - pivot + 1], so with m = p - pivot the turned box starts
-    // at the cell (m.y, -m.z - 1, -m.x - 1). With the transpose, (x, y, z) -> (-z, x, -y), the cells would be elsewhere.
-    //   A (0,0,0): m (-1,-1,-2) -> (-1, 1, 0)    B (2,0,0): m (1,-1,-2) -> (-1, 1, -2)
-    //   C (0,1,0): m (-1,0,-2)  -> (0, 1, 0)     D (0,0,3): m (-1,-1,1) -> (-1, -2, 0)
-    // The bounds are x -1..0, y -2..1, z -2..0, and an engine cell is (x - minX, z - minZ, maxY - y).
+    // A vector is the column R * v: (x, y, z) -> (y, -z, -x). The model is 3 x 2 x 4, so the turned one is 2 wide in x (it took
+    // y), 4 in y (z) and 3 in z (x). With v = 2p - (size - 1) and the turned size n, a cell is (w + n - 1) / 2 - floor(n / 2):
+    //   A (0,0,0): v (-2,-1,-3), w (-1, 3, 2)  -> (-1, 1, 1)    B (2,0,0): v (2,-1,-3), w (-1, 3, -2) -> (-1, 1, -1)
+    //   C (0,1,0): v (-2,1,-3),  w (1, 3, 2)   -> (0, 1, 1)     D (0,0,3): v (-2,-1,3), w (-1, -3, 2) -> (-1, -2, 1)
+    // The bounds are x -1..0, y -2..1, z -1..1, and an engine cell is (x - minX, z - minZ, maxY - y).
+    // With the transpose, (x, y, z) -> (-z, x, -y), the cells would be elsewhere.
     const VoxelDoc doc = turned_vox(3, 2, 4, {{0, 0, 0, 1}, {2, 0, 0, 2}, {0, 1, 0, 3}, {0, 0, 3, 4}}, "105");
     CHECK(doc.size == VoxelCoord{2, 3, 4});
     const VoxelGrid& g = doc.grid(0, 0);
@@ -1275,25 +1275,62 @@ TEST_CASE("vox: the _r byte is the matrix's rows, applied to the box of each vox
     CHECK(g.get(1, 2, 0) == 3);
     CHECK(g.get(0, 2, 3) == 4);
     CHECK(doc.pivot.x == 1.0f);
-    CHECK(doc.pivot.y == 2.0f);
+    CHECK(doc.pivot.y == 1.0f);
     CHECK(doc.pivot.z == 2.0f);
 }
 
-TEST_CASE("vox: a mirror (determinant -1) and a half turn of an even model move the boxes, not the cell numbers") {
-    // Mirror of x, the byte 4 * 1 | 16 = 20: the 3 wide model (pivot line 1) has its boxes x [-1,0], [0,1], [1,2] relative to
-    // the line mirrored to [0,1], [-1,0], [-2,-1]: the voxels 0 and 2 land in the cells 0 and -2, and the model fills -2..0.
-    const VoxelDoc mirrored = turned_vox(3, 1, 1, {{0, 0, 0, 1}, {2, 0, 0, 2}}, "20");
+TEST_CASE("vox: an odd model turned in place stays on its centre cell, for a mirror and for a quarter turn") {
+    // Mirror of x (the byte 4 * 1 | 16 = 20) of a model 3 wide: its cells -1, 0, 1 about `_t` swap their places and stay at
+    // -1..1 (the cell floor(3 / 2) = 1 of the model is its centre): v = -2, 0, 2 -> w = 2, 0, -2 -> cells 1, 0, -1.
+    const VoxelDoc mirrored = turned_vox(3, 1, 1, {{0, 0, 0, 1}, {1, 0, 0, 3}, {2, 0, 0, 2}}, "20");
     CHECK(mirrored.size == VoxelCoord{3, 1, 1});
-    CHECK(mirrored.grid(0, 0).filled() == 2);
+    CHECK(mirrored.grid(0, 0).filled() == 3);
     CHECK(mirrored.grid(0, 0).get(2, 0, 0) == 1);
+    CHECK(mirrored.grid(0, 0).get(1, 0, 0) == 3);
     CHECK(mirrored.grid(0, 0).get(0, 0, 0) == 2);
-    // A half turn about z (the byte 4 | 16 | 32 = 52) of a model 2 wide (pivot line 1): its boxes x [-1,0] and [0,1] swap and the
-    // model keeps its footprint; with the cell numbers turned the two voxels would land in the same cell.
+    CHECK(mirrored.pivot.x == 1.0f);  // the origin of the file is the middle cell
+    // A model 3 x 3 x 3 turned by 105 (v = 2p - 2 = 2 (p - 1), w = R v): M * (p - 1), cells -1..1 on every axis; its centre voxel
+    // (1,1,1) stays at the origin, the others: A (0,0,0): m (-1,-1,-1) -> (-1, 1, 1);  B (2,1,1): m (1,0,0) -> (0, 0, -1);
+    // C (0,2,1): m (-1,1,0) -> (1, 0, 1). An engine cell is (x + 1, z + 1, 1 - y).
+    const VoxelDoc quarter = turned_vox(3, 3, 3, {{1, 1, 1, 9}, {0, 0, 0, 1}, {2, 1, 1, 2}, {0, 2, 1, 3}}, "105");
+    CHECK(quarter.size == VoxelCoord{3, 3, 3});
+    const VoxelGrid& g = quarter.grid(0, 0);
+    CHECK(g.filled() == 4);
+    CHECK(g.get(1, 1, 1) == 9);
+    CHECK(g.get(0, 2, 0) == 1);
+    CHECK(g.get(1, 0, 1) == 2);
+    CHECK(g.get(2, 2, 1) == 3);
+    CHECK(quarter.pivot.x == 1.0f);
+    CHECK(quarter.pivot.y == 1.0f);
+    CHECK(quarter.pivot.z == 2.0f);
+}
+
+TEST_CASE("vox: an even model turned about its centre is a bijection onto the cells it covers") {
+    // A half turn about z (the byte 4 | 16 | 32 = 52) of a model 2 wide: v = -1, 1 -> w = 1, -1 -> cells (w - 1) / 2 = 0, -1,
+    // so the two columns swap places inside the same two cells, x -1..0.
     const VoxelDoc half = turned_vox(2, 1, 1, {{0, 0, 0, 1}, {1, 0, 0, 2}}, "52");
     CHECK(half.size == VoxelCoord{2, 1, 1});
     CHECK(half.grid(0, 0).filled() == 2);
     CHECK(half.grid(0, 0).get(1, 0, 0) == 1);
     CHECK(half.grid(0, 0).get(0, 0, 0) == 2);
+    // A block that is full keeps every voxel under every kind of turn: the 105 above, a mirror, a half turn, for even, odd and
+    // mixed sizes (the turned block is as big as the block, its sides permuted).
+    struct Block {
+        int sx, sy, sz;
+        const char* r;
+        VoxelCoord size;  // engine: (width, height, depth) = (x span, z span, y span) of the turned block
+    };
+    for (const Block& b :
+         {Block{4, 2, 6, "105", {2, 4, 6}}, Block{2, 2, 2, "20", {2, 2, 2}}, Block{3, 2, 4, "105", {2, 3, 4}},
+          Block{4, 3, 2, "52", {4, 2, 3}}, Block{3, 3, 3, "105", {3, 3, 3}}}) {
+        std::vector<std::array<int, 4>> all;
+        for (int z = 0; z < b.sz; ++z)
+            for (int y = 0; y < b.sy; ++y)
+                for (int x = 0; x < b.sx; ++x) all.push_back({x, y, z, 1 + (x + 3 * y + 7 * z) % 200});
+        const VoxelDoc doc = turned_vox(b.sx, b.sy, b.sz, all, b.r);
+        CHECK(doc.size == b.size);
+        CHECK(doc.grid(0, 0).filled() == b.sx * b.sy * b.sz);
+    }
 }
 
 TEST_CASE("vox: the IMAP chunk keeps every colour and warns about the voxel it has no slot for") {
@@ -1350,6 +1387,12 @@ TEST_CASE(
     Bytes bad = vmodel(1, 1, 1, {{0, 0, 0, 1}});
     bad.add(vtrn(0, 1, 0, {{{"_r", "4abc"}}})).add(vshp(1, {0}));
     CHECK(contains(vox_error(vox_file(200, bad)), "rotation"));
+    // A keyframe number that is not a whole number up to 2^32 - 1 is refused the same way on every platform.
+    for (const char* frame : {"4294967296", "-1", "3x", ""}) {
+        Bytes keys = vmodel(1, 1, 1, {{0, 0, 0, 1}});
+        keys.add(vtrn(0, 1, 0, {{{"_f", frame}}})).add(vshp(1, {0}));
+        CHECK(contains(vox_error(vox_file(200, keys)), "keyframe"));
+    }
 
     Bytes high = vmodel(1, 1, 1, {{0, 0, 0, 1}});
     high.add(vtrn(0, 1, 0x7fffffff, {{}})).add(vshp(1, {0}));

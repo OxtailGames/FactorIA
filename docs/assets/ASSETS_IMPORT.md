@@ -319,8 +319,11 @@ with `"document": "assets/<name>.voxel.json"`; the document's `pivot` is MagicaV
   the result warns with their number.
 - **Materials.** A MATL chunk becomes the `metalness`, `roughness` and `emissive` of its palette entry (`_metal`, `_rough`, and
   `_emit` for an emissive type, each clamped to 0..1). Glass, density and the other properties are left out without a warning.
-- **Placement.** Each model turns about the grid line `floor(size / 2)` of every axis, and a voxel is the box of one cell: a
-  half turn of a model 2 cells wide swaps its two columns, a mirror moves the model by its width. The scene's transform nodes
+- **Placement.** Each model turns about its true centre and its cell `floor(size / 2)` sits at the node's `_t`: a model with
+  an odd size turned in place (a mirror, a quarter turn) stays on its cells, and one with an even size swaps its cells inside the
+  same footprint (a half turn of a model 2 cells wide swaps its two columns). This follows the format text and the code of
+  the readers that are published; it has NOT been checked against files saved by MagicaVoxel itself, so a model with an
+  even size that is turned may sit one cell away from where MagicaVoxel shows it. The scene's transform nodes
   (nTRN) give each model a position (`_t`) and an orientation (`_r`: all 24 rotations and the 24 mirrors; the byte lists the
   rows of the matrix, applied to a column vector), multiplied down the groups. All models share ONE grid,
   as big as their boxes together; where two overlap the later one wins. A file with several models and no scene graph puts them

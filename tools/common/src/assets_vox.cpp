@@ -1,6 +1,6 @@
-// MagicaVoxel (.vox, versions 150 and 200) -> a voxel document (<name>.voxel.json, engine/scene/include/fa/scene/voxel_doc.h).
-// MagicaVoxel .vox format (with its scene graph extension). Everything in the file is read from a byte vector and every size and count is checked BEFORE the memory it asks
-// for is allocated, because the file comes from anyone (fuzz target `vox`).
+// MagicaVoxel .vox format (versions 150 and 200, with its scene graph extension) -> a voxel document (<name>.voxel.json,
+// engine/scene/include/fa/scene/voxel_doc.h). Everything in the file is read from a byte vector, and every size and count is
+// checked BEFORE the memory it asks for is allocated, because the file comes from anyone (fuzz target `vox`).
 //
 // WHAT IS READ. MAIN holds the chunks SIZE + XYZI (one model each, in order), RGBA (the palette), IMAP (the order MagicaVoxel
 // shows the palette in), MATL (materials), LAYR (layers) and the scene graph nTRN (transform), nGRP (group) and nSHP (shape).
@@ -10,15 +10,19 @@
 // viewer. A voxel at MagicaVoxel (x, y, z) becomes the engine cell (x, z, maxY - y): the up axis moves from z to y and the depth
 // axis is flipped, so the model keeps its handedness (it is turned, never mirrored) and its front still faces the viewer.
 //
-// PLACEMENT. A model of size (sx, sy, sz) turns about the grid line floor(size / 2) of each axis, and a voxel is the box
-// [p, p + 1]: the centre of voxel p, p + 1/2 - floor(size / 2), becomes M * (p + 1/2 - floor(size / 2)) + t, and the cell is the
-// one that contains it. M is the 3 x 3 matrix of the `_r` byte of its nTRN nodes (the 24 rotations and the 24 mirrors; the
-// byte lists the matrix's ROWS and a vector is the column M * v) and t their `_t`, the nodes of the path from the root
-// multiplied together. The even and the odd sizes are the same formula; a turn that negates an axis moves the box by the
-// size it has, never the cell index alone. The document is one grid at the bounds of
-// all the placed models (their boxes, not only their filled cells); its `pivot` is MagicaVoxel's origin in cells.
+// PLACEMENT. A model of size (sx, sy, sz) is turned about its true centre: with the doubled coordinates v = 2p - (size - 1) of
+// a voxel p (whole numbers, 0 at the centre) the turned voxel is w = M * v, M being the 3 x 3 matrix of the `_r` byte of its nTRN
+// nodes (the 24 rotations and the 24 mirrors; the byte lists the matrix's ROWS and a vector is the column M * v). The turned model
+// is a model like any other, whose size along each axis is the size of the axis it took, and like any other model its cell
+// floor(size / 2) sits at `_t`: the cell is (w + size' - 1) / 2 - floor(size' / 2) + t. For an odd size that is M * (p - (size -
+// 1) / 2) + t (a model turned in place stays put); for an even size it is the box of the voxel that turns about the grid line
+// between its two middle cells. The nodes of the path from the root are multiplied together.
+// The document is one grid at the bounds of all the placed models (their boxes, not only their filled cells); its `pivot` is
+// MagicaVoxel's origin in cells. The placement is checked against the format text and the readers that are published, not
+// against files saved by MagicaVoxel itself.
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -147,6 +151,17 @@ const std::string* dict_get(const Dict& d, const char* key) {
     for (const auto& [k, v] : d)
         if (k == key) return &v;
     return nullptr;
+}
+
+// Reads a keyframe number: digits only, 0 to 2^32 - 1 (the same on every platform, whatever the size of a `long`).
+bool parse_frame_number(const std::string& s, std::uint32_t& out) {
+    if (s.empty() || s[0] < '0' || s[0] > '9') return false;
+    errno = 0;
+    char* end = nullptr;
+    const unsigned long long v = std::strtoull(s.c_str(), &end, 10);
+    if (errno == ERANGE || *end != 0 || v > std::numeric_limits<std::uint32_t>::max()) return false;
+    out = std::uint32_t(v);
+    return true;
 }
 
 // Reads "x y z" (three integers inside the 32 bit range).
@@ -281,6 +296,13 @@ const char* kResave =
 
 Result<Parsed> parse(const std::vector<std::uint8_t>& b, const std::string& file, const ImportLimits& limits) {
     auto fail = [&](const std::string& what, const std::string& hint) { return make_error(file + ": " + what, hint); };
+    auto bad_frame = [&](const std::string& id, std::size_t at, std::uint32_t nid, const std::string& text) {
+        return make_error(
+            std::format("{}: the {} chunk at byte {} (node {}) has the keyframe \"{}\", which is not a whole "
+                        "number from 0 to {}.",
+                        file, id, at, nid, text, std::numeric_limits<std::uint32_t>::max()),
+            kResave);
+    };
     auto chunk_fail = [&](const std::string& id, std::size_t at, const std::string& what, const std::string& hint) {
         return make_error(std::format("{}: the {} chunk at byte {} {}.", file, id, at, what), hint);
     };
@@ -479,8 +501,8 @@ Result<Parsed> parse(const std::vector<std::uint8_t>& b, const std::string& file
                     if (!c.dict(fd)) return short_data();
                     TrnFrame t;
                     std::uint32_t f = 0;
-                    if (const std::string* fs = dict_get(fd, "_f"))
-                        f = std::uint32_t(std::strtoul(fs->c_str(), nullptr, 10));
+                    if (const std::string* fs = dict_get(fd, "_f"); fs && !parse_frame_number(*fs, f))
+                        return bad_frame(id, pos, nid, *fs);
                     if (auto e = transform(fd, "_r", "_t", f, t)) return *e;
                     node.frames.push_back(t);
                 }
@@ -498,8 +520,8 @@ Result<Parsed> parse(const std::vector<std::uint8_t>& b, const std::string& file
                     Dict fd;
                     if (!c.dict(fd)) return short_data();
                     std::uint32_t f = 0;
-                    if (const std::string* fs = dict_get(fd, "_f"))
-                        f = std::uint32_t(std::strtoul(fs->c_str(), nullptr, 10));
+                    if (const std::string* fs = dict_get(fd, "_f"); fs && !parse_frame_number(*fs, f))
+                        return bad_frame(id, pos, nid, *fs);
                     node.shapes.emplace_back(f, model);
                 }
             }
@@ -623,12 +645,22 @@ struct Walk {
     }
 };
 
-// The cell of a voxel: its box [p, p + 1] turned about the grid line `half` of the model and moved by the placement. Doubled
-// coordinates keep the half cells exact, and the shift rounds down.
-Vec place_cell(const Placement& pl, const Vec& p, const Vec& half) {
-    const Vec v{2 * (p[0] - half[0]) + 1, 2 * (p[1] - half[1]) + 1, 2 * (p[2] - half[2]) + 1};
-    const Vec w = mat_apply(pl.m, v);
-    return {(w[0] >> 1) + pl.t[0], (w[1] >> 1) + pl.t[1], (w[2] >> 1) + pl.t[2]};
+// The cell of voxel `p` of a model of size `size` once it is placed (the PLACEMENT note at the top). Output axis j takes the
+// input axis k of the one non-zero entry of row j of M, so the turned model is size[k] cells wide there; w + size[k] - 1 is even
+// (w has the parity of size[k] - 1) and not negative, so the division is exact.
+Vec place_cell(const Placement& pl, const Vec& p, const Vec& size) {
+    Vec cell{};
+    for (std::size_t j = 0; j < 3; ++j) {
+        std::int64_t w = 0, wide = 1;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const std::int64_t entry = pl.m.m[j][k];
+            if (entry == 0) continue;
+            w = entry * (2 * p[k] - (size[k] - 1));
+            wide = size[k];
+        }
+        cell[j] = (w + wide - 1) / 2 - wide / 2 + pl.t[j];
+    }
+    return cell;
 }
 
 std::string cell_count(std::uint64_t n) { return std::to_string(n); }
@@ -712,11 +744,11 @@ Result<ImportOutput> build(const Parsed& p, const std::vector<std::uint8_t>& b, 
             work += md.count;
             usedModels.insert(pl.model);
             usedLayers.insert(pl.layer);
-            const Vec half{md.sx / 2, md.sy / 2, md.sz / 2};
+            const Vec size{md.sx, md.sy, md.sz};
             for (int corner = 0; corner < 8; ++corner) {
                 const Vec w = place_cell(
                     pl, Vec{(corner & 1) ? md.sx - 1 : 0, (corner & 2) ? md.sy - 1 : 0, (corner & 4) ? md.sz - 1 : 0},
-                    half);
+                    size);
                 for (std::size_t i = 0; i < 3; ++i) {
                     lo[i] = std::min(lo[i], w[i]);
                     hi[i] = std::max(hi[i], w[i]);
@@ -843,13 +875,13 @@ Result<ImportOutput> build(const Parsed& p, const std::vector<std::uint8_t>& b, 
             const Model& md = p.models[pl.model];
             if (md.count == 0) continue;
             VoxelGrid& grid = doc.grid(fi, layerSlot[pl.layer]);
-            const Vec half{md.sx / 2, md.sy / 2, md.sz / 2};
+            const Vec size{md.sx, md.sy, md.sz};
             for (std::uint32_t i = 0; i < md.count; ++i) {
                 const std::size_t at = md.at + std::size_t(i) * 4;
                 if (b[at] >= md.sx || b[at + 1] >= md.sy || b[at + 2] >= md.sz) continue;
                 const int color = shown[b[at + 3]];
                 if (color == 0) continue;
-                const Vec w = place_cell(pl, Vec{b[at], b[at + 1], b[at + 2]}, half);
+                const Vec w = place_cell(pl, Vec{b[at], b[at + 1], b[at + 2]}, size);
                 const std::int64_t mx = w[0], my = w[1], mz = w[2];
                 const int cx = int(mx - lo[0]), cy = int(mz - lo[2]), cz = int(hi[1] - my);
                 grid.set(cx, cy, cz, std::uint8_t(color));
