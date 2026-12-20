@@ -849,10 +849,9 @@ static void register_core_and_2d(TypeRegistry& r) {
                      "the stack's rotation and flips. Empty (default) = flat slices lit only by distance. Ignored "
                      "unless `lit` is "
                      "true.")
-        .field(
-            "slices", &SpriteStack::slices,
-            "1..256: how many cells of the sheet are slices, counted from the bottom slice (cell 0). Default 8. More "
-            "slices than the sheet holds cells are drawn empty.")
+        .field("slices", &SpriteStack::slices,
+               "1..256: how many cells of the sheet are slices, counted from the bottom slice (cell 0). Default 8. The "
+               "sheet has ceil(slices / columns) rows, so every slice has a cell; the last row may hold unused cells.")
         .range(1, 256)
         .field("columns", &SpriteStack::columns,
                "Cells per row of the sheet, 0..256. 0 (default) = every slice in one row (the sheet is `slices` cells "
@@ -882,7 +881,8 @@ static void register_core_and_2d(TypeRegistry& r) {
                "Mirror every slice vertically (top to bottom); the stack keeps its place.")
         .field("layer", &SpriteStack::layer,
                "Draw order. Higher layers draw on top of lower ones. Backgrounds use negative layers. Ties sort by the "
-               "position.y of the stack's base (lower y on top), then creation order.")
+               "position.y of the stack's base (lower y on top), then creation order among the stacks. A stack and a "
+               "Sprite of the same layer and y are ordered by kind, not by creation: the stack draws above the Sprite.")
         .field("pixelArt", &SpriteStack::pixelArt,
                "true = nearest-neighbour filtering (crisp pixels), false = smooth linear filtering.")
         .field("lit", &SpriteStack::lit,

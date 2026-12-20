@@ -1599,9 +1599,12 @@ public:
     static bool is_voxel_name(const std::string& n) { return n.size() > 6 && n.compare(0, 6, "voxel:") == 0; }
     static std::string voxel_name(std::uint64_t volume, std::uint32_t chunk, int level, bool blended);
     // A new whole-world build starts: the volumes it does not touch (voxel_touch) are freed by voxel_sweep.
-    void voxel_begin_build() { ++voxelStamp_; }
+    void voxel_begin_build(const void* owner, std::uint64_t build) {
+        voxelOwner_ = owner;
+        voxelStamp_ = build;
+    }
     void voxel_sweep();
-    void voxel_touch(std::uint64_t volume);
+    void voxel_touch(std::uint64_t volume, const void* owner);
     // The palette and the materials of a volume as its textures are made from (made again only when they changed).
     void voxel_look(std::uint64_t volume, const VoxelPalette& palette, const std::array<VoxelMaterial, 256>& materials);
     // Replaces (null: removes) one mesh of a volume; the GPU copy is made when the mesh is first drawn.
@@ -1808,11 +1811,13 @@ private:
             emTex;  // base colour (alpha = opacity), g = roughness b = metalness, emission
         std::unordered_map<std::uint64_t, VoxelMeshEntry> meshes;  // chunk << 8 | level << 1 | blended
         std::uint64_t seen = 0;
+        const void* owner = nullptr;  // the world that touched it last (an address, only compared)
     };
     MeshAsset* voxel_mesh(const std::string& name);
     void destroy_voxel_set(VoxelSet& set);
     std::unordered_map<std::uint64_t, VoxelSet> voxelSets_;
     std::uint64_t voxelStamp_ = 0, voxelUploads_ = 0;
+    const void* voxelOwner_ = nullptr;  // the world of the whole-world build in progress
     void destroy_procedural(ProceduralMesh& pm);
     void build_material(MaterialAsset& m);
     Result<void> build_material_checked(MaterialAsset& m);

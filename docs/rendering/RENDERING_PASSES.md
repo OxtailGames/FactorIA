@@ -137,7 +137,8 @@ top-down or three-quarter game that turns with its entity and still looks solid.
 ```
 
 - **The sheet.** `texture` holds `slices` equal cells, `columns` per row (0 = one row), and `ceil(slices / columns)` rows; a cell is the picture's
-  width divided by the columns and its height divided by the rows (use whole pixels: a fractional cell filters into its neighbour). Cell 0 is the
+  width divided by the columns and its height divided by the rows (use whole pixels: a fractional cell filters into its neighbour; with `pixelArt` false every slice reads half a texel inside its cell, so the
+  linear filter does not mix in the next cell, and a cell narrower than 2 texels is read whole) Cell 0 is the
   BOTTOM slice, then the cells run left to right and top to bottom. With no `texture` every slice is a solid quad of `color` (32 x 32 unless `size`
   says). A `normalMap` has the same layout and makes a lit stack shade slice by slice.
 - **The lift.** Slice `k` is drawn with the entity's own matrix, lifted by `k * spacing` world units along the world's +Y (the screen's up axis for an
@@ -147,14 +148,22 @@ top-down or three-quarter game that turns with its entity and still looks solid.
   (0 = the cell's pixels at one per unit). `flipX` and `flipY` mirror each slice and leave the stack where it is.
 - **One item.** All the slices of a stack are the quads of ONE draw item, bottom first, so a slice above covers the one below, and the whole stack
   sorts as one: by `layer`, then by the position.y of its BASE (lower y on top), like a `Sprite`. Stacks that use the same sheet batch with each
-  other and with the sprites of that picture. A perspective 2D camera sorts by the distance of the base.
+  other and with the sprites of that picture. A perspective 2D camera sorts by the distance of the base. Ties (same layer and y) go by kind first,
+  then by creation among entities of the same kind: the 2D gather adds the Sprites, then the stacks, then the shapes, tilemaps and text, so a stack
+  draws above a `Sprite` of the same layer and y whichever was created first (there is no one creation-order key shared by the kinds: a
+  `Sprite` and a `Shape2D` already tie that way). Give the one that must be on top a higher `layer`.
 - **Light.** A `lit` stack is shaded by the `Light2D` entities and `SceneSettings.ambientLight`, each slice with the normals of its own cell, turned
   with the entity (`lightLayers` picks the lights, as for a `Sprite`). It has no emission, rim light or material: those are `Sprite` fields.
 - **Camera and tags.** A stack is the same for every camera that sees it, so it is built once per frame and the other cameras copy it (as a
   `Sprite`), except a stack whose sheet is a render target's picture, which is built for each camera. A `Tint` on a parent tints it.
   `Camera.showTags` and `hideTags` apply.
-- **Cost and counts.** A stack of N slices is N quads (at most 256); `stats.sprites` counts the stack once. The slices are built on the
-  thread that gathers, not as jobs. Its `entity.bounds()` and the editor's picking cover the base slice and the top one, measured in the
+- **Cost and counts.** A stack of N slices is N quads (at most 256); `stats.sprites` counts the stack once, and `stats.stacks` and
+  `stats.stackSlices` (`game.render_stats`) count the stacks drawn and their quads, summed over the cameras. From 32 stacks in a camera the
+  quads are built as jobs (`render.gather_stacks`, joined in the order of the stacks, so the picture does not depend on the thread count).
+- **Motion.** The velocity image (temporal antialiasing, the temporal upscalers, the per-object motion blur) takes ONE motion for the whole
+  item, the base's: every slice moves as the base did. A stack that only moves is exact; one that turns or scales between two frames has an
+  error in its upper slices (they turn about their own lifted point in the history) that grows with the lift, so a fast-spinning tall stack
+  may ghost a little under the temporal effects. Its `entity.bounds()` and the editor's picking cover the base slice and the top one, measured in the
   entity's turned space (a box that turns with it, a little larger than the stack's outline when it turns).
 
 ## Voxel volumes
@@ -187,6 +196,12 @@ backend-specific in it.
   side: a chunk reads a margin of `2^n` cells around it (`3 * 2^n` for `smooth`, n = the number of distances), so a dig near a chunk border
   re-meshes its neighbours too, and the coarse levels are uploaded only when a camera first reaches their distance. The chunks are not
   members of the entity's `LodGroup`: a volume that is the child of a `LodGroup` gets only its last chunk linked, so do not put one there.
+  The first frame that crosses a distance uploads that level's meshes to the GPU (the mesher made them with the chunk) for every chunk of the
+  volume at once, which can be a hitch on a big volume: a level that is never reached costs nothing, and the next crossings of the same level
+  cost nothing until a dig changes a chunk. A game
+  that moves fast across a big volume can look at the far level once at load (a camera there for a frame) to pay for it then.
+  One Renderer can draw several worlds in turn (the editor's scene and a preview): the uploaded chunks are kept per world, so drawing one world
+  never frees another's. Chunks of a world that is not drawn any more are freed after 600 whole-world builds of the other worlds without it.
 - **Who updates the volume.** One owner meshes a volume: `voxel_volume_update` called by the simulation's fixed step (what a game with
   dig scripts gets). A volume nobody calls it for is built by the renderer (and by the physics) with `voxel_volume_ensure_built`, which does
   nothing while `voxel_volume_update` keeps being called for that volume, so a picture and a collider do not depend on the frame rate.

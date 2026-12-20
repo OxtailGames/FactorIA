@@ -1467,24 +1467,45 @@ void Scene2D::gather_sprites(World& world, Frame& f) {
 
 namespace {
 
-// M107: draws the SpriteStack `s` of entity `e` into `list` as ONE item of `lay.slices` quads, the bottom slice first. Slice k is the
+// Stacks are built from jobs from this many on, kStackGrain per chunk: one is a handful of quads (up to 256), a few microseconds.
+constexpr std::size_t kParallelStacks = 32;
+constexpr std::size_t kStackGrain = 8;
+
+// What the gather found out for one SpriteStack that this camera builds (on the thread that gathers: it may load the sheets), so the
+// jobs only emit quads.
+struct StackPrep {
+    Entity e;
+    const SpriteStack* s = nullptr;
+    TextureAsset* tex = nullptr;
+    TextureAsset* normal = nullptr;  // the normal sheet of a lit stack (null = flat)
+    QuadFx fx;
+    Color color;
+    SpriteStackLayout lay;
+    std::uint32_t slotIndex = 0;
+    bool share = false;  // the same for every camera: the first camera's items are kept for the others
+};
+
+// M107: draws the SpriteStack of `p` into `list` as ONE item of `lay.slices` quads, the bottom slice first. Slice k is the
 // k-th cell of the sheet, drawn with the entity's matrix lifted by k * spacing along the world's +Y (the screen's up axis before the
 // entity's rotation: the lift is a translation applied after the matrix, so a turning stack turns its slices and keeps the lift
 // upright). Every slice has the sort key of the BASE (the entity's position), so the stack sorts as one and batches with its
-// neighbours of the same sheet. `normal` is the normal sheet of a lit stack (null = flat). Writes the base position to `*pos`.
-void emit_stack(const World& world, const Frame& f, Entity e, const SpriteStack& s, TextureAsset* tex,
-                TextureAsset* normal, const QuadFx& fx, const Color& color, QuadList& list, Vec3* pos) {
-    const SpriteStackLayout lay = sprite_stack_layout(s, tex->width, tex->height);
-    const Mat4 m = draw_matrix(world, e, false);
-    *pos = m.translation();
+// neighbours of the same sheet. A linear sampler (pixelArt false) reads half a texel inside each cell, so the filter does not mix in the
+// cell next to it. Writes the base position to `pos`. Runs in a job: it reads the world and `f` and writes `list` only.
+void emit_stack(const World& world, const Frame& f, const StackPrep& p, QuadList& list, Vec3& pos) {
+    const SpriteStack& s = *p.s;
+    const SpriteStackLayout& lay = p.lay;
+    TextureAsset* tex = p.tex;
+    const Mat4 m = draw_matrix(world, p.e, false);
+    pos = m.translation();
     list.begin_item(s.layer, secondary_key(f, m, true), tex, s.pixelArt ? SamplerKind::Nearest : SamplerKind::Linear,
                     BlendMode::Alpha, Rect{});
-    list.set_motion_source(e.bits(), m);
-    if (s.lit) list.set_lit(normal);
-    list.set_fx(fx);
-    if (const auto flash = inherited_flash(world, f, e)) list.set_flash(pack_color(*flash));
+    list.set_motion_source(
+        p.e.bits(), m);  // the base's motion for every slice (docs/rendering/RENDERING_PASSES.md, "Sprite stacks")
+    if (s.lit) list.set_lit(p.normal);
+    list.set_fx(p.fx);
+    if (const auto flash = inherited_flash(world, f, p.e)) list.set_flash(pack_color(*flash));
     const float x0 = -s.pivot.x * lay.size.x, x1 = x0 + lay.size.x, y0 = -s.pivot.y * lay.size.y, y1 = y0 + lay.size.y;
-    const std::uint32_t packed = pack_color(color);
+    const std::uint32_t packed = pack_color(p.color);
     for (int k = 0; k < lay.slices; ++k) {
         const Mat4 mm = Mat4::translate(Vec3{0.0f, float(k) * lay.spacing, 0.0f}) * m;
         QuadEmitter em{list, mm, false, packed, kModeTextured, 0};
@@ -1492,7 +1513,10 @@ void emit_stack(const World& world, const Frame& f, Entity e, const SpriteStack&
         float u0 = 0, u1 = 1, v0 = 0, v1 = 1;
         if (!s.texture.empty()) {
             const Rect c = lay.cell(k);
-            const Vec2 lo = tex->uv(c.x, c.y), hi = tex->uv(c.x + c.w, c.y + c.h);  // inside the atlas when packed
+            const float insetX = !s.pixelArt && c.w >= 2.0f ? 0.5f : 0.0f,
+                        insetY = !s.pixelArt && c.h >= 2.0f ? 0.5f : 0.0f;
+            const Vec2 lo = tex->uv(c.x + insetX, c.y + insetY),
+                       hi = tex->uv(c.x + c.w - insetX, c.y + c.h - insetY);  // inside the atlas when packed
             u0 = lo.x;
             u1 = hi.x;
             v0 = lo.y;
@@ -1512,7 +1536,15 @@ void Scene2D::gather_stacks(World& world, Frame& f) {
     Assets& assets = *f.assets;
     using State = Slot::State;
     const Json noParams = Json::object();
-    int drawn = 0;
+    // One step per stack this camera draws, in the order of the stacks: copied from a donor (prep < 0) or built (preps[prep]).
+    struct Step {
+        std::uint32_t slot;
+        int prep;
+    };
+    std::vector<StackPrep> preps;
+    std::vector<Step> steps;
+    std::size_t copies = 0;
+    int slicesDrawn = 0;
     world.each<SpriteStack>([&](Entity e, SpriteStack& s) {
         Slot& sl = slot_of(stacks_, world, e);
         if (sl.state == State::Skip) return;
@@ -1521,41 +1553,100 @@ void Scene2D::gather_stacks(World& world, Frame& f) {
             return;
         }
         if (!f.mask.draws(world, e)) return;  // Camera.showTags / hideTags
-        QuadList& list = f.world;
-        if (sl.state == State::Share && sl.donor != &list) {
-            const float key = sort_key(sl, f);
-            list.append_items(*sl.donor, sl.first, sl.count, &key);
-            ++work_.stacksCopied;
-            ++drawn;
+        if (sl.state == State::Share && sl.donor != &f.world) {
+            steps.push_back({e.index, -1});
+            ++copies;
+            slicesDrawn += sl.slices;
             return;
         }
-        const Color color = s.color * inherited_tint(world, f, e, true);
-        if (color.a <= 0.0f) {
+        StackPrep p;
+        p.color = s.color * inherited_tint(world, f, e, true);
+        if (p.color.a <= 0.0f) {
             sl.state = State::Skip;  // the Tint of the ancestors hides it from every camera
             return;
         }
-        TextureAsset* tex = assets.texture(s.texture);  // may load it: here, on the thread that gathers
-        TextureAsset* normal = nullptr;
-        if (s.lit && !s.normalMap.empty()) normal = assets.texture(s.normalMap);
-        const QuadFx fx = item_fx(f, assets, Color{0, 0, 0, 1}, 0.0f, std::string(), s.lit, s.lightLayers);
-        const std::size_t first = list.items.size();
-        Vec3 pos{};
-        emit_stack(world, f, e, s, tex, normal, fx, color, list, &pos);
-        ++work_.stacksBuilt;
-        ++drawn;
-        if (camera_independent(world, e, false, s.texture, s.lit ? s.normalMap : std::string(), noParams)) {
-            sl.state = State::Share;
-            sl.donor = &list;
-            sl.first = std::uint32_t(first);
-            sl.count = std::uint32_t(list.items.size() - first);
-            sl.pos = pos;
-            sl.ySort = true;
-            sl.counted = true;
-        } else {
-            sl.state = State::Direct;
+        p.e = e;
+        p.s = &s;
+        p.tex = assets.texture(s.texture);  // may load it: here, on the thread that gathers
+        if (s.lit && !s.normalMap.empty()) p.normal = assets.texture(s.normalMap);
+        p.fx = item_fx(f, assets, Color{0, 0, 0, 1}, 0.0f, std::string(), s.lit, s.lightLayers);
+        p.lay = sprite_stack_layout(s, p.tex->width, p.tex->height);
+        p.slotIndex = e.index;
+        if (sl.state == State::Todo) {
+            if (camera_independent(world, e, false, s.texture, s.lit ? s.normalMap : std::string(), noParams))
+                p.share = true;
+            else
+                sl.state = State::Direct;
         }
+        slicesDrawn += p.lay.slices;
+        steps.push_back({e.index, int(preps.size())});
+        preps.push_back(p);
     });
-    f.stats->sprites += drawn;
+    if (steps.empty()) return;
+
+    // The stacks to build go into this camera's list (as jobs from kParallelStacks on, joined in chunk order). When some stacks are copied
+    // from a donor the two kinds must interleave in the order of the stacks, so the built ones go into a scratch list first and are merged.
+    const bool merge = copies > 0;
+    QuadList scratch;
+    QuadList& out = merge ? scratch : f.world;
+    struct Range {
+        std::uint32_t first = 0, count = 0;  // items of the stack, in the list its quads were made into
+    };
+    std::vector<Range> ranges(preps.size());
+    std::vector<Vec3> poses(preps.size());
+    auto build = [&](std::size_t i, QuadList& list) {
+        ranges[i].first = std::uint32_t(list.items.size());
+        emit_stack(world, f, preps[i], list, poses[i]);
+        ranges[i].count = std::uint32_t(list.items.size()) - ranges[i].first;
+    };
+    const rjobs::Split split = rjobs::split(preps.size(), kStackGrain, kParallelStacks);
+    if (split.chunks <= 1) {
+        for (std::size_t i = 0; i < preps.size(); ++i) build(i, out);
+    } else {
+        std::vector<QuadList> parts(split.chunks);
+        std::vector<std::pair<std::size_t, std::size_t>> chunkRange(split.chunks);
+        rjobs::run("render.gather_stacks", split, [&](const jobs::Chunk& c) {
+            chunkRange[c.index] = {c.begin, c.end};
+            for (std::size_t i = c.begin; i < c.end; ++i) build(i, parts[c.index]);
+        });
+        for (std::size_t k = 0; k < split.chunks; ++k) {
+            const std::uint32_t base = std::uint32_t(out.items.size());
+            for (std::size_t i = chunkRange[k].first; i < chunkRange[k].second; ++i) ranges[i].first += base;
+            out.append(parts[k]);
+        }
+    }
+    // What the first camera built is kept for the others: where its items are in the list that is this camera's.
+    auto keep = [&](std::size_t i, std::size_t firstInWorld) {
+        if (single_ || !preps[i].share) return;
+        Slot& sl = stacks_[preps[i].slotIndex];
+        sl.state = State::Share;
+        sl.donor = &f.world;
+        sl.first = std::uint32_t(firstInWorld);
+        sl.count = ranges[i].count;
+        sl.pos = poses[i];
+        sl.ySort = true;
+        sl.counted = true;
+        sl.slices = preps[i].lay.slices;
+    };
+    if (!merge) {
+        for (std::size_t i = 0; i < preps.size(); ++i) keep(i, ranges[i].first);
+    } else {
+        for (const Step& st : steps) {
+            if (st.prep < 0) {
+                const Slot& sl = stacks_[st.slot];
+                const float key = sort_key(sl, f);
+                f.world.append_items(*sl.donor, sl.first, sl.count, &key);
+            } else {
+                const Range& r = ranges[std::size_t(st.prep)];
+                keep(std::size_t(st.prep), f.world.append_items(scratch, r.first, r.count));
+            }
+        }
+    }
+    work_.stacksBuilt += int(preps.size());
+    work_.stacksCopied += int(copies);
+    f.stats->sprites += int(steps.size());
+    f.stats->stacks += int(steps.size());
+    f.stats->stackSlices += slicesDrawn;
 }
 
 void Scene2D::gather_shapes(World& world, Frame& f) {

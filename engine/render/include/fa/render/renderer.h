@@ -246,7 +246,9 @@ struct RendererDesc {
 // The cameras of CameraViews count like any other camera (one more pass each, in `views`).
 struct RenderStats {
     int drawCalls = 0;
-    int sprites = 0;
+    int sprites = 0;      // Sprites and SpriteStacks drawn (a stack counts once, here and in `stacks`)
+    int stacks = 0;       // SpriteStack entities drawn (M107)
+    int stackSlices = 0;  // the slices (quads) of those stacks
     int shapes = 0;
     int textGlyphs = 0;
     int glyphAtlasSize = 0;  // side of the glyph atlas in pixels (1024, 2048 or 4096; it grows when full, then clears)

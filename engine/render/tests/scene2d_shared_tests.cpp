@@ -442,6 +442,174 @@ TEST_CASE(
     }
 }
 
+namespace {
+
+// A SpriteStack of 4 slices on a 2 x 2 sheet of 16 x 16 cells, centred on its position, 3 units between the slices.
+Entity stack_at(World& w, const std::string& sheet, Vec3 pos) {
+    Entity e = make(w, "stack", pos);
+    auto& st = w.add<SpriteStack>(e);
+    st.texture = sheet;
+    st.slices = 4;
+    st.columns = 2;
+    st.spacing = 3;
+    st.pivot = {0.5f, 0.5f};
+    return e;
+}
+
+// The uv of the corner of slice `k` of item `it` that lies on side `sx` (-1 left, 1 right) and `sy` (-1 below, 1 above) of the slice's centre
+// (cx, cy).
+Vec2 corner_uv(const QuadList& l, const QuadItem& it, int k, float cx, float cy, int sx, int sy) {
+    for (int c = 0; c < 4; ++c) {
+        const Vertex2D& v = l.raw[it.firstVert + std::size_t(k) * 4 + std::size_t(c)];
+        if ((v.x > cx ? 1 : -1) == sx && (v.y > cy ? 1 : -1) == sy) return {v.u, v.v};
+    }
+    FAIL("no corner on that side");
+    return {};
+}
+
+}  // namespace
+
+TEST_CASE(
+    "Scene2D: a SpriteStack's flips mirror every slice's uv and a linear sampler reads half a texel inside the cell") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    Entity cam = camera_entity(w, "cam", {0, 0, 0});
+    const std::string sheet = write_checker("s2d_checker.png", Color::hex(0xffffff), Color::hex(0x404040));
+    stack_at(w, sheet, {-100, 0, 0});                                       // 0: plain, nearest
+    w.get<SpriteStack>(stack_at(w, sheet, {-30, 0, 0}))->flipX = true;      // 1
+    w.get<SpriteStack>(stack_at(w, sheet, {40, 0, 0}))->flipY = true;       // 2
+    w.get<SpriteStack>(stack_at(w, sheet, {110, 0, 0}))->pixelArt = false;  // 3: linear
+    Rig rig(g);
+    Run run;
+    gather_all(w, rig, {ortho(cam, {0, 0})}, false, run);
+    const QuadList& l = run.frames[0].world;
+    REQUIRE(l.items.size() == 4);
+    const float xs[4] = {-100, -30, 40, 110};
+    TextureAsset* tex = rig.assets.texture(sheet);
+    for (int k = 0; k < 4; ++k) {
+        INFO("slice " << k);
+        const Rect c{float(k % 2) * 16, float(k / 2) * 16, 16, 16};
+        const Vec2 lo = tex->uv(c.x, c.y), hi = tex->uv(c.x + 16, c.y + 16);
+        const Vec2 loL = tex->uv(c.x + 0.5f, c.y + 0.5f), hiL = tex->uv(c.x + 15.5f, c.y + 15.5f);
+        const float cy = 3.0f * float(k);
+        auto at = [&](int item, int sx, int sy) {
+            return corner_uv(l, l.items[std::size_t(item)], k, xs[item], cy, sx, sy);
+        };
+        // plain: u grows to the right; v grows downwards in the sheet, so the top corners (y above) have the smaller v
+        for (int sy : {-1, 1}) {
+            CHECK(at(0, -1, sy).x == doctest::Approx(lo.x));
+            CHECK(at(0, 1, sy).x == doctest::Approx(hi.x));
+        }
+        for (int sx : {-1, 1}) {
+            CHECK(at(0, sx, 1).y == doctest::Approx(lo.y));
+            CHECK(at(0, sx, -1).y == doctest::Approx(hi.y));
+        }
+        // flipX: left and right swap, v as before
+        CHECK(at(1, -1, 1).x == doctest::Approx(hi.x));
+        CHECK(at(1, 1, 1).x == doctest::Approx(lo.x));
+        CHECK(at(1, 1, 1).y == doctest::Approx(lo.y));
+        CHECK(at(1, 1, -1).y == doctest::Approx(hi.y));
+        // flipY: top and bottom swap, u as before
+        CHECK(at(2, -1, 1).y == doctest::Approx(hi.y));
+        CHECK(at(2, -1, -1).y == doctest::Approx(lo.y));
+        CHECK(at(2, -1, 1).x == doctest::Approx(lo.x));
+        CHECK(at(2, 1, 1).x == doctest::Approx(hi.x));
+        // linear: half a texel inside the cell on every side
+        CHECK(at(3, -1, 1).x == doctest::Approx(loL.x));
+        CHECK(at(3, 1, 1).x == doctest::Approx(hiL.x));
+        CHECK(at(3, -1, 1).y == doctest::Approx(loL.y));
+        CHECK(at(3, -1, -1).y == doctest::Approx(hiL.y));
+    }
+    CHECK(l.items[0].smp == SamplerKind::Nearest);
+    CHECK(l.items[3].smp == SamplerKind::Linear);
+    CHECK(run.stats.stacks == 4);
+    CHECK(run.stats.stackSlices == 16);
+    CHECK(run.stats.sprites == 4);
+}
+
+TEST_CASE("Scene2D: a SpriteStack sorts by distance for a perspective camera and by y for an orthographic one, copies "
+          "keep their "
+          "own key") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    Entity cam = camera_entity(w, "cam", {0, 0, 0});
+    Entity cam3d = camera_entity(w, "cam3d", {0, 0, 300});
+    const std::string sheet = write_checker("s2d_checker.png", Color::hex(0xffffff), Color::hex(0x404040));
+    stack_at(w, sheet, {10, 20, 0});
+    stack_at(w, sheet, {-40, -30, 25});
+    Rig rig(g);
+    std::vector<Cam> cams{ortho(cam, {0, 0}), perspective(cam3d, {0, 0, 300})};
+    Run run;
+    compare(w, rig, cams, run);
+    REQUIRE(run.frames[0].world.items.size() == 2);
+    REQUIRE(run.frames[1].world.items.size() == 2);
+    CHECK(run.frames[0].world.items[0].secondary == doctest::Approx(20.0f));
+    CHECK(run.frames[0].world.items[1].secondary == doctest::Approx(-30.0f));
+    CHECK(run.frames[1].world.items[0].secondary ==
+          doctest::Approx(std::sqrt(10.0f * 10 + 20 * 20 + 300 * 300)).epsilon(1e-4));
+    CHECK(run.frames[1].world.items[1].secondary ==
+          doctest::Approx(std::sqrt(40.0f * 40 + 30 * 30 + 275 * 275)).epsilon(1e-4));
+    CHECK(run.work.stacksBuilt == 2);
+    CHECK(run.work.stacksCopied == 2);
+}
+
+TEST_CASE("Scene2D: a SpriteStack that shows a render target's picture is built for each camera") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    Entity a = camera_entity(w, "a", {0, 0, 0});
+    Entity b = camera_entity(w, "b", {50, 0, 0});
+    const std::string sheet = write_checker("s2d_checker.png", Color::hex(0xffffff), Color::hex(0x404040));
+    stack_at(w, "target:elsewhere",
+             {0, 0, 0});  // the target's own camera sees the checker where the others see the target
+    stack_at(w, sheet, {20, 10, 0});
+    Rig rig(g);
+    Run run;
+    compare(w, rig, {ortho(a, {0, 0}), ortho(b, {50, 0})}, run);
+    CHECK(run.work.stacksBuilt == 3);   // the target's stack twice, the other once
+    CHECK(run.work.stacksCopied == 1);  // the other stack, by the second camera
+    CHECK(run.stats.stacks == 4);
+}
+
+TEST_CASE("Scene2D: showTags and hideTags apply to a SpriteStack, and a Tint on a parent tints it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    Entity noHud = camera_entity(w, "noHud", {0, 0, 0}, "[]", R"(["hud"])");
+    Entity onlyHud = camera_entity(w, "onlyHud", {0, 0, 0}, R"(["hud"])");
+    Entity all = camera_entity(w, "all", {0, 0, 0});
+    const std::string sheet = write_checker("s2d_checker.png", Color::hex(0xffffff), Color::hex(0x404040));
+    stack_at(w, sheet, {-60, 0, 0});
+    w.info(stack_at(w, sheet, {60, 0, 0})).tags = {"hud"};
+    Rig rig(g);
+    Run run;
+    compare(w, rig, {ortho(noHud, {0, 0}), ortho(onlyHud, {0, 0}), ortho(all, {0, 0})}, run);
+    CHECK(run.frames[0].world.items.size() == 1);
+    CHECK(run.frames[1].world.items.size() == 1);
+    CHECK(run.frames[2].world.items.size() == 2);
+    CHECK(run.work.stacksBuilt == 2);
+    CHECK(run.work.stacksCopied == 2);
+    // A Tint on a parent multiplies into the colour of the slices: the same vertex colour as the stack's own `color`.
+    World t;
+    Entity cam = camera_entity(t, "cam", {0, 0, 0});
+    Entity own = stack_at(t, sheet, {-50, 0, 0});
+    t.get<SpriteStack>(own)->color = Color{1.0f, 0.5f, 0.25f, 1.0f};
+    Entity parent = make(t, "parent", {50, 0, 0});
+    t.add<Tint>(parent).color = Color{1.0f, 0.5f, 0.25f, 1.0f};
+    Entity child = stack_at(t, sheet, {0, 0, 0});
+    t.set_parent(child, parent);
+    Rig rig2(g);
+    Run tinted;
+    gather_all(t, rig2, {ortho(cam, {0, 0})}, false, tinted);
+    const QuadList& l = tinted.frames[0].world;
+    REQUIRE(l.items.size() == 2);
+    const std::uint32_t a = l.raw[l.items[0].firstVert].color, b = l.raw[l.items[1].firstVert].color;
+    CHECK(a == b);
+    CHECK(a != 0xffffffffu);
+}
+
 TEST_CASE(
     "Scene2D: showTags and hideTags are per camera, an entity another camera hid is built when the next one draws it") {
     Gfx& g = gfx();

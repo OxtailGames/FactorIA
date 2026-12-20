@@ -18,6 +18,11 @@ struct VoxelChunkPieces {
     std::unique_ptr<MeshRenderer> opaque, blended;
 };
 
+// A whole-world build frees what it did not find only for the world it builds (two worlds one Renderer draws alternately, the editor's edit
+// world and a preview, do not free each other's chunks); what a world that is no longer drawn left behind is freed once this many
+// whole-world builds (of any world) went by without finding it. Counts builds, not time.
+inline constexpr std::uint64_t kVoxelForeignGraceBuilds = 600;
+
 // One entity's volume as the scene last saw it.
 struct VoxelEntityCache {
     std::uint64_t volumeId = 0;  // VoxelVolumeInfo::id
