@@ -111,7 +111,8 @@ std::string voxel_hex(VoxelColor c) {
 int voxel_palette_count(const VoxelDoc& doc) {
     int count = 1;
     for (int i = 1; i < 256; ++i)
-        if (!(doc.palette[std::size_t(i)] == VoxelColor{}) || !(doc.materials[std::size_t(i)] == VoxelMaterial{})) count = i;
+        if (!(doc.palette[std::size_t(i)] == VoxelColor{}) || !(doc.materials[std::size_t(i)] == VoxelMaterial{}))
+            count = i;
     return count;
 }
 
@@ -123,7 +124,8 @@ std::vector<std::uint8_t> voxel_ghost_slice(const VoxelDoc& doc, int frame, int 
         const VoxelGrid& g = doc.grid(std::size_t(frame), l);
         for (int z = 0; z < doc.size.z; ++z)
             for (int x = 0; x < doc.size.x; ++x)
-                if (const std::uint8_t v = g.get(x, y, z)) out[std::size_t(x) + std::size_t(doc.size.x) * std::size_t(z)] = v;
+                if (const std::uint8_t v = g.get(x, y, z))
+                    out[std::size_t(x) + std::size_t(doc.size.x) * std::size_t(z)] = v;
     }
     return out;
 }
@@ -133,12 +135,12 @@ Json voxel_palette_color_args(const std::string& path, int index, VoxelColor col
 }
 
 Json voxel_palette_material_args(const std::string& path, int index, const VoxelMaterial& m) {
-    return Json::object({{"path", path},
-                         {"materials", Json::object({{std::to_string(index),
-                                                      Json::object({{"emissive", m.emissive},
-                                                                    {"roughness", m.roughness},
-                                                                    {"metalness", m.metalness},
-                                                                    {"transparency", m.transparency}})}})}});
+    return Json::object(
+        {{"path", path},
+         {"materials", Json::object({{std::to_string(index), Json::object({{"emissive", m.emissive},
+                                                                           {"roughness", m.roughness},
+                                                                           {"metalness", m.metalness},
+                                                                           {"transparency", m.transparency}})}})}});
 }
 
 Json voxel_add_layer_args(const std::string& path, const std::string& name) {
@@ -154,15 +156,22 @@ Json voxel_add_frame_args(const std::string& path, int copyFrom, float duration)
 }
 
 Json voxel_remove_layer_args(const std::string& path, int layer) {
-    return Json::object({{"path", path}, {"removeLayer", layer}});
+    return Json::object({{"path", path}, {"layer", layer}});
 }
 
 Json voxel_remove_frame_args(const std::string& path, int frame) {
-    return Json::object({{"path", path}, {"removeFrame", frame}});
+    return Json::object({{"path", path}, {"frame", frame}});
 }
 
-Json voxel_replace_doc_args(const std::string& path, const VoxelDoc& edited) {
-    return Json::object({{"path", path}, {"doc", voxel_doc_to_json(edited)}});
+Json voxel_set_layer_args(const std::string& path, int layer, const std::string& name, int visible) {
+    Json a = Json::object({{"path", path}, {"layer", layer}});
+    if (!name.empty()) a["name"] = name;
+    if (visible >= 0) a["visible"] = visible != 0;
+    return a;
+}
+
+Json voxel_set_frame_args(const std::string& path, int frame, float duration) {
+    return Json::object({{"path", path}, {"frame", frame}, {"duration", duration}});
 }
 
 Json voxel_bake_args(const std::string& path) { return Json::object({{"path", path}}); }

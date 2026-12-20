@@ -102,13 +102,13 @@ std::vector<std::uint8_t> voxel_ghost_slice(const VoxelDoc& doc, int frame, int 
 // ---- the arguments of the commands the panel calls (all of them take the document `path`)
 Json voxel_palette_color_args(const std::string& path, int index, VoxelColor colour);
 Json voxel_palette_material_args(const std::string& path, int index, const VoxelMaterial& m);
-Json voxel_add_layer_args(const std::string& path, const std::string& name);  // "" = the command's default name
+Json voxel_add_layer_args(const std::string& path, const std::string& name);       // "" = the command's default name
 Json voxel_add_frame_args(const std::string& path, int copyFrom, float duration);  // copyFrom < 0: an empty frame
-Json voxel_remove_layer_args(const std::string& path, int layer);   // voxel.restore {removeLayer}
-Json voxel_remove_frame_args(const std::string& path, int frame);   // voxel.restore {removeFrame}
-// Renaming a layer, showing or hiding it and a frame's duration have no command of their own: the panel changes the document in
-// memory and replaces the file with it through voxel.restore {doc}, which returns the previous document as its restore.
-Json voxel_replace_doc_args(const std::string& path, const VoxelDoc& edited);
+Json voxel_remove_layer_args(const std::string& path, int layer);                  // voxel.remove_layer
+Json voxel_remove_frame_args(const std::string& path, int frame);                  // voxel.remove_frame
+// voxel.set_layer: `name` "" leaves the name alone, `visible` < 0 leaves the visibility alone (0 hides, 1 shows).
+Json voxel_set_layer_args(const std::string& path, int layer, const std::string& name, int visible);
+Json voxel_set_frame_args(const std::string& path, int frame, float duration);  // voxel.set_frame
 Json voxel_bake_args(const std::string& path);
 
 // ---- undo

@@ -1187,3 +1187,86 @@ Capabilities: read, state
 | `id` | string | yes | The entity (id or name) with the Vfx, as vfx.play returned it. |
 | `immediate` | boolean | no | Remove it now instead of letting its particles finish. Default false. |
 
+## `voxel.dig` (modifies state)
+
+Not released yet (on main after 0.71.0).
+
+Dig a round hole in a VoxelVolume at a world point.
+
+Capabilities: read, state
+
+Empties every cell of the VoxelVolume of `entity` within `radius` world units of `position` (a sphere, in the volume's own scale: the radius is rounded to whole cells, at most 127, and a radius under half a cell digs the one cell at `position`). The chunks it touches are meshed again in the next fixed step (and their colliders rebuilt). Result: {changed, cell}: the number of cells emptied and the cell of the centre. Example: voxel.dig {"entity":"wall","position":[4,1.5,-2],"radius":0.5}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name) with the VoxelVolume component. |
+| `position` | array | yes | World point [x, y, z] in metres: the centre of the hole. |
+| `radius` | number | yes | Radius of the hole in world units (metres); at most 127 cells of the volume. |
+
+## `voxel.fill_sphere` (modifies state)
+
+Not released yet (on main after 0.71.0).
+
+Fill a ball of a VoxelVolume with one palette colour at a world point.
+
+Capabilities: read, state
+
+Sets every cell of the VoxelVolume of `entity` within `radius` world units of `position` to `value` (1..255), empty cells included: it builds, where voxel.dig removes. The radius is rounded to whole cells (at most 127); cells outside the volume are ignored. The chunks it touches are meshed again in the next fixed step. Result: {changed, cell}: the number of cells that changed and the cell of the centre. Example: voxel.fill_sphere {"entity":"wall","position":[4,1.5,-2],"radius":0.5,"value":4}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name) with the VoxelVolume component. |
+| `position` | array | yes | World point [x, y, z] in metres: the centre of the ball. |
+| `radius` | number | yes | Radius of the ball in world units (metres); at most 127 cells of the volume. |
+| `value` | integer | yes | Palette index of the cells (1..255). To remove cells use voxel.dig. |
+
+## `voxel.get_at`
+
+Not released yet (on main after 0.71.0).
+
+Read the palette index of one cell of a VoxelVolume (0 = empty).
+
+Capabilities: read
+
+Reads the cell of the VoxelVolume of `entity` that holds the world point `position`, or the cell `cell` [x, y, z] (give one). Result: {value, cell, inside}: `value` is the palette index (0 = empty; 0 also for a cell outside the volume, then `inside` is false). A volume that still shows its document is read from the document. Example: voxel.get_at {"entity":"wall","position":[4,1.5,-2]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name) with the VoxelVolume component. |
+| `position` | array | no | World point [x, y, z] in metres; the cell that contains it. Give this or `cell`. |
+| `cell` | array | no | Cell numbers [x, y, z] of the volume (y up). Give this or `position`. |
+
+## `voxel.raycast`
+
+Not released yet (on main after 0.71.0).
+
+Shoot a ray at a VoxelVolume and report the first filled cell it enters.
+
+Capabilities: read
+
+Casts a ray in the world from `origin` along `direction` (any length) up to `maxDistance` world units against the cells of the VoxelVolume of `entity`. Result: {hit: false} on a miss; else {hit: true, cell, before, value, distance, point, normal}: the filled `cell` and its palette `value`, the `before` cell the ray was in (where a block would be added), the world `distance` and `point` of the face hit and the world `normal` of that face (zero when the ray starts inside the cell). Example: voxel.raycast {"entity":"wall","origin":[0,2,0],"direction":[0,-1,0],"maxDistance":10}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name) with the VoxelVolume component. |
+| `origin` | array | yes | World point [x, y, z] the ray starts at. |
+| `direction` | array | yes | World direction [x, y, z]; any length but not [0, 0, 0]. |
+| `maxDistance` | number | no | Longest ray in world units. Default 100. |
+
+## `voxel.set_at` (modifies state)
+
+Not released yet (on main after 0.71.0).
+
+Set one cell of a VoxelVolume to a palette index (0 digs it).
+
+Capabilities: read, state
+
+Writes `value` into the cell that holds the world point `position`, or the cell `cell` [x, y, z] (give one), of the VoxelVolume of `entity`. The first edit copies the document's frame into the component, so a scene saved afterwards keeps the change. A cell outside the volume changes nothing. The chunks it touches are meshed again in the next fixed step. Result: {changed, cell}: changed is 1 when the cell really changed, else 0. Example: voxel.set_at {"entity":"wall","position":[4,1.5,-2],"value":5}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name) with the VoxelVolume component. |
+| `position` | array | no | World point [x, y, z] in metres. Give this or `cell`. |
+| `cell` | array | no | Cell numbers [x, y, z] of the volume (y up). Give this or `position`. |
+| `value` | integer | yes | Palette index to write: 0 = empty, 1..255 = a colour of the palette. |
+

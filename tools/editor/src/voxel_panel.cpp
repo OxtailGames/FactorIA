@@ -20,11 +20,11 @@ std::string normal_path(std::string p) {
     return p;
 }
 
-ImU32 colour_u32(VoxelColor c, float dim = 1.0f) {
-    return IM_COL32(c.r, c.g, c.b, int(float(c.a) * dim));
-}
+ImU32 colour_u32(VoxelColor c, float dim = 1.0f) { return IM_COL32(c.r, c.g, c.b, int(float(c.a) * dim)); }
 
-ImVec4 colour_vec(VoxelColor c) { return ImVec4(float(c.r) / 255, float(c.g) / 255, float(c.b) / 255, float(c.a) / 255); }
+ImVec4 colour_vec(VoxelColor c) {
+    return ImVec4(float(c.r) / 255, float(c.g) / 255, float(c.b) / 255, float(c.a) / 255);
+}
 
 VoxelColor colour_of(const std::array<float, 4>& v) {
     auto byte = [](float f) { return std::uint8_t(std::clamp(int(f * 255.0f + 0.5f), 0, 255)); };
@@ -74,9 +74,11 @@ void Editor::voxel_reload(bool force) {
         return;
     }
     u.error.clear();
+    if (u.doc == *loaded) return;             // the cache gave the same document
     if (u.doc && **loaded == *u.doc) return;  // nothing changed
     u.doc = *loaded;
     ++u.docVersion;
+    u.renameLayer = -1;  // the layers may have other names now
     u.sel.clamp(*u.doc);
 }
 
@@ -99,6 +101,7 @@ bool Editor::voxel_run(const char* command, const Json& args) {
         redo_.clear();
         lastEditKey_.clear();
     } else if (!u.noUndoNote.empty()) {
+        redo_.clear();  // the file changed in a way the redo steps do not know
         notify(u.noUndoNote, 1);
     }
     voxel_reload(true);
@@ -115,7 +118,9 @@ void Editor::voxel_apply_undo(const Json& entry, bool forward) {
     }
     const CommandResult r = engine_->commands().call("voxel.restore", args);
     if (!r.ok) {
-        notify("Could not " + std::string(forward ? "redo" : "undo") + " the voxel edit: " + command_error_text(r.error), 2);
+        notify("Could not " + std::string(forward ? "redo" : "undo") +
+                   " the voxel edit: " + command_error_text(r.error),
+               2);
         return;
     }
     after_command("voxel.restore", args, r);
@@ -131,6 +136,7 @@ void Editor::voxel_apply_undo(const Json& entry, bool forward) {
     u.stroke.cancel();
     u.strokeButton = -1;
     u.paletteEditing = u.durationEditing = false;
+    u.renameLayer = -1;
     voxel_reload(true);
     project_files_changed();
 }
@@ -139,8 +145,11 @@ void Editor::voxel_apply_undo(const Json& entry, bool forward) {
 void Editor::draw_voxel_panel() {
     VoxelUi& u = voxel_;
     first_floating_window(ImVec2(180, 80), ImVec2(900, 640));
-    if (!ImGui::Begin("Voxel", &showVoxel_)) {
+    const bool open = ImGui::Begin("Voxel", &showVoxel_);
+    if (!open || !showVoxel_) {
         u.focused = false;
+        u.stroke.cancel();  // a stroke never outlives the window it was drawn in
+        u.strokeButton = -1;
         ImGui::End();
         return;
     }
@@ -151,13 +160,15 @@ void Editor::draw_voxel_panel() {
     char pathBuf[512];
     std::snprintf(pathBuf, sizeof pathBuf, "%s", u.path.c_str());
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 150);
-    if (ImGui::InputTextWithHint("##voxpath", "assets/voxels/tree.voxel.json", pathBuf, sizeof pathBuf)) u.path = pathBuf;
+    if (ImGui::InputTextWithHint("##voxpath", "assets/voxels/tree.voxel.json", pathBuf, sizeof pathBuf))
+        u.path = pathBuf;
     ImGui::SameLine();
     if (ImGui::Button("Open") && !u.path.empty()) open_voxel_document(u.path);
     ImGui::SameLine();
     if (ImGui::Button("Reload") && !u.openPath.empty()) voxel_reload(true);
     if (!u.doc) {
-        ImGui::TextDisabled("Type the path of a *.voxel.json, or double click one in the Project panel. voxel.create makes a new one.");
+        ImGui::TextDisabled(
+            "Type the path of a *.voxel.json, or double click one in the Project panel. voxel.create makes a new one.");
         if (!u.error.empty()) ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1), "%s", u.error.c_str());
         ImGui::End();
         return;
@@ -169,7 +180,9 @@ void Editor::draw_voxel_panel() {
         ImGui::End();
         return;
     }
-    const std::shared_ptr<const VoxelDoc> held = u.doc;  // a command below replaces u.doc: this one stays valid for the frame
+    const std::shared_ptr<const VoxelDoc> held =
+        u.doc;  // a command below replaces u.doc: this one stays valid for the frame
+    const std::uint64_t heldVersion = u.docVersion;  // the version of `held`: a command below bumps u.docVersion
     const VoxelDoc& doc = *held;
     const std::string path = u.openPath;
     u.sel.clamp(doc);
@@ -178,9 +191,9 @@ void Editor::draw_voxel_panel() {
 
     // ---- info and bake
     ImGui::Text("%s", path.c_str());
-    ImGui::TextDisabled("size %d x %d x %d cells, voxelSize %g, pivot (%g, %g, %g), %d layers, %d frames", doc.size.x, doc.size.y,
-                        doc.size.z, double(doc.voxelSize), double(doc.pivot.x), double(doc.pivot.y), double(doc.pivot.z),
-                        int(doc.layers.size()), int(doc.frames.size()));
+    ImGui::TextDisabled("size %d x %d x %d cells, voxelSize %g, pivot (%g, %g, %g), %d layers, %d frames", doc.size.x,
+                        doc.size.y, doc.size.z, double(doc.voxelSize), double(doc.pivot.x), double(doc.pivot.y),
+                        double(doc.pivot.z), int(doc.layers.size()), int(doc.frames.size()));
     ImGui::BeginDisabled(!editable);
     if (ImGui::Button("Bake")) {
         const CommandResult r = engine_->commands().call("voxel.bake", voxel_bake_args(path));
@@ -196,7 +209,8 @@ void Editor::draw_voxel_panel() {
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("voxel.bake: the document becomes a .glb model with a palette picture, LODs and a collider hint");
+        ImGui::SetTooltip(
+            "voxel.bake: the document becomes a .glb model with a palette picture, LODs and a collider hint");
     if (!u.status.empty()) {
         ImGui::SameLine();
         ImGui::TextDisabled("%s", u.status.c_str());
@@ -211,7 +225,8 @@ void Editor::draw_voxel_panel() {
             ImGui::PushID(i);
             const bool picked = u.sel.color == i;
             if (ImGui::ColorButton("##sw", colour_vec(doc.palette[std::size_t(i)]),
-                                   ImGuiColorEditFlags_AlphaPreviewHalf | ImGuiColorEditFlags_NoTooltip, ImVec2(22, 22))) {
+                                   ImGuiColorEditFlags_AlphaPreviewHalf | ImGuiColorEditFlags_NoTooltip,
+                                   ImVec2(22, 22))) {
                 u.sel.color = i;
                 u.paletteEditing = false;
             }
@@ -219,7 +234,8 @@ void Editor::draw_voxel_panel() {
                 const ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
                 ImGui::GetWindowDrawList()->AddRect(a, b, IM_COL32(255, 255, 255, 255), 0, 0, 2.0f);
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Index %d (%s)", i, voxel_hex(doc.palette[std::size_t(i)]).c_str());
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Index %d (%s)", i, voxel_hex(doc.palette[std::size_t(i)]).c_str());
             ImGui::PopID();
             if (i % 16 != 0 && i < count) ImGui::SameLine();
         }
@@ -228,7 +244,8 @@ void Editor::draw_voxel_panel() {
             if (ImGui::Button("+ Colour")) {
                 u.sel.color = count + 1;
                 u.paletteEditing = false;
-                voxel_run("voxel.set_palette", voxel_palette_color_args(path, count + 1, VoxelColor{128, 128, 128, 255}));
+                voxel_run("voxel.set_palette",
+                          voxel_palette_color_args(path, count + 1, VoxelColor{128, 128, 128, 255}));
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Adds a grey entry at the end of the palette and picks it");
         }
@@ -239,7 +256,8 @@ void Editor::draw_voxel_panel() {
             u.editMaterial = doc.materials[std::size_t(idx)];
         }
         ImGui::Text("Index %d", idx);
-        if (ImGui::ColorEdit4("Colour", u.editColor.data(), ImGuiColorEditFlags_AlphaPreviewHalf)) u.paletteEditing = true;
+        if (ImGui::ColorEdit4("Colour", u.editColor.data(), ImGuiColorEditFlags_AlphaPreviewHalf))
+            u.paletteEditing = true;
         if (u.paletteEditing && ImGui::IsItemDeactivatedAfterEdit()) {
             u.paletteEditing = false;
             voxel_run("voxel.set_palette", voxel_palette_color_args(path, idx, colour_of(u.editColor)));
@@ -255,7 +273,16 @@ void Editor::draw_voxel_panel() {
         slider("Roughness", u.editMaterial.roughness, "0 = a mirror, 1 = fully rough");
         slider("Metalness", u.editMaterial.metalness, "0 to 1");
         slider("Emissive", u.editMaterial.emissive, "How much of the colour the cell gives out as light");
-        slider("Transparent", u.editMaterial.transparency, "0 = opaque, 1 = invisible (the colour's alpha is separate)");
+        slider("Transparent", u.editMaterial.transparency,
+               "0 = opaque, 1 = invisible (the colour's alpha is separate)");
+        // The colour picker's popup can close without the widget reporting a release: nothing is held any more, so commit what changed.
+        if (u.paletteEditing && ImGui::GetActiveID() == 0 && !ImGui::IsMouseDown(0)) {
+            u.paletteEditing = false;
+            if (!(colour_of(u.editColor) == doc.palette[std::size_t(idx)]))
+                voxel_run("voxel.set_palette", voxel_palette_color_args(path, idx, colour_of(u.editColor)));
+            if (!(u.editMaterial == doc.materials[std::size_t(idx)]))
+                voxel_run("voxel.set_palette", voxel_palette_material_args(path, idx, u.editMaterial));
+        }
     }
 
     // ---- layers
@@ -264,13 +291,15 @@ void Editor::draw_voxel_panel() {
             ImGui::PushID(l);
             bool visible = doc.layers[std::size_t(l)].visible;
             if (ImGui::Checkbox("##vis", &visible)) {
-                VoxelDoc edited = doc;
-                edited.layers[std::size_t(l)].visible = visible;
-                voxel_run("voxel.restore", voxel_replace_doc_args(path, edited));
+                voxel_run("voxel.set_layer", voxel_set_layer_args(path, l, "", visible ? 1 : 0));
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Visible: a hidden layer is not drawn, baked or shown in 3D");
             ImGui::SameLine();
             if (ImGui::Selectable(doc.layers[std::size_t(l)].name.c_str(), u.sel.layer == l)) {
+                // a rename that was typed but not confirmed is committed before the selection moves to another layer
+                if (u.renameLayer == u.sel.layer && !u.renameBuf.empty() &&
+                    u.renameBuf != doc.layers[std::size_t(u.sel.layer)].name)
+                    voxel_run("voxel.set_layer", voxel_set_layer_args(path, u.sel.layer, u.renameBuf, -1));
                 u.sel.layer = l;
                 u.renameLayer = -1;
             }
@@ -279,8 +308,9 @@ void Editor::draw_voxel_panel() {
         if (ImGui::SmallButton("+ Layer")) voxel_run("voxel.add_layer", voxel_add_layer_args(path, ""));
         ImGui::SameLine();
         if (ImGui::SmallButton("Remove") && doc.layers.size() > 1)
-            voxel_run("voxel.restore", voxel_remove_layer_args(path, u.sel.layer));
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Removes the selected layer from every frame (undo brings it back)");
+            voxel_run("voxel.remove_layer", voxel_remove_layer_args(path, u.sel.layer));
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Removes the selected layer from every frame (undo brings it back)");
         if (u.renameLayer != u.sel.layer) {
             u.renameLayer = u.sel.layer;
             u.renameBuf = doc.layers[std::size_t(u.sel.layer)].name;
@@ -290,9 +320,7 @@ void Editor::draw_voxel_panel() {
         if (ImGui::InputText("Name", name, sizeof name)) u.renameBuf = name;
         if (ImGui::IsItemDeactivatedAfterEdit() && !u.renameBuf.empty() &&
             u.renameBuf != doc.layers[std::size_t(u.sel.layer)].name) {
-            VoxelDoc edited = doc;
-            edited.layers[std::size_t(u.sel.layer)].name = u.renameBuf;
-            voxel_run("voxel.restore", voxel_replace_doc_args(path, edited));
+            voxel_run("voxel.set_layer", voxel_set_layer_args(path, u.sel.layer, u.renameBuf, -1));
             u.renameLayer = -1;
         }
         ImGui::TextDisabled("A layer cannot be locked: the document has no such field.");
@@ -312,17 +340,18 @@ void Editor::draw_voxel_panel() {
             voxel_run("voxel.add_frame", voxel_add_frame_args(path, -1, doc.frames[std::size_t(u.sel.frame)].duration));
         ImGui::SameLine();
         if (ImGui::SmallButton("Duplicate"))
-            voxel_run("voxel.add_frame", voxel_add_frame_args(path, u.sel.frame, doc.frames[std::size_t(u.sel.frame)].duration));
+            voxel_run("voxel.add_frame",
+                      voxel_add_frame_args(path, u.sel.frame, doc.frames[std::size_t(u.sel.frame)].duration));
         ImGui::SameLine();
         if (ImGui::SmallButton("Remove##frame") && doc.frames.size() > 1)
-            voxel_run("voxel.restore", voxel_remove_frame_args(path, u.sel.frame));
+            voxel_run("voxel.remove_frame", voxel_remove_frame_args(path, u.sel.frame));
         if (!u.durationEditing) u.editDuration = doc.frames[std::size_t(u.sel.frame)].duration;
-        if (ImGui::DragFloat("Duration (s)", &u.editDuration, 0.005f, 0.001f, 3600.0f, "%.3f")) u.durationEditing = true;
+        if (ImGui::DragFloat("Duration (s)", &u.editDuration, 0.005f, 0.001f, 3600.0f, "%.3f"))
+            u.durationEditing = true;
         if (u.durationEditing && ImGui::IsItemDeactivatedAfterEdit()) {
             u.durationEditing = false;
-            VoxelDoc edited = doc;
-            edited.frames[std::size_t(u.sel.frame)].duration = std::clamp(u.editDuration, 0.001f, 3600.0f);
-            voxel_run("voxel.restore", voxel_replace_doc_args(path, edited));
+            voxel_run("voxel.set_frame",
+                      voxel_set_frame_args(path, u.sel.frame, std::clamp(u.editDuration, 0.001f, 3600.0f)));
         }
     }
     ImGui::EndDisabled();
@@ -340,10 +369,10 @@ void Editor::draw_voxel_panel() {
     ImGui::TextDisabled("Left drag paints index %d, right drag erases. A stroke is one undo step.", u.sel.color);
     u.sel.clamp(doc);
 
-    if (u.ghostVersion != u.docVersion || u.ghostFrame != u.sel.frame || u.ghostLayer != u.sel.layer ||
+    if (u.ghostVersion != heldVersion || u.ghostFrame != u.sel.frame || u.ghostLayer != u.sel.layer ||
         u.ghostY != u.sel.sliceY) {
         u.ghost = voxel_ghost_slice(doc, u.sel.frame, u.sel.layer, u.sel.sliceY);
-        u.ghostVersion = u.docVersion;
+        u.ghostVersion = heldVersion;
         u.ghostFrame = u.sel.frame;
         u.ghostLayer = u.sel.layer;
         u.ghostY = u.sel.sliceY;
@@ -377,7 +406,8 @@ void Editor::draw_voxel_panel() {
             if (v == 0) continue;
             float px, py;
             voxel_slice_cell_min(geom, x, z, px, py);
-            dl->AddRectFilled(ImVec2(px, py), ImVec2(px + side, py + side), colour_u32(doc.palette[std::size_t(v)], dim));
+            dl->AddRectFilled(ImVec2(px, py), ImVec2(px + side, py + side),
+                              colour_u32(doc.palette[std::size_t(v)], dim));
         }
     if (side >= 8.0f) {
         const ImU32 line = IM_COL32(255, 255, 255, 24);
@@ -396,7 +426,8 @@ void Editor::draw_voxel_panel() {
         float px, py;
         voxel_slice_cell_min(geom, hit->x, hit->z, px, py);
         dl->AddRect(ImVec2(px, py), ImVec2(px + side, py + side), IM_COL32(255, 255, 255, 200));
-        ImGui::SetTooltip("x %d  y %d  z %d  (index %d)", hit->x, u.sel.sliceY, hit->z, int(grid.get(hit->x, u.sel.sliceY, hit->z)));
+        ImGui::SetTooltip("x %d  y %d  z %d  (index %d)", hit->x, u.sel.sliceY, hit->z,
+                          int(grid.get(hit->x, u.sel.sliceY, hit->z)));
     }
     // ---- the stroke: collected while a button is down, sent as one command at the release
     if (editable) {
@@ -404,8 +435,8 @@ void Editor::draw_voxel_panel() {
             for (int b = 0; b < 2; ++b)
                 if (ImGui::IsMouseClicked(b == 0 ? ImGuiMouseButton_Left : ImGuiMouseButton_Right)) {
                     u.strokeButton = b;
-                    u.stroke.begin(u.sel.layer, u.sel.frame, u.sel.sliceY, b == 0 ? std::uint8_t(u.sel.color) : std::uint8_t(0),
-                                   *hit, doc.size.x, doc.size.z);
+                    u.stroke.begin(u.sel.layer, u.sel.frame, u.sel.sliceY,
+                                   b == 0 ? std::uint8_t(u.sel.color) : std::uint8_t(0), *hit, doc.size.x, doc.size.z);
                     break;
                 }
         } else if (u.stroke.active()) {

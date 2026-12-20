@@ -377,3 +377,43 @@ Tools: `audio.music_state` (what every player does) and `audio.music` (the same 
   is cleared before each test). Commands: `ui.speak`, `ui.stop_speaking`. Recipe (speak the focused widget, behind an
   option) and how to hear it on each system: [MENUS.md](../MENUS.md).
 - `ui.on`, `ui.focus`, `ui.focused` and `ui.hovered` belong to the widgets: see the next section.
+
+## Voxel volumes
+
+`voxel` reads and edits the cells of a `VoxelVolume` (a grid of cubes drawn in 3D; the component, its document and the
+`voxel.*` commands that edit a `.voxel.json` file are in [COMPONENTS.md](../COMPONENTS.md), repository only, not in the binary; `docs.components` serves them). The same five calls exist as
+the game commands `voxel.get_at`, `voxel.set_at`, `voxel.dig`, `voxel.fill_sphere` and `voxel.raycast`. They need the
+Mesh3D feature. `entity` is the Entity with the component (or its id). A point is a world point (`Vec3`, `{x, y, z}` or
+`[x, y, z]`) and radii and distances are world units, so the entity's position, rotation and scale count; a cell is
+`{ cell: [x, y, z] }` (whole numbers, y up).
+
+- `voxel.getAt(entity, where)` returns the palette index of the cell that holds the world point `where`, or of
+  `{ cell }`. 0 is empty, also outside the volume.
+- `voxel.setAt(entity, where, value)` writes a palette index (0..255, 0 digs) into one cell and returns 1 when the cell
+  changed, else 0.
+- `voxel.dig(entity, point, radius)` empties the cells within `radius` of `point` and returns how many it emptied.
+  `voxel.fillSphere(entity, point, radius, value)` fills them with a colour (1..255) and returns how many changed. The
+  radius is rounded to whole cells of the volume (`voxelSize` times the entity's scale); under half a cell it is the one
+  cell, and more than 127 cells throws.
+- `voxel.raycast(entity, origin, direction, maxDistance = 100)` returns `null`, or `{ cell, before, value, distance,
+  point, normal }` for the first filled cell the ray enters: `before` is the cell in front of it (where a block would be
+  added), `point` and `normal` are in the world.
+
+The first edit copies the document's cells into the component (`voxels`, `sizeX/Y/Z`), so a scene saved afterwards keeps
+the holes and `frame` no longer matters. The engine meshes the chunks an edit touched (and rebuilds their colliders) in
+the fixed step after the scripts, on jobs: an edit shows from the next step on, and a call changes the cells at once, so
+a `voxel.getAt` right after a `voxel.dig` already reads 0. A cell outside the volume is ignored. The result is the same
+with any number of job threads.
+
+```js
+import { Behaviour, voxel, input, camera } from "factoria";
+
+export default class Digger extends Behaviour {
+  update() {
+    if (!input.mouse.pressed("left")) return;
+    const ray = camera.screenRay(input.mouse.position);   // { origin, direction } in the world
+    const hit = voxel.raycast(this.entity, ray.origin, ray.direction, 30);
+    if (hit) voxel.dig(this.entity, hit.point, 0.4);       // a round hole where the ray ends
+  }
+}
+```

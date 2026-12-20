@@ -3949,6 +3949,36 @@ SpriteAnimator, Tint, tweens, ParticleEmitter, Shape2D, Sprite and the entity's 
 | `author` | string | no | Who gets the credit in the provenance record. |
 | `license` | string | no | License of the sheet for the provenance record. Default "CC0-1.0". |
 
+### `assets.bake_stack` (modifies state)
+
+Not released yet (on main after 0.71.0).
+
+Turn a voxel document or a 3D model into the slice sheet of a SpriteStack (a pseudo-3D top-down sprite), with an optional normal sheet and prefab.
+
+Capabilities: read, writeProject
+
+Writes the PNG sheet a SpriteStack draws: slice k is the layer y = k of the voxel document (slice 0 = the bottom one) and is cell k of the sheet, `columns` cells per row, left to right and then top to bottom. No GPU is needed. A `model` (.glb, .gltf) is voxelized first, `slices` cells high. `normals` also writes the normal sheet, `prefab` a prefab with the SpriteStack and a Collider2D, and the recipe goes to assets.json so assets.regenerate repeats it. Example: {"voxel":"assets/voxels/crate.voxel.json","normals":true,"prefab":true,"pixelsPerUnit":16}
+
+The view is from ABOVE: voxel x runs to the right of the picture and voxel z DOWN it (+Z is the bottom row of a cell); a pixel is the palette colour of the voxel, an empty one is transparent, and `cellSize` pixels make one voxel (nearest neighbour). The normal sheet is <out without .png>_n.png, the same layout in tangent space like Sprite.normalMap (R, G, B = x, y, z of the unit normal as round((v * 0.5 + 0.5) * 255), +x right, +y UP the picture, +z toward the viewer): a filled voxel's normal is the sum of its exposed faces (the top face is +z; a side face whose neighbour in the slice is empty points away from the voxel), a voxel with none exposed or an empty one is flat (128, 128, 255). The prefab is <out without .png>.prefab.json: spacing and size set so one voxel is cellSize pixels of the sheet at `pixelsPerUnit`, lit when there are normals, and a Collider2D from the footprint of the base slice (auto: a circle for a round footprint, a box otherwise). Result: {sheet: {path, width, height, cell: {w, h}, slices, columns, rows}, size: [x, y, z] voxels, voxelSize, normalMap?, prefab?, written, dryRun, warnings, nextSteps}. `dryRun` measures and reports and writes nothing. A voxel document gives one slice per voxel of height (at most 256); `slices` must then be left out or equal to it. Details: docs ASSETS_BAKE_STACK.md.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `voxel` | string | no | The voxel document to bake (.voxel.json). Exactly one of `voxel` and `model`. Path the command reads. |
+| `model` | string | no | A glTF model (.glb, .gltf) to voxelize and bake. Exactly one of `voxel` and `model`. Path the command reads. |
+| `slices` | integer | no | A model: how many cells high it is voxelized (default 16). A voxel document: leave out (one slice per voxel of height) or give its height. |
+| `columns` | integer | no | Cells per row of the sheet. Default: as many as fit a row of 4096 pixels (at most all the slices). |
+| `cellSize` | integer | no | Pixels per voxel side: the cell is sizeX x sizeZ voxels times this, scaled with nearest neighbour. Default 1. |
+| `frame` | integer | no | The animation frame of the voxel document to bake (its visible layers flattened). Default 0. |
+| `normals` | boolean | no | Also write the normal sheet <out without .png>_n.png for a lit SpriteStack. Default false. |
+| `out` | string | no | The PNG sheet under assets/. Default assets/sprites/<name>.stack.png. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `prefab` | any | no | true or {collider, out}: also write a prefab (<out without .png>.prefab.json) with the SpriteStack and a Collider2D from the base slice's footprint. |
+| `pixelsPerUnit` | number | no | Prefab only: pixels of the sheet per world unit. The slice size and the spacing are set from it (1 = one texel per unit, as a SpriteStack with no `size`). Default 1. |
+| `dryRun` | boolean | no | Measure and report; write nothing. Default false. |
+| `overwrite` | boolean | no | Replace the sheet, normal sheet and prefab when they exist. Default false. |
+| `ai` | boolean | no | Override the AI disclosure. Default: true when the source is recorded as AI-made. |
+| `author` | string | no | Who gets the credit in the provenance record. |
+| `license` | string | no | License of the sheet for the provenance record. Default "CC0-1.0". |
+
 ### `assets.check_art` (modifies state)
 
 Since 0.16.0.
@@ -4529,7 +4559,7 @@ Say how a picture was made: the recipe inside a baked PNG, compared with assets.
 
 Capabilities: read
 
-A PNG made by assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, image.bake, image.tileset.extract, sprite.generate, kit.compose or vector.to_rig carries its recipe (the same JSON as `provenance.recipe` in assets.json: {command, args, inputs}) in a PNG text chunk ("factoria.recipe"), so the picture says how it was made even when it was copied to another project. This reads that chunk and returns `recipe`, `command` and `args`, plus `matchesAssetsJson`: true when assets.json records the same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came from: "png" (the chunk), "assets.json" (the picture has no chunk, so the entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the grid (`sheet`), `frames` and the clip names. A PNG with no chunk is not an error: the result says so and what to do. Nothing is written. assets.regenerate uses the chunk when assets.json has no recipe for a file. Example: {"path":"assets/fx/boom.png"}
+A PNG made by assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, assets.bake_stack, image.bake, image.tileset.extract, sprite.generate, kit.compose or vector.to_rig carries its recipe (the same JSON as `provenance.recipe` in assets.json: {command, args, inputs}) in a PNG text chunk ("factoria.recipe"), so the picture says how it was made even when it was copied to another project. This reads that chunk and returns `recipe`, `command` and `args`, plus `matchesAssetsJson`: true when assets.json records the same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came from: "png" (the chunk), "assets.json" (the picture has no chunk, so the entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the grid (`sheet`), `frames` and the clip names. A PNG with no chunk is not an error: the result says so and what to do. Nothing is written. assets.regenerate uses the chunk when assets.json has no recipe for a file. Example: {"path":"assets/fx/boom.png"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -4723,7 +4753,7 @@ Capabilities: read, writeProject
 
 The offline makers (assets.rasterize_svg, assets.draw_icon, assets.draw_capsules, assets.generate_texture, assets.synth_sound, assets.generate_loop, assets.pack_atlas, assets.slice_sheet) record in assets.json `provenance.recipe`: {command, args, inputs: [{path, sha256}]}, the command that made the asset, the arguments that make the same bytes again and the project files it read with their hashes. This command runs that recipe through the command registry (any assets.* command that writes a recipe works, there is no list) with `overwrite: true`, and reports per file what changed: "pixels changed", "bytes changed (same pixels)", "unchanged" or "created", the size and the `sheet` layout before and after. Give `path` for one asset, `all` for every asset with a recipe, or `stale` for those whose `inputs` no longer match the files (an SVG or other source file you edited). Assets that read the output of another (a sheet sliced from a picture made from an SVG) are made after it, and `stale` looks again at their inputs when their turn comes. `dryRun` lists what would run and which inputs changed, and changes nothing. Example: {"stale":true} or {"path":"assets/art/coin.png"}.
 
-What a person recorded in the provenance (license, author, notes) is kept; the recipe and the date are new. Several files made by one call (an icon and its foreground, a texture and its normal map, the capsules of a store) are made once. Provider-made assets (assets.generate_image...) have no recipe: they would cost money and give a different picture, so asking for one is an error that says so. `factoria validate` warns about a stale asset with this command in its hint. A PNG made by one of the makers also carries its recipe inside the file (assets.inspect reads it): with `path`, when assets.json has no entry for the file, or an entry with no provenance record (a picture copied from another project), the recipe in the picture is run instead, with a warning; its inputs must exist in this project. That recipe is trusted less than one in assets.json, so it is refused with `unsafe_recipe` (naming the JSON pointer) unless its command is assets.bake_sheet, slice_sheet, rasterize_svg, generate_texture, pack_atlas, animate_svg (no `prefab` or `layers`), draw_icon, bake_directions, image.bake, image.tileset.extract, sprite.generate or kit.compose (`as: "sheet"`), it has only that command's arguments (`ai`, `author` and `license` among them are dropped with a warning: set the provenance with assets.set_provenance), the files the maker would write (worked out from the arguments, defaults included) are the file you asked for and others that do not exist yet, and every path in it is inside the project. assets.draw_capsules and vector.to_rig are never run from a picture: the error prints their arguments to run by hand. An entry that says the file was imported, made by a provider or by hand keeps its own answer (`not_regenerable`, `no_recipe`). `all` and `stale` look at assets.json only.
+What a person recorded in the provenance (license, author, notes) is kept; the recipe and the date are new. Several files made by one call (an icon and its foreground, a texture and its normal map, the capsules of a store) are made once. Provider-made assets (assets.generate_image...) have no recipe: they would cost money and give a different picture, so asking for one is an error that says so. `factoria validate` warns about a stale asset with this command in its hint. A PNG made by one of the makers also carries its recipe inside the file (assets.inspect reads it): with `path`, when assets.json has no entry for the file, or an entry with no provenance record (a picture copied from another project), the recipe in the picture is run instead, with a warning; its inputs must exist in this project. That recipe is trusted less than one in assets.json, so it is refused with `unsafe_recipe` (naming the JSON pointer) unless its command is assets.bake_sheet, slice_sheet, rasterize_svg, generate_texture, pack_atlas, animate_svg (no `prefab` or `layers`), draw_icon, bake_directions, bake_stack, image.bake, image.tileset.extract, sprite.generate or kit.compose (`as: "sheet"`), it has only that command's arguments (`ai`, `author` and `license` among them are dropped with a warning: set the provenance with assets.set_provenance), the files the maker would write (worked out from the arguments, defaults included) are the file you asked for and others that do not exist yet, and every path in it is inside the project. assets.draw_capsules and vector.to_rig are never run from a picture: the error prints their arguments to run by hand. An entry that says the file was imported, made by a provider or by hand keeps its own answer (`not_regenerable`, `no_recipe`). `all` and `stale` look at assets.json only.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -16017,6 +16047,26 @@ Creates the model file the voxel commands edit (docs/modeling/MODELING_VOXELS.md
 | `overwrite` | boolean | no | Replace the file if it exists. Default false. |
 | `dryRun` | boolean | no | Only report what would be written. Default false. |
 
+## game
+
+### `voxel.dig` (modifies state)
+
+Not released yet (on main after 0.71.0).
+
+Dig a round hole in a VoxelVolume at a world point.
+
+Capabilities: read, state
+
+Empties every cell of the VoxelVolume of `entity` within `radius` world units of `position` (a sphere, in the volume's own scale: the radius is rounded to whole cells, at most 127, and a radius under half a cell digs the one cell at `position`). The chunks it touches are meshed again in the next fixed step (and their colliders rebuilt). Result: {changed, cell}: the number of cells emptied and the cell of the centre. Example: voxel.dig {"entity":"wall","position":[4,1.5,-2],"radius":0.5}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name) with the VoxelVolume component. |
+| `position` | array | yes | World point [x, y, z] in metres: the centre of the hole. |
+| `radius` | number | yes | Radius of the hole in world units (metres); at most 127 cells of the volume. |
+
+## scene
+
 ### `voxel.extrude_face` (modifies state)
 
 Not released yet (on main after 0.71.0).
@@ -16056,6 +16106,27 @@ The region is the cells 6-connected to `at` with the same value (empty cells cou
 | `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
 | `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
 | `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## game
+
+### `voxel.fill_sphere` (modifies state)
+
+Not released yet (on main after 0.71.0).
+
+Fill a ball of a VoxelVolume with one palette colour at a world point.
+
+Capabilities: read, state
+
+Sets every cell of the VoxelVolume of `entity` within `radius` world units of `position` to `value` (1..255), empty cells included: it builds, where voxel.dig removes. The radius is rounded to whole cells (at most 127); cells outside the volume are ignored. The chunks it touches are meshed again in the next fixed step. Result: {changed, cell}: the number of cells that changed and the cell of the centre. Example: voxel.fill_sphere {"entity":"wall","position":[4,1.5,-2],"radius":0.5,"value":4}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name) with the VoxelVolume component. |
+| `position` | array | yes | World point [x, y, z] in metres: the centre of the ball. |
+| `radius` | number | yes | Radius of the ball in world units (metres); at most 127 cells of the volume. |
+| `value` | integer | yes | Palette index of the cells (1..255). To remove cells use voxel.dig. |
+
+## scene
 
 ### `voxel.from_heightmap` (modifies state)
 
@@ -16097,6 +16168,26 @@ Reads a .glb or .gltf (vertex colours, material colours and base textures), fill
 | `maxColors` | integer | no | At most this many palette colours. Default 255. |
 | `overwrite` | boolean | no | Replace the file if it exists. Default false. |
 | `dryRun` | boolean | no | Voxelise and report; write nothing. Default false. |
+
+## game
+
+### `voxel.get_at`
+
+Not released yet (on main after 0.71.0).
+
+Read the palette index of one cell of a VoxelVolume (0 = empty).
+
+Capabilities: read
+
+Reads the cell of the VoxelVolume of `entity` that holds the world point `position`, or the cell `cell` [x, y, z] (give one). Result: {value, cell, inside}: `value` is the palette index (0 = empty; 0 also for a cell outside the volume, then `inside` is false). A volume that still shows its document is read from the document. Example: voxel.get_at {"entity":"wall","position":[4,1.5,-2]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name) with the VoxelVolume component. |
+| `position` | array | no | World point [x, y, z] in metres; the cell that contains it. Give this or `cell`. |
+| `cell` | array | no | Cell numbers [x, y, z] of the volume (y up). Give this or `position`. |
+
+## scene
 
 ### `voxel.info`
 
@@ -16155,6 +16246,27 @@ Capabilities: read, state
 | `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
 | `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
 | `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## game
+
+### `voxel.raycast`
+
+Not released yet (on main after 0.71.0).
+
+Shoot a ray at a VoxelVolume and report the first filled cell it enters.
+
+Capabilities: read
+
+Casts a ray in the world from `origin` along `direction` (any length) up to `maxDistance` world units against the cells of the VoxelVolume of `entity`. Result: {hit: false} on a miss; else {hit: true, cell, before, value, distance, point, normal}: the filled `cell` and its palette `value`, the `before` cell the ray was in (where a block would be added), the world `distance` and `point` of the face hit and the world `normal` of that face (zero when the ray starts inside the cell). Example: voxel.raycast {"entity":"wall","origin":[0,2,0],"direction":[0,-1,0],"maxDistance":10}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name) with the VoxelVolume component. |
+| `origin` | array | yes | World point [x, y, z] the ray starts at. |
+| `direction` | array | yes | World direction [x, y, z]; any length but not [0, 0, 0]. |
+| `maxDistance` | number | no | Longest ray in world units. Default 100. |
+
+## scene
 
 ### `voxel.replace_color` (modifies state)
 
@@ -16233,6 +16345,27 @@ Each cell is [x, y, z, color]: color 1 to 255 sets the palette index, 0 removes 
 | `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
 | `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
 | `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## game
+
+### `voxel.set_at` (modifies state)
+
+Not released yet (on main after 0.71.0).
+
+Set one cell of a VoxelVolume to a palette index (0 digs it).
+
+Capabilities: read, state
+
+Writes `value` into the cell that holds the world point `position`, or the cell `cell` [x, y, z] (give one), of the VoxelVolume of `entity`. The first edit copies the document's frame into the component, so a scene saved afterwards keeps the change. A cell outside the volume changes nothing. The chunks it touches are meshed again in the next fixed step. Result: {changed, cell}: changed is 1 when the cell really changed, else 0. Example: voxel.set_at {"entity":"wall","position":[4,1.5,-2],"value":5}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name) with the VoxelVolume component. |
+| `position` | array | no | World point [x, y, z] in metres. Give this or `cell`. |
+| `cell` | array | no | Cell numbers [x, y, z] of the volume (y up). Give this or `position`. |
+| `value` | integer | yes | Palette index to write: 0 = empty, 1..255 = a colour of the palette. |
+
+## scene
 
 ### `voxel.set_palette` (modifies state)
 
@@ -20983,6 +21116,75 @@ declare module "factoria" {
   }
 
   /**
+   * What voxel.raycast found: the first filled cell the ray entered.
+   * @since unreleased
+   */
+  export interface VoxelHit {
+    /**
+     * The filled cell (x, y, z; y up).
+     * @since unreleased
+     */
+    cell: [number, number, number];
+    /**
+     * The cell the ray was in before it: where a block would be added.
+     * @since unreleased
+     */
+    before: [number, number, number];
+    /**
+     * The palette index of the filled cell (1..255).
+     * @since unreleased
+     */
+    value: number;
+    /**
+     * World distance from the ray's origin to the face it hit.
+     * @since unreleased
+     */
+    distance: number;
+    /**
+     * World position of the hit point.
+     * @since unreleased
+     */
+    point: [number, number, number];
+    /**
+     * World direction of the face hit (unit length; [0, 0, 0] when the ray started inside the cell).
+     * @since unreleased
+     */
+    normal: [number, number, number];
+  }
+
+  /**
+   * The cells of a VoxelVolume (a grid of cubes the game can dig into; docs/SCRIPTING.md, "Voxel volumes"). The same as the voxel.get_at, voxel.set_at, voxel.dig, voxel.fill_sphere and voxel.raycast commands. A point is a world point (Vec3, {x, y, z} or [x, y, z]); radii and distances are world units, the volume's transform included. The first edit copies the volume's document into the component (a saved scene then keeps the holes); the engine meshes the changed chunks in the fixed step, so an edit shows on the next step.
+   * @since unreleased
+   */
+  export interface VoxelAPI {
+    /**
+     * The palette index of the cell that holds the world point `where`, or of the cell `{ cell: [x, y, z] }`: 0 is empty (also outside the volume).
+     * @since unreleased
+     */
+    getAt(entity: Entity | string, where: Vec3Like | { cell: [number, number, number] }): number;
+    /**
+     * Writes the palette index `value` (0..255; 0 digs) into one cell. Returns 1 when the cell changed, else 0 (also outside the volume).
+     * @since unreleased
+     */
+    setAt(entity: Entity | string, where: Vec3Like | { cell: [number, number, number] }, value: number): number;
+    /**
+     * Empties the cells within `radius` world units of `point` (a sphere; the radius is rounded to whole cells, at most 127; under half a cell it is the one cell). Returns the number of cells that were emptied. Throws for a radius of more than 127 cells.
+     * @since unreleased
+     */
+    dig(entity: Entity | string, point: Vec3Like, radius: number): number;
+    /**
+     * Fills the cells within `radius` world units of `point` with the palette index `value` (1..255), empty cells too. Returns the number of cells that changed.
+     * @since unreleased
+     */
+    fillSphere(entity: Entity | string, point: Vec3Like, radius: number, value: number): number;
+    /**
+     * The first filled cell a world ray enters within `maxDistance` world units (default 100), or null. `direction` need not be unit length. Use `before` to place a block against the face that was hit.
+     * @since unreleased
+     */
+    raycast(entity: Entity | string, origin: Vec3Like, direction: Vec3Like, maxDistance?: number): VoxelHit | null;
+  }
+
+  /**
    * One row of a data table as a plain object {column: value}, in column order, computed columns evaluated. A game can type the rows of its tables (see DataTableRows).
    * @since 0.57.0
    */
@@ -23126,6 +23328,12 @@ declare module "factoria" {
    * @since 0.52.0
    */
   export const timeline: TimelineAPI;
+
+  /**
+   * The cells of a VoxelVolume: read, set, dig, fill a ball and raycast, in world units.
+   * @since unreleased
+   */
+  export const voxel: VoxelAPI;
 
   /**
    * The data tables of the project (*.table.json): typed rows read by name, with queries.

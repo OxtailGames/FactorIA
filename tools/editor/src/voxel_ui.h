@@ -18,9 +18,10 @@ namespace fa::editor {
 struct VoxelUi {
     std::string path;      // the project path typed in the Open field
     std::string openPath;  // the document that is open ("" = none)
-    std::shared_ptr<const VoxelDoc> doc;  // what the file holds now (read again after every command and a few times a second)
-    std::string error;     // why the document did not open or load
-    std::string status;    // the last thing that happened (a toast says the same for errors)
+    std::shared_ptr<const VoxelDoc>
+        doc;                 // what the file holds now (read again after every command and a few times a second)
+    std::string error;       // why the document did not open or load
+    std::string status;      // the last thing that happened (a toast says the same for errors)
     std::string noUndoNote;  // set when the last edit said `restoreSkipped`: it cannot be undone
     Json lastResult;         // the result of the last command voxel_run ran
     VoxelSelection sel;

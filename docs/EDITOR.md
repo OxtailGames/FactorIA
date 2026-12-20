@@ -192,7 +192,7 @@ double click it in the Project panel. The panel shows, from the top:
   The colour picker and the Roughness, Metalness, Emissive and Transparent sliders change that entry when you let go of them
   (`voxel.set_palette`: one step per change, not one per frame of the drag). `+ Colour` adds a grey entry at the end.
 - **Layers**: a checkbox shows or hides a layer, a click selects it, `+ Layer` adds one (`voxel.add_layer`), `Remove` takes the
-  selected one out of every frame, and the Name field renames it. A layer cannot be locked: the document has no such setting.
+  selected one out of every frame (`voxel.remove_layer`), and the Name field renames it. A layer cannot be locked: the document has no such setting.
 - **Frames**: a click selects a frame, `+ Frame` adds an empty one, `Duplicate` copies the selected one (`voxel.add_frame`), `Remove`
   deletes it, and Duration changes its length in seconds.
 - **Slice**: the cells of one Y layer of the selected layer and frame as a grid of x (columns) by z (rows, z = 0 at the top). The Y
@@ -202,8 +202,7 @@ double click it in the Project panel. The panel shows, from the top:
 
 The panel never writes the file itself, so it has no unsaved state: closing the editor or the project asks nothing about it. Every
 edit is a `voxel.*` command (the Console and the AI can make the same one), and the undo entry of an edit is the `restore` the command
-returned, put back with `voxel.restore`, so Redo works too. Showing or hiding a layer, renaming it and a frame's duration have no
-command of their own: the panel replaces the document with the edited one through `voxel.restore {doc}`, which is also one step. When a command
+returned, put back with `voxel.restore`, so Redo works too. Layers and frames are edited with `voxel.set_layer`, `voxel.set_frame`, `voxel.remove_layer` and `voxel.remove_frame`, each one step. When a command
 says `restoreSkipped` (it could not keep the previous file) the edit is done but cannot be undone, and the panel says so in yellow.
 The file is read again a few times a second, so an edit from the Console or the AI shows at once. While the game runs the panel is
 read only. The tools that paint in the 3D viewport come in a later part.

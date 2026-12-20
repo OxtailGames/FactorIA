@@ -120,7 +120,8 @@ TEST_CASE("voxel model: palette count, hex and the ghost slice") {
 
 TEST_CASE("voxel model: the arguments of the commands") {
     const std::string p = "assets/voxels/a.voxel.json";
-    CHECK(voxel_palette_color_args(p, 4, {255, 0, 0, 255}) == Json::parse(R"({"path":")" + p + R"(","colors":{"4":"#ff0000"}})"));
+    CHECK(voxel_palette_color_args(p, 4, {255, 0, 0, 255}) ==
+          Json::parse(R"({"path":")" + p + R"(","colors":{"4":"#ff0000"}})"));
     VoxelMaterial m;
     m.emissive = 0.5f;
     const Json mat = voxel_palette_material_args(p, 2, m);
@@ -130,17 +131,21 @@ TEST_CASE("voxel model: the arguments of the commands") {
     CHECK(voxel_add_layer_args(p, "leaves")["name"] == "leaves");
     CHECK_FALSE(voxel_add_frame_args(p, -1, 0.2f).contains("copyFrom"));
     CHECK(voxel_add_frame_args(p, 1, 0.2f)["copyFrom"] == 1);
-    CHECK(voxel_remove_layer_args(p, 2)["removeLayer"] == 2);
-    CHECK(voxel_remove_frame_args(p, 1)["removeFrame"] == 1);
-    auto made = make_voxel_doc({2, 2, 2});
-    REQUIRE(made.ok());
-    const Json replace = voxel_replace_doc_args(p, *made);
-    CHECK(replace["doc"]["format"] == "factoria.voxel/1");
+    CHECK(voxel_remove_layer_args(p, 2) == Json::object({{"path", p}, {"layer", 2}}));
+    CHECK(voxel_remove_frame_args(p, 1) == Json::object({{"path", p}, {"frame", 1}}));
+    const Json hide = voxel_set_layer_args(p, 1, "", 0);
+    CHECK(hide["visible"] == false);
+    CHECK_FALSE(hide.contains("name"));
+    const Json rename = voxel_set_layer_args(p, 1, "crown", -1);
+    CHECK(rename["name"] == "crown");
+    CHECK_FALSE(rename.contains("visible"));
+    CHECK(voxel_set_frame_args(p, 2, 0.5f)["duration"] == 0.5);
     CHECK(voxel_bake_args(p) == Json::object({{"path", p}}));
 }
 
 TEST_CASE("voxel undo: the entry is {$voxel: restore}") {
-    const Json restore = Json::object({{"command", "voxel.restore"}, {"args", Json::object({{"path", "a"}, {"removeLayer", 1}})}});
+    const Json restore =
+        Json::object({{"command", "voxel.restore"}, {"args", Json::object({{"path", "a"}, {"removeLayer", 1}})}});
     const Json result = Json::object({{"changed", 1}, {"restore", restore}});
     const auto entry = voxel_undo_entry(result);
     REQUIRE(entry);

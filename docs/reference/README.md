@@ -243,6 +243,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`assets.animate_svg`](commands/assets.md#assetsanimate_svg-modifies-state): Draw an animation with code (a JS module that returns the SVG of each frame, or an SVG with SMIL) and bake it into a sprite sheet PNG plus its `sheet` entry, offline: no provider, no key. _Since 0.6.0._
 - [`assets.bake_directions`](commands/assets.md#assetsbake_directions-modifies-state): Bake a 3D model (a model document with knobs, or a glTF with clips) from 1 to 16 compass directions (1, 2, 4, 8 or 16) into a sprite sheet: for 2D, top-down and isometric games, with an optional pixel-art grid and palette. _Since 0.51.0._
 - [`assets.bake_sheet`](commands/assets.md#assetsbake_sheet-modifies-state): Bake an entity the engine draws (a prefab, or an entity of a scene) into a sprite sheet: Shape2D, tweens, particles and scripts play and are captured frame by frame. _Since 0.6.0._
+- [`assets.bake_stack`](commands/assets.md#assetsbake_stack-modifies-state): Turn a voxel document or a 3D model into the slice sheet of a SpriteStack (a pseudo-3D top-down sprite), with an optional normal sheet and prefab. _Not released yet._
 - [`assets.check_art`](commands/assets.md#assetscheck_art-modifies-state): Check pictures against the house style and how they read in the game: palette fit, contrast over the real backgrounds, readability at phone and desktop size, halos on alpha edges, and set consistency; returns an annotated picture. _Since 0.16.0._
 - [`assets.check_licenses`](commands/assets.md#assetscheck_licenses): Check the licence of every asset: missing, unclear, forbidden for a sold game, credit missing. _Since 0.61.0._
 - [`assets.check_mix`](commands/assets.md#assetscheck_mix-modifies-state): Measure every sound of the project together: loudness per bus, music masking effects, clicks, loop seams, clipping, true peak; each finding has a fix. _Since 0.16.0._
@@ -637,6 +638,11 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`vfx.play`](commands/game.md#vfxplay-modifies-state): Play an effect document (*.vfx.json) at a position, or on an entity. _Since 0.17.0._
 - [`vfx.review`](commands/game.md#vfxreview-modifies-state): A cheap one-shot vision review of an effect: its filmstrip graded for readability, timing, palette and overdraw, with vfx.edit fixes. _Since 0.17.0._
 - [`vfx.stop`](commands/game.md#vfxstop-modifies-state): End an effect started by vfx.play (or a Vfx entity). _Since 0.17.0._
+- [`voxel.dig`](commands/game.md#voxeldig-modifies-state): Dig a round hole in a VoxelVolume at a world point. _Not released yet._
+- [`voxel.fill_sphere`](commands/game.md#voxelfill_sphere-modifies-state): Fill a ball of a VoxelVolume with one palette colour at a world point. _Not released yet._
+- [`voxel.get_at`](commands/game.md#voxelget_at): Read the palette index of one cell of a VoxelVolume (0 = empty). _Not released yet._
+- [`voxel.raycast`](commands/game.md#voxelraycast): Shoot a ray at a VoxelVolume and report the first filled cell it enters. _Not released yet._
+- [`voxel.set_at`](commands/game.md#voxelset_at-modifies-state): Set one cell of a VoxelVolume to a palette index (0 digs it). _Not released yet._
 
 ### [i18n](commands/i18n.md)
 

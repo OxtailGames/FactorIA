@@ -843,6 +843,9 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
         register_spline_connect_command(engine, I);  // spline.connect (a SplineJunction needs Mesh3D)
     register_weather_commands(engine, I);            // weather.covered
     if (feature_on(fs, Feature::Mesh3D))
+        register_voxel_volume_commands(
+            engine, I);  // voxel.get_at, .set_at, .dig, .fill_sphere, .raycast (a VoxelVolume draws a 3D mesh)
+    if (feature_on(fs, Feature::Mesh3D))
         register_water_commands(engine, I);  // water.sample (Water is a Mesh3D component)
     if (feature_on(fs, Feature::Mesh3D))
         register_crowd_commands(engine, I);  // crowd.spawn, .clear, .set_goal, .info (a Crowd draws a 3D model)

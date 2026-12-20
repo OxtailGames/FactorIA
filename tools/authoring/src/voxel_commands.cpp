@@ -897,6 +897,165 @@ Json cmd_add_frame(const Json& a) {
     return out;
 }
 
+// ---- layer, frame and document settings: voxel.set_layer, set_frame, remove_layer, remove_frame, set_info. Their restore is the whole
+// previous document ({doc}): a rename or a removal changes the file's layout, so the cells are not enough to put it back.
+
+Json doc_restore_result(Json out, const std::string& path, const Json& before, bool dryRun, bool changed) {
+    out["restore"] =
+        (dryRun || !changed) ? Json(nullptr) : restore_call(Json::object({{"path", path}, {"doc", before}}));
+    return out;
+}
+
+std::size_t required_layer(const Json& a, const VoxelDoc& doc) {
+    if (!present(a, "layer")) bad("/layer", "is missing.", "Pass the layer's index or name; voxel.info lists them.");
+    return layer_arg(a, doc);
+}
+
+std::size_t required_frame(const Json& a, const VoxelDoc& doc) {
+    if (!present(a, "frame")) bad("/frame", "is missing.", "Pass the frame's index; voxel.info lists them.");
+    return frame_arg(a, doc);
+}
+
+Json cmd_set_layer(const Json& a) {
+    const std::string path = doc_path(a, "voxel.set_layer");
+    const bool dryRun = flag(a, "dryRun");
+    VoxelDoc doc = load_doc(path);
+    const std::size_t at = required_layer(a, doc);
+    if (!present(a, "name") && !present(a, "visible"))
+        bad("/name", "nothing to change: pass `name`, `visible` or both.",
+            "E.g. {\"layer\": 0, \"name\": \"trunk\", \"visible\": false}.");
+    const Json before = voxel_doc_to_json(doc);
+    bool changed = false;
+    if (present(a, "name")) {
+        if (!a["name"].is_string() || a["name"].get<std::string>().empty())
+            bad("/name", "must be a non-empty text.", "Write e.g. \"leaves\".");
+        const std::string name = a["name"].get<std::string>();
+        for (std::size_t i = 0; i < doc.layers.size(); ++i)
+            if (i != at && doc.layers[i].name == name)
+                bad("/name", "a layer named '" + name + "' already exists (layer " + std::to_string(i) + ").",
+                    "Layer names are unique; choose another name.");
+        changed = changed || doc.layers[at].name != name;
+        doc.layers[at].name = name;
+    }
+    if (present(a, "visible")) {
+        if (!a["visible"].is_boolean())
+            bad("/visible", "must be true or false, got " + describe_json_value(a["visible"]) + ".",
+                "Write true or false.");
+        const bool v = a["visible"].get<bool>();
+        changed = changed || doc.layers[at].visible != v;
+        doc.layers[at].visible = v;
+    }
+    const bool write = !dryRun && changed;
+    if (write) save_doc(path, doc);
+    return doc_restore_result(Json::object({{"path", path},
+                                            {"layer", at},
+                                            {"name", doc.layers[at].name},
+                                            {"visible", doc.layers[at].visible},
+                                            {"changed", changed ? 1 : 0},
+                                            {"written", write},
+                                            {"dryRun", dryRun}}),
+                              path, before, dryRun, changed);
+}
+
+Json cmd_set_frame(const Json& a) {
+    const std::string path = doc_path(a, "voxel.set_frame");
+    const bool dryRun = flag(a, "dryRun");
+    VoxelDoc doc = load_doc(path);
+    const std::size_t at = required_frame(a, doc);
+    if (!present(a, "duration"))
+        bad("/duration", "nothing to change: pass `duration`.", "E.g. {\"frame\": 0, \"duration\": 0.2} (seconds).");
+    const float d = float(number_arg(a, "duration", 0.001, 3600, kVoxelDefaultDuration));
+    const Json before = voxel_doc_to_json(doc);
+    const bool changed = doc.frames[at].duration != d;
+    doc.frames[at].duration = d;
+    const bool write = !dryRun && changed;
+    if (write) save_doc(path, doc);
+    return doc_restore_result(Json::object({{"path", path},
+                                            {"frame", at},
+                                            {"duration", d},
+                                            {"changed", changed ? 1 : 0},
+                                            {"written", write},
+                                            {"dryRun", dryRun}}),
+                              path, before, dryRun, changed);
+}
+
+// Removes layer or frame `index` (every grid of it), keeping at least one of each.
+Json remove_layer_or_frame(const Json& a, bool layer) {
+    const char* command = layer ? "voxel.remove_layer" : "voxel.remove_frame";
+    const std::string path = doc_path(a, command);
+    const bool dryRun = flag(a, "dryRun");
+    VoxelDoc doc = load_doc(path);
+    const std::size_t count = layer ? doc.layers.size() : doc.frames.size();
+    const std::size_t index = layer ? required_layer(a, doc) : required_frame(a, doc);
+    if (count < 2)
+        bad(layer ? "/layer" : "/frame", std::string("the document has only one ") + (layer ? "layer" : "frame") + ".",
+            "A document keeps at least one layer and one frame; add another first, or edit this one.");
+    const Json before = voxel_doc_to_json(doc);
+    const std::string name = layer ? doc.layers[index].name : std::string();
+    const std::size_t L = doc.layers.size();
+    std::vector<VoxelGrid> grids;
+    for (std::size_t f = 0; f < doc.frames.size(); ++f)
+        for (std::size_t l = 0; l < L; ++l)
+            if (!((layer && l == index) || (!layer && f == index))) grids.push_back(std::move(doc.grids[f * L + l]));
+    if (layer)
+        doc.layers.erase(doc.layers.begin() + std::ptrdiff_t(index));
+    else
+        doc.frames.erase(doc.frames.begin() + std::ptrdiff_t(index));
+    doc.grids = std::move(grids);
+    if (!dryRun) save_doc(path, doc);
+    Json out = Json::object(
+        {{"path", path}, {layer ? "layer" : "frame", index}, {"changed", 1}, {"written", !dryRun}, {"dryRun", dryRun}});
+    if (layer) out["name"] = name;
+    return doc_restore_result(std::move(out), path, before, dryRun, true);
+}
+
+Json cmd_remove_layer(const Json& a) { return remove_layer_or_frame(a, true); }
+Json cmd_remove_frame(const Json& a) { return remove_layer_or_frame(a, false); }
+
+Json cmd_set_info(const Json& a) {
+    const std::string path = doc_path(a, "voxel.set_info");
+    const bool dryRun = flag(a, "dryRun");
+    VoxelDoc doc = load_doc(path);
+    if (!present(a, "voxelSize") && !present(a, "pivot"))
+        bad("/voxelSize", "nothing to change: pass `voxelSize`, `pivot` or both.",
+            "E.g. {\"voxelSize\": 0.05, \"pivot\": [8, 0, 8]}.");
+    const Json before = voxel_doc_to_json(doc);
+    bool changed = false;
+    if (present(a, "voxelSize")) {
+        const float v = float(number_arg(a, "voxelSize", 0.0001, 1000, kVoxelDefaultSize));
+        changed = changed || doc.voxelSize != v;
+        doc.voxelSize = v;
+    }
+    if (present(a, "pivot")) {
+        const Json& p = a["pivot"];
+        if (!p.is_array() || p.size() != 3)
+            bad("/pivot", "must be [x, y, z] in cells, got " + describe_json_value(p) + ".", "Write e.g. [8, 0, 8].");
+        float v[3];
+        for (std::size_t i = 0; i < 3; ++i) {
+            if (!p[i].is_number())
+                bad("/pivot/" + std::to_string(i), "must be a number, got " + describe_json_value(p[i]) + ".",
+                    "Write the pivot in cells, e.g. 8 or 7.5.");
+            const double d = p[i].get<double>();
+            if (!(d >= -16777216.0 && d <= 16777216.0))
+                bad("/pivot/" + std::to_string(i), "is outside -16777216 to 16777216 cells.",
+                    "Write a pivot near the model.");
+            v[i] = float(d);
+        }
+        const Vec3 np{v[0], v[1], v[2]};
+        changed = changed || doc.pivot.x != np.x || doc.pivot.y != np.y || doc.pivot.z != np.z;
+        doc.pivot = np;
+    }
+    const bool write = !dryRun && changed;
+    if (write) save_doc(path, doc);
+    return doc_restore_result(Json::object({{"path", path},
+                                            {"voxelSize", doc.voxelSize},
+                                            {"pivot", Json::array({doc.pivot.x, doc.pivot.y, doc.pivot.z})},
+                                            {"changed", changed ? 1 : 0},
+                                            {"written", write},
+                                            {"dryRun", dryRun}}),
+                              path, before, dryRun, changed);
+}
+
 // voxel.resize: new sizeX/Y/Z for the document; every grid of every layer and frame is cut or padded, the cells kept on the side `anchor` names.
 Json cmd_resize(const Json& a) {
     static const std::vector<std::string> sides{"min", "center", "max"};
@@ -1303,6 +1462,54 @@ void register_voxel_commands(Engine& engine, Engine::Impl& I) {
             R"("copyFrom":{"type":"integer","minimum":0,"description":"A frame to copy. Omit for an empty frame."},"at":{"type":"integer","minimum":0,"description":"Position of the new frame. Default last."},"duration":{"type":"number","default":0.1,"description":"Seconds the frame shows, 0.001 to 3600."})",
             false),
         false, cmd_add_frame);
+    add("voxel.set_layer", "Rename a layer of a voxel document or show or hide it.",
+        "`layer` is an index or a name; `name` (unique, not empty) and `visible` are each optional but one is needed. "
+        "Result: {path, layer, name, visible, changed, written, dryRun, restore}; restore holds the whole previous "
+        "document ({doc}). "
+        "Example: voxel.set_layer {\"path\":\"assets/voxels/tree.voxel.json\",\"layer\":\"leaves\",\"visible\":false}",
+        schema_text(
+            "\"path\",\"layer\"",
+            R"("layer":{"description":"The layer's index or name."},"name":{"type":"string","description":"The new name, unique in the document."},"visible":{"type":"boolean","description":"Whether the layer shows."})",
+            false),
+        false, cmd_set_layer);
+    add("voxel.set_frame", "Change the duration of an animation frame of a voxel document.",
+        "`frame` is the index, `duration` the seconds it shows (0.001 to 3600). Result: {path, frame, duration, "
+        "changed, "
+        "written, dryRun, restore}; restore holds the whole previous document ({doc}). "
+        "Example: voxel.set_frame {\"path\":\"assets/voxels/tree.voxel.json\",\"frame\":1,\"duration\":0.2}",
+        schema_text(
+            "\"path\",\"frame\",\"duration\"",
+            R"("frame":{"type":"integer","minimum":0,"description":"The frame's index."},"duration":{"type":"number","description":"Seconds the frame shows, 0.001 to 3600."})",
+            false),
+        false, cmd_set_frame);
+    add("voxel.remove_layer", "Remove a layer (with its cells in every frame) from a voxel document.",
+        "`layer` is an index or a name. The last layer cannot be removed. Result: {path, layer, name, changed, "
+        "written, dryRun, "
+        "restore}; restore holds the whole previous document ({doc}), so undoing brings the layer back with its cells "
+        "and position. "
+        "Example: voxel.remove_layer {\"path\":\"assets/voxels/tree.voxel.json\",\"layer\":\"fruit\"}",
+        schema_text("\"path\",\"layer\"", R"("layer":{"description":"The layer's index or name."})", false), false,
+        cmd_remove_layer);
+    add("voxel.remove_frame", "Remove an animation frame (with its cells in every layer) from a voxel document.",
+        "`frame` is the index. The last frame cannot be removed. Result: {path, frame, changed, written, dryRun, "
+        "restore}; restore "
+        "holds the whole previous document ({doc}), so undoing brings the frame back with its cells and position. "
+        "Example: voxel.remove_frame {\"path\":\"assets/voxels/tree.voxel.json\",\"frame\":1}",
+        schema_text("\"path\",\"frame\"",
+                    R"("frame":{"type":"integer","minimum":0,"description":"The frame's index."})", false),
+        false, cmd_remove_frame);
+    add("voxel.set_info", "Change the voxel size or the pivot of a voxel document.",
+        "`voxelSize` is the world units of one cell side (0.0001 to 1000); `pivot` is where the model's origin sits, "
+        "in cells "
+        "[x, y, z] (numbers, not only whole). The cells do not move. One of them is needed. Result: {path, voxelSize, "
+        "pivot, "
+        "changed, written, dryRun, restore}; restore holds the whole previous document ({doc}). "
+        "Example: voxel.set_info {\"path\":\"assets/voxels/tree.voxel.json\",\"voxelSize\":0.05,\"pivot\":[8,0,8]}",
+        schema_text(
+            "\"path\"",
+            R"("voxelSize":{"type":"number","description":"World units of one cell side, 0.0001 to 1000."},"pivot":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Where the model's origin sits, in cells [x, y, z]."})",
+            false),
+        false, cmd_set_info);
     add("voxel.resize",
         "Change the size of a voxel document: cut or pad every layer and frame, keeping the cells on a side.",
         "`size` is the new [x, y, z] in cells (each 1 to 1024, at most 16777216 in all; the whole document at most "
@@ -1352,6 +1559,11 @@ void register_voxel_commands(Engine& engine, Engine::Impl& I) {
                                               {"voxel.add_layer", capability_sets::changes_state()},
                                               {"voxel.add_frame", capability_sets::changes_state()},
                                               {"voxel.resize", capability_sets::changes_state()},
+                                              {"voxel.set_layer", capability_sets::changes_state()},
+                                              {"voxel.set_frame", capability_sets::changes_state()},
+                                              {"voxel.remove_layer", capability_sets::changes_state()},
+                                              {"voxel.remove_frame", capability_sets::changes_state()},
+                                              {"voxel.set_info", capability_sets::changes_state()},
                                               {"voxel.restore", capability_sets::changes_state()}});
 }
 

@@ -77,6 +77,11 @@ bad argument, suggest the nearest name for a mistyped layer, enum or key, and re
 | `voxel.set_palette {path, colors?, materials?}` | `colors` maps `"1"`..`"255"` to a colour, `materials` maps an index to the properties to change. |
 | `voxel.add_layer {path, name?, at?, visible?}` | An empty layer in every frame; the name defaults to "Layer N". At most 64. |
 | `voxel.add_frame {path, at?, copyFrom?, duration?}` | An empty frame, or a copy of `copyFrom`. At most 256. |
+| `voxel.set_layer {path, layer, name?, visible?}` | Renames a layer (names stay unique) or shows or hides it; `layer` is an index or a name, one of `name` and `visible` is needed. |
+| `voxel.set_frame {path, frame, duration?}` | Changes the seconds a frame shows (0.001 to 3600). |
+| `voxel.remove_layer {path, layer}` | Removes a layer with its cells in every frame. The last layer cannot be removed. |
+| `voxel.remove_frame {path, frame}` | Removes a frame with its cells in every layer. The last frame cannot be removed. |
+| `voxel.set_info {path, voxelSize?, pivot?}` | Changes the voxel size (0.0001 to 1000) or the pivot (cells, any numbers); the cells do not move. |
 | `voxel.resize {path, size, anchor?}` | New size, see "Resizing". |
 | `voxel.from_heightmap {path, image, maxHeight?, color?}` | Columns raised from a picture. |
 | `voxel.from_model {path, model, resolution \| voxelSize, ...}` | A new document from a glTF model. |
@@ -152,6 +157,7 @@ as it is. `restore` is `null` on a `dryRun` and when nothing changed.
   command that creates a new file returns a restore that **deletes** it (`doc: null`).
 - An overwrite of a file that did not parse returns its raw text, `{text}` (a corrupt file is exactly what `overwrite` is for); over
   8 MiB the text is not kept and the result says so in `restoreSkipped`.
+- `voxel.set_layer`, `voxel.set_frame`, `voxel.remove_layer`, `voxel.remove_frame` and `voxel.set_info` return the whole previous document (`doc`), so a removed layer or frame comes back with its cells and position.
 - A palette edit returns the previous values of the entries it named; `voxel.add_layer` and `voxel.add_frame` return `removeLayer` and
   `removeFrame`.
 - A restore is the document written in the **canonical form**: when the old file was valid but written by hand or by another tool
@@ -166,6 +172,8 @@ as it is. `restore` is `null` on a `dryRun` and when nothing changed.
   [Components, VoxelVolume](../COMPONENTS.md#voxelvolume) (repository only, not in the binary; `docs.components` serves it).
 - **`SpriteStack`**: a sheet of slices drawn as a stack of sprites that looks solid when it turns. Its fields:
   [Components, SpriteStack](../COMPONENTS.md#spritestack) (repository only, not in the binary; `docs.components` serves it).
+  `assets.bake_stack` is the way from a voxel document (or a model) to its sheet: [Assets: a voxel model as a sprite
+  stack](../assets/ASSETS_BAKE_STACK.md).
 
 ## Determinism
 

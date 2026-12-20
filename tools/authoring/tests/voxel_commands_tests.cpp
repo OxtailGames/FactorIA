@@ -123,9 +123,11 @@ const char* kDoc = "assets/voxels/a.voxel.json";
 TEST_CASE("voxel.create writes a document that loads; overwrite and dryRun behave; every argument is documented") {
     Fixture f;
     for (const char* n :
-         {"voxel.create", "voxel.set", "voxel.box", "voxel.sphere", "voxel.fill", "voxel.extrude_face", "voxel.mirror",
-          "voxel.paint", "voxel.boolean", "voxel.from_heightmap", "voxel.from_model", "voxel.set_palette",
-          "voxel.add_layer", "voxel.add_frame", "voxel.restore", "voxel.info", "voxel.check", "voxel.resize"}) {
+         {"voxel.create",       "voxel.set",          "voxel.box",       "voxel.sphere",    "voxel.fill",
+          "voxel.extrude_face", "voxel.mirror",       "voxel.paint",     "voxel.boolean",   "voxel.from_heightmap",
+          "voxel.from_model",   "voxel.set_palette",  "voxel.add_layer", "voxel.add_frame", "voxel.restore",
+          "voxel.info",         "voxel.check",        "voxel.resize",    "voxel.set_layer", "voxel.set_frame",
+          "voxel.remove_layer", "voxel.remove_frame", "voxel.set_info"}) {
         const CommandInfo* info = f.e.commands().info(n);
         REQUIRE_MESSAGE(info != nullptr, n);
         CHECK_MESSAGE(info->description.find("Example") != std::string::npos, n);
@@ -528,4 +530,79 @@ TEST_CASE("voxel commands: replace_color, layer and frame removal restores, dupl
               .find("/cells/0/0") != std::string::npos);
     CHECK(f.err("voxel.set", Json{{"path", kDoc}, {"cells", Json::array({Json::array({-100000000000LL, 0, 0, 1})})}})
               .find("/cells/0/0") != std::string::npos);
+}
+
+TEST_CASE(
+    "voxel.set_layer, set_frame, remove_layer, remove_frame and set_info: effects, errors and restore round trips") {
+    Fixture f;
+    f.ok("voxel.create", Json{{"path", kDoc}, {"size", Json::array({4, 4, 4})}, {"palette", Json::array({"#ff0000"})}});
+    f.ok("voxel.add_layer", Json{{"path", kDoc}, {"name", "leaves"}});
+    f.ok("voxel.add_frame", Json{{"path", kDoc}, {"copyFrom", 0}});
+    f.ok("voxel.box", Json{{"path", kDoc},
+                           {"layer", "leaves"},
+                           {"frame", 1},
+                           {"from", Json::array({0, 0, 0})},
+                           {"to", Json::array({1, 1, 1})},
+                           {"color", 1}});
+    const std::string full = f.p.text(kDoc);
+    auto load = [&] { return load_voxel_doc((f.p.dir / kDoc).generic_string()).value(); };
+
+    // set_layer: rename and hide, one restore for both
+    auto r = f.ok("voxel.set_layer", Json{{"path", kDoc}, {"layer", "leaves"}, {"name", "crown"}, {"visible", false}});
+    CHECK(r.result["changed"] == 1);
+    CHECK(load()->layers[1].name == "crown");
+    CHECK_FALSE(load()->layers[1].visible);
+    f.undo(r.result["restore"]);
+    CHECK(f.p.text(kDoc) == full);
+    CHECK(f.ok("voxel.set_layer", Json{{"path", kDoc}, {"layer", 1}, {"name", "leaves"}}).result["restore"].is_null());
+    const std::string dry =
+        f.ok("voxel.set_layer", Json{{"path", kDoc}, {"layer", 0}, {"visible", false}, {"dryRun", true}}).result.dump();
+    CHECK(f.p.text(kDoc) == full);
+    CHECK(dry.find("\"written\":false") != std::string::npos);
+    CHECK(f.err("voxel.set_layer", Json{{"path", kDoc}, {"layer", 0}, {"name", "leaves"}}).find("/name") !=
+          std::string::npos);
+    CHECK(f.err("voxel.set_layer", Json{{"path", kDoc}, {"layer", "leavs"}, {"name", "x"}}).find("leaves") !=
+          std::string::npos);
+    CHECK(f.err("voxel.set_layer", Json{{"path", kDoc}, {"layer", 7}, {"name", "x"}}).find("/layer") !=
+          std::string::npos);
+    CHECK(f.err("voxel.set_layer", Json{{"path", kDoc}, {"name", "x"}}).find("/layer") != std::string::npos);
+    CHECK(f.err("voxel.set_layer", Json{{"path", kDoc}, {"layer", 0}}).find("nothing to change") != std::string::npos);
+
+    // set_frame
+    auto fr = f.ok("voxel.set_frame", Json{{"path", kDoc}, {"frame", 1}, {"duration", 0.5}});
+    CHECK(load()->frames[1].duration == 0.5f);
+    f.undo(fr.result["restore"]);
+    CHECK(f.p.text(kDoc) == full);
+    CHECK(f.err("voxel.set_frame", Json{{"path", kDoc}, {"frame", 2}, {"duration", 1}}).find("/frame") !=
+          std::string::npos);
+    CHECK(f.err("voxel.set_frame", Json{{"path", kDoc}, {"frame", 0}, {"duration", 0}}).find("/duration") !=
+          std::string::npos);
+
+    // set_info
+    auto info = f.ok("voxel.set_info", Json{{"path", kDoc}, {"voxelSize", 0.25}, {"pivot", Json::array({1.5, 0, 2})}});
+    CHECK(load()->voxelSize == 0.25f);
+    CHECK(load()->pivot.x == 1.5f);
+    f.undo(info.result["restore"]);
+    CHECK(f.p.text(kDoc) == full);
+    CHECK(f.err("voxel.set_info", Json{{"path", kDoc}}).find("nothing to change") != std::string::npos);
+    CHECK(f.err("voxel.set_info", Json{{"path", kDoc}, {"voxelSize", 0}}).find("/voxelSize") != std::string::npos);
+    CHECK(f.err("voxel.set_info", Json{{"path", kDoc}, {"pivot", Json::array({1, 2})}}).find("/pivot") !=
+          std::string::npos);
+
+    // remove_layer and remove_frame: cells and position come back; the last one is refused
+    auto rl = f.ok("voxel.remove_layer", Json{{"path", kDoc}, {"layer", 0}});
+    CHECK(load()->layers.size() == 1);
+    CHECK(load()->layers[0].name == "leaves");
+    CHECK(load()->grid(1, 0).get(0, 0, 0) == 1);
+    f.undo(rl.result["restore"]);
+    CHECK(f.p.text(kDoc) == full);
+    auto rf = f.ok("voxel.remove_frame", Json{{"path", kDoc}, {"frame", 0}});
+    CHECK(load()->frames.size() == 1);
+    CHECK(load()->grid(0, 1).get(0, 0, 0) == 1);
+    f.undo(rf.result["restore"]);
+    CHECK(f.p.text(kDoc) == full);
+    f.ok("voxel.remove_frame", Json{{"path", kDoc}, {"frame", 1}});
+    f.ok("voxel.remove_layer", Json{{"path", kDoc}, {"layer", "leaves"}});
+    CHECK(f.err("voxel.remove_layer", Json{{"path", kDoc}, {"layer", 0}}).find("only one layer") != std::string::npos);
+    CHECK(f.err("voxel.remove_frame", Json{{"path", kDoc}, {"frame", 0}}).find("only one frame") != std::string::npos);
 }
