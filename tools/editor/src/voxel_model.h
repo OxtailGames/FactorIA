@@ -122,8 +122,11 @@ Json voxel_bake_args(const std::string& path);
 // The undo entry of a command result: {"$voxel": restore}, or nothing when the result has no usable `restore` (null on a dry run,
 // when nothing changed, or when the command said `restoreSkipped`).
 std::optional<Json> voxel_undo_entry(const Json& commandResult);
-// The arguments of the voxel.restore call an undo entry holds, or null when it is not one.
+// The arguments of the command an undo entry holds (voxel.restore, or voxel.set_layer, voxel.set_frame and voxel.set_info with the old
+// values), or null when it is not one.
 Json voxel_undo_args(const Json& entry);
+// That command's name ("" when the entry is not one): undo and redo run it as it is and keep the restore it returns.
+std::string voxel_undo_command(const Json& entry);
 // The sentence the panel shows when a command result says its edit cannot be undone ("" when it can).
 std::string voxel_no_undo_note(const Json& commandResult);
 
@@ -135,6 +138,10 @@ std::string voxel_no_undo_note(const Json& commandResult);
 // hits no cell (or hits one farther than the ground) lands on the GROUND, the plane y = 0 of the world (cell row floor(pivot.y)):
 // an empty document is built on it. A target outside the grid is no target.
 enum class VoxelToolMode { Off, Add, Remove, Paint, Box, Extrude };
+// The mode the number key `n` (1 to 5) picks: Add, Remove, Paint, Box, Extrude; any other number is Off (no key).
+VoxelToolMode voxel_tool_mode_for_key(int n);
+// The palette entry `delta` steps from `color`, kept between 1 and `last` (the keys [ and ]).
+int voxel_tool_step_color(int color, int delta, int last);
 const char* voxel_tool_mode_name(VoxelToolMode m);  // "Off", "Add", "Remove", "Paint", "Box", "Extrude"
 // What a mode does with Shift held ("opposite"): Add removes, Remove adds, Box carves, Extrude pushes the face in. Paint has none.
 bool voxel_tool_has_opposite(VoxelToolMode m);

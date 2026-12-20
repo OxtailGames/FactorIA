@@ -31,9 +31,37 @@ ImU32 with_alpha(ImU32 c, int a) { return (c & 0x00FFFFFFu) | (ImU32(std::clamp(
 
 }  // namespace
 
-bool Editor::voxel_tool_active() {
+// The tool may work: the Voxel window was drawn visible this frame or the one before (a panel in a background tab or collapsed shows no
+// mode to turn off, so the viewport must go back to selecting), a document is open, the game is not running and no bake reads the file.
+bool Editor::voxel_tool_available(std::string* why) {
     const VoxelUi& u = voxel_;
-    return engine_ && showVoxel_ && u.doc && u.toolMode != VoxelToolMode::Off && play_ == PlayState::Edit;
+    if (!engine_ || !showVoxel_ || !u.doc || play_ != PlayState::Edit) return false;
+    if (u.drawnFrame == ~std::uint64_t{0} || uiFrame_ - u.drawnFrame > 1) return false;
+    if (voxelBakeJob_.running()) {
+        if (why) *why = "A bake is running and reads this document: the tool waits until it ends (or Cancel bake).";
+        return false;
+    }
+    return true;
+}
+
+bool Editor::voxel_tool_active() { return voxel_.toolMode != VoxelToolMode::Off && voxel_tool_available(); }
+
+// 1 to 5 pick the mode and [ and ] the palette entry while the mouse is over the viewport, whatever the mode is now (Off included): that is
+// how the tool is turned on from the keyboard. Not while a stroke is open or while a text field has the keyboard.
+void Editor::voxel_tool_keys() {
+    VoxelUi& u = voxel_;
+    if (!voxel_tool_available() || u.tool.active()) return;
+    ImGuiIO& io = ImGui::GetIO();
+    if (!(vpHovered_ || vpFocused_) || io.WantTextInput || io.KeyCtrl || io.KeyAlt || io.KeySuper) return;
+    static const ImGuiKey modeKeys[] = {ImGuiKey_1, ImGuiKey_2, ImGuiKey_3, ImGuiKey_4, ImGuiKey_5};
+    for (int i = 0; i < 5; ++i)
+        if (ImGui::IsKeyPressed(modeKeys[i], false)) {
+            u.toolMode = voxel_tool_mode_for_key(i + 1);
+            u.toolStatus.clear();
+        }
+    const int last = std::min(255, voxel_palette_count(*u.doc));
+    if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket, true)) u.sel.color = voxel_tool_step_color(u.sel.color, -1, last);
+    if (ImGui::IsKeyPressed(ImGuiKey_RightBracket, true)) u.sel.color = voxel_tool_step_color(u.sel.color, 1, last);
 }
 
 void Editor::voxel_tool_refresh() {
@@ -92,6 +120,13 @@ bool Editor::voxel_tool_press(Vec3 origin, Vec3 dir, bool opposite) {
     VoxelUi& u = voxel_;
     if (!voxel_tool_active() || u.tool.active()) return false;
     u.toolStatus.clear();
+    if (!u.doc->layers.empty() &&
+        !u.doc->layers[std::size_t(std::clamp(u.sel.layer, 0, int(u.doc->layers.size()) - 1))].visible) {
+        // The pick sees the visible layers and an edit goes to the selected one: on a hidden layer an Add could overwrite its cells.
+        u.toolStatus =
+            "The selected layer is hidden: show it (the checkbox in the Layers list) or select another layer.";
+        return false;
+    }
     const VoxelPick pick = voxel_tool_pick(origin, dir);
     u.pick = pick;
     VoxelCoord at;
@@ -146,22 +181,12 @@ bool Editor::voxel_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
     voxel_tool_refresh();
     const ViewMap map{&r, imgMin, size};
 
-    // Keys while the viewport has the keyboard: 1 to 5 the mode, [ and ] the palette entry, Esc takes a stroke back.
+    // Esc takes a stroke back (the mode keys are voxel_tool_keys, which also runs while the mode is Off).
     const bool keys = (vpHovered_ || vpFocused_) && !io.WantTextInput;
     if (keys) {
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && u.tool.active()) {
             voxel_tool_cancel();
             return true;
-        }
-        if (!u.tool.active() && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper) {
-            static const ImGuiKey modeKeys[] = {ImGuiKey_1, ImGuiKey_2, ImGuiKey_3, ImGuiKey_4, ImGuiKey_5};
-            static const VoxelToolMode modes[] = {VoxelToolMode::Add, VoxelToolMode::Remove, VoxelToolMode::Paint,
-                                                  VoxelToolMode::Box, VoxelToolMode::Extrude};
-            for (int i = 0; i < 5; ++i)
-                if (ImGui::IsKeyPressed(modeKeys[i], false)) u.toolMode = modes[i];
-            const int last = std::max(1, std::min(255, voxel_palette_count(*u.doc)));
-            if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket, true)) u.sel.color = std::clamp(u.sel.color - 1, 1, last);
-            if (ImGui::IsKeyPressed(ImGuiKey_RightBracket, true)) u.sel.color = std::clamp(u.sel.color + 1, 1, last);
         }
     }
 

@@ -27,6 +27,7 @@ struct VoxelUi {
     VoxelSelection sel;
     VoxelStroke stroke;
     bool focused = false;
+    std::uint64_t drawnFrame = ~std::uint64_t{0};  // Editor::uiFrame_ of the last frame the panel window was visible
     double lastPollAt = -100.0;  // Editor::time_ of the last look at the file (the panel looks about every 0.3 s)
     // the slice view
     float cellPx = 12.0f;

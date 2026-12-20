@@ -412,3 +412,36 @@ TEST_CASE("voxel ghost: the reads one Y costs, in 64 bits") {
     CHECK(voxel_ghost_cost(doc, 0) == (std::uint64_t{1} << 40));
     CHECK(voxel_ghost_cost(doc, 0) > kVoxelGhostDragCost);
 }
+
+TEST_CASE("voxel tool: the number keys pick the modes and [ ] step the palette entry") {
+    CHECK(voxel_tool_mode_for_key(1) == VoxelToolMode::Add);
+    CHECK(voxel_tool_mode_for_key(2) == VoxelToolMode::Remove);
+    CHECK(voxel_tool_mode_for_key(3) == VoxelToolMode::Paint);
+    CHECK(voxel_tool_mode_for_key(4) == VoxelToolMode::Box);
+    CHECK(voxel_tool_mode_for_key(5) == VoxelToolMode::Extrude);
+    CHECK(voxel_tool_mode_for_key(0) == VoxelToolMode::Off);
+    CHECK(voxel_tool_mode_for_key(6) == VoxelToolMode::Off);
+    CHECK(voxel_tool_mode_for_key(-1) == VoxelToolMode::Off);
+    CHECK(voxel_tool_step_color(3, -1, 8) == 2);
+    CHECK(voxel_tool_step_color(1, -1, 8) == 1);  // never index 0 (no cell)
+    CHECK(voxel_tool_step_color(8, 1, 8) == 8);
+    CHECK(voxel_tool_step_color(5, 1, 0) == 1);  // an empty palette still leaves index 1
+}
+
+TEST_CASE("voxel undo: a light restore is the command itself with the old values") {
+    const Json restore = Json::object(
+        {{"command", "voxel.set_layer"},
+         {"args", Json::object({{"path", "a.voxel.json"}, {"layer", 2}, {"name", "old"}, {"visible", true}})}});
+    const auto entry = voxel_undo_entry(Json::object({{"changed", 1}, {"restore", restore}}));
+    REQUIRE(entry);
+    CHECK(voxel_undo_command(*entry) == "voxel.set_layer");  // what voxel_apply_undo runs
+    CHECK(voxel_undo_args(*entry) == restore["args"]);
+    CHECK(voxel_undo_command(Json::object({{"$voxel", restore}})) == "voxel.set_layer");
+    const Json full = Json::object({{"command", "voxel.restore"}, {"args", Json::object({{"path", "a"}})}});
+    CHECK(voxel_undo_command(*voxel_undo_entry(Json::object({{"restore", full}}))) == "voxel.restore");
+    CHECK(voxel_undo_command(Json::object({{"$voxel", 3}})).empty());
+    CHECK_FALSE(
+        voxel_undo_entry(Json::object({{"restore", Json::object({{"command", "voxel."}, {"args", Json::object()}})}})));
+    CHECK_FALSE(voxel_undo_entry(
+        Json::object({{"restore", Json::object({{"command", "scene.save"}, {"args", Json::object()}})}})));
+}

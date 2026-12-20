@@ -15,6 +15,7 @@
 #include "fa/scene/voxel_doc.h"
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "sokol_app.h"
 
 namespace fa::editor {
 
@@ -101,8 +102,46 @@ void Editor::at_section_V1(AtScript& at) {
         at_check(voxel_.doc != nullptr && voxel_.doc->size.x == 4, "the panel holds the 4 x 4 x 4 document");
         at_check(!voxel_tool_active(),
                  "the tool is off until a mode is picked: the viewport selects entities as usual");
-        voxel_.toolMode = VoxelToolMode::Add;
-        at_check(voxel_tool_active(), "picking Add turns the tool on");
+        // The floating panel can sit over the viewport: it moves to the top-left, over the left column (as section WM does).
+        if (w && w->DockId == 0 && w->DockNode == nullptr) {
+            ImGui::SetWindowPos(w, ImVec2(8, 28));
+            ImGui::SetWindowSize(w, ImVec2(std::max(120.0f, std::min(470.0f, vpImageMin_.x - 16.0f)), 600));
+        }
+    });
+    // The number keys pick the mode with the mouse over the viewport, also while the mode is Off (that is how the tool is turned on).
+    step(3, [this] {
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE,
+                     Vec2{vpImageMin_.x + vpImageSize_.x * 0.5f, vpImageMin_.y + vpImageSize_.y * 0.5f});
+    });
+    step(3, [this] {
+        at_check(vpHovered_, "the mouse is over the viewport");
+        inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_3);
+    });
+    step(2, [this] {
+        inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_3);
+        at_check(voxel_.toolMode == VoxelToolMode::Paint && voxel_tool_active(),
+                 "the key 3 turns the tool on in Paint mode from Off");
+        voxel_.sel.color = 2;
+        inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_LEFT_BRACKET);
+    });
+    step(2, [this] {
+        inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_LEFT_BRACKET);
+        at_check(voxel_.sel.color == 1, "[ steps the palette entry back");
+        inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_1);
+    });
+    step(2, [this] {
+        inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_1);
+        at_check(voxel_.toolMode == VoxelToolMode::Add, "the key 1 picks Add");
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE,
+                     Vec2{2, 2});  // away from the viewport: the rest drives the tool by rays
+    });
+    step(3, [this] {
+        // a panel nobody sees (a background tab) turns the tool off: the viewport selects entities again
+        at_check(voxel_tool_active(), "Add is on");
+        voxel_.drawnFrame = uiFrame_ - 5;
+        at_check(!voxel_tool_active(),
+                 "a Voxel window not drawn for a few frames (a background tab) turns the tool off");
+        voxel_.drawnFrame = uiFrame_;
     });
 
     // ---- Add: two ground cells in one drag, (1, 0, 1) and (2, 0, 1), the second reached twice
@@ -241,6 +280,13 @@ void Editor::at_section_V1(AtScript& at) {
         const std::size_t i = 3 + 4 * 3;
         at_check(u.ghostVersion == u.docVersion, "the ghost belongs to the document after the change");
         at_check(u.ghost.size() == 16 && int(u.ghost[i]) == 0, "a hidden layer is no longer in the ghost");
+        // the selected layer is hidden: the tool refuses to start, with the reason (an Add could overwrite its cells)
+        voxel_.sel.layer = 1;
+        voxel_.toolMode = VoxelToolMode::Add;
+        at_check(!voxel_tool_press(above(0, 0), kDown, false) &&
+                     voxel_.toolStatus.find("hidden") != std::string::npos && !voxel_.tool.active(),
+                 "a hidden selected layer starts no stroke and the status says so: " + voxel_.toolStatus);
+        voxel_.sel.layer = 0;
         at_check(voxel_run("voxel.set_layer", voxel_set_layer_args(kVoxelPath, 1, "", 1)), "the layer is shown again");
     });
     step(4, [this] {

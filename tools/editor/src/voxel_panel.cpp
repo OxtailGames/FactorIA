@@ -1,7 +1,7 @@
 // The Voxel panel (View > Voxel): a voxel document (*.voxel.json, docs/modeling/MODELING_VOXELS.md) as its info, a palette editor, a
 // list of layers and of frames, and a slice view (one Y layer of the selected layer and frame) to paint on. The panel never writes the
 // file: every edit is a voxel.* command (Editor::voxel_run), so an AI can make the same edit, and each edit is ONE entry of the
-// editor's undo stack, {"$voxel": the `restore` the command returned}, applied with voxel.restore. A drag on the slice collects its cells
+// editor's undo stack, {"$voxel": the `restore` the command returned}, run as its own command (voxel.restore, or voxel.set_layer with the old values). A drag on the slice collects its cells
 // (VoxelStroke) and is sent as ONE voxel.set when the button is released.
 #include <algorithm>
 #include <cstdio>
@@ -75,11 +75,13 @@ void Editor::poll_voxel_bake() {
     if (!mine) return;
     if (done->cancelled) {
         u.status = "Bake cancelled: a file it had not finished may be left half written.";
+        project_files_changed();
         return;
     }
     if (!done->ok) {
         u.status = "Bake failed: " + done->error + (done->hint.empty() ? std::string() : " " + done->hint);
         notify(u.status, 2);
+        project_files_changed();  // a failed bake may have written some of its files
         return;
     }
     u.status = "Baked " + (done->value.contains("output") && done->value["output"].is_string()
@@ -146,18 +148,19 @@ bool Editor::voxel_run(const char* command, const Json& args) {
 void Editor::voxel_apply_undo(const Json& entry, bool forward) {
     VoxelUi& u = voxel_;
     const Json args = voxel_undo_args(entry);
-    if (args.is_null() || !engine_) {
+    const std::string command = voxel_undo_command(entry);
+    if (args.is_null() || command.empty() || !engine_) {
         notify("That voxel edit is no longer usable.", 1);
         return;
     }
-    const CommandResult r = engine_->commands().call("voxel.restore", args);
+    const CommandResult r = engine_->commands().call(command, args);
     if (!r.ok) {
         notify("Could not " + std::string(forward ? "redo" : "undo") +
                    " the voxel edit: " + command_error_text(r.error),
                2);
         return;
     }
-    after_command("voxel.restore", args, r);
+    after_command(command, args, r);
     if (auto back = voxel_undo_entry(r.result))
         (forward ? undo_ : redo_).push_back(*back);
     else
@@ -190,6 +193,7 @@ void Editor::draw_voxel_panel() {
         return;
     }
     u.focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    u.drawnFrame = uiFrame_;
     const bool editable = play_ == PlayState::Edit;
 
     // ---- open
@@ -432,6 +436,12 @@ void Editor::draw_voxel_panel() {
                 "colour, [ and ] change the index, Esc takes a stroke back.",
                 doc.layers[std::size_t(u.sel.layer)].name.c_str(), u.sel.frame, u.sel.color);
             if (!editable) ImGui::TextDisabled("The tool is read-only while the game runs.");
+            if (voxelBakeJob_.running())
+                ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.4f, 1),
+                                   "A bake is running and reads this document: the tool waits for it.");
+            if (!doc.layers.empty() && !doc.layers[std::size_t(u.sel.layer)].visible)
+                ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.4f, 1),
+                                   "The selected layer is hidden: show it or select another layer to edit.");
             if (!u.toolStatus.empty()) ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.4f, 1), "%s", u.toolStatus.c_str());
         }
     }

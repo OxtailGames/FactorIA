@@ -189,9 +189,12 @@ Json voxel_bake_args(const std::string& path) { return Json::object({{"path", pa
 std::optional<Json> voxel_undo_entry(const Json& commandResult) {
     if (!commandResult.is_object() || !commandResult.contains("restore")) return std::nullopt;
     const Json& r = commandResult["restore"];
-    if (!r.is_object() || r.value("command", std::string()) != "voxel.restore" || !r.contains("args") ||
+    if (!r.is_object() || !r.contains("command") || !r["command"].is_string() || !r.contains("args") ||
         !r["args"].is_object())
         return std::nullopt;
+    const std::string command =
+        r["command"].get<std::string>();  // voxel.restore, or the command itself with the old values
+    if (command.rfind("voxel.", 0) != 0 || command.size() == 6) return std::nullopt;
     return Json::object({{"$voxel", r}});
 }
 
@@ -202,6 +205,13 @@ Json voxel_undo_args(const Json& entry) {
     return entry["$voxel"]["args"];
 }
 
+std::string voxel_undo_command(const Json& entry) {
+    if (voxel_undo_args(entry).is_null() || !entry["$voxel"].contains("command") ||
+        !entry["$voxel"]["command"].is_string())
+        return std::string();
+    return entry["$voxel"]["command"].get<std::string>();
+}
+
 std::string voxel_no_undo_note(const Json& commandResult) {
     if (!commandResult.is_object() || !commandResult.contains("restoreSkipped")) return std::string();
     const Json& s = commandResult["restoreSkipped"];
@@ -209,6 +219,19 @@ std::string voxel_no_undo_note(const Json& commandResult) {
 }
 
 // ======================================================================================================== the viewport tool ==
+VoxelToolMode voxel_tool_mode_for_key(int n) {
+    switch (n) {
+        case 1: return VoxelToolMode::Add;
+        case 2: return VoxelToolMode::Remove;
+        case 3: return VoxelToolMode::Paint;
+        case 4: return VoxelToolMode::Box;
+        case 5: return VoxelToolMode::Extrude;
+        default: return VoxelToolMode::Off;
+    }
+}
+
+int voxel_tool_step_color(int color, int delta, int last) { return std::clamp(color + delta, 1, std::max(1, last)); }
+
 const char* voxel_tool_mode_name(VoxelToolMode m) {
     switch (m) {
         case VoxelToolMode::Off: return "Off";

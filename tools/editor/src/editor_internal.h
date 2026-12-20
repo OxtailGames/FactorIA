@@ -1193,7 +1193,7 @@ public:
     Entity worldmap_target();
     WorldMapUi worldMap_;
     // Voxel panel (voxel_panel.cpp; View > Voxel): a *.voxel.json as a palette, layers, frames and one Y slice to paint on. Every edit is a
-    // voxel.* command run by voxel_run, which pushes ONE undo entry ({"$voxel": the command's `restore`}, applied by voxel.restore); the
+    // voxel.* command run by voxel_run, which pushes ONE undo entry ({"$voxel": the command's `restore`}, run as its own command); the
     // commands write the file, so the panel has no unsaved state. The viewport tools (107.4b) edit through voxel_run too.
     void draw_voxel_panel();
     bool open_voxel_document(const std::string& rel);  // *.voxel.json; false and a toast on failure
@@ -1204,6 +1204,10 @@ public:
     void voxel_apply_undo(const Json& entry, bool forward);
     // The viewport tool (voxel_tool.cpp): add, remove, paint, box and extrude on the open document, one stroke = one voxel.* command = one
     // undo entry. The document sits at the world origin (voxel_model.h, "the viewport tool"). Edit mode only.
+    bool voxel_tool_available(
+        std::string* why = nullptr);  // the panel is visible with a document, the game is not running, no bake runs
+    void
+    voxel_tool_keys();  // 1 to 5 pick the mode and [ ] the palette entry, also while the mode is Off (viewport.cpp, every frame)
     bool voxel_tool_active();  // the Voxel panel is open with a document, a mode is picked and the game is not running
     bool voxel_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void voxel_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);

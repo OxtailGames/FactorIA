@@ -367,6 +367,7 @@ void Editor::draw_viewport() {
     if (spline_.drag.active && !spline_tool_active())
         spline_end_drag(false);  // the tool went away mid-drag: as the release
     spline_tool_keys();
+    voxel_tool_keys();
     if (play_ != PlayState::Playing) {
         bool onHandle = false;
         if (bone_tools_active()) {  // a bone tool owns the clicks: no gizmo handles meanwhile

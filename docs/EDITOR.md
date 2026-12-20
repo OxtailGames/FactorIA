@@ -207,7 +207,7 @@ double click it in the Project panel. The panel shows, from the top:
 
 The panel never writes the file itself, so it has no unsaved state: closing the editor or the project asks nothing about it. Every
 edit is a `voxel.*` command (the Console and the AI can make the same one), and the undo entry of an edit is the `restore` the command
-returned, put back with `voxel.restore`, so Redo works too. Layers and frames are edited with `voxel.set_layer`, `voxel.set_frame`, `voxel.remove_layer` and `voxel.remove_frame`, each one step. When a command
+returned, run as its own command (`voxel.restore`, or `voxel.set_layer`, `voxel.set_frame` and `voxel.set_info` with the old values), so Redo works too. Layers and frames are edited with `voxel.set_layer`, `voxel.set_frame`, `voxel.remove_layer` and `voxel.remove_frame`, each one step. When a command
 says `restoreSkipped` (it could not keep the previous file) the edit is done but cannot be undone, and the panel says so in yellow.
 The file is looked at about every 0.3 s of the editor's clock, so an edit from the Console or the AI shows at once. While the game runs
 the panel and the viewport tools are read only.
@@ -225,6 +225,9 @@ modes swallow the left click over the viewport and never select or move an entit
 | **Paint** (3) | recolours the voxels under the mouse (never adds one; `voxel.set` with the cells the layer holds) | none |
 | **Box** (4) | press on one cell, release on another: fills the box between them (`voxel.box`, a "W x H x D" label shows its size) | carves it (colour 0) |
 | **Extrude** (5) | click a face: pushes it out one layer (`voxel.extrude_face`) | pushes it in one layer |
+
+The keys work with the mouse over the viewport, also while the mode is Off. The tool works only while the Voxel window is visible (not
+in a background tab), the game is not running and no bake runs (it reads the file). On a hidden selected layer it does nothing and says so.
 
 Alt+click picks the colour of the voxel under the mouse (it becomes the palette index the tools write), `[` and `]` step that index,
 and Esc takes an open stroke back. Edits go to the **selected layer and frame**, with the selected palette index.
@@ -245,7 +248,7 @@ the greedy mesh of `voxel.bake`'s mesher, rebuilt only when the document or the 
 triangles sorted back to front, not as a scene entity: the editor has no way to show a mesh that is not in the scene, and a stand-in
 entity would be saved into it. So the model has no depth test against the scene (it is over the other entities), and past 12000
 triangles, or a grid of more than about four million cells, only the document's box is drawn. The cell the mouse points at is outlined
-and a Box or Extrude shows what it will do. The preview and the highlight are not part of the scene and are not saved.
+and a Box or Extrude shows what it will do. None of it is saved.
 
 ## Undo entries
 
