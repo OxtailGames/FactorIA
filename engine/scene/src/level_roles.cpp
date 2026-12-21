@@ -644,17 +644,17 @@ Result<LevelRoles> level_analyze_roles(const LevelDoc& doc, const LevelRoleMesh&
                 std::iota(all.begin(), all.end(), std::size_t(0));
                 chains.push_back(std::move(all));
             } else {
-                std::vector<std::size_t> cur;
+                std::vector<std::size_t> chain;
                 for (std::size_t k = 1; k <= runs.size(); ++k) {
                     const std::size_t r = (joint + k) % runs.size();
                     if (runs[r].cls == 1)
-                        cur.push_back(r);
-                    else if (!cur.empty()) {
-                        chains.push_back(std::move(cur));
-                        cur.clear();
+                        chain.push_back(r);
+                    else if (!chain.empty()) {
+                        chains.push_back(std::move(chain));
+                        chain.clear();
                     }
                 }
-                if (!cur.empty()) chains.push_back(std::move(cur));
+                if (!chain.empty()) chains.push_back(std::move(chain));
             }
             for (const std::vector<std::size_t>& chain : chains) {
                 double turn = 0;

@@ -1410,7 +1410,7 @@ Result<LevelCheckReport> level_check(const LevelDoc& doc, const LevelCheckOption
     x.triBrush.resize(x.triangles());
     for (std::size_t t = 0; t < x.triangles(); ++t) {
         const std::size_t part = m.triParts[t];
-        x.triBrush[t] = part < x.fold.faces.size() ? x.fold.faces[part].brushIndex : 0;
+        x.triBrush[t] = part < x.fold.faces.size() ? std::uint32_t(x.fold.faces[part].brushIndex) : 0u;
     }
     for (const LevelBrush& b : doc.brushes) x.brushBounds.push_back(level_brush_bounds(b));
 

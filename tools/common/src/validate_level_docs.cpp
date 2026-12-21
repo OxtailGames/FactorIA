@@ -6,6 +6,7 @@
 #include <memory>
 
 #include "assets_internal.h"
+#include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/scene/level_doc.h"
 #include "util.h"
@@ -17,19 +18,19 @@ namespace {
 std::vector<std::string> list_level_documents(const std::string& projectDir) {
     std::vector<std::string> out;
     std::error_code ec;
-    const stdfs::path root = stdfs::path(projectDir);
+    const stdfs::path root = fs::path_from_utf8(projectDir);
     if (!stdfs::is_directory(root, ec)) return out;
     // The whole project, as the scene validator walks it: a document may live in any folder.
     for (stdfs::recursive_directory_iterator it(root, stdfs::directory_options::skip_permission_denied, ec), end;
          !ec && it != end; it.increment(ec)) {
         const bool topBuild = it.depth() == 0 && it->path().filename() == "build";
-        if (it->is_directory(ec) &&
-            (topBuild || it->path().filename() == "node_modules" || starts_with(it->path().filename().string(), "."))) {
+        if (it->is_directory(ec) && (topBuild || it->path().filename() == "node_modules" ||
+                                     starts_with(fs::path_to_utf8(it->path().filename()), "."))) {
             it.disable_recursion_pending();
             continue;
         }
         if (!it->is_regular_file(ec)) continue;
-        const std::string rel = stdfs::relative(it->path(), projectDir, ec).generic_string();
+        const std::string rel = fs::path_to_utf8(stdfs::relative(it->path(), root, ec));
         if (ends_with(to_lower(rel), ".level.json")) out.push_back(rel);
     }
     std::sort(out.begin(), out.end());

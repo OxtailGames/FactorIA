@@ -161,7 +161,7 @@ TEST_CASE("level roles: stairs have treads and risers; a plain low step is found
 
     LevelDoc e = make_level_doc();
     e.brushes.push_back(brush("slab", LevelBrushKind::Box, {0, -0.5, 0}, {10, 1, 10}));
-    e.brushes.push_back(brush("step", LevelBrushKind::Box, {0, 0.15, 0}, {2, 0.3, 2}));
+    e.brushes.push_back(brush("step", LevelBrushKind::Box, {0, 0.15f, 0}, {2, 0.3f, 2}));
     r = roles_of(e);
     CHECK(find_surface(r, "step", "+y")->role == LevelRole::Tread);
     for (const char* key : {"+x", "-x", "+z", "-z"}) CHECK(find_surface(r, "step", key)->role == LevelRole::Riser);
@@ -199,7 +199,7 @@ TEST_CASE("level roles: faces inside another brush are hidden, a trim tag gives 
     LevelDoc d = make_level_doc();
     d.brushes.push_back(brush("big", LevelBrushKind::Box, {0, 0, 0}, {10, 10, 10}));
     d.brushes.push_back(brush("inner", LevelBrushKind::Box, {0, 0, 0}, {2, 2, 2}));
-    LevelBrush strip = brush("strip", LevelBrushKind::Box, {20, 0, 0}, {4, 0.2, 0.2});
+    LevelBrush strip = brush("strip", LevelBrushKind::Box, {20, 0, 0}, {4, 0.2f, 0.2f});
     strip.tags = {"trim"};
     d.brushes.push_back(strip);
     const LevelRoles r = roles_of(d);
@@ -380,7 +380,8 @@ TEST_CASE("level roles: a door and a window together, exact trim counts") {
 
 TEST_CASE("level roles: an opening's strips are whole straight runs wherever the loop starts") {
     // the same door in each of the four walls and the same window off centre: the triangle order differs, the strips do not
-    const Vec3 spots[] = {{0, -0.25, 4.5}, {0, -0.25, -4.5}, {4.5, -0.25, 0}, {-4.5, -0.25, 0}, {2.3, -0.25, 4.5}};
+    const Vec3 spots[] = {
+        {0, -0.25f, 4.5f}, {0, -0.25f, -4.5f}, {4.5f, -0.25f, 0}, {-4.5f, -0.25f, 0}, {2.3f, -0.25f, 4.5f}};
     for (const Vec3& at : spots) {
         LevelDoc d = room_doc();
         const bool alongZ = std::fabs(at.z) > 4.0;

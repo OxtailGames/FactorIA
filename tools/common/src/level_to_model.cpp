@@ -499,17 +499,17 @@ Json level_to_model_command(const std::string& projectDir, const Json& a) {
     // The depth, before any boolean runs: a bevel is one level, the top union one, and every change between add and subtract in a chain one.
     std::size_t usedCount = 0;
     for (const auto& chain : chains) {
-        std::size_t runs = 0;
+        std::size_t chainRuns = 0;
         for (std::size_t m = 0; m < chain.size(); ++m)
-            if (m == 0 || items[chain[m]].mode != items[chain[m - 1]].mode) ++runs;
+            if (m == 0 || items[chain[m]].mode != items[chain[m - 1]].mode) ++chainRuns;
         const bool leaf = chain.size() == 1;
-        const int depth = (bevel.on ? 1 : 0) + (chains.size() > 1 ? 1 : 0) + (leaf ? 0 : int(runs));
+        const int depth = (bevel.on ? 1 : 0) + (chains.size() > 1 ? 1 : 0) + (leaf ? 0 : int(chainRuns));
         usedCount += chain.size();
         if (depth > kModelDocMaxDepth)
             bad("/path",
                 std::format("the brushes around '{}' alternate between add and subtract {} times, which needs {} "
                             "levels of model nesting (a model document has {}).",
-                            level.brushes[items[chain[0]].brushIndex].id, runs, depth, kModelDocMaxDepth),
+                            level.brushes[items[chain[0]].brushIndex].id, chainRuns, depth, kModelDocMaxDepth),
                 "A bevel is one of those levels (`bevel: false` saves it)." + way);
     }
     if (chains.empty()) bad("/path", "no brush adds anything.", "Add a solid with level.add_brush first.");

@@ -458,12 +458,12 @@ Result<LevelBakeResult> bake_level_document(const std::string& projectDir, const
 
 std::vector<std::string> find_level_documents(const std::string& projectDir) {
     std::vector<std::string> out;
-    const stdfs::path root(projectDir);
+    const stdfs::path root = fs::path_from_utf8(projectDir);
     std::error_code ec;
     for (stdfs::recursive_directory_iterator it(root, stdfs::directory_options::skip_permission_denied, ec), end;
          !ec && it != end; it.increment(ec)) {
-        const std::string name = it->path().filename().string();
-        const std::string rel = it->path().lexically_relative(root).generic_string();
+        const std::string name = fs::path_to_utf8(it->path().filename());
+        const std::string rel = fs::path_to_utf8(it->path().lexically_relative(root));
         std::error_code e2;
         if (it->is_directory(e2)) {
             if ((!name.empty() && name[0] == '.') || name == "node_modules" || rel == "build")
@@ -480,12 +480,12 @@ namespace {
 
 std::vector<std::string> find_level_manifests(const std::string& projectDir) {
     std::vector<std::string> out;
-    const stdfs::path root(projectDir);
+    const stdfs::path root = fs::path_from_utf8(projectDir);
     std::error_code ec;
     for (stdfs::recursive_directory_iterator it(root, stdfs::directory_options::skip_permission_denied, ec), end;
          !ec && it != end; it.increment(ec)) {
-        const std::string name = it->path().filename().string();
-        const std::string rel = it->path().lexically_relative(root).generic_string();
+        const std::string name = fs::path_to_utf8(it->path().filename());
+        const std::string rel = fs::path_to_utf8(it->path().lexically_relative(root));
         std::error_code e2;
         if (it->is_directory(e2)) {
             if ((!name.empty() && name[0] == '.') || name == "node_modules" || rel == "build")
@@ -513,8 +513,9 @@ Result<std::vector<LevelBakeResult>> bake_level_documents_if_needed(const std::s
             manifest = std::move(*m);
         }
         std::error_code ec;
-        if (!is_regular(stdfs::path(projectDir) / manifest->document)) continue;  // its document is gone
-        const std::string folder = stdfs::path(manifestRel).parent_path().generic_string();
+        if (!is_regular(fs::path_from_utf8(projectDir) / fs::path_from_utf8(manifest->document)))
+            continue;  // its document is gone
+        const std::string folder = fs::path_to_utf8(fs::path_from_utf8(manifestRel).parent_path());
         if (!starts_with(folder, "assets/")) {
             // level.bake writes only under assets/: a manifest elsewhere (a copy, a leftover) is not a reason to stop the export
             if (warnings)

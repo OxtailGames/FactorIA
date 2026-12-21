@@ -2,6 +2,7 @@
 // brushes and the world UVs. Geometry is compared by volume and counts with tolerances, never by exact float bits.
 #include <doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
