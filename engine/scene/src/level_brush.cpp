@@ -575,7 +575,7 @@ double shell_volume(const ModelMesh& m) {
 // The winding number of a closed shell around a point: about 1 inside an outer shell, about 0 outside (the sum of the solid
 // angles of its triangles over 4 pi; it has no ray to graze an edge, and it does not depend on the order of the triangles).
 double shell_winding(const ModelMesh& m, Vec3 q) {
-    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kPiD = 3.14159265358979323846;
     double sum = 0;
     for (std::size_t t = 0; t < m.triangle_count(); ++t) {
         double v[3][3];
@@ -595,7 +595,7 @@ double shell_winding(const ModelMesh& m, Vec3 q) {
                            dot3(v[2], v[0]) * len[1];
         sum += 2.0 * det::f64::atan2(triple, den);
     }
-    return sum / (4.0 * kPi);
+    return sum / (4.0 * kPiD);
 }
 
 // Splits a mesh into the solids that share no (welded) vertex, in the order of their first triangle. A shell that turns its faces
