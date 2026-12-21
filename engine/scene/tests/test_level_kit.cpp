@@ -42,7 +42,8 @@ std::vector<KitPiece> full_kit() {
 }
 
 std::size_t count_role(const LevelKitResult& r, const std::string& role) {
-    return std::size_t(std::count_if(r.placements.begin(), r.placements.end(), [&](const KitPlacement& p) { return p.role == role; }));
+    return std::size_t(
+        std::count_if(r.placements.begin(), r.placements.end(), [&](const KitPlacement& p) { return p.role == role; }));
 }
 
 // A hand-made analysis of one wall span standing on a floor, `length` long, `height` high, facing `normal`.
@@ -79,7 +80,8 @@ TEST_CASE("the kit piece kind comes from the tags, then from the shape") {
     CHECK(w.kindSource == "shape");
     CHECK(piece("f", {0, 0, 0}, {2, 0.2f, 2}, nullptr).kind == KitPieceKind::Floor);
     CHECK(piece("x", {0, 0, 0}, {1, 1, 1}, nullptr).kind == KitPieceKind::Other);
-    CHECK(piece("t", {0, 0, 0}, {2, 3, 0.2f}, "decor").kind == KitPieceKind::Wall);  // a tag that is no kind falls back to the shape
+    CHECK(piece("t", {0, 0, 0}, {2, 3, 0.2f}, "decor").kind ==
+          KitPieceKind::Wall);  // a tag that is no kind falls back to the shape
 }
 
 TEST_CASE("a room with a door fits a kit exactly") {
@@ -238,4 +240,96 @@ TEST_CASE("the fit is deterministic") {
         CHECK(a->placements[i].position.z == b->placements[i].position.z);
         CHECK(a->placements[i].yaw == b->placements[i].yaw);
     }
+}
+
+namespace {
+
+struct Foot {
+    double x0, x1, z0, z1;
+};
+
+// The ground-plan box of a placement of `kit_piece` (its box turned by the placement's yaw about y, then moved).
+Foot footprint(const KitPlacement& p, const KitPiece& kp) {
+    const double a = double(p.yaw) * 3.14159265358979323846 / 180.0;
+    const double c = std::cos(a), s = std::sin(a);
+    Foot f{1e9, -1e9, 1e9, -1e9};
+    for (const double x : {double(kp.bmin.x) * p.scale.x, double(kp.bmax.x) * p.scale.x})
+        for (const double z : {double(kp.bmin.z) * p.scale.z, double(kp.bmax.z) * p.scale.z}) {
+            const double wx = p.position.x + c * x + s * z, wz = p.position.z - s * x + c * z;
+            f.x0 = std::min(f.x0, wx);
+            f.x1 = std::max(f.x1, wx);
+            f.z0 = std::min(f.z0, wz);
+            f.z1 = std::max(f.z1, wz);
+        }
+    return f;
+}
+
+double overlap_area(const Foot& a, const Foot& b) {
+    const double w = std::min(a.x1, b.x1) - std::max(a.x0, b.x0), h = std::min(a.z1, b.z1) - std::max(a.z0, b.z0);
+    return w > 0 && h > 0 ? w * h : 0.0;
+}
+
+// Footprints of the corner and wall placements of `fit`, and what must hold for every corner of a convex or concave joint.
+void check_corners(const LevelKitResult& fit, const std::vector<KitPiece>& kit, double half, bool inner) {
+    std::vector<Foot> corners, walls;
+    for (const KitPlacement& p : fit.placements) {
+        if (p.role == "corner") corners.push_back(footprint(p, kit[std::size_t(p.piece)]));
+        if (p.role == "wall") walls.push_back(footprint(p, kit[std::size_t(p.piece)]));
+    }
+    REQUIRE(corners.size() == 4);
+    double wallArea = 0, cornerArea = 0;
+    for (const Foot& c : corners) {
+        // inside the room (inner) or inside the solid block (outer), with one vertex on the level's corner
+        CHECK(c.x0 >= -half - 1e-3);
+        CHECK(c.x1 <= half + 1e-3);
+        CHECK(c.z0 >= -half - 1e-3);
+        CHECK(c.z1 <= half + 1e-3);
+        CHECK((std::fabs(std::fabs(c.x0) - half) < 1e-3 || std::fabs(std::fabs(c.x1) - half) < 1e-3));
+        CHECK((std::fabs(std::fabs(c.z0) - half) < 1e-3 || std::fabs(std::fabs(c.z1) - half) < 1e-3));
+        cornerArea += (c.x1 - c.x0) * (c.z1 - c.z0);
+        for (const Foot& w : walls) CHECK(overlap_area(c, w) < 1e-3);
+        if (inner) {
+            // the room side: the piece is off the wall thickness (0.2 m), a 1 x 1 m box touching two room walls
+            CHECK((c.x1 - c.x0) == doctest::Approx(1.0).epsilon(1e-3));
+            CHECK((c.z1 - c.z0) == doctest::Approx(1.0).epsilon(1e-3));
+        }
+    }
+    for (const Foot& w : walls) wallArea += (w.x1 - w.x0) * (w.z1 - w.z0);
+    CHECK(wallArea > 0);
+    CHECK(cornerArea == doctest::Approx(4.0).epsilon(1e-3));
+}
+
+}  // namespace
+
+TEST_CASE("the corner pieces of a room (inner corners) stand on the room side and the walls stop where they begin") {
+    const LevelDoc doc = room_doc();
+    auto roles = level_surface_roles(doc);
+    REQUIRE(roles.ok());
+    const auto kit = full_kit();
+    auto fit = level_kit_fit(doc, *roles, kit);
+    REQUIRE(fit.ok());
+    CHECK(fit->findingCount == 0);
+    check_corners(*fit, kit, 4.0, true);
+    // the room's four walls are covered: 8 m each = the wall pieces of that side + the two corner arms (door wall: + the doorway)
+    double covered = 0;
+    for (const KitPlacement& p : fit->placements)
+        if (p.role == "wall") {
+            const Foot f = footprint(p, kit[std::size_t(p.piece)]);
+            covered += std::max(f.x1 - f.x0, f.z1 - f.z0);
+        }
+    CHECK(covered ==
+          doctest::Approx(4 * 6.0 - 1.0 - 0.0).epsilon(1e-2));  // 4 sides x (8 - 2 arms), less the 1 m doorway
+}
+
+TEST_CASE("the corner pieces of a block seen from outside (outer corners, exterior on) stand in the solid") {
+    LevelDoc doc = make_level_doc();
+    doc.brushes.push_back(brush("pillar", {0, 0, 0}, {4, 3, 4}));
+    auto roles = level_surface_roles(doc);
+    REQUIRE(roles.ok());
+    const auto kit = full_kit();
+    LevelKitOptions opt;
+    opt.exterior = true;
+    auto fit = level_kit_fit(doc, *roles, kit, opt);
+    REQUIRE_MESSAGE(fit.ok(), (fit.ok() ? std::string() : fit.error().to_string()));
+    check_corners(*fit, kit, 2.0, false);
 }

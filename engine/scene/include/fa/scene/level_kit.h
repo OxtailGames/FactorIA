@@ -14,10 +14,13 @@
 //    the thickness goes behind it into the brush. Its bottom stands on the lowest point of the span.
 //  - A span is placed with yaw = atan2(-along.z, along.x): a multiple of 90 degrees for walls on the grid, any angle otherwise
 //    (yaw is rounded to 0.01 degree and the result says `turned` when it is not a multiple of 90).
-//  - A CORNER piece is placed in the frame of the wall that ENDS at the corner (the one whose right end, seen from the front, is the
-//    corner): its front-right corner (max x, max z of its box) is on the level's corner. It covers `size.x` of that wall and
-//    `size.z` of the wall that starts there, so those wall runs get that much shorter. A corner that is not at the end of both
-//    spans (a T junction) is a finding.
+//  - A CORNER piece is placed in the frame of the wall A that ENDS at the corner (the one whose right end, seen from the front, is the
+//    corner; B is the wall that starts there). It covers `size.x` of A and `size.z` of B, so those wall runs get that much shorter.
+//    The convention depends on the corner's kind. INNER (a corner of a room, the default case): the piece stands on the room side,
+//    its back face (min z) on the plane of A's surface and its right face (max x) on the plane of B's surface, so its (max x, min z)
+//    corner is on the level's corner. OUTER (a pillar, the outside of a block; needs `exterior`): the piece stands in the solid, its
+//    front-right corner (max x, max z) on the level's corner. A corner that is not at the end of both spans (a T junction) is a
+//    finding.
 //  - A DOOR or WINDOW piece fills an opening of a wall: its width (along the wall) and height must match the opening within
 //    `tolerance`; it is centred on the opening, its bottom at the opening's bottom and its front on the wall plane. The wall above
 //    and below an opening is not filled (a note says so).
@@ -45,11 +48,10 @@
 
 namespace fa {
 
-inline constexpr std::size_t kLevelKitMaxPieces = 256;         // pieces of the kit
-inline constexpr std::size_t kLevelKitMaxPlacements = 20000;   // placements of one fit (an error above it)
-inline constexpr std::size_t kLevelKitMaxFindings = 5000;      // findings kept (the count always covers everything)
-inline constexpr std::int64_t kLevelKitMaxRunUnits = 200000;   // millimetres of a run solved exactly (longer: the biggest pieces first)
-inline constexpr float kLevelKitDefaultTolerance = 0.05f;      // metres
+inline constexpr std::size_t kLevelKitMaxPieces = 256;        // pieces of the kit
+inline constexpr std::size_t kLevelKitMaxPlacements = 20000;  // placements of one fit (an error above it)
+inline constexpr std::size_t kLevelKitMaxFindings = 5000;     // findings kept (the count always covers everything)
+inline constexpr float kLevelKitDefaultTolerance = 0.05f;     // metres
 
 enum class KitPieceKind : std::int32_t { Wall, Floor, Corner, Door, Window, Stair, Other };
 const char* kit_piece_kind_name(KitPieceKind kind);  // "wall", "floor", "corner", "door", "window", "stair", "other"
@@ -80,8 +82,8 @@ KitPiece make_kit_piece(const std::string& name, Vec3 bmin, Vec3 bmax, const std
 
 struct LevelKitOptions {
     float tolerance = kLevelKitDefaultTolerance;  // metres, 0..1: the error a fit may have
-    bool scale = false;                           // stretch a run's pieces along their length to close an error up to tolerance
-    bool exterior = false;                        // also fit spans that do not stand on a floor or that face the ground outside
+    bool scale = false;     // stretch a run's pieces along their length to close an error up to tolerance
+    bool exterior = false;  // also fit spans that do not stand on a floor or that face the ground outside
 };
 
 // One piece to instantiate: `prefab` is KitPiece::name.
@@ -92,7 +94,7 @@ struct KitPlacement {
     Vec3 position{};   // the root's position: where the prefab's origin goes
     double yaw = 0;    // degrees about y, [0, 360), rounded to 0.01
     Vec3 scale{1, 1, 1};
-    bool turned = false;  // the yaw is not a multiple of 90 degrees
+    bool turned = false;               // the yaw is not a multiple of 90 degrees
     std::vector<std::string> brushes;  // ids of the brushes the surface came from, in document order
     int span = -1;                     // index into LevelRoles::spans (walls, corners, openings)
     int region = -1;                   // index into LevelRoles::regions (floors)
@@ -100,14 +102,16 @@ struct KitPlacement {
 
 // A place that does not fit.
 struct KitFinding {
-    std::string kind;   // wall_gap, wall_height, no_wall_piece, corner_missing, corner_position, opening_unfit, floor_gap, floor_shape, floor_missing
+    std::string
+        kind;  // wall_gap, wall_height, no_wall_piece, corner_missing, corner_position, opening_unfit, floor_gap, floor_shape, floor_missing
     std::string where;  // "wall span 2 (brush wall1), 1.5 m to 4 m along the wall"
     std::string message;
     std::string hint;   // how to fix it: adjust the brush, add a piece of size X
     Vec3 from{}, to{};  // the gap in the level, ground plan (a point when it has no extent)
-    double needWidth = 0, needHeight = 0;  // metres that were needed (length or width; height 0 when it does not matter)
-    std::string closest;                   // the closest piece, empty when the kit has none of the kind
-    double misses = 0;                     // by how much the best fit misses, metres (positive: too short, a gap)
+    double needWidth = 0,
+           needHeight = 0;  // metres that were needed (length or width; height 0 when it does not matter)
+    std::string closest;    // the closest piece, empty when the kit has none of the kind
+    double misses = 0;      // by how much the best fit misses, metres (positive: too short, a gap)
     std::vector<std::string> brushes;
     int span = -1, region = -1;
 };

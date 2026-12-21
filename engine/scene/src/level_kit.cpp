@@ -5,9 +5,10 @@
 #include <cctype>
 #include <climits>
 #include <cmath>
+#include <cstdlib>
+#include <functional>
 #include <format>
 #include <optional>
-#include <set>
 
 #include "fa/core/det_math.h"
 #include "fa/core/strings.h"
@@ -67,12 +68,18 @@ bool kit_kind_from_tags(const std::vector<std::string>& tags, KitTagKind& out) {
             if (w == "outer") out.outer = true;
             if (found) continue;
             KitPieceKind k = KitPieceKind::Other;
-            if (w == "wall" || w == "walls") k = KitPieceKind::Wall;
-            else if (w == "floor" || w == "floors") k = KitPieceKind::Floor;
-            else if (w == "corner" || w == "corners") k = KitPieceKind::Corner;
-            else if (w == "door" || w == "doorway") k = KitPieceKind::Door;
-            else if (w == "window") k = KitPieceKind::Window;
-            else if (w == "stair" || w == "stairs") k = KitPieceKind::Stair;
+            if (w == "wall" || w == "walls")
+                k = KitPieceKind::Wall;
+            else if (w == "floor" || w == "floors")
+                k = KitPieceKind::Floor;
+            else if (w == "corner" || w == "corners")
+                k = KitPieceKind::Corner;
+            else if (w == "door" || w == "doorway")
+                k = KitPieceKind::Door;
+            else if (w == "window")
+                k = KitPieceKind::Window;
+            else if (w == "stair" || w == "stairs")
+                k = KitPieceKind::Stair;
             if (k != KitPieceKind::Other) {
                 out.kind = k;
                 found = true;
@@ -227,8 +234,8 @@ public:
                                  " wall span(s) were left out: they do not stand on a floor or face the ground outside "
                                  "(`exterior: true` fits them too).");
         if (anyOpening_)
-            out_.notes.push_back(
-                "The wall above, below and beside a door or window piece is not filled: the piece covers the opening only.");
+            out_.notes.push_back("The wall above, below and beside a door or window piece is not filled: the piece "
+                                 "covers the opening only.");
         return std::move(out_);
     }
 
@@ -269,7 +276,8 @@ private:
     bool add(KitPlacement p) {
         if (out_.placements.size() >= kLevelKitMaxPlacements) {
             fail_ = Error{std::format("the fit needs more than {} pieces", kLevelKitMaxPlacements),
-                          "Fit a smaller level, or use bigger pieces: a kit piece 4 m long needs half the placements of a 2 m one."};
+                          "Fit a smaller level, or use bigger pieces: a kit piece 4 m long needs half the placements "
+                          "of a 2 m one."};
             return false;
         }
         out_.placements.push_back(std::move(p));
@@ -314,7 +322,8 @@ private:
     std::vector<std::size_t> wall_candidates(double height) const {
         std::vector<std::size_t> v;
         for (std::size_t i = 0; i < kit_.size(); ++i)
-            if (kit_[i].kind == KitPieceKind::Wall && std::fabs(double(kit_[i].size().y) - height) <= tol_) v.push_back(i);
+            if (kit_[i].kind == KitPieceKind::Wall && std::fabs(double(kit_[i].size().y) - height) <= tol_)
+                v.push_back(i);
         return v;
     }
 
@@ -323,7 +332,8 @@ private:
     void put_on_span(std::size_t si, std::size_t pi, const std::string& role, double u, double yOff, double factor) {
         const LevelWallSpan& s = roles_.spans[si];
         const Geometry g = wall_geometry(kit_[pi]);
-        const double yaw = wrap_degrees(det::f64::atan2(-double(s.along.z), double(s.along.x)) * 180.0 / kPi + (g.zlong ? 90.0 : 0.0));
+        const double yaw =
+            wrap_degrees(det::f64::atan2(-double(s.along.z), double(s.along.x)) * 180.0 / kPi + (g.zlong ? 90.0 : 0.0));
         KitPlacement p;
         p.piece = pi;
         p.prefab = kit_[pi].name;
@@ -340,13 +350,14 @@ private:
     }
 
     std::string where_span(std::size_t si, double u0, double u1) const {
-        return std::format("wall span {} (brush {}), {} to {} along the wall", si, brush_list(span_brushes(roles_.spans[si])),
-                           fmt_m(u0), fmt_m(u1));
+        return std::format("wall span {} (brush {}), {} to {} along the wall", si,
+                           brush_list(span_brushes(roles_.spans[si])), fmt_m(u0), fmt_m(u1));
     }
 
     Vec3 point_on_span(std::size_t si, double u) const {
         const LevelWallSpan& s = roles_.spans[si];
-        return mk(double(s.origin.x) + double(s.along.x) * u, double(s.origin.y), double(s.origin.z) + double(s.along.z) * u);
+        return mk(double(s.origin.x) + double(s.along.x) * u, double(s.origin.y),
+                  double(s.origin.z) + double(s.along.z) * u);
     }
 
     void fit_run(std::size_t si, const std::vector<std::size_t>& cands, double u0, double u1) {
@@ -405,7 +416,8 @@ private:
             while (i < combo.lengthsMm.size()) {
                 std::size_t j = i;
                 while (j < combo.lengthsMm.size() && combo.lengthsMm[j] == combo.lengthsMm[i]) ++j;
-                have += (have.empty() ? "" : " + ") + std::to_string(j - i) + " x " + fmt_m(double(combo.lengthsMm[i]) / 1000.0);
+                have += (have.empty() ? "" : " + ") + std::to_string(j - i) + " x " +
+                        fmt_m(double(combo.lengthsMm[i]) / 1000.0);
                 i = j;
             }
         }
@@ -421,9 +433,12 @@ private:
         f.misses = round_to(err, 0.001);
         f.from = point_on_span(si, u0 + total);
         f.to = point_on_span(si, u1);
-        f.message = std::format("a run of wall {} long cannot be covered by the kit's wall pieces within {}: the closest is {} = {}, {} by {}.",
-                                fmt_m(n), fmt_m(tol_), have, fmt_m(total), err > 0 ? "short" : "over", fmt_m(std::fabs(err)));
-        f.hint = std::format("Move or resize the brush so the run is a sum of the kit's wall lengths, or add a wall piece {} long to the kit "
+        f.message =
+            std::format("a run of wall {} long cannot be covered by the kit's wall pieces within {}: the closest is {} "
+                        "= {}, {} by {}.",
+                        fmt_m(n), fmt_m(tol_), have, fmt_m(total), err > 0 ? "short" : "over", fmt_m(std::fabs(err)));
+        f.hint = std::format("Move or resize the brush so the run is a sum of the kit's wall lengths, or add a wall "
+                             "piece {} long to the kit "
                              "(the closest piece is {}).",
                              fmt_m(std::fabs(err)), kit_[closest].name);
         find(std::move(f));
@@ -457,8 +472,8 @@ private:
         f.kind = "opening_unfit";
         f.span = int(si);
         f.brushes = span_brushes(roles_.spans[si]);
-        f.where = std::format("{} in wall span {} (brush {}), {} to {} along the wall", o.door ? "doorway" : "window", si,
-                              brush_list(f.brushes), fmt_m(o.uMin), fmt_m(o.uMax));
+        f.where = std::format("{} in wall span {} (brush {}), {} to {} along the wall", o.door ? "doorway" : "window",
+                              si, brush_list(f.brushes), fmt_m(o.uMin), fmt_m(o.uMax));
         f.needWidth = round_to(ow, 0.001);
         f.needHeight = round_to(oh, 0.001);
         f.from = point_on_span(si, o.uMin);
@@ -467,16 +482,18 @@ private:
             const Geometry g = wall_geometry(kit_[*near]);
             f.closest = kit_[*near].name;
             f.misses = round_to(std::max(std::fabs(g.length - ow), std::fabs(g.height - oh)), 0.001);
-            f.message = std::format("no {} piece of the kit is {} wide and {} high within {}: the closest is {} ({} by {}).",
-                                    kit_piece_kind_name(want), fmt_m(ow), fmt_m(oh), fmt_m(tol_), kit_[*near].name,
-                                    fmt_m(g.length), fmt_m(g.height));
+            f.message =
+                std::format("no {} piece of the kit is {} wide and {} high within {}: the closest is {} ({} by {}).",
+                            kit_piece_kind_name(want), fmt_m(ow), fmt_m(oh), fmt_m(tol_), kit_[*near].name,
+                            fmt_m(g.length), fmt_m(g.height));
         } else {
-            f.message = std::format("the kit has no {} piece, so the {} wide, {} high {} is not filled.", kit_piece_kind_name(want),
-                                    fmt_m(ow), fmt_m(oh), o.door ? "doorway" : "window");
+            f.message = std::format("the kit has no {} piece, so the {} wide, {} high {} is not filled.",
+                                    kit_piece_kind_name(want), fmt_m(ow), fmt_m(oh), o.door ? "doorway" : "window");
         }
-        f.hint = std::format("Resize the opening brush to the kit's {} piece, or add a {} piece {} wide and {} high to the kit "
-                             "(tag its LevelPiece \"{}\").",
-                             kit_piece_kind_name(want), kit_piece_kind_name(want), fmt_m(ow), fmt_m(oh), kit_piece_kind_name(want));
+        f.hint = std::format(
+            "Resize the opening brush to the kit's {} piece, or add a {} piece {} wide and {} high to the kit "
+            "(tag its LevelPiece \"{}\").",
+            kit_piece_kind_name(want), kit_piece_kind_name(want), fmt_m(ow), fmt_m(oh), kit_piece_kind_name(want));
         find(std::move(f));
     }
 
@@ -484,7 +501,8 @@ private:
         const LevelWallSpan& s = roles_.spans[si];
         const std::vector<std::size_t> cands = wall_candidates(s.height);
         std::vector<LevelOpening> ops = s.openings;
-        std::stable_sort(ops.begin(), ops.end(), [](const LevelOpening& a, const LevelOpening& b) { return a.uMin < b.uMin; });
+        std::stable_sort(ops.begin(), ops.end(),
+                         [](const LevelOpening& a, const LevelOpening& b) { return a.uMin < b.uMin; });
         for (const LevelOpening& o : ops) {
             fit_opening(si, o);
             if (fail_) return;
@@ -511,13 +529,15 @@ private:
             if (near) {
                 f.closest = kit_[*near].name;
                 f.misses = round_to(s.height - double(kit_[*near].size().y), 0.001);
-                f.message = std::format("the wall is {} high but the closest wall piece ({}) is {} high, outside the tolerance {}.",
-                                        fmt_m(s.height), kit_[*near].name, fmt_m(kit_[*near].size().y), fmt_m(tol_));
+                f.message = std::format(
+                    "the wall is {} high but the closest wall piece ({}) is {} high, outside the tolerance {}.",
+                    fmt_m(s.height), kit_[*near].name, fmt_m(kit_[*near].size().y), fmt_m(tol_));
             } else {
                 f.message = "the kit has no wall piece.";
             }
-            f.hint = std::format("Make the wall brushes {} high to match the kit, or add a wall piece {} high to the kit.",
-                                 near ? fmt_m(kit_[*near].size().y) : std::string("as tall as the kit's walls"), fmt_m(s.height));
+            f.hint = std::format(
+                "Make the wall brushes {} high to match the kit, or add a wall piece {} high to the kit.",
+                near ? fmt_m(kit_[*near].size().y) : std::string("as tall as the kit's walls"), fmt_m(s.height));
             find(std::move(f));
             return;
         }
@@ -577,8 +597,8 @@ private:
             KitFinding f;
             f.span = int(c.spanA);
             f.brushes = brushes;
-            f.where = std::format("{} corner of wall spans {} and {} (brush {}), at ({:.2f}, {:.2f}, {:.2f})", kindName, c.spanA, c.spanB,
-                                  brush_list(brushes), c.base.x, c.base.y, c.base.z);
+            f.where = std::format("{} corner of wall spans {} and {} (brush {}), at ({:.2f}, {:.2f}, {:.2f})", kindName,
+                                  c.spanA, c.spanB, brush_list(brushes), c.base.x, c.base.y, c.base.z);
             f.needHeight = round_to(c.height, 0.001);
             f.from = f.to = c.base;
             if (!piece) {
@@ -586,12 +606,14 @@ private:
                 if (closest < kit_.size()) {
                     f.closest = kit_[closest].name;
                     f.misses = round_to(c.height - double(kit_[closest].size().y), 0.001);
-                    f.message = std::format("no corner piece of the kit is {} high within {}: the closest is {} ({} high).",
-                                            fmt_m(c.height), fmt_m(tol_), kit_[closest].name, fmt_m(kit_[closest].size().y));
+                    f.message =
+                        std::format("no corner piece of the kit is {} high within {}: the closest is {} ({} high).",
+                                    fmt_m(c.height), fmt_m(tol_), kit_[closest].name, fmt_m(kit_[closest].size().y));
                 } else {
                     f.message = std::format("the kit has no {} corner piece.", kindName);
                 }
-                f.hint = std::format("Add a corner piece {} high to the kit (tag its LevelPiece \"corner\"; \"{}\" restricts it to {} corners).",
+                f.hint = std::format("Add a corner piece {} high to the kit (tag its LevelPiece \"corner\"; \"{}\" "
+                                     "restricts it to {} corners).",
                                      fmt_m(c.height), kindName, kindName);
                 find(std::move(f));
                 continue;
@@ -609,10 +631,12 @@ private:
             }
             if (!plan.ok) {
                 f.kind = "corner_position";
-                f.message = std::format("the corner is not at the end of both wall spans (a T junction, or a wall that goes on past the "
-                                        "corner), so the corner piece {} cannot be placed.",
-                                        kit_[*piece].name);
-                f.hint = "Make the two walls meet at their ends (split the longer wall brush at the corner), or place the piece by hand.";
+                f.message = std::format(
+                    "the corner is not at the end of both wall spans (a T junction, or a wall that goes on past the "
+                    "corner), so the corner piece {} cannot be placed.",
+                    kit_[*piece].name);
+                f.hint = "Make the two walls meet at their ends (split the longer wall brush at the corner), or place "
+                         "the piece by hand.";
                 find(std::move(f));
                 continue;
             }
@@ -636,7 +660,12 @@ private:
             p.role = "corner";
             p.yaw = yaw;
             p.turned = !multiple_of_90(yaw);
-            p.position = root_for(yaw, p.scale, Vec3{piece.bmax.x, piece.bmin.y, piece.bmax.z}, c.base.x, c.base.y, c.base.z);
+            // outer (convex) corner: the box is in the solid, its front-right corner (max x, max z) on the corner; inner corner: the box is on
+            // the room side, its back face (min z) on the plane of the wall that ends here and its right face (max x) on the plane of the
+            // wall that starts here, so the piece's (max x, min z) corner is on the corner.
+            const Vec3 ref = c.kind == LevelCornerKind::Outer ? Vec3{piece.bmax.x, piece.bmin.y, piece.bmax.z}
+                                                              : Vec3{piece.bmax.x, piece.bmin.y, piece.bmin.z};
+            p.position = root_for(yaw, p.scale, ref, c.base.x, c.base.y, c.base.z);
             p.brushes = span_brushes(s);
             for (const std::string& b : span_brushes(roles_.spans[c.spanA == plan.frame ? c.spanB : c.spanA]))
                 if (std::find(p.brushes.begin(), p.brushes.end(), b) == p.brushes.end()) p.brushes.push_back(b);
@@ -649,7 +678,8 @@ private:
     void fit_floors() {
         std::vector<std::size_t> tiles;
         for (std::size_t i = 0; i < kit_.size(); ++i)
-            if (kit_[i].kind == KitPieceKind::Floor && kit_[i].size().x > 0.01f && kit_[i].size().z > 0.01f) tiles.push_back(i);
+            if (kit_[i].kind == KitPieceKind::Floor && kit_[i].size().x > 0.01f && kit_[i].size().z > 0.01f)
+                tiles.push_back(i);
         for (std::size_t ri = 0; ri < roles_.regions.size(); ++ri) {
             if (roles_.regions[ri].role != LevelRole::Floor) continue;
             for (const FloorUnit& g : floor_units(ri)) {
@@ -673,7 +703,8 @@ private:
                 if (!o.door || std::fabs(double(sp.origin.y) + o.yMin - s.bmin.y) > 0.05) continue;
                 bool inside = true;
                 for (const Vec3& c : {s.bmin, s.bmax}) {
-                    const double u = (double(c.x) - sp.origin.x) * sp.along.x + (double(c.z) - sp.origin.z) * sp.along.z;
+                    const double u =
+                        (double(c.x) - sp.origin.x) * sp.along.x + (double(c.z) - sp.origin.z) * sp.along.z;
                     inside = inside && u >= o.uMin - tol_ - 1e-6 && u <= o.uMax + tol_ + 1e-6;
                 }
                 if (inside) return true;
@@ -700,10 +731,13 @@ private:
                 all = u;
                 first = false;
             } else {
-                all.bmin = Vec3{std::min(all.bmin.x, s.bmin.x), std::min(all.bmin.y, s.bmin.y), std::min(all.bmin.z, s.bmin.z)};
-                all.bmax = Vec3{std::max(all.bmax.x, s.bmax.x), std::max(all.bmax.y, s.bmax.y), std::max(all.bmax.z, s.bmax.z)};
+                all.bmin = Vec3{std::min(all.bmin.x, s.bmin.x), std::min(all.bmin.y, s.bmin.y),
+                                std::min(all.bmin.z, s.bmin.z)};
+                all.bmax = Vec3{std::max(all.bmax.x, s.bmax.x), std::max(all.bmax.y, s.bmax.y),
+                                std::max(all.bmax.z, s.bmax.z)};
                 all.area += s.area;
-                if (std::find(all.brushes.begin(), all.brushes.end(), s.brushId) == all.brushes.end()) all.brushes.push_back(s.brushId);
+                if (std::find(all.brushes.begin(), all.brushes.end(), s.brushId) == all.brushes.end())
+                    all.brushes.push_back(s.brushId);
             }
         }
         if (each.empty()) return units;
@@ -719,14 +753,16 @@ private:
             KitFinding f;
             f.region = int(ri);
             f.brushes = brushes;
-            f.where = std::format("floor region {} (brush {}), {} by {}", ri, brush_list(brushes), fmt_m(ex), fmt_m(ez));
+            f.where =
+                std::format("floor region {} (brush {}), {} by {}", ri, brush_list(brushes), fmt_m(ex), fmt_m(ez));
             f.needWidth = round_to(ex, 0.001);
             f.needHeight = 0;
             f.from = g.bmin;
             f.to = g.bmax;
             if (double(g.bmax.y) - g.bmin.y > tol_ || std::fabs(g.area - ex * ez) > std::max(0.01 * ex * ez, 0.01)) {
                 f.kind = "floor_shape";
-                f.message = "the floor is not a flat rectangle (it is sloped, or it has a hole or an L shape), so it is not tiled.";
+                f.message = "the floor is not a flat rectangle (it is sloped, or it has a hole or an L shape), so it "
+                            "is not tiled.";
                 f.hint = "Build the floor from rectangular, level brushes (one per room), or place its tiles by hand.";
                 find(std::move(f));
                 return;
@@ -734,8 +770,8 @@ private:
             if (tiles.empty()) {
                 f.kind = "floor_missing";
                 f.message = "the kit has no floor piece.";
-                f.hint = std::format("Add a floor tile to the kit (tag its LevelPiece \"floor\"), e.g. {} by {}.", fmt_m(std::min(ex, 2.0)),
-                                     fmt_m(std::min(ez, 2.0)));
+                f.hint = std::format("Add a floor tile to the kit (tag its LevelPiece \"floor\"), e.g. {} by {}.",
+                                     fmt_m(std::min(ex, 2.0)), fmt_m(std::min(ez, 2.0)));
                 find(std::move(f));
                 return;
             }
@@ -754,8 +790,8 @@ private:
             const Vec3 sz = tile.size();
             const double rawX = std::floor((ex + tol_) / sz.x), rawZ = std::floor((ez + tol_) / sz.z);
             if (rawX * rawZ > double(kLevelKitMaxPlacements)) {
-                fail_ = Error{std::format("floor region {} needs about {} tiles of {} by {}", ri, std::llround(rawX * rawZ), fmt_m(sz.x),
-                                          fmt_m(sz.z)),
+                fail_ = Error{std::format("floor region {} needs about {} tiles of {} by {}", ri,
+                                          std::llround(rawX * rawZ), fmt_m(sz.x), fmt_m(sz.z)),
                               "Use a bigger floor piece, or fit a smaller level."};
                 return;
             }
@@ -773,7 +809,8 @@ private:
                     p.yaw = 0;
                     p.scale = Vec3{float(sx), 1, float(sz2)};
                     p.position = root_for(0, p.scale, Vec3{tile.bmin.x, tile.bmax.y, tile.bmin.z},
-                                          double(g.bmin.x) + double(i) * sz.x * sx, double(g.bmin.y), double(g.bmin.z) + double(j) * sz.z * sz2);
+                                          double(g.bmin.x) + double(i) * sz.x * sx, double(g.bmin.y),
+                                          double(g.bmin.z) + double(j) * sz.z * sz2);
                     p.brushes = brushes;
                     p.region = int(ri);
                     if (!add(std::move(p))) return;
@@ -784,11 +821,12 @@ private:
             const bool xBad = !fitX;
             f.misses = round_to(xBad ? rx : rz, 0.001);
             f.needWidth = round_to(xBad ? ex : ez, 0.001);
-            f.from = mk(double(g.bmin.x) + (xBad ? double(nx) * sz.x : 0.0), g.bmin.y, double(g.bmin.z) + (xBad ? 0.0 : double(nz) * sz.z));
+            f.from = mk(double(g.bmin.x) + (xBad ? double(nx) * sz.x : 0.0), g.bmin.y,
+                        double(g.bmin.z) + (xBad ? 0.0 : double(nz) * sz.z));
             f.to = g.bmax;
-            f.message = std::format("the floor {} cannot be tiled with {} ({} by {}): {} of {} is left over on {}.", xBad ? "width" : "depth",
-                                    tile.name, fmt_m(sz.x), fmt_m(sz.z), fmt_m(std::fabs(xBad ? rx : rz)), fmt_m(xBad ? ex : ez),
-                                    xBad ? "x" : "z");
+            f.message = std::format("the floor {} cannot be tiled with {} ({} by {}): {} of {} is left over on {}.",
+                                    xBad ? "width" : "depth", tile.name, fmt_m(sz.x), fmt_m(sz.z),
+                                    fmt_m(std::fabs(xBad ? rx : rz)), fmt_m(xBad ? ex : ez), xBad ? "x" : "z");
             f.hint = std::format("Resize the floor brush to a multiple of {}, or add a floor tile {} wide to the kit.",
                                  fmt_m(xBad ? sz.x : sz.z), fmt_m(std::fabs(xBad ? rx : rz)));
             find(std::move(f));
@@ -801,15 +839,17 @@ private:
 Result<LevelKitResult> level_kit_fit(const LevelDoc& doc, const LevelRoles& roles, const std::vector<KitPiece>& kit,
                                      const LevelKitOptions& options) {
     if (!(options.tolerance >= 0.0f && options.tolerance <= 1.0f))
-        return Error{std::format("tolerance is {}", options.tolerance), "Pass a tolerance from 0 to 1 metre, e.g. 0.05."};
+        return Error{std::format("tolerance is {}", options.tolerance),
+                     "Pass a tolerance from 0 to 1 metre, e.g. 0.05."};
     if (kit.size() > kLevelKitMaxPieces)
         return Error{std::format("the kit has {} pieces", kit.size()),
                      std::format("At most {} pieces are used: keep one prefab per size.", kLevelKitMaxPieces)};
-    const bool anyWall = std::any_of(kit.begin(), kit.end(), [](const KitPiece& p) { return p.kind == KitPieceKind::Wall; });
+    const bool anyWall =
+        std::any_of(kit.begin(), kit.end(), [](const KitPiece& p) { return p.kind == KitPieceKind::Wall; });
     if (!anyWall)
-        return Error{"the kit has no wall piece",
-                     "Tag the wall prefabs' LevelPiece \"wall\" (or make them thin and tall: a wall piece's depth is at most a third "
-                     "of its length), then run level.kit_fit again."};
+        return Error{"the kit has no wall piece", "Tag the wall prefabs' LevelPiece \"wall\" (or make them thin and "
+                                                  "tall: a wall piece's depth is at most a third "
+                                                  "of its length), then run level.kit_fit again."};
     Fitter fitter(doc, roles, kit, options);
     return fitter.run();
 }

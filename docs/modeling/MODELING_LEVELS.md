@@ -293,9 +293,10 @@ with no kind tag is a wall when it is thin and tall and a floor tile when it is 
 `shape` for each one, and the notes name every piece that is not used.
 
 **Conventions.** A wall piece runs along its longer horizontal axis, its front is the +z face (-x for a prefab that is longer in
-z) and goes on the wall's surface, with the thickness behind it and the bottom on the span's lowest point. A corner piece has its
-front-right corner (max x, max z) on the level's corner, in the frame of the wall that ends there; it shortens that wall by its x
-size and the next wall by its z size. A door or window piece is centred on its opening with its bottom at the opening's bottom,
+z) and goes on the wall's surface, with the thickness behind it and the bottom on the span's lowest point. A corner piece goes in the frame of the wall A that ends at the corner and shortens A by its x
+size and the next wall B by its z size. An INNER corner (every corner of a room) stands on the room side: its back face (min z) on
+A's surface and its right face (max x) on B's surface. An OUTER corner (a pillar or the outside of a block, with `exterior: true`)
+stands in the solid with its front-right corner (max x, max z) on the level's corner. A door or window piece is centred on its opening with its bottom at the opening's bottom,
 and must have its width and height within `tolerance`; the wall above or below it is not filled. A floor tile has its top on the
 floor and tiles each rectangular floor from its lowest corner (a doorway's sill is skipped). A wall on the 90-degree grid gets
 yaw 0, 90, 180 or 270; any other wall gets its own yaw and `turned: true`.
@@ -310,9 +311,10 @@ does not load or cannot be measured, and a kit with no wall piece are refused be
 
 `apply` is `"none"` (default: only report) or `"scene"`: the pieces are instantiated under one group entity named after the level
 (`hall kit`; under `parent` when given). A second run replaces that group, tagged with the level path, and touches no other entity;
-if a piece cannot be created, everything made is destroyed and the earlier group stays. It changes the open scene only, in one command call;
-deleting the group entity removes every piece (undo through the editor's scene history is not tested for this command). `review: true` draws a ground plan of each unfit place (at most 12) into
-`<level>.kitfit/` and makes one `review.sheet`; where `review.sheet` is not available the answer says so.
+if a piece cannot be created, everything made is destroyed and the earlier group stays. It changes the open scene only, in one command call: the
+editor's Undo takes it back as one scene step (the console pushes one scene snapshot for a command that changes state). The
+pieces are placed in the level's own space, so pass the `LevelGeometry` entity as `parent` and they follow its transform. `review: true` draws a ground plan of each unfit place (at most 12) into
+`<level>.kitfit/gap<N>.png` (the `gap<N>.png` files of an earlier run are removed first) and makes one `review.sheet`, labelled `<kind> #<N>` with the full places in its `meta`; where `review.sheet` is not available the answer says so.
 
 ## Limits and errors
 

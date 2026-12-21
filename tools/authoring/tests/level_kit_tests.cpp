@@ -121,6 +121,20 @@ TEST_CASE("level.kit_fit reports the fit of a kit, writes nothing and changes no
     for (auto it = info->inputSchema["properties"].begin(); it != info->inputSchema["properties"].end(); ++it)
         CHECK_MESSAGE(it.value().contains("description"), it.key());
     CHECK(info->capabilities.has(Capability::State));
+    CHECK(info->capabilities.has(Capability::WriteProject));
+    // review.sheet lives in tooling, above authoring: a stand-in with the real label rule (at most 80 characters)
+    CommandInfo sheet;
+    sheet.name = "review.sheet";
+    sheet.summary = "test stand-in";
+    sheet.description = "test stand-in";
+    sheet.readOnly = false;
+    sheet.inputSchema = Json::object({{"type", "object"}});
+    f.e.commands().add(sheet, [](const Json& a) -> Json {
+        for (const Json& it : a["items"])
+            if (it.contains("label") && it["label"].get<std::string>().size() > 80)
+                throw CommandError("invalid_argument", "label too long", "shorten");
+        return Json::object({{"sheet", ".factoria/review/sheet-0001"}, {"items", a["items"].size()}});
+    });
     f.p.write(kLevel, level_doc_to_json(room_doc()).dump(2));
     write_kit(f);
     const std::string before = f.p.text(kLevel);
@@ -142,17 +156,18 @@ TEST_CASE("level.kit_fit reports the fit of a kit, writes nothing and changes no
 
     // a list of prefabs works like the folder; a door piece 1.2 m wide does not fit the 1 m doorway
     write_kit(f, true, "[1.2,2,0]");
-    auto list = f.ok("level.kit_fit", Json{{"path", kLevel},
-                                           {"kit", Json::array({"prefabs/kit/wall2.prefab.json", "prefabs/kit/wall1.prefab.json",
-                                                                "prefabs/kit/corner.prefab.json", "prefabs/kit/door.prefab.json",
-                                                                "prefabs/kit/floor.prefab.json"})},
-                                           {"review", true}});
+    auto list = f.ok("level.kit_fit",
+                     Json{{"path", kLevel},
+                          {"kit", Json::array({"prefabs/kit/wall2.prefab.json", "prefabs/kit/wall1.prefab.json",
+                                               "prefabs/kit/corner.prefab.json", "prefabs/kit/door.prefab.json",
+                                               "prefabs/kit/floor.prefab.json"})},
+                          {"review", true}});
     CHECK(list.result["fits"] == false);
     REQUIRE(list.result["findings"].size() >= 1);
     CHECK(list.result["findings"][0]["kind"] == "opening_unfit");
     CHECK(list.result["findings"][0]["hint"].get<std::string>().find("door piece") != std::string::npos);
-    CHECK(list.result["review"].contains("made"));
-    if (!list.result["review"]["made"].get<bool>()) CHECK(list.result["review"].contains("reason"));
+    CHECK_MESSAGE(list.result["review"]["made"] == true, list.result["review"].dump());
+    CHECK(f.p.text("levels/hall.kitfit/gap1.png").size() > 100);
 }
 
 TEST_CASE("level.kit_fit apply scene puts one group in the scene and a second run replaces it") {
@@ -183,7 +198,8 @@ TEST_CASE("level.kit_fit apply scene puts one group in the scene and a second ru
     CHECK(f.e.world().alive(bystander));
 
     // a parent that does not exist is refused before anything is touched
-    const std::string e = f.err("level.kit_fit", Json{{"path", kLevel}, {"kit", "prefabs/kit"}, {"apply", "scene"}, {"parent", "nobody"}});
+    const std::string e = f.err(
+        "level.kit_fit", Json{{"path", kLevel}, {"kit", "prefabs/kit"}, {"apply", "scene"}, {"parent", "nobody"}});
     CHECK(e.find("/parent") != std::string::npos);
     CHECK(count_named(f.e, "hall kit") == 1);
 }
@@ -209,6 +225,11 @@ TEST_CASE("level.kit_fit errors name the argument, say what is wrong and how to 
     e = f.err("level.kit_fit", Json{{"path", kLevel}, {"kit", Json::array({"prefabs/kit/wal2.prefab.json"})}});
     CHECK(e.find("/kit/0") != std::string::npos);
     CHECK(e.find("wall2") != std::string::npos);  // did you mean
+    e = f.err("level.kit_fit", Json{{"path", kLevel}, {"kit", "prefabs/kt"}});
+    CHECK(e.find("does not exist") != std::string::npos);
+    CHECK(e.find("prefabs/kit") != std::string::npos);
+    e = f.err("level.kit_fit", Json{{"path", kLevel}, {"kit", "prefabs/kit/wall2.prefab.json"}});
+    CHECK(e.find("is a file") != std::string::npos);
     e = f.err("level.kit_fit", Json{{"path", kLevel}, {"kit", "prefabs/kit"}, {"tolerance", 5}});
     CHECK(e.find("/tolerance") != std::string::npos);
     e = f.err("level.kit_fit", Json{{"path", kLevel}, {"kit", "prefabs/kit"}, {"apply", "file"}});
