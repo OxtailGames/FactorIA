@@ -41,8 +41,8 @@ enum class LevelBodySource { Document, GuideEntity, FirstCharacter, Default };
 const char* level_body_source_name(LevelBodySource source);  // "the document's guides", "the guide entity", ...
 
 struct LevelBody {
-    float height = kLevelDefaultCharacterHeight;  // limits as level.check takes them: 0.01..100
-    float radius = kLevelDefaultCharacterRadius;  // 0.01..50
+    float height = kLevelDefaultCharacterHeight;          // limits as level.check takes them: 0.01..100
+    float radius = kLevelDefaultCharacterRadius;          // 0.01..50
     float stepHeight = kLevelDefaultCharacterStepHeight;  // 0.01..50
     float slopeLimit = kLevelDefaultCharacterSlopeLimit;  // degrees, 0.1..89
     float jumpHeight = 1.2f;                              // 0..20
@@ -50,7 +50,8 @@ struct LevelBody {
     LevelBodySource heightFrom = LevelBodySource::Default, radiusFrom = LevelBodySource::Default,
                     stepHeightFrom = LevelBodySource::Default, slopeLimitFrom = LevelBodySource::Default,
                     jumpHeightFrom = LevelBodySource::Default, reachFrom = LevelBodySource::Default;
-    std::string guideEntity;  // the name of the entity of the numbers that came from the guide entity (or ""), for the panel
+    std::string
+        guideEntity;  // the name of the entity of the numbers that came from the guide entity (or ""), for the panel
     std::string firstEntity;  // the same for the first CharacterController3D
 };
 
@@ -75,7 +76,8 @@ using LevelRayCast = std::function<std::optional<float>(Vec3 origin, Vec3 unitDi
 // ------------------------------------------------------------------------------------------------------------- capsule --
 struct LevelCapsuleFit {
     bool fits = true;
-    float headroom = 0.0f;  // metres from the feet to the lowest ceiling over the capsule's footprint (the body's height when open)
+    float headroom =
+        0.0f;  // metres from the feet to the lowest ceiling over the capsule's footprint (the body's height when open)
     Vec3 blockedAt{0, 0, 0};  // the point of the ceiling that stops the capsule (when !fits)
 };
 // Whether the capsule of the body standing with its feet at `feet` fits under the ceiling: five rays up, from the middle and from
@@ -85,7 +87,8 @@ LevelCapsuleFit level_capsule_fit(const LevelRayCast& cast, Vec3 feet, const Lev
 std::vector<LevelSegment> level_capsule_lines(Vec3 feet, float height, float radius, int segments = 16);
 
 // ----------------------------------------------------------------------------------------------------------------- slope --
-float level_slope_degrees(Vec3 normal);  // the angle from the horizontal: 0 on a floor, 90 on a wall, over 90 on a ceiling
+float level_slope_degrees(
+    Vec3 normal);  // the angle from the horizontal: 0 on a floor, 90 on a wall, over 90 on a ceiling
 bool level_slope_walkable(Vec3 normal, float slopeLimit);
 
 // ------------------------------------------------------------------------------------------------------------- jump arc --
@@ -94,7 +97,7 @@ bool level_slope_walkable(Vec3 normal, float slopeLimit);
 std::vector<Vec3> level_jump_arc(Vec3 edge, Vec3 dir, float jumpHeight, float reach, int segments = 24);
 
 struct LevelFloorEdge {
-    Vec3 point{0, 0, 0};  // the last floor the body can walk to before the floor ends, at the floor's height
+    Vec3 point{0, 0, 0};    // the last floor the body can walk to before the floor ends, at the floor's height
     float distance = 0.0f;  // metres from the probe's start
 };
 // Walks from `from` (a point on a floor) along the horizontal unit direction `dir` in steps of `probe` metres and returns where the

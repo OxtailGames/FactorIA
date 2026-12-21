@@ -43,7 +43,8 @@ LevelCharacterBody character(const char* name, float h, float r, float step, flo
 
 }  // namespace
 
-TEST_CASE("level guides: the body takes each number from the document, then the guide entity, the first character, the default") {
+TEST_CASE("level guides: the body takes each number from the document, then the guide entity, the first character, the "
+          "default") {
     LevelDoc doc;
     LevelBody none = level_guide_body(doc, std::nullopt, std::nullopt);
     CHECK(none.height == doctest::Approx(1.8f));
@@ -183,7 +184,8 @@ TEST_CASE("level guides: the floor edge is where the floor ends, and a wall ends
     REQUIRE(e.has_value());
     CHECK(e->point.x == doctest::Approx(3.0f).epsilon(0.07));
     CHECK(e->point.y == doctest::Approx(0.0f));
-    CHECK_FALSE(level_find_floor_edge(flat_level(0.0f), Vec3{0, 0, 0}, Vec3{1, 0, 0}, 10.0f, 0.3f).has_value());  // no edge
+    CHECK_FALSE(
+        level_find_floor_edge(flat_level(0.0f), Vec3{0, 0, 0}, Vec3{1, 0, 0}, 10.0f, 0.3f).has_value());  // no edge
     // a wall at x = 2 (a horizontal ray along +x meets it)
     LevelRayCast walled = [](Vec3 o, Vec3 d) -> std::optional<float> {
         if (d.y < -0.5f) return o.x < 6.0f ? std::optional<float>(o.y) : std::nullopt;

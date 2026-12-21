@@ -32,7 +32,7 @@ LevelBody level_guide_body(const LevelDoc& doc, const std::optional<LevelCharact
     if (first) b.firstEntity = first->entity;
     const LevelGuides* g = doc.guides ? &*doc.guides : nullptr;
     // One number: the document's when set, else the guide entity's, else the first character's, else the default.
-    auto pick = [&](std::optional<float> fromDoc, float LevelCharacterBody::*member, float dflt, float lo, float hi,
+    auto pick = [&](std::optional<float> fromDoc, float LevelCharacterBody::* member, float dflt, float lo, float hi,
                     float& value, LevelBodySource& source) {
         if (fromDoc) {
             value = clamp_to(*fromDoc, lo, hi);
@@ -50,8 +50,8 @@ LevelBody level_guide_body(const LevelDoc& doc, const std::optional<LevelCharact
     };
     pick(g ? g->height : std::nullopt, &LevelCharacterBody::height, kLevelDefaultCharacterHeight, 0.01f, 100.0f,
          b.height, b.heightFrom);
-    pick(g ? g->radius : std::nullopt, &LevelCharacterBody::radius, kLevelDefaultCharacterRadius, 0.01f, 50.0f, b.radius,
-         b.radiusFrom);
+    pick(g ? g->radius : std::nullopt, &LevelCharacterBody::radius, kLevelDefaultCharacterRadius, 0.01f, 50.0f,
+         b.radius, b.radiusFrom);
     pick(g ? g->stepHeight : std::nullopt, &LevelCharacterBody::stepHeight, kLevelDefaultCharacterStepHeight, 0.01f,
          50.0f, b.stepHeight, b.stepHeightFrom);
     pick(g ? g->slopeLimit : std::nullopt, &LevelCharacterBody::slopeLimit, kLevelDefaultCharacterSlopeLimit, 0.1f,
@@ -67,10 +67,12 @@ std::string level_body_source_text(const LevelBody& body, LevelBodySource source
     switch (source) {
         case LevelBodySource::Document: return "the document's guides";
         case LevelBodySource::GuideEntity:
-            return "CharacterController3D of " + (body.guideEntity.empty() ? std::string("the guide entity") : body.guideEntity) +
+            return "CharacterController3D of " +
+                   (body.guideEntity.empty() ? std::string("the guide entity") : body.guideEntity) +
                    ", the guide entity";
         case LevelBodySource::FirstCharacter:
-            return "the first CharacterController3D, " + (body.firstEntity.empty() ? std::string("in the scene") : body.firstEntity);
+            return "the first CharacterController3D, " +
+                   (body.firstEntity.empty() ? std::string("in the scene") : body.firstEntity);
         case LevelBodySource::Default: return "default";
     }
     return "default";
