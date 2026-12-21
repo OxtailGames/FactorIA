@@ -228,19 +228,20 @@ folds the level in memory (it writes nothing) and measures the solid with the ch
 that name. **`project.validate` does not run it**: it measures the folded solid, which takes seconds on a big level, so call it
 yourself before you play or texture. Every finding has a `kind`, a `severity` (`error`, `warning`, `info`), a `message` (what and
 where), a `hint` (how to fix it), the `brushes` nearest to it, a `position`, `bounds`, a `measure` and a `count`; findings come
-errors first, in a fixed order, at most 2000 in the answer (`findingCount` counts all). `kinds` picks groups from `leaks`,
+errors first, in a fixed order, at most 2000 in the answer (`findingCount` counts all; a list longer than the engine's 5000 ends with a `skipped` info that says how many were dropped). `kinds` picks groups from `leaks`,
 `slivers` and `reach` (default: all).
 
 | Group | Findings |
 | --- | --- |
-| `leaks` | `leak` (error): a closed room (it has floor and roof) joined to the open air by a gap narrower than the body. The message gives the gap's position, its width and the brushes around it; the fix is to overlap those brushes. A doorway or window at least as wide as the body is an entrance and is **not** a leak, and neither is a room that is open to a roofless courtyard through one. A `start` argument that reaches the outside is a `leak` warning. |
+| `leaks` | `leak` (error): a closed room (it has floor and roof) joined to the open air by a gap narrower than the body. The message gives the gap's position, its width and the brushes around it; the fix is to overlap those brushes. A doorway or window the body fits through (about `2 x radius + voxelSize` wide, whatever the wall's thickness) is an entrance and is **not** a leak, and neither is a room that is open to a roofless courtyard through one. A start (the argument, else the first brush tagged `spawn` or `start`) that reaches the outside is a `leak` warning. |
 | `slivers` | `degenerateFace` (a face of under 1 mm2), `thinWall` (solid thinner than `minThickness`, default 5 cm: it lets light and bodies through) and `thinGap` (a crack narrower than that between two faces), each grouped per pair of brushes with a count. |
-| `reach` | `unreachable` (a warning for each piece of floor of at least 1 m2 the character cannot get to from the start by walking steps up to `stepHeight`, slopes up to `slopeLimit`, or jumping up `jumpHeight` across `reach`), `tooTight` (a passage the character does not fit but a body half as wide and 60 % as tall does: the message gives the headroom or the width and how much to change) and `startNotOnFloor` (an error: no floor the character fits on near the start). The start is the `start` argument, else the centre of a brush tagged `spawn` or `start`, else the first floor that fits. |
+| `reach` | `unreachable` (a warning for each piece of floor of at least 1 m2 the character cannot get to from the start by walking steps up to `stepHeight`, slopes up to `slopeLimit`, or jumping up `jumpHeight` across `reach`), `tooTight` (a passage the character does not fit but a body half as wide and 60 % as tall does: the message gives the headroom or the width and how much to change) and `startNotOnFloor` (an error: no floor the character fits on near the start). The start is the `start` argument, else the centre of a brush tagged `spawn` or `start`, else the largest piece of floor the character fits on at the lowest height (so the roof of a block is not taken for the start of the room inside it; tag a brush `spawn` to choose). |
 
 **Limits.** The check works on a grid of `voxelSize` metres (default half the radius; it is raised, with a `skipped` info
 finding, when the level would not fit the grid limits of about a million columns and four million voxels; an explicit
 `voxelSize` that is too small is an error that says the size to use). A leak is found when its gap is at least one voxel wide
-(`slivers` finds thinner ones), only the first leak of each room is reported, a room that also has a wide opening to the outside is
+(`slivers` finds thinner ones from `minThickness`, 5 cm: a gap between the two needs a `voxelSize` no larger than the gap; the
+`skipped` finding of an explicit size that does not fit says the limit), only the widest leak of each room is reported, a room that also has a wide opening to the outside is
 not checked for cracks, and a room needs a floor brush. Walls, roofs and tops of walls count as floor when they are flat enough and
 wide enough: read `unreachable` findings with that in mind. A test that hits a work limit says so with a `skipped` finding and the
 setting to change. The result does not depend on the machine: it is the same list on every run.

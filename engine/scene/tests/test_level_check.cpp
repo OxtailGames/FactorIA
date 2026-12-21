@@ -75,7 +75,8 @@ LevelCheckOptions fine_leak_options() {
 LevelDoc wall_doc(float doorHeight) {
     LevelDoc d = make_level_doc();
     d.brushes.push_back(box("wall", {0, 1.45f, 0}, {0.4f, 3.1f, 6}));
-    d.brushes.push_back(box("door", {0, -0.1f + (doorHeight + 0.1f) * 0.5f, 0}, {1, doorHeight + 0.1f, 2}, LevelBrushMode::Subtract));
+    d.brushes.push_back(
+        box("door", {0, -0.1f + (doorHeight + 0.1f) * 0.5f, 0}, {1, doorHeight + 0.1f, 2}, LevelBrushMode::Subtract));
     d.brushes.push_back(box("floor", {0, -0.2f, 0}, {12, 0.4f, 6}));
     return d;
 }
@@ -233,4 +234,124 @@ TEST_CASE("level check: options and size limits are errors that say what to chan
     REQUIRE(empty.ok());
     CHECK(empty->findings.size() == 1);
     CHECK(empty->findings[0].kind == LevelCheckKind::Skipped);
+}
+
+namespace {
+
+// A 10 x 4 x 10 block with a room cut out of it whose walls are `wall` thick, and a door of `width` metres, 2.2 m tall, in the +x wall.
+LevelDoc door_room(float wall, float width) {
+    LevelDoc d = make_level_doc();
+    const float inner = 10.0f - 2.0f * wall;
+    d.brushes.push_back(box("block", {0, 0, 0}, {10, 4, 10}));
+    d.brushes.push_back(box("room", {0, 0, 0}, {inner, 3, inner}, LevelBrushMode::Subtract));
+    d.brushes.push_back(box("door", {5 - wall * 0.5f, -0.4f, 0}, {wall + 1.0f, 2.2f, width}, LevelBrushMode::Subtract));
+    return d;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "level check: a doorway leaks below the body's width and is an entrance above it, in a thin or a thick wall") {
+    for (float wall : {0.3f, 0.5f})
+        for (float voxel : {0.0f, 0.1f}) {
+            CAPTURE(wall);
+            CAPTURE(voxel);
+            LevelCheckOptions o = only(true, false, false);  // radius 0.4: the body is 0.8 m wide
+            o.voxelSize = voxel;
+            CHECK(count(run(door_room(wall, 0.5f), o), LevelCheckKind::Leak) == 1);
+            CHECK(count(run(door_room(wall, 0.7f), o), LevelCheckKind::Leak) == 1);
+            CHECK(count(run(door_room(wall, 1.2f), o), LevelCheckKind::Leak) == 0);
+            CHECK(count(run(door_room(wall, 2.0f), o), LevelCheckKind::Leak) == 0);
+        }
+}
+
+TEST_CASE("level check: a crack in a thin wall is a leak at a fine voxel size") {
+    LevelDoc d = make_level_doc();
+    d.brushes.push_back(box("block", {0, 1, 0}, {4, 2.6f, 4}));
+    d.brushes.push_back(box("room", {0, 1, 0}, {3.8f, 2, 3.8f}, LevelBrushMode::Subtract));
+    d.brushes.push_back(box("crack", {1.95f, 1, 0}, {0.6f, 1, 0.2f}, LevelBrushMode::Subtract));
+    LevelCheckOptions o = only(true, false, false);
+    o.radius = 0.2f;
+    o.voxelSize = 0.05f;
+    const LevelCheckReport r = run(d, o);
+    REQUIRE(count(r, LevelCheckKind::Leak) == 1);
+    CHECK(first(r, LevelCheckKind::Leak)->position.x > 1.5f);
+}
+
+TEST_CASE("level check: the way down through a roof does not reach the sealed room under it") {
+    LevelDoc d = make_level_doc();
+    d.brushes.push_back(box("ground", {0, -0.5f, 0}, {40, 1, 40}));
+    d.brushes.push_back(box("hall", {0, 1.5f, 0}, {12, 3, 12}));
+    for (int k = 0; k < 12; ++k) {
+        const std::string id = "s" + std::to_string(k);
+        d.brushes.push_back(
+            box(id.c_str(), {-13.0f + 0.6f * float(k), 0.125f * float(k + 1), 0}, {0.6f, 0.25f * float(k + 1), 3}));
+    }
+    d.brushes.push_back(box("inner", {0, 1.5f, 0}, {11.4f, 2.8f, 11.4f}, LevelBrushMode::Subtract));
+    LevelCheckOptions o = only(false, false, true);
+    o.start = Vec3{-16, 0, 0};
+    const LevelCheckReport r = run(d, o);
+    // the roof is reached by the stairs, the room under it is not
+    REQUIRE(count(r, LevelCheckKind::Unreachable) == 1);
+    CHECK(first(r, LevelCheckKind::Unreachable)->position.y < 1.0f);
+}
+
+TEST_CASE("level check: with no start the room's floor is the start, not the roof over it") {
+    const LevelCheckReport r = run(room_doc(), only(false, false, true));
+    REQUIRE(r.start.has_value());
+    CHECK(r.start->y < 0.0f);
+    const LevelCheckReport again = run(room_doc(), only(false, false, true));
+    CHECK(again.start->x == r.start->x);
+    CHECK(again.start->z == r.start->z);
+}
+
+TEST_CASE("level check: a start brush tagged spawn is where the reach starts") {
+    LevelDoc d = make_level_doc();
+    d.brushes.push_back(box("big", {-8, -0.2f, 0}, {10, 0.4f, 10}));
+    d.brushes.push_back(box("island", {10, -0.2f, 0}, {4, 0.4f, 4}));
+    LevelCheckOptions o = only(false, false, true);
+    o.jumpHeight = 0;
+    o.reach = 0;
+    const LevelCheckReport plain = run(d, o);  // the largest floor
+    REQUIRE(plain.start.has_value());
+    CHECK(plain.start->x < 0.0f);
+    LevelBrush spawn = box("spawn", {10, -0.1f, 0}, {1, 0.2f, 1});
+    spawn.tags.push_back(kLevelSpawnTag);
+    d.brushes.push_back(spawn);
+    const LevelCheckReport tagged = run(d, o);
+    REQUIRE(tagged.start.has_value());
+    CHECK(tagged.start->x > 8.0f);
+    CHECK(count(tagged, LevelCheckKind::Unreachable) == 1);
+}
+
+TEST_CASE("level check: a ramp steeper than the slope limit is not walked") {
+    LevelDoc d = make_level_doc();
+    d.brushes.push_back(box("floor", {0, -0.2f, 0}, {20, 0.4f, 6}));
+    d.brushes.push_back(box("platform", {8, 0.75f, 0}, {4, 1.5f, 6}));
+    LevelBrush ramp = box("ramp", {4.7f, 0.75f, 0}, {3.0f, 0.2f, 4});
+    ramp.rotation = Vec3{0, 0, 30};
+    d.brushes.push_back(ramp);
+    LevelCheckOptions o = only(false, false, true);
+    o.start = Vec3{-6, 0, 0};
+    o.jumpHeight = 0;
+    o.reach = 0;
+    o.slopeLimit = 45;
+    CHECK(count(run(d, o), LevelCheckKind::Unreachable) == 0);
+    o.slopeLimit = 20;
+    CHECK(count(run(d, o), LevelCheckKind::Unreachable) == 1);
+}
+
+TEST_CASE("level check: a doorway narrower than the body is tooTight, by its width") {
+    LevelDoc d = make_level_doc();
+    d.brushes.push_back(box("wall", {0, 1.45f, 0}, {0.4f, 3.1f, 6}));
+    d.brushes.push_back(box("door", {0, 1.0f, 0}, {1, 2.2f, 0.3f}, LevelBrushMode::Subtract));
+    d.brushes.push_back(box("floor", {0, -0.2f, 0}, {12, 0.4f, 6}));
+    LevelCheckOptions o = only(false, false, true);
+    o.start = Vec3{-3, 0, 0};
+    o.jumpHeight = 0;
+    o.reach = 0;
+    const LevelCheckReport r = run(d, o);
+    CHECK(count(r, LevelCheckKind::Unreachable) == 1);
+    REQUIRE(count(r, LevelCheckKind::TooTight) >= 1);
+    CHECK(first(r, LevelCheckKind::TooTight)->message.find("narrow") != std::string::npos);
 }

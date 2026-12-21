@@ -119,7 +119,8 @@ TEST_CASE("level.check reports the findings of a level and writes nothing") {
     CHECK(first["position"].size() == 3);
     CHECK(first["bounds"]["min"].size() == 3);
     // floats are rounded to millimetres
-    for (const Json& v : first["position"]) CHECK(std::fabs(v.get<double>() * 1000.0 - std::round(v.get<double>() * 1000.0)) < 1e-6);
+    for (const Json& v : first["position"])
+        CHECK(std::fabs(v.get<double>() * 1000.0 - std::round(v.get<double>() * 1000.0)) < 1e-6);
     CHECK(j["settings"]["height"] == 1.8);
     CHECK(j["settings"]["radius"] == 0.4);
     CHECK(j["settings"]["stepHeight"] == 0.3);
@@ -137,7 +138,8 @@ TEST_CASE("level.check reads the body from guides and an argument overrides it")
     d.guides->height = 2.2f;
     d.guides->radius = 0.3f;
     f.p.write(kLevel, level_doc_to_json(d).dump(2));
-    auto r = f.ok("level.check", Json{{"path", kLevel}, {"kinds", Json::array({"reach"})}, {"start", Json::array({-3, 0, -3})}});
+    auto r = f.ok("level.check",
+                  Json{{"path", kLevel}, {"kinds", Json::array({"reach"})}, {"start", Json::array({-3, 0, -3})}});
     CHECK(r.result["settings"]["height"] == doctest::Approx(2.2));
     CHECK(r.result["settings"]["radius"] == doctest::Approx(0.3));
     CHECK(r.result["standingPlaces"].get<std::size_t>() > 0);
@@ -159,6 +161,8 @@ TEST_CASE("level.check errors name the argument and what to pass") {
     CHECK(has(f.err("level.check", Json{{"path", kLevel}, {"start", Json::array({1, 2})}}), "/start"));
     CHECK(has(f.err("level.check", Json{{"path", kLevel}, {"start", Json::array({1, "a", 3})}}), "/start/1"));
     CHECK(has(f.err("level.check", Json{{"path", kLevel}, {"height", 0}}), "/height"));
+    CHECK(
+        has(f.err("level.check", Json{{"path", kLevel}, {"height", 0}}), "/height: value 0 is below the minimum 0.01"));
     CHECK(has(f.err("level.check", Json{{"path", kLevel}, {"radius", "wide"}}), "/radius"));
     CHECK(has(f.err("level.check", Json{{"path", kLevel}, {"voxelSize", 0.001}}), "/voxelSize"));
     // a grid that is too fine for the level says which size to use

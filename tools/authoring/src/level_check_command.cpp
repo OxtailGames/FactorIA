@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <format>
 #include <string>
 #include <vector>
 
@@ -65,12 +66,11 @@ double number_arg(const Json& a, const char* key, double lo, double hi, double d
     const std::string pointer = std::string("/") + key;
     if (!a[key].is_number())
         bad(pointer, "must be a number, got " + describe_json_value(a[key]) + ".",
-            "Pass a number from " + std::to_string(int(lo)) + " to " + std::to_string(int(hi)) + ", e.g. " +
-                std::to_string(int(dflt)) + ".");
+            std::format("Pass a number from {} to {}, e.g. {}.", lo, hi, dflt > lo && dflt <= hi ? dflt : hi * 0.25));
     const double v = a[key].get<double>();
     if (!(v >= lo && v <= hi))
-        bad(pointer, "is " + std::to_string(v) + ", outside " + std::to_string(lo) + " to " + std::to_string(hi) + ".",
-            "Pass a number in that range.");
+        bad(pointer, std::format("is {}, outside {} to {}.", v, lo, hi),
+            std::format("Pass a number from {} to {}.", lo, hi));
     return v;
 }
 
@@ -103,8 +103,10 @@ Json cmd_check(const Json& a) {
     LevelCheckOptions o;
     o.height = float(number_arg(a, "height", 0.01, 100.0, double(g.height.value_or(kLevelDefaultCharacterHeight))));
     o.radius = float(number_arg(a, "radius", 0.01, 50.0, double(g.radius.value_or(kLevelDefaultCharacterRadius))));
-    o.stepHeight = float(number_arg(a, "stepHeight", 0.01, 50.0, double(g.stepHeight.value_or(kLevelDefaultCharacterStepHeight))));
-    o.slopeLimit = float(number_arg(a, "slopeLimit", 0.1, 89.0, double(g.slopeLimit.value_or(kLevelDefaultCharacterSlopeLimit))));
+    o.stepHeight =
+        float(number_arg(a, "stepHeight", 0.01, 50.0, double(g.stepHeight.value_or(kLevelDefaultCharacterStepHeight))));
+    o.slopeLimit =
+        float(number_arg(a, "slopeLimit", 0.1, 89.0, double(g.slopeLimit.value_or(kLevelDefaultCharacterSlopeLimit))));
     o.jumpHeight = float(number_arg(a, "jumpHeight", 0.0, 20.0, double(g.jumpHeight)));
     o.reach = float(number_arg(a, "reach", 0.0, 100.0, double(g.reach)));
     o.voxelSize = float(number_arg(a, "voxelSize", 0.0, 4.0, 0.0));
@@ -120,7 +122,8 @@ Json cmd_check(const Json& a) {
         double v[3];
         for (std::size_t i = 0; i < 3; ++i) {
             if (!s[i].is_number() || !std::isfinite(s[i].get<double>()) || std::fabs(s[i].get<double>()) > 1.0e6)
-                bad("/start/" + std::to_string(i), "must be a finite number up to 1000000, got " + describe_json_value(s[i]) + ".",
+                bad("/start/" + std::to_string(i),
+                    "must be a finite number up to 1000000, got " + describe_json_value(s[i]) + ".",
                     "Pass [x, y, z] in metres.");
             v[i] = s[i].get<double>();
         }
@@ -143,11 +146,14 @@ Json cmd_check(const Json& a) {
             else if (name == "reach")
                 o.reach_ = true;
             else
-                bad(pointer, v.is_string() ? "'" + name + "' is not a check group." : "must be text, got " + describe_json_value(v) + ".",
+                bad(pointer,
+                    v.is_string() ? "'" + name + "' is not a check group."
+                                  : "must be text, got " + describe_json_value(v) + ".",
                     "Groups: " + (v.is_string() ? did_you_mean(name, groups) : join(groups, ", ")) + ".");
         }
         if (!o.leaks && !o.slivers && !o.reach_)
-            bad("/kinds", "is empty: nothing would be checked.", "Pass at least one of [\"leaks\", \"slivers\", \"reach\"], or leave it out for all.");
+            bad("/kinds", "is empty: nothing would be checked.",
+                "Pass at least one of [\"leaks\", \"slivers\", \"reach\"], or leave it out for all.");
     }
 
     auto checked = level_check(doc, o);
@@ -199,14 +205,16 @@ void register_level_check_commands(Engine&, Engine::Impl& I) {
          "Check a level document for leaks, slivers and unreachable or too tight places before anyone plays it.",
          "Folds the brushes of a *.level.json in memory (nothing is written) and measures the solid with the "
          "character's body: guides.height / radius / stepHeight / slopeLimit (default 1.8, 0.4, 0.3, 45) and "
-         "guides.jumpHeight / reach, each overridable by an argument. Groups (`kinds`): leaks, slivers, reach. Not part "
+         "guides.jumpHeight / reach, each overridable by an argument. Groups (`kinds`): leaks, slivers, reach. Not "
+         "part "
          "of project.validate: run it yourself. Example: level.check {\"path\":\"levels/hall.level.json\","
          "\"start\":[0,0,0]}" FA_COMMAND_DETAILS
          "GROUPS: `leaks` (a closed room joined to the outside by a gap narrower than the body: an error with the "
          "gap's position, width and the brushes to overlap; a doorway or window as wide as the body is an entrance, "
          "not a leak), `slivers` (degenerateFace, thinWall: solid thinner than minThickness, thinGap: a crack between "
          "two faces) and `reach` (from the start: the `start` argument, else the centre of a brush tagged spawn or "
-         "start, else the first floor; unreachable floor areas of at least 1 square metre, tooTight passages the "
+         "start, else the largest floor at the lowest height; unreachable floor areas of at least 1 square metre, "
+         "tooTight passages the "
          "character does not fit through but a body half as wide and 60 percent as tall does, and startNotOnFloor). A "
          "room needs a floor brush: the floor is part of the room. "
          "Result: {path, ok (no error findings), settings {height, radius, stepHeight, slopeLimit, jumpHeight, reach, "
@@ -217,14 +225,15 @@ void register_level_check_commands(Engine&, Engine::Impl& I) {
          "(metres: a gap or wall width, a headroom; square metres for unreachable; square millimetres for "
          "degenerateFace), count}], findingCount, triangles, columns, voxels, standingPlaces, reachablePlaces, start "
          "(reach only)}. `findings` lists at most 2000 entries, errors first; findingCount counts all. A `skipped` "
-         "finding says a test did not run in full (a limit was reached) and what to change. Only the first leak of each "
+         "finding says a test did not run in full (a limit was reached) and what to change. Only the first leak of "
+         "each "
          "room is reported; gaps thinner than voxelSize are found by `slivers`, not `leaks`. It is not part of "
          "project.validate (it takes seconds on a big level): run it yourself. Errors name the argument with its JSON "
          "pointer; a level that does not fold is `failed` and names the brush; a level too big for the grid says which "
          "voxelSize to use. Docs: docs/modeling/MODELING_LEVELS.md, \"Checking a level\".",
          parse_schema(R"({"type":"object","additionalProperties":false,"required":["path"],"properties":{
                "path":{"type":"string","x-fa-path":"read","description":"The level document, a project path ending in .level.json, e.g. \"levels/hall.level.json\"."},
-               "start":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Where the character starts, [x, y, z] in level space (default: the centre of a brush tagged spawn or start, else the first floor that fits). The nearest floor within 1 m is used."},
+               "start":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Where the character starts, [x, y, z] in level space (default: the centre of a brush tagged spawn or start, else the largest floor that fits at the lowest height). The nearest floor within 1 m is used."},
                "height":{"type":"number","minimum":0.01,"maximum":100,"description":"The character's height in metres (default: guides.height, else 1.8)."},
                "radius":{"type":"number","minimum":0.01,"maximum":50,"description":"The character's capsule radius in metres (default: guides.radius, else 0.4)."},
                "stepHeight":{"type":"number","minimum":0.01,"maximum":50,"description":"The highest step it walks up, metres (default: guides.stepHeight, else 0.3)."},

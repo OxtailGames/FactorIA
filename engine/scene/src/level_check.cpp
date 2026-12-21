@@ -8,6 +8,7 @@
 #include <format>
 #include <limits>
 #include <map>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -45,8 +46,9 @@ namespace {
 
 constexpr double kInf = 1.0e6;
 constexpr double kDegenerateArea = 1.0e-6;  // m2
-constexpr double kOffsetX = 1.3e-5, kOffsetZ = 2.9e-5;  // sample offset so no column centre lies on a vertex or an edge of a brush
-constexpr int kMaxPassCells = 120;  // the wide-cell distance the clearance field can hold (uint8)
+constexpr double kOffsetX = 1.3e-5,
+                 kOffsetZ = 2.9e-5;  // sample offset so no column centre lies on a vertex or an edge of a brush
+constexpr int kMaxPassCells = 120;   // the wide-cell distance the clearance field can hold (uint8)
 
 using D3 = std::array<double, 3>;
 
@@ -78,7 +80,7 @@ struct Ctx {
     const LevelDoc& doc;
     const LevelCheckOptions& o;
     LevelRoleMesh fold;
-    std::vector<D3> pos;                // positions of the folded mesh
+    std::vector<D3> pos;                  // positions of the folded mesh
     std::vector<std::uint32_t> triBrush;  // brush index of each triangle
     std::vector<LevelBounds> brushBounds;
     D3 bmin{}, bmax{};
@@ -135,6 +137,19 @@ struct Ctx {
         return s;
     }
     Vec3 vec(double x, double y, double z) const { return Vec3{float(x), float(y), float(z)}; }
+    // The foot of the first brush tagged spawn or start (the middle of its bottom), and the radius to look for a floor around it.
+    std::optional<Vec3> tagged_start(double* searchRadius = nullptr) const {
+        for (std::size_t b = 0; b < doc.brushes.size(); ++b)
+            for (const std::string& tag : doc.brushes[b].tags)
+                if (tag == kLevelSpawnTag || tag == kLevelStartTag) {
+                    const LevelBounds& bb = brushBounds[b];
+                    if (searchRadius)
+                        *searchRadius =
+                            std::max(1.0, 0.5 * std::max(double(bb.max.x - bb.min.x), double(bb.max.z - bb.min.z)));
+                    return Vec3{(bb.min.x + bb.max.x) * 0.5f, bb.min.y, (bb.min.z + bb.max.z) * 0.5f};
+                }
+        return std::nullopt;
+    }
 };
 
 // ---- the grid and the columns of solid ----
@@ -166,11 +181,12 @@ Result<void> make_grid(Ctx& x, bool needVoxels) {
     const double minVs = double(o.radius) / double(kMaxPassCells - 4);
     if (vs < minVs) {
         if (explicitSize)
-            return Error{std::format("voxelSize {} is too small for radius {}: the clearance field holds at most {} voxels "
-                                     "across a radius",
-                                     o.voxelSize, o.radius, kMaxPassCells - 4),
-                         std::format("Use a voxelSize of at least {:.3f} (radius / {}) or a smaller radius.", minVs + 5e-4,
-                                     kMaxPassCells - 4)};
+            return Error{
+                std::format("voxelSize {} is too small for radius {}: the clearance field holds at most {} voxels "
+                            "across a radius",
+                            o.voxelSize, o.radius, kMaxPassCells - 4),
+                std::format("Use a voxelSize of at least {:.3f} (radius / {}) or a smaller radius.", minVs + 5e-4,
+                            kMaxPassCells - 4)};
         vs = minVs;
     }
     for (int attempt = 0; attempt < 12; ++attempt) {
@@ -183,9 +199,10 @@ Result<void> make_grid(Ctx& x, bool needVoxels) {
             x.rep.columns = g.cols();
             x.rep.voxels = needVoxels ? g.voxels() : 0;
             if (!explicitSize && vs > std::clamp(double(o.radius) * 0.5, 0.02, 1.0) * 1.0001)
-                x.skipped(std::format("The voxel size was raised to {:.3f} m (radius / 2 = {:.3f}) so that the level fits the "
-                                      "grid limits: gaps narrower than that are not seen.",
-                                      vs, double(o.radius) * 0.5),
+                x.skipped(std::format(
+                              "The voxel size was raised to {:.3f} m (radius / 2 = {:.3f}) so that the level fits the "
+                              "grid limits: gaps narrower than that are not seen.",
+                              vs, double(o.radius) * 0.5),
                           "Check a part of the level at a time, or pass a voxelSize you choose.");
             return {};
         }
@@ -193,13 +210,15 @@ Result<void> make_grid(Ctx& x, bool needVoxels) {
                                   needVoxels ? det::f64::cbrt(vox / double(kLevelCheckMaxVoxels)) : 0.0);
         const double needed = std::ceil(vs * std::max(f, 1.0) * 1.03 * 1000.0) / 1000.0;
         if (explicitSize || vs >= 4.0)
-            return Error{std::format("The level needs {:.0f} columns and {:.0f} voxels at voxelSize {:.3f}; the limits are {} "
-                                     "and {}",
-                                     cols, needVoxels ? vox : 0.0, vs, kLevelCheckMaxColumns, kLevelCheckMaxVoxels),
-                         std::format("Raise voxelSize to at least {:.3f}, or leave it out to let the check choose.", needed)};
+            return Error{
+                std::format("The level needs {:.0f} columns and {:.0f} voxels at voxelSize {:.3f}; the limits are {} "
+                            "and {}",
+                            cols, needVoxels ? vox : 0.0, vs, kLevelCheckMaxColumns, kLevelCheckMaxVoxels),
+                std::format("Raise voxelSize to at least {:.3f}, or leave it out to let the check choose.", needed)};
         vs = std::min(4.0, needed);
     }
-    return Error{"The level is too large to check.", "Check a part of the level: copy it into a smaller level document."};
+    return Error{"The level is too large to check.",
+                 "Check a part of the level: copy it into a smaller level document."};
 }
 
 // Crossings of every column with the folded surface, paired into spans of solid.
@@ -213,7 +232,8 @@ Result<void> build_spans(Ctx& x) {
         const double vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
         const double nxv = uy * vz - uz * vy, nyv = uz * vx - ux * vz, nzv = ux * vy - uy * vx;
         const double len = std::sqrt(nxv * nxv + nyv * nyv + nzv * nzv);
-        if (len < 1.0e-12 || std::fabs(nyv) < 1.0e-6 * len) continue;  // no area, or a vertical face: no column crosses it
+        if (len < 1.0e-12 || std::fabs(nyv) < 1.0e-6 * len)
+            continue;  // no area, or a vertical face: no column crosses it
         const double ny = nyv / len;
         auto lo = [&](int k, double origin, double off, std::size_t n) {
             const double mn = std::min({a[std::size_t(k)], b[std::size_t(k)], c[std::size_t(k)]});
@@ -234,9 +254,10 @@ Result<void> build_spans(Ctx& x) {
                 const double w2 = (a[0] - c[0]) * (pz - c[2]) - (a[2] - c[2]) * (px - c[0]);
                 if (!((w0 > 0 && w1 > 0 && w2 > 0) || (w0 < 0 && w1 < 0 && w2 < 0))) continue;
                 if (++total > kLevelCheckMaxHits)
-                    return Error{std::format("The level crosses its grid columns more than {} times at voxelSize {:.3f}",
-                                             kLevelCheckMaxHits, g.vs),
-                                 "Raise voxelSize, or check a smaller part of the level."};
+                    return Error{
+                        std::format("The level crosses its grid columns more than {} times at voxelSize {:.3f}",
+                                    kLevelCheckMaxHits, g.vs),
+                        "Raise voxelSize, or check a smaller part of the level."};
                 const double y = a[1] - (nxv * (px - a[0]) + nzv * (pz - a[2])) / nyv;
                 hits[k * g.nx + i].push_back(Hit{float(y), float(ny), std::uint32_t(t)});
             }
@@ -245,7 +266,8 @@ Result<void> build_spans(Ctx& x) {
     x.spanStart.assign(g.cols() + 1, 0);
     for (std::size_t c = 0; c < g.cols(); ++c) {
         auto& h = hits[c];
-        std::sort(h.begin(), h.end(), [](const Hit& p, const Hit& q) { return p.y != q.y ? p.y < q.y : p.tri < q.tri; });
+        std::sort(h.begin(), h.end(),
+                  [](const Hit& p, const Hit& q) { return p.y != q.y ? p.y < q.y : p.tri < q.tri; });
         if (h.size() % 2 != 0) {
             ++x.openColumns;
             h.pop_back();
@@ -317,55 +339,82 @@ void check_leaks(Ctx& x) {
             }
         }
 
-    // clearance: steps to the nearest solid voxel (a byte, 255 = far)
-    std::vector<std::uint8_t> d(N, 255);
+    // clearance: the squared distance, in voxels, from each voxel to the nearest solid voxel (exact, separable: Felzenszwalb)
+    const double tPass = double(x.o.radius) / g.vs + 0.5;  // a voxel this far from solid fits a body of `radius`
+    const int cap2 = int(std::ceil(tPass * tPass)) + 1;
+    std::vector<float> d2f(N);
+    for (std::size_t c = 0; c < N; ++c) d2f[c] = occ[c] ? 0.0f : 1.0e9f;
+    {
+        const std::size_t longest = std::max({vx.nx, vx.ny, vx.nz});
+        std::vector<float> line(longest), outl(longest);
+        std::vector<int> v(longest);
+        std::vector<double> z(longest + 1);
+        auto dt1 = [&](std::size_t n) {
+            int k = 0;
+            v[0] = 0;
+            z[0] = -1.0e30;
+            z[1] = 1.0e30;
+            for (std::size_t q = 1; q < n; ++q) {
+                double s;
+                for (;;) {
+                    const double fq = double(line[q]) + double(q) * double(q);
+                    const double fv = double(line[std::size_t(v[std::size_t(k)])]) +
+                                      double(v[std::size_t(k)]) * double(v[std::size_t(k)]);
+                    s = (fq - fv) / (2.0 * double(q) - 2.0 * double(v[std::size_t(k)]));
+                    if (s <= z[std::size_t(k)] && k > 0)
+                        --k;
+                    else
+                        break;
+                }
+                if (s <= z[std::size_t(k)]) {  // k == 0 and the new parabola covers the first
+                    v[0] = int(q);
+                    z[0] = -1.0e30;
+                    z[1] = 1.0e30;
+                    continue;
+                }
+                ++k;
+                v[std::size_t(k)] = int(q);
+                z[std::size_t(k)] = s;
+                z[std::size_t(k) + 1] = 1.0e30;
+            }
+            k = 0;
+            for (std::size_t q = 0; q < n; ++q) {
+                while (z[std::size_t(k) + 1] < double(q)) ++k;
+                const double dq = double(q) - double(v[std::size_t(k)]);
+                outl[q] = float(std::min(1.0e9, dq * dq + double(line[std::size_t(v[std::size_t(k)])])));
+            }
+        };
+        for (std::size_t j = 0; j < vx.ny; ++j)
+            for (std::size_t k = 0; k < vx.nz; ++k) {
+                for (std::size_t i = 0; i < vx.nx; ++i) line[i] = d2f[vx.at(i, j, k)];
+                dt1(vx.nx);
+                for (std::size_t i = 0; i < vx.nx; ++i) d2f[vx.at(i, j, k)] = outl[i];
+            }
+        for (std::size_t j = 0; j < vx.ny; ++j)
+            for (std::size_t i = 0; i < vx.nx; ++i) {
+                for (std::size_t k = 0; k < vx.nz; ++k) line[k] = d2f[vx.at(i, j, k)];
+                dt1(vx.nz);
+                for (std::size_t k = 0; k < vx.nz; ++k) d2f[vx.at(i, j, k)] = outl[k];
+            }
+        for (std::size_t k = 0; k < vx.nz; ++k)
+            for (std::size_t i = 0; i < vx.nx; ++i) {
+                for (std::size_t j = 0; j < vx.ny; ++j) line[j] = d2f[vx.at(i, j, k)];
+                dt1(vx.ny);
+                for (std::size_t j = 0; j < vx.ny; ++j) d2f[vx.at(i, j, k)] = std::min(outl[j], float(cap2));
+            }
+    }
+    // wide voxels: a body of `radius` can stand with its centre there. A gap the body passes joins the wide voxels on both sides.
+    auto wide = [&](std::size_t c) { return !occ[c] && double(d2f[c]) >= tPass * tPass - 1e-9; };
     std::vector<std::size_t> queue;
     queue.reserve(1024);
-    for (std::size_t c = 0; c < N; ++c)
-        if (occ[c]) {
-            d[c] = 0;
-            queue.push_back(c);
-        }
     std::size_t nb[6];
-    for (std::size_t q = 0; q < queue.size(); ++q) {
-        const std::size_t c = queue[q];
-        if (d[c] >= 254) continue;
-        const int n = vx.neighbours(c, nb);
-        for (int m = 0; m < n; ++m)
-            if (d[nb[m]] == 255) {
-                d[nb[m]] = std::uint8_t(d[c] + 1);
-                queue.push_back(nb[m]);
-            }
-    }
-    const int dPass = int(std::ceil(double(x.o.radius) / g.vs + 0.5));  // a cell this far from solid fits a body of `radius`
-    const int rho = dPass - 1;
 
-    // the opened air: every air voxel within rho steps (through air) of a wide voxel
-    std::vector<std::uint8_t> dw(N, 255);
-    queue.clear();
-    for (std::size_t c = 0; c < N; ++c)
-        if (!occ[c] && d[c] >= dPass) {
-            dw[c] = 0;
-            queue.push_back(c);
-        }
-    for (std::size_t q = 0; q < queue.size(); ++q) {
-        const std::size_t c = queue[q];
-        if (dw[c] >= rho) continue;
-        const int n = vx.neighbours(c, nb);
-        for (int m = 0; m < n; ++m)
-            if (!occ[nb[m]] && dw[nb[m]] == 255) {
-                dw[nb[m]] = std::uint8_t(dw[c] + 1);
-                queue.push_back(nb[m]);
-            }
-    }
-    auto opened = [&](std::size_t c) { return !occ[c] && dw[c] <= rho; };
-
-    // the pieces of opened air, in the order of their first voxel
+    // the pieces of wide air, in the order of their first voxel
     std::vector<std::int32_t> comp(N, -1);
     std::vector<std::uint8_t> compOutside, compRoofed;
     std::vector<std::size_t> compFirst, compRoofCell;
     for (std::size_t c0 = 0; c0 < N; ++c0) {
-        if (!opened(c0) || comp[c0] >= 0) continue;
+        if (!wide(c0) || comp[c0] >= 0) continue;
         const std::int32_t id = std::int32_t(compOutside.size());
         compOutside.push_back(0);
         compRoofed.push_back(0);
@@ -377,7 +426,7 @@ void check_leaks(Ctx& x) {
         for (std::size_t q = 0; q < queue.size(); ++q) {
             const std::size_t c = queue[q];
             if (vx.border(c)) compOutside[std::size_t(id)] = 1;
-            if (d[c] >= dPass && !compRoofed[std::size_t(id)]) {
+            if (!compRoofed[std::size_t(id)]) {
                 std::size_t i, j, k;
                 vx.decode(c, i, j, k);
                 const std::size_t col = k * g.nx + i;
@@ -388,35 +437,53 @@ void check_leaks(Ctx& x) {
             }
             const int n = vx.neighbours(c, nb);
             for (int m = 0; m < n; ++m)
-                if (opened(nb[m]) && comp[nb[m]] < 0) {
+                if (wide(nb[m]) && comp[nb[m]] < 0) {
                     comp[nb[m]] = id;
                     queue.push_back(nb[m]);
                 }
         }
     }
 
-    // the start's piece: in the open (or joined to it by an opening) is a warning; otherwise it is checked like a room
+    // the start's piece: the wide air nearest to it through air (a few voxels): the open air is a warning; a closed piece is checked
+    // like a room
     std::int32_t startComp = -1;
-    if (x.o.start) {
-        const Vec3 s = *x.o.start;
+    const std::optional<Vec3> startPoint = x.o.start ? x.o.start : x.tagged_start();
+    if (startPoint) {
+        const Vec3 s = *startPoint;
         const double fi = std::floor((double(s.x) - g.ox) / g.vs), fk = std::floor((double(s.z) - g.oz) / g.vs);
         double fj = std::floor((double(s.y) - g.oy) / g.vs) + 1.0;
         if (fi >= 0 && fk >= 0 && fi < double(g.nx) && fk < double(g.nz)) {
             const std::size_t i = std::size_t(fi), k = std::size_t(fk);
             for (int up = 0; up < 40 && fj >= 0 && fj < double(g.ny); ++up, fj += 1.0) {
-                const std::size_t c = vx.at(i, std::size_t(fj), k);
-                if (!occ[c]) {
-                    startComp = comp[c];
-                    break;
+                const std::size_t c0 = vx.at(i, std::size_t(fj), k);
+                if (occ[c0]) continue;
+                // breadth first through air for the nearest wide voxel
+                std::vector<std::size_t> seen{c0};
+                std::vector<int> depth{0};
+                const int maxDepth = int(std::ceil(tPass)) + 2;
+                for (std::size_t q = 0; q < seen.size() && startComp < 0; ++q) {
+                    if (comp[seen[q]] >= 0) {
+                        startComp = comp[seen[q]];
+                        break;
+                    }
+                    if (depth[q] >= maxDepth) continue;
+                    const int n = vx.neighbours(seen[q], nb);
+                    for (int m = 0; m < n; ++m)
+                        if (!occ[nb[m]] && std::find(seen.begin(), seen.end(), nb[m]) == seen.end()) {
+                            seen.push_back(nb[m]);
+                            depth.push_back(depth[q] + 1);
+                        }
                 }
+                break;
             }
         }
         if (startComp >= 0 && compOutside[std::size_t(startComp)])
             x.add(LevelCheckKind::Leak, "warning",
-                  "The start " + pos_s(s) + " reaches the outside of the level: it is in the open, or in a room that has an "
-                  "opening (a doorway, a window the size of one) to the outside.",
-                  "Start inside a closed room, or accept it when the opening is meant (a doorway to a courtyard).", s, s, s, 0,
-                  1, x.nearest_brushes(s));
+                  "The start " + pos_s(s) +
+                      " reaches the outside of the level: it is in the open, or in a room that has an "
+                      "opening the character fits through (a doorway, a window the size of one) to the outside.",
+                  "Start inside a closed room, or accept it when the opening is meant (a doorway to a courtyard).", s,
+                  s, s, 0, 1, x.nearest_brushes(s));
     }
 
     // rooms: pieces that are not the outside and have a roofed wide voxel (or hold the start)
@@ -429,31 +496,46 @@ void check_leaks(Ctx& x) {
         }
     if (roomComp.empty()) return;
 
-    // from every room at once through the narrow air (not opened) until the outside is touched
-    std::vector<std::int32_t> lab(N, -1);
-    std::vector<std::size_t> par(N, kNone);
+    // From every room at once along the widest way through the air to the outside (a priority queue in buckets of clearance, widest
+    // first): the clearance of the way is its narrowest voxel, the gap. A body-wide opening joined the pieces above, so a way that
+    // is left is narrower than the body.
+    std::vector<std::int32_t> lab(N, -1), bestb(N, -1);
+    std::vector<std::uint32_t> par(N, std::numeric_limits<std::uint32_t>::max());
+    std::vector<std::uint8_t> done(N, 0);
     std::vector<std::size_t> leakFrom(roomComp.size(), kNone);
-    queue.clear();
+    std::vector<std::vector<std::uint32_t>> buckets(std::size_t(cap2) + 1);
+    std::vector<std::size_t> head(buckets.size(), 0);
     for (std::size_t c = 0; c < N; ++c)
         if (comp[c] >= 0 && roomOfComp[std::size_t(comp[c])] >= 0) {
             lab[c] = roomOfComp[std::size_t(comp[c])];
-            queue.push_back(c);
+            bestb[c] = cap2;
+            buckets[std::size_t(cap2)].push_back(std::uint32_t(c));
         }
-    for (std::size_t q = 0; q < queue.size(); ++q) {
-        const std::size_t c = queue[q];
-        const std::int32_t L = lab[c];
-        const int n = vx.neighbours(c, nb);
-        for (int m = 0; m < n; ++m) {
-            const std::size_t e = nb[m];
-            if (occ[e]) continue;
-            if (comp[e] >= 0) {
-                if (compOutside[std::size_t(comp[e])] && leakFrom[std::size_t(L)] == kNone) leakFrom[std::size_t(L)] = c;
-                continue;
-            }
-            if (lab[e] < 0) {
-                lab[e] = L;
-                par[e] = c;
-                queue.push_back(e);
+    for (int cur = cap2; cur >= 0; --cur) {
+        auto& bk = buckets[std::size_t(cur)];
+        while (head[std::size_t(cur)] < bk.size()) {
+            const std::size_t c = bk[head[std::size_t(cur)]++];
+            if (done[c]) continue;
+            done[c] = 1;
+            if (lab[c] < 0) lab[c] = lab[par[c]];
+            const std::int32_t L = lab[c];
+            const int n = vx.neighbours(c, nb);
+            for (int m = 0; m < n; ++m) {
+                const std::size_t e = nb[m];
+                if (occ[e] || done[e]) continue;
+                if (comp[e] >= 0) {
+                    if (compOutside[std::size_t(comp[e])]) {
+                        if (leakFrom[std::size_t(L)] == kNone) leakFrom[std::size_t(L)] = c;
+                        continue;
+                    }
+                    if (roomOfComp[std::size_t(comp[e])] >= 0) continue;
+                }
+                const std::int32_t b = std::min<std::int32_t>(cur, std::int32_t(d2f[e]));
+                if (b > bestb[e]) {
+                    bestb[e] = b;
+                    par[e] = std::uint32_t(c);
+                    buckets[std::size_t(b)].push_back(std::uint32_t(e));
+                }
             }
         }
     }
@@ -461,12 +543,15 @@ void check_leaks(Ctx& x) {
     for (std::size_t r = 0; r < roomComp.size(); ++r) {
         if (leakFrom[r] == kNone) continue;
         std::vector<std::size_t> path;
-        for (std::size_t c = leakFrom[r]; c != kNone; c = par[c]) path.push_back(c);
+        for (std::size_t c = leakFrom[r]; c != kNone;) {
+            path.push_back(c);
+            c = par[c] == std::numeric_limits<std::uint32_t>::max() ? kNone : std::size_t(par[c]);
+        }
         std::size_t best = kNone;
         std::size_t narrow = 0;
         double lo[3] = {kInf, kInf, kInf}, hi[3] = {-kInf, -kInf, -kInf};
         for (std::size_t c : path) {
-            if (comp[c] >= 0) continue;  // the room's own voxel at the end of the path
+            if (comp[c] >= 0) continue;  // wide voxels of the room at the end of the path
             ++narrow;
             std::size_t i, j, k;
             vx.decode(c, i, j, k);
@@ -475,26 +560,30 @@ void check_leaks(Ctx& x) {
                 lo[a] = std::min(lo[a], p[a] - g.vs * 0.5);
                 hi[a] = std::max(hi[a], p[a] + g.vs * 0.5);
             }
-            if (best == kNone || d[c] > d[best]) best = c;  // the widest voxel of the gap (ties: nearest the outside)
+            if (best == kNone || d2f[c] < d2f[best]) best = c;  // the narrowest voxel: the gap
         }
-        if (best == kNone) continue;
+        if (best == kNone) best = leakFrom[r];
         std::size_t bi, bj, bk;
         vx.decode(best, bi, bj, bk);
         const Vec3 at = x.vec(g.x_of(bi), g.y_of(bj), g.z_of(bk));
-        const double width = (2.0 * double(d[best]) - 1.0) * g.vs;
+        const double width = (2.0 * double(det::f64::sqrt(double(d2f[best]))) - 1.0) * g.vs;
         std::size_t ri = 0, rj = 0, rk = 0;
-        const std::size_t roomCell = compRoofCell[roomComp[r]] != kNone ? compRoofCell[roomComp[r]] : compFirst[roomComp[r]];
+        const std::size_t roomCell =
+            compRoofCell[roomComp[r]] != kNone ? compRoofCell[roomComp[r]] : compFirst[roomComp[r]];
         vx.decode(roomCell, ri, rj, rk);
         const Vec3 room = x.vec(g.x_of(ri), g.y_of(rj), g.z_of(rk));
         const std::vector<std::string> near = x.nearest_brushes(at);
         x.add(LevelCheckKind::Leak, "error",
-              std::format("Leak: the room around {} is open to the outside through a gap about {} cm wide at {} (between {}); "
-                          "the gap is {} voxels long.",
-                          pos_s(room), m2s(width * 100.0), pos_s(at), x.brush_list(near), narrow),
-              std::format("Close it: overlap the brushes at that place (extend one by a grid step into the other, "
-                          "gridSize {}) or add a brush over the gap. If it is meant as a doorway make it at least {} m "
-                          "wide so it counts as an opening.",
-                          x.doc.gridSize, m2s(2.0 * double(x.o.radius))),
+              std::format(
+                  "Leak: the room around {} is open to the outside through a gap about {} cm wide at {} (between {}); "
+                  "the gap is {} voxels long.",
+                  pos_s(room), m2s(width * 100.0), pos_s(at), x.brush_list(near), narrow),
+              std::format(
+                  "Close it: overlap the brushes at that place (extend one by a grid step into the other, "
+                  "gridSize {}) or add a brush over the gap. If it is meant as a doorway make it at least {} m "
+                  "wide and as tall as the character (the clearance of a body of radius {} m plus one voxel) so it "
+                  "counts as an opening.",
+                  x.doc.gridSize, m2s(2.0 * double(x.o.radius) + g.vs), x.o.radius),
               at, x.vec(lo[0], lo[1], lo[2]), x.vec(hi[0], hi[1], hi[2]), r2(width), narrow, near);
     }
 }
@@ -537,13 +626,14 @@ void check_slivers(Ctx& x) {
     }
     for (const auto& [brush, g] : degenerate) {
         const Vec3 at = x.vec(g.at[0], g.at[1], g.at[2]);
-        x.add(LevelCheckKind::DegenerateFace, "warning",
-              std::format("{} face(s) of brush '{}' have no area (the smallest {} mm2) near {}: two edges or corners of "
-                          "brushes nearly coincide.",
-                          g.count, x.doc.brushes[brush].id, m2s(g.best * 1.0e6), pos_s(at)),
-              "Snap the brushes to the grid or move one edge by at least a millimetre so the faces do not almost touch.", at,
-              x.vec(g.lo[0], g.lo[1], g.lo[2]), x.vec(g.hi[0], g.hi[1], g.hi[2]), g.best * 1.0e6, g.count,
-              {x.doc.brushes[brush].id});
+        x.add(
+            LevelCheckKind::DegenerateFace, "warning",
+            std::format("{} face(s) of brush '{}' have no area (the smallest {} mm2) near {}: two edges or corners of "
+                        "brushes nearly coincide.",
+                        g.count, x.doc.brushes[brush].id, m2s(g.best * 1.0e6), pos_s(at)),
+            "Snap the brushes to the grid or move one edge by at least a millimetre so the faces do not almost touch.",
+            at, x.vec(g.lo[0], g.lo[1], g.lo[2]), x.vec(g.hi[0], g.hi[1], g.hi[2]), g.best * 1.0e6, g.count,
+            {x.doc.brushes[brush].id});
     }
 
     // thin solid and thin air: a ray from the middle of each face, along and against its normal, to the opposite face
@@ -578,10 +668,11 @@ void check_slivers(Ctx& x) {
         cell_range(lo, hi, a, b);
         refs += (b[0] - a[0] + 1) * (b[1] - a[1] + 1) * (b[2] - a[2] + 1);
         if (refs > kLevelCheckMaxTriangleRefs) {
-            x.skipped(std::format("The thin-solid and thin-air test was skipped: the level has too many large faces for its "
-                                  "search grid ({} references, the limit is {}).",
-                                  refs, kLevelCheckMaxTriangleRefs),
-                      "Check a smaller part of the level, or run only the leaks and reach groups.");
+            x.skipped(
+                std::format("The thin-solid and thin-air test was skipped: the level has too many large faces for its "
+                            "search grid ({} references, the limit is {}).",
+                            refs, kLevelCheckMaxTriangleRefs),
+                "Check a smaller part of the level, or run only the leaks and reach groups.");
             return;
         }
         for (std::size_t kz = a[2]; kz <= b[2]; ++kz)
@@ -636,14 +727,16 @@ void check_slivers(Ctx& x) {
                             const double facing = nu[0] * dir[0] + nu[1] * dir[1] + nu[2] * dir[2];
                             if (air ? !(facing < -0.9) : !(facing > 0.9)) continue;
                             const D3 ua = x.vtx(u, 0), ub = x.vtx(u, 1), uc = x.vtx(u, 2);
-                            const double tp = ((ua[0] - p[0]) * nu[0] + (ua[1] - p[1]) * nu[1] + (ua[2] - p[2]) * nu[2]) / facing;
+                            const double tp =
+                                ((ua[0] - p[0]) * nu[0] + (ua[1] - p[1]) * nu[1] + (ua[2] - p[2]) * nu[2]) / facing;
                             if (!(tp > 1.0e-4 && tp < thr) || tp >= bestT) continue;
                             const D3 q = {p[0] + dir[0] * tp, p[1] + dir[1] * tp, p[2] + dir[2] * tp};
                             // q inside triangle u: all three edge cross products point along its normal
                             auto side = [&](const D3& e0, const D3& e1) {
                                 const double ex = e1[0] - e0[0], ey = e1[1] - e0[1], ez = e1[2] - e0[2];
                                 const double wx = q[0] - e0[0], wy = q[1] - e0[1], wz = q[2] - e0[2];
-                                return (ey * wz - ez * wy) * nu[0] + (ez * wx - ex * wz) * nu[1] + (ex * wy - ey * wx) * nu[2];
+                                return (ey * wz - ez * wy) * nu[0] + (ez * wx - ex * wz) * nu[1] +
+                                       (ex * wy - ey * wx) * nu[2];
                             };
                             if (side(ua, ub) >= 0 && side(ub, uc) >= 0 && side(uc, ua) >= 0) {
                                 bestT = tp;
@@ -676,19 +769,21 @@ void check_slivers(Ctx& x) {
         if (ib != ia) ids.push_back(ib);
         if (!air)
             x.add(LevelCheckKind::ThinWall, "warning",
-                  std::format("Solid only {} cm thick near {} ({}, {} face(s)): thinner than {} cm, it can show light through "
-                              "and let a physics body slip through.",
-                              m2s(cm), pos_s(at), x.brush_list(ids), pr.count, m2s(thr * 100.0)),
-                  std::format("Make the wall at least {} cm thick (resize the brush) or remove it.", m2s(thr * 100.0)), at,
-                  x.vec(pr.lo[0], pr.lo[1], pr.lo[2]), x.vec(pr.hi[0], pr.hi[1], pr.hi[2]), r2(cm), pr.count, ids);
-        else
-            x.add(LevelCheckKind::ThinGap, "warning",
-                  std::format("A gap of only {} cm between two faces near {} ({}, {} face(s)): a crack where two brushes "
-                              "almost touch.",
-                              m2s(cm), pos_s(at), x.brush_list(ids), pr.count),
-                  "Make the brushes overlap (extend one by a grid step) to close it, or move them apart by more than "
-                  "the character needs if it is meant to be a slot.",
+                  std::format(
+                      "Solid only {} cm thick near {} ({}, {} face(s)): thinner than {} cm, it can show light through "
+                      "and let a physics body slip through.",
+                      m2s(cm), pos_s(at), x.brush_list(ids), pr.count, m2s(thr * 100.0)),
+                  std::format("Make the wall at least {} cm thick (resize the brush) or remove it.", m2s(thr * 100.0)),
                   at, x.vec(pr.lo[0], pr.lo[1], pr.lo[2]), x.vec(pr.hi[0], pr.hi[1], pr.hi[2]), r2(cm), pr.count, ids);
+        else
+            x.add(
+                LevelCheckKind::ThinGap, "warning",
+                std::format("A gap of only {} cm between two faces near {} ({}, {} face(s)): a crack where two brushes "
+                            "almost touch.",
+                            m2s(cm), pos_s(at), x.brush_list(ids), pr.count),
+                "Make the brushes overlap (extend one by a grid step) to close it, or move them apart by more than "
+                "the character needs if it is meant to be a slot.",
+                at, x.vec(pr.lo[0], pr.lo[1], pr.lo[2]), x.vec(pr.hi[0], pr.hi[1], pr.hi[2]), r2(cm), pr.count, ids);
     }
 }
 
@@ -697,7 +792,8 @@ void check_slivers(Ctx& x) {
 struct Cell {
     std::uint32_t col = 0, span = 0;
     float y = 0, headroom = 0;
-    float failReal = 0, failRel = 0;  // distance to the nearest column that blocks / does not support the body (kInf: none)
+    float failReal = 0,
+          failRel = 0;  // distance to the nearest column that blocks / does not support the body (kInf: none)
     bool fitReal = false, fitRel = false;
 };
 
@@ -870,16 +966,33 @@ struct Reach {
                     if (seen[cb] || !fits(b)) continue;
                     if (double(b.y) - double(a.y) > double(x.o.jumpHeight) + 1e-4) continue;
                     if (off.dist - 2.0 * double(x.o.radius) > double(x.o.reach) + 1e-6) continue;
-                    // the way across: no solid taller than the landing plus the jump in any column between
-                    const double yTop = std::max(double(a.y), double(b.y));
+                    // the way across: the body keeps a's level for the first half and b's for the second (and may rise by the jump
+                    // height); a column between that has solid above that level and still inside the body's height over the higher
+                    // end blocks it. So a roof that b lies under blocks the way down through it.
+                    const double yHigh = std::max(double(a.y), double(b.y));
                     const int steps = int(std::ceil(off.dist / g.vs));
                     bool clear = true;
+                    // the other floors of the two end columns too: a roof over b stands in the way down to it
+                    for (int e = 0; e < 2 && clear; ++e) {
+                        const std::size_t ec = e ? nc : a.col;
+                        const std::uint32_t own = e ? b.span : a.span;
+                        const double level = e ? double(b.y) : double(a.y);
+                        for (std::uint32_t t = x.spanStart[ec]; t < x.spanStart[ec + 1]; ++t)
+                            if (t != own && double(x.spans[t].y1) > level + double(x.o.jumpHeight) + 1e-3 &&
+                                double(x.spans[t].y0) < yHigh + double(x.o.height)) {
+                                clear = false;
+                                break;
+                            }
+                    }
                     for (int s = 1; s < steps && clear; ++s) {
-                        const long mi = i + std::lround(double(off.dx) * s / steps), mk = k + std::lround(double(off.dz) * s / steps);
+                        const long mi = i + std::lround(double(off.dx) * s / steps),
+                                   mk = k + std::lround(double(off.dz) * s / steps);
                         const std::size_t mc = std::size_t(mk) * g.nx + std::size_t(mi);
+                        const double pathY =
+                            2 * s < steps ? double(a.y) : double(b.y);  // leaves a's level, lands on b's
                         for (std::uint32_t t = x.spanStart[mc]; t < x.spanStart[mc + 1]; ++t)
-                            if (double(x.spans[t].y1) > yTop + double(x.o.jumpHeight) + 1e-3 &&
-                                double(x.spans[t].y0) < yTop + double(x.o.height)) {
+                            if (double(x.spans[t].y1) > pathY + double(x.o.jumpHeight) + 1e-3 &&
+                                double(x.spans[t].y0) < yHigh + double(x.o.height)) {
                                 clear = false;
                                 break;
                             }
@@ -900,7 +1013,8 @@ void check_reach(Ctx& x) {
     // work estimate before the scan: columns x the disc of columns within the radius
     const double discCells = 3.14159265 * (double(o.radius) / x.g.vs + 1.0) * (double(o.radius) / x.g.vs + 1.0);
     if (double(x.g.cols()) * discCells > 4.0e8) {
-        x.skipped(std::format("The reach test was skipped: {:.0f} columns with {:.0f} columns to measure around each is too much work "
+        x.skipped(std::format("The reach test was skipped: {:.0f} columns with {:.0f} columns to measure around each "
+                              "is too much work "
                               "at voxelSize {:.3f}.",
                               double(x.g.cols()), discCells, x.g.vs),
                   "Raise voxelSize (radius / 2 is the default), or check a smaller part of the level.");
@@ -912,27 +1026,21 @@ void check_reach(Ctx& x) {
     x.rep.standingPlaces = standing;
     if (r.cells.empty() || standing == 0) {
         x.add(LevelCheckKind::StartNotOnFloor, "error",
-              std::format("No place of the level fits a character of radius {} m and height {} m (no floor within the slope "
-                          "limit of {} degrees, or every floor is too tight).",
-                          o.radius, o.height, o.slopeLimit),
-              "Add a floor brush that is wider than twice the radius, or lower guides.height / guides.radius if the level is for "
+              std::format(
+                  "No place of the level fits a character of radius {} m and height {} m (no floor within the slope "
+                  "limit of {} degrees, or every floor is too tight).",
+                  o.radius, o.height, o.slopeLimit),
+              "Add a floor brush that is wider than twice the radius, or lower guides.height / guides.radius if the "
+              "level is for "
               "a smaller character.",
               {}, {}, {});
         return;
     }
 
     // the start: the argument, a tagged brush, or the first floor of the document that fits
-    std::optional<Vec3> startPoint = o.start;
     double searchRadius = 1.0;
-    if (!startPoint)
-        for (std::size_t b = 0; b < x.doc.brushes.size() && !startPoint; ++b)
-            for (const std::string& tag : x.doc.brushes[b].tags)
-                if (tag == kLevelSpawnTag || tag == kLevelStartTag) {
-                    const LevelBounds& bb = x.brushBounds[b];
-                    startPoint = Vec3{(bb.min.x + bb.max.x) * 0.5f, bb.min.y, (bb.min.z + bb.max.z) * 0.5f};
-                    searchRadius = std::max(1.0, 0.5 * std::max(double(bb.max.x - bb.min.x), double(bb.max.z - bb.min.z)));
-                    break;
-                }
+    std::optional<Vec3> startPoint = o.start;
+    if (!startPoint) startPoint = x.tagged_start(&searchRadius);
     std::int32_t startCell = -1;
     if (startPoint) {
         double bestD = kInf;
@@ -956,7 +1064,8 @@ void check_reach(Ctx& x) {
                         nearestAnyD = dist;
                         nearestAny = std::int32_t(cb);
                     }
-                    if (c.fitReal && std::sqrt(dx * dx + dz * dz) <= searchRadius && dy >= -1.0 && dy <= 1.0 && dist < bestD) {
+                    if (c.fitReal && std::sqrt(dx * dx + dz * dz) <= searchRadius && dy >= -1.0 && dy <= 1.0 &&
+                        dist < bestD) {
                         bestD = dist;
                         startCell = std::int32_t(cb);
                     }
@@ -965,25 +1074,68 @@ void check_reach(Ctx& x) {
         if (startCell < 0) {
             std::string near;
             if (nearestAny >= 0)
-                near = std::format(" The nearest floor is at {}, {:.2f} m away{}.", pos_s(r.where(r.cells[std::size_t(nearestAny)])),
-                                   nearestAnyD, r.cells[std::size_t(nearestAny)].fitReal ? "" : " and too tight for the character");
+                near = std::format(" The nearest floor is at {}, {:.2f} m away{}.",
+                                   pos_s(r.where(r.cells[std::size_t(nearestAny)])), nearestAnyD,
+                                   r.cells[std::size_t(nearestAny)].fitReal ? "" : " and too tight for the character");
             x.add(LevelCheckKind::StartNotOnFloor, "error",
                   "The start " + pos_s(*startPoint) + " is not on a floor a character fits on (none within " +
                       m2s(searchRadius) + " m sideways and 1 m up or down)." + near,
-                  "Pass a start point on the floor (the point under a spawn brush), or put a floor under it.", *startPoint,
-                  *startPoint, *startPoint, 0, 0, x.nearest_brushes(*startPoint));
+                  "Pass a start point on the floor (the point under a spawn brush), or put a floor under it.",
+                  *startPoint, *startPoint, *startPoint, 0, 0, x.nearest_brushes(*startPoint));
             return;
         }
     } else {
-        std::uint32_t bestTri = std::numeric_limits<std::uint32_t>::max();
-        for (std::size_t i = 0; i < r.cells.size(); ++i) {
-            const Cell& c = r.cells[i];
-            const std::uint32_t tri = x.spans[c.span].tri1;
-            if (c.fitReal && tri < bestTri) {
-                bestTri = tri;
-                startCell = std::int32_t(i);
+        // no start given: the largest floor (pieces of fitting floor joined by walking) at the lowest height, so a roof is never
+        // taken for the start of a room under it; ties go to the piece holding the earliest triangle
+        std::vector<std::int32_t> piece(r.cells.size(), -1);
+        struct Piece {
+            std::size_t count = 0;
+            double low = kInf;
+            std::uint32_t tri = std::numeric_limits<std::uint32_t>::max();
+            std::uint32_t cell = 0;
+        };
+        std::vector<Piece> pieces;
+        std::vector<std::uint32_t> q;
+        for (std::size_t i0 = 0; i0 < r.cells.size(); ++i0) {
+            if (!r.cells[i0].fitReal || piece[i0] >= 0) continue;
+            Piece pc;
+            const std::int32_t id = std::int32_t(pieces.size());
+            q.assign(1, std::uint32_t(i0));
+            piece[i0] = id;
+            for (std::size_t h = 0; h < q.size(); ++h) {
+                const Cell& c = r.cells[q[h]];
+                ++pc.count;
+                pc.low = std::min(pc.low, double(c.y));
+                const std::uint32_t tri = x.spans[c.span].tri1;
+                if (tri < pc.tri) {
+                    pc.tri = tri;
+                    pc.cell = q[h];
+                }
+                r.walk(c, [&](std::uint32_t b) {
+                    if (r.cells[b].fitReal && piece[b] < 0) {
+                        piece[b] = id;
+                        q.push_back(b);
+                    }
+                });
             }
+            pieces.push_back(pc);
         }
+        const double minArea = kLevelCheckMinRegionArea;
+        const double cellArea0 = x.g.vs * x.g.vs;
+        bool anyBig = false;
+        for (const Piece& pc : pieces) anyBig = anyBig || double(pc.count) * cellArea0 >= minArea;
+        const Piece* best = nullptr;
+        for (const Piece& pc : pieces) {
+            if (anyBig && double(pc.count) * cellArea0 < minArea) continue;
+            if (!best) {
+                best = &pc;
+                continue;
+            }
+            const double dl = std::round(pc.low * 100.0) - std::round(best->low * 100.0);
+            if (dl < 0 || (dl == 0 && (pc.count > best->count || (pc.count == best->count && pc.tri < best->tri))))
+                best = &pc;
+        }
+        startCell = std::int32_t(best->cell);
     }
     x.rep.start = r.where(r.cells[std::size_t(startCell)]);
 
@@ -991,7 +1143,8 @@ void check_reach(Ctx& x) {
     // the relaxed flood needs a relaxed start cell: the same column's cell always fits when the real one does
     const std::vector<std::uint8_t> rel = r.flood(std::uint32_t(startCell), true);
     if (r.cut)
-        x.skipped(std::format("The jump search stopped after {} neighbour tests: some jumps may not have been tried.", kLevelCheckMaxSearchOps),
+        x.skipped(std::format("The jump search stopped after {} neighbour tests: some jumps may not have been tried.",
+                              kLevelCheckMaxSearchOps),
                   "Lower reach or raise voxelSize.");
     std::size_t reached = 0;
     for (std::size_t i = 0; i < r.cells.size(); ++i) reached += real[i] ? 1 : 0;
@@ -1035,7 +1188,8 @@ void check_reach(Ctx& x) {
         }
         if (double(reg.count) * cellArea >= kLevelCheckMinRegionArea) regions.push_back(std::move(reg));
     }
-    std::stable_sort(regions.begin(), regions.end(), [](const Region& a, const Region& b) { return a.count > b.count; });
+    std::stable_sort(regions.begin(), regions.end(),
+                     [](const Region& a, const Region& b) { return a.count > b.count; });
     for (const Region& reg : regions) {
         const double area = double(reg.count) * cellArea;
         const Vec3 centre = x.vec(reg.sx / double(reg.count), reg.sy / double(reg.count), reg.sz / double(reg.count));
@@ -1061,16 +1215,20 @@ void check_reach(Ctx& x) {
             ids.push_back(x.doc.brushes[brush].id);
         }
         const Vec3 p = r.where(r.cells[at]);
-        std::string text = std::format("About {} m2 of floor around {} ({}) cannot be reached from the start {}: no walk of steps up "
-                                       "to {} m, ramps up to {} degrees or jump of {} m high across {} m joins it.",
-                                       m2s(area), pos_s(p), x.brush_list(ids), pos_s(*x.rep.start), o.stepHeight, o.slopeLimit,
-                                       o.jumpHeight, o.reach);
+        std::string text =
+            std::format("About {} m2 of floor around {} ({}) cannot be reached from the start {}: no walk of steps up "
+                        "to {} m, ramps up to {} degrees or jump of {} m high across {} m joins it.",
+                        m2s(area), pos_s(p), x.brush_list(ids), pos_s(*x.rep.start), o.stepHeight, o.slopeLimit,
+                        o.jumpHeight, o.reach);
         if (reg.relaxedReach) text += " A smaller character could walk in: see the tooTight finding.";
-        x.add(LevelCheckKind::Unreachable, "warning", std::move(text),
-              std::format("Join it to the floor the character walks on with stairs (steps of at most {} m) or a ramp, or move it "
-                          "within a jump; roofs and wall tops show up here too: ignore them.",
-                          o.stepHeight),
-              p, x.vec(reg.lo[0], reg.lo[1], reg.lo[2]), x.vec(reg.hi[0], reg.hi[1], reg.hi[2]), r2(area), reg.count, ids);
+        x.add(
+            LevelCheckKind::Unreachable, "warning", std::move(text),
+            std::format(
+                "Join it to the floor the character walks on with stairs (steps of at most {} m) or a ramp, or move it "
+                "within a jump; roofs and wall tops show up here too: ignore them.",
+                o.stepHeight),
+            p, x.vec(reg.lo[0], reg.lo[1], reg.lo[2]), x.vec(reg.hi[0], reg.hi[1], reg.hi[2]), r2(area), reg.count,
+            ids);
     }
 
     // too tight: places only the small body walks through, next to what the real body reached
@@ -1116,24 +1274,27 @@ void check_reach(Ctx& x) {
                 }
             });
         }
-        if (!enter || !leadsOn) continue;  // a strip along a wall is not a passage: it has to lead to floor the character cannot reach
+        if (!enter || !leadsOn)
+            continue;  // a strip along a wall is not a passage: it has to lead to floor the character cannot reach
         const bool low = minHead < double(o.height) - 1e-3;
         const Cell& cc = r.cells[low ? headCell : failCell];
         const Vec3 p = r.where(cc);
         const std::vector<std::string> near = x.nearest_brushes(x.vec(p.x, p.y + (low ? minHead : 0.9), p.z));
         if (low)
-            x.add(LevelCheckKind::TooTight, "warning",
-                  std::format("Passage too low at {} ({}): {} m of headroom, the character is {} m tall.", pos_s(p), x.brush_list(near),
-                              m2s(minHead), o.height),
-                  std::format("Raise the ceiling or the lintel by at least {} m (a doorway needs {} m), or set guides.height to "
-                              "the character's real height.",
-                              m2s(double(o.height) - minHead), o.height),
-                  p, x.vec(lo[0], lo[1], lo[2]), x.vec(hi[0], hi[1], hi[2]), r2(minHead), queue.size(), near);
+            x.add(
+                LevelCheckKind::TooTight, "warning",
+                std::format("Passage too low at {} ({}): {} m of headroom, the character is {} m tall.", pos_s(p),
+                            x.brush_list(near), m2s(minHead), o.height),
+                std::format(
+                    "Raise the ceiling or the lintel by at least {} m (a doorway needs {} m), or set guides.height to "
+                    "the character's real height.",
+                    m2s(double(o.height) - minHead), o.height),
+                p, x.vec(lo[0], lo[1], lo[2]), x.vec(hi[0], hi[1], hi[2]), r2(minHead), queue.size(), near);
         else {
             const double width = std::max(0.0, 2.0 * (maxFail - 0.5 * x.g.vs));
             x.add(LevelCheckKind::TooTight, "warning",
-                  std::format("Passage too narrow at {} ({}): about {} m wide, a character of radius {} m needs {} m.", pos_s(p),
-                              x.brush_list(near), m2s(width), o.radius, m2s(2.0 * double(o.radius))),
+                  std::format("Passage too narrow at {} ({}): about {} m wide, a character of radius {} m needs {} m.",
+                              pos_s(p), x.brush_list(near), m2s(width), o.radius, m2s(2.0 * double(o.radius))),
                   std::format("Widen it by at least {} m, or set guides.radius to the character's real radius.",
                               m2s(2.0 * double(o.radius) - width)),
                   p, x.vec(lo[0], lo[1], lo[2]), x.vec(hi[0], hi[1], hi[2]), r2(width), queue.size(), near);
@@ -1144,7 +1305,8 @@ void check_reach(Ctx& x) {
 Result<void> validate(const LevelCheckOptions& o) {
     auto in = [](double v, double lo, double hi) { return v >= lo && v <= hi; };
     auto bad = [](const char* name, double v, double lo, double hi) -> Result<void> {
-        return Error{std::format("{} is {}, outside {} to {}", name, v, lo, hi), std::format("Pass a {} from {} to {}.", name, lo, hi)};
+        return Error{std::format("{} is {}, outside {} to {}", name, v, lo, hi),
+                     std::format("Pass a {} from {} to {}.", name, lo, hi)};
     };
     if (!in(o.height, 0.01, 100)) return bad("height", o.height, 0.01, 100);
     if (!in(o.radius, 0.01, 50)) return bad("radius", o.radius, 0.01, 50);
@@ -1191,10 +1353,12 @@ Result<LevelCheckReport> level_check(const LevelDoc& doc, const LevelCheckOption
         if (auto r = make_grid(x, options.leaks); !r) return r.error();
         if (auto r = build_spans(x); !r) return r.error();
         if (x.openColumns > 0)
-            x.skipped(std::format("{} columns of the grid cross the surface an odd number of times: the folded surface is not closed "
-                                  "there, so floors and leaks near it may be wrong.",
-                                  x.openColumns),
-                      "Overlap brushes instead of leaving a gap or a shared edge, and run level.check again.");
+            x.skipped(
+                std::format(
+                    "{} columns of the grid cross the surface an odd number of times: the folded surface is not closed "
+                    "there, so floors and leaks near it may be wrong.",
+                    x.openColumns),
+                "Overlap brushes instead of leaving a gap or a shared edge, and run level.check again.");
         if (options.leaks) check_leaks(x);
         if (options.reach_) check_reach(x);
     }
@@ -1204,11 +1368,20 @@ Result<LevelCheckReport> level_check(const LevelDoc& doc, const LevelCheckOption
     std::stable_sort(x.rep.findings.begin(), x.rep.findings.end(), [&](const LevelFinding& a, const LevelFinding& b) {
         return rank(a) != rank(b) ? rank(a) < rank(b) : int(a.kind) < int(b.kind);
     });
-    if (x.rep.findings.size() > kLevelCheckMaxFindings) x.rep.findings.resize(kLevelCheckMaxFindings);
+    // the counts are of everything found; the list keeps the first findings (errors first) and says what it dropped
     for (const LevelFinding& f : x.rep.findings) {
         x.rep.errors += f.severity == "error";
         x.rep.warnings += f.severity == "warning";
         x.rep.infos += f.severity == "info";
+    }
+    if (x.rep.findings.size() > kLevelCheckMaxFindings) {
+        const std::size_t dropped = x.rep.findings.size() - (kLevelCheckMaxFindings - 1);
+        x.rep.findings.resize(kLevelCheckMaxFindings - 1);
+        x.skipped(
+            std::format("{} more findings are not listed (the list keeps {}, errors first); the counts include them.",
+                        dropped, kLevelCheckMaxFindings - 1),
+            "Fix the first errors and run the check again.");
+        ++x.rep.infos;
     }
     return std::move(x.rep);
 }
