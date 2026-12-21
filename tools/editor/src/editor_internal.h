@@ -1252,6 +1252,34 @@ public:
     bool level_tool_commit(const LevelDoc& before, const LevelDoc& after, const std::string& path);
     Mat4
     level_space_matrix();  // the world matrix of the LevelGeometry entity that shows the open document (identity when none)
+    // Character guides and the Check button (level_guides_ui.cpp; docs/editor/EDITOR_MODELING.md, "Character guides"). The guides
+    // read the body from the document's `guides`, then the CharacterController3D of the guide entity, then the first one in the scene.
+    // Check runs fa::level_check on a copy of the document on its own thread; its findings are drawn in the viewport while the list is
+    // shown. Editing a number is one level.restore (one Undo step), like the grid size.
+    Entity level_geometry_entity();  // the LevelGeometry entity that shows the open document (null when none)
+    LevelBody level_body();          // the numbers the guides and Check use now, with where each came from
+    void draw_level_guides_section(const LevelDoc& doc,
+                                   const std::string& path);  // inside the panel's "Grid and guides"
+    void level_guides_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size,
+                           bool hovered);  // the viewport overlay
+    void level_check_start();              // no-op while a check runs or no document is open
+    bool level_check_running() const;
+    bool level_check_stale() const;       // the document changed since the last check started
+    void level_focus_finding(int index);  // selects the finding's brushes and marks its spot in the viewport
+    // Play from here (play_from_here.cpp): Play with the player's character put where the mouse points (the viewport's right click
+    // menu, Play > Play from here, Shift+F5 from the middle of the view). The scene runs as the normal Play does: only the player's
+    // position and heading differ at its first frame. Stop gives the edit scene back, so nothing of it is saved.
+    Entity play_character();  // the entity Play from here moves (null when there is none)
+    bool play_from(Vec3 worldPoint,
+                   float yawDegrees);  // false (and a toast) when there is no character or Play cannot start
+    bool play_from_viewport_centre();  // the surface at the middle of the viewport
+    void viewport_context_menu(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);
+    struct PlayHere {
+        bool popup = false;  // a right click asked for the menu: open it on the next frame
+        bool hasSurface = false;
+        Vec3 point{0, 0, 0};
+        float yaw = 0.0f;
+    } playHere_;
     LevelUi level_;
     // Foliage tool (foliage_tool.cpp; View > Foliage tool): add or erase the instances of the selected Foliage with the same brush. A
     // stroke is sent as a few foliage.paint pieces (rate-limited: each rewrites the whole instances file) and is ONE undo step
@@ -2585,6 +2613,7 @@ public:
     void at_section_WM(AtScript& at);  // autotest_world_map.cpp: the World Map panel
     void at_section_L1(AtScript& at);  // autotest_level.cpp: the Level panel and its undo
     void at_section_L2(AtScript& at);  // autotest_level.cpp: the Level tool (draw, drag, clip, hollow, hidden groups)
+    void at_section_L5(AtScript& at);  // autotest_level.cpp: the character guides, Check and Play from here
     void at_section_V1(AtScript& at);  // autotest_voxel.cpp: the Voxel panel's viewport tool
     void at_section_D4(AtScript& at);  // autotest_dressup.cpp: the Dress-up window
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp

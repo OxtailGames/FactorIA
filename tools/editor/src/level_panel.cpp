@@ -344,6 +344,7 @@ void Editor::draw_level_panel() {
         ImGui::TextWrapped("%s", level_tool_mode_hint(u.toolMode));
         if (!u.toolStatus.empty()) ImGui::TextColored(warn, "%s", u.toolStatus.c_str());
     }
+    if (u.forceGuidesOpen) ImGui::SetNextItemOpen(true, ImGuiCond_Always);
     if (ImGui::CollapsingHeader("Grid and guides")) {
         float v = 0;
         if (float_field("Grid size (m)##levgrid", doc.gridSize, 100, v)) {
@@ -353,11 +354,7 @@ void Editor::draw_level_panel() {
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("The step the viewport tool snaps to, 0.001 to 100 m. Saved in the document.");
-        ImGui::Checkbox("Character capsule", &u.guideCapsule);
-        ImGui::Checkbox("Step height", &u.guideStep);
-        ImGui::Checkbox("Jump arc", &u.guideJump);
-        ImGui::Checkbox("Reach", &u.guideReach);
-        ImGui::TextDisabled("The guides are not drawn in the viewport yet: these switches only keep your choice.");
+        draw_level_guides_section(doc, path);
     }
 
     // ---- brushes

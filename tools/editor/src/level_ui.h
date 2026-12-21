@@ -3,14 +3,18 @@
 // `path` and `selected` from here and sends its edits through Editor::level_run, which gives them the undo entry and the reload.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "fa/core/json.h"
+#include "fa/scene/level_check.h"
 #include "fa/scene/level_doc.h"
+#include "level_guides.h"
 #include "level_model.h"
 
 namespace fa::editor {
@@ -48,6 +52,29 @@ struct LevelGesture {
         preview;                      // what a release would write (a drag); null while the mouse gives no valid edit
     std::optional<LevelBrush> brush;  // what a click would add (Box, Polygon)
     std::string error;                // why there is no preview (the model's teaching error)
+};
+
+// One run of the Check button (level_guides_ui.cpp): fa::level_check on a COPY of the document, on its own thread so the editor
+// never waits for it. The thread writes `ok`, `error` and `report` and then sets `done` (release); the UI reads them only after it
+// sees `done` (acquire). The destructor joins, so a job that is dropped while it runs waits for the check to end (the check cannot
+// be cancelled); the thread touches nothing but this struct.
+struct LevelCheckJob {
+    std::shared_ptr<const LevelDoc> doc;  // what is checked
+    LevelCheckOptions options;
+    LevelBody body;  // the numbers behind `options`, with where each one came from
+    std::string path;
+    std::uint64_t docVersion = 0;  // LevelUi::docVersion when it started: a different one makes the result stale
+    std::atomic<bool> done{false};
+    bool ok = false;
+    std::string error;
+    LevelCheckReport report;
+    std::thread thread;
+    LevelCheckJob() = default;
+    LevelCheckJob(const LevelCheckJob&) = delete;
+    LevelCheckJob& operator=(const LevelCheckJob&) = delete;
+    ~LevelCheckJob() {
+        if (thread.joinable()) thread.join();
+    }
 };
 
 struct LevelUi {
@@ -107,9 +134,17 @@ struct LevelUi {
     float clipOffset = 1.0f;
     int clipKeep = 0;  // LevelClipKeep
     std::string newGroupName, newSlotName;
-    // the guides (the jump height and reach of the document; docs/editor/EDITOR_MODELING.md, "Level panel"): the toggles are kept
-    // here; the viewport does not draw them yet
-    bool guideCapsule = false, guideStep = false, guideJump = false, guideReach = false;
+    // the character guides (level_guides_ui.cpp; docs/editor/EDITOR_MODELING.md, "Character guides"): what the viewport draws under
+    // the mouse. The capsule is on by default, the others are off until switched on.
+    bool guideCapsule = true, guideStep = false, guideJump = false, guideReach = false, guideSlope = false;
+    // the Check button: the last run (null before the first), whether its findings are drawn in the viewport, and the finding the user
+    // asked to see (an index into its report, -1 none). A finding is "focused" by selecting its brushes: the viewport shows the scene's
+    // own camera, so there is no camera to move.
+    std::shared_ptr<LevelCheckJob> checkJob;
+    bool checkShow = true;
+    int checkFocus = -1;
+    bool forceGuidesOpen = false;  // the autotest keeps the "Grid and guides" header open so the section is drawn
+    std::string checkNote;         // the last thing the Check section said about its run (a failure, or what Focus did)
 };
 
 }  // namespace fa::editor
