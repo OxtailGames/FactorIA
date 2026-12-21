@@ -1181,4 +1181,10 @@ void register_level_doc_commands(Engine& engine, Engine::Impl& I) {
                                               {"level.restore", capability_sets::writes_project()}});
 }
 
+namespace authoring {
+
+Json level_restore_call(const std::string& path, Json& out, const LevelDoc* next) { return restore_of_file(path, out, next); }
+
+}  // namespace authoring
+
 }  // namespace fa

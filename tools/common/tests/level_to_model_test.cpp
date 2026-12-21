@@ -406,6 +406,42 @@ TEST_CASE("level.to_model: connected hollowed rooms (one cluster) pass the nesti
     CHECK(levelVolume - fold_volume(without, without) == doctest::Approx(1.0 * 1.5 * 1.0).epsilon(0.01));
 }
 
+TEST_CASE("level.to_model: a pillar inside a hollowed room, and a box inside a box void, keep the level's solid") {
+    for (const bool bevel : {false, true}) {
+        LevelProject p;
+        LevelDoc level = make_level_doc();
+        // a closed hollow room with a pillar standing in its cavity
+        level.brushes.push_back(brush("room", LevelBrushKind::Box, LevelBrushMode::Add, {0, 2, 0}, {8, 4, 8}));
+        level.brushes.push_back(brush("hole", LevelBrushKind::Box, LevelBrushMode::Subtract, {0, 2, 0}, {7, 3, 7}));
+        level.brushes.push_back(brush("pillar", LevelBrushKind::Box, LevelBrushMode::Add, {0, 1.5f, 0}, {1, 2.5f, 1}));
+        // a second room: a solid block, a void in it, and a box floating in the void (nested shells)
+        level.brushes.push_back(brush("block", LevelBrushKind::Box, LevelBrushMode::Add, {30, 3, 0}, {10, 6, 10}));
+        level.brushes.push_back(brush("void", LevelBrushKind::Box, LevelBrushMode::Subtract, {30, 3, 0}, {6, 4, 6}));
+        level.brushes.push_back(brush("crate", LevelBrushKind::Box, LevelBrushMode::Add, {30, 3, 0}, {2, 2, 2}));
+        p.write_level("assets/levels/cavity.level.json", level);
+        Json a = args("assets/levels/cavity.level.json", "assets/models/cavity.model.json");
+        a["wear"] = false;
+        a["bevel"] = bevel;
+        const CommandResult r = p.call(a);
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        std::vector<LevelFoldItem> items;
+        for (std::size_t i = 0; i < level.brushes.size(); ++i) {
+            auto m = brush_mesh(level, i);
+            REQUIRE(m.ok());
+            items.push_back({i, level.brushes[i].mode, std::move(*m)});
+        }
+        auto folded = level_fold(items);
+        REQUIRE_MESSAGE(folded.ok(), folded.error().message);
+        const ModelMeshStats levelStats = model_mesh_stats(*folded);
+        const double levelVolume = r.result["levelSolid"]["volume"].get<double>();
+        CHECK(std::abs(levelVolume - levelStats.volume) <= 1e-3 * levelStats.volume);
+        // four shells in the solid: the room, its cavity, the block, its void... plus the pillar and the crate
+        CHECK(r.result["levelSolid"]["closed"].get<bool>());
+        CHECK(r.result["model"]["closed"].get<bool>());
+        CHECK(r.result["model"]["volumeDifference"].get<double>() < (bevel ? 0.05 : 1e-3));
+    }
+}
+
 TEST_CASE("level.to_model: a deep single cluster fails early and names group") {
     LevelProject p;
     LevelDoc level = make_level_doc();

@@ -18,6 +18,7 @@
 #include "assets_internal.h"
 #include "fa/core/capability.h"
 #include "fa/core/fs.h"
+#include "fa/authoring/authoring.h"
 #include "fa/core/hash.h"
 #include "fa/core/strings.h"
 #include "fa/scene/level_doc.h"
@@ -35,7 +36,6 @@ constexpr std::int64_t kMaxPixels = 64ll << 20;  // texels of all the textures o
 constexpr std::size_t kMaxDecals = 8;
 constexpr std::size_t kMaxPlanBytes = 64 * 1024;
 constexpr std::size_t kMaxBrief = 2000;
-constexpr std::size_t kRestoreTextMax = 8u << 20;  // as level.restore: the text of an old file kept in `restore`
 constexpr const char* kExample = "levels/hall.level.json";
 
 [[noreturn]] void bad(const std::string& pointer, const std::string& message, const std::string& hint) {
@@ -545,21 +545,6 @@ std::size_t assign_role(Level& lv, LevelRole role, const std::string& slot) {
 void set_slot(Level& lv, const Look& look, const std::string& pointer) {
     auto r = level_set_material_slot(lv.doc, slot_of(look));
     if (!r.ok()) bad(pointer, "cannot set the slot '" + look.slot + "': " + r.error().message, r.error().hint);
-}
-
-Json canonical_doc_text_json(const std::string& path) {
-    // the old file as `restore` keeps it: the document when it is in canonical form, else its text (as level.restore takes them)
-    const auto restore = [](Json args) {
-        return Json::object({{"command", "level.restore"}, {"args", std::move(args)}});
-    };
-    if (!fs::exists(path)) return restore(Json::object({{"path", path}, {"doc", nullptr}}));
-    auto text = fs::read_text(path);
-    if (!text.ok()) throw CommandError("failed", path + ": " + text.error().message, text.error().hint);
-    if (auto j = parse_json(*text, path); j.ok())
-        if (auto d = parse_level_doc(j.value(), path); d.ok() && level_doc_to_json(*d).dump(2) + "\n" == *text)
-            return restore(Json::object({{"path", path}, {"doc", level_doc_to_json(*d)}}));
-    if (text->size() <= kRestoreTextMax) return restore(Json::object({{"path", path}, {"text", *text}}));
-    return nullptr;
 }
 
 std::string folder_of(const std::string& levelPath) {
@@ -1110,7 +1095,6 @@ Json build(CommandRegistry& registry, const std::string& projectDir, const Json&
     for (const Decal& d : plan.decals) make_texture(registry, d.pointer, d.tex, d.texture, d.px);
 
     // the document last: a failure above leaves files that the same plan writes again and a level that did not change
-    Json restore = canonical_doc_text_json(path);
     for (const Look& l : plan.roles) {
         set_slot(lv, l, l.pointer);
         const RoleName* rn = find_role(l.key);
@@ -1162,16 +1146,15 @@ Json build(CommandRegistry& registry, const std::string& projectDir, const Json&
          {"decals", merged_decals(old.value("decals", Json()), decalRecords)},
          {"files", Json(std::vector<std::string>(allFiles.begin(), allFiles.end()))}});
     lv.doc.texturing = texturing;
+    // the old file is still on disk: the restore is the shared one of the level.* commands (a patch for a big level, the bytes of a
+    // hand-written file, its byte order mark)
+    const Json restore = authoring::level_restore_call(path, result, &lv.doc);
     if (auto w = save_level_doc(path, lv.doc); !w.ok())
         throw CommandError("failed", path + ": " + w.error().message,
                            w.error().hint.empty() ? "Close whatever has the file open and call again."
                                                   : w.error().hint);
     result["slots"] = lv.doc.materials.size();
-    if (restore.is_object())
-        result["restore"] = restore;
-    else
-        result["restoreSkipped"] = "The old file is not in canonical form and is over " +
-                                   std::to_string(kRestoreTextMax) + " bytes, so its text is not kept in the restore.";
+    if (restore.is_object()) result["restore"] = restore;
     result["nextSteps"] =
         Json::array({"level.roles shows the roles again; level.info lists the slots. The recipe is in the `texturing` "
                      "section of the level; assets.regenerate remakes any texture of it.",
