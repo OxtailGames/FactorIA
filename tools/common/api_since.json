@@ -2160,6 +2160,7 @@
     "level.move": "unreleased",
     "level.remove_brush": "unreleased",
     "level.restore": "unreleased",
+    "level.kit_fit": "unreleased",
     "level.roles": "unreleased",
     "level.set_brush": "unreleased",
     "level.set_material": "unreleased",

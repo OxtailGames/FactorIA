@@ -279,6 +279,41 @@ picture. The level does not change. Show the picture, ask the person for a numbe
 role in the level now uses the chosen look, its faces are assigned and `texturing.roles.<role>` says which variant it is (one pick, one
 role; make the sheet again for another role). A pick that fails changes nothing.
 
+## Fitting a kit (`level.kit_fit`)
+
+`level.kit_fit {path, kit, tolerance?, scale?, exterior?, apply?, parent?, review?}` replaces the greybox walls, corners, doorways
+and floors with the pieces of a modular kit and tells you where the kit does not fit. A kit is no new file format: it is a folder
+of prefabs (`"kit": "prefabs/kit"`, searched recursively) or a list of prefab paths. Each prefab is measured like a `level.assemble`
+piece: a `MeshRenderer`, or a `LevelPiece` on its root with `autoBounds` off and `boundsMin` / `boundsMax`. Its root's own position
+and rotation (and scale) are replaced by the placement.
+
+**The kind of a piece** is the first of `wall`, `floor`, `corner`, `door`, `window`, `stair` that a `LevelPiece` tag names (case
+and separators do not matter: `Wall-2m` is a wall; `inner` or `outer` in a corner tag limits it to that kind of corner). A piece
+with no kind tag is a wall when it is thin and tall and a floor tile when it is flat; `kitPieces[].kindSource` says `tag` or
+`shape` for each one, and the notes name every piece that is not used.
+
+**Conventions.** A wall piece runs along its longer horizontal axis, its front is the +z face (-x for a prefab that is longer in
+z) and goes on the wall's surface, with the thickness behind it and the bottom on the span's lowest point. A corner piece has its
+front-right corner (max x, max z) on the level's corner, in the frame of the wall that ends there; it shortens that wall by its x
+size and the next wall by its z size. A door or window piece is centred on its opening with its bottom at the opening's bottom,
+and must have its width and height within `tolerance`; the wall above or below it is not filled. A floor tile has its top on the
+floor and tiles each rectangular floor from its lowest corner (a doorway's sill is skipped). A wall on the 90-degree grid gets
+yaw 0, 90, 180 or 270; any other wall gets its own yaw and `turned: true`.
+
+**The fit.** Each run of wall between corners and openings is covered by the wall pieces whose lengths add up closest to it, fewest
+pieces first; `scale: true` stretches the pieces of a run along their length to close an error up to `tolerance` (metres,
+default 0.05). Walls that do not stand on a floor or that face the ground are left out unless `exterior: true`. Every place that
+does not fit is a finding (`wall_gap`, `wall_height`, `corner_missing`, `corner_position`, `opening_unfit`, `floor_gap`,
+`floor_shape`, `floor_missing`) with where it is (`from`, `to`), what is needed (`need`), the closest piece, by how much it
+misses and a hint such as "add a door piece 1.00 m wide and 2.00 m high". Errors teach: a kit folder with no prefab, a prefab that
+does not load or cannot be measured, and a kit with no wall piece are refused before anything changes.
+
+`apply` is `"none"` (default: only report) or `"scene"`: the pieces are instantiated under one group entity named after the level
+(`hall kit`; under `parent` when given). A second run replaces that group, tagged with the level path, and touches no other entity;
+if a piece cannot be created, everything made is destroyed and the earlier group stays. It changes the open scene only, in one command call;
+deleting the group entity removes every piece (undo through the editor's scene history is not tested for this command). `review: true` draws a ground plan of each unfit place (at most 12) into
+`<level>.kitfit/` and makes one `review.sheet`; where `review.sheet` is not available the answer says so.
+
 ## Limits and errors
 
 | What | Limit |
