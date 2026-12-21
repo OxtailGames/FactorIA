@@ -30,7 +30,6 @@ LevelSlotOfFace level_slot_function(const LevelDoc& doc, const LevelBrush& brush
 
 namespace {
 
-
 // ---- faces: a polygon in local space, wound so that it faces `hint`, triangulated and appended ----
 
 Vec3 newell_normal(const std::vector<Vec3>& p) {
@@ -170,7 +169,8 @@ struct Builder {
 
     // The six faces of a hexahedron given by its 8 corners (bit 0 = +x, bit 1 = +y, bit 2 = +z of its own frame); each is wound to
     // face away from the centre. `keys` are in the order +x -x +y -y +z -z.
-    void add_hexa(const std::array<Vec3, 8>& c, const std::array<const char*, 6>& keys, std::uint32_t partOverride = UINT32_MAX) {
+    void add_hexa(const std::array<Vec3, 8>& c, const std::array<const char*, 6>& keys,
+                  std::uint32_t partOverride = UINT32_MAX) {
         Vec3 centre{0, 0, 0};
         for (const Vec3& v : c) centre = centre + v;
         centre = centre / 8.0f;
@@ -201,14 +201,16 @@ Result<void> check_corners(const LevelBrush& br, const std::array<Vec3, 8>& c) {
         for (int axis = 0; axis < 3; ++axis) {
             const int j = i ^ (1 << axis);
             if (!(i & (1 << axis)) || !level_corner_valid(br.kind, j)) continue;
-            const float gap = axis == 0 ? c[std::size_t(i)].x - c[std::size_t(j)].x
+            const float gap = axis == 0   ? c[std::size_t(i)].x - c[std::size_t(j)].x
                               : axis == 1 ? c[std::size_t(i)].y - c[std::size_t(j)].y
                                           : c[std::size_t(i)].z - c[std::size_t(j)].z;
             if (!(gap > 1e-4f))
-                return bad_brush(std::format("corner \"{}\" is pushed past corner \"{}\" along {} (the edge between them has length {})",
-                                             level_corner_key(i), level_corner_key(j), "xyz"[axis], gap),
-                                 "Lower the offset of the corner in `corners` so that every edge keeps a positive length, or "
-                                 "make `size` larger.");
+                return bad_brush(
+                    std::format(
+                        "corner \"{}\" is pushed past corner \"{}\" along {} (the edge between them has length {})",
+                        level_corner_key(i), level_corner_key(j), "xyz"[axis], gap),
+                    "Lower the offset of the corner in `corners` so that every edge keeps a positive length, or "
+                    "make `size` larger.");
         }
     }
     return {};
@@ -218,7 +220,8 @@ Result<void> build_box(Builder& b, const LevelBrush& br) {
     const Vec3 h = br.size * 0.5f;
     std::array<Vec3, 8> c;
     for (int i = 0; i < 8; ++i)
-        c[std::size_t(i)] = Vec3{(i & 1) ? h.x : -h.x, (i & 2) ? h.y : -h.y, (i & 4) ? h.z : -h.z} + br.corners[std::size_t(i)];
+        c[std::size_t(i)] =
+            Vec3{(i & 1) ? h.x : -h.x, (i & 2) ? h.y : -h.y, (i & 4) ? h.z : -h.z} + br.corners[std::size_t(i)];
     if (auto ok = check_corners(br, c); !ok) return ok;
     b.add_hexa(c, kBoxKeys);
     return {};
@@ -290,8 +293,10 @@ Result<void> build_stairs(Builder& b, const LevelBrush& br) {
     b.add_face("-z", {{-h.x, -h.y, -h.z}, {h.x, -h.y, -h.z}, {h.x, h.y, -h.z}, {-h.x, h.y, -h.z}}, Vec3{0, 0, -1});
     for (int i = 0; i < n; ++i) {
         const float z0 = zAt(i), z1 = zAt(i + 1), y1 = topAt(i), y0 = i == 0 ? -h.y : topAt(i - 1);
-        b.add_face("tread" + std::to_string(i), {{-h.x, y1, z0}, {h.x, y1, z0}, {h.x, y1, z1}, {-h.x, y1, z1}}, Vec3{0, 1, 0});
-        b.add_face("riser" + std::to_string(i), {{-h.x, y0, z0}, {h.x, y0, z0}, {h.x, y1, z0}, {-h.x, y1, z0}}, Vec3{0, 0, 1});
+        b.add_face("tread" + std::to_string(i), {{-h.x, y1, z0}, {h.x, y1, z0}, {h.x, y1, z1}, {-h.x, y1, z1}},
+                   Vec3{0, 1, 0});
+        b.add_face("riser" + std::to_string(i), {{-h.x, y0, z0}, {h.x, y0, z0}, {h.x, y1, z0}, {-h.x, y1, z0}},
+                   Vec3{0, 0, 1});
     }
     return {};
 }
@@ -304,10 +309,9 @@ Result<void> build_arch(Builder& b, const LevelBrush& br) {
     const Vec3 h = br.size * 0.5f;
     const float r = br.openingWidth * 0.5f;
     if (!(r > 0) || !(r < h.x) || !(br.openingHeight >= r) || !(br.openingHeight < br.size.y))
-        return bad_brush(
-            std::format("an arch whose doorway ({} wide, {} high) does not fit in {} x {}", br.openingWidth,
-                        br.openingHeight, br.size.x, br.size.y),
-            "Keep `openingWidth` below size.x and `openingHeight` between openingWidth / 2 and size.y.");
+        return bad_brush(std::format("an arch whose doorway ({} wide, {} high) does not fit in {} x {}",
+                                     br.openingWidth, br.openingHeight, br.size.x, br.size.y),
+                         "Keep `openingWidth` below size.x and `openingHeight` between openingWidth / 2 and size.y.");
     const float ys = -h.y + br.openingHeight - r;  // where the half circle starts
     std::vector<std::array<float, 2>> arc;         // (x, y) from the left spring to the right spring
     for (int j = 0; j <= seg; ++j) {
@@ -398,7 +402,8 @@ std::string with_pointer(const std::string& pointer, const std::string& message)
     return pointer.empty() ? message : pointer + ": " + message;
 }
 
-Result<ModelMesh> brush_mesh_at(const LevelBrush& brush, const LevelSlotOfFace& slotOfFace, const std::string& pointer) {
+Result<ModelMesh> brush_mesh_at(const LevelBrush& brush, const LevelSlotOfFace& slotOfFace,
+                                const std::string& pointer) {
     for (float v : {brush.size.x, brush.size.y, brush.size.z, brush.position.x, brush.position.y, brush.position.z})
         if (!std::isfinite(v))
             return Error{with_pointer(pointer, "the brush has a size or position that is not a finite number"),
@@ -441,13 +446,15 @@ Result<ModelMesh> brush_mesh_at(const LevelBrush& brush, const LevelSlotOfFace& 
             ops.push_back(clip_cutter(clip, r, slotOfFace("clip" + std::to_string(i))));
             auto cut = model_boolean(ops, ModelBooleanMode::Difference, {"the brush", "the clip plane"});
             if (!cut)
-                return Error{with_pointer(pointer + "/clips/" + std::to_string(i), "cutting the brush failed: " + cut.error().message),
+                return Error{with_pointer(pointer + "/clips/" + std::to_string(i),
+                                          "cutting the brush failed: " + cut.error().message),
                              cut.error().hint};
             mesh = std::move(*cut);
             if (mesh.empty())
-                return Error{with_pointer(pointer + "/clips/" + std::to_string(i), "the clip planes leave nothing of the brush"),
-                             "The half space kept by a clip is dot(normal, p) <= offset in the brush's local frame: flip the "
-                             "normal or move the offset."};
+                return Error{
+                    with_pointer(pointer + "/clips/" + std::to_string(i), "the clip planes leave nothing of the brush"),
+                    "The half space kept by a clip is dot(normal, p) <= offset in the brush's local frame: flip the "
+                    "normal or move the offset."};
         }
     }
     mesh.transform(level_brush_matrix(brush));
@@ -456,7 +463,8 @@ Result<ModelMesh> brush_mesh_at(const LevelBrush& brush, const LevelSlotOfFace& 
 
 std::string run_name(const std::vector<LevelFoldItem>& items, std::size_t from, std::size_t to) {
     if (to - from == 1) return "/brushes/" + std::to_string(items[from].brushIndex);
-    return "/brushes/" + std::to_string(items[from].brushIndex) + " to /brushes/" + std::to_string(items[to - 1].brushIndex);
+    return "/brushes/" + std::to_string(items[from].brushIndex) + " to /brushes/" +
+           std::to_string(items[to - 1].brushIndex);
 }
 
 }  // namespace
@@ -488,11 +496,14 @@ Result<ModelMesh> level_fold(const std::vector<LevelFoldItem>& items) {
         std::size_t triangles = solid.triangle_count();
         for (std::size_t k = i; k < j; ++k) triangles += items[k].mesh.triangle_count();
         if (triangles > kModelMaxBooleanTriangles)
-            return Error{std::format("{}: the level so far and these brushes have {} triangles together, more than the {} one boolean "
-                                     "accepts",
-                                     run_name(items, i, j), triangles, kModelMaxBooleanTriangles),
-                         "Split the level in several documents (one LevelGeometry entity each), or lower `sides`, `segments` and "
-                         "`steps` of the round brushes and stairs."};
+            return Error{
+                std::format(
+                    "{}: the level so far and these brushes have {} triangles together, more than the {} one boolean "
+                    "accepts",
+                    run_name(items, i, j), triangles, kModelMaxBooleanTriangles),
+                "Split the level in several documents (one LevelGeometry entity each), or lower `sides`, `segments` "
+                "and "
+                "`steps` of the round brushes and stairs."};
         std::vector<ModelMesh> ops;
         std::vector<std::string> names;
         if (!solid.empty()) {
@@ -508,7 +519,8 @@ Result<ModelMesh> level_fold(const std::vector<LevelFoldItem>& items) {
         } else {
             auto r = model_boolean(ops, add ? ModelBooleanMode::Union : ModelBooleanMode::Difference, names);
             if (!r)
-                return Error{run_name(items, i, j) + ": the " + (add ? "union" : "cut") + " failed: " + r.error().message,
+                return Error{run_name(items, i, j) + ": the " + (add ? "union" : "cut") +
+                                 " failed: " + r.error().message,
                              r.error().hint};
             solid = std::move(*r);
         }
@@ -525,7 +537,8 @@ Result<void> level_world_uv(ModelMesh& mesh, const std::vector<LevelMaterial>& s
                      "Every triangle carries the slot index of its face: build the mesh with brush_mesh / level_fold."};
     for (std::size_t t = 0; t < tris; ++t)
         if (mesh.triParts[t] >= slots.size())
-            return Error{std::format("triangle {} uses slot {} but the document has {} material slots", t, mesh.triParts[t], slots.size()),
+            return Error{std::format("triangle {} uses slot {} but the document has {} material slots", t,
+                                     mesh.triParts[t], slots.size()),
                          "A triParts entry is the index of a slot of `materials`."};
     ModelMesh out = mesh;  // keeps the other streams; vertices are added at the end when a vertex needs two projections
     out.uvs.assign(out.positions.size(), Vec2{0, 0});
@@ -534,7 +547,8 @@ Result<void> level_world_uv(ModelMesh& mesh, const std::vector<LevelMaterial>& s
     for (std::size_t t = 0; t < tris; ++t) {
         const std::uint32_t i0 = mesh.indices[t * 3], i1 = mesh.indices[t * 3 + 1], i2 = mesh.indices[t * 3 + 2];
         if (i0 >= mesh.positions.size() || i1 >= mesh.positions.size() || i2 >= mesh.positions.size())
-            return Error{std::format("triangle {} points outside the vertex list", t), "Every index is below the vertex count."};
+            return Error{std::format("triangle {} points outside the vertex list", t),
+                         "Every index is below the vertex count."};
         const Vec3 n = cross(mesh.positions[i1] - mesh.positions[i0], mesh.positions[i2] - mesh.positions[i0]);
         const float ax = std::fabs(n.x), ay = std::fabs(n.y), az = std::fabs(n.z);
         int plane;  // 0 +z, 1 -z, 2 +x, 3 -x, 4 +y, 5 -y
