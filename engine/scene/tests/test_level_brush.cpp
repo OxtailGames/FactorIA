@@ -2,8 +2,10 @@
 // brushes and the world UVs. Geometry is compared by volume and counts with tolerances, never by exact float bits.
 #include <doctest.h>
 
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -547,4 +549,153 @@ TEST_CASE("level fold: separate rooms are folded apart and a later brush joins t
     CHECK(extraVolume > 4.0 - 0.01);
     CHECK(extraVolume < 6.0);
     CHECK(model_mesh_stats(*bridged).closed());
+}
+
+namespace {
+
+struct BoxSpec {
+    Vec3 pos, size;
+    LevelBrushMode mode;
+};
+
+Result<ModelMesh> fold_boxes(const std::vector<BoxSpec>& boxes) {
+    LevelDoc d = make_level_doc();
+    for (const BoxSpec& b : boxes) d.brushes.push_back(make_brush(LevelBrushKind::Box, b.pos, b.size, b.mode));
+    std::vector<LevelFoldItem> items;
+    for (std::size_t i = 0; i < d.brushes.size(); ++i) items.push_back({i, d.brushes[i].mode, mesh_of(d, i)});
+    return level_fold(items);
+}
+
+constexpr LevelBrushMode kAdd = LevelBrushMode::Add;
+constexpr LevelBrushMode kSub = LevelBrushMode::Subtract;
+
+// How many separate closed surfaces a mesh has (shells), by welded vertices.
+std::size_t shell_count(const ModelMesh& m) {
+    std::map<std::array<long long, 3>, std::size_t> ids;  // positions to 1e-4
+    std::vector<std::size_t> parent;
+    auto id_of = [&](Vec3 p) {
+        const std::array<long long, 3> key = {std::llround(p.x * 1e4f), std::llround(p.y * 1e4f),
+                                              std::llround(p.z * 1e4f)};
+        auto [it, fresh] = ids.emplace(key, parent.size());
+        if (fresh) parent.push_back(parent.size());
+        return it->second;
+    };
+    auto find = [&](std::size_t x) {
+        while (parent[x] != x) x = parent[x] = parent[parent[x]];
+        return x;
+    };
+    for (std::size_t t = 0; t < m.triangle_count(); ++t) {
+        const std::size_t a = id_of(m.positions[m.indices[t * 3]]), b = id_of(m.positions[m.indices[t * 3 + 1]]),
+                          c = id_of(m.positions[m.indices[t * 3 + 2]]);
+        parent[find(b)] = find(a);
+        parent[find(c)] = find(a);
+    }
+    std::size_t roots = 0;
+    for (std::size_t k = 0; k < parent.size(); ++k) roots += find(k) == k ? 1 : 0;
+    return roots;
+}
+
+}  // namespace
+
+TEST_CASE("level fold: a closed cavity is legal geometry (a void left inside the solid)") {
+    // a block, a room cut out of it, a box that refills the left half of the room, then a cut that lies fully inside the solid
+    auto r = fold_boxes({{{0, 0, 0}, {10, 10, 10}, kAdd},
+                         {{0, 0, 0}, {6, 6, 6}, kSub},
+                         {{-1.5f, 0, 0}, {3, 6, 6}, kAdd},
+                         {{-2, 0, 0}, {2, 2, 2}, kSub}});
+    INFO((r.ok() ? std::string() : r.error().to_string()));
+    REQUIRE(r.ok());
+    check_solid(*r, 1000 - 216 + 108 - 8);
+    CHECK(shell_count(*r) == 3);  // the outside, the open half of the room and the void inside the solid
+}
+
+TEST_CASE("level fold: a box in a void in a box, and a void inside that box") {
+    auto r = fold_boxes({{{0, 0, 0}, {10, 10, 10}, kAdd},
+                         {{0, 0, 0}, {6, 6, 6}, kSub},    // a void: the block is hollow
+                         {{0, 0, 0}, {2, 2, 2}, kAdd},    // a box floating in the void
+                         {{0, 0, 0}, {1, 1, 1}, kSub}});  // a void inside that box
+    INFO((r.ok() ? std::string() : r.error().to_string()));
+    REQUIRE(r.ok());
+    check_solid(*r, 1000 - 216 + 8 - 1);
+    CHECK(shell_count(*r) == 4);
+    // the same list with the box added before the void is cut: the same solid
+    auto same =
+        fold_boxes({{{0, 0, 0}, {10, 10, 10}, kAdd}, {{0, 0, 0}, {6, 6, 6}, kSub}, {{0, 0, 0}, {2, 2, 2}, kAdd}});
+    REQUIRE(same.ok());
+    check_solid(*same, 1000 - 216 + 8);
+}
+
+TEST_CASE("level fold: an add that crosses into a cavity, a subtract that opens it to the outside") {
+    const std::vector<BoxSpec> hollow = {{{0, 0, 0}, {10, 10, 10}, kAdd}, {{0, 0, 0}, {6, 6, 6}, kSub}};
+    auto with = [&](BoxSpec extra) {
+        std::vector<BoxSpec> list = hollow;
+        list.push_back(extra);
+        return fold_boxes(list);
+    };
+    auto crossing = with({{3.5f, 0, 0}, {5, 2, 2}, kAdd});  // x 1..6: 2 m of it lie in the cavity
+    REQUIRE(crossing.ok());
+    check_solid(*crossing, 1000 - 216 + 8 + 4);  // 2 m in the cavity and 1 m out of the wall's far side
+    CHECK(shell_count(*crossing) == 2);
+    auto opened = with({{4, 0, 0}, {6, 2, 2}, kSub});  // x 1..7: through the wall (x 3..5) and out
+    REQUIRE(opened.ok());
+    check_solid(*opened, 1000 - 216 - 8);
+    CHECK(shell_count(*opened) == 1);  // the cavity is part of the outside now: one surface
+    auto same = fold_boxes({{{0, 0, 0}, {10, 10, 10}, kAdd}, {{0, 0, 0}, {6, 6, 6}, kSub}});
+    REQUIRE(same.ok());
+    check_solid(*same, 1000 - 216);
+    // folding the same list twice gives the same triangles
+    auto again = fold_boxes({{{0, 0, 0}, {10, 10, 10}, kAdd}, {{0, 0, 0}, {6, 6, 6}, kSub}});
+    REQUIRE(again.ok());
+    CHECK(same->indices == again->indices);
+    CHECK(same->triParts == again->triParts);
+}
+
+TEST_CASE("level fold: the island fold equals the plain one-by-one fold over random lists with cavities") {
+    Lcg g;
+    int compared = 0;
+    for (int n = 0; n < 120; ++n) {
+        std::vector<BoxSpec> boxes;
+        const int count = 3 + int(g.next(0, 6));
+        for (int k = 0; k < count; ++k) {
+            // a big block first, then smaller boxes on a 1 m grid, so faces are often coplanar and voids end up closed
+            const bool big = k == 0;
+            const float lim = big ? 4.0f : 3.0f;
+            const Vec3 size = big ? Vec3{8, 8, 8}
+                                  : Vec3{std::round(g.next(1, 4)), std::round(g.next(1, 4)), std::round(g.next(1, 4))};
+            const Vec3 pos =
+                big ? Vec3{0, 0, 0}
+                    : Vec3{std::round(g.next(-lim, lim)), std::round(g.next(-lim, lim)), std::round(g.next(-lim, lim))};
+            boxes.push_back({pos, size, big || g.next(0, 1) < 0.35f ? kAdd : kSub});
+        }
+        auto island = fold_boxes(boxes);
+        // the plain fold: one boolean per brush against everything so far
+        LevelDoc d = make_level_doc();
+        for (const BoxSpec& b : boxes) d.brushes.push_back(make_brush(LevelBrushKind::Box, b.pos, b.size, b.mode));
+        ModelMesh acc;
+        bool plainOk = true;
+        for (std::size_t i = 0; i < d.brushes.size() && plainOk; ++i) {
+            const ModelMesh m = mesh_of(d, i);
+            if (d.brushes[i].mode == kSub && acc.empty()) continue;
+            auto r = acc.empty() ? Result<ModelMesh>(m)
+                                 : model_boolean({acc, m},
+                                                 d.brushes[i].mode == kAdd ? ModelBooleanMode::Union
+                                                                           : ModelBooleanMode::Difference,
+                                                 {"the solid so far", "the brush"});
+            if (!r) {
+                plainOk = false;
+            } else {
+                acc = std::move(*r);
+            }
+        }
+        if (!plainOk)
+            continue;  // two solids that only touch along an edge are not a manifold: the plain fold refuses them
+        INFO("list " << n << ": " << (island.ok() ? std::string() : island.error().to_string()));
+        REQUIRE(island.ok());
+        const ModelMeshStats a = model_mesh_stats(*island), b = model_mesh_stats(acc);
+        CHECK(a.closed());
+        CHECK(a.volume == doctest::Approx(b.volume).epsilon(1e-4));
+        CHECK(shell_count(*island) == shell_count(acc));
+        ++compared;
+    }
+    CHECK(compared > 80);
 }

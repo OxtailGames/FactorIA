@@ -55,6 +55,7 @@ void register_level_progress_commands(Engine& engine,
                                       Engine::Impl& impl);  // level_progress_commands.cpp: level.check_progression
 void register_level_roles_commands(Engine& engine, Engine::Impl& impl);  // level_roles_command.cpp: level.roles
 void register_level_check_commands(Engine& engine, Engine::Impl& impl);  // level_check_command.cpp: level.check
+void register_level_kit_commands(Engine& engine, Engine::Impl& impl);    // level_kit_commands.cpp: level.kit_fit
 void register_mesh_commands(
     Engine& engine,
     Engine::Impl& impl);  // mesh_commands.cpp: mesh.create, mesh.update, mesh.destroy, mesh.save, mesh.list, mesh.info

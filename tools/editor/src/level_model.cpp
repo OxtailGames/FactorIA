@@ -1,6 +1,7 @@
 #include "level_model.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -30,7 +31,7 @@ const LevelGroup* group_of(const LevelDoc& doc, const std::string& id) {
     return i < 0 ? nullptr : &doc.groups[std::size_t(i)];
 }
 
-bool group_chain(const LevelDoc& doc, const std::string& id, bool LevelGroup::*flag, bool wanted) {
+bool group_chain(const LevelDoc& doc, const std::string& id, bool LevelGroup::* flag, bool wanted) {
     std::string cur = id;
     for (int guard = 0; guard < kLevelMaxGroups + 1 && !cur.empty(); ++guard) {
         const LevelGroup* g = group_of(doc, cur);
@@ -41,7 +42,9 @@ bool group_chain(const LevelDoc& doc, const std::string& id, bool LevelGroup::*f
     return false;
 }
 
-bool brush_hidden(const LevelDoc& doc, const LevelBrush& b) { return group_chain(doc, b.group, &LevelGroup::visible, false); }
+bool brush_hidden(const LevelDoc& doc, const LevelBrush& b) {
+    return group_chain(doc, b.group, &LevelGroup::visible, false);
+}
 
 bool brush_locked(const LevelDoc& doc, const LevelBrush& b) {
     return b.locked || group_chain(doc, b.group, &LevelGroup::locked, true);
@@ -145,15 +148,86 @@ bool axis_aligned(Vec3 n, int& axis, float& sign) {
 }  // namespace
 
 // --------------------------------------------------------------------------------------------------------- commands --
-bool is_level_doc_command(std::string_view name) {
-    static const char* const names[] = {"level.create",   "level.info",         "level.add_brush", "level.set_brush",
-                                        "level.remove_brush", "level.move",     "level.group",     "level.set_material",
-                                        "level.set_materials", "level.clip",    "level.hollow",    "level.mirror",
-                                        "level.array",    "level.restore"};
-    return std::find(std::begin(names), std::end(names), name) != std::end(names);
+bool level_command_edits_scene(const CommandInfo* info) {
+    if (!info) return true;
+    return info->capabilities.has(Capability::State);
+}
+
+// ------------------------------------------------------------------------------------------------------------ the tool --
+const char* level_tool_mode_name(LevelToolMode mode) {
+    switch (mode) {
+        case LevelToolMode::Off: return "Off";
+        case LevelToolMode::Select: return "Select";
+        case LevelToolMode::Box: return "Draw box";
+        case LevelToolMode::Polygon: return "Draw polygon";
+        case LevelToolMode::Face: return "Face";
+        case LevelToolMode::Edge: return "Edge";
+        case LevelToolMode::Vertex: return "Vertex";
+        case LevelToolMode::Move: return "Move";
+        case LevelToolMode::Rotate: return "Rotate";
+        case LevelToolMode::Clip: return "Clip";
+        case LevelToolMode::Hollow: return "Hollow";
+    }
+    return "Off";
+}
+
+const char* level_tool_mode_hint(LevelToolMode mode) {
+    switch (mode) {
+        case LevelToolMode::Off: return "The viewport selects entities. Pick a mode to work on the level's brushes.";
+        case LevelToolMode::Select:
+            return "Click a brush (its group comes with it); Shift adds, Alt picks one brush out of its group.";
+        case LevelToolMode::Box:
+            return "Drag a rectangle on the ground or on the face under the mouse, then move up or down and click for "
+                   "the "
+                   "height. Esc cancels.";
+        case LevelToolMode::Polygon:
+            return "Click the corners on the ground or on a floor, Enter closes the outline, move for the height and "
+                   "click. "
+                   "Backspace takes the last corner back, Esc cancels.";
+        case LevelToolMode::Face:
+            return "Drag a face of the selected brush along its normal (click a brush first to select it). Esc "
+                   "cancels.";
+        case LevelToolMode::Edge:
+            return "Drag an edge of the selected brush; X, Y or Z held keeps it on that axis. Esc cancels.";
+        case LevelToolMode::Vertex:
+            return "Drag a corner of the selected brush; X, Y or Z held keeps it on that axis. Esc cancels.";
+        case LevelToolMode::Move:
+            return "Drag the selected brushes on the horizontal plane; X, Y or Z held moves along that axis. Esc "
+                   "cancels.";
+        case LevelToolMode::Rotate:
+            return "Drag sideways to turn the selected brushes around Y (hold X or Z for that axis), snapped to 15 "
+                   "degrees. "
+                   "Esc cancels.";
+        case LevelToolMode::Clip:
+            return "Click two points: the plane goes through them and along the view. Tab changes the side that stays, "
+                   "Enter "
+                   "cuts, Esc cancels.";
+        case LevelToolMode::Hollow:
+            return "Click a brush to select it, then Enter makes it a room with the wall thickness below.";
+    }
+    return "";
+}
+
+LevelToolMode level_tool_mode_for_key(int number) {
+    switch (number) {
+        case 1: return LevelToolMode::Select;
+        case 2: return LevelToolMode::Box;
+        case 3: return LevelToolMode::Polygon;
+        case 4: return LevelToolMode::Face;
+        case 5: return LevelToolMode::Edge;
+        case 6: return LevelToolMode::Vertex;
+        case 7: return LevelToolMode::Move;
+        case 8: return LevelToolMode::Rotate;
+        case 9: return LevelToolMode::Clip;
+        case 10: return LevelToolMode::Hollow;
+        default: return LevelToolMode::Off;
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------- picking --
+bool level_brush_hidden(const LevelDoc& doc, const LevelBrush& brush) { return brush_hidden(doc, brush); }
+bool level_brush_locked(const LevelDoc& doc, const LevelBrush& brush) { return brush_locked(doc, brush); }
+
 bool level_brush_pickable(const LevelDoc& doc, const LevelBrush& brush) {
     return !brush_locked(doc, brush) && !brush_hidden(doc, brush);
 }
@@ -213,7 +287,8 @@ std::optional<LevelPick> level_pick(const LevelDoc& doc, Vec3 origin, Vec3 dir, 
             bestT = hit;
             bestBrush = i;
             bestNormal = unit_or(n, Vec3{0, 1, 0});
-            bestFace = t < m.triParts.size() && m.triParts[t] < fm->keys.size() ? fm->keys[m.triParts[t]] : std::string();
+            bestFace =
+                t < m.triParts.size() && m.triParts[t] < fm->keys.size() ? fm->keys[m.triParts[t]] : std::string();
             found = true;
         }
     }
@@ -267,7 +342,9 @@ float level_snap(float value, float grid) {
     return std::round(value / grid) * grid;
 }
 
-Vec3 level_snap_point(Vec3 p, float grid) { return Vec3{level_snap(p.x, grid), level_snap(p.y, grid), level_snap(p.z, grid)}; }
+Vec3 level_snap_point(Vec3 p, float grid) {
+    return Vec3{level_snap(p.x, grid), level_snap(p.y, grid), level_snap(p.z, grid)};
+}
 
 float level_snap_angle(float degrees, float step) {
     if (!(step > 0.0f)) return degrees;
@@ -306,10 +383,11 @@ Result<LevelPlane> level_face_plane(const LevelPick& pick, float grid) {
         p.origin = o;
         return p;
     }
-    return teach(std::format("the face \"{}\" of brush \"{}\" is sloped: it has no flat working plane to draw on", pick.face,
-                             pick.brushId),
-                 "Pick a horizontal face (a floor or a roof) or a vertical wall, or draw on the ground and move the brush "
-                 "afterwards.");
+    return teach(
+        std::format("the face \"{}\" of brush \"{}\" is sloped: it has no flat working plane to draw on", pick.face,
+                    pick.brushId),
+        "Pick a horizontal face (a floor or a roof) or a vertical wall, or draw on the ground and move the brush "
+        "afterwards.");
 }
 
 std::optional<Vec3> level_ray_plane(Vec3 origin, Vec3 dir, const LevelPlane& plane) {
@@ -352,12 +430,16 @@ Result<LevelBrush> level_box_from_rect(const LevelPlane& plane, float s0, float 
     t1 = level_snap(t1, grid);
     height = level_snap(height, grid);
     const float ds = std::fabs(s1 - s0), dt = std::fabs(t1 - t0), dh = std::fabs(height);
-    const char* what = ds < kLevelMinSize ? "width" : dt < kLevelMinSize ? "depth" : dh < kLevelMinSize ? "height" : nullptr;
+    const char* what = ds < kLevelMinSize   ? "width"
+                       : dt < kLevelMinSize ? "depth"
+                       : dh < kLevelMinSize ? "height"
+                                            : nullptr;
     if (what)
-        return teach(std::format("the box has no {}: the rectangle is {} x {} m and the height {} m after snapping to the "
-                                 "{} m grid",
-                                 what, ds, dt, dh, grid),
-                     "Drag further than one grid step on the ground and then pull the height up, or lower the grid size.");
+        return teach(
+            std::format("the box has no {}: the rectangle is {} x {} m and the height {} m after snapping to the "
+                        "{} m grid",
+                        what, ds, dt, dh, grid),
+            "Drag further than one grid step on the ground and then pull the height up, or lower the grid size.");
     LevelBrush b;
     b.kind = LevelBrushKind::Box;
     b.mode = mode;
@@ -384,8 +466,9 @@ Result<LevelBrush> level_polygon_from_points(const LevelPlane& plane, std::span<
         return teach(std::format("the polygon has no height after snapping to the {} m grid", grid),
                      "Pull the height up by at least one grid step.");
     if (clicks.size() < std::size_t(kLevelMinPolygonPoints))
-        return teach(std::format("{} points clicked, a polygon needs at least {}", clicks.size(), kLevelMinPolygonPoints),
-                     "Click the corners of the outline one after the other, then close it.");
+        return teach(
+            std::format("{} points clicked, a polygon needs at least {}", clicks.size(), kLevelMinPolygonPoints),
+            "Click the corners of the outline one after the other, then close it.");
     std::vector<Vec2> pts;
     pts.reserve(clicks.size());
     for (const Vec2 c : clicks) pts.push_back(Vec2{level_snap(c.x, grid), level_snap(c.y, grid)});
@@ -394,8 +477,9 @@ Result<LevelBrush> level_polygon_from_points(const LevelPlane& plane, std::span<
     for (Vec2& p : pts) p = Vec2{p.x - first.x, p.y - first.y};
     if (level_polygon_area(pts) < 0.0) std::reverse(pts.begin(), pts.end());
     if (auto problem = level_polygon_check(pts))
-        return teach(std::format("the outline is not a valid polygon: {} (at point {})", problem->message, problem->index),
-                     problem->hint);
+        return teach(
+            std::format("the outline is not a valid polygon: {} (at point {})", problem->message, problem->index),
+            problem->hint);
     LevelBrush b;
     b.kind = LevelBrushKind::Polygon;
     b.mode = mode;
@@ -472,8 +556,9 @@ Result<LevelDoc> level_drag_face(const LevelDoc& doc, std::size_t index, std::st
         return teach("the drag distance is not a number", "Give the distance in metres along the face's normal.");
     LevelBrush b = doc.brushes[index];
     if (b.kind == LevelBrushKind::Wedge && faceKey == "slope")
-        return teach(brush_label(b) + ": the slope of a wedge cannot be dragged along its normal",
-                     "Drag the wedge's \"-y\", \"-z\", \"+x\" or \"-x\" face, or move its top corners (level_drag_vertex).");
+        return teach(
+            brush_label(b) + ": the slope of a wedge cannot be dragged along its normal",
+            "Drag the wedge's \"-y\", \"-z\", \"+x\" or \"-x\" face, or move its top corners (level_drag_vertex).");
     if (b.kind == LevelBrushKind::Arch && faceKey == "inner")
         return teach(brush_label(b) + ": the inside of an arch cannot be dragged",
                      "Change openingWidth and openingHeight with level.set_brush, or drag the outer faces.");
@@ -543,9 +628,10 @@ Vec3 snapped_delta(Vec3 from, Vec3 delta, float grid) {
 
 Result<void> check_vertex_kind(const LevelBrush& b) {
     if (has_corners(b.kind) || b.kind == LevelBrushKind::Polygon) return {};
-    return teach(std::format("{} is a {}: it has no corners or points to drag", brush_label(b), level_kind_name(b.kind)),
-                 "Boxes and wedges (their `corners`) and polygons (their points) can be reshaped by a corner or an edge; "
-                 "resize the other kinds by a face.");
+    return teach(
+        std::format("{} is a {}: it has no corners or points to drag", brush_label(b), level_kind_name(b.kind)),
+        "Boxes and wedges (their `corners`) and polygons (their points) can be reshaped by a corner or an edge; "
+        "resize the other kinds by a face.");
 }
 
 void move_vertex(LevelBrush& b, int v, Vec3 localDelta) {
@@ -582,9 +668,10 @@ Result<LevelDoc> level_drag_edge(const LevelDoc& doc, std::size_t index, int a, 
     bool isEdge = false;
     for (const auto& [x, y] : level_edges(b)) isEdge = isEdge || (x == a && y == c) || (x == c && y == a);
     if (!isEdge)
-        return teach(std::format("{} has no edge between corners {} and {}", brush_label(b), a, c),
-                     "An edge joins two corners that differ in one axis only (a box's edges) or neighbouring points of a "
-                     "polygon.");
+        return teach(
+            std::format("{} has no edge between corners {} and {}", brush_label(b), a, c),
+            "An edge joins two corners that differ in one axis only (a box's edges) or neighbouring points of a "
+            "polygon.");
     const Vec3 delta = snapped_delta(level_vertex_position(b, a), worldDelta, grid);
     const Vec3 local = level_brush_matrix(b).inverse().transform_dir(delta);
     move_vertex(b, a, local);
@@ -621,7 +708,8 @@ Result<void> check_selection(const LevelDoc& doc, std::span<const std::size_t> i
 
 }  // namespace
 
-Result<LevelDoc> level_move_selection(const LevelDoc& doc, std::span<const std::size_t> indices, Vec3 delta, float grid) {
+Result<LevelDoc> level_move_selection(const LevelDoc& doc, std::span<const std::size_t> indices, Vec3 delta,
+                                      float grid) {
     if (auto ok = check_selection(doc, indices); !ok.ok()) return ok.error();
     Vec3 lo{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
     for (std::size_t i : indices) {
@@ -635,11 +723,12 @@ Result<LevelDoc> level_move_selection(const LevelDoc& doc, std::span<const std::
     return work;
 }
 
-Result<LevelDoc> level_rotate_selection(const LevelDoc& doc, std::span<const std::size_t> indices, int axis, float degrees,
-                                        float snapStep, Vec3 pivot) {
+Result<LevelDoc> level_rotate_selection(const LevelDoc& doc, std::span<const std::size_t> indices, int axis,
+                                        float degrees, float snapStep, Vec3 pivot) {
     if (auto ok = check_selection(doc, indices); !ok.ok()) return ok.error();
     if (axis < 0 || axis > 2)
-        return teach(std::format("rotation axis {} is not 0, 1 or 2", axis), "Use 0 for x (pitch), 1 for y (yaw), 2 for z (roll).");
+        return teach(std::format("rotation axis {} is not 0, 1 or 2", axis),
+                     "Use 0 for x (pitch), 1 for y (yaw), 2 for z (roll).");
     LevelTransform t;
     t.rotate[axis] = level_snap_angle(degrees, snapStep);
     t.pivot = pivot;
@@ -694,6 +783,108 @@ std::vector<std::size_t> level_select_for_click(const LevelDoc& doc, std::size_t
     return *all;
 }
 
+// ------------------------------------------------------------------------------------------------------------- rays --
+std::optional<float> level_ray_line_param(Vec3 origin, Vec3 dir, Vec3 point, Vec3 line) {
+    const float a = dot(dir, dir), b = dot(dir, line), c = dot(line, line);
+    const Vec3 w = origin - point;
+    const float d = dot(dir, w), e = dot(line, w);
+    const float denom = a * c - b * b;
+    if (!(a > 1.0e-12f) || !(c > 1.0e-12f) || !(denom > 1.0e-5f * a * c)) return std::nullopt;
+    return (a * e - b * d) / denom;
+}
+
+float level_ray_point_distance(Vec3 origin, Vec3 dir, Vec3 point) {
+    const float dd = dot(dir, dir);
+    if (!(dd > 1.0e-12f)) return length(point - origin);
+    const float s = std::max(0.0f, dot(point - origin, dir) / dd);
+    return length(origin + dir * s - point);
+}
+
+// ---------------------------------------------------------------------------------------------------------- outlines --
+std::vector<LevelSegment> level_bounds_outline(const LevelBrush& brush) {
+    const LevelBounds bb = level_brush_bounds(brush);
+    auto corner = [&](int i) {
+        return Vec3{(i & 1) ? bb.max.x : bb.min.x, (i & 2) ? bb.max.y : bb.min.y, (i & 4) ? bb.max.z : bb.min.z};
+    };
+    std::vector<LevelSegment> out;
+    for (int i = 0; i < 8; ++i)
+        for (int bit = 1; bit <= 4; bit <<= 1)
+            if (!(i & bit)) out.push_back({corner(i), corner(i | bit)});
+    return out;
+}
+
+std::vector<LevelSegment> level_brush_outline(const LevelBrush& brush) {
+    auto fm = face_mesh(brush);
+    if (!fm.ok() || fm->mesh.triangle_count() == 0) return level_bounds_outline(brush);
+    const ModelMesh& m = fm->mesh;
+    using Key = std::array<std::int64_t, 3>;
+    struct Edge {
+        Key a, b;
+        Vec3 pa, pb, n;
+    };
+    auto quantize = [](Vec3 p) {
+        return Key{std::int64_t(std::llround(double(p.x) * 1000.0)), std::int64_t(std::llround(double(p.y) * 1000.0)),
+                   std::int64_t(std::llround(double(p.z) * 1000.0))};
+    };
+    std::vector<Edge> edges;
+    edges.reserve(m.triangle_count() * 3);
+    for (std::size_t t = 0; t < m.triangle_count(); ++t) {
+        const Vec3 n = tri_normal(m, t);
+        if (!(length(n) > 1.0e-12f)) continue;
+        const Vec3 un = n * (1.0f / length(n));
+        for (int k = 0; k < 3; ++k) {
+            const Vec3 pa = m.positions[m.indices[t * 3 + std::size_t(k)]];
+            const Vec3 pb = m.positions[m.indices[t * 3 + std::size_t((k + 1) % 3)]];
+            Key qa = quantize(pa), qb = quantize(pb);
+            if (qa == qb) continue;
+            if (qb < qa) {
+                std::swap(qa, qb);
+                edges.push_back({qa, qb, pb, pa, un});
+            } else {
+                edges.push_back({qa, qb, pa, pb, un});
+            }
+        }
+    }
+    std::stable_sort(edges.begin(), edges.end(),
+                     [](const Edge& x, const Edge& y) { return x.a != y.a ? x.a < y.a : x.b < y.b; });
+    std::vector<LevelSegment> out;
+    for (std::size_t i = 0; i < edges.size();) {
+        std::size_t j = i + 1;
+        while (j < edges.size() && edges[j].a == edges[i].a && edges[j].b == edges[i].b) ++j;
+        bool sharp = j - i != 2;  // a boundary, or a seam of three faces
+        for (std::size_t k = i + 1; k < j && !sharp; ++k) sharp = dot(edges[i].n, edges[k].n) < 0.9995f;
+        if (sharp) out.push_back({edges[i].pa, edges[i].pb});
+        i = j;
+    }
+    return out;
+}
+
+// ------------------------------------------------------------------------------------------------------ what changed --
+std::vector<std::size_t> level_changed_brushes(const LevelDoc& before, const LevelDoc& after) {
+    std::vector<std::size_t> out;
+    for (std::size_t j = 0; j < after.brushes.size(); ++j) {
+        const int i = level_brush_index(before, after.brushes[j].id);
+        if (i < 0 || !(before.brushes[std::size_t(i)] == after.brushes[j])) out.push_back(j);
+    }
+    return out;
+}
+
+std::optional<std::size_t> level_single_changed_brush(const LevelDoc& before, const LevelDoc& after) {
+    if (before.brushes.size() != after.brushes.size()) return std::nullopt;
+    if (before.cellSize != after.cellSize || before.gridSize != after.gridSize ||
+        before.texelsPerMetre != after.texelsPerMetre || !(before.materials == after.materials) ||
+        !(before.groups == after.groups) || !(before.guides == after.guides) ||
+        !(before.texturing == after.texturing) || !(before.kit == after.kit))
+        return std::nullopt;
+    std::optional<std::size_t> found;
+    for (std::size_t i = 0; i < before.brushes.size(); ++i) {
+        if (before.brushes[i] == after.brushes[i]) continue;
+        if (found || before.brushes[i].id != after.brushes[i].id) return std::nullopt;
+        found = i;
+    }
+    return found;
+}
+
 // ------------------------------------------------------------------------------------------------- the arguments --
 Json level_replace_args(const std::string& path, const LevelDoc& doc) {
     return Json::object({{"path", path}, {"doc", level_doc_to_json(doc)}});
@@ -708,6 +899,25 @@ Json level_brush_args(const std::string& path, const LevelBrush& brush) {
     Json out = level_doc_to_json(tmp)["brushes"][std::size_t(0)];
     if (noId) out.erase("id");
     out["path"] = path;
+    return out;
+}
+
+Json level_set_brush_args(const std::string& path, const LevelBrush& brush) {
+    Json out = level_brush_args(path, brush);
+    // level.set_brush's schema takes null for the optional ones only; the others go back to their default by value
+    for (const char* key : {"name", "flip", "params", "corners", "clips", "faceMaterials", "group", "tags"})
+        if (!out.contains(key)) out[key] = nullptr;
+    const std::pair<const char*, Json> defaults[] = {
+        {"kind", "box"},
+        {"mode", "add"},
+        {"position", Json::array({0, 0, 0})},
+        {"rotation", Json::array({0, 0, 0})},
+        {"size", Json::array({1, 1, 1})},
+        {"material", "default"},
+        {"locked", false},
+    };
+    for (const auto& d : defaults)
+        if (!out.contains(d.first)) out[d.first] = d.second;
     return out;
 }
 
@@ -730,7 +940,8 @@ Json level_undo_args(const Json& entry) {
 }
 
 std::string level_undo_command(const Json& entry) {
-    if (level_undo_args(entry).is_null() || !entry["$level"].contains("command") || !entry["$level"]["command"].is_string())
+    if (level_undo_args(entry).is_null() || !entry["$level"].contains("command") ||
+        !entry["$level"]["command"].is_string())
         return std::string();
     return entry["$level"]["command"].get<std::string>();
 }

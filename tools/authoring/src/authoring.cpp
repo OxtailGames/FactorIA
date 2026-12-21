@@ -59,6 +59,7 @@ void register_authoring_commands(Engine& engine) {
     register_level_progress_commands(engine, impl);  // level.check_progression
     register_level_roles_commands(engine, impl);     // level.roles
     register_level_check_commands(engine, impl);     // level.check
+    register_level_kit_commands(engine, impl);       // level.kit_fit
 }
 
 }  // namespace

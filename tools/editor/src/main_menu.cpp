@@ -325,6 +325,14 @@ menu::MainMenu Editor::build_main_menu(bool native) {
 
     // ---- Play
     std::vector<Item> playMenu;
+    playMenu.push_back(with(
+        menu::action(
+            "Play from here", [this] { play_from_viewport_centre(); }, editing && have),
+        "menu:play-from-here",
+        "Play with the player's character set down on the surface in the middle of the viewport, facing the way the "
+        "camera looks (Shift+F5).\nRight click a surface in the viewport to start from that one instead. The player "
+        "is the Level's guide entity, else the first CharacterController3D, else the entity tagged Player. Stop gives "
+        "the scene back as it was."));
     playMenu.push_back(with(menu::action(
                                 "Let the AI Play", [this] { start_auto_play(); }, editing && !autoPlay_.running()),
                             "menu:play-auto",

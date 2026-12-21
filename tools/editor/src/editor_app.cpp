@@ -1469,8 +1469,9 @@ bool Editor::command_edits_scene(const std::string& name, const Json& args) cons
         return false;  // image documents are files; the Image panel keeps its own undo steps
     if (name.rfind("voxel.", 0) == 0)
         return false;  // voxel documents are files (the runtime voxel.* commands of a VoxelVolume are not registered by the editor build yet)
-    if (is_level_doc_command(name))
-        return false;  // level documents are files; the Level panel keeps its own undo steps ({"$level"}). level.assemble and the rest edit the scene
+    if (name.rfind("level.", 0) ==
+        0)  // a level.* command edits the scene only when it declares State (level.assemble, level.title)
+        return level_command_edits_scene(engine_ ? engine_->commands().info(name) : nullptr);
     if (name.rfind("vector.", 0) == 0) return false;  // drawings are files; the Vector panel keeps its own undo steps
     if (name.rfind("feel.", 0) == 0)
         return false;  // game feel effects are a moment of the running game, not part of the scene
@@ -2169,7 +2170,9 @@ void Editor::build_ui() {
             if (ImGui::IsKeyPressed(ImGuiKey_V, false)) entity_paste();
         }
         if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) {
-            if (play_ == PlayState::Edit)
+            if (play_ == PlayState::Edit && io.KeyShift)
+                play_from_viewport_centre();  // Shift+F5: Play with the player at the surface in the middle of the viewport
+            else if (play_ == PlayState::Edit)
                 play();
             else
                 stop();
