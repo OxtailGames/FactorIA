@@ -59,7 +59,9 @@ struct MeshInput {
     std::vector<float> positions;  // 3 per vertex
     std::vector<float> normals;    // 3 per vertex; computed (smooth, area-weighted) when absent
     std::vector<float> uvs;        // 2 per vertex; zeros when absent
-    std::vector<float> tangents;   // 4 (xyzw) or 3 (xyz, w = 1) per vertex; computed from the uvs when absent
+    std::vector<float>
+        uvs1;  // 2 per vertex, the second set (a lightmap atlas, glTF TEXCOORD_1); empty = none; saved by mesh_to_glb
+    std::vector<float> tangents;  // 4 (xyzw) or 3 (xyz, w = 1) per vertex; computed from the uvs when absent
     std::vector<float>
         colors;  // 4 (rgba) or 3 (rgb) per vertex; multiply the base color when drawn (glTF COLOR_0) and are saved as COLOR_0
     std::vector<float>
@@ -94,6 +96,7 @@ struct MeshData {
     std::vector<float> positions;
     std::vector<float> normals;   // unit length
     std::vector<float> uvs;       // 2 per vertex (zeros when never given)
+    std::vector<float> uvs1;      // 2 per vertex, the second set (TEXCOORD_1), or empty
     std::vector<float> tangents;  // 4 per vertex
     std::vector<float> colors;    // 4 per vertex, or empty
     std::vector<float>

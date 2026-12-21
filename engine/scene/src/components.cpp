@@ -2800,15 +2800,18 @@ static void register_meshes_and_lights(TypeRegistry& r) {
                "true (default) = the level shadows the scene. Needs a light that casts shadows.")
         .field("lightmapScale", &LevelGeometry::lightmapScale,
                "Lightmap density of the level, as a multiple of the project's default texels per metre. 0 = the level "
-               "takes no lightmap; 1 (default) = the default density. 0..16. Used by level.bake and the lightmap "
-               "bake.")
+               "takes no lightmap; 1 (default) = the default density. 0..16. Kept for the lightmap bake of the level; "
+               "nothing reads it yet (level.bake's unwrap does not depend on it).")
         .range(0.0f, 16.0f)
         .field("guideEntity", &LevelGeometry::guideEntity,
                "The character whose jump height and reach the editor draws as guides over the level (a "
                "CharacterController3D entity). Empty (default) = the first CharacterController3D in the scene.")
         .field("baked", &LevelGeometry::baked,
-               "Project-relative folder written by level.bake: one .glb per column with lightmap UVs, which the level "
-               "then loads instead of building from the document. Empty (default) = built live from `document`.");
+               "Project-relative folder written by level.bake (e.g. \"assets/levels/hall\"): one .glb per column with "
+               "lightmap UVs. While that bake is fresh (every column's hash matches the document) the level draws "
+               "those files instead of the live meshes; a stale or missing bake falls back to the live build with one "
+               "warning. The collider and the occluders are always built live from the document. Empty (default) = "
+               "built live from `document`.");
 
     r.add<MeshRenderer>("MeshRenderer",
                         "Draws a 3D mesh with a PBR material (GGX highlights, sky reflections, normal maps; glTF "

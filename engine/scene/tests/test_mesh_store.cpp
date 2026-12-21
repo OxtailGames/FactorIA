@@ -641,3 +641,31 @@ TEST_CASE("mesh windData: kept by merge and LOD reduction") {
         CHECK(lod->windData[v * 4 + 3] == doctest::Approx(0.25f).epsilon(0.05));
     }
 }
+
+TEST_CASE("mesh data: a second uv set (lightmap uvs) is checked, kept by an update and written as TEXCOORD_1") {
+    MeshInput in = quad();
+    in.uvs1 = {0, 0, 0.5f, 0, 0.5f, 0.5f, 0, 0.5f};
+    auto data = build_mesh_data(in);
+    REQUIRE_MESSAGE(data.ok(), data.error().message);
+    CHECK(data->uvs1.size() == 8);
+    auto glb = mesh_to_glb(*data, "assets/models/lm.glb");
+    REQUIRE(glb.ok());
+    CHECK(has(std::string(glb->begin(), glb->end()), "\"TEXCOORD_1\""));
+    // An update that names no uvs1 keeps them while the vertex count is the same.
+    MeshInput upd = quad();
+    auto again = build_mesh_data(upd, &*data);
+    REQUIRE(again.ok());
+    CHECK(again->uvs1 == data->uvs1);
+    // No second set, no attribute.
+    auto plain = build_mesh_data(quad());
+    REQUIRE(plain.ok());
+    auto glb2 = mesh_to_glb(*plain, "assets/models/plain.glb");
+    REQUIRE(glb2.ok());
+    CHECK_FALSE(has(std::string(glb2->begin(), glb2->end()), "TEXCOORD_1"));
+    // A wrong count names the field and the numbers.
+    MeshInput bad = quad();
+    bad.uvs1 = {0, 0, 1, 1};
+    auto r = build_mesh_data(bad);
+    REQUIRE_FALSE(r.ok());
+    CHECK(has(error_text(r.error()), "uvs1"));
+}
