@@ -27,6 +27,8 @@ struct SurfaceItem {
 
 struct SurfaceScene {
     std::vector<SurfaceItem> items;
+    bool skipped =
+        false;  // a mesh could not be loaded (a broken or missing file): it is not in `items`, a later collect may succeed
     bool truncated = false;  // more meshes than `maxItems` were there: the ones past the cap are not in `items`
 };
 

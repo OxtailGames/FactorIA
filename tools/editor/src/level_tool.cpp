@@ -381,18 +381,17 @@ bool Editor::level_tool_press(Vec3 o, Vec3 d) {
         case LevelToolMode::Rotate: {
             const auto pick = level_tool_pick(o, d, mode);
             if (!pick) {
-                u.toolStatus =
-                    "The mouse points at no brush (a locked brush, or one in a hidden group, is not picked).";
-                return false;
-            }
-            if (mode == LevelToolMode::Edge && pick->feature != LevelFeature::Edge) {
-                u.toolStatus =
-                    "Aim at an edge of a box, wedge or polygon brush: the edge lights up when it can be dragged.";
-                return false;
-            }
-            if (mode == LevelToolMode::Vertex && pick->feature != LevelFeature::Vertex) {
-                u.toolStatus =
-                    "Aim at a corner of a box, wedge or polygon brush: the corner lights up when it can be dragged.";
+                const bool onBrush = (mode == LevelToolMode::Edge || mode == LevelToolMode::Vertex) &&
+                                     level_tool_pick(o, d, LevelToolMode::Face).has_value();
+                if (onBrush && mode == LevelToolMode::Edge)
+                    u.toolStatus =
+                        "Aim at an edge of a box, wedge or polygon brush: the edge lights up when it can be dragged.";
+                else if (onBrush)
+                    u.toolStatus = "Aim at a corner of a box, wedge or polygon brush: the corner lights up when it can "
+                                   "be dragged.";
+                else
+                    u.toolStatus =
+                        "The mouse points at no brush (a locked brush, or one in a hidden group, is not picked).";
                 return false;
             }
             if (!is_selected(u, pick->brushId)) {

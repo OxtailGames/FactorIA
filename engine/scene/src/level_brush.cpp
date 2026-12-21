@@ -699,9 +699,41 @@ Error fold_error(const std::string& where, const std::string& what, const Error&
     return Error{where + ": " + what + e.message, hint};
 }
 
+// The sequential fold of the whole list: one boolean per brush against everything so far, no bounds culling. Where the islands'
+// cavities pinch along an edge the island fold can refuse a list this one folds, so level_fold falls back to it.
+Result<ModelMesh> fold_sequential(const std::vector<LevelFoldItem>& items) {
+    ModelMesh acc;
+    for (const LevelFoldItem& it : items) {
+        const bool add = it.mode == LevelBrushMode::Add;
+        if (!add && acc.empty()) continue;  // nothing to cut yet
+        if (acc.empty()) {
+            acc = it.mesh;
+            continue;
+        }
+        auto r = model_boolean({acc, it.mesh}, add ? ModelBooleanMode::Union : ModelBooleanMode::Difference,
+                               {"the brushes before", "/brushes/" + std::to_string(it.brushIndex)});
+        if (!r) return r.error();
+        acc = std::move(*r);
+    }
+    return acc;
+}
+
+Result<ModelMesh> fold_by_islands(const std::vector<LevelFoldItem>& items);
+
 }  // namespace
 
 Result<ModelMesh> level_fold(const std::vector<LevelFoldItem>& items) {
+    auto islands = fold_by_islands(items);
+    if (islands.ok()) return islands;
+    // one retry, deterministic: the same list always takes the same path
+    auto plain = fold_sequential(items);
+    if (plain.ok()) return plain;
+    return islands;
+}
+
+namespace {
+
+Result<ModelMesh> fold_by_islands(const std::vector<LevelFoldItem>& items) {
     std::vector<FoldIsland> islands;
     auto names_of = [&](const std::vector<std::size_t>& members) {
         const std::size_t lo = members.front(), hi = members.back();
@@ -819,6 +851,8 @@ Result<ModelMesh> level_fold(const std::vector<LevelFoldItem>& items) {
     for (const FoldIsland& isl : islands) solid.append(isl.mesh);
     return solid;
 }
+
+}  // namespace
 
 Result<void> level_world_uv(ModelMesh& mesh, const std::vector<LevelMaterial>& slots) {
     const std::size_t tris = mesh.triangle_count();

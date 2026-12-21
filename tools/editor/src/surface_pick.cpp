@@ -49,6 +49,7 @@ SurfaceScene collect_surface_scene(World& world, Entity root, std::size_t maxIte
             return;
         }
         auto loaded = load_mesh_surface(world.meshes(), mr->mesh, limits);
+        if (!loaded.ok()) scene.skipped = true;
         if (!loaded.ok() || !loaded.value() || loaded.value()->positions.empty() || loaded.value()->indices.size() < 3)
             return;
         SurfaceItem item;

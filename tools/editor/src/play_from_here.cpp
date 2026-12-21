@@ -120,7 +120,17 @@ bool Editor::play_from(Vec3 point, float yaw) {
         return true;
     }
     world().set_world_position(e, point + Vec3{0, lift + kFeetClearance, 0});
-    if (Transform* t = world().get<Transform>(e)) t->rotation.y = yaw;
+    if (Transform* t = world().get<Transform>(e)) {
+        // `yaw` is the way to face in the WORLD (0 = +z, 90 = +x); the Transform holds the yaw relative to the parent, so take away
+        // the parent's own yaw (a parent that is only turned about Y, the usual case, gives the exact result)
+        float parentYaw = 0.0f;
+        const Entity parent = world().parent(e);
+        if (!parent.is_null()) {
+            const Vec3 f = world().world_matrix(parent).transform_dir(Vec3{0, 0, 1});
+            if (f.x * f.x + f.z * f.z > 1.0e-6f) parentYaw = std::atan2(f.x, f.z) * (180.0f / 3.14159265358979f);
+        }
+        t->rotation.y = yaw - parentYaw;
+    }
     if (CharacterController3D* cc = world().get<CharacterController3D>(e)) cc->velocity = Vec3{0, 0, 0};
     return true;
 }

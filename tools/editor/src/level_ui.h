@@ -146,6 +146,7 @@ struct LevelUi {
     SurfaceScene guideScene;  // the built cells the guides cast at, kept while nothing about them changes
     std::uint64_t guideSceneKey = 0;
     bool guideSceneValid = false;
+    int guideSceneRetry = 0;  // the ImGui frame a scene with a mesh that failed to load may be collected again
     bool guideCapsule = true, guideStep = false, guideJump = false, guideReach = false, guideSlope = false;
     // the Check button: the last run (null before the first), whether its findings are drawn in the viewport, and the finding the user
     // asked to see (an index into its report, -1 none). A finding is "focused" by selecting its brushes: the viewport shows the scene's

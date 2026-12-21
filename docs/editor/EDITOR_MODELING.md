@@ -129,7 +129,7 @@ Everything snaps to the document's grid size (`gridSize`, 0.25 m by default) unl
 written. **One gesture is one command and one Undo step**: the release or the click runs a `level.*` command, so the file, the live level
 and Undo stay one path. A drag of one brush is `level.set_brush`; a gesture that changes several brushes writes the whole document with `level.restore`.
 Either way the editor reads the file first and, if it is no longer the document the gesture started from (the Console or an AI edited
-it meanwhile), refuses, says so and reads the file again instead of overwriting; the grid size field and the character guide edits
+it meanwhile), refuses, says so and reads the file again instead of overwriting (the file is compared just before the write, which makes the window small, not zero); the grid size field and the character guide edits
 check the same way. While a Clip is open and the mouse is over the viewport, Tab flips the kept side and is not used to move between fields. A drag that would make an invalid brush shows the model's error (the JSON
 pointer and a hint) and changes nothing.
 

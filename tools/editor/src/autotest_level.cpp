@@ -45,6 +45,7 @@ struct L2State {
 const char* kLevelPath5 = "assets/levels/l5.level.json";
 const char* kLevelEntity5 = "l5level";
 const char* kHeroEntity5 = "l5hero";
+const char* kPivotEntity5 = "l5pivot";
 
 struct L5State {
     std::size_t undo0 = 0;
@@ -425,6 +426,22 @@ void Editor::at_section_L2(AtScript& at) {
         at_check(level_tool_pick(a.o, a.d, LevelToolMode::Select).has_value(), "and it is picked again");
     });
 
+    // ---- Edge and Vertex aimed at the middle of a face say to aim at the edge or the corner; a real miss says there is no brush
+    step(1, [this, down] {
+        const Ray mid = down(2.0f, 2.5f), away = down(8.0f, 8.0f);
+        level_.pixelWorld = level_.pixelAngle =
+            0.0f;  // no camera numbers: the grab distance is 0.08 m, not pixels of the test's view
+        level_.gesture = LevelGesture{};
+        level_.toolMode = LevelToolMode::Edge;
+        at_check(!level_tool_press(mid.o, mid.d) && level_.toolStatus.find("Aim at an edge") != std::string::npos,
+                 "Edge mode on the middle of a face says to aim at an edge: " + level_.toolStatus);
+        level_.toolMode = LevelToolMode::Vertex;
+        at_check(!level_tool_press(mid.o, mid.d) && level_.toolStatus.find("Aim at a corner") != std::string::npos,
+                 "Vertex mode on the middle of a face says to aim at a corner: " + level_.toolStatus);
+        at_check(!level_tool_press(away.o, away.d) && level_.toolStatus.find("no brush") != std::string::npos,
+                 "...and a ray that meets nothing says there is no brush: " + level_.toolStatus);
+    });
+
     // ---- Move: the selected brush follows the mouse on the plane of the grabbed point, as ONE step
     step(1, [this, m, file_doc, down] {
         m->before = std::make_shared<LevelDoc>(*file_doc());
@@ -621,7 +638,16 @@ void Editor::at_section_L5(AtScript& at) {
         const Entity hero = world().find_by_id(kHeroEntity5), lg = world().find_by_id(kLevelEntity5);
         at_check(!hero.is_null() && !lg.is_null(), "both entities exist");
         if (hero.is_null() || lg.is_null()) return;
-        world().get<Transform>(hero)->position = Vec3{3.0f, -0.5f, 3.0f};
+        // the character hangs under a parent turned a quarter about Y, so Play from here must turn the world yaw into a local one
+        const CommandResult pv =
+            engine_->commands().call("scene.spawn", Json::object({{"name", kPivotEntity5}, {"id", kPivotEntity5}}));
+        at_check(pv.ok, "scene.spawn makes the turned parent: " + pv.error.dump());
+        const Entity pivot = world().find_by_id(kPivotEntity5);
+        at_check(!pivot.is_null(), "the turned parent exists");
+        if (pivot.is_null()) return;
+        world().get<Transform>(pivot)->rotation.y = 90.0f;
+        world().set_parent(hero, pivot);
+        world().set_world_position(hero, Vec3{3.0f, -0.5f, 3.0f});
         world().get<LevelGeometry>(lg)->guideEntity = hero;
         showLevel_ = true;
         pendingFocus_ = "Level";
@@ -776,6 +802,7 @@ void Editor::at_section_L5(AtScript& at) {
         level_ = LevelUi{};
         showLevel_ = false;
         engine_->commands().call("scene.destroy", Json::object({{"id", kLevelEntity5}}));
+        engine_->commands().call("scene.destroy", Json::object({{"id", kPivotEntity5}}));
         undo_.clear();
         redo_.clear();
         dirty_ = false;

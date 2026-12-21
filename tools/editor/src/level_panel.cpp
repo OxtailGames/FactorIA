@@ -193,6 +193,8 @@ bool Editor::level_run(const char* command, const Json& args) {
 // level_run for an edit that WRITES a document made from `basis` (a whole-document level.restore, or level.set_brush with the
 // brush's every field): when the file no longer holds `basis` (the Console, an AI or another program wrote it meanwhile) the edit
 // would put the old numbers back over those changes, so nothing is written, the user is told and the panel reads the file again.
+// The file is compared just before the write, which narrows the window a write by someone else can fall in to the time of the
+// command; it does not close it (the editor holds no lock the other writers take).
 bool Editor::level_run_from(const char* command, const Json& args, const LevelDoc& basis) {
     LevelUi& u = level_;
     const std::string path = args.is_object() ? args.value("path", std::string()) : std::string();

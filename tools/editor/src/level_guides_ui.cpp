@@ -429,10 +429,14 @@ void Editor::level_guides_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec
                     if (const MeshRenderer* mr = reader.get<MeshRenderer>(kid)) mix(std::hash<std::string>{}(mr->mesh));
                 }
             }
-            if (!u.guideSceneValid || u.guideSceneKey != key) {
+            // a scene that skipped a mesh it could not load is collected again, at most every 120 frames
+            const int frame = ImGui::GetFrameCount();
+            const bool retry = u.guideSceneValid && u.guideScene.skipped && frame - u.guideSceneRetry >= 120;
+            if (!u.guideSceneValid || u.guideSceneKey != key || retry) {
                 u.guideScene = collect_surface_scene(world(), lg);
                 u.guideSceneKey = key;
                 u.guideSceneValid = true;
+                u.guideSceneRetry = frame;
             }
             const SurfaceScene& scene = u.guideScene;
             const auto hit = cast_surface_scene(scene, wo, wd);

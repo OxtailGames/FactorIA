@@ -669,9 +669,28 @@ TEST_CASE("level fold: an add that crosses into a cavity, a subtract that opens 
     CHECK(same->triParts == again->triParts);
 }
 
+// The plain fold: one boolean per brush against everything so far. False where the plain fold itself refuses the list.
+static bool plain_fold(const std::vector<BoxSpec>& boxes, ModelMesh& acc) {
+    LevelDoc d = make_level_doc();
+    for (const BoxSpec& b : boxes) d.brushes.push_back(make_brush(LevelBrushKind::Box, b.pos, b.size, b.mode));
+    acc = ModelMesh{};
+    for (std::size_t i = 0; i < d.brushes.size(); ++i) {
+        const ModelMesh m = mesh_of(d, i);
+        if (d.brushes[i].mode == kSub && acc.empty()) continue;
+        auto r = acc.empty()
+                     ? Result<ModelMesh>(m)
+                     : model_boolean({acc, m},
+                                     d.brushes[i].mode == kAdd ? ModelBooleanMode::Union : ModelBooleanMode::Difference,
+                                     {"the solid so far", "the brush"});
+        if (!r) return false;
+        acc = std::move(*r);
+    }
+    return true;
+}
+
 TEST_CASE("level fold: the island fold equals the plain one-by-one fold over random lists with cavities") {
     Lcg g;
-    int compared = 0, withCavity = 0, refused = 0;
+    int compared = 0, withCavity = 0;
     // The small mixed lists first: an add, a subtract, a refill add, brushes that only share a face, a cut through everything.
     const std::vector<std::vector<BoxSpec>> mixed = {
         {{{0, 0, 0}, {8, 8, 8}, kAdd},
@@ -709,35 +728,13 @@ TEST_CASE("level fold: the island fold equals the plain one-by-one fold over ran
         }
         auto island = fold_boxes(boxes);
         // the plain fold: one boolean per brush against everything so far
-        LevelDoc d = make_level_doc();
-        for (const BoxSpec& b : boxes) d.brushes.push_back(make_brush(LevelBrushKind::Box, b.pos, b.size, b.mode));
         ModelMesh acc;
-        bool plainOk = true;
-        for (std::size_t i = 0; i < d.brushes.size() && plainOk; ++i) {
-            const ModelMesh m = mesh_of(d, i);
-            if (d.brushes[i].mode == kSub && acc.empty()) continue;
-            auto r = acc.empty() ? Result<ModelMesh>(m)
-                                 : model_boolean({acc, m},
-                                                 d.brushes[i].mode == kAdd ? ModelBooleanMode::Union
-                                                                           : ModelBooleanMode::Difference,
-                                                 {"the solid so far", "the brush"});
-            if (!r) {
-                plainOk = false;
-            } else {
-                acc = std::move(*r);
-            }
-        }
+        const bool plainOk = plain_fold(boxes, acc);
         if (!plainOk)
             continue;  // two solids that only touch along an edge are not a manifold: the plain fold refuses them
         INFO("list " << n << ": " << (island.ok() ? std::string() : island.error().to_string()));
-        if (!island.ok()) {
-            // Where brushes touch along an edge (coplanar faces on the grid), a cavity can pinch: the solid is not a manifold and
-            // the fold says so (the plain fold may get through by another order). That is a taught error, never a wrong solid.
-            CHECK(island.error().message.find("manifold") != std::string::npos);
-            CHECK_FALSE(island.error().hint.empty());
-            ++refused;
-            continue;
-        }
+        // a list the plain fold folds is folded: where the islands' cavities pinch the fold retries without them
+        REQUIRE(island.ok());
         const ModelMeshStats a = model_mesh_stats(*island), b = model_mesh_stats(acc);
         CHECK(a.closed());
         CHECK(a.volume == doctest::Approx(b.volume).epsilon(1e-4));
@@ -747,9 +744,24 @@ TEST_CASE("level fold: the island fold equals the plain one-by-one fold over ran
         ++compared;
     }
     CHECK(compared > 80);
-    MESSAGE("island fold refused ", refused, " lists as not a manifold");
-    CHECK(refused < 6);
     CHECK(withCavity > 30);  // the test is about cavities: enough lists must have one
+}
+
+TEST_CASE("level fold: a list whose cavities pinch along an edge is folded like the plain fold (the island fold falls "
+          "back)") {
+    // found by the random test above: the island fold alone refused it as "not a manifold solid"
+    const std::vector<BoxSpec> boxes = {{{0, 0, 0}, {8, 8, 8}, kAdd},  {{-2, 0, 2}, {1, 3, 3}, kSub},
+                                        {{0, 0, 0}, {3, 2, 1}, kSub},  {{0, -2, 0}, {3, 3, 1}, kSub},
+                                        {{1, -2, 1}, {1, 3, 4}, kAdd}, {{2, -1, 0}, {2, 3, 2}, kAdd},
+                                        {{3, 1, -1}, {1, 3, 2}, kAdd}, {{-3, 1, 1}, {2, 4, 3}, kSub}};
+    ModelMesh plain;
+    REQUIRE(plain_fold(boxes, plain));
+    auto folded = fold_boxes(boxes);
+    REQUIRE(folded.ok());
+    const ModelMeshStats a = model_mesh_stats(*folded), b = model_mesh_stats(plain);
+    CHECK(a.closed());
+    CHECK(a.volume == doctest::Approx(b.volume).epsilon(1e-4));
+    CHECK(fold_boxes(boxes).ok());  // the same list takes the same path again
 }
 
 TEST_CASE(

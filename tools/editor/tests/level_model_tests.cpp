@@ -821,3 +821,19 @@ TEST_CASE("level tool hints: Rotate says to drag round the centre, Select says S
     CHECK(rotate.find("round") != std::string::npos);
     CHECK(std::string(level_tool_mode_hint(LevelToolMode::Select)).find("takes it out") != std::string::npos);
 }
+
+TEST_CASE("level pick feature: a corner behind the first face is rejected by occlusion, the near one is returned") {
+    // a unit box with its corners at 0 and 1; the ray comes down at (0.9, 0.9), 0.14 m from both the top and the bottom corner at (1, 1)
+    const LevelDoc doc = doc_of({box_at("a", Vec3{0.5f, 0.5f, 0.5f}, Vec3{1, 1, 1})});
+    LevelFeatureOptions metres;
+    metres.pixels = 0.5f;
+    const auto top = level_pick_feature(doc, Vec3{0.9f, 20, 0.9f}, Vec3{0, -1, 0}, true, metres);
+    REQUIRE(top.has_value());
+    CHECK(near(top->point.x, 1.0f));
+    CHECK(near(top->point.y, 1.0f));
+    CHECK(near(top->point.z, 1.0f));
+    // from below, the bottom corner is the near one
+    const auto bottom = level_pick_feature(doc, Vec3{0.9f, -20, 0.9f}, Vec3{0, 1, 0}, true, metres);
+    REQUIRE(bottom.has_value());
+    CHECK(near(bottom->point.y, 0.0f));
+}
