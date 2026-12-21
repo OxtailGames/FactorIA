@@ -331,7 +331,10 @@ struct Builder {
                         done.insert(ptr);
                         if (value.is_string()) {
                             const std::string& named = value.get_ref<const std::string&>();
-                            reference(from, named, ends_with(to_lower(named), ".voxel.json") ? "voxel" : f.assetType,
+                            reference(from, named,
+                                      ends_with(to_lower(named), ".voxel.json")   ? "voxel"
+                                      : ends_with(to_lower(named), ".level.json") ? "level"
+                                                                                  : f.assetType,
                                       ptr, 0, false, true, perFile);
                         }
                     });
@@ -364,6 +367,7 @@ struct Builder {
     static std::string json_kind(const std::string& lower) {
         if (ends_with(lower, ".timeline.json")) return "timeline";
         if (ends_with(lower, ".voxel.json")) return "voxel";
+        if (ends_with(lower, ".level.json")) return "level";
         if (ends_with(lower, ".rewrite.json")) return "rewrite";
         if (ends_with(lower, ".daycycle.json")) return "daycycle";
         if (ends_with(lower, ".weather.json")) return "weather";
@@ -734,11 +738,11 @@ bool plain_candidate(const std::string& path) {
     const std::string type = asset_type_of(path);
     if (type != "other" && type != "script") return true;
     if (assets::kind_of(path) != assets::AssetKind::Other) return true;
-    return ends_with(lower, ".timeline.json") || ends_with(lower, ".voxel.json") || ends_with(lower, ".rewrite.json") ||
-           ends_with(lower, ".daycycle.json") || ends_with(lower, ".weather.json") ||
-           ends_with(lower, ".visemes.json") || ends_with(lower, ".moods.json") || ends_with(lower, ".worldmap.json") ||
-           ends_with(lower, ".biomes.json") || ends_with(lower, kTableSuffix) || ends_with(lower, ".song.json") ||
-           ends_with(lower, ".vfx.json") || ends_with(lower, kDialogueSuffix) ||
+    return ends_with(lower, ".timeline.json") || ends_with(lower, ".voxel.json") || ends_with(lower, ".level.json") ||
+           ends_with(lower, ".rewrite.json") || ends_with(lower, ".daycycle.json") ||
+           ends_with(lower, ".weather.json") || ends_with(lower, ".visemes.json") || ends_with(lower, ".moods.json") ||
+           ends_with(lower, ".worldmap.json") || ends_with(lower, ".biomes.json") || ends_with(lower, kTableSuffix) ||
+           ends_with(lower, ".song.json") || ends_with(lower, ".vfx.json") || ends_with(lower, kDialogueSuffix) ||
            (starts_with(lower, "locales/") && ends_with(lower, ".json"));
 }
 
@@ -995,7 +999,8 @@ void register_project_graph_commands(CommandRegistry& registry, const std::strin
         "path "
         "(\"timeline\", \"rewrite\", \"table\", \"song\", \"material\", \"string\"...); the `document` of a "
         "VoxelVolume "
-        "(\"voxel\"); the tables a data table's "
+        "(\"voxel\") and the `document` of a LevelGeometry (\"level\"), whose material slots' `texture` and `material` "
+        "strings are edges of their own; the tables a data table's "
         "`row` columns "
         "point at (\"table\"); the files a .gltf names in its buffers and images "
         "(\"buffer\", "
@@ -1008,7 +1013,8 @@ void register_project_graph_commands(CommandRegistry& registry, const std::strin
         "`unused` roots: factoria.json and what it names, every script (*.js), everything under store/, and every "
         "*.worldmap.json (so the pictures and biomes it names are used). A "
         "candidate is an "
-        "asset (picture, sound, model, font, video, hdri, material, palette, voxel document), scene, prefab, timeline, "
+        "asset (picture, sound, model, font, video, hdri, material, palette, voxel and level document), scene, prefab, "
+        "timeline, "
         "rewrite rules, "
         "table, song, "
         "dialogue "

@@ -557,6 +557,11 @@ void check_timeline_documents(const std::string& projectDir, std::vector<Validat
 // JSON pointer, fix; docs/modeling/MODELING_VOXELS.md). The scene side (a VoxelVolume whose document is missing) is validate.cpp's.
 void check_voxel_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
                            std::vector<ValidationIssue>& warnings);
+// project.validate: every *.level.json anywhere in the project (same folders as the timelines) that does not load is an error (file,
+// JSON pointer, fix; docs/modeling/MODELING_LEVELS.md); a material slot whose texture or material file is missing is a warning. The scene
+// side (a LevelGeometry whose document is missing) is validate.cpp's.
+void check_level_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
+                           std::vector<ValidationIssue>& warnings);
 // project.validate: every *.rewrite.json anywhere in the project (same folders as the timelines): a document that does not parse is an error
 // (file, JSON pointer, fix); the parser's warnings and the rules that can never match are warnings. The names of the Tilemaps' rules.values
 // in scenes and prefabs, except the names a document defines in its own "values" (`projectValues`, `projectNumbers`) count as known names: tilemap.rewrite takes them from the Tilemap it runs on.

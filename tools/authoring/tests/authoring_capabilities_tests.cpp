@@ -164,6 +164,14 @@ TEST_CASE("capabilities: the vfx and mesh tools are what they were when the runt
     // The voxel document commands are declared for a dry run (read + state); a real edit asks for writeProject itself (voxel_commands_tests.cpp).
     for (const char* n : {"voxel.create", "voxel.set", "voxel.from_model", "voxel.restore"})
         CHECK_MESSAGE(capability_sets::game_player().has_all(caps(n)), n);
+    // The level document commands: level.info reads (inside a game's capabilities), every edit writes a project file.
+    CHECK(capability_sets::game_player().has_all(caps("level.info")));
+    for (const char* n : {"level.create", "level.add_brush", "level.set_brush", "level.remove_brush", "level.move",
+                          "level.group", "level.set_material", "level.set_materials", "level.clip", "level.hollow",
+                          "level.mirror", "level.array", "level.restore"}) {
+        CHECK_MESSAGE(caps(n).has(Capability::WriteProject), n);
+        CHECK_FALSE_MESSAGE(capability_sets::game_player().has_all(caps(n)), n);
+    }
     e.shutdown();
 }
 

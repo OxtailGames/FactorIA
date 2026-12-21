@@ -144,7 +144,7 @@ std::string material_kind_of_file(const std::string& dir, const std::string& rel
 }
 
 void check_asset_value(Ctx& c, const std::string& file, const std::string& pointer, const FieldInfo& f,
-                       const Json& value) {
+                       const Json& value, const std::string& typeName = std::string()) {
     if (!value.is_string()) return;
     std::string path = value.get<std::string>();
     if (path.empty()) return;
@@ -273,37 +273,45 @@ void check_asset_value(Ctx& c, const std::string& file, const std::string& point
             return;
         }
     }
-    // VoxelVolume.document names a *.voxel.json of the project (the only "any" field called document).
-    if (f.assetType == "any" && f.name == "document" &&
-        (!ends_with(to_lower(path), ".voxel.json") || !stdfs::exists(stdfs::path(c.dir) / path))) {
-        std::vector<std::string> docs;
-        std::error_code vec;
-        for (stdfs::recursive_directory_iterator it(c.dir, stdfs::directory_options::skip_permission_denied, vec), end;
-             !vec && it != end && docs.size() < 500; it.increment(vec)) {
-            const std::string name = it->path().filename().string();
-            if (it->is_directory(vec) &&
-                ((it.depth() == 0 && name == "build") || name == "node_modules" || starts_with(name, "."))) {
-                it.disable_recursion_pending();
-                continue;
+    // VoxelVolume.document names a *.voxel.json and LevelGeometry.document a *.level.json of the project (the only "any" fields
+    // called document).
+    if (f.assetType == "any" && f.name == "document") {
+        const bool level = typeName == "LevelGeometry";
+        const std::string suffix = level ? ".level.json" : ".voxel.json";
+        const std::string what = level ? "level document" : "voxel document";
+        if (!ends_with(to_lower(path), suffix) || !stdfs::exists(stdfs::path(c.dir) / path)) {
+            std::vector<std::string> docs;
+            std::error_code vec;
+            for (stdfs::recursive_directory_iterator it(c.dir, stdfs::directory_options::skip_permission_denied, vec),
+                 end;
+                 !vec && it != end && docs.size() < 500; it.increment(vec)) {
+                const std::string name = it->path().filename().string();
+                if (it->is_directory(vec) &&
+                    ((it.depth() == 0 && name == "build") || name == "node_modules" || starts_with(name, "."))) {
+                    it.disable_recursion_pending();
+                    continue;
+                }
+                if (it->is_regular_file(vec) && ends_with(to_lower(name), suffix))
+                    docs.push_back(stdfs::relative(it->path(), c.dir, vec).generic_string());
             }
-            if (it->is_regular_file(vec) && ends_with(to_lower(name), ".voxel.json"))
-                docs.push_back(stdfs::relative(it->path(), c.dir, vec).generic_string());
+            std::sort(docs.begin(), docs.end());
+            const std::string m = closest_match(path, docs);
+            c.error(file, pointer,
+                    !ends_with(to_lower(path), suffix)
+                        ? "'" + path + "' is not a " + what + ": its name does not end in " + suffix + "."
+                        : "The " + what + " '" + path + "' does not exist.",
+                    (m.empty() ? std::string() : "Did you mean '" + m + "'? ") +
+                        (docs.empty()
+                             ? "The project has no *" + suffix + " yet: make one with " +
+                                   (level ? "level.create (docs/modeling/MODELING_LEVELS.md)."
+                                          : "voxel.create (docs/modeling/MODELING_VOXELS.md).")
+                             : "The project's are " +
+                                   join(std::vector<std::string>(docs.begin(),
+                                                                 docs.begin() + std::min<std::size_t>(docs.size(), 6)),
+                                        ", ") +
+                                   (docs.size() > 6 ? ", ..." : "") + "."));
+            return;
         }
-        std::sort(docs.begin(), docs.end());
-        const std::string m = closest_match(path, docs);
-        c.error(file, pointer,
-                !ends_with(to_lower(path), ".voxel.json")
-                    ? "'" + path + "' is not a voxel document: its name does not end in .voxel.json."
-                    : "The voxel document '" + path + "' does not exist.",
-                (m.empty() ? std::string() : "Did you mean '" + m + "'? ") +
-                    (docs.empty() ? "The project has no *.voxel.json yet: make one with voxel.create "
-                                    "(docs/modeling/MODELING_VOXELS.md)."
-                                  : "The project's are " +
-                                        join(std::vector<std::string>(
-                                                 docs.begin(), docs.begin() + std::min<std::size_t>(docs.size(), 6)),
-                                             ", ") +
-                                        (docs.size() > 6 ? ", ..." : "") + "."));
-        return;
     }
     if (!stdfs::exists(stdfs::path(c.dir) / path)) {
         // Suggest a similar file in the same folder.
@@ -508,7 +516,7 @@ void check_component_assets(Ctx& c, const std::string& file, const std::string& 
                                                                                         : std::string());
     tooling_detail::for_each_component_asset(typeName, fields, pointer,
                                              [&](const std::string& ptr, const FieldInfo& f, const Json& value) {
-                                                 check_asset_value(c, file, ptr, f, value);
+                                                 check_asset_value(c, file, ptr, f, value, typeName);
                                              });
 }
 
@@ -1796,6 +1804,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
     assets_detail::check_vfx_documents(c.dir, c.report.errors, c.report.warnings, c.vfxEffects);
     assets_detail::check_timeline_documents(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_voxel_documents(c.dir, c.report.errors, c.report.warnings);
+    assets_detail::check_level_documents(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_daycycle_documents(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_weather_documents(c.dir, c.report.errors, c.report.warnings);
     assets_detail::check_face_documents(c.dir, c.report.errors, c.report.warnings);

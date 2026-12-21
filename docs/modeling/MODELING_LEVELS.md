@@ -7,13 +7,11 @@ document in 3D. The format is `factoria.level/1`; its schema is `schemas/level.s
 window or another program, and the same document is the same text on every machine.
 
 > Status: this page describes the format, which is complete. In this version the document is read, checked and written
-> (`fa/scene/level_doc.h`), the names of the faces are fixed, and the component exists. **Coming in this version** (not built
-> yet): the brush kernel that makes the meshes (`brush_mesh`, `level_fold`, `level_world_uv` of `fa/scene/level_brush.h`), the
-> cells that are built, drawn, collided and occluded by `LevelGeometry`, the `level.*` commands (`level.create`, `level.info`,
-> `level.add_brush`, `level.set_brush`, `level.remove_brush`, `level.move`, `level.group`, `level.set_material`,
-> `level.set_materials`, `level.clip`, `level.hollow`, `level.mirror`, `level.array`, `level.restore`, then `level.bake`,
-> `level.roles`, `level.texture`, `level.to_model`, `level.kit_fit`, `level.check`) and the editor's Level tools. Until
-> then a `LevelGeometry` keeps its fields and draws nothing.
+> (`fa/scene/level_doc.h`), the names of the faces are fixed, the component exists and the `level.*` commands edit the file
+> (see "Editing a level"). **Coming in this version** (not built yet): the brush kernel that makes the meshes (`brush_mesh`,
+> `level_fold`, `level_world_uv` of `fa/scene/level_brush.h`), the cells that are built, drawn, collided and occluded by
+> `LevelGeometry`, then `level.bake`, `level.roles`, `level.texture`, `level.to_model`, `level.kit_fit`, `level.check` and the
+> editor's Level tools. Until then a `LevelGeometry` keeps its fields and draws nothing.
 
 ## The document
 
@@ -89,6 +87,57 @@ A polygon's outline must be a SIMPLE polygon: no edge crosses or touches another
 least 1 cm2), and it runs COUNTER-CLOCKWISE seen from above (looking down +Y with +X to the right and +Z towards the bottom of the
 picture): `[[0, 0], [0, 3], [4, 3], [4, 0]]` is a 4 x 3 rectangle. A clockwise outline is refused with a hint to reverse it (the
 order is never changed for you, because `side<i>` names the i-th edge). A concave outline is fine.
+
+## Editing a level
+
+Every edit is a command on the file (`factoria call level.add_brush '{...}'`, or the MCP tool of the same name). All of them take
+`path` (the `*.level.json`, project-relative) and share these rules:
+
+- The result is `{path, changed, written, dryRun, restore, ...}`. `restore` is a `{command, args}` call of `level.restore` that puts
+  the file back byte for byte, one undo step per command (`null` on `dryRun` or when nothing changed).
+- `dryRun: true` does everything but write: the result and every error are the same, the file is not touched.
+- An edit that would make the document invalid changes nothing. The error names the JSON pointer of what is wrong
+  (`/size/1: ...` for a brush's argument, `/brushes/3/size/1: ...` for a rule of the document), says how to fix it and lists the
+  valid names (`did you mean`).
+- A file that does not parse is never overwritten by an edit: fix it, or bring a copy back with `level.restore {text}`.
+- Numbers are kept to 4 decimals. The file is written through a temporary file and a rename.
+- `ids` and `group` choose brushes (`ids` a list of brush ids, `group` the id of a group, with its child groups); both can be given.
+
+| Command | What it does |
+| --- | --- |
+| `level.create {path, cellSize?, gridSize?, texelsPerMetre?, guides?, overwrite?}` | A new empty level (the `default` slot only). Refuses to replace a file unless `overwrite`. |
+| `level.info {path}` | Read only: counts, bounds, the columns (`cells`) that hold the level, brushes (the first 200), slots with their use counts, groups, and the document's `issues`. |
+| `level.add_brush {path, id?, kind?, mode?, position?, rotation?, size?, flip?, params?, corners?, clips?, material?, faceMaterials?, group?, tags?, name?, index?}` | Adds a brush. Without `kind` it is a `box`, without `size` 1 m. `id` defaults to the next free `b<n>`; `index` is the place in the build order (default the end). |
+| `level.set_brush {path, id, <the same fields>, newId?}` | Replaces each field you pass; `null` puts it back to its default (`group: null` takes the brush out of its group). `newId` renames it. |
+| `level.remove_brush {path, ids?, group?}` | Removes the brushes; the others keep their order. |
+| `level.move {path, ids?, group?, translate?, rotate?, scale?, pivot?}` | Moves, turns and scales the brushes as one body: scale and turn around `pivot` (default the origin), then `translate`. `rotate` is `[pitch, yaw, roll]` degrees added to each brush's rotation. A `scale` that differs per axis needs axis-aligned brushes (turned by multiples of 90 degrees around Y): otherwise a box would shear, and the error says so. |
+| `level.group {path, group, ids?, name?, parent?, visible?, locked?, ungroup?}` | Makes a group (if it does not exist) and puts `ids` in it, or sets its fields; `ungroup` dissolves it, its brushes and child groups move up to its parent. |
+| `level.set_material {path, ids, slot, faces?}` | Sets the brush's `material` (and clears its `faceMaterials`), or, with `faces` (keys or the wildcards of "Faces"), only those faces; an empty `slot` removes their entries. |
+| `level.set_materials {path, materials?, rename?, replaceWith?}` | `materials` is `{slot: fields}`: change, add (at most 64) or, with `null`, remove a slot (`replaceWith` names the slot its faces move to; `default` cannot go). `rename` is `{old: new}` and the brushes follow. |
+| `level.clip {path, id, normal, offset? or point?, keep?}` | Cuts a brush with a world-space plane `dot(normal, p) = offset`; `keep` is `below` (default), `above` or `both` (two brushes). |
+| `level.hollow {path, id, thickness?, open?}` | Makes a room out of a `box` or `cylinder`. |
+| `level.mirror {path, ids?, group?, axis, at?, keepOriginal?}` | Mirrors across the plane perpendicular to `axis` at coordinate `at` (default 0); copies by default. |
+| `level.array {path, ids?, group?, count, translate?, rotate?, scale?, pivot?, intoGroup?}` | Adds `count` (1 to 256) copies, each one more step than the last. |
+| `level.restore {path, doc? or text?}` | Writes the whole document (`doc`, `null` deletes the file) or the raw text of the file. Returns its own `restore`. |
+
+### What the geometry commands choose
+
+- **Clip.** The cut is a plane stored on the brush (`clips`, at most 8; the face it makes is `clip<i>`), so it is exact for every
+  kind and never converts the brush: the plane is turned into the brush's local frame and kept as `normal` and `offset`. `both`
+  keeps the original with the plane and adds a copy with the plane turned round. A plane that misses the brush or leaves nothing of it
+  is an error.
+- **Hollow.** One new `subtract` brush is inserted right after the brush: the same kind, rotation and group, inset by `thickness` on
+  every side (a side listed in `open` is not inset, so it has no wall). It cuts everything before it in the list, so the room is also
+  cut out of the earlier brushes under it. The wall is not a set of boxes, so the document keeps one brush for the room and one
+  for the shell, and removing the subtract brush gives the solid back. Only a plain `box` or `cylinder` (no `clips`, no moved
+  `corners`): other kinds are an error that says to subtract a brush by hand. `open` takes `+y`, `-y` and, for a box, `+x -x +z -z`.
+- **Mirror.** The position and rotation are mirrored across the plane and the brush's `flip` toggled along `axis`, so the faces keep
+  their names and their materials. Without `keepOriginal` the brushes are replaced in place; with it the mirrored copies are added at
+  the end of the list with new ids.
+- **Array.** Copy `k` of a brush is the brush moved by `k * translate`, turned by `k * rotate` around `pivot` and scaled by
+  `scale^k`; the turn is a single axis. The copies are added at the end of the list (in order, copies of every selected brush for
+  step 1, then step 2...), with new ids; `intoGroup` puts them in a group. A level may not pass 8192 brushes.
+- **Move.** Groups only select brushes; moving a group moves every brush in it and in its child groups, in list order.
 
 ## Faces
 
