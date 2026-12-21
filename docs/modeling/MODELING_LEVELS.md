@@ -178,6 +178,48 @@ does not make it swim. Per face the dominant axis of the normal picks the plane,
 scale.v)`, `c = cos(rotation)` and `s = sin(rotation)` the coordinates are `u = (c*a - s*b + offset.u) / k.u` and
 `v = (s*a + c*b + offset.v) / k.v`. Example: `metresPerTile` 2, offset `[1, 0]`: the point x = 3 of a `+Z` face has u = 2.
 
+## Surface roles (`level.roles`)
+
+`level.roles {path, brushes?, slopeLimitDeg?, stepMaxHeight?}` reads a level and says what every surface is for, without writing
+anything. It is the analysis that `level.texture` and `level.kit_fit` build on (`fa/scene/level_roles.h`: `level_surface_roles`,
+`level_face_roles`), so run it to see what they will see. The level is folded in memory with a face id on every triangle, then:
+
+| Role | What it is |
+| --- | --- |
+| `floor` | Faces up and is walkable: the slope is at most `slopeLimitDeg` (default 45, the `CharacterController3D` default). A ramp up to 45 degrees is a floor; a steeper wedge is a wall. |
+| `ceiling` | Faces down at least as much. |
+| `wall` | Anything steeper, including the sides of a doorway. |
+| `riser`, `tread` | A wall up to `stepMaxHeight` (0.5 m) high whose bottom edge meets a floor and whose top edge meets a floor is a riser; the floor at its top is a tread. The faces `riser<i>` and `tread<i>` of a stairs brush are risers and treads. |
+| `ground` | A floor with nothing of the level above its middle: the outside. |
+| `trim` | Every surface of a brush tagged `trim`. |
+
+A SURFACE is one connected, flat piece of one brush face (a wall face with a door cut out of it is one surface): `brush` + `face`
+address it in `faceMaterials`. A face that is not in the built level (inside another brush, or cut away) has the role `hidden` and
+area 0: there is nothing to texture. A wall SPAN is a straight run of wall (coplanar wall pieces of several brushes are one) with
+its `length`, `height`, facing and `openings`: a `door` is a notch that starts at the floor, a `window` a closed hole, each with its
+rectangle in the span's frame (`u` along the wall to the right seen from the front, from `origin`). A doorway that reaches the
+ceiling splits the wall into two spans instead of making an opening. `regions` list the floors, ceilings, treads and ground, and
+`corners` the inner and outer vertical corners between spans. Each surface also has `heightAboveFloor` and `nearOpening`.
+
+**One texel density.** The level has ONE density in texels per metre: `texelsPerMetre` of the document when it sets one, else the
+project's style-guide value (the `texelsPerMetre` argument; the command cannot read the style guide itself), else 128. A slot with a
+texture needs `texture width / (metresPerTile * scale.u)` equal to it (and the same for v); `densityIssues` lists the slots that are more
+than 10 % off, with the `scale` or `metresPerTile` that fixes each. Slots without an image are skipped.
+
+**Trims.** `trims` is a list of placements, not geometry: `skirting` along the joint of a wall and a floor (split where a door
+interrupts it), `crown` along a wall and a ceiling, `outerCorner` on each outer vertical corner of the walls, and `openingFrame`
+along the edges of each opening: the two jambs and the lintel of a door, the two jambs, the sill AND the lintel of a window
+(each side is one straight strip, whatever triangle the outline starts at). Each carries start, end, length and facing, and the frame
+strips the span and opening they belong to. The sides of an opening (jamb, sill, lintel: spans with `reveal` true) get only the
+frame strips: no skirting at the foot of a jamb, no crown under a lintel, and no `corners` or `outerCorner` where the frame already runs.
+The document gets no trim brushes: a trim is derived from the brushes every time, so re-texturing a level never piles strips up in
+the file. `level.texture` turns the list into trim geometry or Decal entities on the built level.
+
+**Heights and cover.** `yMin` and `yMax` of an opening are metres above the span's `origin.y` (its lowest point), `uMin` and `uMax`
+along from `origin`: a door that starts at the floor has `yMin` 0. A floor is `ground` when nothing that faces down (a ceiling, or the
+underside of a roof steeper than the slope limit) is over its middle, so a greybox room with no ceiling brush is textured as outdoors:
+add a ceiling (or a roof) if it should count as inside.
+
 ## Limits and errors
 
 | What | Limit |
