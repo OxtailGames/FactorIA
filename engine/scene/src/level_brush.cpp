@@ -555,7 +555,49 @@ bool bounds_touch(const FoldIsland& a, const FoldIsland& b) {
            b.lo.y <= a.hi.y + kFoldMargin && a.lo.z <= b.hi.z + kFoldMargin && b.lo.z <= a.hi.z + kFoldMargin;
 }
 
-// Splits a mesh into the pieces that share no (welded) vertex, in the order of their first triangle.
+// The signed volume of a closed shell (positive for an outer shell, negative for the surface of a cavity), measured from the
+// shell's first vertex so a level far from the origin keeps its precision.
+double shell_volume(const ModelMesh& m) {
+    if (m.positions.empty()) return 0;
+    const Vec3 o = m.positions[0];
+    double volume = 0;
+    for (std::size_t t = 0; t < m.triangle_count(); ++t) {
+        const Vec3 a = m.positions[m.indices[t * 3]] - o, b = m.positions[m.indices[t * 3 + 1]] - o,
+                   c = m.positions[m.indices[t * 3 + 2]] - o;
+        volume += double(dot(a, cross(b, c))) / 6.0;
+    }
+    return volume;
+}
+
+// The winding number of a closed shell around a point: about 1 inside an outer shell, about 0 outside (the sum of the solid
+// angles of its triangles over 4 pi; it has no ray to graze an edge, and it does not depend on the order of the triangles).
+double shell_winding(const ModelMesh& m, Vec3 q) {
+    constexpr double kPi = 3.14159265358979323846;
+    double sum = 0;
+    for (std::size_t t = 0; t < m.triangle_count(); ++t) {
+        double v[3][3];
+        double len[3];
+        for (int k = 0; k < 3; ++k) {
+            const Vec3 p = m.positions[m.indices[t * 3 + std::size_t(k)]];
+            v[k][0] = double(p.x) - double(q.x);
+            v[k][1] = double(p.y) - double(q.y);
+            v[k][2] = double(p.z) - double(q.z);
+            len[k] = std::sqrt(v[k][0] * v[k][0] + v[k][1] * v[k][1] + v[k][2] * v[k][2]);
+        }
+        auto dot3 = [](const double* a, const double* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+        const double det = v[0][0] * (v[1][1] * v[2][2] - v[1][2] * v[2][1]) -
+                           v[0][1] * (v[1][0] * v[2][2] - v[1][2] * v[2][0]) +
+                           v[0][2] * (v[1][0] * v[2][1] - v[1][1] * v[2][0]);
+        const double den = len[0] * len[1] * len[2] + dot3(v[0], v[1]) * len[2] + dot3(v[1], v[2]) * len[0] +
+                           dot3(v[2], v[0]) * len[1];
+        sum += 2.0 * std::atan2(det, den);
+    }
+    return sum / (4.0 * kPi);
+}
+
+// Splits a mesh into the solids that share no (welded) vertex, in the order of their first triangle. A shell that turns its faces
+// inwards is the wall of a closed cavity: it goes with the smallest outer shell that contains it, so an island is an outer shell
+// plus the cavities inside it (a sealed hollow room is legal geometry) and its volume stays positive.
 void split_islands(ModelMesh&& mesh, std::vector<FoldIsland>& out) {
     if (mesh.empty()) return;
     std::vector<std::uint32_t> welded;
@@ -601,7 +643,47 @@ void split_islands(ModelMesh&& mesh, std::vector<FoldIsland>& out) {
         }
         piece.triParts.push_back(t < mesh.triParts.size() ? mesh.triParts[t] : 0);
     }
-    for (ModelMesh& piece : pieces) out.push_back(make_island(std::move(piece)));
+    std::vector<double> volume(pieces.size());
+    bool anyCavity = false;
+    for (std::size_t k = 0; k < pieces.size(); ++k) {
+        volume[k] = shell_volume(pieces[k]);
+        anyCavity = anyCavity || volume[k] < 0;
+    }
+    if (!anyCavity) {
+        for (ModelMesh& piece : pieces) out.push_back(make_island(std::move(piece)));
+        return;
+    }
+    std::vector<Vec3> lo(pieces.size()), hi(pieces.size());
+    for (std::size_t k = 0; k < pieces.size(); ++k) pieces[k].bounds(lo[k], hi[k]);
+    // owner[c] = the smallest outer shell that contains the cavity shell c (none: it stays alone, and the boolean reports it)
+    std::vector<std::size_t> owner(pieces.size(), SIZE_MAX);
+    for (std::size_t c = 0; c < pieces.size(); ++c) {
+        if (!(volume[c] < 0)) continue;
+        for (std::size_t p = 0; p < pieces.size(); ++p) {
+            if (!(volume[p] > 0) || (owner[c] != SIZE_MAX && !(volume[p] < volume[owner[c]]))) continue;
+            if (lo[c].x < lo[p].x - kFoldMargin || lo[c].y < lo[p].y - kFoldMargin || lo[c].z < lo[p].z - kFoldMargin ||
+                hi[c].x > hi[p].x + kFoldMargin || hi[c].y > hi[p].y + kFoldMargin || hi[c].z > hi[p].z + kFoldMargin)
+                continue;
+            // a vertex of the cavity inside the shell (a second and third vertex when the first sits on its surface)
+            bool inside = false;
+            const std::size_t probes = std::min<std::size_t>(3, pieces[c].positions.size());
+            for (std::size_t q = 0; q < probes; ++q) {
+                const double w =
+                    std::fabs(shell_winding(pieces[p], pieces[c].positions[q * (pieces[c].positions.size() / probes)]));
+                if (w > 0.75 || w < 0.25) {
+                    inside = w > 0.75;
+                    break;
+                }
+            }
+            if (inside) owner[c] = p;
+        }
+    }
+    for (std::size_t k = 0; k < pieces.size(); ++k) {
+        if (owner[k] != SIZE_MAX) continue;  // joined to its outer shell below
+        for (std::size_t c = 0; c < pieces.size(); ++c)
+            if (owner[c] == k) pieces[k].append(pieces[c]);
+        out.push_back(make_island(std::move(pieces[k])));
+    }
 }
 
 Error fold_error(const std::string& where, const std::string& what, const Error& e) {
