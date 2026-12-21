@@ -2170,7 +2170,9 @@ void Editor::build_ui() {
             if (ImGui::IsKeyPressed(ImGuiKey_V, false)) entity_paste();
         }
         if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) {
-            if (play_ == PlayState::Edit)
+            if (play_ == PlayState::Edit && io.KeyShift)
+                play_from_viewport_centre();  // Shift+F5: Play with the player at the surface in the middle of the viewport
+            else if (play_ == PlayState::Edit)
                 play();
             else
                 stop();

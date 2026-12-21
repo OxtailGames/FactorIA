@@ -334,6 +334,7 @@ void Editor::draw_viewport() {
     vpImageSize_ = sz;
     const bool hovered = ImGui::IsItemHovered();
     vpHovered_ = hovered;
+    viewport_context_menu(*r, imgMin, sz, hovered);
     {
         const ImVec2 m = ImGui::GetIO().MousePos;
         viewport_accept_drop(*r, Vec2{(m.x - imgMin.x) / sz.x * tw, (m.y - imgMin.y) / sz.y * th});
@@ -660,6 +661,7 @@ void Editor::draw_viewport() {
     foliage_tool_draw(dl, *r, imgMin, sz);
     voxel_tool_draw(dl, *r, imgMin, sz);
     level_tool_draw(dl, *r, imgMin, sz);
+    level_guides_draw(dl, *r, imgMin, sz, hovered);
     tilemap_tool_draw(dl, *r, imgMin, sz);
     spline_tool_draw(dl, *r, imgMin, sz);
     gizmo_draw(dl);

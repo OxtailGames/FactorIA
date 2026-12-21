@@ -85,8 +85,8 @@ changes, and a file under 256 KB is read again and compared on every check (a re
 "press Reload" under the path and is read again by itself. While the game plays the buttons are off. From the top:
 
 - **Grid and guides**: the grid size in metres (0.001 to 100; saved in the document, one Undo step) is the step the Level tool
-  snaps to (Ctrl held turns snapping off, or on if the **Snap to the grid** checkbox is off). The four guide switches (character capsule, step height, jump arc, reach) only keep your choice: the viewport does not
-  draw the guides yet.
+  snaps to (Ctrl held turns snapping off, or on if the **Snap to the grid** checkbox is off). **Character guides** below it are
+  described in their own section further down.
 - **Brushes**: **Add brush** adds a brush of the chosen kind and operation (add or subtract) at the origin, **Delete** removes the
   selected ones (`level.remove_brush`). The table lists each brush's name and id, kind, operation, group, a **Lock** checkbox
   (`level.set_brush`) and whether its group is hidden. A click selects the brush and every brush of its group, Alt+click only the
@@ -137,7 +137,35 @@ Limits to know:
   whole document, so hiding is a rule of the tool, not of the picture.
 - The tool works in the document's own space. It uses the world matrix of the `LevelGeometry` entity, so a moved or turned entity is
   fine, but a scaled entity is not accounted for (the grid and the drags are in the document's metres, not the scaled ones).
-- The tool does not draw the guides of the grid panel (the capsule, the jump arc), as above.
+- The guides of the grid panel are drawn by the viewport too: see Character guides.
 
 The model behind it (picking, work planes, drag edits, the clip plane, the outline) is `tools/editor/src/level_model.h`, unit tested
 without a window; the autotest sections L1 and L2 drive the panel and the tool in the real editor.
+
+## Character guides, Check and Play from here
+
+The **Grid and guides** header of the Level panel holds six numbers of the character the level is made for: height, radius, step
+height, slope limit, jump height and reach. A number the document sets (`guides` in the file) wins; one it leaves out comes from the
+`CharacterController3D` of the entity the `LevelGeometry` names in `guideEntity`, then from the first `CharacterController3D` of the
+scene (scaled by its Transform), then from the defaults; each row says which. Editing a number writes the document (one Undo step, a
+`level.restore`) and **Clear** on a row, or **Clear guides**, takes it out again. The viewport draws, only while the mouse is over a
+surface of the level (or of a mesh entity or a `Terrain3D`) and no drag of the Level tool is running: the **capsule** at the point (green
+where the body fits, red where a ceiling is lower than its height), the **step** height, the **jump** arc from the nearest floor edge
+(green when a floor lies under where it lands), the **reach** ring and the **slope** of the surface (an arrow and the angle, green where
+the character can walk it). The casts go through the built cells, so a ceiling cut by a Subtract brush is right.
+
+**Check level** runs `level_check` (leaks, slivers, reach) on its own thread over a copy of the document, so the editor does not wait. It
+measures with the body the panel shows, which is not always what the bare `level.check` command uses: the command takes the document's
+`guides` and then the defaults, and does not look at the scene's character. The result lists each finding with its severity, message and
+hint, and says "out of date" once the document changes. **Focus** on a finding selects its brushes and marks the place in the viewport (a
+box, a circle, or an arrow at the edge when it is off screen, with the coordinates in a note under the list). The editor has no free
+camera, so Focus cannot move the view; **Show in the viewport** turns the marks off.
+
+**Play from here**: right click a surface in the viewport (a click, not a drag) and choose **Play from here**, or press **Shift+F5**
+(Play > Play from here) to use the middle of the viewport. It needs a player: the `guideEntity` of the level, else the first
+`CharacterController3D`, else the first entity tagged `Player`. The editor starts Play, puts that entity's feet on the point, turns it
+to look the way the mouse ray ran (away from the camera), clears its velocity, and Stop gives the edit scene back. Without a player it says what to add and does not
+start.
+
+Autotest section L5 drives the body, the capsule cast, Check, Focus, the stale mark and Play from here in the real editor; the maths is
+`tools/editor/src/level_guides.h` and `surface_pick.h`, unit tested without a window.
