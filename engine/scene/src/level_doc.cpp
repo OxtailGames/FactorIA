@@ -772,6 +772,18 @@ std::vector<LevelIssue> level_doc_issues(const LevelDoc& doc, std::size_t maxIss
         c.range("/guides/jumpHeight", "\"jumpHeight\"", doc.guides->jumpHeight, 0, 20,
                 "Metres the character can jump up.");
         c.range("/guides/reach", "\"reach\"", doc.guides->reach, 0, 100, "Metres the character can jump across.");
+        if (doc.guides->height)
+            c.range("/guides/height", "\"height\"", *doc.guides->height, 0.01, 100,
+                    "Metres the character is tall (1.8).");
+        if (doc.guides->radius)
+            c.range("/guides/radius", "\"radius\"", *doc.guides->radius, 0.01, 50,
+                    "Metres of the capsule's radius (0.4).");
+        if (doc.guides->stepHeight)
+            c.range("/guides/stepHeight", "\"stepHeight\"", *doc.guides->stepHeight, 0.01, 50,
+                    "Metres of the highest step the character walks up (0.3).");
+        if (doc.guides->slopeLimit)
+            c.range("/guides/slopeLimit", "\"slopeLimit\"", *doc.guides->slopeLimit, 0.1, 89,
+                    "Degrees of the steepest slope the character walks up (45).");
     }
     if (!doc.texturing.is_null() && !doc.texturing.is_object())
         c.add("/texturing", "\"texturing\" must be an object",
@@ -1155,7 +1167,8 @@ Result<LevelDoc> parse_level_doc(const Json& json, std::string_view file) {
         if (!g.is_object())
             return doc_error(file, "/guides", "\"guides\" must be an object {\"jumpHeight\": 1.2, \"reach\": 4}",
                              "Leave it out for the editor's defaults.");
-        static const std::vector<std::string> gk = {"jumpHeight", "reach"};
+        static const std::vector<std::string> gk = {"jumpHeight", "reach",      "height",
+                                                    "radius",     "stepHeight", "slopeLimit"};
         if (auto r = check_keys(g, "/guides", gk, file, "\"guides\""); !r) return r.error();
         LevelGuides guides;
         if (g.contains("jumpHeight"))
@@ -1163,6 +1176,17 @@ Result<LevelDoc> parse_level_doc(const Json& json, std::string_view file) {
                 return r.error();
         if (g.contains("reach"))
             if (auto r = read_num(g["reach"], "/guides/reach", file, "\"reach\"", guides.reach); !r) return r.error();
+        const std::pair<const char*, std::optional<float>*> optional[] = {{"height", &guides.height},
+                                                                          {"radius", &guides.radius},
+                                                                          {"stepHeight", &guides.stepHeight},
+                                                                          {"slopeLimit", &guides.slopeLimit}};
+        for (const auto& [key, field] : optional) {
+            if (!g.contains(key)) continue;
+            float v = 0;
+            const std::string quoted = std::string("\"") + key + "\"";
+            if (auto r = read_num(g[key], std::string("/guides/") + key, file, quoted.c_str(), v); !r) return r.error();
+            *field = v;
+        }
         doc.guides = guides;
     }
     for (const char* key : {"texturing", "kit"}) {
@@ -1273,8 +1297,14 @@ Json level_doc_to_json(const LevelDoc& doc) {
         brushes.push_back(std::move(o));
     }
     out["brushes"] = std::move(brushes);
-    if (doc.guides)
-        out["guides"] = Json{{"jumpHeight", num(doc.guides->jumpHeight)}, {"reach", num(doc.guides->reach)}};
+    if (doc.guides) {
+        Json g = Json{{"jumpHeight", num(doc.guides->jumpHeight)}, {"reach", num(doc.guides->reach)}};
+        if (doc.guides->height) g["height"] = num(*doc.guides->height);
+        if (doc.guides->radius) g["radius"] = num(*doc.guides->radius);
+        if (doc.guides->stepHeight) g["stepHeight"] = num(*doc.guides->stepHeight);
+        if (doc.guides->slopeLimit) g["slopeLimit"] = num(*doc.guides->slopeLimit);
+        out["guides"] = std::move(g);
+    }
     if (doc.texturing.is_object()) out["texturing"] = doc.texturing;
     if (doc.kit.is_object()) out["kit"] = doc.kit;
     return out;
@@ -1533,14 +1563,19 @@ Json level_schema() {
                       {"description", "Labels like \"room\" or \"door\" that level.check and level.kit_fit read."}};
     brush["properties"] = std::move(bp);
     defs["brush"] = std::move(brush);
-    defs["guides"] =
-        Json{{"type", "object"},
-             {"additionalProperties", false},
-             {"description", "What the character can do: the editor draws it and level.check fits the level to it. "
-                             "Absent = the editor's defaults (1.2 and 4)."},
-             {"properties",
-              Json{{"jumpHeight", number("Metres: the highest ledge the character can jump onto, 0..20.", 0, 20)},
-                   {"reach", number("Metres: the widest gap the character can jump across, 0..100.", 0, 100)}}}};
+    defs["guides"] = Json{
+        {"type", "object"},
+        {"additionalProperties", false},
+        {"description", "What the character can do: the editor draws it and level.check fits the level to it. "
+                        "Absent = the editor's defaults (jump 1.2, reach 4; body height 1.8, radius 0.4, step 0.3, "
+                        "slope 45)."},
+        {"properties",
+         Json{{"jumpHeight", number("Metres: the highest ledge the character can jump onto, 0..20.", 0, 20)},
+              {"reach", number("Metres: the widest gap the character can jump across, 0..100.", 0, 100)},
+              {"height", number("Metres: how tall the character is, 0.01..100; absent = 1.8.", 0.01, 100)},
+              {"radius", number("Metres: the capsule's radius, 0.01..50; absent = 0.4.", 0.01, 50)},
+              {"stepHeight", number("Metres: the highest step it walks up, 0.01..50; absent = 0.3.", 0.01, 50)},
+              {"slopeLimit", number("Degrees: the steepest slope it walks up, 0.1..89; absent = 45.", 0.1, 89)}}}};
     s["$defs"] = std::move(defs);
     return s;
 }
