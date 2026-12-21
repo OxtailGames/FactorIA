@@ -8,6 +8,7 @@
 #include "fa/tooling/ci_workflow.h"
 #include "fa/tooling/crypto_sign.h"
 #include "fa/tooling/ios_sim.h"
+#include "fa/tooling/level_texture.h"
 #include "fa/tooling/material_graph.h"
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/menu_kit.h"
@@ -45,6 +46,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_ui_lint_commands(registry, projectDir);
     register_shader_commands(registry, projectDir);
     register_material_graph_commands(registry, projectDir);
+    register_level_texture_commands(registry, projectDir);
     register_translation_commands(registry, projectDir);
     register_export_commands(registry, projectDir);
     register_project_keys_commands(registry, projectDir);
