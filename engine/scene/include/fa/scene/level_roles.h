@@ -28,7 +28,8 @@
 // when the run starts and ends on a joint (it is a notch from the floor up) and a window when it is a closed hole; a run that turns
 // counter-clockwise is the span's own free edge (its top, its end). Trim strips are then data: skirting along the floor joints of a
 // wall, crown along its ceiling joints, a corner strip on each outer vertical corner, and a frame strip along each side of an
-// opening. A strip is NOT brush geometry in the document: it is a derived placement list. `level.texture` makes geometry or Decal
+// opening (a window also gets a sill strip). The walls that bound an opening (its jambs, sill and lintel: `reveal` spans) get no
+// skirting, crown or corner strips and no `corners`: the frame strips already run along their edges. A strip is NOT brush geometry in the document: it is a derived placement list. `level.texture` makes geometry or Decal
 // entities from it, so a trim never edits `brushes` and a level can be re-textured without trims piling up in the file.
 #pragma once
 
@@ -46,9 +47,9 @@
 
 namespace fa {
 
-inline constexpr float kLevelRoleSlopeLimitDeg = 45.0f;  // matches CharacterController3D::slopeLimit's default
-inline constexpr float kLevelRoleStepMaxHeight = 0.5f;   // metres: the tallest riser
-inline constexpr float kLevelRoleMinEdgeLength = 0.05f;  // metres: edges shorter than this are not adjacency
+inline constexpr float kLevelRoleSlopeLimitDeg = 45.0f;        // matches CharacterController3D::slopeLimit's default
+inline constexpr float kLevelRoleStepMaxHeight = 0.5f;         // metres: the tallest riser
+inline constexpr float kLevelRoleMinEdgeLength = 0.05f;        // metres: edges shorter than this are not adjacency
 inline constexpr std::size_t kLevelRoleMaxTriangles = 300000;  // the analysed mesh (a teaching error above it)
 inline constexpr const char* kLevelTrimTag = "trim";           // a brush with this tag has the role "trim"
 inline constexpr float kLevelDensityTolerance = 0.1f;          // a slot within 10 % of the wanted texel density is fine
@@ -87,7 +88,7 @@ struct LevelSurface {
     Vec3 normal{0, 1, 0};  // unit, area weighted
     Vec3 bmin{}, bmax{};
     std::optional<double>
-        heightAboveFloor;  // metres from the surface's lowest point to the floor below it; empty when there is none
+        heightAboveFloor;      // metres from the surface's lowest point to the floor below it; empty when there is none
     bool nearOpening = false;  // a wall of a span that has an opening, or a reveal of one
     int region = -1;           // index into LevelRoles::regions (non-wall roles) or -1
     int span = -1;             // index into LevelRoles::spans (wall role) or -1
@@ -102,7 +103,8 @@ struct LevelRegion {
     Vec3 bmin{}, bmax{};
 };
 
-// A hole or notch in a wall span, in the span's own frame (u along the wall, y up).
+// A hole or notch in a wall span, in the span's own frame: u runs along the wall from `origin`, y is the height above
+// `origin.y` (the lowest point of the span), so a door that starts at the floor has yMin 0.
 struct LevelOpening {
     bool door = false;  // true: a notch that starts at a floor joint; false: a window (a closed hole)
     double uMin = 0, uMax = 0, yMin = 0, yMax = 0;
@@ -116,8 +118,10 @@ struct LevelWallSpan {
     Vec3 normal{0, 0, 1};  // facing, unit, from the area weighted normal
     Vec3 along{1, 0, 0};   // unit, horizontal: u grows to the right seen from the front
     Vec3 origin{};         // the point of the plane at u = 0 (the span's left end) and the lowest y
-    double length = 0;     // metres along `along`
-    double height = 0;     // metres, bottom to top of the outline
+    bool reveal =
+        false;  // the side of an opening (jamb, sill, lintel): framed by the opening's strips, not skirted or cornered
+    double length = 0;  // metres along `along`
+    double height = 0;  // metres, bottom to top of the outline
     double area = 0;
     Vec3 bmin{}, bmax{};
     std::vector<LevelOpening> openings;
@@ -127,8 +131,8 @@ enum class LevelCornerKind : std::int32_t { Inner, Outer };
 // Where two wall spans meet along a vertical edge.
 struct LevelCorner {
     LevelCornerKind kind = LevelCornerKind::Inner;
-    Vec3 base{};         // the lower end of the edge
-    double height = 0;   // metres
+    Vec3 base{};                       // the lower end of the edge
+    double height = 0;                 // metres
     std::size_t spanA = 0, spanB = 0;  // spanA < spanB
 };
 
@@ -154,7 +158,7 @@ struct LevelFaceRole {
     std::string slot;
     double area = 0;
     std::size_t surfaces = 0;
-    std::optional<LevelRole> role;           // the role with the most area (ties: the lower enum value); empty when hidden
+    std::optional<LevelRole> role;  // the role with the most area (ties: the lower enum value); empty when hidden
     std::vector<std::pair<LevelRole, double>> areaByRole;  // every role the face has, in the enum order
 };
 
@@ -199,9 +203,9 @@ float level_density_metres_per_tile(LevelTextureSize texture, float texelsPerMet
 struct LevelDensityIssue {
     std::size_t slotIndex = 0;
     std::string slot;
-    double texelsU = 0, texelsV = 0;  // what the slot has now: pixels per metre along u and v
-    double wanted = 0;                // the target
-    Vec2 suggestedScale{1, 1};        // keeps metresPerTile and changes `scale`
+    double texelsU = 0, texelsV = 0;   // what the slot has now: pixels per metre along u and v
+    double wanted = 0;                 // the target
+    Vec2 suggestedScale{1, 1};         // keeps metresPerTile and changes `scale`
     float suggestedMetresPerTile = 0;  // keeps `scale` at 1
     std::string message, hint;
 };

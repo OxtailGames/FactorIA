@@ -121,8 +121,10 @@ TEST_CASE("level.roles reports the roles, spans, openings and trims of a level a
         frames += t["kind"] == "openingFrame" ? 1 : 0;
         skirting += t["kind"] == "skirting" ? 1 : 0;
     }
-    CHECK(frames >= 3);
-    CHECK(skirting == 7);  // three walls, the fourth split by the door, and the two reveals of the doorway
+    CHECK(frames == 7);  // inside: two jambs and a lintel; the same hole in the outside face: four
+    CHECK(j["brushCount"] == 3);
+    CHECK(j["slopeLimitDeg"] == 45.0);
+    CHECK(skirting == 5);  // three walls and the fourth split by the door: the reveals of the doorway get none
     CHECK(j["trimCount"].get<std::size_t>() == j["trims"].size());
     // every face of every brush is listed, and the cut's faces inside another cut are hidden
     REQUIRE(j["brushes"].size() == 3);
@@ -146,6 +148,11 @@ TEST_CASE("level.roles errors name the argument and teach") {
     const std::string unknown = f.err("level.roles", Json{{"path", kLevel}, {"brushes", Json::array({"romo"})}});
     CHECK(unknown.find("/brushes/0") != std::string::npos);
     CHECK(unknown.find("room") != std::string::npos);
+    const std::string notNumber = f.err("level.roles", Json{{"path", kLevel}, {"stepMaxHeight", "tall"}});
+    CHECK(notNumber.find("/stepMaxHeight") != std::string::npos);
+    CHECK(notNumber.find("hint") != std::string::npos);
+    CHECK(notNumber.find("\"hint\":\"\"") == std::string::npos);
+    CHECK(f.ok("level.roles", Json{{"path", kLevel}, {"slopeLimitDeg", 33.6}}).result["slopeLimitDeg"] == 33.6);
     CHECK(f.err("level.roles", Json{{"path", kLevel}, {"slopeLimitDeg", 120}}).find("/slopeLimitDeg") !=
           std::string::npos);
     f.p.write("levels/broken.level.json", "{\"format\": \"nope\"}");

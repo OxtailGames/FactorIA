@@ -158,10 +158,18 @@ texture needs `texture width / (metresPerTile * scale.u)` equal to it (and the s
 than 10 % off, with the `scale` or `metresPerTile` that fixes each. Slots without an image are skipped.
 
 **Trims.** `trims` is a list of placements, not geometry: `skirting` along the joint of a wall and a floor (split where a door
-interrupts it), `crown` along a wall and a ceiling, `outerCorner` on each outer vertical corner, `openingFrame` along the sides and
-top of each opening (start, end, length, facing, and the span and opening it belongs to). The document gets no trim brushes: a trim
-is derived from the brushes every time, so re-texturing a level never piles strips up in the file. `level.texture` turns the list
-into trim geometry or Decal entities on the built level.
+interrupts it), `crown` along a wall and a ceiling, `outerCorner` on each outer vertical corner of the walls, and `openingFrame`
+along the edges of each opening: the two jambs and the lintel of a door, the two jambs, the sill AND the lintel of a window
+(each side is one straight strip, whatever triangle the outline starts at). Each carries start, end, length and facing, and the frame
+strips the span and opening they belong to. The sides of an opening (jamb, sill, lintel: spans with `reveal` true) get only the
+frame strips: no skirting at the foot of a jamb, no crown under a lintel, and no `corners` or `outerCorner` where the frame already runs.
+The document gets no trim brushes: a trim is derived from the brushes every time, so re-texturing a level never piles strips up in
+the file. `level.texture` turns the list into trim geometry or Decal entities on the built level.
+
+**Heights and cover.** `yMin` and `yMax` of an opening are metres above the span's `origin.y` (its lowest point), `uMin` and `uMax`
+along from `origin`: a door that starts at the floor has `yMin` 0. A floor is `ground` when nothing that faces down (a ceiling, or the
+underside of a roof steeper than the slope limit) is over its middle, so a greybox room with no ceiling brush is textured as outdoors:
+add a ceiling (or a roof) if it should count as inside.
 
 ## Limits and errors
 

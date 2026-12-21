@@ -1,6 +1,7 @@
 // Surface roles, wall spans, openings, trims and texel density of a level (level_roles.h). Geometry is compared with tolerances.
 #include <doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -288,4 +289,175 @@ TEST_CASE("level texel density: one target for the level, a scale or tile size t
     d.materials[1].scale = issues[0].suggestedScale;
     d.materials[2].scale = issues[1].suggestedScale;
     CHECK(level_density_issues(d, sizeOf, 128.0f).empty());
+}
+
+namespace {
+
+struct TrimCounts {
+    std::size_t skirting = 0, crown = 0, outer = 0, frame = 0, innerCorners = 0, outerCorners = 0;
+    std::vector<double> frameLengths;  // sorted
+};
+
+TrimCounts count_all(const LevelRoles& r) {
+    TrimCounts c;
+    c.skirting = count_trims(r, LevelTrimKind::Skirting);
+    c.crown = count_trims(r, LevelTrimKind::Crown);
+    c.outer = count_trims(r, LevelTrimKind::OuterCorner);
+    c.frame = count_trims(r, LevelTrimKind::OpeningFrame);
+    for (const LevelCorner& k : r.corners) (k.kind == LevelCornerKind::Inner ? c.innerCorners : c.outerCorners) += 1;
+    for (const LevelTrim& t : r.trims)
+        if (t.kind == LevelTrimKind::OpeningFrame) c.frameLengths.push_back(t.length);
+    std::sort(c.frameLengths.begin(), c.frameLengths.end());
+    return c;
+}
+
+std::size_t count_reveals(const LevelRoles& r) {
+    std::size_t n = 0;
+    for (const LevelWallSpan& s : r.spans) n += s.reveal ? 1 : 0;
+    return n;
+}
+
+}  // namespace
+
+TEST_CASE("level roles: a window is a closed opening; its reveals get frame strips only") {
+    LevelDoc d = room_doc();
+    // 2 m wide, 1 m high, from 1 m above the floor, through the +z wall (the inside and the outside face)
+    d.brushes.push_back(brush("window", LevelBrushKind::Box, {0, 0, 4.5}, {2, 1, 2}, LevelBrushMode::Subtract));
+    const LevelRoles r = roles_of(d);
+    const LevelSurface* wall = find_surface(r, "room", "+z");
+    REQUIRE(wall != nullptr);
+    const LevelWallSpan& span = r.spans[std::size_t(wall->span)];
+    REQUIRE(span.openings.size() == 1);
+    const LevelOpening& op = span.openings[0];
+    CHECK_FALSE(op.door);
+    CHECK(op.width() == doctest::Approx(2.0).epsilon(1e-3));
+    CHECK(op.height() == doctest::Approx(1.0).epsilon(1e-3));
+    CHECK(op.yMin == doctest::Approx(1.0).epsilon(1e-3));  // above origin.y: the floor is 1 m below the sill
+    CHECK(span.bmin.y == doctest::Approx(span.origin.y).epsilon(1e-3));
+    // the frame of that window: two jambs, a sill and a lintel, each one straight strip (not split at the loop's start)
+    std::vector<double> inside;
+    for (const LevelTrim& t : r.trims)
+        if (t.kind == LevelTrimKind::OpeningFrame && t.span == std::size_t(wall->span)) inside.push_back(t.length);
+    std::sort(inside.begin(), inside.end());
+    REQUIRE(inside.size() == 4);
+    CHECK(inside[0] == doctest::Approx(1.0).epsilon(1e-3));
+    CHECK(inside[1] == doctest::Approx(1.0).epsilon(1e-3));
+    CHECK(inside[2] == doctest::Approx(2.0).epsilon(1e-3));
+    CHECK(inside[3] == doctest::Approx(2.0).epsilon(1e-3));
+    const TrimCounts c = count_all(r);
+    CHECK(c.frame == 8);  // the inside window and the same hole in the outside face
+    CHECK(c.skirting == 4);
+    CHECK(c.crown == 4);
+    CHECK(c.outer == 4);
+    CHECK(c.innerCorners == 4);
+    CHECK(c.outerCorners == 4);
+    CHECK(count_reveals(r) == 2);  // the two jambs; the sill and the lintel are floor and ceiling regions
+    // a trim is never on a reveal
+    for (const LevelTrim& t : r.trims)
+        if (t.kind != LevelTrimKind::OpeningFrame) {
+            CHECK_FALSE(r.spans[t.span].reveal);
+            if (t.otherSpan >= 0) CHECK_FALSE(r.spans[std::size_t(t.otherSpan)].reveal);
+        }
+    for (const LevelCorner& k : r.corners) {
+        CHECK_FALSE(r.spans[k.spanA].reveal);
+        CHECK_FALSE(r.spans[k.spanB].reveal);
+    }
+}
+
+TEST_CASE("level roles: a door and a window together, exact trim counts") {
+    LevelDoc d = room_doc();
+    d.brushes.push_back(brush("door", LevelBrushKind::Box, {0, -0.25, 4.5}, {2, 2.5, 2}, LevelBrushMode::Subtract));
+    d.brushes.push_back(brush("window", LevelBrushKind::Box, {-4.5, 0, 0}, {2, 1, 2}, LevelBrushMode::Subtract));
+    const TrimCounts c = count_all(roles_of(d));
+    CHECK(c.skirting == 5);  // four walls, the +z one split by the door
+    CHECK(c.crown == 4);
+    CHECK(c.outer == 4);
+    CHECK(c.innerCorners == 4);
+    CHECK(c.outerCorners == 4);
+    CHECK(c.frame ==
+          3 + 4 + 4 + 4);  // door inside (2 jambs, lintel), the same hole outside (4), window inside and outside
+}
+
+TEST_CASE("level roles: an opening's strips are whole straight runs wherever the loop starts") {
+    // the same door in each of the four walls and the same window off centre: the triangle order differs, the strips do not
+    const Vec3 spots[] = {{0, -0.25, 4.5}, {0, -0.25, -4.5}, {4.5, -0.25, 0}, {-4.5, -0.25, 0}, {2.3, -0.25, 4.5}};
+    for (const Vec3& at : spots) {
+        LevelDoc d = room_doc();
+        const bool alongZ = std::fabs(at.z) > 4.0;
+        d.brushes.push_back(brush("door", LevelBrushKind::Box, at, alongZ ? Vec3{2, 2.5, 2} : Vec3{2, 2.5, 2},
+                                  LevelBrushMode::Subtract));
+        const LevelRoles r = roles_of(d);
+        std::vector<double> inside;
+        for (const LevelTrim& t : r.trims)
+            if (t.kind == LevelTrimKind::OpeningFrame && r.spans[t.span].openings.size() == 1 &&
+                r.spans[t.span].openings[0].door)
+                inside.push_back(t.length);
+        std::sort(inside.begin(), inside.end());
+        REQUIRE_MESSAGE(inside.size() == 3, at.x << "," << at.z);
+        CHECK(inside[0] == doctest::Approx(2.0).epsilon(1e-3));
+        CHECK(inside[1] == doctest::Approx(2.5).epsilon(1e-3));
+        CHECK(inside[2] == doctest::Approx(2.5).epsilon(1e-3));
+        const TrimCounts c = count_all(r);
+        CHECK(c.outer == 4);
+        CHECK(c.outerCorners == 4);
+    }
+    // a window on a rotated room: same strips
+    for (float yaw : {17.0f, 90.0f, 133.0f}) {
+        LevelDoc d = make_level_doc();
+        LevelBrush block = brush("block", LevelBrushKind::Box, {0, 0, 0}, {10, 4, 10});
+        LevelBrush room = brush("room", LevelBrushKind::Box, {0, 0, 0}, {8, 3, 8}, LevelBrushMode::Subtract);
+        LevelBrush win = brush("window", LevelBrushKind::Box, {0, 0, 4.5}, {2, 1, 2}, LevelBrushMode::Subtract);
+        for (LevelBrush* b : {&block, &room, &win}) {
+            b->rotation = {0, yaw, 0};
+        }
+        // the window's offset rotates with the room
+        const float a = yaw * 3.14159265f / 180.0f;
+        win.position = {4.5f * std::sin(a), 0, 4.5f * std::cos(a)};
+        d.brushes = {block, room, win};
+        const LevelRoles r = roles_of(d);
+        const TrimCounts c = count_all(r);
+        CHECK_MESSAGE(c.skirting == 4, yaw);
+        CHECK_MESSAGE(c.crown == 4, yaw);
+        CHECK_MESSAGE(c.outer == 4, yaw);
+        CHECK_MESSAGE(c.innerCorners == 4, yaw);
+        CHECK_MESSAGE(c.outerCorners == 4, yaw);
+        CHECK_MESSAGE(c.frame == 8, yaw);
+        CHECK_MESSAGE(r.spans.size() >= 8, yaw);
+    }
+}
+
+TEST_CASE("level roles: a doorway that reaches the ceiling splits the wall into two spans, with no opening") {
+    LevelDoc d = room_doc();
+    d.brushes.push_back(brush("door", LevelBrushKind::Box, {0, 0, 4.5}, {2, 3, 2}, LevelBrushMode::Subtract));
+    const LevelRoles r = roles_of(d);
+    std::vector<std::size_t> spansOfWall;
+    for (const LevelSurface& s : r.surfaces)
+        if (s.brushId == "room" && s.faceKey == "+z") {
+            REQUIRE(s.span >= 0);
+            CHECK(r.spans[std::size_t(s.span)].openings.empty());
+            spansOfWall.push_back(std::size_t(s.span));
+        }
+    REQUIRE(spansOfWall.size() == 2);
+    CHECK(spansOfWall[0] != spansOfWall[1]);
+    CHECK(r.spans[spansOfWall[0]].length == doctest::Approx(3.0).epsilon(1e-3));
+    CHECK(r.spans[spansOfWall[1]].length == doctest::Approx(3.0).epsilon(1e-3));
+}
+
+TEST_CASE("level roles: a floor under a steep roof is not ground; a level with no ceiling is all ground") {
+    LevelDoc d = make_level_doc();
+    d.brushes.push_back(brush("floor", LevelBrushKind::Box, {0, -0.5, 0}, {2, 1, 2}));
+    LevelBrush roof = brush("roof", LevelBrushKind::Box, {0, 3, 0}, {6, 0.2f, 6});
+    roof.rotation = {0, 0, 70};  // its underside is steeper than the slope limit: a wall, but still a cover
+    d.brushes.push_back(roof);
+    LevelRoles r = roles_of(d);
+    CHECK(find_surface(r, "roof", "-y")->role == LevelRole::Wall);
+    CHECK(find_surface(r, "floor", "+y")->role == LevelRole::Floor);
+
+    LevelDoc e = make_level_doc();
+    e.brushes.push_back(brush("floor", LevelBrushKind::Box, {0, -0.5, 0}, {8, 1, 8}));
+    e.brushes.push_back(brush("wallA", LevelBrushKind::Box, {0, 1, 4}, {8, 2, 0.5f}));
+    r = roles_of(e);
+    CHECK(find_surface(r, "floor", "+y")->role == LevelRole::Ground);
+    for (const LevelRegion& g : r.regions)
+        CHECK_FALSE((g.role == LevelRole::Ceiling && g.bmin.y > 0.0f));  // nothing is a roof
 }

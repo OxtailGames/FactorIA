@@ -19,10 +19,10 @@ namespace fa {
 namespace {
 
 constexpr double kRolePi = 3.14159265358979323846;
-constexpr double kWeld = 1.0e4;           // positions closer than 0.1 mm are one vertex
+constexpr double kWeld = 1.0e4;             // positions closer than 0.1 mm are one vertex
 constexpr double kCoplanarNormal = 0.9999;  // dot of two normals of one plane
 constexpr double kCoplanarDistance = 2.0e-3;
-constexpr double kConvexEps = 1.0e-3;       // metres: an edge whose neighbour's plane is this near is flat
+constexpr double kConvexEps = 1.0e-3;  // metres: an edge whose neighbour's plane is this near is flat
 constexpr double kMinDegenerateArea = 1.0e-9;
 constexpr std::size_t kMaxGridEntries = 8u << 20;  // saturating guard of the 2D search grids
 constexpr int kGridSide = 128;
@@ -164,7 +164,9 @@ struct TriGrid {
 
 bool is_floorish(LevelRole r) { return r == LevelRole::Floor || r == LevelRole::Tread || r == LevelRole::Ground; }
 
-double signed_turn(double ax, double ay, double bx, double by) { return double(det::atan2(float(ax * by - ay * bx), float(ax * bx + ay * by))); }
+double signed_turn(double ax, double ay, double bx, double by) {
+    return double(det::atan2(float(ax * by - ay * bx), float(ax * bx + ay * by)));
+}
 
 }  // namespace
 
@@ -240,9 +242,9 @@ Result<LevelRoles> level_analyze_roles(const LevelDoc& doc, const LevelRoleMesh&
         return Error{std::format("the level mesh has {} indices and {} triParts", m.indices.size(), m.triParts.size()),
                      "Build it with level_role_fold: one triParts entry per triangle."};
     if (T > kLevelRoleMaxTriangles)
-        return Error{std::format("the level has {} triangles; the role analysis handles at most {}", T,
-                                 kLevelRoleMaxTriangles),
-                     "Analyse a smaller level, or split it into several *.level.json files."};
+        return Error{
+            std::format("the level has {} triangles; the role analysis handles at most {}", T, kLevelRoleMaxTriangles),
+            "Analyse a smaller level, or split it into several *.level.json files."};
     for (std::size_t i = 0; i < m.indices.size(); ++i)
         if (m.indices[i] >= m.positions.size())
             return Error{std::format("index {} of the level mesh is out of range", i), "The mesh is corrupt."};
@@ -425,10 +427,10 @@ Result<LevelRoles> level_analyze_roles(const LevelDoc& doc, const LevelRoleMesh&
 
     // ---- ground: a floor with open sky over it ----
     {
+        // cover is anything that faces down: a ceiling, or the underside of a roof steeper than the slope limit
         std::vector<std::uint32_t> ceilingTris;
         for (std::size_t t = 0; t < T; ++t)
-            if (surfOf[t] >= 0 && out.surfaces[std::size_t(surfOf[t])].role == LevelRole::Ceiling)
-                ceilingTris.push_back(std::uint32_t(t));
+            if (surfOf[t] >= 0 && tris[t].n.y < -0.05) ceilingTris.push_back(std::uint32_t(t));
         TriGrid sky;
         sky.build(ceilingTris, tris, pos, std::max(1.0, double(doc.cellSize) * 0.5));
         if (!ceilingTris.empty() && !sky.ok)
@@ -460,8 +462,9 @@ Result<LevelRoles> level_analyze_roles(const LevelDoc& doc, const LevelRoleMesh&
             if (!tris[t].ok) continue;
             for (std::size_t k = 0; k < 3; ++k) {
                 const std::int64_t u = nb[t * 3 + k];
-                if (u > std::int64_t(t) && out.surfaces[std::size_t(surfOf[t])].role ==
-                                               out.surfaces[std::size_t(surfOf[std::size_t(u)])].role &&
+                if (u > std::int64_t(t) &&
+                    out.surfaces[std::size_t(surfOf[t])].role ==
+                        out.surfaces[std::size_t(surfOf[std::size_t(u)])].role &&
                     coplanar(t, std::size_t(u)))
                     uf.join(std::uint32_t(t), std::uint32_t(u));
             }
@@ -614,6 +617,13 @@ Result<LevelRoles> level_analyze_roles(const LevelDoc& doc, const LevelRoleMesh&
                     runs.push_back({e.cls, {ei}, a, b, d});
             }
             if (runs.empty()) continue;
+            // a closed loop that started in the middle of a straight side has that side as its last and first run
+            if (runs.size() > 1 && recs[loop.back()].vb == recs[loop.front()].va &&
+                runs.back().cls == runs.front().cls && dot(runs.back().dir, runs.front().dir) > 0.99999) {
+                runs.back().b = runs.front().b;
+                runs.back().edges.insert(runs.back().edges.end(), runs.front().edges.begin(), runs.front().edges.end());
+                runs.erase(runs.begin());
+            }
             // chains of convex runs between joints
             std::vector<std::vector<std::size_t>> chains;
             bool closed = false;
@@ -656,12 +666,13 @@ Result<LevelRoles> level_analyze_roles(const LevelDoc& doc, const LevelRoleMesh&
                 op.uMax = -1e30;
                 op.yMax = -1e30;
                 const double uBase = dot(from_vec3(out.spans[si].origin), along);
+                const double yBase = double(out.spans[si].origin.y);
                 auto take = [&](V p) {
                     const double u = dot(p, along) - uBase;
                     op.uMin = std::min(op.uMin, u);
                     op.uMax = std::max(op.uMax, u);
-                    op.yMin = std::min(op.yMin, p.y);
-                    op.yMax = std::max(op.yMax, p.y);
+                    op.yMin = std::min(op.yMin, p.y - yBase);
+                    op.yMax = std::max(op.yMax, p.y - yBase);
                 };
                 for (std::size_t r : chain) {
                     take(runs[r].a);
@@ -685,6 +696,10 @@ Result<LevelRoles> level_analyze_roles(const LevelDoc& doc, const LevelRoleMesh&
         }
     }
 
+    // the sides of an opening are framed by its strips: no skirting, crown or corners on them
+    for (std::size_t g = 0; g < G; ++g)
+        if (groupSpan[g] != npos && groupNearOpening[g]) out.spans[groupSpan[g]].reveal = true;
+
     // ---- skirting, crown and corners from the edges between groups ----
     {
         struct Seg {
@@ -694,6 +709,7 @@ Result<LevelRoles> level_analyze_roles(const LevelDoc& doc, const LevelRoleMesh&
         std::map<Key, std::vector<Seg>> segs;
         for (const EdgeRec& e : recs) {
             if (e.cls == 0 || groupRole[std::size_t(e.ga)] != LevelRole::Wall) continue;
+            if (out.spans[groupSpan[std::size_t(e.ga)]].reveal) continue;
             const V a = pos[e.va], b = pos[e.vb];
             if (len(b - a) < 1e-6) continue;
             const LevelRole other = groupRole[std::size_t(e.gb)];
@@ -701,7 +717,8 @@ Result<LevelRoles> level_analyze_roles(const LevelDoc& doc, const LevelRoleMesh&
                 segs[{0, e.ga, e.gb}].push_back({a, b});
             else if (e.cls == 2 && other == LevelRole::Ceiling)
                 segs[{1, e.ga, e.gb}].push_back({a, b});
-            else if (other == LevelRole::Wall && e.ga < e.gb && std::fabs(norm(b - a).y) > 0.9)
+            else if (other == LevelRole::Wall && e.ga < e.gb && !out.spans[groupSpan[std::size_t(e.gb)]].reveal &&
+                     std::fabs(norm(b - a).y) > 0.9)
                 segs[{e.cls == 2 ? 2 : 3, e.ga, e.gb}].push_back({a, b});
         }
         for (auto& [key, list] : segs) {
@@ -888,10 +905,10 @@ std::vector<LevelDensityIssue> level_density_issues(const LevelDoc& doc, const L
         is.wanted = want;
         is.suggestedScale = level_density_scale(m, *size, texelsPerMetre);
         is.suggestedMetresPerTile = level_density_metres_per_tile(*size, texelsPerMetre);
-        is.message = std::format("/materials/{}: slot '{}' has {:.1f} x {:.1f} texels per metre but the level wants {:.1f} "
-                                 "(a {}x{} texture, metresPerTile {}, scale [{}, {}])",
-                                 i, m.name, tu, tv, want, size->width, size->height, m.metresPerTile, m.scale.x,
-                                 m.scale.y);
+        is.message =
+            std::format("/materials/{}: slot '{}' has {:.1f} x {:.1f} texels per metre but the level wants {:.1f} "
+                        "(a {}x{} texture, metresPerTile {}, scale [{}, {}])",
+                        i, m.name, tu, tv, want, size->width, size->height, m.metresPerTile, m.scale.x, m.scale.y);
         is.hint = std::format("Set metresPerTile to {:.3f} with scale [1, 1], or keep metresPerTile and set scale to "
                               "[{:.3f}, {:.3f}], so every surface has the same density.",
                               is.suggestedMetresPerTile, is.suggestedScale.x, is.suggestedScale.y);

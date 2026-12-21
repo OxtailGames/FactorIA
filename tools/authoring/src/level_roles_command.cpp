@@ -66,7 +66,10 @@ std::string level_path(const Json& a) {
 double number_arg(const Json& a, const char* key, double lo, double hi, double dflt) {
     if (!a.contains(key) || a[key].is_null()) return dflt;
     const std::string pointer = std::string("/") + key;
-    if (!a[key].is_number()) bad(pointer, "must be a number, got " + describe_json_value(a[key]) + ".", "");
+    if (!a[key].is_number())
+        bad(pointer, "must be a number, got " + describe_json_value(a[key]) + ".",
+            "Pass a number from " + std::to_string(int(lo)) + " to " + std::to_string(int(hi)) + ", e.g. " +
+                std::to_string(int(dflt)) + ".");
     const double v = a[key].get<double>();
     if (!(v >= lo && v <= hi))
         bad(pointer, "is " + std::to_string(v) + ", outside " + std::to_string(lo) + " to " + std::to_string(hi) + ".",
@@ -114,7 +117,9 @@ Json cmd_roles(const Json& a) {
         std::size_t i = 0;
         for (const Json& v : a["brushes"]) {
             const std::string pointer = "/brushes/" + std::to_string(i++);
-            if (!v.is_string()) bad(pointer, "must be a brush id (text), got " + describe_json_value(v) + ".", "");
+            if (!v.is_string())
+                bad(pointer, "must be a brush id (text), got " + describe_json_value(v) + ".",
+                    "Pass the id as text, e.g. \"floor1\"; level.info lists the ids.");
             const int at = level_brush_index(doc, v.get<std::string>());
             if (at < 0)
                 bad(pointer, "the level has no brush '" + v.get<std::string>() + "'.",
@@ -141,18 +146,18 @@ Json cmd_roles(const Json& a) {
     Json totals = Json::object();
     for (int r = 0; r <= int(LevelRole::Trim); ++r) totals[level_role_name(LevelRole(r))] = r3(byRole[r]);
     out["areaByRole"] = totals;
-    out["slopeLimitDeg"] = opt.slopeLimitDeg;
-    out["stepMaxHeight"] = opt.stepMaxHeight;
+    out["slopeLimitDeg"] = r3(double(opt.slopeLimitDeg));
+    out["stepMaxHeight"] = r3(double(opt.stepMaxHeight));
 
     // roles per brush face
-    Json brushes = Json::array();
+    Capped brushes;
     const std::vector<LevelFaceRole> faces = level_face_roles(doc, roles);
     std::size_t brushIndex = std::size_t(-1);
     Json current;
     for (const LevelFaceRole& f : faces) {
         if (!keep(f.brushIndex)) continue;
         if (f.brushIndex != brushIndex) {
-            if (brushIndex != std::size_t(-1)) brushes.push_back(current);
+            if (brushIndex != std::size_t(-1)) brushes.add(current);
             brushIndex = f.brushIndex;
             const LevelBrush& b = doc.brushes[brushIndex];
             current = Json::object({{"id", b.id}, {"kind", level_kind_name(b.kind)}, {"faces", Json::array()}});
@@ -166,8 +171,9 @@ Json cmd_roles(const Json& a) {
         }
         current["faces"].push_back(std::move(fj));
     }
-    if (brushIndex != std::size_t(-1)) brushes.push_back(current);
-    out["brushes"] = brushes;
+    if (brushIndex != std::size_t(-1)) brushes.add(current);
+    out["brushes"] = brushes.list;
+    out["brushCount"] = brushes.count;
 
     // surfaces of the reported brushes
     Capped surfaces;
@@ -198,6 +204,7 @@ Json cmd_roles(const Json& a) {
                                 {"height", r3(s.height)},
                                 {"area", r3(s.area)},
                                 {"bounds", bounds_json(s.bmin, s.bmax)},
+                                {"reveal", s.reveal},
                                 {"openings", openings},
                                 {"surfaces", surf}}));
     }
@@ -247,22 +254,24 @@ Json cmd_roles(const Json& a) {
     const float target = level_texel_target(doc, styleTexels > 0.0 ? std::optional<double>(styleTexels) : std::nullopt);
     out["texelsPerMetre"] = r3(target);
     const LevelTextureSizeOf sizeOf = [](const LevelMaterial& m) -> std::optional<LevelTextureSize> {
-        if (m.texture.empty() || fs::is_absolute(m.texture)) return std::nullopt;
+        if (m.texture.empty() || fs::is_absolute(m.texture) || !fs::normalize_checked(m.texture).ok())
+            return std::nullopt;
         auto size = texture_size(m.texture);
         if (!size.ok()) return std::nullopt;
         return LevelTextureSize{size->width, size->height};
     };
     Json density = Json::array();
     for (const LevelDensityIssue& is : level_density_issues(doc, sizeOf, target))
-        density.push_back(Json::object({{"slot", is.slot},
-                                        {"slotIndex", is.slotIndex},
-                                        {"texelsU", r3(is.texelsU)},
-                                        {"texelsV", r3(is.texelsV)},
-                                        {"wanted", r3(is.wanted)},
-                                        {"suggestedScale", Json::array({r3(is.suggestedScale.x), r3(is.suggestedScale.y)})},
-                                        {"suggestedMetresPerTile", r3(is.suggestedMetresPerTile)},
-                                        {"message", is.message},
-                                        {"hint", is.hint}}));
+        density.push_back(
+            Json::object({{"slot", is.slot},
+                          {"slotIndex", is.slotIndex},
+                          {"texelsU", r3(is.texelsU)},
+                          {"texelsV", r3(is.texelsV)},
+                          {"wanted", r3(is.wanted)},
+                          {"suggestedScale", Json::array({r3(is.suggestedScale.x), r3(is.suggestedScale.y)})},
+                          {"suggestedMetresPerTile", r3(is.suggestedMetresPerTile)},
+                          {"message", is.message},
+                          {"hint", is.hint}}));
     out["densityIssues"] = density;
     Json notes = Json::array();
     for (const std::string& n : roles.notes) notes.push_back(n);
@@ -288,17 +297,21 @@ void register_level_roles_commands(Engine&, Engine::Impl& I) {
          "area, triangles, normal, bounds, heightAboveFloor (metres above the floor below, null when there is none), "
          "nearOpening, span?, region?}] (a surface is one connected, flat piece of one brush face: the unit you "
          "address with faceMaterials {brush, face}), wallSpans [{index, facing, along, origin, length, height, area, "
-         "bounds, openings [{kind door|window, uMin, uMax, yMin, yMax, width, height}] (u runs along the wall to the "
-         "right seen from the front, from `origin`), surfaces}] (a span is a straight run of wall: coplanar wall "
+         "bounds, reveal (the side of an opening: no skirting, crown or corners), openings [{kind door|window, uMin, "
+         "uMax, yMin, yMax, width, height}] (u runs along the wall to the right seen from the front, from `origin`; "
+         "y is the height above origin.y, the span's lowest point), surfaces}] (a span is a straight run of wall: "
+         "coplanar wall "
          "pieces of several brushes are one), regions [{index, role, area, normal, bounds, surfaces}] (floors, "
          "ceilings, treads, ground), corners [{kind inner|outer, base, height, spans}], trims [{kind skirting|crown|"
          "outerCorner|openingFrame, start, end, length, facing, span, otherSpan?, opening?}] (strips along the floor "
          "joints and ceiling joints of walls, on outer vertical corners and around openings: a derived list, the "
-         "document gets no trim brushes), texelsPerMetre (the level's one density: the document's `texelsPerMetre`, "
+         "document gets no trim brushes; the sides of an opening get frame strips only, a window also a sill strip), "
+         "texelsPerMetre (the level's one density: the document's `texelsPerMetre`, "
          "or the argument of that name when the document keeps the default 128), densityIssues [{slot, slotIndex, "
          "texelsU, texelsV, wanted, suggestedScale, suggestedMetresPerTile, message, hint}] (slots whose texture, "
          "metresPerTile and scale give a different density; slots without an image are skipped), notes}. Each list "
-         "has its count (surfaceCount, wallSpanCount, ...) and shows at most 2000 entries. `brushes` limits "
+         "has its count (brushCount, surfaceCount, wallSpanCount, ...) and shows at most 2000 entries. `brushes` "
+         "limits "
          "`brushes` and `surfaces` to those ids (the spans, regions and trims always cover the whole level). "
          "ROLES: floor (faces up, slope at most slopeLimitDeg), ceiling (faces down), wall (steeper, also the sides "
          "of a doorway), riser (a wall up to stepMaxHeight high between two floors, or a stairs brush's riser<i>), "
