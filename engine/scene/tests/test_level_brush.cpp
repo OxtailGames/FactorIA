@@ -50,7 +50,8 @@ void check_solid(const ModelMesh& m, double volume, double tolerance = 1e-3) {
 }
 
 Vec3 tri_normal(const ModelMesh& m, std::size_t t) {
-    const Vec3 a = m.positions[m.indices[t * 3]], b = m.positions[m.indices[t * 3 + 1]], c = m.positions[m.indices[t * 3 + 2]];
+    const Vec3 a = m.positions[m.indices[t * 3]], b = m.positions[m.indices[t * 3 + 1]],
+               c = m.positions[m.indices[t * 3 + 2]];
     return normalize(cross(b - a, c - a));
 }
 
@@ -130,8 +131,7 @@ TEST_CASE("level brush: faces carry the slot of their key, faceMaterials over th
     d.brushes.push_back(st);
     REQUIRE(level_doc_issues(d).empty());
     const ModelMesh m = mesh_of(d, 0);
-    for (std::size_t t = 0; t < m.triangle_count(); ++t)
-        CHECK(m.triParts[t] == (tri_normal(m, t).y > 0.9f ? 0u : 1u));
+    for (std::size_t t = 0; t < m.triangle_count(); ++t) CHECK(m.triParts[t] == (tri_normal(m, t).y > 0.9f ? 0u : 1u));
     const ModelMesh s = mesh_of(d, 1);
     for (std::size_t t = 0; t < s.triangle_count(); ++t) {
         const Vec3 n = tri_normal(s, t);
@@ -173,7 +173,9 @@ TEST_CASE("level fold: a room subtracted from a block keeps the walls and gives 
     CHECK(count_part(*r, 0) > 0);  // the room's faces
     CHECK(count_part(*r, 1) > 0);  // the outer walls
     for (std::size_t t = 0; t < r->triangle_count(); ++t) {
-        const Vec3 c = (r->positions[r->indices[t * 3]] + r->positions[r->indices[t * 3 + 1]] + r->positions[r->indices[t * 3 + 2]]) / 3.0f;
+        const Vec3 c = (r->positions[r->indices[t * 3]] + r->positions[r->indices[t * 3 + 1]] +
+                        r->positions[r->indices[t * 3 + 2]]) /
+                       3.0f;
         const bool inner = std::fabs(c.x) < 4.01f && std::fabs(c.z) < 4.01f && std::fabs(c.y) < 1.51f;
         CHECK(r->triParts[t] == (inner ? 0u : 1u));
         if (inner) {  // the cavity's walls face into the room
@@ -242,7 +244,8 @@ TEST_CASE("level fold: a boolean over the triangle cap is a teaching error that 
     d.brushes.push_back(make_brush(LevelBrushKind::Box, {0, 0, 0}, {2, 2, 2}));
     ModelMesh big = mesh_of(d, 0);
     ModelMesh one = big;
-    while (big.triangle_count() < kModelMaxBooleanTriangles / 2 + 100) big.append(one);  // never read as a solid: the cap comes first
+    while (big.triangle_count() < kModelMaxBooleanTriangles / 2 + 100)
+        big.append(one);  // never read as a solid: the cap comes first
     auto r = level_fold({{0, LevelBrushMode::Add, big}, {1, LevelBrushMode::Add, big}});
     REQUIRE_FALSE(r.ok());
     CHECK(r.error().message.find("/brushes/0 to /brushes/1") != std::string::npos);
