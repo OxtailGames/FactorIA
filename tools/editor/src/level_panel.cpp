@@ -22,11 +22,7 @@ namespace {
 constexpr double kLevelPollSeconds = 0.3;               // how often the open file is looked at
 constexpr std::int64_t kLevelRereadBytes = 256 * 1024;  // a file up to this size is read and compared at every look
 
-std::string normal_path(std::string p) {
-    std::replace(p.begin(), p.end(), '\\', '/');
-    while (p.rfind("./", 0) == 0) p.erase(0, 2);
-    return p;
-}
+std::string normal_path(std::string p) { return level_normal_path(std::move(p)); }
 
 std::string colour_hex(const LevelColor& c) {
     char buf[16];
@@ -194,6 +190,26 @@ bool Editor::level_run(const char* command, const Json& args) {
     return true;
 }
 
+// level_run for an edit that WRITES a document made from `basis` (a whole-document level.restore, or level.set_brush with the
+// brush's every field): when the file no longer holds `basis` (the Console, an AI or another program wrote it meanwhile) the edit
+// would put the old numbers back over those changes, so nothing is written, the user is told and the panel reads the file again.
+// The file is compared just before the write, which narrows the window a write by someone else can fall in to the time of the
+// command; it does not close it (the editor holds no lock the other writers take).
+bool Editor::level_run_from(const char* command, const Json& args, const LevelDoc& basis) {
+    LevelUi& u = level_;
+    const std::string path = args.is_object() ? args.value("path", std::string()) : std::string();
+    auto now = path.empty() ? Result<LevelDoc>(Error{"no path", ""}) : load_level_doc(path);
+    if (!now.ok() || !(now.value() == basis)) {
+        u.toolStatus =
+            "The level file changed while you were editing (the Console, an AI or another program): the edit was not "
+            "written. Press Reload in the Level panel and do it again.";
+        notify(u.toolStatus, 1);
+        level_reload(true);
+        return false;
+    }
+    return level_run(command, args);
+}
+
 void Editor::level_apply_undo(const Json& entry, bool forward) {
     LevelUi& u = level_;
     const Json args = level_undo_args(entry);
@@ -350,12 +366,13 @@ void Editor::draw_level_panel() {
         if (float_field("Grid size (m)##levgrid", doc.gridSize, 100, v)) {
             LevelDoc copy = doc;
             copy.gridSize = std::clamp(v, 0.001f, 100.0f);
-            level_run("level.restore", level_replace_args(path, copy));
+            level_run_from("level.restore", level_replace_args(path, copy), doc);
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
             ImGui::SetTooltip("The step the viewport tool snaps to, 0.001 to 100 m. Saved in the document.");
         draw_level_guides_section(doc, path);
     }
+    if (ImGui::CollapsingHeader("Check", ImGuiTreeNodeFlags_DefaultOpen)) draw_level_check_section();
 
     // ---- brushes
     if (ImGui::CollapsingHeader("Brushes", ImGuiTreeNodeFlags_DefaultOpen)) {

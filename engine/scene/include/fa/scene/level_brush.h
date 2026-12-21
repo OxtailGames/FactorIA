@@ -71,7 +71,10 @@ struct LevelFoldItem {
 };
 // Folds the items, in order, into one solid: a run of consecutive "add" items is one union, a run of consecutive "subtract" items is
 // one difference of everything before the run minus the union of the run. A subtract before anything was added is skipped. The
-// result may be empty (a valid level with nothing in it). Keeps each triangle's `triParts`. Deterministic: the items are combined in
+// result may be empty (a valid level with nothing in it). The result is a CONCATENATION of the connected solids (islands; a sealed
+// cavity goes with the outer shell around it), not one welded mesh: two islands share no vertex. Keeps each triangle's `triParts`. Where the island fold's booleans fail (cavities that
+// touch along an edge), it retries once with one boolean per brush against everything before and returns that when it succeeds,
+// else the island fold's error. Deterministic: the items are combined in
 // list order, never by size or thread. Errors: a boolean that fails names the brush ("/brushes/<n>") and why.
 Result<ModelMesh> level_fold(const std::vector<LevelFoldItem>& items);
 

@@ -16,6 +16,7 @@
 #include "fa/scene/level_doc.h"
 #include "level_guides.h"
 #include "level_model.h"
+#include "surface_pick.h"
 
 namespace fa::editor {
 
@@ -57,7 +58,8 @@ struct LevelGesture {
 // One run of the Check button (level_guides_ui.cpp): fa::level_check on a COPY of the document, on its own thread so the editor
 // never waits for it. The thread writes `ok`, `error` and `report` and then sets `done` (release); the UI reads them only after it
 // sees `done` (acquire). The destructor joins, so a job that is dropped while it runs waits for the check to end (the check cannot
-// be cancelled); the thread touches nothing but this struct.
+// be cancelled: fa::level_check takes no stop flag, so closing the editor or opening another level in the middle of a check of a very
+// large level waits for it); the thread touches nothing but this struct.
 struct LevelCheckJob {
     std::shared_ptr<const LevelDoc> doc;  // what is checked
     LevelCheckOptions options;
@@ -115,8 +117,13 @@ struct LevelUi {
     Vec3 camForward{0, 0, 0};  // the camera's direction in level space (a clip plane contains it); 0 = use the ray
     std::shared_ptr<const LevelDoc> hollowPreview;  // Hollow mode: the room the selected brush would become
     std::string hollowKey;                          // what hollowPreview was made from
-    // the overlay's outlines of the brushes (rebuilt when the document changes)
+    std::string hollowError;                        // why there is no hollowPreview for hollowKey (shown every frame)
+    // the face meshes the picks use (level_pick), kept for the document version they were built for
+    LevelPickCache pickCache;
+    std::uint64_t pickCacheVersion = ~std::uint64_t{0};
+    // the overlay's outlines of the brushes (rebuilt when the document changes: only the brushes that changed are built again)
     std::uint64_t outlineVersion = ~std::uint64_t{0};
+    std::shared_ptr<const LevelDoc> outlineDoc;       // the document `outlines` belong to
     std::vector<std::vector<LevelSegment>> outlines;  // [brush index]
     std::vector<char> outlineBuilt;
 
@@ -136,6 +143,10 @@ struct LevelUi {
     std::string newGroupName, newSlotName;
     // the character guides (level_guides_ui.cpp; docs/editor/EDITOR_MODELING.md, "Character guides"): what the viewport draws under
     // the mouse. The capsule is on by default, the others are off until switched on.
+    SurfaceScene guideScene;  // the built cells the guides cast at, kept while nothing about them changes
+    std::uint64_t guideSceneKey = 0;
+    bool guideSceneValid = false;
+    int guideSceneRetry = 0;  // the ImGui frame a scene with a mesh that failed to load may be collected again
     bool guideCapsule = true, guideStep = false, guideJump = false, guideReach = false, guideSlope = false;
     // the Check button: the last run (null before the first), whether its findings are drawn in the viewport, and the finding the user
     // asked to see (an index into its report, -1 none). A finding is "focused" by selecting its brushes: the viewport shows the scene's

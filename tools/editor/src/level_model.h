@@ -13,6 +13,7 @@
 #pragma once
 
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -85,8 +86,37 @@ bool level_brush_hidden(const LevelDoc& doc,
 bool level_brush_locked(const LevelDoc& doc,
                         const LevelBrush& brush);  // the brush, its group or a group above it is locked
 
+// The face meshes of the brushes of ONE document, kept between picks (a hover picks every frame). The caller clears it whenever the
+// document it is used with changes; level_pick fills it brush by brush, only for the brushes a ray reaches.
+struct LevelPickCache {
+    std::vector<std::shared_ptr<const void>> meshes;  // by brush index (null = not built yet)
+    void clear() { meshes.clear(); }
+};
+
 // The nearest brush the ray hits (every kind, rotated and flipped, a subtract brush too), or nullopt. `dir` need not be unit length.
-std::optional<LevelPick> level_pick(const LevelDoc& doc, Vec3 origin, Vec3 dir, const LevelPickOptions& options = {});
+// With a `cache` the meshes of the brushes are built once per document, not once per pick.
+std::optional<LevelPick> level_pick(const LevelDoc& doc, Vec3 origin, Vec3 dir, const LevelPickOptions& options = {},
+                                    LevelPickCache* cache = nullptr);
+
+// How close a corner or an edge must be to the ray to be grabbed: `pixels` on the screen, where one pixel is worth
+// pixelWorld + distance * pixelAngle metres at that distance (the frame's camera), and never under `minMetres`. With no camera
+// numbers (both 0) `pixels` is read as metres.
+struct LevelFeatureOptions {
+    float pixels = 10.0f;
+    float pixelWorld = 0.0f;
+    float pixelAngle = 0.0f;
+    float minMetres = 0.02f;
+};
+// The corner (wantVertex) or the edge of a pickable brush nearest to the ray inside the tolerance, or nullopt. Unlike level_pick it
+// does not need the ray to hit a face: a corner on the outline of a brush is grabbed from beside it. Features behind the first face
+// the ray meets (the far side of a box) are not offered. `point` is the point of the feature, `t` its distance along `dir`;
+// `normal` and `face` are those of the first face hit (the defaults when there is none).
+std::optional<LevelPick> level_pick_feature(const LevelDoc& doc, Vec3 origin, Vec3 dir, bool wantVertex,
+                                            const LevelFeatureOptions& options, LevelPickCache* cache = nullptr);
+
+// A level path as the panel and the viewport compare them: backslashes are slashes and a leading "./" is gone ("levels\\a.level.json",
+// "./levels/a.level.json" and "levels/a.level.json" are one file).
+std::string level_normal_path(std::string path);
 
 // The position of corner `index` of a box or wedge (or of point `index` of a polygon's lower outline) in level space.
 Vec3 level_vertex_position(const LevelBrush& brush, int index);

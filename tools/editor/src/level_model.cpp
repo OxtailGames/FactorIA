@@ -175,7 +175,9 @@ const char* level_tool_mode_hint(LevelToolMode mode) {
     switch (mode) {
         case LevelToolMode::Off: return "The viewport selects entities. Pick a mode to work on the level's brushes.";
         case LevelToolMode::Select:
-            return "Click a brush (its group comes with it); Shift adds, Alt picks one brush out of its group.";
+            return "Click a brush (its group comes with it); Shift adds it to the selection or, when it is all "
+                   "selected, takes it out; "
+                   "Alt picks one brush out of its group.";
         case LevelToolMode::Box:
             return "Drag a rectangle on the ground or on the face under the mouse, then move up or down and click for "
                    "the "
@@ -195,9 +197,8 @@ const char* level_tool_mode_hint(LevelToolMode mode) {
             return "Drag the selected brushes on the horizontal plane; X, Y or Z held moves along that axis. Esc "
                    "cancels.";
         case LevelToolMode::Rotate:
-            return "Drag sideways to turn the selected brushes around Y (hold X or Z for that axis), snapped to 15 "
-                   "degrees. "
-                   "Esc cancels.";
+            return "Drag round the centre of the selected brushes to turn them about Y (hold X or Z for that axis), "
+                   "snapped to 15 degrees. Esc cancels.";
         case LevelToolMode::Clip:
             return "Click two points: the plane goes through them and along the view. Tab changes the side that stays, "
                    "Enter "
@@ -258,7 +259,113 @@ std::vector<std::pair<int, int>> level_edges(const LevelBrush& brush) {
     return e;
 }
 
-std::optional<LevelPick> level_pick(const LevelDoc& doc, Vec3 origin, Vec3 dir, const LevelPickOptions& options) {
+std::string level_normal_path(std::string path) {
+    std::replace(path.begin(), path.end(), '\\', '/');
+    while (path.rfind("./", 0) == 0) path.erase(0, 2);
+    return path;
+}
+
+namespace {
+
+// The face mesh of brush `i`, from the cache when there is one. A brush the kernel refuses gets an empty mesh (no triangle to hit).
+std::shared_ptr<const FaceMesh> cached_face_mesh(const LevelDoc& doc, std::size_t i, LevelPickCache* cache) {
+    if (cache) {
+        if (cache->meshes.size() != doc.brushes.size()) cache->meshes.assign(doc.brushes.size(), nullptr);
+        if (cache->meshes[i]) return std::static_pointer_cast<const FaceMesh>(cache->meshes[i]);
+    }
+    auto fm = face_mesh(doc.brushes[i]);
+    auto out = std::make_shared<const FaceMesh>(fm.ok() ? std::move(fm.value()) : FaceMesh{});
+    if (cache) cache->meshes[i] = out;
+    return out;
+}
+
+// Where the ray (origin + t * dir, t >= 0) comes closest to the segment a-b: the distance, and t and the point of the segment.
+struct RaySegment {
+    float distance = 0.0f;
+    float t = 0.0f;
+    Vec3 point{0, 0, 0};
+};
+
+RaySegment ray_segment(Vec3 origin, Vec3 dir, Vec3 a, Vec3 b) {
+    const Vec3 e = b - a, w = origin - a;
+    const double dd = dot(dir, dir), de = dot(dir, e), ee = dot(e, e), dw = dot(dir, w), ew = dot(e, w);
+    const double den = dd * ee - de * de;
+    double s = den > 1.0e-9 * dd * ee ? (dd * ew - de * dw) / den : 0.0;
+    s = std::clamp(s, 0.0, 1.0);
+    double t = dd > 0.0 ? (s * de - dw) / dd : 0.0;
+    if (t < 0.0) {  // the closest point is behind the ray's origin: measure from the origin
+        t = 0.0;
+        s = ee > 0.0 ? std::clamp(ew / ee, 0.0, 1.0) : 0.0;
+    }
+    RaySegment out;
+    out.t = float(t);
+    out.point = a + e * float(s);
+    out.distance = distance(origin + dir * out.t, out.point);
+    return out;
+}
+
+}  // namespace
+
+std::optional<LevelPick> level_pick_feature(const LevelDoc& doc, Vec3 origin, Vec3 dir, bool wantVertex,
+                                            const LevelFeatureOptions& options, LevelPickCache* cache) {
+    const float dirLength = length(dir);
+    if (!(dirLength > 1.0e-12f)) return std::nullopt;
+    const std::optional<LevelPick> first = level_pick(doc, origin, dir, LevelPickOptions{0.0f, 0.0f}, cache);
+    const bool camera = options.pixelWorld > 0.0f || options.pixelAngle > 0.0f;
+    // a pixel's worth of metres at distance `t` along the ray
+    auto metres_per_pixel = [&](float t) {
+        return camera ? options.pixelWorld + t * dirLength * options.pixelAngle : 1.0f;
+    };
+    std::optional<LevelPick> best;
+    float bestScore = std::numeric_limits<float>::max();
+    for (std::size_t i = 0; i < doc.brushes.size(); ++i) {
+        const LevelBrush& b = doc.brushes[i];
+        if (!level_brush_pickable(doc, b)) continue;
+        const Mat4 m = level_brush_matrix(b);
+        const bool polygon = b.kind == LevelBrushKind::Polygon;
+        auto consider = [&](const RaySegment& hit, int vertex, int edgeA, int edgeB) {
+            const float mpp = metres_per_pixel(hit.t);
+            const float tolerance = std::max(options.minMetres, options.pixels * mpp);
+            if (hit.distance > tolerance) return;
+            // behind the first face the ray meets: the far side of a brush, not something the user sees
+            if (first && hit.t > first->t + tolerance / dirLength) return;
+            const float score = hit.distance / std::max(mpp, 1.0e-6f);
+            if (score >= bestScore) return;
+            bestScore = score;
+            LevelPick pick;
+            pick.brush = i;
+            pick.brushId = b.id;
+            pick.t = hit.t;
+            pick.point = hit.point;
+            if (first) {
+                pick.normal = first->normal;
+                pick.face = first->face;
+            }
+            pick.feature = wantVertex ? LevelFeature::Vertex : LevelFeature::Edge;
+            pick.vertex = vertex;
+            pick.edgeA = edgeA;
+            pick.edgeB = edgeB;
+            best = std::move(pick);
+        };
+        if (wantVertex) {
+            for (int v = 0; v < level_vertex_count(b); ++v)
+                for (int top = 0; top < (polygon ? 2 : 1); ++top) {
+                    const Vec3 p = m.transform_point(local_vertex(b, v, top != 0));
+                    consider(ray_segment(origin, dir, p, p), v, -1, -1);
+                }
+        } else {
+            for (const auto& [a, c] : level_edges(b))
+                for (int top = 0; top < (polygon ? 2 : 1); ++top)
+                    consider(ray_segment(origin, dir, m.transform_point(local_vertex(b, a, top != 0)),
+                                         m.transform_point(local_vertex(b, c, top != 0))),
+                             -1, a, c);
+        }
+    }
+    return best;
+}
+
+std::optional<LevelPick> level_pick(const LevelDoc& doc, Vec3 origin, Vec3 dir, const LevelPickOptions& options,
+                                    LevelPickCache* cache) {
     if (!(length(dir) > 1.0e-12f)) return std::nullopt;
     const float tol = std::max(options.vertexTolerance, options.edgeTolerance);
     float bestT = std::numeric_limits<float>::max();
@@ -273,8 +380,8 @@ std::optional<LevelPick> level_pick(const LevelDoc& doc, Vec3 origin, Vec3 dir, 
         float t0 = 0, t1 = 0;
         if (!brush_ray_box(origin, dir, bb.min - Vec3{tol, tol, tol}, bb.max + Vec3{tol, tol, tol}, t0, t1)) continue;
         if (t0 > bestT) continue;
-        auto fm = face_mesh(b);
-        if (!fm.ok()) continue;  // a brush the kernel refuses cannot be picked (level_doc_issues says why)
+        const std::shared_ptr<const FaceMesh> fm =
+            cached_face_mesh(doc, i, cache);  // empty for a brush the kernel refuses
         const ModelMesh& m = fm->mesh;
         for (std::size_t t = 0; t < m.triangle_count(); ++t) {
             float hit = 0;
@@ -540,10 +647,28 @@ float snapped_distance(const FaceInfo& f, float distance, float grid) {
 }
 
 Result<LevelDoc> commit_brush(const LevelDoc& doc, std::size_t index, LevelBrush brush) {
-    LevelDoc work = doc;
-    if (auto r = level_replace_brush(work, index, std::move(brush)); !r.ok()) return r.error();
+    // A drag runs this on every mouse move: check the ONE brush (against the materials and groups of the document, the rules
+    // level_replace_brush applies) and copy the document once, instead of checking and copying all of it twice.
+    level_round_brush(brush);
+    LevelDoc mini = make_level_doc();
+    mini.cellSize = doc.cellSize;
+    mini.gridSize = doc.gridSize;
+    mini.texelsPerMetre = doc.texelsPerMetre;
+    mini.materials = doc.materials;
+    mini.groups = doc.groups;
+    mini.brushes.push_back(brush);
+    const std::vector<LevelIssue> issues = level_doc_issues(mini, 1);
+    if (!issues.empty()) {
+        std::string pointer = issues.front().pointer;
+        if (pointer.rfind("/brushes/0", 0) == 0) pointer = "/brushes/" + std::to_string(index) + pointer.substr(10);
+        return Error{pointer.empty() ? issues.front().message : pointer + ": " + issues.front().message,
+                     issues.front().hint};
+    }
     // the document check does not build the solid: a corner pushed through the brush shows only there
-    if (auto mesh = brush_mesh(work, index); !mesh.ok()) return mesh.error();
+    if (auto mesh = brush_mesh(brush, [](std::string_view) { return std::uint32_t(0); }); !mesh.ok())
+        return mesh.error();
+    LevelDoc work = doc;
+    work.brushes[index] = std::move(brush);
     return work;
 }
 
@@ -863,6 +988,11 @@ std::vector<LevelSegment> level_brush_outline(const LevelBrush& brush) {
 std::vector<std::size_t> level_changed_brushes(const LevelDoc& before, const LevelDoc& after) {
     std::vector<std::size_t> out;
     for (std::size_t j = 0; j < after.brushes.size(); ++j) {
+        // an edit keeps the order: the same id at the same index is the common case (the search by id is the slow one)
+        if (j < before.brushes.size() && before.brushes[j].id == after.brushes[j].id) {
+            if (!(before.brushes[j] == after.brushes[j])) out.push_back(j);
+            continue;
+        }
         const int i = level_brush_index(before, after.brushes[j].id);
         if (i < 0 || !(before.brushes[std::size_t(i)] == after.brushes[j])) out.push_back(j);
     }

@@ -40,11 +40,16 @@ SurfaceScene collect_surface_scene(World& world, Entity root, std::size_t maxIte
     const ImportLimits limits = world.import_limits();
     const World& reader = world;  // reading through a const World does not count as a write to the hierarchy cache
     auto add = [&](Entity e) {
-        if (scene.items.size() >= maxItems || !reader.alive(e) || !reader.active_in_hierarchy(e)) return;
+        if (scene.truncated || !reader.alive(e) || !reader.active_in_hierarchy(e)) return;
         if (reader.info(e).streamedProxy && !is_level_cell(reader, e)) return;
         const MeshRenderer* mr = reader.get<MeshRenderer>(e);
         if (!mr || mr->mesh.empty()) return;
+        if (scene.items.size() >= maxItems) {
+            scene.truncated = true;
+            return;
+        }
         auto loaded = load_mesh_surface(world.meshes(), mr->mesh, limits);
+        if (!loaded.ok()) scene.skipped = true;
         if (!loaded.ok() || !loaded.value() || loaded.value()->positions.empty() || loaded.value()->indices.size() < 3)
             return;
         SurfaceItem item;
@@ -71,7 +76,7 @@ SurfaceScene collect_surface_scene(World& world, Entity root, std::size_t maxIte
         for (Entity e : reader.entities()) add(e);
     } else {
         std::vector<Entity> stack{root};
-        while (!stack.empty() && scene.items.size() < maxItems) {
+        while (!stack.empty() && !scene.truncated) {
             const Entity e = stack.back();
             stack.pop_back();
             add(e);

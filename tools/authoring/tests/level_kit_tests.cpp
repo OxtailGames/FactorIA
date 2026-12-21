@@ -204,6 +204,26 @@ TEST_CASE("level.kit_fit apply scene puts one group in the scene and a second ru
     CHECK(count_named(f.e, "hall kit") == 1);
 }
 
+TEST_CASE("level.kit_fit apply scene: a kit prefab with a bad child is refused before anything changes") {
+    Fixture f;
+    f.p.write(kLevel, level_doc_to_json(room_doc()).dump(2));
+    write_kit(f);
+    f.ok("level.kit_fit", Json{{"path", kLevel}, {"kit", "prefabs/kit"}, {"apply", "scene"}});
+    const std::size_t total = f.e.world().entities().size();
+    const Entity before = f.e.world().find("hall kit");
+    REQUIRE(before);
+    f.p.write("prefabs/kit/door.prefab.json",
+              R"({"format":"factoria.prefab/1","entity":{"id":"door","components":{"Transform":{"position":[5,5,5]},)"
+              R"("LevelPiece":{"autoBounds":false,"boundsMin":[0,0,-0.2],"boundsMax":[1,2,0],"tags":["door"]}},)"
+              R"("children":[{"id":"bad","components":{"NoSuchComponent":{}}}]}})");
+    const std::string e = f.err("level.kit_fit", Json{{"path", kLevel}, {"kit", "prefabs/kit"}, {"apply", "scene"}});
+    CHECK(e.find("door.prefab.json") != std::string::npos);
+    CHECK(e.find("Nothing was changed") != std::string::npos);
+    CHECK(count_named(f.e, "hall kit") == 1);
+    CHECK(f.e.world().alive(before));  // the earlier group is still there
+    CHECK(f.e.world().entities().size() == total);
+}
+
 TEST_CASE("level.kit_fit errors name the argument, say what is wrong and how to fix it") {
     Fixture f;
     f.p.write(kLevel, level_doc_to_json(room_doc()).dump(2));

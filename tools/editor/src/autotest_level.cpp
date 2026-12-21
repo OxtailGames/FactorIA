@@ -6,6 +6,7 @@
 // step: Undo takes it away from all three, Redo puts it back. Every wait is on state (the panel's document, the file, the live
 // cache), never on a count of frames.
 #include <cmath>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -38,15 +39,18 @@ const char* kLevelEntity2 = "l2level";
 struct L2State {
     std::size_t undo0 = 0;
     std::shared_ptr<LevelDoc> before;  // the document before the edit that is being checked
+    float turnW = 0.0f, turnD = 0.0f;  // the width and depth of the brush before the rotation
 };
 
 const char* kLevelPath5 = "assets/levels/l5.level.json";
 const char* kLevelEntity5 = "l5level";
 const char* kHeroEntity5 = "l5hero";
+const char* kPivotEntity5 = "l5pivot";
 
 struct L5State {
     std::size_t undo0 = 0;
-    int finding = -1;  // the leak the section focuses
+    int finding = -1;          // the leak the section focuses
+    std::uint64_t fixed0 = 0;  // the fixed step the game was at when Play from here started
 };
 
 bool near_f(float a, float b, float tol = 0.01f) { return std::fabs(a - b) <= tol; }
@@ -151,6 +155,41 @@ void Editor::at_section_L1(AtScript& at) {
         at_check(undo_depth() == m->undo0 + 1 && redo_depth() == 0, "...as one undo step again");
         ImGuiWindow* w = ImGui::FindWindowByName("Level");
         at_check(w != nullptr && w->Active, "the Level window is still drawn");
+    });
+
+    // ---- the panel's other edits are ONE step each; a command that fails is no step; kit_fit is an edit of the scene only with apply "scene"
+    step(1, [this, m] {
+        const std::size_t u0 = undo_depth();
+        level_.selected.clear();
+        at_check(level_run("level.group", Json::object({{"path", level_.openPath},
+                                                        {"group", "g1"},
+                                                        {"ids", Json::array({level_.doc->brushes[0].id})}})),
+                 "level.group (the Group button) runs");
+        at_check(undo_depth() == u0 + 1, "...as ONE undo step");
+        const std::size_t u1 = undo_depth();
+        at_check(!level_run("level.group",
+                            Json::object(
+                                {{"path", level_.openPath}, {"group", "g2"}, {"ids", Json::array({"no-such-brush"})}})),
+                 "a group of a brush that does not exist is refused");
+        at_check(undo_depth() == u1, "...and a refused command pushes no undo step");
+        at_check(!command_edits_scene("level.kit_fit", Json::object({{"apply", "none"}})) &&
+                     !command_edits_scene("level.kit_fit", Json::object()),
+                 "level.kit_fit without apply:scene writes no scene, so it is no scene edit");
+        at_check(command_edits_scene("level.kit_fit", Json::object({{"apply", "scene"}})),
+                 "level.kit_fit with apply:scene is a scene edit");
+        (void)m;
+    });
+    step(1, [this, project_file] {
+        // the file goes away under the panel: the next edit says so instead of writing a half document
+        std::error_code ec;
+        std::filesystem::remove(std::filesystem::path(project_file(kLevelPath)), ec);
+        const std::size_t u0 = undo_depth();
+        LevelDoc d = *level_.doc;
+        d.gridSize = 0.5f;
+        at_check(!level_run_from("level.restore", level_replace_args(level_.openPath, d), *level_.doc),
+                 "an edit of a level file that is gone is refused");
+        at_check(undo_depth() == u0, "...and pushes no undo step");
+        at_check(!level_.toolStatus.empty() || !toasts_.empty(), "...and says what happened");
     });
 
     step(2, [this] {
@@ -387,6 +426,116 @@ void Editor::at_section_L2(AtScript& at) {
         at_check(level_tool_pick(a.o, a.d, LevelToolMode::Select).has_value(), "and it is picked again");
     });
 
+    // ---- Edge and Vertex aimed at the middle of a face say to aim at the edge or the corner; a real miss says there is no brush
+    step(1, [this, down] {
+        const Ray mid = down(2.0f, 2.5f), away = down(8.0f, 8.0f);
+        level_.pixelWorld = level_.pixelAngle =
+            0.0f;  // no camera numbers: the grab distance is 0.08 m, not pixels of the test's view
+        level_.gesture = LevelGesture{};
+        level_.toolMode = LevelToolMode::Edge;
+        at_check(!level_tool_press(mid.o, mid.d) && level_.toolStatus.find("Aim at an edge") != std::string::npos,
+                 "Edge mode on the middle of a face says to aim at an edge: " + level_.toolStatus);
+        level_.toolMode = LevelToolMode::Vertex;
+        at_check(!level_tool_press(mid.o, mid.d) && level_.toolStatus.find("Aim at a corner") != std::string::npos,
+                 "Vertex mode on the middle of a face says to aim at a corner: " + level_.toolStatus);
+        at_check(!level_tool_press(away.o, away.d) && level_.toolStatus.find("no brush") != std::string::npos,
+                 "...and a ray that meets nothing says there is no brush: " + level_.toolStatus);
+    });
+
+    // ---- Move: the selected brush follows the mouse on the plane of the grabbed point, as ONE step
+    step(1, [this, m, file_doc, down] {
+        m->before = std::make_shared<LevelDoc>(*file_doc());
+        m->undo0 = undo_depth();
+        level_.toolMode = LevelToolMode::Move;
+        level_.selected.clear();
+        const Ray a = down(2.0f, 2.5f), b = down(4.0f, 2.5f);  // the top of the box, then 2 m along +x
+        at_check(level_tool_press(a.o, a.d), "a press on the box starts a move: " + level_.toolStatus);
+        level_tool_move(b.o, b.d);
+        at_check(level_.gesture.preview != nullptr, "the move has a preview: " + level_.gesture.error);
+        at_check(level_tool_release(), "the release writes the move: " + level_.toolStatus);
+        at_check(undo_depth() == m->undo0 + 1, "the move is ONE undo step");
+    });
+    wait_until([live_synced, this] {
+        return live_synced() && level_.doc && level_brush_bounds(level_.doc->brushes[0]).min.x > 2.5f;
+    });
+    step(1, [this, file_doc] {
+        const auto f = file_doc();
+        at_check(f && f->brushes.size() == 1, "the file holds the moved brush");
+        if (!f || f->brushes.size() != 1) return;
+        const LevelBounds bb = level_brush_bounds(f->brushes[0]);
+        at_check(near_f(bb.min.x, 3.0f) && near_f(bb.max.x, 5.0f),
+                 "the box moved 2 m along +x: " + std::to_string(bb.min.x));
+        at_check(near_f(bb.min.y, 0.0f) && near_f(bb.min.z, 1.0f), "...and stayed on the ground and in z");
+    });
+
+    // ---- a file that changed between the press and the release is never overwritten (single brush: level.set_brush)
+    step(1, [this, m, file_doc, down] {
+        const auto before = file_doc();
+        if (!before || before->brushes.size() != 1) {
+            at_check(false, "the file holds the box before the stale drag");
+            return;
+        }
+        m->before = std::make_shared<LevelDoc>(*before);
+        m->undo0 = undo_depth();
+        level_.toolMode = LevelToolMode::Move;
+        const Ray a = down(4.0f, 2.5f), b = down(2.0f, 2.5f);
+        at_check(level_tool_press(a.o, a.d), "a press on the moved box: " + level_.toolStatus);
+        level_tool_move(b.o, b.d);
+        // somebody else (the Console, an AI, another program) edits the file while the mouse button is down
+        LevelBrush other = before->brushes[0];
+        other.size.y += 1.0f;
+        const CommandResult c =
+            engine_->commands().call("level.set_brush", level_set_brush_args(level_.openPath, other));
+        at_check(c.ok, "the other writer's edit runs: " + c.error.dump());
+        at_check(!level_tool_release(), "the release is refused: the file is not the one the drag started from");
+        at_check(undo_depth() == m->undo0, "...no undo step was pushed");
+    });
+    step(1, [this, m, file_doc] {
+        const auto f = file_doc();
+        at_check(f && f->brushes.size() == 1 && near_f(level_brush_bounds(f->brushes[0]).min.x, 3.0f) &&
+                     f->brushes[0].size.y > m->before->brushes[0].size.y + 0.5f,
+                 "the file keeps the other writer's edit and the drag's was not written");
+    });
+    wait_until([live_synced, this] { return live_synced() && level_.doc && level_.doc->brushes.size() == 1; });
+
+    // ---- Rotate: a quarter turn about Y round the brush's centre, with the straight down rays of a top view
+    step(1, [this, m, file_doc, down] {
+        const auto before = file_doc();
+        if (!before || before->brushes.size() != 1) {
+            at_check(false, "the file holds the box before the rotation");
+            return;
+        }
+        m->undo0 = undo_depth();
+        const LevelBounds b0 = level_brush_bounds(before->brushes[0]);
+        const float cx = (b0.min.x + b0.max.x) * 0.5f, cz = (b0.min.z + b0.max.z) * 0.5f;
+        const float w0 = b0.max.x - b0.min.x, d0 = b0.max.z - b0.min.z;
+        level_.toolMode = LevelToolMode::Rotate;
+        level_.modAxis = -1;
+        level_.selected.clear();
+        const Ray a = down(cx + 1.0f, cz), b = down(cx, cz + 1.0f);
+        at_check(level_tool_press(a.o, a.d), "a press on the brush starts a rotation: " + level_.toolStatus);
+        level_tool_move(b.o, b.d);
+        at_check(level_.gesture.preview != nullptr, "the rotation has a preview: " + level_.gesture.error);
+        at_check(level_tool_release(), "the release writes the rotation: " + level_.toolStatus);
+        at_check(undo_depth() == m->undo0 + 1, "the rotation is ONE undo step");
+        m->before = std::make_shared<LevelDoc>(*before);
+        m->turnW = w0;
+        m->turnD = d0;
+    });
+    wait_until([live_synced, this, m] {
+        if (!live_synced() || !level_.doc || level_.doc->brushes.size() != 1) return false;
+        const LevelBounds bb = level_brush_bounds(level_.doc->brushes[0]);
+        return std::fabs((bb.max.x - bb.min.x) - m->turnW) > 0.2f;
+    });
+    step(1, [this, m] {
+        const LevelBounds bb = level_brush_bounds(level_.doc->brushes[0]);
+        at_check(near_f(bb.max.x - bb.min.x, m->turnD, 0.05f) && near_f(bb.max.z - bb.min.z, m->turnW, 0.05f),
+                 "a quarter turn swaps the width and the depth of the brush");
+        undo();
+    });
+    wait_until(
+        [live_synced, this, m] { return live_synced() && level_.doc && level_.doc->brushes == m->before->brushes; });
+
     // ---- the tool is off when the mode is Off and when the game runs
     step(1, [this] {
         level_.toolMode = LevelToolMode::Off;
@@ -489,7 +638,16 @@ void Editor::at_section_L5(AtScript& at) {
         const Entity hero = world().find_by_id(kHeroEntity5), lg = world().find_by_id(kLevelEntity5);
         at_check(!hero.is_null() && !lg.is_null(), "both entities exist");
         if (hero.is_null() || lg.is_null()) return;
-        world().get<Transform>(hero)->position = Vec3{3.0f, -0.5f, 3.0f};
+        // the character hangs under a parent turned a quarter about Y, so Play from here must turn the world yaw into a local one
+        const CommandResult pv =
+            engine_->commands().call("scene.spawn", Json::object({{"name", kPivotEntity5}, {"id", kPivotEntity5}}));
+        at_check(pv.ok, "scene.spawn makes the turned parent: " + pv.error.dump());
+        const Entity pivot = world().find_by_id(kPivotEntity5);
+        at_check(!pivot.is_null(), "the turned parent exists");
+        if (pivot.is_null()) return;
+        world().get<Transform>(pivot)->rotation.y = 90.0f;
+        world().set_parent(hero, pivot);
+        world().set_world_position(hero, Vec3{3.0f, -0.5f, 3.0f});
         world().get<LevelGeometry>(lg)->guideEntity = hero;
         showLevel_ = true;
         pendingFocus_ = "Level";
@@ -590,7 +748,7 @@ void Editor::at_section_L5(AtScript& at) {
     step(1, [this] { at_check(level_check_stale(), "a changed document marks the result out of date"); });
 
     // ---- Play from here: the character is set down where asked, Stop gives the edit scene back
-    step(1, [this] {
+    step(1, [this, m] {
         undo_.clear();
         redo_.clear();
         at_check(play_from(Vec3{0, -1.5f, 0}, 90.0f), "Play from here starts");
@@ -603,8 +761,21 @@ void Editor::at_section_L5(AtScript& at) {
                  "it stands at the point: x " + std::to_string(p.x) + " z " + std::to_string(p.z));
         at_check(near_f(p.y, -1.5f + 1.0f + 0.02f, 0.02f),
                  "its feet are on the floor (origin 1 m over them): y " + std::to_string(p.y));
-        const Transform* t = world().get<Transform>(hero);
-        at_check(t && near_f(t->rotation.y, 90.0f, 0.01f), "it faces the asked way");
+        // the yaw is asked in the WORLD: a parent that is turned must not change where the character faces
+        const Vec3 fwd = world().world_matrix(hero).transform_dir(Vec3{0, 0, 1});
+        at_check(near_f(fwd.x, 1.0f, 0.02f) && near_f(fwd.z, 0.0f, 0.02f),
+                 "it faces the asked way (yaw 90 is +x): " + std::to_string(fwd.x) + ", " + std::to_string(fwd.z));
+        m->fixed0 = engine_->fixed_step_index();
+    });
+    // the character stays on the floor once the physics has run (not after an arbitrary number of frames)
+    wait_until([this, m] { return engine_ && engine_->fixed_step_index() >= m->fixed0 + 30; });
+    step(1, [this] {
+        const Entity hero = world().find_by_id(kHeroEntity5);
+        at_check(!hero.is_null(), "the character is still in the running scene");
+        if (hero.is_null()) return;
+        const Vec3 p = world().world_position(hero);
+        at_check(p.y > -1.5f + 0.5f && p.y < -1.5f + 1.6f,
+                 "the character stands on the floor after 30 physics steps: y " + std::to_string(p.y));
     });
     step(2, [this] {
         stop();
@@ -631,6 +802,7 @@ void Editor::at_section_L5(AtScript& at) {
         level_ = LevelUi{};
         showLevel_ = false;
         engine_->commands().call("scene.destroy", Json::object({{"id", kLevelEntity5}}));
+        engine_->commands().call("scene.destroy", Json::object({{"id", kPivotEntity5}}));
         undo_.clear();
         redo_.clear();
         dirty_ = false;

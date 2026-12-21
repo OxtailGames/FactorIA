@@ -7,8 +7,10 @@
 #include <cmath>
 #include <cstdlib>
 #include <functional>
+#include <map>
 #include <format>
 #include <optional>
+#include <utility>
 
 #include "fa/core/det_math.h"
 #include "fa/core/strings.h"
@@ -218,6 +220,9 @@ public:
 
     Result<LevelKitResult> run() {
         (void)doc_;
+        for (const LevelWallSpan& sp : roles_.spans)
+            for (const LevelOpening& o : sp.openings)
+                if (o.door) doorways_.push_back({&sp, &o});
         select_spans();
         plan_corners();
         for (std::size_t i = 0; i < roles_.spans.size(); ++i) {
@@ -257,6 +262,22 @@ private:
         bool ok = false;
     };
     std::vector<CornerPlan> corners_;
+    // solve_run is a table of target + longest length units: the runs of a level often repeat (same wall lengths, same kit), so each
+    // (target, lengths) pair is solved once.
+    std::map<std::pair<std::int64_t, std::vector<std::int64_t>>, Combo> combos_;
+    // Every doorway of every span (is_sill asks for each floor surface, so it must not walk the spans each time).
+    struct Doorway {
+        const LevelWallSpan* span;
+        const LevelOpening* opening;
+    };
+    std::vector<Doorway> doorways_;
+
+    const Combo& solve_cached(std::int64_t target, const std::vector<std::int64_t>& lens) {
+        auto key = std::make_pair(target, lens);
+        auto it = combos_.find(key);
+        if (it == combos_.end()) it = combos_.emplace(std::move(key), solve_run(target, lens)).first;
+        return it->second;
+    }
 
     std::vector<std::string> span_brushes(const LevelWallSpan& s) const {
         std::vector<std::string> ids;
@@ -377,7 +398,7 @@ private:
         std::vector<std::int64_t> lens;
         for (const auto& e : byLen) lens.push_back(e.first);
         const std::int64_t targetMm = std::llround(n * 1000.0);
-        const Combo combo = solve_run(targetMm, lens);
+        const Combo& combo = solve_cached(targetMm, lens);
         const double total = double(combo.totalMm) / 1000.0;
         const double err = n - total;  // positive: a gap
         const bool fits = std::fabs(err) <= tol_ + 1e-9;
@@ -698,17 +719,17 @@ private:
     };
 
     bool is_sill(const LevelSurface& s) const {
-        for (const LevelWallSpan& sp : roles_.spans)
-            for (const LevelOpening& o : sp.openings) {
-                if (!o.door || std::fabs(double(sp.origin.y) + o.yMin - s.bmin.y) > 0.05) continue;
-                bool inside = true;
-                for (const Vec3& c : {s.bmin, s.bmax}) {
-                    const double u =
-                        (double(c.x) - sp.origin.x) * sp.along.x + (double(c.z) - sp.origin.z) * sp.along.z;
-                    inside = inside && u >= o.uMin - tol_ - 1e-6 && u <= o.uMax + tol_ + 1e-6;
-                }
-                if (inside) return true;
+        for (const Doorway& d : doorways_) {
+            const LevelWallSpan& sp = *d.span;
+            const LevelOpening& o = *d.opening;
+            if (std::fabs(double(sp.origin.y) + o.yMin - s.bmin.y) > 0.05) continue;
+            bool inside = true;
+            for (const Vec3& c : {s.bmin, s.bmax}) {
+                const double u = (double(c.x) - sp.origin.x) * sp.along.x + (double(c.z) - sp.origin.z) * sp.along.z;
+                inside = inside && u >= o.uMin - tol_ - 1e-6 && u <= o.uMax + tol_ + 1e-6;
             }
+            if (inside) return true;
+        }
         return false;
     }
 

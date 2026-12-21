@@ -1229,6 +1229,9 @@ public:
     bool open_level_document(const std::string& rel);  // *.level.json; false and a toast on failure
     bool level_run(const char* command,
                    const Json& args);  // runs a level.* command; its result is in level_.lastResult
+    // level_run for an edit that writes numbers of `basis` (the document the edit started from): refused, with a toast and a reload,
+    // when the file no longer holds `basis` (something else wrote it meanwhile). The tool's drags, the grid size and the guides use it.
+    bool level_run_from(const char* command, const Json& args, const LevelDoc& basis);
     void level_reload(bool force);
     void level_apply_undo(const Json& entry, bool forward);
     // The Level tool (level_tool.cpp; Level panel > Viewport tool): draws, drags, clips and hollows brushes with the mouse. A gesture
@@ -1239,7 +1242,7 @@ public:
     void level_tool_keys();    // 1 to 9 and 0 pick the mode, W E R Q give the viewport back (viewport.cpp, every frame)
     bool level_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void level_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
-    std::optional<LevelPick> level_tool_pick(Vec3 origin, Vec3 dir, LevelToolMode mode) const;
+    std::optional<LevelPick> level_tool_pick(Vec3 origin, Vec3 dir, LevelToolMode mode);
     bool level_tool_press(Vec3 origin,
                           Vec3 dir);  // a click: false when it did nothing (the reason is in level_.toolStatus)
     void level_tool_move(Vec3 origin,
@@ -1260,6 +1263,7 @@ public:
     LevelBody level_body();          // the numbers the guides and Check use now, with where each came from
     void draw_level_guides_section(const LevelDoc& doc,
                                    const std::string& path);  // inside the panel's "Grid and guides"
+    void draw_level_check_section();                          // the panel's "Check" header: the button and the findings
     void level_guides_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size,
                            bool hovered);  // the viewport overlay
     void level_check_start();              // no-op while a check runs or no document is open
