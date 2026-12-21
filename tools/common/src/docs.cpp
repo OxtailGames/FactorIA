@@ -273,6 +273,8 @@ const std::vector<DocManifestEntry>& manifest() {
          "Editor pages: the Tilemap tool, painting tiles and logic values with a brush, line, rectangle, fill or "
          "stamp.",
          aud({kUser, kEngineDev})},
+        {"editor-modeling", "Editor pages: the Voxel panel and the Level panel, the editor's two modeling documents.",
+         aud({kUser, kEngineDev})},
         {"editor-animation", "Editor pages: the model, particles and animation panels and the bone tools.",
          aud({kUser, kEngineDev})},
         {"editor-testing", "Editor pages: testing the editor, the autotest sections and how to add a check.",

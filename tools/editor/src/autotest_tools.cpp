@@ -326,6 +326,8 @@ void Editor::at_build_tools_script() {
             showWorldMap_ = false;
             voxel_ = VoxelUi{};  // the Voxel panel's document and stroke are not carried over
             showVoxel_ = false;
+            level_ = LevelUi{};  // the Level panel's document is not carried over
+            showLevel_ = false;
             showAnimation_ = showBoneTools_ = showImage_ = showVector_ = showSound_ = showMusic_ = showModeler_ =
                 showModelCompare_ = false;
             particle_close_document();  // section P3: the Particles panel, its effect and its preview are not carried over
@@ -564,6 +566,8 @@ void Editor::at_build_tools_script() {
     at_section_WM(at);
     section("V1");
     at_section_V1(at);
+    section("L1");
+    at_section_L1(at);
 
     // ------------------------------------------------------------------------------------------------------ done
     keep = true;

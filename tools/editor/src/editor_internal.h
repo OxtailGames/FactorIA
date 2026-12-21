@@ -111,6 +111,7 @@
 #include "undo_stack.h"
 #include "spline_ui.h"
 #include "voxel_ui.h"
+#include "level_ui.h"
 #include "world_map_ui.h"
 
 struct sapp_event;
@@ -1220,6 +1221,17 @@ public:
     void voxel_tool_cancel();   // drops the stroke, sends nothing
     bool voxel_tool_resolve(const VoxelPick& pick, VoxelToolMode mode, bool opposite, VoxelCoord& at, std::string* why);
     VoxelUi voxel_;
+    // Level panel (level_panel.cpp; View > Level): a *.level.json as brushes, groups and material slots with the edits that act on the
+    // selection. Every edit is a level.* command run by level_run, which pushes ONE undo entry ({"$level": the command's `restore`},
+    // run as level.restore); the commands write the file, so the panel has no unsaved state. The viewport tool (113.2b) edits through
+    // level_run too.
+    void draw_level_panel();
+    bool open_level_document(const std::string& rel);  // *.level.json; false and a toast on failure
+    bool level_run(const char* command,
+                   const Json& args);  // runs a level.* command; its result is in level_.lastResult
+    void level_reload(bool force);
+    void level_apply_undo(const Json& entry, bool forward);
+    LevelUi level_;
     // Foliage tool (foliage_tool.cpp; View > Foliage tool): add or erase the instances of the selected Foliage with the same brush. A
     // stroke is sent as a few foliage.paint pieces (rate-limited: each rewrites the whole instances file) and is ONE undo step
     // ([foliage.redo] / [foliage.undo]) pushed at the release.
@@ -1786,7 +1798,8 @@ public:
     bool showTable_ = false;
     bool showDialogue_ = false;
     bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showFoliageTool_ = false,
-         showTilemapTool_ = false, showSplineTool_ = false, showWorldMap_ = false, showVoxel_ = false;
+         showTilemapTool_ = false, showSplineTool_ = false, showWorldMap_ = false, showVoxel_ = false,
+         showLevel_ = false;
     bool showLevelGen_ = false;
     bool showDressup_ = false;
     DressupUi dressup_;
@@ -2549,6 +2562,7 @@ public:
     void at_section_U3(AtScript& at);  // autotest_fx_preview.cpp: the Inspector's UiMotion and Text reveal previews
     void at_section_SP(AtScript& at);  // autotest_spline.cpp: the spline tool
     void at_section_WM(AtScript& at);  // autotest_world_map.cpp: the World Map panel
+    void at_section_L1(AtScript& at);  // autotest_level.cpp: the Level panel and its undo
     void at_section_V1(AtScript& at);  // autotest_voxel.cpp: the Voxel panel's viewport tool
     void at_section_D4(AtScript& at);  // autotest_dressup.cpp: the Dress-up window
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
