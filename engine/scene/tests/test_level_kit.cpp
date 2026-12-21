@@ -333,3 +333,168 @@ TEST_CASE("the corner pieces of a block seen from outside (outer corners, exteri
     REQUIRE_MESSAGE(fit.ok(), (fit.ok() ? std::string() : fit.error().to_string()));
     check_corners(*fit, kit, 2.0, false);
 }
+
+TEST_CASE("a window is centred on its opening at the opening's bottom") {
+    LevelRoles roles = one_span(4.0, 3.0, {1, 0, 0}, {0, 0.0f, 0});
+    LevelOpening w;
+    w.door = false;
+    w.uMin = 1;
+    w.uMax = 2;
+    w.yMin = 1;
+    w.yMax = 2;
+    roles.spans[0].openings.push_back(w);
+    LevelDoc doc = make_level_doc();
+    auto fit = level_kit_fit(doc, roles, {wall("wall2", 2), piece("window", {0, 0, -0.2f}, {1, 1, 0}, "window")});
+    REQUIRE(fit.ok());
+    CHECK(count_role(*fit, "window") == 1);
+    CHECK(count_role(*fit, "door") == 0);
+    for (const KitPlacement& p : fit->placements)
+        if (p.role == "window") {
+            CHECK(p.position.x == doctest::Approx(1.0f).epsilon(1e-3));
+            CHECK(p.position.y == doctest::Approx(1.0f).epsilon(1e-3));
+        }
+    // no window piece in the kit: a finding that names the opening
+    auto missing = level_kit_fit(doc, roles, {wall("wall2", 2)});
+    REQUIRE(missing.ok());
+    REQUIRE_FALSE(missing->findings.empty());
+    CHECK(missing->findings[0].kind == "opening_unfit");
+    CHECK(missing->findings[0].message.find("no window piece") != std::string::npos);
+}
+
+TEST_CASE("a wall taller than every wall piece is one finding: the kit does not stack pieces") {
+    // a two-storey wall (6 m) against 3 m pieces: no wall_height match, so a finding, never two pieces one on the other
+    const LevelRoles roles = one_span(4.0, 6.0, {1, 0, 0}, {0, 0, 0});
+    LevelDoc doc = make_level_doc();
+    auto fit = level_kit_fit(doc, roles, {wall("wall2", 2)});
+    REQUIRE(fit.ok());
+    CHECK(count_role(*fit, "wall") == 0);
+    REQUIRE(fit->findings.size() == 1);
+    CHECK(fit->findings[0].kind == "wall_height");
+    CHECK(fit->findings[0].message.find("6.00 m high") != std::string::npos);
+    CHECK(fit->findings[0].hint.find("add a wall piece 6.00 m high") != std::string::npos);
+}
+
+TEST_CASE("floors: an L shape is tiled by its rectangles, a sloped floor is a finding") {
+    LevelDoc doc = make_level_doc();
+    doc.brushes.push_back(brush("block", {0, 0, 0}, {12, 4, 12}));
+    doc.brushes.push_back(brush("a", {0, 0, -2}, {8, 3, 4}, LevelBrushMode::Subtract));  // x -4..4, z -4..0
+    doc.brushes.push_back(brush("b", {-2, 0, 2}, {4, 3, 4}, LevelBrushMode::Subtract));  // x -4..0, z 0..4: an L
+    auto roles = level_surface_roles(doc);
+    REQUIRE(roles.ok());
+    auto fit = level_kit_fit(doc, *roles, full_kit());
+    REQUIRE_MESSAGE(fit.ok(), (fit.ok() ? std::string() : fit.error().to_string()));
+    for (const KitFinding& f : fit->findings) MESSAGE(f.kind << ": " << f.message);
+    // 8 x 4 m and 4 x 4 m of 2 m tiles: 8 + 4, never a tile in the notch of the L (x > 0, z > 0)
+    CHECK(count_role(*fit, "floor") == 12);
+    for (const KitPlacement& p : fit->placements)
+        if (p.role == "floor") CHECK_FALSE((p.position.x > 0.01f && p.position.z > 0.01f));
+
+    // a sloped floor is not a flat rectangle
+    LevelRoles sloped;
+    LevelSurface s;
+    s.role = LevelRole::Floor;
+    s.brushId = "ramp";
+    s.bmin = {0, 0, 0};
+    s.bmax = {4, 1, 4};
+    s.area = 16;
+    sloped.surfaces.push_back(s);
+    LevelRegion g;
+    g.role = LevelRole::Floor;
+    g.surfaces = {0};
+    g.bmin = s.bmin;
+    g.bmax = s.bmax;
+    sloped.regions.push_back(g);
+    auto bad = level_kit_fit(doc, sloped, full_kit());
+    REQUIRE(bad.ok());
+    REQUIRE_FALSE(bad->findings.empty());
+    CHECK(bad->findings[0].kind == "floor_shape");
+    CHECK(count_role(*bad, "floor") == 0);
+}
+
+TEST_CASE("a solve of the same run twice is the same answer (the runs are memoised)") {
+    // eight spans of the same length: the wall pieces are the same combination on each
+    LevelRoles roles = one_span(7.0, 3.0, {1, 0, 0}, {0, 0, 0});
+    for (int i = 1; i < 8; ++i) {
+        LevelWallSpan sp = roles.spans[0];
+        sp.origin = {0, 0, float(i) * 3};
+        roles.spans.push_back(sp);
+    }
+    LevelDoc doc = make_level_doc();
+    auto fit = level_kit_fit(doc, roles, {wall("wall2", 2), wall("wall3", 3)});
+    REQUIRE(fit.ok());
+    CHECK(fit->findingCount == 0);
+    CHECK(count_role(*fit, "wall") == 8 * 3);  // 3 + 2 + 2 per span
+}
+
+TEST_CASE("a 1 x 2 corner of a room that is not square: the walls and the corners do not overlap and cover the sides") {
+    LevelDoc doc = make_level_doc();
+    doc.brushes.push_back(brush("block", {0, 0, 0}, {12, 4, 10}));
+    doc.brushes.push_back(brush("room", {0, 0, 0}, {10, 3, 8}, LevelBrushMode::Subtract));  // x -5..5, z -4..4
+    auto roles = level_surface_roles(doc);
+    REQUIRE(roles.ok());
+    std::vector<KitPiece> kit = {wall("wall2", 2), wall("wall1", 1), piece("corner", {-1, 0, -2}, {0, 3, 0}, "corner"),
+                                 piece("floor", {0, -0.2f, 0}, {2, 0, 2}, "floor")};
+    auto fit = level_kit_fit(doc, *roles, kit);
+    REQUIRE_MESSAGE(fit.ok(), (fit.ok() ? std::string() : fit.error().to_string()));
+    std::vector<Foot> corners, walls;
+    for (const KitPlacement& p : fit->placements) {
+        if (p.role == "corner") corners.push_back(footprint(p, kit[std::size_t(p.piece)]));
+        if (p.role == "wall") walls.push_back(footprint(p, kit[std::size_t(p.piece)]));
+    }
+    REQUIRE(corners.size() == 4);
+    for (const Foot& c : corners) {
+        CHECK(c.x0 >= -5.0 - 1e-3);
+        CHECK(c.x1 <= 5.0 + 1e-3);
+        CHECK(c.z0 >= -4.0 - 1e-3);
+        CHECK(c.z1 <= 4.0 + 1e-3);
+        const double w = c.x1 - c.x0, d = c.z1 - c.z0;
+        CHECK(((std::fabs(w - 1) < 1e-3 && std::fabs(d - 2) < 1e-3) ||
+               (std::fabs(w - 2) < 1e-3 && std::fabs(d - 1) < 1e-3)));
+        for (const Foot& wl : walls) CHECK(overlap_area(c, wl) < 1e-3);
+    }
+    // each side is covered end to end: its walls plus the corner arms that lie on it come to the side's length
+    double along[4] = {0, 0, 0, 0};  // the sides at z = -4, z = 4, x = -5, x = 5
+    auto near = [](double a, double b) { return std::fabs(a - b) < 0.3; };
+    for (const Foot& w : walls) {
+        const double len = std::max(w.x1 - w.x0, w.z1 - w.z0);
+        if (w.x1 - w.x0 > w.z1 - w.z0) {
+            if (near(w.z0, -4.0)) along[0] += len;
+            if (near(w.z1, 4.0)) along[1] += len;
+        } else {
+            if (near(w.x0, -5.0)) along[2] += len;
+            if (near(w.x1, 5.0)) along[3] += len;
+        }
+    }
+    for (const Foot& c : corners) {
+        // the corner's arms: its x size shortens the wall A that ends there, its z size the wall B
+        const double cx = (c.x0 + c.x1) / 2, cz = (c.z0 + c.z1) / 2;
+        const bool left = cx < 0, front = cz < 0;
+        along[front ? 0 : 1] += c.x1 - c.x0;
+        along[left ? 2 : 3] += c.z1 - c.z0;
+    }
+    CHECK(along[0] == doctest::Approx(10.0).epsilon(1e-2));
+    CHECK(along[1] == doctest::Approx(10.0).epsilon(1e-2));
+    CHECK(along[2] == doctest::Approx(8.0).epsilon(1e-2));
+    CHECK(along[3] == doctest::Approx(8.0).epsilon(1e-2));
+}
+
+TEST_CASE("a room turned 45 degrees: walls and corners follow its own yaw and say so") {
+    LevelDoc doc = make_level_doc();
+    LevelBrush block = brush("block", {0, 0, 0}, {14, 4, 14});
+    LevelBrush room = brush("room", {0, 0, 0}, {8, 3, 8}, LevelBrushMode::Subtract);
+    block.rotation = {0, 45, 0};
+    room.rotation = {0, 45, 0};
+    doc.brushes = {block, room};
+    auto roles = level_surface_roles(doc);
+    REQUIRE(roles.ok());
+    const auto kit = full_kit();
+    auto fit = level_kit_fit(doc, *roles, kit);
+    REQUIRE_MESSAGE(fit.ok(), (fit.ok() ? std::string() : fit.error().to_string()));
+    CHECK(count_role(*fit, "wall") > 0);
+    for (const KitPlacement& p : fit->placements)
+        if (p.role == "wall" || p.role == "corner") {
+            CHECK(p.turned);
+            CHECK(std::fabs(std::fmod(std::fabs(double(p.yaw)) + 45.0, 90.0)) < 1e-2);  // 45, 135, -45, -135
+        }
+    CHECK(count_role(*fit, "corner") == 4);
+}

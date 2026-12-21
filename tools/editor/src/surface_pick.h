@@ -27,10 +27,11 @@ struct SurfaceItem {
 
 struct SurfaceScene {
     std::vector<SurfaceItem> items;
+    bool truncated = false;  // more meshes than `maxItems` were there: the ones past the cap are not in `items`
 };
 
 // The meshes of `root` and everything below it (the whole scene when `root` is null) that are active in the hierarchy, in scene
-// order, at most `maxItems`. The built cells of a LevelGeometry are always included (they are the engine's own entities, flagged
+// order, at most `maxItems` (`truncated` says the cap left some out). The built cells of a LevelGeometry are always included (they are the engine's own entities, flagged
 // streamedProxy); any other streamedProxy entity is the streamer's low detail copy and is left out.
 SurfaceScene collect_surface_scene(World& world, Entity root, std::size_t maxItems = 4096);
 

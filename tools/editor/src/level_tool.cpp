@@ -18,6 +18,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "brush_view.h"
 #include "editor_internal.h"
@@ -28,12 +30,13 @@ namespace fa::editor {
 namespace {
 
 constexpr float kDegrees = 57.29577951f;
-constexpr std::size_t kMaxOutlinesPerFrame = 48;  // outlines built per frame (the rest of the brushes show their bounds meanwhile)
-constexpr std::size_t kMaxPreviewBrushes = 32;    // brushes whose outline a preview draws (more: their bounds)
-constexpr std::size_t kMaxHandleBrushes = 16;     // selected brushes whose handles are drawn
-constexpr std::size_t kMaxSegments = 30000;       // line segments of the overlay in one frame
-constexpr float kHandlePixels = 10.0f;            // a corner is picked within this many pixels
-constexpr float kEdgePixels = 6.0f;               // an edge within this many
+constexpr std::size_t kMaxOutlinesPerFrame =
+    48;  // outlines built per frame (the rest of the brushes show their bounds meanwhile)
+constexpr std::size_t kMaxPreviewBrushes = 32;  // brushes whose outline a preview draws (more: their bounds)
+constexpr std::size_t kMaxHandleBrushes = 16;   // selected brushes whose handles are drawn
+constexpr std::size_t kMaxSegments = 30000;     // line segments of the overlay in one frame
+constexpr float kHandlePixels = 10.0f;          // a corner is picked within this many pixels
+constexpr float kEdgePixels = 6.0f;             // an edge within this many
 
 Vec3 unit(Vec3 v, Vec3 fallback) {
     const float l = length(v);
@@ -49,14 +52,13 @@ float grid_of(const LevelUi& u, const LevelDoc& doc) { return (u.snap != u.modCt
 
 Vec2 snap2(Vec2 v, float grid) { return Vec2{level_snap(v.x, grid), level_snap(v.y, grid)}; }
 
+// The indices (ascending) of the selected brushes: one pass over the document, however many are selected.
 std::vector<std::size_t> selected_indices(const LevelUi& u, const LevelDoc& doc) {
     std::vector<std::size_t> out;
-    for (const std::string& id : u.selected) {
-        const int i = level_brush_index(doc, id);
-        if (i >= 0) out.push_back(std::size_t(i));
-    }
-    std::sort(out.begin(), out.end());
-    out.erase(std::unique(out.begin(), out.end()), out.end());
+    if (u.selected.empty()) return out;
+    const std::unordered_set<std::string_view> ids(u.selected.begin(), u.selected.end());
+    for (std::size_t i = 0; i < doc.brushes.size(); ++i)
+        if (ids.count(doc.brushes[i].id)) out.push_back(i);
     return out;
 }
 
@@ -67,6 +69,14 @@ bool is_selected(const LevelUi& u, const std::string& id) {
 void add_selected(LevelUi& u, const LevelDoc& doc, std::span<const std::size_t> indices) {
     for (std::size_t i : indices)
         if (i < doc.brushes.size() && !is_selected(u, doc.brushes[i].id)) u.selected.push_back(doc.brushes[i].id);
+}
+
+void remove_selected(LevelUi& u, const LevelDoc& doc, std::span<const std::size_t> indices) {
+    for (std::size_t i : indices) {
+        if (i >= doc.brushes.size()) continue;
+        const std::string& id = doc.brushes[i].id;
+        u.selected.erase(std::remove(u.selected.begin(), u.selected.end(), id), u.selected.end());
+    }
 }
 
 void set_preview(LevelGesture& g, Result<LevelDoc> r) {
@@ -96,7 +106,8 @@ std::optional<float> rotation_angle(Vec3 o, Vec3 d, Vec3 pivot, int axis) {
 
 // A point of the level under the ray: a pickable brush's surface, else the ground (y = 0).
 std::optional<Vec3> surface_or_ground(const LevelDoc& doc, Vec3 o, Vec3 d, float grid) {
-    if (const auto pick = level_pick(doc, o, d, LevelPickOptions{0.0f, 0.0f})) return level_snap_point(pick->point, grid);
+    if (const auto pick = level_pick(doc, o, d, LevelPickOptions{0.0f, 0.0f}))
+        return level_snap_point(pick->point, grid);
     if (const auto hit = level_ray_plane(o, d, level_ground_plane())) return level_snap_point(*hit, grid);
     return std::nullopt;
 }
@@ -115,11 +126,14 @@ LevelGesture& begin_gesture(LevelUi& u, LevelToolMode mode) {
 
 // ------------------------------------------------------------------------------------------------------------ state --
 // The tool may work: the Level window was drawn visible this frame or the one before (a panel in a background tab or collapsed shows
-// no mode to turn off, so the viewport must go back to selecting), a document is open and the game is not running.
+// no mode to turn off, so the viewport must go back to selecting), a document is open, a LevelGeometry entity of the scene shows it
+// and the game is not running.
 bool Editor::level_tool_available() {
     const LevelUi& u = level_;
     if (!engine_ || !showLevel_ || !u.doc || play_ != PlayState::Edit) return false;
-    return u.drawnFrame != ~std::uint64_t{0} && uiFrame_ - u.drawnFrame <= 1;
+    if (u.drawnFrame == ~std::uint64_t{0} || uiFrame_ - u.drawnFrame > 1) return false;
+    // a document no LevelGeometry entity shows is not in the scene: drawing and clicking at it would work on thin air
+    return !level_geometry_entity().is_null();
 }
 
 bool Editor::level_tool_active() { return level_.toolMode != LevelToolMode::Off && level_tool_available(); }
@@ -129,6 +143,15 @@ bool Editor::level_tool_active() { return level_.toolMode != LevelToolMode::Off 
 // owns the number keys.
 void Editor::level_tool_keys() {
     LevelUi& u = level_;
+    {  // Tab flips the clip while its gesture is open: ImGui's keyboard navigation must not move its focus with the same key
+        const ImGuiID tabOwner = ImHashStr("fa_level_tool_tab");
+        const bool wantTab = level_tool_available() && u.gesture.active && u.gesture.mode == LevelToolMode::Clip &&
+                             (vpHovered_ || vpFocused_);
+        if (wantTab)
+            ImGui::SetKeyOwner(ImGuiKey_Tab, tabOwner);
+        else if (ImGui::GetKeyOwner(ImGuiKey_Tab) == tabOwner)
+            ImGui::SetKeyOwner(ImGuiKey_Tab, ImGuiKeyOwner_NoOwner);
+    }
     if (!level_tool_available() || u.gesture.active) return;
     ImGuiIO& io = ImGui::GetIO();
     if (!(vpHovered_ || vpFocused_) || io.WantTextInput || io.KeyCtrl || io.KeyAlt || io.KeySuper) return;
@@ -151,39 +174,35 @@ void Editor::level_tool_keys() {
 
 // The world matrix of the LevelGeometry entity that shows the open document: level space to world space.
 Mat4 Editor::level_space_matrix() {
-    Mat4 out;
-    bool found = false;
-    const std::string& doc = level_.openPath;
-    if (doc.empty()) return out;
-    world().each<LevelGeometry>([&](Entity e, LevelGeometry& lg) {
-        if (found || lg.document != doc) return;
-        out = world().world_matrix(e);
-        found = true;
-    });
-    return out;
+    const Entity e = level_geometry_entity();
+    return e.is_null() ? Mat4{} : world().world_matrix(e);
 }
 
 // ------------------------------------------------------------------------------------------------------------- pick --
-// The pick of `mode` at the ray: the tolerances that make a corner or an edge pickable only in the modes that drag them, scaled to
-// the pixels of the screen when the frame told the size of one (the autotest uses the defaults).
-std::optional<LevelPick> Editor::level_tool_pick(Vec3 o, Vec3 d, LevelToolMode mode) const {
-    const LevelUi& u = level_;
+// The pick of `mode` at the ray. A corner or an edge (Vertex and Edge modes) is grabbed within a few PIXELS of the ray, also beside
+// the brush (level_pick_feature); the other modes pick the face under the ray. The sizes of a pixel come from the frame (the autotest
+// uses metres). The face meshes are kept per document version.
+std::optional<LevelPick> Editor::level_tool_pick(Vec3 o, Vec3 d, LevelToolMode mode) {
+    LevelUi& u = level_;
     if (!u.doc) return std::nullopt;
-    const bool wantVertex = mode == LevelToolMode::Vertex, wantEdge = mode == LevelToolMode::Edge;
-    LevelPickOptions opt{0.0f, 0.0f};
-    if (wantVertex || wantEdge) {
-        float vertexTol = 0.12f, edgeTol = 0.08f;
-        if (u.pixelWorld > 0.0f || u.pixelAngle > 0.0f) {
-            const auto first = level_pick(*u.doc, o, d, LevelPickOptions{0.0f, 0.0f});
-            if (!first) return std::nullopt;
-            const float metresPerPixel = u.pixelWorld + first->t * length(d) * u.pixelAngle;
-            vertexTol = std::max(0.02f, kHandlePixels * metresPerPixel);
-            edgeTol = std::max(0.015f, kEdgePixels * metresPerPixel);
-        }
-        opt.vertexTolerance = wantVertex ? vertexTol : 0.0f;
-        opt.edgeTolerance = wantEdge ? edgeTol : 0.0f;
+    if (u.pickCacheVersion != u.docVersion) {
+        u.pickCache.clear();
+        u.pickCacheVersion = u.docVersion;
     }
-    return level_pick(*u.doc, o, d, opt);
+    const bool wantVertex = mode == LevelToolMode::Vertex, wantEdge = mode == LevelToolMode::Edge;
+    if (wantVertex || wantEdge) {
+        LevelFeatureOptions opt;
+        if (u.pixelWorld > 0.0f || u.pixelAngle > 0.0f) {
+            opt.pixels = wantVertex ? kHandlePixels : kEdgePixels;
+            opt.pixelWorld = u.pixelWorld;
+            opt.pixelAngle = u.pixelAngle;
+            opt.minMetres = wantVertex ? 0.02f : 0.015f;
+        } else {
+            opt.pixels = wantVertex ? 0.12f : 0.08f;  // no camera numbers: metres
+        }
+        return level_pick_feature(*u.doc, o, d, wantVertex, opt, &u.pickCache);
+    }
+    return level_pick(*u.doc, o, d, LevelPickOptions{0.0f, 0.0f}, &u.pickCache);
 }
 
 // ------------------------------------------------------------------------------------------------------------ press --
@@ -216,14 +235,16 @@ bool Editor::level_tool_press(Vec3 o, Vec3 d) {
         if (mode == LevelToolMode::Polygon) {
             if (g.stage == 2) {
                 if (!g.brush) {
-                    u.toolStatus = g.error.empty() ? "Move the mouse up or down to set the height, then click." : g.error;
+                    u.toolStatus =
+                        g.error.empty() ? "Move the mouse up or down to set the height, then click." : g.error;
                     return false;
                 }
                 LevelBrush b = *g.brush;
                 const std::string path = g.path;
                 g = LevelGesture{};
                 if (!level_run("level.add_brush", level_brush_args(path, b))) return false;
-                const std::string id = u.lastResult.is_object() ? u.lastResult.value("id", std::string()) : std::string();
+                const std::string id =
+                    u.lastResult.is_object() ? u.lastResult.value("id", std::string()) : std::string();
                 if (!id.empty()) u.selected = {id};
                 return true;
             }
@@ -238,7 +259,8 @@ bool Editor::level_tool_press(Vec3 o, Vec3 d) {
                 return false;
             }
             if (int(g.points.size()) >= kLevelMaxPolygonPoints) {
-                u.toolStatus = "A polygon has at most " + std::to_string(kLevelMaxPolygonPoints) + " corners: press Enter to close it.";
+                u.toolStatus = "A polygon has at most " + std::to_string(kLevelMaxPolygonPoints) +
+                               " corners: press Enter to close it.";
                 return false;
             }
             g.points.push_back(c);
@@ -276,7 +298,18 @@ bool Editor::level_tool_press(Vec3 o, Vec3 d) {
         case LevelToolMode::Hollow: {
             const auto pick = level_tool_pick(o, d, mode);
             if (!u.modShift) u.selected.clear();
-            if (pick) add_selected(u, doc, level_select_for_click(doc, pick->brush, u.modAlt));
+            if (pick) {
+                const std::vector<std::size_t> hit = level_select_for_click(doc, pick->brush, u.modAlt);
+                // Shift adds what is not selected yet, and takes away what is already all selected
+                const bool allSelected =
+                    u.modShift && !hit.empty() && std::all_of(hit.begin(), hit.end(), [&](std::size_t i) {
+                        return i < doc.brushes.size() && is_selected(u, doc.brushes[i].id);
+                    });
+                if (allSelected)
+                    remove_selected(u, doc, hit);
+                else
+                    add_selected(u, doc, hit);
+            }
             return true;
         }
         case LevelToolMode::Box:
@@ -348,15 +381,18 @@ bool Editor::level_tool_press(Vec3 o, Vec3 d) {
         case LevelToolMode::Rotate: {
             const auto pick = level_tool_pick(o, d, mode);
             if (!pick) {
-                u.toolStatus = "The mouse points at no brush (a locked brush, or one in a hidden group, is not picked).";
+                u.toolStatus =
+                    "The mouse points at no brush (a locked brush, or one in a hidden group, is not picked).";
                 return false;
             }
             if (mode == LevelToolMode::Edge && pick->feature != LevelFeature::Edge) {
-                u.toolStatus = "Aim at an edge of a box, wedge or polygon brush: the edge lights up when it can be dragged.";
+                u.toolStatus =
+                    "Aim at an edge of a box, wedge or polygon brush: the edge lights up when it can be dragged.";
                 return false;
             }
             if (mode == LevelToolMode::Vertex && pick->feature != LevelFeature::Vertex) {
-                u.toolStatus = "Aim at a corner of a box, wedge or polygon brush: the corner lights up when it can be dragged.";
+                u.toolStatus =
+                    "Aim at a corner of a box, wedge or polygon brush: the corner lights up when it can be dragged.";
                 return false;
             }
             if (!is_selected(u, pick->brushId)) {
@@ -425,7 +461,8 @@ void Editor::level_tool_move(Vec3 o, Vec3 d) {
     switch (g.mode) {
         case LevelToolMode::Box: {
             if (g.stage == 1) {
-                if (const auto hit = level_ray_plane(o, d, g.plane)) g.b = snap2(level_plane_coords(g.plane, *hit), grid);
+                if (const auto hit = level_ray_plane(o, d, g.plane))
+                    g.b = snap2(level_plane_coords(g.plane, *hit), grid);
             } else if (g.stage == 2) {
                 set_height(Vec2{(g.a.x + g.b.x) * 0.5f, (g.a.y + g.b.y) * 0.5f});
                 auto b = level_box_from_rect(g.plane, g.a.x, g.a.y, g.b.x, g.b.y, g.height,
@@ -442,14 +479,15 @@ void Editor::level_tool_move(Vec3 o, Vec3 d) {
         }
         case LevelToolMode::Polygon: {
             if (g.stage == 1) {
-                if (const auto hit = level_ray_plane(o, d, g.plane)) g.b = snap2(level_plane_coords(g.plane, *hit), grid);
+                if (const auto hit = level_ray_plane(o, d, g.plane))
+                    g.b = snap2(level_plane_coords(g.plane, *hit), grid);
             } else if (g.stage == 2) {
                 Vec2 centre{0, 0};
                 for (Vec2 p : g.points) centre = centre + p;
                 centre = centre * (1.0f / float(std::max<std::size_t>(1, g.points.size())));
                 set_height(centre);
-                auto b = level_polygon_from_points(g.plane, g.points, g.height, LevelBrushMode(std::clamp(u.addMode, 0, 1)),
-                                                   grid);
+                auto b = level_polygon_from_points(g.plane, g.points, g.height,
+                                                   LevelBrushMode(std::clamp(u.addMode, 0, 1)), grid);
                 if (b.ok()) {
                     g.brush = std::move(b.value());
                     g.error.clear();
@@ -514,7 +552,7 @@ void Editor::level_tool_move(Vec3 o, Vec3 d) {
 
 // ----------------------------------------------------------------------------------------------------------- release --
 // Writes what an edit of the document `before` into `after` is, as ONE command: level.set_brush when one brush differs,
-// level.restore with the whole document otherwise (after checking that the file still holds `before`).
+// level.restore with the whole document otherwise (either one after checking that the file still holds `before`).
 bool Editor::level_tool_commit(const LevelDoc& before, const LevelDoc& after, const std::string& path) {
     LevelUi& u = level_;
     if (before == after) return false;
@@ -523,17 +561,10 @@ bool Editor::level_tool_commit(const LevelDoc& before, const LevelDoc& after, co
         notify(u.toolStatus, 1);
         return false;
     }
+    // both writes put numbers of `before` back: the file must still hold it (level_run_from)
     if (const auto one = level_single_changed_brush(before, after))
-        return level_run("level.set_brush", level_set_brush_args(path, after.brushes[*one]));
-    auto now = load_level_doc(path);
-    if (!now.ok() || !(now.value() == before)) {
-        u.toolStatus = "The level file changed while you were editing (the Console, an AI or another program): the edit was not "
-                       "written. Press Reload in the Level panel and do it again.";
-        notify(u.toolStatus, 1);
-        level_reload(true);
-        return false;
-    }
-    return level_run("level.restore", level_replace_args(path, after));
+        return level_run_from("level.set_brush", level_set_brush_args(path, after.brushes[*one]), before);
+    return level_run_from("level.restore", level_replace_args(path, after), before);
 }
 
 bool Editor::level_tool_release() {
@@ -541,7 +572,8 @@ bool Editor::level_tool_release() {
     LevelGesture& g = u.gesture;
     if (!g.active) return false;
     if (g.mode == LevelToolMode::Box && g.stage == 1) {  // the rectangle is set: the height comes next
-        if (auto probe = level_box_from_rect(g.plane, g.a.x, g.a.y, g.b.x, g.b.y, 1.0f, LevelBrushMode::Add, 0.0f); !probe.ok()) {
+        if (auto probe = level_box_from_rect(g.plane, g.a.x, g.a.y, g.b.x, g.b.y, 1.0f, LevelBrushMode::Add, 0.0f);
+            !probe.ok()) {
             u.toolStatus = "Drag a rectangle with sides of at least the minimum size: " + probe.error().to_string();
             g = LevelGesture{};
             return false;
@@ -599,12 +631,13 @@ bool Editor::level_tool_confirm() {
         const LevelClipPlane p = plane.value();
         const char* keep = keeps[std::clamp(int(g.keep), 0, 2)];
         g = LevelGesture{};
-        return level_run("level.clip", Json::object({{"path", path},
-                                                     {"id", id},
-                                                     {"normal", Json::array({double(p.normal.x), double(p.normal.y),
-                                                                             double(p.normal.z)})},
-                                                     {"offset", double(p.offset)},
-                                                     {"keep", keep}}));
+        return level_run(
+            "level.clip",
+            Json::object({{"path", path},
+                          {"id", id},
+                          {"normal", Json::array({double(p.normal.x), double(p.normal.y), double(p.normal.z)})},
+                          {"offset", double(p.offset)},
+                          {"keep", keep}}));
     }
     if (!g.active && u.toolMode == LevelToolMode::Hollow) {
         const std::vector<std::size_t> sel = selected_indices(u, *held);
@@ -619,8 +652,8 @@ bool Editor::level_tool_confirm() {
             u.toolStatus = room.error().to_string();
             return false;
         }
-        Json args = Json::object({{"path", u.openPath}, {"id", held->brushes[sel.front()].id},
-                                  {"thickness", double(u.hollowThickness)}});
+        Json args = Json::object(
+            {{"path", u.openPath}, {"id", held->brushes[sel.front()].id}, {"thickness", double(u.hollowThickness)}});
         if (u.hollowOpenTop) args["open"] = Json::array({"+y"});
         return level_run("level.hollow", args);
     }
@@ -631,7 +664,8 @@ void Editor::level_tool_flip() {
     LevelGesture& g = level_.gesture;
     if (!g.active || g.mode != LevelToolMode::Clip) return;
     g.keep = g.keep == LevelClipKeep::Below ? LevelClipKeep::Above : LevelClipKeep::Below;
-    if (g.stage == 2 && g.start) set_preview(g, level_clip_with_points(*g.start, g.index, g.p0, g.p1, g.viewDir, g.keep));
+    if (g.stage == 2 && g.start)
+        set_preview(g, level_clip_with_points(*g.start, g.index, g.p0, g.p1, g.viewDir, g.keep));
 }
 
 void Editor::level_tool_back() {
@@ -680,7 +714,7 @@ bool Editor::level_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
     u.modShift = io.KeyShift;
     u.modAlt = io.KeyAlt;
     u.modCtrl = io.KeyCtrl;
-    u.modAxis = !keys ? -1
+    u.modAxis = !keys                          ? -1
                 : ImGui::IsKeyDown(ImGuiKey_X) ? 0
                 : ImGui::IsKeyDown(ImGuiKey_Y) ? 1
                 : ImGui::IsKeyDown(ImGuiKey_Z) ? 2
@@ -790,7 +824,9 @@ void Editor::level_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
         float step = doc.gridSize;
         for (int i = 0; i < 12; ++i) {  // a grid finer than a few pixels is drawn every 2nd, 4th... line
             ImVec2 p0, p1;
-            if (!project(level_plane_point(plane, c.x, c.y), p0) || !project(level_plane_point(plane, c.x + step, c.y), p1)) break;
+            if (!project(level_plane_point(plane, c.x, c.y), p0) ||
+                !project(level_plane_point(plane, c.x + step, c.y), p1))
+                break;
             if (std::hypot(p1.x - p0.x, p1.y - p0.y) >= 8.0f) break;
             step *= 2.0f;
         }
@@ -808,10 +844,28 @@ void Editor::level_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
 
     // ---- the outlines of the brushes (a hidden group's are not drawn)
     if (u.outlineVersion != u.docVersion || u.outlines.size() != doc.brushes.size()) {
-        u.outlines.assign(doc.brushes.size(), {});
-        u.outlineBuilt.assign(doc.brushes.size(), 0);
+        // an edit changes a few brushes: the others keep their outline (found by id), the changed ones are built again
+        std::vector<std::vector<LevelSegment>> kept(doc.brushes.size());
+        std::vector<char> keptBuilt(doc.brushes.size(), 0);
+        if (u.outlineDoc && u.outlineDoc->brushes.size() == u.outlines.size()) {
+            std::unordered_map<std::string_view, std::size_t> before;
+            before.reserve(u.outlineDoc->brushes.size());
+            for (std::size_t i = 0; i < u.outlineDoc->brushes.size(); ++i) before[u.outlineDoc->brushes[i].id] = i;
+            for (std::size_t j = 0; j < doc.brushes.size(); ++j) {
+                const auto it = before.find(doc.brushes[j].id);
+                if (it == before.end() || !u.outlineBuilt[it->second] ||
+                    !(u.outlineDoc->brushes[it->second] == doc.brushes[j]))
+                    continue;
+                kept[j] = std::move(u.outlines[it->second]);
+                keptBuilt[j] = 1;
+            }
+        }
+        u.outlines = std::move(kept);
+        u.outlineBuilt = std::move(keptBuilt);
+        u.outlineDoc = held;
         u.outlineVersion = u.docVersion;
     }
+    std::unordered_set<std::string_view> selectedIds(u.selected.begin(), u.selected.end());
     std::size_t built = 0;
     for (std::size_t i = 0; i < doc.brushes.size() && drawn < kMaxSegments; ++i) {
         const LevelBrush& b = doc.brushes[i];
@@ -821,12 +875,12 @@ void Editor::level_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
             u.outlineBuilt[i] = 1;
             ++built;
         }
-        const bool sel = is_selected(u, b.id);
-        const ImU32 col = sel ? cSelected
-                          : level_brush_locked(doc, b)       ? cLocked
+        const bool sel = selectedIds.count(b.id) != 0;
+        const ImU32 col = sel                                  ? cSelected
+                          : level_brush_locked(doc, b)         ? cLocked
                           : b.mode == LevelBrushMode::Subtract ? cSubtract
-                          : !b.group.empty()                 ? cGrouped
-                                                             : cPlain;
+                          : !b.group.empty()                   ? cGrouped
+                                                               : cPlain;
         if (u.outlineBuilt[i])
             outline(u.outlines[i], col, sel ? 2.0f : 1.0f);
         else
@@ -839,18 +893,22 @@ void Editor::level_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
         for (std::size_t k = 0; k < sel.size() && k < kMaxHandleBrushes; ++k) {
             const LevelBrush& b = doc.brushes[sel[k]];
             if (u.toolMode == LevelToolMode::Vertex) {
-                for (int v = 0; v < level_vertex_count(b); ++v) dot_at(level_vertex_position(b, v), 4.0f, cSelected, true);
+                for (int v = 0; v < level_vertex_count(b); ++v)
+                    dot_at(level_vertex_position(b, v), 4.0f, cSelected, true);
             } else {
                 for (const auto& e : level_edges(b))
-                    line(level_vertex_position(b, e.first), level_vertex_position(b, e.second), with_alpha(cSelected, 150),
-                         3.0f);
+                    line(level_vertex_position(b, e.first), level_vertex_position(b, e.second),
+                         with_alpha(cSelected, 150), 3.0f);
             }
         }
     }
     if (u.hover && !g.active && u.hover->brush < doc.brushes.size()) {
         const LevelPick& h = *u.hover;
         const LevelBrush& b = doc.brushes[h.brush];
-        outline(level_brush_outline(b), cHover, 2.0f);
+        if (h.brush < u.outlineBuilt.size() && u.outlineBuilt[h.brush])
+            outline(u.outlines[h.brush], cHover, 2.0f);
+        else
+            outline(level_brush_outline(b), cHover, 2.0f);
         if (h.feature == LevelFeature::Vertex) dot_at(level_vertex_position(b, h.vertex), 6.0f, cHover, true);
         if (h.feature == LevelFeature::Edge)
             line(level_vertex_position(b, h.edgeA), level_vertex_position(b, h.edgeB), cHover, 4.0f);
@@ -919,9 +977,9 @@ void Editor::level_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
             if (u.hollowOpenTop) open.push_back("+y");
             auto room = level_hollow_request(doc, sel.front(), u.hollowThickness, open);
             u.hollowPreview = room.ok() ? std::make_shared<const LevelDoc>(std::move(room.value())) : nullptr;
-            u.toolStatus = room.ok() ? std::string() : room.error().to_string();
-            error = u.toolStatus;
+            u.hollowError = room.ok() ? std::string() : room.error().to_string();
         }
+        if (error.empty()) error = u.hollowError;  // shown every frame, not only when the key changes
         if (u.hollowPreview) preview_doc(doc, *u.hollowPreview, cPreview);
     }
 
@@ -935,13 +993,14 @@ void Editor::level_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
         const float fs = ImGui::GetFontSize();
         const ImVec2 at(imgMin.x + 8.0f, imgMin.y + 8.0f);
         const ImVec2 hs = ImGui::CalcTextSize(head, nullptr, false, wrap);
-        dl->AddRectFilled(ImVec2(at.x - 4, at.y - 3), ImVec2(at.x + hs.x + 4, at.y + hs.y + 3), IM_COL32(0, 0, 0, 140), 3.0f);
+        dl->AddRectFilled(ImVec2(at.x - 4, at.y - 3), ImVec2(at.x + hs.x + 4, at.y + hs.y + 3), IM_COL32(0, 0, 0, 140),
+                          3.0f);
         dl->AddText(font, fs, at, IM_COL32(255, 235, 170, 255), head, nullptr, wrap);
         if (!error.empty()) {
             const ImVec2 at2(at.x, at.y + hs.y + 8.0f);
             const ImVec2 es = ImGui::CalcTextSize(error.c_str(), nullptr, false, wrap);
-            dl->AddRectFilled(ImVec2(at2.x - 4, at2.y - 3), ImVec2(at2.x + es.x + 4, at2.y + es.y + 3), IM_COL32(0, 0, 0, 160),
-                              3.0f);
+            dl->AddRectFilled(ImVec2(at2.x - 4, at2.y - 3), ImVec2(at2.x + es.x + 4, at2.y + es.y + 3),
+                              IM_COL32(0, 0, 0, 160), 3.0f);
             dl->AddText(font, fs, at2, IM_COL32(255, 140, 120, 255), error.c_str(), nullptr, wrap);
         }
     }

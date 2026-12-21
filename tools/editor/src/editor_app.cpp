@@ -1469,6 +1469,12 @@ bool Editor::command_edits_scene(const std::string& name, const Json& args) cons
         return false;  // image documents are files; the Image panel keeps its own undo steps
     if (name.rfind("voxel.", 0) == 0)
         return false;  // voxel documents are files (the runtime voxel.* commands of a VoxelVolume are not registered by the editor build yet)
+    if (name ==
+        "level.kit_fit") {  // it declares State, but only apply "scene" touches the scene: a report is no Undo step
+        const bool scene = args.is_object() && args.contains("apply") && args["apply"].is_string() &&
+                           args["apply"].get<std::string>() == "scene";
+        return scene;
+    }
     if (name.rfind("level.", 0) ==
         0)  // a level.* command edits the scene only when it declares State (level.assemble, level.title)
         return level_command_edits_scene(engine_ ? engine_->commands().info(name) : nullptr);

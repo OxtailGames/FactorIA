@@ -724,3 +724,100 @@ TEST_CASE("level undo entry: only level.restore, one entry per command") {
     CHECK(replace["path"] == "assets/levels/a.level.json");
     CHECK(replace["doc"]["brushes"].size() == 1);
 }
+
+TEST_CASE("level pick feature: a corner or an edge is grabbed from beside the brush, within pixels") {
+    const LevelDoc doc = doc_of({box_at("a", Vec3{0, 0.5f, 0}, Vec3{2, 1, 2})});
+    // a camera far over the box looking down at x = 1.3: 0.3 m outside the box, no face under the ray
+    LevelFeatureOptions metres;
+    metres.pixels = 0.5f;  // no camera numbers: metres
+    const Vec3 down{0, -1, 0};
+    CHECK_FALSE(level_pick(doc, Vec3{1.3f, 20, 1.0f}, down, LevelPickOptions{0.0f, 0.0f}).has_value());
+    const auto corner = level_pick_feature(doc, Vec3{1.3f, 20, 1.0f}, down, true, metres);
+    REQUIRE(corner.has_value());
+    CHECK(corner->feature == LevelFeature::Vertex);
+    CHECK(corner->brushId == "a");
+    CHECK(near(corner->point.x, 1.0f));
+    CHECK(near(corner->point.z, 1.0f));
+    // the same ray 1 m outside: nothing near enough
+    CHECK_FALSE(level_pick_feature(doc, Vec3{2.0f, 20, 1.0f}, down, true, metres).has_value());
+    // an edge is picked beside the brush too (the top edge x = 1, y = 1, along z)
+    const auto edge = level_pick_feature(doc, Vec3{1.3f, 20, 0.2f}, down, false, metres);
+    REQUIRE(edge.has_value());
+    CHECK(edge->feature == LevelFeature::Edge);
+    CHECK(edge->edgeA >= 0);
+    CHECK(near(edge->point.x, 1.0f));
+    CHECK(near(edge->point.z, 0.2f, 0.01f));
+    // the corners and edges on the far side of the brush are behind its first face: not offered
+    const auto behind = level_pick_feature(doc, Vec3{0.0f, 20, 0.0f}, down, true, metres);
+    CHECK_FALSE(behind.has_value());
+    // with a pixel size the tolerance grows with the distance: 10 pixels of 0.05 m at the camera, 0.001 per metre
+    LevelFeatureOptions px;
+    px.pixels = 10.0f;
+    px.pixelWorld = 0.05f;
+    px.pixelAngle = 0.001f;
+    CHECK(level_pick_feature(doc, Vec3{1.4f, 20, 1.0f}, down, true, px)
+              .has_value());  // 0.4 m < 10 px (0.05 + 19 * 0.001 each)
+    CHECK_FALSE(level_pick_feature(doc, Vec3{3.0f, 20, 1.0f}, down, true, px).has_value());
+}
+
+TEST_CASE("level pick cache: the face meshes are kept, and a cache of the right document picks the same") {
+    const LevelDoc doc =
+        doc_of({box_at("a", Vec3{0, 0.5f, 0}, Vec3{2, 1, 2}), box_at("b", Vec3{5, 0.5f, 0}, Vec3{2, 1, 2})});
+    LevelPickCache cache;
+    const auto first = level_pick(doc, Vec3{0, 20, 0}, Vec3{0, -1, 0}, LevelPickOptions{0.0f, 0.0f}, &cache);
+    REQUIRE(first.has_value());
+    CHECK(cache.meshes.size() == 2);
+    CHECK(cache.meshes[0] != nullptr);
+    CHECK(cache.meshes[1] == nullptr);  // the ray never reached it
+    const auto again = level_pick(doc, Vec3{0, 20, 0}, Vec3{0, -1, 0}, LevelPickOptions{0.0f, 0.0f}, &cache);
+    REQUIRE(again.has_value());
+    CHECK(again->brushId == first->brushId);
+    CHECK(again->face == first->face);
+    const auto other = level_pick(doc, Vec3{5, 20, 0}, Vec3{0, -1, 0}, LevelPickOptions{0.0f, 0.0f}, &cache);
+    REQUIRE(other.has_value());
+    CHECK(other->brushId == "b");
+    CHECK(cache.meshes[1] != nullptr);
+    cache.clear();
+    CHECK(cache.meshes.empty());
+}
+
+TEST_CASE("level normal path: slashes and a leading ./ do not make another file") {
+    CHECK(level_normal_path("levels\\a.level.json") == "levels/a.level.json");
+    CHECK(level_normal_path("./levels/a.level.json") == "levels/a.level.json");
+    CHECK(level_normal_path(".\\.\\levels\\a.level.json") == "levels/a.level.json");
+    CHECK(level_normal_path("levels/a.level.json") == "levels/a.level.json");
+}
+
+TEST_CASE("level changed brushes: the same id at the same index and a moved id give the same answer") {
+    LevelDoc before = doc_of({box_at("a", Vec3{0, 0, 0}, Vec3{1, 1, 1}), box_at("b", Vec3{3, 0, 0}, Vec3{1, 1, 1}),
+                              box_at("c", Vec3{6, 0, 0}, Vec3{1, 1, 1})});
+    LevelDoc after = before;
+    after.brushes[1].position.x = 4.0f;
+    CHECK(level_changed_brushes(before, after) == std::vector<std::size_t>{1});
+    std::swap(after.brushes[0], after.brushes[2]);  // the order changed: found by id
+    CHECK(level_changed_brushes(before, after) == std::vector<std::size_t>{1});
+    after.brushes.push_back(box_at("d", Vec3{9, 0, 0}, Vec3{1, 1, 1}));
+    CHECK(level_changed_brushes(before, after) == std::vector<std::size_t>{1, 3});
+}
+
+TEST_CASE(
+    "level drag edit: a brush with a bad material or a corner through itself is refused with the brush's pointer") {
+    LevelDoc doc = doc_of({box_at("a", Vec3{0, 0.5f, 0}, Vec3{2, 1, 2}), box_at("b", Vec3{5, 0.5f, 0}, Vec3{2, 1, 2})});
+    // a size dragged under the minimum is refused, and the error names the brush (index 1), not index 0
+    auto r = level_drag_face(doc, 1, "+x", -5.0f, 0.0f);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().to_string().find("brush") != std::string::npos);
+    CHECK(doc.brushes[1].size.x == doctest::Approx(2.0f));
+    // a valid drag leaves the other brush as it was
+    auto ok = level_drag_face(doc, 1, "+x", 1.0f, 0.0f);
+    REQUIRE(ok.ok());
+    CHECK(ok.value().brushes[0] == doc.brushes[0]);
+    CHECK(ok.value().brushes[1].size.x == doctest::Approx(3.0f));
+}
+
+TEST_CASE("level tool hints: Rotate says to drag round the centre, Select says Shift takes a selected brush out") {
+    const std::string rotate = level_tool_mode_hint(LevelToolMode::Rotate);
+    CHECK(rotate.find("sideways") == std::string::npos);
+    CHECK(rotate.find("round") != std::string::npos);
+    CHECK(std::string(level_tool_mode_hint(LevelToolMode::Select)).find("takes it out") != std::string::npos);
+}

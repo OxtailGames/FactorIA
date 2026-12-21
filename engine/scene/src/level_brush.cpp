@@ -503,9 +503,12 @@ Result<ModelMesh> brush_mesh_at(const LevelBrush& brush, const LevelSlotOfFace& 
                     pointer,
                     std::format("the brush does not make a closed solid ({} open edges, {} bad edges, volume {})",
                                 st.boundaryEdges, st.nonManifoldEdges, st.volume)),
-                "Move the `corners` back towards where the bounds put them (each face must stay in front of the "
-                "opposite "
-                "one), or change the `clips` or the polygon `points` that make a face collapse."};
+                brush.clips.empty()
+                    ? "Move the `corners` back towards where the bounds put them (each face must stay in front of "
+                      "the opposite one), or change the polygon `points` that make a face collapse."
+                    : "Move the clip `offset` slightly (a plane that runs through a corner or along an edge of the "
+                      "brush can leave an open edge; 0.01 m is enough), then check the `corners` (each face must "
+                      "stay in front of the opposite one) and the polygon `points`."};
     }
     mesh.transform(level_brush_matrix(brush));
     return mesh;
@@ -586,8 +589,8 @@ double shell_winding(const ModelMesh& m, Vec3 q) {
         }
         auto dot3 = [](const double* a, const double* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
         const double triple = v[0][0] * (v[1][1] * v[2][2] - v[1][2] * v[2][1]) -
-                           v[0][1] * (v[1][0] * v[2][2] - v[1][2] * v[2][0]) +
-                           v[0][2] * (v[1][0] * v[2][1] - v[1][1] * v[2][0]);
+                              v[0][1] * (v[1][0] * v[2][2] - v[1][2] * v[2][0]) +
+                              v[0][2] * (v[1][0] * v[2][1] - v[1][1] * v[2][0]);
         const double den = len[0] * len[1] * len[2] + dot3(v[0], v[1]) * len[2] + dot3(v[1], v[2]) * len[0] +
                            dot3(v[2], v[0]) * len[1];
         sum += 2.0 * det::f64::atan2(triple, den);
@@ -618,17 +621,17 @@ void split_islands(ModelMesh&& mesh, std::vector<FoldIsland>& out) {
     }
     std::map<std::uint32_t, std::size_t> slot;  // root -> index into pieces
     std::vector<ModelMesh> pieces;
-    std::vector<std::vector<std::uint32_t>> remap;
+    // A mesh vertex belongs to one piece only (a vertex shared by two triangles has one welded id, so one root): one remap table
+    // for all the pieces, the size of the vertex list, not one table per piece.
+    std::vector<std::uint32_t> map(mesh.positions.size(), UINT32_MAX);
     for (std::size_t t = 0; t < tris; ++t) {
         const std::uint32_t root = find(welded[mesh.indices[t * 3]]);
         auto it = slot.find(root);
         if (it == slot.end()) {
             it = slot.emplace(root, pieces.size()).first;
             pieces.emplace_back();
-            remap.emplace_back(mesh.positions.size(), UINT32_MAX);
         }
         ModelMesh& piece = pieces[it->second];
-        std::vector<std::uint32_t>& map = remap[it->second];
         for (int k = 0; k < 3; ++k) {
             const std::uint32_t v = mesh.indices[t * 3 + std::size_t(k)];
             if (map[v] == UINT32_MAX) {
@@ -687,7 +690,13 @@ void split_islands(ModelMesh&& mesh, std::vector<FoldIsland>& out) {
 }
 
 Error fold_error(const std::string& where, const std::string& what, const Error& e) {
-    return Error{where + ": " + what + e.message, e.hint};
+    // The booleans of neighbouring brushes fail most often where two solids touch along an edge or a corner only.
+    std::string hint = e.hint;
+    if (!hint.empty() && hint.back() != ' ') hint += ' ';
+    hint += "A gap of 1 mm between brushes that meet along an edge or a corner, or faces that overlap by a few "
+            "millimetres, "
+            "avoids it.";
+    return Error{where + ": " + what + e.message, hint};
 }
 
 }  // namespace

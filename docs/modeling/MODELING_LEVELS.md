@@ -6,12 +6,12 @@ the same document is a blocked-out level while you design it and a textured one 
 document in 3D. The format is `factoria.level/1`; its schema is `schemas/level.schema.json`. Nothing here needs a GPU, a
 window or another program, and the same document is the same text on every machine.
 
-> Status: the format is complete. In this version the document is read, checked and written (`fa/scene/level_doc.h`), the names
-> of the faces are fixed, the brush kernel makes the meshes (`brush_mesh`, `level_fold`, `level_world_uv` of
+> Status: everything this page covers is built. The document is read, checked and written (`fa/scene/level_doc.h`), the names of
+> the faces are fixed, the brush kernel makes the meshes (`brush_mesh`, `level_fold`, `level_world_uv` of
 > `fa/scene/level_brush.h`), the columns are built (`fa/scene/level_build.h`), `LevelGeometry` draws, collides and occludes
-> them (`fa/runtime/level_geometry_system.h`, "How a level is built and kept live" below) and the `level.*` commands edit the
-> file (see "Editing a level"). **Coming in this version** (not built yet): `level.kit_fit`
-> and the editor's Level tools.
+> them (`fa/runtime/level_geometry_system.h`, "How a level is built and kept live" below) and the `level.*` commands edit, dress,
+> check, bake, fit a kit to and convert the file (`level.kit_fit` is "Fitting a kit"). The editor's Level panel, Level tool,
+> character guides, Check and Play from here are in [EDITOR_MODELING.md](../editor/EDITOR_MODELING.md), not here.
 
 ## The document
 
@@ -47,7 +47,7 @@ inside out of what the brushes before it made.
 | `brushes` | The brushes in BUILD ORDER, at most 8192. |
 | `guides` | Optional: `jumpHeight` (metres the character jumps up, default 1.2) and `reach` (metres it jumps across, default 4), and the body `level.check` fits the level to: `height` (default 1.8), `radius` (0.4), `stepHeight` (0.3) and `slopeLimit` (degrees, 45), the `CharacterController3D` defaults. The four body keys are written only when set. The editor draws the jump and `level.check` uses all six. |
 | `texturing` | The recipe `level.texture` keeps: `version`, `brief`, `seed`, `texelsPerMetre`, `folder`, the `plan` as it was given, a record per role (`slot`, `material`, `texture`, `metresPerTile`, `size`, `faces`, `area`), per trim kind and per decal, and the `files` it wrote. Any other writer keeps it as it is. |
-| `kit` | Reserved object of a later part of this version (the pieces of `level.kit_fit`). It is kept exactly as it is; nothing reads it yet. |
+| `kit` | Reserved object: no command reads or writes it (`level.kit_fit` keeps its result out of the document). A parse keeps it exactly as it is. |
 
 Numbers are kept to 4 decimals (0.1 mm): a parse rounds every number to that, so the document you read back is the one you wrote
 and the file is the same text on every platform. A document held in memory should keep its numbers to 4 decimals as well.
@@ -217,7 +217,7 @@ along the edges of each opening: the two jambs and the lintel of a door, the two
 strips the span and opening they belong to. The sides of an opening (jamb, sill, lintel: spans with `reveal` true) get only the
 frame strips: no skirting at the foot of a jamb, no crown under a lintel, and no `corners` or `outerCorner` where the frame already runs.
 The document gets no trim brushes: a trim is derived from the brushes every time, so re-texturing a level never piles strips up in
-the file. `level.texture` records the placements it dressed in `texturing` and makes the trim slots; trim geometry or Decal entities on the built level come with the later parts.
+the file. `level.texture` records the placements it dressed in `texturing` and makes the trim slots; the engine makes no trim geometry and no Decal entities: the placements say where they would go.
 
 **Heights and cover.** `yMin` and `yMax` of an opening are metres above the span's `origin.y` (its lowest point), `uMin` and `uMax`
 along from `origin`: a door that starts at the floor has `yMin` 0. A floor is `ground` when nothing that faces down (a ceiling, or the
@@ -266,7 +266,7 @@ What the build does:
   A slot of the same name is replaced; the level holds 64 at most, and a plan that would pass it is refused before any file is written.
 - The document's `texturing` keeps the brief, the plan, the density and a record per role, trim and decal. A trim or a decal is
   a placement and a texture: the document gets no trim brushes and no decal entities (a trim slot and the count of places are
-  recorded for the parts that build them).
+  recorded, so you or an AI can put the strips and the Decal entities where the placements say).
 - The same plan and seed write the same bytes. The level is written last, so a failure leaves files the same plan writes again and a
   level that did not change. The result's `restore` is the `level.restore` call that puts the old document back.
 
@@ -328,18 +328,23 @@ and must have its width and height within `tolerance`; the wall above or below i
 floor and tiles each rectangular floor from its lowest corner (a doorway's sill is skipped). A wall on the 90-degree grid gets
 yaw 0, 90, 180 or 270; any other wall gets its own yaw and `turned: true`.
 
+**Tall walls are not stacked.** A wall piece must match the wall's height within `tolerance`: a two-storey wall (6 m) against 3 m
+pieces is one `wall_height` finding for the span, not two pieces one on the other. Make the storeys separate brushes of the
+height of the kit's wall, or add a taller piece to the kit.
+
 **The fit.** Each run of wall between corners and openings is covered by the wall pieces whose lengths add up closest to it, fewest
 pieces first; `scale: true` stretches the pieces of a run along their length to close an error up to `tolerance` (metres,
 default 0.05). Walls that do not stand on a floor or that face the ground are left out unless `exterior: true`. Every place that
 does not fit is a finding (`wall_gap`, `wall_height`, `corner_missing`, `corner_position`, `opening_unfit`, `floor_gap`,
 `floor_shape`, `floor_missing`) with where it is (`from`, `to`), what is needed (`need`), the closest piece, by how much it
 misses and a hint such as "add a door piece 1.00 m wide and 2.00 m high". Errors teach: a kit folder with no prefab, a prefab that
-does not load or cannot be measured, and a kit with no wall piece are refused before anything changes.
+does not load or cannot be measured, and a kit with no wall piece are refused before anything changes. A fit of more than 20000
+pieces (a floor of 20000 tiles, say) is refused whole, with no partial result: use bigger pieces or fit a smaller level.
 
 `apply` is `"none"` (default: only report) or `"scene"`: the pieces are instantiated under one group entity named after the level
 (`hall kit`; under `parent` when given). A second run replaces that group, tagged with the level path, and touches no other entity;
 if a piece cannot be created, everything made is destroyed and the earlier group stays. It changes the open scene only, in one command call: the
-editor's Undo takes it back as one scene step (the console pushes one scene snapshot for a command that changes state). The
+editor's Undo takes it back as one scene step (the editor pushes that step only for `apply: "scene"`: a report with `apply: "none"` is no Undo step). The
 pieces are placed in the level's own space, so pass the `LevelGeometry` entity as `parent` and they follow its transform. `review: true` draws a ground plan of each unfit place (at most 12) into
 `<level>.kitfit/gap<N>.png` (the `gap<N>.png` files of an earlier run are removed first) and makes one `review.sheet`, labelled `<kind> #<N>` with the full places in its `meta`; where `review.sheet` is not available the answer says so.
 
@@ -367,7 +372,7 @@ or group, a "did you mean". Only the first problem is reported by a parse; `leve
 | `collision` | `mesh` (default): a static triangle-mesh collider per built column. `none`: the level only shows. |
 | `occluders` | `true`: each built column also occludes what is behind it. Default `false`. |
 | `castShadows` | Default `true`. |
-| `lightmapScale` | 0 to 16, default 1. Kept for the lightmap bake of the level; nothing reads it yet. |
+| `lightmapScale` | 0 to 16, default 1. Stored on the component; nothing reads it in this version. |
 | `guideEntity` | The `CharacterController3D` entity whose jump height and reach the editor draws as guides; empty = the first one in the scene. |
 | `baked` | The folder written by `level.bake` (`assets/levels/<name>`); empty = the level is built live from the document. While that bake is fresh the columns are drawn from its files; the collider and the occluders are always built live ("Baking a level"). |
 

@@ -327,7 +327,7 @@ menu::MainMenu Editor::build_main_menu(bool native) {
     std::vector<Item> playMenu;
     playMenu.push_back(with(
         menu::action(
-            "Play from here", [this] { play_from_viewport_centre(); }, editing && have),
+            "Play from here (Shift+F5)", [this] { play_from_viewport_centre(); }, editing && have),
         "menu:play-from-here",
         "Play with the player's character set down on the surface in the middle of the viewport, facing the way the "
         "camera looks (Shift+F5).\nRight click a surface in the viewport to start from that one instead. The player "
