@@ -553,9 +553,11 @@ void Editor::at_section_O3(AtScript& at) {
                      "the Project panel's test tells the generated file is a 3D clip");
             open_anim3d_clip(clipRel, rigGlb);
         });
+        // The dopesheet is drawn when some keys are (keysDrawn): a row of one bone (arm_upper_l) is far below the fold on a
+        // small window, where the sheet skips the rows it does not show, so no single bone's key is waited for here.
         wait_until([this, settled] {
-            return settled() && at_shown("a3:view") && at_shown("a3:bone:spine_1") &&
-                   at_visible("a3:key:arm_upper_l:0:0") && at_visible("a3:ruler");
+            return settled() && at_shown("a3:view") && at_shown("a3:bone:spine_1") && anim3d_.keysDrawn > 8 &&
+                   at_visible("a3:ruler");
         });
         step(3, [this, os, clipRel, clip_text] {
             const Anim3DModel& m = *anim3d_.model;
