@@ -147,7 +147,7 @@ Lists, for every entity with Footprints (or only `entity`), the live marks that 
 
 ## `level.add_brush` (modifies state)
 
-Not released yet (on main after 0.72.0).
+Since 0.73.0.
 
 Add a brush to a level document.
 
@@ -179,7 +179,7 @@ The brush fields go beside `path` (kind, mode, position, rotation, size, flip, p
 
 ## `level.array` (modifies state)
 
-Not released yet (on main after 0.72.0).
+Since 0.73.0.
 
 Repeat brushes with a step.
 
@@ -297,6 +297,32 @@ Errors (no level in maxAttempts, maxWork, a prefab that fails to instantiate, th
 | `budgetMs` | number | no | Instead of `work` (giving both is an error): step until this many milliseconds have passed (at least one step). How far a job gets in a call then depends on the machine, never the level. |
 | `preview` | boolean | no | A step that is not done also returns `level`, the partial level (pieces, connections, open). Costs a pass over the pieces. Default false. |
 
+## `level.check`
+
+Since 0.73.0.
+
+Check a level document for leaks, slivers and unreachable or too tight places before anyone plays it.
+
+Capabilities: read
+
+Folds the brushes of a *.level.json in memory (nothing is written) and measures the solid with the character's body: guides.height / radius / stepHeight / slopeLimit (default 1.8, 0.4, 0.3, 45) and guides.jumpHeight / reach, each overridable by an argument. Groups (`kinds`): leaks, slivers, reach. Not part of project.validate: run it yourself. Example: level.check {"path":"levels/hall.level.json","start":[0,0,0]}
+
+GROUPS: `leaks` (a closed room joined to the outside by a gap narrower than the body: an error with the gap's position, width and the brushes to overlap; a doorway or window as wide as the body is an entrance, not a leak), `slivers` (degenerateFace, thinWall: solid thinner than minThickness, thinGap: a crack between two faces) and `reach` (from the start: the `start` argument, else the centre of a brush tagged spawn or start, else the largest floor at the lowest height; unreachable floor areas of at least 1 square metre, tooTight passages the character does not fit through but a body half as wide and 60 percent as tall does, and startNotOnFloor). A room needs a floor brush: the floor is part of the room. Result: {path, ok (no error findings), settings {height, radius, stepHeight, slopeLimit, jumpHeight, reach, minThickness, voxelSize (the grid cell used: the argument, or radius / 2 raised when the level is big)}, errorCount, warningCount, infoCount, countByKind {kind: count}, findings [{kind leak|degenerateFace|thinWall|thinGap|unreachable|tooTight|startNotOnFloor|skipped, severity error|warning|info, message (what and where), hint (how to fix it), brushes (ids nearest to it, at most 3), position [x, y, z], bounds {min, max}, measure (metres: a gap or wall width, a headroom; square metres for unreachable; square millimetres for degenerateFace), count}], findingCount, triangles, columns, voxels, standingPlaces, reachablePlaces, start (reach only)}. `findings` lists at most 2000 entries, errors first; findingCount counts all. A `skipped` finding says a test did not run in full (a limit was reached) and what to change. Only the first leak of each room is reported; gaps thinner than voxelSize are found by `slivers`, not `leaks`. It is not part of project.validate (it takes seconds on a big level): run it yourself. Errors name the argument with its JSON pointer; a level that does not fold is `failed` and names the brush; a level too big for the grid says which voxelSize to use. Docs: docs/modeling/MODELING_LEVELS.md, "Checking a level".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The level document, a project path ending in .level.json, e.g. "levels/hall.level.json". Path the command reads. |
+| `start` | array | no | Where the character starts, [x, y, z] in level space (default: the centre of a brush tagged spawn or start, else the largest floor that fits at the lowest height). The nearest floor within 1 m is used. |
+| `height` | number | no | The character's height in metres (default: guides.height, else 1.8). |
+| `radius` | number | no | The character's capsule radius in metres (default: guides.radius, else 0.4). |
+| `stepHeight` | number | no | The highest step it walks up, metres (default: guides.stepHeight, else 0.3). |
+| `slopeLimit` | number | no | The steepest slope it walks up, degrees (default: guides.slopeLimit, else 45). |
+| `jumpHeight` | number | no | The highest ledge it jumps onto, metres (default: guides.jumpHeight, 1.2). |
+| `reach` | number | no | The widest gap it jumps across, metres (default: guides.reach, 4). |
+| `voxelSize` | number | no | The grid cell in metres, 0.01 to 4 (default: radius / 2, raised when the level is too big for the grid limits). Smaller finds narrower gaps and costs memory and time. |
+| `minThickness` | number | no | Solid thinner than this, or a gap narrower, is a sliver, in metres. Default 0.05. |
+| `kinds` | array | no | The groups to run (default: all three). |
+
 ## `level.check_progression`
 
 Since 0.71.0.
@@ -323,7 +349,7 @@ Returns {source, entity, width, height, solvable (some route reaches the goal), 
 
 ## `level.clip` (modifies state)
 
-Not released yet (on main after 0.72.0).
+Since 0.73.0.
 
 Cut a brush with a plane.
 
@@ -343,7 +369,7 @@ The plane is dot(normal, p) = offset in world space (or pass `point` on the plan
 
 ## `level.create` (modifies state)
 
-Not released yet (on main after 0.72.0).
+Since 0.73.0.
 
 Write a new level document (*.level.json): an empty level with the "default" material slot.
 
@@ -357,7 +383,7 @@ Creates the file the level.* commands edit (docs/modeling/MODELING_LEVELS.md). `
 | `cellSize` | number | no | Metres of one column of the built level. Default 16. |
 | `gridSize` | number | no | The editor's snap in metres. Default 0.25. |
 | `texelsPerMetre` | number | no | Lightmap texels per metre. Default 128. |
-| `guides` | any | no | true for the default guides, or {jumpHeight (0..20 m, default 1.2), reach (0..100 m, default 4)}. |
+| `guides` | any | no | true for the default guides, or {jumpHeight (0..20 m, default 1.2), reach (0..100 m, default 4), and optional height (default 1.8), radius (0.4), stepHeight (0.3), slopeLimit (45) of the body level.check fits}. |
 | `overwrite` | boolean | no | Replace the file if it exists. Default false. |
 | `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
 
@@ -394,7 +420,7 @@ Returns {width, height, seed, attempt (layouts tried, the accepted one included)
 
 ## `level.group` (modifies state)
 
-Not released yet (on main after 0.72.0).
+Since 0.73.0.
 
 Make, change or dissolve a group of brushes.
 
@@ -416,7 +442,7 @@ Capabilities: read, writeProject
 
 ## `level.hollow` (modifies state)
 
-Not released yet (on main after 0.72.0).
+Since 0.73.0.
 
 Make a room out of a box or a cylinder.
 
@@ -434,21 +460,47 @@ Adds one "subtract" brush right after the brush `id`, inset by `thickness` metre
 
 ## `level.info`
 
-Not released yet (on main after 0.72.0).
+Since 0.73.0.
 
 Read a level document: counts, bounds, columns, brushes, slots, groups.
 
 Capabilities: read
 
-Result: {path, cellSize, gridSize, texelsPerMetre, counts: {brushes, add, subtract, groups, materials}, bounds: {min, max} (null for an empty level), cells: {x0, z0, x1, z1, count} (the columns that hold it), materials: [{name, index, uses}], groups: [{id, parent, brushes}], brushes: the first 200 as {id, kind, mode, position, size, material, group}, issues}. Example: level.info {"path":"assets/levels/hall.level.json"}
+Result: {path, cellSize, gridSize, texelsPerMetre, counts: {brushes, add, subtract, groups, materials}, bounds: {min, max} (null for an empty level), cells: {x0, z0, x1, z1, count} (the columns that hold it), materials: [{name, index, uses}], groups: [{id, parent, brushes}], brushes: 200 (`limit`, at most 1000) from `offset` as {id, kind, mode, position, size, material, group} (`group` lists only that group's brushes), brushesMatching, nextOffset (when more follow), issues: the problems level_doc_issues finds, [] for a good document}. Example: level.info {"path":"assets/levels/hall.level.json"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | no | The level document (*.level.json), inside the project, e.g. assets/levels/hall.level.json. Path the command reads. |
+| `offset` | integer | no | The first brush to list (of those that match `group`). Default 0. |
+| `limit` | integer | no | How many brushes to list. Default 200. |
+| `group` | string | no | A group id: list only its brushes and those of its child groups. |
+
+## `level.kit_fit` (modifies state)
+
+Since 0.73.0.
+
+Fit a modular kit (a folder of prefabs) to a greybox level: walls, corners, doorways and floor tiles, and report what does not fit.
+
+Capabilities: read, state, writeProject
+
+Reads a *.level.json and a kit, measures the kit's prefabs, finds the level's wall spans, corners, doorways and floors (level.roles) and places pieces: walls tiled along each span from the kit's wall lengths, corner pieces at the joints, door and window pieces in openings of the same size, floor tiles on a grid. Every place that does not fit within `tolerance` is a finding with the gap and how to fix it. apply "none" (default) only reports; "scene" puts the pieces under one group entity named after the level (a second run replaces that group and leaves other entities alone). Example: level.kit_fit {"path":"levels/hall.level.json","kit":"prefabs/kit","apply":"scene"}
+
+KIT: a folder of *.prefab.json (or a list of paths). Each prefab is measured like a level piece (a MeshRenderer, or a LevelPiece box on its root); its root's own position, rotation and scale are replaced by the placement. Its kind is the first of wall, floor, corner, door, window, stair that a LevelPiece tag names ("wall", "wall_2m", "Door-Frame"; "inner" or "outer" in a corner tag limits it to that kind of corner), else it comes from the shape (thin and tall = wall, flat = floor; `kitPieces[].kindSource` says which). CONVENTIONS: walls run along the longer horizontal axis of the prefab, their front is the +z face (-x for a z-long prefab) and goes on the wall's surface, the thickness behind it, the bottom on the span's lowest point; a corner piece goes in the frame of the wall A that ends at the corner and shortens A by its x size and the next wall B by its z size; an INNER corner (a room's) stands on the room side with its back face (min z) on A's surface and its right face (max x) on B's surface; an OUTER corner (a pillar, with `exterior`) stands in the solid with its front-right corner (max x, max z) on the corner; a door or window piece is centred on its opening with its bottom at the opening's bottom; a floor tile has its top on the floor and tiles the rectangle from its lowest corner. A wall on the grid gets yaw 0, 90, 180 or 270; any other wall gets its own yaw and `turned: true`. FIT: each run of wall between joints and openings is covered by the combination of wall pieces (of the wall's height within `tolerance`) whose lengths add up closest to it, fewest pieces first; with `scale` the pieces of a run are stretched along their length to close an error up to `tolerance`. Spans that do not stand on a floor or that face the ground outside are left out unless `exterior`. The wall above and below an opening is not filled. Floors that are not flat rectangles are findings. Result: {path, apply, tolerance, scale, exterior, kitFolder?, kitPieces [{prefab, kind, kindSource, size, used}], notes, placements [{prefab, role wall|corner|door|window|floor, position, yaw, scale, brushes, turned?, span?, region?}] (at most 2000; placementCount and placementsByRole count all), findings [{kind wall_gap|wall_height|corner_missing|corner_position|opening_unfit|floor_gap|floor_shape|floor_missing, where, message, hint, from, to, need {width, height}, closestPiece, misses (metres, positive = short), brushes, span?, region?}], findingCount, fits (no finding), wallRuns {total, fit}, group? {id, name, pieces, replaced} (apply scene), review? {made, sheet?, pictures?, reason?}}. `review: true` draws a ground plan of each finding (at most 12: the walls grey, the gap red) into <level>.kitfit/ and makes one review.sheet of them; when review.sheet is not available it says why. The scene edit is one command call (the editor pushes one scene-snapshot Undo step for it) and the pieces are in the level's own space: pass the LevelGeometry entity as `parent` so they follow its transform. Errors name the argument with its JSON pointer: an empty kit folder, a prefab that does not load or cannot be measured, a kit with no wall piece. Docs: docs/modeling/MODELING_LEVELS.md, "Fitting a kit".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The level document, a project path ending in .level.json, e.g. "levels/hall.level.json". Path the command reads. |
+| `kit` | any | yes | The kit: a project folder of *.prefab.json files (searched recursively), e.g. "prefabs/kit", or a list of prefab paths. |
+| `tolerance` | number | no | Metres a fit may be off: a wall run, a doorway size, a wall height, a floor tile count. Default 0.05. |
+| `scale` | boolean | no | Stretch the pieces of a run along their length to close an error up to the tolerance (off: they are placed back to back and the error stays as a small gap or overlap). Default false. |
+| `exterior` | boolean | no | Also fit wall spans that do not stand on a floor or that face the ground outside (default: only the walls of rooms). Default false. |
+| `apply` | string ["none","scene"] | no | none: only report. scene: instantiate the pieces under one group entity named after the level; a second run replaces that group. Default "none". |
+| `parent` | string | no | With apply scene: the entity id or name to put the group under (default: the scene root). Positions are in the level's own space: pass the LevelGeometry entity so the pieces follow its transform. |
+| `review` | boolean | no | Make a review.sheet with a ground plan of each unfit place (at most 12), the gap in red. Default false. |
 
 ## `level.mirror` (modifies state)
 
-Not released yet (on main after 0.72.0).
+Since 0.73.0.
 
 Mirror brushes across a plane of the world.
 
@@ -468,7 +520,7 @@ Mirrors the brushes named by `ids` and/or `group` across the plane perpendicular
 
 ## `level.move` (modifies state)
 
-Not released yet (on main after 0.72.0).
+Since 0.73.0.
 
 Move, rotate and scale brushes or a group around a pivot.
 
@@ -489,7 +541,7 @@ Moves the brushes named by `ids` and/or `group` as one body: they are scaled and
 
 ## `level.remove_brush` (modifies state)
 
-Not released yet (on main after 0.72.0).
+Since 0.73.0.
 
 Remove brushes from a level document.
 
@@ -506,24 +558,25 @@ Removes the brushes named by `ids` and/or `group`. The brushes after them keep t
 
 ## `level.restore` (modifies state)
 
-Not released yet (on main after 0.72.0).
+Since 0.73.0.
 
 Put back a level document: run the `restore` another level command returned.
 
 Capabilities: read, writeProject
 
-Pass exactly one of `doc` (the whole document to write; null deletes the file) or `text` (the raw text of the file, verbatim: it brings back a file that did not parse byte for byte). Result: {path, changed, written, dryRun, restore} where `restore` undoes this restore. Example: level.restore {"path":"assets/levels/hall.level.json","doc":null}
+Pass exactly one of `doc` (the whole document to write; null deletes the file), `text` (the raw text of the file, verbatim: it brings back a file that did not parse byte for byte) or `patch` (the `restore` of an edit of a level of more than 64 brushes carries only the brushes the edit changed, in a `patch`; it fits only the file as that edit left it and otherwise fails and changes nothing). Result: {path, changed, written, dryRun, restore} where `restore` undoes this restore. Example: level.restore {"path":"assets/levels/hall.level.json","doc":null}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | no | The level document (*.level.json), inside the project, e.g. assets/levels/hall.level.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `doc` | any | no | The whole document (a factoria.level/1 object) to write, or null to delete the file. |
 | `text` | string | no | The raw text to write as the file, verbatim. |
+| `patch` | object | no | What a level command returns in `restore` for a big level instead of the whole document: {base, order, brushes, expect}. It fits only the file as that command left it. |
 | `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
 
 ## `level.roles`
 
-Not released yet (on main after 0.72.0).
+Since 0.73.0.
 
 Report what every surface of a level document is for: floor, wall, ceiling, step, ground, trim, with wall spans, openings, trim placements and texel-density problems.
 
@@ -543,7 +596,7 @@ Result: {path, triangles, areaByRole {floor, wall, ceiling, tread, riser, ground
 
 ## `level.set_brush` (modifies state)
 
-Not released yet (on main after 0.72.0).
+Since 0.73.0.
 
 Change fields of a brush.
 
@@ -575,25 +628,26 @@ Each field you pass replaces that field of the brush `id` as a whole; null puts 
 
 ## `level.set_material` (modifies state)
 
-Not released yet (on main after 0.72.0).
+Since 0.73.0.
 
 Set the material slot of a brush or of some of its faces.
 
 Capabilities: read, writeProject
 
-Without `faces` the slot becomes the brush's `material` and its face entries are cleared. With `faces` (face keys such as "+y" or "side2", or the wildcards "side", "tread", "riser", "clip") only those faces get it; an empty `slot` removes their entries (they fall back to the brush's material). An unknown face or slot is an error that lists the valid ones. Result: {path, changed, written, dryRun, restore, ...}; `restore` is a {command, args} call of level.restore that puts the file back byte for byte (null on dryRun or when nothing changed). An edit that would make the document invalid changes nothing: the error names the JSON pointer of what is wrong. Also {painted, slot}. Example: level.set_material {"path":"assets/levels/hall.level.json","ids":["b1"],"faces":["+y"],"slot":"grass"}
+Paints the brushes named by `ids` and/or `group`. Without `faces` the slot becomes the brush's `material` and its face entries are cleared. With `faces` (face keys such as "+y" or "side2", or the wildcards "side", "tread", "riser", "clip") only those faces get it; an empty `slot` removes their entries (they fall back to the brush's material). An unknown face or slot is an error that lists the valid ones. Result: {path, changed, written, dryRun, restore, ...}; `restore` is a {command, args} call of level.restore that puts the file back byte for byte (null on dryRun or when nothing changed). An edit that would make the document invalid changes nothing: the error names the JSON pointer of what is wrong. Also {painted, slot}. Example: level.set_material {"path":"assets/levels/hall.level.json","ids":["b1"],"faces":["+y"],"slot":"grass"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | no | The level document (*.level.json), inside the project, e.g. assets/levels/hall.level.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `ids` | array | yes | The brushes to paint. |
+| `ids` | array | no | Ids of the brushes to act on (level.info lists them). |
+| `group` | string | no | A group id: every brush of the group and of its child groups is acted on. |
 | `faces` | array | no | Face keys or wildcards of the brushes (default: the whole brush). |
 | `slot` | string | yes | The material slot to use; "" removes the entries of `faces`. |
 | `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
 
 ## `level.set_materials` (modifies state)
 
-Not released yet (on main after 0.72.0).
+Since 0.73.0.
 
 Edit the material slots of a level document.
 
@@ -608,6 +662,28 @@ Capabilities: read, writeProject
 | `rename` | object | no | {old name: new name}: rename slots; the brushes that use them follow. |
 | `replaceWith` | string | no | The slot the faces of a removed slot use instead. |
 | `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## `level.texture` (modifies state)
+
+Since 0.73.0.
+
+Texture a greybox level by surface role: without `plan` a skeleton for the AI, with `plan` the textures, materials and slots.
+
+Capabilities: read, writeProject
+
+Two calls. 1) {path, brief}: reads the level (never writes) and returns the roles present with faces and area, the slots, the texture presets and their keys, the trim and decal places, a suggested metresPerTile per role and the exact `plan` shape with a filled example. 2) {path, brief, plan}: writes one *.material.json per role (its graph mixes a base and an overlay by world height when the role has lowMask or heightMask), the textures through assets.generate_texture (assets.regenerate remakes them), points the slots of the level at them and records brief, plan and density in the level's `texturing`. The same plan and seed write the same bytes. `options` 2 to 4 makes that many looks per role as one review.sheet picture instead and changes nothing until review.pick. Example: level.texture {"path": "levels/hall.level.json", "brief": "damp brick cellar", "plan": {"roles": {"wall": {"preset": "brick"}}}}.
+
+The command resolves no natural language: the calling AI turns the brief into the plan. Roles: floor, wall, ceiling, tread, riser, ground, trim. A role entry is {preset, color?, accent?, scale?, seed?, metresPerTile?, <any key of assets.generate_texture>, lowMask?|heightMask? {height, blend, preset ...}} or {material: an existing *.material.json}. `height` of a mask is a world y in metres (the overlay is below it for lowMask, above it for heightMask). `trims` takes skirting, crown, outerCorner and openingFrame (a slot `trim_<kind>` and a record of how many places the level has: trims are derived placements, not geometry); `decals` makes one texture each and records where it goes. Texture size comes from the level's ONE texel density (the `texelsPerMetre` argument when given, which is then kept in the level; else the level's own; else 128), clamped to 8..2048 pixels. Files go to <level folder>/<level name>/ when the level is under assets/, else assets/textures/levels/<level name>/. The document is written last; the result's `restore` is the level.restore call that undoes the build. Limits: 7 roles, 4 trims, 8 decals, 128 files and 64 million texels per call, 64 slots per level. Errors name the pointer into `plan` and suggest the nearest name. `dryRun` lists the files and writes nothing.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Project path of the level document, e.g. levels/hall.level.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `brief` | string | no | What the level should look like, in words (up to 2000 characters). Kept in the level's texturing section; the command does not interpret it. |
+| `plan` | object | no | The look per role: {seed?, roles: {wall: {preset, color?, accent?, scale?, metresPerTile?, lowMask?\|heightMask?}}, trims?, decals?}. Left out: the command returns the skeleton and an example. |
+| `options` | integer | no | With a plan: make this many looks per role as swatches of one review.sheet and change nothing until review.pick. |
+| `seed` | integer | no | The base seed of the plan when the plan has none (default 1). Each role adds its own offset. |
+| `texelsPerMetre` | number | no | The texel density to use and keep in the level (default: the level's own, else 128). |
+| `dryRun` | boolean | no | With a plan: check it and list the files and records without writing anything. |
 
 ## `load.cancel` (modifies state)
 

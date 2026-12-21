@@ -588,9 +588,10 @@ Make a material texture (paper, parchment, wood, planks, leather, fabric, stone,
 
 Capabilities: read, writeProject
 
-Paints a procedural texture at `path` (under assets/, ending in .png) with no AI provider and no key: free, offline and seeded (the same arguments give the same picture with the same build of factoria; another `seed` is another take of the material). Use it for backgrounds, desks, book covers and pages, floors, walls and surfaces when no image provider is configured (assets.generate_image would fail with no_provider), or when you want a flat material you can tune: `color` and `accent` recolour it, `scale` makes the features bigger or smaller, `roughness` goes from smooth and even (0) to worn and uneven (1), `tileable` makes the picture repeat with no seam, `normalMap` also writes a tangent-space normal map next to it (`<name>_n.png`, +Y up) for lit sprites and 3D materials. Textures are lit from the upper left, so grooves and bumps read. It makes surfaces, not drawings: for a picture of a subject (a portrait, an icon, an ornament) write an SVG and call assets.rasterize_svg. Records provenance in assets.json (origin original, ai false, license CC0, the arguments in the notes). Look at the picture in the result and adjust. Presets:
+Paints a procedural texture at `path` (under assets/, ending in .png) with no AI provider and no key: free, offline and seeded (the same arguments give the same picture with the same build of factoria; another `seed` is another take of the material). Use it for backgrounds, desks, book covers and pages, floors, walls and surfaces when no image provider is configured (assets.generate_image would fail with no_provider), or when you want a flat material you can tune. It makes surfaces, not drawings: for a picture of a subject (a portrait, an icon, an ornament) write an SVG and call assets.rasterize_svg. Records provenance in assets.json. Look at the picture in the result and adjust.
 
-
+Tuning: `color` and `accent` recolour it, `scale` makes the features bigger or smaller, `roughness` goes from smooth and even (0) to worn and uneven (1), `tileable` makes the picture repeat with no seam, `normalMap` also writes a tangent-space normal map next to it (`<name>_n.png`, +Y up) for lit sprites and 3D materials. Textures are lit from the upper left, so grooves and bumps read. The provenance entry is origin original, ai false, license CC0, with the arguments in the notes.
+Presets: 
 - paper: cream paper: fibres, mottling and a fine tooth (default colours #efe6d2 paper, #bba67f shadow tone).
 - parchment: old parchment: warm stains, creases and (when not tileable) darkened edges (default colours #e1c98f skin, #8b5a2b stain).
 - wood: wood grain: growth rings, streaks and pores along the width (default colours #b07a45 light wood, #4f2f17 late wood).
@@ -642,7 +643,7 @@ Examples: {"path":"assets/textures/desk.png","preset":"planks","width":1280,"hei
 | `gapWidth` | number | no | planks only (default 0.015): the gap between boards as a fraction of a board's width (at least one pixel). 0.015 is a fine seam, 0.05 a wide gap. |
 | `gapDarkness` | number | no | planks only (default 0.55): how dark the gaps are. 0 leaves them the colour of the wood (only the bevel shows), 1 makes them nearly as dark as `accent` allows. |
 | `courses` | integer | no | brick, tiles and metal (plates) only: how many rows of bricks, tiles or plates are stacked from the top to the bottom of the picture. Default: follows `scale` (brick 8, tiles 4, plates 3 at scale 1). A running or flemish brick bond and the hex tiles use an even number (an odd one is rounded up); herringbone counts in groups of 4. |
-| `jointWidth` | number | no | brick, tiles, cobble, concrete and metal only: the mortar, grout, gap or seam as a fraction of a brick course, tile, plate, stone or formwork panel (at least two pixels). Default: brick 0.12, tiles 0.05, cobble 0.10, concrete 0.012, metal 0.03. |
+| `jointWidth` | number | no | brick, tiles, cobble, concrete and metal only: the mortar, grout, gap or seam as a fraction of a brick course, tile, plate, stone or formwork panel (at least two pixels for brick, tiles and metal, 1.5 for concrete; cobble has no minimum). Default: brick 0.12, tiles 0.05, cobble 0.10, concrete 0.012, metal 0.03. Concrete has seams only with `panels` above 0, metal only with finish "plates". |
 | `bond` | string ["running","stack","flemish"] | no | brick only (default running): how the bricks are laid. running: every second course shifted by half a brick; stack: bricks in straight columns; flemish: stretchers and headers alternate in every course. |
 | `pattern` | string ["square","hex","herringbone"] | no | tiles only (default square): the layout. square: a plain grid; hex: hexagons (regular when the picture's sides allow it, else squashed so that it still repeats); herringbone: 2 x 1 blocks at right angles. |
 | `finish` | string ["plates","brushed","tread"] | no | metal only (default plates): plates are bolted plates with seams and rivets; brushed is a fine grain along the width; tread is a diamond tread plate. |
@@ -2711,9 +2712,28 @@ The undo that kit.compose returns. One picture: writes `png` (base64 of the old 
 | `png` | any | no | Base64 of the picture to put back; null deletes the file. |
 | `entry` | any | no | The assets.json entry to put back; null removes it. |
 
+## `level.bake` (modifies state)
+
+Since 0.73.0.
+
+Bake a level document (*.level.json) into one .glb per column with lightmap UVs, plus a manifest.
+
+Capabilities: read, writeProject
+
+Builds every column of the level (the same mesh LevelGeometry builds live) and writes, in assets/levels/<name>/ (`out` changes the folder), cell_<x>_<z>.glb for each column that has geometry (TEXCOORD_1 is the lightmap unwrap, one primitive per material slot) and <name>.levelbake.json, the manifest. Set LevelGeometry.baked to the folder to draw the files; a stale or missing bake falls back to the live build with one warning, and the collider is always the live one. Details: docs/modeling/MODELING_LEVELS.md (Baking a level).
+
+The manifest holds the document, the versions, each column's file, size, SHA-256, bounds and the hash of the part of the document it was made from. Only the columns whose hash changed are built again, and a file whose bytes do not change is not rewritten; the files of columns the document lost are deleted (only ones the old manifest lists); the manifest is written last. The same document always gives the same bytes. A column of more than 250000 triangles is an error that says to use a smaller `cellSize`. Slots that name a *.material.json draw with their colour and texture here (a MeshRenderer takes one material per entity); the result warns about them. assets.json records the provenance of each file and the recipe on the manifest, so assets.regenerate and project.validate know when it is stale, and `factoria export` bakes again the levels that were baked before. Run lightmap.bake on a column file to bake light into it. Example: {"path":"assets/levels/town.level.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The level document to bake (project-relative, ending in .level.json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `out` | string | no | The folder to write, under assets/ (default assets/levels/<document name>). LevelGeometry.baked names it. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `dryRun` | boolean | no | Build the stale columns and report the counts, bounds and files, but write nothing. |
+| `overwrite` | boolean | no | Replace a column file or a manifest that no bake of this level made. |
+
 ## `level.to_model` (modifies state)
 
-Not released yet (on main after 0.72.0).
+Since 0.73.0.
 
 Turn a greybox level (or one group of it) into an editable *.model.json with a bevel and a wear pass, and bake it.
 
