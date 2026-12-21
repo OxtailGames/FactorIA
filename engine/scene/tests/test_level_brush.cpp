@@ -2,6 +2,7 @@
 // brushes and the world UVs. Geometry is compared by volume and counts with tolerances, never by exact float bits.
 #include <doctest.h>
 
+#include <chrono>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -515,4 +516,35 @@ TEST_CASE("level brush: numbers that are not finite are refused; an arch with th
     auto low = brush_mesh(d, 0);
     REQUIRE(low.ok());
     CHECK(model_mesh_stats(*low).closed());
+}
+
+TEST_CASE("level fold: separate rooms are folded apart and a later brush joins the pieces it touches") {
+    // 15 x 15 rooms, 10 m apart: a 6 m block, then a 3 m room cut out of it (alternating add and subtract).
+    LevelDoc d = make_level_doc();
+    for (int gx = 0; gx < 15; ++gx)
+        for (int gz = 0; gz < 15; ++gz) {
+            d.brushes.push_back(make_brush(LevelBrushKind::Box, {10.0f * float(gx), 0, 10.0f * float(gz)}, {6, 4, 6}));
+            d.brushes.push_back(make_brush(LevelBrushKind::Box, {10.0f * float(gx), 0, 10.0f * float(gz)}, {3, 2, 3},
+                                           LevelBrushMode::Subtract));
+        }
+    std::vector<LevelFoldItem> items;
+    for (std::size_t i = 0; i < d.brushes.size(); ++i) items.push_back({i, d.brushes[i].mode, mesh_of(d, i)});
+    const auto t0 = std::chrono::steady_clock::now();
+    auto r = level_fold(items);
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    MESSAGE("450 alternating brushes folded in ", seconds, " s");
+    REQUIRE(r.ok());
+    check_solid(*r, 225.0 * (6 * 4 * 6 - 3 * 2 * 3));
+    CHECK(seconds < 60.0);  // the work is a count of small booleans; this is a safety net far above a normal run
+
+    // A bridge between two neighbouring rooms joins them (they are cut and merged as one piece), then a cutter through both.
+    d.brushes.push_back(make_brush(LevelBrushKind::Box, {5, 0, 0}, {6, 1, 1}));
+    items.push_back({d.brushes.size() - 1, LevelBrushMode::Add, mesh_of(d, d.brushes.size() - 1)});
+    auto bridged = level_fold(items);
+    REQUIRE(bridged.ok());
+    // the bridge covers x 2..8; the rooms' walls occupy x 1..3 and 7..9, so the bridge adds x 3..7 (4 m of 1 x 1) plus what falls in the rooms' cavities (none: their cavity is y +-1, the bridge y +-0.5, x +-1.5 -> 1.5 inside)
+    const double extraVolume = model_mesh_stats(*bridged).volume - model_mesh_stats(*r).volume;
+    CHECK(extraVolume > 4.0 - 0.01);
+    CHECK(extraVolume < 6.0);
+    CHECK(model_mesh_stats(*bridged).closed());
 }

@@ -10,6 +10,7 @@
 
 #include "fa/core/det_math.h"
 #include "fa/scene/model_modifiers.h"
+#include "model_mesh_ops.h"
 
 namespace fa {
 
@@ -293,7 +294,7 @@ Result<void> build_stairs(Builder& b, const LevelBrush& br) {
     auto zAt = [&](int i) { return i >= n ? -h.z : h.z - br.size.z * float(i) / float(n); };  // the +Z edge of step i
     auto topAt = [&](int i) {
         return i + 1 >= n ? h.y : -h.y + br.size.y * float(i + 1) / float(n);
-    };                               // the tread height of step i
+    };  // the tread height of step i
     std::vector<Vec3> sideR, sideL;  // the stepped profile, at +x and at -x
     auto push = [&](float z, float y) {
         sideR.push_back({h.x, y, z});
@@ -531,50 +532,200 @@ Result<ModelMesh> brush_mesh(const LevelDoc& doc, std::size_t brushIndex) {
     return brush_mesh_at(brush, level_slot_function(doc, brush), pointer);
 }
 
+namespace {
+
+// One connected piece of the folded solid, with its bounds: a run of brushes only meets the pieces its bounds overlap, so the booleans
+// work on a few small solids instead of the whole level (a level of many separate rooms folds in time proportional to the rooms).
+struct FoldIsland {
+    ModelMesh mesh;
+    Vec3 lo{0, 0, 0}, hi{0, 0, 0};
+};
+
+constexpr float kFoldMargin = 1.0e-3f;  // metres: bounds this close count as touching (faces that meet must be merged)
+
+FoldIsland make_island(ModelMesh&& mesh) {
+    FoldIsland island;
+    mesh.bounds(island.lo, island.hi);
+    island.mesh = std::move(mesh);
+    return island;
+}
+
+bool bounds_touch(const FoldIsland& a, const FoldIsland& b) {
+    return a.lo.x <= b.hi.x + kFoldMargin && b.lo.x <= a.hi.x + kFoldMargin && a.lo.y <= b.hi.y + kFoldMargin &&
+           b.lo.y <= a.hi.y + kFoldMargin && a.lo.z <= b.hi.z + kFoldMargin && b.lo.z <= a.hi.z + kFoldMargin;
+}
+
+// Splits a mesh into the pieces that share no (welded) vertex, in the order of their first triangle.
+void split_islands(ModelMesh&& mesh, std::vector<FoldIsland>& out) {
+    if (mesh.empty()) return;
+    std::vector<std::uint32_t> welded;
+    const mm::Soup soup = mm::to_soup(mesh, mm::kWeldTolerance, &welded);
+    std::vector<std::uint32_t> parent(soup.pos.size());
+    for (std::size_t k = 0; k < parent.size(); ++k) parent[k] = std::uint32_t(k);
+    auto find = [&](std::uint32_t x) {
+        while (parent[x] != x) x = parent[x] = parent[parent[x]];
+        return x;
+    };
+    const std::size_t tris = mesh.triangle_count();
+    for (std::size_t t = 0; t < tris; ++t) {
+        const std::uint32_t a = find(welded[mesh.indices[t * 3]]);
+        for (int k = 1; k < 3; ++k) {
+            const std::uint32_t b = find(welded[mesh.indices[t * 3 + std::size_t(k)]]);
+            if (a != b) parent[std::max(a, b)] = std::min(a, b);
+        }
+    }
+    std::map<std::uint32_t, std::size_t> slot;  // root -> index into pieces
+    std::vector<ModelMesh> pieces;
+    std::vector<std::vector<std::uint32_t>> remap;
+    for (std::size_t t = 0; t < tris; ++t) {
+        const std::uint32_t root = find(welded[mesh.indices[t * 3]]);
+        auto it = slot.find(root);
+        if (it == slot.end()) {
+            it = slot.emplace(root, pieces.size()).first;
+            pieces.emplace_back();
+            remap.emplace_back(mesh.positions.size(), UINT32_MAX);
+        }
+        ModelMesh& piece = pieces[it->second];
+        std::vector<std::uint32_t>& map = remap[it->second];
+        for (int k = 0; k < 3; ++k) {
+            const std::uint32_t v = mesh.indices[t * 3 + std::size_t(k)];
+            if (map[v] == UINT32_MAX) {
+                map[v] = std::uint32_t(piece.positions.size());
+                piece.positions.push_back(mesh.positions[v]);
+                if (v < mesh.normals.size()) piece.normals.push_back(mesh.normals[v]);
+                if (v < mesh.uvs.size()) piece.uvs.push_back(mesh.uvs[v]);
+                if (v < mesh.colors.size()) piece.colors.push_back(mesh.colors[v]);
+                if (v < mesh.windData.size()) piece.windData.push_back(mesh.windData[v]);
+            }
+            piece.indices.push_back(map[v]);
+        }
+        piece.triParts.push_back(t < mesh.triParts.size() ? mesh.triParts[t] : 0);
+    }
+    for (ModelMesh& piece : pieces) out.push_back(make_island(std::move(piece)));
+}
+
+Error fold_error(const std::string& where, const std::string& what, const Error& e) {
+    return Error{where + ": " + what + e.message, e.hint};
+}
+
+}  // namespace
+
 Result<ModelMesh> level_fold(const std::vector<LevelFoldItem>& items) {
-    ModelMesh solid;
+    std::vector<FoldIsland> islands;
+    auto names_of = [&](const std::vector<std::size_t>& members) {
+        const std::size_t lo = members.front(), hi = members.back();
+        return run_name(items, lo, hi + 1);
+    };
+    auto cap_check = [&](std::size_t triangles, const std::string& where) -> Result<void> {
+        if (triangles <= kModelMaxBooleanTriangles) return {};
+        return Error{
+            std::format("{}: the solids it meets have {} triangles together, more than the {} one boolean accepts",
+                        where, triangles, kModelMaxBooleanTriangles),
+            "Split the level in several documents (one LevelGeometry entity each), or lower `sides`, `segments` and "
+            "`steps` "
+            "of the round brushes and stairs."};
+    };
     std::size_t i = 0;
     while (i < items.size()) {
         std::size_t j = i;
         while (j < items.size() && items[j].mode == items[i].mode) ++j;
         const bool add = items[i].mode == LevelBrushMode::Add;
-        if (!add && solid.empty()) {
+        if (!add && islands.empty()) {
             i = j;  // nothing to cut yet
             continue;
         }
-        std::size_t triangles = solid.triangle_count();
-        for (std::size_t k = i; k < j; ++k) triangles += items[k].mesh.triangle_count();
-        if (triangles > kModelMaxBooleanTriangles)
-            return Error{
-                std::format(
-                    "{}: the level so far and these brushes have {} triangles together, more than the {} one boolean "
-                    "accepts",
-                    run_name(items, i, j), triangles, kModelMaxBooleanTriangles),
-                "Split the level in several documents (one LevelGeometry entity each), or lower `sides`, `segments` "
-                "and "
-                "`steps` of the round brushes and stairs."};
-        std::vector<ModelMesh> ops;
-        std::vector<std::string> names;
-        if (!solid.empty()) {
-            ops.push_back(std::move(solid));
-            names.push_back("the brushes before " + run_name(items, i, j));
-        }
+        std::vector<FoldIsland> run;  // the bounds of the brushes of the run (meshes stay in `items`)
         for (std::size_t k = i; k < j; ++k) {
-            ops.push_back(items[k].mesh);
-            names.push_back("/brushes/" + std::to_string(items[k].brushIndex));
+            FoldIsland b;
+            items[k].mesh.bounds(b.lo, b.hi);
+            run.push_back(std::move(b));
         }
-        if (ops.size() == 1) {
-            solid = std::move(ops[0]);
+        std::vector<FoldIsland> next;
+        if (add) {
+            // Clusters of pieces and brushes whose bounds chain together: one union each; the rest is kept as it is.
+            const std::size_t nIsl = islands.size(), n = nIsl + run.size();
+            std::vector<std::size_t> parent(n);
+            for (std::size_t k = 0; k < n; ++k) parent[k] = k;
+            auto find = [&](std::size_t x) {
+                while (parent[x] != x) x = parent[x] = parent[parent[x]];
+                return x;
+            };
+            auto unite = [&](std::size_t a, std::size_t b) {
+                a = find(a);
+                b = find(b);
+                if (a != b) parent[std::max(a, b)] = std::min(a, b);
+            };
+            for (std::size_t r = 0; r < run.size(); ++r) {
+                for (std::size_t k = 0; k < nIsl; ++k)
+                    if (bounds_touch(run[r], islands[k])) unite(nIsl + r, k);
+                for (std::size_t q = 0; q < r; ++q)
+                    if (bounds_touch(run[r], run[q])) unite(nIsl + r, nIsl + q);
+            }
+            std::map<std::size_t, std::vector<std::size_t>> clusters;  // root -> members, in order
+            for (std::size_t k = 0; k < n; ++k) clusters[find(k)].push_back(k);
+            for (auto& [root, members] : clusters) {
+                if (members.size() == 1) {
+                    if (members[0] < nIsl)
+                        next.push_back(std::move(islands[members[0]]));
+                    else
+                        next.push_back(make_island(ModelMesh(items[i + members[0] - nIsl].mesh)));
+                    continue;
+                }
+                std::vector<ModelMesh> ops;
+                std::vector<std::string> names;
+                std::vector<std::size_t> brushes;
+                std::size_t triangles = 0;
+                for (std::size_t m : members) {
+                    if (m < nIsl) {
+                        triangles += islands[m].mesh.triangle_count();
+                        ops.push_back(std::move(islands[m].mesh));
+                        names.push_back("the brushes before");
+                    } else {
+                        const LevelFoldItem& it = items[i + m - nIsl];
+                        triangles += it.mesh.triangle_count();
+                        ops.push_back(it.mesh);
+                        names.push_back("/brushes/" + std::to_string(it.brushIndex));
+                        brushes.push_back(i + m - nIsl);
+                    }
+                }
+                const std::string where = brushes.empty() ? run_name(items, i, j) : names_of(brushes);
+                if (auto ok = cap_check(triangles, where); !ok) return ok.error();
+                auto r = model_boolean(ops, ModelBooleanMode::Union, names);
+                if (!r) return fold_error(where, "the union failed: ", r.error());
+                split_islands(std::move(*r), next);
+            }
         } else {
-            auto r = model_boolean(ops, add ? ModelBooleanMode::Union : ModelBooleanMode::Difference, names);
-            if (!r)
-                return Error{run_name(items, i, j) + ": the " + (add ? "union" : "cut") +
-                                 " failed: " + r.error().message,
-                             r.error().hint};
-            solid = std::move(*r);
+            // Each piece is cut by the brushes whose bounds touch it; the pieces nothing touches pass through.
+            for (FoldIsland& isl : islands) {
+                std::vector<std::size_t> cutters;
+                for (std::size_t r = 0; r < run.size(); ++r)
+                    if (bounds_touch(isl, run[r])) cutters.push_back(i + r);
+                if (cutters.empty()) {
+                    next.push_back(std::move(isl));
+                    continue;
+                }
+                std::size_t triangles = isl.mesh.triangle_count();
+                std::vector<ModelMesh> ops;
+                std::vector<std::string> names;
+                ops.push_back(std::move(isl.mesh));
+                names.push_back("the brushes before");
+                for (std::size_t c : cutters) {
+                    triangles += items[c].mesh.triangle_count();
+                    ops.push_back(items[c].mesh);
+                    names.push_back("/brushes/" + std::to_string(items[c].brushIndex));
+                }
+                const std::string where = names_of(cutters);
+                if (auto ok = cap_check(triangles, where); !ok) return ok.error();
+                auto r = model_boolean(ops, ModelBooleanMode::Difference, names);
+                if (!r) return fold_error(where, "the cut failed: ", r.error());
+                split_islands(std::move(*r), next);
+            }
         }
+        islands = std::move(next);
         i = j;
     }
+    ModelMesh solid;
+    for (const FoldIsland& isl : islands) solid.append(isl.mesh);
     return solid;
 }
 
