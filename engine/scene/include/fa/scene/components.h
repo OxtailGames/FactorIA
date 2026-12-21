@@ -297,6 +297,42 @@ struct VoxelVolume {
     VoxelRuntimeSlot runtime;
 };
 
+// The runtime state of one LevelGeometry (fa/scene/level_runtime.h: the loaded document and the built cells of 113.1b). Not reflected, not
+// saved, not part of the state hash; a copy starts EMPTY and a move keeps it, like VoxelRuntimeSlot.
+struct LevelRuntime;
+struct LevelRuntimeSlot {
+    std::unique_ptr<LevelRuntime> state;
+    LevelRuntimeSlot();
+    ~LevelRuntimeSlot();
+    LevelRuntimeSlot(const LevelRuntimeSlot&);
+    LevelRuntimeSlot& operator=(const LevelRuntimeSlot&);
+    LevelRuntimeSlot(LevelRuntimeSlot&&) noexcept;
+    LevelRuntimeSlot& operator=(LevelRuntimeSlot&&) noexcept;
+};
+
+// What a LevelGeometry gives the solid it builds: nothing, or a static triangle-mesh collider per cell.
+enum class LevelCollision : std::int32_t { None, Mesh };
+
+// M113: a level made of brushes (a greybox: boxes, wedges, cylinders, stairs, arches and polygons that add solid or cut it away) drawn
+// in 3D. It shows the `*.level.json` named by `document` (the format and who writes it: fa/scene/level_doc.h), built in columns of
+// the document's `cellSize` so only the columns that change are rebuilt and only the ones in view are drawn. The brush kernel, the cell
+// builder and the system that draws, collides and occludes it are M113.1a and M113.1b: this struct holds the data and the runtime slot.
+struct LevelGeometry {
+    std::string document;  // project path of a *.level.json
+    bool enabled = true;   // false: nothing is built, drawn or collided
+    LevelCollision collision = LevelCollision::Mesh;
+    bool occluders =
+        false;  // true: every cell is also an occluder of the culling (docs: ARCHITECTURE_RENDERING_BIGWORLDS.md)
+    bool castShadows = true;
+    float lightmapScale = 1.0f;  // 0 = the level takes no lightmap; the lightmap texels per metre scale with it
+    Entity guideEntity =
+        kNullEntity;  // the character the editor's guides (jump height, reach) follow; empty = the first CharacterController3D
+    std::string
+        baked;  // folder written by level.bake (cells as .glb with lightmap UVs); empty = built live from the document
+    // Runtime, not reflected: the level system (113.1b) keeps its built cells here.
+    LevelRuntimeSlot runtime;
+};
+
 // Stackable effects of the engine's own sprite shader (M105): outline, hit flash, shine, glow, dissolve, burn, drop shadow. On the same
 // entity as a Sprite or a Tilemap. Every field is a flat float, colour or vector (so a clip, a tween or a script animates it), and an
 // effect is active only while its amount / width is above 0 (shadowColor: its alpha, shineProgress: strictly between 0 and 1): a

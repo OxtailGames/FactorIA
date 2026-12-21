@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.71](chang
 
 ## Unreleased
 
+**Greybox levels (M113).** A level is a `*.level.json` document of brushes (boxes, wedges, cylinders, stairs, arches and extruded polygons) that add solid or cut it away, with named material slots, groups and the character's jump height and reach for the editor's guides, to be shown by the new `LevelGeometry` component. This first part lands the format (`factoria.level/1`, `schemas/level.schema.json`, `docs/modeling/MODELING_LEVELS.md`): parsing with errors that name the JSON pointer, the limits, the names of every face of every brush kind, and the declared brush kernel; building, drawing and the `level.*` commands come next in this version.
+
 ## 0.72.0
 
 Sprite stacks and voxels (M107): `*.voxel.json` documents (palette, layers, animation frames) made with the `voxel.*` commands, the editor's Voxel panel and its viewport tools (add, remove, paint, box, extrude), or imported from MagicaVoxel `.vox` files and voxelized from glTF models; a `SpriteStack` draws a sheet of slices as a solid-looking 2D stack that `assets.bake_stack` makes from a voxel document or a model; a `VoxelVolume` draws a voxel model in 3D as greedy or smooth chunk meshes with palette materials and LOD, collides through per-chunk box covers, and can be dug and filled from a game (`voxel.dig`, `voxel.fillSphere`, `voxel.raycast`), with navigation that sees the changes.

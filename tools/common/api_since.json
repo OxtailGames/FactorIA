@@ -1810,7 +1810,16 @@
     "VoxelVolume.sizeX": "0.72.0",
     "VoxelVolume.sizeY": "0.72.0",
     "VoxelVolume.sizeZ": "0.72.0",
-    "VoxelVolume.voxels": "0.72.0"
+    "VoxelVolume.voxels": "0.72.0",
+    "LevelGeometry": "unreleased",
+    "LevelGeometry.document": "unreleased",
+    "LevelGeometry.enabled": "unreleased",
+    "LevelGeometry.collision": "unreleased",
+    "LevelGeometry.occluders": "unreleased",
+    "LevelGeometry.castShadows": "unreleased",
+    "LevelGeometry.lightmapScale": "unreleased",
+    "LevelGeometry.guideEntity": "unreleased",
+    "LevelGeometry.baked": "unreleased"
   },
   "commands": {
     "agent.cost": "0.22.0",
