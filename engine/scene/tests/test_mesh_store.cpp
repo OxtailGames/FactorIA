@@ -342,8 +342,49 @@ TEST_CASE("mesh store: the limit of live meshes is a teaching error") {
     for (std::size_t i = 0; i < kMaxProceduralMeshes; ++i) REQUIRE(store.create(quad()).ok());
     auto over = store.create(quad());
     REQUIRE_FALSE(over.ok());
-    CHECK(has(over.error().message, "256"));
+    CHECK(has(over.error().message, std::to_string(kMaxProceduralMeshes).c_str()));
     CHECK(has(over.error().hint, "mesh.destroy"));
+}
+
+TEST_CASE("mesh store: the vertices and indices of all the live meshes are a budget, kept exact by create, update and destroy") {
+    MeshStore store;
+    store.set_budget(20, 36);  // quad() has 4 vertices and 6 indices
+    std::vector<std::string> ids;
+    for (int i = 0; i < 5; ++i) {
+        auto r = store.create(quad());
+        REQUIRE(r.ok());
+        ids.push_back(r.value());
+    }
+    CHECK(store.total_vertices() == 20);
+    CHECK(store.total_indices() == 30);
+    // the sixth would be 24 vertices: refused, and nothing is counted
+    auto over = store.create(quad());
+    REQUIRE_FALSE(over.ok());
+    CHECK(has(over.error().message, "24 vertices"));
+    CHECK(has(over.error().hint, "mesh.destroy"));
+    CHECK(store.total_vertices() == 20);
+    CHECK(store.size() == 5);
+    // an update that grows a mesh past the budget is refused and leaves the mesh as it was
+    MeshInput big = quad();
+    big.positions.insert(big.positions.end(), {0, 0, 5, 1, 0, 5, 1, 1, 5});
+    big.indices.insert(big.indices.end(), {4, 5, 6});
+    big.uvs.clear();
+    const std::uint64_t version = store.find(ids[0])->version;
+    auto grown = store.update(ids[0], big);
+    REQUIRE_FALSE(grown.ok());
+    CHECK(store.find(ids[0])->version == version);
+    CHECK(store.total_vertices() == 20);
+    // destroying frees the budget, a smaller update too
+    REQUIRE(store.destroy(ids[1]).ok());
+    CHECK(store.total_vertices() == 16);
+    CHECK(store.total_indices() == 24);
+    REQUIRE(store.update(ids[0], big).ok());
+    CHECK(store.total_vertices() == 19);
+    CHECK(store.total_indices() == 27);
+    REQUIRE(store.create(quad()).ok());
+    store.clear();
+    CHECK(store.total_vertices() == 0);
+    CHECK(store.total_indices() == 0);
 }
 
 TEST_CASE("mesh glb: a saved mesh loads back with its geometry, submesh materials and texture uri") {

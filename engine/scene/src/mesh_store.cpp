@@ -305,6 +305,9 @@ Result<std::string> MeshStore::create(const MeshInput& in) {
                           "instead of making a new one.");
     auto data = build_mesh_data(in, nullptr);
     if (!data) return data.error();
+    if (auto over = over_budget(data->vertex_count(), data->indices.size(), 0, 0)) return *over;
+    totalVertices_ += data->vertex_count();
+    totalIndices_ += data->indices.size();
     auto e = std::make_unique<Entry>();
     e->id = "mesh:" + std::to_string(next_++);
     e->data = std::move(*data);
@@ -336,6 +339,11 @@ Result<void> MeshStore::update(const std::string& id, const MeshInput& in) {
     Entry* e = entries_.find(id)->second.get();
     auto data = build_mesh_data(in, &e->data);
     if (!data) return data.error();
+    if (auto over = over_budget(data->vertex_count(), data->indices.size(), e->data.vertex_count(),
+                                e->data.indices.size()))
+        return *over;
+    totalVertices_ = totalVertices_ - e->data.vertex_count() + data->vertex_count();
+    totalIndices_ = totalIndices_ - e->data.indices.size() + data->indices.size();
     e->data = std::move(*data);
     ++e->version;
     return {};
@@ -344,8 +352,24 @@ Result<void> MeshStore::update(const std::string& id, const MeshInput& in) {
 Result<void> MeshStore::destroy(const std::string& id) {
     auto got = get(id);
     if (!got) return got.error();
+    if (const Entry* e = find(id)) {
+        totalVertices_ -= e->data.vertex_count();
+        totalIndices_ -= e->data.indices.size();
+    }
     entries_.erase(id);
     return {};
+}
+
+std::optional<Error> MeshStore::over_budget(std::size_t vertices, std::size_t indices, std::size_t replacedVertices,
+                                            std::size_t replacedIndices) const {
+    // 64-bit sums: a wasm32 size_t would wrap.
+    const std::uint64_t v = totalVertices_ - replacedVertices + vertices, i = totalIndices_ - replacedIndices + indices;
+    if (v <= maxVertices_ && i <= maxIndices_) return std::nullopt;
+    return make_error(std::format("the meshes of this scene would hold {} vertices and {} indices together, more than the {} "
+                                  "vertices and {} indices a scene keeps",
+                                  v, i, maxVertices_, maxIndices_),
+                      "Destroy the meshes you no longer show (mesh.destroy), make the new one smaller, or split a big "
+                      "level into several LevelGeometry documents that are not all loaded at once.");
 }
 
 const MeshStore::Entry* MeshStore::find(const std::string& id) const {

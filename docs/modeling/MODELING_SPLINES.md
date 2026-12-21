@@ -85,7 +85,7 @@ moving body, so many small bodies cost less than one huge mesh. A cable gets its
 search, as for `pieces`). There is one collider per N metres (`pieceLength`); one per span of a cable is `pieceLength` set to the span.
 Changing `collider` between `pieces` and `segments` removes the bodies of the old kind first.
 
-A scene holds 256 procedural meshes: one per `SplineMesh`, two with `mesh`, and one for each convex piece or segment. The error says so when it is full.
+A scene holds at most 16384 procedural meshes, and at most about 4 million vertices and 24 million indices over all of them: one mesh per `SplineMesh`, two with `mesh`, and one for each convex piece or segment. The error says which of the limits was reached.
 
 ### When it is made again
 
