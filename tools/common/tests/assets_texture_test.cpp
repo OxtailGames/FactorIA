@@ -32,9 +32,10 @@ double line_diff(const Image& img, int ax, int ay, int bx, int by, bool column) 
 
 TEST_CASE("assets.generate_texture: every preset writes a PNG of the asked size with provenance") {
     AssetsProject p;
-    const char* presets[] = {"paper", "parchment", "wood",  "planks",   "leather",  "fabric", "linen",
-                             "stone", "value",     "fbm",   "cellular", "gradient", "radial", "vignette",
-                             "bark",  "leaf",      "grass", "moss",     "pebbles",  "strata"};
+    const char* presets[] = {"paper", "parchment", "wood",     "planks",   "leather",  "fabric", "linen",
+                             "stone", "value",     "fbm",      "cellular", "gradient", "radial", "vignette",
+                             "bark",  "leaf",      "grass",    "moss",     "pebbles",  "strata", "brick",
+                             "tiles", "cobble",    "concrete", "plaster",  "metal",    "dirt"};
     for (const char* name : presets) {
         INFO(std::string(name));
         const std::string path = std::string("assets/t/") + name + ".png";
@@ -73,8 +74,9 @@ TEST_CASE("assets.generate_texture: every preset writes a PNG of the asked size 
 
 TEST_CASE("assets.generate_texture: the same arguments give the same bytes; another seed another picture") {
     AssetsProject p;
-    for (const char* preset : {"paper", "wood", "leather", "stone", "fabric", "planks", "parchment", "bark", "leaf",
-                               "grass", "moss", "pebbles", "strata"}) {
+    for (const char* preset :
+         {"paper", "wood",    "leather", "stone", "fabric", "planks", "parchment", "bark",    "leaf",  "grass",
+          "moss",  "pebbles", "strata",  "brick", "tiles",  "cobble", "concrete",  "plaster", "metal", "dirt"}) {
         INFO(std::string(preset));
         Json a = texture_args("assets/a.png", preset);
         a["seed"] = 7;
@@ -95,8 +97,9 @@ TEST_CASE("assets.generate_texture: the same arguments give the same bytes; anot
 
 TEST_CASE("assets.generate_texture: tileable pictures meet at their edges") {
     AssetsProject p;
-    for (const char* preset : {"paper", "parchment", "wood", "planks", "leather", "fabric", "stone", "value", "fbm",
-                               "cellular", "bark", "moss", "pebbles", "strata"}) {
+    for (const char* preset : {"paper", "parchment", "wood",     "planks",   "leather", "fabric",  "stone",
+                               "value", "fbm",       "cellular", "bark",     "moss",    "pebbles", "strata",
+                               "brick", "tiles",     "cobble",   "concrete", "plaster", "metal",   "dirt"}) {
         INFO(std::string(preset));
         Json a = texture_args(std::string("assets/") + preset + ".png", preset);
         a["width"] = 96;
@@ -501,4 +504,146 @@ TEST_CASE("assets.generate_texture: the default vignette is a narrow ragged edge
     CHECK_FALSE(p.call("assets.generate_texture",
                        Json{{"path", "assets/x.png"}, {"preset", "parchment"}, {"vignetteWidth", 0.9}})
                     .ok);
+}
+
+namespace {
+
+// Writes `args` as a 96 x 96 tileable picture and checks that the edges meet like any two neighbouring lines.
+// `slack` is how many times the steps inside the picture a step across the seam may be: a hex row that runs along the zigzag
+// of the joints steps a lot more than the rows in the middle of the hexagons, on both sides of the seam alike.
+void check_tiles_seamlessly(AssetsProject& p, Json args, double slack = 2.0) {
+    args["path"] = "assets/v.png";
+    args["width"] = 96;
+    args["height"] = 96;
+    args["tileable"] = true;
+    args["overwrite"] = true;
+    p.ok("assets.generate_texture", args);
+    const Image img = read_png(p.file("assets/v.png"));
+    double inside = 0, insideY = 0;
+    const int n = 20;
+    for (int k = 0; k < n; ++k) {
+        inside += line_diff(img, 10 + k, 0, 11 + k, 0, true);
+        insideY += line_diff(img, 0, 10 + k, 0, 11 + k, false);
+    }
+    inside /= n;
+    insideY /= n;
+    CHECK(line_diff(img, 95, 0, 0, 0, true) <= inside * slack + 4.0);
+    CHECK(line_diff(img, 0, 95, 0, 0, false) <= insideY * slack + 4.0);
+}
+
+}  // namespace
+
+TEST_CASE("assets.generate_texture: the level presets tile in every variant and each variant is its own picture") {
+    AssetsProject p;
+    struct Variant {
+        const char* preset;
+        const char* key;
+        const char* value;
+    };
+    const Variant variants[] = {
+        {"brick", "bond", "running"},   {"brick", "bond", "stack"},     {"brick", "bond", "flemish"},
+        {"tiles", "pattern", "square"}, {"tiles", "pattern", "hex"},    {"tiles", "pattern", "herringbone"},
+        {"metal", "finish", "plates"},  {"metal", "finish", "brushed"}, {"metal", "finish", "tread"}};
+    std::string previousPreset;
+    std::vector<std::string> seen;
+    for (const Variant& v : variants) {
+        const std::string label = std::string(v.preset) + " " + v.key + "=" + v.value;
+        INFO(label);
+        Json a = texture_args("assets/v.png", v.preset);
+        a[v.key] = v.value;
+        check_tiles_seamlessly(p, a, std::string(v.value) == "hex" ? 4.0 : 2.0);
+        seen.push_back(read_all(p.file("assets/v.png")));
+        // the variant is in the notes of the provenance
+        CHECK(p.manifest()["assets"]["assets/v.png"]["provenance"]["notes"].get<std::string>().find(
+                  std::string("\"") + v.key + "\":\"" + v.value + "\"") != std::string::npos);
+    }
+    for (std::size_t i = 0; i < seen.size(); ++i)
+        for (std::size_t j = i + 1; j < seen.size(); ++j)
+            if (std::string(variants[i].preset) == variants[j].preset) CHECK(pixels_of(seen[i]) != pixels_of(seen[j]));
+    // concrete with formwork panels, and the joint and course options
+    Json c = texture_args("assets/v.png", "concrete");
+    c["panels"] = 2;
+    check_tiles_seamlessly(p, c);
+    Json b = texture_args("assets/v.png", "brick");
+    b["courses"] = 5;  // odd: rounded up to even so the bond repeats
+    b["jointWidth"] = 0.2;
+    check_tiles_seamlessly(p, b);
+}
+
+TEST_CASE("assets.generate_texture: the level presets have relief, a joint and their own look") {
+    AssetsProject p;
+    // brick: the mortar between courses is lighter than the face of the bricks (default colours: dark brick, light mortar)
+    Json a = texture_args("assets/b.png", "brick");
+    a["width"] = 256;
+    a["height"] = 256;
+    a["courses"] = 8;
+    a["jointWidth"] = 0.2;
+    a["bond"] = "stack";
+    a["normalMap"] = true;
+    p.ok("assets.generate_texture", a);
+    const Image brick = read_png(p.file("assets/b.png"));
+    // a course is 32 px: the joint row is at multiples of 32, the face in the middle
+    CHECK(luma(get(brick, 20, 32)) > luma(get(brick, 20, 16)) * 1.2);
+    const Image normal = read_png(p.file("assets/b_n.png"));
+    int distinct = 0;
+    for (int x = 0; x < normal.width; ++x) distinct += get(normal, x, 32).g != get(normal, x, 16).g ? 1 : 0;
+    CHECK(distinct > 50);
+    // tread has raised lugs: its height varies, so its normal map is not flat
+    Json t = texture_args("assets/t.png", "metal");
+    t["finish"] = "tread";
+    t["normalMap"] = true;
+    p.ok("assets.generate_texture", t);
+    const Image tn = read_png(p.file("assets/t_n.png"));
+    int tilted = 0;
+    for (int y = 0; y < tn.height; ++y)
+        for (int x = 0; x < tn.width; ++x) tilted += (std::abs(get(tn, x, y).r - 128) > 20) ? 1 : 0;
+    CHECK(tilted > 100);
+}
+
+TEST_CASE("assets.generate_texture: the level presets check their options and ignore them elsewhere") {
+    AssetsProject p;
+    auto badBond =
+        p.call("assets.generate_texture", Json{{"path", "assets/a.png"}, {"preset", "brick"}, {"bond", "runing"}});
+    REQUIRE_FALSE(badBond.ok);
+    CHECK(message(badBond).find("/bond") != std::string::npos);
+    CHECK(badBond.error["hint"].get<std::string>().find("running") != std::string::npos);
+    auto badPattern =
+        p.call("assets.generate_texture", Json{{"path", "assets/a.png"}, {"preset", "tiles"}, {"pattern", 3}});
+    REQUIRE_FALSE(badPattern.ok);
+    CHECK(message(badPattern).find("/pattern") != std::string::npos);
+    CHECK_FALSE(
+        p.call("assets.generate_texture", Json{{"path", "assets/a.png"}, {"preset", "metal"}, {"finish", "shiny"}}).ok);
+    CHECK_FALSE(
+        p.call("assets.generate_texture", Json{{"path", "assets/a.png"}, {"preset", "brick"}, {"courses", 0}}).ok);
+    CHECK_FALSE(
+        p.call("assets.generate_texture", Json{{"path", "assets/a.png"}, {"preset", "brick"}, {"courses", 65}}).ok);
+    CHECK_FALSE(
+        p.call("assets.generate_texture", Json{{"path", "assets/a.png"}, {"preset", "brick"}, {"jointWidth", 0.9}}).ok);
+    CHECK_FALSE(
+        p.call("assets.generate_texture", Json{{"path", "assets/a.png"}, {"preset", "concrete"}, {"panels", 17}}).ok);
+    CHECK_FALSE(p.exists("assets/a.png"));
+    // an option of another preset is ignored with a warning
+    const Json r = p.ok("assets.generate_texture",
+                        Json{{"path", "assets/a.png"}, {"preset", "dirt"}, {"width", 16}, {"bond", "stack"}});
+    REQUIRE(r.contains("warnings"));
+    CHECK(r["warnings"][0].get<std::string>().find("bond only changes the brick preset") != std::string::npos);
+    // a typo of a new preset is met with a suggestion
+    auto typo = p.call("assets.generate_texture", Json{{"path", "assets/a.png"}, {"preset", "concrte"}});
+    REQUIRE_FALSE(typo.ok);
+    CHECK(typo.error["hint"].get<std::string>().find("concrete") != std::string::npos);
+}
+
+TEST_CASE("assets.regenerate: a brick texture is painted again from its recipe") {
+    AssetsProject p;
+    Json a = texture_args("assets/wall.png", "brick");
+    a["bond"] = "flemish";
+    a["courses"] = 6;
+    a["seed"] = 5;
+    a["tileable"] = true;
+    p.ok("assets.generate_texture", a);
+    const std::string first = read_all(p.file("assets/wall.png"));
+    write_all(p.file("assets/wall.png"), "spoiled");
+    const CommandResult regen = p.call("assets.regenerate", Json{{"path", "assets/wall.png"}});
+    REQUIRE_MESSAGE(regen.ok, regen.error.dump());
+    CHECK(read_all(p.file("assets/wall.png")) == first);
 }
