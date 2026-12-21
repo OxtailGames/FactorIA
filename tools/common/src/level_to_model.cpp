@@ -228,15 +228,34 @@ Json issues_json(const std::vector<ModelIssue>& issues) {
 }
 
 // Every "source" string of a model document's nodes.
-// The form two project paths are compared in: normalised ("./a\\b" is "a/b") and, where the file system ignores case (Windows,
-// macOS), lower case, so a case or "./" difference does not make a file of the document look foreign.
+// The form two project paths are compared in: normalised ("./a\\b" is "a/b") and, on Windows, lower case. macOS and Linux file
+// systems may or may not ignore case (a case-sensitive APFS volume holds Foo.glb and foo.glb), so there two names that only
+// differ in case are compared by the files themselves (same_project_path).
 std::string path_key(const std::string& path) {
     auto norm = fs::normalize_checked(path);
     std::string key = norm.ok() ? *norm : path;
-#if defined(_WIN32) || defined(__APPLE__)
+#if defined(_WIN32)
     key = to_lower(key);
 #endif
     return key;
+}
+
+// Two project paths are the same file: the same key, or (names that differ only in case, or by a link) both exist and the file
+// system says they are one file.
+bool same_project_path(const std::string& projectDir, const std::string& a, const std::string& b) {
+    if (path_key(a) == path_key(b)) return true;
+#if !defined(_WIN32)
+    try {
+        std::error_code ec;
+        const stdfs::path pa = project_write_file(projectDir, a), pb = project_write_file(projectDir, b);
+        if (stdfs::exists(pa, ec) && stdfs::exists(pb, ec)) {
+            const bool same = stdfs::equivalent(pa, pb, ec);
+            return !ec && same;
+        }
+    } catch (const CommandError&) {  // a name outside the project is not a file of it
+    }
+#endif
+    return false;
 }
 
 void collect_sources(const Json& j, std::set<std::string>& out) {
@@ -658,6 +677,9 @@ Json level_to_model_command(const std::string& projectDir, const Json& a) {
                 file.size() > meshFolder.size() && file.compare(0, meshFolder.size(), meshFolder) == 0;
             if (isBrushFile) {
                 if (ownedFiles.count(path_key(file))) continue;
+                if (std::any_of(ownedFiles.begin(), ownedFiles.end(),
+                                [&](const std::string& owned) { return same_project_path(projectDir, owned, file); }))
+                    continue;
                 bad("/out",
                     "'" + file + "' exists and is not one of the brush files the model document '" + out +
                         "' reads, so it is not replaced.",
@@ -672,7 +694,7 @@ Json level_to_model_command(const std::string& projectDir, const Json& a) {
             if (!recipe.is_null() && recipe.value("command", std::string()) == "model.bake" &&
                 recipe.contains("args") && recipe["args"].is_object() &&
                 recipe["args"].value("path", Json()).is_string() &&
-                path_key(recipe["args"]["path"].get<std::string>()) == path_key(out))
+                same_project_path(projectDir, recipe["args"]["path"].get<std::string>(), out))
                 continue;
             bad("/out",
                 "'" + file + "' exists and was not baked from '" + out + "' by model.bake, so it is not replaced.",

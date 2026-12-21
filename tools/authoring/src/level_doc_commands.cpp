@@ -834,7 +834,27 @@ LevelDoc apply_restore_patch(const std::string& path, const Json& patch) {
     }
     doc["brushes"] = std::move(brushes);
     auto parsed = parse_level_doc(doc, path);
-    if (!parsed.ok()) throw CommandError("invalid_argument", parsed.error().message, parsed.error().hint);
+    if (!parsed.ok()) {
+        // The merged document has no place in the arguments: point at the patch entry the brush came from (/patch/brushes/I when
+        // the patch carries it, else its place in `order`), or at /patch.
+        std::string pointer = "/patch";
+        const std::string& message = parsed.error().message;
+        if (const std::size_t at = message.find("/brushes/"); at != std::string::npos) {
+            std::size_t n = 0, end = at + 9;
+            while (end < message.size() && message[end] >= '0' && message[end] <= '9' && n < 100000)
+                n = n * 10 + std::size_t(message[end++] - '0');
+            if (end > at + 9 && n < patch["order"].size()) {
+                pointer = "/patch/order/" + std::to_string(n);
+                const std::string id = patch["order"][n].get<std::string>();
+                for (std::size_t i = 0; i < patch["brushes"].size(); ++i)
+                    if (patch["brushes"][i]["id"].get<std::string>() == id)
+                        pointer = "/patch/brushes/" + std::to_string(i);
+            }
+        }
+        bad(pointer, "the document this patch makes is not valid: " + message,
+            parsed.error().hint.empty() ? "Pass the `restore` result of a level command as it is."
+                                        : parsed.error().hint);
+    }
     return std::move(*parsed);
 }
 
@@ -844,7 +864,7 @@ Json cmd_restore(const Json& a) {
     const bool hasDoc = a.contains("doc"), hasText = present(a, "text"), hasPatch = present(a, "patch");
     const int given = int(hasDoc) + int(hasText) + int(hasPatch);
     if (given != 1)
-        bad(given == 0 ? "/doc" : (hasText ? "/text" : "/patch"),
+        bad(given == 0 ? "/doc" : (hasPatch ? "/patch" : "/text"),
             given == 0 ? "nothing to restore." : "doc, text and patch cannot be given together.",
             "Pass exactly one of `doc` (the document to write; null deletes the file), `text` (the raw text of the "
             "file) or `patch` (what a level command of a big level returns in `restore`).");
@@ -1183,7 +1203,9 @@ void register_level_doc_commands(Engine& engine, Engine::Impl& I) {
 
 namespace authoring {
 
-Json level_restore_call(const std::string& path, Json& out, const LevelDoc* next) { return restore_of_file(path, out, next); }
+Json level_restore_call(const std::string& path, Json& out, const LevelDoc* next) {
+    return restore_of_file(path, out, next);
+}
 
 }  // namespace authoring
 

@@ -309,7 +309,7 @@ errors first, in a fixed order, at most 2000 in the answer (`findingCount` count
 
 **Limits.** The check works on a grid of `voxelSize` metres (default half the radius; it is raised, with a `skipped` info
 finding, when the level would not fit the grid limits of about a million columns and four million voxels; an explicit
-`voxelSize` that is too small is an error that says the size to use). A leak is found when its gap is at least one voxel wide
+`voxelSize` that is too small is an error that says the size to use). A level whose surface crosses the grid columns more than 8 million times is an error too (raise `voxelSize`). A leak is found when its gap is at least one voxel wide
 (`slivers` finds thinner ones from `minThickness`, 5 cm: a gap between the two needs a `voxelSize` no larger than the gap; the
 `skipped` finding of an explicit size that does not fit says the limit), only the widest leak of each room is reported, a room that also has a wide opening to the outside is
 not checked for cracks, and a room needs a floor brush. Walls, roofs and tops of walls count as floor when they are flat enough and

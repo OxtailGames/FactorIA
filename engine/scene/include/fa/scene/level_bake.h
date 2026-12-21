@@ -98,7 +98,7 @@ struct LevelBakeCheck {
 // Compares `manifest` (null: none was found) with the document and its columns. The files are looked at with fa::fs::file_size
 // (size only; a file edited by hand to the same size is not noticed, which is what a running game accepts: it must not read every
 // baked file at each poll), `folder` being where the manifest was read from. With `verifyHash` each file is also read and its SHA-256
-// compared with the manifest's (the tools do: level.bake, level.bake_status and validate), so a file swapped for an old one of
+// compared with the manifest's (the tools do, through level_bake_status() of fa/tooling/level_bake.h: level.bake and validate), so a file swapped for an old one of
 // the same size is Stale.
 LevelBakeCheck level_bake_check(const LevelDoc& doc, const std::vector<LevelCell>& cells,
                                 const LevelBakeManifest* manifest, std::string_view folder, bool verifyHash = false);

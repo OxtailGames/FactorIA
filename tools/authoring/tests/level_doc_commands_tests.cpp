@@ -444,6 +444,16 @@ TEST_CASE("level.restore: a big document comes back from a patch, and a byte ord
     REQUIRE(moved.result["restore"].is_object());
     CHECK(moved.result["restore"]["args"].contains("patch"));
     CHECK(moved.result["restore"].dump().size() < before.size() / 2);
+    {  // a patch whose merged document does not parse points under /patch, at the entry that was bad; text and patch together too
+        Json broken = moved.result["restore"]["args"];
+        REQUIRE(broken["patch"]["brushes"].size() >= 1);
+        broken["patch"]["brushes"][0]["kind"] = "nope";
+        const std::string message = f.err("level.restore", broken);
+        CHECK(message.find("/patch/brushes/0") != std::string::npos);
+        Json both = moved.result["restore"]["args"];
+        both["text"] = "{}";
+        CHECK(f.err("level.restore", both).find("/patch") != std::string::npos);
+    }
     f.undo(moved.result["restore"]);
     CHECK(f.p.text(kDoc) == before);
     // a patch for a file that is not as the command left it is refused and changes nothing

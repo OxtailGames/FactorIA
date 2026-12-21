@@ -433,10 +433,11 @@ Result<LevelBakeResult> bake_level_document(const std::string& projectDir, const
             if (path.ok() && starts_with(file, "assets/") && (fs::remove_file(*path, ec) || !is_regular(*path))) {
                 gone.push_back(file);
             } else {
-                result.warnings.push_back(
-                    "'" + file + "' belongs to a column the level no longer has but could not be deleted" +
-                    (ec ? ": " + ec.message() : std::string()) +
-                    ". It stays in assets.json; delete it by hand or run level.bake again once it is closed.");
+                result.warnings.push_back("'" + file +
+                                          "' belongs to a column the level no longer has but could not be deleted" +
+                                          (ec ? ": " + ec.message() : std::string()) +
+                                          ". It stays in assets.json and the new manifest no longer lists it, so "
+                                          "level.bake will not try again: delete it by hand once it is closed.");
             }
         }
         result.removed = gone;

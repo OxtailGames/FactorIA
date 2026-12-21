@@ -400,6 +400,14 @@ TEST_CASE("level.to_model: connected hollowed rooms (one cluster) pass the nesti
     CHECK(r["model"]["closed"].get<bool>());
     CHECK(has(r["notes"].dump(), "first union"));
 
+    // Without the bevel the model is the level's solid exactly (the bevel takes some volume off the edges): a pillar unioned before
+    // the subtract that empties its hole would be 1.5 m3 less in about 400 and show here.
+    a["bevel"] = false;
+    a["out"] = "assets/models/town_sharp.model.json";
+    const Json sharp = p.ok(a);
+    CHECK(std::abs(sharp["model"]["volume"].get<double>() - levelVolume) <= 1e-3 * std::abs(levelVolume));
+    CHECK(sharp["model"]["volumeDifference"].get<double>() < 1e-3);
+
     // The pillar is a real part of the solid: without it the level is smaller by its volume.
     LevelDoc without = level;
     without.brushes.pop_back();
@@ -438,7 +446,12 @@ TEST_CASE("level.to_model: a pillar inside a hollowed room, and a box inside a b
         // four shells in the solid: the room, its cavity, the block, its void... plus the pillar and the crate
         CHECK(r.result["levelSolid"]["closed"].get<bool>());
         CHECK(r.result["model"]["closed"].get<bool>());
-        CHECK(r.result["model"]["volumeDifference"].get<double>() < (bevel ? 0.05 : 1e-3));
+        if (!bevel) {  // the sharp model is the level's solid, the pillar and the crate included
+            CHECK(std::abs(r.result["model"]["volume"].get<double>() - levelStats.volume) <= 1e-3 * levelStats.volume);
+            CHECK(r.result["model"]["volumeDifference"].get<double>() < 1e-3);
+        } else {
+            CHECK(r.result["model"]["volumeDifference"].get<double>() < 0.05);
+        }
     }
 }
 
