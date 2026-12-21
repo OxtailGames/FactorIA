@@ -584,7 +584,7 @@ Like assets.generate_image, but the picture is a grid of `frames` animation fram
 
 Since 0.4.0.
 
-Make a material texture (paper, parchment, wood, planks, leather, fabric, stone, bark, leaf, grass, moss, pebbles, strata, noise, gradient, vignette) offline: a seeded PNG, no provider and no key.
+Make a material texture (paper, parchment, wood, planks, leather, fabric, stone, brick, tiles, cobble, concrete, plaster, metal, dirt, bark, leaf, grass, moss, pebbles, strata, noise, gradient, vignette) offline: a seeded PNG, no provider and no key.
 
 Capabilities: read, writeProject
 
@@ -605,18 +605,25 @@ Paints a procedural texture at `path` (under assets/, ending in .png) with no AI
 - moss: moss: soft clumps in different greens with a fine fuzz and dark pockets (default colours #6f9a3a moss, #263d14 pockets).
 - pebbles: gravel: rounded stones of different tones packed close, with dark gaps (default colours #b3aa9a stones, #2f2b26 gaps).
 - strata: layered rock: horizontal bands with their own tones, a fine seam between layers and grain (default colours #b8a58a light layers, #5a4a3a dark layers).
+- brick: brick wall: courses in a `bond` (running, stack, flemish), mortar in `accent`, a tone for every brick and chipped edges (default colours #9b4a35 brick, #b9b2a2 mortar).
+- tiles: floor or wall tiles in a `pattern` (square, hex, herringbone), grout in `accent`, a tone for every tile and a bevel (default colours #c9c3b6 tile, #6f6a60 grout).
+- cobble: cobblestones: rounded stones packed close, each its own tone, with dark soil in the gaps (default colours #8a8780 stone, #2e2b27 gaps).
+- concrete: concrete: smooth grey with pores, stains and rain streaks; `panels` adds formwork seams and tie holes (default colours #9a9a96 concrete, #4a4a46 stains and pores).
+- plaster: plaster: a smooth coat with soft undulations, hairline cracks and mended patches (default colours #d8d2c4 plaster, #6e675a cracks).
+- metal: metal in a `finish`: plates (bolted plates with seams and rivets), brushed (fine streaks) or tread (diamond tread plate) (default colours #8f969c steel, #30353a seams).
+- dirt: soil: clods, fine grain, damp patches and small half-buried stones (default colours #6b4a2f soil, #2e1f12 damp).
 - value: value noise (smooth blobs) from `color` to `accent` (default colours #202020 to #f2f2f2).
 - fbm: fractal noise (clouds; `roughness` adds octaves) from `color` to `accent` (default colours #202020 to #f2f2f2).
 - cellular: cellular (Worley) noise: distance to the nearest point, from `color` (at a point) to `accent` (default colours #202020 to #f2f2f2).
 - gradient: a linear gradient from `color` to `accent` along `angle` (the alphas of the colours are blended too) (default colours #f4ead5 to #8c6a42).
 - radial: a radial gradient: `color` in the middle to `accent` at the corners (`scale` is the radius, 1 = the corners) (default colours #f4ead5 to #5a3d22).
 - vignette: a transparent middle fading to `color` at the edges (an overlay for a scene: put it over a Sprite); `vignette` is its strongest alpha (default colours #000000).
-Examples: {"path":"assets/textures/desk.png","preset":"planks","width":1280,"height":720,"seed":4} / {"path":"assets/textures/long_planks.png","preset":"planks","plankCount":7,"plankLength":0,"gapWidth":0.01} / {"path":"assets/textures/cover.png","preset":"leather","color":"#5b2a1a","accent":"#1d0d07","normalMap":true} / {"path":"assets/textures/page.png","preset":"parchment","width":640,"height":900,"vignette":0.6} / {"path":"assets/textures/floor.png","preset":"stone","tileable":true,"scale":2}
+Examples: {"path":"assets/textures/desk.png","preset":"planks","width":1280,"height":720,"seed":4} / {"path":"assets/textures/long_planks.png","preset":"planks","plankCount":7,"plankLength":0,"gapWidth":0.01} / {"path":"assets/textures/cover.png","preset":"leather","color":"#5b2a1a","accent":"#1d0d07","normalMap":true} / {"path":"assets/textures/page.png","preset":"parchment","width":640,"height":900,"vignette":0.6} / {"path":"assets/textures/floor.png","preset":"stone","tileable":true,"scale":2} / {"path":"assets/textures/wall.png","preset":"brick","bond":"flemish","courses":12,"tileable":true} / {"path":"assets/textures/deck.png","preset":"metal","finish":"tread","tileable":true}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | Where to write the PNG, project-relative, under assets/ and ending in .png, e.g. "assets/textures/paper.png". Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `preset` | string ["paper","parchment","wood","planks","leather","fabric","linen","stone","bark","leaf","grass","moss","pebbles","strata","value","fbm","cellular","gradient","radial","vignette"] | yes | The material or pattern. See the list in the command description. |
+| `preset` | string ["paper","parchment","wood","planks","leather","fabric","linen","stone","bark","leaf","grass","moss","pebbles","strata","brick","tiles","cobble","concrete","plaster","metal","dirt","value","fbm","cellular","gradient","radial","vignette"] | yes | The material or pattern. See the list in the command description. |
 | `width` | integer | no | Width in pixels (up to 2048; tile it for larger areas). Default 512. |
 | `height` | integer | no | Height in pixels. Default: the width (512 when neither is given). |
 | `seed` | integer | no | Chooses the take: the same arguments always give the same file; change it for another sample of the material. Default 0. |
@@ -634,6 +641,12 @@ Examples: {"path":"assets/textures/desk.png","preset":"planks","width":1280,"hei
 | `plankLength` | number | no | planks only (default 1): the length of a board as a fraction of the picture's width. 0 makes every board run from side to side with no butt joint (a desk top); 1 (the default) gives each row one joint, 0.5 two boards per row, 0.25 four. Joints are staggered row by row. |
 | `gapWidth` | number | no | planks only (default 0.015): the gap between boards as a fraction of a board's width (at least one pixel). 0.015 is a fine seam, 0.05 a wide gap. |
 | `gapDarkness` | number | no | planks only (default 0.55): how dark the gaps are. 0 leaves them the colour of the wood (only the bevel shows), 1 makes them nearly as dark as `accent` allows. |
+| `courses` | integer | no | brick, tiles and metal (plates) only: how many rows of bricks, tiles or plates are stacked from the top to the bottom of the picture. Default: follows `scale` (brick 8, tiles 4, plates 3 at scale 1). A running or flemish brick bond and the hex tiles use an even number (an odd one is rounded up); herringbone counts in groups of 4. |
+| `jointWidth` | number | no | brick, tiles, cobble, concrete and metal only: the mortar, grout, gap or seam as a fraction of a brick course, tile, plate, stone or formwork panel (at least two pixels). Default: brick 0.12, tiles 0.05, cobble 0.10, concrete 0.012, metal 0.03. |
+| `bond` | string ["running","stack","flemish"] | no | brick only (default running): how the bricks are laid. running: every second course shifted by half a brick; stack: bricks in straight columns; flemish: stretchers and headers alternate in every course. |
+| `pattern` | string ["square","hex","herringbone"] | no | tiles only (default square): the layout. square: a plain grid; hex: hexagons (regular when the picture's sides allow it, else squashed so that it still repeats); herringbone: 2 x 1 blocks at right angles. |
+| `finish` | string ["plates","brushed","tread"] | no | metal only (default plates): plates are bolted plates with seams and rivets; brushed is a fine grain along the width; tread is a diamond tread plate. |
+| `panels` | integer | no | concrete only (default 0): how many formwork panels fit across the short side. Above 0 the panels get seams and four tie holes each; 0 is plain concrete. |
 | `overwrite` | boolean | no | Replace the file when it already exists. Default false. |
 | `author` | string | no | Who gets the credit in the provenance record. Default: "factoria". |
 
@@ -2697,6 +2710,30 @@ The undo that kit.compose returns. One picture: writes `png` (base64 of the old 
 | `files` | array | no | Several files to put back together: [{path, data, entry}]. |
 | `png` | any | no | Base64 of the picture to put back; null deletes the file. |
 | `entry` | any | no | The assets.json entry to put back; null removes it. |
+
+## `level.to_model` (modifies state)
+
+Not released yet (on main after 0.72.0).
+
+Turn a greybox level (or one group of it) into an editable *.model.json with a bevel and a wear pass, and bake it.
+
+Capabilities: read, writeProject
+
+Writes `out` (a *.model.json under assets/) from the level `path`: a node per brush in list order (a `mesh` node with the level's uvs and one part per slot), `boolean` nodes in the order the level builds, a `bevel` and a wear pass; then bakes it like model.bake. Use it when the blockout is the final shape of a prop or building; level.bake serves a playable level. `group` restricts it to one group. An existing model document is replaced only with overwrite: true; any other file never. Example: {"path":"assets/levels/hall.level.json","out":"assets/models/hall.model.json"}
+
+Each brush's solid is written to <out without .model.json>.brushes/NNNN.glb; `primitives` makes a plain box a `box` node. A level past the model limits (2048 nodes, 400000 triangles in one boolean, 16 levels of nesting) fails with a message that names `group`. The result lists node and part counts, the baked output, the volume and triangle count against the level's own solid, and `notes` for what the model cannot say exactly. `bevel`: false leaves the edges sharp; an object {width (metres, default 0.03), angle (degrees, default 35), segments (default 2)} sets it. `wear`: false adds no wear and keeps the level's uvs (wear is baked into a texture, so it makes a new uv atlas); an object {edges, cavity, dust (each default true), amount (0..1, default 0.6), seed} chooses the layers. `bake`: false only writes the document (the model is still evaluated for the comparison). `dryRun`: writes nothing.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The level document, project-relative, ending in .level.json. Path the command reads. |
+| `out` | string | yes | The model document to write, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `group` | string | no | A group id of the level: only its brushes (and the groups below it) become the model. |
+| `bevel` | any | no | false: sharp edges. An object {width, angle, segments} sets the bevel (defaults 0.03 m, 35 degrees, 2 rows). Left out: the defaults. |
+| `wear` | any | no | false: no wear, the level's uvs are kept. An object {edges, cavity, dust, amount, seed} chooses the layers. Left out: all three. |
+| `bake` | boolean | no | Bake the .glb (default true). |
+| `primitives` | boolean | no | Write plain boxes as `box` nodes (editable size, the model's own uvs) instead of mesh nodes (default false). |
+| `overwrite` | boolean | no | Replace an existing model document (and its .glb baked from it). |
+| `dryRun` | boolean | no | Check and report; write nothing. |
 
 ## `lightmap.bake` (modifies state)
 

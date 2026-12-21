@@ -1619,6 +1619,7 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
     register_rock_commands(registry, projectDir);
     register_voxel_bake_commands(registry, projectDir);
     register_cliff_commands(registry, projectDir);
+    register_level_to_model_command(registry, projectDir);
     // Capabilities (capability.h): the documents and the .glb files they bake to are project files; info and select only look.
     using namespace capability_sets;
     declare_command_capabilities(registry,
