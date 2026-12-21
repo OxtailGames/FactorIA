@@ -10,8 +10,8 @@ window or another program, and the same document is the same text on every machi
 > of the faces are fixed, the brush kernel makes the meshes (`brush_mesh`, `level_fold`, `level_world_uv` of
 > `fa/scene/level_brush.h`), the columns are built (`fa/scene/level_build.h`), `LevelGeometry` draws, collides and occludes
 > them (`fa/runtime/level_geometry_system.h`, "How a level is built and kept live" below) and the `level.*` commands edit the
-> file (see "Editing a level"). **Coming in this version** (not built yet): `level.to_model`,
-> `level.kit_fit` and the editor's Level tools.
+> file (see "Editing a level"). **Coming in this version** (not built yet): `level.kit_fit`
+> and the editor's Level tools.
 
 ## The document
 
@@ -410,6 +410,41 @@ bakes again the levels that were baked before and are stale (a level never baked
 **Limit: a slot's `material`.** A `MeshRenderer` draws a mesh with one material, so a slot that names a `*.material.json`
 is not applied per face, live or baked: every slot draws with its own colour, texture, roughness and metalness. The manifest lists
 those slots (`slotsWithMaterialFile`) and the result of `level.bake` warns about them.
+
+## From greybox to a model (`level.to_model`)
+
+A blockout that turns out to be the final shape of a prop or a building does not have to be rebuilt by hand:
+`level.to_model {path, out}` writes an editable `*.model.json` (`out` under `assets/`) from the level, then bakes it like
+`model.bake` (the `.glb` and its recipe in `assets.json`, so `assets.regenerate` keeps it current).
+
+| What the model has | How |
+|---|---|
+| One node per brush, in list order | A `mesh` node reading the brush's closed solid, written next to the document in `<out without .model.json>.brushes/0000.glb`..., with the level's world-space uvs and one submesh per material slot. With `primitives: true` a plain box (no clips, corners or face materials) is a `box` node instead (size and position editable; its uvs are the model's own). |
+| The same solid | `boolean` nodes in the order the level builds: a run of add brushes is one `union` with what is built so far, a run of subtract brushes is one `difference` (everything before minus the run). A subtract before the first add cuts nothing and is left out (a note says so). |
+| Parts = material slots | Each slot a brush uses is a part and a material of the model (colour, texture, roughness, metalness of the slot). A slot that names a `*.material.json` loses that file: the note says which. |
+| A bevel | A `bevel` modifier over everything: `bevel: {width: 0.03, angle: 35, segments: 2}` by default, `bevel: false` for the level's sharp edges. |
+| A wear pass | A `uv` atlas and `texturing.wear` (worn `edges`, dirt in the `cavity` corners, `dust` on what looks up), `wear: {edges, cavity, dust, amount, seed}`; `wear: false` adds none. Wear is painted into a texture, so a model with wear has a new unwrap: its uvs are not the level's tiled ones. With `wear: false` the level's uvs are kept. |
+
+Brushes whose bounds touch (chains of them, in the level's order) form a cluster, and each cluster is its own chain of booleans
+under one top `union`, so a level of many separate rooms stays shallow; inside a cluster every change between add and subtract
+runs is one level of nesting, and the bevel is one more (`bevel: false` saves it). `group` restricts it to one group of the
+level (and the groups below it); brushes of other groups that cut it are not applied. A
+level too big for one model document (2048 nodes, 400000 triangles in a boolean, 16 levels of nesting) fails with a message that names `group`. The result gives the node and part counts, the baked output, and the
+volume and triangle count of the model beside the level's own solid (`levelSolid`, `model`, `model.volumeDifference`: about 0 with
+`bevel: false`); `notes` lists everything the model cannot say exactly. An existing model document is replaced only with
+`overwrite: true` (a file that is not a model document never is, whatever the flags); `dryRun` writes nothing and `bake: false`
+writes the document without the `.glb`. A `.glb` or a brush file that exists and was not made by a model document (the `.glb` baked by `model.bake`, a brush file the
+document that is there reads) is never replaced either: the command stops before it writes anything. Brush files of an earlier run
+that the new run does not write stay where they are.
+
+```json
+{"command": "level.to_model", "args": {"path": "assets/levels/hut.level.json", "out": "assets/models/hut.model.json",
+                                         "bevel": {"width": 0.02}, "wear": {"dust": false}}}
+```
+
+Use `level.to_model` for a prop or building that is finished as a model (a texture painted by hand, a LOD chain, `model.edit`);
+keep the level document and `level.bake` for a level that is played as it is. The model is a copy: editing the level afterwards
+does not change it until `level.to_model` runs again with `overwrite: true`.
 
 ## Determinism
 

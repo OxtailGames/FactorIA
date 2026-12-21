@@ -202,6 +202,9 @@ void register_rock_commands(
 void register_cliff_commands(
     CommandRegistry& registry,
     const std::string& projectDir);  // rock.cliff (assets_cliff.cpp, docs/modeling/MODELING_SHAPES.md)
+void register_level_to_model_command(
+    CommandRegistry& registry,
+    const std::string& projectDir);  // level.to_model (level_to_model.cpp, docs/modeling/MODELING_LEVELS.md)
 void register_spline_bake_commands(
     CommandRegistry& registry,
     const std::string& projectDir);  // spline.bake_mesh (assets_spline_bake.cpp, docs/modeling/MODELING_SPLINES.md)
