@@ -19,7 +19,8 @@ namespace fa::editor {
 
 namespace {
 
-constexpr double kLevelPollSeconds = 0.3;  // how often the open file's time and size are looked at
+constexpr double kLevelPollSeconds = 0.3;               // how often the open file is looked at
+constexpr std::int64_t kLevelRereadBytes = 256 * 1024;  // a file up to this size is read and compared at every look
 
 std::string normal_path(std::string p) {
     std::replace(p.begin(), p.end(), '\\', '/');
@@ -138,14 +139,18 @@ void Editor::level_reload(bool force) {
         return;
     }
     const std::int64_t mtime = fs::modified_time(u.openPath), size = fs::file_size(u.openPath);
-    if (!force && u.doc && mtime == u.stampTime && size == u.stampSize) return;
+    // A small file is read and compared every time: its time and size can stay the same after an edit (a same-size change within
+    // the file system's time step, ~15 ms on Windows). A big one is read when its time or size changes.
+    const bool small = size >= 0 && size <= kLevelRereadBytes;
+    if (!force && u.doc && !small && mtime == u.stampTime && size == u.stampSize) return;
     u.stampTime = mtime;
     u.stampSize = size;
     auto loaded = load_level_doc(u.openPath);
     if (!loaded.ok()) {
+        const std::string why = loaded.error().to_string();
+        if (u.doc || u.error != why) ++u.docVersion;
         u.doc.reset();
-        u.error = loaded.error().to_string();
-        ++u.docVersion;
+        u.error = why;
         return;
     }
     u.error.clear();
@@ -237,13 +242,15 @@ void Editor::draw_level_panel() {
     char pathBuf[512];
     std::snprintf(pathBuf, sizeof pathBuf, "%s", u.path.c_str());
     ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x - 150));
-    if (ImGui::InputTextWithHint("##levpath", "assets/levels/hall.level.json", pathBuf, sizeof pathBuf)) u.path = pathBuf;
+    if (ImGui::InputTextWithHint("##levpath", "assets/levels/hall.level.json", pathBuf, sizeof pathBuf))
+        u.path = pathBuf;
     ImGui::SameLine();
     if (ImGui::Button("Open") && !u.path.empty()) open_level_document(u.path);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open the *.level.json at this project path in the panel.");
     ImGui::SameLine();
     if (ImGui::Button("Reload") && !u.openPath.empty()) level_reload(true);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Read the file again (it is also read when its time or size changes).");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Read the file again (it is also read when its time or size changes).");
     // The LevelGeometry that is selected in the scene gives its document.
     const LevelGeometry* selectedGeometry = nullptr;
     {
@@ -265,22 +272,23 @@ void Editor::draw_level_panel() {
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("level.create: make an empty level document at the path (an existing file is never overwritten).");
+        ImGui::SetTooltip(
+            "level.create: make an empty level document at the path (an existing file is never overwritten).");
+    // The file may change behind our back (the Console, an AI): look at it a few times a second, also when it did not load (a
+    // fixed file then opens by itself).
+    if (!u.openPath.empty() && time_ - u.lastPollAt >= kLevelPollSeconds) level_reload(false);
     if (!u.doc) {
         ImGui::TextDisabled("Type the path of a *.level.json, or double click one in the Project panel. New makes an "
                             "empty one.");
-        if (!u.error.empty()) ImGui::TextColored(bad, "%s", u.error.c_str());
+        if (!u.error.empty()) {
+            ImGui::TextColored(bad, "%s", u.error.c_str());
+            ImGui::TextDisabled("Fix the file: the panel reads it again by itself, or press Reload.");
+        }
         ImGui::End();
         return;
     }
-    // The file may change behind our back (the Console, an AI): look at its time and size a few times a second.
-    if (time_ - u.lastPollAt >= kLevelPollSeconds) level_reload(false);
-    if (!u.doc) {
-        ImGui::TextColored(bad, "%s", u.error.c_str());
-        ImGui::End();
-        return;
-    }
-    const std::shared_ptr<const LevelDoc> held = u.doc;  // a command below replaces u.doc: this one stays valid for the frame
+    const std::shared_ptr<const LevelDoc> held =
+        u.doc;  // a command below replaces u.doc: this one stays valid for the frame
     const LevelDoc& doc = *held;
     const std::string path = u.openPath;
     if (!editable) ImGui::TextColored(warn, "The game is running: stop it to edit the level.");
@@ -302,13 +310,40 @@ void Editor::draw_level_panel() {
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("scene.spawn an entity with a LevelGeometry that shows this document (one Undo step of the scene).");
+        ImGui::SetTooltip(
+            "scene.spawn an entity with a LevelGeometry that shows this document (one Undo step of the scene).");
     ImGui::Separator();
 
     ImGui::BeginChild("##levbody", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
     ImGui::BeginDisabled(!editable);
 
     // ---- grid and guides
+    if (ImGui::CollapsingHeader("Viewport tool", ImGuiTreeNodeFlags_DefaultOpen)) {
+        for (int i = 0; i < kLevelToolModeCount; ++i) {
+            const LevelToolMode mode = LevelToolMode(i);
+            const char* label = level_tool_mode_name(mode);
+            ImGui::PushID(i);
+            fit_same_line(label);
+            const bool on = u.toolMode == mode;
+            if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            if (ImGui::Button(label)) {
+                u.toolMode = on ? LevelToolMode::Off : mode;
+                u.toolStatus.clear();
+            }
+            if (on) ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("%s%s", i == 0 ? "" : (std::string("Key ") + std::to_string(i % 10) + ": ").c_str(),
+                                  level_tool_mode_hint(mode));
+            ImGui::PopID();
+        }
+        ImGui::Checkbox("Snap to the grid", &u.snap);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip(
+                "Drawn corners, dragged faces, corners and moves land on the grid size of the document (Grid and "
+                "guides). Ctrl held in the viewport does the opposite while you hold it.");
+        ImGui::TextWrapped("%s", level_tool_mode_hint(u.toolMode));
+        if (!u.toolStatus.empty()) ImGui::TextColored(warn, "%s", u.toolStatus.c_str());
+    }
     if (ImGui::CollapsingHeader("Grid and guides")) {
         float v = 0;
         if (float_field("Grid size (m)##levgrid", doc.gridSize, 100, v)) {
@@ -390,13 +425,15 @@ void Editor::draw_level_panel() {
                                 u.selected.push_back(b.id);
                         } else {
                             u.selected.clear();
-                            for (const std::size_t k : level_select_for_click(doc, std::size_t(i), ImGui::GetIO().KeyAlt))
+                            for (const std::size_t k :
+                                 level_select_for_click(doc, std::size_t(i), ImGui::GetIO().KeyAlt))
                                 u.selected.push_back(doc.brushes[k].id);
                         }
                     }
                     if (ImGui::IsItemHovered())
-                        ImGui::SetTooltip("Click selects the brush and its group; Alt+click only the brush; Ctrl+click adds or "
-                                          "removes one.");
+                        ImGui::SetTooltip(
+                            "Click selects the brush and its group; Alt+click only the brush; Ctrl+click adds or "
+                            "removes one.");
                     ImGui::TableNextColumn();
                     ImGui::TextUnformatted(level_kind_name(b.kind));
                     ImGui::TableNextColumn();
@@ -430,13 +467,17 @@ void Editor::draw_level_panel() {
             std::string name;
             if (text_field("##gname", g.name.empty() ? g.id : g.name, 140, name))
                 level_run("level.group", Json::object({{"path", path}, {"group", g.id}, {"name", name}}));
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Group %s: rename it here.", g.id.c_str());
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("Group %s: rename it here.", g.id.c_str());
             ImGui::SameLine();
             bool visible = g.visible, locked = g.locked;
             if (ImGui::Checkbox("Visible", &visible))
                 level_run("level.group", Json::object({{"path", path}, {"group", g.id}, {"visible", visible}}));
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                ImGui::SetTooltip("Hidden: the editor does not draw or pick the group's brushes. The built level still has them.");
+                ImGui::SetTooltip(
+                    "Hidden: the Level tool draws no outline for the group's brushes and never picks them. The level "
+                    "itself "
+                    "(the LevelGeometry in the viewport, the game, its collision) still has every one of them.");
             ImGui::SameLine();
             if (ImGui::Checkbox("Locked", &locked))
                 level_run("level.group", Json::object({{"path", path}, {"group", g.id}, {"locked", locked}}));
@@ -493,11 +534,11 @@ void Editor::draw_level_panel() {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 if (ImGui::Selectable(m.name.c_str(), u.selectedSlot == m.name)) u.selectedSlot = m.name;
-                if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Click to choose this slot for \"Assign to selection\".");
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Click to choose this slot for \"Assign to selection\".");
                 auto set_slot = [&](const char* field, Json value) {
                     level_run("level.set_materials",
-                              Json::object({{"path", path}, {"materials", Json::object({{m.name, Json::object({{field, value}})}})}}));
+                              Json::object({{"path", path},
+                                            {"materials", Json::object({{m.name, Json::object({{field, value}})}})}}));
                 };
                 ImGui::TableNextColumn();
                 ImGui::ColorButton("##sw", colour_vec(m.color), ImGuiColorEditFlags_AlphaPreview, ImVec2(14, 14));
@@ -515,7 +556,8 @@ void Editor::draw_level_panel() {
                 if (text_field("##mat", m.material, -FLT_MIN, edited, "*.material.json"))
                     set_slot("material", edited.empty() ? Json(nullptr) : Json(edited));
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-                    ImGui::SetTooltip("Project path of a *.material.json that replaces colour and texture; empty = none.");
+                    ImGui::SetTooltip(
+                        "Project path of a *.material.json that replaces colour and texture; empty = none.");
                 ImGui::TableNextColumn();
                 float v = 0;
                 if (float_field("##mpt", m.metresPerTile, -FLT_MIN, v))
@@ -560,7 +602,8 @@ void Editor::draw_level_panel() {
                                     {"replaceWith", "default"}}));
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("Remove the chosen slot; the faces that used it fall back to \"default\". Undo brings it back.");
+            ImGui::SetTooltip(
+                "Remove the chosen slot; the faces that used it fall back to \"default\". Undo brings it back.");
     }
 
     // ---- edits on the selection
@@ -583,8 +626,9 @@ void Editor::draw_level_panel() {
         }
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("level.hollow: make the selected box or cylinder a room with walls of this thickness (m). "
-                              "Needs one selected brush.");
+            ImGui::SetTooltip(
+                "level.hollow: make the selected box or cylinder a room with walls of this thickness (m). "
+                "Needs one selected brush.");
 
         const char* axes[] = {"x", "y", "z"};
         ImGui::SetNextItemWidth(50);
@@ -612,7 +656,7 @@ void Editor::draw_level_panel() {
 
         ImGui::SetNextItemWidth(60);
         ImGui::InputInt("##acount", &u.arrayCount, 0, 0);
-        u.arrayCount = std::clamp(u.arrayCount, 1, 1000);
+        u.arrayCount = std::clamp(u.arrayCount, 1, kLevelMaxArrayCount);
         ImGui::SameLine();
         ImGui::SetNextItemWidth(150);
         ImGui::InputFloat3("##astep", u.arrayStep, "%.4g");
@@ -650,19 +694,21 @@ void Editor::draw_level_panel() {
             if (len < 1.0e-4f) {
                 notify("level.clip: the normal is zero. Give the direction the plane faces, e.g. 0 1 0.", 2);
             } else {
-                level_run("level.clip", Json::object({{"path", path},
-                                                      {"id", first},
-                                                      {"normal", Json::array({double(u.clipNormal[0] / len),
-                                                                              double(u.clipNormal[1] / len),
-                                                                              double(u.clipNormal[2] / len)})},
-                                                      {"offset", double(u.clipOffset)},
-                                                      {"keep", keeps[u.clipKeep]}}));
+                level_run(
+                    "level.clip",
+                    Json::object({{"path", path},
+                                  {"id", first},
+                                  {"normal", Json::array({double(u.clipNormal[0] / len), double(u.clipNormal[1] / len),
+                                                          double(u.clipNormal[2] / len)})},
+                                  {"offset", double(u.clipOffset)},
+                                  {"keep", keeps[u.clipKeep]}}));
             }
         }
         ImGui::EndDisabled();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("level.clip: cut the selected brush with the plane dot(normal, p) = offset (level space) and "
-                              "keep the part below it, above it or both.");
+            ImGui::SetTooltip(
+                "level.clip: cut the selected brush with the plane dot(normal, p) = offset (level space) and "
+                "keep the part below it, above it or both.");
         if (u.selected.empty()) ImGui::TextDisabled("Select brushes in the list to use these.");
     }
 

@@ -81,17 +81,18 @@ the open document (one Undo step of the scene). The panel never writes the file:
 the live level in the viewport and Undo are one path, and an AI or the Console makes the same edit. **Every edit is one Undo step**
 (Ctrl+Z puts the file back byte for byte with `level.restore`, Ctrl+Shift+Z does it again); an edit that cannot be undone (the old
 file was too big to keep) says so under the path and clears the redo steps. The panel reads the file again when its time or size
-changes, so an edit by the Console shows at once. While the game plays the buttons are off. From the top:
+changes, and a file under 256 KB is read again and compared on every check (a rewrite in the same second and of the same size still shows), so an edit by the Console shows at once; a file that fails to load keeps the message
+"press Reload" under the path and is read again by itself. While the game plays the buttons are off. From the top:
 
-- **Grid and guides**: the grid size in metres (0.001 to 100; saved in the document, one Undo step) is the step the viewport tool
-  snaps to. The four guide switches (character capsule, step height, jump arc, reach) only keep your choice: the viewport does not
+- **Grid and guides**: the grid size in metres (0.001 to 100; saved in the document, one Undo step) is the step the Level tool
+  snaps to (Ctrl held turns snapping off, or on if the **Snap to the grid** checkbox is off). The four guide switches (character capsule, step height, jump arc, reach) only keep your choice: the viewport does not
   draw the guides yet.
 - **Brushes**: **Add brush** adds a brush of the chosen kind and operation (add or subtract) at the origin, **Delete** removes the
   selected ones (`level.remove_brush`). The table lists each brush's name and id, kind, operation, group, a **Lock** checkbox
   (`level.set_brush`) and whether its group is hidden. A click selects the brush and every brush of its group, Alt+click only the
-  brush, Ctrl+click adds or removes one. A locked brush, or one in a hidden group, is not picked by the viewport tool.
-- **Groups**: a round button chooses a group, its name is edited in place, **Visible** off makes the viewport tool skip its brushes and **Locked**
-  stops the tool from editing them (the built level always has every brush; `level.group`). **Group selection** puts the selected brushes in
+  brush, Ctrl+click adds or removes one. A locked brush, or one in a hidden group, is not picked by the Level tool.
+- **Groups**: a round button chooses a group, its name is edited in place, **Visible** off makes the Level tool draw no outline for its brushes and never pick them, and **Locked**
+  stops the tool from editing them (the built level, the game and the collision still have every brush; `level.group`). **Group selection** puts the selected brushes in
   a new group named in the field, **Ungroup** dissolves the chosen one and its brushes move to its parent.
 - **Materials**: one row per slot with its colour (`#rrggbb` or `#rrggbbaa`), texture path, `*.material.json` path and metres per
   tile, each applied when you leave the field (`level.set_materials`). **Assign to selection** gives the selected brushes the chosen
@@ -101,5 +102,42 @@ changes, so an edit by the Console shows at once. While the game plays the butto
   mirroring it in place (`level.mirror`); **Array** adds copies, each one a step further (`level.array`); **Clip** cuts the one selected brush with the plane
   `dot(normal, p) = offset` of the level's space and keeps the part below, above or both (`level.clip`).
 
-The viewport tool that draws, drags and clips brushes with the mouse is a separate part of the same milestone; it sends its edits through
-the same path, one Undo step per drag.
+## Level tool
+
+The **Viewport tool** section of the Level panel (and the number keys over the viewport) chooses what the mouse does in the viewport of the
+open document: **1 Select**, **2 Draw box**, **3 Draw polygon**, **4 Face**, **5 Edge**, **6 Vertex**, **7 Move**, **8 Rotate**,
+**9 Clip**, **0 Hollow**. W, E, R and Q hand the viewport back (mode Off), as does pressing the active mode button again; the tool is only
+on while the Level panel shows a document, the game is stopped and the document's `LevelGeometry` entity is in the scene. Where the
+Voxel tool is available the number keys belong to it. The tool draws with the overlay only (a grid on the working plane, the sharp edges
+of every visible brush, the handles of the selection, a preview of the gesture) and shows its hint and any error at the top left of the
+viewport.
+
+- **Select**: click a brush (its group is selected with it), Shift adds or removes, Alt picks one brush out of its group.
+- **Draw box / polygon**: press and drag a rectangle on the ground, or on the face under the mouse (the brush sits flush on it), release,
+  move up or down for the height and click. A polygon is clicked point by point, Enter closes it, then the height; Backspace takes the last
+  point back. The new brush takes the panel's operation (add or subtract) and is selected.
+- **Face, Edge, Vertex**: drag a face of the selected brush along its normal, or an edge or corner within a few pixels of the mouse. X, Y or
+  Z held keeps an edge or corner on that axis.
+- **Move, Rotate**: drag the selection on the ground (X, Y or Z held moves along that axis); Rotate turns it around Y, or around the held
+  X or Z axis, in steps of 15 degrees.
+- **Clip**: with a brush selected click two points; the plane goes through them along the view direction, the preview shows the part
+  that stays, Tab changes the side, Enter cuts (`level.clip`).
+- **Hollow**: Enter on the selected box or cylinder makes it a room with the thickness of the panel's field (`level.hollow`).
+
+Everything snaps to the document's grid size (`gridSize`, 0.25 m by default) unless Ctrl is held; Esc drops the gesture and nothing is
+written. **One gesture is one command and one Undo step**: the release or the click runs a `level.*` command, so the file, the live level
+and Undo stay one path. A drag of one brush is `level.set_brush`; a gesture that changes several brushes reads the file first and, if it
+is no longer the document the gesture started from (the Console or an AI edited it meanwhile), refuses and says so instead of overwriting;
+otherwise it writes the whole document with `level.restore`. A drag that would make an invalid brush shows the model's error (the JSON
+pointer and a hint) and changes nothing.
+
+Limits to know:
+
+- A brush in a hidden group is neither outlined nor picked, but it stays in the live level in the viewport: the level is built from the
+  whole document, so hiding is a rule of the tool, not of the picture.
+- The tool works in the document's own space. It uses the world matrix of the `LevelGeometry` entity, so a moved or turned entity is
+  fine, but a scaled entity is not accounted for (the grid and the drags are in the document's metres, not the scaled ones).
+- The tool does not draw the guides of the grid panel (the capsule, the jump arc), as above.
+
+The model behind it (picking, work planes, drag edits, the clip plane, the outline) is `tools/editor/src/level_model.h`, unit tested
+without a window; the autotest sections L1 and L2 drive the panel and the tool in the real editor.

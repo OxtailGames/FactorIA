@@ -568,6 +568,8 @@ void Editor::at_build_tools_script() {
     at_section_V1(at);
     section("L1");
     at_section_L1(at);
+    section("L2");
+    at_section_L2(at);
 
     // ------------------------------------------------------------------------------------------------------ done
     keep = true;
