@@ -90,6 +90,8 @@ order is never changed for you, because `side<i>` names the i-th edge). A concav
 
 ## Editing a level
 
+The editor's **Level panel** (View > Level) runs these commands from buttons, one Undo step per edit: [Level panel](../editor/EDITOR_MODELING.md#level-panel).
+
 Every edit is a command on the file (`factoria call level.add_brush '{...}'`, or the MCP tool of the same name). All of them take
 `path` (the `*.level.json`, project-relative) and share these rules:
 

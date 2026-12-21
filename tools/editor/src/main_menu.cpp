@@ -283,6 +283,11 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         toggle("Voxel", showVoxel_), "menu:voxel",
         "Edit a voxel document (*.voxel.json): its palette, layers and frames, and one slice of cells to paint; one "
         "stroke is one undo step. Double click a *.voxel.json in the Project panel to open it"));
+    view.push_back(
+        with(toggle("Level", showLevel_), "menu:level",
+             "Edit a greybox level document (*.level.json): its brushes, groups and material slots, and hollow, "
+             "mirror, array and clip on the selection; every edit is one undo step. Double click a "
+             "*.level.json in the Project panel to open it"));
     view.push_back(menu::separator());
     view.push_back(toggle("Show colliders", showColliders_));
     view.push_back(
