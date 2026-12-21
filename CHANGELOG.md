@@ -6,7 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.71](chang
 
 ## Unreleased
 
-**Greybox levels (M113).** A level is a `*.level.json` document of brushes (boxes, wedges, cylinders, stairs, arches and extruded polygons) that add solid or cut it away, with named material slots, groups and the character's jump height and reach for the editor's guides, to be shown by the new `LevelGeometry` component. This first part lands the format (`factoria.level/1`, `schemas/level.schema.json`, `docs/modeling/MODELING_LEVELS.md`): parsing with errors that name the JSON pointer, the limits, the names of every face of every brush kind, and the declared brush kernel; building, drawing and the `level.*` commands come next in this version.
+**Greybox levels (M113).** A level is a `*.level.json` document of brushes (boxes, wedges, cylinders, stairs, arches and extruded polygons) that add solid or cut it away, with named material slots, groups and the character's jump height and reach for the editor's guides, to be shown by the new `LevelGeometry` component. This first part lands the format (`factoria.level/1`, `schemas/level.schema.json`, `docs/modeling/MODELING_LEVELS.md`): parsing with errors that name the JSON pointer, the limits, the names of every face of every brush kind, and the declared brush kernel; building, drawing and the `level.*` commands come next in this version. `level.roles` reports what every surface of a level document is for (floor, wall, ceiling, step tread and riser, ground, trim) with the wall spans and their door and window openings, the floor regions, the corners, the trim placements along floors, ceilings, outer corners and openings, and the slots whose texel density is off.
 
 ## 0.72.0
 
