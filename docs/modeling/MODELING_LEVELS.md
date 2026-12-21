@@ -7,9 +7,9 @@ document in 3D. The format is `factoria.level/1`; its schema is `schemas/level.s
 window or another program, and the same document is the same text on every machine.
 
 > Status: this page describes the format, which is complete. In this version the document is read, checked and written
-> (`fa/scene/level_doc.h`), the names of the faces are fixed, and the component exists. **Coming in this version** (not built
-> yet): the brush kernel that makes the meshes (`brush_mesh`, `level_fold`, `level_world_uv` of `fa/scene/level_brush.h`), the
-> cells that are built, drawn, collided and occluded by `LevelGeometry`, the `level.*` commands (`level.create`, `level.info`,
+> (`fa/scene/level_doc.h`), the names of the faces are fixed, the brush kernel makes the meshes (`brush_mesh`, `level_fold`,
+> `level_world_uv` of `fa/scene/level_brush.h`) and the component exists. **Coming in this version** (not built
+> yet): the cells that are built, drawn, collided and occluded by `LevelGeometry`, the `level.*` commands (`level.create`, `level.info`,
 > `level.add_brush`, `level.set_brush`, `level.remove_brush`, `level.move`, `level.group`, `level.set_material`,
 > `level.set_materials`, `level.clip`, `level.hollow`, `level.mirror`, `level.array`, `level.restore`, then `level.bake`,
 > `level.roles`, `level.texture`, `level.to_model`, `level.kit_fit`, `level.check`) and the editor's Level tools. Until
@@ -122,8 +122,12 @@ of the table is the slot index: the part id of the triangles that use it, so a b
 | `scale` | `[su, sv]` multiplies `metresPerTile` along the texture's u and v; each 0.01 to 100 in size, negative mirrors. |
 | `rotation`, `offset` | Degrees (-360 to 360) the texture turns around the face normal, and metres `[u, v]` it slides. |
 
-The texture is laid by a box projection in WORLD metres after the shapes are combined, so a texture continues across brushes and
-columns and an edit does not make it swim.
+The texture is laid by a box projection in LEVEL-space metres (the document's own frame; the `LevelGeometry` entity's Transform
+moves it together with the geometry) after the shapes are combined, so a texture continues across brushes and columns and an edit
+does not make it swim. Per face the dominant axis of the normal picks the plane, giving metres `(a, b)` (`+Z`: `a = x, b = y`;
+`-Z`: `-x, y`; `+X`: `-z, y`; `-X`: `z, y`; `+Y`: `x, -z`; `-Y`: `x, z`). With `k = (metresPerTile * scale.u, metresPerTile *
+scale.v)`, `c = cos(rotation)` and `s = sin(rotation)` the coordinates are `u = (c*a - s*b + offset.u) / k.u` and
+`v = (s*a + c*b + offset.v) / k.v`. Example: `metresPerTile` 2, offset `[1, 0]`: the point x = 3 of a `+Z` face has u = 2.
 
 ## Limits and errors
 
