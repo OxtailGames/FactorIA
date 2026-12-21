@@ -149,9 +149,9 @@ height, slope limit, jump height and reach. A number the document sets (`guides`
 `CharacterController3D` of the entity the `LevelGeometry` names in `guideEntity`, then from the first `CharacterController3D` of the
 scene (scaled by its Transform), then from the defaults; each row says which. Editing a number writes the document (one Undo step, a
 `level.restore`) and **Clear** on a row, or **Clear guides**, takes it out again. The viewport draws, only while the mouse is over a
-surface of the level (or of a mesh entity or a `Terrain3D`) and no drag of the Level tool is running: the **capsule** at the point (green
-where the body fits, red where a ceiling is lower than its height), the **step** height, the **jump** arc from the nearest floor edge
-(green when a floor lies under where it lands), the **reach** ring and the **slope** of the surface (an arrow and the angle, green where
+surface of the level (its built cells; other meshes and terrain are not used for the guides) and no drag of the Level tool is running: the **capsule** at the point (green
+where the body fits, red where a ceiling is lower than its height), the **step** height, the **jump** arc from the first floor edge
+ahead of the point, walking away from the camera up to 12 m (or from the point itself when there is none) (green when a floor lies under where it lands), the **reach** ring and the **slope** of the surface (an arrow and the angle, green where
 the character can walk it). The casts go through the built cells, so a ceiling cut by a Subtract brush is right.
 
 **Check level** runs `level_check` (leaks, slivers, reach) on its own thread over a copy of the document, so the editor does not wait. It
@@ -162,7 +162,7 @@ box, a circle, or an arrow at the edge when it is off screen, with the coordinat
 camera, so Focus cannot move the view; **Show in the viewport** turns the marks off.
 
 **Play from here**: right click a surface in the viewport (a click, not a drag) and choose **Play from here**, or press **Shift+F5**
-(Play > Play from here) to use the middle of the viewport. It needs a player: the `guideEntity` of the level, else the first
+(Play > Play from here) to use the middle of the viewport. The point can be on the level, any mesh entity or a `Terrain3D`. It needs a player: the `guideEntity` of the level, else the first
 `CharacterController3D`, else the first entity tagged `Player`. The editor starts Play, puts that entity's feet on the point, turns it
 to look the way the mouse ray ran (away from the camera), clears its velocity, and Stop gives the edit scene back. Without a player it says what to add and does not
 start.
