@@ -9,9 +9,11 @@
 #include <cmath>
 #include <cstdio>
 #include <format>
+#include <map>
 #include <set>
 
 #include "assets_internal.h"
+#include "fa/core/asset_manifest.h"
 #include "fa/core/strings.h"
 #include "fa/scene/level_brush.h"
 #include "fa/scene/level_doc.h"
@@ -46,7 +48,8 @@ double number_in(const Json& obj, const char* key, const std::string& at, double
     auto it = obj.find(key);
     if (it == obj.end() || it->is_null()) return def;
     if (!it->is_number() || !(it->get<double>() >= lo && it->get<double>() <= hi))
-        bad(at + "/" + key, std::format("expected a number from {:g} to {:g}, got {}.", lo, hi, describe_json_value(*it)),
+        bad(at + "/" + key,
+            std::format("expected a number from {:g} to {:g}, got {}.", lo, hi, describe_json_value(*it)),
             std::format("Example: {{\"{}\": {:g}}}.", key, def));
     return it->get<double>();
 }
@@ -82,13 +85,15 @@ BevelOptions bevel_arg(const Json& a) {
         return o;
     }
     if (!it->is_object())
-        bad("/bevel", "expected an object like {\"width\": 0.03, \"angle\": 35}, or false, got " + describe_json_value(*it) + ".",
+        bad("/bevel",
+            "expected an object like {\"width\": 0.03, \"angle\": 35}, or false, got " + describe_json_value(*it) + ".",
             "`bevel: false` leaves the edges sharp; leave `bevel` out for the defaults.");
     check_arg_keys(kCommand, *it, "/bevel", {"width", "angle", "segments"});
     o.width = number_in(*it, "width", "/bevel", o.width, 0.0001, 10);
     o.angle = number_in(*it, "angle", "/bevel", o.angle, 0, 180);
     const double segments = number_in(*it, "segments", "/bevel", o.segments, 1, 16);
-    if (segments != std::floor(segments)) bad("/bevel/segments", "expected a whole number.", "Example: {\"segments\": 2}.");
+    if (segments != std::floor(segments))
+        bad("/bevel/segments", "expected a whole number.", "Example: {\"segments\": 2}.");
     o.segments = int(segments);
     return o;
 }
@@ -122,10 +127,12 @@ WearOptions wear_arg(const Json& a) {
 
 std::string level_path_arg(const Json& a) {
     if (!a.contains("path") || !a["path"].is_string() || a["path"].get<std::string>().empty())
-        bad("/path", "is missing or not a string.", std::string("Pass the level document, e.g. \"") + kExampleLevel + "\".");
+        bad("/path", "is missing or not a string.",
+            std::string("Pass the level document, e.g. \"") + kExampleLevel + "\".");
     const std::string raw = a["path"].get<std::string>();
     if (fs::is_absolute(raw))
-        bad("/path", "'" + raw + "' is an absolute path.", std::string("Use a path inside the project, e.g. \"") + kExampleLevel + "\".");
+        bad("/path", "'" + raw + "' is an absolute path.",
+            std::string("Use a path inside the project, e.g. \"") + kExampleLevel + "\".");
     auto norm = fs::normalize_checked(raw);
     if (!norm.ok()) bad("/path", norm.error().message, norm.error().hint);
     if (!ends_with(to_lower(*norm), kLevelSuffix))
@@ -136,24 +143,28 @@ std::string level_path_arg(const Json& a) {
 
 std::string out_path_arg(const Json& a) {
     if (!a.contains("out") || !a["out"].is_string() || a["out"].get<std::string>().empty())
-        bad("/out", "is missing or not a string.", std::string("Pass the model document to write, e.g. \"") + kExampleOut + "\".");
+        bad("/out", "is missing or not a string.",
+            std::string("Pass the model document to write, e.g. \"") + kExampleOut + "\".");
     const std::string raw = a["out"].get<std::string>();
     if (fs::is_absolute(raw))
-        bad("/out", "'" + raw + "' is an absolute path.", std::string("Use a path under assets/, e.g. \"") + kExampleOut + "\".");
+        bad("/out", "'" + raw + "' is an absolute path.",
+            std::string("Use a path under assets/, e.g. \"") + kExampleOut + "\".");
     auto norm = fs::normalize_checked(raw);
     if (!norm.ok()) bad("/out", norm.error().message, norm.error().hint);
     if (norm->empty() || !starts_with(*norm, "assets/"))
         bad("/out", "'" + raw + "' is not under assets/.",
             std::string("Model documents live in assets/, e.g. \"") + kExampleOut + "\".");
     if (!ends_with(to_lower(*norm), kModelDocSuffix))
-        bad("/out", "'" + *norm + "' does not end in .model.json.", std::string("Name it <name>.model.json, e.g. ") + kExampleOut + ".");
+        bad("/out", "'" + *norm + "' does not end in .model.json.",
+            std::string("Name it <name>.model.json, e.g. ") + kExampleOut + ".");
     return *norm;
 }
 
 // The brushes of the group `id` and of every group below it.
 std::vector<std::size_t> brushes_of_group(const LevelDoc& doc, const std::string& id) {
     std::set<std::string> groups = {id};
-    for (const LevelGroup& g : doc.groups)  // a parent is always earlier in the list, so one pass finds every descendant
+    for (const LevelGroup& g :
+         doc.groups)  // a parent is always earlier in the list, so one pass finds every descendant
         if (!g.parent.empty() && groups.count(g.parent)) groups.insert(g.id);
     std::vector<std::size_t> out;
     for (std::size_t i = 0; i < doc.brushes.size(); ++i)
@@ -177,7 +188,8 @@ Result<MeshData> brush_mesh_data(const ModelMesh& m, const std::vector<LevelMate
     for (std::size_t s = 0; s < slots.size(); ++s) {
         const std::size_t start = in.indices.size();
         for (std::size_t t = 0; t < m.triParts.size(); ++t)
-            if (m.triParts[t] == s) in.indices.insert(in.indices.end(), m.indices.begin() + t * 3, m.indices.begin() + t * 3 + 3);
+            if (m.triParts[t] == s)
+                in.indices.insert(in.indices.end(), m.indices.begin() + t * 3, m.indices.begin() + t * 3 + 3);
         if (in.indices.size() == start) continue;
         MeshSubmesh sm;
         sm.material.name = slots[s].name;
@@ -215,6 +227,32 @@ Json issues_json(const std::vector<ModelIssue>& issues) {
     return list;
 }
 
+// Every "source" string of a model document's nodes.
+void collect_sources(const Json& j, std::set<std::string>& out) {
+    if (j.is_object()) {
+        for (auto it = j.begin(); it != j.end(); ++it) {
+            if (it.key() == "source" && it->is_string()) {
+                auto norm = fs::normalize_checked(it->get<std::string>());
+                out.insert(norm.ok() ? *norm : it->get<std::string>());
+            } else {
+                collect_sources(*it, out);
+            }
+        }
+    } else if (j.is_array()) {
+        for (const Json& e : j) collect_sources(e, out);
+    }
+}
+
+struct Box {
+    Vec3 lo, hi;
+};
+
+bool boxes_touch(const Box& a, const Box& b) {
+    constexpr float m = 1.0e-3f;  // the margin level_fold uses
+    return a.lo.x <= b.hi.x + m && b.lo.x <= a.hi.x + m && a.lo.y <= b.hi.y + m && b.lo.y <= a.hi.y + m &&
+           a.lo.z <= b.hi.z + m && b.lo.z <= a.hi.z + m;
+}
+
 Json level_to_model_command(const std::string& projectDir, const Json& a) {
     check_arg_keys(kCommand, a, "",
                    {"path", "out", "group", "bevel", "wear", "bake", "primitives", "overwrite", "dryRun"});
@@ -222,17 +260,24 @@ Json level_to_model_command(const std::string& projectDir, const Json& a) {
     const BevelOptions bevel = bevel_arg(a);
     const WearOptions wear = wear_arg(a);
     if (a.contains("group") && !a["group"].is_null() && !a["group"].is_string())
-        bad("/group", "expected a group id, got " + describe_json_value(a["group"]) + ".", "level.info lists the groups.");
-    const std::string groupArg = a.contains("group") && a["group"].is_string() ? a["group"].get<std::string>() : std::string();
+        bad("/group", "expected a group id, got " + describe_json_value(a["group"]) + ".",
+            "level.info lists the groups.");
+    const std::string groupArg =
+        a.contains("group") && a["group"].is_string() ? a["group"].get<std::string>() : std::string();
     for (const char* k : {"bake", "primitives", "overwrite", "dryRun"})
         if (a.contains(k) && !a[k].is_null() && !a[k].is_boolean())
-            bad(std::string("/") + k, "expected true or false, got " + describe_json_value(a[k]) + ".", "Example: {\"bake\": false}.");
-    const bool bake = tooling_detail::arg_bool(a, "bake", true), primitives = tooling_detail::arg_bool(a, "primitives", false),
-               overwrite = tooling_detail::arg_bool(a, "overwrite", false), dryRun = tooling_detail::arg_bool(a, "dryRun", false);
+            bad(std::string("/") + k, "expected true or false, got " + describe_json_value(a[k]) + ".",
+                "Example: {\"bake\": false}.");
+    const bool bake = tooling_detail::arg_bool(a, "bake", true),
+               primitives = tooling_detail::arg_bool(a, "primitives", false),
+               overwrite = tooling_detail::arg_bool(a, "overwrite", false),
+               dryRun = tooling_detail::arg_bool(a, "dryRun", false);
 
     // ---- the files this writes: refused before any work when outside the project; an existing document is never a surprise
     const std::string stem = out.substr(0, out.size() - std::string(kModelDocSuffix).size());
     const stdfs::path outFile = project_write_file(projectDir, out);
+    std::set<std::string>
+        ownedFiles;  // the brush files the document that is there now reads: they are ours to write again
     {
         std::error_code ec;
         if (stdfs::exists(outFile, ec)) {
@@ -242,25 +287,30 @@ Json level_to_model_command(const std::string& projectDir, const Json& a) {
                 auto parsed = parse_json(starts_with(*existing, "\xEF\xBB\xBF") ? std::string_view(*existing).substr(3)
                                                                                 : std::string_view(*existing),
                                          out);
-                isModel = parsed.ok() && parsed->is_object() && parsed->contains("format") && (*parsed)["format"].is_string() &&
-                          (*parsed)["format"].get<std::string>() == kModelDocFormat;
+                isModel = parsed.ok() && parsed->is_object() && parsed->contains("format") &&
+                          (*parsed)["format"].is_string() && (*parsed)["format"].get<std::string>() == kModelDocFormat;
+                if (isModel) collect_sources(*parsed, ownedFiles);
             }
             if (!isModel)
                 bad("/out", "'" + out + "' exists and is not a model document, so it is not replaced.",
                     "Choose another file name; nothing was written.");
-            if (!overwrite && !dryRun)
+            if (!overwrite)
                 bad("/out", "'" + out + "' already exists.",
-                    "Pass overwrite: true to write it again from the level (edits made to the model are lost), or choose another `out`.");
+                    "Pass overwrite: true to write it again from the level (edits made to the model are lost), or "
+                    "choose another `out`.");
         }
     }
 
     // ---- the level
     auto text = tooling_detail::read_file(project_file(projectDir, levelRel));
     if (!text)
-        bad("/path", "'" + levelRel + "' does not exist.", "level.create {path} makes a level; fs.list finds the project's *.level.json files.");
+        bad("/path", "'" + levelRel + "' does not exist.",
+            "level.create {path} makes a level; fs.list finds the project's *.level.json files.");
     if (text->size() > std::size_t(kLevelMaxFileBytes))
-        bad("/path", "'" + levelRel + "' is larger than " + std::to_string(kLevelMaxFileBytes >> 20) + " MiB.", "Split the level into several documents.");
-    auto json = parse_json(starts_with(*text, "\xEF\xBB\xBF") ? std::string_view(*text).substr(3) : std::string_view(*text), levelRel);
+        bad("/path", "'" + levelRel + "' is larger than " + std::to_string(kLevelMaxFileBytes >> 20) + " MiB.",
+            "Split the level into several documents.");
+    auto json = parse_json(
+        starts_with(*text, "\xEF\xBB\xBF") ? std::string_view(*text).substr(3) : std::string_view(*text), levelRel);
     if (!json.ok()) fail("invalid_document", json.error().message, json.error().hint);
     auto parsedLevel = parse_level_doc(*json, levelRel);
     if (!parsedLevel.ok()) fail("invalid_document", parsedLevel.error().message, parsedLevel.error().hint);
@@ -288,25 +338,32 @@ Json level_to_model_command(const std::string& projectDir, const Json& a) {
         std::size_t firstAdd = 0;
         while (firstAdd < picked.size() && level.brushes[picked[firstAdd]].mode == LevelBrushMode::Subtract) ++firstAdd;
         if (firstAdd > 0) {
-            notes.push_back(std::format("{} subtract brush(es) come before the first add brush and cut nothing; they are left out.", firstAdd));
+            notes.push_back(std::format(
+                "{} subtract brush(es) come before the first add brush and cut nothing; they are left out.", firstAdd));
             picked.erase(picked.begin(), picked.begin() + std::ptrdiff_t(firstAdd));
         }
     }
     if (picked.empty())
-        bad("/path", "the level has no add brush" + (groupArg.empty() ? std::string() : " in the group '" + groupArg + "'") + ".",
+        bad("/path",
+            "the level has no add brush" + (groupArg.empty() ? std::string() : " in the group '" + groupArg + "'") +
+                ".",
             "Add a solid with level.add_brush first.");
     if (!groupArg.empty())
-        notes.push_back("Only the brushes of the group '" + groupArg + "' are used: brushes of other groups that cut it are not applied.");
+        notes.push_back("Only the brushes of the group '" + groupArg +
+                        "' are used: brushes of other groups that cut it are not applied.");
 
     // ---- the caps, before any mesh is built
     std::size_t runs = 0;
     for (std::size_t k = 0; k < picked.size(); ++k)
         if (k == 0 || level.brushes[picked[k]].mode != level.brushes[picked[k - 1]].mode) ++runs;
     const std::size_t nodeEstimate = picked.size() + runs + 1;
-    const std::string way = groupArg.empty() ? " Pass `group` to turn one group of the level into a model, or split the level." :
-                                               " Pass a smaller `group`.";
+    const std::string way = groupArg.empty()
+                                ? " Pass `group` to turn one group of the level into a model, or split the level."
+                                : " Pass a smaller `group`.";
     if (nodeEstimate > kModelDocMaxNodes)
-        bad("/path", std::format("{} brushes need about {} model nodes, more than the {} a model document may have.", picked.size(), nodeEstimate, kModelDocMaxNodes),
+        bad("/path",
+            std::format("{} brushes need about {} model nodes, more than the {} a model document may have.",
+                        picked.size(), nodeEstimate, kModelDocMaxNodes),
             "Pass `group` to turn one group of the level into a model, or split the level.");
 
     // ---- the brushes as closed solids with the level's uvs
@@ -319,7 +376,10 @@ Json level_to_model_command(const std::string& projectDir, const Json& a) {
         if (!mesh.ok()) fail("invalid_document", mesh.error().message, mesh.error().hint);
         triangles += mesh->triangle_count();
         if (triangles > kModelMaxBooleanTriangles)
-            bad("/path", std::format("the brushes make more than {} triangles together, the most one boolean takes.", kModelMaxBooleanTriangles), way.substr(1));
+            bad("/path",
+                std::format("the brushes make more than {} triangles together, the most one boolean takes.",
+                            kModelMaxBooleanTriangles),
+                way.substr(1));
         const bool subtract = level.brushes[index].mode == LevelBrushMode::Subtract;
         // The level puts its uvs on the folded solid, where a face a subtraction leaves faces the other way: the same here.
         if (subtract) flip_faces(*mesh);
@@ -338,9 +398,70 @@ Json level_to_model_command(const std::string& projectDir, const Json& a) {
     for (std::size_t s = 0; s < slotUsed.size(); ++s)
         if (slotUsed[s]) usedSlots.push_back(level.materials[s].name);
 
+    // ---- the clusters: brushes whose bounds chain together act on each other, the rest cannot (level_fold works the same way), so
+    // each cluster is its own chain of booleans under one top union and a level of many rooms stays shallow.
+    std::vector<std::size_t> cluster(items.size());
+    for (std::size_t k = 0; k < items.size(); ++k) cluster[k] = k;
+    {
+        std::vector<Box> boxes(items.size());
+        for (std::size_t k = 0; k < items.size(); ++k) items[k].mesh.bounds(boxes[k].lo, boxes[k].hi);
+        auto find = [&](std::size_t x) {
+            while (cluster[x] != x) x = cluster[x] = cluster[cluster[x]];
+            return x;
+        };
+        for (std::size_t k = 0; k < items.size(); ++k)
+            for (std::size_t q = 0; q < k; ++q)
+                if (boxes_touch(boxes[k], boxes[q])) {
+                    const std::size_t rk = find(k), rq = find(q);
+                    if (rk != rq) cluster[std::max(rk, rq)] = std::min(rk, rq);
+                }
+        for (std::size_t k = 0; k < items.size(); ++k) cluster[k] = find(k);
+    }
+    // The members of each cluster in list order, minus the subtracts before the cluster's first add (they cut nothing).
+    std::vector<std::vector<std::size_t>> chains;
+    {
+        std::map<std::size_t, std::size_t> chainOf;
+        std::vector<bool> sawAdd(items.size(), false);
+        std::size_t cutNothing = 0;
+        for (std::size_t k = 0; k < items.size(); ++k) {
+            auto it = chainOf.find(cluster[k]);
+            if (it == chainOf.end()) it = chainOf.emplace(cluster[k], chains.size()).first, chains.emplace_back();
+            std::vector<std::size_t>& chain = chains[it->second];
+            if (items[k].mode == LevelBrushMode::Add)
+                chain.push_back(k);
+            else if (!chain.empty())
+                chain.push_back(k);
+            else
+                ++cutNothing;
+        }
+        chains.erase(std::remove_if(chains.begin(), chains.end(), [](const auto& c) { return c.empty(); }),
+                     chains.end());
+        if (cutNothing > 0)
+            notes.push_back(
+                std::format("{} subtract brush(es) touch nothing built before them and cut nothing; they are left out.",
+                            cutNothing));
+    }
+    // The depth, before any boolean runs: a bevel is one level, the top union one, and every change between add and subtract in a chain one.
+    std::size_t usedCount = 0;
+    for (const auto& chain : chains) {
+        std::size_t runs = 0;
+        for (std::size_t m = 0; m < chain.size(); ++m)
+            if (m == 0 || items[chain[m]].mode != items[chain[m - 1]].mode) ++runs;
+        const bool leaf = chain.size() == 1;
+        const int depth = (bevel.on ? 1 : 0) + (chains.size() > 1 ? 1 : 0) + (leaf ? 0 : int(runs));
+        usedCount += chain.size();
+        if (depth > kModelDocMaxDepth)
+            bad("/path",
+                std::format("the brushes around '{}' alternate between add and subtract {} times, which needs {} "
+                            "levels of model nesting (a model document has {}).",
+                            level.brushes[items[chain[0]].brushIndex].id, runs, depth, kModelDocMaxDepth),
+                "A bevel is one of those levels (`bevel: false` saves it)." + way);
+    }
+    if (chains.empty()) bad("/path", "no brush adds anything.", "Add a solid with level.add_brush first.");
+
     // The level's own solid, to compare the model with.
     auto folded = level_fold(items);
-    if (!folded.ok()) fail("failed", folded.error().message, folded.error().hint);
+    if (!folded.ok()) fail("failed", folded.error().message, folded.error().hint + way);
     const ModelMeshStats levelStats = model_mesh_stats(*folded);
 
     // ---- the document
@@ -350,92 +471,125 @@ Json level_to_model_command(const std::string& projectDir, const Json& a) {
         materials[m.name] = material_json(m);
         if (!m.material.empty())
             notes.push_back("The slot '" + m.name + "' uses the material file '" + m.material +
-                            "', which a model document cannot reference: its model material has the colour, texture, roughness and metalness of the slot.");
+                            "', which a model document cannot reference: its model material has the colour, texture, "
+                            "roughness and metalness of the slot.");
     }
     const std::string meshFolder = stem + ".brushes";
-    std::vector<std::pair<std::string, MeshData>> meshFiles;  // project path, mesh
-    std::vector<Json> brushNodes;
-    for (const LevelFoldItem& item : items) {
-        const LevelBrush& b = level.brushes[item.brushIndex];
-        Json node = Json::object({{"id", b.id}});
-        node["note"] = std::format("brush {} ({} {}){}", b.id, level_mode_name(b.mode), level_kind_name(b.kind),
-                                   b.name.empty() ? std::string() : ": " + b.name);
-        bool plainBox = b.kind == LevelBrushKind::Box && b.clips.empty() && b.faceMaterials.empty() &&
-                        std::all_of(b.corners.begin(), b.corners.end(), [](const Vec3& c) { return c.x == 0 && c.y == 0 && c.z == 0; });
-        if (primitives && plainBox) {
-            node["op"] = "box";
-            node["size"] = vec3_json(b.size);
-            node["position"] = vec3_json(b.position);
-            if (b.rotation.x != 0 || b.rotation.y != 0 || b.rotation.z != 0) node["rotation"] = vec3_json(b.rotation);
-            node["part"] = b.material;
-            node["material"] = b.material;
-        } else {
-            const std::string file = std::format("{}/{:04d}.glb", meshFolder, int(brushNodes.size()));
-            auto data = brush_mesh_data(item.mesh, level.materials);
-            if (!data.ok()) fail("failed", "brush '" + b.id + "': " + data.error().message, data.error().hint);
-            node["op"] = "mesh";
-            node["source"] = file;
-            meshFiles.emplace_back(file, std::move(*data));
+    std::vector<std::pair<std::string, std::size_t>> meshFiles;  // project path, index into items
+    std::vector<Json> brushNodes(items.size());
+    for (const auto& chain : chains)
+        for (std::size_t k : chain) {
+            const LevelFoldItem& item = items[k];
+            const LevelBrush& b = level.brushes[item.brushIndex];
+            Json node = Json::object({{"id", b.id}});
+            node["note"] = std::format("brush {} ({} {}){}", b.id, level_mode_name(b.mode), level_kind_name(b.kind),
+                                       b.name.empty() ? std::string() : ": " + b.name);
+            bool plainBox = b.kind == LevelBrushKind::Box && b.clips.empty() && b.faceMaterials.empty() &&
+                            std::all_of(b.corners.begin(), b.corners.end(),
+                                        [](const Vec3& c) { return c.x == 0 && c.y == 0 && c.z == 0; });
+            if (primitives && plainBox) {
+                node["op"] = "box";
+                node["size"] = vec3_json(b.size);
+                node["position"] = vec3_json(b.position);
+                if (b.rotation.x != 0 || b.rotation.y != 0 || b.rotation.z != 0)
+                    node["rotation"] = vec3_json(b.rotation);
+                node["part"] = b.material;
+                node["material"] = b.material;
+            } else {
+                const std::string file = std::format("{}/{:04d}.glb", meshFolder, int(meshFiles.size()));
+                node["op"] = "mesh";
+                node["source"] = file;
+                meshFiles.emplace_back(file, k);
+            }
+            brushNodes[k] = std::move(node);
         }
-        brushNodes.push_back(std::move(node));
+    // The runs of level_fold inside each cluster: a run of adds joins what is built, a run of subtracts is cut from it.
+    std::vector<Json> chainNodes;
+    for (const auto& chain : chains) {
+        Json current;
+        for (std::size_t i = 0; i < chain.size();) {
+            std::size_t j = i;
+            while (j < chain.size() && items[chain[j]].mode == items[chain[i]].mode) ++j;
+            const LevelBrushMode mode = items[chain[i]].mode;
+            Json children = Json::array();
+            if (!current.is_null()) children.push_back(current);
+            for (std::size_t k = i; k < j; ++k) children.push_back(brushNodes[chain[k]]);
+            if (mode == LevelBrushMode::Add && current.is_null() && j - i == 1)
+                current = brushNodes[chain[i]];
+            else
+                current = Json::object(
+                    {{"op", "boolean"},
+                     {"mode", mode == LevelBrushMode::Add ? "union" : "difference"},
+                     {"note", mode == LevelBrushMode::Add ? "a run of add brushes"
+                                                          : "a run of subtract brushes cut from everything before"},
+                     {"children", children}});
+            i = j;
+        }
+        chainNodes.push_back(std::move(current));
     }
-    // The runs of level_fold: a run of adds joins what is built, a run of subtracts is cut from it.
-    Json current;
-    for (std::size_t i = 0; i < items.size();) {
-        std::size_t j = i;
-        while (j < items.size() && items[j].mode == items[i].mode) ++j;
-        Json children = Json::array();
-        if (!current.is_null()) children.push_back(current);
-        for (std::size_t k = i; k < j; ++k) children.push_back(brushNodes[k]);
-        if (items[i].mode == LevelBrushMode::Add && current.is_null() && j - i == 1)
-            current = brushNodes[i];
-        else
-            current = Json::object({{"op", "boolean"},
-                                    {"mode", items[i].mode == LevelBrushMode::Add ? "union" : "difference"},
-                                    {"note", items[i].mode == LevelBrushMode::Add ? "a run of add brushes" : "a run of subtract brushes cut from everything before"},
-                                    {"children", children}});
-        i = j;
-    }
-    Json top = current;
+    Json top = chainNodes.size() == 1
+                   ? chainNodes[0]
+                   : Json::object({{"op", "boolean"},
+                                   {"mode", "union"},
+                                   {"note", "the separate pieces of the level (brushes whose bounds never touch)"},
+                                   {"children", Json(chainNodes)}});
     if (bevel.on)
         top = Json::object({{"op", "bevel"},
-                            {"id", "bevel"},
                             {"note", "rounds the sharp edges so they catch light; width in metres"},
                             {"width", bevel.width},
                             {"segments", bevel.segments},
                             {"angle", bevel.angle},
-                            {"children", Json::array({current})}});
+                            {"children", Json::array({top})}});
     Json doc = Json::object({{"format", kModelDocFormat}});
-    doc["doc"] = std::format("The greybox level {}{} as a model (level.to_model): {} brush(es) in list order, parts = material slots{}{}.", levelRel,
-                             groupArg.empty() ? std::string() : " (group " + groupArg + ")", items.size(),
-                             bevel.on ? ", bevelled" : "", wear.on ? ", with wear" : "");
+    doc["doc"] = std::format(
+        "The greybox level {}{} as a model (level.to_model): {} brush(es) in list order, parts = material slots{}{}.",
+        levelRel, groupArg.empty() ? std::string() : " (group " + groupArg + ")", usedCount,
+        bevel.on ? ", bevelled" : "", wear.on ? ", with wear" : "");
     doc["materials"] = materials;
     if (wear.on) {
         // Wear is painted into a texture, which needs an atlas: the unwrap replaces the level's tiled uvs.
         const double wanted = level.texelsPerMetre, fit = 1800.0 / std::sqrt(std::max(levelStats.area, 1e-6));
-        doc["uv"] = Json::object({{"layout", "atlas"}, {"method", "unwrap"}, {"texelsPerUnit", std::max(round_to(std::min(wanted, fit), 2), 0.01)}});
+        doc["uv"] = Json::object({{"layout", "atlas"},
+                                  {"method", "unwrap"},
+                                  {"texelsPerUnit", std::max(round_to(std::min(wanted, fit), 2), 0.01)}});
         Json list = Json::array();
         if (wear.edges)
-            list.push_back(Json::object({{"name", "edges"}, {"mask", "edges"}, {"amount", wear.amount}, {"seed", wear.seed}}));
+            list.push_back(
+                Json::object({{"name", "edges"}, {"mask", "edges"}, {"amount", wear.amount}, {"seed", wear.seed}}));
         if (wear.cavity)
-            list.push_back(Json::object({{"name", "cavity"}, {"mask", "cavity"}, {"amount", wear.amount}, {"seed", wear.seed + 1}}));
+            list.push_back(Json::object(
+                {{"name", "cavity"}, {"mask", "cavity"}, {"amount", wear.amount}, {"seed", wear.seed + 1}}));
         if (wear.dust)
-            list.push_back(Json::object({{"name", "dust"}, {"mask", "ao"}, {"color", "#c9bfae"}, {"amount", round_to(wear.amount * 0.6, 4)}, {"upBias", 0.8},
+            list.push_back(Json::object({{"name", "dust"},
+                                         {"mask", "ao"},
+                                         {"color", "#c9bfae"},
+                                         {"amount", round_to(wear.amount * 0.6, 4)},
+                                         {"upBias", 0.8},
                                          {"seed", wear.seed + 2}}));
         doc["texturing"] = Json::object({{"wear", list}});
-        notes.push_back("Wear is baked into a texture, so the model has an `uv` atlas section: the model's uvs are a new unwrap, not the level's tiled ones. `wear: false` keeps the level's uvs.");
+        notes.push_back("Wear is baked into a texture, so the model has an `uv` atlas section: the model's uvs are a "
+                        "new unwrap, not the level's tiled ones. `wear: false` keeps the level's uvs.");
     }
     doc["nodes"] = Json::array({top});
     if (!meshFiles.empty())
-        notes.push_back(std::format("{} brush(es) are `mesh` nodes reading {}/<n>.glb (the closed solid of the brush with the level's uvs); the booleans, the bevel and the wear are the editable part. To change a brush, edit the level and run level.to_model again with overwrite: true.", meshFiles.size(), meshFolder));
+        notes.push_back(
+            std::format("{} brush(es) are `mesh` nodes reading {}/<n>.glb (the closed solid of the brush with the "
+                        "level's uvs); the booleans, the bevel and the wear are the editable part. To change a brush, "
+                        "edit the level and run level.to_model again with overwrite: true.",
+                        meshFiles.size(), meshFolder));
     if (!primitives)
-        notes.push_back("`primitives: true` writes plain boxes as `box` nodes (editable size and position; the model's own uvs).");
-    else if (std::any_of(brushNodes.begin(), brushNodes.end(), [](const Json& n) { return n["op"] == "box"; }))
+        notes.push_back(
+            "`primitives: true` writes plain boxes as `box` nodes (editable size and position; the model's own uvs).");
+    else if (std::any_of(brushNodes.begin(), brushNodes.end(),
+                         [](const Json& n) { return n.is_object() && n.contains("op") && n["op"] == "box"; }))
         notes.push_back("Plain boxes are `box` nodes with the model's own uvs, not the level's world-space ones.");
     for (const LevelFoldItem& item : items) {
         const LevelBrush& b = level.brushes[item.brushIndex];
-        if (std::any_of(b.corners.begin(), b.corners.end(), [](const Vec3& c) { return c.x != 0 || c.y != 0 || c.z != 0; }) || !b.clips.empty()) {
-            notes.push_back("The brushes with `corners` or `clips` are exact `mesh` nodes: no model primitive has a bent corner or a cut plane.");
+        if (std::any_of(b.corners.begin(), b.corners.end(),
+                        [](const Vec3& c) { return c.x != 0 || c.y != 0 || c.z != 0; }) ||
+            !b.clips.empty()) {
+            notes.push_back("The brushes with `corners` or `clips` are exact `mesh` nodes: no model primitive has a "
+                            "bent corner or a cut plane.");
             break;
         }
     }
@@ -445,57 +599,112 @@ Json level_to_model_command(const std::string& projectDir, const Json& a) {
     auto model = parse_model_doc(doc, out, &issues);
     if (!model.ok()) {
         const bool tooDeep = !issues.empty() && issues.front().message.find("nest") != std::string::npos;
-        throw CommandError("invalid_document", "The level makes an invalid model document: " + model.error().message + " Nothing was written.",
-                           (issues.empty() ? model.error().hint : "First issue " + issues.front().pointer + ": " + issues.front().message + " " + issues.front().hint) +
-                               (tooDeep ? " A run of add and subtract brushes is one level of nesting: " + way.substr(1) : std::string()),
+        throw CommandError("invalid_document",
+                           "The level makes an invalid model document: " + model.error().message +
+                               " Nothing was written.",
+                           (issues.empty() ? model.error().hint
+                                           : "First issue " + issues.front().pointer + ": " + issues.front().message +
+                                                 " " + issues.front().hint) +
+                               (tooDeep ? " A run of add and subtract brushes is one level of nesting: " + way.substr(1)
+                                        : std::string()),
                            Json::object({{"path", out}, {"issues", issues_json(issues)}}));
     }
 
-    Json result = Json::object({{"level", levelRel},
-                                {"document", out},
-                                {"brushes", items.size()},
-                                {"nodes", count_nodes(doc["nodes"])},
-                                {"meshFiles", meshFiles.size()},
-                                {"parts", usedSlots},
-                                {"bevel", bevel.on ? Json::object({{"width", bevel.width}, {"angle", bevel.angle}, {"segments", bevel.segments}}) : Json(false)},
-                                {"wear", wear.on ? Json::object({{"edges", wear.edges}, {"cavity", wear.cavity}, {"dust", wear.dust}, {"amount", wear.amount}}) : Json(false)},
-                                {"levelSolid", Json::object({{"volume", round_to(levelStats.volume, 3)}, {"triangles", levelStats.triangles}, {"closed", levelStats.closed()}})},
-                                {"dryRun", dryRun}});
+    // ---- no file this writes may be one the user (or another tool) made: checked before anything is written, in a dry run too
+    {
+        std::vector<std::string> targets;
+        for (const auto& [file, k] : meshFiles) targets.push_back(file);
+        if (bake) targets.push_back(stem + ".glb");
+        for (const std::string& file : targets) {
+            std::error_code ec;
+            if (!stdfs::exists(project_write_file(projectDir, file), ec)) continue;
+            auto norm = fs::normalize_checked(file);
+            const bool isBrushFile =
+                file.size() > meshFolder.size() && file.compare(0, meshFolder.size(), meshFolder) == 0;
+            if (isBrushFile) {
+                if (ownedFiles.count(norm.ok() ? *norm : file)) continue;
+                bad("/out",
+                    "'" + file + "' exists and is not one of the brush files the model document '" + out +
+                        "' reads, so it is not replaced.",
+                    "Move or delete the folder '" + meshFolder +
+                        "' (or that file), or choose another `out`; nothing was written.");
+            }
+            ProjectRootGuard root(projectDir);
+            const Json recipe = assets_detail::recipe_of(assets::entry(file));
+            if (!recipe.is_null() && recipe.value("command", std::string()) == "model.bake") continue;
+            bad("/out", "'" + file + "' exists and was not baked by a model document, so it is not replaced.",
+                "Move or delete it, choose another `out`, or pass bake: false to write only the document; nothing was "
+                "written.");
+        }
+    }
+
+    Json result = Json::object(
+        {{"level", levelRel},
+         {"document", out},
+         {"brushes", usedCount},
+         {"nodes", count_nodes(doc["nodes"])},
+         {"meshFiles", meshFiles.size()},
+         {"parts", usedSlots},
+         {"bevel", bevel.on
+                       ? Json::object({{"width", bevel.width}, {"angle", bevel.angle}, {"segments", bevel.segments}})
+                       : Json(false)},
+         {"wear",
+          wear.on ? Json::object(
+                        {{"edges", wear.edges}, {"cavity", wear.cavity}, {"dust", wear.dust}, {"amount", wear.amount}})
+                  : Json(false)},
+         {"levelSolid", Json::object({{"volume", round_to(levelStats.volume, 3)},
+                                      {"triangles", levelStats.triangles},
+                                      {"closed", levelStats.closed()}})},
+         {"dryRun", dryRun}});
     Json warnings = Json::array();
     for (const ModelIssue& w : model->warnings) warnings.push_back(w.pointer + ": " + w.message);
     const auto compare = [&](const ModelMeshStats& m) {
         Json c = Json::object({{"volume", round_to(m.volume, 3)}, {"triangles", m.triangles}, {"closed", m.closed()}});
-        c["volumeDifference"] = round_to(levelStats.volume != 0 ? std::abs(m.volume - levelStats.volume) / std::abs(levelStats.volume) : 0, 6);
+        c["volumeDifference"] = round_to(
+            levelStats.volume != 0 ? std::abs(m.volume - levelStats.volume) / std::abs(levelStats.volume) : 0, 6);
         return c;
     };
 
     if (dryRun) {
-        notes.push_back("dryRun: nothing was written, so the model was not evaluated; `levelSolid` is the level's own solid.");
+        notes.push_back(
+            "dryRun: nothing was written, so the model was not evaluated; `levelSolid` is the level's own solid.");
     } else {
-        // Brush files first and the document last: a failure half way leaves the old document in place.
-        for (const auto& [file, data] : meshFiles) {
-            auto glb = mesh_to_glb(data, file);
+        // Every brush file is built in memory first (a failure there writes nothing), then the files, and the document last: a
+        // failure while writing leaves the old document in place.
+        std::vector<std::pair<std::string, std::string>> glbs;
+        for (const auto& [file, k] : meshFiles) {
+            auto data = brush_mesh_data(items[k].mesh, level.materials);
+            if (!data.ok())
+                fail("failed", "brush '" + level.brushes[items[k].brushIndex].id + "': " + data.error().message,
+                     data.error().hint);
+            auto glb = mesh_to_glb(*data, file);
             if (!glb.ok()) fail("failed", "Cannot make '" + file + "': " + glb.error().message, glb.error().hint);
+            glbs.emplace_back(file, std::string(reinterpret_cast<const char*>(glb->data()), glb->size()));
+        }
+        for (const auto& [file, bytes] : glbs) {
             std::string err;
-            if (!tooling_detail::write_file(project_write_file(projectDir, file),
-                                            std::string_view(reinterpret_cast<const char*>(glb->data()), glb->size()), &err))
-                fail("failed", "Cannot write '" + file + "': " + err, "Check that the folder is writable. Nothing else was written.");
+            if (!tooling_detail::write_file(project_write_file(projectDir, file), bytes, &err))
+                fail("failed", "Cannot write '" + file + "': " + err,
+                     "Check that the folder is writable. The document was not written.");
         }
         std::string err;
         if (!tooling_detail::write_file(outFile, dump_json(doc), &err))
             fail("failed", "Cannot write '" + out + "': " + err, "Check that the folder is writable.");
         if (bake) {
-            auto b = bake_model_document(projectDir, out, {false, overwrite});
+            auto b = bake_model_document(projectDir, out, {false, false});
             if (!b.ok())
                 fail("failed", "The document " + out + " was written but did not bake: " + b.error().message,
-                     (b.error().hint.empty() ? "model.info {\"path\":\"" + out + "\"} lists what is wrong." : b.error().hint) +
-                         (bevel.on ? " If the bevel is what fails, run again with bevel: false or a smaller width." : std::string()));
+                     (b.error().hint.empty() ? "model.info {\"path\":\"" + out + "\"} lists what is wrong."
+                                             : b.error().hint) +
+                         (bevel.on ? " If the bevel is what fails, run again with bevel: false or a smaller width."
+                                   : std::string()));
             result["output"] = b->output;
             result["baked"] = true;
             result["model"] = compare(b->build.stats);
             result["modelParts"] = Json::array();
             for (const ModelPartInfo& p : b->build.parts)
-                result["modelParts"].push_back(Json::object({{"part", p.part}, {"material", p.material}, {"triangles", p.triangles}}));
+                result["modelParts"].push_back(
+                    Json::object({{"part", p.part}, {"material", p.material}, {"triangles", p.triangles}}));
             if (!b->texture.is_null()) result["texture"] = b->texture;
             for (const std::string& w : b->warnings) warnings.push_back(w);
             for (const std::string& w : b->build.warnings) warnings.push_back(w);
@@ -504,20 +713,25 @@ Json level_to_model_command(const std::string& projectDir, const Json& a) {
             ProjectRootGuard root(projectDir);
             auto built = evaluate_model(*model, model_project_eval_options(projectDir));
             if (!built.ok())
-                fail("failed", "The document " + out + " was written but does not build: " + built.error().message, built.error().hint);
+                fail("failed", "The document " + out + " was written but does not build: " + built.error().message,
+                     built.error().hint);
             result["model"] = compare(built->stats);
             warnings.push_back("bake is false: the .glb is not made until model.bake runs (or factoria export).");
         }
     }
-    if (bevel.on) notes.push_back("The bevel rounds the edges, so the model's volume and triangle count differ from the level's a little; `bevel: false` gives the level's solid exactly.");
+    if (bevel.on)
+        notes.push_back("The bevel rounds the edges, so the model's volume and triangle count differ from the level's "
+                        "a little; `bevel: false` gives the level's solid exactly.");
     result["notes"] = notes;
     if (!warnings.empty()) result["warnings"] = warnings;
     Json steps = Json::array();
     if (dryRun)
         steps.push_back("Run again without dryRun to write '" + out + "'.");
     else {
-        steps.push_back("'" + out + "' is an ordinary model document: model.info, model.edit and model.bake work on it.");
-        steps.push_back("For the live level (playable, with colliders) keep the level document; level.bake writes its .glb cells.");
+        steps.push_back("'" + out +
+                        "' is an ordinary model document: model.info, model.edit and model.bake work on it.");
+        steps.push_back(
+            "For the live level (playable, with colliders) keep the level document; level.bake writes its .glb cells.");
     }
     result["nextSteps"] = steps;
     return result;
@@ -530,20 +744,31 @@ void register_level_to_model_command(CommandRegistry& registry, const std::strin
     info.name = kCommand;
     info.category = "assets";
     info.readOnly = false;
-    info.summary = "Turn a greybox level (or one group of it) into an editable *.model.json with a bevel and a wear pass, and bake it.";
+    info.summary = "Turn a greybox level (or one group of it) into an editable *.model.json with a bevel and a wear "
+                   "pass, and bake it.";
     info.description =
-        "Writes `out` (a *.model.json under assets/) from the level `path`: a node per brush in list order (a `mesh` node with the level's "
-        "uvs and one part per slot), `boolean` nodes in the order the level builds, a `bevel` and a wear pass; then bakes it like model.bake. "
-        "Use it when the blockout is the final shape of a prop or building; level.bake serves a playable level. `group` restricts it to one "
+        "Writes `out` (a *.model.json under assets/) from the level `path`: a node per brush in list order (a `mesh` "
+        "node with the level's "
+        "uvs and one part per slot), `boolean` nodes in the order the level builds, a `bevel` and a wear pass; then "
+        "bakes it like model.bake. "
+        "Use it when the blockout is the final shape of a prop or building; level.bake serves a playable level. "
+        "`group` restricts it to one "
         "group. An existing model document is replaced only with overwrite: true; any other file never. "
-        "Example: {\"path\":\"assets/levels/hall.level.json\",\"out\":\"assets/models/hall.model.json\"}" FA_COMMAND_DETAILS
-        "Each brush's solid is written to <out without .model.json>.brushes/NNNN.glb; `primitives` makes a plain box a `box` node. A level "
-        "past the model limits (2048 nodes, 400000 triangles in one boolean, 16 levels of nesting) fails with a message that names `group`. "
-        "The result lists node and part counts, the baked output, the volume and triangle count against the level's own solid, and `notes` "
+        "Example: "
+        "{\"path\":\"assets/levels/hall.level.json\",\"out\":\"assets/models/hall.model.json\"}" FA_COMMAND_DETAILS
+        "Each brush's solid is written to <out without .model.json>.brushes/NNNN.glb; `primitives` makes a plain box a "
+        "`box` node. A level "
+        "past the model limits (2048 nodes, 400000 triangles in one boolean, 16 levels of nesting) fails with a "
+        "message that names `group`. "
+        "The result lists node and part counts, the baked output, the volume and triangle count against the level's "
+        "own solid, and `notes` "
         "for what the model cannot say exactly. "
-        "`bevel`: false leaves the edges sharp; an object {width (metres, default 0.03), angle (degrees, default 35), segments (default 2)} sets it. "
-        "`wear`: false adds no wear and keeps the level's uvs (wear is baked into a texture, so it makes a new uv atlas); an object "
-        "{edges, cavity, dust (each default true), amount (0..1, default 0.6), seed} chooses the layers. `bake`: false only writes the "
+        "`bevel`: false leaves the edges sharp; an object {width (metres, default 0.03), angle (degrees, default 35), "
+        "segments (default 2)} sets it. "
+        "`wear`: false adds no wear and keeps the level's uvs (wear is baked into a texture, so it makes a new uv "
+        "atlas); an object "
+        "{edges, cavity, dust (each default true), amount (0..1, default 0.6), seed} chooses the layers. `bake`: false "
+        "only writes the "
         "document (the model is still evaluated for the comparison). `dryRun`: writes nothing.";
     auto prop = [](const char* type, const std::string& what) {
         return Json::object({{"type", type}, {"description", what}});
@@ -551,23 +776,43 @@ void register_level_to_model_command(CommandRegistry& registry, const std::strin
     Json props = Json::object({
         {"path", prop("string", "The level document, project-relative, ending in .level.json.")},
         {"out", prop("string", "The model document to write, under assets/, ending in .model.json.")},
-        {"group", prop("string", "A group id of the level: only its brushes (and the groups below it) become the model.")},
-        {"bevel", Json::object({{"description", "false: sharp edges. An object {width, angle, segments} sets the bevel (defaults 0.03 m, 35 degrees, 2 rows). Left out: the defaults."},
-                                {"anyOf", Json::array({Json::object({{"type", "boolean"}}),
-                                                       Json::object({{"type", "object"},
-                                                                     {"properties", Json::object({{"width", prop("number", "Metres the bevel reaches from the edge (0.0001 to 10).")},
-                                                                                                  {"angle", prop("number", "Degrees: edges whose faces turn more than this are bevelled (0 to 180).")},
-                                                                                                  {"segments", prop("integer", "Rows of the strip (1 to 16).")}})}})})}})},
-        {"wear", Json::object({{"description", "false: no wear, the level's uvs are kept. An object {edges, cavity, dust, amount, seed} chooses the layers. Left out: all three."},
-                               {"anyOf", Json::array({Json::object({{"type", "boolean"}}),
-                                                      Json::object({{"type", "object"},
-                                                                    {"properties", Json::object({{"edges", prop("boolean", "Worn edges (default true).")},
-                                                                                                 {"cavity", prop("boolean", "Dirt in concave corners (default true).")},
-                                                                                                 {"dust", prop("boolean", "Dust on the surfaces that look up (default true).")},
-                                                                                                 {"amount", prop("number", "Opacity of the wear at the strongest, 0 to 1 (default 0.6).")},
-                                                                                                 {"seed", prop("integer", "Changes the noise pattern (default 1).")}})}})})}})},
+        {"group",
+         prop("string", "A group id of the level: only its brushes (and the groups below it) become the model.")},
+        {"bevel",
+         Json::object(
+             {{"description", "false: sharp edges. An object {width, angle, segments} sets the bevel (defaults 0.03 m, "
+                              "35 degrees, 2 rows). Left out: the defaults."},
+              {"anyOf",
+               Json::array(
+                   {Json::object({{"type", "boolean"}}),
+                    Json::object(
+                        {{"type", "object"},
+                         {"properties",
+                          Json::object(
+                              {{"width", prop("number", "Metres the bevel reaches from the edge (0.0001 to 10).")},
+                               {"angle",
+                                prop("number",
+                                     "Degrees: edges whose faces turn more than this are bevelled (0 to 180).")},
+                               {"segments", prop("integer", "Rows of the strip (1 to 16).")}})}})})}})},
+        {"wear",
+         Json::object(
+             {{"description", "false: no wear, the level's uvs are kept. An object {edges, cavity, dust, amount, seed} "
+                              "chooses the layers. Left out: all three."},
+              {"anyOf",
+               Json::array(
+                   {Json::object({{"type", "boolean"}}),
+                    Json::object(
+                        {{"type", "object"},
+                         {"properties",
+                          Json::object({{"edges", prop("boolean", "Worn edges (default true).")},
+                                        {"cavity", prop("boolean", "Dirt in concave corners (default true).")},
+                                        {"dust", prop("boolean", "Dust on the surfaces that look up (default true).")},
+                                        {"amount",
+                                         prop("number", "Opacity of the wear at the strongest, 0 to 1 (default 0.6).")},
+                                        {"seed", prop("integer", "Changes the noise pattern (default 1).")}})}})})}})},
         {"bake", prop("boolean", "Bake the .glb (default true).")},
-        {"primitives", prop("boolean", "Write plain boxes as `box` nodes (editable size, the model's own uvs) instead of mesh nodes (default false).")},
+        {"primitives", prop("boolean", "Write plain boxes as `box` nodes (editable size, the model's own uvs) instead "
+                                       "of mesh nodes (default false).")},
         {"overwrite", prop("boolean", "Replace an existing model document (and its .glb baked from it).")},
         {"dryRun", prop("boolean", "Check and report; write nothing.")},
     });

@@ -301,13 +301,17 @@ A blockout that turns out to be the final shape of a prop or a building does not
 | A bevel | A `bevel` modifier over everything: `bevel: {width: 0.03, angle: 35, segments: 2}` by default, `bevel: false` for the level's sharp edges. |
 | A wear pass | A `uv` atlas and `texturing.wear` (worn `edges`, dirt in the `cavity` corners, `dust` on what looks up), `wear: {edges, cavity, dust, amount, seed}`; `wear: false` adds none. Wear is painted into a texture, so a model with wear has a new unwrap: its uvs are not the level's tiled ones. With `wear: false` the level's uvs are kept. |
 
-`group` restricts it to one group of the level (and the groups below it); brushes of other groups that cut it are not applied. A
-level too big for one model document (2048 nodes, 400000 triangles in a boolean, 16 levels of nesting: each change between add and
-subtract runs is one) fails with a message that names `group`. The result gives the node and part counts, the baked output, and the
+Brushes whose bounds touch (chains of them, in the level's order) form a cluster, and each cluster is its own chain of booleans
+under one top `union`, so a level of many separate rooms stays shallow; inside a cluster every change between add and subtract
+runs is one level of nesting, and the bevel is one more (`bevel: false` saves it). `group` restricts it to one group of the
+level (and the groups below it); brushes of other groups that cut it are not applied. A
+level too big for one model document (2048 nodes, 400000 triangles in a boolean, 16 levels of nesting) fails with a message that names `group`. The result gives the node and part counts, the baked output, and the
 volume and triangle count of the model beside the level's own solid (`levelSolid`, `model`, `model.volumeDifference`: about 0 with
 `bevel: false`); `notes` lists everything the model cannot say exactly. An existing model document is replaced only with
 `overwrite: true` (a file that is not a model document never is, whatever the flags); `dryRun` writes nothing and `bake: false`
-writes the document without the `.glb`. Brush files of an earlier run that the new run does not write stay where they are.
+writes the document without the `.glb`. A `.glb` or a brush file that exists and was not made by a model document (the `.glb` baked by `model.bake`, a brush file the
+document that is there reads) is never replaced either: the command stops before it writes anything. Brush files of an earlier run
+that the new run does not write stay where they are.
 
 ```json
 {"command": "level.to_model", "args": {"path": "assets/levels/hut.level.json", "out": "assets/models/hut.model.json",

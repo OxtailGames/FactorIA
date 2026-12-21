@@ -22,7 +22,8 @@ namespace stdfs = std::filesystem;
 
 namespace {
 
-LevelBrush brush(const char* id, LevelBrushKind kind, LevelBrushMode mode, Vec3 pos, Vec3 size, const char* material = "default") {
+LevelBrush brush(const char* id, LevelBrushKind kind, LevelBrushMode mode, Vec3 pos, Vec3 size,
+                 const char* material = "default") {
     LevelBrush b;
     b.id = id;
     b.kind = kind;
@@ -44,7 +45,8 @@ LevelDoc room_level() {
     LevelBrush shell = brush("shell", LevelBrushKind::Box, LevelBrushMode::Add, {0, 1.5f, 0}, {8, 3, 6}, "brick");
     shell.faceMaterials = {{"+y", "default"}};
     shell.group = "hall";
-    LevelBrush inner = brush("inner", LevelBrushKind::Box, LevelBrushMode::Subtract, {0, 1.5f, 0}, {7.5f, 2.5f, 5.5f}, "brick");
+    LevelBrush inner =
+        brush("inner", LevelBrushKind::Box, LevelBrushMode::Subtract, {0, 1.5f, 0}, {7.5f, 2.5f, 5.5f}, "brick");
     inner.group = "hall";
     LevelBrush door = brush("door", LevelBrushKind::Box, LevelBrushMode::Subtract, {0, 1.0f, 3}, {1.5f, 2, 1}, "brick");
     door.group = "hall";
@@ -96,7 +98,8 @@ Json args(const char* level, const char* out) { return Json::object({{"path", le
 
 bool has(const std::string& s, const std::string& needle) { return s.find(needle) != std::string::npos; }
 
-double fold_volume(const LevelDoc& d, const LevelDoc& slots, std::size_t first = 0, std::size_t last = std::size_t(-1)) {
+double fold_volume(const LevelDoc& d, const LevelDoc& slots, std::size_t first = 0,
+                   std::size_t last = std::size_t(-1)) {
     std::vector<LevelFoldItem> items;
     for (std::size_t i = first; i < d.brushes.size() && i < last; ++i) {
         auto m = brush_mesh(d, i);
@@ -131,7 +134,8 @@ TEST_CASE("level.to_model: the model is the level's solid, with parts per slot")
     CHECK(std::abs(r["model"]["volume"].get<double>() - levelVolume) <= 1e-3 * std::abs(levelVolume));
     CHECK(std::abs(r["levelSolid"]["volume"].get<double>() - levelVolume) <= 1e-3 * std::abs(levelVolume));
     CHECK(r["model"]["volumeDifference"].get<double>() < 1e-3);
-    const double levelTris = r["levelSolid"]["triangles"].get<double>(), modelTris = r["model"]["triangles"].get<double>();
+    const double levelTris = r["levelSolid"]["triangles"].get<double>(),
+                 modelTris = r["model"]["triangles"].get<double>();
     CHECK(std::abs(modelTris - levelTris) <= 0.05 * levelTris);
     CHECK(r["model"]["closed"].get<bool>());
 
@@ -148,7 +152,8 @@ TEST_CASE("level.to_model: the model is the level's solid, with parts per slot")
 
     // the uvs are the level's: every vertex that has a twin (same place, same normal) in the level's folded mesh has its uv
     std::vector<LevelFoldItem> items;
-    for (std::size_t i = 0; i < level.brushes.size(); ++i) items.push_back({i, level.brushes[i].mode, *brush_mesh(level, i)});
+    for (std::size_t i = 0; i < level.brushes.size(); ++i)
+        items.push_back({i, level.brushes[i].mode, *brush_mesh(level, i)});
     auto folded = level_fold(items);
     REQUIRE(folded.ok());
     REQUIRE(level_world_uv(*folded, level.materials).ok());
@@ -160,9 +165,11 @@ TEST_CASE("level.to_model: the model is the level's solid, with parts per slot")
         if (std::abs(n.y) < 0.99f && std::abs(n.x) < 0.99f && std::abs(n.z) < 0.99f) continue;  // flat faces only
         for (std::size_t w = 0; w < folded->positions.size(); ++w) {
             const Vec3 q = folded->positions[w], m = folded->normals[w];
-            if (std::abs(q.x - pos.x) > 1e-3f || std::abs(q.y - pos.y) > 1e-3f || std::abs(q.z - pos.z) > 1e-3f) continue;
+            if (std::abs(q.x - pos.x) > 1e-3f || std::abs(q.y - pos.y) > 1e-3f || std::abs(q.z - pos.z) > 1e-3f)
+                continue;
             if (n.x * m.x + n.y * m.y + n.z * m.z < 0.99f) continue;
-            if (std::abs(folded->uvs[w].x - d.uvs[v * 2]) < 1e-3f && std::abs(folded->uvs[w].y - d.uvs[v * 2 + 1]) < 1e-3f)
+            if (std::abs(folded->uvs[w].x - d.uvs[v * 2]) < 1e-3f &&
+                std::abs(folded->uvs[w].y - d.uvs[v * 2 + 1]) < 1e-3f)
                 ++matched;
             else
                 ++mismatched;
@@ -296,7 +303,8 @@ TEST_CASE("level.to_model: too many alternating runs name group as the way out")
     LevelDoc level = make_level_doc();
     for (int i = 0; i < 40; ++i) {
         const std::string id = "b" + std::to_string(i);
-        level.brushes.push_back(brush(id.c_str(), LevelBrushKind::Box, i % 2 == 0 ? LevelBrushMode::Add : LevelBrushMode::Subtract,
+        level.brushes.push_back(brush(id.c_str(), LevelBrushKind::Box,
+                                      i % 2 == 0 ? LevelBrushMode::Add : LevelBrushMode::Subtract,
                                       {0.0f, 1.0f, float(i) * 0.01f}, {4, 2, 4 - float(i) * 0.05f}));
     }
     p.write_level("assets/levels/deep.level.json", level);
@@ -344,4 +352,104 @@ TEST_CASE("level.to_model: the defaults bevel and wear the whole room") {
     CHECK(r["model"]["volumeDifference"].get<double>() < 0.05);
     CHECK(r["notes"].size() >= 2);
     CHECK(model_bake_status(p.dir, "assets/models/hall.model.json").state == ModelBakeState::Fresh);
+}
+
+TEST_CASE("level.to_model: twelve hollowed rooms stay shallow and match the level's fold") {
+    LevelProject p;
+    LevelDoc level = make_level_doc();
+    for (int i = 0; i < 12; ++i) {  // what level.hollow makes: each room's subtract right after its add
+        const float x = float(i) * 10.0f;
+        level.brushes.push_back(brush(("room" + std::to_string(i)).c_str(), LevelBrushKind::Box, LevelBrushMode::Add,
+                                      {x, 1.5f, 0}, {6, 3, 6}));
+        level.brushes.push_back(brush(("hole" + std::to_string(i)).c_str(), LevelBrushKind::Box,
+                                      LevelBrushMode::Subtract, {x, 1.5f, 0}, {5, 2.5f, 5}));
+    }
+    p.write_level("assets/levels/rooms.level.json", level);
+    Json a = args("assets/levels/rooms.level.json", "assets/models/rooms.model.json");
+    a["wear"] = false;  // the default bevel stays on
+    const Json r = p.ok(a);
+    CHECK(r["brushes"].get<int>() == 24);
+    const double levelVolume = fold_volume(level, level);
+    CHECK(std::abs(r["levelSolid"]["volume"].get<double>() - levelVolume) <= 1e-3 * std::abs(levelVolume));
+    CHECK(r["model"]["volumeDifference"].get<double>() < 0.05);
+    CHECK(r["model"]["closed"].get<bool>());
+}
+
+TEST_CASE("level.to_model: a deep single cluster fails early and names group") {
+    LevelProject p;
+    LevelDoc level = make_level_doc();
+    for (int i = 0; i < 40; ++i)
+        level.brushes.push_back(brush(("n" + std::to_string(i)).c_str(), LevelBrushKind::Box,
+                                      i % 2 == 0 ? LevelBrushMode::Add : LevelBrushMode::Subtract, {0, 1, 0},
+                                      {4 - float(i) * 0.05f, 2, 4}));
+    p.write_level("assets/levels/deep.level.json", level);
+    const CommandResult r = p.call(args("assets/levels/deep.level.json", "assets/models/deep.model.json"));
+    CHECK_FALSE(r.ok);
+    CHECK(has(r.error.dump(), "group"));
+    CHECK(has(r.error.dump(), "n0"));
+    CHECK_FALSE(p.exists("assets/models/deep.model.json"));
+}
+
+TEST_CASE("level.to_model: a file the command did not make is never replaced") {
+    LevelProject p;
+    LevelDoc level = make_level_doc();
+    level.brushes.push_back(brush("a", LevelBrushKind::Cylinder, LevelBrushMode::Add, {0, 1, 0}, {2, 2, 2}));
+    p.write_level("assets/levels/a.level.json", level);
+    Json a = args("assets/levels/a.level.json", "assets/models/a.model.json");
+    a["wear"] = false;
+    a["overwrite"] = true;
+
+    p.write("assets/models/a.glb", "mine");  // a foreign .glb next to the document, with and without overwrite
+    CommandResult r = p.call(a);
+    CHECK_FALSE(r.ok);
+    CHECK(has(r.error.dump(), "a.glb"));
+    CHECK_FALSE(p.exists("assets/models/a.model.json"));
+    CHECK_FALSE(p.exists("assets/models/a.brushes/0000.glb"));
+    CHECK(read_all(p.file("assets/models/a.glb")) == "mine");
+    Json dry = a;
+    dry["dryRun"] = true;
+    CHECK_FALSE(p.call(dry).ok);
+    stdfs::remove(p.file("assets/models/a.glb"));
+
+    p.write("assets/models/a.brushes/0000.glb", "mine");  // a foreign brush file
+    r = p.call(a);
+    CHECK_FALSE(r.ok);
+    CHECK(has(r.error.dump(), "0000.glb"));
+    CHECK(read_all(p.file("assets/models/a.brushes/0000.glb")) == "mine");
+    CHECK_FALSE(p.exists("assets/models/a.model.json"));
+    stdfs::remove(p.file("assets/models/a.brushes/0000.glb"));
+
+    p.ok(a);  // a run of its own, then again: its own files are replaced
+    CHECK(p.exists("assets/models/a.glb"));
+    p.ok(a);
+}
+
+TEST_CASE("level.to_model: a dry run with an existing document and no overwrite fails like the real run") {
+    LevelProject p;
+    LevelDoc level = make_level_doc();
+    level.brushes.push_back(brush("a", LevelBrushKind::Box, LevelBrushMode::Add, {0, 1, 0}, {2, 2, 2}));
+    p.write_level("assets/levels/a.level.json", level);
+    Json a = args("assets/levels/a.level.json", "assets/models/a.model.json");
+    a["wear"] = false;
+    p.ok(a);
+    a["dryRun"] = true;
+    CHECK_FALSE(p.call(a).ok);
+}
+
+TEST_CASE("level.to_model: a face material picks a slot no brush default uses") {
+    LevelProject p;
+    LevelDoc level = room_level();
+    level.materials.push_back(LevelMaterial{});
+    level.materials.back().name = "trim";
+    level.brushes[3].faceMaterials = {{"tread0", "trim"}};  // the stairs: default everywhere, trim on a tread
+    p.write_level("assets/levels/trim.level.json", level);
+    Json a = args("assets/levels/trim.level.json", "assets/models/trim.model.json");
+    a["bevel"] = false;
+    a["wear"] = false;
+    const Json r = p.ok(a);
+    bool trim = false;
+    for (const Json& part : r["parts"])
+        if (part == "trim") trim = true;
+    CHECK(trim);
+    CHECK(r["parts"].size() == 3);
 }
