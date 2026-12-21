@@ -1,5 +1,5 @@
 // The voxel tool (Voxel panel > Viewport tool): add, remove, paint, box and extrude on the open voxel document with clicks in the 3D
-// viewport (docs/EDITOR.md, "Voxel panel"). The maths (where the document sits, the pick, the target cell, the box corners, the
+// viewport (docs/editor/EDITOR_MODELING.md, "Voxel panel"). The maths (where the document sits, the pick, the target cell, the box corners, the
 // command of a stroke) is voxel_model.h; this file takes the mouse, the preview and the undo.
 //
 // A stroke is ONE command and ONE undo entry: add, remove and paint collect the cells under the mouse while the button is down and

@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -14,24 +15,83 @@
 
 namespace fa::editor {
 
+// One gesture of the viewport tool (level_tool.cpp): from the press to the release, or from the first click to the commit. Everything
+// the gesture computes is level space (the space of the document); the preview is a copy of the document the gesture started from.
+struct LevelGesture {
+    bool active = false;
+    LevelToolMode mode = LevelToolMode::Off;
+    std::shared_ptr<const LevelDoc>
+        start;                 // the document when the gesture began (a drag is a pure function of it and the mouse)
+    std::string path;          // the document's path when it began
+    bool holdsButton = false;  // the current stage lasts while the mouse button is down (a drag)
+    int stage = 0;  // Box, Polygon: 1 the rectangle / the corners, 2 the height. Clip: 1 first point, 2 plane
+    // drawing
+    LevelPlane plane;
+    Vec2 a{0, 0}, b{0, 0};     // Box: the rectangle's two corners on the plane (s, t)
+    std::vector<Vec2> points;  // Polygon: the clicked corners
+    float height = 0.0f;
+    // dragging
+    std::size_t index = 0;             // the brush a Face, Edge or Vertex drag works on
+    std::vector<std::size_t> indices;  // the brushes a Move or Rotate works on
+    LevelPick pick;                    // what the press hit
+    Vec3 startPoint{0, 0, 0};
+    Vec3 pivot{0, 0, 0};
+    Vec3 pressDir{0, 0, -1};  // the press ray's direction: the camera-facing plane of an Edge, Vertex or Move drag
+    float startAngle = 0.0f;  // Rotate: the angle of the press around the axis, degrees
+    // clip
+    Vec3 p0{0, 0, 0}, p1{0, 0, 0};
+    Vec3 viewDir{0, 0, -1};
+    LevelClipKeep keep = LevelClipKeep::Below;
+    int axis = 1;  // Rotate: the world axis turned about (0 x, 1 y, 2 z), fixed at the press
+    // the result so far
+    std::shared_ptr<const LevelDoc>
+        preview;                      // what a release would write (a drag); null while the mouse gives no valid edit
+    std::optional<LevelBrush> brush;  // what a click would add (Box, Polygon)
+    std::string error;                // why there is no preview (the model's teaching error)
+};
+
 struct LevelUi {
     std::string path;      // the project path typed in the Open field
     std::string openPath;  // the document that is open ("" = none)
-    std::shared_ptr<const LevelDoc> doc;  // what the file holds now (read again after every command and when its file changes)
+    std::shared_ptr<const LevelDoc>
+        doc;                 // what the file holds now (read again after every command and when its file changes)
     std::string error;       // why the document did not open or load
     std::string status;      // the last thing that happened
     std::string noUndoNote;  // set when the last edit said `restoreSkipped`: it cannot be undone
     Json lastResult;         // the result of the last command level_run ran
     bool focused = false;
     std::uint64_t drawnFrame = ~std::uint64_t{0};  // Editor::uiFrame_ of the last frame the panel window was visible
-    double lastPollAt = -100.0;  // Editor::time_ of the last look at the file (about every 0.3 s)
-    std::int64_t stampTime = -1, stampSize = -1;  // the file's time and size when it was last read: a different pair means a new read
-    std::uint64_t docVersion = 0;                 // counts the documents loaded
+    double lastPollAt = -100.0;                    // Editor::time_ of the last look at the file (about every 0.3 s)
+    std::int64_t stampTime = -1,
+                 stampSize = -1;   // the file's time and size when it was last read: a different pair means a new read
+    std::uint64_t docVersion = 0;  // counts the documents loaded
 
     // what is selected (ids, so a reload does not move it; an id that is gone is dropped on the next reload)
     std::vector<std::string> selected;
     std::string selectedGroup;
     std::string selectedSlot = "default";
+
+    // the viewport tool (level_tool.cpp). The modifiers are what the frame read from the keyboard; the autotest sets them.
+    LevelToolMode toolMode = LevelToolMode::Off;
+    bool snap = true;  // snap to the document's grid size; Ctrl held turns it the other way
+    bool modShift = false, modAlt = false, modCtrl = false;
+    int modAxis = -1;        // 0, 1, 2: the axis key X, Y or Z held (-1 none)
+    std::string toolStatus;  // the last thing the tool said (a teaching error, or what to do next)
+    LevelGesture gesture;
+    std::optional<LevelPick> hover;  // what the mouse points at (the frame sets it every frame)
+    LevelPlane
+        workPlane;  // Box and Polygon: the plane the next click lands on (the face under the mouse, or the ground)
+    Vec3 workPoint{0, 0, 0};  // where the mouse meets it
+    bool hasWork = false;
+    float pixelWorld = 0.0f,
+          pixelAngle = 0.0f;   // the size of a pixel at the camera's origin, and per metre of distance: pick tolerances
+    Vec3 camForward{0, 0, 0};  // the camera's direction in level space (a clip plane contains it); 0 = use the ray
+    std::shared_ptr<const LevelDoc> hollowPreview;  // Hollow mode: the room the selected brush would become
+    std::string hollowKey;                          // what hollowPreview was made from
+    // the overlay's outlines of the brushes (rebuilt when the document changes)
+    std::uint64_t outlineVersion = ~std::uint64_t{0};
+    std::vector<std::vector<LevelSegment>> outlines;  // [brush index]
+    std::vector<char> outlineBuilt;
 
     // the widgets
     int addKind = 0;  // LevelBrushKind

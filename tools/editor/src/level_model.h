@@ -19,6 +19,7 @@
 #include <string_view>
 #include <vector>
 
+#include "fa/core/command.h"
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
@@ -28,9 +29,33 @@
 namespace fa::editor {
 
 // ----------------------------------------------------------------------------------------------------------- commands --
-// True for the fourteen commands that edit a level DOCUMENT (level.create ... level.restore). The other level.* commands (assemble,
-// check_progression, title, ...) are not in it: they run or edit the scene, so Editor::command_edits_scene must not skip them.
-bool is_level_doc_command(std::string_view name);
+// True when running the command may change the open SCENE (it declares the State capability, like level.assemble), false for a
+// command that only reads or writes project files (every level document command, level.texture, level.roles...): the Level panel
+// keeps its own undo steps for those, so Editor::command_edits_scene must not count them. A command nobody registered (`info` is
+// null) counts as a scene edit, the cautious answer.
+bool level_command_edits_scene(const CommandInfo* info);
+
+// ------------------------------------------------------------------------------------------------------------ the tool --
+// What a click or a drag in the viewport does while the Level tool is on (docs/editor/EDITOR_MODELING.md, "Level tool").
+enum class LevelToolMode {
+    Off,      // the viewport selects entities as usual
+    Select,   // click a brush (Shift adds, Alt picks one brush out of its group)
+    Box,      // drag a rectangle on the work plane, then pull the height
+    Polygon,  // click the corners, Enter closes, then pull the height
+    Face,     // drag a face of the selected brush along its normal
+    Edge,     // drag an edge of the selected brush
+    Vertex,   // drag a corner of the selected brush
+    Move,     // drag the selected brushes
+    Rotate,   // turn the selected brushes
+    Clip,     // two clicks define a plane through the view, Enter cuts
+    Hollow    // make the selected brush a room (Enter)
+};
+inline constexpr int kLevelToolModeCount = 11;
+const char* level_tool_mode_name(LevelToolMode mode);  // "Off", "Select", "Draw box", ...
+const char* level_tool_mode_hint(LevelToolMode mode);  // one sentence: what the mouse and the keys do in it
+// The mode the number key 1 to 9 (0 = key 10) picks: 1 Select, 2 Draw box, 3 Draw polygon, 4 Face, 5 Edge, 6 Vertex, 7 Move, 8 Rotate,
+// 9 Clip, 10 Hollow; Off for any other number.
+LevelToolMode level_tool_mode_for_key(int number);
 
 // ------------------------------------------------------------------------------------------------------------ picking --
 enum class LevelFeature { Face, Edge, Vertex };
@@ -43,17 +68,22 @@ struct LevelPickOptions {
 struct LevelPick {
     std::size_t brush = 0;  // the index in doc.brushes
     std::string brushId;
-    float t = 0.0f;                     // the distance along the ray (its direction as given)
-    Vec3 point{0, 0, 0};                // where the ray meets the surface
-    Vec3 normal{0, 1, 0};               // the unit normal of the face there
-    std::string face;                   // the face key of the triangle hit ("+y", "side2", "tread3", ...)
+    float t = 0.0f;        // the distance along the ray (its direction as given)
+    Vec3 point{0, 0, 0};   // where the ray meets the surface
+    Vec3 normal{0, 1, 0};  // the unit normal of the face there
+    std::string face;      // the face key of the triangle hit ("+y", "side2", "tread3", ...)
     LevelFeature feature = LevelFeature::Face;
-    int vertex = -1;                    // Vertex: the corner (box, wedge) or the point (polygon) index
-    int edgeA = -1, edgeB = -1;         // Edge: the two corner (or point) indices, edgeA < edgeB except for a polygon's closing edge
+    int vertex = -1;  // Vertex: the corner (box, wedge) or the point (polygon) index
+    int edgeA = -1,
+        edgeB = -1;  // Edge: the two corner (or point) indices, edgeA < edgeB except for a polygon's closing edge
 };
 
 // True when the editor lets a click reach the brush: not locked, and not in a group that is hidden (or has a hidden parent).
 bool level_brush_pickable(const LevelDoc& doc, const LevelBrush& brush);
+bool level_brush_hidden(const LevelDoc& doc,
+                        const LevelBrush& brush);  // its group, or a group above it, is not visible
+bool level_brush_locked(const LevelDoc& doc,
+                        const LevelBrush& brush);  // the brush, its group or a group above it is locked
 
 // The nearest brush the ray hits (every kind, rotated and flipped, a subtract brush too), or nullopt. `dir` need not be unit length.
 std::optional<LevelPick> level_pick(const LevelDoc& doc, Vec3 origin, Vec3 dir, const LevelPickOptions& options = {});
@@ -74,8 +104,8 @@ float level_snap_angle(float degrees, float step = 15.0f);  // the nearest multi
 struct LevelPlane {
     Vec3 origin{0, 0, 0};
     Vec3 u{1, 0, 0}, v{0, 0, 1}, n{0, 1, 0};  // a horizontal plane: u = +x, v = +z; a vertical one: u = up x n, v = +y
-    float yaw = 0.0f;                         // the brush rotation about Y that turns its local x onto u (vertical planes)
-    bool vertical = false;                    // the normal is horizontal
+    float yaw = 0.0f;       // the brush rotation about Y that turns its local x onto u (vertical planes)
+    bool vertical = false;  // the normal is horizontal
 };
 LevelPlane level_ground_plane(float y = 0.0f);
 // The plane of the face a click picked (a horizontal face or a vertical one, axis-aligned or yawed), with its origin on the grid.
@@ -113,11 +143,12 @@ Result<LevelDoc> level_drag_vertex(const LevelDoc& doc, std::size_t index, int v
 // Drag an edge: both of its corners (points) move by the same `worldDelta`.
 Result<LevelDoc> level_drag_edge(const LevelDoc& doc, std::size_t index, int a, int b, Vec3 worldDelta, float grid);
 // Move the brushes by `delta`; with grid > 0 the selection's bounds minimum lands on the grid.
-Result<LevelDoc> level_move_selection(const LevelDoc& doc, std::span<const std::size_t> indices, Vec3 delta, float grid);
+Result<LevelDoc> level_move_selection(const LevelDoc& doc, std::span<const std::size_t> indices, Vec3 delta,
+                                      float grid);
 // Turn the brushes by `degrees` around the world axis 0 (x), 1 (y) or 2 (z) through `pivot`; the angle snaps to `snapStep`
 // degrees when it is > 0.
-Result<LevelDoc> level_rotate_selection(const LevelDoc& doc, std::span<const std::size_t> indices, int axis, float degrees,
-                                        float snapStep, Vec3 pivot);
+Result<LevelDoc> level_rotate_selection(const LevelDoc& doc, std::span<const std::size_t> indices, int axis,
+                                        float degrees, float snapStep, Vec3 pivot);
 // The centre of the bounds of the brushes (the default pivot of a rotation).
 Vec3 level_selection_center(const LevelDoc& doc, std::span<const std::size_t> indices);
 
@@ -140,11 +171,37 @@ Result<LevelDoc> level_hollow_request(const LevelDoc& doc, std::size_t index, fl
 // the groups under it. Indices in document order.
 std::vector<std::size_t> level_select_for_click(const LevelDoc& doc, std::size_t index, bool alt);
 
+// ------------------------------------------------------------------------------------------------------------- rays --
+// The k of the point (point + k * line) of the line where the ray comes closest to it, or nullopt when the ray and the line are
+// (nearly) parallel: how far a mouse dragged a face along its normal, or up from the work plane.
+std::optional<float> level_ray_line_param(Vec3 origin, Vec3 dir, Vec3 point, Vec3 line);
+// The distance from `point` to the ray (the part in front of its origin): how many metres a pixel is worth at that point.
+float level_ray_point_distance(Vec3 origin, Vec3 dir, Vec3 point);
+
+// ---------------------------------------------------------------------------------------------------------- outlines --
+struct LevelSegment {
+    Vec3 a, b;
+};
+// The sharp edges of the brush as the kernel builds it (and the boundary of every face), in level space, for the viewport's overlay.
+// A brush the kernel refuses gets the 12 edges of its bounds, which is what level_bounds_outline always gives.
+std::vector<LevelSegment> level_brush_outline(const LevelBrush& brush);
+std::vector<LevelSegment> level_bounds_outline(const LevelBrush& brush);
+
+// ------------------------------------------------------------------------------------------------------ what changed --
+// The indices in `after` of the brushes that are new or differ from the brush of the same id in `before`, in document order.
+std::vector<std::size_t> level_changed_brushes(const LevelDoc& before, const LevelDoc& after);
+// The index of the one brush that differs when it is the ONLY difference between the two documents (same brush ids in the same
+// order, everything else equal): such an edit is written with level.set_brush, which keeps the rest of the file as it is.
+std::optional<std::size_t> level_single_changed_brush(const LevelDoc& before, const LevelDoc& after);
+
 // ---------------------------------------------------------------------------------------------------- the arguments --
 // The arguments of level.restore that write `doc` as the whole document of `path`: what a drag sends at its release (one Undo step).
 Json level_replace_args(const std::string& path, const LevelDoc& doc);
 // The arguments of level.add_brush for `brush` (its fields beside `path`; an empty id is left out so the command picks one).
 Json level_brush_args(const std::string& path, const LevelBrush& brush);
+// The arguments of level.set_brush that make the brush `brush.id` equal to `brush`: level_brush_args, and a null for every field the
+// brush leaves at its default (set_brush only changes the fields it is given, so a corner moved back to zero must say so).
+Json level_set_brush_args(const std::string& path, const LevelBrush& brush);
 
 // ------------------------------------------------------------------------------------------------------------- undo --
 // An edit command's result carries `restore` (level.restore with the document as it was). The undo entry is {"$level": restore};

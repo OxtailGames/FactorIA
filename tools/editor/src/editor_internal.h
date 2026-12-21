@@ -1231,6 +1231,27 @@ public:
                    const Json& args);  // runs a level.* command; its result is in level_.lastResult
     void level_reload(bool force);
     void level_apply_undo(const Json& entry, bool forward);
+    // The Level tool (level_tool.cpp; Level panel > Viewport tool): draws, drags, clips and hollows brushes with the mouse. A gesture
+    // is ONE level.* command run by level_run, so it is ONE undo step. The entry points take rays in LEVEL space (the frame turns the
+    // mouse into one with the inverse of the LevelGeometry entity's transform); the autotest drives them with rays too.
+    bool level_tool_available();
+    bool level_tool_active();  // the Level panel is open with a document, a mode is picked and the game is not running
+    void level_tool_keys();    // 1 to 9 and 0 pick the mode, W E R Q give the viewport back (viewport.cpp, every frame)
+    bool level_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
+    void level_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    std::optional<LevelPick> level_tool_pick(Vec3 origin, Vec3 dir, LevelToolMode mode) const;
+    bool level_tool_press(Vec3 origin,
+                          Vec3 dir);  // a click: false when it did nothing (the reason is in level_.toolStatus)
+    void level_tool_move(Vec3 origin,
+                         Vec3 dir);  // the mouse moved (button down for a drag, up while a stage waits for a click)
+    bool level_tool_release();       // ends a drag: writes the edit; false when nothing was written
+    bool level_tool_confirm();       // Enter: closes a polygon, applies the clip or the hollow
+    void level_tool_flip();          // Tab: the other side of the clip stays
+    void level_tool_back();          // Backspace: takes the last polygon corner (or the height stage) back
+    void level_tool_cancel();        // Esc: drops the gesture, writes nothing
+    bool level_tool_commit(const LevelDoc& before, const LevelDoc& after, const std::string& path);
+    Mat4
+    level_space_matrix();  // the world matrix of the LevelGeometry entity that shows the open document (identity when none)
     LevelUi level_;
     // Foliage tool (foliage_tool.cpp; View > Foliage tool): add or erase the instances of the selected Foliage with the same brush. A
     // stroke is sent as a few foliage.paint pieces (rate-limited: each rewrites the whole instances file) and is ONE undo step
@@ -2563,6 +2584,7 @@ public:
     void at_section_SP(AtScript& at);  // autotest_spline.cpp: the spline tool
     void at_section_WM(AtScript& at);  // autotest_world_map.cpp: the World Map panel
     void at_section_L1(AtScript& at);  // autotest_level.cpp: the Level panel and its undo
+    void at_section_L2(AtScript& at);  // autotest_level.cpp: the Level tool (draw, drag, clip, hollow, hidden groups)
     void at_section_V1(AtScript& at);  // autotest_voxel.cpp: the Voxel panel's viewport tool
     void at_section_D4(AtScript& at);  // autotest_dressup.cpp: the Dress-up window
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp

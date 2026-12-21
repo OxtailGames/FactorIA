@@ -1,15 +1,22 @@
 // The model of the Level panel and tool (level_model.h): picking, the grid and working planes, the brushes a drag draws, the edits a
 // drag turns into, the clip plane, group select and the undo entry. No window and no Engine.
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
 #include "doctest.h"
+#include "editor_internal.h"
+#include "fa/authoring/authoring.h"
+#include "fa/core/fs.h"
+#include "fa/runtime/engine.h"
 #include "fa/scene/level_brush.h"
 #include "level_model.h"
 
 using namespace fa;
 using namespace fa::editor;
+namespace stdfs = std::filesystem;
 
 namespace {
 
@@ -44,15 +51,136 @@ bool near(float a, float b, float eps = 1.0e-3f) { return std::fabs(a - b) <= ep
 
 }  // namespace
 
-TEST_CASE("level model: which commands are document commands") {
-    for (const char* name : {"level.create", "level.info", "level.add_brush", "level.set_brush", "level.remove_brush",
-                             "level.move", "level.group", "level.set_material", "level.set_materials", "level.clip",
-                             "level.hollow", "level.mirror", "level.array", "level.restore"})
-        CHECK(is_level_doc_command(name));
-    // these edit the scene or run the game: they stay in the scene's undo
-    for (const char* name : {"level.assemble", "level.assemble_start", "level.check_progression", "level.title", "scene.spawn",
-                             "voxel.restore", "level"})
-        CHECK_FALSE(is_level_doc_command(name));
+// The classification walks every registered level.* command (the authoring commands are installed): a command that only reads or
+// writes project files must not count as a scene edit, one that declares State (level.assemble, level.title) must.
+TEST_CASE("level model: a level.* command edits the scene only when it declares State") {
+    static const bool installed = (fa::authoring::install(), true);
+    (void)installed;
+    stdfs::path dir = fs::make_temp_dir("fa_level_model").value();
+    {
+        std::ofstream(dir / "factoria.json", std::ios::binary)
+            << R"({"format":"factoria.project/1","name":"Level Model","id":"com.example.levelmodel",
+                   "display":{"width":320,"height":180,"scaleMode":"pixelPerfect"}})";
+        Engine engine;
+        EngineConfig c;
+        c.projectDir = dir.generic_string();
+        c.headless = true;
+        c.hotReload = false;
+        c.editorMode = true;
+        std::string err;
+        REQUIRE_MESSAGE(engine.init(c, nullptr, &err), err);
+        int levelCommands = 0;
+        for (const CommandInfo* info : engine.commands().list()) {
+            REQUIRE(info != nullptr);
+            if (info->name.rfind("level.", 0) != 0) continue;
+            ++levelCommands;
+            CHECK_MESSAGE(level_command_edits_scene(info) == info->capabilities.has(Capability::State), info->name);
+        }
+        CHECK(levelCommands >= 14);
+        // what the Level panel keeps its own undo steps for
+        for (const char* name :
+             {"level.create", "level.info", "level.add_brush", "level.set_brush", "level.remove_brush", "level.move",
+              "level.group", "level.set_material", "level.set_materials", "level.clip", "level.hollow", "level.mirror",
+              "level.array", "level.restore", "level.texture", "level.roles", "level.check_progression"}) {
+            const CommandInfo* info = engine.commands().info(name);
+            // level.texture and the later commands live in modules this test may not link: check the ones registered
+            if (info) CHECK_MESSAGE(!level_command_edits_scene(info), std::string(name));
+        }
+        // these edit the scene or run the game: they stay in the scene's undo
+        for (const char* name : {"level.assemble", "level.assemble_start", "level.title"})
+            if (engine.commands().info(name))
+                CHECK_MESSAGE(level_command_edits_scene(engine.commands().info(name)), std::string(name));
+        CHECK(level_command_edits_scene(nullptr));  // a command nobody registered: the cautious answer
+        engine.shutdown();
+    }
+    std::error_code ec;
+    stdfs::remove_all(dir, ec);
+}
+
+TEST_CASE("level tool modes: names, hints and the number keys") {
+    for (int i = 0; i < kLevelToolModeCount; ++i) {
+        const LevelToolMode m = LevelToolMode(i);
+        CHECK(std::string(level_tool_mode_name(m)).size() > 2);
+        CHECK(std::string(level_tool_mode_hint(m)).size() > 20);
+    }
+    CHECK(level_tool_mode_for_key(1) == LevelToolMode::Select);
+    CHECK(level_tool_mode_for_key(2) == LevelToolMode::Box);
+    CHECK(level_tool_mode_for_key(9) == LevelToolMode::Clip);
+    CHECK(level_tool_mode_for_key(10) == LevelToolMode::Hollow);
+    CHECK(level_tool_mode_for_key(0) == LevelToolMode::Off);
+    CHECK(level_tool_mode_for_key(11) == LevelToolMode::Off);
+}
+
+TEST_CASE("level rays: the closest point of a ray to a line, and the distance to a point") {
+    // a face dragged along +x: a ray from z = 10 looking along -z reads the x of the line it crosses
+    auto k = level_ray_line_param(Vec3{5, 1, 10}, Vec3{0, 0, -1}, Vec3{3, 1, 2.5f}, Vec3{1, 0, 0});
+    REQUIRE(k);
+    CHECK(near(*k, 2.0f));
+    // a ray along the line never reads a distance
+    CHECK_FALSE(level_ray_line_param(Vec3{0, 1, 0}, Vec3{1, 0, 0}, Vec3{3, 1, 2.5f}, Vec3{1, 0, 0}));
+    // the line's own direction as given need not be a unit vector
+    k = level_ray_line_param(Vec3{0, 5, 0}, Vec3{0, 0, -2}, Vec3{0, 0, -1}, Vec3{0, 3, 0});
+    REQUIRE(k);
+    CHECK(near(*k, 5.0f / 3.0f));
+    CHECK(near(level_ray_point_distance(Vec3{0, 0, 0}, Vec3{0, 0, -1}, Vec3{0.5f, 0, -4}), 0.5f));
+    CHECK(near(level_ray_point_distance(Vec3{0, 0, 0}, Vec3{0, 0, -1}, Vec3{0, 0, 3}), 3.0f));  // behind the origin
+}
+
+TEST_CASE("level outline: the sharp edges of a brush, and the bounds of one the kernel refuses") {
+    LevelBrush box = box_at("b", {0, 1, 0}, {2, 2, 2});
+    CHECK(level_brush_outline(box).size() == 12);
+    CHECK(level_bounds_outline(box).size() == 12);
+    for (const LevelSegment& s : level_brush_outline(box)) CHECK(near(length(s.b - s.a), 2.0f));
+    // a cylinder: the two rims and the vertical seams that are sharp; a smooth side adds no edge of its own
+    const LevelBrush cyl = dflt(LevelBrushKind::Cylinder);
+    const auto cylEdges = level_brush_outline(cyl);
+    CHECK(cylEdges.size() >= 2);
+    CHECK(cylEdges.size() < 400);
+    LevelBrush bad = box;
+    bad.size = Vec3{0, 0, 0};  // the kernel refuses it: the bounds stand in
+    CHECK(level_brush_outline(bad).size() == 12);
+}
+
+TEST_CASE("level changed brushes: the one brush an edit changed") {
+    const LevelDoc before = doc_of({box_at("a", {0, 1, 0}, {2, 2, 2}), box_at("b", {5, 1, 0}, {2, 2, 2})});
+    LevelDoc after = before;
+    CHECK(level_changed_brushes(before, after).empty());
+    CHECK_FALSE(level_single_changed_brush(before, after));
+    after.brushes[1].size = Vec3{3, 2, 2};
+    CHECK(level_changed_brushes(before, after) == std::vector<std::size_t>{1});
+    REQUIRE(level_single_changed_brush(before, after));
+    CHECK(*level_single_changed_brush(before, after) == 1);
+    // two brushes, or a change beside the brushes, is not a one brush edit
+    LevelDoc two = after;
+    two.brushes[0].position = Vec3{1, 1, 0};
+    CHECK_FALSE(level_single_changed_brush(before, two));
+    LevelDoc grid = after;
+    grid.gridSize = 0.5f;
+    CHECK_FALSE(level_single_changed_brush(before, grid));
+    // a brush that is added is a change, but not a single one
+    LevelDoc added = before;
+    added.brushes.push_back(box_at("c", {9, 1, 0}, {1, 1, 1}));
+    CHECK(level_changed_brushes(before, added) == std::vector<std::size_t>{2});
+    CHECK_FALSE(level_single_changed_brush(before, added));
+}
+
+TEST_CASE("level set_brush arguments: a field back at its default is null") {
+    LevelBrush b = box_at("b", {1, 1, 1}, {2, 2, 2});
+    b.size = Vec3{2, 3, 4};
+    const Json plain = level_brush_args("l.level.json", b);
+    CHECK(plain.contains("size"));
+    CHECK_FALSE(plain.contains("tags"));
+    const Json set = level_set_brush_args("l.level.json", b);
+    CHECK(set["id"] == "b");
+    CHECK(set["path"] == "l.level.json");
+    CHECK(set["size"].is_array());
+    CHECK(set.contains("corners"));
+    CHECK(set["tags"].is_null());
+    CHECK(set["clips"].is_null());
+    CHECK(set["group"].is_null());
+    CHECK(set["faceMaterials"].is_null());
+    CHECK(set["locked"] == false);  // the schema takes no null here: the default goes by value
+    CHECK(set["material"] == "default");
 }
 
 TEST_CASE("level pick: the nearest brush, its face key and normal") {
@@ -175,7 +303,8 @@ TEST_CASE("level draw: a box from a rectangle on the ground, add and subtract") 
     CHECK(near(b->position.x, 2.0f));
     CHECK(near(b->position.y, 1.5f));
     CHECK(near(b->position.z, 1.5f));
-    auto cut = level_box_from_rect(ground, 4, 4, 0, 0, -2.0f, LevelBrushMode::Subtract, 0.5f);  // dragged the other way, down
+    auto cut =
+        level_box_from_rect(ground, 4, 4, 0, 0, -2.0f, LevelBrushMode::Subtract, 0.5f);  // dragged the other way, down
     REQUIRE(cut);
     CHECK(cut->mode == LevelBrushMode::Subtract);
     CHECK(near(cut->size.y, 2.0f));
@@ -254,8 +383,8 @@ TEST_CASE("level draw: a ray meets the working plane") {
     CHECK(near(st.x, 2.0f));
     CHECK(near(st.y, 3.0f));
     CHECK(near(level_plane_point(ground, 2, 3).z, 3.0f));
-    CHECK_FALSE(level_ray_plane(Vec3{0, 5, 0}, Vec3{1, 0, 0}, ground));   // parallel
-    CHECK_FALSE(level_ray_plane(Vec3{0, 5, 0}, Vec3{0, 1, 0}, ground));   // behind
+    CHECK_FALSE(level_ray_plane(Vec3{0, 5, 0}, Vec3{1, 0, 0}, ground));  // parallel
+    CHECK_FALSE(level_ray_plane(Vec3{0, 5, 0}, Vec3{0, 1, 0}, ground));  // behind
 }
 
 TEST_CASE("level draw: a polygon from clicked points runs counter-clockwise from above") {
@@ -281,8 +410,8 @@ TEST_CASE("level draw: a polygon from clicked points runs counter-clockwise from
     REQUIRE(snapped);
     CHECK(near(snapped->points.back().x, 2.0f));
     // a bow tie is refused with the reason
-    auto bow = level_polygon_from_points(ground, std::vector<Vec2>{{0, 0}, {2, 2}, {0, 2}, {2, 0}}, 1.0f, LevelBrushMode::Add,
-                                         0.5f);
+    auto bow = level_polygon_from_points(ground, std::vector<Vec2>{{0, 0}, {2, 2}, {0, 2}, {2, 0}}, 1.0f,
+                                         LevelBrushMode::Add, 0.5f);
     REQUIRE_FALSE(bow);
     CHECK_FALSE(bow.error().message.empty());
     CHECK_FALSE(level_polygon_from_points(ground, std::vector<Vec2>{{0, 0}, {2, 0}}, 1.0f, LevelBrushMode::Add, 0.5f));
@@ -292,15 +421,16 @@ TEST_CASE("level draw: a polygon from clicked points runs counter-clockwise from
 }
 
 TEST_CASE("level default brush: every kind is a brush the kernel accepts") {
-    for (LevelBrushKind kind : {LevelBrushKind::Box, LevelBrushKind::Wedge, LevelBrushKind::Cylinder, LevelBrushKind::Stairs,
-                                LevelBrushKind::Arch, LevelBrushKind::Polygon}) {
+    for (LevelBrushKind kind : {LevelBrushKind::Box, LevelBrushKind::Wedge, LevelBrushKind::Cylinder,
+                                LevelBrushKind::Stairs, LevelBrushKind::Arch, LevelBrushKind::Polygon}) {
         LevelDoc doc = doc_of({});
         LevelBrush b = level_default_brush(kind, LevelBrushMode::Add, 0.25f);
         b.id = "d";
         REQUIRE_MESSAGE(level_add_brush(doc, b).ok(), level_kind_name(kind));
         CHECK_MESSAGE(level_doc_issues(doc).empty(), level_kind_name(kind));
     }
-    const Json args = level_brush_args("assets/levels/a.level.json", level_default_brush(LevelBrushKind::Box, LevelBrushMode::Add, 0.25f));
+    const Json args = level_brush_args("assets/levels/a.level.json",
+                                       level_default_brush(LevelBrushKind::Box, LevelBrushMode::Add, 0.25f));
     CHECK(args["path"] == "assets/levels/a.level.json");
     CHECK(args["kind"] == "box");
     CHECK_FALSE(args.contains("id"));
@@ -559,8 +689,9 @@ TEST_CASE("level select: a click on a brush of a group selects the group unless 
     doc.brushes[0].group = "tower";
     doc.brushes[1].group = "tower";
     doc.brushes[2].group = "top";
-    CHECK(level_select_for_click(doc, 0, false) == std::vector<std::size_t>{0, 1, 2});  // the group and the group under it
-    CHECK(level_select_for_click(doc, 2, false) == std::vector<std::size_t>{2});         // "top" holds only c
+    CHECK(level_select_for_click(doc, 0, false) ==
+          std::vector<std::size_t>{0, 1, 2});                                     // the group and the group under it
+    CHECK(level_select_for_click(doc, 2, false) == std::vector<std::size_t>{2});  // "top" holds only c
     CHECK(level_select_for_click(doc, 0, true) == std::vector<std::size_t>{0});
     CHECK(level_select_for_click(doc, 3, false) == std::vector<std::size_t>{3});  // no group
     CHECK(level_select_for_click(doc, 9, false).empty());
@@ -568,21 +699,25 @@ TEST_CASE("level select: a click on a brush of a group selects the group unless 
 
 TEST_CASE("level undo entry: only level.restore, one entry per command") {
     const Json args = Json::object({{"path", "assets/levels/a.level.json"}, {"doc", nullptr}});
-    const Json result = Json::object({{"changed", true}, {"restore", Json::object({{"command", "level.restore"}, {"args", args}})}});
+    const Json result =
+        Json::object({{"changed", true}, {"restore", Json::object({{"command", "level.restore"}, {"args", args}})}});
     const auto entry = level_undo_entry(result);
     REQUIRE(entry);
     CHECK(level_undo_command(*entry) == "level.restore");
     CHECK(level_undo_args(*entry)["path"] == "assets/levels/a.level.json");
     CHECK_FALSE(level_undo_entry(Json::object({{"changed", true}})));
-    CHECK_FALSE(level_undo_entry(Json::object({{"restore", Json::object({{"command", "voxel.restore"}, {"args", args}})}})));
-    CHECK_FALSE(level_undo_entry(Json::object({{"restore", Json::object({{"command", "level.set_brush"}, {"args", args}})}})));
+    CHECK_FALSE(
+        level_undo_entry(Json::object({{"restore", Json::object({{"command", "voxel.restore"}, {"args", args}})}})));
+    CHECK_FALSE(
+        level_undo_entry(Json::object({{"restore", Json::object({{"command", "level.set_brush"}, {"args", args}})}})));
     CHECK_FALSE(level_undo_entry(Json::object({{"restore", nullptr}})));
     CHECK_FALSE(level_undo_entry(Json("text")));
     CHECK(level_undo_command(Json::object({{"$voxel", Json::object()}})).empty());
     CHECK(level_undo_args(Json::object()).is_null());
     CHECK(level_no_undo_note(Json::object({{"changed", true}})).empty());
-    CHECK(level_no_undo_note(Json::object({{"restoreSkipped", "the file is over 4 MB"}})).find("the file is over 4 MB") !=
-          std::string::npos);
+    CHECK(
+        level_no_undo_note(Json::object({{"restoreSkipped", "the file is over 4 MB"}})).find("the file is over 4 MB") !=
+        std::string::npos);
 
     const LevelDoc doc = doc_of({box_at("b", {0, 1, 0}, {1, 1, 1})});
     const Json replace = level_replace_args("assets/levels/a.level.json", doc);

@@ -364,10 +364,13 @@ void Editor::draw_viewport() {
     if (tilemap_.stroke.active && !tilemap_tool_active()) tilemap_stroke_end();
     if (voxel_.tool.active() && !voxel_tool_active())
         voxel_tool_cancel();  // the tool went away mid-stroke: nothing is sent
+    if (level_.gesture.active && (!level_tool_active() || level_.gesture.mode != level_.toolMode))
+        level_tool_cancel();  // the tool went away or changed mode mid-gesture: nothing is written
     if (spline_.drag.active && !spline_tool_active())
         spline_end_drag(false);  // the tool went away mid-drag: as the release
     spline_tool_keys();
     voxel_tool_keys();
+    level_tool_keys();
     if (play_ != PlayState::Playing) {
         bool onHandle = false;
         if (bone_tools_active()) {  // a bone tool owns the clicks: no gizmo handles meanwhile
@@ -381,6 +384,12 @@ void Editor::draw_viewport() {
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = voxel_tool_frame(*r, imgMin, sz, hovered);
+        } else if (
+            level_tool_active()) {  // the Level tool: the click picks, draws or drags the brushes of the open document
+            gizmo_end_drag(false);
+            gizmoShapes_.clear();
+            gizmoHover_ = {};
+            onHandle = level_tool_frame(*r, imgMin, sz, hovered);
         } else if (worldmap_tool_active()) {  // the World Map brush paints the painted map, and the terrain with it
             gizmo_end_drag(false);
             gizmoShapes_.clear();
@@ -650,6 +659,7 @@ void Editor::draw_viewport() {
     worldmap_tool_draw(dl, *r, imgMin, sz);
     foliage_tool_draw(dl, *r, imgMin, sz);
     voxel_tool_draw(dl, *r, imgMin, sz);
+    level_tool_draw(dl, *r, imgMin, sz);
     tilemap_tool_draw(dl, *r, imgMin, sz);
     spline_tool_draw(dl, *r, imgMin, sz);
     gizmo_draw(dl);
