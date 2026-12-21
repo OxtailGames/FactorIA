@@ -1,6 +1,7 @@
 // The brush kernel of level documents (M113, package 1a): the geometry of every brush kind, the fold of a brush list into one solid
-// and the world-space texture coordinates. DECLARED by 113.0 so that the cell builder (113.1b) and the tools can be written against
-// it while 1a writes the bodies: in this version brush_mesh, level_fold and level_world_uv return the error "not built yet (M113.1a)".
+// and the level-space texture coordinates (built by 113.1a; 113.0 declared the API so that the cell builder, 113.1b, was written beside it).
+// "Level space" is the document's own frame: the LevelGeometry entity's Transform is applied afterwards, so moving the entity moves
+// the texture with the geometry.
 //
 // The document these work on is level_doc.h (read its header first: the frame of a brush, flip, corners and clips). GPU-free and
 // deterministic like model_kernel.h: the same document gives the same bits on every platform (fa::det trigonometry, no random numbers,
@@ -31,7 +32,7 @@
 // Wildcards in faceMaterials (level_face_wildcards): "side" (every sideN), "tread", "riser", "clip" (every clipN). Which slot a face
 // uses: level_face_material() (exact key, then wildcard, then the brush's `material`).
 //
-// The mesh of one brush is a CLOSED solid in WORLD space, triangles counter-clockwise seen from outside, normals flat per face,
+// The mesh of one brush is a CLOSED solid in LEVEL space (the document's frame), triangles counter-clockwise seen from outside, normals flat per face,
 // `uvs` zero (level_world_uv writes them after the fold), `triParts` = the slot index of each triangle's face (see LevelSlotOfFace).
 #pragma once
 
@@ -55,7 +56,7 @@ using LevelSlotOfFace = std::function<std::uint32_t(std::string_view faceKey)>;
 // (This one is built already: it is a lookup, not geometry.)
 LevelSlotOfFace level_slot_function(const LevelDoc& doc, const LevelBrush& brush);
 
-// The closed world-space mesh of one brush: its kind's solid from the bounds, params and corners, cut by the clips, then flipped,
+// The closed level-space mesh of one brush: its kind's solid from the bounds, params and corners, cut by the clips, then flipped,
 // rotated and moved (level_brush_matrix). An empty mesh is an error ("the clip planes leave nothing of the brush"), not a result.
 // Needs the brush to be valid (level_doc_issues).
 Result<ModelMesh> brush_mesh(const LevelBrush& brush, const LevelSlotOfFace& slotOfFace);
@@ -74,13 +75,18 @@ struct LevelFoldItem {
 // list order, never by size or thread. Errors: a boolean that fails names the brush ("/brushes/<n>") and why.
 Result<ModelMesh> level_fold(const std::vector<LevelFoldItem>& items);
 
-// Writes `uvs` of every vertex of `mesh` from its position, the same way on every cell: a box projection in WORLD metres (so a
-// texture continues across brushes, cells and rebuilds). Per triangle the dominant axis of its normal picks the plane (ties: y, then
-// x, then z); on that plane u and v are
-//   +Z face: u = x, v = y     -Z face: u = -x, v = y     +X face: u = -z, v = y     -X face: u = z, v = y
-//   +Y face: u = x, v = -z    -Y face: u = x, v = z
-// (v grows downwards like the image rows and model_uv.h's box projection), divided by the slot's metresPerTile * scale, rotated by
-// turned by `rotation` degrees around the origin of the plane (u, v) and moved by `offset` metres.
+// Writes `uvs` of every vertex of `mesh` from its position, the same way on every cell: a box projection in LEVEL-space metres (the
+// document's frame, so a texture continues across brushes, cells and rebuilds; the entity's Transform moves it with the level).
+// Per triangle the dominant axis of its normal picks the plane (ties: y, then x, then z); on that plane the metres (a, b) are
+//   +Z face: a = x, b = y     -Z face: a = -x, b = y     +X face: a = -z, b = y     -X face: a = z, b = y
+//   +Y face: a = x, b = -z    -Y face: a = x, b = z
+// (b grows downwards like the image rows and model_uv.h's box projection). With the slot's metresPerTile m, scale (sx, sy), rotation
+// r (degrees) and offset (ox, oy) the exact formula is
+//   k = (m * sx, m * sy)                         metres per repeat along u and v
+//   u = (c * a - s * b) / k.x + ox / k.x         c = cos(r), s = sin(r), the plain 2D rotation matrix
+//   v = (s * a + c * b) / k.y + oy / k.y         of the pair (a, b) as written (b is down on the image); offset is in metres
+// i.e. uv = R(r) * (p / k) + offset / k with the rotation applied to the metres first. Example: slot m = 2, scale (1, 1), r = 0,
+// offset (1, 0): the point x = 3, y = 0, z = 0 of a +Z face has uv (2, 0). With r = 90 the point (a, b) = (2, 0) goes to (u, v) = (0, 1).
 // `slots` are the material slots (doc.materials): the slot of a triangle is its `triParts` entry. A mesh whose triangles share a vertex
 // across two planes gets the vertex duplicated (flat faces: the builder keeps one vertex per face corner already). Error when a
 // `triParts` entry is not a slot.

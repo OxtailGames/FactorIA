@@ -1,6 +1,6 @@
 // The runtime state of one LevelGeometry component (M113). 113.0 declares only the type the component's runtime slot points at, so
-// the component struct (components.h) is complete; 113.1b fills it with the loaded document, the built cells (render mesh, collider and
-// occluder ids per cell) and the jobs in flight, and writes the system that keeps it (engine/runtime/src/level_geometry_system.cpp).
+// the component struct (components.h) is complete; the live system (engine/runtime/src/level_geometry_system.cpp) keeps the built columns in its own cache, LevelGeometryCache, like
+// SplineMesh, so this slot stays small.
 #pragma once
 
 #include <string>

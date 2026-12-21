@@ -6,12 +6,12 @@ the same document is a blocked-out level while you design it and a textured one 
 document in 3D. The format is `factoria.level/1`; its schema is `schemas/level.schema.json`. Nothing here needs a GPU, a
 window or another program, and the same document is the same text on every machine.
 
-> Status: this page describes the format, which is complete. In this version the document is read, checked and written
-> (`fa/scene/level_doc.h`), the names of the faces are fixed, the component exists and the `level.*` commands edit the file
-> (see "Editing a level"). **Coming in this version** (not built yet): the brush kernel that makes the meshes (`brush_mesh`,
-> `level_fold`, `level_world_uv` of `fa/scene/level_brush.h`), the cells that are built, drawn, collided and occluded by
-> `LevelGeometry`, then `level.bake`, `level.roles`, `level.texture`, `level.to_model`, `level.kit_fit`, `level.check` and the
-> editor's Level tools. Until then a `LevelGeometry` keeps its fields and draws nothing.
+> Status: the format is complete. In this version the document is read, checked and written (`fa/scene/level_doc.h`), the names
+> of the faces are fixed, the brush kernel makes the meshes (`brush_mesh`, `level_fold`, `level_world_uv` of
+> `fa/scene/level_brush.h`), the columns are built (`fa/scene/level_build.h`), `LevelGeometry` draws, collides and occludes
+> them (`fa/runtime/level_geometry_system.h`, "How a level is built and kept live" below) and the `level.*` commands edit the
+> file (see "Editing a level"). **Coming in this version** (not built yet): `level.bake`, `level.texture`, `level.to_model`,
+> `level.kit_fit`, `level.check` and the editor's Level tools.
 
 ## The document
 
@@ -171,8 +171,12 @@ of the table is the slot index: the part id of the triangles that use it, so a b
 | `scale` | `[su, sv]` multiplies `metresPerTile` along the texture's u and v; each 0.01 to 100 in size, negative mirrors. |
 | `rotation`, `offset` | Degrees (-360 to 360) the texture turns around the face normal, and metres `[u, v]` it slides. |
 
-The texture is laid by a box projection in WORLD metres after the shapes are combined, so a texture continues across brushes and
-columns and an edit does not make it swim.
+The texture is laid by a box projection in LEVEL-space metres (the document's own frame; the `LevelGeometry` entity's Transform
+moves it together with the geometry) after the shapes are combined, so a texture continues across brushes and columns and an edit
+does not make it swim. Per face the dominant axis of the normal picks the plane, giving metres `(a, b)` (`+Z`: `a = x, b = y`;
+`-Z`: `-x, y`; `+X`: `-z, y`; `-X`: `z, y`; `+Y`: `x, -z`; `-Y`: `x, z`). With `k = (metresPerTile * scale.u, metresPerTile *
+scale.v)`, `c = cos(rotation)` and `s = sin(rotation)` the coordinates are `u = (c*a - s*b + offset.u) / k.u` and
+`v = (s*a + c*b + offset.v) / k.v`. Example: `metresPerTile` 2, offset `[1, 0]`: the point x = 3 of a `+Z` face has u = 2.
 
 ## Limits and errors
 
@@ -202,7 +206,44 @@ or group, a "did you mean". Only the first problem is reported by a parse; `leve
 | `guideEntity` | The `CharacterController3D` entity whose jump height and reach the editor draws as guides; empty = the first one in the scene. |
 | `baked` | The folder written by `level.bake`; empty = the level is built live from the document. |
 
-It needs the Mesh3D feature. The entity's transform moves, turns and scales the whole level.
+It needs the Mesh3D feature. The entity's transform moves, turns and scales the whole level. The `baked` folder is not read yet:
+the level is always built live from the document.
+
+## How a level is built and kept live
+
+**Columns.** The level is cut in columns of `cellSize` metres on the XZ plane, full height. A column is listed when an additive
+brush belongs to it, and it is built from every brush that overlaps it, subtractive ones included: the brushes are folded in
+document order (an add and a subtract inside the column act exactly as they do in the whole level), the result is cut to the
+column, the faces of the cut are dropped, the triangles are split by material slot (one submesh per slot that is used, named
+like the slot, in the order of the table) and every vertex gets world-space texture coordinates, so a texture runs on across
+columns. Two boxes that meet at the border of two columns therefore leave no inner face, and a wall that ends exactly on the
+border keeps its end face. Each column overlaps its neighbours by 2.7 cm (`kLevelCellOverlap`), so the mesh and the collider have
+no seam; the strip is drawn twice in the same colour on the same plane, which an alpha-blended slot shows a little darker. A
+slot's `material` (a `*.material.json`) is not applied per column yet: a column uses the slot's colour, texture, roughness and
+metalness.
+
+**Entities.** For each built column the `LevelGeometry` entity gets a child (never saved, listed or picked) with a `MeshRenderer`
+on a procedural mesh. With `collision` = `mesh` the child also has a static `RigidBody3D` and a `Collider3D` of shape `mesh` over the
+SAME mesh id, so the picture and the floor are one mesh and `physics.nav_bake` finds the floor. With `occluders` the child has a
+child with an `Occluder` of shape `mesh` over a second mesh that holds only the large flat faces (connected triangles with one
+normal and an area of at least 1 m2, of the opaque slots); a column with no large face has none. `enabled` = `false`, removing
+the component or destroying the entity removes the children, and their meshes are released once the entities are gone.
+
+**Edits.** The document is read again when the entity is edited (its revision changes), when `document` changes and, in play and
+in the editor, about twice a second when the file's size or time changed. Reading the same document again changes nothing. A
+changed one rebuilds only the columns that the changed, added and removed brushes overlap, before and after (a brush's name,
+tags, group and `locked` are not geometry); a change of `cellSize`, of the material slots or of the order of the brushes rebuilds
+every column, and so does switching `collision` or `occluders`. A rebuilt column keeps its entity and its mesh id (the mesh's
+version grows, so the renderer and the physics refresh in place), and a column whose new mesh is identical is not written at all.
+The first build of a level has no budget (it appears whole); later edits build 16 columns per update, counted and not timed, so a
+big edit finishes in the same number of updates on every machine.
+
+**Errors.** A document that cannot be read or is not valid keeps the level as it was and reports the error (with its JSON pointer)
+once in the log. A column that cannot be built (a boolean that fails, the scene's mesh budget) keeps its last good mesh, reports
+once, and is tried again at the next edit. A level may cover at most 4096 columns and 1 048 576 (brush, column) pairs, checked
+before anything is allocated: raise `cellSize` or split the level into several documents, each on its own `LevelGeometry` entity.
+The scene as a whole keeps at most 16384 procedural meshes, about 4 million vertices and 24 million indices over all of them
+(`MeshStore`); a level uses one mesh per column, two with `occluders`.
 
 ## Determinism
 

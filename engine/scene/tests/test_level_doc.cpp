@@ -676,7 +676,7 @@ TEST_CASE("level doc: the face keys of each kind are fixed, with their wildcards
     CHECK_FALSE(level_corner_valid(LevelBrushKind::Cylinder, 0));
 }
 
-TEST_CASE("level doc: the kernel is declared and says it is not built yet; the slot lookup works") {
+TEST_CASE("level doc: the slot lookup of the kernel works") {
     LevelDoc doc = make_level_doc();
     LevelMaterial brick;
     brick.name = "brick";
@@ -691,14 +691,8 @@ TEST_CASE("level doc: the kernel is declared and says it is not built yet; the s
     CHECK(slots("-y") == 1);
     b.material = "missing";
     CHECK(level_slot_function(doc, b)("-y") == 0);  // an unknown slot falls back to "default"
-    auto mesh = brush_mesh(doc, 0);
-    REQUIRE_FALSE(mesh.ok());
-    CHECK(mesh.error().message.find("not built yet (M113.1a)") != std::string::npos);
-    CHECK(mesh.error().message.find("/brushes/0") != std::string::npos);
-    CHECK_FALSE(brush_mesh(doc.brushes[0], slots).ok());
-    CHECK_FALSE(level_fold({}).ok());
-    ModelMesh m;
-    CHECK_FALSE(level_world_uv(m, doc.materials).ok());
+    CHECK(brush_mesh(doc, 0).ok());
+    CHECK(brush_mesh(doc.brushes[0], slots).ok());
 }
 
 // --------------------------------------------------------------------------------------------------------------- issues --

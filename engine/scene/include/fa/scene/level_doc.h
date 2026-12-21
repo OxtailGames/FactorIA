@@ -45,8 +45,9 @@
 //   draw a box on the grid, add a brush      push a LevelBrush (new id from level_new_brush_id)
 //   drag a face                               change `position` and `size` (a face of a box, wedge, stairs, arch, cylinder), or the
 //                                             `points` of a polygon (a side), by the drag
-//   drag an edge or a vertex                  `corners` of a box or a wedge: the offset of the corner (the editor keeps each face
-//                                             flat; a bent face is triangulated and level.check warns)
+//   drag an edge or a vertex                  `corners` of a box or a wedge: the offset of the corner (moving one vertex bends the
+//                                             three faces that meet there; the kernel triangulates a bent four-corner face along its
+//                                             shorter diagonal and level.check warns)
 //   move, rotate, scale                       `position`, `rotation`, `size` (a polygon: its points)
 //   clip with a plane                         push a LevelClip to `clips` (a plane in the brush's local frame; the half space
 //                                             dot(normal, p) <= offset stays); the new face is "clip<i>"

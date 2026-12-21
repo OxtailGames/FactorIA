@@ -32,6 +32,7 @@
 #include "fa/runtime/crowd.h"
 #include "fa/runtime/root_motion.h"
 #include "fa/runtime/spline_follower.h"
+#include "fa/runtime/level_geometry_system.h"
 #include "fa/runtime/spline_mesh_system.h"
 #include "fa/runtime/gpu_backend_choice.h"
 #include "fa/runtime/input_recorder.h"
@@ -236,7 +237,8 @@ struct Engine::Impl {
     BuoyancySystem
         buoyancy;        // floats the Buoyancy bodies and owns the WaterCache of water.sample (fa/runtime/buoyancy.h)
     CrowdSystem crowds;  // moves the agents of every Crowd (fa/runtime/crowd.h)
-    SplineMeshCache splineMeshes;  // the live meshes of SplineMesh (fa/runtime/spline_mesh_system.h)
+    LevelGeometryCache levelGeometry;  // the live columns of LevelGeometry (fa/runtime/level_geometry_system.h)
+    SplineMeshCache splineMeshes;      // the live meshes of SplineMesh (fa/runtime/spline_mesh_system.h)
     CameraSet
         cpuCameras;  // the cameras when there is no renderer: refreshed where Renderer::update would (render()), answers like it
     TextMeasurer
