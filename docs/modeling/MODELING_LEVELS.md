@@ -10,8 +10,8 @@ window or another program, and the same document is the same text on every machi
 > of the faces are fixed, the brush kernel makes the meshes (`brush_mesh`, `level_fold`, `level_world_uv` of
 > `fa/scene/level_brush.h`), the columns are built (`fa/scene/level_build.h`), `LevelGeometry` draws, collides and occludes
 > them (`fa/runtime/level_geometry_system.h`, "How a level is built and kept live" below) and the `level.*` commands edit the
-> file (see "Editing a level"). **Coming in this version** (not built yet): `level.bake`, `level.to_model`,
-> `level.kit_fit`, `level.check` and the editor's Level tools.
+> file (see "Editing a level"). **Coming in this version** (not built yet): `level.to_model`,
+> `level.kit_fit` and the editor's Level tools.
 
 ## The document
 
@@ -30,7 +30,7 @@ window or another program, and the same document is the same text on every machi
     {"id": "b1", "kind": "box", "position": [0, 1.5, 0], "size": [8, 3, 6], "material": "brick", "group": "g1"},
     {"id": "b2", "kind": "box", "mode": "subtract", "position": [0, 1.5, 0], "size": [7, 2.8, 5], "group": "g1"}
   ],
-  "guides": {"jumpHeight": 1.2, "reach": 4}
+  "guides": {"jumpHeight": 1.2, "reach": 4, "height": 1.8, "radius": 0.4}
 }
 ```
 
@@ -45,7 +45,7 @@ inside out of what the brushes before it made.
 | `materials` | The material slots by name (see "Materials"). The slot `default` always exists: a parse adds it when the file has none. |
 | `groups` | Folders of brushes, at most 256: `id`, `name`, `parent` (the id of a group listed before it), `visible`, `locked`. |
 | `brushes` | The brushes in BUILD ORDER, at most 8192. |
-| `guides` | Optional: `jumpHeight` (metres the character jumps up, default 1.2) and `reach` (metres it jumps across, default 4). The editor draws them and `level.check` uses them. |
+| `guides` | Optional: `jumpHeight` (metres the character jumps up, default 1.2) and `reach` (metres it jumps across, default 4), and the body `level.check` fits the level to: `height` (default 1.8), `radius` (0.4), `stepHeight` (0.3) and `slopeLimit` (degrees, 45), the `CharacterController3D` defaults. The four body keys are written only when set. The editor draws the jump and `level.check` uses all six. |
 | `texturing` | The recipe `level.texture` keeps: `version`, `brief`, `seed`, `texelsPerMetre`, `folder`, the `plan` as it was given, a record per role (`slot`, `material`, `texture`, `metresPerTile`, `size`, `faces`, `area`), per trim kind and per decal, and the `files` it wrote. Any other writer keeps it as it is. |
 | `kit` | Reserved object of a later part of this version (the pieces of `level.kit_fit`). It is kept exactly as it is; nothing reads it yet. |
 
@@ -279,6 +279,32 @@ the others change the seed and the brightness of `#rrggbb` colours), written und
 picture. The level does not change. Show the picture, ask the person for a number and call `review.pick {sheet, n}`: the slot of that
 role in the level now uses the chosen look, its faces are assigned and `texturing.roles.<role>` says which variant it is (one pick, one
 role; make the sheet again for another role). A pick that fails changes nothing.
+
+## Checking a level (`level.check`)
+
+`level.check {path, start?, height?, radius?, stepHeight?, slopeLimit?, jumpHeight?, reach?, voxelSize?, minThickness?, kinds?}`
+folds the level in memory (it writes nothing) and measures the solid with the character's body: `guides.height`, `radius`,
+`stepHeight` and `slopeLimit` (defaults 1.8, 0.4, 0.3, 45) and `guides.jumpHeight`, `reach`, each overridden by the argument of
+that name. **`project.validate` does not run it**: it measures the folded solid, which takes seconds on a big level, so call it
+yourself before you play or texture. Every finding has a `kind`, a `severity` (`error`, `warning`, `info`), a `message` (what and
+where), a `hint` (how to fix it), the `brushes` nearest to it, a `position`, `bounds`, a `measure` and a `count`; findings come
+errors first, in a fixed order, at most 2000 in the answer (`findingCount` counts all; a list longer than the engine's 5000 ends with a `skipped` info that says how many were dropped). `kinds` picks groups from `leaks`,
+`slivers` and `reach` (default: all).
+
+| Group | Findings |
+| --- | --- |
+| `leaks` | `leak` (error): a closed room (it has floor and roof) joined to the open air by a gap narrower than the body. The message gives the gap's position, its width and the brushes around it; the fix is to overlap those brushes. A doorway or window the body fits through (about `2 x radius + voxelSize` wide, whatever the wall's thickness) is an entrance and is **not** a leak, and neither is a room that is open to a roofless courtyard through one. A start (the argument, else the first brush tagged `spawn` or `start`) that reaches the outside is a `leak` warning. |
+| `slivers` | `degenerateFace` (a face of under 1 mm2), `thinWall` (solid thinner than `minThickness`, default 5 cm: it lets light and bodies through) and `thinGap` (a crack narrower than that between two faces), each grouped per pair of brushes with a count. |
+| `reach` | `unreachable` (a warning for each piece of floor of at least 1 m2 the character cannot get to from the start by walking steps up to `stepHeight`, slopes up to `slopeLimit`, or jumping up `jumpHeight` across `reach`), `tooTight` (a passage the character does not fit but a body half as wide and 60 % as tall does: the message gives the headroom or the width and how much to change) and `startNotOnFloor` (an error: no floor the character fits on near the start). The start is the `start` argument, else the centre of a brush tagged `spawn` or `start`, else the largest piece of floor the character fits on at the lowest height (so the roof of a block is not taken for the start of the room inside it; tag a brush `spawn` to choose). |
+
+**Limits.** The check works on a grid of `voxelSize` metres (default half the radius; it is raised, with a `skipped` info
+finding, when the level would not fit the grid limits of about a million columns and four million voxels; an explicit
+`voxelSize` that is too small is an error that says the size to use). A leak is found when its gap is at least one voxel wide
+(`slivers` finds thinner ones from `minThickness`, 5 cm: a gap between the two needs a `voxelSize` no larger than the gap; the
+`skipped` finding of an explicit size that does not fit says the limit), only the widest leak of each room is reported, a room that also has a wide opening to the outside is
+not checked for cracks, and a room needs a floor brush. Walls, roofs and tops of walls count as floor when they are flat enough and
+wide enough: read `unreachable` findings with that in mind. A test that hits a work limit says so with a `skipped` finding and the
+setting to change. The result does not depend on the machine: it is the same list on every run.
 
 ## Limits and errors
 

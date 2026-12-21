@@ -2150,6 +2150,7 @@
     "level.assemble_start": "0.71.0",
     "level.assemble_step": "0.71.0",
     "level.bake": "unreleased",
+    "level.check": "unreleased",
     "level.check_progression": "0.71.0",
     "level.clip": "unreleased",
     "level.create": "unreleased",
