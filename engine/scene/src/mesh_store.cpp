@@ -339,8 +339,8 @@ Result<void> MeshStore::update(const std::string& id, const MeshInput& in) {
     Entry* e = entries_.find(id)->second.get();
     auto data = build_mesh_data(in, &e->data);
     if (!data) return data.error();
-    if (auto over = over_budget(data->vertex_count(), data->indices.size(), e->data.vertex_count(),
-                                e->data.indices.size()))
+    if (auto over =
+            over_budget(data->vertex_count(), data->indices.size(), e->data.vertex_count(), e->data.indices.size()))
         return *over;
     totalVertices_ = totalVertices_ - e->data.vertex_count() + data->vertex_count();
     totalIndices_ = totalIndices_ - e->data.indices.size() + data->indices.size();
@@ -365,11 +365,12 @@ std::optional<Error> MeshStore::over_budget(std::size_t vertices, std::size_t in
     // 64-bit sums: a wasm32 size_t would wrap.
     const std::uint64_t v = totalVertices_ - replacedVertices + vertices, i = totalIndices_ - replacedIndices + indices;
     if (v <= maxVertices_ && i <= maxIndices_) return std::nullopt;
-    return make_error(std::format("the meshes of this scene would hold {} vertices and {} indices together, more than the {} "
-                                  "vertices and {} indices a scene keeps",
-                                  v, i, maxVertices_, maxIndices_),
-                      "Destroy the meshes you no longer show (mesh.destroy), make the new one smaller, or split a big "
-                      "level into several LevelGeometry documents that are not all loaded at once.");
+    return make_error(
+        std::format("the meshes of this scene would hold {} vertices and {} indices together, more than the {} "
+                    "vertices and {} indices a scene keeps",
+                    v, i, maxVertices_, maxIndices_),
+        "Destroy the meshes you no longer show (mesh.destroy), make the new one smaller, or split a big "
+        "level into several LevelGeometry documents that are not all loaded at once.");
 }
 
 const MeshStore::Entry* MeshStore::find(const std::string& id) const {

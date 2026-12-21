@@ -10,6 +10,7 @@
 #include "fa/core/fs.h"
 #include "fa/physics/physics.h"
 #include "fa/runtime/engine.h"
+#include "fa/runtime/internal/engine_impl.h"
 #include "fa/runtime/level_geometry_system.h"
 #include "fa/scene/components.h"
 #include "fa/scene/level_doc.h"
@@ -152,7 +153,10 @@ TEST_CASE("level geometry: an entity gets one child per column with a picture, a
     REQUIRE_MESSAGE(bake.ok(), (bake.ok() ? std::string() : bake.error().to_string()));
     REQUIRE(bake.value().size() == 1);
     CHECK(bake.value()[0].walkableCells > 100);
-    CHECK(bake.value()[0].regions == 1);
+    // the top of the tower is a region of its own; the two floors are one: a path crosses the border of the columns
+    auto path = s.physics.nav_find_path(s.world, {4, 0, 4}, {28, 0, 4});
+    REQUIRE(path.ok());
+    CHECK(path.value().found);
 }
 
 TEST_CASE("level geometry: collision none and occluders off leave the columns with a picture only") {
@@ -193,7 +197,8 @@ TEST_CASE("level geometry: collision none and occluders off leave the columns wi
     CHECK(s.world.meshes().find(occ) == nullptr);
 }
 
-TEST_CASE("level geometry: an edit rebuilds only the columns it touches, and the others keep their mesh id and version") {
+TEST_CASE(
+    "level geometry: an edit rebuilds only the columns it touches, and the others keep their mesh id and version") {
     Sim s;
     LevelDoc d = two_floors();
     s.make(d);
@@ -262,7 +267,8 @@ TEST_CASE("level geometry: a column the document loses goes away and its meshes 
     CHECK(s.ground_y(8.0f, 24.0f) == doctest::Approx(0.0f).epsilon(0.02));
 }
 
-TEST_CASE("level geometry: disabling, removing the component or destroying the entity frees the columns and their meshes") {
+TEST_CASE(
+    "level geometry: disabling, removing the component or destroying the entity frees the columns and their meshes") {
     Sim s;
     s.make(two_floors(), true);
     s.settle();
@@ -297,7 +303,8 @@ TEST_CASE("level geometry: disabling, removing the component or destroying the e
     CHECK(s.cache.find(s.owner) == nullptr);
 }
 
-TEST_CASE("level geometry: a document that cannot be read keeps the level as it was and reports once, and an edit fixes it") {
+TEST_CASE(
+    "level geometry: a document that cannot be read keeps the level as it was and reports once, and an edit fixes it") {
     Sim s;
     LevelDoc d = two_floors();
     s.make(d);

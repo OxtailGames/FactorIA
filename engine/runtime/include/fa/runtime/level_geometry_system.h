@@ -60,23 +60,23 @@ public:
     // What the cache keeps for one LevelGeometry.
     struct State {
         Entity owner = kNullEntity;
-        std::string document;         // the path the level below was read from
-        std::string stamp;            // its size and time when it was read
+        std::string document;  // the path the level below was read from
+        std::string stamp;     // its size and time when it was read
         std::uint64_t ownerRevision = 0, lastPoll = 0;
         bool hasDoc = false;
-        LevelDoc doc;                 // the last good document
-        std::vector<LevelCell> cells;  // level_cells_of(doc)
-        std::vector<Cell> built;      // sorted row by row
+        LevelDoc doc;                         // the last good document
+        std::vector<LevelCell> cells;         // level_cells_of(doc)
+        std::vector<Cell> built;              // sorted row by row
         std::vector<LevelCellCoord> pending;  // columns to build, sorted row by row
         std::vector<LevelCellCoord> failed;   // columns whose last build failed: tried again at the next edit
-        bool builtOnce = false;       // the first build of the level is done (from then on the budget counts)
-        int builtCollision = -1;      // what the columns were built with (a change rebuilds them all)
+        bool builtOnce = false;               // the first build of the level is done (from then on the budget counts)
+        int builtCollision = -1;              // what the columns were built with (a change rebuilds them all)
         bool builtOccluders = false;
-        std::string appliedKey;       // what the entities were last set to (collision, occluders, shadows)
+        std::string appliedKey;  // what the entities were last set to (collision, occluders, shadows)
         // What a test or a tool can read:
-        std::string error;  // why the last read or build failed ("" = it did not)
-        int reloads = 0;    // documents read that differed from the last one
-        int cellBuilds = 0; // times level_build_cell ran
+        std::string error;   // why the last read or build failed ("" = it did not)
+        int reloads = 0;     // documents read that differed from the last one
+        int cellBuilds = 0;  // times level_build_cell ran
         std::size_t pendingCells() const { return pending.size(); }
     };
 

@@ -114,7 +114,8 @@ struct LevelGeometrySystem {
 
     // ---- the entities of one column, from what the component says
     static std::string settings_key(const LevelGeometry& lg, bool physics) {
-        return std::format("{}|{}|{}|{}", int(lg.collision), lg.occluders ? 1 : 0, lg.castShadows ? 1 : 0, physics ? 1 : 0);
+        return std::format("{}|{}|{}|{}", int(lg.collision), lg.occluders ? 1 : 0, lg.castShadows ? 1 : 0,
+                           physics ? 1 : 0);
     }
 
     static void drop_occluder(World& world, Cache& cache, Cell& c) {
@@ -265,9 +266,14 @@ struct LevelGeometrySystem {
             set_error(st, std::format("{}: {}", lg.document, cells.error().to_string()));
             return;
         }
-        const bool settingsChanged = st.hasDoc && (st.builtCollision != int(lg.collision) || st.builtOccluders != lg.occluders);
+        const bool settingsChanged =
+            st.hasDoc && (st.builtCollision != int(lg.collision) || st.builtOccluders != lg.occluders);
         if (st.hasDoc && *loaded == st.doc && !settingsChanged) {
-            set_error(st, {});
+            // the same document: nothing to rebuild, but a column that failed is tried again (the scene's budget may have room now)
+            for (const LevelCellCoord& c : st.failed) sorted_insert(st.pending, c);
+            if (!st.failed.empty()) st.error.clear();  // the next failure of a column is reported again
+            st.failed.clear();
+            if (st.pending.empty()) set_error(st, {});
             return;
         }
         std::vector<LevelCellCoord> dirty;

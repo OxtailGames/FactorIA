@@ -46,9 +46,12 @@ ModelMesh clip_box(Vec3 lo, Vec3 hi, std::uint32_t part) {
         Vec3 n;
     };
     const Face faces[6] = {
-        {{{{1, 0, 0}, {1, 1, 0}, {1, 1, 1}, {1, 0, 1}}}, {1, 0, 0}},   {{{{0, 0, 0}, {0, 0, 1}, {0, 1, 1}, {0, 1, 0}}}, {-1, 0, 0}},
-        {{{{0, 1, 0}, {0, 1, 1}, {1, 1, 1}, {1, 1, 0}}}, {0, 1, 0}},   {{{{0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 0, 1}}}, {0, -1, 0}},
-        {{{{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}}}, {0, 0, 1}},   {{{{0, 0, 0}, {0, 1, 0}, {1, 1, 0}, {1, 0, 0}}}, {0, 0, -1}},
+        {{{{1, 0, 0}, {1, 1, 0}, {1, 1, 1}, {1, 0, 1}}}, {1, 0, 0}},
+        {{{{0, 0, 0}, {0, 0, 1}, {0, 1, 1}, {0, 1, 0}}}, {-1, 0, 0}},
+        {{{{0, 1, 0}, {0, 1, 1}, {1, 1, 1}, {1, 1, 0}}}, {0, 1, 0}},
+        {{{{0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 0, 1}}}, {0, -1, 0}},
+        {{{{0, 0, 1}, {1, 0, 1}, {1, 1, 1}, {0, 1, 1}}}, {0, 0, 1}},
+        {{{{0, 0, 0}, {0, 1, 0}, {1, 1, 0}, {1, 0, 0}}}, {0, 0, -1}},
     };
     for (const Face& f : faces) {
         std::array<Vec3, 4> p;
@@ -200,11 +203,12 @@ Result<std::vector<LevelCell>> level_cells_of(const LevelDoc& doc) {
     const LevelCellRange all = level_cell_range(doc);
     if (all.empty) return out;
     if (all.count() > kLevelMaxCells)
-        return make_error(std::format("the level covers {} x {} columns of {} m, more than the {} a level may have",
-                                      std::int64_t(all.x1) - all.x0 + 1, std::int64_t(all.z1) - all.z0 + 1,
-                                      doc.cellSize, kLevelMaxCells),
-                          "Make \"cellSize\" larger, bring the brushes closer together, or split the level into several "
-                          "documents, each on its own LevelGeometry entity.");
+        return make_error(
+            std::format("the level covers {} x {} columns of {} m, more than the {} a level may have",
+                        std::int64_t(all.x1) - all.x0 + 1, std::int64_t(all.z1) - all.z0 + 1, doc.cellSize,
+                        kLevelMaxCells),
+            "Make \"cellSize\" larger, bring the brushes closer together, or split the level into several "
+            "documents, each on its own LevelGeometry entity.");
     const std::int64_t width = std::int64_t(all.x1) - all.x0 + 1;
     // The size of the lists first (a brush as wide as the level is in every column): the memory is checked before it is allocated.
     std::vector<LevelCellRange> build(doc.brushes.size());
@@ -215,10 +219,12 @@ Result<std::vector<LevelCell>> level_cells_of(const LevelDoc& doc) {
         refs += std::uint64_t(build[i].count());
         if (refs > kLevelMaxCellBrushRefs)
             return make_error(
-                std::format("/brushes/{}: the brushes of the level overlap {} (brush, column) pairs up to this one, more than "
-                            "the {} the builder keeps",
-                            i, refs, kLevelMaxCellBrushRefs),
-                "Make \"cellSize\" larger so that fewer columns hold each brush, or split the level into several documents.");
+                std::format(
+                    "/brushes/{}: the brushes of the level overlap {} (brush, column) pairs up to this one, more than "
+                    "the {} the builder keeps",
+                    i, refs, kLevelMaxCellBrushRefs),
+                "Make \"cellSize\" larger so that fewer columns hold each brush, or split the level into several "
+                "documents.");
     }
     std::vector<LevelCell> grid(std::size_t(all.count()));
     std::vector<char> listed(grid.size(), 0);
@@ -236,7 +242,8 @@ Result<std::vector<LevelCell>> level_cells_of(const LevelDoc& doc) {
     }
     for (std::size_t k = 0; k < grid.size(); ++k) {
         if (!listed[k]) continue;
-        grid[k].coord = {std::int32_t(all.x0 + std::int64_t(k) % width), std::int32_t(all.z0 + std::int64_t(k) / width)};
+        grid[k].coord = {std::int32_t(all.x0 + std::int64_t(k) % width),
+                         std::int32_t(all.z0 + std::int64_t(k) / width)};
         out.push_back(std::move(grid[k]));
     }
     return out;  // row by row already
@@ -255,9 +262,10 @@ Result<LevelCellMesh> level_build_cell(const LevelDoc& doc, const LevelCell& cel
     float yMin = std::numeric_limits<float>::max(), yMax = std::numeric_limits<float>::lowest();
     for (std::uint32_t index : cell.brushes) {
         if (index >= doc.brushes.size())
-            return make_error(std::format("level column ({}, {}): the brush list names /brushes/{} but the document has {}",
-                                          cell.coord.x, cell.coord.z, index, doc.brushes.size()),
-                              "Build the column from level_cells_of of the same document.");
+            return make_error(
+                std::format("level column ({}, {}): the brush list names /brushes/{} but the document has {}",
+                            cell.coord.x, cell.coord.z, index, doc.brushes.size()),
+                "Build the column from level_cells_of of the same document.");
         auto mesh = brush_mesh(doc, index);
         if (!mesh.ok()) return cell_error(cell.coord, doc.cellSize, mesh.error());
         const LevelBounds b = level_brush_bounds(doc.brushes[index]);
@@ -289,15 +297,17 @@ Result<LevelCellMesh> level_build_cell(const LevelDoc& doc, const LevelCell& cel
     ModelMesh mesh = take_triangles(cut.value(), keep);
 
     // 3. world texture coordinates, then the triangles by slot
-    if (auto uv = level_world_uv(mesh, doc.materials); !uv.ok()) return cell_error(cell.coord, doc.cellSize, uv.error());
+    if (auto uv = level_world_uv(mesh, doc.materials); !uv.ok())
+        return cell_error(cell.coord, doc.cellSize, uv.error());
     const std::size_t nSlots = doc.materials.size();
     std::vector<std::vector<std::uint32_t>> bySlot(nSlots);
     for (std::size_t t = 0; t < mesh.triangle_count(); ++t) {
         const std::uint32_t part = mesh.triParts[t];
         if (part >= nSlots)
-            return cell_error(cell.coord, doc.cellSize,
-                              make_error(std::format("a triangle has the material slot {} but the document has {}", part, nSlots),
-                                         "This is a bug of the brush kernel: report it."));
+            return cell_error(
+                cell.coord, doc.cellSize,
+                make_error(std::format("a triangle has the material slot {} but the document has {}", part, nSlots),
+                           "This is a bug of the brush kernel: report it."));
         bySlot[part].push_back(std::uint32_t(t));
     }
     std::vector<std::uint32_t> sorted;

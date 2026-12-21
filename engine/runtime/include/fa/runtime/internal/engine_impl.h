@@ -238,7 +238,7 @@ struct Engine::Impl {
         buoyancy;        // floats the Buoyancy bodies and owns the WaterCache of water.sample (fa/runtime/buoyancy.h)
     CrowdSystem crowds;  // moves the agents of every Crowd (fa/runtime/crowd.h)
     LevelGeometryCache levelGeometry;  // the live columns of LevelGeometry (fa/runtime/level_geometry_system.h)
-    SplineMeshCache splineMeshes;  // the live meshes of SplineMesh (fa/runtime/spline_mesh_system.h)
+    SplineMeshCache splineMeshes;      // the live meshes of SplineMesh (fa/runtime/spline_mesh_system.h)
     CameraSet
         cpuCameras;  // the cameras when there is no renderer: refreshed where Renderer::update would (render()), answers like it
     TextMeasurer

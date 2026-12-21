@@ -346,7 +346,8 @@ TEST_CASE("mesh store: the limit of live meshes is a teaching error") {
     CHECK(has(over.error().hint, "mesh.destroy"));
 }
 
-TEST_CASE("mesh store: the vertices and indices of all the live meshes are a budget, kept exact by create, update and destroy") {
+TEST_CASE("mesh store: the vertices and indices of all the live meshes are a budget, kept exact by create, update and "
+          "destroy") {
     MeshStore store;
     store.set_budget(20, 36);  // quad() has 4 vertices and 6 indices
     std::vector<std::string> ids;
