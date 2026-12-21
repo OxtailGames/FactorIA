@@ -405,3 +405,60 @@ TEST_CASE("level.restore: a hand-written file comes back byte for byte; doc, tex
     f.undo(del.result["restore"]);
     CHECK(f.p.text(kDoc) == handwritten);
 }
+
+TEST_CASE("level.info pages and filters the brushes; level.set_material takes a group") {
+    Fixture f;
+    make_level(f);
+    f.ok("level.group", args(Json::object({{"group", "rooms"}, {"ids", {"b2"}}})));
+    f.ok("level.array", args(Json::object({{"ids", {"b1"}}, {"count", 5}, {"translate", {0, 0, 20}}})));  // 7 brushes
+    auto page = f.ok("level.info", args(Json::object({{"offset", 1}, {"limit", 2}})));
+    CHECK(page.result["brushes"].size() == 2);
+    CHECK(page.result["brushes"][0]["id"] == "b2");
+    CHECK(page.result["brushesMatching"] == 7);
+    CHECK(page.result["nextOffset"] == 3);
+    CHECK(page.result["counts"]["brushes"] == 7);
+    auto last = f.ok("level.info", args(Json::object({{"offset", 6}, {"limit", 2}})));
+    CHECK(last.result["brushes"].size() == 1);
+    CHECK_FALSE(last.result.contains("nextOffset"));
+    auto grouped = f.ok("level.info", args(Json::object({{"group", "rooms"}})));
+    CHECK(grouped.result["brushes"].size() == 1);
+    CHECK(grouped.result["brushesMatching"] == 1);
+    CHECK(grouped.result["counts"]["brushes"] == 7);
+    CHECK(f.err("level.info", args(Json::object({{"group", "nope"}}))).find("nope") != std::string::npos);
+
+    f.ok("level.set_materials", args(Json::object({{"materials", {{"brick", {{"color", "#a0522d"}}}}}})));
+    auto painted = f.ok("level.set_material", args(Json::object({{"group", "rooms"}, {"slot", "brick"}})));
+    CHECK(painted.result["painted"].size() == 1);
+    LevelDoc doc = f.load(kDoc);
+    CHECK(doc.brushes[1].material == "brick");
+    CHECK(doc.brushes[0].material == "default");
+}
+
+TEST_CASE("level.restore: a big document comes back from a patch, and a byte order mark is kept") {
+    Fixture f;
+    make_level(f);
+    f.ok("level.array", args(Json::object({{"ids", {"b1"}}, {"count", 80}, {"translate", {0, 0, 20}}})));
+    const std::string before = f.p.text(kDoc);
+    auto moved = f.ok("level.move", args(Json::object({{"ids", {"b2"}}, {"translate", {0, 3, 0}}})));
+    CHECK(f.p.text(kDoc) != before);
+    REQUIRE(moved.result["restore"].is_object());
+    CHECK(moved.result["restore"]["args"].contains("patch"));
+    CHECK(moved.result["restore"].dump().size() < before.size() / 2);
+    f.undo(moved.result["restore"]);
+    CHECK(f.p.text(kDoc) == before);
+    // a patch for a file that is not as the command left it is refused and changes nothing
+    f.ok("level.move", args(Json::object({{"ids", {"b1"}}, {"translate", {1, 0, 0}}})));
+    const std::string other = f.p.text(kDoc);
+    const std::string refused = f.err("level.restore", moved.result["restore"]["args"]);
+    CHECK_FALSE(refused.empty());
+    CHECK(f.p.text(kDoc) == other);
+
+    // a file with a byte order mark comes back with it
+    const std::string handwritten =
+        std::string("\xEF\xBB\xBF") +
+        R"({"format": "factoria.level/1",   "brushes": [ {"id":"a", "kind":"box", "size":[2,2,2]} ]})";
+    f.p.write(kDoc, handwritten);
+    auto r = f.ok("level.add_brush", args(Json::object({{"id", "b"}})));
+    f.undo(r.result["restore"]);
+    CHECK(f.p.text(kDoc) == handwritten);
+}

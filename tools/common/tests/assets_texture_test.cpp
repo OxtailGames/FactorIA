@@ -511,10 +511,10 @@ namespace {
 // Writes `args` as a 96 x 96 tileable picture and checks that the edges meet like any two neighbouring lines.
 // `slack` is how many times the steps inside the picture a step across the seam may be: a hex row that runs along the zigzag
 // of the joints steps a lot more than the rows in the middle of the hexagons, on both sides of the seam alike.
-void check_tiles_seamlessly(AssetsProject& p, Json args, double slack = 2.0) {
+void check_tiles_seamlessly(AssetsProject& p, Json args, double slack = 2.0, int w = 96, int h = 96) {
     args["path"] = "assets/v.png";
-    args["width"] = 96;
-    args["height"] = 96;
+    args["width"] = w;
+    args["height"] = h;
     args["tileable"] = true;
     args["overwrite"] = true;
     p.ok("assets.generate_texture", args);
@@ -527,8 +527,8 @@ void check_tiles_seamlessly(AssetsProject& p, Json args, double slack = 2.0) {
     }
     inside /= n;
     insideY /= n;
-    CHECK(line_diff(img, 95, 0, 0, 0, true) <= inside * slack + 4.0);
-    CHECK(line_diff(img, 0, 95, 0, 0, false) <= insideY * slack + 4.0);
+    CHECK(line_diff(img, w - 1, 0, 0, 0, true) <= inside * slack + 4.0);
+    CHECK(line_diff(img, 0, h - 1, 0, 0, false) <= insideY * slack + 4.0);
 }
 
 }  // namespace
@@ -568,6 +568,52 @@ TEST_CASE("assets.generate_texture: the level presets tile in every variant and 
     b["courses"] = 5;  // odd: rounded up to even so the bond repeats
     b["jointWidth"] = 0.2;
     check_tiles_seamlessly(p, b);
+}
+
+TEST_CASE("assets.generate_texture: the level presets tile in a picture that is not square") {
+    AssetsProject p;
+    struct Variant {
+        const char* preset;
+        const char* key;
+        const char* value;
+        double slack;
+    };
+    const Variant variants[] = {{"brick", "bond", "running", 2.0},   {"brick", "bond", "flemish", 2.0},
+                                {"tiles", "pattern", "hex", 4.0},    {"tiles", "pattern", "herringbone", 2.0},
+                                {"metal", "finish", "tread", 2.0},   {"metal", "finish", "plates", 2.0},
+                                {"concrete", "panels", nullptr, 2.0}};
+    for (const Variant& v : variants)
+        for (const bool wide : {true, false}) {
+            const std::string label = std::string(v.preset) + " " + v.key + (wide ? " 128 x 64" : " 64 x 128");
+            INFO(label);
+            Json a = texture_args("assets/v.png", v.preset);
+            if (v.value)
+                a[v.key] = v.value;
+            else
+                a[v.key] = 2;
+            check_tiles_seamlessly(p, a, v.slack, wide ? 128 : 64, wide ? 64 : 128);
+        }
+}
+
+TEST_CASE("assets.generate_texture: jointWidth where there is no joint is ignored with a warning") {
+    AssetsProject p;
+    auto warns = [&](Json a) {
+        a["path"] = "assets/j.png";
+        a["width"] = 32;
+        a["height"] = 32;
+        a["overwrite"] = true;
+        const Json r = p.ok("assets.generate_texture", a);
+        for (const Json& w : r.value("warnings", Json::array()))
+            if (w.get<std::string>().find("jointWidth") != std::string::npos) return true;
+        return false;
+    };
+    CHECK(warns({{"preset", "concrete"}, {"jointWidth", 0.1}}));                       // no panels: no seams
+    CHECK_FALSE(warns({{"preset", "concrete"}, {"jointWidth", 0.1}, {"panels", 2}}));  // seams
+    CHECK(warns({{"preset", "metal"}, {"finish", "brushed"}, {"jointWidth", 0.1}}));
+    CHECK(warns({{"preset", "metal"}, {"finish", "tread"}, {"jointWidth", 0.1}}));
+    CHECK_FALSE(warns({{"preset", "metal"}, {"finish", "plates"}, {"jointWidth", 0.1}}));
+    CHECK_FALSE(warns({{"preset", "brick"}, {"jointWidth", 0.1}}));
+    CHECK_FALSE(warns({{"preset", "cobble"}, {"jointWidth", 0.1}}));
 }
 
 TEST_CASE("assets.generate_texture: the level presets have relief, a joint and their own look") {

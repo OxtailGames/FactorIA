@@ -687,3 +687,65 @@ TEST_CASE("level geometry: the columns built per fixed step do not depend on how
     CHECK(none.front() == 4);  // the first step builds the budget (2 of the 6) and no more
     CHECK(none.back() == 0);
 }
+
+TEST_CASE("level geometry: the seam between two columns is solid, also exactly at the edge, and a wall that ends there "
+          "keeps its end") {
+    Sim s;
+    LevelDoc d = make_level_doc();
+    d.brushes.push_back(box("floorA", {8, -0.25f, 8}, {16, 0.5f, 16}));
+    d.brushes.push_back(box("floorB", {24, -0.25f, 8}, {16, 0.5f, 16}));
+    d.brushes.push_back(box("wall", {8, 1.5f, 4}, {16, 3, 1}));  // x 0..16: it ends exactly where column 0 does
+    s.make(d);
+    s.settle();
+    REQUIRE(s.state().built.size() == 2);
+    for (float x : {15.99f, 16.0f, 16.005f, 16.01f}) {
+        INFO("x = " << x);
+        CHECK(s.ground_y(x) == doctest::Approx(0.0f).epsilon(0.02));  // z = 8: past the wall
+    }
+    CHECK(s.ground_y(15.995f, 4.0f) == doctest::Approx(3.0f).epsilon(0.02));  // on the wall's top
+    CHECK(s.ground_y(16.005f, 4.0f) == doctest::Approx(0.0f).epsilon(0.02));  // past its end: the floor
+    // the end face of the wall is there: a ray along x from the right meets it at x = 16
+    const auto hit = s.physics.raycast3d(s.world, {20.0f, 1.5f, 4.0f}, {-1, 0, 0}, 100.0f);
+    REQUIRE(hit);
+    CHECK(hit->point.x == doctest::Approx(16.0f).epsilon(0.01));
+}
+
+TEST_CASE("level geometry: a first build bigger than its budget takes several calls and the floors appear together") {
+    Sim s;
+    LevelDoc d = make_level_doc();
+    for (int i = 0; i < 6; ++i) {
+        const std::string id = "floor" + std::to_string(i);
+        d.brushes.push_back(box(id.c_str(), {8.0f + 16.0f * float(i), -0.25f, 8}, {16, 0.5f, 16}));
+    }
+    s.cache.firstBuildBudget = 4;
+    s.make(d);
+    s.settle();
+    CHECK(s.state().built.size() == 4);
+    CHECK(s.state().pendingCells() == 2);
+    CHECK_FALSE(s.state().builtOnce);
+    CHECK(s.ground_y(4.0f) == -1000.0f);  // no collider yet: they appear with the last column
+    s.settle();
+    CHECK(s.state().built.size() == 6);
+    CHECK(s.state().builtOnce);
+    for (int i = 0; i < 6; ++i) CHECK(s.ground_y(4.0f + 16.0f * float(i)) == doctest::Approx(0.0f).epsilon(0.02));
+}
+
+TEST_CASE("level geometry: a new cellSize replaces every column at once, none of the old grid stays") {
+    Sim s;
+    LevelDoc d = make_level_doc();
+    for (int i = 0; i < 4; ++i) {
+        const std::string id = "floor" + std::to_string(i);
+        d.brushes.push_back(box(id.c_str(), {8.0f + 16.0f * float(i), -0.25f, 8}, {16, 0.5f, 16}));
+    }
+    s.make(d);
+    s.settle();
+    REQUIRE(s.state().built.size() == 4);
+    s.cache.cellBudget = 1;
+    d.cellSize = 32.0f;
+    s.edit(d);
+    CHECK(s.state().pendingCells() == 0);  // not one column a call: the level is built whole
+    CHECK(s.state().built.size() == 2);
+    CHECK(s.state().error.empty());
+    CHECK(s.ground_y(4.0f) == doctest::Approx(0.0f).epsilon(0.02));
+    CHECK(s.ground_y(60.0f) == doctest::Approx(0.0f).epsilon(0.02));
+}

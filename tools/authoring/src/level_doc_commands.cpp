@@ -8,10 +8,12 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <map>
 #include <set>
 
 #include "authoring_internal.h"
 #include "fa/core/fs.h"
+#include "fa/core/hash.h"
 #include "fa/core/strings.h"
 #include "fa/scene/level_doc.h"
 #include "fa/scene/level_ops.h"
@@ -24,7 +26,11 @@ constexpr const char* kSuffix = ".level.json";
 constexpr const char* kExample = "assets/levels/hall.level.json";
 // A file that is replaced is kept as raw text in the restore up to this size.
 constexpr std::size_t kRestoreTextMax = std::size_t{8} << 20;
-constexpr std::size_t kInfoBrushesMax = 200;  // brushes listed by level.info
+constexpr std::size_t kInfoBrushesDefault = 200;  // brushes listed by level.info when `limit` is not given
+constexpr std::size_t kInfoBrushesMax = 1000;  // the most one level.info call lists (`offset` pages through the rest)
+// A document with more brushes than this is restored by a patch (the brushes that differ, the order of the ids and the rest of the
+// document) instead of by the whole document: an edit of a big level would otherwise carry ~200 bytes per brush in its result.
+constexpr std::size_t kRestorePatchMinBrushes = 64;
 
 Json parse_schema(const std::string& text) {
     auto r = parse_json(text, "command schema");
@@ -207,17 +213,49 @@ std::string canonical_text(const LevelDoc& doc) { return level_doc_to_json(doc).
 
 Json restore_call(Json args) { return Json::object({{"command", "level.restore"}, {"args", std::move(args)}}); }
 
-// The restore call of a command that replaces the file `path`: null document when it does not exist (restore deletes the new file),
-// its document when the file is in canonical form, otherwise its raw text (a hand-written file comes back byte for byte). Null with
-// `restoreSkipped` in `out` when that text is over kRestoreTextMax.
-Json restore_of_file(const std::string& path, Json& out) {
+// The restore of a big document as a patch: what `old` has that `next` (the document the command is about to write) does not have
+// the same, in order. {base: the document without its brushes, order: the brush ids of `old`, brushes: the brushes of `old` that
+// `next` lacks or has changed, expect: the hash of the text `next` is written as}. Null when it is not smaller than the document.
+Json restore_patch_of(const LevelDoc& old, const LevelDoc& next) {
+    Json oldJson = level_doc_to_json(old);
+    const Json nextJson = level_doc_to_json(next);
+    std::map<std::string, const Json*> nextById;
+    for (const Json& b : nextJson["brushes"]) nextById[b.value("id", std::string())] = &b;
+    Json order = Json::array(), changed = Json::array();
+    for (const Json& b : oldJson["brushes"]) {
+        const std::string id = b.value("id", std::string());
+        order.push_back(id);
+        auto it = nextById.find(id);
+        if (it == nextById.end() || !(*it->second == b)) changed.push_back(b);
+    }
+    Json base = oldJson;
+    base.erase("brushes");
+    Json patch = Json::object({{"base", std::move(base)},
+                               {"order", std::move(order)},
+                               {"brushes", std::move(changed)},
+                               {"expect", sha256_hex(canonical_text(next))}});
+    return patch.dump().size() < oldJson.dump().size() ? patch : Json(nullptr);
+}
+
+// The restore call of a command that replaces the file `path` (with `next` when the caller knows the document it writes): null
+// document when it does not exist (restore deletes the new file), its document when the file is in canonical form (a patch when
+// it is big), otherwise its raw text (a hand-written file comes back byte for byte). Null with `restoreSkipped` in `out` when
+// that text is over kRestoreTextMax.
+Json restore_of_file(const std::string& path, Json& out, const LevelDoc* next = nullptr) {
     if (!fs::exists(path)) return restore_call(Json::object({{"path", path}, {"doc", nullptr}}));
-    auto text = fs::read_text(path);
-    if (!text.ok()) throw CommandError("failed", path + ": " + text.error().message, text.error().hint);
-    if (auto j = parse_json(*text, path); j.ok())
-        if (auto d = parse_level_doc(j.value(), path); d.ok() && canonical_text(*d) == *text)
+    // The bytes, not read_text: it drops a UTF-8 byte order mark, and the file must come back with it.
+    auto bytes = fs::read_bytes(path);
+    if (!bytes.ok()) throw CommandError("failed", path + ": " + bytes.error().message, bytes.error().hint);
+    const std::string text(bytes->begin(), bytes->end());
+    if (auto j = parse_json(text, path); j.ok())
+        if (auto d = parse_level_doc(j.value(), path); d.ok() && canonical_text(*d) == text) {
+            if (next && d->brushes.size() > kRestorePatchMinBrushes) {
+                Json patch = restore_patch_of(*d, *next);
+                if (!patch.is_null()) return restore_call(Json::object({{"path", path}, {"patch", std::move(patch)}}));
+            }
             return restore_call(Json::object({{"path", path}, {"doc", level_doc_to_json(*d)}}));
-    if (text->size() <= kRestoreTextMax) return restore_call(Json::object({{"path", path}, {"text", *text}}));
+        }
+    if (text.size() <= kRestoreTextMax) return restore_call(Json::object({{"path", path}, {"text", text}}));
     out["restoreSkipped"] = "The old file is not in canonical form and is over " + std::to_string(kRestoreTextMax) +
                             " bytes, so its text is not kept in the restore.";
     return nullptr;
@@ -270,7 +308,7 @@ Json finish_edit(Edit& e, Json extra = Json::object()) {
     Json out = Json::object({{"path", e.path}, {"changed", changed}, {"written", write}, {"dryRun", e.dryRun}});
     out["restore"] = nullptr;
     if (write) {
-        out["restore"] = restore_of_file(e.path, out);
+        out["restore"] = restore_of_file(e.path, out, &e.work);
         save_doc(e.path, e.work);
     }
     for (auto it = extra.begin(); it != extra.end(); ++it) out[it.key()] = it.value();
@@ -399,13 +437,25 @@ Json cmd_create(const Json& a) {
 Json cmd_info(const Json& a) {
     const std::string path = doc_path(a, "level.info", true);
     const LevelDoc doc = load_doc(path);
-    std::size_t adds = 0;
+    const std::size_t offset = std::size_t(int_arg(a, "offset", 0, kLevelMaxBrushes, 0));
+    const std::size_t limit = std::size_t(int_arg(a, "limit", 1, int(kInfoBrushesMax), int(kInfoBrushesDefault)));
+    // `group` lists only that group's brushes (and its child groups'); the counts stay those of the whole document.
+    std::vector<bool> inListing(doc.brushes.size(), true);
+    const std::string onlyGroup = string_arg(a, "group", false);
+    if (!onlyGroup.empty()) {
+        auto picked = level_select_brushes(doc, {}, onlyGroup);
+        if (!picked.ok()) op_failed(picked.error());
+        std::fill(inListing.begin(), inListing.end(), false);
+        for (std::size_t i : *picked) inListing[i] = true;
+    }
+    std::size_t adds = 0, matching = 0;
     Json brushes = Json::array();
     LevelBounds bounds;
     bool any = false;
     std::vector<int> uses(doc.materials.size(), 0);
     std::vector<int> inGroup(doc.groups.size(), 0);
-    for (const LevelBrush& b : doc.brushes) {
+    for (std::size_t bi = 0; bi < doc.brushes.size(); ++bi) {
+        const LevelBrush& b = doc.brushes[bi];
         if (b.mode == LevelBrushMode::Add) ++adds;
         const LevelBounds bb = level_brush_bounds(b);
         if (!any) {
@@ -421,7 +471,7 @@ Json cmd_info(const Json& a) {
         for (const auto& kv : b.faceMaterials)
             if (int m = level_material_index(doc, kv.second); m >= 0) ++uses[std::size_t(m)];
         if (int g = level_group_index(doc, b.group); g >= 0) ++inGroup[std::size_t(g)];
-        if (brushes.size() < kInfoBrushesMax)
+        if (inListing[bi] && matching++ >= offset && brushes.size() < limit)
             brushes.push_back(Json::object({{"id", b.id},
                                             {"name", b.name},
                                             {"kind", level_kind_name(b.kind)},
@@ -470,7 +520,17 @@ Json cmd_info(const Json& a) {
                       {"groups", groups},
                       {"brushes", brushes},
                       {"brushesListed", brushes.size()},
-                      {"issues", Json::array()}});
+                      {"brushesMatching", matching},
+                      {"offset", offset}});
+    {
+        // The document parsed, but a hand-built or older one may still break a rule the editor and the writer check.
+        Json issues = Json::array();
+        for (const LevelIssue& issue : level_doc_issues(doc, 20))
+            issues.push_back(
+                Json::object({{"pointer", issue.pointer}, {"message", issue.message}, {"hint", issue.hint}}));
+        out["issues"] = std::move(issues);
+    }
+    if (offset + brushes.size() < matching) out["nextOffset"] = offset + brushes.size();
     if (doc.guides) {
         out["guides"] = Json::object({{"jumpHeight", q4(doc.guides->jumpHeight)}, {"reach", q4(doc.guides->reach)}});
         if (doc.guides->height) out["guides"]["height"] = q4(*doc.guides->height);
@@ -576,7 +636,6 @@ Json cmd_group(const Json& a) {
 
 Json cmd_set_material(const Json& a) {
     Edit e = begin_edit(a, "level.set_material");
-    if (!present(a, "ids")) bad("/ids", "is missing.", "Pass the ids of the brushes to paint; level.info lists them.");
     const std::vector<std::size_t> picked = select_arg(a, e.doc);
     if (!a.contains("slot") || !a["slot"].is_string())
         bad("/slot", "is missing.",
@@ -729,14 +788,66 @@ Json cmd_array(const Json& a) {
     return finish_edit(e, Json::object({{"brushes", brush_ids(e.work, *result)}, {"count", result->size()}}));
 }
 
+// The document a `patch` of restore_patch_of makes when applied to the file as the edit left it.
+LevelDoc apply_restore_patch(const std::string& path, const Json& patch) {
+    if (!patch.is_object() || !patch.contains("base") || !patch["base"].is_object() || !patch.contains("order") ||
+        !patch["order"].is_array() || !patch.contains("brushes") || !patch["brushes"].is_array())
+        bad("/patch", "must be {base, order, brushes, expect}, as the `restore` of a level command gives it.",
+            "Pass the `restore` result of a level command as it is.");
+    if (patch["order"].size() > std::size_t(kLevelMaxBrushes) ||
+        patch["brushes"].size() > std::size_t(kLevelMaxBrushes))
+        bad("/patch", "lists more brushes than a level holds.",
+            "Pass the `restore` result of a level command as it is.");
+    const LevelDoc current = load_doc(path);
+    if (patch.contains("expect") &&
+        (!patch["expect"].is_string() || patch["expect"].get<std::string>() != sha256_hex(canonical_text(current))))
+        throw CommandError("failed", path + ": the file is not as the edit left it, so its patch does not fit.",
+                           "Something changed the level after that edit: undo the later changes first, or put the "
+                           "document back with level.restore {doc} or {text}.");
+    const Json currentJson = level_doc_to_json(current);
+    std::map<std::string, const Json*> byId;
+    for (const Json& b : currentJson["brushes"]) byId[b.value("id", std::string())] = &b;
+    std::map<std::string, const Json*> stored;
+    for (std::size_t i = 0; i < patch["brushes"].size(); ++i) {
+        const Json& b = patch["brushes"][i];
+        if (!b.is_object() || !b.contains("id") || !b["id"].is_string())
+            bad("/patch/brushes/" + std::to_string(i), "must be a brush with an id.",
+                "Pass the `restore` result of a level command as it is.");
+        stored[b["id"].get<std::string>()] = &b;
+    }
+    Json doc = patch["base"];
+    Json brushes = Json::array();
+    for (std::size_t i = 0; i < patch["order"].size(); ++i) {
+        if (!patch["order"][i].is_string())
+            bad("/patch/order/" + std::to_string(i), "must be a brush id.",
+                "Pass the `restore` result of a level command as it is.");
+        const std::string id = patch["order"][i].get<std::string>();
+        if (auto it = stored.find(id); it != stored.end()) {
+            brushes.push_back(*it->second);
+        } else if (auto cur = byId.find(id); cur != byId.end()) {
+            brushes.push_back(*cur->second);
+        } else {
+            throw CommandError("failed", path + ": the brush '" + id + "' of the patch is not in the file.",
+                               "Something changed the level after that edit: put the document back with level.restore "
+                               "{doc} or {text}.");
+        }
+    }
+    doc["brushes"] = std::move(brushes);
+    auto parsed = parse_level_doc(doc, path);
+    if (!parsed.ok()) throw CommandError("invalid_argument", parsed.error().message, parsed.error().hint);
+    return std::move(*parsed);
+}
+
 Json cmd_restore(const Json& a) {
     const std::string path = doc_path(a, "level.restore", false);
     const bool dryRun = flag(a, "dryRun");
-    const bool hasDoc = a.contains("doc"), hasText = present(a, "text");
-    if (hasDoc == hasText)
-        bad(hasDoc ? "/text" : "/doc", hasDoc ? "cannot be given together with doc." : "is missing.",
-            "Pass exactly one of `doc` (the document to write; null deletes the file) or `text` (the raw text of the "
-            "file).");
+    const bool hasDoc = a.contains("doc"), hasText = present(a, "text"), hasPatch = present(a, "patch");
+    const int given = int(hasDoc) + int(hasText) + int(hasPatch);
+    if (given != 1)
+        bad(given == 0 ? "/doc" : (hasText ? "/text" : "/patch"),
+            given == 0 ? "nothing to restore." : "doc, text and patch cannot be given together.",
+            "Pass exactly one of `doc` (the document to write; null deletes the file), `text` (the raw text of the "
+            "file) or `patch` (what a level command of a big level returns in `restore`).");
     Json out = Json::object({{"path", path}, {"changed", true}, {"written", !dryRun}, {"dryRun", dryRun}});
     out["restore"] = nullptr;
     if (hasText && !a["text"].is_string())
@@ -747,12 +858,14 @@ Json cmd_restore(const Json& a) {
         if (!parsed.ok()) throw CommandError("invalid_argument", parsed.error().message, parsed.error().hint);
         doc = std::move(*parsed);
     }
+    if (hasPatch) doc = apply_restore_patch(path, a["patch"]);
     if (dryRun) return out;
-    out["restore"] = restore_of_file(path, out);
+    const bool deletes = hasDoc && a["doc"].is_null();
+    out["restore"] = restore_of_file(path, out, hasText || deletes ? nullptr : &doc);
     if (hasText) {
         if (auto w = fs::write_text(path, a["text"].get<std::string>()); !w.ok())
             failed(path + ": " + w.error().message, w.error().hint);
-    } else if (a["doc"].is_null()) {
+    } else if (deletes) {
         if (fs::exists(path))
             delete_doc(path);
         else {
@@ -847,10 +960,17 @@ void register_level_doc_commands(Engine& engine, Engine::Impl& I) {
         "bounds: {min, max} "
         "(null for an empty level), cells: {x0, z0, x1, z1, count} (the columns that hold it), materials: [{name, "
         "index, uses}], "
-        "groups: [{id, parent, brushes}], brushes: the first 200 as {id, kind, mode, position, size, material, group}, "
-        "issues}. "
+        "groups: [{id, parent, brushes}], brushes: 200 (`limit`, at most 1000) from `offset` as {id, kind, mode, "
+        "position, size, material, group} (`group` lists only that group's brushes), brushesMatching, nextOffset (when "
+        "more follow), issues: the problems level_doc_issues finds, [] for a good document}. "
         "Example: level.info {\"path\":\"assets/levels/hall.level.json\"}",
-        schema("", "", true), true, cmd_info);
+        schema(
+            "",
+            R"("offset":{"type":"integer","minimum":0,"default":0,"description":"The first brush to list (of those that match `group`)."},)"
+            R"("limit":{"type":"integer","minimum":1,"maximum":1000,"default":200,"description":"How many brushes to list."},)"
+            R"("group":{"type":"string","description":"A group id: list only its brushes and those of its child groups."})",
+            true),
+        true, cmd_info);
     add("level.add_brush", "Add a brush to a level document.",
         "The brush fields go beside `path` (kind, mode, position, rotation, size, flip, params, corners, clips, "
         "material, faceMaterials, "
@@ -919,7 +1039,8 @@ void register_level_doc_commands(Engine& engine, Engine::Impl& I) {
             R"("ungroup":{"type":"boolean","default":false,"description":"Dissolve the group instead: its brushes and child groups move to its parent."})"),
         false, cmd_group);
     add("level.set_material", "Set the material slot of a brush or of some of its faces.",
-        "Without `faces` the slot becomes the brush's `material` and its face entries are cleared. With `faces` (face "
+        "Paints the brushes named by `ids` and/or `group`. Without `faces` the slot becomes the brush's `material` and "
+        "its face entries are cleared. With `faces` (face "
         "keys such as "
         "\"+y\" or \"side2\", or the wildcards \"side\", \"tread\", \"riser\", \"clip\") only those faces get it; an "
         "empty `slot` removes "
@@ -929,10 +1050,10 @@ void register_level_doc_commands(Engine& engine, Engine::Impl& I) {
             " Also {painted, slot}. Example: level.set_material "
             "{\"path\":\"assets/levels/hall.level.json\",\"ids\":[\"b1\"],\"faces\":[\"+y\"],\"slot\":\"grass\"}",
         schema(
-            "\"ids\",\"slot\"",
-            R"("ids":{"type":"array","items":{"type":"string"},"minItems":1,"description":"The brushes to paint."},)"
-            R"("faces":{"type":"array","items":{"type":"string"},"description":"Face keys or wildcards of the brushes (default: the whole brush)."},)"
-            R"("slot":{"type":"string","description":"The material slot to use; \"\" removes the entries of `faces`."})"),
+            "\"slot\"",
+            std::string(kSelect) + "," +
+                R"("faces":{"type":"array","items":{"type":"string"},"description":"Face keys or wildcards of the brushes (default: the whole brush)."},)"
+                R"("slot":{"type":"string","description":"The material slot to use; \"\" removes the entries of `faces`."})"),
         false, cmd_set_material);
     add("level.set_materials", "Edit the material slots of a level document.",
         "`materials` is {slot: fields}: a slot that exists is changed field by field (null puts a field back to its "
@@ -1026,18 +1147,24 @@ void register_level_doc_commands(Engine& engine, Engine::Impl& I) {
                 R"("intoGroup":{"type":"string","description":"Put the copies in this group; it is made if it does not exist."})"),
         false, cmd_array);
     add("level.restore", "Put back a level document: run the `restore` another level command returned.",
-        "Pass exactly one of `doc` (the whole document to write; null deletes the file) or `text` (the raw text of the "
+        "Pass exactly one of `doc` (the whole document to write; null deletes the file), `text` (the raw text of the "
         "file, verbatim: it "
-        "brings back a file that did not parse byte for byte). Result: {path, changed, written, dryRun, restore} where "
+        "brings back a file that did not parse byte for byte) or `patch` (the `restore` of an edit of a level of more "
+        "than 64 "
+        "brushes carries only the brushes the edit changed, in a `patch`; it fits only the file as that edit left it "
+        "and "
+        "otherwise fails and changes nothing). Result: {path, changed, written, dryRun, restore} where "
         "`restore` undoes this "
         "restore. Example: level.restore {\"path\":\"assets/levels/hall.level.json\",\"doc\":null}",
         schema(
             "",
             R"("doc":{"type":["object","null"],"description":"The whole document (a factoria.level/1 object) to write, or null to delete the file."},)"
-            R"("text":{"type":"string","description":"The raw text to write as the file, verbatim."})"),
+            R"("text":{"type":"string","description":"The raw text to write as the file, verbatim."},)"
+            R"("patch":{"type":"object","description":"What a level command returns in `restore` for a big level instead of the whole document: {base, order, brushes, expect}. It fits only the file as that command left it."})"),
         false, cmd_restore);
 
-    // Editing commands write a project file (resolve_caller_project_path checks it again at the call); a dryRun writes nothing.
+    // Editing commands declare writes_project even for a dryRun (which writes nothing): a caller that may not write the project
+    // cannot call them at all, and resolve_caller_project_path checks the path again at the call.
     declare_command_capabilities(I.commands, {{"level.create", capability_sets::writes_project()},
                                               {"level.info", capability_sets::reads()},
                                               {"level.add_brush", capability_sets::writes_project()},

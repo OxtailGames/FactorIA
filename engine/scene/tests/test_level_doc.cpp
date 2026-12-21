@@ -34,7 +34,7 @@ struct TempDir {
     }
     TempDir(const TempDir&) = delete;
     TempDir& operator=(const TempDir&) = delete;
-    std::string file(const char* name) const { return (dir / name).generic_string(); }
+    std::string file(const char* name) const { return fs::path_to_utf8(dir / name); }
 };
 
 const FieldInfo* field_of(const char* type, const std::string& name) {
@@ -229,6 +229,39 @@ TEST_CASE("level doc: texturing and kit are kept exactly as they were written") 
             return x;
         }(),
         "/kit", "must be an object");
+}
+
+TEST_CASE("level doc: $schema is kept when the document is written back") {
+    Json j = minimal();
+    j["$schema"] = "https://factoria.dev/schemas/level.schema.json";
+    auto d = parse(j);
+    REQUIRE(d.ok());
+    CHECK(d->schemaRef == "https://factoria.dev/schemas/level.schema.json");
+    CHECK(level_doc_to_json(*d)["$schema"] == j["$schema"]);
+    auto back = parse(level_doc_to_json(*d));
+    REQUIRE(back.ok());
+    CHECK(*back == *d);
+    CHECK_FALSE(level_doc_to_json(*parse(minimal())).contains("$schema"));
+    Json bad = minimal();
+    bad["$schema"] = 5;
+    expect_error(bad, "/$schema", "must be a string");
+}
+
+TEST_CASE("level doc: a duplicate brush id is found among thousands, and names the first one") {
+    LevelDoc doc = make_level_doc();
+    for (int i = 0; i < 4000; ++i) {
+        LevelBrush b;
+        b.id = "b" + std::to_string(i);
+        b.size = Vec3{1, 1, 1};
+        b.position = Vec3{float(i % 50) * 2.0f, 0.5f, float(i / 50) * 2.0f};
+        doc.brushes.push_back(b);
+    }
+    CHECK(level_doc_issues(doc).empty());
+    doc.brushes[3000].id = "b17";
+    const auto issues = level_doc_issues(doc);
+    REQUIRE(issues.size() == 1);
+    CHECK(issues[0].pointer == "/brushes/3000/id");
+    CHECK(issues[0].message.find("/brushes/17") != std::string::npos);
 }
 
 // ------------------------------------------------------------------------------------------------------------ errors --
@@ -736,7 +769,7 @@ TEST_CASE(
     "level doc: save and load write through a temporary file, in a folder with an accent, and say why they cannot") {
     TempDir tmp("fa-level-io");
     const std::filesystem::path folder = tmp.dir / std::filesystem::path(u8"niveles/sal\u00f3n");
-    const std::string path = (folder / "hall.level.json").generic_string();
+    const std::string path = fs::path_to_utf8(folder / "hall.level.json");  // UTF-8, as fa::fs wants it
     auto original = parse(full_doc());
     REQUIRE(original.ok());
     REQUIRE_MESSAGE(save_level_doc(path, *original).ok(), "save");
@@ -785,7 +818,7 @@ TEST_CASE("level schema: schemas/level.schema.json is the schema the code builds
         std::ofstream out(file, std::ios::binary);
         out << built.dump(2) << "\n";
     }
-    auto text = fs::read_text(file.generic_string());
+    auto text = fs::read_text(fs::path_to_utf8(file));
     REQUIRE(text.ok());
     auto schema = parse_json(*text, "level.schema.json");
     REQUIRE(schema.ok());

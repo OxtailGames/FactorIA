@@ -6,6 +6,8 @@
 #include <format>
 #include <limits>
 #include <set>
+#include <string_view>
+#include <unordered_map>
 
 #include "fa/core/det_math.h"
 #include "fa/core/fs.h"
@@ -569,21 +571,18 @@ void check_material(Collector& c, const LevelMaterial& m, const std::string& ptr
 }
 
 void check_brush(Collector& c, const LevelDoc& doc, std::size_t index, const std::vector<std::string>& slotNames,
-                 const std::vector<std::string>& groupIds) {
+                 const std::vector<std::string>& groupIds,
+                 const std::unordered_map<std::string_view, std::size_t>& firstOfId) {
     const LevelBrush& b = doc.brushes[index];
     const std::string ptr = "/brushes/" + std::to_string(index);
     if (!valid_name(b.id))
         c.add(ptr + "/id", std::format("'{}' is not a valid brush id", b.id),
               std::format("Use 1 to {} characters of A-Z a-z 0-9 _ - . (no spaces, no slash), like \"b12\".",
                           kLevelMaxIdLength));
-    else
-        for (std::size_t j = 0; j < index; ++j)
-            if (doc.brushes[j].id == b.id) {
-                c.add(ptr + "/id", std::format("two brushes have the id '{}' (the first is /brushes/{})", b.id, j),
-                      "Give every brush its own id: commands and errors name a brush by it. level_new_brush_id makes "
-                      "one.");
-                break;
-            }
+    else if (auto first = firstOfId.find(b.id); first != firstOfId.end() && first->second < index)
+        c.add(ptr + "/id", std::format("two brushes have the id '{}' (the first is /brushes/{})", b.id, first->second),
+              "Give every brush its own id: commands and errors name a brush by it. level_new_brush_id makes "
+              "one.");
     if (b.name.size() > std::size_t(kLevelMaxNameLength))
         c.add(ptr + "/name", std::format("the name has {} characters, at most {}", b.name.size(), kLevelMaxNameLength),
               "Shorten the label.");
@@ -797,7 +796,12 @@ std::vector<LevelIssue> level_doc_issues(const LevelDoc& doc, std::size_t maxIss
               "Split the level into several documents, each on its own LevelGeometry entity.");
         return out;
     }
-    for (std::size_t i = 0; i < doc.brushes.size() && !c.full(); ++i) check_brush(c, doc, i, slotNames, groupIds);
+    // The first brush of each id, so the duplicate check is linear (8192 brushes are checked on every save and drag).
+    std::unordered_map<std::string_view, std::size_t> firstOfId;
+    firstOfId.reserve(doc.brushes.size());
+    for (std::size_t i = 0; i < doc.brushes.size(); ++i) firstOfId.emplace(doc.brushes[i].id, i);
+    for (std::size_t i = 0; i < doc.brushes.size() && !c.full(); ++i)
+        check_brush(c, doc, i, slotNames, groupIds, firstOfId);
     // the columns of the level
     if (out.empty()) {
         LevelCellRange acc;
@@ -1107,6 +1111,12 @@ Result<LevelDoc> parse_level_doc(const Json& json, std::string_view file) {
         return doc_error(file, "/format", std::format("\"format\" must be \"{}\"", kLevelFormat),
                          std::string("Add \"format\": \"") + kLevelFormat + "\". " + kLevelForm);
     LevelDoc doc;
+    if (json.contains("$schema")) {
+        if (!json["$schema"].is_string())
+            return doc_error(file, "/$schema", "\"$schema\" must be a string (a schema URL or path)",
+                             "Write \"$schema\": \"https://factoria.dev/schemas/level.schema.json\" or leave it out.");
+        doc.schemaRef = json["$schema"].get<std::string>();
+    }
     if (json.contains("cellSize"))
         if (auto r = read_num(json["cellSize"], "/cellSize", file, "\"cellSize\"", doc.cellSize); !r) return r.error();
     if (json.contains("gridSize"))
@@ -1204,6 +1214,7 @@ Result<LevelDoc> parse_level_doc(const Json& json, std::string_view file) {
 // ------------------------------------------------------------------------------------------------------- writing ----
 Json level_doc_to_json(const LevelDoc& doc) {
     Json out = Json::object();
+    if (!doc.schemaRef.empty()) out["$schema"] = doc.schemaRef;
     out["format"] = kLevelFormat;
     out["cellSize"] = num(doc.cellSize);
     out["gridSize"] = num(doc.gridSize);

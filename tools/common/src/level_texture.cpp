@@ -18,6 +18,7 @@
 #include "assets_internal.h"
 #include "fa/core/capability.h"
 #include "fa/core/fs.h"
+#include "fa/core/hash.h"
 #include "fa/core/strings.h"
 #include "fa/scene/level_doc.h"
 #include "fa/scene/level_ops.h"
@@ -29,8 +30,8 @@ namespace {
 
 namespace ad = assets_detail;
 
-constexpr std::size_t kMaxFiles = 128;               // files one call writes (textures, materials, snippets, the recipe)
-constexpr std::int64_t kMaxPixels = 64ll << 20;      // texels of all the textures of one call
+constexpr std::size_t kMaxFiles = 128;           // files one call writes (textures, materials, snippets, the recipe)
+constexpr std::int64_t kMaxPixels = 64ll << 20;  // texels of all the textures of one call
 constexpr std::size_t kMaxDecals = 8;
 constexpr std::size_t kMaxPlanBytes = 64 * 1024;
 constexpr std::size_t kMaxBrief = 2000;
@@ -98,10 +99,11 @@ TextureApi texture_api(const CommandRegistry& registry) {
     TextureApi api;
     const CommandInfo* info = registry.info("assets.generate_texture");
     if (!info || !info->inputSchema.contains("properties"))
-        throw CommandError("unavailable", "level.texture needs the command assets.generate_texture, which is not registered.",
+        throw CommandError("unavailable",
+                           "level.texture needs the command assets.generate_texture, which is not registered.",
                            "Run it from the factoria CLI, the editor or the MCP server of a project.");
     const Json& props = info->inputSchema["properties"];
-    static const std::set<std::string> skip = {"path",   "preset",    "width",        "height", "overwrite",
+    static const std::set<std::string> skip = {"path",   "preset",    "width",          "height",  "overwrite",
                                                "author", "normalMap", "normalStrength", "tileable"};
     for (auto it = props.begin(); it != props.end(); ++it) {
         if (it.key() == "preset") {
@@ -169,7 +171,8 @@ void check_keys(const Json& obj, const std::string& pointer, const std::vector<s
         if (std::find(allowed.begin(), allowed.end(), it.key()) != allowed.end()) continue;
         std::string hint = did_you_mean(it.key(), allowed);
         if (it.key() == "width" || it.key() == "height" || it.key() == "path")
-            hint = "The size comes from the one texel density of the level and metresPerTile; the file names are made by the "
+            hint = "The size comes from the one texel density of the level and metresPerTile; the file names are made "
+                   "by the "
                    "command.";
         if (it.key() == "normalMap" || it.key() == "normalStrength")
             hint = "A level material takes the base colour only; make a normal map with assets.generate_texture.";
@@ -194,7 +197,8 @@ std::string checked_preset(const Json& v, const std::string& pointer, const Text
             "Presets: " + join(api.presets) + ". Call level.texture without `plan` to see them with their keys.");
     const std::string p = v.get<std::string>();
     if (std::find(api.presets.begin(), api.presets.end(), p) == api.presets.end())
-        bad(pointer, "unknown preset '" + p + "'.", did_you_mean(p, api.presets) + " Presets: " + join(api.presets) + ".");
+        bad(pointer, "unknown preset '" + p + "'.",
+            did_you_mean(p, api.presets) + " Presets: " + join(api.presets) + ".");
     return p;
 }
 
@@ -227,7 +231,8 @@ Mask parse_mask(const Json& entry, const std::string& pointer, const Context& ct
     check_keys(v, p, allowed);
     if (!v.contains("height"))
         bad(p + "/height", "missing: the world height in metres where the overlay starts.",
-            "The overlay is " + std::string(low ? "below" : "above") + " this y; floors of a level usually sit at y 0.");
+            "The overlay is " + std::string(low ? "below" : "above") +
+                " this y; floors of a level usually sit at y 0.");
     m.on = true;
     m.low = low;
     m.height = number_in(v["height"], p + "/height", -10000.0, 10000.0);
@@ -255,9 +260,11 @@ Look parse_look(const Json& entry, const std::string& pointer, const std::string
     const bool hasPreset = entry.contains("preset"), hasMaterial = entry.contains("material");
     if (hasPreset == hasMaterial)
         bad(pointer, hasPreset ? "has both `preset` and `material`." : "has neither `preset` nor `material`.",
-            "Use {\"preset\": \"brick\", ...} to make textures, or {\"material\": \"assets/x.material.json\"} for one that exists.");
-    l.metresPerTile = entry.contains("metresPerTile") ? number_in(entry["metresPerTile"], pointer + "/metresPerTile", 0.05, 100.0)
-                                                      : suggested;
+            "Use {\"preset\": \"brick\", ...} to make textures, or {\"material\": \"assets/x.material.json\"} for one "
+            "that exists.");
+    l.metresPerTile = entry.contains("metresPerTile")
+                          ? number_in(entry["metresPerTile"], pointer + "/metresPerTile", 0.05, 100.0)
+                          : suggested;
     if (trim) {
         l.height = entry.contains("height") ? number_in(entry["height"], pointer + "/height", 0.005, 5.0)
                                             : trim_default_height(key);
@@ -265,19 +272,23 @@ Look parse_look(const Json& entry, const std::string& pointer, const std::string
     }
     if (hasMaterial) {
         if (!entry["material"].is_string() || !material_file_ok(entry["material"].get<std::string>()))
-            bad(pointer + "/material", "must be the path of a *.material.json, got " + describe_json_value(entry["material"]) + ".",
+            bad(pointer + "/material",
+                "must be the path of a *.material.json, got " + describe_json_value(entry["material"]) + ".",
                 "Example: \"assets/materials/brick.material.json\".");
         l.external = entry["material"].get<std::string>();
         auto norm = fs::normalize_checked(l.external);
         if (!norm.ok() || norm->empty() || !fs::exists(*norm))
-            bad(pointer + "/material", "'" + l.external + "' does not exist.", "Make it with material.graph.generate or pass a preset instead.");
+            bad(pointer + "/material", "'" + l.external + "' does not exist.",
+                "Make it with material.graph.generate or pass a preset instead.");
         l.external = *norm;
         for (const char* m : {"lowMask", "heightMask"})
             if (entry.contains(m))
-                bad(pointer + "/" + m, "a role that uses an existing material has no mask.", "Use `preset` for the base, or drop the mask.");
+                bad(pointer + "/" + m, "a role that uses an existing material has no mask.",
+                    "Use `preset` for the base, or drop the mask.");
         for (const std::string& k : ctx.api->keys)
             if (entry.contains(k))
-                bad(pointer + "/" + k, "a texture key next to `material`.", "Keys of assets.generate_texture go with `preset`.");
+                bad(pointer + "/" + k, "a texture key next to `material`.",
+                    "Keys of assets.generate_texture go with `preset`.");
         return l;
     }
     const std::int64_t seed = ctx.seed + seedOffset;
@@ -306,7 +317,10 @@ Json shifted_colour(const Json& v, double f) {
         int c = 0;
         for (int k = 0; k < 2; ++k) {
             const char ch = s[std::size_t(1 + i * 2 + k)];
-            const int d = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1;
+            const int d = ch >= '0' && ch <= '9'   ? ch - '0'
+                          : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10
+                          : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10
+                                                   : -1;
             if (d < 0) return v;
             c = c * 16 + d;
         }
@@ -338,7 +352,8 @@ Look vary(const Look& base, int k, const std::string& folder, double density) {
 
 // ---- writing a look ----
 Json material_json(const Look& l) {
-    Json textures = Json::object({{"albedoTex", Json::object({{"default", l.baseRel}, {"sampler", "linearRepeat"}, {"doc", "Base colour."}})}});
+    Json textures = Json::object(
+        {{"albedoTex", Json::object({{"default", l.baseRel}, {"sampler", "linearRepeat"}, {"doc", "Base colour."}})}});
     Json nodes = Json::array(), links = Json::array();
     const auto node = [&](const char* id, const char* type, int x, int y) {
         Json n = Json::object({{"id", id}, {"type", type}, {"pos", Json::array({x, y})}});
@@ -352,7 +367,8 @@ Json material_json(const Look& l) {
     (*base)["texture"] = "albedoTex";
     std::string albedo = "base.rgb";
     if (l.mask.on) {
-        textures["overlayTex"] = Json::object({{"default", l.overRel}, {"sampler", "linearRepeat"}, {"doc", "Overlay colour."}});
+        textures["overlayTex"] =
+            Json::object({{"default", l.overRel}, {"sampler", "linearRepeat"}, {"doc", "Overlay colour."}});
         Json* over = node("overlay", "texture", 0, 200);
         (*over)["texture"] = "overlayTex";
         node("pos", "position.world", 0, 400);
@@ -384,11 +400,12 @@ Json material_json(const Look& l) {
 }
 
 [[noreturn]] void nested_failed(const std::string& pointer, const char* command, const CommandResult& r) {
-    throw CommandError(r.error.value("code", std::string("failed")),
-                       "level.texture " + pointer + ": " + command + " failed: " + r.error.value("message", std::string("no message")),
-                       r.error.value("hint", std::string()) + " Nothing of the level changed; the files already written are harmless "
-                       "and the same plan makes them again.",
-                       Json::object({{"pointer", pointer}}));
+    throw CommandError(
+        r.error.value("code", std::string("failed")),
+        "level.texture " + pointer + ": " + command + " failed: " + r.error.value("message", std::string("no message")),
+        r.error.value("hint", std::string()) + " Nothing of the level changed; the files already written are harmless "
+                                               "and the same plan makes them again.",
+        Json::object({{"pointer", pointer}}));
 }
 
 void make_texture(CommandRegistry& registry, const std::string& pointer, Json args, const std::string& rel, int px) {
@@ -404,7 +421,8 @@ void make_texture(CommandRegistry& registry, const std::string& pointer, Json ar
 void generate_look(CommandRegistry& registry, const std::string& projectDir, const Look& l) {
     if (!l.external.empty()) return;
     make_texture(registry, l.pointer, l.tex, l.baseRel, l.px);
-    if (l.mask.on) make_texture(registry, l.pointer + (l.mask.low ? "/lowMask" : "/heightMask"), l.mask.tex, l.overRel, l.px);
+    if (l.mask.on)
+        make_texture(registry, l.pointer + (l.mask.low ? "/lowMask" : "/heightMask"), l.mask.tex, l.overRel, l.px);
     const Json mat = material_json(l);
     if (!tooling_detail::write_file(ad::project_write_file(projectDir, l.matRel), mat.dump(2) + "\n"))
         throw CommandError("failed", "level.texture " + l.pointer + ": cannot write " + l.matRel + ".",
@@ -437,8 +455,10 @@ Json record_of(const Look& l, std::size_t faces, double area) {
         r["seed"] = l.tex.value("seed", Json(0));
         if (l.mask.on) {
             r["overlay"] = l.overRel;
-            r[l.mask.low ? "lowMask" : "heightMask"] = Json::object({{"height", l.mask.height}, {"blend", l.mask.blend},
-                                                                     {"preset", l.mask.tex.value("preset", std::string())}});
+            r[l.mask.low ? "lowMask" : "heightMask"] =
+                Json::object({{"height", l.mask.height},
+                              {"blend", l.mask.blend},
+                              {"preset", l.mask.tex.value("preset", std::string())}});
         }
     }
     if (l.variant > 0) r["variant"] = l.variant;
@@ -448,12 +468,15 @@ Json record_of(const Look& l, std::size_t faces, double area) {
 // ---- the level ----
 std::string level_path_arg(const Json& a) {
     if (!a.contains("path") || !a["path"].is_string() || a["path"].get<std::string>().empty())
-        bad("/path", "missing: the level document.", std::string("Pass the project path of a *.level.json, e.g. ") + kExample + ".");
+        bad("/path", "missing: the level document.",
+            std::string("Pass the project path of a *.level.json, e.g. ") + kExample + ".");
     auto norm = fs::normalize_checked(a["path"].get<std::string>());
     if (!norm.ok() || norm->empty())
-        bad("/path", "'" + a["path"].get<std::string>() + "' is not a path inside the project.", "Use a project-relative path such as " + std::string(kExample) + ".");
+        bad("/path", "'" + a["path"].get<std::string>() + "' is not a path inside the project.",
+            "Use a project-relative path such as " + std::string(kExample) + ".");
     if (!ends_with(to_lower(*norm), ".level.json"))
-        bad("/path", "'" + *norm + "' is not a .level.json file name.", std::string("The file name ends in .level.json, e.g. ") + kExample + ".");
+        bad("/path", "'" + *norm + "' is not a .level.json file name.",
+            std::string("The file name ends in .level.json, e.g. ") + kExample + ".");
     return *norm;
 }
 
@@ -469,7 +492,8 @@ Level load_level(const std::string& path) {
                            "Level documents are *.level.json files; make one with level.create.");
     auto loaded = load_level_doc(path);
     if (!loaded.ok())
-        throw CommandError("invalid_argument", loaded.error().message, loaded.error().hint.empty() ? "Fix the file." : loaded.error().hint);
+        throw CommandError("invalid_argument", loaded.error().message,
+                           loaded.error().hint.empty() ? "Fix the file." : loaded.error().hint);
     Level lv;
     lv.path = path;
     lv.doc = std::move(loaded.value());
@@ -509,7 +533,9 @@ std::size_t assign_role(Level& lv, LevelRole role, const std::string& slot) {
     for (auto& [brush, keys] : byBrush) {
         auto r = level_assign_face_material(lv.doc, brush, keys, slot);
         if (!r.ok())
-            throw CommandError("failed", "level.texture: cannot assign slot '" + slot + "' on brush '" + lv.doc.brushes[brush].id + "': " + r.error().message,
+            throw CommandError("failed",
+                               "level.texture: cannot assign slot '" + slot + "' on brush '" +
+                                   lv.doc.brushes[brush].id + "': " + r.error().message,
                                r.error().hint);
         n += keys.size();
     }
@@ -523,7 +549,9 @@ void set_slot(Level& lv, const Look& look, const std::string& pointer) {
 
 Json canonical_doc_text_json(const std::string& path) {
     // the old file as `restore` keeps it: the document when it is in canonical form, else its text (as level.restore takes them)
-    const auto restore = [](Json args) { return Json::object({{"command", "level.restore"}, {"args", std::move(args)}}); };
+    const auto restore = [](Json args) {
+        return Json::object({{"command", "level.restore"}, {"args", std::move(args)}});
+    };
     if (!fs::exists(path)) return restore(Json::object({{"path", path}, {"doc", nullptr}}));
     auto text = fs::read_text(path);
     if (!text.ok()) throw CommandError("failed", path + ": " + text.error().message, text.error().hint);
@@ -550,7 +578,9 @@ std::string stem_of(const std::string& levelPath) {
 
 // ---- the skeleton (no plan) ----
 Json example_plan(const std::map<std::string, RoleStats>& present, const TextureApi& api) {
-    const auto has = [&](const char* p) { return std::find(api.presets.begin(), api.presets.end(), p) != api.presets.end(); };
+    const auto has = [&](const char* p) {
+        return std::find(api.presets.begin(), api.presets.end(), p) != api.presets.end();
+    };
     const auto pick = [&](std::initializer_list<const char*> want) {
         for (const char* w : want)
             if (has(w)) return std::string(w);
@@ -578,8 +608,10 @@ Json example_plan(const std::map<std::string, RoleStats>& present, const Texture
         roles[r.name] = e;
     }
     Json plan = Json::object({{"seed", 1}, {"roles", roles}});
-    plan["trims"] = Json::object({{"skirting", Json::object({{"preset", pick({"wood", "planks", "concrete"})}, {"height", 0.12}})}});
-    plan["decals"] = Json::array({Json::object({{"name", "stain"}, {"on", "wall"}, {"preset", pick({"dirt", "fbm"})}, {"size", Json::array({1.0, 0.6})}})});
+    plan["trims"] = Json::object(
+        {{"skirting", Json::object({{"preset", pick({"wood", "planks", "concrete"})}, {"height", 0.12}})}});
+    plan["decals"] = Json::array({Json::object(
+        {{"name", "stain"}, {"on", "wall"}, {"preset", pick({"dirt", "fbm"})}, {"size", Json::array({1.0, 0.6})}})});
     return plan;
 }
 
@@ -591,16 +623,18 @@ Json skeleton(const Level& lv, const std::string& brief, double density, const T
         if (it == stats.end()) continue;
         Json slots = Json::object();
         for (const auto& [s, n] : it->second.slots) slots[s] = n;
-        roles[r.name] = Json::object({{"faces", it->second.faces},
-                                      {"surfaces", it->second.surfaces},
-                                      {"area", r3(it->second.area)},
-                                      {"slots", slots},
-                                      {"suggestedMetresPerTile", r.suggested},
-                                      {"suggestedTextureSize", int(std::clamp(std::round(r.suggested * density), 8.0, 2048.0))}});
+        roles[r.name] =
+            Json::object({{"faces", it->second.faces},
+                          {"surfaces", it->second.surfaces},
+                          {"area", r3(it->second.area)},
+                          {"slots", slots},
+                          {"suggestedMetresPerTile", r.suggested},
+                          {"suggestedTextureSize", int(std::clamp(std::round(r.suggested * density), 8.0, 2048.0))}});
     }
     Json slots = Json::array();
     for (const LevelMaterial& m : lv.doc.materials)
-        slots.push_back(Json::object({{"name", m.name}, {"material", m.material}, {"texture", m.texture}, {"metresPerTile", m.metresPerTile}}));
+        slots.push_back(Json::object(
+            {{"name", m.name}, {"material", m.material}, {"texture", m.texture}, {"metresPerTile", m.metresPerTile}}));
     std::map<std::string, std::pair<std::size_t, double>> trimCount;
     for (const LevelTrim& t : lv.roles.trims) {
         auto& e = trimCount[level_trim_kind_name(t.kind)];
@@ -610,30 +644,40 @@ Json skeleton(const Level& lv, const std::string& brief, double density, const T
     Json trims = Json::object();
     for (const auto& [k, v] : trimCount) trims[k] = Json::object({{"count", v.first}, {"totalLength", r3(v.second)}});
     Json places = Json::array();
-    for (const auto& [k, v] : trimCount) places.push_back(Json::object({{"on", k}, {"count", v.first}, {"totalLength", r3(v.second)}}));
+    for (const auto& [k, v] : trimCount)
+        places.push_back(Json::object({{"on", k}, {"count", v.first}, {"totalLength", r3(v.second)}}));
     for (const char* k : {"wall", "floor", "ceiling"})
-        if (stats.count(k)) places.push_back(Json::object({{"on", k}, {"count", stats.at(k).surfaces}, {"area", r3(stats.at(k).area)}}));
-    Json out = Json::object({{"path", lv.path},
-                             {"brief", brief},
-                             {"stage", "skeleton"},
-                             {"texelsPerMetre", density},
-                             {"roles", roles},
-                             {"slots", slots},
-                             {"slotCap", kLevelMaxMaterials},
-                             {"presets", Json(api.presets)},
-                             {"presetKeys", api.keyInfo},
-                             {"trims", trims},
-                             {"decalPlaces", places},
-                             {"planShape", Json::object({{"seed", "integer, optional (default 1; the `seed` argument)"},
-                                                         {"roles", "{<role>: {preset, color?, accent?, scale?, seed?, metresPerTile?, <preset keys>, lowMask?|heightMask? {height, blend, preset, ...}} | {material: \"<path>.material.json\"}}"},
-                                                         {"trims", "{skirting|crown|outerCorner|openingFrame: {preset ... | material, height?, depth?, metresPerTile?}}"},
-                                                         {"decals", "[{name, on: a trim kind or wall|floor|ceiling, preset ..., size: [w, h] metres}]"}})},
-                             {"example", example_plan(stats, api)},
-                             {"notes", Json(lv.roles.notes)}});
-    out["nextSteps"] = Json::array(
-        {"Write a plan from this skeleton and the brief, then call level.texture again with {path, brief, plan}. Add `options: 3` "
-         "to get 3 looks per role as one review.sheet picture for the person to choose, or `dryRun: true` to see the files first.",
-         "A role missing from the plan keeps its slot. The same plan and seed write the same files."});
+        if (stats.count(k))
+            places.push_back(
+                Json::object({{"on", k}, {"count", stats.at(k).surfaces}, {"area", r3(stats.at(k).area)}}));
+    Json out = Json::object(
+        {{"path", lv.path},
+         {"brief", brief},
+         {"stage", "skeleton"},
+         {"texelsPerMetre", density},
+         {"roles", roles},
+         {"slots", slots},
+         {"slotCap", kLevelMaxMaterials},
+         {"presets", Json(api.presets)},
+         {"presetKeys", api.keyInfo},
+         {"trims", trims},
+         {"decalPlaces", places},
+         {"planShape",
+          Json::object(
+              {{"seed", "integer, optional (default 1; the `seed` argument)"},
+               {"roles", "{<role>: {preset, color?, accent?, scale?, seed?, metresPerTile?, <preset keys>, "
+                         "lowMask?|heightMask? {height, blend, preset, ...}} | {material: \"<path>.material.json\"}}"},
+               {"trims",
+                "{skirting|crown|outerCorner|openingFrame: {preset ... | material, height?, depth?, metresPerTile?}}"},
+               {"decals", "[{name, on: a trim kind or wall|floor|ceiling, preset ..., size: [w, h] metres}]"}})},
+         {"example", example_plan(stats, api)},
+         {"notes", Json(lv.roles.notes)}});
+    out["nextSteps"] =
+        Json::array({"Write a plan from this skeleton and the brief, then call level.texture again with {path, brief, "
+                     "plan}. Add `options: 3` "
+                     "to get 3 looks per role as one review.sheet picture for the person to choose, or `dryRun: true` "
+                     "to see the files first.",
+                     "A role missing from the plan keeps its slot. The same plan and seed write the same files."});
     return out;
 }
 
@@ -649,75 +693,111 @@ struct Plan {
     std::vector<Look> trims;
     std::vector<Decal> decals;
     Json json;
+    std::int64_t seed = 1;  // the seed the plan used: its own `seed`, else the argument
     std::vector<std::string> warnings;
 };
 
 Plan parse_plan(const Json& plan, const Level& lv, const Context& baseCtx, const std::string& folder) {
-    if (!plan.is_object()) bad("/plan", "must be an object {roles, trims?, decals?}, got " + describe_json_value(plan) + ".", "Call level.texture without `plan` to see the shape and an example.");
+    if (!plan.is_object())
+        bad("/plan", "must be an object {roles, trims?, decals?}, got " + describe_json_value(plan) + ".",
+            "Call level.texture without `plan` to see the shape and an example.");
     if (plan.dump().size() > kMaxPlanBytes)
-        bad("/plan", "is larger than " + std::to_string(kMaxPlanBytes) + " bytes.", "A plan names a few roles; keep it short.");
+        bad("/plan", "is larger than " + std::to_string(kMaxPlanBytes) + " bytes.",
+            "A plan names a few roles; keep it short.");
     check_keys(plan, "/plan", {"seed", "roles", "trims", "decals"});
     Context ctx = baseCtx;
     if (plan.contains("seed")) {
-        if (!plan["seed"].is_number_integer()) bad("/plan/seed", "must be a whole number, got " + describe_json_value(plan["seed"]) + ".", "E.g. 1.");
+        if (!plan["seed"].is_number_integer())
+            bad("/plan/seed", "must be a whole number, got " + describe_json_value(plan["seed"]) + ".", "E.g. 1.");
         ctx.seed = std::int64_t(number_in(plan["seed"], "/plan/seed", 0.0, 1.0e9));
     }
     Plan p;
     p.json = plan;
+    p.seed = ctx.seed;
     const auto stats = role_stats(lv);
     if (plan.contains("roles")) {
-        if (!plan["roles"].is_object()) bad("/plan/roles", "must be an object {<role>: {...}}, got " + describe_json_value(plan["roles"]) + ".", "Roles: " + join(role_names()) + ".");
+        if (!plan["roles"].is_object())
+            bad("/plan/roles", "must be an object {<role>: {...}}, got " + describe_json_value(plan["roles"]) + ".",
+                "Roles: " + join(role_names()) + ".");
         const std::vector<std::string> names = role_names();
         for (auto it = plan["roles"].begin(); it != plan["roles"].end(); ++it) {
             const std::string pointer = "/plan/roles/" + it.key();
             const RoleName* rn = find_role(it.key());
             if (!rn)
-                bad(pointer, "unknown role '" + it.key() + "'.", did_you_mean(it.key(), names) + " Roles: " + join(names) + ".");
+                bad(pointer, "unknown role '" + it.key() + "'.",
+                    did_you_mean(it.key(), names) + " Roles: " + join(names) + ".");
             if (!stats.count(it.key()))
-                p.warnings.push_back(pointer + ": the level has no '" + it.key() + "' surface; the slot is made but no face uses it.");
+                p.warnings.push_back(pointer + ": the level has no '" + it.key() +
+                                     "' surface; the slot is made but no face uses it.");
             const std::int64_t offset = std::int64_t(rn->role);
             Look l = parse_look(it.value(), pointer, it.key(), it.key(), ctx, rn->suggested, offset, false);
             p.roles.push_back(std::move(l));
         }
     }
     if (plan.contains("trims")) {
-        if (!plan["trims"].is_object()) bad("/plan/trims", "must be an object {skirting: {...}}, got " + describe_json_value(plan["trims"]) + ".", "Kinds: " + join(trim_kinds()) + ".");
+        if (!plan["trims"].is_object())
+            bad("/plan/trims", "must be an object {skirting: {...}}, got " + describe_json_value(plan["trims"]) + ".",
+                "Kinds: " + join(trim_kinds()) + ".");
         std::int64_t i = 20;
         for (auto it = plan["trims"].begin(); it != plan["trims"].end(); ++it) {
             const std::string pointer = "/plan/trims/" + it.key();
             if (std::find(trim_kinds().begin(), trim_kinds().end(), it.key()) == trim_kinds().end())
-                bad(pointer, "unknown trim kind '" + it.key() + "'.", did_you_mean(it.key(), trim_kinds()) + " Kinds: " + join(trim_kinds()) + ".");
+                bad(pointer, "unknown trim kind '" + it.key() + "'.",
+                    did_you_mean(it.key(), trim_kinds()) + " Kinds: " + join(trim_kinds()) + ".");
             p.trims.push_back(parse_look(it.value(), pointer, it.key(), "trim_" + it.key(), ctx, 1.0, i++, true));
         }
     }
     if (plan.contains("decals")) {
-        if (!plan["decals"].is_array()) bad("/plan/decals", "must be a list of {name, on, preset, size}, got " + describe_json_value(plan["decals"]) + ".", "Example: [{\"name\": \"stain\", \"on\": \"wall\", \"preset\": \"dirt\", \"size\": [1, 0.6]}].");
+        if (!plan["decals"].is_array())
+            bad("/plan/decals",
+                "must be a list of {name, on, preset, size}, got " + describe_json_value(plan["decals"]) + ".",
+                "Example: [{\"name\": \"stain\", \"on\": \"wall\", \"preset\": \"dirt\", \"size\": [1, 0.6]}].");
         if (plan["decals"].size() > kMaxDecals)
-            bad("/plan/decals", "has " + std::to_string(plan["decals"].size()) + " decals; the most is " + std::to_string(kMaxDecals) + ".", "Make two calls' worth of decals with assets.generate_texture.");
+            bad("/plan/decals",
+                "has " + std::to_string(plan["decals"].size()) + " decals; the most is " + std::to_string(kMaxDecals) +
+                    ".",
+                "Make two calls' worth of decals with assets.generate_texture.");
         std::vector<std::string> on = trim_kinds();
         on.insert(on.end(), {"wall", "floor", "ceiling"});
         std::set<std::string> seen;
         std::size_t i = 0;
         for (const Json& d : plan["decals"]) {
             const std::string pointer = "/plan/decals/" + std::to_string(i++);
-            if (!d.is_object()) bad(pointer, "must be an object {name, on, preset, size}, got " + describe_json_value(d) + ".", "Example: {\"name\": \"stain\", \"on\": \"wall\", \"preset\": \"dirt\", \"size\": [1, 0.6]}.");
+            if (!d.is_object())
+                bad(pointer, "must be an object {name, on, preset, size}, got " + describe_json_value(d) + ".",
+                    "Example: {\"name\": \"stain\", \"on\": \"wall\", \"preset\": \"dirt\", \"size\": [1, 0.6]}.");
             std::vector<std::string> allowed = baseCtx.api->keys;
             allowed.insert(allowed.end(), {"name", "on", "preset", "size"});
             check_keys(d, pointer, allowed);
             Decal dc;
             dc.pointer = pointer;
+            if (d.contains("name") && !d["name"].is_string())
+                bad(pointer + "/name", "must be text, got " + describe_json_value(d["name"]) + ".",
+                    "It names the file, e.g. \"stain\".");
+            if (d.contains("on") && !d["on"].is_string())
+                bad(pointer + "/on", "must be text, got " + describe_json_value(d["on"]) + ".",
+                    "A trim kind or wall, floor or ceiling.");
             const std::string name = d.value("name", std::string());
-            const bool nameOk = !name.empty() && name.size() <= 40 &&
-                                std::all_of(name.begin(), name.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-'; });
-            if (!nameOk) bad(pointer + "/name", "must be 1 to 40 letters, digits, '_' or '-'.", "It names the file, e.g. \"stain\".");
-            if (!seen.insert(name).second) bad(pointer + "/name", "'" + name + "' is used twice.", "Give each decal its own name.");
+            const bool nameOk = !name.empty() && name.size() <= 40 && std::all_of(name.begin(), name.end(), [](char c) {
+                return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-';
+            });
+            if (!nameOk)
+                bad(pointer + "/name", "must be 1 to 40 letters, digits, '_' or '-'.",
+                    "It names the file, e.g. \"stain\".");
+            if (!seen.insert(to_lower(name)).second)
+                bad(pointer + "/name",
+                    "'" + name +
+                        "' is used twice (names that differ only in case name the same file on Windows and macOS).",
+                    "Give each decal its own name.");
             dc.name = name;
             dc.on = d.value("on", std::string());
             if (std::find(on.begin(), on.end(), dc.on) == on.end())
-                bad(pointer + "/on", "unknown place '" + dc.on + "'.", did_you_mean(dc.on, on) + " Places: " + join(on) + ".");
+                bad(pointer + "/on", "unknown place '" + dc.on + "'.",
+                    did_you_mean(dc.on, on) + " Places: " + join(on) + ".");
             if (!d.contains("size") || !d["size"].is_array() || d["size"].size() != 2)
                 bad(pointer + "/size", "must be [width, height] in metres.", "Example: [1, 0.6].");
-            const double w = number_in(d["size"][0], pointer + "/size/0", 0.05, 100.0), h = number_in(d["size"][1], pointer + "/size/1", 0.05, 100.0);
+            const double w = number_in(d["size"][0], pointer + "/size/0", 0.05, 100.0),
+                         h = number_in(d["size"][1], pointer + "/size/1", 0.05, 100.0);
             dc.size = Json::array({w, h});
             dc.tex = texture_args(d, pointer, ctx, ctx.seed + 40 + std::int64_t(i));
             dc.px = int(std::clamp(std::round(std::max(w, h) * ctx.density), 8.0, 2048.0));
@@ -726,7 +806,8 @@ Plan parse_plan(const Json& plan, const Level& lv, const Context& baseCtx, const
         }
     }
     if (p.roles.empty() && p.trims.empty() && p.decals.empty())
-        bad("/plan", "names no role, trim or decal.", "Add at least one entry under `roles`, e.g. {\"roles\": {\"wall\": {\"preset\": \"plaster\"}}}.");
+        bad("/plan", "names no role, trim or decal.",
+            "Add at least one entry under `roles`, e.g. {\"roles\": {\"wall\": {\"preset\": \"plaster\"}}}.");
     return p;
 }
 
@@ -739,20 +820,81 @@ std::size_t new_slots(const LevelDoc& doc, const std::vector<const Look*>& looks
 
 void check_caps(const std::vector<std::string>& files, std::int64_t pixels, const std::string& pointer) {
     if (files.size() > kMaxFiles)
-        bad(pointer, "would write " + std::to_string(files.size()) + " files; the most is " + std::to_string(kMaxFiles) + ".", "Texture fewer roles in one call.");
+        bad(pointer,
+            "would write " + std::to_string(files.size()) + " files; the most is " + std::to_string(kMaxFiles) + ".",
+            "Texture fewer roles in one call.");
     if (pixels > kMaxPixels)
-        bad(pointer, "would make " + std::to_string(pixels) + " texels of texture; the most is " + std::to_string(kMaxPixels) + ".", "Raise metresPerTile or texture fewer roles in one call.");
+        bad(pointer,
+            "would make " + std::to_string(pixels) + " texels of texture; the most is " + std::to_string(kMaxPixels) +
+                ".",
+            "Raise metresPerTile or texture fewer roles in one call.");
+}
+
+// The texture keys of every look and decal are checked as assets.generate_texture checks them, before anything is written (a
+// dry run too), with the pointer of the plan entry.
+void check_texture_keys(const Plan& plan) {
+    const auto check = [](const Json& tex, int px, const std::string& pointer) {
+        Json a = tex;
+        a["width"] = px;
+        a["height"] = px;
+        a["tileable"] = true;
+        ad::check_procedural_texture_args(a, "level.texture", pointer);
+    };
+    for (const std::vector<Look>* looks : {&plan.roles, &plan.trims})
+        for (const Look& l : *looks) {
+            if (!l.external.empty()) continue;
+            check(l.tex, l.px, l.pointer);
+            if (l.mask.on) check(l.mask.tex, l.px, l.pointer + (l.mask.low ? "/lowMask" : "/heightMask"));
+        }
+    for (const Decal& d : plan.decals) check(d.tex, d.px, d.pointer);
+}
+
+// Another level of the project that already keeps its textures in `folder` (the texture folder is named after the level's
+// file stem, so two levels with one stem in different folders, or that differ in case on Windows and macOS, share it).
+std::string level_sharing_folder(const std::string& projectDir, const std::string& path, const std::string& folder) {
+    std::error_code ec;
+    const std::filesystem::path root = fs::resolve(projectDir);
+    const std::string want = to_lower(folder);
+    std::string found;
+    for (std::filesystem::recursive_directory_iterator
+             it(root, std::filesystem::directory_options::skip_permission_denied, ec),
+         end;
+         !ec && it != end; it.increment(ec)) {
+        const std::string name = fs::path_to_utf8(it->path().filename());
+        if (it->is_directory(ec) &&
+            ((it.depth() == 0 && name == "build") || name == "node_modules" || starts_with(name, "."))) {
+            it.disable_recursion_pending();
+            continue;
+        }
+        if (!it->is_regular_file(ec) || !ends_with(to_lower(name), ".level.json")) continue;
+        std::string rel = fs::path_to_utf8(std::filesystem::relative(it->path(), root, ec));
+        std::replace(rel.begin(), rel.end(), '\\', '/');
+        if (to_lower(rel) == to_lower(path) || to_lower(folder_of(rel)) != want) continue;
+        // only a level that has been textured there owns the folder
+        const auto text = tooling_detail::read_file(ad::project_file(projectDir, rel));
+        if (!text) continue;
+        const Json doc = Json::parse(*text, nullptr, false);
+        if (doc.is_object() && doc.contains("texturing") && doc["texturing"].is_object() &&
+            doc["texturing"].contains("folder") && doc["texturing"]["folder"].is_string() &&
+            to_lower(doc["texturing"]["folder"].get<std::string>()) == want) {
+            found = rel;
+            break;
+        }
+    }
+    return found;
 }
 
 // ---- the command ----
 Json build(CommandRegistry& registry, const std::string& projectDir, const Json& a) {
-    ad::check_arg_keys("level.texture", a, "", {"path", "brief", "plan", "options", "seed", "texelsPerMetre", "dryRun"});
+    ad::check_arg_keys("level.texture", a, "",
+                       {"path", "brief", "plan", "options", "seed", "texelsPerMetre", "dryRun"});
     ad::ProjectRootGuard root(projectDir);
     const std::string path = level_path_arg(a);
     std::string brief;
     if (a.contains("brief") && !a["brief"].is_null()) {
         if (!a["brief"].is_string() || a["brief"].get<std::string>().size() > kMaxBrief)
-            bad("/brief", "must be text of at most " + std::to_string(kMaxBrief) + " characters.", "Say in a sentence or two what the level should look like.");
+            bad("/brief", "must be text of at most " + std::to_string(kMaxBrief) + " characters.",
+                "Say in a sentence or two what the level should look like.");
         brief = a["brief"].get<std::string>();
     }
     std::int64_t seed = 1;
@@ -761,13 +903,20 @@ Json build(CommandRegistry& registry, const std::string& projectDir, const Json&
         seed = std::int64_t(number_in(a["seed"], "/seed", 0.0, 1.0e9));
     }
     double styleDensity = 0;
-    if (a.contains("texelsPerMetre") && !a["texelsPerMetre"].is_null()) styleDensity = number_in(a["texelsPerMetre"], "/texelsPerMetre", 8.0, 2048.0);
+    if (a.contains("texelsPerMetre") && !a["texelsPerMetre"].is_null())
+        styleDensity = number_in(a["texelsPerMetre"], "/texelsPerMetre", 8.0, 2048.0);
     int options = 0;
     if (a.contains("options") && !a["options"].is_null()) {
-        if (!a["options"].is_number_integer()) bad("/options", "must be a whole number from 2 to 4, got " + describe_json_value(a["options"]) + ".", "Pass 2, 3 or 4 variants per role.");
+        if (!a["options"].is_number_integer())
+            bad("/options", "must be a whole number from 2 to 4, got " + describe_json_value(a["options"]) + ".",
+                "Pass 2, 3 or 4 variants per role.");
         options = int(number_in(a["options"], "/options", 0.0, 1000.0));
-        if (options < 2 || options > 4) bad("/options", "is " + std::to_string(options) + "; use 2 to 4.", "More than 4 looks per role is a wall of choices; use 3.");
-        if (!a.contains("plan")) bad("/options", "needs a `plan` to make variants of.", "Call level.texture without `plan` first, then again with {plan, options: 3}.");
+        if (options < 2 || options > 4)
+            bad("/options", "is " + std::to_string(options) + "; use 2 to 4.",
+                "More than 4 looks per role is a wall of choices; use 3.");
+        if (!a.contains("plan"))
+            bad("/options", "needs a `plan` to make variants of.",
+                "Call level.texture without `plan` first, then again with {plan, options: 3}.");
     }
     const bool dryRun = tooling_detail::arg_bool(a, "dryRun", false);
 
@@ -782,9 +931,16 @@ Json build(CommandRegistry& registry, const std::string& projectDir, const Json&
     ctx.density = density;
     ctx.seed = seed;
     const std::string folder = folder_of(path);
+    if (const std::string other = level_sharing_folder(projectDir, path, folder); !other.empty())
+        bad("/path",
+            "'" + path + "' would keep its textures in '" + folder + "', where the level '" + other +
+                "' keeps its own: the two would overwrite each other.",
+            "Rename one of the level files so the names differ, or move it under assets/ (a level under assets/ keeps "
+            "its textures beside it).");
     Plan plan = parse_plan(a["plan"], lv, ctx, folder);
     for (Look& l : plan.roles) layout_look(l, folder, l.key, density);
     for (Look& l : plan.trims) layout_look(l, folder, "trim_" + l.key, density);
+    check_texture_keys(plan);
 
     const auto stats = role_stats(lv);
     std::vector<std::string> files;
@@ -798,6 +954,9 @@ Json build(CommandRegistry& registry, const std::string& projectDir, const Json&
 
     // ---- options: variants as one picture, the level untouched ----
     if (options > 0) {
+        if (!plan.trims.empty() || !plan.decals.empty())
+            warnings.push_back("/plan: `options` makes variants of the roles only; the trims and decals of the plan "
+                               "are ignored here and are made by the call without `options`.");
         std::vector<Look> variants;
         for (const Look& l : plan.roles) {
             if (!l.external.empty()) {
@@ -806,13 +965,21 @@ Json build(CommandRegistry& registry, const std::string& projectDir, const Json&
             }
             for (int k = 1; k <= options; ++k) variants.push_back(vary(l, k, folder, density));
         }
-        if (variants.empty()) bad("/options", "no role of the plan has a preset to make variants of.", "Give a role {\"preset\": ...}; a role with {\"material\"} has one look only.");
+        if (variants.empty())
+            bad("/options", "no role of the plan has a preset to make variants of.",
+                "Give a role {\"preset\": ...}; a role with {\"material\"} has one look only.");
         for (const Look& l : variants) count_look(l);
         files.push_back(folder + "/options/options.json");
         check_caps(files, pixels, "/options");
         std::sort(files.begin(), files.end());
         files.erase(std::unique(files.begin(), files.end()), files.end());
-        Json result = Json::object({{"path", path}, {"stage", "options"}, {"dryRun", dryRun}, {"options", options}, {"files", Json(files)}, {"texelsPerMetre", density}, {"warnings", warnings}});
+        Json result = Json::object({{"path", path},
+                                    {"stage", "options"},
+                                    {"dryRun", dryRun},
+                                    {"options", options},
+                                    {"files", Json(files)},
+                                    {"texelsPerMetre", density},
+                                    {"warnings", warnings}});
         if (dryRun) return result;
         Json recipeItems = Json::array();
         std::vector<Json> sheetItems;
@@ -823,26 +990,52 @@ Json build(CommandRegistry& registry, const std::string& projectDir, const Json&
             const auto it = stats.find(l.key);
             const std::size_t faces = it == stats.end() ? 0 : it->second.faces;
             const double area = it == stats.end() ? 0 : it->second.area;
-            const std::string label = l.key + " " + std::to_string(l.variant) + "/" + std::to_string(options) + ": " + l.tex.value("preset", std::string()) + " seed " +
+            const std::string label = l.key + " " + std::to_string(l.variant) + "/" + std::to_string(options) + ": " +
+                                      l.tex.value("preset", std::string()) + " seed " +
                                       std::to_string(l.tex.value("seed", std::int64_t(0)));
             sheetItems.push_back(Json::object({{"image", l.baseRel}, {"label", label}, {"candidate", false}}));
             const LevelMaterial m = slot_of(l);
-            recipeItems.push_back(Json::object({{"n", n}, {"role", l.key}, {"variant", l.variant}, {"label", label},
-                                                {"slot", Json::object({{"name", m.name}, {"material", m.material}, {"texture", m.texture}, {"metresPerTile", m.metresPerTile}})},
+            recipeItems.push_back(Json::object({{"n", n},
+                                                {"role", l.key},
+                                                {"variant", l.variant},
+                                                {"label", label},
+                                                {"slot", Json::object({{"name", m.name},
+                                                                       {"material", m.material},
+                                                                       {"texture", m.texture},
+                                                                       {"metresPerTile", m.metresPerTile}})},
                                                 {"record", record_of(l, faces, area)}}));
         }
-        Json recipe = Json::object({{"format", "factoria.level-texture-options/1"}, {"level", path}, {"brief", brief}, {"texelsPerMetre", density}, {"items", recipeItems}});
-        if (!tooling_detail::write_file(ad::project_write_file(projectDir, folder + "/options/options.json"), recipe.dump(2) + "\n"))
-            throw CommandError("failed", "level.texture: cannot write " + folder + "/options/options.json.", "Close whatever has the file open and call again.");
-        Json meta = Json::object({{"kind", kLevelTextureSheetKind}, {"level", path}, {"recipe", folder + "/options/options.json"}});
-        ReviewOutcome sheet = review_sheet(projectDir, Json::object({{"items", Json(sheetItems)}, {"label", "Look of " + stem_of(path)}, {"meta", meta}}));
-        if (!sheet.ok) throw CommandError(sheet.code.empty() ? "failed" : sheet.code, "level.texture: review.sheet failed: " + sheet.message, sheet.hint);
+        Json recipe = Json::object({{"format", "factoria.level-texture-options/1"},
+                                    {"level", path},
+                                    {"brief", brief},
+                                    {"texelsPerMetre", density},
+                                    {"items", recipeItems}});
+        // a second call over the same folder rewrites the recipe and the pictures: the id tells a sheet of the first call from the second's
+        const std::string recipeId = sha256_hex(recipe.dump()).substr(0, 16);
+        recipe["id"] = recipeId;
+        if (!tooling_detail::write_file(ad::project_write_file(projectDir, folder + "/options/options.json"),
+                                        recipe.dump(2) + "\n"))
+            throw CommandError("failed", "level.texture: cannot write " + folder + "/options/options.json.",
+                               "Close whatever has the file open and call again.");
+        Json meta = Json::object({{"kind", kLevelTextureSheetKind},
+                                  {"level", path},
+                                  {"recipe", folder + "/options/options.json"},
+                                  {"recipeId", recipeId}});
+        ReviewOutcome sheet = review_sheet(
+            projectDir,
+            Json::object({{"items", Json(sheetItems)}, {"label", "Look of " + stem_of(path)}, {"meta", meta}}));
+        if (!sheet.ok)
+            throw CommandError(sheet.code.empty() ? "failed" : sheet.code,
+                               "level.texture: review.sheet failed: " + sheet.message, sheet.hint);
         result["sheet"] = sheet.value.value("sheet", Json());
         result["manifest"] = sheet.value.value("manifest", Json());
         result["items"] = sheet.value.value("items", Json::array());
         if (sheet.value.contains("$image")) result["$image"] = sheet.value["$image"];
-        result["nextSteps"] = Json::array({"Show the picture to the person and ask for ONE number, then review.pick {sheet, n}: the slot of that role in the level becomes the chosen look. Pick one number per role: make the sheet again for another role.",
-                                           "Nothing in the level changed yet (`texturing` and the slots are written by the pick)."});
+        result["nextSteps"] =
+            Json::array({"Show the picture to the person and ask for ONE number, then review.pick {sheet, n}: the slot "
+                         "of that role in the level becomes the chosen look. Pick one number per role: make the sheet "
+                         "again for another role.",
+                         "Nothing in the level changed yet (`texturing` and the slots are written by the pick)."});
         return result;
     }
 
@@ -860,10 +1053,17 @@ Json build(CommandRegistry& registry, const std::string& projectDir, const Json&
     for (const Look& l : plan.roles) all.push_back(&l);
     for (const Look& l : plan.trims) all.push_back(&l);
     if (lv.doc.materials.size() + new_slots(lv.doc, all) > std::size_t(kLevelMaxMaterials))
-        bad("/plan", "the level has " + std::to_string(lv.doc.materials.size()) + " material slots and the plan adds " + std::to_string(new_slots(lv.doc, all)) + "; the most is " + std::to_string(kLevelMaxMaterials) + ".",
+        bad("/plan",
+            "the level has " + std::to_string(lv.doc.materials.size()) + " material slots and the plan adds " +
+                std::to_string(new_slots(lv.doc, all)) + "; the most is " + std::to_string(kLevelMaxMaterials) + ".",
             "Remove slots the level no longer uses (level.info lists them), or texture fewer roles and trims.");
 
-    Json result = Json::object({{"path", path}, {"stage", "build"}, {"dryRun", dryRun}, {"folder", folder}, {"texelsPerMetre", density}, {"files", Json(files)}});
+    Json result = Json::object({{"path", path},
+                                {"stage", "build"},
+                                {"dryRun", dryRun},
+                                {"folder", folder},
+                                {"texelsPerMetre", density},
+                                {"files", Json(files)}});
     Json roleRecords = Json::object(), trimRecords = Json::object(), decalRecords = Json::array();
     const auto trim_totals = [&](const std::string& kind) {
         std::pair<std::size_t, double> t{0, 0};
@@ -876,7 +1076,8 @@ Json build(CommandRegistry& registry, const std::string& projectDir, const Json&
     };
     for (const Look& l : plan.roles) {
         const auto it = stats.find(l.key);
-        roleRecords[l.key] = record_of(l, it == stats.end() ? 0 : it->second.faces, it == stats.end() ? 0 : it->second.area);
+        roleRecords[l.key] =
+            record_of(l, it == stats.end() ? 0 : it->second.faces, it == stats.end() ? 0 : it->second.area);
     }
     for (const Look& l : plan.trims) {
         const auto t = trim_totals(l.key);
@@ -891,9 +1092,12 @@ Json build(CommandRegistry& registry, const std::string& projectDir, const Json&
     }
     for (const Decal& d : plan.decals) {
         std::size_t count = 0;
-        if (std::find(trim_kinds().begin(), trim_kinds().end(), d.on) != trim_kinds().end()) count = trim_totals(d.on).first;
-        else if (stats.count(d.on)) count = stats.at(d.on).surfaces;
-        decalRecords.push_back(Json::object({{"name", d.name}, {"on", d.on}, {"texture", d.texture}, {"size", d.size}, {"places", count}}));
+        if (std::find(trim_kinds().begin(), trim_kinds().end(), d.on) != trim_kinds().end())
+            count = trim_totals(d.on).first;
+        else if (stats.count(d.on))
+            count = stats.at(d.on).surfaces;
+        decalRecords.push_back(Json::object(
+            {{"name", d.name}, {"on", d.on}, {"texture", d.texture}, {"size", d.size}, {"places", count}}));
     }
     result["roles"] = roleRecords;
     result["trims"] = trimRecords;
@@ -913,16 +1117,65 @@ Json build(CommandRegistry& registry, const std::string& projectDir, const Json&
         assign_role(lv, rn->role, l.slot);
     }
     for (const Look& l : plan.trims) set_slot(lv, l, l.pointer);
-    Json texturing = Json::object({{"version", 1}, {"brief", brief}, {"seed", seed}, {"texelsPerMetre", density}, {"folder", folder},
-                                   {"plan", plan.json}, {"roles", roleRecords}, {"trims", trimRecords}, {"decals", decalRecords}, {"files", Json(files)}});
+    // A plan of some roles does not forget what an earlier call made for the others: their records, plan entries and files stay.
+    const Json old = lv.doc.texturing.is_object() ? lv.doc.texturing : Json::object();
+    const auto merged_object = [&](const Json& before, const Json& fresh) {
+        Json out = before.is_object() ? before : Json::object();
+        if (fresh.is_object())
+            for (auto it = fresh.begin(); it != fresh.end(); ++it) out[it.key()] = it.value();
+        return out;
+    };
+    const auto merged_decals = [&](const Json& before, const Json& fresh) {
+        Json out = Json::array();
+        std::set<std::string> names;
+        if (fresh.is_array())
+            for (const Json& d : fresh) names.insert(d.is_object() ? d.value("name", std::string()) : std::string());
+        if (before.is_array())
+            for (const Json& d : before)
+                if (!d.is_object() || !names.count(d.value("name", std::string()))) out.push_back(d);
+        if (fresh.is_array())
+            for (const Json& d : fresh) out.push_back(d);
+        return out;
+    };
+    Json mergedPlan = old.contains("plan") && old["plan"].is_object() ? old["plan"] : Json::object();
+    mergedPlan["seed"] = plan.seed;
+    if (plan.json.contains("roles"))
+        mergedPlan["roles"] = merged_object(mergedPlan.value("roles", Json()), plan.json["roles"]);
+    if (plan.json.contains("trims"))
+        mergedPlan["trims"] = merged_object(mergedPlan.value("trims", Json()), plan.json["trims"]);
+    if (plan.json.contains("decals"))
+        mergedPlan["decals"] = merged_decals(mergedPlan.value("decals", Json()), plan.json["decals"]);
+    std::set<std::string> allFiles(files.begin(), files.end());
+    if (old.contains("files") && old["files"].is_array())
+        for (const Json& f : old["files"])
+            if (f.is_string()) allFiles.insert(f.get<std::string>());
+    Json texturing = Json::object(
+        {{"version", 1},
+         {"brief",
+          brief.empty() && old.contains("brief") && old["brief"].is_string() ? old["brief"].get<std::string>() : brief},
+         {"seed", plan.seed},
+         {"texelsPerMetre", density},
+         {"folder", folder},
+         {"plan", mergedPlan},
+         {"roles", merged_object(old.value("roles", Json()), roleRecords)},
+         {"trims", merged_object(old.value("trims", Json()), trimRecords)},
+         {"decals", merged_decals(old.value("decals", Json()), decalRecords)},
+         {"files", Json(std::vector<std::string>(allFiles.begin(), allFiles.end()))}});
     lv.doc.texturing = texturing;
     if (auto w = save_level_doc(path, lv.doc); !w.ok())
-        throw CommandError("failed", path + ": " + w.error().message, w.error().hint.empty() ? "Close whatever has the file open and call again." : w.error().hint);
+        throw CommandError("failed", path + ": " + w.error().message,
+                           w.error().hint.empty() ? "Close whatever has the file open and call again."
+                                                  : w.error().hint);
     result["slots"] = lv.doc.materials.size();
-    if (restore.is_object()) result["restore"] = restore;
-    else result["restoreSkipped"] = "The old file is not in canonical form and is over " + std::to_string(kRestoreTextMax) + " bytes, so its text is not kept in the restore.";
-    result["nextSteps"] = Json::array({"level.roles shows the roles again; level.info lists the slots. The recipe is in the `texturing` section of the level; assets.regenerate remakes any texture of it.",
-                                       "To undo: run the command in `restore` (level.restore)."});
+    if (restore.is_object())
+        result["restore"] = restore;
+    else
+        result["restoreSkipped"] = "The old file is not in canonical form and is over " +
+                                   std::to_string(kRestoreTextMax) + " bytes, so its text is not kept in the restore.";
+    result["nextSteps"] =
+        Json::array({"level.roles shows the roles again; level.info lists the slots. The recipe is in the `texturing` "
+                     "section of the level; assets.regenerate remakes any texture of it.",
+                     "To undo: run the command in `restore` (level.restore)."});
     return result;
 }
 
@@ -949,18 +1202,28 @@ ReviewOutcome refuse(std::string message, std::string hint) {
 }
 
 // The recipe item the chosen swatch of the sheet stands for.
-std::optional<PickItem> read_item(const std::string& projectDir, const Json& manifest, const Json& chosen, ReviewOutcome& why) {
+std::optional<PickItem> read_item(const std::string& projectDir, const Json& manifest, const Json& chosen,
+                                  ReviewOutcome& why) {
     const Json meta = manifest.is_object() ? manifest.value("meta", Json()) : Json();
     const std::string recipe = meta.is_object() ? meta.value("recipe", std::string()) : std::string();
     if (recipe.empty()) {
-        why = refuse("review.pick: the sheet does not name its recipe.", "Nothing was changed. Make the sheet again with level.texture {options}.");
+        why = refuse("review.pick: the sheet does not name its recipe.",
+                     "Nothing was changed. Make the sheet again with level.texture {options}.");
         return std::nullopt;
     }
     const auto bytes = tooling_detail::read_file(ad::project_file(projectDir, recipe));
     Json doc;
     if (bytes) doc = Json::parse(*bytes, nullptr, false);
     if (doc.is_discarded() || !doc.is_object() || !doc.contains("items") || !doc["items"].is_array()) {
-        why = refuse("review.pick: the recipe '" + recipe + "' of the sheet is missing or broken.", "Nothing was changed. Make the sheet again with level.texture {options}.");
+        why = refuse("review.pick: the recipe '" + recipe + "' of the sheet is missing or broken.",
+                     "Nothing was changed. Make the sheet again with level.texture {options}.");
+        return std::nullopt;
+    }
+    if (meta.value("recipeId", Json()) != doc.value("id", Json())) {
+        why = refuse("review.pick: the sheet is out of date: level.texture {options} was called again for this level "
+                     "and made new pictures over the ones of this sheet.",
+                     "Nothing was changed. Pick from the newest sheet (review.pick {sheet: \"latest\"}), or make the "
+                     "sheet again with level.texture {options}.");
         return std::nullopt;
     }
     const int n = chosen.is_object() && chosen.value("n", Json()).is_number_integer() ? chosen["n"].get<int>() : 0;
@@ -982,7 +1245,8 @@ std::optional<PickItem> read_item(const std::string& projectDir, const Json& man
         if (!find_role(p.role) || p.slot.name.empty() || p.level.empty()) break;
         return p;
     }
-    why = refuse("review.pick: the recipe has no usable entry for swatch " + std::to_string(n) + ".", "Nothing was changed.");
+    why = refuse("review.pick: the recipe has no usable entry for swatch " + std::to_string(n) + ".",
+                 "Nothing was changed.");
     return std::nullopt;
 }
 
@@ -1001,11 +1265,15 @@ ReviewPickStep level_texture_pick_step(const std::string& projectDir) {
         const auto item = read_item(projectDir, manifest, chosen, why);
         if (!item) return why;
         if (!fs::exists(item->level))
-            return refuse("review.pick: the level '" + item->level + "' of the sheet does not exist any more.", "Nothing was changed.");
+            return refuse("review.pick: the level '" + item->level + "' of the sheet does not exist any more.",
+                          "Nothing was changed.");
         auto doc = load_level_doc(item->level);
-        if (!doc.ok()) return refuse("review.pick: " + doc.error().message, "Nothing was changed. Fix the level first.");
+        if (!doc.ok())
+            return refuse("review.pick: " + doc.error().message, "Nothing was changed. Fix the level first.");
         if (level_material_index(*doc, item->slot.name) < 0 && doc->materials.size() >= std::size_t(kLevelMaxMaterials))
-            return refuse("review.pick: the level has all " + std::to_string(kLevelMaxMaterials) + " material slots in use.", "Nothing was changed. Remove slots the level no longer uses.");
+            return refuse("review.pick: the level has all " + std::to_string(kLevelMaxMaterials) +
+                              " material slots in use.",
+                          "Nothing was changed. Remove slots the level no longer uses.");
         return ReviewOutcome{};
     };
     step.apply = [projectDir, state](const Json& manifest, const Json& chosen, const std::string&) -> ReviewOutcome {
@@ -1032,9 +1300,14 @@ ReviewPickStep level_texture_pick_step(const std::string& projectDir) {
             tex["roles"][item->role] = rec;
             tex["brief"] = item->brief;
             lv.doc.texturing = tex;
-            if (auto w = save_level_doc(item->level, lv.doc); !w.ok()) return refuse("review.pick: " + w.error().message, "Nothing was changed.");
+            if (auto w = save_level_doc(item->level, lv.doc); !w.ok())
+                return refuse("review.pick: " + w.error().message, "Nothing was changed.");
             ReviewOutcome out;
-            out.value = Json::object({{"level", item->level}, {"role", item->role}, {"slot", item->slot.name}, {"material", item->slot.material}, {"faces", faces}});
+            out.value = Json::object({{"level", item->level},
+                                      {"role", item->role},
+                                      {"slot", item->slot.name},
+                                      {"material", item->slot.material},
+                                      {"faces", faces}});
             return out;
         } catch (const CommandError& e) {
             return refuse(std::string("review.pick: ") + e.what(), e.hint.empty() ? "Nothing was changed." : e.hint);
@@ -1043,7 +1316,8 @@ ReviewPickStep level_texture_pick_step(const std::string& projectDir) {
     step.undo = [projectDir, state]() -> std::string {
         ad::ProjectRootGuard root(projectDir);
         if (state->level.empty() || !state->had) return std::string();
-        if (auto w = fs::write_text(state->level, state->oldText); !w.ok()) return "Could not put back " + state->level + ": " + w.error().message;
+        if (auto w = fs::write_text(state->level, state->oldText); !w.ok())
+            return "Could not put back " + state->level + ": " + w.error().message;
         return std::string();
     };
     return step;
@@ -1054,26 +1328,43 @@ void register_level_texture_commands(CommandRegistry& registry, const std::strin
     info.name = "level.texture";
     info.category = "scene";
     info.readOnly = false;
-    info.summary = "Texture a greybox level by surface role: without `plan` a skeleton for the AI, with `plan` the textures, materials and slots.";
+    info.summary = "Texture a greybox level by surface role: without `plan` a skeleton for the AI, with `plan` the "
+                   "textures, materials and slots.";
     info.description =
-        "Two calls. 1) {path, brief}: reads the level (never writes) and returns the roles present with faces and area, the slots, the "
-        "texture presets and their keys, the trim and decal places, a suggested metresPerTile per role and the exact `plan` shape "
-        "with a filled example. 2) {path, brief, plan}: writes one *.material.json per role (its graph mixes a base and an overlay by "
-        "world height when the role has lowMask or heightMask), the textures through assets.generate_texture (assets.regenerate remakes "
-        "them), points the slots of the level at them and records brief, plan and density in the level's `texturing`. The same plan "
-        "and seed write the same bytes. `options` 2 to 4 makes that many looks per role as one review.sheet picture instead and "
-        "changes nothing until review.pick. Example: level.texture {\"path\": \"levels/hall.level.json\", \"brief\": \"damp "
+        "Two calls. 1) {path, brief}: reads the level (never writes) and returns the roles present with faces and "
+        "area, the slots, the "
+        "texture presets and their keys, the trim and decal places, a suggested metresPerTile per role and the exact "
+        "`plan` shape "
+        "with a filled example. 2) {path, brief, plan}: writes one *.material.json per role (its graph mixes a base "
+        "and an overlay by "
+        "world height when the role has lowMask or heightMask), the textures through assets.generate_texture "
+        "(assets.regenerate remakes "
+        "them), points the slots of the level at them and records brief, plan and density in the level's `texturing`. "
+        "The same plan "
+        "and seed write the same bytes. `options` 2 to 4 makes that many looks per role as one review.sheet picture "
+        "instead and "
+        "changes nothing until review.pick. Example: level.texture {\"path\": \"levels/hall.level.json\", \"brief\": "
+        "\"damp "
         "brick cellar\", \"plan\": {\"roles\": {\"wall\": {\"preset\": \"brick\"}}}}." FA_COMMAND_DETAILS
-        "The command resolves no natural language: the calling AI turns the brief into the plan. Roles: floor, wall, ceiling, tread, "
+        "The command resolves no natural language: the calling AI turns the brief into the plan. Roles: floor, wall, "
+        "ceiling, tread, "
         "riser, ground, trim. A role entry is {preset, color?, accent?, scale?, seed?, metresPerTile?, <any key of "
-        "assets.generate_texture>, lowMask?|heightMask? {height, blend, preset ...}} or {material: an existing *.material.json}. "
-        "`height` of a mask is a world y in metres (the overlay is below it for lowMask, above it for heightMask). `trims` takes "
-        "skirting, crown, outerCorner and openingFrame (a slot `trim_<kind>` and a record of how many places the level has: trims are "
-        "derived placements, not geometry); `decals` makes one texture each and records where it goes. Texture size comes from the "
-        "level's ONE texel density (`texelsPerMetre` of the level, or the argument), clamped to 8..2048 pixels. Files go to "
-        "<level folder>/<level name>/ when the level is under assets/, else assets/textures/levels/<level name>/. The document is "
-        "written last; the result's `restore` is the level.restore call that undoes the build. Limits: 7 roles, 4 trims, 8 decals, 128 "
-        "files and 64 million texels per call, 64 slots per level. Errors name the pointer into `plan` and suggest the nearest name. "
+        "assets.generate_texture>, lowMask?|heightMask? {height, blend, preset ...}} or {material: an existing "
+        "*.material.json}. "
+        "`height` of a mask is a world y in metres (the overlay is below it for lowMask, above it for heightMask). "
+        "`trims` takes "
+        "skirting, crown, outerCorner and openingFrame (a slot `trim_<kind>` and a record of how many places the level "
+        "has: trims are "
+        "derived placements, not geometry); `decals` makes one texture each and records where it goes. Texture size "
+        "comes from the "
+        "level's ONE texel density (the `texelsPerMetre` argument when given, which is then kept in the level; else "
+        "the level's own; else 128), clamped to 8..2048 pixels. Files go to "
+        "<level folder>/<level name>/ when the level is under assets/, else assets/textures/levels/<level name>/. The "
+        "document is "
+        "written last; the result's `restore` is the level.restore call that undoes the build. Limits: 7 roles, 4 "
+        "trims, 8 decals, 128 "
+        "files and 64 million texels per call, 64 slots per level. Errors name the pointer into `plan` and suggest the "
+        "nearest name. "
         "`dryRun` lists the files and writes nothing.";
     info.inputSchema = Json::parse(R"({"type":"object","additionalProperties":false,"required":["path"],"properties":{
         "path":{"type":"string","description":"Project path of the level document, e.g. levels/hall.level.json."},

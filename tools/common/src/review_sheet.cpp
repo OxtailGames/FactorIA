@@ -1691,7 +1691,13 @@ Json pick_command(const std::string& projectDir, const Json& a) {
     std::vector<std::string> steps;
     const std::string type = result.value("type", std::string());
     const std::string source = result.value("source", std::string());
-    if (type == "level")
+    if (levelTextureSheet && result.contains("step") && result["step"].is_object())
+        steps.push_back(
+            "The slot '" + result["step"].value("slot", std::string()) + "' of the level '" +
+            result["step"].value("level", std::string()) +
+            "' now uses the chosen look and the `texturing` section of the level says so; level.roles shows the "
+            "result. The other looks stay in the options folder.");
+    else if (type == "level")
         steps.push_back(
             "Generate this level for real: tilemap.generate with the `spec.level` arguments of this result (same seed, "
             "same level; an entity `sample` is looked up in the open scene, which is `spec.sampleScene` or the main "
@@ -1707,12 +1713,6 @@ Json pick_command(const std::string& projectDir, const Json& a) {
                         "' (scene.spawn {prefab}); the other prefabs are in the dropped folder.");
     else if (type == "vfx")
         steps.push_back("Play '" + source + "' (vfx.play); vfx.review judges it with numbers.");
-    else if (levelTextureSheet && result.contains("step") && result["step"].is_object())
-        steps.push_back(
-            "The slot '" + result["step"].value("slot", std::string()) + "' of the level '" +
-            result["step"].value("level", std::string()) +
-            "' now uses the chosen look and the `texturing` section of the level says so; level.roles shows the "
-            "result. The other looks stay in the options folder.");
     else if (type == "model")
         steps.push_back("'" + source +
                         "' was baked with the knob values of the sheet (`step.baked`: the .glb, and the "

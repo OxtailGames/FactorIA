@@ -13,8 +13,9 @@
 // the file's size or time changed (counted, not timed: a result never depends on the speed of
 // the machine). A read that gives the same document as the last one changes nothing; one that differs lists the columns
 // level_dirty_cells says it touches, and only those are built again, kLevelCellsPerUpdate columns per fixed step (LevelGeometryCache::
-// cellBudget, counted: the same level takes the same number of steps on every machine). The first build of a level has no budget: a
-// level appears whole, so a body does not fall through a floor that is still being built.
+// cellBudget, counted: the same level takes the same number of steps on every machine). The first build of a level (and the build
+// after a new cellSize or `materials` table, which replaces every column at once) takes kLevelFirstBuildPerUpdate columns per call, so a
+// level of up to that many columns appears whole, and the colliders of a bigger one appear together with its last column.
 //
 // BAKED. With `baked` set (LevelGeometry.baked, docs/modeling/MODELING_LEVELS.md, "Baking a level") the manifest in that folder is
 // compared with the document (level_bake_check, file sizes only): while it is fresh each column's MeshRenderer draws the baked .glb, and
@@ -55,6 +56,9 @@ namespace fa {
 
 // The columns one fixed step's call of update_level_geometry builds, once the level has been built the first time.
 inline constexpr int kLevelCellsPerUpdate = 16;
+// The columns one call builds while a level is built for the first time (a few hundred columns is a whole level; the limit is a safety
+// net against a document of thousands of columns freezing one frame).
+inline constexpr int kLevelFirstBuildPerUpdate = 256;
 // Calls between two looks at the document's size and time (about twice a second at 60 fps).
 inline constexpr int kLevelFilePollEvery = 30;
 
@@ -108,6 +112,7 @@ public:
     std::uint64_t calls() const { return calls_; }
     std::size_t total_cell_builds() const;
     int cellBudget = kLevelCellsPerUpdate;
+    int firstBuildBudget = kLevelFirstBuildPerUpdate;  // columns per call for the first build of a level
     // Forgets everything (a world that was cleared released its entities and meshes itself).
     void clear();
 
@@ -124,8 +129,8 @@ private:
     std::uint64_t calls_ = 0;
 };
 
-// One look at every LevelGeometry of `world`. `spendBudget` false builds nothing of a backlog (the first build of a level is never
-// budgeted); the fixed step passes true.
+// One look at every LevelGeometry of `world`. `spendBudget` false builds nothing of a backlog (the first build of a level takes
+// kLevelFirstBuildPerUpdate columns per call whatever it says); the fixed step passes true.
 void update_level_geometry(World& world, LevelGeometryCache& cache, bool spendBudget = true);
 
 }  // namespace fa

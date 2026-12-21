@@ -228,12 +228,22 @@ Json issues_json(const std::vector<ModelIssue>& issues) {
 }
 
 // Every "source" string of a model document's nodes.
+// The form two project paths are compared in: normalised ("./a\\b" is "a/b") and, where the file system ignores case (Windows,
+// macOS), lower case, so a case or "./" difference does not make a file of the document look foreign.
+std::string path_key(const std::string& path) {
+    auto norm = fs::normalize_checked(path);
+    std::string key = norm.ok() ? *norm : path;
+#if defined(_WIN32) || defined(__APPLE__)
+    key = to_lower(key);
+#endif
+    return key;
+}
+
 void collect_sources(const Json& j, std::set<std::string>& out) {
     if (j.is_object()) {
         for (auto it = j.begin(); it != j.end(); ++it) {
             if (it.key() == "source" && it->is_string()) {
-                auto norm = fs::normalize_checked(it->get<std::string>());
-                out.insert(norm.ok() ? *norm : it->get<std::string>());
+                out.insert(path_key(it->get<std::string>()));
             } else {
                 collect_sources(*it, out);
             }
@@ -402,9 +412,9 @@ Json level_to_model_command(const std::string& projectDir, const Json& a) {
     // each cluster is its own chain of booleans under one top union and a level of many rooms stays shallow.
     std::vector<std::size_t> cluster(items.size());
     for (std::size_t k = 0; k < items.size(); ++k) cluster[k] = k;
+    std::vector<Box> boxes(items.size());
+    for (std::size_t k = 0; k < items.size(); ++k) items[k].mesh.bounds(boxes[k].lo, boxes[k].hi);
     {
-        std::vector<Box> boxes(items.size());
-        for (std::size_t k = 0; k < items.size(); ++k) items[k].mesh.bounds(boxes[k].lo, boxes[k].hi);
         auto find = [&](std::size_t x) {
             while (cluster[x] != x) x = cluster[x] = cluster[cluster[x]];
             return x;
@@ -441,6 +451,32 @@ Json level_to_model_command(const std::string& projectDir, const Json& a) {
                 std::format("{} subtract brush(es) touch nothing built before them and cut nothing; they are left out.",
                             cutNothing));
     }
+    // Connected buildings chain every room into one cluster, and each room's hollow (an add, then its subtract) would be a level
+    // of nesting. An add that touches no earlier subtract (bounds, the margin level_fold uses) cannot refill a hole: (U - B) + a
+    // is (U + a) - B when a and B share no point, so it joins the first union, and the subtracts that were apart become one run.
+    // Same solid; only the adds that really meet an earlier subtract (a refilled hole) keep their place and a level of nesting.
+    std::size_t reordered = 0;
+    for (auto& chain : chains) {
+        std::vector<std::size_t> head, tail, cutters;
+        for (std::size_t k : chain) {
+            if (items[k].mode == LevelBrushMode::Subtract) {
+                cutters.push_back(k);
+                tail.push_back(k);
+                continue;
+            }
+            const bool joinsFirst = std::none_of(cutters.begin(), cutters.end(),
+                                                 [&](std::size_t q) { return boxes_touch(boxes[k], boxes[q]); });
+            (joinsFirst ? head : tail).push_back(k);
+            if (joinsFirst && !cutters.empty()) ++reordered;
+        }
+        head.insert(head.end(), tail.begin(), tail.end());
+        chain = std::move(head);
+    }
+    if (reordered > 0)
+        notes.push_back(std::format("{} add brush(es) touch no subtract brush before them, so the model joins them in "
+                                    "the first union (the same solid, "
+                                    "fewer levels of nesting): the nodes are not in list order.",
+                                    reordered));
     // The depth, before any boolean runs: a bevel is one level, the top union one, and every change between add and subtract in a chain one.
     std::size_t usedCount = 0;
     for (const auto& chain : chains) {
@@ -618,21 +654,28 @@ Json level_to_model_command(const std::string& projectDir, const Json& a) {
         for (const std::string& file : targets) {
             std::error_code ec;
             if (!stdfs::exists(project_write_file(projectDir, file), ec)) continue;
-            auto norm = fs::normalize_checked(file);
             const bool isBrushFile =
                 file.size() > meshFolder.size() && file.compare(0, meshFolder.size(), meshFolder) == 0;
             if (isBrushFile) {
-                if (ownedFiles.count(norm.ok() ? *norm : file)) continue;
+                if (ownedFiles.count(path_key(file))) continue;
                 bad("/out",
                     "'" + file + "' exists and is not one of the brush files the model document '" + out +
                         "' reads, so it is not replaced.",
                     "Move or delete the folder '" + meshFolder +
-                        "' (or that file), or choose another `out`; nothing was written.");
+                        "' (or that file), or choose another `out`; nothing was written. A run that stopped while it "
+                        "wrote "
+                        "leaves its brush files there without the document: delete the folder then.");
             }
             ProjectRootGuard root(projectDir);
             const Json recipe = assets_detail::recipe_of(assets::entry(file));
-            if (!recipe.is_null() && recipe.value("command", std::string()) == "model.bake") continue;
-            bad("/out", "'" + file + "' exists and was not baked by a model document, so it is not replaced.",
+            // baked by model.bake FROM THIS document: another document's .glb at this name is not ours to replace
+            if (!recipe.is_null() && recipe.value("command", std::string()) == "model.bake" &&
+                recipe.contains("args") && recipe["args"].is_object() &&
+                recipe["args"].value("path", Json()).is_string() &&
+                path_key(recipe["args"]["path"].get<std::string>()) == path_key(out))
+                continue;
+            bad("/out",
+                "'" + file + "' exists and was not baked from '" + out + "' by model.bake, so it is not replaced.",
                 "Move or delete it, choose another `out`, or pass bake: false to write only the document; nothing was "
                 "written.");
         }
@@ -685,7 +728,10 @@ Json level_to_model_command(const std::string& projectDir, const Json& a) {
             std::string err;
             if (!tooling_detail::write_file(project_write_file(projectDir, file), bytes, &err))
                 fail("failed", "Cannot write '" + file + "': " + err,
-                     "Check that the folder is writable. The document was not written.");
+                     "Check that the folder is writable. The document was not written; the brush files written before "
+                     "this one stay in '" +
+                         meshFolder +
+                         "', and a run that finds them without the document refuses until that folder is deleted.");
         }
         std::string err;
         if (!tooling_detail::write_file(outFile, dump_json(doc), &err))

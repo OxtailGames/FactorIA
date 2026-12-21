@@ -1640,6 +1640,18 @@ TextureSpec parse_texture_spec(const ArgCtx& ctx, const Json& a) {
         warnings.push_back(std::string(opt.key) + " only changes the " + join(opt.presets, ", ") +
                            " presets; it was ignored.");
     }
+    // jointWidth is accepted by these presets, but only some of their pictures have a joint to draw
+    if (a.contains("jointWidth") && !a["jointWidth"].is_null()) {
+        if (presetName == "concrete" && p.panels == 0)
+            warnings.push_back(
+                "jointWidth only changes the seams between formwork panels; with `panels` 0 there are none, so it "
+                "was ignored. Set `panels` (1 to 16) to get seams.");
+        else if (presetName == "metal" && p.finish != 0)
+            warnings.push_back(
+                std::format("jointWidth only changes the seams between the plates of `finish` \"plates\"; "
+                            "\"{}\" has none, so it was ignored.",
+                            kFinishes[std::size_t(p.finish)]));
+    }
     if (a.contains("vignetteWidth") && !a["vignetteWidth"].is_null() && (presetName == "vignette" || p.vignette <= 0))
         warnings.push_back("vignetteWidth only matters when the edge is darkened (a `vignette` above 0 on a preset "
                            "other than vignette, not tileable); it was ignored.");
@@ -1811,15 +1823,16 @@ void register_texture_command(CommandRegistry& registry, const std::string& proj
         "key: free, offline and seeded (the same arguments give the same picture with the same build of "
         "factoria; another `seed` is another take of the material). Use it for backgrounds, desks, book "
         "covers and pages, floors, walls and surfaces when no image provider is configured "
-        "(assets.generate_image would fail with no_provider), or when you want a flat material you can tune: "
-        "`color` and `accent` recolour it, `scale` makes the features bigger or smaller, `roughness` goes "
+        "(assets.generate_image would fail with no_provider), or when you want a flat material you can tune. "
+        "It makes surfaces, not drawings: for a picture of a subject (a portrait, an icon, an ornament) write an SVG "
+        "and call assets.rasterize_svg. Records provenance in assets.json. Look at the picture in the result and "
+        "adjust. " FA_COMMAND_DETAILS
+        "Tuning: `color` and `accent` recolour it, `scale` makes the features bigger or smaller, `roughness` goes "
         "from smooth and even (0) to worn and uneven (1), `tileable` makes the picture repeat with no seam, "
         "`normalMap` also writes a tangent-space normal map next to it (`<name>_n.png`, +Y up) for lit "
-        "sprites and 3D materials. Textures are lit from the upper left, so grooves and bumps read. It makes "
-        "surfaces, not drawings: for a picture of a subject (a portrait, an icon, an ornament) write an SVG "
-        "and call assets.rasterize_svg. Records provenance in assets.json (origin original, ai false, "
-        "license CC0, the arguments in the notes). Look at the picture in the result and adjust. "
-        "Presets: " FA_COMMAND_DETAILS +
+        "sprites and 3D materials. Textures are lit from the upper left, so grooves and bumps read. The provenance "
+        "entry is origin original, ai false, license CC0, with the arguments in the notes.\n"
+        "Presets: " +
         presets +
         "\nExamples: "
         "{\"path\":\"assets/textures/desk.png\",\"preset\":\"planks\",\"width\":1280,\"height\":720,\"seed\":4} / "
@@ -1976,9 +1989,10 @@ void register_texture_command(CommandRegistry& registry, const std::string& proj
                      {"maximum", 0.5},
                      {"description",
                       "brick, tiles, cobble, concrete and metal only: the mortar, grout, gap or seam as a fraction of "
-                      "a brick course, tile, plate, stone or formwork panel (at least two pixels). Default: brick "
-                      "0.12, "
-                      "tiles 0.05, cobble 0.10, concrete 0.012, metal 0.03."}})},
+                      "a brick course, tile, plate, stone or formwork panel (at least two pixels for brick, tiles "
+                      "and metal, 1.5 for concrete; cobble has no minimum). Default: brick 0.12, tiles 0.05, "
+                      "cobble 0.10, concrete 0.012, metal 0.03. Concrete has seams only with `panels` above 0, "
+                      "metal only with finish \"plates\"."}})},
                {"bond",
                 Json::object({{"type", "string"},
                               {"enum", kBonds},

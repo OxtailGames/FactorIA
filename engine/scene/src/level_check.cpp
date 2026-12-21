@@ -460,6 +460,8 @@ void check_leaks(Ctx& x) {
                 // breadth first through air for the nearest wide voxel
                 std::vector<std::size_t> seen{c0};
                 std::vector<int> depth{0};
+                std::vector<std::uint8_t> visited(N, 0);
+                visited[c0] = 1;
                 const int maxDepth = int(std::ceil(tPass)) + 2;
                 for (std::size_t q = 0; q < seen.size() && startComp < 0; ++q) {
                     if (comp[seen[q]] >= 0) {
@@ -469,7 +471,8 @@ void check_leaks(Ctx& x) {
                     if (depth[q] >= maxDepth) continue;
                     const int n = vx.neighbours(seen[q], nb);
                     for (int m = 0; m < n; ++m)
-                        if (!occ[nb[m]] && std::find(seen.begin(), seen.end(), nb[m]) == seen.end()) {
+                        if (!occ[nb[m]] && !visited[nb[m]]) {
+                            visited[nb[m]] = 1;
                             seen.push_back(nb[m]);
                             depth.push_back(depth[q] + 1);
                         }
@@ -566,6 +569,7 @@ void check_leaks(Ctx& x) {
         std::size_t bi, bj, bk;
         vx.decode(best, bi, bj, bk);
         const Vec3 at = x.vec(g.x_of(bi), g.y_of(bj), g.z_of(bk));
+        // d2f is the squared distance (in voxels) to the nearest solid voxel: the gap is known to a voxel, and the message says so
         const double width = (2.0 * double(det::f64::sqrt(double(d2f[best]))) - 1.0) * g.vs;
         std::size_t ri = 0, rj = 0, rk = 0;
         const std::size_t roomCell =
@@ -576,8 +580,8 @@ void check_leaks(Ctx& x) {
         x.add(LevelCheckKind::Leak, "error",
               std::format(
                   "Leak: the room around {} is open to the outside through a gap about {} cm wide at {} (between {}); "
-                  "the gap is {} voxels long.",
-                  pos_s(room), m2s(width * 100.0), pos_s(at), x.brush_list(near), narrow),
+                  "the gap is {} voxels long. The width is measured on the grid, to the nearest {} cm voxel.",
+                  pos_s(room), m2s(width * 100.0), pos_s(at), x.brush_list(near), narrow, m2s(g.vs * 100.0)),
               std::format(
                   "Close it: overlap the brushes at that place (extend one by a grid step into the other, "
                   "gridSize {}) or add a brush over the gap. If it is meant as a doorway make it at least {} m "
@@ -1158,13 +1162,18 @@ void check_reach(Ctx& x) {
         double lo[3] = {kInf, kInf, kInf}, hi[3] = {-kInf, -kInf, -kInf}, sx = 0, sy = 0, sz = 0;
         std::vector<std::uint32_t> cells;
         bool relaxedReach = false;
+        bool top = false;  // a roof, wall top or pillar top: nothing near around it, floor underneath
     };
     std::vector<Region> regions;
+    std::vector<std::int32_t> regionOf(r.cells.size(), -1);
+    std::int32_t regionCount = 0;
     for (std::size_t s = 0; s < r.cells.size(); ++s) {
         if (!r.cells[s].fitReal || real[s] || done[s]) continue;
         Region reg;
+        const std::int32_t regionId = regionCount++;
         std::vector<std::uint32_t> queue{std::uint32_t(s)};
         done[s] = 1;
+        regionOf[s] = regionId;
         for (std::size_t q = 0; q < queue.size(); ++q) {
             const Cell& c = r.cells[queue[q]];
             const Vec3 p = r.where(c);
@@ -1182,11 +1191,58 @@ void check_reach(Ctx& x) {
             r.walk(c, [&](std::uint32_t b) {
                 if (!done[b] && r.cells[b].fitReal && !real[b]) {
                     done[b] = 1;
+                    regionOf[b] = regionId;
                     queue.push_back(b);
                 }
             });
         }
-        if (double(reg.count) * cellArea >= kLevelCheckMinRegionArea) regions.push_back(std::move(reg));
+        if (double(reg.count) * cellArea < kLevelCheckMinRegionArea) continue;
+        // A roof, a wall top or a pillar top fits the body and nothing reaches it, but nobody means to walk there: the
+        // sky is open above it, the ground around it lies more than a step and a jump below it (and there is some, so
+        // a floor that ends at the edge of the level is not one), and nothing lies in between to jump from. It is
+        // still listed, as `info`; a mezzanine inside a room has a ceiling and stays a warning.
+        const long ring = long(std::ceil(double(o.radius) / x.g.vs)) + 2;
+        const double within = double(o.stepHeight) + double(o.jumpHeight) + 1e-3;
+        const double stepTol = double(o.stepHeight) + 1e-3;
+        std::size_t skyCells = 0;
+        bool nearAny = false, dropAny = false;
+        auto in_region = [&](std::size_t nc) {
+            for (std::uint32_t t = x.spanStart[nc]; t < x.spanStart[nc + 1]; ++t) {
+                const std::int32_t other = r.cellOfSpan[t];
+                if (other >= 0 && regionOf[std::size_t(other)] == regionId) return true;
+            }
+            return false;
+        };
+        for (std::uint32_t ci : reg.cells) {
+            const Cell& c = r.cells[ci];
+            if (c.headroom >= float(kInf)) ++skyCells;
+            if (nearAny) continue;
+            const long i0 = long(c.col % x.g.nx), k0 = long(c.col / x.g.nx);
+            const long dxs[4] = {1, -1, 0, 0}, dzs[4] = {0, 0, 1, -1};
+            bool edge = false;
+            for (int m = 0; m < 4 && !edge; ++m) {
+                const long ni = i0 + dxs[m], nk = k0 + dzs[m];
+                edge = ni < 0 || nk < 0 || ni >= long(x.g.nx) || nk >= long(x.g.nz) ||
+                       !in_region(std::size_t(nk) * x.g.nx + std::size_t(ni));
+            }
+            if (!edge) continue;
+            for (long dz = -ring; dz <= ring && !nearAny; ++dz)
+                for (long dx = -ring; dx <= ring && !nearAny; ++dx) {
+                    const long ni = i0 + dx, nk = k0 + dz;
+                    if (dx * dx + dz * dz > ring * ring || ni < 0 || nk < 0 || ni >= long(x.g.nx) || nk >= long(x.g.nz))
+                        continue;
+                    const std::size_t nc = std::size_t(nk) * x.g.nx + std::size_t(ni);
+                    for (std::uint32_t t = x.spanStart[nc]; t < x.spanStart[nc + 1]; ++t) {
+                        const double dy = double(c.y) - double(x.spans[t].y1);
+                        if (dy > stepTol && dy <= within)
+                            nearAny = true;
+                        else if (dy > within)
+                            dropAny = true;
+                    }
+                }
+        }
+        reg.top = !nearAny && dropAny && skyCells * 10 >= reg.count * 9;
+        regions.push_back(std::move(reg));
     }
     std::stable_sort(regions.begin(), regions.end(),
                      [](const Region& a, const Region& b) { return a.count > b.count; });
@@ -1221,11 +1277,16 @@ void check_reach(Ctx& x) {
                         m2s(area), pos_s(p), x.brush_list(ids), pos_s(*x.rep.start), o.stepHeight, o.slopeLimit,
                         o.jumpHeight, o.reach);
         if (reg.relaxedReach) text += " A smaller character could walk in: see the tooTight finding.";
+        if (reg.top)
+            text += " It looks like the top of a roof or a wall: open to the sky and more than a step and a jump above "
+                    "everything around it.";
         x.add(
-            LevelCheckKind::Unreachable, "warning", std::move(text),
+            LevelCheckKind::Unreachable, reg.top ? "info" : "warning", std::move(text),
             std::format(
                 "Join it to the floor the character walks on with stairs (steps of at most {} m) or a ramp, or move it "
-                "within a jump; roofs and wall tops show up here too: ignore them.",
+                "within a jump; the top of a roof or a wall is reported as info: ignore it when nobody is meant to "
+                "walk "
+                "there.",
                 o.stepHeight),
             p, x.vec(reg.lo[0], reg.lo[1], reg.lo[2]), x.vec(reg.hi[0], reg.hi[1], reg.hi[2]), r2(area), reg.count,
             ids);
@@ -1303,7 +1364,11 @@ void check_reach(Ctx& x) {
 }
 
 Result<void> validate(const LevelCheckOptions& o) {
-    auto in = [](double v, double lo, double hi) { return v >= lo && v <= hi; };
+    // the options are floats: 0.01f is a hair under 0.01, so the bounds get a tolerance of a float's rounding
+    auto in = [](double v, double lo, double hi) {
+        const double tol = 1.0e-6 * std::max(1.0, std::fabs(hi));
+        return v >= lo - tol && v <= hi + tol;
+    };
     auto bad = [](const char* name, double v, double lo, double hi) -> Result<void> {
         return Error{std::format("{} is {}, outside {} to {}", name, v, lo, hi),
                      std::format("Pass a {} from {} to {}.", name, lo, hi)};

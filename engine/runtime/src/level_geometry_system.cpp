@@ -76,7 +76,7 @@ BakeView look_at_bake(const LevelGeometry& lg, const LevelDoc& doc, const std::v
     BakeView v;
     if (lg.baked.empty()) return v;
     const std::string rebake = std::format(
-        "Bake it again with: factoria call level.bake {{\"path\":\"{}\"{}}}", lg.document,
+        "Bake it again with: factoria call level.bake '{{\"path\":\"{}\"{}}}'", lg.document,
         lg.baked == level_bake_default_folder(lg.document) ? std::string() : std::format(",\"out\":\"{}\"", lg.baked));
     auto manifest = load_level_bake_manifest(level_bake_manifest_path(lg.baked, lg.document));
     if (!manifest.ok()) {
@@ -337,6 +337,10 @@ struct LevelGeometrySystem {
             set_error(st, std::format("{}: {}", lg.document, cells.error().to_string()));
             return;
         }
+        // A new grid (cellSize) or slot table (materials) changes every column: the old columns go at once and the level is built again
+        // like a new one, so no frame shows columns of the old grid next to columns of the new one.
+        if (st.hasDoc && (loaded->cellSize != st.doc.cellSize || loaded->materials != st.doc.materials))
+            retire_all(world, cache, st);
         BakeView bake = look_at_bake(lg, *loaded, *cells);
         set_bake_warning(st, bake.warning);
         const bool settingsChanged =
@@ -413,13 +417,19 @@ struct LevelGeometrySystem {
         if (load) reload(world, cache, st, lg);
 
         // the backlog, a deterministic number of columns per call
-        std::size_t budget = st.builtOnce ? (spendBudget ? std::size_t(std::max(cache.cellBudget, 1)) : std::size_t(0))
-                                          : st.pending.size();
+        // The first build of a level takes up to cache.firstBuildBudget columns per call (a level of a few hundred columns appears whole
+        // in the call that finds it; a huge one does not freeze a frame for minutes), and the colliders appear together with the last
+        // of them, not column by column.
+        const bool firstBuild = !st.builtOnce;
+        const std::size_t budget = firstBuild
+                                       ? std::min(st.pending.size(), std::size_t(std::max(cache.firstBuildBudget, 1)))
+                                       : (spendBudget ? std::size_t(std::max(cache.cellBudget, 1)) : std::size_t(0));
+        const bool physicsNow = physics && (!firstBuild || st.pending.size() <= budget);
         std::size_t done = 0;
         while (done < budget && done < st.pending.size()) {
             const LevelCellCoord coord = st.pending[done];
             ++done;
-            const std::string err = build_cell(world, cache, st, lg, coord, physics);
+            const std::string err = build_cell(world, cache, st, lg, coord, physicsNow);
             if (!err.empty()) {
                 sorted_insert(st.failed, coord);
                 set_error(st, err);
@@ -429,11 +439,11 @@ struct LevelGeometrySystem {
         if (st.pending.empty() && st.hasDoc) st.builtOnce = true;
 
         // a column whose entity a script destroyed, or whose settings the component changed since it was applied
-        const std::string key = settings_key(lg, physics);
+        const std::string key = settings_key(lg, physicsNow);
         const bool settingsDiffer = key != st.appliedKey;
         for (Cell& c : st.built) {
             if (c.meshId.empty() && c.picture.empty()) continue;
-            if (settingsDiffer || !alive(world, c.entity)) apply_cell(world, cache, st, c, lg, physics);
+            if (settingsDiffer || !alive(world, c.entity)) apply_cell(world, cache, st, c, lg, physicsNow);
         }
         st.appliedKey = key;
         st.ownerRevision = world.entity_revision(st.owner);  // what the system itself wrote does not count as an edit

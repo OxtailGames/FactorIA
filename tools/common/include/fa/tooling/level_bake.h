@@ -31,16 +31,17 @@ const char* level_bake_state_name(LevelBakeState state);
 
 struct LevelBakeStatus {
     LevelBakeState state = LevelBakeState::Missing;
-    std::string folder;    // project-relative
-    std::string manifest;  // project-relative
-    std::string reason;    // one sentence for a person
-    std::string hint;      // how to fix it
-    bool recorded = false;  // the manifest exists (the level was baked before)
+    std::string folder;                                  // project-relative
+    std::string manifest;                                // project-relative
+    std::string reason;                                  // one sentence for a person
+    std::string hint;                                    // how to fix it
+    bool recorded = false;                               // the manifest exists (the level was baked before)
     int fresh = 0, stale = 0, missing = 0, removed = 0;  // columns by state
 };
 
 // Whether the bake in `folder` ("" = the default folder of the document) is current.
-LevelBakeStatus level_bake_status(const std::string& projectDir, const std::string& docPath, const std::string& folder = {});
+LevelBakeStatus level_bake_status(const std::string& projectDir, const std::string& docPath,
+                                  const std::string& folder = {});
 
 struct LevelBakeOptions {
     std::string out;         // the folder; "" = assets/levels/<document name>
@@ -63,11 +64,11 @@ struct LevelBakeResult {
     bool written = false;  // false: a dry run
     bool dryRun = false;
     std::vector<LevelBakeCellResult> cells;
-    int cellsBuilt = 0;                 // columns that were stale or missing and were built
-    int cellsWritten = 0;               // of them, files whose bytes changed
-    std::vector<std::string> removed;   // files of columns the document lost
+    int cellsBuilt = 0;                    // columns that were stale or missing and were built
+    int cellsWritten = 0;                  // of them, files whose bytes changed
+    std::vector<std::string> removed;      // files of columns the document lost
     std::size_t triangles = 0, bytes = 0;  // of all the columns
-    Json meshRenderers;                 // [{x, z, mesh}] of what to put in a MeshRenderer (the files LevelGeometry.baked draws)
+    Json meshRenderers;  // [{x, z, mesh}] of what to put in a MeshRenderer (the files LevelGeometry.baked draws)
     std::vector<std::string> warnings;
 };
 
@@ -77,7 +78,9 @@ Result<LevelBakeResult> bake_level_document(const std::string& projectDir, const
 // Every *.level.json of the project (project-relative, sorted; hidden folders, node_modules and a top-level build/ skipped).
 std::vector<std::string> find_level_documents(const std::string& projectDir);
 // Bakes again the levels that were baked before (a *.levelbake.json in the project names them) and are stale or have lost a file,
-// into the folder of their manifest (what `factoria export` does first). A level never baked is skipped.
-Result<std::vector<LevelBakeResult>> bake_level_documents_if_needed(const std::string& projectDir);
+// into the folder of their manifest (what `factoria export` does first). A level never baked is skipped, and so is a manifest
+// outside assets/ (level.bake writes only there): with `warnings` set it adds one line about it, and the export goes on.
+Result<std::vector<LevelBakeResult>> bake_level_documents_if_needed(const std::string& projectDir,
+                                                                    std::vector<std::string>* warnings = nullptr);
 
 }  // namespace fa

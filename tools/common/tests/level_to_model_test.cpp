@@ -375,6 +375,37 @@ TEST_CASE("level.to_model: twelve hollowed rooms stay shallow and match the leve
     CHECK(r["model"]["closed"].get<bool>());
 }
 
+TEST_CASE("level.to_model: connected hollowed rooms (one cluster) pass the nesting cap with the default bevel") {
+    LevelProject p;
+    LevelDoc level = make_level_doc();
+    for (int i = 0; i < 12; ++i) {  // rooms side by side: each outer wall meets the next room's, the holes stay apart
+        const float x = float(i) * 6.0f;
+        level.brushes.push_back(brush(("room" + std::to_string(i)).c_str(), LevelBrushKind::Box, LevelBrushMode::Add,
+                                      {x, 1.5f, 0}, {6, 3, 6}));
+        level.brushes.push_back(brush(("hole" + std::to_string(i)).c_str(), LevelBrushKind::Box,
+                                      LevelBrushMode::Subtract, {x, 2.0f, 0},
+                                      {5, 3, 5}));  // open at the top: no closed cavity
+    }
+    // A pillar added into the second hole, after its subtract: it refills the hole, so it must stay after that subtract (it floats
+    // in the hole, touching no wall, so the test is about the order and not about faces that coincide).
+    level.brushes.push_back(brush("pillar", LevelBrushKind::Box, LevelBrushMode::Add, {6, 1.5f, 0}, {1, 1.5f, 1}));
+    p.write_level("assets/levels/town.level.json", level);
+    Json a = args("assets/levels/town.level.json", "assets/models/town.model.json");
+    a["wear"] = false;  // the default bevel stays on
+    const Json r = p.ok(a);
+    CHECK(r["brushes"].get<int>() == 25);
+    const double levelVolume = fold_volume(level, level);
+    CHECK(std::abs(r["levelSolid"]["volume"].get<double>() - levelVolume) <= 1e-3 * std::abs(levelVolume));
+    CHECK(r["model"]["volumeDifference"].get<double>() < 0.05);
+    CHECK(r["model"]["closed"].get<bool>());
+    CHECK(has(r["notes"].dump(), "first union"));
+
+    // The pillar is a real part of the solid: without it the level is smaller by its volume.
+    LevelDoc without = level;
+    without.brushes.pop_back();
+    CHECK(levelVolume - fold_volume(without, without) == doctest::Approx(1.0 * 1.5 * 1.0).epsilon(0.01));
+}
+
 TEST_CASE("level.to_model: a deep single cluster fails early and names group") {
     LevelProject p;
     LevelDoc level = make_level_doc();
@@ -422,6 +453,35 @@ TEST_CASE("level.to_model: a file the command did not make is never replaced") {
     p.ok(a);  // a run of its own, then again: its own files are replaced
     CHECK(p.exists("assets/models/a.glb"));
     p.ok(a);
+}
+
+TEST_CASE("level.to_model: a .glb another model document baked is not replaced; a case or ./ difference in a source is "
+          "not foreign") {
+    LevelProject p;
+    LevelDoc level = make_level_doc();
+    level.brushes.push_back(brush("a", LevelBrushKind::Box, LevelBrushMode::Add, {0, 1, 0}, {2, 2, 2}));
+    p.write_level("assets/levels/a.level.json", level);
+    Json a = args("assets/levels/a.level.json", "assets/models/a.model.json");
+    a["wear"] = false;
+    a["overwrite"] = true;
+    p.ok(a);
+    // a "./" and a back slash in the sources of the document: still its own brush files
+    std::string doc = read_all(p.file("assets/models/a.model.json"));
+    for (std::size_t at = doc.find("assets/models/a.brushes/"); at != std::string::npos;
+         at = doc.find("assets/models/a.brushes/", at + 4))
+        doc.insert(at, "./");
+    write_all(p.file("assets/models/a.model.json"), doc);
+    p.ok(a);
+    // the .glb now says another document made it
+    std::string records = read_all(p.file("assets.json"));
+    const std::string mine = "\"path\": \"assets/models/a.model.json\"";
+    const std::size_t at = records.find(mine);
+    REQUIRE(at != std::string::npos);
+    records.replace(at, mine.size(), "\"path\": \"assets/models/z.model.json\"");
+    write_all(p.file("assets.json"), records);
+    const CommandResult r = p.call(a);
+    CHECK_FALSE(r.ok);
+    CHECK(has(r.error.dump(), "not baked from"));
 }
 
 TEST_CASE("level.to_model: a dry run with an existing document and no overwrite fails like the real run") {

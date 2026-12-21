@@ -31,14 +31,16 @@ inline constexpr const char* kLevelBakeFormat = "factoria.levelbake/1";
 inline constexpr const char* kLevelBakeManifestSuffix = ".levelbake.json";
 // Bumped when a bake of the same document would write other bytes (the meshing, the file layout): older bakes become stale.
 inline constexpr int kLevelBakeVersion = 1;
-inline constexpr std::size_t kLevelBakeMaxCells = kLevelMaxCells;  // a manifest lists at most as many columns as a level has
+inline constexpr std::size_t kLevelBakeMaxCells =
+    kLevelMaxCells;  // a manifest lists at most as many columns as a level has
 
 struct LevelBakeCell {
     std::int32_t x = 0, z = 0;
-    std::string file;       // the file's name inside the folder: cell_<x>_<z>.glb; "" = every brush of the column is cut away (nothing to draw)
+    std::string
+        file;  // the file's name inside the folder: cell_<x>_<z>.glb; "" = every brush of the column is cut away (nothing to draw)
     std::string inputHash;  // SHA-256 (hex) of the part of the document this column is made from
     std::uint64_t bytes = 0;
-    std::string sha256;  // of the file
+    std::string sha256;   // of the file
     Vec3 bmin{}, bmax{};  // the mesh's bounds, in the level's space
     std::uint64_t vertices = 0, triangles = 0;
 };
@@ -89,12 +91,16 @@ struct LevelBakeCheck {
     bool manifestFound = false;
     bool fresh = false;  // a manifest, every column fresh, none left over, versions and cell size the current ones
     std::string reason;  // why it is not fresh ("" when it is); the first problem
-    std::vector<LevelBakeCellStatus> cells;  // the document's columns in order, then the manifest's columns the document no longer has (Removed)
+    std::vector<LevelBakeCellStatus>
+        cells;  // the document's columns in order, then the manifest's columns the document no longer has (Removed)
     int count(LevelBakeCellState s) const;
 };
 // Compares `manifest` (null: none was found) with the document and its columns. The files are looked at with fa::fs::file_size
-// (size only; a file edited by hand to the same size is not noticed), `folder` being where the manifest was read from.
-LevelBakeCheck level_bake_check(const LevelDoc& doc, const std::vector<LevelCell>& cells, const LevelBakeManifest* manifest,
-                                std::string_view folder);
+// (size only; a file edited by hand to the same size is not noticed, which is what a running game accepts: it must not read every
+// baked file at each poll), `folder` being where the manifest was read from. With `verifyHash` each file is also read and its SHA-256
+// compared with the manifest's (the tools do: level.bake, level.bake_status and validate), so a file swapped for an old one of
+// the same size is Stale.
+LevelBakeCheck level_bake_check(const LevelDoc& doc, const std::vector<LevelCell>& cells,
+                                const LevelBakeManifest* manifest, std::string_view folder, bool verifyHash = false);
 
 }  // namespace fa

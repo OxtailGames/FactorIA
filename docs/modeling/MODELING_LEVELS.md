@@ -103,25 +103,27 @@ Every edit is a command on the file (`factoria call level.add_brush '{...}'`, or
   (`/size/1: ...` for a brush's argument, `/brushes/3/size/1: ...` for a rule of the document), says how to fix it and lists the
   valid names (`did you mean`).
 - A file that does not parse is never overwritten by an edit: fix it, or bring a copy back with `level.restore {text}`.
+- Every editing command declares that it writes the project, `dryRun` included (a dry run is the same call that does not write).
+  A byte order mark at the start of the file is kept by `level.restore {text}`; a `$schema` line of the document is kept by every edit.
 - Numbers are kept to 4 decimals. The file is written through a temporary file and a rename.
 - `ids` and `group` choose brushes (`ids` a list of brush ids, `group` the id of a group, with its child groups); both can be given.
 
 | Command | What it does |
 | --- | --- |
 | `level.create {path, cellSize?, gridSize?, texelsPerMetre?, guides?, overwrite?}` | A new empty level (the `default` slot only). Refuses to replace a file unless `overwrite`. |
-| `level.info {path}` | Read only: counts, bounds, the columns (`cells`) that hold the level, brushes (the first 200), slots with their use counts, groups, and the document's `issues`. |
+| `level.info {path, offset?, limit?, group?}` | Read only: counts, bounds, the columns (`cells`) that hold the level, brushes, slots with their use counts, groups, and the document's `issues`. `offset` and `limit` page the brushes (the first 200 by default), `group` lists one group's brushes; `nextOffset` says where the next page starts; `issues` (at most 20) is always there. |
 | `level.add_brush {path, id?, kind?, mode?, position?, rotation?, size?, flip?, params?, corners?, clips?, material?, faceMaterials?, group?, tags?, name?, index?}` | Adds a brush. Without `kind` it is a `box`, without `size` 1 m. `id` defaults to the next free `b<n>`; `index` is the place in the build order (default the end). |
 | `level.set_brush {path, id, <the same fields>, newId?}` | Replaces each field you pass; `null` puts it back to its default (`group: null` takes the brush out of its group). `newId` renames it. |
 | `level.remove_brush {path, ids?, group?}` | Removes the brushes; the others keep their order. |
 | `level.move {path, ids?, group?, translate?, rotate?, scale?, pivot?}` | Moves, turns and scales the brushes as one body: scale and turn around `pivot` (default the origin), then `translate`. `rotate` is `[pitch, yaw, roll]` degrees added to each brush's rotation. A `scale` that differs per axis needs axis-aligned brushes (turned by multiples of 90 degrees around Y): otherwise a box would shear, and the error says so. |
 | `level.group {path, group, ids?, name?, parent?, visible?, locked?, ungroup?}` | Makes a group (if it does not exist) and puts `ids` in it, or sets its fields; `ungroup` dissolves it, its brushes and child groups move up to its parent. |
-| `level.set_material {path, ids, slot, faces?}` | Sets the brush's `material` (and clears its `faceMaterials`), or, with `faces` (keys or the wildcards of "Faces"), only those faces; an empty `slot` removes their entries. |
+| `level.set_material {path, ids?, group?, slot, faces?}` | Sets the brush's `material` (and clears its `faceMaterials`), or, with `faces` (keys or the wildcards of "Faces"), only those faces; an empty `slot` removes their entries. |
 | `level.set_materials {path, materials?, rename?, replaceWith?}` | `materials` is `{slot: fields}`: change, add (at most 64) or, with `null`, remove a slot (`replaceWith` names the slot its faces move to; `default` cannot go). `rename` is `{old: new}` and the brushes follow. |
 | `level.clip {path, id, normal, offset? or point?, keep?}` | Cuts a brush with a world-space plane `dot(normal, p) = offset`; `keep` is `below` (default), `above` or `both` (two brushes). |
-| `level.hollow {path, id, thickness?, open?}` | Makes a room out of a `box` or `cylinder`. |
+| `level.hollow {path, id, thickness?, open?}` | Makes a room out of a `box` or `cylinder`. The clips of the brush stay and are moved in by the wall; the inner brush takes the outer one's `material` (not its `faceMaterials`). A wall so thick that nothing is left is an error at `/thickness`. |
 | `level.mirror {path, ids?, group?, axis, at?, keepOriginal?}` | Mirrors across the plane perpendicular to `axis` at coordinate `at` (default 0); copies by default. |
 | `level.array {path, ids?, group?, count, translate?, rotate?, scale?, pivot?, intoGroup?}` | Adds `count` (1 to 256) copies, each one more step than the last. |
-| `level.restore {path, doc? or text?}` | Writes the whole document (`doc`, `null` deletes the file) or the raw text of the file. Returns its own `restore`. |
+| `level.restore {path, doc? or text? or patch?}` | Writes the whole document (`doc`, `null` deletes the file), the raw text of the file, or `patch`: the brushes and fields that changed (what an edit of a document of more than 64 brushes returns as its `restore`, so the call stays small). Returns its own `restore`. |
 | `level.bake {path, out?, dryRun?, overwrite?}` | Bakes the level into one `.glb` per column with lightmap UVs and a manifest (not an edit of the document: "Baking a level"). |
 
 ### What the geometry commands choose
@@ -205,8 +207,9 @@ rectangle in the span's frame (`u` along the wall to the right seen from the fro
 ceiling splits the wall into two spans instead of making an opening. `regions` list the floors, ceilings, treads and ground, and
 `corners` the inner and outer vertical corners between spans. Each surface also has `heightAboveFloor` and `nearOpening`.
 
-**One texel density.** The level has ONE density in texels per metre: `texelsPerMetre` of the document when it sets one, else the
-project's style-guide value (the `texelsPerMetre` argument; the command cannot read the style guide itself), else 128. A slot with a
+**One texel density.** The level has ONE density in texels per metre: `texelsPerMetre` of the document (default 128). `level.texture`
+takes a `texelsPerMetre` argument too (the project's style-guide value: the command cannot read the style guide itself): when it is
+given it wins over the document's and is written into the document by a build. A slot with a
 texture needs `texture width / (metresPerTile * scale.u)` equal to it (and the same for v); `densityIssues` lists the slots that are more
 than 10 % off, with the `scale` or `metresPerTile` that fixes each. Slots without an image are skipped.
 
@@ -216,6 +219,9 @@ along the edges of each opening: the two jambs and the lintel of a door, the two
 (each side is one straight strip, whatever triangle the outline starts at). Each carries start, end, length and facing, and the frame
 strips the span and opening they belong to. The sides of an opening (jamb, sill, lintel: spans with `reveal` true) get only the
 frame strips: no skirting at the foot of a jamb, no crown under a lintel, and no `corners` or `outerCorner` where the frame already runs.
+A face is a side of the opening only when it reaches exactly from the front edge of the frame to the back one: a door right against a
+corner, whose jamb is flush with a larger wall of the other direction, leaves that wall an ordinary span (`reveal` false), with its
+skirting and corners.
 The document gets no trim brushes: a trim is derived from the brushes every time, so re-texturing a level never piles strips up in
 the file. `level.texture` records the placements it dressed in `texturing` and makes the trim slots; trim geometry or Decal entities on the built level come with the later parts.
 
@@ -258,13 +264,17 @@ What the build does:
 
 - One `*.material.json` per role (and per trim kind), its snippet, and the textures through `assets.generate_texture`, so
   `assets.json` records each recipe and `assets.regenerate` paints it again. The files go to a folder next to the level's name:
-  `<level folder>/<level name>/` when the level is under `assets/`, else `assets/textures/levels/<level name>/`.
-- ONE texel density (`texelsPerMetre` of the level, else the argument, else 128): a texture is `metresPerTile * density` pixels wide,
+  `<level folder>/<level name>/` when the level is under `assets/`, else `assets/textures/levels/<level name>/`. Two levels that
+  would keep their textures in the same folder (the same file name in two folders, or names that differ only in case) are refused
+  once one of them has been textured there: rename one.
+- ONE texel density (the `texelsPerMetre` argument when given, which a build also writes into the level, else the level's own, 128 by
+  default): a texture is `metresPerTile * density` pixels wide,
   clamped to 8..2048, and the slot's `metresPerTile` is the exact value the clamped size gives, so `level.roles` finds no
   `densityIssues`.
 - The slots of the level (`wall`, `floor`, ..., `trim_skirting`) point at those materials and every face of that role uses its slot.
   A slot of the same name is replaced; the level holds 64 at most, and a plan that would pass it is refused before any file is written.
-- The document's `texturing` keeps the brief, the plan, the density and a record per role, trim and decal. A trim or a decal is
+- The document's `texturing` keeps the brief, the plan, the density and a record per role, trim and decal. A later call with a plan
+  of other roles adds to it (the same role, trim kind or decal name is replaced; the rest stays). A trim or a decal is
   a placement and a texture: the document gets no trim brushes and no decal entities (a trim slot and the count of places are
   recorded for the parts that build them).
 - The same plan and seed write the same bytes. The level is written last, so a failure leaves files the same plan writes again and a
@@ -303,7 +313,7 @@ finding, when the level would not fit the grid limits of about a million columns
 (`slivers` finds thinner ones from `minThickness`, 5 cm: a gap between the two needs a `voxelSize` no larger than the gap; the
 `skipped` finding of an explicit size that does not fit says the limit), only the widest leak of each room is reported, a room that also has a wide opening to the outside is
 not checked for cracks, and a room needs a floor brush. Walls, roofs and tops of walls count as floor when they are flat enough and
-wide enough: read `unreachable` findings with that in mind. A test that hits a work limit says so with a `skipped` finding and the
+wide enough: read `unreachable` findings with that in mind. A finding of the top of a roof or a wall (open to the sky, more than a step and a jump above everything around it) is `info`, not a warning. A passage of 0.8 to 1.0 m is judged on the grid, so its verdict can change with `voxelSize` (the width and the `reach` are measured to the nearest voxel); use a finer `voxelSize` to settle a case near the limit. A `voxelSize` of 0.01 is accepted. A test that hits a work limit says so with a `skipped` finding and the
 setting to change. The result does not depend on the machine: it is the same list on every run.
 
 ## Limits and errors
@@ -364,7 +374,7 @@ changed one rebuilds only the columns that the changed, added and removed brushe
 tags, group and `locked` are not geometry); a change of `cellSize`, of the material slots or of the order of the brushes rebuilds
 every column, and so does switching `collision` or `occluders`. A rebuilt column keeps its entity and its mesh id (the mesh's
 version grows, so the renderer and the physics refresh in place), and a column whose new mesh is identical is not written at all.
-The first build of a level has no budget (it appears whole); later edits build 16 columns per fixed step, counted and not timed, so
+The first build of a level, and the build after a new `cellSize` or `materials` table, takes up to 256 columns per call (a bigger level appears over several calls, its colliders with its last column); later edits build 16 columns per fixed step, counted and not timed, so
 a big edit finishes in the same number of steps on every machine whatever the frame rate (in the editor's edit view, where nothing
 steps, every frame builds them).
 
@@ -391,21 +401,22 @@ The scene as a whole keeps at most 16384 procedural meshes, about 4 million vert
 The same document always gives the same bytes. A bake builds only the columns whose hash changed, does not rewrite a file whose
 bytes are the same, writes `assets.json` (the provenance of each file and the recipe on the manifest, so `assets.regenerate`
 and `project.validate` know when it is stale) and the manifest LAST, and deletes the files of columns the document lost (only
-ones the old manifest lists). A file in the folder that no bake of this level made is never replaced unless `overwrite`.
+ones the old manifest lists; a file that cannot be deleted stays, with a warning and its `assets.json` entry). A bake that stops half-way (a file open elsewhere on Windows) leaves the old manifest, with the columns it had already written changed: run it again. A file in the folder that no bake of this level made is never replaced unless `overwrite`.
 `dryRun` builds and reports without writing anything. A column of more than 250000 triangles is an error that says to use a
 smaller `cellSize`.
 
 **Using it.** Put the folder in `LevelGeometry.baked`. A bake is **fresh** when the manifest lists every column of the document
-with the hash the document gives now, each file has the size the manifest says, and the versions match; then each column's
+with the hash the document gives now, each file has the size the manifest says, and the versions match (the tools, `level.bake`,
+`project.validate` and `factoria export`, also compare each file's SHA-256); then each column's
 `MeshRenderer` draws its file. It is **stale** when a hash or a size differs and **missing** when the manifest or a file is gone;
 the level is then built live from the document and the log gets ONE warning that says why and the command to run
-(`factoria call level.bake ...`). The check compares sizes, not contents: a file edited by hand to the same size is not noticed.
+(`factoria call level.bake ...`). A running game compares sizes, not contents (it must not read every file at each poll): a file edited by hand to the same size is not noticed there, and a corrupt `.glb` of the right size leaves its column invisible while its live collider stays. `project.validate` catches it (the hash differs), and `level.bake` writes it again.
 The bake is looked at again when the document, the manifest or `baked` changes.
 
 **The collider and the occluders are always built live** from the document, never from the baked files: a level with
 `collision` = `mesh` or `occluders` on keeps its live mesh next to the picture, and one with neither builds nothing live while
 the bake is fresh. `project.validate` warns about a `LevelGeometry` whose `baked` is stale or missing, and `factoria export`
-bakes again the levels that were baked before and are stale (a level never baked is left alone).
+bakes again the levels that were baked before and are stale (a level never baked is left alone; a bake record outside `assets/` is skipped with a warning).
 
 **Limit: a slot's `material`.** A `MeshRenderer` draws a mesh with one material, so a slot that names a `*.material.json`
 is not applied per face, live or baked: every slot draws with its own colour, texture, roughness and metalness. The manifest lists
@@ -435,7 +446,10 @@ volume and triangle count of the model beside the level's own solid (`levelSolid
 `overwrite: true` (a file that is not a model document never is, whatever the flags); `dryRun` writes nothing and `bake: false`
 writes the document without the `.glb`. A `.glb` or a brush file that exists and was not made by a model document (the `.glb` baked by `model.bake`, a brush file the
 document that is there reads) is never replaced either: the command stops before it writes anything. Brush files of an earlier run
-that the new run does not write stay where they are.
+that the new run does not write stay where they are. The `.glb` must have been baked from this same document, and paths are
+compared as written once normalised (`./`, back slashes, and case where the file system ignores it). A run that stops while it
+writes (a full disk) can leave brush files without the document: the next run refuses with the folder to delete. The nodes of the
+document are not in the order of the level's brushes: a hollowed room is folded as one chain.
 
 ```json
 {"command": "level.to_model", "args": {"path": "assets/levels/hut.level.json", "out": "assets/models/hut.model.json",
