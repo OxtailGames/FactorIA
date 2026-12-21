@@ -4379,6 +4379,75 @@ declare module "factoria" {
   }
 
   /**
+   * What voxel.raycast found: the first filled cell the ray entered.
+   * @since 0.72.0
+   */
+  export interface VoxelHit {
+    /**
+     * The filled cell (x, y, z; y up).
+     * @since 0.72.0
+     */
+    cell: [number, number, number];
+    /**
+     * The cell the ray was in before it: where a block would be added.
+     * @since 0.72.0
+     */
+    before: [number, number, number];
+    /**
+     * The palette index of the filled cell (1..255).
+     * @since 0.72.0
+     */
+    value: number;
+    /**
+     * World distance from the ray's origin to the face it hit.
+     * @since 0.72.0
+     */
+    distance: number;
+    /**
+     * World position of the hit point.
+     * @since 0.72.0
+     */
+    point: [number, number, number];
+    /**
+     * World direction of the face hit (unit length; [0, 0, 0] when the ray started inside the cell).
+     * @since 0.72.0
+     */
+    normal: [number, number, number];
+  }
+
+  /**
+   * The cells of a VoxelVolume (a grid of cubes the game can dig into; docs/SCRIPTING.md, "Voxel volumes"). The same as the voxel.get_at, voxel.set_at, voxel.dig, voxel.fill_sphere and voxel.raycast commands. A point is a world point (Vec3, {x, y, z} or [x, y, z]); radii and distances are world units, the volume's transform included. The first edit copies the volume's document into the component (a saved scene then keeps the holes); the engine meshes the changed chunks in the fixed step, so an edit shows on the next step.
+   * @since 0.72.0
+   */
+  export interface VoxelAPI {
+    /**
+     * The palette index of the cell that holds the world point `where`, or of the cell `{ cell: [x, y, z] }`: 0 is empty (also outside the volume).
+     * @since 0.72.0
+     */
+    getAt(entity: Entity | string, where: Vec3Like | { cell: [number, number, number] }): number;
+    /**
+     * Writes the palette index `value` (0..255; 0 digs) into one cell. Returns 1 when the cell changed, else 0 (also outside the volume).
+     * @since 0.72.0
+     */
+    setAt(entity: Entity | string, where: Vec3Like | { cell: [number, number, number] }, value: number): number;
+    /**
+     * Empties the cells within `radius` world units of `point` (a sphere; the radius is rounded to whole cells, at most 127; under half a cell it is the one cell). Returns the number of cells that were emptied. Throws for a radius of more than 127 cells.
+     * @since 0.72.0
+     */
+    dig(entity: Entity | string, point: Vec3Like, radius: number): number;
+    /**
+     * Fills the cells within `radius` world units of `point` with the palette index `value` (1..255), empty cells too. Returns the number of cells that changed.
+     * @since 0.72.0
+     */
+    fillSphere(entity: Entity | string, point: Vec3Like, radius: number, value: number): number;
+    /**
+     * The first filled cell a world ray enters within `maxDistance` world units (default 100), or null. `direction` need not be unit length. Use `before` to place a block against the face that was hit.
+     * @since 0.72.0
+     */
+    raycast(entity: Entity | string, origin: Vec3Like, direction: Vec3Like, maxDistance?: number): VoxelHit | null;
+  }
+
+  /**
    * One row of a data table as a plain object {column: value}, in column order, computed columns evaluated. A game can type the rows of its tables (see DataTableRows).
    * @since 0.57.0
    */
@@ -6524,6 +6593,12 @@ declare module "factoria" {
   export const timeline: TimelineAPI;
 
   /**
+   * The cells of a VoxelVolume: read, set, dig, fill a ball and raycast, in world units.
+   * @since 0.72.0
+   */
+  export const voxel: VoxelAPI;
+
+  /**
    * The data tables of the project (*.table.json): typed rows read by name, with queries.
    * @since 0.57.0
    */
@@ -7786,7 +7861,7 @@ declare module "factoria" {
      */
     flipY: boolean;
     /**
-     * Draw order. Higher layers draw on top of lower ones. Backgrounds use negative layers.
+     * Draw order. Higher layers draw on top of lower ones. Backgrounds use negative layers. At the same layer and y, sprites draw before sprite stacks and stacks before shapes (so a stack is above a Sprite), then creation order within a kind.
      */
     layer: number;
     /**
@@ -7932,6 +8007,87 @@ declare module "factoria" {
      * @since 0.67.0
      */
     cutBudget: number;
+  }
+  /**
+   * A 2D object built from slices, like the pages of a book seen from above: the picture `texture` holds `slices` equal cells (the bottom slice first) and the renderer draws each cell as one quad, every slice `spacing` world units above the one below along the screen's up axis, so a stack that turns (the entity's rotation) looks like a solid object in a top-down or three-quarter game. Needs no Sprite on the entity. Drawn in one batch and sorted by the position of its base like a Sprite (higher `layer` on top; ties sort by position.y, lower y on top). `assets.bake_stack` makes the sheet from a model or a voxel document. The same fields as a Sprite mean the same.
+   * 
+   * Category: 2D
+   * @since 0.72.0
+   */
+  export interface SpriteStackComponent {
+    /**
+     * Project-relative path of the slice sheet (e.g. "assets/crate.stack.png"): `slices` equal cells, cell 0 = the BOTTOM slice, laid out left to right and top to bottom, `columns` cells per row. Every cell has the same size (the picture's width divided by the columns, its height divided by the rows). Empty draws solid slices of `color`. (asset path: texture)
+     * @since 0.72.0
+     */
+    texture: string;
+    /**
+     * Lit stacks only. Tangent-space normal map laid out exactly like `texture` (same size, same cells): RGB = (x, y, z) mapped from 0..1 to -1..1, +x to the right and +y UP the picture (OpenGL / Unity convention). It turns with the stack's rotation and flips. Empty (default) = flat slices lit only by distance. Ignored unless `lit` is true. (asset path: texture)
+     * @since 0.72.0
+     */
+    normalMap: string;
+    /**
+     * 1..256: how many cells of the sheet are slices, counted from the bottom slice (cell 0). Default 8. The sheet has ceil(slices / columns) rows, so every slice has a cell; the last row may hold unused cells.
+     * @since 0.72.0
+     */
+    slices: number;
+    /**
+     * Cells per row of the sheet, 0..256. 0 (default) = every slice in one row (the sheet is `slices` cells wide). A sheet of 4 columns and 2 rows holds 8 slices: cells 0-3 in the top row, 4-7 in the bottom one.
+     * @since 0.72.0
+     */
+    columns: number;
+    /**
+     * World units each slice sits above the one below, along the screen's up axis (the world's +Y, before the entity's rotation). 0 (default) = one texel of the sheet: the height of a cell's pixel in world units, so a sheet drawn at 1 texel = 1 unit stacks pixel by pixel. A negative value stacks downwards.
+     * @since 0.72.0
+     */
+    spacing: number;
+    /**
+     * World size [w, h] of ONE slice (the quad of every slice). [0, 0] = the size of a cell in pixels, one pixel per world unit.
+     * @since 0.72.0
+     */
+    get size(): Vec2;
+    set size(value: Vec2Like);
+    /**
+     * Anchor inside a slice: [0, 0] bottom-left, [0.5, 0] bottom-centre (default), [1, 1] top-right. The bottom slice is placed at the entity's position by it and the others rise from there.
+     * @since 0.72.0
+     */
+    get pivot(): Vec2;
+    set pivot(value: Vec2Like);
+    /**
+     * Tint multiplied with the texture. Alpha makes the stack translucent. Accepts [r,g,b,a], "#rrggbb" or a name.
+     * @since 0.72.0
+     */
+    get color(): Color;
+    set color(value: ColorLike);
+    /**
+     * Mirror every slice horizontally (left to right); the stack keeps its place.
+     * @since 0.72.0
+     */
+    flipX: boolean;
+    /**
+     * Mirror every slice vertically (top to bottom); the stack keeps its place.
+     * @since 0.72.0
+     */
+    flipY: boolean;
+    /**
+     * Draw order. Higher layers draw on top of lower ones. Backgrounds use negative layers. Ties sort by the position.y of the stack's base (lower y on top), then creation order among the stacks. A stack and a Sprite of the same layer and y are ordered by kind, not by creation: the stack draws above the Sprite.
+     * @since 0.72.0
+     */
+    layer: number;
+    /**
+     * true = nearest-neighbour filtering (crisp pixels), false = smooth linear filtering.
+     * @since 0.72.0
+     */
+    pixelArt: boolean;
+    /**
+     * true: the stack is shaded by the Light2D entities of the scene plus SceneSettings.ambientLight (its colour is multiplied by ambient + the sum of the lights), slice by slice, with the normals of `normalMap` when there is one; false (default): drawn exactly as the texture says, whatever lights exist.
+     * @since 0.72.0
+     */
+    lit: boolean;
+    /**
+     * Bit mask (a whole number, -1 = every bit) of the light layers this stack is lit by: it receives a Light2D when the two masks share a bit (Light2D.lightLayers). Layers 0..31 are the bits of the number (1 = layer 0, 2 = layer 1, 4 = layer 2 ...). Default 1 (layer 0 only): lights default to every layer, so a scene that sets no layers is lit as before. Use it to keep a light from reaching a foreground, an interior or a UI.
+     * @since 0.72.0
+     */
+    lightLayers: number;
   }
   /**
    * Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) of the same entity: outer and inner outline, hit flash, shine sweep, glow, dissolve, burn, drop shadow, glitch, colour split, wave, wobble, pixelate, hue shift, palette swap, hologram, gradient fill and wind sway, all in the one pass the sprite is drawn in (no extra draw call, no render target). Every field is a plain number, vector or colour, so a clip, a tween or a script animates it; an effect is active only while its amount or width is above 0 (see each field), so a fresh component at its defaults draws exactly what the Sprite draws and costs nothing. Effects stack: set several and they compose in a fixed order (dissolve and burn change the picture, then the inner outline, the flash and the shine colour it, and the shadow, glow and outer outline are drawn under it). The values are per entity and do not split batches: 50 sprites with different effects draw in the same calls as without. Lengths are in texture pixels of the Sprite's region (1 = one pixel of its image, whatever its size on screen; a Sprite with no texture counts 1 world unit as a pixel), directions in degrees in the sprite's own axes (0 = right, 90 = up), and every colour is authored in sRGB. The outer effects (outlineWidth, glowAmount, shadowColor) are drawn in a margin the renderer adds around the sprite's quad: a Sprite with a 9-slice, a mesh grid (meshColumns), a SpriteSkin or a Tilemap has none, so there they are clipped at the quad's edge. They also work with a custom sprite material (the effects run after the material's fragment()). A Tilemap applies the effects to each tile on its own (the noise of dissolve and burn differs from tile to tile). The effects that move the picture (glitch, wave, wobble, pixelate, wind, colour split) change where the texture is read, so the outline, glow and shadow follow the moved picture, and they need room around the quad like the outer effects: the renderer widens the quad by their reach, and a Sprite with no margin (see above) clips them at its edge. Colour split, hue shift and palette swap recolour the texture before the lights and a sprite material see it; hologram and gradient colour the finished picture. The clock of the moving effects is the game time (the scene's `time`); with the game feel's reduceMotion on, glitch is off, hologram flicker and scroll stop and the wave, wobble and wind stand still (they keep their time-0 shape; the wind keeps only its windLean). Text: a SpriteFx on a Text entity (world or screen) applies to its glyphs. Every glyph is its own picture: its frame is the glyph's box in the font atlas, so an outline never reaches the next glyph, and gradient, shine, burn, wave, wobble, glitch bands and hologram lines run over each glyph, not over the line; the dissolve noise differs from glyph to glyph. Lengths are in pixels of the font atlas (about screen pixels at the Text's fontSize). The markup's own per-glyph effects (colour, offset, rotation, shake) combine with the component; hue shift does nothing to the white of a default Text and palette swap recolours the Text's colour. With an outline, glow or shadow the Text draws every glyph's layers under it first, then the glyphs, so an outline never covers the letter before it. UI: a SpriteFx on a UI entity applies to the entity's own background and image (UiBox, Panel, Button, meter back) and to its label, and on a UiMeter to the bar as one picture (outer effects need a margin, which the bar has not: they are clipped at its edge). Children do not inherit it: put the component on each entity. A Chart takes it on its background and axis labels (not the plot), a Video or CameraView on its background (not the picture), Captions on their background and lines, a TouchStick or TouchButton on its textured background and the button's label (not the disc or the knob). A Toggle's box, a Slider, a Button's icon and the focus ring ignore it, and a 9-slice background has no margin for the outer effects. The inline pictures of a rich text do not get the Text's effect.
@@ -9626,6 +9782,71 @@ declare module "factoria" {
      * @since 0.64.0
      */
     pixelsPerUnit: number;
+  }
+  /**
+   * A grid of cubes (a voxel model) drawn in 3D that the game can dig into. It shows the `*.voxel.json` document named by `document` (docs: fa/scene/voxel_doc.h; the voxel.* commands edit it). While `voxels` is empty the volume IS its document and a scene stores only the path. The first edit by the game (voxel.dig, voxel.set_at, ...) copies the document's frame into `voxels` and `sizeX/Y/Z`, and from then on the cells are saved with the scene and a save keeps the holes. The document's `pivot` point (in cells) sits at the entity's origin, so the transform moves, turns and scales the volume around it; one cell is `voxelSize` world units. Needs the Mesh3D feature.
+   * 
+   * Category: 3D
+   * @since 0.72.0
+   */
+  export interface VoxelVolumeComponent {
+    /**
+     * Project-relative path of the *.voxel.json document the volume shows (e.g. "assets/models/castle.voxel.json"). Its palette colours the cells whatever `voxels` holds. Empty = no volume, unless `voxels` holds cells (then the palette is the default one). (asset path: any)
+     * @since 0.72.0
+     */
+    document: string;
+    /**
+     * Which animation frame of the document shows while `voxels` is empty (0 = the first). A number past the last frame shows the last. Once `voxels` holds cells it is the game's own copy of one frame and `frame` no longer changes it.
+     * @since 0.72.0
+     */
+    frame: number;
+    /**
+     * World units of one cell side. 0 (default) = the document's `voxelSize`. 0..1000.
+     * @since 0.72.0
+     */
+    voxelSize: number;
+    /**
+     * true: the surface is meshed with marching cubes, so the blocks look like rounded terrain or clay. false (default): flat-faced blocks with their faces merged. Changing it rebuilds the mesh.
+     * @since 0.72.0
+     */
+    smooth: boolean;
+    /**
+     * true: the volume is static ground: a few large boxes per 32-cell chunk cover its solid cells, and together they are one static triangle-mesh collider of the entity (no Collider3D needed; one that has its own Collider3D keeps that one, and so does a Terrain3D with collision on the same entity: the volume then does not collide and a warning says so, put it on its own entity). Only the box faces that show are in the mesh. A chunk that changes gets its boxes and its piece of the mesh again, and only the sleeping bodies near it wake. A RigidBody3D that is not static on the entity is refused. false (default): the volume has no collider of its own. Needs the Physics3D feature.
+     * @since 0.72.0
+     */
+    collision: boolean;
+    /**
+     * true (default) = the volume shadows the scene. Needs a light that casts shadows.
+     * @since 0.72.0
+     */
+    castShadows: boolean;
+    /**
+     * Camera distances in metres, ascending, from which the volume is drawn with coarser cells: past the first distance 2 x 2 x 2 cells are merged into one, past the second 4 x 4 x 4, and so on. The distance is from the camera to the volume's box (0 while the camera is inside it) and the whole volume uses one level, so chunks never meet at different resolutions. [] (default) = always full detail. At most 4 distances. A flat array of numbers, e.g. [40, 120]. The more distances, the more chunks an edit near a chunk border re-meshes (the margin is 2^n cells for blocks and 3 x 2^n for smooth, n = the number of distances). Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * @since 0.72.0
+     */
+    get lodDistances(): Float32Array;
+    set lodDistances(value: Float32Array | readonly number[]);
+    /**
+     * Cells along x of `voxels`. 0 while `voxels` is empty. A system fills it with the first edit; set it with sizeY, sizeZ and `voxels` together when you write the cells yourself.
+     * @since 0.72.0
+     */
+    sizeX: number;
+    /**
+     * Cells along y of `voxels` (up). 0 while `voxels` is empty.
+     * @since 0.72.0
+     */
+    sizeY: number;
+    /**
+     * Cells along z of `voxels` (towards the viewer). 0 while `voxels` is empty.
+     * @since 0.72.0
+     */
+    sizeZ: number;
+    /**
+     * The game's own copy of the cells: sizeX * sizeY * sizeZ palette indices (0 = empty, 1..255 = a colour of the document's palette), one Y slice after the other, each slice row by row: the cell (x, y, z) is at index x + sizeX * (z + sizeZ * y). [] (default) = the volume shows its document and the scene file holds only the path; a scene saved after a dig holds the whole array (up to 16 Mi cells, so a big volume makes a big scene file). Stored as a byte array (a script reads it as a Uint8Array copy); the length must equal sizeX * sizeY * sizeZ. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * @since 0.72.0
+     */
+    get voxels(): Uint8Array;
+    set voxels(value: Uint8Array | readonly number[]);
   }
   /**
    * Draws a 3D mesh with a PBR material (GGX highlights, sky reflections, normal maps; glTF materials are read). Needs a perspective Camera and (unless unlit) a Light to be visible.
@@ -16943,6 +17164,7 @@ declare module "factoria" {
     Transform: TransformComponent;
     Camera: CameraComponent;
     Sprite: SpriteComponent;
+    SpriteStack: SpriteStackComponent;
     SpriteFx: SpriteFxComponent;
     Tint: TintComponent;
     Parallax: ParallaxComponent;
@@ -16963,6 +17185,7 @@ declare module "factoria" {
     Tilemap: TilemapComponent;
     ParticleEmitter: ParticleEmitterComponent;
     Billboard: BillboardComponent;
+    VoxelVolume: VoxelVolumeComponent;
     MeshRenderer: MeshRendererComponent;
     Light: LightComponent;
     Decal: DecalComponent;
@@ -17043,6 +17266,7 @@ declare module "factoria" {
     Transform: { position?: Vec3Like; rotation?: Vec3Like; scale?: Vec3Like };
     Camera: { projection?: "orthographic" | "perspective"; fov?: number; orthoSize?: number; nearPlane?: number; farPlane?: number; clearColor?: ColorLike; clear?: boolean; primary?: boolean; depth?: number; viewport?: RectLike; viewportSpace?: "screen" | "design"; lighting?: "scene" | "studio"; studioIntensity?: number; renderTarget?: string; renderTargetSize?: Vec2Like; showTags?: any; hideTags?: any; areaCulling?: boolean };
     Sprite: { texture?: string; region?: RectLike; size?: Vec2Like; pivot?: Vec2Like; color?: ColorLike; flipX?: boolean; flipY?: boolean; layer?: number; space?: "world" | "screen"; pixelArt?: boolean; blend?: "alpha" | "additive" | "multiply"; anchor?: Vec2Like; safeArea?: boolean; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; lit?: boolean; normalMap?: string; emissive?: ColorLike; emissiveIntensity?: number; emissiveMap?: string; lightLayers?: number; rimColor?: ColorLike; rimIntensity?: number; rimWidth?: number; normalFrom?: "file" | "sprite" | "height"; heightMap?: string; normalStrength?: number; skew?: Vec2Like; meshColumns?: number; meshRows?: number; vertexOffsets?: Float32Array; vertexColors?: Float32Array; material?: string; materialParams?: any; instances?: number; reactive?: number; cutBudget?: number };
+    SpriteStack: { texture?: string; normalMap?: string; slices?: number; columns?: number; spacing?: number; size?: Vec2Like; pivot?: Vec2Like; color?: ColorLike; flipX?: boolean; flipY?: boolean; layer?: number; pixelArt?: boolean; lit?: boolean; lightLayers?: number };
     SpriteFx: { outlineWidth?: number; outlineColor?: ColorLike; innerOutlineWidth?: number; innerOutlineColor?: ColorLike; flashAmount?: number; flashColor?: ColorLike; shineProgress?: number; shineWidth?: number; shineAngle?: number; shineColor?: ColorLike; glowAmount?: number; glowColor?: ColorLike; glowRadius?: number; dissolveAmount?: number; dissolveEdgeWidth?: number; dissolveEdgeColor?: ColorLike; burnAmount?: number; burnEdgeWidth?: number; burnAngle?: number; burnEdgeColor?: ColorLike; burnCharColor?: ColorLike; noiseScale?: number; shadowColor?: ColorLike; shadowOffset?: Vec2Like; shadowSoftness?: number; glitchAmount?: number; glitchShift?: number; glitchBandHeight?: number; glitchSpeed?: number; colorSplitAmount?: number; colorSplitAngle?: number; waveAmplitude?: Vec2Like; waveLength?: number; waveSpeed?: number; wobbleAmount?: number; wobbleSpeed?: number; pixelateSize?: number; hueShift?: number; paletteAmount?: number; paletteTolerance?: number; paletteFrom0?: ColorLike; paletteTo0?: ColorLike; paletteFrom1?: ColorLike; paletteTo1?: ColorLike; paletteFrom2?: ColorLike; paletteTo2?: ColorLike; paletteFrom3?: ColorLike; paletteTo3?: ColorLike; hologramAmount?: number; hologramColor?: ColorLike; hologramLineSize?: number; hologramFlicker?: number; hologramScroll?: number; gradientAmount?: number; gradientColorA?: ColorLike; gradientColorB?: ColorLike; gradientAngle?: number; windStrength?: number; windSpeed?: number; windLean?: number; sceneWind?: number };
     Tint: { color?: ColorLike };
     Parallax: { factor?: Vec2Like; repeatX?: boolean; repeatY?: boolean; repeatSize?: Vec2Like };
@@ -17063,6 +17287,7 @@ declare module "factoria" {
     Tilemap: { tileset?: string; tileSize?: Vec2Like; projection?: "orthogonal" | "isometric"; groundHeight?: number; groundOffset?: number; columns?: number; margin?: number; spacing?: number; width?: number; height?: number; tiles?: Int32Array; solidTiles?: any; terrains?: any; logic?: Int32Array; rules?: any; tileAnimations?: any; tileShapes?: any; color?: ColorLike; layer?: number; lit?: boolean; normalMap?: string; occludesLight?: boolean; lightLayers?: number; emissive?: ColorLike; emissiveIntensity?: number; material?: string; materialParams?: any };
     ParticleEmitter: { emitting?: boolean; rate?: number; burst?: number; maxParticles?: number; lifetime?: number; lifetimeVariance?: number; speed?: number; speedVariance?: number; direction?: number; spread?: number; gravity?: Vec3Like; startSize?: number; endSize?: number; startColor?: ColorLike; endColor?: ColorLike; texture?: string; worldSpace?: boolean; is3D?: boolean; layer?: number; blend?: "alpha" | "additive" | "multiply"; autoDestroy?: boolean; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; colorGradient?: any; sizeCurve?: any; speedCurve?: any; alphaCurve?: any; sizeVariance?: number; flipbookColumns?: number; flipbookRows?: number; flipbookFrames?: number; flipbookFps?: number; flipbookRandomStart?: boolean; startRotation?: Vec2Like; spin?: Vec2Like; alignToVelocity?: boolean; drag?: number; noiseStrength?: number; noiseScale?: number; noiseSpeed?: number; sceneWind?: number; inheritVelocity?: number; velocityStretch?: number; prewarm?: number; shape?: "point" | "circle" | "box" | "cone" | "edge" | "mesh"; shapeSize?: Vec3Like; shapeFrom?: "volume" | "edge"; shapeDirection?: "direction" | "outward"; shapeMesh?: string; trail?: "none" | "particle" | "emitter"; trailTime?: number; trailWidth?: number; trailWidthCurve?: any; trailGradient?: any; subEmitters?: any; collision?: "none" | "plane" | "tilemap"; collisionPlane?: readonly number[] | { x: number; y: number; z: number; w: number }; collisionTilemap?: EntityLike; collisionBounce?: number; collisionFriction?: number; collisionLifetimeLoss?: number; collisionKill?: boolean; pixelMode?: boolean; pixelSize?: number; palette?: any; seed?: number; material?: string; materialParams?: any; reactive?: number };
     Billboard: { mode?: "none" | "spherical" | "cylindrical"; alphaCutoff?: number; castShadows?: boolean; receiveShadows?: boolean; unlit?: boolean; pixelsPerUnit?: number };
+    VoxelVolume: { document?: string; frame?: number; voxelSize?: number; smooth?: boolean; collision?: boolean; castShadows?: boolean; lodDistances?: Float32Array; sizeX?: number; sizeY?: number; sizeZ?: number; voxels?: Uint8Array };
     MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; tint?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; hair?: number; hairShift?: number; hairSecondaryShift?: number; hairSecondaryColor?: ColorLike; hairWrap?: number; hairFlowMap?: boolean; leafTransmission?: number; leafTransmissionColor?: ColorLike; leafBacklightFalloff?: number; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; weatherResponse?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; branchWind?: number; leafWind?: number; windStiffness?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
     Light: { type?: "directional" | "point" | "spot" | "area"; color?: ColorLike; intensity?: number; range?: number; spotAngle?: number; castShadows?: boolean; innerAngle?: number; shape?: "rectangle" | "disc" | "tube"; size?: Vec2Like; cookie?: string; ies?: string; shadowResolution?: number; shadowBias?: number; shadowNormalBias?: number; shadowFilter?: "pcf" | "hard" | "pcss"; shadowSoftness?: number; shadowDistance?: number; mode?: "realtime" | "baked" | "mixed"; volumetric?: number; contactShadowLength?: number };
     Decal: { albedo?: string; normal?: string; color?: ColorLike; opacity?: number; normalStrength?: number; angleFade?: number; sortOrder?: number; layers?: number };
@@ -17759,10 +17984,10 @@ declare module "factoria:test" {
      */
     setDevice(overrides: { formFactor?: "desktop" | "phone" | "tablet"; gpuBackend?: string; memoryGB?: number; tier?: "low" | "medium" | "high"; steamDeck?: boolean; handheld?: boolean }): void;
     /**
-     * What the renderer drew in the picture now, drawing a frame first when none has been drawn since the last change (a headless test may not have drawn one; game.state().renderStats stays zero until a frame is drawn). triangles and lights (the 3D lights, up to 1024 of the most relevant, 32 of them directional) count the main pass (lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view; lightClusters is the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list, lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out: over 256 per view, or a texture that is unreadable or does not fit the atlas; decalClusterClipped the decal-list entries lost to 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out), lights2d the Light2D lights shading 2D visuals (at most 256: directional first, then the point lights that reach the camera view; lights2dDropped are the ones left out; lights2dShadowed the ones given a shadow, castShadows, at most 32; sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made, at most 8 per camera: 0 when nothing reads it; terrainTiles the Terrain tiles drawn in the main pass and terrainTriangles their triangles, also counted in triangles but not in meshes; occluders, occlusionTests and meshesOccluded count the CPU occlusion culling of M75.2 (the Occluders rasterised, the meshes tested, the ones hidden; 0 with no enabled Occluder); portalsVisited (the distinct open OcclusionPortals the camera's walk went through) and meshesCulledByArea (the meshes left out because no chain of open portals leads to their area) count the area and portal culling (0 with no enabled OcclusionArea); lodCrossFades counts the meshes drawn as one level of a dithered LOD cross-fade, over every camera (an entity fading from one level to another counts two); hlodProxies the HLOD proxy meshes drawn (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; and the proxy of a streamed cell that is not loaded); impostors the cards of MeshRenderer.impostor drawn in the main pass, counted in impostors and not in meshes; foliageInstances the instances of Foliage drawn in the main pass (they are counted here and not in meshes) and foliageInstancesCulled the instances left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too; both 0 with no Foliage; crowdFull, crowdBaked and crowdImpostors the agents of every Crowd the main camera handed to the frame in each tier (Full and Baked ones are also in meshes, the cards also in impostors), crowdDropped the agents left out (past QualityLimits.maxCrowdAgents, where the nearest stay, or of a Crowd whose model or clips cannot be drawn) and crowdDrawCalls the draw calls of batches that start with a crowd agent, also in drawCalls; all 0 with no Crowd)), shadowCasters the meshes drawn into the shadow map, sortKeyFallbacks how many times since the renderer started the 3D scene (a frame, or a capture of one entity) had more distinct meshes, textures or materials than a sort key holds, so its opaque meshes were sorted by the slower comparator (same picture; 0 is normal; it only grows), textureMB the texture memory (GPU, plus the CPU copies kept for decals), width and height the size the game is drawn at (design size * window.renderScale * the upscaler quality's scale * the dynamic resolution's factor; the HUD and the screenshot are at the design size), dynamicScale that factor (1 while window.dynamicResolution is off) and frameMs the frame time it measures in ms (0 while off or headless; a measurement, not simulation state). The numbers perf.measure records and perf.check budgets. Throws without graphics. Example: expect(game.renderStats().triangles).toBeLessThan(200000).
+     * What the renderer drew in the picture now, drawing a frame first when none has been drawn since the last change (a headless test may not have drawn one; game.state().renderStats stays zero until a frame is drawn). sprites counts each Sprite and each SpriteStack drawn (a stack once); stacks counts the SpriteStack entities drawn and stackSlices their slices (quads), all summed over the cameras. triangles and lights (the 3D lights, up to 1024 of the most relevant, 32 of them directional) count the main pass (lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view; lightClusters is the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list, lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out: over 256 per view, or a texture that is unreadable or does not fit the atlas; decalClusterClipped the decal-list entries lost to 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out), lights2d the Light2D lights shading 2D visuals (at most 256: directional first, then the point lights that reach the camera view; lights2dDropped are the ones left out; lights2dShadowed the ones given a shadow, castShadows, at most 32; sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made, at most 8 per camera: 0 when nothing reads it; terrainTiles the Terrain tiles drawn in the main pass and terrainTriangles their triangles, also counted in triangles but not in meshes; occluders, occlusionTests and meshesOccluded count the CPU occlusion culling of M75.2 (the Occluders rasterised, the meshes tested, the ones hidden; 0 with no enabled Occluder); portalsVisited (the distinct open OcclusionPortals the camera's walk went through) and meshesCulledByArea (the meshes left out because no chain of open portals leads to their area) count the area and portal culling (0 with no enabled OcclusionArea); lodCrossFades counts the meshes drawn as one level of a dithered LOD cross-fade, over every camera (an entity fading from one level to another counts two); hlodProxies the HLOD proxy meshes drawn (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; and the proxy of a streamed cell that is not loaded); impostors the cards of MeshRenderer.impostor drawn in the main pass, counted in impostors and not in meshes; foliageInstances the instances of Foliage drawn in the main pass (they are counted here and not in meshes) and foliageInstancesCulled the instances left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too; both 0 with no Foliage; crowdFull, crowdBaked and crowdImpostors the agents of every Crowd the main camera handed to the frame in each tier (Full and Baked ones are also in meshes, the cards also in impostors), crowdDropped the agents left out (past QualityLimits.maxCrowdAgents, where the nearest stay, or of a Crowd whose model or clips cannot be drawn) and crowdDrawCalls the draw calls of batches that start with a crowd agent, also in drawCalls; all 0 with no Crowd)), shadowCasters the meshes drawn into the shadow map, sortKeyFallbacks how many times since the renderer started the 3D scene (a frame, or a capture of one entity) had more distinct meshes, textures or materials than a sort key holds, so its opaque meshes were sorted by the slower comparator (same picture; 0 is normal; it only grows), textureMB the texture memory (GPU, plus the CPU copies kept for decals), width and height the size the game is drawn at (design size * window.renderScale * the upscaler quality's scale * the dynamic resolution's factor; the HUD and the screenshot are at the design size), dynamicScale that factor (1 while window.dynamicResolution is off) and frameMs the frame time it measures in ms (0 while off or headless; a measurement, not simulation state). The numbers perf.measure records and perf.check budgets. Throws without graphics. Example: expect(game.renderStats().triangles).toBeLessThan(200000).
      * @since 0.3.0
      */
-    renderStats(): { drawCalls: number; sprites: number; shapes: number; textGlyphs: number; particles: number; meshes: number; meshesCulled: number; meshBatches: number; triangles: number; views: number; shadowCasters: number; lights: number; lightsDropped: number; lightsCulled: number; lightClusters: number; lightClusterEntries: number; lightClusterClipped: number; lightMaxPerCluster: number; decals: number; decalsDropped: number; decalClusterClipped: number; volumetricCameras: number; volumetricLights: number; volumetricLightsDropped: number; lights2d: number; lights2dDropped: number; lights2dShadowed: number; sceneCopies: number; occluders: number; occlusionTests: number; meshesOccluded: number; portalsVisited: number; meshesCulledByArea: number; lodCrossFades: number; hlodProxies: number; impostors: number; terrainTiles: number; terrainTriangles: number; foliageInstances: number; foliageInstancesCulled: number; crowdFull: number; crowdBaked: number; crowdImpostors: number; crowdDropped: number; crowdDrawCalls: number; materials: number; materialFallbacks: string[]; sortKeyFallbacks: number; textureMB: number; width: number; height: number; renderScale: number; dynamicScale: number; frameMs: number };
+    renderStats(): { drawCalls: number; sprites: number; stacks: number; stackSlices: number; shapes: number; textGlyphs: number; particles: number; meshes: number; meshesCulled: number; meshBatches: number; triangles: number; views: number; shadowCasters: number; lights: number; lightsDropped: number; lightsCulled: number; lightClusters: number; lightClusterEntries: number; lightClusterClipped: number; lightMaxPerCluster: number; decals: number; decalsDropped: number; decalClusterClipped: number; volumetricCameras: number; volumetricLights: number; volumetricLightsDropped: number; lights2d: number; lights2dDropped: number; lights2dShadowed: number; sceneCopies: number; occluders: number; occlusionTests: number; meshesOccluded: number; portalsVisited: number; meshesCulledByArea: number; lodCrossFades: number; hlodProxies: number; impostors: number; terrainTiles: number; terrainTriangles: number; foliageInstances: number; foliageInstancesCulled: number; crowdFull: number; crowdBaked: number; crowdImpostors: number; crowdDropped: number; crowdDrawCalls: number; materials: number; materialFallbacks: string[]; sortKeyFallbacks: number; textureMB: number; width: number; height: number; renderScale: number; dynamicScale: number; frameMs: number };
     /**
      * Pretends the player's system has these accessibility settings: game.accessibility follows at once. Keys left out are the defaults (textScale 1, the others false); textScale is clamped to 0.5 - 4. An unknown key (with a suggestion), a non-boolean or a textScale that is not a number above 0 throws. Reset to the defaults before every test. Example: game.setAccessibility({ textScale: 1.5, reduceMotion: true }).
      * @since 0.2.0

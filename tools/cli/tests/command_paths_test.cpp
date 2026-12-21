@@ -18,6 +18,7 @@
 #include "fa/core/capability.h"
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
+#include "fa/scene/voxel_doc.h"
 #include "fa/tooling/scaffold.h"
 
 namespace stdfs = std::filesystem;
@@ -77,6 +78,11 @@ struct Sandbox {
                 dir + "/assets/art/hero.svg",
                 R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><g id="body"><rect width="10" height="10" fill="#f00"/></g></svg>)")
                 .ok());
+        // assets.bake_stack reads a voxel document.
+        VoxelDoc voxels = make_voxel_doc({1, 1, 1}).value();
+        voxels.palette[1] = VoxelColor{255, 0, 0, 255};
+        voxels.grid(0, 0).set(0, 0, 0, 1);
+        REQUIRE(fs::write_text(dir + "/assets/art/hero.voxel.json", voxel_doc_to_json(voxels).dump()).ok());
     }
     // The names inside `root` other than the project.
     std::set<std::string> strangers() const {
@@ -200,6 +206,7 @@ Json extra_arguments(const std::string& name) {
     static const std::map<std::string, Json> extra = {
         {"assets.draw_icon", Json::parse(R"({"background":{"color":"#ffffff"}})")},
         {"assets.pack_atlas", Json::parse(R"({"out":"atlas.png"})")},
+        {"assets.bake_stack", Json::parse(R"({"voxel":"assets/art/hero.voxel.json"})")},
         {"sprite.generate", Json::parse(R"({"kind":"creature"})")},
         {"image.clean_edges", Json::parse(R"({"png":"assets/art/hero.png"})")},
         {"image.remove_background", Json::parse(R"({"png":"assets/art/hero.png"})")},

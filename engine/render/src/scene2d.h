@@ -17,7 +17,7 @@ namespace fa::render {
 //     - the drawn matrix (game feel pose included), the sprite frame (apply_sprite_frames: Sprite.region of every
 //       SpriteAnimator, idempotent: it writes what the animator's `frame` says and never moves time, so once per frame is
 //       the same as once per camera), the animator's pivot, the nine-slice borders, the mesh / skin cells, flips and skew;
-//     - the vertices: every Sprite and Shape2D in world space, and the Particle emitters that do not face the camera, in
+//     - the vertices: every Sprite, SpriteStack and Shape2D in world space, and the Particle emitters that do not face the camera, in
 //       world coordinates, with their uv, colour, mode and light frame; the item's layer, texture, sampler, blend and flags;
 //     - the sort key: `layer` and, for an orthographic camera, the y of a Sprite (y sorting). Only a perspective camera's
 //       key, the distance of the item to the camera, depends on the camera, and it is a function of the item's position
@@ -37,7 +37,7 @@ namespace fa::render {
 //     - screen space (anchor, safe area, scroll clip, UI scale): gathered once per frame, by the frame that wants the screen;
 //     - Particle emitters that billboard (is3D: the camera's right and up vectors) and the debug draw (pixel size).
 //
-// Scene2D holds, for each Sprite and Shape2D, the items it built the first time a camera drew it: where they are (the quad list
+// Scene2D holds, for each Sprite, SpriteStack and Shape2D, the items it built the first time a camera drew it: where they are (the quad list
 // of that camera's Frame, a `donor`, and the range of items) and where the entity is. The next camera that draws the entity
 // appends a copy of those items to its own list (QuadList::append_items) instead of building them again, with its own sort key.
 // A camera that has nothing to copy builds as before, straight into its Frame. A Scene2D lives for one gather round of one
@@ -52,6 +52,7 @@ public:
     struct Work {
         int spritesBuilt = 0, spritesCopied = 0;
         int shapesBuilt = 0, shapesCopied = 0;
+        int stacksBuilt = 0, stacksCopied = 0;  // SpriteStack entities (M107)
         int emittersBuilt = 0, emittersCopied = 0;
     };
 
@@ -84,6 +85,7 @@ private:
         const QuadList* donor = nullptr;
         Vec3 pos{};         // where the entity is drawn: the perspective sort key is the distance from the camera
         int particles = 0;  // an emitter's live particles, for the stats
+        int slices = 0;     // a SpriteStack's slices, for the stats
     };
     // The slot of `e` in `table`. A round with one destination keeps no slots (nothing is shared): a scratch slot, reset.
     Slot& slot_of(std::vector<Slot>& table, const World& world, Entity e);
@@ -91,8 +93,9 @@ private:
 
     void gather_sprites(World& world, Frame& f);
     void gather_shapes(World& world, Frame& f);
+    void gather_stacks(World& world, Frame& f);
 
-    std::vector<Slot> sprites_, shapes_, emitters_;
+    std::vector<Slot> sprites_, shapes_, emitters_, stacks_;
     Work work_;
     Slot scratch_;
     bool single_ = false;

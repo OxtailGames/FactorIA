@@ -126,6 +126,36 @@ SpriteAnimator, Tint, tweens, ParticleEmitter, Shape2D, Sprite and the entity's 
 | `author` | string | no | Who gets the credit in the provenance record. |
 | `license` | string | no | License of the sheet for the provenance record. Default "CC0-1.0". |
 
+## `assets.bake_stack` (modifies state)
+
+Since 0.72.0.
+
+Turn a voxel document or a 3D model into the slice sheet of a SpriteStack (a pseudo-3D top-down sprite), with an optional normal sheet and prefab.
+
+Capabilities: read, writeProject
+
+Writes the PNG sheet a SpriteStack draws: slice k is the layer y = k of the voxel document (slice 0 = the bottom one) and is cell k of the sheet, `columns` cells per row, left to right and then top to bottom. No GPU is needed. A `model` (.glb, .gltf) is voxelized first, `slices` cells high. `normals` also writes the normal sheet, `prefab` a prefab with the SpriteStack and a Collider2D, and the recipe goes to assets.json so assets.regenerate repeats it. Example: {"voxel":"assets/voxels/crate.voxel.json","normals":true,"prefab":true,"pixelsPerUnit":16}
+
+The view is from ABOVE: voxel x runs to the right of the picture and voxel z DOWN it (+Z is the bottom row of a cell); a pixel is the palette colour of the voxel, an empty one is transparent, and `cellSize` pixels make one voxel (nearest neighbour). A `columns` larger than the slice count is clipped to it, with a warning. The normal sheet is <out without .png>_n.png, the same layout in tangent space like Sprite.normalMap (R, G, B = x, y, z of the unit normal as round((v * 0.5 + 0.5) * 255), +x right, +y UP the picture, +z toward the viewer): a filled voxel's normal is the sum of its exposed faces (the top face is +z; a side face whose neighbour in the slice is empty points away from the voxel), a voxel with none exposed or an empty one is flat (128, 128, 255). The prefab is <out without .png>.prefab.json: spacing and size set so one voxel is cellSize pixels of the sheet at `pixelsPerUnit`, lit when there are normals, and a Collider2D from the footprint of the base slice (auto: a circle for a round footprint, a box otherwise). Result: {sheet: {path, width, height, cell: {w, h}, slices, columns, rows}, size: [x, y, z] voxels, voxelSize, normalMap?, prefab?, written, dryRun, warnings, nextSteps}. `dryRun` measures and reports and writes nothing. A voxel document gives one slice per voxel of height (at most 256); `slices` must then be left out or equal to it. Details: docs ASSETS_BAKE_STACK.md.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `voxel` | string | no | The voxel document to bake (.voxel.json). Exactly one of `voxel` and `model`. Path the command reads. |
+| `model` | string | no | A glTF model (.glb, .gltf) to voxelize and bake. Exactly one of `voxel` and `model`. Path the command reads. |
+| `slices` | integer | no | A model: how many cells high it is voxelized (default 16). A voxel document: leave out (one slice per voxel of height) or give its height. |
+| `columns` | integer | no | Cells per row of the sheet. Default: as many as fit a row of 4096 pixels (at most all the slices). |
+| `cellSize` | integer | no | Pixels per voxel side: the cell is sizeX x sizeZ voxels times this, scaled with nearest neighbour. Default 1. |
+| `frame` | integer | no | The animation frame of the voxel document to bake (its visible layers flattened). Default 0. |
+| `normals` | boolean | no | Also write the normal sheet <out without .png>_n.png for a lit SpriteStack. Default false. |
+| `out` | string | no | The PNG sheet under assets/. Default assets/sprites/<name>.stack.png. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `prefab` | any | no | true or {collider, out}: also write a prefab (<out without .png>.prefab.json) with the SpriteStack and a Collider2D from the base slice's footprint. |
+| `pixelsPerUnit` | number | no | Prefab only: pixels of the sheet per world unit. The slice size and the spacing are set from it (1 = one texel per unit, as a SpriteStack with no `size`). Default 1. |
+| `dryRun` | boolean | no | Measure and report; write nothing. Default false. |
+| `overwrite` | boolean | no | Replace the sheet, normal sheet and prefab when they exist. Default false. |
+| `ai` | boolean | no | Override the AI disclosure. Default: true when the source is recorded as AI-made. |
+| `author` | string | no | Who gets the credit in the provenance record. |
+| `license` | string | no | License of the sheet for the provenance record. Default "CC0-1.0". |
+
 ## `assets.check_art` (modifies state)
 
 Since 0.16.0.
@@ -637,7 +667,7 @@ Calls the provider that ai.json assigns to "voice" (assets.voice) to speak `text
 
 Since 0.1.6.
 
-Bring a file made elsewhere (Aseprite, PSD, OBJ, FBX, PNG, WAV, glTF, MP4...) into the project's assets/ folder and record where it came from.
+Bring a file made elsewhere (Aseprite, PSD, MagicaVoxel, OBJ, FBX, PNG, WAV, glTF, MP4...) into the project's assets/ folder and record where it came from.
 
 Capabilities: read, writeProject, process
 
@@ -649,6 +679,7 @@ Example: {"source":"C:/art/hero.aseprite","license":"CC0","author":"Ana"}.
 
 - .gif: an animated GIF becomes ONE PNG sprite sheet with a `sheet` entry and one clip (its frames in a grid, the frame delays kept as repeated frames or as the average speed; `name` names the clip, `timing` "exact" or "average"; assets.import_gif is the same importer; assets.export_gif goes the other way).
 - .aseprite .ase: becomes an image document (<name>.image.json, one PNG per layer and changing cel in <name>.layers/) and the sprite sheet is baked from it: layers (hidden ones kept hidden; groups are flattened, their visibility and opacity kept), cels (a cel the file links to an earlier frame is a `link`), frame durations, tags (name, range, direction, repeat count) and blend modes. An indexed file stays an INDEXED document with its palette when the colors fit (opaque, at most 81); otherwise the layers are pixels layers and the result says why. Tags become the clips of the baked sheet's `sheet` entry (frames in a grid, `columns` per row, default ceil(sqrt(cells)); a reverse, ping-pong or repeated tag gets extra cells so it plays that way), so a SpriteAnimator plays a tag by clip name. A file with one frame and no tags bakes a plain PNG. Edit the result with image.* (image.pixel, image.draw, image.edit and image.paint take a `frame`; image.frame.* and image.tag.* change the animation). Not kept: tilemap layers, reference layers, cel z-indexes, the blend mode of a group and the 'divide' blend mode (the result warns). Pass flat: true for the old result: ONE PNG sprite sheet and the `sheet` entry of assets.json (columns, rows, frameWidth, frameHeight, frames and a clip per tag, fps from the frame durations), no document and no layers; hidden layers are left out, blend modes other than normal are drawn as normal and ping-pong or reverse tags become forward clips (the result says so). The result lists the Sprite and SpriteAnimator settings that play the sheet.
+- .vox: a MagicaVoxel model becomes a voxel document (<name>.voxel.json): the palette (the file's, or MagicaVoxel's default), the models placed by the scene's transforms (all 48 turns and mirrors of the `_r` byte) in one grid, layers (hidden ones stay hidden), animation keyframes as frames and the materials' metal, rough and emit. MagicaVoxel's Z-up becomes the engine's Y-up without mirroring; hidden objects are left out and the result warns. Versions 150 and 200 are read.
 - .psd: the layers become an image document (<name>.image.json, one PNG per layer in <name>.layers/; names, opacity, visibility, blend modes, clipping, groups and layer masks are kept) and the PNG is baked from it; a file whose layers cannot be read imports its merged image as a PNG with a warning.
 - .obj (with its .mtl and textures): becomes a .gltf with an embedded buffer and the textures next to it; polygons are triangulated, objects/groups/materials become separate meshes, missing normals give flat shading, and the result has the bounds so you can scale it.
 - .fbx: converted to .glb by FBX2glTF ($FACTORIA_FBX2GLTF or PATH) or by Blender (PATH or its install folder). With neither installed the error says where to get them.
@@ -663,7 +694,7 @@ Files land in assets/ (models in assets/models/, sounds in assets/audio/, fonts 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `source` | string | yes | The file to import: an absolute path on this machine, or a path relative to the project folder. Not a URL: download it first. Path the command reads. |
-| `path` | string | no | Where it lands, under assets/ (a path ending in / is a folder). Default: assets/<name>.<ext>, or assets/models/, assets/audio/, assets/fonts/, assets/video/, assets/luts/ or assets/lights/ for those kinds. The extension is the importer's output (.png for Aseprite and PSD, .gltf for OBJ, .glb for FBX, .mpg for a video). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `path` | string | no | Where it lands, under assets/ (a path ending in / is a folder). Default: assets/<name>.<ext>, or assets/models/, assets/audio/, assets/fonts/, assets/video/, assets/luts/ or assets/lights/ for those kinds. The extension is the importer's output (.png for Aseprite and PSD, .gltf for OBJ, .glb for FBX, .mpg for a video, .voxel.json for MagicaVoxel). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `license` | string | no | License or terms of the file, e.g. "CC0", "CC-BY 4.0", "bought from itch.io, single project". Recorded in assets.json. |
 | `author` | string | no | Who made it. Recorded in assets.json for the credits. |
 | `sourceUrl` | string | no | Where the file came from (a page URL). Recorded as the provenance source instead of the local path. |
@@ -705,7 +736,7 @@ Say how a picture was made: the recipe inside a baked PNG, compared with assets.
 
 Capabilities: read
 
-A PNG made by assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, image.bake, image.tileset.extract, sprite.generate, kit.compose or vector.to_rig carries its recipe (the same JSON as `provenance.recipe` in assets.json: {command, args, inputs}) in a PNG text chunk ("factoria.recipe"), so the picture says how it was made even when it was copied to another project. This reads that chunk and returns `recipe`, `command` and `args`, plus `matchesAssetsJson`: true when assets.json records the same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came from: "png" (the chunk), "assets.json" (the picture has no chunk, so the entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the grid (`sheet`), `frames` and the clip names. A PNG with no chunk is not an error: the result says so and what to do. Nothing is written. assets.regenerate uses the chunk when assets.json has no recipe for a file. Example: {"path":"assets/fx/boom.png"}
+A PNG made by assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, assets.bake_stack, image.bake, image.tileset.extract, sprite.generate, kit.compose or vector.to_rig carries its recipe (the same JSON as `provenance.recipe` in assets.json: {command, args, inputs}) in a PNG text chunk ("factoria.recipe"), so the picture says how it was made even when it was copied to another project. This reads that chunk and returns `recipe`, `command` and `args`, plus `matchesAssetsJson`: true when assets.json records the same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came from: "png" (the chunk), "assets.json" (the picture has no chunk, so the entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the grid (`sheet`), `frames` and the clip names. A PNG with no chunk is not an error: the result says so and what to do. Nothing is written. assets.regenerate uses the chunk when assets.json has no recipe for a file. Example: {"path":"assets/fx/boom.png"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -899,7 +930,7 @@ Capabilities: read, writeProject
 
 The offline makers (assets.rasterize_svg, assets.draw_icon, assets.draw_capsules, assets.generate_texture, assets.synth_sound, assets.generate_loop, assets.pack_atlas, assets.slice_sheet) record in assets.json `provenance.recipe`: {command, args, inputs: [{path, sha256}]}, the command that made the asset, the arguments that make the same bytes again and the project files it read with their hashes. This command runs that recipe through the command registry (any assets.* command that writes a recipe works, there is no list) with `overwrite: true`, and reports per file what changed: "pixels changed", "bytes changed (same pixels)", "unchanged" or "created", the size and the `sheet` layout before and after. Give `path` for one asset, `all` for every asset with a recipe, or `stale` for those whose `inputs` no longer match the files (an SVG or other source file you edited). Assets that read the output of another (a sheet sliced from a picture made from an SVG) are made after it, and `stale` looks again at their inputs when their turn comes. `dryRun` lists what would run and which inputs changed, and changes nothing. Example: {"stale":true} or {"path":"assets/art/coin.png"}.
 
-What a person recorded in the provenance (license, author, notes) is kept; the recipe and the date are new. Several files made by one call (an icon and its foreground, a texture and its normal map, the capsules of a store) are made once. Provider-made assets (assets.generate_image...) have no recipe: they would cost money and give a different picture, so asking for one is an error that says so. `factoria validate` warns about a stale asset with this command in its hint. A PNG made by one of the makers also carries its recipe inside the file (assets.inspect reads it): with `path`, when assets.json has no entry for the file, or an entry with no provenance record (a picture copied from another project), the recipe in the picture is run instead, with a warning; its inputs must exist in this project. That recipe is trusted less than one in assets.json, so it is refused with `unsafe_recipe` (naming the JSON pointer) unless its command is assets.bake_sheet, slice_sheet, rasterize_svg, generate_texture, pack_atlas, animate_svg (no `prefab` or `layers`), draw_icon, bake_directions, image.bake, image.tileset.extract, sprite.generate or kit.compose (`as: "sheet"`), it has only that command's arguments (`ai`, `author` and `license` among them are dropped with a warning: set the provenance with assets.set_provenance), the files the maker would write (worked out from the arguments, defaults included) are the file you asked for and others that do not exist yet, and every path in it is inside the project. assets.draw_capsules and vector.to_rig are never run from a picture: the error prints their arguments to run by hand. An entry that says the file was imported, made by a provider or by hand keeps its own answer (`not_regenerable`, `no_recipe`). `all` and `stale` look at assets.json only.
+What a person recorded in the provenance (license, author, notes) is kept; the recipe and the date are new. Several files made by one call (an icon and its foreground, a texture and its normal map, the capsules of a store) are made once. Provider-made assets (assets.generate_image...) have no recipe: they would cost money and give a different picture, so asking for one is an error that says so. `factoria validate` warns about a stale asset with this command in its hint. A PNG made by one of the makers also carries its recipe inside the file (assets.inspect reads it): with `path`, when assets.json has no entry for the file, or an entry with no provenance record (a picture copied from another project), the recipe in the picture is run instead, with a warning; its inputs must exist in this project. That recipe is trusted less than one in assets.json, so it is refused with `unsafe_recipe` (naming the JSON pointer) unless its command is assets.bake_sheet, slice_sheet, rasterize_svg, generate_texture, pack_atlas, animate_svg (no `prefab` or `layers`), draw_icon, bake_directions, bake_stack, image.bake, image.tileset.extract, sprite.generate or kit.compose (`as: "sheet"`), it has only that command's arguments (`ai`, `author` and `license` among them are dropped with a warning: set the provenance with assets.set_provenance), the files the maker would write (worked out from the arguments, defaults included) are the file you asked for and others that do not exist yet, and every path in it is inside the project. assets.draw_capsules and vector.to_rig are never run from a picture: the error prints their arguments to run by hand. An entry that says the file was imported, made by a provider or by hand keeps its own answer (`not_regenerable`, `no_recipe`). `all` and `stale` look at assets.json only.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -5438,4 +5469,29 @@ Edits `*.vfx.json` the way a hand edit would, but checked: the document is parse
 | `value` | any | no | The new value (set) or the element to insert (add). Any JSON. |
 | `index` | integer | no | add: where to insert; move: the element to move. |
 | `to` | integer | no | move: the element's new place. |
+
+## `voxel.bake` (modifies state)
+
+Since 0.72.0.
+
+Build a voxel document (*.voxel.json) into a .glb model with a palette picture, LOD files and a collider hint.
+
+Capabilities: read, writeProject
+
+Meshes one frame of the document and writes, next to it: <name>.glb (one submesh per distinct palette material), <name>.palette.png (16 x 16 pixels, palette entry i at pixel (i % 16, i / 16), pixel 0 transparent; the .glb's uvs point at the centres of its pixels, so use nearest or linear filtering) and, with `lods` > 0, <name>.lod1.glb ... (each level halves the resolution of the one before). The model's origin is the document's `pivot` cell, scaled by the voxel size (`voxelSize` overrides the document's), the same rule a VoxelVolume uses. By default the visible layers are baked, as a blocky mesh with merged faces and ambient occlusion in the vertex colours; `smooth` makes marching cubes instead (no occlusion, features thinner than two cells can disappear). The same document and options give the same bytes. Options, outputs and the recipe: docs/MODELING.md, command table (voxel.bake).
+
+assets.json records provenance and the recipe (with every option), so assets.regenerate and project.validate know when the files are stale, and `factoria export` bakes stale documents first with the options of their last bake. A file that nothing baked is never replaced unless overwrite is true. The result has the triangle counts and bounds, `meshRenderer` ({mesh, lods: [{mesh, distance}]}) to copy into a MeshRenderer, and `collider`: the greedy box cover of the cells (boxCount, boxes: [{min, size}] in model units, at most 256 listed) and a suggested box Collider3D around the model. Emissive light of a palette entry is not baked. Example: {"path":"assets/voxels/tree.voxel.json","lods":2}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document to bake (project-relative, under assets/, ending in .voxel.json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `frame` | integer | no | The frame to bake, 0 to the last frame of the document (default 0). |
+| `layers` | array | no | Layers to bake, by name or index; later layers win where they have a cell. Default: the visible layers. |
+| `smooth` | boolean | no | Marching cubes instead of the blocky mesh (default false). |
+| `smoothing` | integer | no | With `smooth`: passes of the 3 x 3 x 3 average, 0 to 2 (default 1). |
+| `ambientOcclusion` | boolean | no | Blocky only: bake ambient occlusion into the vertex colours (default true; true with `smooth` is an error). |
+| `lods` | integer | no | LOD files besides the full mesh, 0 to 7 (default 0): each halves the resolution of the one before. |
+| `voxelSize` | number | no | World units per cell, 0.0001 to 1000 (default: the document's voxelSize). |
+| `dryRun` | boolean | no | Mesh everything and report the counts, bounds and files, but write nothing. |
+| `overwrite` | boolean | no | Replace a file at an output that no voxel bake made. |
 

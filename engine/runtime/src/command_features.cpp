@@ -34,6 +34,12 @@ constexpr std::array kTable = {
     CommandFeature{"water.sample", Feature::Mesh3D},
     // water.ripple queues a ripple of the 3D water renderer.
     CommandFeature{"water.ripple", Feature::Mesh3D},
+    // The voxel.* commands of the game dig into a VoxelVolume, a 3D mesh (the voxel.* DOCUMENT commands of the tools are not gated).
+    CommandFeature{"voxel.get_at", Feature::Mesh3D},
+    CommandFeature{"voxel.set_at", Feature::Mesh3D},
+    CommandFeature{"voxel.dig", Feature::Mesh3D},
+    CommandFeature{"voxel.fill_sphere", Feature::Mesh3D},
+    CommandFeature{"voxel.raycast", Feature::Mesh3D},
     // The Crowd commands move agents drawn as 3D models. (crowd.budget is not here: it only reads the project.)
     CommandFeature{"crowd.spawn", Feature::Mesh3D},
     CommandFeature{"crowd.clear", Feature::Mesh3D},

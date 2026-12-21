@@ -104,6 +104,17 @@ void build_2d(World& w) {
         for (int i = 0; i < 400 * 200; ++i) flat.push_back(i % 11 == 0 ? -1 : (i / 3 + i / 400) % 16);
         set_tilemap_tiles(tm, flat);
     }
+    for (int i = 0; i < 40; ++i) {  // sprite stacks (M107) among the sprites: plain, turned, lit
+        Entity e = make(w, "stack", {frac(i, 80) * 340 - 170, frac(i, 81) * 200 - 100, 0});
+        w.get<Transform>(e)->rotation.z = frac(i, 82) * 360;
+        auto& st = w.add<SpriteStack>(e);
+        st.texture = checker;
+        st.slices = 4 + i % 5;
+        st.columns = 4;
+        st.spacing = 1.0f + frac(i, 83) * 2;
+        st.layer = i % 7 - 3;
+        st.lit = i % 3 == 0;
+    }
     for (int i = 0; i < 3000; ++i) {
         Entity e = make(w, "s", {frac(i, 1) * 340 - 170, frac(i, 2) * 200 - 100, 0});
         w.get<Transform>(e)->rotation.z = frac(i, 3) * 360;
@@ -331,14 +342,15 @@ TEST_CASE("render jobs: a big 2D frame (sprites, meshes, skins, tilemap, particl
     Gfx& g = gfx();
     REQUIRE(g.ok);
     check_same_frames(build_2d, 4, false,
-                      {"render.gather_sprites", "render.gather_tilemap", "scene.particles", "render.gather_particles",
-                       "render.flatten_quads"});
+                      {"render.gather_sprites", "render.gather_stacks", "render.gather_tilemap", "scene.particles",
+                       "render.gather_particles", "render.flatten_quads"});
     // The scene is far above every 2D threshold, so these frames were split into many chunks.
     World w;
     build_2d(w);
     g.render(w, 1.0f / 30.0f);
     const RenderStats s = g.renderer.stats();
     CHECK(s.sprites >= 3000);
+    CHECK(s.stacks == 40);
     CHECK(s.particles >= 2048);
     g.renderer.clear_asset_cache();
 }

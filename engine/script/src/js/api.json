@@ -4230,6 +4230,64 @@
      ]
     },
     {
+     "kind": "interface",
+     "name": "VoxelHit",
+     "doc": "What voxel.raycast found: the first filled cell the ray entered.",
+     "members": [
+      {
+       "sig": "cell: [number, number, number]",
+       "doc": "The filled cell (x, y, z; y up)."
+      },
+      {
+       "sig": "before: [number, number, number]",
+       "doc": "The cell the ray was in before it: where a block would be added."
+      },
+      {
+       "sig": "value: number",
+       "doc": "The palette index of the filled cell (1..255)."
+      },
+      {
+       "sig": "distance: number",
+       "doc": "World distance from the ray's origin to the face it hit."
+      },
+      {
+       "sig": "point: [number, number, number]",
+       "doc": "World position of the hit point."
+      },
+      {
+       "sig": "normal: [number, number, number]",
+       "doc": "World direction of the face hit (unit length; [0, 0, 0] when the ray started inside the cell)."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "VoxelAPI",
+     "doc": "The cells of a VoxelVolume (a grid of cubes the game can dig into; docs/SCRIPTING.md, \"Voxel volumes\"). The same as the voxel.get_at, voxel.set_at, voxel.dig, voxel.fill_sphere and voxel.raycast commands. A point is a world point (Vec3, {x, y, z} or [x, y, z]); radii and distances are world units, the volume's transform included. The first edit copies the volume's document into the component (a saved scene then keeps the holes); the engine meshes the changed chunks in the fixed step, so an edit shows on the next step.",
+     "members": [
+      {
+       "sig": "getAt(entity: Entity | string, where: Vec3Like | { cell: [number, number, number] }): number",
+       "doc": "The palette index of the cell that holds the world point `where`, or of the cell `{ cell: [x, y, z] }`: 0 is empty (also outside the volume)."
+      },
+      {
+       "sig": "setAt(entity: Entity | string, where: Vec3Like | { cell: [number, number, number] }, value: number): number",
+       "doc": "Writes the palette index `value` (0..255; 0 digs) into one cell. Returns 1 when the cell changed, else 0 (also outside the volume)."
+      },
+      {
+       "sig": "dig(entity: Entity | string, point: Vec3Like, radius: number): number",
+       "doc": "Empties the cells within `radius` world units of `point` (a sphere; the radius is rounded to whole cells, at most 127; under half a cell it is the one cell). Returns the number of cells that were emptied. Throws for a radius of more than 127 cells."
+      },
+      {
+       "sig": "fillSphere(entity: Entity | string, point: Vec3Like, radius: number, value: number): number",
+       "doc": "Fills the cells within `radius` world units of `point` with the palette index `value` (1..255), empty cells too. Returns the number of cells that changed."
+      },
+      {
+       "sig": "raycast(entity: Entity | string, origin: Vec3Like, direction: Vec3Like, maxDistance?: number): VoxelHit | null",
+       "doc": "The first filled cell a world ray enters within `maxDistance` world units (default 100), or null. `direction` need not be unit length. Use `before` to place a block against the face that was hit."
+      }
+     ]
+    },
+    {
      "kind": "alias",
      "name": "DataRow",
      "type": "{ [column: string]: any }",
@@ -6083,6 +6141,12 @@
     },
     {
      "kind": "const",
+     "name": "voxel",
+     "type": "VoxelAPI",
+     "doc": "The cells of a VoxelVolume: read, set, dig, fill a ball and raycast, in world units."
+    },
+    {
+     "kind": "const",
      "name": "data",
      "type": "DataAPI",
      "doc": "The data tables of the project (*.table.json): typed rows read by name, with queries."
@@ -7647,8 +7711,8 @@
        "doc": "Pretends the game runs on another device: game.device follows at once (window.supports too, for the window features). Fields left out keep the headless values { formFactor: \"desktop\", gpuBackend: \"headless\", memoryGB: 8, tier: \"high\", steamDeck: false, handheld: false }, except handheld, which is true when you set steamDeck: true or a phone or tablet formFactor (and nothing else says it is not). For a Steam Deck: game.setDevice({ steamDeck: true }). An unknown field (with a suggestion) or a bad value throws. Reset before every test. Example: game.setDevice({ formFactor: \"phone\", tier: \"low\" })."
       },
       {
-       "sig": "renderStats(): { drawCalls: number; sprites: number; shapes: number; textGlyphs: number; particles: number; meshes: number; meshesCulled: number; meshBatches: number; triangles: number; views: number; shadowCasters: number; lights: number; lightsDropped: number; lightsCulled: number; lightClusters: number; lightClusterEntries: number; lightClusterClipped: number; lightMaxPerCluster: number; decals: number; decalsDropped: number; decalClusterClipped: number; volumetricCameras: number; volumetricLights: number; volumetricLightsDropped: number; lights2d: number; lights2dDropped: number; lights2dShadowed: number; sceneCopies: number; occluders: number; occlusionTests: number; meshesOccluded: number; portalsVisited: number; meshesCulledByArea: number; lodCrossFades: number; hlodProxies: number; impostors: number; terrainTiles: number; terrainTriangles: number; foliageInstances: number; foliageInstancesCulled: number; crowdFull: number; crowdBaked: number; crowdImpostors: number; crowdDropped: number; crowdDrawCalls: number; materials: number; materialFallbacks: string[]; sortKeyFallbacks: number; textureMB: number; width: number; height: number; renderScale: number; dynamicScale: number; frameMs: number }",
-       "doc": "What the renderer drew in the picture now, drawing a frame first when none has been drawn since the last change (a headless test may not have drawn one; game.state().renderStats stays zero until a frame is drawn). triangles and lights (the 3D lights, up to 1024 of the most relevant, 32 of them directional) count the main pass (lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view; lightClusters is the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list, lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out: over 256 per view, or a texture that is unreadable or does not fit the atlas; decalClusterClipped the decal-list entries lost to 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out), lights2d the Light2D lights shading 2D visuals (at most 256: directional first, then the point lights that reach the camera view; lights2dDropped are the ones left out; lights2dShadowed the ones given a shadow, castShadows, at most 32; sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made, at most 8 per camera: 0 when nothing reads it; terrainTiles the Terrain tiles drawn in the main pass and terrainTriangles their triangles, also counted in triangles but not in meshes; occluders, occlusionTests and meshesOccluded count the CPU occlusion culling of M75.2 (the Occluders rasterised, the meshes tested, the ones hidden; 0 with no enabled Occluder); portalsVisited (the distinct open OcclusionPortals the camera's walk went through) and meshesCulledByArea (the meshes left out because no chain of open portals leads to their area) count the area and portal culling (0 with no enabled OcclusionArea); lodCrossFades counts the meshes drawn as one level of a dithered LOD cross-fade, over every camera (an entity fading from one level to another counts two); hlodProxies the HLOD proxy meshes drawn (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; and the proxy of a streamed cell that is not loaded); impostors the cards of MeshRenderer.impostor drawn in the main pass, counted in impostors and not in meshes; foliageInstances the instances of Foliage drawn in the main pass (they are counted here and not in meshes) and foliageInstancesCulled the instances left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too; both 0 with no Foliage; crowdFull, crowdBaked and crowdImpostors the agents of every Crowd the main camera handed to the frame in each tier (Full and Baked ones are also in meshes, the cards also in impostors), crowdDropped the agents left out (past QualityLimits.maxCrowdAgents, where the nearest stay, or of a Crowd whose model or clips cannot be drawn) and crowdDrawCalls the draw calls of batches that start with a crowd agent, also in drawCalls; all 0 with no Crowd)), shadowCasters the meshes drawn into the shadow map, sortKeyFallbacks how many times since the renderer started the 3D scene (a frame, or a capture of one entity) had more distinct meshes, textures or materials than a sort key holds, so its opaque meshes were sorted by the slower comparator (same picture; 0 is normal; it only grows), textureMB the texture memory (GPU, plus the CPU copies kept for decals), width and height the size the game is drawn at (design size * window.renderScale * the upscaler quality's scale * the dynamic resolution's factor; the HUD and the screenshot are at the design size), dynamicScale that factor (1 while window.dynamicResolution is off) and frameMs the frame time it measures in ms (0 while off or headless; a measurement, not simulation state). The numbers perf.measure records and perf.check budgets. Throws without graphics. Example: expect(game.renderStats().triangles).toBeLessThan(200000)."
+       "sig": "renderStats(): { drawCalls: number; sprites: number; stacks: number; stackSlices: number; shapes: number; textGlyphs: number; particles: number; meshes: number; meshesCulled: number; meshBatches: number; triangles: number; views: number; shadowCasters: number; lights: number; lightsDropped: number; lightsCulled: number; lightClusters: number; lightClusterEntries: number; lightClusterClipped: number; lightMaxPerCluster: number; decals: number; decalsDropped: number; decalClusterClipped: number; volumetricCameras: number; volumetricLights: number; volumetricLightsDropped: number; lights2d: number; lights2dDropped: number; lights2dShadowed: number; sceneCopies: number; occluders: number; occlusionTests: number; meshesOccluded: number; portalsVisited: number; meshesCulledByArea: number; lodCrossFades: number; hlodProxies: number; impostors: number; terrainTiles: number; terrainTriangles: number; foliageInstances: number; foliageInstancesCulled: number; crowdFull: number; crowdBaked: number; crowdImpostors: number; crowdDropped: number; crowdDrawCalls: number; materials: number; materialFallbacks: string[]; sortKeyFallbacks: number; textureMB: number; width: number; height: number; renderScale: number; dynamicScale: number; frameMs: number }",
+       "doc": "What the renderer drew in the picture now, drawing a frame first when none has been drawn since the last change (a headless test may not have drawn one; game.state().renderStats stays zero until a frame is drawn). sprites counts each Sprite and each SpriteStack drawn (a stack once); stacks counts the SpriteStack entities drawn and stackSlices their slices (quads), all summed over the cameras. triangles and lights (the 3D lights, up to 1024 of the most relevant, 32 of them directional) count the main pass (lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view; lightClusters is the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list, lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out: over 256 per view, or a texture that is unreadable or does not fit the atlas; decalClusterClipped the decal-list entries lost to 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out), lights2d the Light2D lights shading 2D visuals (at most 256: directional first, then the point lights that reach the camera view; lights2dDropped are the ones left out; lights2dShadowed the ones given a shadow, castShadows, at most 32; sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made, at most 8 per camera: 0 when nothing reads it; terrainTiles the Terrain tiles drawn in the main pass and terrainTriangles their triangles, also counted in triangles but not in meshes; occluders, occlusionTests and meshesOccluded count the CPU occlusion culling of M75.2 (the Occluders rasterised, the meshes tested, the ones hidden; 0 with no enabled Occluder); portalsVisited (the distinct open OcclusionPortals the camera's walk went through) and meshesCulledByArea (the meshes left out because no chain of open portals leads to their area) count the area and portal culling (0 with no enabled OcclusionArea); lodCrossFades counts the meshes drawn as one level of a dithered LOD cross-fade, over every camera (an entity fading from one level to another counts two); hlodProxies the HLOD proxy meshes drawn (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; and the proxy of a streamed cell that is not loaded); impostors the cards of MeshRenderer.impostor drawn in the main pass, counted in impostors and not in meshes; foliageInstances the instances of Foliage drawn in the main pass (they are counted here and not in meshes) and foliageInstancesCulled the instances left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too; both 0 with no Foliage; crowdFull, crowdBaked and crowdImpostors the agents of every Crowd the main camera handed to the frame in each tier (Full and Baked ones are also in meshes, the cards also in impostors), crowdDropped the agents left out (past QualityLimits.maxCrowdAgents, where the nearest stay, or of a Crowd whose model or clips cannot be drawn) and crowdDrawCalls the draw calls of batches that start with a crowd agent, also in drawCalls; all 0 with no Crowd)), shadowCasters the meshes drawn into the shadow map, sortKeyFallbacks how many times since the renderer started the 3D scene (a frame, or a capture of one entity) had more distinct meshes, textures or materials than a sort key holds, so its opaque meshes were sorted by the slower comparator (same picture; 0 is normal; it only grows), textureMB the texture memory (GPU, plus the CPU copies kept for decals), width and height the size the game is drawn at (design size * window.renderScale * the upscaler quality's scale * the dynamic resolution's factor; the HUD and the screenshot are at the design size), dynamicScale that factor (1 while window.dynamicResolution is off) and frameMs the frame time it measures in ms (0 while off or headless; a measurement, not simulation state). The numbers perf.measure records and perf.check budgets. Throws without graphics. Example: expect(game.renderStats().triangles).toBeLessThan(200000)."
       },
       {
        "sig": "setAccessibility(settings: { textScale?: number; reduceMotion?: boolean; highContrast?: boolean; screenReader?: boolean }): void",

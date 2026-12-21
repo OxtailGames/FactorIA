@@ -27,6 +27,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [SpriteAnimator](components/2d.md#spriteanimator): Flipbook animation over a grid sprite sheet.
 - [SpriteFx](components/2d.md#spritefx): Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) of the same entity: outer and inner outline, hit flash, shine sweep, glow, dissolve, burn, drop shadow, glitch, colour split, wave, wobble, pixelate, hue shift, palette swap, hologram, gradient fill and wind sway, all in the one pass the sprite is drawn in (no extra draw call, no render target). _Since 0.60.0._
 - [SpriteSkin](components/2d.md#spriteskin): Deforms the Sprite on the same entity with bones (docs/ANIMATION.md, "Bones and IK"): each vertex of the sprite's 2D mesh follows up to 4 bones, so one picture bends at an elbow or a tail without cutting it in pieces. _Since 0.7.0._
+- [SpriteStack](components/2d.md#spritestack): A 2D object built from slices, like the pages of a book seen from above: the picture `texture` holds `slices` equal cells (the bottom slice first) and the renderer draws each cell as one quad, every slice `spacing` world units above the one below along the screen's up axis, so a stack that turns (the entity's rotation) looks like a solid object in a top-down or three-quarter game. _Since 0.72.0._
 - [Text](components/2d.md#text): Draws a string with a TrueType font (or the built-in font).
 - [TileMemory](components/2d.md#tilememory): The cells of a Tilemap that one viewer (the player, a scout) has already seen, for fog of war in roguelikes and tactics games. _Since 0.71.0._
 - [Tilemap](components/2d.md#tilemap): A grid of tiles drawn from a tileset texture; tile index -1 is empty.
@@ -58,6 +59,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [Shells](components/3d.md#shells): Fur, short grass or moss drawn as shells: the mesh of the entity's MeshRenderer is drawn `layers` more times, each copy pushed a little further out along the surface normal (up to `height` metres), and every layer keeps only the pixels a strand passes through, so the stack reads as thousands of strands on a mesh with no hair geometry. _Since 0.67.0._
 - [SpringBones](components/3d.md#springbones): Secondary motion for the skinned model of the Animator on the same entity (docs/animation/ANIMATION_3D.md): the chains of bones the skeleton marks (hair, a tail, a cape, a skirt, ears, made by rig.add_chain or the tail and chain templates of rig.create) swing after the body without a clip. _Since 0.48.0._
 - [Terrain](components/3d.md#terrain): A large landscape: a heightmap drawn as a mesh that coarsens with distance, painted with up to 8 material layers weighted by splat maps, with holes (caves, wells) and an automatic collider. _Since 0.35.0._
+- [VoxelVolume](components/3d.md#voxelvolume): A grid of cubes (a voxel model) drawn in 3D that the game can dig into. _Since 0.72.0._
 - [Water](components/3d.md#water): A body of water in 3D: a lake or pond (`plane`), a model (`mesh`), a river that follows a Spline (`spline`) or the open sea (`ocean`). _Since 0.66.0._
 
 ### [Animation](components/animation.md)
@@ -241,6 +243,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`assets.animate_svg`](commands/assets.md#assetsanimate_svg-modifies-state): Draw an animation with code (a JS module that returns the SVG of each frame, or an SVG with SMIL) and bake it into a sprite sheet PNG plus its `sheet` entry, offline: no provider, no key. _Since 0.6.0._
 - [`assets.bake_directions`](commands/assets.md#assetsbake_directions-modifies-state): Bake a 3D model (a model document with knobs, or a glTF with clips) from 1 to 16 compass directions (1, 2, 4, 8 or 16) into a sprite sheet: for 2D, top-down and isometric games, with an optional pixel-art grid and palette. _Since 0.51.0._
 - [`assets.bake_sheet`](commands/assets.md#assetsbake_sheet-modifies-state): Bake an entity the engine draws (a prefab, or an entity of a scene) into a sprite sheet: Shape2D, tweens, particles and scripts play and are captured frame by frame. _Since 0.6.0._
+- [`assets.bake_stack`](commands/assets.md#assetsbake_stack-modifies-state): Turn a voxel document or a 3D model into the slice sheet of a SpriteStack (a pseudo-3D top-down sprite), with an optional normal sheet and prefab. _Since 0.72.0._
 - [`assets.check_art`](commands/assets.md#assetscheck_art-modifies-state): Check pictures against the house style and how they read in the game: palette fit, contrast over the real backgrounds, readability at phone and desktop size, halos on alpha edges, and set consistency; returns an annotated picture. _Since 0.16.0._
 - [`assets.check_licenses`](commands/assets.md#assetscheck_licenses): Check the licence of every asset: missing, unclear, forbidden for a sold game, credit missing. _Since 0.61.0._
 - [`assets.check_mix`](commands/assets.md#assetscheck_mix-modifies-state): Measure every sound of the project together: loudness per bus, music masking effects, clicks, loop seams, clipping, true peak; each finding has a fix. _Since 0.16.0._
@@ -261,7 +264,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`assets.generate_sprite_sheet`](commands/assets.md#assetsgenerate_sprite_sheet-modifies-state): Generate a sprite sheet (a grid of animation frames) and record its layout for SpriteAnimator. _Since 0.1.6._
 - [`assets.generate_texture`](commands/assets.md#assetsgenerate_texture-modifies-state): Make a material texture (paper, parchment, wood, planks, leather, fabric, stone, bark, leaf, grass, moss, pebbles, strata, noise, gradient, vignette) offline: a seeded PNG, no provider and no key. _Since 0.4.0._
 - [`assets.generate_voice`](commands/assets.md#assetsgenerate_voice-modifies-state): Generate spoken audio from text with the voice asset provider and record where it came from. _Since 0.1.6._
-- [`assets.import`](commands/assets.md#assetsimport-modifies-state): Bring a file made elsewhere (Aseprite, PSD, OBJ, FBX, PNG, WAV, glTF, MP4...) into the project's assets/ folder and record where it came from. _Since 0.1.6._
+- [`assets.import`](commands/assets.md#assetsimport-modifies-state): Bring a file made elsewhere (Aseprite, PSD, MagicaVoxel, OBJ, FBX, PNG, WAV, glTF, MP4...) into the project's assets/ folder and record where it came from. _Since 0.1.6._
 - [`assets.import_gif`](commands/assets.md#assetsimport_gif-modifies-state): Turn an animated GIF into a sprite sheet PNG with its `sheet` entry: one clip, the frame delays kept. _Since 0.51.0._
 - [`assets.inspect`](commands/assets.md#assetsinspect): Say how a picture was made: the recipe inside a baked PNG, compared with assets.json. _Since 0.51.0._
 - [`assets.list`](commands/assets.md#assetslist): List project asset files with type and size. Types: texture, audio, font, mesh, script, scene, prefab, material, vfx, hdri, other (by file name).
@@ -471,6 +474,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`vector.ungroup`](commands/assets.md#vectorungroup-modifies-state): Dissolve SVG groups, keeping what is in them where it was. _Since 0.16.0._
 - [`vfx.create`](commands/assets.md#vfxcreate-modifies-state): Write a new effect document (*.vfx.json) with one burst emitter, as a starting point to edit. _Since 0.17.0._
 - [`vfx.edit`](commands/assets.md#vfxedit-modifies-state): Change one field of an effect document by JSON pointer (set, remove, add to an array, move inside an array); the result must still be a valid effect. _Since 0.17.0._
+- [`voxel.bake`](commands/assets.md#voxelbake-modifies-state): Build a voxel document (*.voxel.json) into a .glb model with a palette picture, LOD files and a collider hint. _Since 0.72.0._
 
 ### [audio](commands/audio.md)
 
@@ -634,6 +638,11 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`vfx.play`](commands/game.md#vfxplay-modifies-state): Play an effect document (*.vfx.json) at a position, or on an entity. _Since 0.17.0._
 - [`vfx.review`](commands/game.md#vfxreview-modifies-state): A cheap one-shot vision review of an effect: its filmstrip graded for readability, timing, palette and overdraw, with vfx.edit fixes. _Since 0.17.0._
 - [`vfx.stop`](commands/game.md#vfxstop-modifies-state): End an effect started by vfx.play (or a Vfx entity). _Since 0.17.0._
+- [`voxel.dig`](commands/game.md#voxeldig-modifies-state): Dig a round hole in a VoxelVolume at a world point. _Since 0.72.0._
+- [`voxel.fill_sphere`](commands/game.md#voxelfill_sphere-modifies-state): Fill a ball of a VoxelVolume with one palette colour at a world point. _Since 0.72.0._
+- [`voxel.get_at`](commands/game.md#voxelget_at): Read the palette index of one cell of a VoxelVolume in the scene (0 = empty). For a *.voxel.json file use voxel.info. _Since 0.72.0._
+- [`voxel.raycast`](commands/game.md#voxelraycast): Shoot a ray at a VoxelVolume and report the first filled cell it enters. _Since 0.72.0._
+- [`voxel.set_at`](commands/game.md#voxelset_at-modifies-state): Set one cell of a VoxelVolume to a palette index (0 digs it). _Since 0.72.0._
 
 ### [i18n](commands/i18n.md)
 
@@ -837,6 +846,30 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`tilemap.stamp`](commands/scene.md#tilemapstamp-modifies-state): Write a block of tiles (or logic values) into a Tilemap, optionally flipped or rotated. _Since 0.56.0._
 - [`tilemap.terrains`](commands/scene.md#tilemapterrains): The autotile rules of a Tilemap: its terrains, their slots and how many cells belong to each. _Since 0.16.0._
 - [`timeofday.evaluate`](commands/scene.md#timeofdayevaluate): What the TimeOfDay gives at an hour: sun and moon, light colours, ambient, fog, stars. _Since 0.64.0._
+- [`voxel.add_frame`](commands/scene.md#voxeladd_frame-modifies-state): Add an animation frame to a voxel document: empty, or a copy of another frame. _Since 0.72.0._
+- [`voxel.add_layer`](commands/scene.md#voxeladd_layer-modifies-state): Add an empty layer to a voxel document (in every frame). _Since 0.72.0._
+- [`voxel.boolean`](commands/scene.md#voxelboolean-modifies-state): Combine another voxel document into a layer: union, subtract or intersect. _Since 0.72.0._
+- [`voxel.box`](commands/scene.md#voxelbox-modifies-state): Fill the box between two cells (both inclusive) with a colour. _Since 0.72.0._
+- [`voxel.check`](commands/scene.md#voxelcheck): Check a voxel document and list its problems with the fix. _Since 0.72.0._
+- [`voxel.create`](commands/scene.md#voxelcreate-modifies-state): Write a new voxel document (*.voxel.json): an empty grid, one layer and one frame. _Since 0.72.0._
+- [`voxel.extrude_face`](commands/scene.md#voxelextrude_face-modifies-state): Push out or cut in the connected face of a filled cell (the face tool). _Since 0.72.0._
+- [`voxel.fill`](commands/scene.md#voxelfill-modifies-state): Flood fill: recolour the connected cells that hold the same value as the start cell. _Since 0.72.0._
+- [`voxel.from_heightmap`](commands/scene.md#voxelfrom_heightmap-modifies-state): Raise columns from a picture: brighter pixels make taller columns. _Since 0.72.0._
+- [`voxel.from_model`](commands/scene.md#voxelfrom_model-modifies-state): Voxelise a glTF model into a new voxel document, with its colours. _Since 0.72.0._
+- [`voxel.info`](commands/scene.md#voxelinfo): Read a voxel document: size, palette, layers, frames and how many cells use each colour. _Since 0.72.0._
+- [`voxel.mirror`](commands/scene.md#voxelmirror-modifies-state): Mirror a layer along an axis: copy one half onto the other, or flip it. _Since 0.72.0._
+- [`voxel.paint`](commands/scene.md#voxelpaint-modifies-state): Recolour filled cells (never adds a cell) inside a box, a sphere or a list of cells. _Since 0.72.0._
+- [`voxel.remove_frame`](commands/scene.md#voxelremove_frame-modifies-state): Remove an animation frame (with its cells in every layer) from a voxel document. _Since 0.72.0._
+- [`voxel.remove_layer`](commands/scene.md#voxelremove_layer-modifies-state): Remove a layer (with its cells in every frame) from a voxel document. _Since 0.72.0._
+- [`voxel.replace_color`](commands/scene.md#voxelreplace_color-modifies-state): Change every cell of one palette index to another index (0 removes them). _Since 0.72.0._
+- [`voxel.resize`](commands/scene.md#voxelresize-modifies-state): Change the size of a voxel document: cut or pad every layer and frame, keeping the cells on a side. _Since 0.72.0._
+- [`voxel.restore`](commands/scene.md#voxelrestore-modifies-state): Put back a voxel document edit: run the `restore` another voxel command returned. _Since 0.72.0._
+- [`voxel.set`](commands/scene.md#voxelset-modifies-state): Write a list of cells of a voxel document. _Since 0.72.0._
+- [`voxel.set_frame`](commands/scene.md#voxelset_frame-modifies-state): Change the duration of an animation frame of a voxel document. _Since 0.72.0._
+- [`voxel.set_info`](commands/scene.md#voxelset_info-modifies-state): Change the voxel size or the pivot of a voxel document. _Since 0.72.0._
+- [`voxel.set_layer`](commands/scene.md#voxelset_layer-modifies-state): Rename a layer of a voxel document or show or hide it. _Since 0.72.0._
+- [`voxel.set_palette`](commands/scene.md#voxelset_palette-modifies-state): Set palette colours and colour properties (emissive, roughness, metalness, transparency). _Since 0.72.0._
+- [`voxel.sphere`](commands/scene.md#voxelsphere-modifies-state): Fill the cells within a radius of a centre cell with a colour. _Since 0.72.0._
 - [`water.add_lake`](commands/scene.md#wateradd_lake-modifies-state): Make a lake or pond: a rectangle of water at a height. _Since 0.66.0._
 - [`water.add_ocean`](commands/scene.md#wateradd_ocean-modifies-state): Make the ocean: one infinite sea per scene, driven by the wind. _Since 0.66.0._
 - [`water.add_river`](commands/scene.md#wateradd_river-modifies-state): Make a river along a Spline: a Water bound to it and, on a Terrain, a carved bed. _Since 0.66.0._

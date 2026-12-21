@@ -824,3 +824,87 @@ TEST_CASE("Light2D buffer: a scene without point lights or without lit visuals d
     g.render(noLight);
     CHECK(g.renderer.stats().drawCalls == unlitCalls);
 }
+
+// ------------------------------------------------------------------------------------------------------- sprite stacks (M107)
+
+TEST_CASE("sprite stacks: a lit stack with a normal sheet is lit slice by slice and turns with the entity") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // A sheet of two 16 x 16 cells: cell 0 (the base) has normals tilted towards +x, cell 1 (above it) flat ones.
+    save(solid(32, 16, Color::white()), "assets/stack_sheet.png");
+    Image normals = solid(32, 16, Color{(0.7071f + 1) * 0.5f, 0.5f, (0.7071f + 1) * 0.5f, 1});
+    for (int y = 0; y < 16; ++y)
+        for (int x = 16; x < 32; ++x) normals.set_pixel(x, y, Color{0.5f, 0.5f, 1.0f, 1});
+    save(normals, "assets/stack_sheet_n.png");
+    World w;
+    camera_at(w);
+    w.settings().ambientLight = Color{0, 0, 0, 1};
+    sun(w, 180, 30);  // travels left: comes from +x, 30 degrees above the picture
+    const float rotations[3] = {0, 90, 45};
+    for (int i = 0; i < 3; ++i) {
+        Entity e = make(w, "stack", {-100.0f + 100.0f * float(i), 0, 0});
+        w.get<Transform>(e)->rotation.z = rotations[i];
+        auto& st = w.add<SpriteStack>(e);
+        st.texture = "assets/stack_sheet.png";
+        st.normalMap = "assets/stack_sheet_n.png";
+        st.slices = 2;
+        st.columns = 2;
+        st.spacing = 24;
+        st.pivot = {0.5f, 0.5f};
+        st.lit = true;
+    }
+    Image img = g.render(w);
+    // Only comparisons between pixels of the same picture: the absolute values depend on the transfer curve of the target (sRGB or not), the
+    // order of two brightnesses does not. The tilted normals get 0.97, 0.35 and 0.79 of the sun's light for the three rotations, the flat ones 0.5.
+    float low[3],
+        up[3];  // the base slice (cell 0, tilted normals) and the one above it (cell 1, flat normals) of each stack
+    for (int i = 0; i < 3; ++i) {
+        INFO("rotation " << rotations[i]);
+        const int px = 160 - 100 + 100 * i;
+        low[i] = brightness(img, px, 90);
+        up[i] = brightness(img, px, 90 - 24);                                 // cell 1, 24 units UP: flat normals
+        CHECK(up[i] > 0.1f);                                                  // the upper slice is lit
+        CHECK(brightness(img, px + 40, 90 - 24) < 0.02f);                     // nothing beside the stack
+        if (rotations[i] != 45) CHECK(brightness(img, px, 90 - 12) < 0.02f);  // the gap between two slices
+    }
+    CHECK(low[0] > up[0]);   // facing the light (0 degrees: 0.97 against 0.5)
+    CHECK(low[2] > up[2]);   // 45 degrees: 0.79 against 0.5
+    CHECK(low[1] < up[1]);   // turned 90 degrees away: 0.35 against 0.5
+    CHECK(low[0] > low[2]);  // the more the normals turn away from the light, the darker the base
+    CHECK(low[2] > low[1]);
+    CHECK(up[0] == doctest::Approx(up[1]).epsilon(0.03));  // flat normals do not change with the rotation
+    CHECK(up[0] == doctest::Approx(up[2]).epsilon(0.03));
+    CHECK(g.renderer.stats().sprites == 3);  // a stack counts once, whatever its slices
+}
+
+TEST_CASE("sprite stacks: a linear sampler does not mix the next cell of the sheet into a slice") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // Two 16 x 16 cells side by side: red, then blue. Enlarged to 32 x 32 with a linear filter, the last screen column of the red slice
+    // reads a quarter of the way to the blue texel next to it unless the uv stay half a texel inside the cell.
+    Image sheet = solid(32, 16, Color{1, 0, 0, 1});
+    for (int y = 0; y < 16; ++y)
+        for (int x = 16; x < 32; ++x) sheet.set_pixel(x, y, Color{0, 0, 1, 1});
+    save(sheet, "assets/stack_two_cells.png");
+    for (bool pixelArt : {false, true}) {
+        INFO("pixelArt " << pixelArt);
+        World w;
+        camera_at(w);
+        w.settings().ambientLight = Color{1, 1, 1, 1};
+        Entity e = make(w, "stack", {0, 0, 0});
+        auto& st = w.add<SpriteStack>(e);
+        st.texture = "assets/stack_two_cells.png";
+        st.slices = 2;
+        st.columns = 2;
+        st.size = {32, 32};
+        st.spacing = 60;  // the second slice is far above the first
+        st.pivot = {0.5f, 0.5f};
+        st.pixelArt = pixelArt;
+        const Image img = g.render(w);
+        const Color left = img.pixel(160 - 16, 90),
+                    right = img.pixel(160 + 15, 90);  // the first and last column of the red slice
+        CHECK(right.r > 0.5f);
+        CHECK(right.b < 0.05f);  // no blue from the next cell
+        CHECK(left.b < 0.05f);
+    }
+}

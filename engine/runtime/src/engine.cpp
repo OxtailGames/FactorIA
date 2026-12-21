@@ -50,12 +50,22 @@
 #include "fa/scene/sprite_animator.h"
 #include "fa/scene/vfx.h"
 #include "fa/scene/video.h"
+#include "fa/scene/voxel_volume.h"
 
 namespace fa {
 
 namespace stdfs = std::filesystem;
 
 namespace {
+
+// Starts and adopts the chunk meshing jobs of every VoxelVolume (voxel_volume_update, default options: the results of the jobs
+// started now are adopted by the next step). Entities in the world's own order; a volume with no cells costs a few comparisons.
+void update_voxel_volumes(World& world) {
+    for (Entity e : world.entities_with(&World::type_of<VoxelVolume>())) {
+        if (!world.alive(e) || world.pending_destroy(e)) continue;
+        if (VoxelVolume* v = world.get<VoxelVolume>(e)) voxel_volume_update(*v);
+    }
+}
 
 Json script_error_json(const ScriptError& e) {
     Json j = Json::object();
@@ -983,6 +993,10 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         // Rule layers (Tilemap.rules): the logic cells the scripts just wrote are dressed now, so this step's physics (which reads the
         // tiles when it starts) collides with the new tiles. A Tilemap without rules costs one test.
         tileRules.update(world);
+        // The meshes of every VoxelVolume (the cells the scripts just edited, a document that just loaded): one owner per step, in
+        // entity order, so a result never depends on who asked first. The jobs finish in any order; their results are adopted by the
+        // next step, in chunk order (fa/scene/voxel_volume.h). The renderer and the physics only build what is still missing.
+        if (feature_on(player_features(), Feature::Mesh3D)) update_voxel_volumes(world);
         // time.scale (game.paused = 0) slows or freezes the simulation, not only the scripts.
         const double scale = scripts.time_scale();
         if (scale > 0.0) {
@@ -2037,6 +2051,10 @@ void Engine::frame(double dt) {
         jobs::run_main_thread_tasks();
         I.audio.service();  // the sounds a paused game (or the editor) still plays keep their streams decoded
         I.world.interp().clear_poses();  // a paused game (and the editor's pause / step) shows the real pose
+        // The editor's edit mode runs no fixed step, so nothing else meshes a VoxelVolume its commands just edited: once per frame.
+        // Only there: a game paused with game.pause keeps its volumes to the steps, so the frames drawn while it is paused cannot
+        // change which step a dig's collider shows in (fa/scene/voxel_volume.h, "WHO CALLS").
+        if (I.cfg.editorMode && feature_on(player_features(), Feature::Mesh3D)) update_voxel_volumes(I.world);
         // The editor edits splines and terrains while paused: the ground follows them.
         if (player_features().has(Feature::Terrain)) terrain_splines_refresh(I.world);
         I.render(0.0);

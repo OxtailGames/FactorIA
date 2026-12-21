@@ -56,6 +56,14 @@ int http_status_of(const std::string& curlStderr) {
     return std::atoi(curlStderr.c_str() + at + marker.size());
 }
 
+// The error code of "curl: (37) Couldn't open file ...", or 0. Some curl builds (8.14 on macOS with --retry) print the
+// error and still exit with 0, so the code in the text is what tells that the download failed.
+int curl_error_in(const std::string& curlStderr) {
+    const std::size_t at = curlStderr.find("curl: (");
+    if (at == std::string::npos) return 0;
+    return std::atoi(curlStderr.c_str() + at + 7);
+}
+
 Error curl_failure(int exitCode, const std::string& stderrText, const std::string& what, const std::string& url,
                    int& httpStatus) {
     const std::string host = url_host(url);
@@ -194,10 +202,11 @@ Downloader curl_downloader(ProcessRunner run) {
             out.cancelled = true;
             return fail(make_error("Downloading " + what + " was cancelled.", "Run it again to start over."));
         }
-        if (r->exitCode != 0) {
+        const int curlCode = r->exitCode != 0 ? r->exitCode : curl_error_in(r->stderrText);
+        if (curlCode != 0) {
             stdfs::remove(part, ec);
-            Error e = curl_failure(r->exitCode, r->stderrText, what, rq.url, out.httpStatus);
-            out.tooBig = r->exitCode == 63;  // curl's --max-filesize
+            Error e = curl_failure(curlCode, r->stderrText, what, rq.url, out.httpStatus);
+            out.tooBig = curlCode == 63;  // curl's --max-filesize
             return fail(std::move(e));
         }
         out.finalUrl = std::string(trim(r->stdoutText));

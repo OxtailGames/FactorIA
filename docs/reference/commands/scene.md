@@ -1337,6 +1337,455 @@ Evaluates the sky of the scene's TimeOfDay (or of `entity`) at `time` (hour 0..2
 | `entity` | string | no | The entity (id or name) with the TimeOfDay component. Without it: the first one of the scene. |
 | `time` | number | no | Hour of the day, 0 to 24 (6.5 is half past six). Default: the component's current time. |
 
+## `voxel.add_frame` (modifies state)
+
+Since 0.72.0.
+
+Add an animation frame to a voxel document: empty, or a copy of another frame.
+
+Capabilities: read, state
+
+`copyFrom` copies the cells of that frame; `at` the position (default last); `duration` seconds. Result: {path, frame, changed, written, dryRun, restore}. Example: voxel.add_frame {"path":"assets/voxels/tree.voxel.json","copyFrom":0,"duration":0.2}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `copyFrom` | integer | no | A frame to copy. Omit for an empty frame. |
+| `at` | integer | no | Position of the new frame. Default last. |
+| `duration` | number | no | Seconds the frame shows, 0.001 to 3600. Default 0.1. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## `voxel.add_layer` (modifies state)
+
+Since 0.72.0.
+
+Add an empty layer to a voxel document (in every frame).
+
+Capabilities: read, state
+
+`name` (unique; default "Layer N"), `at` the position (default last; later layers draw over earlier ones). Result: {path, layer, name, changed, written, dryRun, restore}. Example: voxel.add_layer {"path":"assets/voxels/tree.voxel.json","name":"leaves"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `name` | string | no | The layer's name, unique in the document. |
+| `at` | integer | no | Position of the new layer. Default last. |
+| `visible` | boolean | no | Whether the layer shows. Default true. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## `voxel.boolean` (modifies state)
+
+Since 0.72.0.
+
+Combine another voxel document into a layer: union, subtract or intersect.
+
+Capabilities: read, state
+
+The other document's frame (its visible layers flattened) is placed with its cell (0,0,0) at `offset`. union: its filled cells overwrite; subtract: they empty the cells; intersect: only the cells under its filled ones stay. Palette indices are copied as they are, so use the same palette. Result: {path, layer, frame, changed (cells that changed), written, dryRun, restore}; `restore` is a {command, args} call of voxel.restore with the previous value of every changed cell (null on dryRun or when nothing changed); an edit of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact). Example: voxel.boolean {"path":"assets/voxels/tree.voxel.json","other":"assets/voxels/leaf.voxel.json","offset":[4,10,4]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `other` | string | yes | The other voxel document (*.voxel.json). Path the command reads. |
+| `otherFrame` | integer | no | Which frame of the other document. Default 0. |
+| `offset` | array | no | Where its cell (0,0,0) lands in this document. Default [0,0,0]. |
+| `mode` | string ["union","subtract","intersect"] | no | How the two combine. Default "union". |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## `voxel.box` (modifies state)
+
+Since 0.72.0.
+
+Fill the box between two cells (both inclusive) with a colour.
+
+Capabilities: read, state
+
+Corners in any order; the part outside the grid is skipped. Color 0 erases the box. Result: {path, layer, frame, changed (cells that changed), written, dryRun, restore}; `restore` is a {command, args} call of voxel.restore with the previous value of every changed cell (null on dryRun or when nothing changed); an edit of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact). Example: voxel.box {"path":"assets/voxels/tree.voxel.json","from":[0,0,0],"to":[15,0,15],"color":2}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `from` | array | yes | One corner cell [x, y, z]. |
+| `to` | array | yes | The opposite corner cell [x, y, z]. |
+| `color` | integer | yes | The palette index to write: 1 to 255 is the colour palette[index], 0 empties the cells. |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## `voxel.check`
+
+Since 0.72.0.
+
+Check a voxel document and list its problems with the fix.
+
+Capabilities: read
+
+Result: {ok, path, errors: [{pointer, message, fix}], warnings}. Errors are what the game's parser refuses; warnings are cells that use a palette index with no colour, empty layers and an empty document. Example: voxel.check {"path":"assets/voxels/tree.voxel.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command reads. |
+
+## `voxel.create` (modifies state)
+
+Since 0.72.0.
+
+Write a new voxel document (*.voxel.json): an empty grid, one layer and one frame.
+
+Capabilities: read, state
+
+Creates the model file the voxel commands edit (docs/modeling/MODELING_VOXELS.md): `size` cells x, y, z (each 1 to 1024, at most 16777216 in all; +Y is up), `voxelSize` world units per cell (default 0.1), `pivot` in cells (default the middle of the base) and an optional `palette` of colours for the indices 1, 2, ... It refuses to replace a file unless `overwrite` is true. Result: {path, size, changed, written, dryRun, restore}; restore deletes the new file or puts the replaced document back. Example: voxel.create {"path":"assets/voxels/tree.voxel.json","size":[16,24,16],"palette":["#5d4037","#2e7d32"]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `size` | array | no | Cells along x, y, z. Each 1 to 1024 and at most 16777216 cells in all. Default [16,16,16]. |
+| `voxelSize` | number | no | World units of one cell side, 0.0001 to 1000. Default 0.1. |
+| `pivot` | array | no | Where the model's origin sits, in cells. Default the middle of the base [sx/2, 0, sz/2]. |
+| `palette` | array | no | Colours of the palette indices 1, 2, ...: "#rrggbb" or "#rrggbbaa". |
+| `overwrite` | boolean | no | Replace the file if it exists. Default false. |
+| `dryRun` | boolean | no | Only report what would be written. Default false. |
+
+## `voxel.extrude_face` (modifies state)
+
+Since 0.72.0.
+
+Push out or cut in the connected face of a filled cell (the face tool).
+
+Capabilities: read, state
+
+`cell` must be filled with its `face` exposed. The region is the connected cells of that face (same colour only with sameColorOnly, the default). layers > 0 adds that many layers outwards, layers < 0 removes the region and |layers| - 1 layers behind it. Result: {path, layer, frame, changed (cells that changed), written, dryRun, restore}; `restore` is a {command, args} call of voxel.restore with the previous value of every changed cell (null on dryRun or when nothing changed); an edit of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact). Example: voxel.extrude_face {"path":"assets/voxels/tree.voxel.json","cell":[4,2,4],"face":"+y","layers":3}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `cell` | array | yes | A filled cell [x, y, z] on the face. |
+| `face` | string ["+x","-x","+y","-y","+z","-z"] | no | Which face of the cell: its outward direction. +y is up. Default "+y". |
+| `layers` | integer | no | Layers to add (positive) or to cut (negative); 0 does nothing. Default 1. |
+| `sameColorOnly` | boolean | no | Only the connected cells of the same colour; false takes any colour. Default true. |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## `voxel.fill` (modifies state)
+
+Since 0.72.0.
+
+Flood fill: recolour the connected cells that hold the same value as the start cell.
+
+Capabilities: read, state
+
+The region is the cells 6-connected to `at` with the same value (empty cells count), bounded by the grid. Nothing changes when the colour is already that value. Result: {path, layer, frame, changed (cells that changed), written, dryRun, restore}; `restore` is a {command, args} call of voxel.restore with the previous value of every changed cell (null on dryRun or when nothing changed); an edit of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact). Example: voxel.fill {"path":"assets/voxels/tree.voxel.json","at":[4,0,4],"color":5}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `at` | array | yes | The start cell [x, y, z], inside the grid. |
+| `color` | integer | yes | The palette index to write: 1 to 255 is the colour palette[index], 0 empties the cells. |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## `voxel.from_heightmap` (modifies state)
+
+Since 0.72.0.
+
+Raise columns from a picture: brighter pixels make taller columns.
+
+Capabilities: read, state
+
+Pixel (x, y) is the column x, z = y (the top row of the picture is z = 0). Height = luminance / 255 x maxHeight cells; the covered columns are replaced. `color` is a palette index, or "nearest" for the palette colour closest to the pixel. Result: {path, layer, frame, changed (cells that changed), written, dryRun, restore}; `restore` is a {command, args} call of voxel.restore with the previous value of every changed cell (null on dryRun or when nothing changed); an edit of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact). Example: voxel.from_heightmap {"path":"assets/voxels/hill.voxel.json","image":"assets/maps/hill.png","maxHeight":12,"color":2}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `image` | string | yes | The picture (png, jpg, tga, bmp), a project path. Path the command reads. |
+| `maxHeight` | integer | no | Cells of a white pixel. Default the grid's height. |
+| `color` | any | no | A palette index 1 to 255 (default 1), or "nearest" for the palette colour nearest to each pixel. |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## `voxel.from_model` (modifies state)
+
+Since 0.72.0.
+
+Voxelise a glTF model into a new voxel document, with its colours.
+
+Capabilities: read, state
+
+Reads a .glb or .gltf (vertex colours, material colours and base textures), fills the cells its triangles touch and, with `solid`, its inside; colours are reduced to at most `maxColors` palette entries. Pass exactly one of `resolution` (cells along the longest side) and `voxelSize` (a cell in the model's units). The document gets one layer and one frame and its pivot at the middle of the base. Refuses to replace a file unless `overwrite`. Result: {path, model, size, voxelSize, changed (filled cells), triangles, colorsUsed, written, dryRun, restore, warnings (optional: textures that did not load, whose cells take the material's base colour)}. Example: voxel.from_model {"path":"assets/voxels/crate.voxel.json","model":"assets/models/crate.glb","resolution":32}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `model` | string | yes | The model to voxelise (.glb or .gltf), a project path. Path the command reads. |
+| `resolution` | integer | no | Cells along the model's longest side. Give this or voxelSize. |
+| `voxelSize` | number | no | Size of one cell in the model's units. Give this or resolution. |
+| `solid` | boolean | no | Fill the inside too (a model with holes leaks); false keeps the shell. Default true. |
+| `maxColors` | integer | no | At most this many palette colours. Default 255. |
+| `overwrite` | boolean | no | Replace the file if it exists. Default false. |
+| `dryRun` | boolean | no | Voxelise and report; write nothing. Default false. |
+
+## `voxel.info`
+
+Since 0.72.0.
+
+Read a voxel document: size, palette, layers, frames and how many cells use each colour.
+
+Capabilities: read
+
+Result: {path, size, voxelSize, pivot, palette, layers: [{index, name, visible, filledCells}], frames: [{index, duration}], cellsPerPaletteIndex}. Example: voxel.info {"path":"assets/voxels/tree.voxel.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command reads. |
+
+## `voxel.mirror` (modifies state)
+
+Since 0.72.0.
+
+Mirror a layer along an axis: copy one half onto the other, or flip it.
+
+Capabilities: read, state
+
+`mode` low_to_high copies the low coordinates onto the high ones (the middle plane of an odd side stays), high_to_low the other way, flip swaps the halves. Result: {path, layer, frame, changed (cells that changed), written, dryRun, restore}; `restore` is a {command, args} call of voxel.restore with the previous value of every changed cell (null on dryRun or when nothing changed); an edit of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact). Example: voxel.mirror {"path":"assets/voxels/tree.voxel.json","axis":"x"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `axis` | string ["x","y","z"] | yes | The axis to mirror along. |
+| `mode` | string ["low_to_high","high_to_low","flip"] | no | Which half is copied, or flip. Default "low_to_high". |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## `voxel.paint` (modifies state)
+
+Since 0.72.0.
+
+Recolour filled cells (never adds a cell) inside a box, a sphere or a list of cells.
+
+Capabilities: read, state
+
+`shape` box (from, to), sphere (center, radius) or cells (cells). `onlyIndex` limits it to the cells that hold that palette index. Result: {path, layer, frame, changed (cells that changed), written, dryRun, restore}; `restore` is a {command, args} call of voxel.restore with the previous value of every changed cell (null on dryRun or when nothing changed); an edit of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact). Example: voxel.paint {"path":"assets/voxels/tree.voxel.json","shape":"sphere","center":[8,16,8],"radius":6,"color":4,"onlyIndex":3}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `shape` | string ["box","sphere","cells"] | yes | Where to paint. |
+| `from` | array | no | box: one corner [x, y, z]. |
+| `to` | array | no | box: the opposite corner. |
+| `center` | array | no | sphere: the centre cell. |
+| `radius` | integer | no | sphere: radius in cells. Default 1. |
+| `cells` | array | no | cells: [[x, y, z], ...]. |
+| `color` | integer | yes | The palette index to paint. |
+| `onlyIndex` | integer | no | Paint only the cells holding this index; 0 = every filled cell. Default 0. |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## `voxel.remove_frame` (modifies state)
+
+Since 0.72.0.
+
+Remove an animation frame (with its cells in every layer) from a voxel document.
+
+Capabilities: read, state
+
+`frame` is the index. The last frame cannot be removed. Result: {path, frame, changed, written, dryRun, restore}; restore holds the whole previous document ({doc}), so undoing brings the frame back with its cells and position. Example: voxel.remove_frame {"path":"assets/voxels/tree.voxel.json","frame":1}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `frame` | integer | yes | The frame's index. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## `voxel.remove_layer` (modifies state)
+
+Since 0.72.0.
+
+Remove a layer (with its cells in every frame) from a voxel document.
+
+Capabilities: read, state
+
+`layer` is an index or a name. The last layer cannot be removed. Result: {path, layer, name, changed, written, dryRun, restore}; restore holds the whole previous document ({doc}), so undoing brings the layer back with its cells and position. Example: voxel.remove_layer {"path":"assets/voxels/tree.voxel.json","layer":"fruit"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `layer` | any | yes | The layer's index or name. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## `voxel.replace_color` (modifies state)
+
+Since 0.72.0.
+
+Change every cell of one palette index to another index (0 removes them).
+
+Capabilities: read, state
+
+Every cell of the layer and frame holding `from` gets `to`. Result: {path, layer, frame, changed (cells that changed), written, dryRun, restore}; `restore` is a {command, args} call of voxel.restore with the previous value of every changed cell (null on dryRun or when nothing changed); an edit of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact). Example: voxel.replace_color {"path":"assets/voxels/tree.voxel.json","from":2,"to":5}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `from` | integer | yes | The palette index to replace. |
+| `to` | integer | yes | The palette index to write; 0 removes the cells. |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## `voxel.resize` (modifies state)
+
+Since 0.72.0.
+
+Change the size of a voxel document: cut or pad every layer and frame, keeping the cells on a side.
+
+Capabilities: read, state
+
+`size` is the new [x, y, z] in cells (each 1 to 1024, at most 16777216 in all; the whole document at most 67108864 cells). `anchor` says which side keeps its cells: "min" (default; the cells stay at the low end, the new space is added or cut at the high end), "center" or "max", for all three axes or per axis {"y":"max"}. A cell that falls outside the new grid is dropped (counted in droppedCells). The pivot moves by the same shift as the cells, so the model keeps its place around its origin. Applies to every layer and frame. Result: {path, oldSize, size, shift, changed (1, or 0 when the size is the same), droppedCells, written, dryRun, restore}; restore holds the whole previous document ({doc}). Example: voxel.resize {"path":"assets/voxels/tree.voxel.json","size":[16,32,16],"anchor":{"y":"min","x":"center","z":"center"}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `size` | array | yes | The new size in cells [x, y, z]. Each 1 to 1024 and at most 16777216 cells in all. |
+| `anchor` | any | no | Which side keeps its cells: "min" (default), "center" or "max", for all axes, or an object {"x":..., "y":..., "z":...} with the axes to change from min. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## `voxel.restore` (modifies state)
+
+Since 0.72.0.
+
+Put back a voxel document edit: run the `restore` another voxel command returned.
+
+Capabilities: read, state
+
+Pass exactly one of: `doc` (the whole document to write; null deletes the file), `text` (the raw bytes of the file, kept when an overwrite replaced a file that did not parse), `cells` ([[x, y, z, color], ...] with `layer` and `frame`), `colors` / `materials` (palette entries as voxel.set_palette takes them), `removeLayer` or `removeFrame` (an index). The file is written in its canonical form: a hand-written file comes back with the same cells and settings, re-serialized, not byte for byte. Result: {path, changed, written, dryRun, restore} where `restore` undoes this restore. Example: voxel.restore {"path":"assets/voxels/tree.voxel.json","cells":[[3,0,2,0]]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `text` | string | no | The raw text to write as the file, verbatim. |
+| `doc` | any | no | The whole document (a factoria.voxel/1 object) to write, or null to delete the file. |
+| `cells` | array | no | Cells to put back: [[x, y, z, color], ...]. |
+| `colors` | object | no | Palette colours to put back (index as text -> colour). |
+| `materials` | object | no | Palette material properties to put back (index as text -> properties). |
+| `removeLayer` | integer | no | Remove this layer (undo of voxel.add_layer). |
+| `removeFrame` | integer | no | Remove this frame (undo of voxel.add_frame). |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## `voxel.set` (modifies state)
+
+Since 0.72.0.
+
+Write a list of cells of a voxel document.
+
+Capabilities: read, state
+
+Each cell is [x, y, z, color]: color 1 to 255 sets the palette index, 0 removes the cell. A cell outside the grid is skipped; a cell listed twice ends with the last value. Result: {path, layer, frame, changed (cells that changed), written, dryRun, restore}; `restore` is a {command, args} call of voxel.restore with the previous value of every changed cell (null on dryRun or when nothing changed); an edit of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact). Example: voxel.set {"path":"assets/voxels/tree.voxel.json","cells":[[3,0,2,1],[3,1,2,1]]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `cells` | array | yes | The cells to write: [[x, y, z, color], ...]. Color 0 removes the cell. |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## `voxel.set_frame` (modifies state)
+
+Since 0.72.0.
+
+Change the duration of an animation frame of a voxel document.
+
+Capabilities: read, state
+
+`frame` is the index, `duration` the seconds it shows (above 0, up to 3600). Result: {path, frame, duration, changed, written, dryRun, restore}; restore is {command: "voxel.set_frame", args} with the previous duration. Example: voxel.set_frame {"path":"assets/voxels/tree.voxel.json","frame":1,"duration":0.2}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `frame` | integer | yes | The frame's index. |
+| `duration` | number | yes | Seconds the frame shows, above 0 to 3600. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## `voxel.set_info` (modifies state)
+
+Since 0.72.0.
+
+Change the voxel size or the pivot of a voxel document.
+
+Capabilities: read, state
+
+`voxelSize` is the world units of one cell side (0.0001 to 1000); `pivot` is where the model's origin sits, in cells [x, y, z] (numbers, not only whole). The cells do not move. One of them is needed. Result: {path, voxelSize, pivot, changed, written, dryRun, restore}; restore is {command: "voxel.set_info", args} with the previous voxelSize and pivot. Example: voxel.set_info {"path":"assets/voxels/tree.voxel.json","voxelSize":0.05,"pivot":[8,0,8]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `voxelSize` | number | no | World units of one cell side, 0.0001 to 1000. |
+| `pivot` | array | no | Where the model's origin sits, in cells [x, y, z]. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## `voxel.set_layer` (modifies state)
+
+Since 0.72.0.
+
+Rename a layer of a voxel document or show or hide it.
+
+Capabilities: read, state
+
+`layer` is an index or a name; `name` (unique, not empty) and `visible` are each optional but one is needed. Result: {path, layer, name, visible, changed, written, dryRun, restore}; restore is a light one: {command: "voxel.set_layer", args} with the previous name and visibility. Example: voxel.set_layer {"path":"assets/voxels/tree.voxel.json","layer":"leaves","visible":false}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `layer` | any | yes | The layer's index or name. |
+| `name` | string | no | The new name, unique in the document. |
+| `visible` | boolean | no | Whether the layer shows. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## `voxel.set_palette` (modifies state)
+
+Since 0.72.0.
+
+Set palette colours and colour properties (emissive, roughness, metalness, transparency).
+
+Capabilities: read, state
+
+`colors` maps a palette index (text "1" to "255") to "#rrggbb" or "#rrggbbaa"; `materials` maps an index to the properties to change (0 to 1 each). Result: {path, changed (entries that differ now), written, dryRun, palette, restore}; restore holds the previous values of the entries named. Example: voxel.set_palette {"path":"assets/voxels/tree.voxel.json","colors":{"1":"#5d4037"},"materials":{"2":{"emissive":0.6}}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `colors` | object | no | Palette index (as text) -> colour "#rrggbb" or "#rrggbbaa". |
+| `materials` | object | no | Palette index (as text) -> {emissive, roughness, metalness, transparency}, each 0 to 1; only the keys given change. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## `voxel.sphere` (modifies state)
+
+Since 0.72.0.
+
+Fill the cells within a radius of a centre cell with a colour.
+
+Capabilities: read, state
+
+A cell is in when its squared distance from the centre is at most radius squared; radius 0 is the centre cell. Result: {path, layer, frame, changed (cells that changed), written, dryRun, restore}; `restore` is a {command, args} call of voxel.restore with the previous value of every changed cell (null on dryRun or when nothing changed); an edit of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact). Example: voxel.sphere {"path":"assets/voxels/tree.voxel.json","center":[8,16,8],"radius":5,"color":3}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `center` | array | yes | The centre cell [x, y, z]. |
+| `radius` | integer | no | Radius in cells. Default 1. |
+| `color` | integer | yes | The palette index to write: 1 to 255 is the colour palette[index], 0 empties the cells. |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
 ## `water.add_lake` (modifies state)
 
 Since 0.66.0.

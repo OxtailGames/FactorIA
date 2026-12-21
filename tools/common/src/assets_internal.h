@@ -5,6 +5,7 @@
 //   assets_import.cpp    the command assets.import: where a file goes, what is recorded, the plain copy of the formats
 //                        the engine reads as they are
 //   assets_aseprite.cpp  Aseprite -> sprite sheet PNG with clips          assets_obj.cpp  OBJ (+ MTL) -> glTF
+//   assets_vox.cpp       MagicaVoxel .vox -> a voxel document
 //   assets_sheet.cpp     the command assets.slice_sheet                   assets_fbx.cpp  FBX -> glb through a converter
 //   assets_video.cpp     mp4/mov/webm... -> MPEG-1 .mpg through ffmpeg
 #pragma once
@@ -71,6 +72,10 @@ struct ImportRequest {
 Result<ImportOutput> import_aseprite(const ImportRequest& request);
 // import_aseprite on the bytes of the file (request.source only names it in errors): what the fuzz target `aseprite` calls.
 Result<ImportOutput> import_aseprite_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
+// A MagicaVoxel .vox file -> a voxel document `request.dest` (<name>.voxel.json; assets_vox.cpp, docs/assets/ASSETS_IMPORT.md, "MagicaVoxel").
+Result<ImportOutput> import_vox(const ImportRequest& request);
+// import_vox on the bytes of the file (request.source only names it in errors): what the fuzz target `vox` calls.
+Result<ImportOutput> import_vox_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
 // An animated GIF -> one PNG sprite sheet with a clip (assets_gif.cpp, docs/assets/ASSETS_IMPORT.md, "GIF").
 Result<ImportOutput> import_gif(const ImportRequest& request);
 // What assets.import does, for the commands that are an importer of one format (assets.import_gif): `a` has assets.import's keys.
@@ -164,7 +169,8 @@ void register_reference_brief_command(
     const std::string& projectDir);  // style.reference_brief (style_reference_brief.cpp)
 void register_bake_sheet_command(CommandRegistry& registry, const std::string& projectDir);  // assets.bake_sheet
 void register_bake_directions_command(CommandRegistry& registry,
-                                      const std::string& projectDir);  // assets.bake_directions
+                                      const std::string& projectDir);                        // assets.bake_directions
+void register_bake_stack_command(CommandRegistry& registry, const std::string& projectDir);  // assets.bake_stack
 void register_contact_sheet_command(CommandRegistry& registry, const std::string& projectDir);  // assets.contact_sheet
 void register_review_commands(CommandRegistry& registry,
                               const std::string& projectDir);  // review.sheet, review.pick, review.list, review.info
@@ -185,6 +191,8 @@ void register_model_commands(
 void register_building_commands(
     CommandRegistry& registry,
     const std::string& projectDir);  // building.generate (assets_building.cpp, docs/modeling/MODELING_SHAPES.md)
+void register_voxel_bake_commands(CommandRegistry& registry,
+                                  const std::string& projectDir);  // voxel.bake (voxel_bake.cpp, docs/MODELING.md)
 void register_rock_commands(
     CommandRegistry& registry,
     const std::string& projectDir);  // rock.create_set (assets_rock.cpp, docs/modeling/MODELING_SHAPES.md)
@@ -400,10 +408,11 @@ inline constexpr const char* kPngRecipeKey = "factoria.recipe";
 // Every maker of a picture writes the chunk. assets.regenerate runs a recipe taken from a picture only for the makers whose
 // written files can be listed from the arguments alone (kPngRecipeMakers): a copied picture is not trusted to pick the command,
 // nor the files it overwrites.
-inline constexpr std::array<std::string_view, 12> kPngRecipeMakers = {
+inline constexpr std::array<std::string_view, 13> kPngRecipeMakers = {
     "assets.bake_sheet",      "assets.slice_sheet",      "assets.pack_atlas", "assets.animate_svg",
     "assets.rasterize_svg",   "assets.generate_texture", "assets.draw_icon",  "image.bake",
-    "assets.bake_directions", "image.tileset.extract",   "sprite.generate",   "kit.compose"};
+    "assets.bake_directions", "image.tileset.extract",   "sprite.generate",   "kit.compose",
+    "assets.bake_stack"};
 // Writers of the chunk whose recipe is shown by assets.inspect but never run from a picture: their output names (every
 // store/capsules/** file, a rig's prefab and parts) are not fixed by the arguments of one picture.
 inline constexpr std::array<std::string_view, 2> kPngRecipeShownOnly = {"assets.draw_capsules", "vector.to_rig"};
@@ -443,6 +452,9 @@ AtlasPaths atlas_paths(const std::string& outArg, const std::string& tableArg);
 // the sheet of each variant (`out`, or <out>_<variant>.png) and, with `prefab`, its prefab. Throws CommandError like the command when
 // the arguments are not valid.
 std::vector<std::pair<std::string, std::string>> directions_files_written(const Json& args);
+// assets.bake_stack (assets_bake_stack.cpp): the sheet, the normal sheet (`normals`) and the prefab (`prefab`) the arguments write, as
+// {JSON pointer into the arguments, project path}. Throws CommandError like the command when the arguments are not valid.
+std::vector<std::pair<std::string, std::string>> stack_files_written(const Json& args);
 // image.tileset.extract (image_tile_commands.cpp): the picture it cuts, the sheet it writes and the tilemap file (empty without one),
 // with the command's defaults; throws CommandError for a path that is not valid.
 struct ExtractPaths {
@@ -541,6 +553,10 @@ void check_vfx_documents(const std::string& projectDir, std::vector<ValidationIs
 // error (file, JSON pointer, fix), so is a sound, music or font file it names that is not in the project; the parser's warnings are warnings.
 void check_timeline_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
                               std::vector<ValidationIssue>& warnings);
+// project.validate: every *.voxel.json anywhere in the project (same folders as the timelines) that does not load is an error (file,
+// JSON pointer, fix; docs/modeling/MODELING_VOXELS.md). The scene side (a VoxelVolume whose document is missing) is validate.cpp's.
+void check_voxel_documents(const std::string& projectDir, std::vector<ValidationIssue>& errors,
+                           std::vector<ValidationIssue>& warnings);
 // project.validate: every *.rewrite.json anywhere in the project (same folders as the timelines): a document that does not parse is an error
 // (file, JSON pointer, fix); the parser's warnings and the rules that can never match are warnings. The names of the Tilemaps' rules.values
 // in scenes and prefabs, except the names a document defines in its own "values" (`projectValues`, `projectNumbers`) count as known names: tilemap.rewrite takes them from the Tilemap it runs on.

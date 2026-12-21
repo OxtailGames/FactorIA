@@ -212,6 +212,7 @@ and next steps with the component settings to use. Each written file gets an `as
 | `.glb` `.gltf` | Copied into `assets/models/`, with the `.bin` buffers and images its `uri`s point at (the `.glb` carries its own data; only external files count), keeping their relative paths next to the model (`Textures/colormap.png` lands in `assets/models/Textures/`). Each copied file gets a provenance record. A missing buffer is an error, a missing image a warning. A file with the same name that is already there and identical is shared; a DIFFERENT image is kept, and the result warns (kits often ship different `colormap.png` files under one name), while a DIFFERENT buffer is an `exists` error (a model cannot load another one's geometry): import each kit into its own folder with `path` (`"assets/models/town/"`) or pass `overwrite`. `factoria validate` reports a model whose texture or buffer is missing. |
 | `.aseprite` `.ase` | An image document (`<name>.image.json`) with the file's layers, cels, frames and tags, a cel PNG per layer and frame in `<name>.layers/`, and the sprite sheet baked from it with its `sheet` clips; `flat: true` makes only the PNG sheet (see Aseprite below). |
 | `.gif` | An animated GIF becomes ONE PNG sprite sheet with its `sheet` entry and one clip (see GIF below). `assets.import_gif` is the same importer. |
+| `.vox` | A voxel document (`<name>.voxel.json`, see MagicaVoxel below): the palette, the models placed by the scene, the layers and the animation frames. |
 | `.psd` | A layered image document (`<name>.image.json`) with one PNG per layer in `<name>.layers/`, and the PNG baked from it (see PSD below). A file whose layers cannot be read imports its merged image as a PNG. |
 | `.obj` (+ `.mtl`, textures) | A `.gltf` with its data embedded, plus the textures next to it. |
 | `.fbx` | A `.glb`, converted by FBX2glTF or Blender (see below). |
@@ -301,6 +302,48 @@ plays ping-pong forward), and the z-index of cels. Slices and user data are igno
 what is wrong ("frame 3 is cut short").
 With `flat: true` the sheet has no extra cells: tags that play in reverse or ping-pong are forward clips, a repeat count is
 ignored and blend modes other than normal are drawn as normal; each says so.
+
+### MagicaVoxel
+
+A MagicaVoxel `.vox` file (versions 150 and 200: MagicaVoxel 0.98 and 0.99) becomes a **voxel document** (`<name>.voxel.json`,
+format `factoria.voxel/1`, read by `parse_voxel_doc`). There is no way back: the engine does not write `.vox`. A VoxelVolume shows it
+with `"document": "assets/<name>.voxel.json"`; the document's `pivot` is MagicaVoxel's origin, in cells.
+
+- **Axes.** MagicaVoxel is Z up and looks at a model from -Y; the engine grid is Y up with +Z towards the viewer. A voxel at
+  MagicaVoxel `(x, y, z)` lands in the cell `(x, z, maxY - y)` (the origin is the bounds' corner): the model is turned a quarter
+  about X, never mirrored, and its front still faces the viewer.
+- **Palette.** The RGBA chunk is the palette; a file without one gets MagicaVoxel's default palette (`details.palette` says
+  `"file"` or `"default"`). Colour index `i` of the file is palette entry `i` of the document, in the order MagicaVoxel shows it
+  (the IMAP chunk). The palette's alpha comes with it.
+  A document has 255 colours, so the voxels of colour index 0 and of the colour that IMAP shows as the 256th are left out, and
+  the result warns with their number.
+- **Materials.** A MATL chunk becomes the `metalness`, `roughness` and `emissive` of its palette entry (`_metal`, `_rough`, and
+  `_emit` for an emissive type, each clamped to 0..1). Glass, density and the other properties are left out without a warning.
+- **Placement.** Each model turns about its true centre and its cell `floor(size / 2)` sits at the node's `_t`: a model with
+  an odd size turned in place (a mirror, a quarter turn) stays on its cells, and one with an even size swaps its cells inside the
+  same footprint (a half turn of a model 2 cells wide swaps its two columns). This follows the format text and the code of
+  the readers that are published; it has NOT been checked against files saved by MagicaVoxel itself, so a model with an
+  even size that is turned may sit one cell away from where MagicaVoxel shows it. The scene's transform nodes
+  (nTRN) give each model a position (`_t`) and an orientation (`_r`: all 24 rotations and the 24 mirrors; the byte lists the
+  rows of the matrix, applied to a column vector), multiplied down the groups. All models share ONE grid,
+  as big as their boxes together; where two overlap the later one wins. A file with several models and no scene graph puts them
+  on top of each other, with a warning. A `_r` byte that is not one of the 48 is an error that names the node.
+- **Layers.** MagicaVoxel layers (LAYR) are the document's layers, with their names (made unique) and visibility: a hidden layer
+  is imported with `visible: false`, and the result warns. A node that is itself hidden (the eye icon in the scene) is left out,
+  and the result warns with the count.
+- **Frames.** The `_f` keyframes of the scene's transforms and shapes become frames of the document (frame 0 always exists).
+  A frame is the scene exactly at its keyframe: MagicaVoxel's interpolation between keyframes is not carried, and every frame
+  lasts the document's default 0.1 s. The result warns when there is more than one.
+- **Limits.** A voxel count, a model, a node or a layer count above what `importLimits` allows is refused BEFORE memory is allocated
+  (`maxDecompressedBytes`, `maxNodes`, `maxLayers`; the nodes are counted over all the frames together, so a group repeated by
+  many keyframes is refused as a whole), as are more than 2^28 voxels placed in all (a model repeated by many nodes or frames), a document larger than 1024 cells a side or 16 Mi cells, more than 64
+  layers and more than 256 frames. A scene whose models are further apart than that is an error ("span"); a scene that
+  contains itself is an error that names the node. A cut-short or damaged file is an error that names the chunk and the byte,
+  with the way to fix it.
+- **Not carried over.** Cameras, notes, render settings, the objects' names and the rest of the material properties.
+
+Import it again with `overwrite: true`; the path is under `assets/` unless `path` says otherwise, and it must end in
+`.voxel.json`.
 
 ### PSD
 

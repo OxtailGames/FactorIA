@@ -843,6 +843,9 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
         register_spline_connect_command(engine, I);  // spline.connect (a SplineJunction needs Mesh3D)
     register_weather_commands(engine, I);            // weather.covered
     if (feature_on(fs, Feature::Mesh3D))
+        register_voxel_volume_commands(
+            engine, I);  // voxel.get_at, .set_at, .dig, .fill_sphere, .raycast (a VoxelVolume draws a 3D mesh)
+    if (feature_on(fs, Feature::Mesh3D))
         register_water_commands(engine, I);  // water.sample (Water is a Mesh3D component)
     if (feature_on(fs, Feature::Mesh3D))
         register_crowd_commands(engine, I);  // crowd.spawn, .clear, .set_goal, .info (a Crowd draws a 3D model)
@@ -1345,7 +1348,8 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          "What the renderer drew in the picture now: draw calls, triangles, lights, shadow casters, texture memory.",
          "Draws a frame first when none was drawn since the last change (a headless run or an on-demand render may not "
          "have "
-         "drawn one yet), then returns {drawCalls, sprites, shapes, textGlyphs, particles, meshes, meshesCulled, "
+         "drawn one yet), then returns {drawCalls, sprites, stacks, stackSlices, shapes, textGlyphs, particles, "
+         "meshes, meshesCulled, "
          "meshBatches, "
          "triangles, views, shadowCasters, lights, lightsDropped, lightsCulled, lightClusters, lightClusterEntries, "
          "lightClusterClipped, lightMaxPerCluster, decals, decalsDropped, decalClusterClipped, volumetricCameras, "
@@ -1359,6 +1363,8 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          "is "
          "not reset each frame, it only grows). "
          "For the time of each pass see render.frame_graph. " FA_COMMAND_DETAILS
+         "sprites counts each Sprite and each SpriteStack drawn (a stack once); stacks counts the SpriteStack entities "
+         "drawn and stackSlices their slices (quads), all summed over the cameras. "
          "lights and lightsDropped count the 3D lights of the main "
          "pass (at most 1024, 32 of them directional; lightsDropped are the ones over those limits, lightsCulled the "
          "local "

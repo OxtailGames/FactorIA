@@ -30,6 +30,8 @@ namespace fa {
 Json RenderStats::to_json() const {
     return Json{{"drawCalls", drawCalls},
                 {"sprites", sprites},
+                {"stacks", stacks},
+                {"stackSlices", stackSlices},
                 {"shapes", shapes},
                 {"textGlyphs", textGlyphs},
                 {"particles", particles},
@@ -1077,6 +1079,8 @@ void Renderer::clear_asset_cache() {
     impl_->instanceParams.clear();       // it points at materials the cache below frees
     impl_->lightAtlas.invalidate_all();  // the project changed: cookies and profiles are read again
     impl_->assets->clear();
+    impl_->renderScene
+        .forget_voxels();  // the chunk meshes went with the assets: the cached versions must not say they are still there
 }
 Renderer::TerrainUploads Renderer::terrain_uploads() const {
     TerrainUploads out;
@@ -1102,6 +1106,8 @@ void Renderer::wait_foliage_loaded() {
     if (impl_) impl_->foliage.wait_loaded();
 }
 std::uint64_t Renderer::foliage_loads() const { return impl_ ? impl_->foliage.loads() : 0; }
+std::uint64_t Renderer::voxel_uploads() const { return impl_ && impl_->assets ? impl_->assets->voxel_uploads() : 0; }
+std::size_t Renderer::voxel_meshes() const { return impl_ && impl_->assets ? impl_->assets->voxel_mesh_count() : 0; }
 
 std::uint64_t Renderer::texture_bytes() const {
     return impl_ && impl_->assets ? impl_->assets->texture_bytes() + impl_->ramps.bytes() + impl_->terrains.bytes() +

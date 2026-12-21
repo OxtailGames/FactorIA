@@ -66,7 +66,7 @@ Draws a textured (or solid color) quad. Use `region` to pick a frame from a spri
 | `color` | color | `[1.0,1.0,1.0,1.0]` | Tint multiplied with the texture. Alpha makes it translucent. Accepts [r,g,b,a], "#rrggbb" or a name. |
 | `flipX` | bool | `false` | Mirror horizontally. |
 | `flipY` | bool | `false` | Mirror vertically. |
-| `layer` | int | `0` | Draw order. Higher layers draw on top of lower ones. Backgrounds use negative layers. |
+| `layer` | int | `0` | Draw order. Higher layers draw on top of lower ones. Backgrounds use negative layers. At the same layer and y, sprites draw before sprite stacks and stacks before shapes (so a stack is above a Sprite), then creation order within a kind. |
 | `space` | enum: world \| screen | `"world"` | world: positioned in the game world and affected by cameras. screen: UI/HUD in design-resolution pixels with (0,0) at the TOP-LEFT and +Y DOWN; drawn after the world. |
 | `pixelArt` | bool | `true` | true = nearest-neighbour filtering (crisp pixels), false = smooth linear filtering. |
 | `blend` | enum: alpha \| additive \| multiply | `"alpha"` | Compositing: alpha (normal), additive (glow, neon, fire, lasers; brightens), multiply (darkens/tints). |
@@ -95,6 +95,29 @@ Draws a textured (or solid color) quad. Use `region` to pick a frame from a spri
 | `instances` | int | `0` | 0 (default) = the sprite draws its one quad. N > 0 = ONE draw of N quads (GPU particles, 2D crowds), whose data the material reads from compute buffers (the sprite material declares "buffers", and materialParams gives the id of a compute buffer for each: {"particles": 3}; docs/shaders/SHADERS_COMPUTE.md, "Sprites from a compute buffer"). The sprite's own quad (its Transform, size, pivot, texture, region and colour) is the template every instance starts from: the material's vertex() gets the instance number as fa_instance_index (0..N-1) (fragment() gets it too) and moves the corners of the quad to where that instance is (QuadVertex.world_pos, uv, color). Every buffer the material reads must hold at least N elements (otherwise the sprite is not drawn and the log says why), and N is at most 16777216: size the buffers for it. The instances are one item of the sprite's layer, drawn on top of the sprites below it and under those above, and never batched with other sprites. A sprite with instances ignores meshColumns, slice, SpriteSkin and a Parallax repeat (it is its one plain quad). Needs a sprite material with buffers, on Metal, D3D11 or OpenGL 4.3 (not GLES3, WebGL2 or macOS OpenGL); with another material, or none, instances > 0 draws nothing and logs why. Range 0..16777216. (since 0.32.0) |
 | `reactive` | float | `-1.0` | -1..1: how much the temporal antialiasing and the temporal upscaler (PostProcess.temporalAAEnabled, render.upscaler "temporal") trust this sprite over their history, for a sprite that changes faster than its motion shows: a glowing or fading overlay, a world-space HUD element, a flash. Above 0 the sprite writes this value, times its alpha, into the reactive mask (PostProcess.temporalAAReactiveScale scales it) instead of its motion vector, so the resolve uses the current frame there. 0 = never reactive, an Additive sprite too (it then writes neither the mask nor a vector: it is resolved like the rest of the picture and may leave a trail). Any negative value (the default, -1) leaves it to the blend mode: an Additive sprite counts as 1 (a glow has no velocity and would leave a trail), any other writes its motion vector. A sprite with a material of its own is marked by its quad's shape and texture alpha, not by what the material's discard or vertex() does. Nothing changes without a temporal effect. Range -1.0..1.0. (since 0.36.0) |
 | `cutBudget` | int | `0` | 0 (default) = the sprite is drawn as its quad. N from 4 to 256 = the sprite is drawn as a polygon of up to N vertices cut around the opaque pixels of its picture (every pixel with alpha above 0, and a one- or two-pixel margin for the filtering), so the GPU stops shading the transparent corners of a tree, a character or a particle sprite: less overdraw, the same picture (the render debug view `overdraw` counts the fragments). 12 to 32 suits most sprites; 1 to 3 act as 4. The polygon is made once per picture, region and budget, from the picture's file (a .ktx2 or an atlas an export packed is read too), and made again when the file is reloaded; the first frame that draws the sprite reads the picture. It stays in the sprite's batch, layer and order. The sprite keeps its quad when it has flipX or flipY, a `slice` (9-slice), meshColumns / meshRows, a SpriteSkin, `instances`, a `material`, a SpriteFx on the same entity, a region that is not whole pixels inside the texture, no texture or a picture made at run time (`runtime:`, `target:`, `compute:`), when the picture has no transparent pixel to save (less than 10% of the region), or when its file cannot be read (the log says why, once). A Parallax repeat, a skew, lighting, emission and the blend modes work as with the quad. Colliders, bounds and picking still use the quad. Range 0..256. (since 0.67.0) |
+
+### SpriteStack
+
+Since 0.72.0.
+
+A 2D object built from slices, like the pages of a book seen from above: the picture `texture` holds `slices` equal cells (the bottom slice first) and the renderer draws each cell as one quad, every slice `spacing` world units above the one below along the screen's up axis, so a stack that turns (the entity's rotation) looks like a solid object in a top-down or three-quarter game. Needs no Sprite on the entity. Drawn in one batch and sorted by the position of its base like a Sprite (higher `layer` on top; ties sort by position.y, lower y on top). `assets.bake_stack` makes the sheet from a model or a voxel document. The same fields as a Sprite mean the same.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `texture` | asset (texture) | `""` | Project-relative path of the slice sheet (e.g. "assets/crate.stack.png"): `slices` equal cells, cell 0 = the BOTTOM slice, laid out left to right and top to bottom, `columns` cells per row. Every cell has the same size (the picture's width divided by the columns, its height divided by the rows). Empty draws solid slices of `color`. |
+| `normalMap` | asset (texture) | `""` | Lit stacks only. Tangent-space normal map laid out exactly like `texture` (same size, same cells): RGB = (x, y, z) mapped from 0..1 to -1..1, +x to the right and +y UP the picture (OpenGL / Unity convention). It turns with the stack's rotation and flips. Empty (default) = flat slices lit only by distance. Ignored unless `lit` is true. |
+| `slices` | int | `8` | 1..256: how many cells of the sheet are slices, counted from the bottom slice (cell 0). Default 8. The sheet has ceil(slices / columns) rows, so every slice has a cell; the last row may hold unused cells. Range 1..256. |
+| `columns` | int | `0` | Cells per row of the sheet, 0..256. 0 (default) = every slice in one row (the sheet is `slices` cells wide). A sheet of 4 columns and 2 rows holds 8 slices: cells 0-3 in the top row, 4-7 in the bottom one. Range 0..256. |
+| `spacing` | float | `0.0` | World units each slice sits above the one below, along the screen's up axis (the world's +Y, before the entity's rotation). 0 (default) = one texel of the sheet: the height of a cell's pixel in world units, so a sheet drawn at 1 texel = 1 unit stacks pixel by pixel. A negative value stacks downwards. |
+| `size` | vec2 | `[0.0,0.0]` | World size [w, h] of ONE slice (the quad of every slice). [0, 0] = the size of a cell in pixels, one pixel per world unit. |
+| `pivot` | vec2 | `[0.5,0.0]` | Anchor inside a slice: [0, 0] bottom-left, [0.5, 0] bottom-centre (default), [1, 1] top-right. The bottom slice is placed at the entity's position by it and the others rise from there. |
+| `color` | color | `[1.0,1.0,1.0,1.0]` | Tint multiplied with the texture. Alpha makes the stack translucent. Accepts [r,g,b,a], "#rrggbb" or a name. |
+| `flipX` | bool | `false` | Mirror every slice horizontally (left to right); the stack keeps its place. |
+| `flipY` | bool | `false` | Mirror every slice vertically (top to bottom); the stack keeps its place. |
+| `layer` | int | `0` | Draw order. Higher layers draw on top of lower ones. Backgrounds use negative layers. Ties sort by the position.y of the stack's base (lower y on top), then creation order among the stacks. A stack and a Sprite of the same layer and y are ordered by kind, not by creation: the stack draws above the Sprite. |
+| `pixelArt` | bool | `true` | true = nearest-neighbour filtering (crisp pixels), false = smooth linear filtering. |
+| `lit` | bool | `false` | true: the stack is shaded by the Light2D entities of the scene plus SceneSettings.ambientLight (its colour is multiplied by ambient + the sum of the lights), slice by slice, with the normals of `normalMap` when there is one; false (default): drawn exactly as the texture says, whatever lights exist. |
+| `lightLayers` | int | `1` | Bit mask (a whole number, -1 = every bit) of the light layers this stack is lit by: it receives a Light2D when the two masks share a bit (Light2D.lightLayers). Layers 0..31 are the bits of the number (1 = layer 0, 2 = layer 1, 4 = layer 2 ...). Default 1 (layer 0 only): lights default to every layer, so a scene that sets no layers is lit as before. Use it to keep a light from reaching a foreground, an interior or a UI. |
 
 ### SpriteFx
 
@@ -580,6 +603,26 @@ Puts the Sprite of the same entity in a 3D scene: a flat cutout that the 3D Ligh
 | `receiveShadows` | bool | `true` | true (default) = the shadows of the scene darken the sprite. |
 | `unlit` | bool | `false` | true = the lights do not shade the sprite: it shows its texture colour (and emissive) as it is. Default false. |
 | `pixelsPerUnit` | float | `100.0` | When the Sprite's `size` is [0, 0], the sprite measures its region (or its whole texture) in pixels divided by this, in world units: 100 (default) makes a 64x128 image 0.64 x 1.28 units. 0.001..100000. Ignored when `size` is set. Range 0.001..100000.0. |
+
+### VoxelVolume
+
+Since 0.72.0.
+
+A grid of cubes (a voxel model) drawn in 3D that the game can dig into. It shows the `*.voxel.json` document named by `document` (docs: fa/scene/voxel_doc.h; the voxel.* commands edit it). While `voxels` is empty the volume IS its document and a scene stores only the path. The first edit by the game (voxel.dig, voxel.set_at, ...) copies the document's frame into `voxels` and `sizeX/Y/Z`, and from then on the cells are saved with the scene and a save keeps the holes. The document's `pivot` point (in cells) sits at the entity's origin, so the transform moves, turns and scales the volume around it; one cell is `voxelSize` world units. Needs the Mesh3D feature.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `document` | asset (any) | `""` | Project-relative path of the *.voxel.json document the volume shows (e.g. "assets/models/castle.voxel.json"). Its palette colours the cells whatever `voxels` holds. Empty = no volume, unless `voxels` holds cells (then the palette is the default one). |
+| `frame` | int | `0` | Which animation frame of the document shows while `voxels` is empty (0 = the first). A number past the last frame shows the last. Once `voxels` holds cells it is the game's own copy of one frame and `frame` no longer changes it. Range 0..255. |
+| `voxelSize` | float | `0.0` | World units of one cell side. 0 (default) = the document's `voxelSize`. 0..1000. Range 0.0..1000.0. |
+| `smooth` | bool | `false` | true: the surface is meshed with marching cubes, so the blocks look like rounded terrain or clay. false (default): flat-faced blocks with their faces merged. Changing it rebuilds the mesh. |
+| `collision` | bool | `false` | true: the volume is static ground: a few large boxes per 32-cell chunk cover its solid cells, and together they are one static triangle-mesh collider of the entity (no Collider3D needed; one that has its own Collider3D keeps that one, and so does a Terrain3D with collision on the same entity: the volume then does not collide and a warning says so, put it on its own entity). Only the box faces that show are in the mesh. A chunk that changes gets its boxes and its piece of the mesh again, and only the sleeping bodies near it wake. A RigidBody3D that is not static on the entity is refused. false (default): the volume has no collider of its own. Needs the Physics3D feature. |
+| `castShadows` | bool | `true` | true (default) = the volume shadows the scene. Needs a light that casts shadows. |
+| `lodDistances` | arrayF32 | `[]` | Camera distances in metres, ascending, from which the volume is drawn with coarser cells: past the first distance 2 x 2 x 2 cells are merged into one, past the second 4 x 4 x 4, and so on. The distance is from the camera to the volume's box (0 while the camera is inside it) and the whole volume uses one level, so chunks never meet at different resolutions. [] (default) = always full detail. At most 4 distances. A flat array of numbers, e.g. [40, 120]. The more distances, the more chunks an edit near a chunk border re-meshes (the margin is 2^n cells for blocks and 3 x 2^n for smooth, n = the number of distances). |
+| `sizeX` | int | `0` | Cells along x of `voxels`. 0 while `voxels` is empty. A system fills it with the first edit; set it with sizeY, sizeZ and `voxels` together when you write the cells yourself. Range 0..1024. |
+| `sizeY` | int | `0` | Cells along y of `voxels` (up). 0 while `voxels` is empty. Range 0..1024. |
+| `sizeZ` | int | `0` | Cells along z of `voxels` (towards the viewer). 0 while `voxels` is empty. Range 0..1024. |
+| `voxels` | arrayU8 | `[]` | The game's own copy of the cells: sizeX * sizeY * sizeZ palette indices (0 = empty, 1..255 = a colour of the document's palette), one Y slice after the other, each slice row by row: the cell (x, y, z) is at index x + sizeX * (z + sizeZ * y). [] (default) = the volume shows its document and the scene file holds only the path; a scene saved after a dig holds the whole array (up to 16 Mi cells, so a big volume makes a big scene file). Stored as a byte array (a script reads it as a Uint8Array copy); the length must equal sizeX * sizeY * sizeZ. |
 
 ### MeshRenderer
 
@@ -3906,6 +3949,36 @@ SpriteAnimator, Tint, tweens, ParticleEmitter, Shape2D, Sprite and the entity's 
 | `author` | string | no | Who gets the credit in the provenance record. |
 | `license` | string | no | License of the sheet for the provenance record. Default "CC0-1.0". |
 
+### `assets.bake_stack` (modifies state)
+
+Since 0.72.0.
+
+Turn a voxel document or a 3D model into the slice sheet of a SpriteStack (a pseudo-3D top-down sprite), with an optional normal sheet and prefab.
+
+Capabilities: read, writeProject
+
+Writes the PNG sheet a SpriteStack draws: slice k is the layer y = k of the voxel document (slice 0 = the bottom one) and is cell k of the sheet, `columns` cells per row, left to right and then top to bottom. No GPU is needed. A `model` (.glb, .gltf) is voxelized first, `slices` cells high. `normals` also writes the normal sheet, `prefab` a prefab with the SpriteStack and a Collider2D, and the recipe goes to assets.json so assets.regenerate repeats it. Example: {"voxel":"assets/voxels/crate.voxel.json","normals":true,"prefab":true,"pixelsPerUnit":16}
+
+The view is from ABOVE: voxel x runs to the right of the picture and voxel z DOWN it (+Z is the bottom row of a cell); a pixel is the palette colour of the voxel, an empty one is transparent, and `cellSize` pixels make one voxel (nearest neighbour). A `columns` larger than the slice count is clipped to it, with a warning. The normal sheet is <out without .png>_n.png, the same layout in tangent space like Sprite.normalMap (R, G, B = x, y, z of the unit normal as round((v * 0.5 + 0.5) * 255), +x right, +y UP the picture, +z toward the viewer): a filled voxel's normal is the sum of its exposed faces (the top face is +z; a side face whose neighbour in the slice is empty points away from the voxel), a voxel with none exposed or an empty one is flat (128, 128, 255). The prefab is <out without .png>.prefab.json: spacing and size set so one voxel is cellSize pixels of the sheet at `pixelsPerUnit`, lit when there are normals, and a Collider2D from the footprint of the base slice (auto: a circle for a round footprint, a box otherwise). Result: {sheet: {path, width, height, cell: {w, h}, slices, columns, rows}, size: [x, y, z] voxels, voxelSize, normalMap?, prefab?, written, dryRun, warnings, nextSteps}. `dryRun` measures and reports and writes nothing. A voxel document gives one slice per voxel of height (at most 256); `slices` must then be left out or equal to it. Details: docs ASSETS_BAKE_STACK.md.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `voxel` | string | no | The voxel document to bake (.voxel.json). Exactly one of `voxel` and `model`. Path the command reads. |
+| `model` | string | no | A glTF model (.glb, .gltf) to voxelize and bake. Exactly one of `voxel` and `model`. Path the command reads. |
+| `slices` | integer | no | A model: how many cells high it is voxelized (default 16). A voxel document: leave out (one slice per voxel of height) or give its height. |
+| `columns` | integer | no | Cells per row of the sheet. Default: as many as fit a row of 4096 pixels (at most all the slices). |
+| `cellSize` | integer | no | Pixels per voxel side: the cell is sizeX x sizeZ voxels times this, scaled with nearest neighbour. Default 1. |
+| `frame` | integer | no | The animation frame of the voxel document to bake (its visible layers flattened). Default 0. |
+| `normals` | boolean | no | Also write the normal sheet <out without .png>_n.png for a lit SpriteStack. Default false. |
+| `out` | string | no | The PNG sheet under assets/. Default assets/sprites/<name>.stack.png. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `prefab` | any | no | true or {collider, out}: also write a prefab (<out without .png>.prefab.json) with the SpriteStack and a Collider2D from the base slice's footprint. |
+| `pixelsPerUnit` | number | no | Prefab only: pixels of the sheet per world unit. The slice size and the spacing are set from it (1 = one texel per unit, as a SpriteStack with no `size`). Default 1. |
+| `dryRun` | boolean | no | Measure and report; write nothing. Default false. |
+| `overwrite` | boolean | no | Replace the sheet, normal sheet and prefab when they exist. Default false. |
+| `ai` | boolean | no | Override the AI disclosure. Default: true when the source is recorded as AI-made. |
+| `author` | string | no | Who gets the credit in the provenance record. |
+| `license` | string | no | License of the sheet for the provenance record. Default "CC0-1.0". |
+
 ### `assets.check_art` (modifies state)
 
 Since 0.16.0.
@@ -4417,7 +4490,7 @@ Calls the provider that ai.json assigns to "voice" (assets.voice) to speak `text
 
 Since 0.1.6.
 
-Bring a file made elsewhere (Aseprite, PSD, OBJ, FBX, PNG, WAV, glTF, MP4...) into the project's assets/ folder and record where it came from.
+Bring a file made elsewhere (Aseprite, PSD, MagicaVoxel, OBJ, FBX, PNG, WAV, glTF, MP4...) into the project's assets/ folder and record where it came from.
 
 Capabilities: read, writeProject, process
 
@@ -4429,6 +4502,7 @@ Example: {"source":"C:/art/hero.aseprite","license":"CC0","author":"Ana"}.
 
 - .gif: an animated GIF becomes ONE PNG sprite sheet with a `sheet` entry and one clip (its frames in a grid, the frame delays kept as repeated frames or as the average speed; `name` names the clip, `timing` "exact" or "average"; assets.import_gif is the same importer; assets.export_gif goes the other way).
 - .aseprite .ase: becomes an image document (<name>.image.json, one PNG per layer and changing cel in <name>.layers/) and the sprite sheet is baked from it: layers (hidden ones kept hidden; groups are flattened, their visibility and opacity kept), cels (a cel the file links to an earlier frame is a `link`), frame durations, tags (name, range, direction, repeat count) and blend modes. An indexed file stays an INDEXED document with its palette when the colors fit (opaque, at most 81); otherwise the layers are pixels layers and the result says why. Tags become the clips of the baked sheet's `sheet` entry (frames in a grid, `columns` per row, default ceil(sqrt(cells)); a reverse, ping-pong or repeated tag gets extra cells so it plays that way), so a SpriteAnimator plays a tag by clip name. A file with one frame and no tags bakes a plain PNG. Edit the result with image.* (image.pixel, image.draw, image.edit and image.paint take a `frame`; image.frame.* and image.tag.* change the animation). Not kept: tilemap layers, reference layers, cel z-indexes, the blend mode of a group and the 'divide' blend mode (the result warns). Pass flat: true for the old result: ONE PNG sprite sheet and the `sheet` entry of assets.json (columns, rows, frameWidth, frameHeight, frames and a clip per tag, fps from the frame durations), no document and no layers; hidden layers are left out, blend modes other than normal are drawn as normal and ping-pong or reverse tags become forward clips (the result says so). The result lists the Sprite and SpriteAnimator settings that play the sheet.
+- .vox: a MagicaVoxel model becomes a voxel document (<name>.voxel.json): the palette (the file's, or MagicaVoxel's default), the models placed by the scene's transforms (all 48 turns and mirrors of the `_r` byte) in one grid, layers (hidden ones stay hidden), animation keyframes as frames and the materials' metal, rough and emit. MagicaVoxel's Z-up becomes the engine's Y-up without mirroring; hidden objects are left out and the result warns. Versions 150 and 200 are read.
 - .psd: the layers become an image document (<name>.image.json, one PNG per layer in <name>.layers/; names, opacity, visibility, blend modes, clipping, groups and layer masks are kept) and the PNG is baked from it; a file whose layers cannot be read imports its merged image as a PNG with a warning.
 - .obj (with its .mtl and textures): becomes a .gltf with an embedded buffer and the textures next to it; polygons are triangulated, objects/groups/materials become separate meshes, missing normals give flat shading, and the result has the bounds so you can scale it.
 - .fbx: converted to .glb by FBX2glTF ($FACTORIA_FBX2GLTF or PATH) or by Blender (PATH or its install folder). With neither installed the error says where to get them.
@@ -4443,7 +4517,7 @@ Files land in assets/ (models in assets/models/, sounds in assets/audio/, fonts 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `source` | string | yes | The file to import: an absolute path on this machine, or a path relative to the project folder. Not a URL: download it first. Path the command reads. |
-| `path` | string | no | Where it lands, under assets/ (a path ending in / is a folder). Default: assets/<name>.<ext>, or assets/models/, assets/audio/, assets/fonts/, assets/video/, assets/luts/ or assets/lights/ for those kinds. The extension is the importer's output (.png for Aseprite and PSD, .gltf for OBJ, .glb for FBX, .mpg for a video). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `path` | string | no | Where it lands, under assets/ (a path ending in / is a folder). Default: assets/<name>.<ext>, or assets/models/, assets/audio/, assets/fonts/, assets/video/, assets/luts/ or assets/lights/ for those kinds. The extension is the importer's output (.png for Aseprite and PSD, .gltf for OBJ, .glb for FBX, .mpg for a video, .voxel.json for MagicaVoxel). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `license` | string | no | License or terms of the file, e.g. "CC0", "CC-BY 4.0", "bought from itch.io, single project". Recorded in assets.json. |
 | `author` | string | no | Who made it. Recorded in assets.json for the credits. |
 | `sourceUrl` | string | no | Where the file came from (a page URL). Recorded as the provenance source instead of the local path. |
@@ -4485,7 +4559,7 @@ Say how a picture was made: the recipe inside a baked PNG, compared with assets.
 
 Capabilities: read
 
-A PNG made by assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, image.bake, image.tileset.extract, sprite.generate, kit.compose or vector.to_rig carries its recipe (the same JSON as `provenance.recipe` in assets.json: {command, args, inputs}) in a PNG text chunk ("factoria.recipe"), so the picture says how it was made even when it was copied to another project. This reads that chunk and returns `recipe`, `command` and `args`, plus `matchesAssetsJson`: true when assets.json records the same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came from: "png" (the chunk), "assets.json" (the picture has no chunk, so the entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the grid (`sheet`), `frames` and the clip names. A PNG with no chunk is not an error: the result says so and what to do. Nothing is written. assets.regenerate uses the chunk when assets.json has no recipe for a file. Example: {"path":"assets/fx/boom.png"}
+A PNG made by assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, assets.bake_stack, image.bake, image.tileset.extract, sprite.generate, kit.compose or vector.to_rig carries its recipe (the same JSON as `provenance.recipe` in assets.json: {command, args, inputs}) in a PNG text chunk ("factoria.recipe"), so the picture says how it was made even when it was copied to another project. This reads that chunk and returns `recipe`, `command` and `args`, plus `matchesAssetsJson`: true when assets.json records the same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came from: "png" (the chunk), "assets.json" (the picture has no chunk, so the entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the grid (`sheet`), `frames` and the clip names. A PNG with no chunk is not an error: the result says so and what to do. Nothing is written. assets.regenerate uses the chunk when assets.json has no recipe for a file. Example: {"path":"assets/fx/boom.png"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -4679,7 +4753,7 @@ Capabilities: read, writeProject
 
 The offline makers (assets.rasterize_svg, assets.draw_icon, assets.draw_capsules, assets.generate_texture, assets.synth_sound, assets.generate_loop, assets.pack_atlas, assets.slice_sheet) record in assets.json `provenance.recipe`: {command, args, inputs: [{path, sha256}]}, the command that made the asset, the arguments that make the same bytes again and the project files it read with their hashes. This command runs that recipe through the command registry (any assets.* command that writes a recipe works, there is no list) with `overwrite: true`, and reports per file what changed: "pixels changed", "bytes changed (same pixels)", "unchanged" or "created", the size and the `sheet` layout before and after. Give `path` for one asset, `all` for every asset with a recipe, or `stale` for those whose `inputs` no longer match the files (an SVG or other source file you edited). Assets that read the output of another (a sheet sliced from a picture made from an SVG) are made after it, and `stale` looks again at their inputs when their turn comes. `dryRun` lists what would run and which inputs changed, and changes nothing. Example: {"stale":true} or {"path":"assets/art/coin.png"}.
 
-What a person recorded in the provenance (license, author, notes) is kept; the recipe and the date are new. Several files made by one call (an icon and its foreground, a texture and its normal map, the capsules of a store) are made once. Provider-made assets (assets.generate_image...) have no recipe: they would cost money and give a different picture, so asking for one is an error that says so. `factoria validate` warns about a stale asset with this command in its hint. A PNG made by one of the makers also carries its recipe inside the file (assets.inspect reads it): with `path`, when assets.json has no entry for the file, or an entry with no provenance record (a picture copied from another project), the recipe in the picture is run instead, with a warning; its inputs must exist in this project. That recipe is trusted less than one in assets.json, so it is refused with `unsafe_recipe` (naming the JSON pointer) unless its command is assets.bake_sheet, slice_sheet, rasterize_svg, generate_texture, pack_atlas, animate_svg (no `prefab` or `layers`), draw_icon, bake_directions, image.bake, image.tileset.extract, sprite.generate or kit.compose (`as: "sheet"`), it has only that command's arguments (`ai`, `author` and `license` among them are dropped with a warning: set the provenance with assets.set_provenance), the files the maker would write (worked out from the arguments, defaults included) are the file you asked for and others that do not exist yet, and every path in it is inside the project. assets.draw_capsules and vector.to_rig are never run from a picture: the error prints their arguments to run by hand. An entry that says the file was imported, made by a provider or by hand keeps its own answer (`not_regenerable`, `no_recipe`). `all` and `stale` look at assets.json only.
+What a person recorded in the provenance (license, author, notes) is kept; the recipe and the date are new. Several files made by one call (an icon and its foreground, a texture and its normal map, the capsules of a store) are made once. Provider-made assets (assets.generate_image...) have no recipe: they would cost money and give a different picture, so asking for one is an error that says so. `factoria validate` warns about a stale asset with this command in its hint. A PNG made by one of the makers also carries its recipe inside the file (assets.inspect reads it): with `path`, when assets.json has no entry for the file, or an entry with no provenance record (a picture copied from another project), the recipe in the picture is run instead, with a warning; its inputs must exist in this project. That recipe is trusted less than one in assets.json, so it is refused with `unsafe_recipe` (naming the JSON pointer) unless its command is assets.bake_sheet, slice_sheet, rasterize_svg, generate_texture, pack_atlas, animate_svg (no `prefab` or `layers`), draw_icon, bake_directions, bake_stack, image.bake, image.tileset.extract, sprite.generate or kit.compose (`as: "sheet"`), it has only that command's arguments (`ai`, `author` and `license` among them are dropped with a warning: set the provenance with assets.set_provenance), the files the maker would write (worked out from the arguments, defaults included) are the file you asked for and others that do not exist yet, and every path in it is inside the project. assets.draw_capsules and vector.to_rig are never run from a picture: the error prints their arguments to run by hand. An entry that says the file was imported, made by a provider or by hand keeps its own answer (`not_regenerable`, `no_recipe`). `all` and `stale` look at assets.json only.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -7168,9 +7242,9 @@ What the renderer drew in the picture now: draw calls, triangles, lights, shadow
 
 Capabilities: read
 
-Draws a frame first when none was drawn since the last change (a headless run or an on-demand render may not have drawn one yet), then returns {drawCalls, sprites, shapes, textGlyphs, particles, meshes, meshesCulled, meshBatches, triangles, views, shadowCasters, lights, lightsDropped, lightsCulled, lightClusters, lightClusterEntries, lightClusterClipped, lightMaxPerCluster, decals, decalsDropped, decalClusterClipped, volumetricCameras, volumetricLights, volumetricLightsDropped, contactShadowLights, subsurfaceCameras, subsurfaceDraws, lights2d, lights2dDropped, lights2dShadowed, sceneCopies, materials, materialResolves, materialFallbacks, sortKeyFallbacks, textureMB, width, height, renderScale}. materialResolves is the 2D material lookups (one per material and params). sortKeyFallbacks counts, since the renderer started, the times the 3D scene of a frame (or of a capture of one entity) had more distinct meshes, textures or materials than a sort key holds, so its opaque meshes were sorted by the slower comparator (the picture is the same; 0 is normal; it is not reset each frame, it only grows). For the time of each pass see render.frame_graph.
+Draws a frame first when none was drawn since the last change (a headless run or an on-demand render may not have drawn one yet), then returns {drawCalls, sprites, stacks, stackSlices, shapes, textGlyphs, particles, meshes, meshesCulled, meshBatches, triangles, views, shadowCasters, lights, lightsDropped, lightsCulled, lightClusters, lightClusterEntries, lightClusterClipped, lightMaxPerCluster, decals, decalsDropped, decalClusterClipped, volumetricCameras, volumetricLights, volumetricLightsDropped, contactShadowLights, subsurfaceCameras, subsurfaceDraws, lights2d, lights2dDropped, lights2dShadowed, sceneCopies, materials, materialResolves, materialFallbacks, sortKeyFallbacks, textureMB, width, height, renderScale}. materialResolves is the 2D material lookups (one per material and params). sortKeyFallbacks counts, since the renderer started, the times the 3D scene of a frame (or of a capture of one entity) had more distinct meshes, textures or materials than a sort key holds, so its opaque meshes were sorted by the slower comparator (the picture is the same; 0 is normal; it is not reset each frame, it only grows). For the time of each pass see render.frame_graph.
 
-lights and lightsDropped count the 3D lights of the main pass (at most 1024, 32 of them directional; lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view, lightClusters the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list and lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out (over 256 per view, or a texture that is unreadable or does not fit the atlas) and decalClusterClipped the decal-list entries lost to the 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out; contactShadowLights the lights whose contact-shadow ray (Light.contactShadowLength, SceneSettings.contactShadows) the meshes marched, counted once for each camera that drew them: 0 when no camera could make the depth prepass; subsurfaceCameras the cameras that scattered the light of MeshRenderer.subsurface and subsurfaceDraws the draw calls of the scattering meshes: 0 when no mesh scatters or the GPU cannot, see render.supports); lights2d and lights2dDropped count the Light2D lights (at most 256: the ones that reach the camera view are kept first), lights2dShadowed those with a shadow (castShadows, at most 256); sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made (at most 8 per camera; 0 when nothing reads it). terrainTiles counts the Terrain tiles drawn in the main pass (after the level of detail and the culling) and terrainTriangles their triangles (also in triangles; tiles are not counted in meshes). lodCrossFades counts the meshes drawn in the main view as one level of a dithered LOD cross-fade, summed over the cameras (a fading entity counts two; probe and GI captures do not count; MeshRenderer.lodCrossFade, LodGroup.crossFade). hlodProxies counts the HLOD proxy meshes drawn in the main view, summed over the cameras (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; one fading out counts too; and the proxy of a streamed cell that is not loaded, StreamedWorld.hlodDistance). occluders (the Occluders rasterised), occlusionTests (the meshes tested against them) and meshesOccluded (the ones hidden behind them and left out of the main pass, also in meshesCulled) count the CPU occlusion culling of docs/BIG_WORLDS_LOD.md: 0 when no enabled Occluder is in the scene. impostors counts the cards (MeshRenderer.impostor beyond impostorDistance, docs/BIG_WORLDS_LOD.md) drawn in the main pass, 0 when none is. portalsVisited (the distinct open OcclusionPortals the camera's walk went through, summed over the cameras) and meshesCulledByArea (the meshes left out of the main pass because no chain of open portals leads from the camera's area to theirs, also in meshesCulled) count the area and portal culling: 0 when no enabled OcclusionArea is in the scene. foliageInstances counts the instances of Foliage drawn in the main pass (not in meshes) and foliageInstancesCulled the ones left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too): both 0 with no Foliage (docs/BIG_WORLDS_TERRAIN.md). crowdFull, crowdBaked and crowdImpostors count the agents of every Crowd the main camera handed to the frame in each tier (a Full agent beyond the 256 nearest in view, or one with no clip to pose, counts as baked; an Impostor agent of a Crowd with no usable impostor atlas counts as baked), summed over the cameras and before the frustum culling: the first two are also in meshes, the cards also in impostors. crowdDropped counts the agents left out (past QualityLimits.maxCrowdAgents, where the nearest stay, or of a Crowd whose model or clips cannot be drawn) and crowdDrawCalls the draw calls of batches that start with a crowd agent (also in drawCalls): all 0 with no Crowd (docs/animation/ANIMATION_3D.md, "Many characters of one model"). views counts the CameraViews drawn. width and height are the size in pixels the game is drawn at (design size * window.renderScale * the upscaler quality's scale; the HUD and a screenshot are at the design size). Same as game.renderStats() in tests. Needs graphics. Example: game.render_stats {}
+sprites counts each Sprite and each SpriteStack drawn (a stack once); stacks counts the SpriteStack entities drawn and stackSlices their slices (quads), all summed over the cameras. lights and lightsDropped count the 3D lights of the main pass (at most 1024, 32 of them directional; lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view, lightClusters the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list and lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out (over 256 per view, or a texture that is unreadable or does not fit the atlas) and decalClusterClipped the decal-list entries lost to the 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out; contactShadowLights the lights whose contact-shadow ray (Light.contactShadowLength, SceneSettings.contactShadows) the meshes marched, counted once for each camera that drew them: 0 when no camera could make the depth prepass; subsurfaceCameras the cameras that scattered the light of MeshRenderer.subsurface and subsurfaceDraws the draw calls of the scattering meshes: 0 when no mesh scatters or the GPU cannot, see render.supports); lights2d and lights2dDropped count the Light2D lights (at most 256: the ones that reach the camera view are kept first), lights2dShadowed those with a shadow (castShadows, at most 256); sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made (at most 8 per camera; 0 when nothing reads it). terrainTiles counts the Terrain tiles drawn in the main pass (after the level of detail and the culling) and terrainTriangles their triangles (also in triangles; tiles are not counted in meshes). lodCrossFades counts the meshes drawn in the main view as one level of a dithered LOD cross-fade, summed over the cameras (a fading entity counts two; probe and GI captures do not count; MeshRenderer.lodCrossFade, LodGroup.crossFade). hlodProxies counts the HLOD proxy meshes drawn in the main view, summed over the cameras (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; one fading out counts too; and the proxy of a streamed cell that is not loaded, StreamedWorld.hlodDistance). occluders (the Occluders rasterised), occlusionTests (the meshes tested against them) and meshesOccluded (the ones hidden behind them and left out of the main pass, also in meshesCulled) count the CPU occlusion culling of docs/BIG_WORLDS_LOD.md: 0 when no enabled Occluder is in the scene. impostors counts the cards (MeshRenderer.impostor beyond impostorDistance, docs/BIG_WORLDS_LOD.md) drawn in the main pass, 0 when none is. portalsVisited (the distinct open OcclusionPortals the camera's walk went through, summed over the cameras) and meshesCulledByArea (the meshes left out of the main pass because no chain of open portals leads from the camera's area to theirs, also in meshesCulled) count the area and portal culling: 0 when no enabled OcclusionArea is in the scene. foliageInstances counts the instances of Foliage drawn in the main pass (not in meshes) and foliageInstancesCulled the ones left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too): both 0 with no Foliage (docs/BIG_WORLDS_TERRAIN.md). crowdFull, crowdBaked and crowdImpostors count the agents of every Crowd the main camera handed to the frame in each tier (a Full agent beyond the 256 nearest in view, or one with no clip to pose, counts as baked; an Impostor agent of a Crowd with no usable impostor atlas counts as baked), summed over the cameras and before the frustum culling: the first two are also in meshes, the cards also in impostors. crowdDropped counts the agents left out (past QualityLimits.maxCrowdAgents, where the nearest stay, or of a Crowd whose model or clips cannot be drawn) and crowdDrawCalls the draw calls of batches that start with a crowd agent (also in drawCalls): all 0 with no Crowd (docs/animation/ANIMATION_3D.md, "Many characters of one model"). views counts the CameraViews drawn. width and height are the size in pixels the game is drawn at (design size * window.renderScale * the upscaler quality's scale; the HUD and a screenshot are at the design size). Same as game.renderStats() in tests. Needs graphics. Example: game.render_stats {}
 
 ### `game.resume` (modifies state)
 
@@ -11126,8 +11200,9 @@ Capabilities: read
 
 Reads the project (scenes, prefabs, scripts, factoria.json, assets.json, materials, timelines, songs, dialogues, locale tables) and answers from the references between files. Give ONE of: `path` (a file: returns {uses, usedBy}, each entry with the other file, its kind and the JSON pointer or script line), `unused` (assets nothing reaches), `rename` {from, to} (every reference that would point nowhere), `delete` (a file or folder: what breaks). With none, returns the totals and the references that match a file only in another case. Changes nothing. Example: {"path":"assets/hero.png"}
 
-Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "rewrite", "table", "song", "material", "string"...); the tables a data table's `row` columns point at ("table"); the files a .gltf names in its buffers and images ("buffer", "image"), the voice recordings ("voice") and the scripts ("call") a .dialogue file uses, the `mtllib` of an .obj ("mtllib") and the `map_*` textures of an .mtl ("map"). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
-`unused` roots: factoria.json and what it names, every script (*.js), everything under store/, and every *.worldmap.json (so the pictures and biomes it names are used). A candidate is an asset (picture, sound, model, font, video, hdri, material, palette), scene, prefab, timeline, rewrite rules, table, song, dialogue or locale table outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a script loads by a name it builds at run time look unused: check the list before deleting.
+Edges: the reflected asset fields of each component and the `prefab` of an instance (kind = the asset type, or "prefab"); script imports and string literals that are project paths ("import", "literal"; a path built at run time is invisible); factoria.json ("project", plus locales/<language>.json); assets.json entries ("manifest": weak, they describe a file and do not keep it alive); any other string of a JSON document that is a project path ("timeline", "rewrite", "table", "song", "material", "string"...); the `document` of a VoxelVolume ("voxel"); the tables a data table's `row` columns point at ("table"); the files a .gltf names in its buffers and images ("buffer", "image"), the voice recordings ("voice") and the scripts ("call") a .dialogue file uses, the `mtllib` of an .obj ("mtllib") and the `map_*` textures of an .mtl ("map"). Paths are project-relative, compared case-sensitively; a reference that matches only ignoring case has `caseOnly` and is listed in `caseMismatches` (it works on Windows and macOS and breaks on Linux). A reference to a file that is not there has `missing`.
+`unused` roots: factoria.json and what it names, every script (*.js), everything under store/, and every *.worldmap.json (so the pictures and biomes it names are used). A candidate is an asset (picture, sound, model, font, video, hdri, material, palette, voxel document), scene, prefab, timeline, rewrite rules, table, song, dialogue or locale table outside tools/, tests/, plugins/, docs/ and store/ that no root reaches through non-weak edges. Files a script loads by a name it builds at run time look unused: check the list before deleting.
+A .voxel.json is a candidate and a target of references, but it is not scanned for references itself.
 `rename` / `delete` take a file or a folder. They return `breaks` (file, pointer or line, kind), and for rename `fixes` (references to a file that is missing today and would work after the rename) and `toExists`. A rename of a script (or of a folder with scripts) also lists, with kind "outgoing", the script's own relative imports and "./x" literals that the move to another folder stops resolving (`names` is the file they reached). No command moves a file and updates its references: after moving or copying the file (fs.write, fs.delete) edit each reference listed (scene.set_component, fs.edit) and run project.validate. Lists are cut at 200 entries (`total` says how many).
 
 | Argument | Type | Required | Description |
@@ -15832,6 +15907,587 @@ Findings: black, frozen, low_contrast, text_too_small, text_cut_off, outside_tit
 | `out` | string | no | Project folder for the finding pictures (needs writeProject, never inside .git or .factoria). Default .factoria/video-check/<name of the file>/. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 
 ## scene
+
+### `voxel.add_frame` (modifies state)
+
+Since 0.72.0.
+
+Add an animation frame to a voxel document: empty, or a copy of another frame.
+
+Capabilities: read, state
+
+`copyFrom` copies the cells of that frame; `at` the position (default last); `duration` seconds. Result: {path, frame, changed, written, dryRun, restore}. Example: voxel.add_frame {"path":"assets/voxels/tree.voxel.json","copyFrom":0,"duration":0.2}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `copyFrom` | integer | no | A frame to copy. Omit for an empty frame. |
+| `at` | integer | no | Position of the new frame. Default last. |
+| `duration` | number | no | Seconds the frame shows, 0.001 to 3600. Default 0.1. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+### `voxel.add_layer` (modifies state)
+
+Since 0.72.0.
+
+Add an empty layer to a voxel document (in every frame).
+
+Capabilities: read, state
+
+`name` (unique; default "Layer N"), `at` the position (default last; later layers draw over earlier ones). Result: {path, layer, name, changed, written, dryRun, restore}. Example: voxel.add_layer {"path":"assets/voxels/tree.voxel.json","name":"leaves"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `name` | string | no | The layer's name, unique in the document. |
+| `at` | integer | no | Position of the new layer. Default last. |
+| `visible` | boolean | no | Whether the layer shows. Default true. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## assets
+
+### `voxel.bake` (modifies state)
+
+Since 0.72.0.
+
+Build a voxel document (*.voxel.json) into a .glb model with a palette picture, LOD files and a collider hint.
+
+Capabilities: read, writeProject
+
+Meshes one frame of the document and writes, next to it: <name>.glb (one submesh per distinct palette material), <name>.palette.png (16 x 16 pixels, palette entry i at pixel (i % 16, i / 16), pixel 0 transparent; the .glb's uvs point at the centres of its pixels, so use nearest or linear filtering) and, with `lods` > 0, <name>.lod1.glb ... (each level halves the resolution of the one before). The model's origin is the document's `pivot` cell, scaled by the voxel size (`voxelSize` overrides the document's), the same rule a VoxelVolume uses. By default the visible layers are baked, as a blocky mesh with merged faces and ambient occlusion in the vertex colours; `smooth` makes marching cubes instead (no occlusion, features thinner than two cells can disappear). The same document and options give the same bytes. Options, outputs and the recipe: docs/MODELING.md, command table (voxel.bake).
+
+assets.json records provenance and the recipe (with every option), so assets.regenerate and project.validate know when the files are stale, and `factoria export` bakes stale documents first with the options of their last bake. A file that nothing baked is never replaced unless overwrite is true. The result has the triangle counts and bounds, `meshRenderer` ({mesh, lods: [{mesh, distance}]}) to copy into a MeshRenderer, and `collider`: the greedy box cover of the cells (boxCount, boxes: [{min, size}] in model units, at most 256 listed) and a suggested box Collider3D around the model. Emissive light of a palette entry is not baked. Example: {"path":"assets/voxels/tree.voxel.json","lods":2}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document to bake (project-relative, under assets/, ending in .voxel.json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `frame` | integer | no | The frame to bake, 0 to the last frame of the document (default 0). |
+| `layers` | array | no | Layers to bake, by name or index; later layers win where they have a cell. Default: the visible layers. |
+| `smooth` | boolean | no | Marching cubes instead of the blocky mesh (default false). |
+| `smoothing` | integer | no | With `smooth`: passes of the 3 x 3 x 3 average, 0 to 2 (default 1). |
+| `ambientOcclusion` | boolean | no | Blocky only: bake ambient occlusion into the vertex colours (default true; true with `smooth` is an error). |
+| `lods` | integer | no | LOD files besides the full mesh, 0 to 7 (default 0): each halves the resolution of the one before. |
+| `voxelSize` | number | no | World units per cell, 0.0001 to 1000 (default: the document's voxelSize). |
+| `dryRun` | boolean | no | Mesh everything and report the counts, bounds and files, but write nothing. |
+| `overwrite` | boolean | no | Replace a file at an output that no voxel bake made. |
+
+## scene
+
+### `voxel.boolean` (modifies state)
+
+Since 0.72.0.
+
+Combine another voxel document into a layer: union, subtract or intersect.
+
+Capabilities: read, state
+
+The other document's frame (its visible layers flattened) is placed with its cell (0,0,0) at `offset`. union: its filled cells overwrite; subtract: they empty the cells; intersect: only the cells under its filled ones stay. Palette indices are copied as they are, so use the same palette. Result: {path, layer, frame, changed (cells that changed), written, dryRun, restore}; `restore` is a {command, args} call of voxel.restore with the previous value of every changed cell (null on dryRun or when nothing changed); an edit of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact). Example: voxel.boolean {"path":"assets/voxels/tree.voxel.json","other":"assets/voxels/leaf.voxel.json","offset":[4,10,4]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `other` | string | yes | The other voxel document (*.voxel.json). Path the command reads. |
+| `otherFrame` | integer | no | Which frame of the other document. Default 0. |
+| `offset` | array | no | Where its cell (0,0,0) lands in this document. Default [0,0,0]. |
+| `mode` | string ["union","subtract","intersect"] | no | How the two combine. Default "union". |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+### `voxel.box` (modifies state)
+
+Since 0.72.0.
+
+Fill the box between two cells (both inclusive) with a colour.
+
+Capabilities: read, state
+
+Corners in any order; the part outside the grid is skipped. Color 0 erases the box. Result: {path, layer, frame, changed (cells that changed), written, dryRun, restore}; `restore` is a {command, args} call of voxel.restore with the previous value of every changed cell (null on dryRun or when nothing changed); an edit of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact). Example: voxel.box {"path":"assets/voxels/tree.voxel.json","from":[0,0,0],"to":[15,0,15],"color":2}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `from` | array | yes | One corner cell [x, y, z]. |
+| `to` | array | yes | The opposite corner cell [x, y, z]. |
+| `color` | integer | yes | The palette index to write: 1 to 255 is the colour palette[index], 0 empties the cells. |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+### `voxel.check`
+
+Since 0.72.0.
+
+Check a voxel document and list its problems with the fix.
+
+Capabilities: read
+
+Result: {ok, path, errors: [{pointer, message, fix}], warnings}. Errors are what the game's parser refuses; warnings are cells that use a palette index with no colour, empty layers and an empty document. Example: voxel.check {"path":"assets/voxels/tree.voxel.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command reads. |
+
+### `voxel.create` (modifies state)
+
+Since 0.72.0.
+
+Write a new voxel document (*.voxel.json): an empty grid, one layer and one frame.
+
+Capabilities: read, state
+
+Creates the model file the voxel commands edit (docs/modeling/MODELING_VOXELS.md): `size` cells x, y, z (each 1 to 1024, at most 16777216 in all; +Y is up), `voxelSize` world units per cell (default 0.1), `pivot` in cells (default the middle of the base) and an optional `palette` of colours for the indices 1, 2, ... It refuses to replace a file unless `overwrite` is true. Result: {path, size, changed, written, dryRun, restore}; restore deletes the new file or puts the replaced document back. Example: voxel.create {"path":"assets/voxels/tree.voxel.json","size":[16,24,16],"palette":["#5d4037","#2e7d32"]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `size` | array | no | Cells along x, y, z. Each 1 to 1024 and at most 16777216 cells in all. Default [16,16,16]. |
+| `voxelSize` | number | no | World units of one cell side, 0.0001 to 1000. Default 0.1. |
+| `pivot` | array | no | Where the model's origin sits, in cells. Default the middle of the base [sx/2, 0, sz/2]. |
+| `palette` | array | no | Colours of the palette indices 1, 2, ...: "#rrggbb" or "#rrggbbaa". |
+| `overwrite` | boolean | no | Replace the file if it exists. Default false. |
+| `dryRun` | boolean | no | Only report what would be written. Default false. |
+
+## game
+
+### `voxel.dig` (modifies state)
+
+Since 0.72.0.
+
+Dig a round hole in a VoxelVolume at a world point.
+
+Capabilities: read, state
+
+Empties every cell of the VoxelVolume of `entity` within `radius` world units of `position` (a sphere, in the volume's own scale: the radius is rounded to whole cells, at most 127, and a radius under half a cell digs the one cell at `position`; the radius before rounding is at most 127 cells, so 127.3 is refused). The chunks it touches are meshed again by the fixed steps (and their colliders rebuilt): the fixed step that runs the edit (a script's) or the first one after it (a call from outside) starts the meshing, and the next step adopts the result before its physics: the new mesh is drawn and the collider is in the physics from that next step on. The editor's edit mode runs no fixed steps and meshes once per frame. To edit a *.voxel.json file use voxel.sphere with value 0. Result: {changed, cell}: the number of cells emptied and the cell of the centre. Example: voxel.dig {"entity":"wall","position":[4,1.5,-2],"radius":0.5}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name) with the VoxelVolume component. |
+| `position` | array | yes | World point [x, y, z] in metres: the centre of the hole. |
+| `radius` | number | yes | Radius of the hole in world units (metres); at most 127 cells of the volume. |
+
+## scene
+
+### `voxel.extrude_face` (modifies state)
+
+Since 0.72.0.
+
+Push out or cut in the connected face of a filled cell (the face tool).
+
+Capabilities: read, state
+
+`cell` must be filled with its `face` exposed. The region is the connected cells of that face (same colour only with sameColorOnly, the default). layers > 0 adds that many layers outwards, layers < 0 removes the region and |layers| - 1 layers behind it. Result: {path, layer, frame, changed (cells that changed), written, dryRun, restore}; `restore` is a {command, args} call of voxel.restore with the previous value of every changed cell (null on dryRun or when nothing changed); an edit of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact). Example: voxel.extrude_face {"path":"assets/voxels/tree.voxel.json","cell":[4,2,4],"face":"+y","layers":3}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `cell` | array | yes | A filled cell [x, y, z] on the face. |
+| `face` | string ["+x","-x","+y","-y","+z","-z"] | no | Which face of the cell: its outward direction. +y is up. Default "+y". |
+| `layers` | integer | no | Layers to add (positive) or to cut (negative); 0 does nothing. Default 1. |
+| `sameColorOnly` | boolean | no | Only the connected cells of the same colour; false takes any colour. Default true. |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+### `voxel.fill` (modifies state)
+
+Since 0.72.0.
+
+Flood fill: recolour the connected cells that hold the same value as the start cell.
+
+Capabilities: read, state
+
+The region is the cells 6-connected to `at` with the same value (empty cells count), bounded by the grid. Nothing changes when the colour is already that value. Result: {path, layer, frame, changed (cells that changed), written, dryRun, restore}; `restore` is a {command, args} call of voxel.restore with the previous value of every changed cell (null on dryRun or when nothing changed); an edit of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact). Example: voxel.fill {"path":"assets/voxels/tree.voxel.json","at":[4,0,4],"color":5}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `at` | array | yes | The start cell [x, y, z], inside the grid. |
+| `color` | integer | yes | The palette index to write: 1 to 255 is the colour palette[index], 0 empties the cells. |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## game
+
+### `voxel.fill_sphere` (modifies state)
+
+Since 0.72.0.
+
+Fill a ball of a VoxelVolume with one palette colour at a world point.
+
+Capabilities: read, state
+
+Sets every cell of the VoxelVolume of `entity` within `radius` world units of `position` to `value` (1..255), empty cells included: it builds, where voxel.dig removes. The radius is rounded to whole cells (before rounding at most 127 cells: 127.3 is refused); cells outside the volume are ignored. The chunks it touches are meshed again by the fixed steps: the fixed step that runs the edit (a script's) or the first one after it (a call from outside) starts the meshing, and the next step adopts the result before its physics: the new mesh is drawn and the collider is in the physics from that next step on. The editor's edit mode runs no fixed steps and meshes once per frame. To edit a *.voxel.json file use voxel.sphere. Result: {changed, cell}: the number of cells that changed and the cell of the centre. Example: voxel.fill_sphere {"entity":"wall","position":[4,1.5,-2],"radius":0.5,"value":4}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name) with the VoxelVolume component. |
+| `position` | array | yes | World point [x, y, z] in metres: the centre of the ball. |
+| `radius` | number | yes | Radius of the ball in world units (metres); at most 127 cells of the volume. |
+| `value` | integer | yes | Palette index of the cells (1..255). To remove cells use voxel.dig. |
+
+## scene
+
+### `voxel.from_heightmap` (modifies state)
+
+Since 0.72.0.
+
+Raise columns from a picture: brighter pixels make taller columns.
+
+Capabilities: read, state
+
+Pixel (x, y) is the column x, z = y (the top row of the picture is z = 0). Height = luminance / 255 x maxHeight cells; the covered columns are replaced. `color` is a palette index, or "nearest" for the palette colour closest to the pixel. Result: {path, layer, frame, changed (cells that changed), written, dryRun, restore}; `restore` is a {command, args} call of voxel.restore with the previous value of every changed cell (null on dryRun or when nothing changed); an edit of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact). Example: voxel.from_heightmap {"path":"assets/voxels/hill.voxel.json","image":"assets/maps/hill.png","maxHeight":12,"color":2}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `image` | string | yes | The picture (png, jpg, tga, bmp), a project path. Path the command reads. |
+| `maxHeight` | integer | no | Cells of a white pixel. Default the grid's height. |
+| `color` | any | no | A palette index 1 to 255 (default 1), or "nearest" for the palette colour nearest to each pixel. |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+### `voxel.from_model` (modifies state)
+
+Since 0.72.0.
+
+Voxelise a glTF model into a new voxel document, with its colours.
+
+Capabilities: read, state
+
+Reads a .glb or .gltf (vertex colours, material colours and base textures), fills the cells its triangles touch and, with `solid`, its inside; colours are reduced to at most `maxColors` palette entries. Pass exactly one of `resolution` (cells along the longest side) and `voxelSize` (a cell in the model's units). The document gets one layer and one frame and its pivot at the middle of the base. Refuses to replace a file unless `overwrite`. Result: {path, model, size, voxelSize, changed (filled cells), triangles, colorsUsed, written, dryRun, restore, warnings (optional: textures that did not load, whose cells take the material's base colour)}. Example: voxel.from_model {"path":"assets/voxels/crate.voxel.json","model":"assets/models/crate.glb","resolution":32}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `model` | string | yes | The model to voxelise (.glb or .gltf), a project path. Path the command reads. |
+| `resolution` | integer | no | Cells along the model's longest side. Give this or voxelSize. |
+| `voxelSize` | number | no | Size of one cell in the model's units. Give this or resolution. |
+| `solid` | boolean | no | Fill the inside too (a model with holes leaks); false keeps the shell. Default true. |
+| `maxColors` | integer | no | At most this many palette colours. Default 255. |
+| `overwrite` | boolean | no | Replace the file if it exists. Default false. |
+| `dryRun` | boolean | no | Voxelise and report; write nothing. Default false. |
+
+## game
+
+### `voxel.get_at`
+
+Since 0.72.0.
+
+Read the palette index of one cell of a VoxelVolume in the scene (0 = empty). For a *.voxel.json file use voxel.info.
+
+Capabilities: read
+
+Reads the cell of the VoxelVolume of `entity` that holds the world point `position`, or the cell `cell` [x, y, z] (give one). Result: {value, cell, inside}: `value` is the palette index (0 = empty; 0 also for a cell outside the volume, then `inside` is false). A volume that still shows its document is read from the document; a volume with no cells (a document that cannot be loaded, or none at all) is an error, as for voxel.set_at. These voxel.get_at, set_at, dig, fill_sphere and raycast commands act on a VoxelVolume in the running scene; to edit a *.voxel.json file use voxel.set, voxel.box, voxel.sphere ... (docs/modeling/MODELING_VOXELS.md). Example: voxel.get_at {"entity":"wall","position":[4,1.5,-2]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name) with the VoxelVolume component. |
+| `position` | array | no | World point [x, y, z] in metres; the cell that contains it. Give this or `cell`. |
+| `cell` | array | no | Cell numbers [x, y, z] of the volume (y up). Give this or `position`. |
+
+## scene
+
+### `voxel.info`
+
+Since 0.72.0.
+
+Read a voxel document: size, palette, layers, frames and how many cells use each colour.
+
+Capabilities: read
+
+Result: {path, size, voxelSize, pivot, palette, layers: [{index, name, visible, filledCells}], frames: [{index, duration}], cellsPerPaletteIndex}. Example: voxel.info {"path":"assets/voxels/tree.voxel.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command reads. |
+
+### `voxel.mirror` (modifies state)
+
+Since 0.72.0.
+
+Mirror a layer along an axis: copy one half onto the other, or flip it.
+
+Capabilities: read, state
+
+`mode` low_to_high copies the low coordinates onto the high ones (the middle plane of an odd side stays), high_to_low the other way, flip swaps the halves. Result: {path, layer, frame, changed (cells that changed), written, dryRun, restore}; `restore` is a {command, args} call of voxel.restore with the previous value of every changed cell (null on dryRun or when nothing changed); an edit of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact). Example: voxel.mirror {"path":"assets/voxels/tree.voxel.json","axis":"x"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `axis` | string ["x","y","z"] | yes | The axis to mirror along. |
+| `mode` | string ["low_to_high","high_to_low","flip"] | no | Which half is copied, or flip. Default "low_to_high". |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+### `voxel.paint` (modifies state)
+
+Since 0.72.0.
+
+Recolour filled cells (never adds a cell) inside a box, a sphere or a list of cells.
+
+Capabilities: read, state
+
+`shape` box (from, to), sphere (center, radius) or cells (cells). `onlyIndex` limits it to the cells that hold that palette index. Result: {path, layer, frame, changed (cells that changed), written, dryRun, restore}; `restore` is a {command, args} call of voxel.restore with the previous value of every changed cell (null on dryRun or when nothing changed); an edit of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact). Example: voxel.paint {"path":"assets/voxels/tree.voxel.json","shape":"sphere","center":[8,16,8],"radius":6,"color":4,"onlyIndex":3}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `shape` | string ["box","sphere","cells"] | yes | Where to paint. |
+| `from` | array | no | box: one corner [x, y, z]. |
+| `to` | array | no | box: the opposite corner. |
+| `center` | array | no | sphere: the centre cell. |
+| `radius` | integer | no | sphere: radius in cells. Default 1. |
+| `cells` | array | no | cells: [[x, y, z], ...]. |
+| `color` | integer | yes | The palette index to paint. |
+| `onlyIndex` | integer | no | Paint only the cells holding this index; 0 = every filled cell. Default 0. |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## game
+
+### `voxel.raycast`
+
+Since 0.72.0.
+
+Shoot a ray at a VoxelVolume and report the first filled cell it enters.
+
+Capabilities: read
+
+Casts a ray in the world from `origin` along `direction` (any length) up to `maxDistance` world units against the cells of the VoxelVolume of `entity`. Result: {hit: false} on a miss; else {hit: true, cell, before, value, distance, point, normal}: the filled `cell` and its palette `value`, the `before` cell the ray was in (where a block would be added), the world `distance` and `point` of the face hit and the world `normal` of that face (zero when the ray starts inside the cell). A volume with no cells is an error. A game command on a VoxelVolume in the scene: a *.voxel.json file has no ray command. Example: voxel.raycast {"entity":"wall","origin":[0,2,0],"direction":[0,-1,0],"maxDistance":10}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name) with the VoxelVolume component. |
+| `origin` | array | yes | World point [x, y, z] the ray starts at. |
+| `direction` | array | yes | World direction [x, y, z]; any length but not [0, 0, 0]. |
+| `maxDistance` | number | no | Longest ray in world units. Default 100. |
+
+## scene
+
+### `voxel.remove_frame` (modifies state)
+
+Since 0.72.0.
+
+Remove an animation frame (with its cells in every layer) from a voxel document.
+
+Capabilities: read, state
+
+`frame` is the index. The last frame cannot be removed. Result: {path, frame, changed, written, dryRun, restore}; restore holds the whole previous document ({doc}), so undoing brings the frame back with its cells and position. Example: voxel.remove_frame {"path":"assets/voxels/tree.voxel.json","frame":1}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `frame` | integer | yes | The frame's index. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+### `voxel.remove_layer` (modifies state)
+
+Since 0.72.0.
+
+Remove a layer (with its cells in every frame) from a voxel document.
+
+Capabilities: read, state
+
+`layer` is an index or a name. The last layer cannot be removed. Result: {path, layer, name, changed, written, dryRun, restore}; restore holds the whole previous document ({doc}), so undoing brings the layer back with its cells and position. Example: voxel.remove_layer {"path":"assets/voxels/tree.voxel.json","layer":"fruit"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `layer` | any | yes | The layer's index or name. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+### `voxel.replace_color` (modifies state)
+
+Since 0.72.0.
+
+Change every cell of one palette index to another index (0 removes them).
+
+Capabilities: read, state
+
+Every cell of the layer and frame holding `from` gets `to`. Result: {path, layer, frame, changed (cells that changed), written, dryRun, restore}; `restore` is a {command, args} call of voxel.restore with the previous value of every changed cell (null on dryRun or when nothing changed); an edit of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact). Example: voxel.replace_color {"path":"assets/voxels/tree.voxel.json","from":2,"to":5}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `from` | integer | yes | The palette index to replace. |
+| `to` | integer | yes | The palette index to write; 0 removes the cells. |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+### `voxel.resize` (modifies state)
+
+Since 0.72.0.
+
+Change the size of a voxel document: cut or pad every layer and frame, keeping the cells on a side.
+
+Capabilities: read, state
+
+`size` is the new [x, y, z] in cells (each 1 to 1024, at most 16777216 in all; the whole document at most 67108864 cells). `anchor` says which side keeps its cells: "min" (default; the cells stay at the low end, the new space is added or cut at the high end), "center" or "max", for all three axes or per axis {"y":"max"}. A cell that falls outside the new grid is dropped (counted in droppedCells). The pivot moves by the same shift as the cells, so the model keeps its place around its origin. Applies to every layer and frame. Result: {path, oldSize, size, shift, changed (1, or 0 when the size is the same), droppedCells, written, dryRun, restore}; restore holds the whole previous document ({doc}). Example: voxel.resize {"path":"assets/voxels/tree.voxel.json","size":[16,32,16],"anchor":{"y":"min","x":"center","z":"center"}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `size` | array | yes | The new size in cells [x, y, z]. Each 1 to 1024 and at most 16777216 cells in all. |
+| `anchor` | any | no | Which side keeps its cells: "min" (default), "center" or "max", for all axes, or an object {"x":..., "y":..., "z":...} with the axes to change from min. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+### `voxel.restore` (modifies state)
+
+Since 0.72.0.
+
+Put back a voxel document edit: run the `restore` another voxel command returned.
+
+Capabilities: read, state
+
+Pass exactly one of: `doc` (the whole document to write; null deletes the file), `text` (the raw bytes of the file, kept when an overwrite replaced a file that did not parse), `cells` ([[x, y, z, color], ...] with `layer` and `frame`), `colors` / `materials` (palette entries as voxel.set_palette takes them), `removeLayer` or `removeFrame` (an index). The file is written in its canonical form: a hand-written file comes back with the same cells and settings, re-serialized, not byte for byte. Result: {path, changed, written, dryRun, restore} where `restore` undoes this restore. Example: voxel.restore {"path":"assets/voxels/tree.voxel.json","cells":[[3,0,2,0]]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `text` | string | no | The raw text to write as the file, verbatim. |
+| `doc` | any | no | The whole document (a factoria.voxel/1 object) to write, or null to delete the file. |
+| `cells` | array | no | Cells to put back: [[x, y, z, color], ...]. |
+| `colors` | object | no | Palette colours to put back (index as text -> colour). |
+| `materials` | object | no | Palette material properties to put back (index as text -> properties). |
+| `removeLayer` | integer | no | Remove this layer (undo of voxel.add_layer). |
+| `removeFrame` | integer | no | Remove this frame (undo of voxel.add_frame). |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+### `voxel.set` (modifies state)
+
+Since 0.72.0.
+
+Write a list of cells of a voxel document.
+
+Capabilities: read, state
+
+Each cell is [x, y, z, color]: color 1 to 255 sets the palette index, 0 removes the cell. A cell outside the grid is skipped; a cell listed twice ends with the last value. Result: {path, layer, frame, changed (cells that changed), written, dryRun, restore}; `restore` is a {command, args} call of voxel.restore with the previous value of every changed cell (null on dryRun or when nothing changed); an edit of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact). Example: voxel.set {"path":"assets/voxels/tree.voxel.json","cells":[[3,0,2,1],[3,1,2,1]]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `cells` | array | yes | The cells to write: [[x, y, z, color], ...]. Color 0 removes the cell. |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+## game
+
+### `voxel.set_at` (modifies state)
+
+Since 0.72.0.
+
+Set one cell of a VoxelVolume to a palette index (0 digs it).
+
+Capabilities: read, state
+
+Writes `value` into the cell that holds the world point `position`, or the cell `cell` [x, y, z] (give one), of the VoxelVolume of `entity`. The first edit copies the document's frame into the component, so a scene saved afterwards keeps the change (the *.voxel.json file itself is not changed: to edit the file use voxel.set). A cell outside the volume changes nothing. The chunks it touches are meshed again by the fixed steps: the fixed step that runs the edit (a script's) or the first one after it (a call from outside) starts the meshing, and the next step adopts the result before its physics: the new mesh is drawn and the collider is in the physics from that next step on. The editor's edit mode runs no fixed steps and meshes once per frame. Result: {changed, cell}: changed is 1 when the cell really changed, else 0. Example: voxel.set_at {"entity":"wall","position":[4,1.5,-2],"value":5}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name) with the VoxelVolume component. |
+| `position` | array | no | World point [x, y, z] in metres. Give this or `cell`. |
+| `cell` | array | no | Cell numbers [x, y, z] of the volume (y up). Give this or `position`. |
+| `value` | integer | yes | Palette index to write: 0 = empty, 1..255 = a colour of the palette. |
+
+## scene
+
+### `voxel.set_frame` (modifies state)
+
+Since 0.72.0.
+
+Change the duration of an animation frame of a voxel document.
+
+Capabilities: read, state
+
+`frame` is the index, `duration` the seconds it shows (above 0, up to 3600). Result: {path, frame, duration, changed, written, dryRun, restore}; restore is {command: "voxel.set_frame", args} with the previous duration. Example: voxel.set_frame {"path":"assets/voxels/tree.voxel.json","frame":1,"duration":0.2}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `frame` | integer | yes | The frame's index. |
+| `duration` | number | yes | Seconds the frame shows, above 0 to 3600. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+### `voxel.set_info` (modifies state)
+
+Since 0.72.0.
+
+Change the voxel size or the pivot of a voxel document.
+
+Capabilities: read, state
+
+`voxelSize` is the world units of one cell side (0.0001 to 1000); `pivot` is where the model's origin sits, in cells [x, y, z] (numbers, not only whole). The cells do not move. One of them is needed. Result: {path, voxelSize, pivot, changed, written, dryRun, restore}; restore is {command: "voxel.set_info", args} with the previous voxelSize and pivot. Example: voxel.set_info {"path":"assets/voxels/tree.voxel.json","voxelSize":0.05,"pivot":[8,0,8]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `voxelSize` | number | no | World units of one cell side, 0.0001 to 1000. |
+| `pivot` | array | no | Where the model's origin sits, in cells [x, y, z]. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+### `voxel.set_layer` (modifies state)
+
+Since 0.72.0.
+
+Rename a layer of a voxel document or show or hide it.
+
+Capabilities: read, state
+
+`layer` is an index or a name; `name` (unique, not empty) and `visible` are each optional but one is needed. Result: {path, layer, name, visible, changed, written, dryRun, restore}; restore is a light one: {command: "voxel.set_layer", args} with the previous name and visibility. Example: voxel.set_layer {"path":"assets/voxels/tree.voxel.json","layer":"leaves","visible":false}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `layer` | any | yes | The layer's index or name. |
+| `name` | string | no | The new name, unique in the document. |
+| `visible` | boolean | no | Whether the layer shows. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+### `voxel.set_palette` (modifies state)
+
+Since 0.72.0.
+
+Set palette colours and colour properties (emissive, roughness, metalness, transparency).
+
+Capabilities: read, state
+
+`colors` maps a palette index (text "1" to "255") to "#rrggbb" or "#rrggbbaa"; `materials` maps an index to the properties to change (0 to 1 each). Result: {path, changed (entries that differ now), written, dryRun, palette, restore}; restore holds the previous values of the entries named. Example: voxel.set_palette {"path":"assets/voxels/tree.voxel.json","colors":{"1":"#5d4037"},"materials":{"2":{"emissive":0.6}}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `colors` | object | no | Palette index (as text) -> colour "#rrggbb" or "#rrggbbaa". |
+| `materials` | object | no | Palette index (as text) -> {emissive, roughness, metalness, transparency}, each 0 to 1; only the keys given change. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
+
+### `voxel.sphere` (modifies state)
+
+Since 0.72.0.
+
+Fill the cells within a radius of a centre cell with a colour.
+
+Capabilities: read, state
+
+A cell is in when its squared distance from the centre is at most radius squared; radius 0 is the centre cell. Result: {path, layer, frame, changed (cells that changed), written, dryRun, restore}; `restore` is a {command, args} call of voxel.restore with the previous value of every changed cell (null on dryRun or when nothing changed); an edit of more than 100000 cells returns the previous document instead ({doc}, run-length coded and compact). Example: voxel.sphere {"path":"assets/voxels/tree.voxel.json","center":[8,16,8],"radius":5,"color":3}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The voxel document (*.voxel.json), inside the project, e.g. assets/voxels/tree.voxel.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `center` | array | yes | The centre cell [x, y, z]. |
+| `radius` | integer | no | Radius in cells. Default 1. |
+| `color` | integer | yes | The palette index to write: 1 to 255 is the colour palette[index], 0 empties the cells. |
+| `layer` | any | no | The layer to edit: its index or its name. Default 0 (the first). A layer that does not exist is an error; add one with voxel.add_layer. |
+| `frame` | integer | no | The animation frame to edit, default 0. A frame that does not exist is an error; add one with voxel.add_frame. Default 0. |
+| `dryRun` | boolean | no | Compute and report what would change; write nothing and return no restore. Default false. |
 
 ### `water.add_lake` (modifies state)
 
@@ -20545,6 +21201,75 @@ declare module "factoria" {
   }
 
   /**
+   * What voxel.raycast found: the first filled cell the ray entered.
+   * @since 0.72.0
+   */
+  export interface VoxelHit {
+    /**
+     * The filled cell (x, y, z; y up).
+     * @since 0.72.0
+     */
+    cell: [number, number, number];
+    /**
+     * The cell the ray was in before it: where a block would be added.
+     * @since 0.72.0
+     */
+    before: [number, number, number];
+    /**
+     * The palette index of the filled cell (1..255).
+     * @since 0.72.0
+     */
+    value: number;
+    /**
+     * World distance from the ray's origin to the face it hit.
+     * @since 0.72.0
+     */
+    distance: number;
+    /**
+     * World position of the hit point.
+     * @since 0.72.0
+     */
+    point: [number, number, number];
+    /**
+     * World direction of the face hit (unit length; [0, 0, 0] when the ray started inside the cell).
+     * @since 0.72.0
+     */
+    normal: [number, number, number];
+  }
+
+  /**
+   * The cells of a VoxelVolume (a grid of cubes the game can dig into; docs/SCRIPTING.md, "Voxel volumes"). The same as the voxel.get_at, voxel.set_at, voxel.dig, voxel.fill_sphere and voxel.raycast commands. A point is a world point (Vec3, {x, y, z} or [x, y, z]); radii and distances are world units, the volume's transform included. The first edit copies the volume's document into the component (a saved scene then keeps the holes); the engine meshes the changed chunks in the fixed step, so an edit shows on the next step.
+   * @since 0.72.0
+   */
+  export interface VoxelAPI {
+    /**
+     * The palette index of the cell that holds the world point `where`, or of the cell `{ cell: [x, y, z] }`: 0 is empty (also outside the volume).
+     * @since 0.72.0
+     */
+    getAt(entity: Entity | string, where: Vec3Like | { cell: [number, number, number] }): number;
+    /**
+     * Writes the palette index `value` (0..255; 0 digs) into one cell. Returns 1 when the cell changed, else 0 (also outside the volume).
+     * @since 0.72.0
+     */
+    setAt(entity: Entity | string, where: Vec3Like | { cell: [number, number, number] }, value: number): number;
+    /**
+     * Empties the cells within `radius` world units of `point` (a sphere; the radius is rounded to whole cells, at most 127; under half a cell it is the one cell). Returns the number of cells that were emptied. Throws for a radius of more than 127 cells.
+     * @since 0.72.0
+     */
+    dig(entity: Entity | string, point: Vec3Like, radius: number): number;
+    /**
+     * Fills the cells within `radius` world units of `point` with the palette index `value` (1..255), empty cells too. Returns the number of cells that changed.
+     * @since 0.72.0
+     */
+    fillSphere(entity: Entity | string, point: Vec3Like, radius: number, value: number): number;
+    /**
+     * The first filled cell a world ray enters within `maxDistance` world units (default 100), or null. `direction` need not be unit length. Use `before` to place a block against the face that was hit.
+     * @since 0.72.0
+     */
+    raycast(entity: Entity | string, origin: Vec3Like, direction: Vec3Like, maxDistance?: number): VoxelHit | null;
+  }
+
+  /**
    * One row of a data table as a plain object {column: value}, in column order, computed columns evaluated. A game can type the rows of its tables (see DataTableRows).
    * @since 0.57.0
    */
@@ -22690,6 +23415,12 @@ declare module "factoria" {
   export const timeline: TimelineAPI;
 
   /**
+   * The cells of a VoxelVolume: read, set, dig, fill a ball and raycast, in world units.
+   * @since 0.72.0
+   */
+  export const voxel: VoxelAPI;
+
+  /**
    * The data tables of the project (*.table.json): typed rows read by name, with queries.
    * @since 0.57.0
    */
@@ -23952,7 +24683,7 @@ declare module "factoria" {
      */
     flipY: boolean;
     /**
-     * Draw order. Higher layers draw on top of lower ones. Backgrounds use negative layers.
+     * Draw order. Higher layers draw on top of lower ones. Backgrounds use negative layers. At the same layer and y, sprites draw before sprite stacks and stacks before shapes (so a stack is above a Sprite), then creation order within a kind.
      */
     layer: number;
     /**
@@ -24098,6 +24829,87 @@ declare module "factoria" {
      * @since 0.67.0
      */
     cutBudget: number;
+  }
+  /**
+   * A 2D object built from slices, like the pages of a book seen from above: the picture `texture` holds `slices` equal cells (the bottom slice first) and the renderer draws each cell as one quad, every slice `spacing` world units above the one below along the screen's up axis, so a stack that turns (the entity's rotation) looks like a solid object in a top-down or three-quarter game. Needs no Sprite on the entity. Drawn in one batch and sorted by the position of its base like a Sprite (higher `layer` on top; ties sort by position.y, lower y on top). `assets.bake_stack` makes the sheet from a model or a voxel document. The same fields as a Sprite mean the same.
+   * 
+   * Category: 2D
+   * @since 0.72.0
+   */
+  export interface SpriteStackComponent {
+    /**
+     * Project-relative path of the slice sheet (e.g. "assets/crate.stack.png"): `slices` equal cells, cell 0 = the BOTTOM slice, laid out left to right and top to bottom, `columns` cells per row. Every cell has the same size (the picture's width divided by the columns, its height divided by the rows). Empty draws solid slices of `color`. (asset path: texture)
+     * @since 0.72.0
+     */
+    texture: string;
+    /**
+     * Lit stacks only. Tangent-space normal map laid out exactly like `texture` (same size, same cells): RGB = (x, y, z) mapped from 0..1 to -1..1, +x to the right and +y UP the picture (OpenGL / Unity convention). It turns with the stack's rotation and flips. Empty (default) = flat slices lit only by distance. Ignored unless `lit` is true. (asset path: texture)
+     * @since 0.72.0
+     */
+    normalMap: string;
+    /**
+     * 1..256: how many cells of the sheet are slices, counted from the bottom slice (cell 0). Default 8. The sheet has ceil(slices / columns) rows, so every slice has a cell; the last row may hold unused cells.
+     * @since 0.72.0
+     */
+    slices: number;
+    /**
+     * Cells per row of the sheet, 0..256. 0 (default) = every slice in one row (the sheet is `slices` cells wide). A sheet of 4 columns and 2 rows holds 8 slices: cells 0-3 in the top row, 4-7 in the bottom one.
+     * @since 0.72.0
+     */
+    columns: number;
+    /**
+     * World units each slice sits above the one below, along the screen's up axis (the world's +Y, before the entity's rotation). 0 (default) = one texel of the sheet: the height of a cell's pixel in world units, so a sheet drawn at 1 texel = 1 unit stacks pixel by pixel. A negative value stacks downwards.
+     * @since 0.72.0
+     */
+    spacing: number;
+    /**
+     * World size [w, h] of ONE slice (the quad of every slice). [0, 0] = the size of a cell in pixels, one pixel per world unit.
+     * @since 0.72.0
+     */
+    get size(): Vec2;
+    set size(value: Vec2Like);
+    /**
+     * Anchor inside a slice: [0, 0] bottom-left, [0.5, 0] bottom-centre (default), [1, 1] top-right. The bottom slice is placed at the entity's position by it and the others rise from there.
+     * @since 0.72.0
+     */
+    get pivot(): Vec2;
+    set pivot(value: Vec2Like);
+    /**
+     * Tint multiplied with the texture. Alpha makes the stack translucent. Accepts [r,g,b,a], "#rrggbb" or a name.
+     * @since 0.72.0
+     */
+    get color(): Color;
+    set color(value: ColorLike);
+    /**
+     * Mirror every slice horizontally (left to right); the stack keeps its place.
+     * @since 0.72.0
+     */
+    flipX: boolean;
+    /**
+     * Mirror every slice vertically (top to bottom); the stack keeps its place.
+     * @since 0.72.0
+     */
+    flipY: boolean;
+    /**
+     * Draw order. Higher layers draw on top of lower ones. Backgrounds use negative layers. Ties sort by the position.y of the stack's base (lower y on top), then creation order among the stacks. A stack and a Sprite of the same layer and y are ordered by kind, not by creation: the stack draws above the Sprite.
+     * @since 0.72.0
+     */
+    layer: number;
+    /**
+     * true = nearest-neighbour filtering (crisp pixels), false = smooth linear filtering.
+     * @since 0.72.0
+     */
+    pixelArt: boolean;
+    /**
+     * true: the stack is shaded by the Light2D entities of the scene plus SceneSettings.ambientLight (its colour is multiplied by ambient + the sum of the lights), slice by slice, with the normals of `normalMap` when there is one; false (default): drawn exactly as the texture says, whatever lights exist.
+     * @since 0.72.0
+     */
+    lit: boolean;
+    /**
+     * Bit mask (a whole number, -1 = every bit) of the light layers this stack is lit by: it receives a Light2D when the two masks share a bit (Light2D.lightLayers). Layers 0..31 are the bits of the number (1 = layer 0, 2 = layer 1, 4 = layer 2 ...). Default 1 (layer 0 only): lights default to every layer, so a scene that sets no layers is lit as before. Use it to keep a light from reaching a foreground, an interior or a UI.
+     * @since 0.72.0
+     */
+    lightLayers: number;
   }
   /**
    * Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) of the same entity: outer and inner outline, hit flash, shine sweep, glow, dissolve, burn, drop shadow, glitch, colour split, wave, wobble, pixelate, hue shift, palette swap, hologram, gradient fill and wind sway, all in the one pass the sprite is drawn in (no extra draw call, no render target). Every field is a plain number, vector or colour, so a clip, a tween or a script animates it; an effect is active only while its amount or width is above 0 (see each field), so a fresh component at its defaults draws exactly what the Sprite draws and costs nothing. Effects stack: set several and they compose in a fixed order (dissolve and burn change the picture, then the inner outline, the flash and the shine colour it, and the shadow, glow and outer outline are drawn under it). The values are per entity and do not split batches: 50 sprites with different effects draw in the same calls as without. Lengths are in texture pixels of the Sprite's region (1 = one pixel of its image, whatever its size on screen; a Sprite with no texture counts 1 world unit as a pixel), directions in degrees in the sprite's own axes (0 = right, 90 = up), and every colour is authored in sRGB. The outer effects (outlineWidth, glowAmount, shadowColor) are drawn in a margin the renderer adds around the sprite's quad: a Sprite with a 9-slice, a mesh grid (meshColumns), a SpriteSkin or a Tilemap has none, so there they are clipped at the quad's edge. They also work with a custom sprite material (the effects run after the material's fragment()). A Tilemap applies the effects to each tile on its own (the noise of dissolve and burn differs from tile to tile). The effects that move the picture (glitch, wave, wobble, pixelate, wind, colour split) change where the texture is read, so the outline, glow and shadow follow the moved picture, and they need room around the quad like the outer effects: the renderer widens the quad by their reach, and a Sprite with no margin (see above) clips them at its edge. Colour split, hue shift and palette swap recolour the texture before the lights and a sprite material see it; hologram and gradient colour the finished picture. The clock of the moving effects is the game time (the scene's `time`); with the game feel's reduceMotion on, glitch is off, hologram flicker and scroll stop and the wave, wobble and wind stand still (they keep their time-0 shape; the wind keeps only its windLean). Text: a SpriteFx on a Text entity (world or screen) applies to its glyphs. Every glyph is its own picture: its frame is the glyph's box in the font atlas, so an outline never reaches the next glyph, and gradient, shine, burn, wave, wobble, glitch bands and hologram lines run over each glyph, not over the line; the dissolve noise differs from glyph to glyph. Lengths are in pixels of the font atlas (about screen pixels at the Text's fontSize). The markup's own per-glyph effects (colour, offset, rotation, shake) combine with the component; hue shift does nothing to the white of a default Text and palette swap recolours the Text's colour. With an outline, glow or shadow the Text draws every glyph's layers under it first, then the glyphs, so an outline never covers the letter before it. UI: a SpriteFx on a UI entity applies to the entity's own background and image (UiBox, Panel, Button, meter back) and to its label, and on a UiMeter to the bar as one picture (outer effects need a margin, which the bar has not: they are clipped at its edge). Children do not inherit it: put the component on each entity. A Chart takes it on its background and axis labels (not the plot), a Video or CameraView on its background (not the picture), Captions on their background and lines, a TouchStick or TouchButton on its textured background and the button's label (not the disc or the knob). A Toggle's box, a Slider, a Button's icon and the focus ring ignore it, and a 9-slice background has no margin for the outer effects. The inline pictures of a rich text do not get the Text's effect.
@@ -25792,6 +26604,71 @@ declare module "factoria" {
      * @since 0.64.0
      */
     pixelsPerUnit: number;
+  }
+  /**
+   * A grid of cubes (a voxel model) drawn in 3D that the game can dig into. It shows the `*.voxel.json` document named by `document` (docs: fa/scene/voxel_doc.h; the voxel.* commands edit it). While `voxels` is empty the volume IS its document and a scene stores only the path. The first edit by the game (voxel.dig, voxel.set_at, ...) copies the document's frame into `voxels` and `sizeX/Y/Z`, and from then on the cells are saved with the scene and a save keeps the holes. The document's `pivot` point (in cells) sits at the entity's origin, so the transform moves, turns and scales the volume around it; one cell is `voxelSize` world units. Needs the Mesh3D feature.
+   * 
+   * Category: 3D
+   * @since 0.72.0
+   */
+  export interface VoxelVolumeComponent {
+    /**
+     * Project-relative path of the *.voxel.json document the volume shows (e.g. "assets/models/castle.voxel.json"). Its palette colours the cells whatever `voxels` holds. Empty = no volume, unless `voxels` holds cells (then the palette is the default one). (asset path: any)
+     * @since 0.72.0
+     */
+    document: string;
+    /**
+     * Which animation frame of the document shows while `voxels` is empty (0 = the first). A number past the last frame shows the last. Once `voxels` holds cells it is the game's own copy of one frame and `frame` no longer changes it.
+     * @since 0.72.0
+     */
+    frame: number;
+    /**
+     * World units of one cell side. 0 (default) = the document's `voxelSize`. 0..1000.
+     * @since 0.72.0
+     */
+    voxelSize: number;
+    /**
+     * true: the surface is meshed with marching cubes, so the blocks look like rounded terrain or clay. false (default): flat-faced blocks with their faces merged. Changing it rebuilds the mesh.
+     * @since 0.72.0
+     */
+    smooth: boolean;
+    /**
+     * true: the volume is static ground: a few large boxes per 32-cell chunk cover its solid cells, and together they are one static triangle-mesh collider of the entity (no Collider3D needed; one that has its own Collider3D keeps that one, and so does a Terrain3D with collision on the same entity: the volume then does not collide and a warning says so, put it on its own entity). Only the box faces that show are in the mesh. A chunk that changes gets its boxes and its piece of the mesh again, and only the sleeping bodies near it wake. A RigidBody3D that is not static on the entity is refused. false (default): the volume has no collider of its own. Needs the Physics3D feature.
+     * @since 0.72.0
+     */
+    collision: boolean;
+    /**
+     * true (default) = the volume shadows the scene. Needs a light that casts shadows.
+     * @since 0.72.0
+     */
+    castShadows: boolean;
+    /**
+     * Camera distances in metres, ascending, from which the volume is drawn with coarser cells: past the first distance 2 x 2 x 2 cells are merged into one, past the second 4 x 4 x 4, and so on. The distance is from the camera to the volume's box (0 while the camera is inside it) and the whole volume uses one level, so chunks never meet at different resolutions. [] (default) = always full detail. At most 4 distances. A flat array of numbers, e.g. [40, 120]. The more distances, the more chunks an edit near a chunk border re-meshes (the margin is 2^n cells for blocks and 3 x 2^n for smooth, n = the number of distances). Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * @since 0.72.0
+     */
+    get lodDistances(): Float32Array;
+    set lodDistances(value: Float32Array | readonly number[]);
+    /**
+     * Cells along x of `voxels`. 0 while `voxels` is empty. A system fills it with the first edit; set it with sizeY, sizeZ and `voxels` together when you write the cells yourself.
+     * @since 0.72.0
+     */
+    sizeX: number;
+    /**
+     * Cells along y of `voxels` (up). 0 while `voxels` is empty.
+     * @since 0.72.0
+     */
+    sizeY: number;
+    /**
+     * Cells along z of `voxels` (towards the viewer). 0 while `voxels` is empty.
+     * @since 0.72.0
+     */
+    sizeZ: number;
+    /**
+     * The game's own copy of the cells: sizeX * sizeY * sizeZ palette indices (0 = empty, 1..255 = a colour of the document's palette), one Y slice after the other, each slice row by row: the cell (x, y, z) is at index x + sizeX * (z + sizeZ * y). [] (default) = the volume shows its document and the scene file holds only the path; a scene saved after a dig holds the whole array (up to 16 Mi cells, so a big volume makes a big scene file). Stored as a byte array (a script reads it as a Uint8Array copy); the length must equal sizeX * sizeY * sizeZ. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * @since 0.72.0
+     */
+    get voxels(): Uint8Array;
+    set voxels(value: Uint8Array | readonly number[]);
   }
   /**
    * Draws a 3D mesh with a PBR material (GGX highlights, sky reflections, normal maps; glTF materials are read). Needs a perspective Camera and (unless unlit) a Light to be visible.
@@ -33109,6 +33986,7 @@ declare module "factoria" {
     Transform: TransformComponent;
     Camera: CameraComponent;
     Sprite: SpriteComponent;
+    SpriteStack: SpriteStackComponent;
     SpriteFx: SpriteFxComponent;
     Tint: TintComponent;
     Parallax: ParallaxComponent;
@@ -33129,6 +34007,7 @@ declare module "factoria" {
     Tilemap: TilemapComponent;
     ParticleEmitter: ParticleEmitterComponent;
     Billboard: BillboardComponent;
+    VoxelVolume: VoxelVolumeComponent;
     MeshRenderer: MeshRendererComponent;
     Light: LightComponent;
     Decal: DecalComponent;
@@ -33209,6 +34088,7 @@ declare module "factoria" {
     Transform: { position?: Vec3Like; rotation?: Vec3Like; scale?: Vec3Like };
     Camera: { projection?: "orthographic" | "perspective"; fov?: number; orthoSize?: number; nearPlane?: number; farPlane?: number; clearColor?: ColorLike; clear?: boolean; primary?: boolean; depth?: number; viewport?: RectLike; viewportSpace?: "screen" | "design"; lighting?: "scene" | "studio"; studioIntensity?: number; renderTarget?: string; renderTargetSize?: Vec2Like; showTags?: any; hideTags?: any; areaCulling?: boolean };
     Sprite: { texture?: string; region?: RectLike; size?: Vec2Like; pivot?: Vec2Like; color?: ColorLike; flipX?: boolean; flipY?: boolean; layer?: number; space?: "world" | "screen"; pixelArt?: boolean; blend?: "alpha" | "additive" | "multiply"; anchor?: Vec2Like; safeArea?: boolean; slice?: readonly number[] | { x: number; y: number; z: number; w: number }; lit?: boolean; normalMap?: string; emissive?: ColorLike; emissiveIntensity?: number; emissiveMap?: string; lightLayers?: number; rimColor?: ColorLike; rimIntensity?: number; rimWidth?: number; normalFrom?: "file" | "sprite" | "height"; heightMap?: string; normalStrength?: number; skew?: Vec2Like; meshColumns?: number; meshRows?: number; vertexOffsets?: Float32Array; vertexColors?: Float32Array; material?: string; materialParams?: any; instances?: number; reactive?: number; cutBudget?: number };
+    SpriteStack: { texture?: string; normalMap?: string; slices?: number; columns?: number; spacing?: number; size?: Vec2Like; pivot?: Vec2Like; color?: ColorLike; flipX?: boolean; flipY?: boolean; layer?: number; pixelArt?: boolean; lit?: boolean; lightLayers?: number };
     SpriteFx: { outlineWidth?: number; outlineColor?: ColorLike; innerOutlineWidth?: number; innerOutlineColor?: ColorLike; flashAmount?: number; flashColor?: ColorLike; shineProgress?: number; shineWidth?: number; shineAngle?: number; shineColor?: ColorLike; glowAmount?: number; glowColor?: ColorLike; glowRadius?: number; dissolveAmount?: number; dissolveEdgeWidth?: number; dissolveEdgeColor?: ColorLike; burnAmount?: number; burnEdgeWidth?: number; burnAngle?: number; burnEdgeColor?: ColorLike; burnCharColor?: ColorLike; noiseScale?: number; shadowColor?: ColorLike; shadowOffset?: Vec2Like; shadowSoftness?: number; glitchAmount?: number; glitchShift?: number; glitchBandHeight?: number; glitchSpeed?: number; colorSplitAmount?: number; colorSplitAngle?: number; waveAmplitude?: Vec2Like; waveLength?: number; waveSpeed?: number; wobbleAmount?: number; wobbleSpeed?: number; pixelateSize?: number; hueShift?: number; paletteAmount?: number; paletteTolerance?: number; paletteFrom0?: ColorLike; paletteTo0?: ColorLike; paletteFrom1?: ColorLike; paletteTo1?: ColorLike; paletteFrom2?: ColorLike; paletteTo2?: ColorLike; paletteFrom3?: ColorLike; paletteTo3?: ColorLike; hologramAmount?: number; hologramColor?: ColorLike; hologramLineSize?: number; hologramFlicker?: number; hologramScroll?: number; gradientAmount?: number; gradientColorA?: ColorLike; gradientColorB?: ColorLike; gradientAngle?: number; windStrength?: number; windSpeed?: number; windLean?: number; sceneWind?: number };
     Tint: { color?: ColorLike };
     Parallax: { factor?: Vec2Like; repeatX?: boolean; repeatY?: boolean; repeatSize?: Vec2Like };
@@ -33229,6 +34109,7 @@ declare module "factoria" {
     Tilemap: { tileset?: string; tileSize?: Vec2Like; projection?: "orthogonal" | "isometric"; groundHeight?: number; groundOffset?: number; columns?: number; margin?: number; spacing?: number; width?: number; height?: number; tiles?: Int32Array; solidTiles?: any; terrains?: any; logic?: Int32Array; rules?: any; tileAnimations?: any; tileShapes?: any; color?: ColorLike; layer?: number; lit?: boolean; normalMap?: string; occludesLight?: boolean; lightLayers?: number; emissive?: ColorLike; emissiveIntensity?: number; material?: string; materialParams?: any };
     ParticleEmitter: { emitting?: boolean; rate?: number; burst?: number; maxParticles?: number; lifetime?: number; lifetimeVariance?: number; speed?: number; speedVariance?: number; direction?: number; spread?: number; gravity?: Vec3Like; startSize?: number; endSize?: number; startColor?: ColorLike; endColor?: ColorLike; texture?: string; worldSpace?: boolean; is3D?: boolean; layer?: number; blend?: "alpha" | "additive" | "multiply"; autoDestroy?: boolean; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; colorGradient?: any; sizeCurve?: any; speedCurve?: any; alphaCurve?: any; sizeVariance?: number; flipbookColumns?: number; flipbookRows?: number; flipbookFrames?: number; flipbookFps?: number; flipbookRandomStart?: boolean; startRotation?: Vec2Like; spin?: Vec2Like; alignToVelocity?: boolean; drag?: number; noiseStrength?: number; noiseScale?: number; noiseSpeed?: number; sceneWind?: number; inheritVelocity?: number; velocityStretch?: number; prewarm?: number; shape?: "point" | "circle" | "box" | "cone" | "edge" | "mesh"; shapeSize?: Vec3Like; shapeFrom?: "volume" | "edge"; shapeDirection?: "direction" | "outward"; shapeMesh?: string; trail?: "none" | "particle" | "emitter"; trailTime?: number; trailWidth?: number; trailWidthCurve?: any; trailGradient?: any; subEmitters?: any; collision?: "none" | "plane" | "tilemap"; collisionPlane?: readonly number[] | { x: number; y: number; z: number; w: number }; collisionTilemap?: EntityLike; collisionBounce?: number; collisionFriction?: number; collisionLifetimeLoss?: number; collisionKill?: boolean; pixelMode?: boolean; pixelSize?: number; palette?: any; seed?: number; material?: string; materialParams?: any; reactive?: number };
     Billboard: { mode?: "none" | "spherical" | "cylindrical"; alphaCutoff?: number; castShadows?: boolean; receiveShadows?: boolean; unlit?: boolean; pixelsPerUnit?: number };
+    VoxelVolume: { document?: string; frame?: number; voxelSize?: number; smooth?: boolean; collision?: boolean; castShadows?: boolean; lodDistances?: Float32Array; sizeX?: number; sizeY?: number; sizeZ?: number; voxels?: Uint8Array };
     MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; tint?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; hair?: number; hairShift?: number; hairSecondaryShift?: number; hairSecondaryColor?: ColorLike; hairWrap?: number; hairFlowMap?: boolean; leafTransmission?: number; leafTransmissionColor?: ColorLike; leafBacklightFalloff?: number; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; weatherResponse?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; branchWind?: number; leafWind?: number; windStiffness?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
     Light: { type?: "directional" | "point" | "spot" | "area"; color?: ColorLike; intensity?: number; range?: number; spotAngle?: number; castShadows?: boolean; innerAngle?: number; shape?: "rectangle" | "disc" | "tube"; size?: Vec2Like; cookie?: string; ies?: string; shadowResolution?: number; shadowBias?: number; shadowNormalBias?: number; shadowFilter?: "pcf" | "hard" | "pcss"; shadowSoftness?: number; shadowDistance?: number; mode?: "realtime" | "baked" | "mixed"; volumetric?: number; contactShadowLength?: number };
     Decal: { albedo?: string; normal?: string; color?: ColorLike; opacity?: number; normalStrength?: number; angleFade?: number; sortOrder?: number; layers?: number };
@@ -33925,10 +34806,10 @@ declare module "factoria:test" {
      */
     setDevice(overrides: { formFactor?: "desktop" | "phone" | "tablet"; gpuBackend?: string; memoryGB?: number; tier?: "low" | "medium" | "high"; steamDeck?: boolean; handheld?: boolean }): void;
     /**
-     * What the renderer drew in the picture now, drawing a frame first when none has been drawn since the last change (a headless test may not have drawn one; game.state().renderStats stays zero until a frame is drawn). triangles and lights (the 3D lights, up to 1024 of the most relevant, 32 of them directional) count the main pass (lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view; lightClusters is the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list, lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out: over 256 per view, or a texture that is unreadable or does not fit the atlas; decalClusterClipped the decal-list entries lost to 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out), lights2d the Light2D lights shading 2D visuals (at most 256: directional first, then the point lights that reach the camera view; lights2dDropped are the ones left out; lights2dShadowed the ones given a shadow, castShadows, at most 32; sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made, at most 8 per camera: 0 when nothing reads it; terrainTiles the Terrain tiles drawn in the main pass and terrainTriangles their triangles, also counted in triangles but not in meshes; occluders, occlusionTests and meshesOccluded count the CPU occlusion culling of M75.2 (the Occluders rasterised, the meshes tested, the ones hidden; 0 with no enabled Occluder); portalsVisited (the distinct open OcclusionPortals the camera's walk went through) and meshesCulledByArea (the meshes left out because no chain of open portals leads to their area) count the area and portal culling (0 with no enabled OcclusionArea); lodCrossFades counts the meshes drawn as one level of a dithered LOD cross-fade, over every camera (an entity fading from one level to another counts two); hlodProxies the HLOD proxy meshes drawn (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; and the proxy of a streamed cell that is not loaded); impostors the cards of MeshRenderer.impostor drawn in the main pass, counted in impostors and not in meshes; foliageInstances the instances of Foliage drawn in the main pass (they are counted here and not in meshes) and foliageInstancesCulled the instances left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too; both 0 with no Foliage; crowdFull, crowdBaked and crowdImpostors the agents of every Crowd the main camera handed to the frame in each tier (Full and Baked ones are also in meshes, the cards also in impostors), crowdDropped the agents left out (past QualityLimits.maxCrowdAgents, where the nearest stay, or of a Crowd whose model or clips cannot be drawn) and crowdDrawCalls the draw calls of batches that start with a crowd agent, also in drawCalls; all 0 with no Crowd)), shadowCasters the meshes drawn into the shadow map, sortKeyFallbacks how many times since the renderer started the 3D scene (a frame, or a capture of one entity) had more distinct meshes, textures or materials than a sort key holds, so its opaque meshes were sorted by the slower comparator (same picture; 0 is normal; it only grows), textureMB the texture memory (GPU, plus the CPU copies kept for decals), width and height the size the game is drawn at (design size * window.renderScale * the upscaler quality's scale * the dynamic resolution's factor; the HUD and the screenshot are at the design size), dynamicScale that factor (1 while window.dynamicResolution is off) and frameMs the frame time it measures in ms (0 while off or headless; a measurement, not simulation state). The numbers perf.measure records and perf.check budgets. Throws without graphics. Example: expect(game.renderStats().triangles).toBeLessThan(200000).
+     * What the renderer drew in the picture now, drawing a frame first when none has been drawn since the last change (a headless test may not have drawn one; game.state().renderStats stays zero until a frame is drawn). sprites counts each Sprite and each SpriteStack drawn (a stack once); stacks counts the SpriteStack entities drawn and stackSlices their slices (quads), all summed over the cameras. triangles and lights (the 3D lights, up to 1024 of the most relevant, 32 of them directional) count the main pass (lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view; lightClusters is the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list, lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out: over 256 per view, or a texture that is unreadable or does not fit the atlas; decalClusterClipped the decal-list entries lost to 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out), lights2d the Light2D lights shading 2D visuals (at most 256: directional first, then the point lights that reach the camera view; lights2dDropped are the ones left out; lights2dShadowed the ones given a shadow, castShadows, at most 32; sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made, at most 8 per camera: 0 when nothing reads it; terrainTiles the Terrain tiles drawn in the main pass and terrainTriangles their triangles, also counted in triangles but not in meshes; occluders, occlusionTests and meshesOccluded count the CPU occlusion culling of M75.2 (the Occluders rasterised, the meshes tested, the ones hidden; 0 with no enabled Occluder); portalsVisited (the distinct open OcclusionPortals the camera's walk went through) and meshesCulledByArea (the meshes left out because no chain of open portals leads to their area) count the area and portal culling (0 with no enabled OcclusionArea); lodCrossFades counts the meshes drawn as one level of a dithered LOD cross-fade, over every camera (an entity fading from one level to another counts two); hlodProxies the HLOD proxy meshes drawn (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; and the proxy of a streamed cell that is not loaded); impostors the cards of MeshRenderer.impostor drawn in the main pass, counted in impostors and not in meshes; foliageInstances the instances of Foliage drawn in the main pass (they are counted here and not in meshes) and foliageInstancesCulled the instances left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too; both 0 with no Foliage; crowdFull, crowdBaked and crowdImpostors the agents of every Crowd the main camera handed to the frame in each tier (Full and Baked ones are also in meshes, the cards also in impostors), crowdDropped the agents left out (past QualityLimits.maxCrowdAgents, where the nearest stay, or of a Crowd whose model or clips cannot be drawn) and crowdDrawCalls the draw calls of batches that start with a crowd agent, also in drawCalls; all 0 with no Crowd)), shadowCasters the meshes drawn into the shadow map, sortKeyFallbacks how many times since the renderer started the 3D scene (a frame, or a capture of one entity) had more distinct meshes, textures or materials than a sort key holds, so its opaque meshes were sorted by the slower comparator (same picture; 0 is normal; it only grows), textureMB the texture memory (GPU, plus the CPU copies kept for decals), width and height the size the game is drawn at (design size * window.renderScale * the upscaler quality's scale * the dynamic resolution's factor; the HUD and the screenshot are at the design size), dynamicScale that factor (1 while window.dynamicResolution is off) and frameMs the frame time it measures in ms (0 while off or headless; a measurement, not simulation state). The numbers perf.measure records and perf.check budgets. Throws without graphics. Example: expect(game.renderStats().triangles).toBeLessThan(200000).
      * @since 0.3.0
      */
-    renderStats(): { drawCalls: number; sprites: number; shapes: number; textGlyphs: number; particles: number; meshes: number; meshesCulled: number; meshBatches: number; triangles: number; views: number; shadowCasters: number; lights: number; lightsDropped: number; lightsCulled: number; lightClusters: number; lightClusterEntries: number; lightClusterClipped: number; lightMaxPerCluster: number; decals: number; decalsDropped: number; decalClusterClipped: number; volumetricCameras: number; volumetricLights: number; volumetricLightsDropped: number; lights2d: number; lights2dDropped: number; lights2dShadowed: number; sceneCopies: number; occluders: number; occlusionTests: number; meshesOccluded: number; portalsVisited: number; meshesCulledByArea: number; lodCrossFades: number; hlodProxies: number; impostors: number; terrainTiles: number; terrainTriangles: number; foliageInstances: number; foliageInstancesCulled: number; crowdFull: number; crowdBaked: number; crowdImpostors: number; crowdDropped: number; crowdDrawCalls: number; materials: number; materialFallbacks: string[]; sortKeyFallbacks: number; textureMB: number; width: number; height: number; renderScale: number; dynamicScale: number; frameMs: number };
+    renderStats(): { drawCalls: number; sprites: number; stacks: number; stackSlices: number; shapes: number; textGlyphs: number; particles: number; meshes: number; meshesCulled: number; meshBatches: number; triangles: number; views: number; shadowCasters: number; lights: number; lightsDropped: number; lightsCulled: number; lightClusters: number; lightClusterEntries: number; lightClusterClipped: number; lightMaxPerCluster: number; decals: number; decalsDropped: number; decalClusterClipped: number; volumetricCameras: number; volumetricLights: number; volumetricLightsDropped: number; lights2d: number; lights2dDropped: number; lights2dShadowed: number; sceneCopies: number; occluders: number; occlusionTests: number; meshesOccluded: number; portalsVisited: number; meshesCulledByArea: number; lodCrossFades: number; hlodProxies: number; impostors: number; terrainTiles: number; terrainTriangles: number; foliageInstances: number; foliageInstancesCulled: number; crowdFull: number; crowdBaked: number; crowdImpostors: number; crowdDropped: number; crowdDrawCalls: number; materials: number; materialFallbacks: string[]; sortKeyFallbacks: number; textureMB: number; width: number; height: number; renderScale: number; dynamicScale: number; frameMs: number };
     /**
      * Pretends the player's system has these accessibility settings: game.accessibility follows at once. Keys left out are the defaults (textScale 1, the others false); textScale is clamped to 0.5 - 4. An unknown key (with a suggestion), a non-boolean or a textScale that is not a number above 0 throws. Reset to the defaults before every test. Example: game.setAccessibility({ textScale: 1.5, reduceMotion: true }).
      * @since 0.2.0

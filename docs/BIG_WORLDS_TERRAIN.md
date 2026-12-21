@@ -113,6 +113,7 @@ floats (4 bytes a sample: 67 MB for 4097 x 4097, on top of the 33 MB of the `Ter
 sculpt must tell the solver the old AND the new height of the samples it touched (bodies resting on the old surface,
 bodies inside the new one), which needs the old values in memory when the edit is seen, and a step must read a snapshot
 that a command editing the terrain in the middle of it cannot change.
+A `VoxelVolume` with `collision` is a static collider in the same way (a triangle mesh made of the box cover of its chunks, no `Collider3D` needed; docs/rendering/RENDERING_PASSES.md, "Voxel volumes").
 
 **For code that edits or reads the terrain (sculpting, foliage).** `world.terrain().heights(world, entity)` returns the
 shared `TerrainHeights` (`data`, `samples`, `set`, `mark_dirty(rect)`, `version`); the renderer, the collider and the

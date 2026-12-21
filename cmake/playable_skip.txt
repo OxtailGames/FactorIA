@@ -128,6 +128,12 @@ case: weather: a world with no Weather is untouched
 # world_index_tests.cpp: 1 of 11 cases
 case: streamed cells: a reference to an entity of another cell is a warning and stays empty; the main scene is reachable
 
+# test_voxel_volume.cpp: VoxelVolume is a 3D component (Feature::Mesh3D) and stops in World::add
+file: test_voxel_volume.cpp
+# test_voxel_doc.cpp: 2 of its cases build or reflect a VoxelVolume (the documents and SpriteStack cases run)
+case: voxel components: SpriteStack and VoxelVolume are reflected, every field with a doc string
+case: voxel components: the defaults are stored as nothing, and a scene keeps the values it was given
+
 # ---- engine physics (engine/physics/tests)
 # test_determinism.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: test_determinism.cpp
@@ -260,6 +266,8 @@ case: Collider3D.enabled: a disabled floor lets a body fall through
 case: Collider3D.enabled: a disabled collider stays out of the NavMesh bake
 # test_terrain_collider.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: test_terrain_collider.cpp
+# test_voxel_collider.cpp: VoxelVolume (Feature::Mesh3D) and its 3D collider (Feature::Physics3D)
+file: test_voxel_collider.cpp
 
 # ---- engine audio (engine/audio/tests)
 # test_audio_doc.cpp: 1 of 20 cases
@@ -509,3 +517,5 @@ case: world.* streaming commands: registered, documented, and built (not stubs)
 file: world_streaming_tests.cpp
 # buoyancy_tests.cpp: builds components the playable profile leaves out (Buoyancy is Physics3D, Water is Mesh3D) and stops in World::add or a null type
 file: buoyancy_tests.cpp
+# voxel_runtime_tests.cpp: the voxel.* game commands and script API edit a VoxelVolume, a 3D component (Feature::Mesh3D)
+file: voxel_runtime_tests.cpp

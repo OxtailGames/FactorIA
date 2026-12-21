@@ -3465,6 +3465,60 @@
     },
   };
 
+  // voxel.getAt(entity, where) / setAt(entity, where, value) / dig(entity, point, radius) / fillSphere(entity, point, radius, value) /
+  // raycast(entity, origin, direction, maxDistance): the cells of a VoxelVolume (docs/SCRIPTING.md, "Voxel volumes") through the
+  // voxel.* game commands. `where` is a world point (Vec3, {x, y, z} or [x, y, z]) or { cell: [x, y, z] }; radius and distances
+  // are world units. The engine meshes the chunks in the fixed steps: the step that runs the edit (a script's) or the first one after it (a call from outside) starts the meshing and the next step adopts it before its physics, so the mesh is drawn and the collider is in the physics from that next step on. The editor's edit mode runs no fixed steps and meshes once per frame.
+  const voxelWhere = (where, fn) => {
+    if (isObj(where) && !Array.isArray(where) && !(where instanceof Entity) && where.cell !== undefined) {
+      const c = where.cell;
+      if (!Array.isArray(c) || c.length !== 3 || !c.every((n) => Number.isInteger(n)))
+        throw new Error(`voxel.${fn}: { cell } expects [x, y, z] whole numbers such as { cell: [3, 10, 4] }, but got ${inspect(where.cell)}`);
+      return { cell: c };
+    }
+    return { position: vecArr(where, 3, `voxel.${fn}(entity, where) \`where\` (a world point or { cell: [x, y, z] })`) };
+  };
+  const voxelEntity = (entity, fn) => {
+    if (!(entity instanceof Entity) && !(typeof entity === "string" && entity))
+      throw new Error(`voxel.${fn}(entity, ...): entity is the Entity with a VoxelVolume component (or its id), but got ${inspect(entity)}`);
+    return plain(entity);
+  };
+  const voxel = {
+    getAt(entity, where) {
+      return fa.call("voxel.get_at", { entity: voxelEntity(entity, "getAt"), ...voxelWhere(where, "getAt") }).value;
+    },
+    setAt(entity, where, value) {
+      if (!Number.isInteger(value) || value < 0 || value > 255)
+        throw new Error(`voxel.setAt(entity, where, value): value is a palette index, a whole number 0..255 (0 digs the cell), but got ${inspect(value)}`);
+      return fa.call("voxel.set_at", { entity: voxelEntity(entity, "setAt"), ...voxelWhere(where, "setAt"), value }).changed;
+    },
+    dig(entity, point, radius) {
+      if (typeof radius !== "number" || !Number.isFinite(radius) || radius < 0)
+        throw new Error(`voxel.dig(entity, point, radius): radius is a number of world units from 0 such as 0.5, but got ${inspect(radius)}`);
+      return fa.call("voxel.dig", { entity: voxelEntity(entity, "dig"), position: vecArr(point, 3, "voxel.dig(entity, point, radius) `point`"), radius }).changed;
+    },
+    fillSphere(entity, point, radius, value) {
+      if (typeof radius !== "number" || !Number.isFinite(radius) || radius < 0)
+        throw new Error(`voxel.fillSphere(entity, point, radius, value): radius is a number of world units from 0 such as 0.5, but got ${inspect(radius)}`);
+      if (!Number.isInteger(value) || value < 1 || value > 255)
+        throw new Error(`voxel.fillSphere(entity, point, radius, value): value is a palette index, a whole number 1..255 (voxel.dig removes cells), but got ${inspect(value)}`);
+      return fa.call("voxel.fill_sphere", { entity: voxelEntity(entity, "fillSphere"), position: vecArr(point, 3, "voxel.fillSphere(entity, point, radius, value) `point`"), radius, value }).changed;
+    },
+    raycast(entity, origin, direction, maxDistance = 100) {
+      if (typeof maxDistance !== "number" || !Number.isFinite(maxDistance) || maxDistance <= 0)
+        throw new Error(`voxel.raycast(entity, origin, direction, maxDistance): maxDistance is a number of world units above 0 (default 100), but got ${inspect(maxDistance)}`);
+      const r = fa.call("voxel.raycast", {
+        entity: voxelEntity(entity, "raycast"),
+        origin: vecArr(origin, 3, "voxel.raycast(entity, origin, direction) `origin`"),
+        direction: vecArr(direction, 3, "voxel.raycast(entity, origin, direction) `direction`"),
+        maxDistance,
+      });
+      if (!r.hit) return null;
+      const { hit, ...rest } = r;
+      return rest;
+    },
+  };
+
   // data.table("items").get("sword") / rows() / query({ where, sort, limit }) / find(column, value) / column(name) / ids() / has(id) / count,
   // data.get("items", "sword", "price"), data.tables(): the data tables of the project (*.table.json, docs/DATA_TABLES.md) through the
   // data.* commands. A row is a plain object {column: value} in column order, computed columns evaluated; every call reads the table as it
@@ -5296,7 +5350,7 @@
 
   const factoria = {
     Behaviour, Entity, feel, world, input, audio, physics, nav, time, camera, debug, scene, tilemap: tilemapApi, level: levelApi, game, screen, storage, rng, fa,
-    vec2, vec3, color, Vec2, Vec3, Color, math, session, ToolError, didYouMean, particles, vfx, timeline, data, dialogue, ui, assets, plugins, platform, http, websocket, analytics, remoteConfig, i18n,
+    vec2, vec3, color, Vec2, Vec3, Color, math, session, ToolError, didYouMean, particles, vfx, timeline, voxel, data, dialogue, ui, assets, plugins, platform, http, websocket, analytics, remoteConfig, i18n,
     window: windowApi, clipboard: clipboardApi, playable: playableApi, render, mesh, tween, ease, cancelTweens, bt,
   };
   // Read checks (development runs): every plain-object namespace; classes, functions and the plugins Proxy are left as they are.

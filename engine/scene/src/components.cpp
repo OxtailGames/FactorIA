@@ -19,6 +19,7 @@
 #include "fa/scene/spline_junction.h"
 #include "fa/scene/water.h"
 #include "fa/scene/spline_mesh.h"
+#include "fa/scene/voxel_grid.h"
 #include "fa/scene/weather.h"
 
 namespace fa {
@@ -617,8 +618,11 @@ static void register_core_and_2d(TypeRegistry& r) {
             "Tint multiplied with the texture. Alpha makes it translucent. Accepts [r,g,b,a], \"#rrggbb\" or a name.")
         .field("flipX", &Sprite::flipX, "Mirror horizontally.")
         .field("flipY", &Sprite::flipY, "Mirror vertically.")
-        .field("layer", &Sprite::layer,
-               "Draw order. Higher layers draw on top of lower ones. Backgrounds use negative layers.")
+        .field(
+            "layer", &Sprite::layer,
+            "Draw order. Higher layers draw on top of lower ones. Backgrounds use negative layers. At the same layer "
+            "and y, sprites draw before sprite stacks and stacks before shapes (so a stack is above a Sprite), then "
+            "creation order within a kind.")
         .enum_field("space", &Sprite::space, {"world", "screen"},
                     "world: positioned in the game world and affected by cameras. screen: UI/HUD in design-resolution "
                     "pixels with (0,0) at the TOP-LEFT and +Y DOWN; drawn after the world.")
@@ -817,6 +821,80 @@ static void register_core_and_2d(TypeRegistry& r) {
             "and "
             "picking still use the quad.")
         .range(0, kCardCutMaxBudget);
+
+    r.add<SpriteStack>(
+         "SpriteStack",
+         "A 2D object built from slices, like the pages of a book seen from above: the picture `texture` holds "
+         "`slices` equal "
+         "cells (the bottom slice first) and the renderer draws each cell as one quad, every slice `spacing` world "
+         "units "
+         "above the one below along the screen's up axis, so a stack that turns (the entity's rotation) looks like a "
+         "solid "
+         "object in a top-down or three-quarter game. Needs no Sprite on the entity. Drawn in one batch and sorted by "
+         "the "
+         "position of its base like a Sprite (higher `layer` on top; ties sort by position.y, lower y on top). "
+         "`assets.bake_stack` makes the sheet from a model or a voxel document. The same fields as a Sprite mean the "
+         "same.",
+         "2D")
+        .asset_field(
+            "texture", &SpriteStack::texture, "texture",
+            "Project-relative path of the slice sheet (e.g. \"assets/crate.stack.png\"): `slices` equal cells, cell 0 "
+            "= the "
+            "BOTTOM slice, laid out left to right and top to bottom, `columns` cells per row. Every cell has the same "
+            "size "
+            "(the picture's width divided by the columns, its height divided by the rows). Empty draws solid slices of "
+            "`color`.")
+        .asset_field("normalMap", &SpriteStack::normalMap, "texture",
+                     "Lit stacks only. Tangent-space normal map laid out exactly like `texture` (same size, same "
+                     "cells): RGB = (x, y, "
+                     "z) mapped from 0..1 to -1..1, +x to the right and +y UP the picture (OpenGL / Unity convention). "
+                     "It turns with "
+                     "the stack's rotation and flips. Empty (default) = flat slices lit only by distance. Ignored "
+                     "unless `lit` is "
+                     "true.")
+        .field("slices", &SpriteStack::slices,
+               "1..256: how many cells of the sheet are slices, counted from the bottom slice (cell 0). Default 8. The "
+               "sheet has ceil(slices / columns) rows, so every slice has a cell; the last row may hold unused cells.")
+        .range(1, 256)
+        .field("columns", &SpriteStack::columns,
+               "Cells per row of the sheet, 0..256. 0 (default) = every slice in one row (the sheet is `slices` cells "
+               "wide). "
+               "A sheet of 4 columns and 2 rows holds 8 slices: cells 0-3 in the top row, 4-7 in the bottom one.")
+        .range(0, 256)
+        .field(
+            "spacing", &SpriteStack::spacing,
+            "World units each slice sits above the one below, along the screen's up axis (the world's +Y, before the "
+            "entity's rotation). 0 (default) = one texel of the sheet: the height of a cell's pixel in world units, so "
+            "a sheet drawn at 1 texel = 1 unit stacks pixel by pixel. A negative value stacks downwards.")
+        .field("size", &SpriteStack::size,
+               "World size [w, h] of ONE slice (the quad of every slice). [0, 0] = the size of a cell in pixels, one "
+               "pixel "
+               "per world unit.")
+        .field(
+            "pivot", &SpriteStack::pivot,
+            "Anchor inside a slice: [0, 0] bottom-left, [0.5, 0] bottom-centre (default), [1, 1] top-right. The bottom "
+            "slice is placed at the entity's position by it and the others rise from there.")
+        .field(
+            "color", &SpriteStack::color,
+            "Tint multiplied with the texture. Alpha makes the stack translucent. Accepts [r,g,b,a], \"#rrggbb\" or a "
+            "name.")
+        .field("flipX", &SpriteStack::flipX,
+               "Mirror every slice horizontally (left to right); the stack keeps its place.")
+        .field("flipY", &SpriteStack::flipY,
+               "Mirror every slice vertically (top to bottom); the stack keeps its place.")
+        .field("layer", &SpriteStack::layer,
+               "Draw order. Higher layers draw on top of lower ones. Backgrounds use negative layers. Ties sort by the "
+               "position.y of the stack's base (lower y on top), then creation order among the stacks. A stack and a "
+               "Sprite of the same layer and y are ordered by kind, not by creation: the stack draws above the Sprite.")
+        .field("pixelArt", &SpriteStack::pixelArt,
+               "true = nearest-neighbour filtering (crisp pixels), false = smooth linear filtering.")
+        .field("lit", &SpriteStack::lit,
+               "true: the stack is shaded by the Light2D entities of the scene plus SceneSettings.ambientLight (its "
+               "colour is "
+               "multiplied by ambient + the sum of the lights), slice by slice, with the normals of `normalMap` when "
+               "there "
+               "is one; false (default): drawn exactly as the texture says, whatever lights exist.")
+        .field("lightLayers", &SpriteStack::lightLayers, light_layers_doc_2d("stack").c_str());
 
     r.add<SpriteFx>(
          "SpriteFx",
@@ -2620,6 +2698,78 @@ static void register_meshes_and_lights(TypeRegistry& r) {
                "divided by this, in world units: 100 (default) makes a 64x128 image 0.64 x 1.28 units. 0.001..100000. "
                "Ignored when `size` is set.")
         .range(0.001f, 100000);
+
+    r.add<VoxelVolume>(
+         "VoxelVolume",
+         "A grid of cubes (a voxel model) drawn in 3D that the game can dig into. It shows the `*.voxel.json` document "
+         "named by `document` (docs: fa/scene/voxel_doc.h; the voxel.* commands edit it). While `voxels` is empty the "
+         "volume IS its document and a scene stores only the path. The first edit by the game (voxel.dig, "
+         "voxel.set_at, "
+         "...) copies the document's frame into `voxels` and `sizeX/Y/Z`, and from then on the cells are saved with "
+         "the "
+         "scene and a save keeps the holes. The document's `pivot` point (in cells) sits at the entity's origin, so "
+         "the "
+         "transform moves, turns and scales the volume around it; one "
+         "cell is `voxelSize` world units. Needs the Mesh3D feature.",
+         "3D")
+        .asset_field(
+            "document", &VoxelVolume::document, "any",
+            "Project-relative path of the *.voxel.json document the volume shows (e.g. "
+            "\"assets/models/castle.voxel.json\"). Its palette colours the cells whatever `voxels` holds. Empty "
+            "= no volume, unless `voxels` holds cells (then the palette is the default one).")
+        .field("frame", &VoxelVolume::frame,
+               "Which animation frame of the document shows while `voxels` is empty (0 = the first). A number past the "
+               "last "
+               "frame shows the last. Once `voxels` holds cells it is the game's own copy of one frame and `frame` no "
+               "longer changes it.")
+        .range(0, 255)
+        .field("voxelSize", &VoxelVolume::voxelSize,
+               "World units of one cell side. 0 (default) = the document's `voxelSize`. 0..1000.")
+        .range(0, 1000)
+        .field(
+            "smooth", &VoxelVolume::smooth,
+            "true: the surface is meshed with marching cubes, so the blocks look like rounded terrain or clay. false "
+            "(default): flat-faced blocks with their faces merged. Changing it rebuilds the mesh.")
+        .field("collision", &VoxelVolume::collision,
+               "true: the volume is static ground: a few large boxes per 32-cell chunk cover its solid cells, and "
+               "together they are one static triangle-mesh collider of the entity (no Collider3D needed; one that has "
+               "its own Collider3D keeps that one, and so does a Terrain3D with collision on the same entity: the "
+               "volume then does not collide and a warning says so, put it on its own entity). Only the box faces "
+               "that show are in the mesh. A chunk that changes gets its boxes and its piece of the mesh again, "
+               "and only the sleeping bodies near it wake. A RigidBody3D that is not static on the entity is "
+               "refused. false (default): the volume has no collider of its own. Needs the Physics3D feature.")
+        .field("castShadows", &VoxelVolume::castShadows,
+               "true (default) = the volume shadows the scene. Needs a light that casts shadows.")
+        .field(
+            "lodDistances", &VoxelVolume::lodDistances,
+            "Camera distances in metres, ascending, from which the volume is drawn with coarser cells: past the first "
+            "distance 2 x 2 x 2 cells are merged into one, past the second 4 x 4 x 4, and so on. The distance is "
+            "from the camera to the volume's box (0 while the camera is inside it) and the whole volume uses one "
+            "level, so chunks never meet at different resolutions. [] (default) = always full detail. At most 4 "
+            "distances. A flat array of "
+            "numbers, e.g. [40, 120]. The more distances, the more chunks an edit "
+            "near a chunk border re-meshes (the margin is 2^n cells for blocks and 3 x 2^n for smooth, n = the "
+            "number of distances).")
+        .field(
+            "sizeX", &VoxelVolume::sizeX,
+            "Cells along x of `voxels`. 0 while `voxels` is empty. A system fills it with the first edit; set it with "
+            "sizeY, sizeZ and `voxels` together when you write the cells yourself.")
+        .range(0, kVoxelMaxSide)
+        .field("sizeY", &VoxelVolume::sizeY, "Cells along y of `voxels` (up). 0 while `voxels` is empty.")
+        .range(0, kVoxelMaxSide)
+        .field("sizeZ", &VoxelVolume::sizeZ,
+               "Cells along z of `voxels` (towards the viewer). 0 while `voxels` is empty.")
+        .range(0, kVoxelMaxSide)
+        .field(
+            "voxels", &VoxelVolume::voxels,
+            "The game's own copy of the cells: sizeX * sizeY * sizeZ palette indices (0 = empty, 1..255 = a colour of "
+            "the "
+            "document's palette), one Y slice after the other, each slice row by row: the cell (x, y, z) is at index x "
+            "+ "
+            "sizeX * (z + sizeZ * y). [] (default) = the volume shows its document and the scene file holds only the "
+            "path; a scene saved after a dig holds the whole array (up to 16 Mi cells, so a big volume makes a big "
+            "scene file). Stored as a byte array (a script reads it as a Uint8Array copy); the length must equal "
+            "sizeX * sizeY * sizeZ.");
 
     r.add<MeshRenderer>("MeshRenderer",
                         "Draws a 3D mesh with a PBR material (GGX highlights, sky reflections, normal maps; glTF "

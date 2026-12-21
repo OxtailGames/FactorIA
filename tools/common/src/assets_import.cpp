@@ -193,7 +193,7 @@ std::string plan_destination(const std::string& arg, const stdfs::path& source, 
     if (!starts_with(dest, "assets/"))
         fail("invalid_argument", "Imported files go under assets/, and '" + dest + "' is not there.",
              "Use a path such as \"" + default_folder(route.outExt) + name + "\".");
-    if (to_lower(fs::extension(dest)) != route.outExt)
+    if (!ends_with(to_lower(dest), route.outExt))
         fail("invalid_argument",
              std::format("A {} file is imported as '{}', so `path` must end in '{}' (got '{}').", srcExt, route.outExt,
                          route.outExt, dest),
@@ -722,6 +722,7 @@ const std::map<std::string, Route>& routes() {
                                                    {".ase", {"aseprite", ".png", import_aseprite}},
                                                    {".psd", {"psd", ".png", import_psd}},
                                                    {".gif", {"gif", ".png", import_gif}},
+                                                   {".vox", {"vox", ".voxel.json", import_vox}},
                                                    {".obj", {"obj", ".gltf", import_obj}},
                                                    {".fbx", {"fbx", ".glb", import_fbx}},
                                                    {".gltf", {"gltf", ".gltf", import_gltf}},
@@ -1020,8 +1021,9 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
     info.name = "assets.import";
     info.category = "assets";
     info.readOnly = false;
-    info.summary = "Bring a file made elsewhere (Aseprite, PSD, OBJ, FBX, PNG, WAV, glTF, MP4...) into the project's "
-                   "assets/ folder and record where it came from.";
+    info.summary =
+        "Bring a file made elsewhere (Aseprite, PSD, MagicaVoxel, OBJ, FBX, PNG, WAV, glTF, MP4...) into the project's "
+        "assets/ folder and record where it came from.";
     info.description =
         "Copies or converts `source` (an absolute path on this machine, or relative to the project) into "
         "assets/ and writes its provenance (origin imported, source, license, author, ai, date) in "
@@ -1057,6 +1059,11 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "left out, blend modes other than normal are drawn as normal and ping-pong or reverse tags become "
         "forward clips (the result says so). The result lists the Sprite and SpriteAnimator settings that "
         "play the sheet.\n"
+        "- .vox: a MagicaVoxel model becomes a voxel document (<name>.voxel.json): the palette (the file's, or "
+        "MagicaVoxel's default), the models placed by the scene's transforms (all 48 turns and mirrors of the "
+        "`_r` byte) in one grid, layers (hidden ones stay hidden), animation keyframes as frames and the "
+        "materials' metal, rough and emit. MagicaVoxel's Z-up becomes the engine's Y-up without mirroring; "
+        "hidden objects are left out and the result warns. Versions 150 and 200 are read.\n"
         "- .psd: the layers become an image document (<name>.image.json, one PNG per layer in "
         "<name>.layers/; names, opacity, visibility, blend modes, clipping, groups and layer masks are kept) "
         "and the PNG is baked from it; a file whose layers cannot be read imports its merged image as a PNG "
@@ -1102,7 +1109,7 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
       "type":"object","required":["source"],
       "properties":{
         "source":{"type":"string","description":"The file to import: an absolute path on this machine, or a path relative to the project folder. Not a URL: download it first."},
-        "path":{"type":"string","description":"Where it lands, under assets/ (a path ending in / is a folder). Default: assets/<name>.<ext>, or assets/models/, assets/audio/, assets/fonts/, assets/video/, assets/luts/ or assets/lights/ for those kinds. The extension is the importer's output (.png for Aseprite and PSD, .gltf for OBJ, .glb for FBX, .mpg for a video)."},
+        "path":{"type":"string","description":"Where it lands, under assets/ (a path ending in / is a folder). Default: assets/<name>.<ext>, or assets/models/, assets/audio/, assets/fonts/, assets/video/, assets/luts/ or assets/lights/ for those kinds. The extension is the importer's output (.png for Aseprite and PSD, .gltf for OBJ, .glb for FBX, .mpg for a video, .voxel.json for MagicaVoxel)."},
         "license":{"type":"string","description":"License or terms of the file, e.g. \"CC0\", \"CC-BY 4.0\", \"bought from itch.io, single project\". Recorded in assets.json."},
         "author":{"type":"string","description":"Who made it. Recorded in assets.json for the credits."},
         "sourceUrl":{"type":"string","description":"Where the file came from (a page URL). Recorded as the provenance source instead of the local path."},
@@ -1151,6 +1158,7 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
     register_reference_brief_command(registry, projectDir);
     register_bake_sheet_command(registry, projectDir);
     register_bake_directions_command(registry, projectDir);
+    register_bake_stack_command(registry, projectDir);
     register_contact_sheet_command(registry, projectDir);
     register_review_commands(registry, projectDir);
     register_preview_scene_command(registry, projectDir);

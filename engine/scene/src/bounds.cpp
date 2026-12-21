@@ -1,6 +1,7 @@
 #include "fa/scene/bounds.h"
 #include "fa/scene/bones2d.h"
 #include "fa/scene/sprite_animator.h"
+#include "fa/scene/sprite_stack.h"
 
 #include <algorithm>
 #include <cmath>
@@ -200,6 +201,26 @@ std::vector<VisualFootprint> visual_footprints(const World& W, Entity e, const V
             for (Vec2& c : box) c = sprite_shear_point(c, s->skew);
         }
         out.push_back(make("Sprite", s->space, s->layer, s->anchor, s->safeArea, box));
+    }
+
+    if (const SpriteStack* st = W.get<SpriteStack>(e)) {
+        // M107: the base slice and the top one, which sits (slices - 1) * spacing above it along the world's +Y (the renderer lifts the
+        // slices in the world, not in the entity's turned space). Local axes: the lift is taken through the inverse of the entity's own
+        // linear part, so the box is the one of both rectangles (a stack that turns is measured by the box that turns with it).
+        Vec2 tex{0, 0};
+        if (!st->texture.empty() && measure.textureSize) tex = measure.textureSize(st->texture);
+        const SpriteStackLayout lay = sprite_stack_layout(*st, int(tex.x), int(tex.y));
+        const float lift = float(lay.slices - 1) * lay.spacing;
+        Vec2 d{0.0f, lift};
+        const Mat4 wm = visual_world_matrix(W, e);
+        const float a = wm.at(0, 0), c = wm.at(0, 1), b = wm.at(1, 0), dd = wm.at(1, 1);
+        const float det = a * dd - b * c;
+        if (std::abs(det) > 1e-12f) d = {-b * lift / det, a * lift / det};
+        const float x0 = -st->pivot.x * lay.size.x, y0 = -st->pivot.y * lay.size.y, x1 = x0 + lay.size.x,
+                    y1 = y0 + lay.size.y;
+        out.push_back(make(
+            "SpriteStack", RenderSpace::World, st->layer, Vec2{0, 0}, false,
+            rect_quad(std::min(x0, x0 + d.x), std::min(y0, y0 + d.y), std::max(x1, x1 + d.x), std::max(y1, y1 + d.y))));
     }
 
     if (const Shape2D* s = W.get<Shape2D>(e); s && (includeScreenSpace || s->space == RenderSpace::World)) {

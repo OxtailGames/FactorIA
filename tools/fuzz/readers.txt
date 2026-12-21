@@ -14,6 +14,7 @@ import:.ase       aseprite
 import:.aseprite  aseprite
 import:.psd       psd
 import:.gif       gif
+import:.vox       vox
 import:.obj       obj
 import:.fbx       none      FBX2glTF or Blender converts it; the engine reads the glb they write (target gltf)
 import:.gltf      gltf
