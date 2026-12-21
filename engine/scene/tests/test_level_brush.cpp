@@ -388,3 +388,131 @@ TEST_CASE("level brush: the same document gives the same mesh twice") {
         CHECK(a.uvs[i].x == b.uvs[i].x);
     }
 }
+
+namespace {
+// A small deterministic generator (std distributions differ between standard libraries).
+struct Lcg {
+    std::uint64_t s = 12345;
+    float next(float lo, float hi) {
+        s = s * 6364136223846793005ull + 1442695040888963407ull;
+        return lo + (hi - lo) * float((s >> 40) & 0xFFFFFF) / float(0x1000000);
+    }
+};
+}  // namespace
+
+TEST_CASE("level brush: stairs are closed for every step count and non-binary sizes") {
+    for (int steps : {1, 2, 3, 5, 6, 7, 8, 10, 12, 37, 128})
+        for (Vec3 size : {Vec3{2, 3, 3}, Vec3{1.8f, 1.8f, 2.7f}, Vec3{1.1f, 4.1f, 3.3f}}) {
+            LevelDoc d = make_level_doc();
+            LevelBrush st = make_brush(LevelBrushKind::Stairs, {0, 0, 0}, size);
+            st.steps = steps;
+            d.brushes.push_back(st);
+            auto r = brush_mesh(d, 0);
+            INFO("steps ", steps, " size ", size.x, " ", size.y, " ", size.z, ": ",
+                 r.ok() ? std::string() : r.error().message);
+            REQUIRE(r.ok());
+            CHECK(model_mesh_stats(*r).closed());
+        }
+}
+
+TEST_CASE("level brush: a clip of a brush away from the origin cuts it") {
+    LevelDoc d = make_level_doc();
+    LevelBrush poly = make_brush(LevelBrushKind::Polygon, {100, 0, 0}, {0, 1, 0});
+    poly.points = {{100, 0}, {100, 2}, {101, 2}, {101, 0}};
+    poly.clips.push_back(LevelClip{{0, 1, 0}, 0.25f});
+    poly.clips.push_back(LevelClip{normalize(Vec3{1, 0.01f, 0}), 100.5f});
+    d.brushes.push_back(poly);
+    auto r = brush_mesh(d, 0);
+    REQUIRE(r.ok());
+    const ModelMeshStats s = model_mesh_stats(*r);
+    CHECK(s.closed());
+    CHECK(s.volume < 2.0 * 0.75 + 0.01);
+    CHECK(s.volume > 2.0 * 0.5 * 0.75 - 0.05);
+}
+
+TEST_CASE("level brush: many oblique clips of a cube leave a closed solid that folds") {
+    Lcg g;
+    int made = 0;
+    for (int i = 0; i < 300; ++i) {
+        LevelDoc d = make_level_doc();
+        LevelBrush b = make_brush(LevelBrushKind::Box, {0, 0, 0}, {g.next(1, 4), g.next(2, 4), g.next(1, 4)});
+        b.clips.push_back(LevelClip{normalize(Vec3{g.next(-1, 1), g.next(-1, 1), g.next(-1, 1)}), g.next(-1, 1)});
+        d.brushes.push_back(b);
+        auto r = brush_mesh(d, 0);
+        if (!r.ok()) continue;  // a plane that leaves nothing is an error, never an open solid
+        ++made;
+        CHECK(model_mesh_stats(*r).closed());
+        auto cut = level_fold({{0, LevelBrushMode::Add, *r}, {1, LevelBrushMode::Subtract, mesh_of(d, 0)}});
+        CHECK(cut.ok());
+    }
+    CHECK(made > 200);
+}
+
+TEST_CASE("level brush: concave polygons on a grid keep every cap triangle") {
+    Lcg g;
+    for (int i = 0; i < 300; ++i) {
+        LevelDoc d = make_level_doc();
+        LevelBrush poly = make_brush(LevelBrushKind::Polygon, {0, 0, 0}, {0, 1, 0});
+        // a star-shaped outline of 18 points snapped to 0.01: simple and often concave
+        for (int k = 0; k < 18; ++k) {
+            const float a = 6.2831853f * float(k) / 18.0f, r = g.next(1.0f, 3.0f);
+            poly.points.push_back(
+                {std::round(r * std::cos(a) * 100.0f) / 100.0f, std::round(r * std::sin(a) * 100.0f) / 100.0f});
+        }
+        d.brushes.push_back(poly);
+        auto r = brush_mesh(d, 0);
+        if (!r.ok()) continue;
+        CHECK(model_mesh_stats(*r).closed());
+    }
+}
+
+TEST_CASE("level brush: bent corners are a closed solid or a teaching error about corners") {
+    Lcg g;
+    int errors = 0;
+    for (int i = 0; i < 300; ++i) {
+        LevelDoc d = make_level_doc();
+        LevelBrush b = make_brush(LevelBrushKind::Box, {0, 0, 0}, {2, 2, 2});
+        for (Vec3& c : b.corners) c = {g.next(-1.2f, 1.2f), g.next(-1.2f, 1.2f), g.next(-1.2f, 1.2f)};
+        d.brushes.push_back(b);
+        auto r = brush_mesh(d, 0);
+        if (r.ok()) {
+            const ModelMeshStats s = model_mesh_stats(*r);
+            CHECK(s.closed());
+            CHECK(s.volume > 0);
+        } else {
+            ++errors;
+            CHECK(r.error().message.find("/brushes/0") != std::string::npos);
+            CHECK_FALSE(r.error().hint.empty());
+        }
+    }
+    CHECK(errors > 0);
+}
+
+TEST_CASE("level brush: numbers that are not finite are refused; an arch with the smallest doorway is closed") {
+    LevelDoc d = make_level_doc();
+    LevelBrush b = make_brush(LevelBrushKind::Box, {0, 0, 0}, {2, 2, 2});
+    b.rotation = {0, std::nanf(""), 0};
+    d.brushes.push_back(b);
+    CHECK_FALSE(brush_mesh(d, 0).ok());
+    d.brushes[0].rotation = {0, 0, 0};
+    d.brushes[0].corners[3] = {INFINITY, 0, 0};
+    CHECK_FALSE(brush_mesh(d, 0).ok());
+    LevelBrush poly = make_brush(LevelBrushKind::Polygon, {0, 0, 0}, {0, 0, 0});
+    poly.points = {{0, 0}, {0, 1}, {1, 1}, {1, 0}};
+    d.brushes[0] = poly;
+    auto flat = brush_mesh(d, 0);
+    REQUIRE_FALSE(flat.ok());
+    CHECK(flat.error().message.find("/brushes/0") != std::string::npos);
+
+    LevelBrush arch = make_brush(LevelBrushKind::Arch, {0, 0, 0}, {4, 4, 1});
+    arch.openingWidth = 0.01f;
+    arch.openingHeight = 1.0f;
+    d.brushes[0] = arch;
+    auto r = brush_mesh(d, 0);
+    REQUIRE(r.ok());
+    CHECK(model_mesh_stats(*r).closed());
+    d.brushes[0].openingHeight = d.brushes[0].openingWidth * 0.5f;  // the doorway is only its half circle
+    auto low = brush_mesh(d, 0);
+    REQUIRE(low.ok());
+    CHECK(model_mesh_stats(*low).closed());
+}

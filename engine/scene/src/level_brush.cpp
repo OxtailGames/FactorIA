@@ -67,7 +67,9 @@ std::vector<Tri> ear_clip(const std::vector<Vec3>& p, Vec3 normal) {
     for (std::size_t i = 0; i < n; ++i) idx[i] = std::uint32_t(i);
     std::vector<Tri> out;
     out.reserve(n);
-    const double eps = 1e-12;
+    const double eps = 1e-12;  // inside tests
+    // An ear must be bigger than what add_face drops (|cross| < 1e-7), or the cap would get a hole.
+    const double kMinEar = 1e-6;
     while (idx.size() > 3) {
         const std::size_t m = idx.size();
         std::size_t best = m, fallback = 0;
@@ -79,7 +81,7 @@ std::vector<Tri> ear_clip(const std::vector<Vec3>& p, Vec3 normal) {
                 fallbackCross = cr;
                 fallback = i;
             }
-            if (cr <= eps) continue;
+            if (cr <= kMinEar) continue;
             bool inside = false;
             for (std::size_t k = 0; k < m && !inside; ++k) {
                 const std::uint32_t d = idx[k];
@@ -113,7 +115,10 @@ struct Builder {
     ModelMesh mesh;
     const LevelSlotOfFace* slotOf = nullptr;
 
-    void add_face(std::string_view key, std::vector<Vec3> pts, Vec3 hint, std::uint32_t partOverride = UINT32_MAX) {
+    // `fanApex` >= 0: triangulate as a fan from that point (it must see every other point; the staircase sides, whose noses lie on one
+    // line, would otherwise give ear clipping a zero-area ear that opens the surface).
+    void add_face(std::string_view key, std::vector<Vec3> pts, Vec3 hint, std::uint32_t partOverride = UINT32_MAX,
+                  int fanApex = -1) {
         // Drop repeated points (a doorway as high as its half circle starts at the floor twice).
         std::vector<Vec3> p;
         p.reserve(pts.size());
@@ -123,12 +128,22 @@ struct Builder {
         if (p.size() < 3) return;
         Vec3 n = newell_normal(p);
         if (length_sq(n) < 1e-14f) return;
+        int apex = p.size() == pts.size() ? fanApex : -1;
         if (dot(n, hint) < 0) {
             std::reverse(p.begin(), p.end());
             n = -n;
+            if (apex >= 0) apex = int(p.size()) - 1 - apex;
         }
         const std::uint32_t part = partOverride != UINT32_MAX ? partOverride : (*slotOf)(key);
-        std::vector<Tri> tris = triangulate(p, n);
+        std::vector<Tri> tris;
+        if (apex >= 0) {
+            for (std::uint32_t k = 0; k < p.size(); ++k) {
+                const std::uint32_t a = k, b = (k + 1) % std::uint32_t(p.size());
+                if (a != std::uint32_t(apex) && b != std::uint32_t(apex)) tris.push_back({std::uint32_t(apex), a, b});
+            }
+        } else {
+            tris = triangulate(p, n);
+        }
         std::vector<Vec3> triN;
         triN.reserve(tris.size());
         std::vector<Tri> kept;
@@ -274,8 +289,11 @@ Result<void> build_stairs(Builder& b, const LevelBrush& br) {
     if (n < 1 || n > kLevelMaxSteps)
         return bad_brush(std::format("stairs with {} steps", n), std::format("`steps` is 1..{}.", kLevelMaxSteps));
     const Vec3 h = br.size * 0.5f;
-    auto zAt = [&](int i) { return h.z - br.size.z * float(i) / float(n); };         // the +Z edge of step i
-    auto topAt = [&](int i) { return -h.y + br.size.y * float(i + 1) / float(n); };  // the tread height of step i
+    // The last values are exact (not computed), so the faces that use h.y and -h.z close with the steps to the bit.
+    auto zAt = [&](int i) { return i >= n ? -h.z : h.z - br.size.z * float(i) / float(n); };  // the +Z edge of step i
+    auto topAt = [&](int i) {
+        return i + 1 >= n ? h.y : -h.y + br.size.y * float(i + 1) / float(n);
+    };                               // the tread height of step i
     std::vector<Vec3> sideR, sideL;  // the stepped profile, at +x and at -x
     auto push = [&](float z, float y) {
         sideR.push_back({h.x, y, z});
@@ -287,8 +305,9 @@ Result<void> build_stairs(Builder& b, const LevelBrush& br) {
         push(zAt(i + 1), topAt(i));
     }
     push(-h.z, -h.y);
-    b.add_face("+x", sideR, Vec3{1, 0, 0});
-    b.add_face("-x", sideL, Vec3{-1, 0, 0});
+    const int back = int(sideR.size()) - 1;  // the bottom back corner sees the whole profile
+    b.add_face("+x", sideR, Vec3{1, 0, 0}, UINT32_MAX, back);
+    b.add_face("-x", sideL, Vec3{-1, 0, 0}, UINT32_MAX, back);
     b.add_face("-y", {{-h.x, -h.y, h.z}, {h.x, -h.y, h.z}, {h.x, -h.y, -h.z}, {-h.x, -h.y, -h.z}}, Vec3{0, -1, 0});
     b.add_face("-z", {{-h.x, -h.y, -h.z}, {h.x, -h.y, -h.z}, {h.x, h.y, -h.z}, {-h.x, h.y, -h.z}}, Vec3{0, 0, -1});
     for (int i = 0; i < n; ++i) {
@@ -404,10 +423,25 @@ std::string with_pointer(const std::string& pointer, const std::string& message)
 
 Result<ModelMesh> brush_mesh_at(const LevelBrush& brush, const LevelSlotOfFace& slotOfFace,
                                 const std::string& pointer) {
-    for (float v : {brush.size.x, brush.size.y, brush.size.z, brush.position.x, brush.position.y, brush.position.z})
-        if (!std::isfinite(v))
-            return Error{with_pointer(pointer, "the brush has a size or position that is not a finite number"),
-                         "Give `position` and `size` real numbers in metres."};
+    bool finite = true;
+    for (float v : {brush.size.x, brush.size.y, brush.size.z, brush.position.x, brush.position.y, brush.position.z,
+                    brush.rotation.x, brush.rotation.y, brush.rotation.z, brush.openingWidth, brush.openingHeight})
+        finite = finite && std::isfinite(v);
+    for (const Vec2& p : brush.points) finite = finite && std::isfinite(p.x) && std::isfinite(p.y);
+    for (const Vec3& o : brush.corners)
+        finite = finite && std::isfinite(o.x) && std::isfinite(o.y) && std::isfinite(o.z);
+    for (const LevelClip& c : brush.clips)
+        finite = finite && std::isfinite(c.offset) && std::isfinite(c.normal.x) && std::isfinite(c.normal.y) &&
+                 std::isfinite(c.normal.z);
+    if (!finite)
+        return Error{
+            with_pointer(pointer,
+                         "the brush has a position, size, rotation, corner, clip, arch or polygon number that is "
+                         "not finite"),
+            "Give every number of the brush as a real number in metres or degrees."};
+    if (brush.kind == LevelBrushKind::Polygon && !(brush.size.y > 0))
+        return Error{with_pointer(pointer, "the polygon has no height: size.y is " + std::to_string(brush.size.y)),
+                     std::format("Set `size` to [0, height, 0] with a height of at least {} metres.", kLevelMinSize)};
     if (brush.kind != LevelBrushKind::Polygon && !(brush.size.x > 0 && brush.size.y > 0 && brush.size.z > 0))
         return Error{with_pointer(pointer, std::format("the brush has no volume: size is [{}, {}, {}]", brush.size.x,
                                                        brush.size.y, brush.size.z)),
@@ -434,7 +468,10 @@ Result<ModelMesh> brush_mesh_at(const LevelBrush& brush, const LevelSlotOfFace& 
     if (!brush.clips.empty()) {
         Vec3 lo, hi;
         mesh.bounds(lo, hi);
-        const float reach = length(hi - lo) + 1.0f;
+        // Every point of the brush is within `reach` of the origin, so a cutter of half-width `reach` covers it wherever it is.
+        const Vec3 farthest{std::max(std::fabs(lo.x), std::fabs(hi.x)), std::max(std::fabs(lo.y), std::fabs(hi.y)),
+                            std::max(std::fabs(lo.z), std::fabs(hi.z))};
+        const float reach = length(farthest) + 1.0f;
         for (std::size_t i = 0; i < brush.clips.size(); ++i) {
             const LevelClip& clip = brush.clips[i];
             if (!std::isfinite(clip.offset) || !(length_sq(clip.normal) > 0.5f))
@@ -456,6 +493,18 @@ Result<ModelMesh> brush_mesh_at(const LevelBrush& brush, const LevelSlotOfFace& 
                     "The half space kept by a clip is dot(normal, p) <= offset in the brush's local frame: flip the "
                     "normal or move the offset."};
         }
+    }
+    {
+        const ModelMeshStats st = model_mesh_stats(mesh);
+        if (!st.closed() || !(st.volume > 0))
+            return Error{
+                with_pointer(
+                    pointer,
+                    std::format("the brush does not make a closed solid ({} open edges, {} bad edges, volume {})",
+                                st.boundaryEdges, st.nonManifoldEdges, st.volume)),
+                "Move the `corners` back towards where the bounds put them (each face must stay in front of the "
+                "opposite "
+                "one), or change the `clips` or the polygon `points` that make a face collapse."};
     }
     mesh.transform(level_brush_matrix(brush));
     return mesh;
