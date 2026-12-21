@@ -2,6 +2,7 @@
 // brushes and the world UVs. Geometry is compared by volume and counts with tolerances, never by exact float bits.
 #include <doctest.h>
 
+#include <chrono>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -387,4 +388,163 @@ TEST_CASE("level brush: the same document gives the same mesh twice") {
         CHECK(a.positions[i].y == b.positions[i].y);
         CHECK(a.uvs[i].x == b.uvs[i].x);
     }
+}
+
+namespace {
+// A small deterministic generator (std distributions differ between standard libraries).
+struct Lcg {
+    std::uint64_t s = 12345;
+    float next(float lo, float hi) {
+        s = s * 6364136223846793005ull + 1442695040888963407ull;
+        return lo + (hi - lo) * float((s >> 40) & 0xFFFFFF) / float(0x1000000);
+    }
+};
+}  // namespace
+
+TEST_CASE("level brush: stairs are closed for every step count and non-binary sizes") {
+    for (int steps : {1, 2, 3, 5, 6, 7, 8, 10, 12, 37, 128})
+        for (Vec3 size : {Vec3{2, 3, 3}, Vec3{1.8f, 1.8f, 2.7f}, Vec3{1.1f, 4.1f, 3.3f}}) {
+            LevelDoc d = make_level_doc();
+            LevelBrush st = make_brush(LevelBrushKind::Stairs, {0, 0, 0}, size);
+            st.steps = steps;
+            d.brushes.push_back(st);
+            auto r = brush_mesh(d, 0);
+            INFO("steps ", steps, " size ", size.x, " ", size.y, " ", size.z, ": ",
+                 r.ok() ? std::string() : r.error().message);
+            REQUIRE(r.ok());
+            CHECK(model_mesh_stats(*r).closed());
+        }
+}
+
+TEST_CASE("level brush: a clip of a brush away from the origin cuts it") {
+    LevelDoc d = make_level_doc();
+    LevelBrush poly = make_brush(LevelBrushKind::Polygon, {100, 0, 0}, {0, 1, 0});
+    poly.points = {{100, 0}, {100, 2}, {101, 2}, {101, 0}};
+    poly.clips.push_back(LevelClip{{0, 1, 0}, 0.25f});
+    poly.clips.push_back(LevelClip{normalize(Vec3{1, 0.01f, 0}), 100.5f});
+    d.brushes.push_back(poly);
+    auto r = brush_mesh(d, 0);
+    REQUIRE(r.ok());
+    const ModelMeshStats s = model_mesh_stats(*r);
+    CHECK(s.closed());
+    CHECK(s.volume < 2.0 * 0.75 + 0.01);
+    CHECK(s.volume > 2.0 * 0.5 * 0.75 - 0.05);
+}
+
+TEST_CASE("level brush: many oblique clips of a cube leave a closed solid that folds") {
+    Lcg g;
+    int made = 0;
+    for (int i = 0; i < 300; ++i) {
+        LevelDoc d = make_level_doc();
+        LevelBrush b = make_brush(LevelBrushKind::Box, {0, 0, 0}, {g.next(1, 4), g.next(2, 4), g.next(1, 4)});
+        b.clips.push_back(LevelClip{normalize(Vec3{g.next(-1, 1), g.next(-1, 1), g.next(-1, 1)}), g.next(-1, 1)});
+        d.brushes.push_back(b);
+        auto r = brush_mesh(d, 0);
+        if (!r.ok()) continue;  // a plane that leaves nothing is an error, never an open solid
+        ++made;
+        CHECK(model_mesh_stats(*r).closed());
+        auto cut = level_fold({{0, LevelBrushMode::Add, *r}, {1, LevelBrushMode::Subtract, mesh_of(d, 0)}});
+        CHECK(cut.ok());
+    }
+    CHECK(made > 200);
+}
+
+TEST_CASE("level brush: concave polygons on a grid keep every cap triangle") {
+    Lcg g;
+    for (int i = 0; i < 300; ++i) {
+        LevelDoc d = make_level_doc();
+        LevelBrush poly = make_brush(LevelBrushKind::Polygon, {0, 0, 0}, {0, 1, 0});
+        // a star-shaped outline of 18 points snapped to 0.01: simple and often concave
+        for (int k = 0; k < 18; ++k) {
+            const float a = 6.2831853f * float(k) / 18.0f, r = g.next(1.0f, 3.0f);
+            poly.points.push_back(
+                {std::round(r * std::cos(a) * 100.0f) / 100.0f, std::round(r * std::sin(a) * 100.0f) / 100.0f});
+        }
+        d.brushes.push_back(poly);
+        auto r = brush_mesh(d, 0);
+        if (!r.ok()) continue;
+        CHECK(model_mesh_stats(*r).closed());
+    }
+}
+
+TEST_CASE("level brush: bent corners are a closed solid or a teaching error about corners") {
+    Lcg g;
+    int errors = 0;
+    for (int i = 0; i < 300; ++i) {
+        LevelDoc d = make_level_doc();
+        LevelBrush b = make_brush(LevelBrushKind::Box, {0, 0, 0}, {2, 2, 2});
+        for (Vec3& c : b.corners) c = {g.next(-1.2f, 1.2f), g.next(-1.2f, 1.2f), g.next(-1.2f, 1.2f)};
+        d.brushes.push_back(b);
+        auto r = brush_mesh(d, 0);
+        if (r.ok()) {
+            const ModelMeshStats s = model_mesh_stats(*r);
+            CHECK(s.closed());
+            CHECK(s.volume > 0);
+        } else {
+            ++errors;
+            CHECK(r.error().message.find("/brushes/0") != std::string::npos);
+            CHECK_FALSE(r.error().hint.empty());
+        }
+    }
+    CHECK(errors > 0);
+}
+
+TEST_CASE("level brush: numbers that are not finite are refused; an arch with the smallest doorway is closed") {
+    LevelDoc d = make_level_doc();
+    LevelBrush b = make_brush(LevelBrushKind::Box, {0, 0, 0}, {2, 2, 2});
+    b.rotation = {0, std::nanf(""), 0};
+    d.brushes.push_back(b);
+    CHECK_FALSE(brush_mesh(d, 0).ok());
+    d.brushes[0].rotation = {0, 0, 0};
+    d.brushes[0].corners[3] = {INFINITY, 0, 0};
+    CHECK_FALSE(brush_mesh(d, 0).ok());
+    LevelBrush poly = make_brush(LevelBrushKind::Polygon, {0, 0, 0}, {0, 0, 0});
+    poly.points = {{0, 0}, {0, 1}, {1, 1}, {1, 0}};
+    d.brushes[0] = poly;
+    auto flat = brush_mesh(d, 0);
+    REQUIRE_FALSE(flat.ok());
+    CHECK(flat.error().message.find("/brushes/0") != std::string::npos);
+
+    LevelBrush arch = make_brush(LevelBrushKind::Arch, {0, 0, 0}, {4, 4, 1});
+    arch.openingWidth = 0.01f;
+    arch.openingHeight = 1.0f;
+    d.brushes[0] = arch;
+    auto r = brush_mesh(d, 0);
+    REQUIRE(r.ok());
+    CHECK(model_mesh_stats(*r).closed());
+    d.brushes[0].openingHeight = d.brushes[0].openingWidth * 0.5f;  // the doorway is only its half circle
+    auto low = brush_mesh(d, 0);
+    REQUIRE(low.ok());
+    CHECK(model_mesh_stats(*low).closed());
+}
+
+TEST_CASE("level fold: separate rooms are folded apart and a later brush joins the pieces it touches") {
+    // 15 x 15 rooms, 10 m apart: a 6 m block, then a 3 m room cut out of it (alternating add and subtract).
+    LevelDoc d = make_level_doc();
+    for (int gx = 0; gx < 15; ++gx)
+        for (int gz = 0; gz < 15; ++gz) {
+            d.brushes.push_back(make_brush(LevelBrushKind::Box, {10.0f * float(gx), 0, 10.0f * float(gz)}, {6, 4, 6}));
+            d.brushes.push_back(make_brush(LevelBrushKind::Box, {10.0f * float(gx), 0, 10.0f * float(gz)}, {3, 2, 3},
+                                           LevelBrushMode::Subtract));
+        }
+    std::vector<LevelFoldItem> items;
+    for (std::size_t i = 0; i < d.brushes.size(); ++i) items.push_back({i, d.brushes[i].mode, mesh_of(d, i)});
+    const auto t0 = std::chrono::steady_clock::now();
+    auto r = level_fold(items);
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    MESSAGE("450 alternating brushes folded in ", seconds, " s");
+    REQUIRE(r.ok());
+    check_solid(*r, 225.0 * (6 * 4 * 6 - 3 * 2 * 3));
+    CHECK(seconds < 60.0);  // the work is a count of small booleans; this is a safety net far above a normal run
+
+    // A bridge between two neighbouring rooms joins them (they are cut and merged as one piece), then a cutter through both.
+    d.brushes.push_back(make_brush(LevelBrushKind::Box, {5, 0, 0}, {6, 1, 1}));
+    items.push_back({d.brushes.size() - 1, LevelBrushMode::Add, mesh_of(d, d.brushes.size() - 1)});
+    auto bridged = level_fold(items);
+    REQUIRE(bridged.ok());
+    // the bridge covers x 2..8; the rooms' walls occupy x 1..3 and 7..9, so the bridge adds x 3..7 (4 m of 1 x 1) plus what falls in the rooms' cavities (none: their cavity is y +-1, the bridge y +-0.5, x +-1.5 -> 1.5 inside)
+    const double extraVolume = model_mesh_stats(*bridged).volume - model_mesh_stats(*r).volume;
+    CHECK(extraVolume > 4.0 - 0.01);
+    CHECK(extraVolume < 6.0);
+    CHECK(model_mesh_stats(*bridged).closed());
 }

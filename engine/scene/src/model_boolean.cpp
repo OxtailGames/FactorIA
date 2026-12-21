@@ -231,7 +231,34 @@ Result<ModelMesh> model_boolean(const std::vector<ModelMesh>& operands, ModelBoo
                 mesh.indices.push_back(std::uint32_t(mesh.positions.size() - 1));
             }
         }
-        ModelMesh cleaned = drop_degenerate(dedup_vertices(mesh));
+        const ModelMesh deduped = dedup_vertices(mesh);
+        ModelMesh cleaned = drop_degenerate(deduped);
+        {
+            // A triangle with no area but three distinct corners (a vertex lying on the opposite edge) is what joins the two faces that
+            // meet at a T-junction: dropping it opens the surface. Keep those when dropping them would leave a hole.
+            auto closed = [](const ModelMesh& m) {
+                const Soup s = to_soup(m, kWeldTolerance);
+                const Edges e = build_edges(s);
+                for (std::size_t i = 0; i < e.edges.size(); ++i)
+                    if (!e.regular(i)) return false;
+                return !s.tris.empty();
+            };
+            if (!cleaned.empty() && !closed(cleaned)) {
+                ModelMesh kept = deduped;
+                kept.indices.clear();
+                kept.triParts.clear();
+                const std::vector<std::uint32_t> cluster = cluster_points(deduped.positions, kWeldTolerance);
+                for (std::size_t t = 0; t < deduped.triangle_count(); ++t) {
+                    const std::uint32_t a = deduped.indices[t * 3], b = deduped.indices[t * 3 + 1],
+                                        c = deduped.indices[t * 3 + 2];
+                    if (a == b || b == c || a == c) continue;
+                    if (cluster[a] == cluster[b] || cluster[b] == cluster[c] || cluster[a] == cluster[c]) continue;
+                    kept.indices.insert(kept.indices.end(), {a, b, c});
+                    kept.triParts.push_back(t < deduped.triParts.size() ? deduped.triParts[t] : 0);
+                }
+                if (closed(kept)) cleaned = std::move(kept);
+            }
+        }
         // solids that only touch can leave a sheet with no thickness: that is not a solid, there is nothing there
         if (!cleaned.empty()) {
             double vol = 0;
