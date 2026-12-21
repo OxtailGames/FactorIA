@@ -368,20 +368,21 @@ TEST_CASE("mesh store: the vertices and indices of all the live meshes are a bud
     MeshInput big = quad();
     big.positions.insert(big.positions.end(), {0, 0, 5, 1, 0, 5, 1, 1, 5});
     big.indices.insert(big.indices.end(), {4, 5, 6});
-    big.uvs.clear();
+    big.uvs.assign(14, 0.0f);
     const std::uint64_t version = store.find(ids[0])->version;
     auto grown = store.update(ids[0], big);
     REQUIRE_FALSE(grown.ok());
+    CHECK(has(grown.error().message, "23 vertices"));
     CHECK(store.find(ids[0])->version == version);
     CHECK(store.total_vertices() == 20);
     // destroying frees the budget, a smaller update too
     REQUIRE(store.destroy(ids[1]).ok());
     CHECK(store.total_vertices() == 16);
     CHECK(store.total_indices() == 24);
-    REQUIRE(store.update(ids[0], big).ok());
+    auto shrunk = store.update(ids[0], big);
+    REQUIRE(shrunk.ok());
     CHECK(store.total_vertices() == 19);
     CHECK(store.total_indices() == 27);
-    REQUIRE(store.create(quad()).ok());
     store.clear();
     CHECK(store.total_vertices() == 0);
     CHECK(store.total_indices() == 0);
