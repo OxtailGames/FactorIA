@@ -5,6 +5,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <string>
 
 #include "fa/core/fs.h"
@@ -13,7 +14,9 @@
 #include "fa/runtime/internal/engine_impl.h"
 #include "fa/runtime/level_geometry_system.h"
 #include "fa/scene/components.h"
+#include "fa/scene/level_bake.h"
 #include "fa/scene/level_doc.h"
+#include "fa/scene/lightmap_uv.h"
 #include "fa/scene/serialize.h"
 
 using namespace fa;
@@ -58,11 +61,27 @@ struct Sim {
         std::error_code ec;
         stdfs::remove_all(dir, ec);
     }
+    // The system tells a changed file by its size and time, and a file time is coarse (15 ms on Windows, less elsewhere): a file
+    // written again with the same size in the same tick would look unchanged. A newline appended while the stamp is the one the
+    // last write left makes every write of a test a visible change.
+    std::map<std::string, std::string> lastStamps;
+    void make_visible(const std::string& file) {
+        auto stamp = [&] {
+            return std::to_string(fs::modified_time(file)) + ":" + std::to_string(fs::file_size(file));
+        };
+        while (stamp() == lastStamps[file])
+            std::ofstream(stdfs::path(fs::path_from_utf8(file)), std::ios::binary | std::ios::app) << '\n';
+        lastStamps[file] = stamp();
+    }
     void save(const LevelDoc& d) {
         auto r = save_level_doc(path, d);
         REQUIRE_MESSAGE(r.ok(), (r.ok() ? std::string() : r.error().to_string()));
+        make_visible(path);
     }
-    void write_raw(const std::string& text) { std::ofstream(dir / "test.level.json", std::ios::binary) << text; }
+    void write_raw(const std::string& text) {
+        std::ofstream(dir / "test.level.json", std::ios::binary) << text;
+        make_visible(path);
+    }
     Entity make(const LevelDoc& d, bool occluders = false, LevelCollision collision = LevelCollision::Mesh) {
         save(d);
         owner = world.create("level", "level");
@@ -74,14 +93,48 @@ struct Sim {
         return owner;
     }
     // One fixed step's worth: the system, the bodies it asked for, the deferred destroys.
-    void settle() {
-        update_level_geometry(world, cache);
+    void settle(bool spendBudget = true) {
+        update_level_geometry(world, cache, spendBudget);
         physics.sync(world);
         world.flush();
     }
     // What an edit of the document does: the file changes and the revision with it.
     void edit(const LevelDoc& d) {
         save(d);
+        world.bump_revision(owner);
+        settle();
+    }
+    // The files a bake of `d` writes in `folder` (absolute): the manifest as level.bake writes it, and for each column a file of the
+    // size it names. The system compares sizes and never opens them, so they hold placeholder bytes.
+    void write_bake(const LevelDoc& d, const std::string& folder) {
+        LevelBakeManifest m;
+        m.document = path;
+        m.cellSize = d.cellSize;
+        m.lightmapUvVersion = kLightmapUvVersion;
+        m.docHash = level_bake_doc_hash(d);
+        auto cells = level_cells_of(d);
+        REQUIRE(cells.ok());
+        for (const LevelCell& c : *cells) {
+            LevelBakeCell bc;
+            bc.x = c.coord.x;
+            bc.z = c.coord.z;
+            bc.file = level_bake_cell_file(c.coord);
+            bc.inputHash = level_bake_cell_hash(d, c);
+            bc.bytes = 64;
+            bc.sha256 = std::string(64, '0');
+            bc.bmax = {16, 1, 16};
+            bc.vertices = 24;
+            bc.triangles = 12;
+            REQUIRE(fs::write_text(level_bake_file_path(folder, bc.file), std::string(64, 'x')).ok());
+            m.cells.push_back(bc);
+        }
+        const std::string manifestPath = level_bake_manifest_path(folder, path);
+        REQUIRE(fs::write_text(manifestPath, level_bake_manifest_to_json(m).dump(2)).ok());
+        make_visible(manifestPath);
+    }
+    std::string bake_folder() const { return (dir / "bake").generic_string(); }
+    void set_baked(const std::string& folder) {
+        world.get<LevelGeometry>(owner)->baked = folder;
         world.bump_revision(owner);
         settle();
     }
@@ -487,4 +540,150 @@ TEST_CASE("level geometry: through the engine - the level is drawn and solid, ne
     e.step(3);
     const Entity level2 = w.find_by_id("level");
     CHECK(w.children(level2).size() == 2);
+}
+
+TEST_CASE(
+    "level geometry: a fresh bake is drawn from its files, and with no collider or occluder nothing is built live") {
+    Sim s;
+    s.make(two_floors(), false, LevelCollision::None);
+    s.write_bake(two_floors(), s.bake_folder());
+    s.set_baked(s.bake_folder());
+    REQUIRE(s.state().built.size() == 2);
+    CHECK(s.state().bakeFresh);
+    CHECK(s.state().bakeWarning.empty());
+    CHECK(s.state().cellBuilds == 0);
+    CHECK(s.world.meshes().size() == 0);
+    for (const LevelGeometryCache::Cell& c : s.state().built) {
+        const MeshRenderer* mr = s.world.get<MeshRenderer>(c.entity);
+        REQUIRE(mr != nullptr);
+        CHECK(mr->mesh == level_bake_file_path(s.bake_folder(), level_bake_cell_file(c.coord)));
+        CHECK(s.world.get<Collider3D>(c.entity) == nullptr);
+        CHECK(c.triangles == 12);
+    }
+    // Back to live: the baked field emptied draws the live meshes again.
+    s.set_baked("");
+    CHECK_FALSE(s.state().bakeFresh);
+    CHECK(s.state().cellBuilds == 2);
+    for (const LevelGeometryCache::Cell& c : s.state().built) {
+        CHECK(s.world.get<MeshRenderer>(c.entity)->mesh == c.meshId);
+        CHECK(s.world.meshes().find(c.meshId) != nullptr);
+    }
+}
+
+TEST_CASE("level geometry: with a fresh bake the collider and the occluder stay live meshes of the document") {
+    Sim s;
+    s.make(two_floors(), true, LevelCollision::Mesh);
+    s.write_bake(two_floors(), s.bake_folder());
+    s.set_baked(s.bake_folder());
+    REQUIRE(s.state().built.size() == 2);
+    CHECK(s.state().bakeFresh);
+    for (const LevelGeometryCache::Cell& c : s.state().built) {
+        CHECK_FALSE(c.meshId.empty());
+        CHECK(s.world.get<MeshRenderer>(c.entity)->mesh ==
+              level_bake_file_path(s.bake_folder(), level_bake_cell_file(c.coord)));
+        const Collider3D* col = s.world.get<Collider3D>(c.entity);
+        REQUIRE(col != nullptr);
+        CHECK(col->mesh == c.meshId);
+        CHECK(s.world.meshes().find(c.meshId) != nullptr);
+        const Occluder* oc = s.world.get<Occluder>(c.occluderEntity);
+        REQUIRE(oc != nullptr);
+        CHECK(oc->mesh == c.occluderMeshId);
+    }
+    CHECK(s.ground_y(4.0f) == doctest::Approx(0.0f).epsilon(0.02));
+}
+
+TEST_CASE("level geometry: a stale or missing bake falls back to the live build with one warning, and a rebake is used "
+          "again") {
+    Sim s;
+    LevelDoc d = two_floors();
+    s.make(d, false, LevelCollision::None);
+    s.write_bake(d, s.bake_folder());
+    s.set_baked(s.bake_folder());
+    REQUIRE(s.state().bakeFresh);
+    // The document changes after the bake: stale.
+    d.brushes[2].size = {2, 5, 2};
+    s.edit(d);
+    CHECK_FALSE(s.state().bakeFresh);
+    CHECK(has(s.state().bakeWarning, "level.bake"));
+    CHECK(has(s.state().bakeWarning, "not current"));
+    const std::string warning = s.state().bakeWarning;
+    for (const LevelGeometryCache::Cell& c : s.state().built) {
+        CHECK(c.picture.empty());
+        CHECK(s.world.get<MeshRenderer>(c.entity)->mesh == c.meshId);
+    }
+    for (int i = 0; i < 3; ++i) s.settle();
+    CHECK(s.state().bakeWarning == warning);  // the same text: logged once
+    // A bake of the new document: fresh again.
+    s.write_bake(d, s.bake_folder());
+    s.world.bump_revision(s.owner);
+    s.settle();
+    CHECK(s.state().bakeFresh);
+    CHECK(s.state().bakeWarning.empty());
+    for (const LevelGeometryCache::Cell& c : s.state().built) CHECK_FALSE(c.picture.empty());
+    // A folder with no manifest.
+    s.set_baked((s.dir / "nothing").generic_string());
+    CHECK_FALSE(s.state().bakeFresh);
+    CHECK(has(s.state().bakeWarning, "cannot be used"));
+    CHECK(s.state().built.size() == 2);
+    for (const LevelGeometryCache::Cell& c : s.state().built)
+        CHECK(s.world.get<MeshRenderer>(c.entity)->mesh == c.meshId);
+}
+
+TEST_CASE(
+    "level geometry: an edit of the entity that changes nothing the level is built from does not read the file again") {
+    Sim s;
+    s.make(two_floors());
+    s.settle();
+    REQUIRE(s.state().built.size() == 2);
+    const std::uint64_t reads = fs::disk_reads();
+    for (int i = 0; i < 8; ++i) {  // a drag: the transform changes and the revision with it, every frame
+        s.world.bump_revision(s.owner);
+        s.settle();
+    }
+    CHECK(fs::disk_reads() == reads);
+    CHECK(s.state().reloads == 1);
+    // What decides the build changes: the file is read.
+    s.world.get<LevelGeometry>(s.owner)->collision = LevelCollision::None;
+    s.world.bump_revision(s.owner);
+    s.settle();
+    CHECK(fs::disk_reads() > reads);
+    CHECK(s.world.get<Collider3D>(s.cell(0, 0).entity) == nullptr);
+    // The file changes with the revision: read.
+    const std::uint64_t reads2 = fs::disk_reads();
+    LevelDoc d = two_floors();
+    d.brushes.push_back(box("floorC", {8, -0.25f, 24}, {16, 0.5f, 16}));
+    s.edit(d);
+    CHECK(fs::disk_reads() > reads2);
+    CHECK(s.state().built.size() == 3);
+}
+
+TEST_CASE("level geometry: the columns built per fixed step do not depend on how many frames are settled in between") {
+    LevelDoc d = make_level_doc();
+    for (int i = 0; i < 6; ++i) {
+        const std::string id = "floor" + std::to_string(i);
+        d.brushes.push_back(box(id.c_str(), {8.0f + 16.0f * float(i), -0.25f, 8}, {16, 0.5f, 16}));
+    }
+    auto run = [&](int extraSettles) {
+        Sim s;
+        s.cache.cellBudget = 2;
+        s.make(d);
+        s.settle();
+        REQUIRE(s.state().built.size() == 6);
+        LevelDoc e = d;
+        for (LevelBrush& b : e.brushes) b.position.y += 0.1f;
+        s.save(e);
+        s.world.bump_revision(s.owner);
+        std::vector<std::size_t> pending;
+        for (int step = 0; step < 4; ++step) {
+            for (int i = 0; i < extraSettles; ++i) s.settle(false);  // frames drawn between two steps
+            s.settle(true);                                          // the fixed step
+            pending.push_back(s.state().pendingCells());
+        }
+        return pending;
+    };
+    const std::vector<std::size_t> none = run(0), three = run(3);
+    REQUIRE(none.size() == 4);
+    CHECK(none == three);
+    CHECK(none.front() == 4);  // the first step builds the budget (2 of the 6) and no more
+    CHECK(none.back() == 0);
 }

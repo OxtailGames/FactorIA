@@ -135,6 +135,11 @@ Result<MeshData> build_mesh_data(const MeshInput& in, const MeshData* base) {
     if (!finite_all(d.uvs, bad))
         return field_error("uvs", std::format("number {} is NaN or infinite", bad),
                            "Check the arithmetic that produced it.");
+    d.uvs1 = !in.uvs1.empty() ? in.uvs1 : (base && base->uvs1.size() == n * 2 ? base->uvs1 : std::vector<float>{});
+    if (auto e = check_count("uvs1", d.uvs1, {2}, false)) return *e;
+    if (!finite_all(d.uvs1, bad))
+        return field_error("uvs1", std::format("number {} is NaN or infinite", bad),
+                           "Check the arithmetic that produced it.");
 
     const bool colKept = in.colors.empty() && base && !base->colors.empty();
     std::vector<float> colors = !in.colors.empty() ? in.colors : (base ? base->colors : std::vector<float>{});
@@ -911,6 +916,8 @@ Result<std::vector<std::uint8_t>> mesh_to_glb(const MeshData& d, const std::stri
     }
     attributes["NORMAL"] = add_accessor(add_view(d.normals.data(), d.normals.size() * 4, 34962), 0, 5126, n, "VEC3");
     attributes["TEXCOORD_0"] = add_accessor(add_view(d.uvs.data(), d.uvs.size() * 4, 34962), 0, 5126, n, "VEC2");
+    if (!d.uvs1.empty())
+        attributes["TEXCOORD_1"] = add_accessor(add_view(d.uvs1.data(), d.uvs1.size() * 4, 34962), 0, 5126, n, "VEC2");
     attributes["TANGENT"] = add_accessor(add_view(d.tangents.data(), d.tangents.size() * 4, 34962), 0, 5126, n, "VEC4");
     if (!d.colors.empty())
         attributes["COLOR_0"] = add_accessor(add_view(d.colors.data(), d.colors.size() * 4, 34962), 0, 5126, n, "VEC4");

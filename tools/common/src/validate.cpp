@@ -45,6 +45,7 @@
 #include "fa/tooling/feedback_check.h"
 #include "fa/tooling/art_check.h"
 #include "fa/tooling/icons.h"
+#include "fa/tooling/level_bake.h"
 #include "fa/tooling/publish.h"
 #include "fa/tooling/secret_scan.h"
 #include "fa/tooling/skills.h"
@@ -504,9 +505,33 @@ void check_weather_refs(Ctx& c, const std::string& file, const std::string& poin
     }
 }
 
+// A LevelGeometry that names a bake folder: the files are drawn only while they match the document, so a stale or missing bake is
+// worth saying (the level is built live meanwhile, with one warning at run time).
+void check_level_bake_ref(Ctx& c, const std::string& file, const std::string& pointer, const Json& fields) {
+    if (!fields.is_object() || !fields.contains("baked") || !fields["baked"].is_string() ||
+        !fields.contains("document") || !fields["document"].is_string())
+        return;
+    const std::string baked = fields["baked"].get<std::string>(), document = fields["document"].get<std::string>();
+    if (baked.empty() || !ends_with(to_lower(document), ".level.json") || !stdfs::exists(stdfs::path(c.dir) / document))
+        return;
+    const LevelBakeStatus status = level_bake_status(c.dir, document, baked);
+    if (status.state == LevelBakeState::Fresh || status.state == LevelBakeState::Broken)
+        return;  // a broken document is reported itself
+    const std::string state = status.state == LevelBakeState::Missing ? "missing" : "stale";
+    c.warn(file, pointer + "/baked",
+           "The bake of '" + document + "' in '" + baked + "' is " + state + ": " + status.reason +
+               ". The level is built live from the document until it is baked again, and the game logs a warning.",
+           "Bake it again with: factoria call level.bake '" +
+               (baked == level_bake_default_folder(document) ? Json::object({{"path", document}})
+                                                             : Json::object({{"path", document}, {"out", baked}}))
+                   .dump() +
+               "' (factoria export bakes the levels that were baked before).");
+}
+
 void check_component_assets(Ctx& c, const std::string& file, const std::string& pointer, const std::string& typeName,
                             const Json& fields) {
     if (typeName == "Weather") check_weather_refs(c, file, pointer, fields);
+    if (typeName == "LevelGeometry") check_level_bake_ref(c, file, pointer, fields);
     const TypeInfo* t = TypeRegistry::global().find(typeName);
     if (!t || !fields.is_object()) return;
     for (const FieldInfo& f : t->fields)

@@ -760,7 +760,8 @@ void Engine::Impl::settle_visuals(bool stepped) {
     // never reaches the model evaluator behind them.
     if (player_features().has(Feature::Mesh3D)) {
         update_spline_meshes(world, splineMeshes, cfg.editorMode && paused);
-        update_level_geometry(world, levelGeometry);  // a LevelGeometry follows an edit of its document at once
+        // A LevelGeometry follows an edit of its document at once; only the edit view (nothing steps there) builds a backlog here.
+        update_level_geometry(world, levelGeometry, cfg.editorMode && paused);
     }
     world.particles().update(world, 0.0f);
     // A revealing Text a load or a script just made is hidden from its first draw (a Text no step has touched is drawn whole), and
@@ -985,7 +986,7 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         // A SplineMesh edited since the last step: its mesh and colliders now.
         if (player_features().has(Feature::Mesh3D)) {
             update_spline_meshes(world, splineMeshes, false);
-            update_level_geometry(world, levelGeometry);
+            update_level_geometry(world, levelGeometry, true);
         }
         {
             ProfSystemScope prof(ProfSystem::Physics);
