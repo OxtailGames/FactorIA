@@ -10,7 +10,7 @@ window or another program, and the same document is the same text on every machi
 > of the faces are fixed, the brush kernel makes the meshes (`brush_mesh`, `level_fold`, `level_world_uv` of
 > `fa/scene/level_brush.h`), the columns are built (`fa/scene/level_build.h`), `LevelGeometry` draws, collides and occludes
 > them (`fa/runtime/level_geometry_system.h`, "How a level is built and kept live" below) and the `level.*` commands edit the
-> file (see "Editing a level"). **Coming in this version** (not built yet): `level.bake`, `level.texture`, `level.to_model`,
+> file (see "Editing a level"). **Coming in this version** (not built yet): `level.bake`, `level.to_model`,
 > `level.kit_fit`, `level.check` and the editor's Level tools.
 
 ## The document
@@ -46,7 +46,8 @@ inside out of what the brushes before it made.
 | `groups` | Folders of brushes, at most 256: `id`, `name`, `parent` (the id of a group listed before it), `visible`, `locked`. |
 | `brushes` | The brushes in BUILD ORDER, at most 8192. |
 | `guides` | Optional: `jumpHeight` (metres the character jumps up, default 1.2) and `reach` (metres it jumps across, default 4). The editor draws them and `level.check` uses them. |
-| `texturing`, `kit` | Reserved objects of later parts of this version (the recipe of `level.texture` and the pieces of `level.kit_fit`). They are kept exactly as they are; nothing reads them yet. |
+| `texturing` | The recipe `level.texture` keeps: `version`, `brief`, `seed`, `texelsPerMetre`, `folder`, the `plan` as it was given, a record per role (`slot`, `material`, `texture`, `metresPerTile`, `size`, `faces`, `area`), per trim kind and per decal, and the `files` it wrote. Any other writer keeps it as it is. |
+| `kit` | Reserved object of a later part of this version (the pieces of `level.kit_fit`). It is kept exactly as it is; nothing reads it yet. |
 
 Numbers are kept to 4 decimals (0.1 mm): a parse rounds every number to that, so the document you read back is the one you wrote
 and the file is the same text on every platform. A document held in memory should keep its numbers to 4 decimals as well.
@@ -213,12 +214,68 @@ along the edges of each opening: the two jambs and the lintel of a door, the two
 strips the span and opening they belong to. The sides of an opening (jamb, sill, lintel: spans with `reveal` true) get only the
 frame strips: no skirting at the foot of a jamb, no crown under a lintel, and no `corners` or `outerCorner` where the frame already runs.
 The document gets no trim brushes: a trim is derived from the brushes every time, so re-texturing a level never piles strips up in
-the file. `level.texture` turns the list into trim geometry or Decal entities on the built level.
+the file. `level.texture` records the placements it dressed in `texturing` and makes the trim slots; trim geometry or Decal entities on the built level come with the later parts.
 
 **Heights and cover.** `yMin` and `yMax` of an opening are metres above the span's `origin.y` (its lowest point), `uMin` and `uMax`
 along from `origin`: a door that starts at the floor has `yMin` 0. A floor is `ground` when nothing that faces down (a ceiling, or the
 underside of a roof steeper than the slope limit) is over its middle, so a greybox room with no ceiling brush is textured as outdoors:
 add a ceiling (or a roof) if it should count as inside.
+
+## Dressing a level (`level.texture`)
+
+`level.texture {path, brief, plan?, options?, seed?, texelsPerMetre?, dryRun?}` textures a level by surface role. It never
+reads the brief itself: the calling AI does, in two calls.
+
+1. `level.texture {"path": "levels/hall.level.json", "brief": "a damp brick cellar"}` writes nothing and returns the skeleton: the
+   roles the level has (faces, area, the slots they use now, a suggested `metresPerTile` and texture size), the slots, the texture
+   `presets` and the `presetKeys` they take (read from `assets.generate_texture`, so a preset added there shows up here), the trim
+   and decal places (`skirting`, `crown`, `outerCorner`, `openingFrame` with count and length, then wall, floor and ceiling), the
+   shape of a plan and a filled `example`.
+2. The AI writes the plan and calls again with it:
+
+```json
+{"path": "levels/hall.level.json", "brief": "a damp brick cellar", "plan": {
+  "seed": 3,
+  "roles": {
+    "wall":  {"preset": "brick", "color": "#a05030", "lowMask": {"height": 0.9, "blend": 0.3, "preset": "concrete"}},
+    "floor": {"preset": "tiles", "pattern": "hex"},
+    "ceiling": {"material": "assets/materials/ceiling.material.json"}
+  },
+  "trims": {"skirting": {"preset": "concrete", "height": 0.15}},
+  "decals": [{"name": "stain", "on": "wall", "preset": "dirt", "size": [1, 0.6]}]
+}}
+```
+
+A role entry is `{preset, color?, accent?, scale?, seed?, metresPerTile?, <any key of assets.generate_texture>}` or
+`{material: <an existing *.material.json>}`. `lowMask` puts a second texture BELOW a world height (rising damp, a stone footing),
+`heightMask` above it (moss on a roof): `height` is a world y in metres, `blend` the metres of the soft edge. The material's graph
+mixes the two textures by `position.world.y` (`math.smoothstep`, `math.lerp`), so the blend follows the world, not a face.
+
+What the build does:
+
+- One `*.material.json` per role (and per trim kind), its snippet, and the textures through `assets.generate_texture`, so
+  `assets.json` records each recipe and `assets.regenerate` paints it again. The files go to a folder next to the level's name:
+  `<level folder>/<level name>/` when the level is under `assets/`, else `assets/textures/levels/<level name>/`.
+- ONE texel density (`texelsPerMetre` of the level, else the argument, else 128): a texture is `metresPerTile * density` pixels wide,
+  clamped to 8..2048, and the slot's `metresPerTile` is the exact value the clamped size gives, so `level.roles` finds no
+  `densityIssues`.
+- The slots of the level (`wall`, `floor`, ..., `trim_skirting`) point at those materials and every face of that role uses its slot.
+  A slot of the same name is replaced; the level holds 64 at most, and a plan that would pass it is refused before any file is written.
+- The document's `texturing` keeps the brief, the plan, the density and a record per role, trim and decal. A trim or a decal is
+  a placement and a texture: the document gets no trim brushes and no decal entities (a trim slot and the count of places are
+  recorded for the parts that build them).
+- The same plan and seed write the same bytes. The level is written last, so a failure leaves files the same plan writes again and a
+  level that did not change. The result's `restore` is the `level.restore` call that puts the old document back.
+
+`dryRun: true` checks the plan and lists the files and records without writing. Limits: 7 roles, 4 trims, 8 decals, 128 files and
+64 million texels per call. Errors name the pointer into `plan` (`/plan/roles/wal`), suggest the nearest role, preset or key, and
+tell you to call without `plan` to see the shape.
+
+**Looks to choose from.** With `options: 3` (2 to 4) every role with a `preset` gets that many looks (the first is the plan as written,
+the others change the seed and the brightness of `#rrggbb` colours), written under `options/` and shown as ONE `review.sheet`
+picture. The level does not change. Show the picture, ask the person for a number and call `review.pick {sheet, n}`: the slot of that
+role in the level now uses the chosen look, its faces are assigned and `texturing.roles.<role>` says which variant it is (one pick, one
+role; make the sheet again for another role). A pick that fails changes nothing.
 
 ## Limits and errors
 

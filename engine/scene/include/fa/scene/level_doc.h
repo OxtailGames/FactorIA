@@ -91,8 +91,8 @@
 // The editor's Level panel, the pure tool maths and the undo (tools/editor level_model, level_panel, 113.2a, planned); the viewport
 //   tools (draw, drag, clip, hollow, groups; tools/editor/src/level_tool.cpp, 113.2b, planned); the character guides and "play from
 //   here" (113.2c, planned); autotest sections L1, L2, L3.
-// level.roles and the surface roles (engine/scene level_roles.h, 113.3a, planned); level.texture (tools/authoring/src/
-//   level_texture_commands.cpp, 113.3b, planned).
+// level.roles and the surface roles (engine/scene level_roles.h, 113.3a, planned); level.texture (tools/common/src/
+//   level_texture.cpp, 113.3b).
 // level.to_model (the greybox as a *.model.json; tools/common/src/level_to_model.cpp, 113.4a, planned); level.kit_fit (level_kit.h,
 //   tools/authoring/src/level_kit_commands.cpp, 113.4b, planned); level.check (level_check.h, tools/authoring/src/
 //   level_check_command.cpp, 113.4c, planned).
