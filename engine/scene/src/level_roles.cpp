@@ -537,6 +537,11 @@ Result<LevelRoles> level_analyze_roles(const LevelDoc& doc, const LevelRoleMesh&
     std::vector<std::vector<std::uint32_t>> edgesOfGroup(G);
     for (std::size_t i = 0; i < recs.size(); ++i) edgesOfGroup[std::size_t(recs[i].ga)].push_back(std::uint32_t(i));
     std::vector<bool> groupNearOpening(G, false);
+    // The part of a jamb's depth the opening's frame edges cover, along the horizontal normal of the span the opening is in (the first
+    // one that touched the group): a real jamb reaches exactly from the front frame edge to the back one, a face that goes on beyond
+    // them is a wall the jamb is flush with (a door against a corner) and is not a reveal.
+    std::vector<V> groupFrameNh(G, V{});
+    std::vector<double> groupFrameLo(G, 1e30), groupFrameHi(G, -1e30);
 
     // ---- span frames, openings and frame trims ----
     std::vector<std::vector<std::uint32_t>> groupTris(G);
@@ -689,7 +694,16 @@ Result<LevelRoles> level_analyze_roles(const LevelDoc& doc, const LevelRoleMesh&
                     tr.span = si;
                     tr.opening = opIndex;
                     out.trims.push_back(tr);
-                    for (std::uint32_t ei : runs[r].edges) groupNearOpening[std::size_t(recs[ei].gb)] = true;
+                    for (std::uint32_t ei : runs[r].edges) {
+                        const std::size_t jg = std::size_t(recs[ei].gb);
+                        groupNearOpening[jg] = true;
+                        if (len(groupFrameNh[jg]) == 0.0) groupFrameNh[jg] = nh;
+                        for (std::uint32_t v : {recs[ei].va, recs[ei].vb}) {
+                            const double c = dot(pos[v], groupFrameNh[jg]);
+                            groupFrameLo[jg] = std::min(groupFrameLo[jg], c);
+                            groupFrameHi[jg] = std::max(groupFrameHi[jg], c);
+                        }
+                    }
                 }
                 out.spans[si].openings.push_back(op);
             }
@@ -697,8 +711,17 @@ Result<LevelRoles> level_analyze_roles(const LevelDoc& doc, const LevelRoleMesh&
     }
 
     // the sides of an opening are framed by its strips: no skirting, crown or corners on them
-    for (std::size_t g = 0; g < G; ++g)
-        if (groupSpan[g] != npos && groupNearOpening[g]) out.spans[groupSpan[g]].reveal = true;
+    for (std::size_t g = 0; g < G; ++g) {
+        if (groupSpan[g] == npos || !groupNearOpening[g]) continue;
+        double lo = 1e30, hi = -1e30;
+        for (std::uint32_t t : groupTris[g])
+            for (std::uint32_t v : tris[t].v) {
+                const double c = dot(pos[v], groupFrameNh[g]);
+                lo = std::min(lo, c);
+                hi = std::max(hi, c);
+            }
+        if (lo >= groupFrameLo[g] - 2.0e-3 && hi <= groupFrameHi[g] + 2.0e-3) out.spans[groupSpan[g]].reveal = true;
+    }
 
     // ---- skirting, crown and corners from the edges between groups ----
     {

@@ -14,11 +14,26 @@
 // Nothing registers itself from a static initializer: a static library drops a file nothing refers to.
 #pragma once
 
+#include <string>
+
+#include "fa/core/json.h"
+
+namespace fa {
+struct LevelDoc;
+}
+
 namespace fa::authoring {
 
 // Registers the authoring commands as a command extension (fa::register_command_extension, name "authoring"), so that every
 // Engine initialised after this call has them. Idempotent and safe to call from several threads: a second call does nothing.
 // An Engine that was initialised before the first call does not get the commands.
 void install();
+
+// The `restore` call (a `level.restore` {command, args}) that puts the level document `path` back as it is on disk now: its
+// document when the file is in canonical form (a `patch` when `next`, the document about to be written, is known and the old one
+// has more than 64 brushes), else its raw bytes (a byte order mark included), null for a file that does not exist (restore deletes
+// the new one). Null with `out["restoreSkipped"]` set when the old text is too big to keep. The editing commands of level.* and
+// level.texture return it, so one undo works the same for all of them. Call it before the file is written.
+Json level_restore_call(const std::string& path, Json& out, const LevelDoc* next = nullptr);
 
 }  // namespace fa::authoring

@@ -52,7 +52,8 @@ namespace fa {
 // Limits (a deterministic work count, never a clock; each is far above a normal level).
 inline constexpr std::size_t kLevelCheckMaxColumns = std::size_t(1) << 20;  // columns of the grid (XZ)
 inline constexpr std::size_t kLevelCheckMaxVoxels = std::size_t(1) << 22;  // voxels of the grid, when leaks are checked
-inline constexpr std::size_t kLevelCheckMaxHits = std::size_t(24) << 20;   // crossings of columns with the surface
+inline constexpr std::size_t kLevelCheckMaxHits = std::size_t(8)
+                                                  << 20;  // crossings of columns with the surface (12 bytes each)
 inline constexpr std::size_t kLevelCheckMaxSearchOps = std::size_t(300) << 20;  // neighbour tests of the jump search
 inline constexpr std::size_t kLevelCheckMaxTriangleRefs = std::size_t(8)
                                                           << 20;  // (triangle, cell) pairs of the thickness grid

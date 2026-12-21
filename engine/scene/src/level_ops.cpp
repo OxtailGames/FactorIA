@@ -8,6 +8,7 @@
 
 #include "fa/core/det_math.h"
 #include "fa/core/strings.h"
+#include "fa/scene/level_brush.h"
 
 namespace fa {
 
@@ -336,6 +337,21 @@ Result<std::vector<std::size_t>> level_clip_brush(LevelDoc& doc, std::size_t ind
         lo = std::min(lo, v);
         hi = std::max(hi, v);
     }
+    // The cut is measured against the shape the brush really is (round brushes, stairs and arches fill less than their bounds; the clips
+    // it already has count), not its bounds: a plane that touches only the empty corners of the bounds cuts nothing and would use up
+    // one of the 8 clips. A brush the kernel cannot build keeps the bounds' measure.
+    if (auto mesh = brush_mesh(doc, index); mesh.ok() && !mesh->positions.empty()) {
+        const double base =
+            nw[0] * double(src.position.x) + nw[1] * double(src.position.y) + nw[2] * double(src.position.z);
+        double mlo = std::numeric_limits<double>::max(), mhi = std::numeric_limits<double>::lowest();
+        for (const Vec3& p : mesh->positions) {
+            const double v = nw[0] * double(p.x) + nw[1] * double(p.y) + nw[2] * double(p.z) - base;
+            mlo = std::min(mlo, v);
+            mhi = std::max(mhi, v);
+        }
+        lo = mlo;
+        hi = mhi;
+    }
     if (dl >= hi - kClipEpsilon)
         return op_error(
             "/offset",
@@ -392,12 +408,9 @@ Result<std::size_t> level_hollow_brush(LevelDoc& doc, std::size_t index, const L
     if (src.mode != LevelBrushMode::Add)
         return op_error("/id", std::format("{} is a \"subtract\" brush: it has no walls to hollow", brush_label(src)),
                         "Hollow the brush that adds the solid.");
-    if (!src.clips.empty() ||
-        std::any_of(src.corners.begin(), src.corners.end(), [](const Vec3& c) { return !(c == Vec3{}); }))
-        return op_error(
-            "/id",
-            std::format("{} has clip planes or moved corners: its inside is not an inset of it", brush_label(src)),
-            "Hollow a plain brush, or cut the inside out with a \"subtract\" brush by hand.");
+    if (std::any_of(src.corners.begin(), src.corners.end(), [](const Vec3& c) { return !(c == Vec3{}); }))
+        return op_error("/id", std::format("{} has moved corners: its inside is not an inset of it", brush_label(src)),
+                        "Hollow a plain brush, or cut the inside out with a \"subtract\" brush by hand.");
     const float t = options.thickness;
     if (!(t > 0.0f) || !std::isfinite(t) || t > kLevelMaxSize)
         return op_error("/thickness", std::format("the wall thickness {} must be a positive number of metres", t),
@@ -444,6 +457,16 @@ Result<std::size_t> level_hollow_brush(LevelDoc& doc, std::size_t index, const L
     inner.size = Vec3{float(hi[0] - lo[0]), float(hi[1] - lo[1]), float(hi[2] - lo[2])};
     // The centre of the inner solid, local -> world: position + R * flip(centre).
     DVec c{(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5};
+    // A clip plane of the brush moves in by the wall (the inset of a convex solid is its planes moved in), in the inner brush's
+    // frame, which is the brush's shifted by the centre c.
+    for (LevelClip clip : src.clips) {
+        const double nlen = std::sqrt(double(clip.normal.x) * clip.normal.x + double(clip.normal.y) * clip.normal.y +
+                                      double(clip.normal.z) * clip.normal.z);
+        clip.offset = float(double(clip.offset) -
+                            (double(clip.normal.x) * c.x + double(clip.normal.y) * c.y + double(clip.normal.z) * c.z) -
+                            double(t) * nlen);
+        inner.clips.push_back(clip);
+    }
     if (src.flip[0]) c.x = -c.x;
     if (src.flip[1]) c.y = -c.y;
     if (src.flip[2]) c.z = -c.z;
@@ -456,6 +479,14 @@ Result<std::size_t> level_hollow_brush(LevelDoc& doc, std::size_t index, const L
     inner.id = level_new_brush_id(work);
     level_round_brush(inner);
     work.brushes.insert(work.brushes.begin() + std::ptrdiff_t(index) + 1, std::move(inner));
+    if (!src.clips
+             .empty()) {  // a cut the walls would eat entirely leaves no inside: the kernel says so before the document does
+        if (auto m = brush_mesh(work, index + 1); !m.ok() || m->empty())
+            return op_error("/thickness",
+                            std::format("a wall of {} m leaves nothing inside {} once its clip planes are counted", t,
+                                        brush_label(src)),
+                            "Use a thinner wall, or move the clip planes out (level.set_brush clips).");
+    }
     if (auto c2 = commit(doc, std::move(work)); !c2) return c2.error();
     return index + 1;
 }

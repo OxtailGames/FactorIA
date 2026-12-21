@@ -375,6 +375,86 @@ TEST_CASE("level.to_model: twelve hollowed rooms stay shallow and match the leve
     CHECK(r["model"]["closed"].get<bool>());
 }
 
+TEST_CASE("level.to_model: connected hollowed rooms (one cluster) pass the nesting cap with the default bevel") {
+    LevelProject p;
+    LevelDoc level = make_level_doc();
+    for (int i = 0; i < 12; ++i) {  // rooms side by side: each outer wall meets the next room's, the holes stay apart
+        const float x = float(i) * 6.0f;
+        level.brushes.push_back(brush(("room" + std::to_string(i)).c_str(), LevelBrushKind::Box, LevelBrushMode::Add,
+                                      {x, 1.5f, 0}, {6, 3, 6}));
+        level.brushes.push_back(brush(("hole" + std::to_string(i)).c_str(), LevelBrushKind::Box,
+                                      LevelBrushMode::Subtract, {x, 2.0f, 0},
+                                      {5, 3, 5}));  // open at the top: no closed cavity
+    }
+    // A pillar added into the second hole, after its subtract: it refills the hole, so it must stay after that subtract (it floats
+    // in the hole, touching no wall, so the test is about the order and not about faces that coincide).
+    level.brushes.push_back(brush("pillar", LevelBrushKind::Box, LevelBrushMode::Add, {6, 1.5f, 0}, {1, 1.5f, 1}));
+    p.write_level("assets/levels/town.level.json", level);
+    Json a = args("assets/levels/town.level.json", "assets/models/town.model.json");
+    a["wear"] = false;  // the default bevel stays on
+    const Json r = p.ok(a);
+    CHECK(r["brushes"].get<int>() == 25);
+    const double levelVolume = fold_volume(level, level);
+    CHECK(std::abs(r["levelSolid"]["volume"].get<double>() - levelVolume) <= 1e-3 * std::abs(levelVolume));
+    CHECK(r["model"]["volumeDifference"].get<double>() < 0.05);
+    CHECK(r["model"]["closed"].get<bool>());
+    CHECK(has(r["notes"].dump(), "first union"));
+
+    // Without the bevel the model is the level's solid exactly (the bevel takes some volume off the edges): a pillar unioned before
+    // the subtract that empties its hole would be 1.5 m3 less in about 400 and show here.
+    a["bevel"] = false;
+    a["out"] = "assets/models/town_sharp.model.json";
+    const Json sharp = p.ok(a);
+    CHECK(std::abs(sharp["model"]["volume"].get<double>() - levelVolume) <= 1e-3 * std::abs(levelVolume));
+    CHECK(sharp["model"]["volumeDifference"].get<double>() < 1e-3);
+
+    // The pillar is a real part of the solid: without it the level is smaller by its volume.
+    LevelDoc without = level;
+    without.brushes.pop_back();
+    CHECK(levelVolume - fold_volume(without, without) == doctest::Approx(1.0 * 1.5 * 1.0).epsilon(0.01));
+}
+
+TEST_CASE("level.to_model: a pillar inside a hollowed room, and a box inside a box void, keep the level's solid") {
+    for (const bool bevel : {false, true}) {
+        LevelProject p;
+        LevelDoc level = make_level_doc();
+        // a closed hollow room with a pillar standing in its cavity
+        level.brushes.push_back(brush("room", LevelBrushKind::Box, LevelBrushMode::Add, {0, 2, 0}, {8, 4, 8}));
+        level.brushes.push_back(brush("hole", LevelBrushKind::Box, LevelBrushMode::Subtract, {0, 2, 0}, {7, 3, 7}));
+        level.brushes.push_back(brush("pillar", LevelBrushKind::Box, LevelBrushMode::Add, {0, 1.5f, 0}, {1, 2.5f, 1}));
+        // a second room: a solid block, a void in it, and a box floating in the void (nested shells)
+        level.brushes.push_back(brush("block", LevelBrushKind::Box, LevelBrushMode::Add, {30, 3, 0}, {10, 6, 10}));
+        level.brushes.push_back(brush("void", LevelBrushKind::Box, LevelBrushMode::Subtract, {30, 3, 0}, {6, 4, 6}));
+        level.brushes.push_back(brush("crate", LevelBrushKind::Box, LevelBrushMode::Add, {30, 3, 0}, {2, 2, 2}));
+        p.write_level("assets/levels/cavity.level.json", level);
+        Json a = args("assets/levels/cavity.level.json", "assets/models/cavity.model.json");
+        a["wear"] = false;
+        a["bevel"] = bevel;
+        const CommandResult r = p.call(a);
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        std::vector<LevelFoldItem> items;
+        for (std::size_t i = 0; i < level.brushes.size(); ++i) {
+            auto m = brush_mesh(level, i);
+            REQUIRE(m.ok());
+            items.push_back({i, level.brushes[i].mode, std::move(*m)});
+        }
+        auto folded = level_fold(items);
+        REQUIRE_MESSAGE(folded.ok(), folded.error().message);
+        const ModelMeshStats levelStats = model_mesh_stats(*folded);
+        const double levelVolume = r.result["levelSolid"]["volume"].get<double>();
+        CHECK(std::abs(levelVolume - levelStats.volume) <= 1e-3 * levelStats.volume);
+        // four shells in the solid: the room, its cavity, the block, its void... plus the pillar and the crate
+        CHECK(r.result["levelSolid"]["closed"].get<bool>());
+        CHECK(r.result["model"]["closed"].get<bool>());
+        if (!bevel) {  // the sharp model is the level's solid, the pillar and the crate included
+            CHECK(std::abs(r.result["model"]["volume"].get<double>() - levelStats.volume) <= 1e-3 * levelStats.volume);
+            CHECK(r.result["model"]["volumeDifference"].get<double>() < 1e-3);
+        } else {
+            CHECK(r.result["model"]["volumeDifference"].get<double>() < 0.05);
+        }
+    }
+}
+
 TEST_CASE("level.to_model: a deep single cluster fails early and names group") {
     LevelProject p;
     LevelDoc level = make_level_doc();
@@ -422,6 +502,35 @@ TEST_CASE("level.to_model: a file the command did not make is never replaced") {
     p.ok(a);  // a run of its own, then again: its own files are replaced
     CHECK(p.exists("assets/models/a.glb"));
     p.ok(a);
+}
+
+TEST_CASE("level.to_model: a .glb another model document baked is not replaced; a case or ./ difference in a source is "
+          "not foreign") {
+    LevelProject p;
+    LevelDoc level = make_level_doc();
+    level.brushes.push_back(brush("a", LevelBrushKind::Box, LevelBrushMode::Add, {0, 1, 0}, {2, 2, 2}));
+    p.write_level("assets/levels/a.level.json", level);
+    Json a = args("assets/levels/a.level.json", "assets/models/a.model.json");
+    a["wear"] = false;
+    a["overwrite"] = true;
+    p.ok(a);
+    // a "./" and a back slash in the sources of the document: still its own brush files
+    std::string doc = read_all(p.file("assets/models/a.model.json"));
+    for (std::size_t at = doc.find("assets/models/a.brushes/"); at != std::string::npos;
+         at = doc.find("assets/models/a.brushes/", at + 4))
+        doc.insert(at, "./");
+    write_all(p.file("assets/models/a.model.json"), doc);
+    p.ok(a);
+    // the .glb now says another document made it
+    std::string records = read_all(p.file("assets.json"));
+    const std::string mine = "\"path\": \"assets/models/a.model.json\"";
+    const std::size_t at = records.find(mine);
+    REQUIRE(at != std::string::npos);
+    records.replace(at, mine.size(), "\"path\": \"assets/models/z.model.json\"");
+    write_all(p.file("assets.json"), records);
+    const CommandResult r = p.call(a);
+    CHECK_FALSE(r.ok);
+    CHECK(has(r.error.dump(), "not baked from"));
 }
 
 TEST_CASE("level.to_model: a dry run with an existing document and no overwrite fails like the real run") {

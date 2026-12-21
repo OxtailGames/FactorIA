@@ -461,3 +461,49 @@ TEST_CASE("level roles: a floor under a steep roof is not ground; a level with n
     for (const LevelRegion& g : r.regions)
         CHECK_FALSE((g.role == LevelRole::Ceiling && g.bmin.y > 0.0f));  // nothing is a roof
 }
+
+TEST_CASE("level roles: a door against a corner leaves the perpendicular wall its skirting and corners") {
+    LevelDoc d = room_doc();
+    // 2 m wide, x 2..4: its right side is in the plane of the +x wall's inside face, so that jamb is one face with that wall
+    d.brushes.push_back(brush("door", LevelBrushKind::Box, {3, -0.25, 4.5}, {2, 2.5, 2}, LevelBrushMode::Subtract));
+    const LevelRoles r = roles_of(d);
+    const LevelSurface* side = find_surface(r, "room", "+x");
+    REQUIRE(side != nullptr);
+    REQUIRE(side->span >= 0);
+    const LevelWallSpan& sideSpan = r.spans[std::size_t(side->span)];
+    CHECK_FALSE(sideSpan.reveal);  // the big wall is not a jamb because a door ends at it
+    std::size_t skirts = 0;
+    double skirtLength = 0;
+    for (const LevelTrim& t : r.trims)
+        if (t.kind == LevelTrimKind::Skirting && t.span == std::size_t(side->span)) {
+            ++skirts;
+            skirtLength += t.length;
+        }
+    CHECK(skirts >= 1);
+    CHECK(skirtLength >= 8.0 - 1e-3);  // the 8 m of the wall, at least (the jamb's foot may be part of the same run)
+    // the other three walls are as before
+    for (const char* key : {"-x", "-z"}) {
+        const LevelSurface* w = find_surface(r, "room", key);
+        REQUIRE(w != nullptr);
+        CHECK_FALSE(r.spans[std::size_t(w->span)].reveal);
+    }
+}
+
+TEST_CASE("level roles: two doors side by side with a pier between them, and a door that starts at the floor") {
+    LevelDoc d = room_doc();
+    d.brushes.push_back(brush("doorA", LevelBrushKind::Box, {-2, -0.25, 4.5}, {2, 2.5, 2}, LevelBrushMode::Subtract));
+    d.brushes.push_back(brush("doorB", LevelBrushKind::Box, {1, -0.25, 4.5}, {2, 2.5, 2}, LevelBrushMode::Subtract));
+    const LevelRoles r = roles_of(d);
+    const LevelSurface* wall = find_surface(r, "room", "+z");
+    REQUIRE(wall != nullptr);
+    const LevelWallSpan& span = r.spans[std::size_t(wall->span)];
+    REQUIRE(span.openings.size() == 2);
+    CHECK(span.openings[0].door);  // a hole that reaches the floor is a door, not a window
+    CHECK(span.openings[1].door);
+    CHECK(count_reveals(r) >= 4);  // every jamb, including the two sides of the pier
+    // the skirting of the +z wall is three pieces: left of door A, the pier, right of door B
+    std::size_t skirts = 0;
+    for (const LevelTrim& t : r.trims)
+        if (t.kind == LevelTrimKind::Skirting && t.span == std::size_t(wall->span)) ++skirts;
+    CHECK(skirts == 3);
+}

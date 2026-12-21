@@ -139,7 +139,8 @@ TEST_CASE("level.bake: a two column level bakes to one .glb per column, a manife
     CHECK(dump.find("level.bake") != std::string::npos);
 }
 
-TEST_CASE("level.bake: every column has TEXCOORD_1 inside 0..1, a primitive per slot, and the same bytes on a rebuild") {
+TEST_CASE(
+    "level.bake: every column has TEXCOORD_1 inside 0..1, a primitive per slot, and the same bytes on a rebuild") {
     AssetsProject p;
     write_doc(p, town());
     p.ok("level.bake", args());
@@ -228,7 +229,8 @@ TEST_CASE("level.bake: dryRun builds and reports but writes nothing, not even as
     CHECK_FALSE(p.exists("assets.json"));
 }
 
-TEST_CASE("level.bake: a file no bake of this level made is not replaced without overwrite; a bad path says what to do") {
+TEST_CASE(
+    "level.bake: a file no bake of this level made is not replaced without overwrite; a bad path says what to do") {
     AssetsProject p;
     write_doc(p, town());
     write_all(p.file("assets/levels/town/cell_0_0.glb"), "not mine");
@@ -290,6 +292,67 @@ TEST_CASE("level_bake_status: never baked is missing, a changed document is stal
     CHECK(level_bake_status(p.dir, kDoc).state == LevelBakeState::Broken);
 }
 
+TEST_CASE("level_bake_status: a file swapped for another of the same size is stale (the tools compare the hash), and "
+          "level.bake writes it again") {
+    AssetsProject p;
+    write_doc(p, town());
+    p.ok("level.bake", args());
+    const std::string original = read_all(p.file("assets/levels/town/cell_0_0.glb"));
+    std::string other = original;
+    other.back() = char(other.back() ^ 0x55);  // the same size, other bytes
+    write_all(p.file("assets/levels/town/cell_0_0.glb"), other);
+    const LevelBakeStatus s = level_bake_status(p.dir, kDoc);
+    CHECK(s.state == LevelBakeState::Stale);
+    CHECK(s.stale == 1);
+    CHECK(s.reason.find("hash") != std::string::npos);
+    const Json r = p.ok("level.bake", args());
+    CHECK(r["cellsWritten"] == 1);
+    CHECK(read_all(p.file("assets/levels/town/cell_0_0.glb")) == original);
+    CHECK(level_bake_status(p.dir, kDoc).state == LevelBakeState::Fresh);
+}
+
+TEST_CASE("level.bake: a file of a lost column that cannot be deleted is a warning and keeps its assets.json entry") {
+    const bool rulesBefore = fs::windows_rules();
+    fs::set_windows_rules(true);
+    struct Restore {
+        bool on;
+        ~Restore() { fs::set_windows_rules(on); }
+    } restoreRules{rulesBefore};
+    AssetsProject p;
+    LevelDoc doc = town();
+    write_doc(p, doc);
+    p.ok("level.bake", args());
+    doc.brushes.pop_back();                      // the tower
+    doc.brushes.erase(doc.brushes.begin() + 1);  // floorB
+    write_doc(p, doc);
+    Json r;
+    {
+        fs::ReadStream open(p.file("assets/levels/town/cell_1_0.glb"), std::ios::binary);  // open elsewhere
+        REQUIRE(open);
+        r = p.ok("level.bake", args());
+    }
+    CHECK(r["removed"].empty());
+    bool warned = false;
+    for (const Json& w : r["warnings"])
+        warned = warned || w.get<std::string>().find("could not be deleted") != std::string::npos;
+    CHECK(warned);
+    CHECK(p.exists("assets/levels/town/cell_1_0.glb"));
+    CHECK(read_text(p.file("assets.json")).find("cell_1_0.glb") != std::string::npos);
+}
+
+TEST_CASE("bake_level_documents_if_needed: a level bake record outside assets/ is a warning, not an error") {
+    AssetsProject p;
+    write_doc(p, town());
+    p.ok("level.bake", args());
+    write_all(p.file("extra/town.levelbake.json"), read_all(p.file(kManifest)));
+    std::vector<std::string> warnings;
+    auto r = bake_level_documents_if_needed(p.dir, &warnings);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    REQUIRE(warnings.size() == 1);
+    CHECK(warnings[0].find("extra/town.levelbake.json") != std::string::npos);
+    CHECK(warnings[0].find("outside assets/") != std::string::npos);
+}
+
 TEST_CASE("bake_level_documents_if_needed: rebakes a stale level, leaves a fresh one and a level never baked alone") {
     AssetsProject p;
     LevelDoc doc = town();
@@ -314,7 +377,8 @@ TEST_CASE("validate: a LevelGeometry.baked that is stale or missing is a warning
     REQUIRE(create_project(p.dir, "3d-empty").ok());
     write_doc(p, town());
     const std::string scene =
-        std::string(R"({"format":"factoria.scene/1","entities":[{"id":"lvl","components":{"LevelGeometry":{"document":")") +
+        std::string(
+            R"({"format":"factoria.scene/1","entities":[{"id":"lvl","components":{"LevelGeometry":{"document":")") +
         kDoc + R"(","baked":")" + kFolder + R"("}}}]})";
     write_all(p.file("scenes/lvl.scene.json"), scene);
     const std::string ptr = "/entities/0/components/LevelGeometry/baked";
@@ -358,13 +422,14 @@ TEST_CASE("lightmap.bake takes a baked level column: its TEXCOORD_1 is the light
         "scene.spawn",
         Json::parse(R"({"id":"cell","components":{"MeshRenderer":{"mesh":"assets/levels/town/cell_0_0.glb"}}})"));
     REQUIRE_MESSAGE(spawn.ok, spawn.error.dump());
-    auto sun = e.commands().call(
-        "scene.spawn", Json::parse(R"({"id":"sun","components":{"Transform":{"rotation":[-50,30,0]},)"
-                                   R"("Light":{"type":"directional","intensity":2,"mode":"baked"}}})"));
+    auto sun = e.commands().call("scene.spawn",
+                                 Json::parse(R"({"id":"sun","components":{"Transform":{"rotation":[-50,30,0]},)"
+                                             R"("Light":{"type":"directional","intensity":2,"mode":"baked"}}})"));
     REQUIRE_MESSAGE(sun.ok, sun.error.dump());
 
     auto lm = e.commands().call(
-        "lightmap.bake", Json::parse(R"({"texelsPerMeter":1,"samples":4,"shadowSamples":2,"denoiseRadius":0,"maxPageSize":256})"));
+        "lightmap.bake",
+        Json::parse(R"({"texelsPerMeter":1,"samples":4,"shadowSamples":2,"denoiseRadius":0,"maxPageSize":256})"));
     REQUIRE_MESSAGE(lm.ok, lm.error.dump());
     auto manifest = load_lightmap_manifest(lm.result["manifest"].get<std::string>());
     REQUIRE_MESSAGE(manifest.ok(), manifest.error().message);

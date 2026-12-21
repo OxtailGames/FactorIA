@@ -124,6 +124,25 @@ TEST_CASE("level bake: the manifest round-trips and a bad one is refused at its 
     REQUIRE_FALSE(r2.ok());
     CHECK(has(r2.error().message, "/cells/1/file"));
 
+    // A hand-edited name that is not the column's own (or "") could aim level.bake's cleanup at another file of the folder.
+    for (const char* name : {"town.levelbake.json", "town.level.json", "CELL_1_0.GLB", "cell_1_0.glb.", "cell_1_0.glb ",
+                             "cell_0_0.glb", "a:b", "cell_1_0.glb:stream", ".", ""}) {
+        Json crafted = json;
+        crafted["cells"][std::size_t(1)]["file"] = name;
+        auto r = parse_level_bake_manifest(crafted, "town.levelbake.json");
+        const std::string own = level_bake_cell_file({b.manifest.cells[1].x, b.manifest.cells[1].z});
+        if (std::string(name).empty()) {
+            CHECK(r.ok());
+        } else {
+            REQUIRE_MESSAGE(!r.ok(), name);
+            CHECK(has(r.error().message, "/cells/1/file"));
+            CHECK(has(r.error().message, own.c_str()));
+        }
+    }
+    Json notAString = json;
+    notAString["cells"][std::size_t(1)]["file"] = 5;
+    CHECK_FALSE(parse_level_bake_manifest(notAString, "town.levelbake.json").ok());
+
     auto missing = load_level_bake_manifest((b.dir / "none.levelbake.json").generic_string());
     REQUIRE_FALSE(missing.ok());
     CHECK(has(missing.error().message, "none.levelbake.json"));

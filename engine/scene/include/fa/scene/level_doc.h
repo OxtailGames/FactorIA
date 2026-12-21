@@ -247,6 +247,8 @@ struct LevelDoc {
     // level.texture (113.3b), `kit` the kit pieces of level.kit_fit (113.4b); nothing in this file reads their content.
     Json texturing;
     Json kit;
+    std::string
+        schemaRef;  // the file's "$schema" (editors use it for completion), kept and written back as it was; "" = none
     friend bool operator==(const LevelDoc&, const LevelDoc&) = default;
 };
 

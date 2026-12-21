@@ -2,10 +2,12 @@
 // Every result is checked to be a valid document that survives a write and a read unchanged.
 #include <doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <vector>
 
+#include "fa/scene/level_brush.h"
 #include "fa/scene/level_doc.h"
 #include "fa/scene/level_ops.h"
 
@@ -204,6 +206,62 @@ TEST_CASE("level ops: the ninth clip plane is refused") {
     auto more = level_clip_brush(doc, 0, {0, 1, 0}, 0.0f, LevelClipKeep::Below);
     REQUIRE_FALSE(more);
     CHECK(more.error().message.find("clip planes") != std::string::npos);
+}
+
+TEST_CASE("level ops: a clip is measured against the shape of a round brush, not its bounds") {
+    LevelDoc doc = make_level_doc();
+    LevelBrush round = box("c", {0, 0, 0}, {4, 4, 4});
+    round.kind = LevelBrushKind::Cylinder;
+    round.sides = 16;
+    REQUIRE(level_add_brush(doc, round));
+    // The plane x + z = 3 cuts the corner of the 4 x 4 bounds (their far corner is at 4) but never touches the cylinder (radius 2,
+    // so it reaches 2 * sqrt(2) = 2.83 along that diagonal): the clip would cut nothing and use up one of the eight.
+    const LevelDoc before = doc;
+    auto useless = level_clip_brush(doc, 0, {1, 0, 1}, 3.0f, LevelClipKeep::Below);
+    REQUIRE_FALSE(useless);
+    CHECK(useless.error().message.find("/offset") != std::string::npos);
+    CHECK(doc == before);
+    // A plane that really cuts it works.
+    REQUIRE(level_clip_brush(doc, 0, {1, 0, 1}, 2.0f, LevelClipKeep::Below));
+    CHECK(doc.brushes[0].clips.size() == 1);
+}
+
+TEST_CASE("level ops: hollow keeps the clip planes of a box, moved in by the wall") {
+    LevelDoc doc = room_doc();
+    REQUIRE(level_clip_brush(doc, 0, {1, 0, 0}, 1.0f, LevelClipKeep::Below));  // x <= 1
+    LevelHollowOptions opt;
+    opt.thickness = 0.5f;
+    REQUIRE(level_hollow_brush(doc, 0, opt));
+    const LevelBrush& in = doc.brushes[1];
+    REQUIRE(in.clips.size() == 1);
+    CHECK(near(in.clips[0].normal.x, 1.0f));
+    CHECK(near(in.clips[0].offset, 0.5f));  // x <= 0.5: the wall is 0.5 inside the cut face
+    check_round_trip(doc);
+    auto mesh = brush_mesh(doc, 1);
+    REQUIRE(mesh.ok());
+    float hiX = -1e9f;
+    for (const Vec3& p : mesh->positions) hiX = std::max(hiX, p.x);
+    CHECK(near(hiX, 0.5f));
+    // With the +x side open the inner brush is not centred on the outer one: its plane is moved by that shift too, and still
+    // lands 0.5 inside the cut face.
+    LevelDoc openDoc = room_doc();
+    REQUIRE(level_clip_brush(openDoc, 0, {1, 0, 0}, 1.0f, LevelClipKeep::Below));
+    opt.open = {"+x"};
+    REQUIRE(level_hollow_brush(openDoc, 0, opt));
+    auto openMesh = brush_mesh(openDoc, 1);
+    REQUIRE(openMesh.ok());
+    hiX = -1e9f;
+    for (const Vec3& p : openMesh->positions) hiX = std::max(hiX, p.x);
+    CHECK(near(hiX, 0.5f));
+    // A wall that eats the whole inside of the cut brush is an error that says so, and changes nothing.
+    LevelDoc thin = room_doc();
+    REQUIRE(level_clip_brush(thin, 0, {1, 0, 0}, -1.4f,
+                             LevelClipKeep::Below));  // x <= -1.4: a 0.6 m slab left of the -2 face
+    const LevelDoc beforeThin = thin;
+    opt.open.clear();
+    opt.thickness = 0.45f;
+    CHECK_FALSE(level_hollow_brush(thin, 0, opt));
+    CHECK(thin == beforeThin);
 }
 
 TEST_CASE("level ops: hollow adds one subtract brush inside, with open sides") {

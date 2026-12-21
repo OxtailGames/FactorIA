@@ -105,6 +105,7 @@ TEST_CASE("level check: a 5 cm gap in a wall is a leak, located at the wall") {
     CHECK_FALSE(f->brushes.empty());
     CHECK_FALSE(f->hint.empty());
     CHECK(f->message.find("Leak") != std::string::npos);
+    CHECK(f->message.find("measured on the grid") != std::string::npos);
     CHECK(r.errors == 1);
     // the same room without the slot is sealed
     CHECK(count(run(small_room(), fine_leak_options()), LevelCheckKind::Leak) == 0);
@@ -354,4 +355,59 @@ TEST_CASE("level check: a doorway narrower than the body is tooTight, by its wid
     CHECK(count(r, LevelCheckKind::Unreachable) == 1);
     REQUIRE(count(r, LevelCheckKind::TooTight) >= 1);
     CHECK(first(r, LevelCheckKind::TooTight)->message.find("narrow") != std::string::npos);
+}
+
+TEST_CASE("level check: the top of a high wall is info, a ledge or a mezzanine stays a warning") {
+    LevelDoc d = make_level_doc();
+    d.brushes.push_back(box("floor", {0, -0.2f, 0}, {14, 0.4f, 8}));
+    d.brushes.push_back(box("wall", {3, 2, 0}, {1.5f, 4, 8}));  // top at y = 4, more than a step and a jump up
+    LevelCheckOptions o = only(false, false, true);
+    o.start = Vec3{-4, 0, 0};
+    const LevelCheckReport r = run(d, o);
+    // the floor behind the wall is a warning; the top of the wall is info
+    REQUIRE(count(r, LevelCheckKind::Unreachable) == 2);
+    const LevelFinding* top = nullptr;
+    for (const LevelFinding& f : r.findings)
+        if (f.kind == LevelCheckKind::Unreachable) {
+            if (f.position.y > 3.0f)
+                top = &f;
+            else
+                CHECK(f.severity == "warning");
+        }
+    REQUIRE(top);
+    CHECK(top->severity == "info");
+    CHECK(top->message.find("roof or a wall") != std::string::npos);
+    CHECK(top->position.y == doctest::Approx(4.0f).epsilon(0.05));
+
+    // a platform inside a room has a ceiling over it: still a warning
+    LevelDoc room = make_level_doc();
+    room.brushes.push_back(box("floor", {0, -0.2f, 0}, {14, 0.4f, 10}));
+    room.brushes.push_back(box("ceiling", {0, 6.2f, 0}, {14, 0.4f, 10}));
+    room.brushes.push_back(box("wallW", {-6.5f, 3, 0}, {1, 6, 10}));
+    room.brushes.push_back(box("wallE", {6.5f, 3, 0}, {1, 6, 10}));
+    room.brushes.push_back(box("wallN", {0, 3, -4.5f}, {12, 6, 1}));
+    room.brushes.push_back(box("wallS", {0, 3, 4.5f}, {12, 6, 1}));
+    room.brushes.push_back(box("mezzanine", {3, 3.0f, 0}, {3, 0.4f, 6}));
+    LevelCheckOptions ro = only(false, false, true);
+    ro.start = Vec3{-4, 0.1f, 0};
+    const LevelCheckReport rr = run(room, ro);
+    int onMezzanine = 0;
+    for (const LevelFinding& g : rr.findings)
+        if (g.kind == LevelCheckKind::Unreachable && g.position.y > 2.5f && g.position.y < 4.5f) {
+            CHECK(g.severity == "warning");
+            ++onMezzanine;
+        }
+    CHECK(onMezzanine == 1);
+}
+
+TEST_CASE("level check: a voxelSize of 0.01 is accepted, and a leak says its width is measured on the grid") {
+    LevelDoc d = make_level_doc();
+    d.brushes.push_back(box("floor", {0, -0.1f, 0}, {1, 0.2f, 1}));
+    LevelCheckOptions o = only(false, true, false);
+    o.voxelSize = 0.01f;  // the float 0.01f is a hair under the double 0.01
+    CHECK(level_check(d, o).ok());
+    o.voxelSize = 0.009f;
+    auto bad = level_check(d, o);
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().message.find("voxelSize") != std::string::npos);
 }
