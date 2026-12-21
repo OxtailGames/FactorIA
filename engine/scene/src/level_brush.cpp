@@ -10,6 +10,7 @@
 
 #include "fa/core/det_math.h"
 #include "fa/scene/model_modifiers.h"
+#include "model_mesh_ops.h"
 
 namespace fa {
 
@@ -67,7 +68,9 @@ std::vector<Tri> ear_clip(const std::vector<Vec3>& p, Vec3 normal) {
     for (std::size_t i = 0; i < n; ++i) idx[i] = std::uint32_t(i);
     std::vector<Tri> out;
     out.reserve(n);
-    const double eps = 1e-12;
+    const double eps = 1e-12;  // inside tests
+    // An ear must be bigger than what add_face drops (|cross| < 1e-7), or the cap would get a hole.
+    const double kMinEar = 1e-6;
     while (idx.size() > 3) {
         const std::size_t m = idx.size();
         std::size_t best = m, fallback = 0;
@@ -79,7 +82,7 @@ std::vector<Tri> ear_clip(const std::vector<Vec3>& p, Vec3 normal) {
                 fallbackCross = cr;
                 fallback = i;
             }
-            if (cr <= eps) continue;
+            if (cr <= kMinEar) continue;
             bool inside = false;
             for (std::size_t k = 0; k < m && !inside; ++k) {
                 const std::uint32_t d = idx[k];
@@ -113,7 +116,10 @@ struct Builder {
     ModelMesh mesh;
     const LevelSlotOfFace* slotOf = nullptr;
 
-    void add_face(std::string_view key, std::vector<Vec3> pts, Vec3 hint, std::uint32_t partOverride = UINT32_MAX) {
+    // `fanApex` >= 0: triangulate as a fan from that point (it must see every other point; the staircase sides, whose noses lie on one
+    // line, would otherwise give ear clipping a zero-area ear that opens the surface).
+    void add_face(std::string_view key, std::vector<Vec3> pts, Vec3 hint, std::uint32_t partOverride = UINT32_MAX,
+                  int fanApex = -1) {
         // Drop repeated points (a doorway as high as its half circle starts at the floor twice).
         std::vector<Vec3> p;
         p.reserve(pts.size());
@@ -123,12 +129,22 @@ struct Builder {
         if (p.size() < 3) return;
         Vec3 n = newell_normal(p);
         if (length_sq(n) < 1e-14f) return;
+        int apex = p.size() == pts.size() ? fanApex : -1;
         if (dot(n, hint) < 0) {
             std::reverse(p.begin(), p.end());
             n = -n;
+            if (apex >= 0) apex = int(p.size()) - 1 - apex;
         }
         const std::uint32_t part = partOverride != UINT32_MAX ? partOverride : (*slotOf)(key);
-        std::vector<Tri> tris = triangulate(p, n);
+        std::vector<Tri> tris;
+        if (apex >= 0) {
+            for (std::uint32_t k = 0; k < p.size(); ++k) {
+                const std::uint32_t a = k, b = (k + 1) % std::uint32_t(p.size());
+                if (a != std::uint32_t(apex) && b != std::uint32_t(apex)) tris.push_back({std::uint32_t(apex), a, b});
+            }
+        } else {
+            tris = triangulate(p, n);
+        }
         std::vector<Vec3> triN;
         triN.reserve(tris.size());
         std::vector<Tri> kept;
@@ -274,8 +290,11 @@ Result<void> build_stairs(Builder& b, const LevelBrush& br) {
     if (n < 1 || n > kLevelMaxSteps)
         return bad_brush(std::format("stairs with {} steps", n), std::format("`steps` is 1..{}.", kLevelMaxSteps));
     const Vec3 h = br.size * 0.5f;
-    auto zAt = [&](int i) { return h.z - br.size.z * float(i) / float(n); };         // the +Z edge of step i
-    auto topAt = [&](int i) { return -h.y + br.size.y * float(i + 1) / float(n); };  // the tread height of step i
+    // The last values are exact (not computed), so the faces that use h.y and -h.z close with the steps to the bit.
+    auto zAt = [&](int i) { return i >= n ? -h.z : h.z - br.size.z * float(i) / float(n); };  // the +Z edge of step i
+    auto topAt = [&](int i) {
+        return i + 1 >= n ? h.y : -h.y + br.size.y * float(i + 1) / float(n);
+    };  // the tread height of step i
     std::vector<Vec3> sideR, sideL;  // the stepped profile, at +x and at -x
     auto push = [&](float z, float y) {
         sideR.push_back({h.x, y, z});
@@ -287,8 +306,9 @@ Result<void> build_stairs(Builder& b, const LevelBrush& br) {
         push(zAt(i + 1), topAt(i));
     }
     push(-h.z, -h.y);
-    b.add_face("+x", sideR, Vec3{1, 0, 0});
-    b.add_face("-x", sideL, Vec3{-1, 0, 0});
+    const int back = int(sideR.size()) - 1;  // the bottom back corner sees the whole profile
+    b.add_face("+x", sideR, Vec3{1, 0, 0}, UINT32_MAX, back);
+    b.add_face("-x", sideL, Vec3{-1, 0, 0}, UINT32_MAX, back);
     b.add_face("-y", {{-h.x, -h.y, h.z}, {h.x, -h.y, h.z}, {h.x, -h.y, -h.z}, {-h.x, -h.y, -h.z}}, Vec3{0, -1, 0});
     b.add_face("-z", {{-h.x, -h.y, -h.z}, {h.x, -h.y, -h.z}, {h.x, h.y, -h.z}, {-h.x, h.y, -h.z}}, Vec3{0, 0, -1});
     for (int i = 0; i < n; ++i) {
@@ -404,10 +424,25 @@ std::string with_pointer(const std::string& pointer, const std::string& message)
 
 Result<ModelMesh> brush_mesh_at(const LevelBrush& brush, const LevelSlotOfFace& slotOfFace,
                                 const std::string& pointer) {
-    for (float v : {brush.size.x, brush.size.y, brush.size.z, brush.position.x, brush.position.y, brush.position.z})
-        if (!std::isfinite(v))
-            return Error{with_pointer(pointer, "the brush has a size or position that is not a finite number"),
-                         "Give `position` and `size` real numbers in metres."};
+    bool finite = true;
+    for (float v : {brush.size.x, brush.size.y, brush.size.z, brush.position.x, brush.position.y, brush.position.z,
+                    brush.rotation.x, brush.rotation.y, brush.rotation.z, brush.openingWidth, brush.openingHeight})
+        finite = finite && std::isfinite(v);
+    for (const Vec2& p : brush.points) finite = finite && std::isfinite(p.x) && std::isfinite(p.y);
+    for (const Vec3& o : brush.corners)
+        finite = finite && std::isfinite(o.x) && std::isfinite(o.y) && std::isfinite(o.z);
+    for (const LevelClip& c : brush.clips)
+        finite = finite && std::isfinite(c.offset) && std::isfinite(c.normal.x) && std::isfinite(c.normal.y) &&
+                 std::isfinite(c.normal.z);
+    if (!finite)
+        return Error{
+            with_pointer(pointer,
+                         "the brush has a position, size, rotation, corner, clip, arch or polygon number that is "
+                         "not finite"),
+            "Give every number of the brush as a real number in metres or degrees."};
+    if (brush.kind == LevelBrushKind::Polygon && !(brush.size.y > 0))
+        return Error{with_pointer(pointer, "the polygon has no height: size.y is " + std::to_string(brush.size.y)),
+                     std::format("Set `size` to [0, height, 0] with a height of at least {} metres.", kLevelMinSize)};
     if (brush.kind != LevelBrushKind::Polygon && !(brush.size.x > 0 && brush.size.y > 0 && brush.size.z > 0))
         return Error{with_pointer(pointer, std::format("the brush has no volume: size is [{}, {}, {}]", brush.size.x,
                                                        brush.size.y, brush.size.z)),
@@ -434,7 +469,10 @@ Result<ModelMesh> brush_mesh_at(const LevelBrush& brush, const LevelSlotOfFace& 
     if (!brush.clips.empty()) {
         Vec3 lo, hi;
         mesh.bounds(lo, hi);
-        const float reach = length(hi - lo) + 1.0f;
+        // Every point of the brush is within `reach` of the origin, so a cutter of half-width `reach` covers it wherever it is.
+        const Vec3 farthest{std::max(std::fabs(lo.x), std::fabs(hi.x)), std::max(std::fabs(lo.y), std::fabs(hi.y)),
+                            std::max(std::fabs(lo.z), std::fabs(hi.z))};
+        const float reach = length(farthest) + 1.0f;
         for (std::size_t i = 0; i < brush.clips.size(); ++i) {
             const LevelClip& clip = brush.clips[i];
             if (!std::isfinite(clip.offset) || !(length_sq(clip.normal) > 0.5f))
@@ -456,6 +494,18 @@ Result<ModelMesh> brush_mesh_at(const LevelBrush& brush, const LevelSlotOfFace& 
                     "The half space kept by a clip is dot(normal, p) <= offset in the brush's local frame: flip the "
                     "normal or move the offset."};
         }
+    }
+    {
+        const ModelMeshStats st = model_mesh_stats(mesh);
+        if (!st.closed() || !(st.volume > 0))
+            return Error{
+                with_pointer(
+                    pointer,
+                    std::format("the brush does not make a closed solid ({} open edges, {} bad edges, volume {})",
+                                st.boundaryEdges, st.nonManifoldEdges, st.volume)),
+                "Move the `corners` back towards where the bounds put them (each face must stay in front of the "
+                "opposite "
+                "one), or change the `clips` or the polygon `points` that make a face collapse."};
     }
     mesh.transform(level_brush_matrix(brush));
     return mesh;
@@ -482,50 +532,200 @@ Result<ModelMesh> brush_mesh(const LevelDoc& doc, std::size_t brushIndex) {
     return brush_mesh_at(brush, level_slot_function(doc, brush), pointer);
 }
 
+namespace {
+
+// One connected piece of the folded solid, with its bounds: a run of brushes only meets the pieces its bounds overlap, so the booleans
+// work on a few small solids instead of the whole level (a level of many separate rooms folds in time proportional to the rooms).
+struct FoldIsland {
+    ModelMesh mesh;
+    Vec3 lo{0, 0, 0}, hi{0, 0, 0};
+};
+
+constexpr float kFoldMargin = 1.0e-3f;  // metres: bounds this close count as touching (faces that meet must be merged)
+
+FoldIsland make_island(ModelMesh&& mesh) {
+    FoldIsland island;
+    mesh.bounds(island.lo, island.hi);
+    island.mesh = std::move(mesh);
+    return island;
+}
+
+bool bounds_touch(const FoldIsland& a, const FoldIsland& b) {
+    return a.lo.x <= b.hi.x + kFoldMargin && b.lo.x <= a.hi.x + kFoldMargin && a.lo.y <= b.hi.y + kFoldMargin &&
+           b.lo.y <= a.hi.y + kFoldMargin && a.lo.z <= b.hi.z + kFoldMargin && b.lo.z <= a.hi.z + kFoldMargin;
+}
+
+// Splits a mesh into the pieces that share no (welded) vertex, in the order of their first triangle.
+void split_islands(ModelMesh&& mesh, std::vector<FoldIsland>& out) {
+    if (mesh.empty()) return;
+    std::vector<std::uint32_t> welded;
+    const mm::Soup soup = mm::to_soup(mesh, mm::kWeldTolerance, &welded);
+    std::vector<std::uint32_t> parent(soup.pos.size());
+    for (std::size_t k = 0; k < parent.size(); ++k) parent[k] = std::uint32_t(k);
+    auto find = [&](std::uint32_t x) {
+        while (parent[x] != x) x = parent[x] = parent[parent[x]];
+        return x;
+    };
+    const std::size_t tris = mesh.triangle_count();
+    for (std::size_t t = 0; t < tris; ++t) {
+        const std::uint32_t a = find(welded[mesh.indices[t * 3]]);
+        for (int k = 1; k < 3; ++k) {
+            const std::uint32_t b = find(welded[mesh.indices[t * 3 + std::size_t(k)]]);
+            if (a != b) parent[std::max(a, b)] = std::min(a, b);
+        }
+    }
+    std::map<std::uint32_t, std::size_t> slot;  // root -> index into pieces
+    std::vector<ModelMesh> pieces;
+    std::vector<std::vector<std::uint32_t>> remap;
+    for (std::size_t t = 0; t < tris; ++t) {
+        const std::uint32_t root = find(welded[mesh.indices[t * 3]]);
+        auto it = slot.find(root);
+        if (it == slot.end()) {
+            it = slot.emplace(root, pieces.size()).first;
+            pieces.emplace_back();
+            remap.emplace_back(mesh.positions.size(), UINT32_MAX);
+        }
+        ModelMesh& piece = pieces[it->second];
+        std::vector<std::uint32_t>& map = remap[it->second];
+        for (int k = 0; k < 3; ++k) {
+            const std::uint32_t v = mesh.indices[t * 3 + std::size_t(k)];
+            if (map[v] == UINT32_MAX) {
+                map[v] = std::uint32_t(piece.positions.size());
+                piece.positions.push_back(mesh.positions[v]);
+                if (v < mesh.normals.size()) piece.normals.push_back(mesh.normals[v]);
+                if (v < mesh.uvs.size()) piece.uvs.push_back(mesh.uvs[v]);
+                if (v < mesh.colors.size()) piece.colors.push_back(mesh.colors[v]);
+                if (v < mesh.windData.size()) piece.windData.push_back(mesh.windData[v]);
+            }
+            piece.indices.push_back(map[v]);
+        }
+        piece.triParts.push_back(t < mesh.triParts.size() ? mesh.triParts[t] : 0);
+    }
+    for (ModelMesh& piece : pieces) out.push_back(make_island(std::move(piece)));
+}
+
+Error fold_error(const std::string& where, const std::string& what, const Error& e) {
+    return Error{where + ": " + what + e.message, e.hint};
+}
+
+}  // namespace
+
 Result<ModelMesh> level_fold(const std::vector<LevelFoldItem>& items) {
-    ModelMesh solid;
+    std::vector<FoldIsland> islands;
+    auto names_of = [&](const std::vector<std::size_t>& members) {
+        const std::size_t lo = members.front(), hi = members.back();
+        return run_name(items, lo, hi + 1);
+    };
+    auto cap_check = [&](std::size_t triangles, const std::string& where) -> Result<void> {
+        if (triangles <= kModelMaxBooleanTriangles) return {};
+        return Error{
+            std::format("{}: the solids it meets have {} triangles together, more than the {} one boolean accepts",
+                        where, triangles, kModelMaxBooleanTriangles),
+            "Split the level in several documents (one LevelGeometry entity each), or lower `sides`, `segments` and "
+            "`steps` "
+            "of the round brushes and stairs."};
+    };
     std::size_t i = 0;
     while (i < items.size()) {
         std::size_t j = i;
         while (j < items.size() && items[j].mode == items[i].mode) ++j;
         const bool add = items[i].mode == LevelBrushMode::Add;
-        if (!add && solid.empty()) {
+        if (!add && islands.empty()) {
             i = j;  // nothing to cut yet
             continue;
         }
-        std::size_t triangles = solid.triangle_count();
-        for (std::size_t k = i; k < j; ++k) triangles += items[k].mesh.triangle_count();
-        if (triangles > kModelMaxBooleanTriangles)
-            return Error{
-                std::format(
-                    "{}: the level so far and these brushes have {} triangles together, more than the {} one boolean "
-                    "accepts",
-                    run_name(items, i, j), triangles, kModelMaxBooleanTriangles),
-                "Split the level in several documents (one LevelGeometry entity each), or lower `sides`, `segments` "
-                "and "
-                "`steps` of the round brushes and stairs."};
-        std::vector<ModelMesh> ops;
-        std::vector<std::string> names;
-        if (!solid.empty()) {
-            ops.push_back(std::move(solid));
-            names.push_back("the brushes before " + run_name(items, i, j));
-        }
+        std::vector<FoldIsland> run;  // the bounds of the brushes of the run (meshes stay in `items`)
         for (std::size_t k = i; k < j; ++k) {
-            ops.push_back(items[k].mesh);
-            names.push_back("/brushes/" + std::to_string(items[k].brushIndex));
+            FoldIsland b;
+            items[k].mesh.bounds(b.lo, b.hi);
+            run.push_back(std::move(b));
         }
-        if (ops.size() == 1) {
-            solid = std::move(ops[0]);
+        std::vector<FoldIsland> next;
+        if (add) {
+            // Clusters of pieces and brushes whose bounds chain together: one union each; the rest is kept as it is.
+            const std::size_t nIsl = islands.size(), n = nIsl + run.size();
+            std::vector<std::size_t> parent(n);
+            for (std::size_t k = 0; k < n; ++k) parent[k] = k;
+            auto find = [&](std::size_t x) {
+                while (parent[x] != x) x = parent[x] = parent[parent[x]];
+                return x;
+            };
+            auto unite = [&](std::size_t a, std::size_t b) {
+                a = find(a);
+                b = find(b);
+                if (a != b) parent[std::max(a, b)] = std::min(a, b);
+            };
+            for (std::size_t r = 0; r < run.size(); ++r) {
+                for (std::size_t k = 0; k < nIsl; ++k)
+                    if (bounds_touch(run[r], islands[k])) unite(nIsl + r, k);
+                for (std::size_t q = 0; q < r; ++q)
+                    if (bounds_touch(run[r], run[q])) unite(nIsl + r, nIsl + q);
+            }
+            std::map<std::size_t, std::vector<std::size_t>> clusters;  // root -> members, in order
+            for (std::size_t k = 0; k < n; ++k) clusters[find(k)].push_back(k);
+            for (auto& [root, members] : clusters) {
+                if (members.size() == 1) {
+                    if (members[0] < nIsl)
+                        next.push_back(std::move(islands[members[0]]));
+                    else
+                        next.push_back(make_island(ModelMesh(items[i + members[0] - nIsl].mesh)));
+                    continue;
+                }
+                std::vector<ModelMesh> ops;
+                std::vector<std::string> names;
+                std::vector<std::size_t> brushes;
+                std::size_t triangles = 0;
+                for (std::size_t m : members) {
+                    if (m < nIsl) {
+                        triangles += islands[m].mesh.triangle_count();
+                        ops.push_back(std::move(islands[m].mesh));
+                        names.push_back("the brushes before");
+                    } else {
+                        const LevelFoldItem& it = items[i + m - nIsl];
+                        triangles += it.mesh.triangle_count();
+                        ops.push_back(it.mesh);
+                        names.push_back("/brushes/" + std::to_string(it.brushIndex));
+                        brushes.push_back(i + m - nIsl);
+                    }
+                }
+                const std::string where = brushes.empty() ? run_name(items, i, j) : names_of(brushes);
+                if (auto ok = cap_check(triangles, where); !ok) return ok.error();
+                auto r = model_boolean(ops, ModelBooleanMode::Union, names);
+                if (!r) return fold_error(where, "the union failed: ", r.error());
+                split_islands(std::move(*r), next);
+            }
         } else {
-            auto r = model_boolean(ops, add ? ModelBooleanMode::Union : ModelBooleanMode::Difference, names);
-            if (!r)
-                return Error{run_name(items, i, j) + ": the " + (add ? "union" : "cut") +
-                                 " failed: " + r.error().message,
-                             r.error().hint};
-            solid = std::move(*r);
+            // Each piece is cut by the brushes whose bounds touch it; the pieces nothing touches pass through.
+            for (FoldIsland& isl : islands) {
+                std::vector<std::size_t> cutters;
+                for (std::size_t r = 0; r < run.size(); ++r)
+                    if (bounds_touch(isl, run[r])) cutters.push_back(i + r);
+                if (cutters.empty()) {
+                    next.push_back(std::move(isl));
+                    continue;
+                }
+                std::size_t triangles = isl.mesh.triangle_count();
+                std::vector<ModelMesh> ops;
+                std::vector<std::string> names;
+                ops.push_back(std::move(isl.mesh));
+                names.push_back("the brushes before");
+                for (std::size_t c : cutters) {
+                    triangles += items[c].mesh.triangle_count();
+                    ops.push_back(items[c].mesh);
+                    names.push_back("/brushes/" + std::to_string(items[c].brushIndex));
+                }
+                const std::string where = names_of(cutters);
+                if (auto ok = cap_check(triangles, where); !ok) return ok.error();
+                auto r = model_boolean(ops, ModelBooleanMode::Difference, names);
+                if (!r) return fold_error(where, "the cut failed: ", r.error());
+                split_islands(std::move(*r), next);
+            }
         }
+        islands = std::move(next);
         i = j;
     }
+    ModelMesh solid;
+    for (const FoldIsland& isl : islands) solid.append(isl.mesh);
     return solid;
 }
 
