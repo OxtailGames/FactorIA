@@ -585,12 +585,12 @@ double shell_winding(const ModelMesh& m, Vec3 q) {
             len[k] = std::sqrt(v[k][0] * v[k][0] + v[k][1] * v[k][1] + v[k][2] * v[k][2]);
         }
         auto dot3 = [](const double* a, const double* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
-        const double det = v[0][0] * (v[1][1] * v[2][2] - v[1][2] * v[2][1]) -
+        const double triple = v[0][0] * (v[1][1] * v[2][2] - v[1][2] * v[2][1]) -
                            v[0][1] * (v[1][0] * v[2][2] - v[1][2] * v[2][0]) +
                            v[0][2] * (v[1][0] * v[2][1] - v[1][1] * v[2][0]);
         const double den = len[0] * len[1] * len[2] + dot3(v[0], v[1]) * len[2] + dot3(v[1], v[2]) * len[0] +
                            dot3(v[2], v[0]) * len[1];
-        sum += 2.0 * std::atan2(det, den);
+        sum += 2.0 * det::f64::atan2(triple, den);
     }
     return sum / (4.0 * kPi);
 }
