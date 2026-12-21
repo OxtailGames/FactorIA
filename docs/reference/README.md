@@ -44,6 +44,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [Decal](components/3d.md#decal): A texture projected onto the 3D meshes that stand inside the box of this entity: bullet holes, blood, graffiti, dirt, road markings, the cracks of a wall. _Since 0.33.0._
 - [Foliage](components/3d.md#foliage): Thousands of copies of a few meshes (grass, flowers, rocks) drawn with GPU instancing from a data file of positions, rotations, scales and mesh indices, with wind, a fade-out and LODs. _Since 0.35.0._
 - [IK3D](components/3d.md#ik3d): 3D inverse kinematics on the skinned model of the Animator on the same entity (docs/ANIMATION.md, "3D IK"). _Since 0.16.0._
+- [LevelGeometry](components/3d.md#levelgeometry): A level made of brushes (a greybox: boxes, wedges, cylinders, stairs, arches and extruded polygons that add solid or cut it away) drawn in 3D. _Not released yet._
 - [Light](components/3d.md#light): A light source for 3D meshes.
 - [LightProbeGroup](components/3d.md#lightprobegroup): Light probes for moving objects: a grid of points that lightmap.bake fills with the light around them (spherical harmonics, as the direct light of the baked lights, the sky and their bounces). _Since 0.33.0._
 - [LodGroup](components/3d.md#lodgroup): The levels of detail of a model made of several meshes, and the far-away stand-in of a whole area. _Since 0.35.0._
@@ -262,7 +263,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`assets.generate_music`](commands/assets.md#assetsgenerate_music-modifies-state): Generate a music track with the music asset provider and record where it came from. _Since 0.1.6._
 - [`assets.generate_sound`](commands/assets.md#assetsgenerate_sound-modifies-state): Generate a sound effect with the sound asset provider and record where it came from. _Since 0.1.6._
 - [`assets.generate_sprite_sheet`](commands/assets.md#assetsgenerate_sprite_sheet-modifies-state): Generate a sprite sheet (a grid of animation frames) and record its layout for SpriteAnimator. _Since 0.1.6._
-- [`assets.generate_texture`](commands/assets.md#assetsgenerate_texture-modifies-state): Make a material texture (paper, parchment, wood, planks, leather, fabric, stone, bark, leaf, grass, moss, pebbles, strata, noise, gradient, vignette) offline: a seeded PNG, no provider and no key. _Since 0.4.0._
+- [`assets.generate_texture`](commands/assets.md#assetsgenerate_texture-modifies-state): Make a material texture (paper, parchment, wood, planks, leather, fabric, stone, brick, tiles, cobble, concrete, plaster, metal, dirt, bark, leaf, grass, moss, pebbles, strata, noise, gradient, vignette) offline: a seeded PNG, no provider and no key. _Since 0.4.0._
 - [`assets.generate_voice`](commands/assets.md#assetsgenerate_voice-modifies-state): Generate spoken audio from text with the voice asset provider and record where it came from. _Since 0.1.6._
 - [`assets.import`](commands/assets.md#assetsimport-modifies-state): Bring a file made elsewhere (Aseprite, PSD, MagicaVoxel, OBJ, FBX, PNG, WAV, glTF, MP4...) into the project's assets/ folder and record where it came from. _Since 0.1.6._
 - [`assets.import_gif`](commands/assets.md#assetsimport_gif-modifies-state): Turn an animated GIF into a sprite sheet PNG with its `sheet` entry: one clip, the frame delays kept. _Since 0.51.0._
@@ -359,6 +360,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`kit.compose`](commands/assets.md#kitcompose-modifies-state): Dress a character kit: bake the chosen items into one sprite sheet, or into a prefab (with its pictures next to it). _Since 0.63.0._
 - [`kit.random`](commands/assets.md#kitrandom): Make a random but valid appearance of a character kit from a seed: the same seed gives the same character. _Since 0.63.0._
 - [`kit.restore`](commands/assets.md#kitrestore-modifies-state): Put back the pictures, the prefab and the assets.json entries that kit.compose replaced (its undo), or delete the new ones. _Since 0.63.0._
+- [`level.to_model`](commands/assets.md#levelto_model-modifies-state): Turn a greybox level (or one group of it) into an editable *.model.json with a bevel and a wear pass, and bake it. _Not released yet._
 - [`lightmap.bake`](commands/assets.md#lightmapbake-modifies-state): Bake the scene's baked and mixed lights and its sky into lightmaps, wait for it, and write the pages and the manifest. _Since 0.33.0._
 - [`lightmap.bake_cancel`](commands/assets.md#lightmapbake_cancel-modifies-state): Stop a running bake job; no file is changed unless it was already writing them. _Since 0.33.0._
 - [`lightmap.bake_plan_start`](commands/assets.md#lightmapbake_plan_start-modifies-state): Internal: start a bake job from a plan another process made (the helper process of a GPU bake). _Since 0.39.0._
@@ -782,12 +784,27 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`crowd.spawn`](commands/scene.md#crowdspawn-modifies-state): Add agents to a Crowd, inside its spawn area or a box you give. _Since 0.70.0._
 - [`daycycle.create`](commands/scene.md#daycyclecreate-modifies-state): Write a new day cycle file (*.daycycle.json) from a preset. _Since 0.64.0._
 - [`footprints.list`](commands/scene.md#footprintslist): The prints the Footprints components of the scene have made: the live marks of each, and why a mark would not appear now. _Since 0.64.0._
+- [`level.add_brush`](commands/scene.md#leveladd_brush-modifies-state): Add a brush to a level document. _Not released yet._
+- [`level.array`](commands/scene.md#levelarray-modifies-state): Repeat brushes with a step. _Not released yet._
 - [`level.assemble`](commands/scene.md#levelassemble-modifies-state): Build a level from your own room, corridor and junction prefabs that join where their Connectors meet. _Since 0.71.0._
 - [`level.assemble_cancel`](commands/scene.md#levelassemble_cancel-modifies-state): Drop an assembly started with level.assemble_start. _Since 0.71.0._
 - [`level.assemble_start`](commands/scene.md#levelassemble_start-modifies-state): Check the arguments of level.assemble, measure the prefabs and start an assembly you advance with level.assemble_step. _Since 0.71.0._
 - [`level.assemble_step`](commands/scene.md#levelassemble_step-modifies-state): Advance an assembly started with level.assemble_start by a bounded amount of work. _Since 0.71.0._
 - [`level.check_progression`](commands/scene.md#levelcheck_progression): Prove that a level made of tiles can be finished: keys, doors and abilities read from the Tilemap's marks. _Since 0.71.0._
+- [`level.clip`](commands/scene.md#levelclip-modifies-state): Cut a brush with a plane. _Not released yet._
+- [`level.create`](commands/scene.md#levelcreate-modifies-state): Write a new level document (*.level.json): an empty level with the "default" material slot. _Not released yet._
 - [`level.generate_progression`](commands/scene.md#levelgenerate_progression-modifies-state): Generate a level of rooms whose doors need keys and abilities, prove it can be finished, and mark start, goal, keys and locks. _Since 0.71.0._
+- [`level.group`](commands/scene.md#levelgroup-modifies-state): Make, change or dissolve a group of brushes. _Not released yet._
+- [`level.hollow`](commands/scene.md#levelhollow-modifies-state): Make a room out of a box or a cylinder. _Not released yet._
+- [`level.info`](commands/scene.md#levelinfo): Read a level document: counts, bounds, columns, brushes, slots, groups. _Not released yet._
+- [`level.mirror`](commands/scene.md#levelmirror-modifies-state): Mirror brushes across a plane of the world. _Not released yet._
+- [`level.move`](commands/scene.md#levelmove-modifies-state): Move, rotate and scale brushes or a group around a pivot. _Not released yet._
+- [`level.remove_brush`](commands/scene.md#levelremove_brush-modifies-state): Remove brushes from a level document. _Not released yet._
+- [`level.restore`](commands/scene.md#levelrestore-modifies-state): Put back a level document: run the `restore` another level command returned. _Not released yet._
+- [`level.roles`](commands/scene.md#levelroles): Report what every surface of a level document is for: floor, wall, ceiling, step, ground, trim, with wall spans, openings, trim placements and texel-density problems. _Not released yet._
+- [`level.set_brush`](commands/scene.md#levelset_brush-modifies-state): Change fields of a brush. _Not released yet._
+- [`level.set_material`](commands/scene.md#levelset_material-modifies-state): Set the material slot of a brush or of some of its faces. _Not released yet._
+- [`level.set_materials`](commands/scene.md#levelset_materials-modifies-state): Edit the material slots of a level document. _Not released yet._
 - [`load.cancel`](commands/scene.md#loadcancel-modifies-state): Stop a background load, or drop the files a finished one read ahead. _Since 0.19.0._
 - [`load.status`](commands/scene.md#loadstatus): Show the background loads: progress, items, bytes, errors. _Since 0.19.0._
 - [`postprocess.apply_preset`](commands/scene.md#postprocessapply_preset-modifies-state): Apply a named look (cinematic, retro, noir...) to the PostProcess of an entity. _Since 0.31.0._

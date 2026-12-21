@@ -10,8 +10,8 @@ window or another program, and the same document is the same text on every machi
 > of the faces are fixed, the brush kernel makes the meshes (`brush_mesh`, `level_fold`, `level_world_uv` of
 > `fa/scene/level_brush.h`), the columns are built (`fa/scene/level_build.h`), `LevelGeometry` draws, collides and occludes
 > them (`fa/runtime/level_geometry_system.h`, "How a level is built and kept live" below) and the `level.*` commands edit the
-> file (see "Editing a level"). **Coming in this version** (not built yet): `level.bake`, `level.to_model`,
-> `level.kit_fit`, `level.check` and the editor's Level tools.
+> file (see "Editing a level"). **Coming in this version** (not built yet): `level.kit_fit`
+> and the editor's Level tools.
 
 ## The document
 
@@ -30,7 +30,7 @@ window or another program, and the same document is the same text on every machi
     {"id": "b1", "kind": "box", "position": [0, 1.5, 0], "size": [8, 3, 6], "material": "brick", "group": "g1"},
     {"id": "b2", "kind": "box", "mode": "subtract", "position": [0, 1.5, 0], "size": [7, 2.8, 5], "group": "g1"}
   ],
-  "guides": {"jumpHeight": 1.2, "reach": 4}
+  "guides": {"jumpHeight": 1.2, "reach": 4, "height": 1.8, "radius": 0.4}
 }
 ```
 
@@ -45,7 +45,7 @@ inside out of what the brushes before it made.
 | `materials` | The material slots by name (see "Materials"). The slot `default` always exists: a parse adds it when the file has none. |
 | `groups` | Folders of brushes, at most 256: `id`, `name`, `parent` (the id of a group listed before it), `visible`, `locked`. |
 | `brushes` | The brushes in BUILD ORDER, at most 8192. |
-| `guides` | Optional: `jumpHeight` (metres the character jumps up, default 1.2) and `reach` (metres it jumps across, default 4). The editor draws them and `level.check` uses them. |
+| `guides` | Optional: `jumpHeight` (metres the character jumps up, default 1.2) and `reach` (metres it jumps across, default 4), and the body `level.check` fits the level to: `height` (default 1.8), `radius` (0.4), `stepHeight` (0.3) and `slopeLimit` (degrees, 45), the `CharacterController3D` defaults. The four body keys are written only when set. The editor draws the jump and `level.check` uses all six. |
 | `texturing` | The recipe `level.texture` keeps: `version`, `brief`, `seed`, `texelsPerMetre`, `folder`, the `plan` as it was given, a record per role (`slot`, `material`, `texture`, `metresPerTile`, `size`, `faces`, `area`), per trim kind and per decal, and the `files` it wrote. Any other writer keeps it as it is. |
 | `kit` | Reserved object of a later part of this version (the pieces of `level.kit_fit`). It is kept exactly as it is; nothing reads it yet. |
 
@@ -122,6 +122,7 @@ Every edit is a command on the file (`factoria call level.add_brush '{...}'`, or
 | `level.mirror {path, ids?, group?, axis, at?, keepOriginal?}` | Mirrors across the plane perpendicular to `axis` at coordinate `at` (default 0); copies by default. |
 | `level.array {path, ids?, group?, count, translate?, rotate?, scale?, pivot?, intoGroup?}` | Adds `count` (1 to 256) copies, each one more step than the last. |
 | `level.restore {path, doc? or text?}` | Writes the whole document (`doc`, `null` deletes the file) or the raw text of the file. Returns its own `restore`. |
+| `level.bake {path, out?, dryRun?, overwrite?}` | Bakes the level into one `.glb` per column with lightmap UVs and a manifest (not an edit of the document: "Baking a level"). |
 
 ### What the geometry commands choose
 
@@ -279,6 +280,32 @@ picture. The level does not change. Show the picture, ask the person for a numbe
 role in the level now uses the chosen look, its faces are assigned and `texturing.roles.<role>` says which variant it is (one pick, one
 role; make the sheet again for another role). A pick that fails changes nothing.
 
+## Checking a level (`level.check`)
+
+`level.check {path, start?, height?, radius?, stepHeight?, slopeLimit?, jumpHeight?, reach?, voxelSize?, minThickness?, kinds?}`
+folds the level in memory (it writes nothing) and measures the solid with the character's body: `guides.height`, `radius`,
+`stepHeight` and `slopeLimit` (defaults 1.8, 0.4, 0.3, 45) and `guides.jumpHeight`, `reach`, each overridden by the argument of
+that name. **`project.validate` does not run it**: it measures the folded solid, which takes seconds on a big level, so call it
+yourself before you play or texture. Every finding has a `kind`, a `severity` (`error`, `warning`, `info`), a `message` (what and
+where), a `hint` (how to fix it), the `brushes` nearest to it, a `position`, `bounds`, a `measure` and a `count`; findings come
+errors first, in a fixed order, at most 2000 in the answer (`findingCount` counts all; a list longer than the engine's 5000 ends with a `skipped` info that says how many were dropped). `kinds` picks groups from `leaks`,
+`slivers` and `reach` (default: all).
+
+| Group | Findings |
+| --- | --- |
+| `leaks` | `leak` (error): a closed room (it has floor and roof) joined to the open air by a gap narrower than the body. The message gives the gap's position, its width and the brushes around it; the fix is to overlap those brushes. A doorway or window the body fits through (about `2 x radius + voxelSize` wide, whatever the wall's thickness) is an entrance and is **not** a leak, and neither is a room that is open to a roofless courtyard through one. A start (the argument, else the first brush tagged `spawn` or `start`) that reaches the outside is a `leak` warning. |
+| `slivers` | `degenerateFace` (a face of under 1 mm2), `thinWall` (solid thinner than `minThickness`, default 5 cm: it lets light and bodies through) and `thinGap` (a crack narrower than that between two faces), each grouped per pair of brushes with a count. |
+| `reach` | `unreachable` (a warning for each piece of floor of at least 1 m2 the character cannot get to from the start by walking steps up to `stepHeight`, slopes up to `slopeLimit`, or jumping up `jumpHeight` across `reach`), `tooTight` (a passage the character does not fit but a body half as wide and 60 % as tall does: the message gives the headroom or the width and how much to change) and `startNotOnFloor` (an error: no floor the character fits on near the start). The start is the `start` argument, else the centre of a brush tagged `spawn` or `start`, else the largest piece of floor the character fits on at the lowest height (so the roof of a block is not taken for the start of the room inside it; tag a brush `spawn` to choose). |
+
+**Limits.** The check works on a grid of `voxelSize` metres (default half the radius; it is raised, with a `skipped` info
+finding, when the level would not fit the grid limits of about a million columns and four million voxels; an explicit
+`voxelSize` that is too small is an error that says the size to use). A leak is found when its gap is at least one voxel wide
+(`slivers` finds thinner ones from `minThickness`, 5 cm: a gap between the two needs a `voxelSize` no larger than the gap; the
+`skipped` finding of an explicit size that does not fit says the limit), only the widest leak of each room is reported, a room that also has a wide opening to the outside is
+not checked for cracks, and a room needs a floor brush. Walls, roofs and tops of walls count as floor when they are flat enough and
+wide enough: read `unreachable` findings with that in mind. A test that hits a work limit says so with a `skipped` finding and the
+setting to change. The result does not depend on the machine: it is the same list on every run.
+
 ## Limits and errors
 
 | What | Limit |
@@ -303,12 +330,11 @@ or group, a "did you mean". Only the first problem is reported by a parse; `leve
 | `collision` | `mesh` (default): a static triangle-mesh collider per built column. `none`: the level only shows. |
 | `occluders` | `true`: each built column also occludes what is behind it. Default `false`. |
 | `castShadows` | Default `true`. |
-| `lightmapScale` | 0 to 16, default 1: lightmap density as a multiple of the project's default; 0 = no lightmap. |
+| `lightmapScale` | 0 to 16, default 1. Kept for the lightmap bake of the level; nothing reads it yet. |
 | `guideEntity` | The `CharacterController3D` entity whose jump height and reach the editor draws as guides; empty = the first one in the scene. |
-| `baked` | The folder written by `level.bake`; empty = the level is built live from the document. |
+| `baked` | The folder written by `level.bake` (`assets/levels/<name>`); empty = the level is built live from the document. While that bake is fresh the columns are drawn from its files; the collider and the occluders are always built live ("Baking a level"). |
 
-It needs the Mesh3D feature. The entity's transform moves, turns and scales the whole level. The `baked` folder is not read yet:
-the level is always built live from the document.
+It needs the Mesh3D feature. The entity's transform moves, turns and scales the whole level.
 
 ## How a level is built and kept live
 
@@ -330,14 +356,17 @@ child with an `Occluder` of shape `mesh` over a second mesh that holds only the 
 normal and an area of at least 1 m2, of the opaque slots); a column with no large face has none. `enabled` = `false`, removing
 the component or destroying the entity removes the children, and their meshes are released once the entities are gone.
 
-**Edits.** The document is read again when the entity is edited (its revision changes), when `document` changes and, in play and
-in the editor, about twice a second when the file's size or time changed. Reading the same document again changes nothing. A
+**Edits.** The document is read again when `document` changes, when the entity is edited (its revision changes) and `collision`,
+`occluders`, `baked` or the file's size or time differ from what was built (dragging the level in the editor changes the revision
+every frame and reads nothing), and, in play and in the editor, about twice a second when the file's size or time changed.
+Reading the same document again changes nothing. A
 changed one rebuilds only the columns that the changed, added and removed brushes overlap, before and after (a brush's name,
 tags, group and `locked` are not geometry); a change of `cellSize`, of the material slots or of the order of the brushes rebuilds
 every column, and so does switching `collision` or `occluders`. A rebuilt column keeps its entity and its mesh id (the mesh's
 version grows, so the renderer and the physics refresh in place), and a column whose new mesh is identical is not written at all.
-The first build of a level has no budget (it appears whole); later edits build 16 columns per update, counted and not timed, so a
-big edit finishes in the same number of updates on every machine.
+The first build of a level has no budget (it appears whole); later edits build 16 columns per fixed step, counted and not timed, so
+a big edit finishes in the same number of steps on every machine whatever the frame rate (in the editor's edit view, where nothing
+steps, every frame builds them).
 
 **Errors.** A document that cannot be read or is not valid keeps the level as it was and reports the error (with its JSON pointer)
 once in the log. A column that cannot be built (a boolean that fails, the scene's mesh budget) keeps its last good mesh, reports
@@ -345,6 +374,77 @@ once, and is tried again at the next edit. A level may cover at most 4096 column
 before anything is allocated: raise `cellSize` or split the level into several documents, each on its own `LevelGeometry` entity.
 The scene as a whole keeps at most 16384 procedural meshes, about 4 million vertices and 24 million indices over all of them
 (`MeshStore`); a level uses one mesh per column, two with `occluders`.
+
+## Baking a level
+
+`level.bake {"path": "assets/levels/town.level.json"}` builds every column the way `LevelGeometry` builds it live and writes, in
+`assets/levels/town/` (`out` chooses another folder under `assets/`):
+
+- `cell_<x>_<z>.glb`, one per column that has geometry (`cell_-1_0.glb` for a negative coordinate): POSITION, NORMAL, `TEXCOORD_0`
+  (the level's own texture coordinates), `TEXCOORD_1` (a lightmap unwrap, every vertex inside 0..1) and one primitive per material
+  slot, with the slot's colour, roughness, metalness and texture. The files are ordinary models: `lightmap.bake` takes them like
+  any `.glb` (it reads the unwrap from `TEXCOORD_1`).
+- `town.levelbake.json`, the manifest (`factoria.levelbake/1`): the document, the versions of the meshing and of the unwrap, and
+  for each column its file, size, SHA-256, bounds and the hash of the part of the document it was made from. Names, tags, groups
+  and a brush's lock are not part of that hash.
+
+The same document always gives the same bytes. A bake builds only the columns whose hash changed, does not rewrite a file whose
+bytes are the same, writes `assets.json` (the provenance of each file and the recipe on the manifest, so `assets.regenerate`
+and `project.validate` know when it is stale) and the manifest LAST, and deletes the files of columns the document lost (only
+ones the old manifest lists). A file in the folder that no bake of this level made is never replaced unless `overwrite`.
+`dryRun` builds and reports without writing anything. A column of more than 250000 triangles is an error that says to use a
+smaller `cellSize`.
+
+**Using it.** Put the folder in `LevelGeometry.baked`. A bake is **fresh** when the manifest lists every column of the document
+with the hash the document gives now, each file has the size the manifest says, and the versions match; then each column's
+`MeshRenderer` draws its file. It is **stale** when a hash or a size differs and **missing** when the manifest or a file is gone;
+the level is then built live from the document and the log gets ONE warning that says why and the command to run
+(`factoria call level.bake ...`). The check compares sizes, not contents: a file edited by hand to the same size is not noticed.
+The bake is looked at again when the document, the manifest or `baked` changes.
+
+**The collider and the occluders are always built live** from the document, never from the baked files: a level with
+`collision` = `mesh` or `occluders` on keeps its live mesh next to the picture, and one with neither builds nothing live while
+the bake is fresh. `project.validate` warns about a `LevelGeometry` whose `baked` is stale or missing, and `factoria export`
+bakes again the levels that were baked before and are stale (a level never baked is left alone).
+
+**Limit: a slot's `material`.** A `MeshRenderer` draws a mesh with one material, so a slot that names a `*.material.json`
+is not applied per face, live or baked: every slot draws with its own colour, texture, roughness and metalness. The manifest lists
+those slots (`slotsWithMaterialFile`) and the result of `level.bake` warns about them.
+
+## From greybox to a model (`level.to_model`)
+
+A blockout that turns out to be the final shape of a prop or a building does not have to be rebuilt by hand:
+`level.to_model {path, out}` writes an editable `*.model.json` (`out` under `assets/`) from the level, then bakes it like
+`model.bake` (the `.glb` and its recipe in `assets.json`, so `assets.regenerate` keeps it current).
+
+| What the model has | How |
+|---|---|
+| One node per brush, in list order | A `mesh` node reading the brush's closed solid, written next to the document in `<out without .model.json>.brushes/0000.glb`..., with the level's world-space uvs and one submesh per material slot. With `primitives: true` a plain box (no clips, corners or face materials) is a `box` node instead (size and position editable; its uvs are the model's own). |
+| The same solid | `boolean` nodes in the order the level builds: a run of add brushes is one `union` with what is built so far, a run of subtract brushes is one `difference` (everything before minus the run). A subtract before the first add cuts nothing and is left out (a note says so). |
+| Parts = material slots | Each slot a brush uses is a part and a material of the model (colour, texture, roughness, metalness of the slot). A slot that names a `*.material.json` loses that file: the note says which. |
+| A bevel | A `bevel` modifier over everything: `bevel: {width: 0.03, angle: 35, segments: 2}` by default, `bevel: false` for the level's sharp edges. |
+| A wear pass | A `uv` atlas and `texturing.wear` (worn `edges`, dirt in the `cavity` corners, `dust` on what looks up), `wear: {edges, cavity, dust, amount, seed}`; `wear: false` adds none. Wear is painted into a texture, so a model with wear has a new unwrap: its uvs are not the level's tiled ones. With `wear: false` the level's uvs are kept. |
+
+Brushes whose bounds touch (chains of them, in the level's order) form a cluster, and each cluster is its own chain of booleans
+under one top `union`, so a level of many separate rooms stays shallow; inside a cluster every change between add and subtract
+runs is one level of nesting, and the bevel is one more (`bevel: false` saves it). `group` restricts it to one group of the
+level (and the groups below it); brushes of other groups that cut it are not applied. A
+level too big for one model document (2048 nodes, 400000 triangles in a boolean, 16 levels of nesting) fails with a message that names `group`. The result gives the node and part counts, the baked output, and the
+volume and triangle count of the model beside the level's own solid (`levelSolid`, `model`, `model.volumeDifference`: about 0 with
+`bevel: false`); `notes` lists everything the model cannot say exactly. An existing model document is replaced only with
+`overwrite: true` (a file that is not a model document never is, whatever the flags); `dryRun` writes nothing and `bake: false`
+writes the document without the `.glb`. A `.glb` or a brush file that exists and was not made by a model document (the `.glb` baked by `model.bake`, a brush file the
+document that is there reads) is never replaced either: the command stops before it writes anything. Brush files of an earlier run
+that the new run does not write stay where they are.
+
+```json
+{"command": "level.to_model", "args": {"path": "assets/levels/hut.level.json", "out": "assets/models/hut.model.json",
+                                         "bevel": {"width": 0.02}, "wear": {"dust": false}}}
+```
+
+Use `level.to_model` for a prop or building that is finished as a model (a texture painted by hand, a LOD chain, `model.edit`);
+keep the level document and `level.bake` for a level that is played as it is. The model is a copy: editing the level afterwards
+does not change it until `level.to_model` runs again with `overwrite: true`.
 
 ## Determinism
 

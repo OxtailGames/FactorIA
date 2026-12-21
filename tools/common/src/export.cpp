@@ -29,6 +29,7 @@
 #include "fa/tooling/audio_doc.h"
 #include "fa/tooling/export_playable_check.h"
 #include "fa/tooling/model_bake.h"
+#include "fa/tooling/level_bake.h"
 #include "fa/tooling/voxel_bake.h"
 #include "fa/tooling/rig_bake.h"
 #include "fa/tooling/bundle.h"
@@ -1658,6 +1659,8 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
     if (auto baked = bake_model_documents_if_needed(generic(p.dir)); !baked.ok()) return baked.error();
     // And voxel documents: the shipped model is what their cells mesh to.
     if (auto baked = bake_voxel_documents_if_needed(generic(p.dir)); !baked.ok()) return baked.error();
+    // And level documents that were baked: the shipped columns are what their brushes build.
+    if (auto baked = bake_level_documents_if_needed(generic(p.dir)); !baked.ok()) return baked.error();
     // And rig documents: the shipped skinned model is the model fitted with its skeleton.
     if (auto baked = bake_rig_documents_if_needed(generic(p.dir)); !baked.ok()) return baked.error();
     for (std::string& w : embedScope.warnings) report.warnings.push_back(std::move(w));

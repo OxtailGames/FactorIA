@@ -488,7 +488,7 @@
     "guides": {
       "type": "object",
       "additionalProperties": false,
-      "description": "What the character can do: the editor draws it and level.check fits the level to it. Absent = the editor's defaults (1.2 and 4).",
+      "description": "What the character can do: the editor draws it and level.check fits the level to it. Absent = the editor's defaults (jump 1.2, reach 4; body height 1.8, radius 0.4, step 0.3, slope 45).",
       "properties": {
         "jumpHeight": {
           "type": "number",
@@ -501,6 +501,30 @@
           "minimum": 0.0,
           "maximum": 100.0,
           "description": "Metres: the widest gap the character can jump across, 0..100."
+        },
+        "height": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 100.0,
+          "description": "Metres: how tall the character is, 0.01..100; absent = 1.8."
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 50.0,
+          "description": "Metres: the capsule's radius, 0.01..50; absent = 0.4."
+        },
+        "stepHeight": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 50.0,
+          "description": "Metres: the highest step it walks up, 0.01..50; absent = 0.3."
+        },
+        "slopeLimit": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 89.0,
+          "description": "Degrees: the steepest slope it walks up, 0.1..89; absent = 45."
         }
       }
     }

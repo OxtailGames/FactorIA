@@ -14,7 +14,9 @@
 //    "groups": [{"id": "g1", "name": "Hall", "parent": "", "visible": true, "locked": false}],
 //    "brushes": [{"id": "b1", "kind": "box", "mode": "add", "position": [0, 1.5, 0], "size": [8, 3, 6],
 //                 "material": "brick", "faceMaterials": {"+y": "default"}, "group": "g1"}],
-//    "guides": {"jumpHeight": 1.2, "reach": 4},      // optional: what the character can do (the editor's guides, level.check)
+//    "guides": {"jumpHeight": 1.2, "reach": 4,       // optional: what the character can do (the editor's guides, level.check);
+//               "height": 1.8, "radius": 0.4,        // `height`, `radius`, `stepHeight` and `slopeLimit` are written only when set
+//               "stepHeight": 0.3, "slopeLimit": 45},
 //    "texturing": {...}, "kit": {...}}               // reserved sections of M113.3 and M113.4, kept exactly as they are
 // Only "format" is required (an empty level). Numbers are written with at most 4 decimals (0.1 mm): a parse rounds every number to
 // that, so parse_level_doc(level_doc_to_json(d)) == d for every document that came out of a parse (a document built by hand
@@ -95,7 +97,7 @@
 //   level_texture.cpp, 113.3b).
 // level.to_model (the greybox as a *.model.json; tools/common/src/level_to_model.cpp, 113.4a, planned); level.kit_fit (level_kit.h,
 //   tools/authoring/src/level_kit_commands.cpp, 113.4b, planned); level.check (level_check.h, tools/authoring/src/
-//   level_check_command.cpp, 113.4c, planned).
+//   level_check_command.cpp, 113.4c).
 #pragma once
 
 #include <array>
@@ -139,6 +141,10 @@ inline constexpr float kLevelDefaultTexelsPerMetre = 128.0f;  // allowed 1..8192
 inline constexpr float kLevelMaxPosition = 100000.0f;         // |position| and |points| components, metres
 inline constexpr float kLevelMaxSize = 10000.0f;              // a side of a brush
 inline constexpr float kLevelMinSize = 0.01f;                 // a side of a brush that is not a polygon's outline
+inline constexpr float kLevelDefaultCharacterHeight = 1.8f;   // the CharacterController3D defaults
+inline constexpr float kLevelDefaultCharacterRadius = 0.4f;
+inline constexpr float kLevelDefaultCharacterStepHeight = 0.3f;
+inline constexpr float kLevelDefaultCharacterSlopeLimit = 45.0f;
 inline constexpr float kLevelBoundsEpsilon =
     1.0e-4f;  // metres: bounds this close to a cell border do not spill over it
 
@@ -221,6 +227,11 @@ struct LevelBrush {
 struct LevelGuides {
     float jumpHeight = 1.2f;  // metres: the highest ledge the character can jump onto (0..20)
     float reach = 4.0f;       // metres: the widest gap the character can jump across (0..100)
+    // The body level.check fits the level to; empty = the CharacterController3D default (kLevelDefaultCharacter*).
+    std::optional<float> height;      // metres: the character's height (0.01..100; default 1.8)
+    std::optional<float> radius;      // metres: the capsule's radius (0.01..50; default 0.4)
+    std::optional<float> stepHeight;  // metres: the highest step it walks up (0.01..50; default 0.3)
+    std::optional<float> slopeLimit;  // degrees: the steepest slope it walks up (0.1..89; default 45)
     friend bool operator==(const LevelGuides&, const LevelGuides&) = default;
 };
 

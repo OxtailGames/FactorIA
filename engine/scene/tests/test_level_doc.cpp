@@ -425,6 +425,14 @@ TEST_CASE("level doc: every error names the file, the JSON pointer and a fix") {
         expect_error(guides, "/guides/jumpHeight", "outside");
         guides["guides"] = Json::parse(R"({"jump": 3})");
         expect_error(guides, "/guides/jump", "unknown key", "jumpHeight");
+        guides["guides"] = Json::parse(R"({"height": 0})");
+        expect_error(guides, "/guides/height", "outside");
+        guides["guides"] = Json::parse(R"({"radius": "wide"})");
+        expect_error(guides, "/guides/radius");
+        guides["guides"] = Json::parse(R"({"stepHeight": 60})");
+        expect_error(guides, "/guides/stepHeight", "outside");
+        guides["guides"] = Json::parse(R"({"slopeLimit": 90})");
+        expect_error(guides, "/guides/slopeLimit", "outside");
     }
 }
 
@@ -878,4 +886,30 @@ TEST_CASE("level components: the defaults are stored as nothing, and a scene kee
       {"id":"v","components":{"LevelGeometry":{"collision":"solid"}}}]})"),
                                             "bad.scene.json");
     CHECK_FALSE(badReport.ok());
+}
+
+TEST_CASE("level doc: the character body of the guides is optional and written only when set") {
+    Json j = minimal();
+    j["guides"] =
+        Json::parse(R"({"jumpHeight": 1.5, "height": 2.0, "radius": 0.3, "stepHeight": 0.4, "slopeLimit": 50})");
+    auto d = parse(j);
+    REQUIRE(d.ok());
+    REQUIRE(d->guides.has_value());
+    CHECK(d->guides->height == std::optional<float>(2.0f));
+    CHECK(d->guides->radius == std::optional<float>(0.3f));
+    CHECK(d->guides->stepHeight == std::optional<float>(0.4f));
+    CHECK(d->guides->slopeLimit == std::optional<float>(50.0f));
+    const Json out = level_doc_to_json(*d);
+    CHECK(out["guides"]["height"].get<double>() == doctest::Approx(2.0));
+    auto again = parse(out);
+    REQUIRE(again.ok());
+    CHECK(*again == *d);
+    // a level that does not set them writes none of the four keys
+    j["guides"] = Json::parse(R"({"jumpHeight": 1.5})");
+    auto plain = parse(j);
+    REQUIRE(plain.ok());
+    CHECK_FALSE(plain->guides->height.has_value());
+    const Json plainOut = level_doc_to_json(*plain);
+    CHECK_FALSE(plainOut["guides"].contains("height"));
+    CHECK_FALSE(plainOut["guides"].contains("slopeLimit"));
 }

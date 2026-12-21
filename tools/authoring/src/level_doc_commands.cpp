@@ -368,6 +368,14 @@ Json cmd_create(const Json& a) {
             g.jumpHeight =
                 float(number_value(a["guides"].value("jumpHeight", g.jumpHeight), "/guides/jumpHeight", 0.0, 20.0));
             g.reach = float(number_value(a["guides"].value("reach", g.reach), "/guides/reach", 0.0, 100.0));
+            if (a["guides"].contains("height"))
+                g.height = float(number_value(a["guides"]["height"], "/guides/height", 0.01, 100.0));
+            if (a["guides"].contains("radius"))
+                g.radius = float(number_value(a["guides"]["radius"], "/guides/radius", 0.01, 50.0));
+            if (a["guides"].contains("stepHeight"))
+                g.stepHeight = float(number_value(a["guides"]["stepHeight"], "/guides/stepHeight", 0.01, 50.0));
+            if (a["guides"].contains("slopeLimit"))
+                g.slopeLimit = float(number_value(a["guides"]["slopeLimit"], "/guides/slopeLimit", 0.1, 89.0));
             doc.guides = g;
         } else {
             bad("/guides", "must be true or {jumpHeight, reach}, got " + describe_json_value(a["guides"]) + ".",
@@ -463,8 +471,13 @@ Json cmd_info(const Json& a) {
                       {"brushes", brushes},
                       {"brushesListed", brushes.size()},
                       {"issues", Json::array()}});
-    if (doc.guides)
+    if (doc.guides) {
         out["guides"] = Json::object({{"jumpHeight", q4(doc.guides->jumpHeight)}, {"reach", q4(doc.guides->reach)}});
+        if (doc.guides->height) out["guides"]["height"] = q4(*doc.guides->height);
+        if (doc.guides->radius) out["guides"]["radius"] = q4(*doc.guides->radius);
+        if (doc.guides->stepHeight) out["guides"]["stepHeight"] = q4(*doc.guides->stepHeight);
+        if (doc.guides->slopeLimit) out["guides"]["slopeLimit"] = q4(*doc.guides->slopeLimit);
+    }
     return out;
 }
 
@@ -826,7 +839,7 @@ void register_level_doc_commands(Engine& engine, Engine::Impl& I) {
             R"("cellSize":{"type":"number","minimum":1,"maximum":1024,"default":16,"description":"Metres of one column of the built level."},)"
             R"("gridSize":{"type":"number","minimum":0.001,"maximum":100,"default":0.25,"description":"The editor's snap in metres."},)"
             R"("texelsPerMetre":{"type":"number","minimum":1,"maximum":8192,"default":128,"description":"Lightmap texels per metre."},)"
-            R"("guides":{"type":["boolean","object"],"description":"true for the default guides, or {jumpHeight (0..20 m, default 1.2), reach (0..100 m, default 4)}."},)"
+            R"("guides":{"type":["boolean","object"],"description":"true for the default guides, or {jumpHeight (0..20 m, default 1.2), reach (0..100 m, default 4), and optional height (default 1.8), radius (0.4), stepHeight (0.3), slopeLimit (45) of the body level.check fits}."},)"
             R"("overwrite":{"type":"boolean","default":false,"description":"Replace the file if it exists."})"),
         false, cmd_create);
     add("level.info", "Read a level document: counts, bounds, columns, brushes, slots, groups.",

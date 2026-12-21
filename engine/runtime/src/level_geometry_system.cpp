@@ -57,6 +57,45 @@ std::string stamp_of(const std::string& path) {
     return std::format("{}:{}", fs::modified_time(path), fs::file_size(path));
 }
 
+// The size and time of the document and, with `baked` set, of the bake's manifest: what a poll compares.
+std::string full_stamp(const std::string& document, const std::string& baked) {
+    std::string out = stamp_of(document);
+    if (!baked.empty()) out += "|" + stamp_of(level_bake_manifest_path(baked, document));
+    return out;
+}
+
+// What LevelGeometry.baked says about the document read now.
+struct BakeView {
+    bool fresh = false;
+    std::string warning;  // why the bake is not used ("" = it is, or `baked` is empty)
+    std::string sig = "live";
+    LevelBakeManifest manifest;
+};
+
+BakeView look_at_bake(const LevelGeometry& lg, const LevelDoc& doc, const std::vector<LevelCell>& cells) {
+    BakeView v;
+    if (lg.baked.empty()) return v;
+    const std::string rebake = std::format(
+        "Bake it again with: factoria call level.bake {{\"path\":\"{}\"{}}}", lg.document,
+        lg.baked == level_bake_default_folder(lg.document) ? std::string() : std::format(",\"out\":\"{}\"", lg.baked));
+    auto manifest = load_level_bake_manifest(level_bake_manifest_path(lg.baked, lg.document));
+    if (!manifest.ok()) {
+        v.warning = std::format("the baked level '{}' cannot be used ({}): the level is built live. {}", lg.baked,
+                                manifest.error().message, rebake);
+        return v;
+    }
+    const LevelBakeCheck check = level_bake_check(doc, cells, &*manifest, lg.baked);
+    if (!check.fresh) {
+        v.warning = std::format("the bake in '{}' is not current ({}): the level is built live. {}", lg.baked,
+                                check.reason, rebake);
+        return v;
+    }
+    v.fresh = true;
+    v.sig = "fresh:" + manifest->docHash;
+    v.manifest = std::move(*manifest);
+    return v;
+}
+
 }  // namespace
 
 struct LevelGeometrySystem {
@@ -76,6 +115,7 @@ struct LevelGeometrySystem {
         if (!c.occluderMeshId.empty()) g.meshes.push_back(c.occluderMeshId);
         if (!g.entities.empty() || !g.meshes.empty()) cache.graves_.push_back(std::move(g));
         c.entity = c.occluderEntity = kNullEntity;
+        c.picture.clear();
         c.meshId.clear();
         c.occluderMeshId.clear();
     }
@@ -89,6 +129,10 @@ struct LevelGeometrySystem {
         st.hasDoc = false;
         st.doc = LevelDoc{};
         st.builtOnce = false;
+        st.bakeFresh = false;
+        st.bake = LevelBakeManifest{};
+        st.bakeSig = "live";
+        st.builtBaked.clear();
         st.appliedKey.clear();
     }
 
@@ -110,6 +154,12 @@ struct LevelGeometrySystem {
     static void set_error(State& st, const std::string& err) {
         if (!err.empty() && err != st.error) FA_WARN("level", "LevelGeometry on entity {}: {}", st.owner.index, err);
         st.error = err;
+    }
+
+    static void set_bake_warning(State& st, const std::string& text) {
+        if (!text.empty() && text != st.bakeWarning)
+            FA_WARN("level", "LevelGeometry on entity {}: {}", st.owner.index, text);
+        st.bakeWarning = text;
     }
 
     // ---- the entities of one column, from what the component says
@@ -140,9 +190,9 @@ struct LevelGeometrySystem {
             world.set_parent(c.entity, st.owner);
         }
         MeshRenderer& mr = world.add<MeshRenderer>(c.entity);
-        mr.mesh = c.meshId;
+        mr.mesh = c.picture.empty() ? c.meshId : c.picture;
         mr.castShadows = lg.castShadows;
-        if (physics && lg.collision == LevelCollision::Mesh) {
+        if (physics && lg.collision == LevelCollision::Mesh && !c.meshId.empty()) {
             world.add<RigidBody3D>(c.entity).type = BodyType::Static;
             Collider3D& col = world.add<Collider3D>(c.entity);
             col.shape = ColliderShape3D::Mesh;
@@ -197,6 +247,26 @@ struct LevelGeometrySystem {
             }
             return {};
         }
+        // A fresh bake draws the column from its file; the live mesh is then only built for the collider and the occluder.
+        const LevelBakeCell* baked = st.bakeFresh ? st.bake.find(coord.x, coord.z) : nullptr;
+        if (baked && baked->file.empty()) baked = nullptr;
+        const std::string picture = baked ? level_bake_file_path(lg.baked, baked->file) : std::string();
+        const bool needLive = !baked || lg.occluders || (physics && lg.collision == LevelCollision::Mesh);
+        if (baked && !needLive) {
+            Cell& c = existing ? *existing : insert_built(st, coord);
+            if (!c.meshId.empty()) {  // it was built live before: release it
+                Cache::Grave g;
+                g.meshes.push_back(c.meshId);
+                cache.graves_.push_back(std::move(g));
+            }
+            c.meshId.clear();
+            c.renderHash = 0;
+            c.picture = picture;
+            c.vertices = std::size_t(baked->vertices);
+            c.triangles = std::size_t(baked->triangles);
+            apply_cell(world, cache, st, c, lg, physics);
+            return {};
+        }
         ++st.cellBuilds;
         auto m = level_build_cell(st.doc, *listed);
         if (!m.ok()) return m.error().to_string();
@@ -225,6 +295,7 @@ struct LevelGeometrySystem {
         }
         c.vertices = m->vertices;
         c.triangles = m->triangles;
+        c.picture = picture;
         // the occluder
         if (lg.occluders && !m->occluder.indices.empty()) {
             const std::uint64_t oh = hash_input(m->occluder);
@@ -251,7 +322,7 @@ struct LevelGeometrySystem {
     }
 
     static void reload(World& world, Cache& cache, State& st, const LevelGeometry& lg) {
-        const std::string stamp = stamp_of(lg.document);
+        const std::string stamp = full_stamp(lg.document, lg.baked);
         const bool otherFile = lg.document != st.document;
         if (otherFile) retire_all(world, cache, st);
         st.document = lg.document;
@@ -266,8 +337,15 @@ struct LevelGeometrySystem {
             set_error(st, std::format("{}: {}", lg.document, cells.error().to_string()));
             return;
         }
+        BakeView bake = look_at_bake(lg, *loaded, *cells);
+        set_bake_warning(st, bake.warning);
         const bool settingsChanged =
-            st.hasDoc && (st.builtCollision != int(lg.collision) || st.builtOccluders != lg.occluders);
+            st.hasDoc && (st.builtCollision != int(lg.collision) || st.builtOccluders != lg.occluders ||
+                          st.builtBaked != lg.baked || st.bakeSig != bake.sig);
+        st.bakeFresh = bake.fresh;
+        st.bakeSig = bake.sig;
+        st.builtBaked = lg.baked;
+        st.bake = std::move(bake.manifest);
         if (st.hasDoc && *loaded == st.doc && !settingsChanged) {
             // the same document: nothing to rebuild, but a column that failed is tried again (the scene's budget may have room now)
             for (const LevelCellCoord& c : st.failed) sorted_insert(st.pending, c);
@@ -309,24 +387,34 @@ struct LevelGeometrySystem {
         st.builtOccluders = lg.occluders;
     }
 
-    static void update_one(World& world, Cache& cache, State& st, const LevelGeometry& lg, bool physics) {
+    static void update_one(World& world, Cache& cache, State& st, const LevelGeometry& lg, bool physics,
+                           bool spendBudget) {
         const std::uint64_t rev = world.entity_revision(st.owner);
         const bool pollDue = cache.calls_ - st.lastPoll >= std::uint64_t(kLevelFilePollEvery);
-        bool load = lg.document != st.document || rev != st.ownerRevision;
-        if (!load && pollDue && !st.document.empty()) load = stamp_of(st.document) != st.stamp;
+        bool load = lg.document != st.document;
+        if (!load && rev != st.ownerRevision && !st.document.empty()) {
+            // The entity was edited (a drag of the level in the editor bumps the revision every frame): the file is read again only
+            // when something that decides what is built differs from what was built, a column failed (an edit tries it again), or
+            // the files' size or time changed.
+            load = st.builtCollision != int(lg.collision) || st.builtOccluders != lg.occluders ||
+                   st.builtBaked != lg.baked || !st.failed.empty() || full_stamp(st.document, lg.baked) != st.stamp;
+        }
+        if (!load && pollDue && !st.document.empty()) load = full_stamp(st.document, lg.baked) != st.stamp;
         if (pollDue || load) st.lastPoll = cache.calls_;
         if (lg.document.empty()) {
             if (!st.document.empty() || st.hasDoc) retire_all(world, cache, st);
             st.document.clear();
             st.stamp.clear();
             set_error(st, {});
+            set_bake_warning(st, {});
             st.ownerRevision = rev;
             return;
         }
         if (load) reload(world, cache, st, lg);
 
         // the backlog, a deterministic number of columns per call
-        std::size_t budget = st.builtOnce ? std::size_t(std::max(cache.cellBudget, 1)) : st.pending.size();
+        std::size_t budget = st.builtOnce ? (spendBudget ? std::size_t(std::max(cache.cellBudget, 1)) : std::size_t(0))
+                                          : st.pending.size();
         std::size_t done = 0;
         while (done < budget && done < st.pending.size()) {
             const LevelCellCoord coord = st.pending[done];
@@ -344,7 +432,7 @@ struct LevelGeometrySystem {
         const std::string key = settings_key(lg, physics);
         const bool settingsDiffer = key != st.appliedKey;
         for (Cell& c : st.built) {
-            if (c.meshId.empty()) continue;
+            if (c.meshId.empty() && c.picture.empty()) continue;
             if (settingsDiffer || !alive(world, c.entity)) apply_cell(world, cache, st, c, lg, physics);
         }
         st.appliedKey = key;
@@ -378,7 +466,7 @@ void LevelGeometryCache::clear() {
     calls_ = 0;
 }
 
-void update_level_geometry(World& world, LevelGeometryCache& cache) {
+void update_level_geometry(World& world, LevelGeometryCache& cache, bool spendBudget) {
     const TypeInfo* type = World::type_of_or_null<LevelGeometry>();
     if (!type || !World::type_of_or_null<MeshRenderer>())
         return;  // not in this player (the playable profile has no 3D meshes)
@@ -411,7 +499,7 @@ void update_level_geometry(World& world, LevelGeometryCache& cache) {
             st->owner = owner;
             st->lastPoll = cache.calls_;
         }
-        LevelGeometrySystem::update_one(world, cache, *st, *lg, physics);
+        LevelGeometrySystem::update_one(world, cache, *st, *lg, physics, spendBudget);
     }
 }
 
