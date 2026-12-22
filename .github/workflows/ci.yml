@@ -596,7 +596,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-2022  # the preset uses the "Visual Studio 17 2022" generator; windows-latest now ships VS 2026
-    timeout-minutes: 150  # a cold-ccache build took 111 min in M77 (two shards cancelled at 120)
+    timeout-minutes: 240  # a cold-ccache build took 132 to over 149 min in M113 (two shards cancelled at 150, twice), then a shard of the tests
     permissions:
       contents: read
       actions: write  # "Delete this ref's older ccaches" (shard 1)
@@ -985,7 +985,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: macos-latest
-    timeout-minutes: 120  # a cold-ccache build (~40-60 min) plus the suite (~11 min); the Test step has its own limit
+    timeout-minutes: 150  # a cold-ccache build (~70 min in M113) plus the suite (~11 min); the Test step has its own limit
     permissions:
       contents: read
       actions: write  # "Delete this ref's older ccaches"
@@ -1685,7 +1685,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 100  # two cold-ccache builds: cancelled at 60 in M113
     permissions:
       contents: read
       actions: write  # "Delete this ref's older ccaches"
@@ -2453,7 +2453,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 180  # a cold-ccache instrumented build took 74 min in M106.5 and the instrumented suite 45: cancelled at 120
+    timeout-minutes: 240  # a cold-ccache instrumented build took 74 min in M106.5 and the instrumented suite 67 in M113: cancelled at 180
     permissions:
       contents: read
       actions: write  # "Delete this ref's older ccaches"
