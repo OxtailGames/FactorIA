@@ -14,6 +14,10 @@ import:.ase       aseprite
 import:.aseprite  aseprite
 import:.psd       psd
 import:.gif       gif
+import:.usd       usda
+import:.usda      usda
+import:.usdc      usdc
+import:.usdz      usdz
 import:.vox       vox
 import:.abc       abc
 import:.obj       obj

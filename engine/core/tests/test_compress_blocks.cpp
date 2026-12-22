@@ -510,6 +510,40 @@ TEST_CASE("lz4: hand-made damaged blocks are errors") {
     CHECK(r.value()[0] == 'a');
 }
 
+TEST_CASE("lz4: the bounded decoder gives the size of a block that does not store it") {
+    // "a", an overlapping match of 20 at distance 1, then the final literals "bcdef"
+    const Bytes good = {0x1F, 'a', 1, 0, 0x01, 0x50, 'b', 'c', 'd', 'e', 'f'};
+    Bytes room(64, 0x55);
+    auto r = lz4_decompress_bounded(good, room);
+    REQUIRE_MESSAGE(r.ok(), err_text(r));
+    CHECK(r.value() == 26);
+    CHECK(room[0] == 'a');
+    CHECK(room[25] == 'f');
+    CHECK(room[26] == 0x55);  // nothing past what was decoded
+    // Exactly enough room is fine; one byte less is an error and nothing outside the buffer is written.
+    Bytes exact(26);
+    CHECK(lz4_decompress_bounded(good, exact).ok());
+    Bytes short_one(26, 0x55);
+    CHECK_FALSE(lz4_decompress_bounded(good, std::span(short_one).first(25)).ok());
+    CHECK(short_one[25] == 0x55);
+    // Damaged blocks are errors here as well.
+    CHECK_FALSE(lz4_decompress_bounded(Bytes{}, room).ok());
+    CHECK_FALSE(lz4_decompress_bounded(Bytes{0x14, 'a', 5, 0, 0x00}, room).ok());
+    CHECK_FALSE(lz4_decompress_bounded(Bytes{0x11, 'a', 1, 0}, room).ok());
+    // Every length of a real block: an error or a shorter result, never a longer one.
+    const Bytes text = text_bytes(5000, 11);
+    const Bytes block = must_compress(text, Codec::Lz4, 1);
+    Bytes out(text.size());
+    auto whole = lz4_decompress_bounded(block, out);
+    REQUIRE_MESSAGE(whole.ok(), err_text(whole));
+    CHECK(whole.value() == text.size());
+    CHECK(out == text);
+    for (std::size_t n = 0; n < block.size(); ++n) {
+        auto cut = lz4_decompress_bounded(std::span(block).first(n), out);
+        if (cut.ok()) CHECK(cut.value() < text.size());
+    }
+}
+
 #if !defined(_WIN32)
 // The `zstd` command line tool, when it is installed, reads the frames we write and we read what it writes. Without it
 // (CI images, Windows) this case does nothing: the committed fixtures above cover the same ground.

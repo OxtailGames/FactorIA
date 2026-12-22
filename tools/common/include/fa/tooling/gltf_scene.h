@@ -125,10 +125,11 @@ enum class GltfLightType : std::uint8_t { Directional, Point, Spot };
 struct GltfSceneLight {
     std::string name;
     GltfLightType type = GltfLightType::Point;
-    Color color{1, 1, 1, 1};  // rgb 0..1
-    float intensity = 1.0f;   // candela (point, spot) or lux (directional)
-    float range = 0.0f;       // point and spot; 0 = no limit
-    float innerCone = 0.0f;   // spot, radians from the axis
+    // rgb 0..1, LINEAR light (as KHR_lights_punctual, FBX and USD give it); a prefab's Light.color is the sRGB of it.
+    Color color{1, 1, 1, 1};
+    float intensity = 1.0f;  // candela (point, spot) or lux (directional)
+    float range = 0.0f;      // point and spot; 0 = no limit
+    float innerCone = 0.0f;  // spot, radians from the axis
     float outerCone = 0.78539816f;
     Json extras;
 };

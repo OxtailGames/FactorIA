@@ -22,7 +22,10 @@ Error block_error(const char* codec, const std::string& what, std::ptrdiff_t off
 
 // ---- Decoder ------------------------------------------------------------------------------------------------------
 
-Result<void> lz4_decompress(std::span<const std::uint8_t> block, std::span<std::uint8_t> out) {
+namespace {
+
+// Decodes one block into at most out.size() bytes and gives how many it wrote.
+Result<std::size_t> lz4_decode(std::span<const std::uint8_t> block, std::span<std::uint8_t> out) {
     const std::uint8_t* ip = block.data();
     const std::uint8_t* const iend = ip + block.size();
     std::uint8_t* op = out.data();
@@ -88,9 +91,17 @@ Result<void> lz4_decompress(std::span<const std::uint8_t> block, std::span<std::
             }
         }
     }
-    if (op != oend)
+    return static_cast<std::size_t>(op - ostart);
+}
+
+}  // namespace
+
+Result<void> lz4_decompress(std::span<const std::uint8_t> block, std::span<std::uint8_t> out) {
+    Result<std::size_t> written = lz4_decode(block, out);
+    if (!written.ok()) return written.error();
+    if (written.value() != out.size())
         return block_error("lz4",
-                           "the block holds " + std::to_string(op - ostart) + " bytes but " +
+                           "the block holds " + std::to_string(written.value()) + " bytes but " +
                                std::to_string(out.size()) + " were expected",
                            static_cast<std::ptrdiff_t>(block.size()));
     return {};
@@ -354,3 +365,11 @@ void lz4_compress(std::span<const std::uint8_t> input, int level, std::vector<st
 }
 
 }  // namespace fa::codec
+
+namespace fa {
+
+Result<std::size_t> lz4_decompress_bounded(std::span<const std::uint8_t> block, std::span<std::uint8_t> out) {
+    return codec::lz4_decode(block, out);
+}
+
+}  // namespace fa

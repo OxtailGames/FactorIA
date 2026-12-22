@@ -220,10 +220,11 @@ assets_import {"source":"C:/art/hero.aseprite","license":"CC-BY 4.0","author":"A
 - **Formats.** Aseprite becomes an image document with its layers, frames and tags (baked to a sprite sheet whose clips are the tags; `flat: true` makes only the PNG sheet), PSD a layered image document (`*.image.json`, one PNG per layer) baked to a PNG, OBJ (with its MTL and textures) a `.gltf`,
   FBX a `.glb` (read by FactorIA itself; a `.prefab.json` next to it places its cameras and lights), a video (`.mp4`, `.mov`, `.webm`...) an
   `.mpg` (MPEG-1 + MP2, through ffmpeg: `factoria setup ffmpeg`) for the `Video` component, an IES lamp profile (`.ies`) is checked and copied to
-  `assets/lights/` for `Light.ies`, an Alembic file (`.abc`; often in centimetres: `"scale": 0.01`) an animated `.glb`, or a
+  `assets/lights/` for `Light.ies`, a USD file (`.usd`, `.usda`, `.usdc`, `.usdz`) a `.glb` like FBX (`"variants"` picks its variants; `docs_read {"name":"assets-usd"}`), an Alembic file (`.abc`; often in centimetres: `"scale": 0.01`) an animated `.glb`, or a
   `.fageo` geometry cache when a mesh deforms, which a `GeometryCache` component plays (`scene.spawn {"components":{"GeometryCache":{"cache":"assets/models/flag.fageo"}}}`;
   `loop`, `speed`, `time` to scrub, `materials` by slot name; `docs_read {"name":"assets-geometry-cache"}`). Images, sounds, fonts, GLB and
   glTF are copied. Not read: `.blend`, WebP, GIF, SVG (`assets_rasterize_svg` makes the PNG). The full list is in `docs_read {"name":"assets"}`.
+  The other way, `scene_export_usd {"out":"exports/level.usdz"}` writes the open scene (or `path`, a scene or prefab) as USD for other 3D tools; read its `notExpressed`.
 - **Check a sheet before wiring it in.** `assets_preview_sheet {"path":"assets/art/coin_spin.png","clip":"spin","onion":true}` draws the labelled grid (frame numbers, cell edges, pivot) and warns about empty frames, ink on the edge of a cell and a loop that jumps; play the clip by name with `SpriteAnimator {"clip":"spin"}`.
 - **Read `nextSteps` and `warnings`.** They hold the `Sprite` and `SpriteAnimator` fields to use for a sheet (columns,
   rows, first and last frame, fps), the size of a model, and what could not be carried over (the direction of a tag, blend

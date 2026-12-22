@@ -9,6 +9,7 @@
 //   assets_sheet.cpp     the command assets.slice_sheet                   assets_fbx.cpp  FBX -> glb (fbx_*.cpp)
 //   assets_video.cpp     mp4/mov/webm... -> MPEG-1 .mpg through ffmpeg
 //   assets_abc.cpp       Alembic -> glb or a .fageo geometry cache (abc_archive, abc_scene, geo_cache_write)
+//   assets_usd.cpp       USD (.usda, .usdc, .usdz) -> glb (usd_*.cpp)
 #pragma once
 
 #include <array>
@@ -77,9 +78,10 @@ struct ImportRequest {
     std::string clipName;           // gif: the name of the clip of the sheet ("" = the file's name)
     std::string timing;             // gif: "exact" (a frame that shows longer is repeated) or "average"; "" = "exact"
     std::string layer;              // exr: the layer, part or channel to keep ("" = the file as it is)
-    double scale = 1.0;             // fbx: multiplies the file's unit; abc: metres per unit
-    std::string upAxis, frontAxis;  // fbx, abc: "x", "-x", "y"... ("" = the file's; abc: up "y", front "z")
-    std::vector<std::string> skip;  // fbx: parts to leave out (assets_fbx.cpp)
+    double scale = 1.0;             // fbx, usd: multiplies the file's unit; abc: metres per unit
+    std::string upAxis, frontAxis;  // fbx, abc, usd: "x", "-x", "y"... ("" = the file's; abc: up "y", front "z")
+    std::vector<std::string> skip;  // fbx, usd: parts to leave out
+    std::map<std::string, std::string> variants;  // usd: set name or "/Prim{set}" -> the variant to take
     ImportLimits
         limits;  // the project's "importLimits" (fa/core/import_limits.h): checked before anything is allocated
     // Alembic (assets_abc.cpp, docs/assets/ASSETS_GEOMETRY_CACHE.md).
@@ -114,6 +116,12 @@ Result<ImportOutput> import_fbx(const ImportRequest& request);
 // import_fbx on the bytes of the file (request.source only names it in errors, and its folder is where textures are
 // looked for: a bare name reads no file): what the fuzz target `fbx` calls.
 Result<ImportOutput> import_fbx_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
+// A USD file (.usda text, .usdc binary or .usdz package) -> a .glb, its textures and a prefab for its cameras and
+// lights (assets_usd.cpp, docs/assets/ASSETS_USD.md). Layers and textures are looked up next to request.source.
+Result<ImportOutput> import_usd(const ImportRequest& request);
+// import_usd on the bytes of the file (request.source only names it in errors, and its folder is where the files it
+// names are looked for: a bare name reads no file): what the fuzz targets `usda`, `usdc` and `usdz` call.
+Result<ImportOutput> import_usd_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
 // The "Show it / Play it" line of a file of that kind (assets_import.cpp).
 std::vector<std::string> default_next_steps(const std::string& path);
 // An Alembic file -> a .glb with a clip when no mesh deforms, else a .fageo geometry cache (assets_abc.cpp).

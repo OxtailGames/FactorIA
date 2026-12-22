@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "fa/core/image_float.h"
 #include "fa/core/math.h"
 
 namespace fa::assets_detail {
@@ -53,9 +54,11 @@ Json light_component(const GltfSceneLight& l) {
     const char* type = l.type == GltfLightType::Directional ? "directional"
                        : l.type == GltfLightType::Spot      ? "spot"
                                                             : "point";
-    Json out = Json::object({{"type", type},
-                             {"color", Json::array({rounded(l.color.r), rounded(l.color.g), rounded(l.color.b), 1.0})},
-                             {"intensity", clamped(l.intensity, 0.0, 1000.0)}});
+    // GltfSceneLight's colour is linear, Light.color is sRGB like every colour of a component.
+    Json color = Json::array({rounded(linear_to_srgb(l.color.r)), rounded(linear_to_srgb(l.color.g)),
+                              rounded(linear_to_srgb(l.color.b)), 1.0});
+    Json out =
+        Json::object({{"type", type}, {"color", std::move(color)}, {"intensity", clamped(l.intensity, 0.0, 1000.0)}});
     if (l.type != GltfLightType::Directional && l.range > 0) out["range"] = clamped(l.range, 0.01, 100000.0);
     if (l.type == GltfLightType::Spot) {
         out["spotAngle"] = clamped(double(l.outerCone) * kDegrees, 1.0, 89.0);

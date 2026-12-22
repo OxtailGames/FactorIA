@@ -33,6 +33,19 @@ Older versions, one file per minor version with its patch releases: [0.73](chang
   the Hierarchy, makes the entity.
   `assets.inspect` reports what a cache takes in memory, `game.render_stats` and the profiler what the caches on screen
   take, and `factoria validate` checks the component and warns about caches too heavy for phones.
+- **USD files.** `assets.import` reads USD files (`.usd`, `.usda`, `.usdc`, `.usdz`) with its own readers, no other
+  program: composition (sublayers, references, payloads, inherits, specializes, variant sets, with `variants` to pick
+  them), meshes, preview-surface materials and textures, skeletons, skins, blend shapes, animation, cameras, lights
+  and point instancers, as a `.glb` (plus textures and a prefab), like FBX (docs/assets/ASSETS_USD.md). Tried with its
+  own test files, with .usdc and .usdz made by the USD tools from test scenes, and with the USD files that macOS
+  carries; not yet with exports of a 3D program.
+- **Export to USD.** `scene.export_usd` writes the open scene, or a scene or prefab file, as `.usda` with its textures
+  or as one `.usdz`: the entity tree, primitive and glTF meshes, preview-surface materials and textures, skeletons and
+  clips, blend shapes, cameras and lights, in metres with Y up, the same bytes for the same input; what it cannot
+  express is listed in `notExpressed` (docs/assets/ASSETS_USD.md). Read back by the engine's own reader and accepted
+  by usdchecker; not yet opened in a 3D program. `assets.import` names a USD node after its `displayName` when it has
+  one. A light colour of an imported FBX or USD file is now converted to sRGB for `Light.color` (FBX lights came out
+  darker and more saturated than written).
 - **Larger skins and more morph targets.** A skin may have up to 512 joints (it was 128; past the limit the mesh is
   still drawn in its bind pose, with a warning), and a mesh keeps up to 256 morph targets (it was 64). One draw blends
   at most 64 targets, those with the largest weights (`maxActiveMorphTargets` of the quality preset, ties by index).
