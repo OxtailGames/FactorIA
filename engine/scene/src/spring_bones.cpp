@@ -209,7 +209,7 @@ void step_entity2d(World& world, Entity e, SpringBones2D& sb, float dt) {
         if (!read_json_number(c, "radius", radius) || !(radius > 0.0f)) radius = 8.0f;
         const Affine2 m = Affine2::from_mat4(world.world_matrix(ce));
         const Vec2 centre = m.apply(offset);
-        in.colliders.emplace_back(Vec3{centre.x, centre.y, 0.0f}, radius * std::sqrt(std::fabs(m.determinant())));
+        in.colliders.push_back({Vec3{centre.x, centre.y, 0.0f}, radius * std::sqrt(std::fabs(m.determinant())), {}});
     }
     const Vec2 origin = firstSeg.origin;
     if (rt.started && length(origin - rt.lastOrigin) > std::max(kTeleportChains2D * total, 1.0f))
@@ -314,10 +314,11 @@ static void register_spring_bones3d(TypeRegistry& r) {
             "every chain the skeleton marks, with the component's values. A chain not listed does not spring when "
             "the array has entries.")
         .field("colliders", &SpringBones::colliders,
-               "Spheres the chains stay out of, so hair does not go through the head or a cape through the back. An "
-               "array of objects {bone, offset, radius}: the sphere is fixed to `bone` (canonical rig.bake name), its "
-               "centre `offset` ([x, y, z], model units, in the bone's own frame) from the bone's head, `radius` in "
-               "model units (default 0.05).")
+               "Spheres and capsules the chains stay out of, so hair does not go through the head or a skirt through "
+               "the legs. An array of objects {bone, offset, radius, tail}: the collider is fixed to `bone` (canonical "
+               "rig.bake name), its centre `offset` ([x, y, z], model units, in the bone's own frame) from the bone's "
+               "head, `radius` in model units (default 0.05). With `tail` (like `offset`) it is a capsule from `offset` "
+               "to `tail`; without it, a sphere.")
         .field("status", &SpringBones::status,
                "Runtime state: one object per simulated chain, {name, bones, active}. Empty while there is no skinned "
                "model or the skeleton marks no chain.")

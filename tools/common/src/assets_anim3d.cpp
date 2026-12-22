@@ -1600,8 +1600,9 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
                                       "gravity?, radius?}]; empty or left out = every chain the rig marks."}})},
                                {"colliders",
                                 Json::object({{"type", "array"},
-                                              {"description", "The `colliders` of a SpringBones component: [{bone, "
-                                                              "offset?, radius}] spheres the chains stay out of."}})},
+                                              {"description",
+                                               "The `colliders` of a SpringBones component: [{bone, offset?, radius, "
+                                               "tail?}] spheres (capsules with `tail`) the chains stay out of."}})},
                                {"settle", num_prop("Seconds the pose at time 0 is held before the clip runs, so the "
                                                    "chains hang first (default 0, at most 10).",
                                                    0, 10)}})}})},

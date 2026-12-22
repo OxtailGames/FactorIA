@@ -8,6 +8,7 @@
 #include <limits>
 
 #include "fa/core/det_math.h"
+#include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/scene/animation.h"
@@ -56,6 +57,22 @@ bool spring_chain_settled(const SpringChainState& state, float epsilon) {
         if (length_sq(state.position[i] - state.previous[i]) > limit) return false;
     return true;
 }
+
+namespace {
+// The direction a particle that sits exactly on a collider's centre (or a capsule's segment) leaves by: towards its rest place
+// (`towards`, from the centre), else up. A capsule pushes it across its axis, never along it.
+Vec3 way_out(const SpringColliderShape& c, Vec3 towards) {
+    Vec3 axis{};
+    if (c.tail) axis = normalize(*c.tail - c.centre);
+    const bool capsule = length_sq(axis) > 0.5f;
+    if (capsule) towards = towards - axis * dot(towards, axis);
+    Vec3 away = normalize(towards);
+    if (length_sq(away) > 0.5f) return away;
+    if (!capsule) return Vec3{0, 1, 0};
+    away = normalize(cross(axis, std::fabs(axis.y) < 0.9f ? Vec3{0, 1, 0} : Vec3{1, 0, 0}));
+    return away;
+}
+}  // namespace
 
 void step_spring_chain(SpringChainState& state, const SpringChainInput& in, float dt) {
     const std::size_t n = in.rest.size();
@@ -111,17 +128,33 @@ void step_spring_chain(SpringChainState& state, const SpringChainInput& in, floa
             const Vec3 d = x - anchor;
             const float l = length(d);
             x = l > 1e-9f ? anchor + d * (rest_length(i) / l) : in.rest[i];
-            for (const auto& [centre, radius] : in.colliders) {
-                const float reach = radius + in.radius;
-                const Vec3 out = x - centre;
-                const float dist = length(out);
-                if (dist >= reach) continue;
-                if (dist > 1e-9f)
-                    x = centre + out * (reach / dist);
-                else {
-                    const Vec3 away = normalize(in.rest[i] - centre);
-                    x = centre + (length_sq(away) > 0.5f ? away : Vec3{0, 1, 0}) * reach;
+            for (const SpringColliderShape& c : in.colliders) {
+                Vec3 centre = c.centre;  // of a capsule: the point of its segment nearest the particle
+                Vec3 across{};           // the segment's direction, set while that point is between the two ends
+                if (c.tail) {
+                    const Vec3 axis = *c.tail - c.centre;
+                    const float axisSq = length_sq(axis);
+                    if (axisSq > 1e-12f) {
+                        const float t = clamp(dot(x - c.centre, axis) / axisSq, 0.0f, 1.0f);
+                        centre = c.centre + axis * t;
+                        if (t > 0.0f && t < 1.0f) across = axis * (1.0f / std::sqrt(axisSq));
+                    }
                 }
+                const float reach = c.radius + in.radius;
+                Vec3 out = x - centre;
+                float dist = length(out);
+                if (dist >= reach) continue;
+                float onIt = 1e-9f;  // closer than this to the centre, there is no direction to leave by
+                if (length_sq(across) > 0.0f) {
+                    // Beside a segment the way out is across it: what rounding leaves along it must not steer the push.
+                    out = out - across * dot(out, across);
+                    dist = length(out);
+                    onIt = 1e-6f;
+                }
+                if (dist > onIt)
+                    x = centre + out * (reach / dist);
+                else
+                    x = centre + way_out(c, in.rest[i] - centre) * reach;
             }
             state.position[i] = x;
             anchor = x;
@@ -409,7 +442,7 @@ void build_layout(const SkeletonAsset* sk, const Defaults& defaults, const Json&
         const std::string at = "/colliders/" + std::to_string(i);
         const Json& e = colliders[i];
         if (!e.is_object() || !e.contains("bone") || !e["bone"].is_string()) {
-            issues.push_back({at, "a collider must be an object {bone, offset, radius} with the name of a bone",
+            issues.push_back({at, "a collider must be an object {bone, offset, radius, tail} with the name of a bone",
                               "Write {\"bone\": \"head\", \"radius\": 0.11}."});
             continue;
         }
@@ -424,6 +457,17 @@ void build_layout(const SkeletonAsset* sk, const Defaults& defaults, const Json&
             issues.push_back({at + "/offset", "offset must be an [x, y, z] array of numbers (model units)",
                               "Write \"offset\": [0, 0.05, 0]."});
             ok = false;
+        }
+        if (e.contains("tail")) {
+            Vec3 tail;
+            if (read_vec3(e["tail"], tail))
+                b.tail = tail;
+            else {
+                issues.push_back({at + "/tail",
+                                  "tail must be an [x, y, z] array of numbers (model units): the other end of a capsule",
+                                  "Write \"tail\": [0, 0.2, 0], or leave it out for a sphere."});
+                ok = false;
+            }
         }
         const std::string bone = e["bone"].get<std::string>();
         if (sk) {
@@ -528,15 +572,34 @@ void release(Animator& an, const Pose& solved, SpringBones& sb) {
     sb.status = Json::array();
 }
 
+// How much a matrix scales a length (the mean of its three axes).
+float matrix_scale(const Mat4& m) {
+    return (length(m.transform_dir({1, 0, 0})) + length(m.transform_dir({0, 1, 0})) +
+            length(m.transform_dir({0, 0, 1}))) /
+           3.0f;
+}
+
+// The colliders bound to `frame` (the model's pose) in world space.
+void place_colliders(const std::vector<SpringColliderBinding>& bindings, const PoseFrame& frame, const Mat4& toWorld,
+                     float scale, std::vector<SpringColliderShape>& out) {
+    out.clear();
+    for (const SpringColliderBinding& c : bindings) {
+        const std::size_t u = std::size_t(c.node);
+        SpringColliderShape s;
+        s.centre = toWorld.transform_point(frame.pos[u] + frame.rot[u].rotate(c.offset));
+        s.radius = c.radius * scale;
+        if (c.tail) s.tail = toWorld.transform_point(frame.pos[u] + frame.rot[u].rotate(*c.tail));
+        out.push_back(s);
+    }
+}
+
 // One step of every strand of `rt` on the solved pose `solved` of the model `sk`, the entity at `toWorld`: the swung pose is left in
 // `rt.pose`. `moved` says something changed since the last step, `settled` that every chain hangs still. False (nothing done) when the
 // entity's scale is not usable.
 bool simulate_strands(SpringBonesRuntime& rt, const SkeletonAsset& sk, const Pose& solved, const Mat4& toWorld,
                       float dt, bool& moved, bool& settled) {
     const Mat4 toModel = toWorld.inverse();
-    const float scale = (length(toWorld.transform_dir({1, 0, 0})) + length(toWorld.transform_dir({0, 1, 0})) +
-                         length(toWorld.transform_dir({0, 0, 1}))) /
-                        3.0f;
+    const float scale = matrix_scale(toWorld);
     if (!(scale > 1e-6f) || !std::isfinite(scale)) return false;
 
     moved =
@@ -548,12 +611,7 @@ bool simulate_strands(SpringBonesRuntime& rt, const SkeletonAsset& sk, const Pos
                   rt.frame);  // the animated pose's global frames: where the chains and the colliders are meant to be
     rt.pose = solved;         // the pose that gets the chains' rotations (capacity kept between steps)
 
-    rt.worldColliders.clear();
-    for (const SpringColliderBinding& c : rt.colliderBindings) {
-        const std::size_t u = std::size_t(c.node);
-        rt.worldColliders.emplace_back(toWorld.transform_point(rt.frame.pos[u] + rt.frame.rot[u].rotate(c.offset)),
-                                       c.radius * scale);
-    }
+    place_colliders(rt.colliderBindings, rt.frame, toWorld, scale, rt.worldColliders);
 
     settled = true;
     for (std::size_t si = 0; si < rt.strands.size(); ++si) {
@@ -672,6 +730,36 @@ const Pose& spring_bones_step_pose(SpringBones& sb, const std::shared_ptr<const 
         if (rt.asleep != wasAsleep) refresh_status(sb);
     }
     return rt.pose;
+}
+
+std::vector<SpringColliderShape> spring_bones_world_colliders(World& world, Entity e) {
+    std::vector<SpringColliderShape> out;
+    if (!player_features().has(Feature::Mesh3D) || !world.alive(e)) return out;
+    const SpringBones* sb = world.get<SpringBones>(e);
+    if (!sb || !sb->colliders.is_array() || sb->colliders.empty()) return out;
+    std::shared_ptr<const SkeletonAsset> skeleton;
+    const Animator* an = world.get<Animator>(e);
+    if (an) skeleton = an->rt.skeleton;
+    if (!skeleton) {
+        std::string path = an ? an->model : std::string();
+        if (path.empty())
+            if (const MeshRenderer* mr = world.get<MeshRenderer>(e)) path = mr->mesh;
+        if (!(path.ends_with(".glb") || path.ends_with(".gltf")) || !fs::exists(path)) return out;
+        auto loaded = load_skeleton(path, world.import_limits());
+        if (!loaded) return out;
+        skeleton = *loaded;
+    }
+    std::vector<SpringColliderBinding> bindings;
+    std::vector<SpringIssue> issues;
+    build_layout(skeleton.get(), Defaults{}, Json::array(), sb->colliders, nullptr, &bindings, issues);
+    if (bindings.empty()) return out;
+    const Pose* solved = an && an->rt.skeleton == skeleton ? &solved_pose(*an) : nullptr;
+    const Mat4 toWorld = world.world_matrix(e);
+    const float scale = matrix_scale(toWorld);
+    if (!(scale > 1e-6f) || !std::isfinite(scale)) return out;
+    const bool posed = solved && solved->rotation.size() == skeleton->nodes.size();
+    place_colliders(bindings, pose_frame(*skeleton, posed ? *solved : rest_pose(*skeleton)), toWorld, scale, out);
+    return out;
 }
 
 std::vector<SpringIssue> spring_bones_check(const Json& chains, const Json& colliders, const SkeletonAsset* skeleton) {
