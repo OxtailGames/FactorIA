@@ -23,7 +23,6 @@ arguments give the same maps. The answer carries the sheet (`$image`): look at i
 | `tile` | The maps repeat without a seam. Default `true`. |
 | `size` | The longest side of the maps, 8 to 2048. Default: the picture's, at most 2048. |
 | `invertHeight` | Light is deep and dark is high. |
-| `colorSpace` | `"gamma"` (default) or `"linear"`, as the `SceneSettings.colorSpace` of the scenes that use the material. |
 | `overwrite` | Replace files of the set that this command did not write, or that were changed since. |
 
 ## What is written
@@ -38,7 +37,12 @@ For `"out": "assets/materials/wall.material.json"`:
 
 All of it is written or nothing is: when one write fails, what the call had written is put back. A later call replaces
 the files it wrote that are still as it wrote them. A file made by something else, or changed since (a painted map, a
-material whose params you set), is refused with `exists` until you pass `overwrite`.
+material whose params you set), is refused with `exists` until you pass `overwrite`. `assets.regenerate` follows the
+same rule: it makes the set again when the picture changed, and refuses with `exists`, naming the file, when one of the
+set was changed by hand.
+
+The maps, their layers and the sheet carry the `ai`, `license` and `author` that `assets.json` records for the picture.
+When it records no license or no author, neither do they.
 
 ## How each map is made
 
@@ -75,10 +79,6 @@ A picture taken at an angle stays at an angle: straighten and crop it first.
 ## The material
 
 It reads albedo, normal, roughness and occlusion: a material has four textures, so the height map is not bound (use it
-for parallax, terrain or further work). Its params:
-
-- `metallic`: from `surface`.
-- `linearScene`: 1 in a scene whose `colorSpace` is linear. There a texture arrives decoded as a colour (docs/SHADERS.md),
-  so the material encodes the normal, roughness and occlusion maps back before reading them. `colorSpace: "linear"` sets
-  its default; `material.param.set_default` changes it later. A project that uses the material in both kinds of scene
-  needs two materials.
+for parallax, terrain or further work). Its one param is `metallic`, from `surface`. The normal, roughness and occlusion
+textures are declared `"data": true` (docs/SHADERS.md, "Data textures"): they are read as stored, so one material serves
+scenes of either `colorSpace`.

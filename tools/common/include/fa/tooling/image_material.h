@@ -31,8 +31,8 @@ struct MaterialMap {
 };
 
 struct ImageMaterialOptions {
-    int size = 0;       // the longest side of the maps; 0 = the picture's own, at most kImageMaterialMaxSize
-    bool tile = true;   // the maps repeat without a seam (make_seamless, image_synth.h)
+    int size = 0;      // the longest side of the maps; 0 = the picture's own, at most kImageMaterialMaxSize
+    bool tile = true;  // the maps repeat without a seam (make_seamless, image_synth.h)
     float roughnessMin = 0.5f, roughnessMax = 0.9f;  // every roughness value is inside
     bool invertHeight = false;  // light is deep and dark is high (light joints between dark bricks)
 };

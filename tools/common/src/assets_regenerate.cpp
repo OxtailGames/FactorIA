@@ -6,6 +6,7 @@
 
 #include "assets_internal.h"
 #include "fa/core/asset_manifest.h"
+#include "fa/core/fs.h"
 #include "fa/core/hash.h"
 #include "fa/core/strings.h"
 #include "util.h"
@@ -135,6 +136,24 @@ Json describe_change(const Snapshot& before, const Snapshot& after, const Json& 
          "Make it with its command again (the command records its recipe now), or edit the file by hand.");
 }
 
+// True when a record of assets.json lists one of `outputs` in `provenance.files`: the maker keeps its own account of what it
+// wrote (the hash of each file), replaces those that are unchanged without `overwrite` and refuses the ones changed since.
+bool keeps_own_account(const std::string& projectDir, const std::vector<std::string>& outputs) {
+    auto text = tooling_detail::read_file(fs::path_from_utf8(projectDir) / assets::kManifestFile);
+    if (!text) return false;
+    auto parsed = parse_json(*text, assets::kManifestFile);
+    if (!parsed.ok() || !parsed->is_object() || !parsed->contains("assets") || !(*parsed)["assets"].is_object())
+        return false;
+    for (const auto& [rel, entry] : (*parsed)["assets"].items()) {
+        if (!entry.is_object() || !entry.contains("provenance") || !entry["provenance"].is_object()) continue;
+        const Json& prov = entry["provenance"];
+        if (!prov.contains("files") || !prov["files"].is_object()) continue;
+        for (const std::string& out : outputs)
+            if (prov["files"].contains(out)) return true;
+    }
+    return false;
+}
+
 Json run_group(const CommandRegistry& registry, const std::string& projectDir, const Group& g, bool single) {
     const ImportLimits limits = project_import_limits(projectDir);
     Json item = Json::object({{"command", g.command}, {"outputs", Json(g.outputs)}});
@@ -146,13 +165,23 @@ Json run_group(const CommandRegistry& registry, const std::string& projectDir, c
     // a model bake repeats the knob values it recorded; when the document no longer allows them it bakes the defaults and warns
     // (the same as bake_model_documents_if_needed), instead of failing with invalid_document
     if (g.command == "model.bake" && args.is_object()) args.erase("knobs");
-    if (const CommandInfo* info = registry.info(g.command))
-        if (info->inputSchema.contains("properties") && info->inputSchema["properties"].contains("overwrite"))
-            args["overwrite"] = true;
+    // Overwriting is forced only for a maker that cannot tell its own files from the ones a person changed.
+    const bool ownAccount = keeps_own_account(projectDir, g.outputs);
+    if (const CommandInfo* info = registry.info(g.command); info && !ownAccount &&
+                                                            info->inputSchema.contains("properties") &&
+                                                            info->inputSchema["properties"].contains("overwrite"))
+        args["overwrite"] = true;
     CommandResult r = registry.call(g.command, args);
     if (!r.ok) {
         const std::string message = r.error.value("message", std::string("the command failed"));
-        const std::string hint = r.error.value("hint", std::string());
+        std::string hint = r.error.value("hint", std::string());
+        if (ownAccount && r.error.value("code", std::string()) == "exists") {
+            Json forced = args;
+            forced["overwrite"] = true;
+            hint = "assets.regenerate keeps what was changed by hand, so nothing was written. To replace it with a new "
+                   "one, run " +
+                   g.command + " " + forced.dump() + ".";
+        }
         if (single)
             fail(r.error.value("code", std::string("failed")).c_str(),
                  "Making '" + g.outputs.front() + "' again with " + g.command + " failed: " + message, hint);
@@ -179,7 +208,7 @@ Json run_group(const CommandRegistry& registry, const std::string& projectDir, c
         Json merged = fresh.is_object() ? fresh.value("provenance", Json()) : Json();
         if (old.is_object() && merged.is_object()) {
             merged = old;
-            for (const char* key : {"recipe", "date"}) {
+            for (const char* key : {"recipe", "date", "files"}) {
                 if (fresh["provenance"].contains(key))
                     merged[key] = fresh["provenance"][key];
                 else

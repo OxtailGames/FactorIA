@@ -120,7 +120,9 @@ std::string material_out(const std::string& input, const std::string& given) {
 // Every file of the set can be written, and none of them replaces something that is not this command's own, unchanged.
 void check_outputs(const std::string& projectDir, const Names& names, const std::string& input, bool overwrite) {
     for (const std::string& rel : names.all()) {
-        if (to_lower(rel) == to_lower(input))
+        std::error_code ec;
+        if (fs::same_name_ignoring_case(rel, input) ||
+            stdfs::equivalent(resolved(projectDir, rel), resolved(projectDir, input), ec))
             arg_error(kCommand, "/out", "'" + rel + "' of the material is the picture being read.",
                       "Give another name in `out`, so that the maps can be made again from the original.");
         imgedit::check_write_target(projectDir, rel, kCommand, "out");
@@ -185,34 +187,53 @@ public:
         }
     }
 
-    // What could not be put back (empty: everything is as it was).
-    std::vector<std::string> restore() const {
+    // Whatever ends the writing early (an error, an exception of any kind) puts everything back.
+    ~Before() { restore(); }
+    Before(const Before&) = delete;
+    Before& operator=(const Before&) = delete;
+
+    void commit() noexcept { done_ = true; }
+
+    // Puts everything back, once, unless commit() was called. Never throws. Returns what could not be put back.
+    std::vector<std::string> restore() noexcept {
         std::vector<std::string> failed;
-        for (const auto& [rel, bytes] : files_) {
-            const stdfs::path path = resolved(projectDir_, rel);
-            std::error_code ec;
-            if (!bytes) {
-                if (stdfs::is_regular_file(path, ec) && !stdfs::remove(path, ec)) failed.push_back(rel);
-                continue;
+        if (done_) return failed;
+        done_ = true;
+        const auto step = [&failed](const std::string& rel, const auto& put_back) {
+            try {
+                if (put_back()) return;
+            } catch (...) {  // counted as not put back
             }
-            auto now = tooling_detail::read_file(path);
-            if (now && *now == *bytes) continue;
-            if (!tooling_detail::write_file(path, *bytes)) failed.push_back(rel);
+            try {
+                failed.push_back(rel);
+            } catch (...) {  // no memory left to name it
+            }
+        };
+        for (const auto& [rel, bytes] : files_) {
+            step(rel, [&] {
+                const stdfs::path path = resolved(projectDir_, rel);
+                std::error_code ec;
+                if (!bytes) return !stdfs::is_regular_file(path, ec) || stdfs::remove(path, ec);
+                auto now = tooling_detail::read_file(path);
+                return (now && *now == *bytes) || tooling_detail::write_file(path, *bytes);
+            });
         }
         for (const stdfs::path& folder : newFolders_) {
             std::error_code ec;
             if (stdfs::is_directory(folder, ec) && stdfs::is_empty(folder, ec)) stdfs::remove(folder, ec);
         }
-        auto updated = assets::update_manifest([&](Json& doc) {
-            if (!doc.contains("assets") || !doc["assets"].is_object()) return;
-            for (const auto& [rel, entry] : entries_) {
-                if (entry.empty())
-                    doc["assets"].erase(rel);
-                else
-                    doc["assets"][rel] = entry;
-            }
+        step("assets.json", [&] {
+            return assets::update_manifest([&](Json& doc) {
+                       if (!doc.contains("assets") || !doc["assets"].is_object()) return;
+                       for (const auto& [rel, entry] : entries_) {
+                           if (entry.empty())
+                               doc["assets"].erase(rel);
+                           else
+                               doc["assets"][rel] = entry;
+                       }
+                   })
+                .ok();
         });
-        if (!updated.ok()) failed.push_back("assets.json");
         return failed;
     }
 
@@ -221,6 +242,7 @@ private:
     std::vector<std::pair<std::string, std::optional<std::string>>> files_;
     std::map<std::string, Json> entries_;
     std::vector<stdfs::path> newFolders_;
+    bool done_ = false;
 };
 
 void write_bytes(const std::string& projectDir, const std::string& rel, std::string_view bytes) {
@@ -240,31 +262,26 @@ void write_picture(const std::string& projectDir, const std::string& rel, const 
     if (!updated.ok()) fail("failed", "assets.json was not updated: " + updated.error().message, updated.error().hint);
 }
 
-Json material_json(const Names& names, const std::string& input, const std::string& surface, float metallic, bool tile,
-                   bool linear) {
+Json material_json(const Names& names, const std::string& input, const std::string& surface, float metallic,
+                   bool tile) {
     const char* sampler = tile ? "linearRepeat" : "linear";
-    auto texture = [&](MaterialMapKind k, const char* doc) {
-        return Json::object({{"default", names.png[static_cast<std::size_t>(k)]}, {"sampler", sampler}, {"doc", doc}});
+    auto texture = [&](MaterialMapKind k, bool data, const char* doc) {
+        Json t =
+            Json::object({{"default", names.png[static_cast<std::size_t>(k)]}, {"sampler", sampler}, {"doc", doc}});
+        if (data) t["data"] = true;  // read as stored in gamma and linear scenes
+        return t;
     };
     Json textures =
-        Json::object({{"albedoTex", texture(MaterialMapKind::Albedo, "Base colour (sRGB).")},
-                      {"normalTex", texture(MaterialMapKind::Normal, "Tangent-space normal, green up (data).")},
-                      {"roughnessTex", texture(MaterialMapKind::Roughness, "Roughness in r (data).")},
-                      {"occlusionTex", texture(MaterialMapKind::Occlusion, "Ambient occlusion in r (data).")}});
-    Json params = Json::object(
-        {{"metallic", Json::object({{"type", "float"},
-                                    {"default", metallic},
-                                    {"min", 0.0},
-                                    {"max", 1.0},
-                                    {"doc", "1 for a metal, 0 for everything else (from `surface`)."}})},
-         {"linearScene",
-          Json::object({{"type", "float"},
-                        {"default", linear ? 1.0 : 0.0},
-                        {"min", 0.0},
-                        {"max", 1.0},
-                        {"doc", "1 in a scene whose SceneSettings.colorSpace is linear, where a texture arrives "
-                                "decoded as a colour: the normal, roughness and occlusion maps are encoded back before "
-                                "they are read. 0 in a gamma scene."}})}});
+        Json::object({{"albedoTex", texture(MaterialMapKind::Albedo, false, "Base colour.")},
+                      {"normalTex", texture(MaterialMapKind::Normal, true, "Tangent-space normal, green up.")},
+                      {"roughnessTex", texture(MaterialMapKind::Roughness, true, "Roughness in r.")},
+                      {"occlusionTex", texture(MaterialMapKind::Occlusion, true, "Ambient occlusion in r.")}});
+    Json params =
+        Json::object({{"metallic", Json::object({{"type", "float"},
+                                                 {"default", metallic},
+                                                 {"min", 0.0},
+                                                 {"max", 1.0},
+                                                 {"doc", "1 for a metal, 0 for everything else (from `surface`)."}})}});
 
     Json nodes = Json::array(), links = Json::array();
     auto node = [&](const char* id, const char* type, int x, int y, Json extra = Json::object()) {
@@ -276,32 +293,15 @@ Json material_json(const Names& names, const std::string& input, const std::stri
 
     node("albedo", "texture", 0, 0, Json::object({{"texture", "albedoTex"}}));
     link("albedo.rgb", "out.albedo");
-    // The data maps go through pow(sample, 1) in a gamma scene and pow(sample, 1/2.2) in a linear one.
-    node("linear", "param", 0, 800, Json::object({{"param", "linearScene"}}));
-    node("gamma", "math.lerp", 200, 800, Json::object({{"inputs", Json::object({{"a", 1.0}, {"b", 0.4545}})}}));
-    link("linear.value", "gamma.t");
-    auto data = [&](const char* id, const char* tex, const char* value, int y) {
-        const std::string sample = std::string(id) + "Sample";
-        node(sample.c_str(), "texture", 0, y, Json::object({{"texture", tex}}));
-        node(value, "math.pow", 400, y);
-        link((sample + ".rgb").c_str(), (std::string(value) + ".a").c_str());
-        link("gamma.result", (std::string(value) + ".b").c_str());
-    };
-    data("normal", "normalTex", "normalData", 200);
-    data("roughness", "roughnessTex", "roughnessData", 400);
-    data("occlusion", "occlusionTex", "occlusionData", 600);
-    node("twice", "math.mul", 600, 200, Json::object({{"inputs", Json::object({{"b", 2.0}})}}));
-    node("signed", "math.sub", 800, 200, Json::object({{"inputs", Json::object({{"b", 1.0}})}}));
-    node("unit", "math.normalize", 1000, 200);
-    link("normalData.result", "twice.a");
-    link("twice.result", "signed.a");
-    link("signed.result", "unit.x");
-    link("unit.result", "out.tangentNormal");
-    node("roughnessSplit", "math.split", 600, 400);
-    node("occlusionSplit", "math.split", 600, 600);
-    link("roughnessData.result", "roughnessSplit.value");
-    link("occlusionData.result", "occlusionSplit.value");
+    node("normal", "texture.normal", 0, 200, Json::object({{"texture", "normalTex"}}));
+    link("normal.normal", "out.tangentNormal");
+    node("roughness", "texture", 0, 400, Json::object({{"texture", "roughnessTex"}}));
+    node("roughnessSplit", "math.split", 400, 400);
+    link("roughness.rgb", "roughnessSplit.value");
     link("roughnessSplit.x", "out.roughness");
+    node("occlusion", "texture", 0, 600, Json::object({{"texture", "occlusionTex"}}));
+    node("occlusionSplit", "math.split", 400, 600);
+    link("occlusion.rgb", "occlusionSplit.value");
     link("occlusionSplit.x", "out.occlusion");
     node("metal", "param", 1000, 100, Json::object({{"param", "metallic"}}));
     link("metal.value", "out.metallic");
@@ -331,8 +331,7 @@ Json seam_json(const TileSeamReport& r) {
 double round3(float v) { return std::floor(double(v) * 1000.0 + 0.5) / 1000.0; }
 
 Json to_material(CommandRegistry& registry, const std::string& projectDir, const Json& a) {
-    check_arg_keys(kCommand, a, "",
-                   {"path", "out", "surface", "tile", "size", "invertHeight", "colorSpace", "overwrite"});
+    check_arg_keys(kCommand, a, "", {"path", "out", "surface", "tile", "size", "invertHeight", "overwrite"});
     ImageMaterialOptions options;
     options.tile = tooling_detail::arg_bool(a, "tile", true);
     options.invertHeight = tooling_detail::arg_bool(a, "invertHeight", false);
@@ -345,10 +344,6 @@ Json to_material(CommandRegistry& registry, const std::string& projectDir, const
                       "Leave it out to keep the picture's size.");
         options.size = it->get<int>();
     }
-    const std::string colorSpace = tooling_detail::arg_string(a, "colorSpace", false);
-    if (!colorSpace.empty() && colorSpace != "gamma" && colorSpace != "linear")
-        arg_error(kCommand, "/colorSpace", "`colorSpace` is \"gamma\" or \"linear\", got \"" + colorSpace + "\".",
-                  "Pass the SceneSettings.colorSpace of the scene that uses the material.");
     const std::string surface = tooling_detail::arg_string(a, "surface", false);
     float metallic = 0.0f;
     if (!surface.empty()) {
@@ -386,7 +381,7 @@ Json to_material(CommandRegistry& registry, const std::string& projectDir, const
             if (source["provenance"].contains(key)) inherited[key] = source["provenance"][key];
     provenance.update(inherited);
 
-    const Before before(projectDir, names);
+    Before before(projectDir, names);  // puts everything back if the writing does not reach commit()
     try {
         for (std::size_t k = 0; k < kMaterialMapCount; ++k) {
             const std::string map = material_map_name(static_cast<MaterialMapKind>(k));
@@ -398,15 +393,21 @@ Json to_material(CommandRegistry& registry, const std::string& projectDir, const
                  {"description", "The " + map + " map of " + names.material + "."},
                  {"layers",
                   Json::array({Json::object({{"kind", "pixels"}, {"name", map}, {"source", names.layer[k]}})})}});
+            // The bake keeps the license and author that the record of its picture names, and claims none for a record
+            // with a `source` that names none: what the input says (or does not say) goes in before it, so the PNG
+            // carries it and a second run writes the same bytes.
+            auto recorded = assets::update_entry(names.png[k], [&](Json& e) {
+                Json record = provenance;
+                if (e.contains("provenance") && e["provenance"].is_object() && e["provenance"].contains("role"))
+                    record["role"] = e["provenance"]["role"];
+                e["provenance"] = record;
+            });
+            if (!recorded.ok())
+                fail("failed", "assets.json was not updated: " + recorded.error().message, recorded.error().hint);
             auto saved = save_image_document(projectDir, names.document[k], document, true);
             if (!saved.ok()) fail("failed", saved.error().message, saved.error().hint);
-            if (!inherited.empty()) {
-                auto updated = assets::update_entry(names.png[k], [&](Json& e) { e["provenance"].update(inherited); });
-                if (!updated.ok())
-                    fail("failed", "assets.json was not updated: " + updated.error().message, updated.error().hint);
-            }
         }
-        const Json material = material_json(names, in.rel, surface, metallic, made->cut, colorSpace == "linear");
+        const Json material = material_json(names, in.rel, surface, metallic, made->cut);
         write_bytes(projectDir, names.material, material.dump(2) + "\n");
         const CommandResult generated =
             registry.call("material.graph.generate", Json::object({{"material", names.material}, {"force", true}}));
@@ -427,6 +428,7 @@ Json to_material(CommandRegistry& registry, const std::string& projectDir, const
         auto updated = assets::update_entry(names.albedo_layer(), [&](Json& e) { e["provenance"]["files"] = files; });
         if (!updated.ok())
             fail("failed", "assets.json was not updated: " + updated.error().message, updated.error().hint);
+        before.commit();
     } catch (const CommandError& e) {
         const std::vector<std::string> left = before.restore();
         std::string hint = e.hint;
@@ -458,7 +460,6 @@ Json to_material(CommandRegistry& registry, const std::string& projectDir, const
                       {"tile", made->cut},
                       {"metallic", round3(metallic)},
                       {"roughnessRange", Json::array({round3(options.roughnessMin), round3(options.roughnessMax)})},
-                      {"colorSpace", colorSpace.empty() ? std::string("gamma") : colorSpace},
                       {"maps", maps},
                       {"sheet", names.sheet}});
     if (!surface.empty()) out["surface"] = surface;
@@ -472,9 +473,7 @@ Json to_material(CommandRegistry& registry, const std::string& projectDir, const
     out["nextSteps"] = Json::array(
         {"Look at the sheet: the material under three lights. Bumps that are hollows are turned over with "
          "\"invertHeight\": true; read `confidence` and `reasons` of each map before trusting it.",
-         "Give a MeshRenderer \"material\": \"" + names.material +
-             "\". In a scene with colorSpace linear, make it with "
-             "\"colorSpace\": \"linear\" (or set the material param linearScene to 1).",
+         "Give a MeshRenderer \"material\": \"" + names.material + "\".",
          "Touch up a map with image.paint on its document; a later image.to_material then asks for overwrite."});
     return out;
 }
@@ -501,7 +500,8 @@ void register_image_material_command(CommandRegistry& registry, const std::strin
         "(material.presets; 0.5..0.9 without one), which also gives metallic. With `tile` (the default) the albedo is "
         "cut to repeat (image.make_seamless), the other maps are computed from it, and `seamCheck` says how each "
         "map joins. The material reads albedo, normal, roughness and occlusion; height is for you (parallax, "
-        "terrain). In a scene with colorSpace linear pass `colorSpace`: \"linear\". The same picture and arguments "
+        "terrain). The normal, roughness and occlusion maps are data textures (`\"data\": true`), so one material "
+        "serves gamma and linear scenes. The same picture and arguments "
         "give "
         "the same maps. All of it is written or nothing; a file this command did not write, or one changed since, is "
         "replaced only with `overwrite`.";
@@ -512,7 +512,6 @@ void register_image_material_command(CommandRegistry& registry, const std::strin
       "tile":{"type":"boolean","default":true,"description":"The maps repeat without a seam. A picture under 8 pixels a side is left as it is."},
       "size":{"type":"integer","minimum":8,"maximum":2048,"description":"The longest side of the maps. Default: the picture's, at most 2048."},
       "invertHeight":{"type":"boolean","default":false,"description":"Take light as deep and dark as high: for light joints between darker bricks or stones."},
-      "colorSpace":{"type":"string","enum":["gamma","linear"],"default":"gamma","description":"The SceneSettings.colorSpace of the scenes that use the material (its param linearScene)."},
       "overwrite":{"type":"boolean","default":false,"description":"Replace files of the set that this command did not write or that were changed since."}}})");
     imgedit::add_image_command(
         registry, info, [&registry, projectDir](const Json& args) { return to_material(registry, projectDir, args); },

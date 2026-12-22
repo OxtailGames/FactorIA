@@ -254,8 +254,7 @@ Plane occlusion_of(const Field& f, const Image& height) {
                 for (int step : kSteps) {
                     if (step > reach) break;
                     const int sx = edge(x + d[0] * step, f.w, f.wrap), sy = edge(y + d[1] * step, f.h, f.wrap);
-                    const int there =
-                        height.rgba[(std::size_t(sy) * std::size_t(f.w) + std::size_t(sx)) * 4];
+                    const int there = height.rgba[(std::size_t(sy) * std::size_t(f.w) + std::size_t(sx)) * 4];
                     const float slope = float(there - here) / 255.0f * depth / (float(step) * unit);
                     steepest = std::max(steepest, slope);
                 }
@@ -331,13 +330,11 @@ Result<ImageMaterialMaps> make_material_maps(const Image& picture, const ImageMa
 
     ImageMaterialMaps out;
     const int longest = std::max(picture.width, picture.height);
-    const int wanted = options.size > 0 ? std::min(options.size, kImageMaterialMaxSize)
-                                        : std::min(longest, kImageMaterialMaxSize);
+    const int wanted =
+        options.size > 0 ? std::min(options.size, kImageMaterialMaxSize) : std::min(longest, kImageMaterialMaxSize);
     Image scaled;
     if (wanted != longest) {
-        auto side = [&](int v) {
-            return std::max(1, int((std::int64_t(v) * wanted + longest / 2) / longest));
-        };
+        auto side = [&](int v) { return std::max(1, int((std::int64_t(v) * wanted + longest / 2) / longest)); };
         scaled = resize_image(picture, side(picture.width), side(picture.height));
         if (options.size == 0)
             out.warnings.push_back(std::format("The picture is {} x {}: the maps are {} x {}, the largest made.",
@@ -422,7 +419,8 @@ Result<ImageMaterialMaps> make_material_maps(const Image& picture, const ImageMa
     }
     contrast /= double(f.count());
     // Bytes that stay inside the range after rounding.
-    const int low = int(std::ceil(rMin * 255.0f - 0.001f)), high = std::max(low, int(std::floor(rMax * 255.0f + 0.001f)));
+    const int low = int(std::ceil(rMin * 255.0f - 0.001f)),
+              high = std::max(low, int(std::floor(rMax * 255.0f + 0.001f)));
     for (float& v : roughness) v = float(low + int(v * float(high - low) + 0.5f)) / 255.0f;
 
     Image heightImage = grey_image(f, height);
@@ -486,8 +484,9 @@ Result<ImageMaterialMaps> make_material_maps(const Image& picture, const ImageMa
         note(MaterialMapKind::Roughness, 0.5, why);
     }
     if (hardShadow) {
-        const std::string why = "Hard shadow (or a large dark area of the same colour): a sharp edge of light cannot be "
-                                "told from darker material, so it stays in the maps.";
+        const std::string why =
+            "Hard shadow (or a large dark area of the same colour): a sharp edge of light cannot be "
+            "told from darker material, so it stays in the maps.";
         note(MaterialMapKind::Albedo, 0.4, why);
         for (MaterialMapKind k : shaped) note(k, 0.5, why);
         note(MaterialMapKind::Roughness, 0.8, why);
@@ -559,8 +558,7 @@ Image material_light_sheet(const ImageMaterialMaps& maps, bool repeat, int panel
         light.intensity = 0.8;
         const Image lit = light_with_normal_map(base, bumps, light, 0);
         for (int y = 0; y < panelH; ++y)
-            for (int x = 0; x < panelW; ++x)
-                copy_pixel(lit, x % w, y % h, sheet, k * (panelW + kGap) + x, y);
+            for (int x = 0; x < panelW; ++x) copy_pixel(lit, x % w, y % h, sheet, k * (panelW + kGap) + x, y);
     }
     return sheet;
 }

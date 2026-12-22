@@ -887,6 +887,10 @@ bool is_ai_config_path(std::string_view relativePath) {
     return false;
 }
 
+bool same_name_ignoring_case(std::string_view a, std::string_view b) {
+    return name_key(std::string(a)) == name_key(std::string(b));
+}
+
 bool is_managed_path(std::string_view relativePath) {
     if (is_scratch_path(relativePath)) return false;
     return is_same_or_below(relativePath, ".factoria") || is_same_or_below(relativePath, ".git") ||

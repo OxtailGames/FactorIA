@@ -15,6 +15,7 @@
 #include "fa/tooling/material_graph.h"
 #include "fa/tooling/shaders.h"
 #include "fa/tooling/validate.h"
+#include "test_helpers.h"
 
 using namespace fa;
 using namespace fa::testing;
@@ -34,8 +35,7 @@ Image wall(int w, int h, double left = 1.0, double right = 1.0) {
             const double light = left + (right - left) * x / double(std::max(1, w - 1));
             const int base = joint ? 185 : 100;
             std::uint8_t* p = &img.rgba[(std::size_t(y) * w + x) * 4];
-            for (int c = 0; c < 3; ++c)
-                p[c] = std::uint8_t(std::clamp((base - c * 8) * grain * light, 0.0, 255.0));
+            for (int c = 0; c < 3; ++c) p[c] = std::uint8_t(std::clamp((base - c * 8) * grain * light, 0.0, 255.0));
             p[3] = 255;
         }
     return img;
@@ -54,9 +54,7 @@ ImageMaterialMaps maps_of(const Image& img, const ImageMaterialOptions& options 
     return *made;
 }
 
-const MaterialMap& map_of(const ImageMaterialMaps& m, MaterialMapKind k) {
-    return m.maps[static_cast<std::size_t>(k)];
-}
+const MaterialMap& map_of(const ImageMaterialMaps& m, MaterialMapKind k) { return m.maps[static_cast<std::size_t>(k)]; }
 
 bool says(const MaterialMap& map, const std::string& needle) {
     return std::any_of(map.reasons.begin(), map.reasons.end(),
@@ -192,8 +190,8 @@ TEST_CASE("image.to_material: the maps, their documents and a material that pass
     std::filesystem::create_directories(p.file("assets/art"));
     write_png(p.file("assets/art/wall.png"), wall(128, 128, 1.3, 0.6));
 
-    const Json made = p.ok("image.to_material", {{"path", "assets/art/wall.png"}, {"surface", "red_brick"},
-                                                 {"invertHeight", true}});
+    const Json made =
+        p.ok("image.to_material", {{"path", "assets/art/wall.png"}, {"surface", "red_brick"}, {"invertHeight", true}});
     CHECK(made["out"] == "assets/art/wall.material.json");
     CHECK(made["width"] == 128);
     CHECK(made["tile"] == true);
@@ -217,7 +215,8 @@ TEST_CASE("image.to_material: the maps, their documents and a material that pass
           "assets/art/wall.png");
 
     // the record in assets.json is one the project check accepts, and the recipe runs again
-    for (const ValidationIssue& issue : validate_project(p.dir).errors) CHECK_MESSAGE(issue.file != "assets.json", issue.message);
+    for (const ValidationIssue& issue : validate_project(p.dir).errors)
+        CHECK_MESSAGE(issue.file != "assets.json", issue.message);
     CHECK(p.ok("assets.regenerate", {{"path", "assets/art/wall_sheet.png"}})["count"] == 1);
 
     // the same picture and arguments: the same bytes, over its own unchanged files without asking
@@ -228,19 +227,130 @@ TEST_CASE("image.to_material: the maps, their documents and a material that pass
     for (const std::string& rel : files_of("assets/art/wall"))
         CHECK_MESSAGE(read_all(p.file(rel.c_str())) == first[i++], rel);
 
-    // a metal, in a linear scene, from a picture outside assets/
+    // a metal, small and not tiled, from a picture outside assets/
     std::filesystem::create_directories(p.file("photos"));
     write_png(p.file("photos/plate.png"), wall(64, 64));
-    const Json metal = p.ok("image.to_material", {{"path", "photos/plate.png"}, {"surface", "iron"},
-                                                  {"colorSpace", "linear"}, {"tile", false}, {"size", 32}});
+    const Json metal =
+        p.ok("image.to_material", {{"path", "photos/plate.png"}, {"surface", "iron"}, {"tile", false}, {"size", 32}});
     CHECK(metal["out"] == "assets/materials/plate.material.json");
     CHECK(metal["metallic"] == 1.0);
     CHECK(metal["width"] == 32);
     CHECK_FALSE(metal.contains("seamCheck"));
     const Json material = Json::parse(read_all(p.file("assets/materials/plate.material.json")));
-    CHECK(material["params"]["linearScene"]["default"] == 1.0);
     CHECK(material["textures"]["albedoTex"]["sampler"] == "linear");
+    // the maps that are not colour are data textures, so one material serves gamma and linear scenes
+    CHECK_FALSE(material["textures"]["albedoTex"].contains("data"));
+    for (const char* name : {"normalTex", "roughnessTex", "occlusionTex"}) {
+        CAPTURE(name);
+        CHECK(material["textures"][name]["data"] == true);
+    }
+    CHECK_FALSE(material["params"].contains("linearScene"));
     CHECK(p.ok("material.check", {{"material", "assets/materials/plate.material.json"}})["count"] == 0);
+}
+
+TEST_CASE("image.to_material: the shader it generates compiles for every dialect") {
+    SetupContext context;
+    FA_SKIP_WITHOUT_SHDC(context,
+                         "sokol-shdc is not installed (SOKOL_SHDC, or `factoria setup shaders`): the material of "
+                         "image.to_material is generated but not compiled here; CI compiles it");
+    MaterialProject p;
+    std::filesystem::create_directories(p.file("assets/art"));
+    write_png(p.file("assets/art/wall.png"), wall(64, 64));
+    p.ok("image.to_material", {{"path", "assets/art/wall.png"}});
+    ShaderCompileOptions options;
+    options.setup = context;
+    options.useCache = false;
+    auto compiled = compile_material(p.dir, "assets/art/wall.material.json", options);
+    REQUIRE(compiled.ok());
+    std::string why;
+    for (const ShaderIssue& e : compiled->errors) why += e.to_string() + "\n";
+    INFO(why);
+    CHECK(compiled->ok);
+    CHECK(compiled->twins.size() == 6);
+}
+
+TEST_CASE("image.to_material: assets.regenerate keeps what was changed by hand, and keeps the account of its files") {
+    MaterialProject p;
+    std::filesystem::create_directories(p.file("assets/art"));
+    write_png(p.file("assets/art/wall.png"), wall(64, 64));
+    const Json wallArgs = {{"path", "assets/art/wall.png"}};
+    p.ok("image.to_material", wallArgs);
+
+    // another picture: regenerate replaces its own unchanged files, and the next run still knows them as its own
+    const std::string before = read_all(p.file("assets/art/wall_albedo.png"));
+    write_png(p.file("assets/art/wall.png"), wall(64, 64, 1.3, 0.6));
+    CHECK(p.ok("assets.regenerate", {{"path", "assets/art/wall_sheet.png"}})["count"] == 1);
+    CHECK(read_all(p.file("assets/art/wall_albedo.png")) != before);
+    p.ok("image.to_material", wallArgs);
+
+    // a painted map and a tuned material are the person's: nothing is written, and the error says what and how
+    const auto refused = [&](const char* file) {
+        const std::string changed = read_all(p.file(file));
+        const CommandResult r = p.call("assets.regenerate", {{"path", "assets/art/wall_sheet.png"}});
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.error["code"] == "exists");
+        CHECK_MESSAGE(r.error["message"].get<std::string>().find(file) != std::string::npos, r.error.dump());
+        const std::string hint = r.error["hint"].get<std::string>();
+        CHECK_MESSAGE(hint.find("image.to_material") != std::string::npos, hint);
+        CHECK_MESSAGE(hint.find("\"overwrite\":true") != std::string::npos, hint);
+        CHECK(read_all(p.file(file)) == changed);
+    };
+    const std::string painted = "assets/art/wall_roughness.png";
+    const std::string own = read_all(p.file(painted.c_str()));
+    write_png(p.file(painted.c_str()), make_image(64, 64, {10, 10, 10, 255}));
+    refused(painted.c_str());
+    write_all(p.file(painted.c_str()), own);
+    Json material = Json::parse(read_all(p.file("assets/art/wall.material.json")));
+    material["params"]["metallic"]["default"] = 0.25;
+    write_all(p.file("assets/art/wall.material.json"), material.dump(2));
+    refused("assets/art/wall.material.json");
+}
+
+TEST_CASE("image.to_material: the maps carry what their picture says about its license and author, and no more") {
+    MaterialProject p;
+    std::filesystem::create_directories(p.file("assets/art"));
+    write_png(p.file("assets/art/free.png"), wall(64, 64));
+    write_png(p.file("assets/art/unknown.png"), wall(64, 64));
+    write_all(p.file("assets.json"), R"({"assets":{"assets/art/free.png":{"provenance":
+        {"origin":"original","ai":false,"license":"CC-BY-4.0","author":"Ada"}}}})");
+    const auto provenance = [&](const std::string& rel) { return p.manifest()["assets"][rel]["provenance"]; };
+
+    for (const std::string name : {"free", "unknown"}) {
+        CAPTURE(name);
+        const std::string base = "assets/art/" + name;
+        p.ok("image.to_material", {{"path", base + ".png"}});
+        std::vector<std::string> first;
+        for (const std::string& rel : files_of(base)) first.push_back(read_all(p.file(rel)));
+        p.ok("image.to_material", {{"path", base + ".png"}});
+        std::size_t i = 0;
+        for (const std::string& rel : files_of(base)) CHECK_MESSAGE(read_all(p.file(rel)) == first[i++], rel);
+    }
+    for (const char* file : {"_normal.png", "_albedo.layers/albedo.png", "_sheet.png"}) {
+        CAPTURE(file);
+        CHECK(provenance(std::string("assets/art/free") + file)["license"] == "CC-BY-4.0");
+        CHECK(provenance(std::string("assets/art/free") + file)["author"] == "Ada");
+        CHECK_FALSE(provenance(std::string("assets/art/unknown") + file).contains("license"));
+        CHECK_FALSE(provenance(std::string("assets/art/unknown") + file).contains("author"));
+    }
+    // baking a map's document again claims nothing either
+    p.ok("image.bake", {{"path", "assets/art/unknown_normal.image.json"}});
+    CHECK_FALSE(provenance("assets/art/unknown_normal.png").contains("license"));
+}
+
+TEST_CASE("image.to_material: a material that would write over its picture in another letter case is refused") {
+    MaterialProject p;
+    std::filesystem::create_directories(p.file("assets/art"));
+    // the picture is PIEDR\u00c1_albedo.png, the albedo map would be piedr\u00e1_albedo.png: one file on Windows and macOS
+    const std::filesystem::path picture =
+        p.file("assets/art") / std::filesystem::path(std::u8string(u8"PIEDR\u00c1_albedo.png"));
+    write_png(picture, wall(64, 64));
+    const std::string bytes = read_all(picture);
+    const CommandResult r = p.call("image.to_material", {{"path", "assets/art/PIEDR\xC3\x81_albedo.png"},
+                                                         {"out", "assets/art/piedr\xC3\xA1.material.json"},
+                                                         {"overwrite", true}});
+    REQUIRE_FALSE(r.ok);
+    CHECK_MESSAGE(r.error.dump().find("picture being read") != std::string::npos, r.error.dump());
+    CHECK(read_all(picture) == bytes);
 }
 
 TEST_CASE("image.to_material: it replaces only its own unchanged files, and refuses before it writes") {
@@ -301,8 +411,7 @@ TEST_CASE("image.to_material: a write that fails half way leaves the files as th
         CHECK_MESSAGE(r.error.dump().find("Nothing was changed") != std::string::npos, r.error.dump());
         for (const std::string& rel : files_of("assets/art/wall")) CHECK_MESSAGE(!p.exists(rel.c_str()), rel);
         CHECK_FALSE(p.exists("assets/art/wall_albedo.layers"));
-        if (p.exists("assets.json"))
-            CHECK(p.manifest()["assets"].dump().find("wall_albedo") == std::string::npos);
+        if (p.exists("assets.json")) CHECK(p.manifest()["assets"].dump().find("wall_albedo") == std::string::npos);
         CHECK(p.exists("assets/art/wall.png"));
     }
     sfs::permissions(locked, sfs::perms::owner_all);
