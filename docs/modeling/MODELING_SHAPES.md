@@ -37,6 +37,7 @@ for a game asset); more than the mesh store allows is an error.
 - `box`, `rounded_box`: every face covers the whole 0..1 square; seen from outside, `u` runs left to right and `v` top to bottom.
 - `cylinder`, `cone`, `sphere`, `capsule`, `torus`, `pipe`: `u` runs 0 to 1 around the Y axis (the seam is at +Z, `u` grows towards +X); `v` runs along the profile (1 at the bottom, 0 at the top; around the tube for `torus`). The flat caps use a top-down projection of the disc into the 0..1 square.
 - `grid`: 0..1 over the whole rectangle; `u` grows along +X and `v` towards -Z.
+- `outline`: see "Outlines" below.
 - `lathe`: `u` runs 0 to 1 around the Y axis (seam at +Z, `u` grows towards +X); `v` is 1 at the first profile point and 0 at the last, by length along the outline. `sweep`: `u` along the profile, `v` along the path, 0 to 1. `loft`: `u` along the points of a section, `v` along the sections. The caps of all three use the planar projection of their outline.
 - `stairs`, `arch`, `text`: the front and back faces use the planar projection of the outline onto its bounding box; the side walls use (distance along the contour / its length, position along Z).
 
@@ -63,6 +64,52 @@ These are primitives (they take `align`) that build a surface from a list of poi
 - `loft`: `sections` is a list of cross-sections (2 to 64), each a list of `[x, y, z]` points (2 to 256) with the same number in
   every section: point i of one is joined to point i of the next. `closed` true treats each section as a ring (3 points or more); `smooth` passes a curve through three or more
   sections with `steps` rows between each pair; `cap` closes the first and last section of ring sections.
+
+## Outlines: `outline` and `model.from_outline`
+
+`outline` is a primitive that makes a drawing solid: a closed polygon in the XY plane, with holes, whose surface rises with the
+distance from the border. The front faces +Z. A disc becomes an ellipsoid, a star a puffy star; with other profiles it makes
+emblems, coins, leaves, blades, cookies and signs.
+
+```json
+{"op": "outline", "id": "badge", "thickness": 0.2, "profile": "smooth", "width": 0.08, "back": "flat",
+ "points": [[-0.5, 0], [0.5, 0], [0.5, 0.6], [0, 1], [-0.5, 0.6]],
+ "holes": [[[-0.1, 0.25], [0.1, 0.25], [0, 0.45]]]}
+```
+
+| Field | What it is |
+|---|---|
+| `points` | `[x, y]` in metres, 3 or more, in order (either way round). The last one joins the first. |
+| `holes` | Loops like `points`, inside the outline, not touching it or each other. |
+| `thickness` | Front to back where the profile is highest (0.2). With `back: "flat"` all of it is in front of z = 0, else half on each side. |
+| `profile` | The height of the front over the distance from the border: `"round"` (default), `"cone"` (straight slopes), `"smooth"` (eases in and out), `"flat"` (a slab with upright sides) or a curve `[[t, h], ...]` of 2 to 16 points, `t` rising from 0 (the border) to 1, `h` from 0 to 1 of the depth. A curve that starts above 0 leaves an upright wall around the border. |
+| `back` | `"mirror"` (default), `"flat"` (a plane at z = 0), or a profile of its own: `"round"`, `"cone"`, `"smooth"` or a curve. |
+| `width` | The distance from the border at which the profile reaches `t` = 1: a bevel with a level top. Left out, it is the largest distance inside the outline, so the middle is the highest point. |
+| `resolution` | Cells along the longest side, 4 to 384 (64). Triangles grow with its square. |
+
+- The corners of the drawing stay sharp and the border lies on the polygon. The mesh is closed and manifold. Front and back use
+  the same planar uvs, `u` to the right and `v` down, 0 to 1 along the longest side; a wall uses (distance along the loop,
+  depth) on the same scale.
+- Limits: 4096 points and 256 holes, a longest side from 1 mm to 1000 m, a thickness of at least a ten-thousandth of it, and at
+  most 40,000 points along the border once the edges are cut to the resolution (the error says which `resolution` fits). Edges
+  that cross or touch, repeated points and holes that leave the outline are errors that say where.
+
+`model.from_outline` writes a document with this operation and bakes it. It takes `path`, the node's fields (`profile`, `back`,
+`thickness`, `width`, `resolution`), and the outline as `points` (and `holes`) or as `image`, a project picture:
+
+```json
+{"path": "assets/models/star.model.json", "image": "assets/art/star.png", "size": 2, "thickness": 0.5}
+```
+
+- The picture is traced once; the document keeps the points, so editing the picture later changes nothing until the command
+  runs again (with `overwrite: true`).
+- The shape is the pixels whose alpha is at least `alphaThreshold` (128). In a picture with no transparency it is the pixels
+  that differ from the colour of most of its corners.
+- `size` (1) is the metres of the shape's longest side. It is centred in x and stands on y = 0.
+- `tolerance` (1) is how far, in pixels, the stored points may lie from the traced edge: raise it for fewer points.
+- `shapes: "largest"` (default) takes the biggest separate shape; `"all"` makes one node per shape, up to 64. The result's
+  `trace` says how many were found, used and left out, and `warnings` names a shape that touches the border of the picture.
+- `dryRun: true` returns the nodes and writes nothing.
 
 ## Buildings: `building`
 

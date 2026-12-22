@@ -6,6 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.72](chang
 
 ## Unreleased
 
+- **Draw a shape, get a solid.** The new `outline` operation of model documents turns a closed polygon with holes into a closed mesh whose surface rises with the distance from the border (`round`, `cone`, `smooth`, `flat` or your own curve, with a mirrored, flat or separate back), and `model.from_outline` makes such a document from a list of points or from the shape of a picture (`docs/modeling/MODELING_SHAPES.md`, "Outlines").
 - **Textures from an example picture**: `image.make_seamless` turns a picture into one of the same size that repeats
   without a seam (checked, with a 3 x 3 view of the repeat), and `image.synthesize` makes a larger texture, up to
   4096 x 4096, that looks like a small example, optionally tileable. Pixel art keeps its exact colours; the same seed

@@ -9,6 +9,7 @@
 #include "fa/core/fs.h"
 #include "fa/scene/gltf_mesh.h"
 #include "fa/scene/model_hair_cards.h"
+#include "fa/scene/model_outline.h"
 #include "fa/scene/model_doc.h"
 #include "fa/scene/model_modifiers.h"
 #include "fa/scene/model_select.h"
@@ -72,7 +73,14 @@ void fail(Eval& eval, const ModelNode& n, const std::string& message, const std:
 // The mesh of one primitive node, before align and transform. False with eval.error set when it cannot be made.
 bool build_primitive(Eval& eval, const ModelNode& n, ModelMesh& mesh) {
     const Json& p = n.params;
-    if (n.op == "box") {
+    if (n.op == "outline") {
+        mesh = model_outline_mesh(model_outline_op_read(p));
+        if (mesh.empty()) {
+            fail(eval, n, "the outline could not be triangulated",
+                 "Simplify it, or move nearly touching points apart.");
+            return false;
+        }
+    } else if (n.op == "box") {
         ModelBoxParams q;
         q.size = v3(p["size"]);
         q.segX = p["segments"][0].get<int>();

@@ -51,10 +51,10 @@ struct ModelIssue {
 //   "number", "integer", "boolean", "string", "choice" (one of `choices`), "vec3" ([x, y, z]), "size3" (a number for all three, or
 //   [x, y, z]), "count3" (an integer for all three, or [x, y, z]), "count2" (an integer for both, or [x, z]), "color" ([r, g, b] or
 //   [r, g, b, a] in 0..1, or "#rrggbb" / "#rrggbbaa"), "points2" (a list of [a, b] pairs), "points3" (a list of [x, y, z]), "splinepoints" (the points of a Spline component: a list of objects, checked by spline_problems), "strata" (the layers of an sdf node, checked by model_strata_problems), "treelevels" / "treeleaves" (the branch levels and the leaf settings of a tree node, checked by model_tree_levels_problems / model_tree_leaves_problems), "rings" (a list
-//   of lists of [x, y, z]: the sections of a loft), "nodes" (a list of nodes), "faces" / "edges" (a selection query, an object with a `by`:
+//   of lists of [x, y, z]: the sections of a loft), "loops" (a list of closed loops, each a list of [a, b] pairs: the holes of an outline), "profile" (one of `choices`, or a curve [[t, h], ...]: an outline's height), "nodes" (a list of nodes), "faces" / "edges" (a selection query, an object with a `by`:
 //   model_select.h, docs/modeling/MODELING_EDITING.md "Selections and edits").
 // `min` / `max` bound every number inside a vec / points field; `minItems` / `maxItems` bound the length of a points list or of the list of
-// sections of "rings", and `innerMinItems` / `innerMaxItems` the points of each section.
+// sections of "rings" and loops of "loops", and `innerMinItems` / `innerMaxItems` the points of each section or loop.
 struct ModelFieldInfo {
     std::string key;
     std::string type;
