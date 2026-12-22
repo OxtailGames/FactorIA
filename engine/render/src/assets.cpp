@@ -1096,6 +1096,8 @@ void Assets::clear() {
     videoTextures_.clear();
     for (auto& [k, t] : textures_) destroy_texture(*t);
     textures_.clear();
+    for (auto& [k, t] : dataTextures_) destroy_texture(*t);  // a borrower destroys nothing
+    dataTextures_.clear();
     for (auto& [k, l] : luts_) destroy_lut(*l);
     luts_.clear();
     for (auto& [k, p] : palettes_) destroy_palette(*p);
@@ -1424,20 +1426,21 @@ const ProbeBakeAsset* Assets::probe_bake(const std::string& pathIn) {
     return &b;
 }
 
-void Assets::upload_texture(TextureAsset& t, const Image& img, bool mips) {
-    // In a linear scene the image is made as sRGB (upload_rgba): the mips average in linear light, as the GPU filters it.
-    const bool srgb = gpu_.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
-    upload_rgba(t, img, mips ? mip_chain(img, srgb) : std::vector<Image>());
+void Assets::upload_texture(TextureAsset& t, const Image& img, bool mips, bool data) {
+    // In a linear scene a colour image is made as sRGB (upload_rgba): the mips average in linear light, as the GPU filters
+    // it. Data is made as it is stored, and its mips average the stored values.
+    const bool srgb = !data && gpu_.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
+    upload_rgba(t, img, mips ? mip_chain(img, srgb) : std::vector<Image>(), data);
 }
 
 // RGBA8 pixels with their mip chain (empty: no mips; chain[0] is not read, mip_chain puts the base there).
-void Assets::upload_rgba(TextureAsset& t, const Image& img, const std::vector<Image>& chain) {
+void Assets::upload_rgba(TextureAsset& t, const Image& img, const std::vector<Image>& chain, bool data) {
     gpu::ImageDesc d;
     d.width = img.width;
     d.height = img.height;
     // A linear scene reads colours as linear light: made as sRGB the GPU decodes them (the mip chain was averaged in linear light
     // for it, see upload_texture; one made for the other colour space stays as it was).
-    const gpu::PixelFormat format = gpu_.texture_format(gpu::PixelFormat::Rgba8);
+    const gpu::PixelFormat format = data ? gpu::PixelFormat::Rgba8 : gpu_.texture_format(gpu::PixelFormat::Rgba8);
     d.pixelFormat = format;
     d.numMipmaps = chain.empty() ? 1 : int(chain.size());
     d.data.mipLevels[0] = gpu::Range{img.rgba.data(), img.rgba.size()};
@@ -1460,12 +1463,12 @@ void Assets::upload_rgba(TextureAsset& t, const Image& img, const std::vector<Im
 }
 
 // Uploads transcoded KTX2 levels; false (nothing kept) when the GPU rejects them.
-bool Assets::upload_transcoded(TextureAsset& t, const TranscodedTexture& tex) {
+bool Assets::upload_transcoded(TextureAsset& t, const TranscodedTexture& tex, bool data) {
     gpu::ImageDesc d;
     d.width = tex.width;
     d.height = tex.height;
-    const gpu::PixelFormat format =
-        gpu_.texture_format(tex.format);  // the sRGB variant in a linear scene: the same blocks
+    // The sRGB variant in a linear scene: the same blocks. Data keeps the plain one.
+    const gpu::PixelFormat format = data ? tex.format : gpu_.texture_format(tex.format);
     d.pixelFormat = format;
     d.numMipmaps = int(tex.levels.size());
     t.bytes = 0;
@@ -1495,7 +1498,7 @@ bool Assets::upload_transcoded(TextureAsset& t, const TranscodedTexture& tex) {
 
 // Uploads a KTX2 file in the best format the GPU samples. Falls back to RGBA8 when the driver rejects a compressed one.
 bool Assets::upload_ktx2(TextureAsset& t, const std::vector<std::uint8_t>& file, std::string_view name,
-                         std::string& error, std::string& hint, bool& limitRefusal) {
+                         std::string& error, std::string& hint, bool& limitRefusal, bool data) {
     for (bool compressed : {true, false}) {
         auto tex = transcode_ktx2(gpu_.device(), file.data(), file.size(), compressed, importLimits_, name);
         if (!tex) {
@@ -1504,7 +1507,7 @@ bool Assets::upload_ktx2(TextureAsset& t, const std::vector<std::uint8_t>& file,
             if (limitRefusal) hint = tex.error().hint;
             return false;
         }
-        if (upload_transcoded(t, *tex)) return true;
+        if (upload_transcoded(t, *tex, data)) return true;
         if (tex->format == gpu::PixelFormat::Rgba8) break;
     }
     error = "the GPU rejected the texture";
@@ -1539,7 +1542,10 @@ Result<PreparedTexture> decode_texture_file(const std::string& key, const std::s
 }
 
 std::uint64_t Assets::adopt_texture(PreparedTexture& p, std::vector<std::string> files) {
-    if (p.key.empty() || textures_.count(p.key)) return 0;  // loaded on first use meanwhile: that one stays
+    const bool srgbScene = gpu_.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
+    // Data needs an image of its own only where a colour texture is made as sRGB (data_texture borrows it elsewhere).
+    auto& cache = p.data && srgbScene ? dataTextures_ : textures_;
+    if (p.key.empty() || cache.count(p.key)) return 0;  // loaded on first use meanwhile: that one stays
     auto t = std::make_unique<TextureAsset>();
     t->path = p.key;
     // decode_texture_file makes no transcoded texture in a player without KTX2; this keeps the upload out of that player's binary.
@@ -1548,17 +1554,18 @@ std::uint64_t Assets::adopt_texture(PreparedTexture& p, std::vector<std::string>
     if (!p.ktx2) {
         // The colour space was asked when the load was requested; a linear scene may have rendered since (the format of
         // the GPU image follows it): the chain is made again, on this thread, when the two differ.
-        const bool srgb = gpu_.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
+        const bool srgb = srgbScene && !p.data;
         if (srgb != p.srgbMips) {
             p.chain = mip_chain(p.image, srgb);
             p.srgbMips = srgb;
         }
     }
-    const bool ok = ktx2 ? upload_transcoded(*t, p.transcoded) : (upload_rgba(*t, p.image, p.chain), true);
+    const bool ok =
+        ktx2 ? upload_transcoded(*t, p.transcoded, p.data) : (upload_rgba(*t, p.image, p.chain, p.data), true);
     if (!ok) return 0;  // the GPU rejected the compressed format: the load on first use falls back to RGBA8
     t->untraced = std::move(files);
     const std::uint64_t bytes = t->bytes;
-    textures_[p.key] = std::move(t);
+    cache[p.key] = std::move(t);
     return bytes;
 }
 
@@ -1876,8 +1883,8 @@ bool Assets::failure_logged(const std::string& kind, const std::string& path) co
     return false;
 }
 
-TextureAsset* Assets::load_texture(const std::string& path) {
-    auto& slot = textures_[path];
+TextureAsset* Assets::load_texture(const std::string& path, bool data) {
+    auto& slot = data ? dataTextures_[path] : textures_[path];
     if (!slot) slot = std::make_unique<TextureAsset>();
     TextureAsset& t = *slot;
     t.path = path;
@@ -1895,10 +1902,39 @@ TextureAsset* Assets::load_texture(const std::string& path) {
         use_placeholder(t);
         return &t;
     };
+    // The GPU image of another asset as this one's: `from`'s own, or the atlas it borrows from.
+    auto borrow = [&](TextureAsset& from, int x, int y, int w, int h) {
+        t.atlas = from.atlas ? from.atlas : &from;
+        t.atlasX = (from.atlas ? from.atlasX : 0) + x;
+        t.atlasY = (from.atlas ? from.atlasY : 0) + y;
+        t.width = w;
+        t.height = h;
+        t.format = from.format;
+        t.bytes = 0;
+    };
+
+    if (data) {
+        // Where the colour texture of this file is not made as sRGB it holds the file's values already: borrow it.
+        const auto c = textures_.find(path);
+        const bool colourLoaded = c != textures_.end() && !c->second->placeholder;
+        const bool decoded = colourLoaded
+                                 ? (c->second->atlas ? c->second->atlas->enc : c->second->enc) == TexEncoding::Srgb
+                                 : gpu_.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
+        if (!decoded) {
+            // A colour load that failed is tried again here (a limit that refused it may have been raised since).
+            TextureAsset* colour = c != textures_.end() && c->second->placeholder ? load_texture(path) : texture(path);
+            if (colour->placeholder) {
+                use_placeholder(t);  // the colour load recorded why
+                return &t;
+            }
+            borrow(*colour, 0, 0, colour->width, colour->height);
+            return loaded();
+        }
+    }
 
     // An export packed this texture into an atlas (assets.json `packed`): borrow the atlas's GPU image.
     if (const assets::PackedTexture packed = assets::packed_texture(path); !packed.atlas.empty()) {
-        TextureAsset* atlas = texture(packed.atlas);
+        TextureAsset* atlas = data ? data_texture(packed.atlas) : texture(packed.atlas);
         if (atlas->placeholder) {
             // An atlas refused by an import limit loads once the limits are raised, and so do its pictures.
             bool atlasRefused = false;
@@ -1913,13 +1949,7 @@ TextureAsset* Assets::load_texture(const std::string& path) {
                                        : "Export the project again.",
                           atlasRefused);
         }
-        t.atlas = atlas;
-        t.atlasX = packed.x;
-        t.atlasY = packed.y;
-        t.width = packed.w;
-        t.height = packed.h;
-        t.format = atlas->format;
-        t.bytes = 0;
+        borrow(*atlas, packed.x, packed.y, packed.w, packed.h);
         return loaded();
     }
 
@@ -1940,7 +1970,7 @@ TextureAsset* Assets::load_texture(const std::string& path) {
         bool limitRefusal = false;
         auto bytes = fs::read_bytes(twin);
         if (!bytes) error = bytes.error().message;
-        if (bytes && upload_ktx2(t, *bytes, twin, error, hint, limitRefusal)) return loaded();
+        if (bytes && upload_ktx2(t, *bytes, twin, error, hint, limitRefusal, data)) return loaded();
         return failed(std::format("texture '{}' could not be loaded: {}", twin, error),
                       hint.empty() ? "Export the project again." : hint, limitRefusal);
     }
@@ -1951,8 +1981,47 @@ TextureAsset* Assets::load_texture(const std::string& path) {
     if (!img)
         return failed(std::format("texture '{}' could not be loaded: {}", path, img.error().message), img.error().hint,
                       is_import_limit_error(img.error()));
-    upload_texture(t, *img, true);
+    upload_texture(t, *img, true, data);
     return loaded();
+}
+
+TextureAsset* Assets::data_texture(const std::string& path) {
+    // What is not a file has one form: a capture holds what the scene held.
+    if (path.empty() || is_compute_id(path) || is_target_id(path)) return texture(path);
+    if (is_runtime_id(path)) {
+        TextureAsset* t = texture(path);
+        // Its pixels are not kept on the CPU, so there is no second image to make of them.
+        if (t->enc == TexEncoding::Srgb && !t->placeholder && warnedDataRuntime_.insert(path).second)
+            FA_WARN("render",
+                    "'{}' is a run-time texture, made as a colour: a material texture with \"data\": true reads it "
+                    "decoded from sRGB in a linear scene. Use an image file for data.",
+                    path);
+        return t;
+    }
+    std::string key = fs::normalize(path);
+    if (key.empty()) key = path;
+    auto it = dataTextures_.find(key);
+    if (it != dataTextures_.end()) {
+        if (it->second->placeholder && retry_limit_refusal("texture", key))
+            return load_texture(key, true);  // the limits changed
+        if (!it->second->untraced.empty()) report_first_use(*it->second);
+        return it->second.get();
+    }
+    if (LoadTrace::current_ahead_tag() == 0) return load_texture(key, true);
+    std::vector<std::string> files;  // as texture(): reported at its first use
+    TextureAsset* t = nullptr;
+    {
+        const LoadTrace::FileCollector collect(&files);
+        t = load_texture(key, true);
+    }
+    if (t && !t->placeholder && !files.empty()) t->untraced = std::move(files);
+    return t;
+}
+
+bool Assets::has_data_texture(const std::string& key) const {
+    if (dataTextures_.count(key)) return true;
+    // Without sRGB textures the colour one is what data_texture borrows.
+    return gpu_.texture_format(gpu::PixelFormat::Rgba8) == gpu::PixelFormat::Rgba8 && has_texture(key);
 }
 
 TextureAsset* Assets::texture(const std::string& path) {
@@ -2724,6 +2793,17 @@ void Assets::reload(const std::string& pathIn) {
         }
         load_texture(t->first);
     }
+    // The data twin after the colour one: it borrows its image again, or reads the new file into its own.
+    auto d = dataTextures_.find(path);
+    if (d == dataTextures_.end() && fs::extension(path) == kTextureTwinExtension)
+        d = dataTextures_.find(path.substr(0, path.size() - std::strlen(kTextureTwinExtension)));
+    if (d != dataTextures_.end()) {
+        if (d->second->placeholder) {
+            d->second->image = {};
+            d->second->view = {};
+        }
+        load_texture(d->first, true);
+    }
     // M74: the normal maps generated from this picture are made again from the new one (in place: items hold their pointers); one
     // whose picture could not be read before is forgotten, so the next frame that names it tries again.
     for (auto g = generatedNormals_.begin(); g != generatedNormals_.end();) {
@@ -2838,6 +2918,8 @@ std::size_t Assets::texture_bytes() const {
     std::size_t total = 0;
     for (const auto& [k, t] : textures_)
         if (!t->placeholder && !t->atlas) total += t->bytes;
+    for (const auto& [k, t] : dataTextures_)
+        if (!t->placeholder && !t->atlas) total += t->bytes;
     for (const auto& [k, v] : videoTextures_) total += v.tex->bytes;
     for (const auto& [k, g] : generatedNormals_)
         if (g.tex) total += g.tex->bytes;
@@ -2862,6 +2944,15 @@ Json Assets::report() const {
                       {"bytes", t->bytes}};
         if (t->atlas) entry["atlas"] = t->atlas->path;  // packed: the bytes are the atlas's
         tex.push_back(std::move(entry));
+    }
+    for (const auto& [k, t] : dataTextures_) {
+        if (t->placeholder || t->atlas) continue;  // a borrower holds no memory
+        tex.push_back(Json::object({{"path", k},
+                                    {"width", t->width},
+                                    {"height", t->height},
+                                    {"format", texture_format_name(t->format)},
+                                    {"bytes", t->bytes},
+                                    {"data", true}}));
     }
     for (const auto& [k, t] : runtime_) {
         Json entry = {{"path", k},           {"width", t->width},

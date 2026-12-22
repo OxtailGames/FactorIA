@@ -221,6 +221,7 @@ struct Analyser {
         for (std::size_t i = 0; i < a.nodes.size(); ++i) resolve(int(i));
         check_output();
         check_names();
+        check_texture_data();
         order_stages();
         return check.ok();
     }
@@ -717,6 +718,32 @@ struct Analyser {
         }
     }
 
+    // A texture is colour or data as a whole (one "data" flag per declared texture).
+    void check_texture_data() {
+        for (const MaterialTexture& t : material.textures) {
+            const Node* data = nullptr;
+            const Node* other = nullptr;
+            for (const Node& n : a.nodes) {
+                if (!n.type || n.ref != t.name || n.type->ref != "texture") continue;
+                (n.type->readsData ? data : other) = &n;
+            }
+            if (!data) continue;
+            if (t.data == false)
+                warn("/textures/" + escape_token(t.name) + "/data",
+                     "node \"" + data->id + "\" (" + data->type->type + ") reads \"" + t.name +
+                         "\" as data, but it says \"data\": false: in a linear scene its values are decoded from sRGB",
+                     "Write \"data\": true, or remove the key and run material.graph.generate.");
+            else if (other)
+                warn(node_pointer(other->index) + "/texture",
+                     "\"" + t.name + "\" is read as data by \"" + data->id + "\" (" + data->type->type +
+                         "), so it is declared \"data\": true and node \"" + other->id + "\" (" + other->type->type +
+                         ") also gets the values as stored",
+                     "If \"" + other->id +
+                         "\" reads a colour, declare a second texture with the same file (without \"data\") "
+                         "and name that one in it.");
+        }
+    }
+
     // ---- which nodes each function draws ----
 
     void visit(int ni, std::vector<int>& order, std::set<int>& seen) {
@@ -955,6 +982,10 @@ GeneratedGraph generate_graph_snippet(const Json& graph, const MaterialDef& mate
     for (const auto* order : {&a.fragmentOrder, &a.vertexOrder})
         for (int ni : *order) used.insert(a.nodes[ni].id);
     out.usedNodes.assign(used.begin(), used.end());
+    std::set<std::string> data;
+    for (const Node& n : a.nodes)
+        if (n.type && n.type->readsData && !n.ref.empty()) data.insert(n.ref);
+    out.dataTextures.assign(data.begin(), data.end());
     for (std::size_t p = 0; p < a.nodes[a.output].type->inputs.size(); ++p)
         if (a.nodes[a.output].type->inputs[p].name == "vertexOffset" && a.nodes[a.output].set(p)) out.hasVertex = true;
     if (out.hasVertex) {

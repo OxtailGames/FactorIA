@@ -54,9 +54,21 @@ for it (they have their own limit, 3 vec4).
 
 **Textures.** Each key `waves` gives you the GLSL names `waves` (the texture) and `waves_smp` (its sampler). Fields:
 `default` (project-relative image used when an entity gives none), `sampler` (`linear` default, `linearRepeat`,
-`nearest`, `nearestRepeat`; use a `Repeat` one when you scroll or tile) and a required `doc` (channels, color space). At
-most **4 textures**; pack masks into the channels of one image. A texture can be read in `surface()`, in `light()`
+`nearest`, `nearestRepeat`; use a `Repeat` one when you scroll or tile), `data` (see below) and a required `doc`
+(channels, color space). At most **4 textures**; pack masks into the channels of one image. A texture can be read in `surface()`, in `light()`
 and in `vertex()` (see "Textures in `vertex()`" below).
+
+**Data textures.** A normal map, roughness, metalness, occlusion, a mask or a height holds numbers, not colour: declare it
+`"data": true` and the snippet reads the values of the file as they are in every scene, gamma or linear, with mips
+averaged on those values (a KTX2 twin too). Without it, the texture is colour: in a linear scene the GPU decodes it from
+sRGB, so a flat normal map (128, 128, 255) reads as a tilted one. It holds for the default and for the file an entity
+gives in `materialParams`. One file may be declared twice, as colour and as data; in a linear scene that keeps two images
+in memory, in a gamma scene one. A texture of `render.textureFromPNG` is made as a colour (it has no data form; the log
+says so), and a render target or compute image gives what it holds.
+
+```json
+"textures": {"normalTex": {"default": "textures/brick_normal.png", "data": true, "doc": "Tangent-space normal."}}
+```
 
 **Names.** Params and textures share one namespace. A name is a GLSL identifier, must not start with `fa_` (the engine's
 prefix), must not be a GLSL keyword or one of `main`, `surface`, `vertex`, `Surface`, `SurfaceInput`, `VertexData`,
@@ -287,7 +299,8 @@ the colour `surface()` starts from (`albedo`: the tint and the texture) arrives 
 returns (`albedo`, `emission`) is taken as linear light, so a number you type in the snippet is not an sRGB value. A colour
 **param** is passed as you wrote it in the material file or in `materialParams` (sRGB, like every colour you pick): convert it
 in the snippet when the scene may be linear (`pow(c, vec3(2.2))` is close enough). A texture you sample yourself gives what the GPU
-holds: linear light when it was first loaded in a linear scene, the file's own numbers otherwise. In a gamma scene nothing changes.
+holds: linear light when it was first loaded in a linear scene, the file's own numbers otherwise. In a gamma scene nothing
+changes. A texture declared `"data": true` ("The material file") is never converted.
 
 ## Physical values
 
@@ -388,6 +401,11 @@ the editor's Graph panel (View > Graph, [EDITOR.md](EDITOR.md)) edits the same J
 - **Where a node can go.** Nodes that sample a texture or read the view direction (`texture`, `texture.normal`, `triplanar`,
   `parallax`, `view.dir`, `position.view`, `fresnel`) run in the fragment function only: they may not feed `vertexOffset`
   (no textures in the vertex stage). Each node lists the kinds it works in (`mesh`, `sprite`, `post`); another kind's node is refused and the error says what to use ([post graphs](shaders/SHADERS_POST.md)).
+- **Data textures.** `texture.normal` and `parallax` read numbers: `material.graph.generate` adds `"data": true` to their
+  texture when it has no `data` key (`markedData` in the result; a graph made before needs one more `generate`). A
+  `texture` or `triplanar` node on the same texture then reads the stored values too, with a warning: if it reads a colour,
+  declare a second texture with the same file. For roughness, metalness or a mask that a `texture` node reads, write
+  `"data": true` yourself (`material.texture.create` takes `data`).
 - **Commands.** `material.graph.nodes` (the library), `material.graph.validate {material}` (every problem with its JSON
   pointer, what is wrong and the fix: unknown node type with a "did you mean", a link to a node or port that does not exist,
   a type mismatch, a cycle, a missing output, a node used in the vertex path that needs the fragment stage), and

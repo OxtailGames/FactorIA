@@ -229,7 +229,8 @@ void register_shader_commands(CommandRegistry& registry, const std::string& proj
             "Reads a *.material.json (schemas/material.schema.json) and returns {material, doc, kind, mode, shader, "
             "lighting, alphaMode, doubleSided, params: [{name, type, default, min?, max?, doc, implicit?, "
             "instanced?}], "
-            "textures: [{name, default, sampler, doc}], vertexAttributes?, instanceLayout?, programs, compile: {state, "
+            "textures: [{name, default, sampler, doc, data?}], vertexAttributes?, instanceLayout?, programs, compile: "
+            "{state, "
             "dialect, "
             "toolFound, hint?}}. "
             "`kind` is \"mesh\" (default), \"sprite\", \"sky\", \"post\" or \"compute\". "
@@ -282,9 +283,12 @@ void register_shader_commands(CommandRegistry& registry, const std::string& proj
             const MaterialDef& m = mp.material;
             Json params = Json::array(), textures = Json::array();
             for (const MaterialParam& p : m.params) params.push_back(param_json(p));
-            for (const MaterialTexture& t : m.textures)
-                textures.push_back(Json::object(
-                    {{"name", t.name}, {"default", t.defaultPath}, {"sampler", t.sampler}, {"doc", t.doc}}));
+            for (const MaterialTexture& t : m.textures) {
+                Json texture = Json::object(
+                    {{"name", t.name}, {"default", t.defaultPath}, {"sampler", t.sampler}, {"doc", t.doc}});
+                if (t.data.value_or(false)) texture["data"] = true;
+                textures.push_back(std::move(texture));
+            }
             std::string snippet;
             if (auto raw = tooling_detail::read_file(stdfs::path(dir) / fs::path_from_utf8(m.shader)))
                 snippet = shaders_detail::normalize_snippet(*raw);

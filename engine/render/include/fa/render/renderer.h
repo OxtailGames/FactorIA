@@ -887,7 +887,8 @@ public:
     // job decodes it (background_work), then the main thread uploads it into the caches (adopt_background) under the
     // frame's upload budget. The asset is then what a load on first use would have made, and its first use reads nothing.
     // None: a file the renderer does not prepare (a glTF .bin buffer, a video): it is only read ahead (fs::warm).
-    enum class BackgroundKind { None, Texture, Model, Font };
+    // DataTexture: a texture a material declares "data": true (Assets::data_texture); background_kind never answers it.
+    enum class BackgroundKind { None, Texture, Model, Font, DataTexture };
     static BackgroundKind background_kind(std::string_view path);  // by extension: textures, .gltf/.glb, .ttf/.otf
     // `path` (normalized, project-relative) is in the cache already, loaded or failed: there is nothing to prepare.
     bool background_cached(std::string_view path, BackgroundKind kind) const;

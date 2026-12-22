@@ -1,0 +1,10 @@
+{
+  "format": "factoria.material/1",
+  "kind": "post",
+  "doc": "Test fixture: yellow where two data textures read as their files store them.",
+  "shader": "shaders/post_data.post.glsl",
+  "textures": {
+    "normalTex": { "sampler": "nearest", "default": "textures/flat_normal.png", "data": true, "doc": "A flat normal map." },
+    "roughTex": { "sampler": "nearest", "default": "textures/rough64.png", "data": true, "doc": "A roughness of 64 / 255." }
+  }
+}
