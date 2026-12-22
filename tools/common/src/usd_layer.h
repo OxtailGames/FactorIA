@@ -101,6 +101,7 @@ struct PrimSpec {
     Specifier specifier = Specifier::Over;
     std::string typeName;
     std::optional<bool> active, instanceable;
+    std::optional<std::string> displayName;  // the name a person gave it, when `name` could not hold it
     ListOp<Arc> references, payloads;
     ListOp<std::string> inherits, specializes, variantSetNames;
     std::map<std::string, std::string> variantSelections;

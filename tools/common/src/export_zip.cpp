@@ -41,7 +41,8 @@ std::uint32_t zip_crc32(std::string_view data) {
         buminiz::mz_crc32(0, nullptr, 0), reinterpret_cast<const unsigned char*>(data.data()), data.size()));
 }
 
-ZipWriter::ZipWriter(const stdfs::path& file, ZipStyle style) : file_(file), style_(style) {
+ZipWriter::ZipWriter(const stdfs::path& file, ZipStyle style, std::uint32_t align)
+    : file_(file), style_(style), align_(align) {
     std::error_code ec;
     stdfs::remove(os_path(file_), ec);
     out_.open(os_path(file_), std::ios::binary | std::ios::trunc);
@@ -61,7 +62,13 @@ Result<void> ZipWriter::add(const std::string& name, std::string_view data, bool
     if (entries_.size() >= 0xFFFF || name.size() > 0xFFFF)
         return err("export: the zip would have more than 65535 entries, more than a zip made here can hold",
                    "Ship fewer files: pack them (export --release writes one game.pak).");
-    if (data.size() >= kClassicLimit || written_ + data.size() + 30 + name.size() >= kClassicLimit)
+    // The extra field is at least 4 bytes (its id and size) and at most 65535.
+    std::uint64_t pad = 0;
+    if (align_ > 0 && align_ < 0x8000) {
+        pad = (align_ - (written_ + 30 + name.size()) % align_) % align_;
+        while (pad > 0 && pad < 4) pad += align_;
+    }
+    if (data.size() >= kClassicLimit || written_ + data.size() + 30 + name.size() + pad >= kClassicLimit)
         return err("export: " + name + " would take the zip over 4 GB, more than a zip made here can hold",
                    "Make the game smaller (docs/ASSETS.md, \"Import settings\").");
     const std::uint32_t flags = style_ == ZipStyle::opc ? 0 : kUtf8Names;
@@ -86,7 +93,7 @@ Result<void> ZipWriter::add(const std::string& name, std::string_view data, bool
     }
     e.compressedSize = static_cast<std::uint32_t>(body.size());
     e.offset = static_cast<std::uint32_t>(written_);
-    e.headerSize = static_cast<std::uint32_t>(30 + name.size());
+    e.headerSize = static_cast<std::uint32_t>(30 + name.size() + pad);
     std::string header;
     put32(header, 0x04034b50);
     put16(header, 20);
@@ -98,8 +105,13 @@ Result<void> ZipWriter::add(const std::string& name, std::string_view data, bool
     put32(header, e.compressedSize);
     put32(header, e.size);
     put16(header, static_cast<std::uint32_t>(name.size()));
-    put16(header, 0);
+    put16(header, static_cast<std::uint32_t>(pad));
     header += name;
+    if (pad > 0) {
+        put16(header, 0x1986);  // an extra field id nothing reads
+        put16(header, static_cast<std::uint32_t>(pad - 4));
+        header.append(static_cast<std::size_t>(pad - 4), '\0');
+    }
     out_.write(header.data(), static_cast<std::streamsize>(header.size()));
     out_.write(body.data(), static_cast<std::streamsize>(body.size()));
     if (!out_) {

@@ -600,6 +600,11 @@ void Stage::finish(Prim& prim) {
             break;
         }
     for (const Site& s : prim.sites)
+        if (s.spec->displayName) {
+            prim.displayName = *s.spec->displayName;
+            break;
+        }
+    for (const Site& s : prim.sites)
         if (s.spec->instanceable) {
             prim.instanceable = *s.spec->instanceable;
             break;

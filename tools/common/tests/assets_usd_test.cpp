@@ -144,6 +144,7 @@ enum : int {
     kInt = 3,
     kFloat = 8,
     kDouble = 9,
+    kString = 10,
     kToken = 11,
     kVec3f = 24,
     kVec3d = 23,
@@ -326,7 +327,9 @@ const char* kPairText = R"(#usda 1.0
     metersPerUnit = 1
     upAxis = "Y"
 )
-def Xform "World"
+def Xform "World" (
+    displayName = "The World"
+)
 {
     double3 xformOp:translate = (1, 2, 3)
     uniform token[] xformOpOrder = ["xformOp:translate"]
@@ -370,6 +373,9 @@ Bytes pair_crate() {
     world.children = {attribute("xformOp:translate", "double3", c.vec3d(1, 2, 3)),
                       attribute("xformOpOrder", "token[]", c.token_array({"xformOp:translate"})), fan};
     // Path table, depth first: "/" 0, World 1, translate 2, order 3, Fan 4, its three attributes, Copy 8.
+    world.fields.emplace_back("displayName", Crate::rep(kString, c.strings.size(), Crate::kInlined));
+    c.strings.push_back("The World");
+    c.token("The World");
     Node copy = prim("Copy", "");
     copy.fields.emplace_back("references", c.internal_reference(4));
     Node root{"", false, 7, {}, {world, copy}};
@@ -846,6 +852,8 @@ TEST_CASE("usd: the .usdc of a stage gives the same .glb as its text") {
     CHECK(crate->details["nodes"] == text->details["nodes"]);
     REQUIRE(crate->files.size() == 1);
     CHECK(crate->files[0].bytes == text->files[0].bytes);
+    const std::string glb(crate->files[0].bytes.begin(), crate->files[0].bytes.end());
+    CHECK(glb.find("\"The World\"") != std::string::npos);  // displayName names the node
     // The same input gives the same bytes.
     auto again = import_usd_bytes(pair_crate(), request("model.usdc"));
     REQUIRE(again.ok());

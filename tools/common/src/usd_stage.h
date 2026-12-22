@@ -134,6 +134,7 @@ struct Prim {
     std::string name, path;
     Specifier specifier = Specifier::Over;
     std::string typeName;
+    std::string displayName;  // "" = none
     bool active = true, instanceable = false;
     int depth = 0;
     IndexNode index;

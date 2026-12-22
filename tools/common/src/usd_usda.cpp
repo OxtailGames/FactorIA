@@ -538,6 +538,9 @@ private:
             } else if (key == "active" || key == "instanceable") {
                 const double v = number();
                 (key == "active" ? spec.active : spec.instanceable) = v != 0;
+            } else if (key == "displayName" && (peek() == '"' || peek() == '\'')) {
+                spec.displayName = string_literal();
+                take_bytes(spec.displayName->size() + sizeof(std::string));
             } else {
                 if (key == "clips" || key == "clipSets") warn("value clips");
                 skip_value();

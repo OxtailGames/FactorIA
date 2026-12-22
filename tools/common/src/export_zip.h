@@ -4,6 +4,9 @@
 // Universal encoder this library links). Sizes and offsets stay 32-bit: an entry, the archive or its entry count over the
 // classic limits is an Error that says so (a game that big does not fit a web zip or a Store package anyway).
 //
+// `align` > 0 starts every entry's bytes at a multiple of it (an extra field of zeros in the local header pads), as a .usdz
+// needs.
+//
 // ZipStyle::opc is the layout of an MSIX package: the ZIP64 end of central directory that MakeAppx always writes (Windows reads
 // a package through it, whatever its size), "made by" version 4.5, and no UTF-8 flag (part names are percent-encoded ASCII).
 #pragma once
@@ -24,7 +27,7 @@ struct ZipEntry {
     std::uint32_t crc = 0, compressedSize = 0, size = 0, offset = 0;
     std::uint16_t method = 0;  // 0 stored, 8 deflate
     std::uint32_t headerSize =
-        0;  // the local file header: 30 + name (no extra field); the MSIX block map lists it as LfhSize
+        0;  // the local file header: 30 + name (+ padding when aligned); the MSIX block map lists it as LfhSize
 };
 
 enum class ZipStyle { plain, opc };
@@ -32,7 +35,7 @@ enum class ZipStyle { plain, opc };
 class ZipWriter {
 public:
     // Creates (replaces) `file`; opening can fail: let add() / finish() report it.
-    explicit ZipWriter(const stdfs::path& file, ZipStyle style = ZipStyle::plain);
+    explicit ZipWriter(const stdfs::path& file, ZipStyle style = ZipStyle::plain, std::uint32_t align = 0);
     ~ZipWriter();
     ZipWriter(const ZipWriter&) = delete;
     ZipWriter& operator=(const ZipWriter&) = delete;
@@ -47,6 +50,7 @@ public:
 private:
     stdfs::path file_;
     ZipStyle style_;
+    std::uint32_t align_;
     std::ofstream out_;
     std::string central_;
     std::vector<ZipEntry> entries_;

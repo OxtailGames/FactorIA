@@ -416,7 +416,7 @@ Result<void> Importer::visit(Prim& prim, int parent, Context context, int instan
         if (!*content) return {};
     }
 
-    auto node = add_node(prim.name, parent);
+    auto node = add_node(prim.displayName.empty() ? prim.name : prim.displayName, parent);
     if (!node.ok()) return node.error();
     bool reset = false;
     const DMat local = local_transform(prim, nullptr, reset);

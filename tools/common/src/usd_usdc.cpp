@@ -968,6 +968,8 @@ private:
             } else if (name == "active" || name == "instanceable") {
                 const bool v = number_value(rep).value_or(0) != 0;
                 (name == "active" ? prim.active : prim.instanceable) = v;
+            } else if (name == "displayName") {
+                prim.displayName = name_value(rep);
             } else if (name == "references") {
                 arcs_op(rep, prim.references);
             } else if (name == "payload") {

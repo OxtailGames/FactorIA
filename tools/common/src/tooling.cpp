@@ -31,6 +31,7 @@
 #include "fa/tooling/validator.h"
 #include "fa/tooling/ui_lint.h"
 #include "fa/tooling/video_check.h"
+#include "usd_export.h"
 
 namespace fa {
 
@@ -80,6 +81,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_platform_setup_commands(registry, projectDir);
     register_setup_commands(registry);
     register_update_commands(registry);
+    usdx::register_usd_export_command(registry, projectDir);
 }
 
 ValidateOptions engine_validate_options(Engine& engine) {

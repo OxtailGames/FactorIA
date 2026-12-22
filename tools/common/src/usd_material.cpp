@@ -415,7 +415,7 @@ struct Builder {
             // The usual scale (2,2,2,1) and bias (-1,-1,-1,0) turn the picture into a direction; glTF does that itself.
             const bool down = t.scale[1] < 0;
             m.normalTexture.image = down ? flipped(t) : direct(*t.picture);
-            const double strength = std::fabs(t.scale[0]) > 1 ? std::fabs(t.scale[0]) / 2.0 : 1.0;
+            const double strength = t.bias[0] < 0 || std::fabs(t.scale[0]) > 1 ? std::fabs(t.scale[0]) / 2.0 : 1.0;
             m.normalScale = float(std::min(strength, 10.0));
         }
         if (clearcoat->texture) {

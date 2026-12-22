@@ -2,6 +2,8 @@
 
 [Assets](../ASSETS.md) > [Assets: bringing files in](ASSETS_IMPORT.md) > Assets: USD files
 
+Reading ([below](#options)) and writing ([Export](#export)) USD.
+
 `assets.import` reads Universal Scene Description files itself, with no other program: `.usda` (text), `.usdc` (binary),
 `.usd` (either of the two) and `.usdz` (the package of one scene and its textures). **The reader has been tested with
 files written by its own tests, not yet with files of the programs that export USD**: check what came in with
@@ -80,3 +82,43 @@ camera lenses or point instancers.
 The source and each file it names are checked against `importLimits` before they are read
 ([import limits](ASSETS_IMPORT_LIMITS.md)); nesting depth, the number of layers and the depth of composition arcs have
 fixed limits of their own. An error in a `.usda` names the line and the column.
+
+## Export
+
+`scene.export_usd` writes the open scene, or a scene or prefab file, as a `.usda` (text) with its textures in
+`<name>_textures/` beside it, or as one `.usdz`. **What it writes has been read back by the engine's own reader, not yet
+opened in other programs**: open it where you need it, and report what comes out wrong.
+
+```
+scene.export_usd {"out": "exports/level.usdz"}
+scene.export_usd {"path": "prefabs/robot.prefab.json", "out": "exports/robot.usda", "overwrite": true}
+```
+
+| Argument | What it does |
+|---|---|
+| `out` | The file to write: `.usda` or `.usdz`. |
+| `path` | A `.scene.json` or `.prefab.json` of the project. Without it, the open scene, animated fields at their rest values. |
+| `overwrite` | Replace files that exist. Without it nothing is written when the scene file or one of its textures is already there. A file the export reads is never written over. |
+
+What is written, in metres with Y up, time codes at 30 per second:
+
+- **Entities** as `Xform` prims in their tree, with position, rotation and scale; an inactive one is invisible. An entity
+  with nothing but one mesh, camera or light and no children is that prim itself. A name USD cannot spell is made valid
+  and unique, and the entity's own name is kept as `displayName` (which `assets.import` reads back).
+- **Meshes** of `MeshRenderer`: the built-in primitives and `.gltf`/`.glb` models with their node tree, normals, both
+  UV sets, vertex colours and blend shapes; material slots are `GeomSubset`s.
+- **Materials** as `UsdPreviewSurface`: the color (with `color`, `tint` and `materialColors` applied), opacity (opaque,
+  mask or blend), metallic, roughness, emission, the normal, occlusion, metallic-roughness and emissive textures,
+  clearcoat, ior and `uvScale`. Textures are PNG or JPEG (other formats are converted to PNG).
+- **Skeletons** and the model's clips as `SkelAnimation`s. The one that plays is the `Animator.clip`, or the model's
+  first; the transforms of unskinned animated nodes are sampled from that clip only.
+- **Cameras** (the project's design size gives the aspect) and **lights**: directional as `DistantLight`, point and spot
+  as `SphereLight` (with a cone), area as `RectLight`, `DiskLight` or `CylinderLight`. Colours are linear; intensities
+  are the engine's numbers, copied.
+
+Everything else (sprites, text, UI, particles, terrain, scripts, physics, custom shaders and material layers...) is not
+written. **`notExpressed` in the result says what was left out**: read it. The same input gives the same bytes.
+
+Reading an export back with `assets.import` gives the model again, not the scene's components, and only what
+[What is read](#what-is-read) says: one clip, no second UV set, and no vertex colours on a mesh that has a material.
+
