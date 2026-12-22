@@ -3,11 +3,63 @@
 Change a script or a scene on the computer and see it in a game that is already running, without restarting it: the
 player stays where you got to.
 
-The game that receives the edits runs in the **development player**, `factoria_player_dev`: the player with a link to
-the computer added. The players that games are exported with do not have it. The development player exists for desktop
-(Windows, macOS, Linux) and is built from the engine's source; there are no Android or iOS builds of it yet.
+The game that receives the edits runs in a **development app**: your game with the player that has a link to the
+computer added. The players that games are exported and published with do not have it. There is one for Android, one for
+iOS and one for this computer (Windows, macOS, Linux).
 
-## Start
+## On a phone, a simulator or an emulator
+
+Connect an Android phone with USB debugging on, or an iPhone that trusts this computer, or start an emulator or an iOS
+simulator yourself. Then either:
+
+- in the editor, **View > Devices** and **Run on this device** (docs/EDITOR.md, "Devices"); or
+- one command, in a FactorIA process that stays alive (the editor, `factoria mcp` or `factoria session`):
+
+  ```
+  factoria session --project mygame
+  {"command": "devices.deploy", "args": {"platform": "android"}}
+  ```
+
+`devices.deploy` does, in this order: starts `project.live` when it does not run, exports the game as a development app
+(`project.export` with `live: true`, into `mygame/build/live`), builds it, installs it, puts the pairing file in the
+app's private folder, launches the app and waits until it has connected. It returns the device's `devices.list` entry and
+the `steps` it took. From then on, save a script or a scene and the game on the device changes. The next run of the same
+command builds and installs again; you only need it for what is not sent live (assets, `factoria.json`, a new engine).
+
+| Argument | |
+|---|---|
+| `platform` | `android` or `ios`; the platform of the device when left out |
+| `device` | An adb serial, a UDID, or an iOS device's name. Needed when several are attached; `devices.list` shows them in `attached` |
+| `lan` | The device reaches the computer over the network instead of the cable. An iPhone needs it |
+| `dryRun` | Only check what an export checks and return the steps (needs `platform`); no device is asked for anything |
+
+It needs what an export to that platform needs ([Exporting](EXPORTING.md)): for Android the Android SDK and a JDK
+(`factoria setup android`), for iOS a Mac with Xcode, and for an iPhone a signing team.
+
+**Android.** The app is the debug build of your game, under the same application id, so it replaces a debug export that
+is installed and keeps its saves; nothing is uninstalled or cleared. It draws with OpenGL, also when the game asks for
+Vulkan, and has the INTERNET permission. `adb reverse` carries the link over USB (and to an emulator); when the cable is
+pulled and put back it is set again while the computer's server runs, and the app connects on its own. With `lan` the app
+also gets the computer's network addresses.
+
+**iOS simulator.** It reaches the computer at 127.0.0.1; the pairing file is written into the app's Documents folder.
+
+**iPhone.** Always over the network (`lan: true`), with both on the same one. iOS asks once whether the app may find
+devices on the local network: allow it. The pairing file is copied with `xcrun devicectl device copy to` (Xcode 15 or
+newer).
+
+The pairing token is never an argument of a program and never part of the exported project or the app: it travels as
+file content.
+
+### By hand
+
+`factoria export --platform android --live` (or `ios`) writes the development app's project, built like any export.
+`live` goes with a debug export of Android or iOS only, and never with `--release`, `export.protect` or a packed game.
+The app looks for `factoria-live-pairing.json` in its private folder (Android: `files/`; iOS: `Documents/`) before each
+try; copy `mygame/.factoria/live-pairing.json` there under that name. On Android the computer is reached with
+`adb reverse tcp:<port> tcp:<port>`, the port of the pairing file.
+
+## On this computer
 
 1. Start the server in a FactorIA process that stays alive: the editor, `factoria mcp`, or `factoria session`.
 
@@ -19,7 +71,7 @@ the computer added. The players that games are exported with do not have it. The
    The result has `pairingFile` (`mygame/.factoria/live-pairing.json`): the address of the server and the token of this
    project. A one-shot `factoria call` cannot run it, because the server would end with the command.
 
-2. Start the development player with the game and that file:
+2. Start the development player, `factoria_player_dev` (next to `factoria` in the download), with the game and that file:
 
    ```
    factoria_player_dev mygame --live mygame/.factoria/live-pairing.json
@@ -29,6 +81,8 @@ the computer added. The players that games are exported with do not have it. The
    server: it tries again every few seconds (from half a second up to 10), and reads the file before each try.
 
 `--headless` runs it without a window, at 60 frames a second, until `--frames N` frames or `game.quit()`.
+
+## How the link behaves
 
 The player can run its own copy of the game, on this computer or another: what it lacks or has differently arrives when
 it connects. What arrives is kept in memory, in front of the game's files; nothing is written to the player's disk, so a
@@ -93,7 +147,9 @@ loaded again (what the game had changed is lost) and `lastResult.reason` says wh
 `lastResult` (how many files were applied, whether the scene was `patched` or `reloaded` and why, the entities spawned,
 changed and destroyed, and notes) and `scriptErrors` with file and line. Each error has the `seq` of the last batch the
 game had applied when it happened (compare it with `lastResult.seq`), and the errors of a file are dropped when a new
-version of it is applied.
+version of it is applied. A player that `devices.deploy` paired also has `ref`, the id of its device. When the caller has
+the process capability, `attached` lists the phones, emulators and simulators that are attached and not connected, with
+their `state` (`ready`, `unauthorized`, `offline`, `unpaired`), and `attachedProblems` what a query could not answer.
 
 A script error on the player does not stop the game: fix the file and save. The player's log and errors also arrive in
 the log of the process that serves, with the category `device`.
@@ -111,5 +167,6 @@ the log of the process that serves, with the category `device`.
 - The token is in the project's `.factoria/` folder, readable by its owner only, is the same across restarts, and is in
   no log and no command result. Whoever has the pairing file can read and be sent the project's files: share it like a
   password. Delete it to get a new token the next time the server starts.
-- A release pack or an encrypted pack is never linked, and `factoria_player` (what games ship with) holds none of this
-  code.
+- A release pack or an encrypted pack is never linked, and `factoria_player` and the libraries games ship with hold none
+  of this code. A release export refuses a development player given with `--player`.
+- A development app is for your own devices: do not publish it.

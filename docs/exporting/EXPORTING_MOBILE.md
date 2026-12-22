@@ -365,3 +365,21 @@ The iOS libraries ship in the macOS download only: on Windows and Linux run `fac
 `--mobile-dir`. Building the project still needs a Mac with Xcode.
 
 Details in [MOBILE.md](../MOBILE.md).
+
+## The development app (`--live`)
+
+`factoria export --platform android|ios --live` (the command's `live: true`) exports the app you work with, not the one
+you publish: the development player, with the live link to this computer, so saved scripts and scenes arrive in the
+running game. `factoria call devices.deploy` does that export, installs the app, pairs it and launches it in one call
+([LIVE_EDITS.md](../LIVE_EDITS.md)). A normal export is not changed by any of it.
+
+- The application id, the name and the icon are those of the debug export, so it installs over it.
+- **Android** loads `libfactoria_player_dev.so`, which draws with OpenGL only (`export.android.vulkanPlayer: true` gets a
+  warning), and the manifest has the `INTERNET` permission.
+- **iOS** links the development player's two archives and adds `NSLocalNetworkUsageDescription`. From source the app's
+  target and scheme are `factoria_player_dev`.
+- `--live` is an error with `--release` (protected or not) and on every platform but Android and iOS; on a computer run
+  `factoria_player_dev` on the project folder. A release desktop export also refuses a development player given with
+  `--player`.
+- Prebuilt mode needs mobile libraries that carry the development player (`jniLibs/<abi>/libfactoria_player_dev.so`,
+  `ios/<sdk>/dev/`); with older ones the error says so.

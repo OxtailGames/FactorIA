@@ -63,7 +63,11 @@ project). `--engine-root` and `--mobile-dir` are CLI-only: the command uses the 
 ```
 project_export {"platform":"windows","release":true}
 project_export {"platform":"android","dryRun":true}
+project_export {"platform":"android","live":true}
 ```
+
+`live: true` (CLI `--live`; Android and iOS, never with `release`) exports the development app, the one scripts and scenes
+reach while it runs: [the development app](exporting/EXPORTING_MOBILE.md#the-development-app---live).
 
 ## From the editor
 

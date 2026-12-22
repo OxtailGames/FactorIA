@@ -1,4 +1,4 @@
-Part of [EDITOR.md](../EDITOR.md): Updates, exporting, Play on Phone, setting up the computer, platform settings, the program icon and scene files rebuilt on disk, project trust.
+Part of [EDITOR.md](../EDITOR.md): Updates, exporting, Play on Phone, Devices, setting up the computer, platform settings, the program icon and scene files rebuilt on disk, project trust.
 
 # Editor: setup
 
@@ -85,6 +85,25 @@ category `phone`. The scene on disk is what the phone gets: the window warns abo
 Without the web player the window says how to install it (**Open Set Up This Computer...**). Play on phone is a test build, not a release: it does not run the export licence check (`export.licenseCheck`); a real export does. The window shows three export warnings and folds the rest into one line (the full list is in its tooltip). The server stops with **Stop**,
 when you switch project and when the editor quits. The window fits a 1024x642 display; the autotest section T2 covers it with
 a stand-in player.
+
+## Devices
+
+**View > Devices** puts the game on a phone, an emulator or a simulator and keeps it up to date: save a script or a
+scene and the running game changes ([LIVE_EDITS.md](../LIVE_EDITS.md), where the development app and what arrives are
+explained).
+
+- **Attached to this computer** lists the Android phones and emulators (`adb`), the booted iOS simulators and the paired
+  iPhones. **Run on this device** builds the development app of the project, installs it, launches it and links it, in
+  the background; **Cancel** stops it, **Output** shows the build's lines, and a failure says what went wrong and how to
+  fix it. The panel does not start emulators or simulators: start one and it appears.
+- **Start / Stop live updates** runs `project.live`. **Run on this device** starts it by itself. **Network (LAN)** lets
+  devices connect over Wi-Fi (an iPhone needs it); the panel warns what that opens.
+- **Connected** shows each linked game: up to date or sending, what the last change applied, and its script errors with
+  file and line. Clicking one shows the script in the file manager and copies `file:line`.
+- **Device log** shows the Console filtered to the category `device`: the log and errors of the connected games.
+- **Copy desktop command** copies the command that runs `factoria_player_dev` on this computer, linked like a device.
+
+Opening another project stops the server and what runs.
 
 ## Setting up this computer
 
