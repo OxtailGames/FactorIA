@@ -125,7 +125,8 @@ TEST_CASE("this.on: a disabled behaviour still listens; world.on has no owner") 
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// The events of one entity (animator, spriteAnimator, textReveal, video, music), this.tween and ended behaviours.
+// The events of one entity (animator, spriteAnimator, textReveal, video, music), ui.on on an Entity, this.tween and ended
+// behaviours.
 namespace {
 const char* kWatcher = R"(
 import { Behaviour } from "factoria";
@@ -155,32 +156,63 @@ export default class Late extends Behaviour {
   }
 }
 )";
+// What another behaviour asks of the entity's own one, by name (send) or through entity.behaviour.
+const char* kEnemy = R"(
+import { Behaviour } from "factoria";
+export default class Enemy extends Behaviour {
+  hurt() { this.entity.animator.on("step", () => LOG.push("hurt")); }
+  boom() { throw new Error("boom"); }
+}
+)";
+// Tries to make a helper of its own before it listens.
+const char* kHelper = R"(
+import { Behaviour } from "factoria";
+class Helper extends Behaviour {}
+export default class Maker extends Behaviour {
+  onStart() {
+    try { new Helper(); } catch (e) { globalThis.REFUSED = e.message; }
+    this.entity.video.on("ended", () => LOG.push("maker"));
+  }
+}
+)";
 const char* kFx = R"({ "Animator": {}, "SpriteAnimator": {}, "Text": {}, "Video": {}, "MusicPlayer": {} })";
 
-void load_watchers(TestHost& h) {
+// The watcher listens to "fx": on "a" (another entity) or, `onFx`, on "fx" itself (its own).
+void load_watchers(TestHost& h, bool onFx = false) {
     h.file("scripts/watcher.js", kWatcher);
     h.file("scripts/late.js", kLate);
+    h.file("scripts/enemy.js", kEnemy);
+    h.file("scripts/helper.js", kHelper);
+    const std::string watcher = R"("Script":{"path":"scripts/watcher.js"})";
     h.file("scripts/quiet.js",
            R"(import { Behaviour } from "factoria"; export default class Quiet extends Behaviour {})");
     h.file("scenes/main.scene.json", std::string(R"({"format":"factoria.scene/1","entities":[
-      {"id":"fx","components":)") + kFx + R"(},
-      {"id":"a","components":{"Script":{"path":"scripts/watcher.js"}}},
+      {"id":"fx","components":)") + (onFx ? "{" + watcher + "," + (kFx + 1) : kFx) +
+                                         R"(},
+      {"id":"a","components":{)" + (onFx ? "" : watcher) +
+                                         R"(}},
       {"id":"b","components":{"Script":{"path":"scripts/quiet.js"}}}]})");
     REQUIRE(h.start());
     ev(h, "globalThis.LOG = []; globalThis.B = {}; 0");
     CHECK(h.load_scene_now("scenes/main.scene.json").empty());
     h.step_frames(2);
 }
-// Emits each of the six events of "fx" once; who answered, in order.
-std::string heard(TestHost& h) {
+// Emits each of the six events of the entity `id` once; who answered, in order.
+std::string heard(TestHost& h, const std::string& id = "fx") {
     ev(h, R"(globalThis.LOG = [];
       for (const n of ['step', 'clipEnded', 'textRevealed', 'textRevealChar', 'video.ended', 'music.beat'])
-        world.emit(n, { id: 'fx' });
+        world.emit(n, { id: ')" +
+              id + R"(' });
       0)");
     h.step_frames(2);
     return ev(h, "LOG.join(',')").get<std::string>();
 }
 const std::string kAllOfA = "a:anim,a:sprite,a:text,a:char,a:video,a:music";
+const std::string kAllOfFx = "fx:anim,fx:sprite,fx:text,fx:char,fx:video,fx:music";
+void remove_script(TestHost& h, const std::string& id) {
+    ev(h, "world.find('" + id + "').remove('Script'); 0");
+    h.step_frames(1);
+}
 void respawn_fx(TestHost& h) {
     ev(h, "world.find('fx').destroy(); 0");
     h.step_frames(2);
@@ -195,22 +227,25 @@ int warnings_about_ended() {
 }
 }  // namespace
 
-TEST_CASE("entity events: a behaviour's listeners end with it, and a hot reload leaves one of each") {
+TEST_CASE("entity events: on its own entity, a behaviour's listeners end with it and a hot reload leaves one of each") {
     TestHost h("entity_listeners_owner");
-    load_watchers(h);
-    CHECK(heard(h) == kAllOfA);
+    load_watchers(h, true);
+    CHECK(heard(h) == kAllOfFx);
     h.scripts.reload_module("scripts/watcher.js");
     h.step_frames(1);
-    CHECK(heard(h) == kAllOfA);
-    ev(h, "world.find('a').set('Script', { path: 'scripts/quiet.js' }); 0");
-    h.step_frames(1);
+    CHECK(heard(h) == kAllOfFx);
+    SUBCASE("Script removed") { remove_script(h, "fx"); }
+    SUBCASE("Script points elsewhere") {
+        ev(h, "world.find('fx').set('Script', { path: 'scripts/quiet.js' }); 0");
+        h.step_frames(1);
+    }
     CHECK(heard(h) == "");
     CHECK(h.scripts.errors().empty());
 }
 
 TEST_CASE("entity events: a compile error and its fix neither lose a listener for good nor double it") {
     TestHost h("entity_listeners_broken");
-    load_watchers(h);
+    load_watchers(h, true);
     h.file("scripts/watcher.js", "export default class {");
     h.scripts.reload_module("scripts/watcher.js");
     h.step_frames(1);
@@ -219,7 +254,7 @@ TEST_CASE("entity events: a compile error and its fix neither lose a listener fo
     h.file("scripts/watcher.js", kWatcher);
     h.scripts.reload_module("scripts/watcher.js");
     h.step_frames(1);
-    CHECK(heard(h) == kAllOfA);
+    CHECK(heard(h) == kAllOfFx);
 }
 
 TEST_CASE("entity events: the listener ends with that entity, and a recycled id does not wake it") {
@@ -235,23 +270,87 @@ TEST_CASE("entity events: the listener ends with that entity, and a recycled id 
 
 TEST_CASE("entity events: a listener from global code outlives the behaviours") {
     TestHost h("entity_listeners_global");
-    load_watchers(h);
+    load_watchers(h, true);
     ev(h, "globalThis.OFF = world.find('fx').music.on('beat', () => LOG.push('global')); 0");
-    ev(h, "world.find('a').destroy(); 0");
-    h.step_frames(1);
+    remove_script(h, "fx");
     CHECK(heard(h) == "global");
     ev(h, "OFF(); OFF(); 0");
     CHECK(heard(h) == "");
     CHECK(h.scripts.errors().empty());
 }
 
-TEST_CASE("entity events: registered from a behaviour's callbacks, they are that behaviour's") {
-    TestHost h("entity_listeners_callbacks");
+TEST_CASE("entity events: registered on another entity, a listener lives with that entity only") {
+    TestHost h("entity_listeners_other");
     load_watchers(h);
+    // An effect that removes itself, spawned by a behaviour that dies at once.
+    ev(h, R"(B.a.after(0, () => {
+        const spark = world.spawn({ id: 'spark', components: { SpriteAnimator: {} } });
+        spark.spriteAnimator.on('clipEnded', () => spark.destroy());
+        world.find('a').destroy();
+      }); 0)");
+    h.step_frames(3);
+    CHECK(ev(h, "world.find('a') === null").get<bool>());
+    ev(h, "world.emit('clipEnded', { id: 'spark' }); 0");
+    h.step_frames(3);
+    CHECK(ev(h, "world.find('spark') === null").get<bool>());
+    CHECK(heard(h) == kAllOfA);
+    respawn_fx(h);
+    CHECK(heard(h) == "");
+    CHECK(h.scripts.errors().empty());
+}
+
+TEST_CASE("entity events: what send() registers is the receiver's, not the caller's") {
+    TestHost h("entity_listeners_send");
+    load_watchers(h);
+    ev(h, "world.find('fx').add('Script', { path: 'scripts/enemy.js' }); 0");
+    h.step_frames(1);
+    const std::string hurt = "a:anim,hurt,a:sprite,a:text,a:char,a:video,a:music";
+    SUBCASE("the caller dies at once") {
+        ev(h, "B.a.after(0, () => { world.find('fx').send('hurt'); world.find('a').destroy(); }); 0");
+        h.step_frames(3);
+        CHECK(heard(h) == hurt);
+        remove_script(h, "fx");
+        CHECK(heard(h) == kAllOfA);
+    }
+    SUBCASE("the caller is itself again afterwards, when the method threw too") {
+        ev(h, R"(B.a.after(0, () => {
+            const fx = world.find('fx');
+            fx.send('hurt');
+            try { fx.send('boom'); } catch (e) { globalThis.CAUGHT = e.message; }
+            world.find('a').add('Video');
+            world.find('a').video.on('ended', () => LOG.push('own'));
+          }); 0)");
+        h.step_frames(3);
+        CHECK(ev(h, "CAUGHT").get<std::string>() == "boom");
+        CHECK(heard(h, "a") == "own");
+        remove_script(h, "a");
+        CHECK(heard(h, "a") == "");
+        CHECK(heard(h) == hurt);
+    }
+    CHECK(h.scripts.errors().empty());
+}
+
+TEST_CASE("entity events: what entity.behaviour.method() registers outlives the caller and stays with the entity") {
+    TestHost h("entity_listeners_behaviour_call");
+    load_watchers(h);
+    ev(h, "world.find('fx').add('Script', { path: 'scripts/enemy.js' }); 0");
+    h.step_frames(1);
+    ev(h, "B.a.after(0, () => { world.find('fx').behaviour.hurt(); world.find('a').destroy(); }); 0");
+    h.step_frames(3);
+    const std::string hurt = "a:anim,hurt,a:sprite,a:text,a:char,a:video,a:music";
+    CHECK(heard(h) == hurt);
+    remove_script(h, "fx");  // the caller was running, so the listener is the entity's alone
+    CHECK(heard(h) == hurt);
+    CHECK(h.scripts.errors().empty());
+}
+
+TEST_CASE("entity events: registered from a behaviour's callbacks on its own entity, they are that behaviour's") {
+    TestHost h("entity_listeners_callbacks");
+    load_watchers(h, true);
     ev(h, R"(const fx = world.find('fx');
-      B.a.after(0, () => fx.video.on('ended', () => LOG.push('timer')));
-      B.a.on('go', () => fx.video.on('ended', () => LOG.push('listener')));
-      B.a.tween(fx, { position: [1, 0, 0] }, { duration: 0.01, onComplete: () => fx.video.on('ended', () => LOG.push('tween')) });
+      B.fx.after(0, () => fx.video.on('ended', () => LOG.push('timer')));
+      B.fx.on('go', () => fx.video.on('ended', () => LOG.push('listener')));
+      B.fx.tween(fx, { position: [1, 0, 0] }, { duration: 0.01, onComplete: () => fx.video.on('ended', () => LOG.push('tween')) });
       world.emit('go');
       0)");
     h.step_frames(3);
@@ -259,35 +358,79 @@ TEST_CASE("entity events: registered from a behaviour's callbacks, they are that
     CHECK(all.find("timer") != std::string::npos);
     CHECK(all.find("listener") != std::string::npos);
     CHECK(all.find("tween") != std::string::npos);
-    ev(h, "world.find('a').remove('Script'); 0");
-    h.step_frames(1);
+    remove_script(h, "fx");
     CHECK(heard(h) == "");
     CHECK(h.scripts.errors().empty());
 }
 
-TEST_CASE("entity events: what onDestroy sets up on another entity stays") {
+TEST_CASE("entity events: what onDisable and onDestroy set up stays, on the behaviour's own entity too") {
     TestHost h("entity_listeners_ondestroy");
-    load_watchers(h);
-    ev(h, "B.a.onDestroy = () => world.find('fx').spriteAnimator.on('clipEnded', () => LOG.push('cleanup')); 0");
-    ev(h, "world.find('a').destroy(); 0");
-    h.step_frames(1);
-    CHECK(heard(h) == "cleanup");
+    load_watchers(h, true);
+    ev(h, R"(const fx = world.find('fx');
+      B.fx.hurt = () => fx.video.on('ended', () => LOG.push('sent'));
+      B.fx.onDisable = () => fx.video.on('ended', () => LOG.push('disable'));
+      B.fx.onDestroy = () => {
+        fx.video.on('ended', () => LOG.push('destroy'));
+        fx.send('hurt');
+      };
+      0)");
+    remove_script(h, "fx");
+    CHECK(heard(h) == "disable,destroy,sent");
     CHECK(h.scripts.errors().empty());
 }
 
-TEST_CASE("entity events: after an await, a listener on the behaviour's own entity is still its own") {
+TEST_CASE("entity events: a helper `new` inside onStart is refused and leaves the behaviour running as itself") {
+    TestHost h("entity_listeners_helper");
+    load_watchers(h);
+    ev(h, "world.find('fx').add('Script', { path: 'scripts/helper.js' }); 0");
+    h.step_frames(2);
+    CHECK(ev(h, "REFUSED").get<std::string>().find("do not call `new`") != std::string::npos);
+    CHECK(heard(h).find("maker") != std::string::npos);
+    remove_script(h, "fx");
+    CHECK(heard(h) == kAllOfA);
+    CHECK(h.scripts.errors().empty());
+}
+
+TEST_CASE("entity events: after an await nothing says who registers, so the listener lives with the entity only") {
     TestHost h("entity_listeners_await");
     load_watchers(h);
     ev(h, "world.find('fx').add('Script', { path: 'scripts/late.js' }); 0");
     h.step_frames(4);
     const std::string late = "a:anim,a:sprite,a:text,a:char,a:video,fx:late,a:music";
     CHECK(heard(h) == late);
-    h.scripts.reload_module("scripts/late.js");
-    h.step_frames(4);
+    remove_script(h, "fx");  // its own entity included
     CHECK(heard(h) == late);
-    ev(h, "world.find('fx').remove('Script'); 0");
+    respawn_fx(h);
+    CHECK(heard(h) == "");
+    CHECK(h.scripts.errors().empty());
+}
+
+TEST_CASE("ui.on with an Entity target ends with that entity; with an id it hears whoever has the id") {
+    TestHost h("ui_on_entity");
+    load_watchers(h, true);
+    auto ui = [&](const std::string& type, const std::string& reason) {
+        ev(h, "globalThis.LOG = []; world.emit('ui." + type + "', { id: 'fx', reason: '" + reason + "' }); 0");
+        h.step_frames(2);
+        return ev(h, "LOG.join(',')").get<std::string>();
+    };
+    ev(h, R"(const fx = world.find('fx');
+      ui.on('click', fx, () => LOG.push('entity'));
+      ui.on('click', 'fx', () => LOG.push('id'));
+      ui.on('dragCancel', fx, () => LOG.push('entity'));
+      B.fx.after(0, () => ui.on('click', fx, () => LOG.push('own')));
+      0)");
+    h.step_frames(2);
+    CHECK(ui("click", "") == "entity,id,own");
+    remove_script(h, "fx");
+    CHECK(ui("click", "") == "entity,id");
+    ev(h, "globalThis.OLD = world.find('fx'); OLD.destroy(); 0");
+    h.step_frames(2);
+    CHECK(ui("click", "") == "id");
+    CHECK(ui("dragCancel", "gone") == "entity");  // the widget's own drag ending because it was destroyed
+    ev(h, "world.spawn({ id: 'fx' }); ui.on('click', OLD, () => LOG.push('dead')); 0");
     h.step_frames(1);
-    CHECK(heard(h) == kAllOfA);
+    CHECK(ui("click", "") == "id");
+    CHECK(ui("dragCancel", "cancel") == "");
     CHECK(h.scripts.errors().empty());
 }
 

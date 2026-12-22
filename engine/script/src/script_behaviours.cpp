@@ -36,7 +36,12 @@ void Impl::compact() {
 
 void Impl::destroy_behaviour(Behaviour& b, bool callOnDestroy) {
     if (b.dead) return;
-    b.ending = true;  // what onDisable / onDestroy set up on another entity (an effect's clean-up) outlives them
+    b.ending = true;                          // what onDisable / onDestroy set up (an effect's clean-up) outlives them
+    if (!JS_IsUndefined(b.instance.get())) {  // and so for what entity.send() runs on it meanwhile
+        JsVal fn(ctx, JS_GetPropertyStr(ctx, hooks.get(), "ending"));
+        JSValue instance = b.instance.get();
+        JsVal r(ctx, JS_Call(ctx, fn.get(), JS_UNDEFINED, 1, &instance));
+    }
     if (callOnDestroy && b.enabledState && !JS_IsUndefined(b.instance.get()) && host->world().alive(b.entity)) {
         b.enabledState = false;
         std::string id = host->world().id_of(b.entity);

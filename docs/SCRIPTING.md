@@ -260,16 +260,21 @@ Code after an `await` may run when its behaviour has already ended: `this.after`
 `this.wait` and `this.on` then do nothing (the log warns once per class), and that `this.wait` never resolves.
 
 The listeners for one entity's events (`animator.on`, `spriteAnimator.on`, `textReveal.onEnded`/`onChar`, `video.on`,
-`music.on`) also return the function that stops listening. They end:
-- when that entity is destroyed (a new entity with the same id does not wake them);
-- and, when a behaviour registered them (in a lifecycle method, in a timer, tween or listener callback of its own, or
-  on its own entity after an `await`), when that behaviour ends.
+`music.on`) and `ui.on(type, entity, fn)` with an `Entity` as its target also return the function that stops listening.
+- They always end when that entity is destroyed: a new entity with the same id does not wake them. (A `dragCancel`
+  listener is the exception: the dragged widget's destruction sends it, with `reason: "gone"`.)
+- They also end with a behaviour only when the behaviour that registered them is the one of that same entity
+  (`this.entity.animator.on`), in a lifecycle method or in a timer, tween or listener callback of its own, so a hot
+  reload leaves one of each.
+- One registered on ANOTHER entity lives with that entity only, so the effect a behaviour spawns still cleans itself up
+  when that behaviour dies first: `fx.spriteAnimator.on("clipEnded", () => fx.destroy())`.
+- So does one registered after an `await` (nothing says then which behaviour is running, its own entity included), by
+  `onDisable`/`onDestroy` of a behaviour that is ending, or by global code. Register before the first `await` what must
+  end with the behaviour.
 
-One registered by global code, or by the `onDisable`/`onDestroy` of a behaviour that is ending
-(`onDestroy() { fx.spriteAnimator.on("clipEnded", () => fx.destroy()); }`), lasts as long as its entity. After an
-`await`, a listener on ANOTHER entity is tied only to that entity: register it before the first `await` when it must end
-with the behaviour. For a listener that must outlive the behaviour that registers it, use `world.on(name, fn)` and
-compare `data.id`.
+`entity.send("hurt")` runs the method as the receiver: what it registers is the receiver's. A plain call,
+`entity.behaviour.hurt()`, is still the caller's code. For a listener on an entity's events that must outlive the
+behaviour of that very entity, use `world.on(name, fn)` and compare `data.id`.
 
 ## Vectors everywhere
 Every API taking a position/vector (`world.spawn`/`spawnPrefab` options and

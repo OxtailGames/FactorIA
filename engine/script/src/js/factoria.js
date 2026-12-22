@@ -633,8 +633,10 @@
     get behaviour() { return N.behaviour(this.$h); }
     send(method, ...args) {
       const b = N.behaviour(this.$h);
-      if (b && typeof b[method] === "function") return b[method](...args);
-      return undefined;
+      if (!b || typeof b[method] !== "function") return undefined;
+      const previous = running.of;  // the method is the receiver's code, not the caller's: so is what it registers
+      running.of = b;
+      try { return b[method](...args); } finally { running.of = previous; }
     }
     bounds() { const b = N.bounds(this.$h); return b === null ? null : new Rect(b[0], b[1], b[2], b[3]); }
     teleport() { N.interpTeleport(this.$h); }
@@ -691,14 +693,15 @@
 
   // ============================================================================================ behaviour context
   // What a behaviour registers (timers, tweens, listeners) ends with it. `running.of` is the Behaviour whose code runs: the engine
-  // sets it around every lifecycle hook (Impl::call_method), and timers, tweens and listeners run their callbacks as the one that
-  // registered them. Promise jobs carry no context: in the code after an `await` it is null.
+  // sets it around every lifecycle hook (Impl::call_method), entity.send() sets the receiver, and timers, tweens and listeners run
+  // their callbacks as the one that registered them. Promise jobs carry no context: in the code after an `await` it is null.
   const running = { of: null };
   const born = new WeakMap();  // instance -> { scene, path }
   const endedBehaviours = new WeakSet();  // destroyed, removed or replaced by a hot reload
+  const endingBehaviours = new WeakSet();  // destroy_behaviour is running their onDisable / onDestroy: they own nothing new
   let sceneNumber = 0;  // bumped by resetScene: the instances of an earlier scene ended with it
   const isEnded = (b) => endedBehaviours.has(b) || born.get(b)?.scene !== sceneNumber;
-  const liveBehaviour = (b) => (b !== null && !isEnded(b) ? b : null);
+  const liveBehaviour = (b) => (b !== null && !isEnded(b) && !endingBehaviours.has(b) ? b : null);
   const warnedEnded = new WeakSet();  // classes
   // True when `b` already ended, so that this.after and friends do nothing: they can only be reached then from code after an
   // `await` (or a callback that outlived the behaviour). Said once per class.
@@ -723,22 +726,18 @@
     if (set && set.delete(item) && set.size === 0) map.delete(key);
   }
 
-  // The events of one entity (the .on of entity.animator, spriteAnimator, textReveal, video and music). The listener ends with
-  // that entity (the whole handle, not the id, which a new entity may take) and, registered by a behaviour, with it too.
+  // A listener about entity `h` (the events of one entity, ui.on with an Entity target) ends with that entity: the whole handle,
+  // not the id, which a new entity may take. It also ends with a behaviour only when the running one is that entity's own:
+  // ownerAmong(h) is then `h`. One registered on another entity (an effect the behaviour spawned) outlives the behaviour.
+  function ownerAmong(h) {
+    const b = liveBehaviour(running.of);
+    return b !== null && b.entity?.$h === h ? h : null;
+  }
+  // The .on of entity.animator, spriteAnimator, textReveal, video and music.
   function addEntityListener(name, fn, h) {
     if (!N.alive(h)) return () => {};
     const id = N.idOf(h);
-    const b = liveBehaviour(running.of) ?? behaviourOnStack(h);
-    return addListener(name, (data, source) => { if (data && data.id === id) fn(data, source); }, b ? b.entity.$h : null, h, b);
-  }
-  // After an `await` nothing says which behaviour is running. A listener for an entity whose own behaviour's file is on the call
-  // stack is that behaviour's (`this.entity.animator.on` after an await).
-  function behaviourOnStack(h) {
-    const b = N.behaviour(h);
-    const path = b && born.get(b)?.path;
-    if (!path) return null;
-    const stack = String(new Error().stack);
-    return stack.includes(`${path}:`) || stack.includes(`${path}?v=`) ? b : null;
+    return addListener(name, (data, source) => { if (data && data.id === id) fn(data, source); }, ownerAmong(h), h);
   }
 
   // ===================================================================================================== animator
@@ -3288,23 +3287,30 @@
         throw new Error(`ui.on(type, fn): unknown event type ${inspect(type)}${sug ? ` (did you mean "${sug}"?)` : ""}; use one of ${UI_EVENTS.map((t) => `"${t}"`).join(", ")}`);
       }
       if (typeof fn !== "function") throw new Error(`ui.on("${type}", [target,] fn) expects a function as its last argument, e.g. ui.on("${type}", (e) => console.log(e.id)), but got ${inspect(fn)}`);
-      let id = null;
+      let id = null, h = null;  // h: a target given as an Entity; the listener ends with it (see ownerAmong)
       if (target !== undefined && (type === "scale" || type === "textScale"))
         throw new Error(`ui.on("${type}", target, fn): the "${type}" event is about no widget, so it takes no target; use ui.on("${type}", (e) => console.log(e.value, e.previous))`);
       if (target !== undefined && target !== null) {
-        if (target instanceof Entity) id = target.id;
+        if (target instanceof Entity) {
+          if (!N.alive(target.$h)) return () => {};
+          h = target.$h;
+          id = N.idOf(h);
+        }
         else if (typeof target === "string") { const h = N.find(target); id = h === null ? target : N.idOf(h); }
         else throw new Error(`ui.on("${type}", target, fn): target must be an Entity or an entity id such as "play_button", but got ${inspect(target)}`);
       }
       if (DRAG_EVENTS.includes(type)) {
         // The target filter of dragOver / drop is the drop target; of dragStart / dragCancel it is the dragged widget.
         const byTarget = type === "dragOver" || type === "drop";
+        // A dragged widget that is destroyed still gets its dragCancel "gone", so that listener is not removed with the widget.
+        const cancel = type === "dragCancel";
         return addListener(`ui.${type}`, (data, source) => {
           if (id !== null && (!data || (byTarget ? data.target : data.id) !== id)) return;
+          if (cancel && h !== null && data.reason !== "gone" && !N.alive(h)) return;
           const targetHandle = data.target === null || data.target === undefined ? null : N.find(data.target);
           fn({ type, id: data.id, entity: source, source, payload: data.payload, x: data.x, y: data.y,
             target: targetHandle === null ? null : entityOf(targetHandle), accepts: data.accepts, reason: data.reason });
-        }, null);
+        }, ownerAmong(h), cancel ? null : h);
       }
       return addListener(`ui.${type}`, (data, source) => {
         if (id !== null && (!data || data.id !== id)) return;
@@ -3315,7 +3321,7 @@
         if (type === "viewPointer") fn({ type, id: data?.id ?? null, entity: source, phase: data?.phase, x: data?.x ?? 0, y: data?.y ?? 0, u: data?.u ?? 0, v: data?.v ?? 0, dx: data?.dx ?? 0, dy: data?.dy ?? 0, wheel: data?.wheel ?? 0 });
         else if (type === "chartHover") fn({ type, id: data?.id ?? null, entity: source, index: data?.index ?? -1, series: data?.series ?? -1, value: data?.value });
         else fn({ type, id: data?.id ?? null, entity: source, value: data?.value, previous: data?.previous });
-      }, null);
+      }, ownerAmong(h), h);
     },
     // Runs the UI layout now (autoSize sizes, fit sizes, positions, fallbackLayout), exactly what each frame does.
     layout() { N.uiLayout(); },
@@ -6738,6 +6744,7 @@
     serviceTick, serviceSuspend, serviceQuit, servicePending,
     resetScene, autoplayStep, autoplayHas,
     dropOwner, running,
+    ending: (behaviour) => { endingBehaviours.add(behaviour); },
     entityDestroyed: (h) => { dropOwner(h); dropTarget(h); entityCache.delete(h); tooltipFns.delete(h); dropFns.delete(h); },
     entity: (h) => entityOf(h),
     emit: emitToListeners,
