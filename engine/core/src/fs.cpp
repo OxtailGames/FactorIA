@@ -1653,6 +1653,60 @@ Result<FileView> read_view(std::string_view path) {
     return FileView(std::move(bytes.value()));
 }
 
+Result<std::vector<std::uint8_t>> read_range(std::string_view path, std::uint64_t offset, std::uint64_t size) {
+    auto n = normalize_checked(path);
+    if (!n) return n.error();
+    const auto pack = pack_for(n.value());
+    if (pack || use_assets(n.value())) {
+        if (pack) {
+            if (!pack->contains(n.value()) && !pack->is_directory(n.value())) return pack->not_found(path, n.value());
+            {
+                std::lock_guard<std::mutex> lock(state().mutex);
+                state().diskReads++;
+            }
+            return report_tamper(pack->read_range(n.value(), offset, size));
+        }
+#ifdef __ANDROID__
+        // An APK asset: only the range is read (the Android template stores .fageo uncompressed, so seeking costs nothing).
+        if (std::vector<std::uint8_t> range; detail::android_read_range(n.value(), offset, size, range)) {
+            std::lock_guard<std::mutex> lock(state().mutex);
+            state().diskReads++;
+            return range;
+        }
+#endif
+        auto view = read_view(path);
+        if (!view) return view.error();
+        const std::uint64_t total = view.value().size();
+        if (offset >= total) return std::vector<std::uint8_t>();
+        const std::uint8_t* begin = view.value().data() + offset;
+        return std::vector<std::uint8_t>(begin, begin + std::min<std::uint64_t>(size, total - offset));
+    }
+    {
+        std::lock_guard<std::mutex> lock(state().mutex);
+        state().diskReads++;
+    }
+    const stdfs::path full = resolve(path);
+    const stdfs::path osFull = os_path(full);
+    std::error_code ec;
+    if (!stdfs::is_regular_file(osFull, ec)) {
+        if (stdfs::is_directory(osFull, ec))
+            return make_error("'" + std::string(path) + "' is a directory, not a file",
+                              "Use fs.list to see its contents.");
+        return not_found_error(path, full);
+    }
+    ReadStream in(osFull, std::ios::binary);
+    if (!in) return make_error("Cannot open '" + to_generic(full) + "' for reading", "Check file permissions.");
+    in.seekg(0, std::ios::end);
+    const std::streamoff end = in.tellg();
+    const std::uint64_t total = end > 0 ? std::uint64_t(end) : 0;
+    if (offset >= total) return std::vector<std::uint8_t>();
+    std::vector<std::uint8_t> data(std::size_t(std::min<std::uint64_t>(size, total - offset)));
+    in.seekg(std::streamoff(offset), std::ios::beg);
+    if (!data.empty()) in.read(reinterpret_cast<char*>(data.data()), std::streamsize(data.size()));
+    if (!in && !data.empty()) return make_error("Failed while reading '" + to_generic(full) + "'");
+    return data;
+}
+
 Result<std::string> read_text(std::string_view path) {
     auto bytes = read_bytes(path);
     if (!bytes) return bytes.error();

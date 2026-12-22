@@ -25,6 +25,7 @@
 #include "fa/render/hdri.h"
 #include "fa/scene/camera_mask.h"
 #include "fa/scene/components.h"
+#include "fa/scene/geo_cache.h"
 #include "fa/runtime/plugins.h"
 #include "fa/runtime/project.h"
 #include "fa/scene/mesh_geometry.h"
@@ -1595,6 +1596,25 @@ void check_assets_manifest(Ctx& c) {
     }
 }
 
+// A .fageo geometry cache that does not open (cut short, edited, not one): only its header and tables are read.
+void check_geometry_caches(Ctx& c) {
+    std::vector<std::pair<std::string, stdfs::path>> files;
+    std::error_code ec;
+    stdfs::recursive_directory_iterator it(stdfs::path(c.dir) / "assets",
+                                           stdfs::directory_options::skip_permission_denied, ec),
+        end;
+    for (; !ec && it != end; it.increment(ec)) {
+        std::error_code type;
+        if (!it->is_regular_file(type) || to_lower(fs::path_to_utf8(it->path().extension())) != ".fageo") continue;
+        files.emplace_back(fs::path_to_utf8(it->path().lexically_relative(stdfs::path(c.dir))), it->path());
+    }
+    std::sort(files.begin(), files.end());
+    for (const auto& [rel, path] : files) {
+        auto cache = GeoCache::open(fs::path_to_utf8(path));
+        if (!cache.ok()) c.error(rel, "", cache.error().message, cache.error().hint);
+    }
+}
+
 // assets.json "style": mistakes the schema cannot see (a number out of range, a palette that is not one), and mixer buses
 // style.audio names that the project does not have. The rules themselves are judged after the scenes are loaded.
 void check_style_section(Ctx& c) {
@@ -1686,6 +1706,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
     check_skills(c);
     check_feedback_file(c, feedbackFile);
     check_assets_manifest(c);
+    check_geometry_caches(c);
     check_style_section(c);
     for (ValidationIssue& w : check_audio_loudness(c.dir)) c.report.warnings.push_back(std::move(w));
     assets_detail::check_shipped_assets(c.dir, c.report.warnings);

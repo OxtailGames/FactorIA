@@ -31,6 +31,7 @@ and `factoria export` treat it (import settings).
 - [Assets: procedural sprites](assets/ASSETS_SPRITES.md): sprite.generate: creatures, fish, ships, plants and faces drawn from a seed, variants on a review sheet, and `creature_parts` (a folder of pictures, one per bone of a 2D rig).
 - [Assets: OpenEXR pictures (.exr)](assets/ASSETS_EXR.md): what is read and written: HDRI skies and textures from .exr, .exr screenshots, renders and baked pages.
 - [Assets: bringing files in](assets/ASSETS_IMPORT.md): Import settings, importing files and the checks.
+- [Assets: Alembic files and geometry caches](assets/ASSETS_GEOMETRY_CACHE.md): `.abc` imported as an animated model or a `.fageo` cache.
 - [Assets: importing Tiled and LDtk maps](assets/ASSETS_IMPORT_MAPS.md): scene.import_map: maps into scene files, objects to prefabs, LDtk rules, importing again without losing engine edits.
 - [Assets: import limits](assets/ASSETS_IMPORT_LIMITS.md): The size limits every importer checks before it allocates (`importLimits`).
 

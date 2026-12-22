@@ -78,10 +78,11 @@ android {
 
     // Package every game file (the default pattern skips dot-files and folders starting with "_"). A protected game (export.protect)
     // is one game.pak: stored as it is, never compressed, so that the player can map it from the APK file
-    // (AAsset_openFileDescriptor64 refuses a compressed asset); the pack compresses its own files.
+    // (AAsset_openFileDescriptor64 refuses a compressed asset); the pack compresses its own files. A geometry cache (.fageo) is
+    // read a frame at a time from its middle: compressed, every read would decompress everything before it.
     androidResources {
         ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~'
-        noCompress 'pak'
+        noCompress 'pak', 'fageo'
     }{{PACKAGING_OPTIONS}}
 
     if (hasReleaseKey) {

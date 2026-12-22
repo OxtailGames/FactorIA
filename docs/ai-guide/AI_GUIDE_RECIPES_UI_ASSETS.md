@@ -220,7 +220,8 @@ assets_import {"source":"C:/art/hero.aseprite","license":"CC-BY 4.0","author":"A
 - **Formats.** Aseprite becomes an image document with its layers, frames and tags (baked to a sprite sheet whose clips are the tags; `flat: true` makes only the PNG sheet), PSD a layered image document (`*.image.json`, one PNG per layer) baked to a PNG, OBJ (with its MTL and textures) a `.gltf`,
   FBX a `.glb` (read by FactorIA itself; a `.prefab.json` next to it places its cameras and lights), a video (`.mp4`, `.mov`, `.webm`...) an
   `.mpg` (MPEG-1 + MP2, through ffmpeg: `factoria setup ffmpeg`) for the `Video` component, an IES lamp profile (`.ies`) is checked and copied to
-  `assets/lights/` for `Light.ies`. Images, sounds, fonts, GLB and
+  `assets/lights/` for `Light.ies`, an Alembic file (`.abc`; often in centimetres: `"scale": 0.01`) an animated `.glb`, or a
+  `.fageo` geometry cache when a mesh deforms, which can be imported and inspected but not drawn yet (`docs_read {"name":"assets-geometry-cache"}`). Images, sounds, fonts, GLB and
   glTF are copied. Not read: `.blend`, WebP, GIF, SVG (`assets_rasterize_svg` makes the PNG). The full list is in `docs_read {"name":"assets"}`.
 - **Check a sheet before wiring it in.** `assets_preview_sheet {"path":"assets/art/coin_spin.png","clip":"spin","onion":true}` draws the labelled grid (frame numbers, cell edges, pivot) and warns about empty frames, ink on the edge of a cell and a loop that jumps; play the clip by name with `SpriteAnimator {"clip":"spin"}`.
 - **Read `nextSteps` and `warnings`.** They hold the `Sprite` and `SpriteAnimator` fields to use for a sheet (columns,

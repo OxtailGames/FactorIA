@@ -8,11 +8,13 @@
 //   assets_vox.cpp       MagicaVoxel .vox -> a voxel document
 //   assets_sheet.cpp     the command assets.slice_sheet                   assets_fbx.cpp  FBX -> glb (fbx_*.cpp)
 //   assets_video.cpp     mp4/mov/webm... -> MPEG-1 .mpg through ffmpeg
+//   assets_abc.cpp       Alembic -> glb or a .fageo geometry cache (abc_archive, abc_scene, geo_cache_write)
 #pragma once
 
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -43,9 +45,18 @@ namespace stdfs = std::filesystem;
 
 // ---- what an importer produces ---------------------------------------------------------------------------
 
+// A large output an importer has already written next to where it goes (a geometry cache: gigabytes never sit in
+// memory); assets.import moves it into place, and it is removed when that does not happen.
+struct StagedFile {
+    stdfs::path path;
+    std::uint64_t bytes = 0;
+    ~StagedFile();
+};
+
 struct OutFile {
     std::string path;  // project-relative destination, forward slashes
     std::vector<std::uint8_t> bytes;
+    std::shared_ptr<StagedFile> staged{};  // set: the file is this one, and `bytes` is empty
 };
 
 struct ImportOutput {
@@ -66,11 +77,19 @@ struct ImportRequest {
     std::string clipName;           // gif: the name of the clip of the sheet ("" = the file's name)
     std::string timing;             // gif: "exact" (a frame that shows longer is repeated) or "average"; "" = "exact"
     std::string layer;              // exr: the layer, part or channel to keep ("" = the file as it is)
-    double scale = 1.0;             // fbx: multiplies the file's unit
-    std::string upAxis, frontAxis;  // fbx: "x", "-x", "y"... override the file's ("" = the file's)
+    double scale = 1.0;             // fbx: multiplies the file's unit; abc: metres per unit
+    std::string upAxis, frontAxis;  // fbx, abc: "x", "-x", "y"... ("" = the file's; abc: up "y", front "z")
     std::vector<std::string> skip;  // fbx: parts to leave out (assets_fbx.cpp)
     ImportLimits
         limits;  // the project's "importLimits" (fa/core/import_limits.h): checked before anything is allocated
+    // Alembic (assets_abc.cpp, docs/assets/ASSETS_GEOMETRY_CACHE.md).
+    double fps = 0.0;                                // sampling rate; 0 = the file's own
+    std::optional<std::array<long long, 2>> frames;  // first and last frame number at that rate
+    double precision = 1e-4;                         // metres: the position step of a geometry cache
+    bool explicitDest = false;                       // the caller named `path`
+    stdfs::path destFile;                            // absolute path of `dest`; empty: large outputs stay in memory
+    // Without overwrite: whether a project-relative file is already there, asked as soon as the result is known.
+    std::function<bool(const std::string&)> taken;
 };
 
 Result<ImportOutput> import_aseprite(const ImportRequest& request);
@@ -97,6 +116,10 @@ Result<ImportOutput> import_fbx(const ImportRequest& request);
 Result<ImportOutput> import_fbx_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
 // The "Show it / Play it" line of a file of that kind (assets_import.cpp).
 std::vector<std::string> default_next_steps(const std::string& path);
+// An Alembic file -> a .glb with a clip when no mesh deforms, else a .fageo geometry cache (assets_abc.cpp).
+Result<ImportOutput> import_abc(const ImportRequest& request);
+// import_abc on the bytes of the file (request.source only names it in errors): what the fuzz target `abc` calls.
+Result<ImportOutput> import_abc_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
 Result<ImportOutput> import_video(const ImportRequest& request);
 // Converts the video `source` (mp4, mov, webm, ... anything ffmpeg reads) to the MPEG-1 video + MP2 audio program stream the engine
 // plays, written to `dest` (assets_video.cpp; the same call import_video makes). Needs ffmpeg (`set_video_ffmpeg` overrides the

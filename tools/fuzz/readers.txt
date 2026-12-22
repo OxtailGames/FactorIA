@@ -15,6 +15,7 @@ import:.aseprite  aseprite
 import:.psd       psd
 import:.gif       gif
 import:.vox       vox
+import:.abc       abc
 import:.obj       obj
 import:.fbx       fbx
 import:.gltf      gltf
@@ -120,3 +121,4 @@ reader:BlobCache::load                  blob_cache
 reader:parse_song                       audio_docs
 reader:parse_sfx                        audio_docs
 reader:parse_audio_doc                  audio_docs
+reader:GeoCache::open_bytes             geocache

@@ -46,6 +46,7 @@ std::string asset_type_of(std::string_view path) {
     if (ext == ".wav" || ext == ".ogg" || ext == ".mp3" || ext == ".qoa") return "audio";
     if (ext == ".mpg" || ext == ".mpeg") return "video";
     if (ext == ".hdr" || ext == ".exr") return "hdri";
+    if (ext == ".fageo") return "geometryCache";
     if (ext == ".ttf" || ext == ".otf") return "font";
     if (ext == ".obj" || ext == ".gltf" || ext == ".glb") return "mesh";
     if (ext == ".js") return "script";

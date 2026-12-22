@@ -18,6 +18,13 @@ Older versions, one file per minor version with its patch releases: [0.73](chang
   animation stack as a clip, the textures next to it, and a prefab for the file's cameras and lights. New arguments:
   `scale`, `upAxis`, `frontAxis` and `skip`. What cannot be carried (constraints, NURBS, external caches, more than 4
   bones per vertex, missing textures) is reported.
+- **Alembic files and geometry caches.** `assets.import` reads Alembic files (`.abc`, Ogawa). A file whose meshes never
+  deform becomes an animated `.glb` model; a deforming one (vertex animation or changing topology) becomes a geometry
+  cache, `.fageo`: frames that are read one by one, positions quantised to a stated maximum error, the same bytes on
+  every platform. `scale`, `upAxis`, `frontAxis`, `fps`, `frames` and `precision` adjust it, and engine code reads a
+  cache with `fa::GeoCache`. A cache can be imported, inspected and validated, but no component draws it yet
+  (docs/assets/ASSETS_GEOMETRY_CACHE.md). Instanced objects are imported as copies of their source, which share its
+  mesh in a `.glb`. No export carries an `.abc` file, or the temporary file a killed write left.
 - `.fbx` files are left out of an export with the other source art.
 - A model with `KHR_materials_emissive_strength` keeps its brightness when it becomes an editable mesh, and a saved mesh
   whose emissive is above 1 writes it.

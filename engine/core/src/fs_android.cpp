@@ -3,7 +3,9 @@
 // NOTE: written against <android/asset_manager.h> but not exercised by desktop CI.
 #include <android/asset_manager.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <memory>
 #include <set>
 
@@ -60,6 +62,29 @@ bool android_view(const std::string& path, std::shared_ptr<const void>& owner, c
     data = static_cast<const std::uint8_t*>(buf);
     size = len > 0 ? std::size_t(len) : 0;
     return true;
+}
+
+bool android_read_range(const std::string& path, std::uint64_t offset, std::uint64_t size,
+                        std::vector<std::uint8_t>& out) {
+    AAssetManager* mgr = g_manager.load();
+    if (!mgr) return false;
+    AAsset* asset = AAssetManager_open(mgr, path.c_str(), AASSET_MODE_RANDOM);
+    if (!asset) return false;
+    const off64_t length = AAsset_getLength64(asset);
+    bool ok = length >= 0;
+    out.clear();
+    if (ok && offset < std::uint64_t(length)) {
+        out.resize(static_cast<std::size_t>(std::min<std::uint64_t>(size, std::uint64_t(length) - offset)));
+        ok = out.empty() || AAsset_seek64(asset, static_cast<off64_t>(offset), SEEK_SET) >= 0;
+        std::size_t done = 0;
+        while (ok && done < out.size()) {
+            const int got = AAsset_read(asset, out.data() + done, std::min<std::size_t>(out.size() - done, 1u << 20));
+            ok = got > 0;
+            if (ok) done += static_cast<std::size_t>(got);
+        }
+    }
+    AAsset_close(asset);
+    return ok;
 }
 
 bool android_exists(const std::string& path) {

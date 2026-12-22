@@ -1,10 +1,12 @@
 // assets.inspect: what a picture says about how it was made. A baked PNG carries its recipe in a text chunk (assets_recipe.cpp,
 // png_with_recipe), so this reads the recipe from the picture alone and compares it with the assets.json entry of the file.
+#include <cmath>
 #include <format>
 
 #include "assets_internal.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/strings.h"
+#include "fa/scene/geo_cache.h"
 #include "util.h"
 
 namespace fa::assets_detail {
@@ -12,6 +14,44 @@ namespace fa::assets_detail {
 namespace {
 
 constexpr const char* kCommand = "assets.inspect";
+
+// The float the header holds, without the digits its conversion to double adds.
+double rounded_precision(float v) { return std::round(double(v) * 1e9) / 1e9; }
+double rounded(double v) { return std::round(v * 10000.0) / 10000.0; }
+Json point(Vec3 v) { return Json::array({rounded(v.x), rounded(v.y), rounded(v.z)}); }
+
+// A geometry cache: what its header and tables say (no frame is read).
+Json inspect_geometry_cache(const stdfs::path& file, const std::string& rel) {
+    auto cache = GeoCache::open(fs::path_to_utf8(file));
+    if (!cache.ok()) fail("failed", cache.error().message, cache.error().hint);
+    const GeoCacheInfo& info = (*cache)->info();
+    Json tracks = Json::array();
+    for (const GeoCacheTrackInfo& t : info.tracks) {
+        Json attributes = Json::array();
+        if (t.hasNormals) attributes.push_back("normals");
+        if (t.hasUvs) attributes.push_back("uvs");
+        if (t.hasColors) attributes.push_back("colors");
+        if (t.hasVelocities) attributes.push_back("velocities");
+        tracks.push_back(Json::object({{"name", t.name},
+                                       {"materials", t.materials},
+                                       {"constantTopology", t.constantTopology},
+                                       {"maxVertices", t.maxVertices},
+                                       {"maxTriangles", t.maxIndices / 3},
+                                       {"attributes", attributes},
+                                       {"boundsMin", point(t.boundsMin)},
+                                       {"boundsMax", point(t.boundsMax)}}));
+    }
+    return Json::object(
+        {{"path", rel},
+         {"geometryCache", Json::object({{"frames", info.frame_count()},
+                                         {"durationSeconds", rounded(info.duration())},
+                                         {"precision", rounded_precision(info.precision)},
+                                         {"boundsMin", point(info.boundsMin)},
+                                         {"boundsMax", point(info.boundsMax)},
+                                         {"tracks", tracks}})},
+         {"nextSteps",
+          Json::array({"The engine does not draw geometry caches yet: the file is imported and can be inspected."})}});
+}
 
 Json inspect(const std::string& projectDir, const Json& a) {
     check_arg_keys(kCommand, a, "", {"path"});
@@ -26,6 +66,8 @@ Json inspect(const std::string& projectDir, const Json& a) {
     if (!stdfs::is_regular_file(file, ec))
         fail("not_found", "'" + rel + "' does not exist in the project.",
              "Give the project-relative path of a picture, such as \"assets/fx/boom.png\".");
+
+    if (to_lower(fs::extension(rel)) == ".fageo") return inspect_geometry_cache(file, rel);
 
     Json entry;
     {
@@ -127,31 +169,27 @@ void register_inspect_command(CommandRegistry& registry, const std::string& proj
     info.name = kCommand;
     info.category = "assets";
     info.readOnly = true;
-    info.summary = "Say how a picture was made: the recipe inside a baked PNG, compared with assets.json.";
+    info.summary =
+        "Say how a picture was made (the recipe inside a baked PNG, compared with assets.json), or what a .fageo "
+        "geometry cache holds.";
     info.description =
-        "A PNG made by assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, "
-        "assets.rasterize_svg, "
-        "assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, assets.bake_stack, "
-        "image.bake, "
-        "image.tileset.extract, image.make_seamless, image.synthesize, sprite.generate, kit.compose or vector.to_rig "
-        "carries its "
-        "recipe "
-        "(the same JSON as `provenance.recipe` in assets.json: {command, args, inputs}) in a PNG text chunk "
-        "(\"factoria.recipe\"), so the picture says how it was made even when it was copied to another project. This "
-        "reads "
-        "that chunk and returns `recipe`, `command` and `args`, plus `matchesAssetsJson`: true when assets.json "
-        "records the "
-        "same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the "
-        "file. "
-        "`recipeSource` says where `recipe` came from: \"png\" (the chunk), \"assets.json\" (the picture has no chunk, "
-        "so the "
-        "entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the "
-        "assets.json "
-        "`sheet` entry, the grid (`sheet`), `frames` and the clip names. A PNG with no chunk is not an error: the "
-        "result says "
-        "so and what to do. Nothing is written. assets.regenerate uses the chunk when assets.json has no recipe for a "
-        "file. "
-        "Example: {\"path\":\"assets/fx/boom.png\"}";
+        "A PNG made by a FactorIA bake, synthesis or sprite command carries its recipe (the `provenance.recipe` of "
+        "assets.json: {command, args, inputs}) in a PNG text chunk, so it says how it was made even when copied to "
+        "another project. Returns `recipe`, `command`, `args` and `matchesAssetsJson`, and writes nothing. A PNG with "
+        "no chunk is not an error. For a .fageo geometry cache it returns `geometryCache` (frames, bounds, tracks). "
+        "Example: {\"path\":\"assets/fx/boom.png\"}" FA_COMMAND_DETAILS
+        "The commands that write the chunk (\"factoria.recipe\"): assets.bake_sheet, assets.slice_sheet, "
+        "assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, "
+        "assets.draw_capsules, assets.bake_directions, assets.bake_stack, image.bake, image.tileset.extract, "
+        "image.make_seamless, image.synthesize, sprite.generate, kit.compose and vector.to_rig. "
+        "`matchesAssetsJson` is true when assets.json records the same recipe, false when it differs (or the picture "
+        "has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came "
+        "from: \"png\" (the chunk), \"assets.json\" (the picture has no chunk, so the entry's recipe is shown) or "
+        "null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the "
+        "grid (`sheet`), `frames` and the clip names. assets.regenerate uses the chunk when assets.json has no recipe "
+        "for a file. For a .fageo geometry cache `geometryCache` holds frames, durationSeconds, precision, bounds and "
+        "one entry per mesh in `tracks` (name, material slots, constantTopology, vertex and triangle counts, "
+        "attributes).";
     info.inputSchema = Json::object(
         {{"type", "object"},
          {"required", Json::array({"path"})},

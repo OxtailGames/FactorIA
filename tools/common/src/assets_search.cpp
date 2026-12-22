@@ -552,6 +552,7 @@ const char* kind_words_for(assets::AssetKind k) {
         case assets::AssetKind::Font: return "font typeface";
         case assets::AssetKind::Video: return "video movie clip";
         case assets::AssetKind::Hdri: return "hdri environment sky";
+        case assets::AssetKind::GeometryCache: return "geometry cache deforming mesh animation alembic";
         case assets::AssetKind::Other: break;
     }
     return "";
@@ -808,6 +809,7 @@ std::optional<std::string> normalize_kind(const std::string& kind) {
     if (k == "audio" || k == "sound" || k == "sfx" || k == "music") return std::string("audio");
     if (k == "model" || k == "mesh" || k == "3d") return std::string("model");
     if (k == "font" || k == "video" || k == "hdri") return k;
+    if (k == "geometrycache") return std::string("geometryCache");
     return std::nullopt;
 }
 
@@ -876,10 +878,11 @@ Result<SearchResult> search(const stdfs::path& projectDir, const Options& option
             "Ask for what the asset shows or sounds like in a few words: \"red potion\", \"footstep on gravel\".");
     const auto kind = normalize_kind(options.kind);
     if (!kind)
-        return make_error("/kind: \"" + options.kind + "\" is not a kind of asset.",
-                          fa::did_you_mean(fa::to_lower(options.kind),
-                                           std::vector<std::string>{"texture", "audio", "model", "font", "video",
-                                                                    "hdri", "image", "sound", "mesh"}));
+        return make_error(
+            "/kind: \"" + options.kind + "\" is not a kind of asset.",
+            fa::did_you_mean(fa::to_lower(options.kind),
+                             std::vector<std::string>{"texture", "audio", "model", "font", "video", "hdri",
+                                                      "geometryCache", "image", "sound", "mesh"}));
     const std::vector<QWord> query = parse_query(options.query);
     std::size_t positive = 0;
     for (const QWord& q : query)
@@ -1139,7 +1142,7 @@ Json run_assets_search(const Json& a, const std::string& projectDir) {
     o.query = a["query"].get<std::string>();
     if (a.contains("kind") && !a["kind"].is_null()) {
         if (!a["kind"].is_string())
-            bad_arg("/kind", "must be a text.", "Use texture, audio, model, font, video or hdri.");
+            bad_arg("/kind", "must be a text.", "Use texture, audio, model, font, video, hdri or geometryCache.");
         o.kind = a["kind"].get<std::string>();
     }
     if (a.contains("limit") && !a["limit"].is_null()) {
@@ -1184,7 +1187,8 @@ void register_assets_search_commands(CommandRegistry& registry, const std::strin
         "small synonym "
         "table, so the same project gives the same answer. Each result has path, kind, score, coverage and `why` "
         "(field, word, "
-        "points). `kind` filters (texture, audio, model, font, video, hdri; image, sound and mesh work too), `limit` "
+        "points). `kind` filters (texture, audio, model, font, video, hdri, geometryCache; image, sound and mesh work "
+        "too), `limit` "
         "caps "
         "the results (default 20, at most 200). A word after no or without is a word the asset must not have. Features "
         "are measured "
@@ -1208,7 +1212,7 @@ void register_assets_search_commands(CommandRegistry& registry, const std::strin
         "(\"Finding an asset: assets.search\").";
     c.inputSchema = Json::parse(R"({"type":"object","additionalProperties":false,"required":["query"],"properties":{
         "query":{"type":"string","maxLength":500,"description":"What the asset shows or sounds like: \"red potion\", \"footstep on gravel\", \"short loud sound\", \"tree with no leaves\"."},
-        "kind":{"type":"string","description":"Only this kind: texture, audio, model, font, video or hdri (image, sound and mesh are accepted). Default: every kind."},
+        "kind":{"type":"string","description":"Only this kind: texture, audio, model, font, video, hdri or geometryCache (image, sound and mesh are accepted). Default: every kind."},
         "limit":{"type":"integer","minimum":1,"maximum":200,"description":"How many results to return. Default 20."}}})");
     registry.add(c, [projectDir](const Json& args) { return run_assets_search(args, projectDir); });
     registry.declare_capabilities("assets.search", capability_sets::reads());

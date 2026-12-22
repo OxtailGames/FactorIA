@@ -92,7 +92,7 @@ TEST_CASE("secret scan: every rule fires on a sample") {
     CHECK(fires("provisioning-profile", "x", "ios/app.mobileprovision"));
     CHECK(fires("env-file", "A=1", "prod.env"));
     CHECK(fires("source-art", "x", "art/hero.psd"));
-    for (const char* ext : {"aseprite", "blend", "fbx", "kra", "xcf", "flp", "als", "rpp", "logicx", "ptx"})
+    for (const char* ext : {"aseprite", "blend", "fbx", "kra", "xcf", "flp", "als", "rpp", "logicx", "ptx", "abc"})
         CHECK(fires("source-art", "x", std::string("src/a.") + ext));
     for (const SecretScanRule& r : secret_scan_rules()) {  // the table is complete
         CHECK_FALSE(r.what.empty());
