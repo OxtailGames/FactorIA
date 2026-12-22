@@ -117,7 +117,8 @@ and the players connect again. `project.live {"stop": true}` stops it.
 | `factoria.json` | Not sent: `restartNeeded` is true, start the player again |
 
 Files under `tools/`, `tests/`, `build/`, `types/` and `node_modules/`, `*.test.js`, `*.d.ts` and names that start with
-a dot are never sent. A scene that does not load is not sent either: the game keeps the last one that did, and
+a dot are never sent, with one exception: `scripts/autoplay.js` and what it imports (also from `tests/` or `tools/`)
+travel over the link for [play.auto on a device](#playauto-on-a-device), and exports still leave them out. A scene that does not load is not sent either: the game keeps the last one that did, and
 `problems` says why. It is tried again after any other change (the prefab it lacked, for example), and its line leaves
 `problems` when it loads.
 
@@ -136,8 +137,10 @@ The device reads an asset before it takes it. A picture, sound, model, font or J
 old one in place, and `problems` and `scriptErrors` name the file.
 
 An asset over 4 MB travels in pieces, so scripts and scenes do not wait for it. Limits: 128 MB for one asset, 10000
-assets, and 256 MB for all the link keeps in the device's memory. What is past them is listed in `notSent` or `problems`
-and needs a new `devices.deploy`. An app built before this needs one too: `notSent` says so.
+assets, and 256 MB for all the link keeps in the device's memory, of which assets may take at most 192 MB: the other
+64 MB stay for scripts, scenes and data. An asset that is edited again counts once. A file that does not fit is listed
+in `notSent` or `problems`, the link stays up, and it needs a new `devices.deploy`. An app built before this needs one
+too: `notSent` says so.
 
 ### Prefabs
 
@@ -193,6 +196,13 @@ refused: ask for less.
 
 `game.screenshot` brings the picture back and writes it where the local command writes it, on this computer. Nothing is
 written on the device, and an app in the background cannot take one.
+
+A device's answer is data: no path or file name in it makes the computer open or attach a file, and a session with a
+picture that is not a plain name inside its folder is refused. The computer holds at most 128 MB of answer files under
+way at once, over all devices; a command past that fails with `busy`.
+
+In the editor, a command with `device` sent from the Console or by the AI assistant runs off the window's thread, so the
+editor keeps responding and Stop works. It edits nothing in the editor's scene: no undo step and no unsaved mark.
 
 ### play.auto on a device
 
