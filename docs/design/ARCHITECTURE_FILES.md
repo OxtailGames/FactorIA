@@ -24,6 +24,10 @@ the asset browser, tools) are left out of a Play's trace, and work handed to ano
 `LoadTrace::current_owner()` with it (the music loader does; the M70.3 loader will, per job). `script/bytecode.h` compiles scripts
 for the pack; the module loader reads a compiled script from the same `.js` path.
 
+In front of all three sources lies a **memory overlay** (`core/fs_overlay.h`): files put or marked deleted in memory,
+read by the same functions from any thread. Only the development player's live link fills it
+([LIVE_EDITS.md](../LIVE_EDITS.md)); while it is empty a read costs one atomic load more.
+
 `fs::cache_dir()` / `fs::set_cache_dir()` is the per-user folder for files the engine can always rebuild (the shader
 cache, [in the rendering page](ARCHITECTURE_RENDERING.md#start-up-order-and-the-shader-cache)); the game folder and the save folder never hold them.
 

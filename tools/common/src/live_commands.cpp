@@ -44,7 +44,7 @@ void register_live_commands(CommandRegistry& registry, const std::string& projec
         "only authenticated: use lan on a network you trust. The server lives in the process that runs it (the "
         "editor, `factoria mcp`, `factoria session`); a one-shot `factoria call` cannot run it. The device's log and "
         "script errors come back to this log with category \"device\". Calling it again returns the current status. "
-        "Details: docs_read {\"name\":\"live_edits\"}.";
+        "Details: docs_read {\"name\":\"live-edits\"}.";
     info.inputSchema = Json::parse(R"({
       "type":"object",
       "additionalProperties":false,

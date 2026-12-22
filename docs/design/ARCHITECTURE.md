@@ -77,7 +77,7 @@ layout, the AI integration, the feedback loop and the testing rules; the rest is
 
 ```
 engine/            runtime modules (ship inside every game)
-  core/            fa_core     types, math, log, json, fs (VFS; sources: the project folder, Android APK assets, a game pack: pack.h), image, reflection, commands, json schema, child processes (process.h), SHA-1/SHA-256 (hash.h), authenticated encryption for files: HMAC, HKDF, ChaCha20-Poly1305, sealed blobs, OS random bytes (crypto.h), crash reports (crash.h), UTF-8 decoding and encoding (utf8.h), MPEG-1 video + MP2 audio decoding (video.h, pl_mpeg), string tables, plural rules and language matching (i18n.h)
+  core/            fa_core     types, math, log, json, fs (VFS; sources: the project folder, Android APK assets, a game pack: pack.h), image, reflection, commands, json schema, child processes (process.h), SHA-1/SHA-256 (hash.h), authenticated encryption for files: HMAC, HKDF, ChaCha20-Poly1305, sealed blobs, OS random bytes (crypto.h), crash reports (crash.h), a memory overlay in front of the project's files (fs_overlay.h), UTF-8 decoding and encoding (utf8.h), MPEG-1 video + MP2 audio decoding (video.h, pl_mpeg), string tables, plural rules and language matching (i18n.h)
   scene/           fa_scene    World (ECS), built-in components, scene/prefab JSON, 2D bounds of visuals (bounds.h), glTF skeletons and clips (skeleton.h) and the Animator system (animation.h), GPU-free model reader for colliders (mesh_geometry.h), the Video system (video.h: plays the Video components from the game clock)
   platform/        fa_platform window/app loop (sokol_app), headless GPU, input + actions, gamepads, the system languages
   render/          fa_render   2D + 3D renderer, text (HarfBuzz shaping, SheenBidi bidi), particles, debug draw, capture, KTX2 textures (Basis Universal transcoder), the picture of Video components
@@ -87,10 +87,11 @@ engine/            runtime modules (ship inside every game)
   services/        fa_services store and platform services: the `"platform"` catalog, the request dispatcher (`PlatformServices`), the fake and "none" backends, the `platform.*` commands
   script/          fa_script   QuickJS bindings, behaviours, JS tools, test runner, scripts compiled to bytecode for game packs (bytecode.h), the script debugger runtime (debugger.h, docs/design/SCRIPT_DEBUGGER.md)
   runtime/         fa_runtime  Engine (game loop), project file, built-in commands, the command extension hook (command_extension.h); fa/runtime/internal/ is the engine's private state for engine tools (not for games or plugins)
-player/            factoria_player — minimal runtime for exported games; it links fa_runtime and never fa_authoring (the configure fails otherwise)
+  live/            fa_live     the link of a development player to the computer (protocol fa-live/1, scene patches, the device's side): in `factoria_player_dev` and the tools, never in a shipped player (the configure fails otherwise)
+player/            factoria_player — minimal runtime for exported games; it links fa_runtime and never fa_authoring or fa_live (the configure fails otherwise). factoria_player_dev is the same player plus the live link (player/live/, docs/LIVE_EDITS.md)
 tools/             developer tools (desktop only)
   authoring/       fa_authoring the commands only developer tools use (the scene file commands `prefab.save` and `scene.format`; `anim.*`, `skin.*` and `bones.*` editing and viewing (`anim.pose`, `anim.filmstrip`, `anim.list`); the vfx review commands `vfx.check`, `vfx.budget`, `vfx.filmstrip`; the `mesh.*` tools including `mesh.save`; `scene.import_ascii` and `scene.ascii_edit`); registered into every Engine by `fa::authoring::install()` (the CLI, editor and tests call it), not in the player
-  common/          fa_tooling  scaffolding, validation, ENGINE_FEEDBACK, embedded docs, API export, export (platform settings, icons, exe icon patcher, texture compression with the Basis Universal encoder, atlas packing), setup (one-click install of the JDK, Android SDK, players, CMake), palette lock, AI-content disclosure
+  common/          fa_tooling  scaffolding, validation, ENGINE_FEEDBACK, embedded docs, API export, export (platform settings, icons, exe icon patcher, texture compression with the Basis Universal encoder, atlas packing), setup (one-click install of the JDK, Android SDK, players, CMake), palette lock, AI-content disclosure, the server of the live link (`project.live`: the only listener of the link; loopback unless asked, both sides prove a per-project token, every message authenticated)
   mcp/             fa_mcp      Model Context Protocol server (stdio; loopback HTTP for the editor)
   dap/             fa_dap      Debug Adapter Protocol server of the script debugger (framing, launch validation, DapServer); `factoria dap` runs it
   ai/              fa_ai       AI providers (API keys + Claude Code / Codex CLIs), agent loop, roles; asset providers (images, sounds, 3D models) and the assets.generate_* commands
@@ -117,7 +118,7 @@ external/          vendored third-party code (do not edit)
 Module dependency order (a module may only include modules above it):
 
 ```
-core -> scene -> platform -> render, physics, audio, ui, services -> script -> runtime -> authoring -> tooling -> mcp, dap, ai -> editor -> cli
+core -> scene -> platform -> render, physics, audio, ui, services -> script -> runtime -> live -> authoring -> tooling -> mcp, dap, ai -> editor -> cli
 ```
 
 (`platform` is the OS layer: window, input, gamepads. `services` is the stores' side: achievements, purchases.

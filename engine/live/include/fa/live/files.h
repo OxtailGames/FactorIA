@@ -1,4 +1,4 @@
-// Which files of a project the live link carries (docs/LIVE_EDITS.md, "What is sent").
+// Which files of a project the live link carries (docs/LIVE_EDITS.md, "What arrives").
 #pragma once
 
 #include <string_view>

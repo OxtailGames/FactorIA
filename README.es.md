@@ -164,6 +164,7 @@ español de esta página y de la guía de primeros pasos ([docs/i18n/es/GETTING_
 - [docs/reference/README.md](docs/reference/README.md): referencia de la API navegable, una página por categoría de componentes y de comandos (generada, en inglés).
 - [docs/COMPONENTS.md](docs/COMPONENTS.md): todos los componentes y campos en un solo archivo (generado, 1,8 MB, no va en el binario: `docs.components` lo sirve por componente).
 - [docs/DEBUGGING.md](docs/DEBUGGING.md): depurar scripts: puntos de interrupción en VS Code, `script.trace` para las IAs.
+- [docs/LIVE_EDITS.md](docs/LIVE_EDITS.md): cambiar un script o una escena y verlo en un juego que ya está en marcha (`project.live`, el player de desarrollo).
 - [docs/ENGINE_FEEDBACK.md](docs/ENGINE_FEEDBACK.md): cómo las IAs registran lo que le falta al motor.
 - [docs/SKILLS.md](docs/SKILLS.md): Agent Skills: guías por tema que una IA carga cuando el trabajo las necesita.
 - [docs/HOOKS.md](docs/HOOKS.md): hooks: programas o módulos de JavaScript que se ejecutan antes y después de las llamadas de la IA y de los comandos del motor.

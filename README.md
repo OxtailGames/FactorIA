@@ -152,6 +152,7 @@ Start with the first three; the AI guide is what an agent reads first.
 - [docs/reference/README.md](docs/reference/README.md): browsable API reference, one page per component and command category (generated).
 - [docs/COMPONENTS.md](docs/COMPONENTS.md): every component and field in one file (generated, 1.8 MB, not in the binary: `docs.components` serves it per component).
 - [docs/DEBUGGING.md](docs/DEBUGGING.md): debug scripts: breakpoints and stepping in VS Code (F5), `script.trace` for AIs.
+- [docs/LIVE_EDITS.md](docs/LIVE_EDITS.md): change a script or a scene and see it in a game that is already running (`project.live`, the development player).
 - [docs/ENGINE_FEEDBACK.md](docs/ENGINE_FEEDBACK.md): how AIs record what the engine is missing.
 - [docs/SKILLS.md](docs/SKILLS.md): Agent Skills: topic guides an AI loads when the work needs them.
 - [docs/HOOKS.md](docs/HOOKS.md): hooks: programs or JavaScript modules that run before and after the AI's tool calls and the engine's commands, for every provider.
