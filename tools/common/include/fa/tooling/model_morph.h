@@ -34,8 +34,8 @@ struct ModelMorphEvaluation {
 // Evaluates `doc.morphs` against `base` (the evaluated model with `knobs` applied: ModelBuild::data, before the gameReady settings).
 // `rel` is the document's project-relative path (a `doc` source naming it is a cycle). `docJson` is the document's JSON when the caller
 // holds a version not yet written (model.morph.add); null reads it from the project. The deltas of a multi-part model are computed on
-// the evaluated MeshData, never on a re-read .glb. When `base` was unwrapped (ModelBuild::uvSplit), the sources that are
-// evaluated (knobs, doc, ops) take its cut and its uvs instead of unwrapping on their own, and their vertex count is checked
+// the evaluated MeshData, never on a re-read .glb. When `base` has a `uv` section (ModelBuild::uvSplit), the sources that are
+// evaluated (knobs, doc, ops) take its cut and its uvs instead of making their own, and their vertex count is checked
 // before it. Fails, with the morph's JSON pointer, when a source cannot be evaluated or does not
 // keep the base's topology, and before allocating anything when the deltas would pass kModelMorphMaxBytes. Needs the VFS project root
 // to be the project (it sets it itself unless the thread holds it).

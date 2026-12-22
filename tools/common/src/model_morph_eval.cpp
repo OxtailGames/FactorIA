@@ -67,7 +67,7 @@ struct Context {
     ModelEvalOptions options;
 };
 
-// A source made by evaluating a document takes the unwrap of the model (ModelBuild::uvSplit), when it has one.
+// A source made by evaluating a document takes the cut and uvs of the model (ModelBuild::uvSplit), when its document has a `uv` section.
 Result<ModelBuild> evaluate_json(const Context& c, const Json& json, const ModelKnobValues& knobs,
                                  std::vector<std::string>* inputs, std::vector<ModelIssue>* issuesOut) {
     std::vector<ModelIssue> issues;
@@ -84,7 +84,7 @@ Result<ModelBuild> evaluate_json(const Context& c, const Json& json, const Model
     return built;
 }
 
-// The vertex count a source must have. With an unwrap the meshes are compared before it: the counts after it are the model's.
+// The vertex count a source must have. With a `uv` section the meshes are compared before it: the counts after it are the model's.
 std::size_t model_count(const Context& c) {
     return c.base.uvSplit ? c.base.uvSplit->vertices : c.base.data.vertex_count();
 }
@@ -322,13 +322,15 @@ Result<ModelMorphEvaluation> evaluate_model_morphs(const std::string& projectDir
             const std::size_t wants = cut ? model_count(c) : n;
             const Json* ops = m.kind == "ops" ? &m.from["ops"] : nullptr;
             if (has != wants || (!source->uvSplitRefused && source->data.vertex_count() != n)) {
-                // the second case: what follows the unwrap (flat vertex colours) made another count
+                // the second case: only the vertex colours follow the `uv` section, and they can split vertices
                 const bool after = has == wants;
                 return morph_error(rel, i, m,
                                    "the source has " + std::to_string(after ? source->data.vertex_count() : has) +
                                        " vertices and the model " + std::to_string(after ? n : wants) +
                                        ": a morph target moves vertices, it cannot add or remove them",
-                                   topology_hint(c, m, ops));
+                                   after ? "Before their `vertexColors` sections both have the same vertices: give the "
+                                           "source the `vertexColors` of the model (`flat` and the coloured groups)."
+                                         : topology_hint(c, m, ops));
             }
             if (source->uvSplitRefused)
                 return morph_error(rel, i, m,

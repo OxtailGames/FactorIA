@@ -403,8 +403,8 @@ TEST_CASE(
     CHECK(r["warnings"][0].get<std::string>().find("morph") != std::string::npos);
 }
 
-TEST_CASE("model.morph: the sources of a morph take the unwrap of the model, whatever its engine and the source") {
-    for (const char* method : {"unwrap", "hidden"}) {
+TEST_CASE("model.morph: the sources of a morph take the uvs of the model, whatever its method and the source") {
+    for (const char* method : {"unwrap", "hidden", "box"}) {
         CAPTURE(method);
         AssetsProject p;
         Json body = parse_json(kBody, kDoc).value();
@@ -449,6 +449,40 @@ TEST_CASE("model.morph: the sources of a morph take the unwrap of the model, wha
         CHECK(without_source(read_all(p.file("assets/models/tall.glb")), "tall.glb") ==
               without_source(tallGlb, "tall.glb"));
     }
+}
+
+TEST_CASE("model.morph: a source with other parts or vertex colours is refused, and the hint names them") {
+    AssetsProject p;
+    Json body = parse_json(kBody, kDoc).value();
+    body["uv"]["method"] = "box";
+    body["vertexColors"] = {{"color", {1, 0, 0, 1}}, {"flat", true}};
+    write_all(p.file(kDoc), body.dump());
+    const char* kOther = "assets/models/other.model.json";
+    const auto refused = [&](const Json& other) {
+        write_all(p.file(kOther), other.dump());
+        const CommandResult r =
+            p.call("model.morph.add", {{"path", kDoc}, {"name", "other"}, {"from", {{"doc", kOther}}}});
+        REQUIRE_FALSE(r.ok);
+        return error_text(r);
+    };
+    Json plain = body;
+    plain.erase("vertexColors");
+    const std::string colours = refused(plain);
+    CHECK_MESSAGE(colours.find("give the source the `vertexColors` of the model") != std::string::npos, colours);
+
+    // the same two boxes, the parts the other way round: same vertices, other triangles per part
+    const auto boxes = [&body](const char* a, const char* b) {
+        Json d = body;
+        d.erase("vertexColors");
+        d["nodes"] =
+            Json::array({{{"op", "box"}, {"part", a}}, {{"op", "box"}, {"part", b}}, {{"op", "box"}, {"part", a}}});
+        return d;
+    };
+    write_all(p.file(kDoc), boxes("a", "b").dump());
+    Json grouped = boxes("a", "b");
+    grouped["nodes"][2]["part"] = "b";
+    const std::string parts = refused(grouped);
+    CHECK_MESSAGE(parts.find("belong to other parts") != std::string::npos, parts);
 }
 
 TEST_CASE("model.morph: with an unwrap, a source that changes the vertex count still fails and names the op") {

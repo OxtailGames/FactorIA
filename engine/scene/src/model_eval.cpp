@@ -1043,11 +1043,8 @@ Result<ModelBuild> evaluate_model(const ModelDoc& doc, const ModelEvalOptions& o
         uvOptions.seamInSight = false;  // rays: whoever shows the report asks for it (model_uv_measure_sight)
         auto made = model_uv_apply(mesh, partNames, *doc.uv, uvOptions);
         if (!made) return make_error("uv: " + made.error().message, made.error().hint);
-        const bool unwrapped = std::any_of(partNames.begin(), partNames.end(), [&doc](const std::string& name) {
-            const ModelUvMethod method = doc.uv->method_of(name);
-            return method == ModelUvMethod::Unwrap || method == ModelUvMethod::Hidden;
-        });
-        if (unwrapped) build.uvSplit = std::make_shared<const ModelUvSplit>(model_uv_split(mesh, made->mesh));
+        // also of a projection: which way a face looks decides where `box` and the round ones cut, so a bent source would be cut elsewhere
+        build.uvSplit = std::make_shared<const ModelUvSplit>(model_uv_split(mesh, made->mesh));
         mesh = std::move(made->mesh);
         for (const auto& [name, settings] : doc.uv->parts) {
             if (std::find(partNames.begin(), partNames.end(), name) == partNames.end()) {

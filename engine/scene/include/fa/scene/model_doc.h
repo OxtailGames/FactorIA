@@ -255,8 +255,7 @@ struct ModelBuild {
         edits;  // one per edit node (extrude_faces...), in evaluation order: what its selection matched
     std::vector<std::string> inputs;  // project files the evaluation read (fonts, material textures), sorted
     std::optional<ModelUvReport> uv;  // the measurements of the document's `uv` section; none when it has none
-    // How the `uv` section cut the mesh when a part of it was unwrapped ("unwrap" or "hidden"), for the sources of the
-    // morph targets; null otherwise.
+    // How the `uv` section cut the mesh, for the sources of the morph targets; null without the section.
     std::shared_ptr<const ModelUvSplit> uvSplit;
     // ModelEvalOptions::uvSplit was given and the mesh is not the one it cuts (another vertex count, other triangles or
     // parts): nothing was cut.
