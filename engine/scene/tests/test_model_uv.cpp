@@ -657,6 +657,34 @@ TEST_CASE("unwrap: a heavy mesh (tens of thousands of triangles) unwraps in boun
     CHECK(r.report.flippedTriangles == 0);
 }
 
+TEST_CASE("unwrap: a very smooth surface is cut in patches instead of taken for one flat piece") {
+    // neighbours turn less than the 0.8 degrees xatlas takes for flat: the whole sphere was one folded piece with no border
+    ModelSphereParams sp;
+    sp.segments = 448;
+    const ModelMesh sphere = model_sphere(sp);
+    const ModelUvResult r = apply_ok(sphere, with_method(ModelUvMethod::Unwrap));
+    check_same_geometry(sphere, r.mesh);
+    CHECK(r.report.charts >= 6);
+    CHECK(r.report.charts <= 60);
+    CHECK(r.report.overlap == 0);
+    CHECK(r.report.flippedTriangles == 0);
+    CHECK(r.report.outsideTriangles == 0);
+    CHECK(r.report.stretchMean < 1.4);
+    CHECK(r.report.stretchMax < 2.5);
+
+    // a tube: closed round, open at the ends; two of them, so a part has several smooth regions
+    ModelCylinderParams cp;
+    cp.segments = 600;
+    ModelMesh tubes = model_cylinder(cp);
+    tubes.append(moved(model_cylinder(cp), {3, 0, 0}));
+    const ModelUvResult t = apply_ok(tubes, with_method(ModelUvMethod::Unwrap));
+    check_same_geometry(tubes, t.mesh);
+    CHECK(t.report.overlap == 0);
+    CHECK(t.report.flippedTriangles == 0);
+    CHECK(t.report.stretchMean < 1.4);
+    CHECK(same_bits(t.mesh, apply_ok(tubes, with_method(ModelUvMethod::Unwrap)).mesh));
+}
+
 // ---- method "hidden" ---------------------------------------------------------------------------------------------------------
 
 namespace {

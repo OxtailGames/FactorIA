@@ -295,7 +295,9 @@ Json model_uv_schema() {
                                                        "pieces and shorter seams; \"many\": more, smaller pieces."}})},
                {"rotate",
                 num("boolean", "atlas: let the packer turn pieces to fit more. Default true when every part is "
-                               "unwrapped, false when a part is projected (so projected pieces stay upright).")},
+                               "unwrapped, false when a part is projected (so projected pieces stay upright). A turned "
+                               "piece also reads mirrored in the picture (lettering painted there by hand reads "
+                               "backwards); false keeps every piece readable.")},
                {"parts", Json::object({{"type", "object"},
                                        {"additionalProperties", part},
                                        {"description", "By part name (\"\" for the nodes that name no part): the "
