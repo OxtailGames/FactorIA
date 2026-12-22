@@ -6,6 +6,9 @@ Older versions, one file per minor version with its patch releases: [0.72](chang
 
 ## Unreleased
 
+- **AI tool configuration is protected.** No command writes, edits or deletes `.claude/`, `.codex/`, `.cursor/`, `.gemini/`, `.vscode/` or `.mcp.json` of a project (in any letter case and through links): those files decide which programs an AI tool may start, so you edit them. Reading them works, and `factoria new`, `factoria ai` and the editor's setup buttons still write them. `checkpoint.restore` leaves them as they are and lists those that differ in `kept`; the editor's Revert still puts them back.
+- **The project trust record tidies itself.** Entries of projects whose folder no longer exists are dropped when the record is written (and once when a read finds many); a folder that may only be out of reach (an unmounted volume, a network path, no permission) keeps its entry. The engine's own test suite no longer reads or writes the record in your `~/.factoria`.
+
 ## 0.73.0
 
 Greybox levels: a level is now a document of brushes that add or cut solid, built live by the new `LevelGeometry` component and edited from the `level.*` commands, the editor's Level panel and Level tool. The editor draws the character's guides and plays from any point, `level.check` finds leaks, slivers and places the character cannot reach, `level.texture` dresses a level by surface role, `level.bake` writes it as `.glb` columns, `level.to_model` turns it into an editable model and `level.kit_fit` fits a modular kit to it.
