@@ -24,8 +24,8 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
     lastEditRecorded_ = false;
     // Record mode (Animation panel): a change of an animatable field of a part of the animated entity becomes a key at the
     // playhead; the scene keeps its rest value.
-    if (record && play_ == PlayState::Edit && name == "scene.set_component" && anim_recording() &&
-        anim_record_edit(key, args, r, error)) {
+    if (record && play_ == PlayState::Edit && name == "scene.set_component" && !command_runs_on_device(args) &&
+        anim_recording() && anim_record_edit(key, args, r, error)) {
         lastEditRecorded_ = r.ok;
         return r;
     }

@@ -275,8 +275,9 @@ Editor::~Editor() {
     // A Review pick still moving files is given time to finish (killing it could leave a sheet half answered; it takes about a second);
     // one that hangs is killed after kReviewPickShutdownSeconds, so closing never waits minutes.
     review_end_pick_for_shutdown(false);
-    devices_.shutdown();  // the Devices panel's threads (a build of "Run on this device" is cancelled)...
-    live_host().stop();   // ...and project.live
+    devices_.shutdown();      // the Devices panel's threads (a build of "Run on this device" is cancelled)...
+    deviceConsole_.cancel();  // ...the Console's commands that wait for a device...
+    live_host().stop();       // ...and project.live
     serve_web_shutdown();  // ...the helper thread of project.serve_web, and the server itself: no thread of it outlives the editor
     set_serve_web_blocking(
         true);  // the process-wide setting goes back to the default (a later Editor in the same process sets it again)
@@ -597,6 +598,7 @@ void Editor::on_cleanup() {
     ai_stop(restartAfterQuit_ ? "editor_restart" : "editor_closing");
     drop_sliced_job();
     queue_.close();
+    deviceConsole_.cancel();
     wall_release_textures();
     if (uiUp_) {
         ui::shutdown();
@@ -1489,6 +1491,7 @@ void Editor::on_frame(double dt) {
                           ImGui::IsMouseDown(ImGuiMouseButton_Left));  // a drag is checked when the button is up
         }
         ai_drain_events();
+        console_poll_device();
         ai_asset_notify_other_chats();
         ai_review_tick();
         const std::uint64_t frameBefore = engine_->frame_index();
@@ -1616,6 +1619,7 @@ void Editor::reset_feel_choices() {
 }
 
 bool Editor::command_edits_scene(const std::string& name, const Json& args) const {
+    if (command_runs_on_device(args)) return false;  // a linked game changes; nothing here
     if (name == "prefab.save" || name == "scene.format" || name == "scene.ascii_edit" || name == "fs.delete")
         return false;                          // files only
     if (name == "project.test") return false;  // puts the edited scene back (install_command_overrides)
@@ -1655,6 +1659,7 @@ bool Editor::command_edits_scene(const std::string& name, const Json& args) cons
 }
 
 void Editor::after_command(const std::string& name, const Json& args, const CommandResult& r) {
+    if (command_runs_on_device(args)) return;  // what follows reads this computer's world and files
     if (engine_ && name.rfind("foliage.", 0) == 0) note_foliage_result(args, r);  // also a refusal: stale_history
     if (!r.ok || !engine_) return;
     // A tile edit (a stroke of the Tilemap tool, the Console, the AI, an Undo or a Redo) changes what the rules of a map read: the
