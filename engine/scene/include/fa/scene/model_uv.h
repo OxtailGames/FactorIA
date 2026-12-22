@@ -128,7 +128,8 @@ ModelUvReport model_uv_measure(const ModelMesh& mesh, const std::vector<std::str
                                const std::string& layout = "atlas", int textureSize = 0, bool seamInSight = true);
 
 // Fills `report.seamInSight` from the uvs `mesh` has, for a report that was made without it (ModelUvOptions::seamInSight false, an
-// evaluate_model build). A mesh without uvs leaves it unset. The cost is rays against the whole model, bounded by a fixed count.
+// evaluate_model build). A mesh without uvs leaves it unset. The cost is rays against the whole model: about
+// 2 million at most, more only past some 125,000 seam edges (16 rays per edge then).
 void model_uv_measure_sight(const ModelMesh& mesh, ModelUvReport& report);
 
 // ---- making ------------------------------------------------------------------------------------------------------------------

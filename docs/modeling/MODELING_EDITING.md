@@ -229,8 +229,8 @@ by `seams.length` (0 to 1; 0 with no seams) and `directions` is how many were us
 seam edges that 128 would take more than 2 million rays. Only the model itself hides a seam (not the floor it stands on or
 another model), in the shape the document gives it; a surface is seen from the side it faces (a `doubleSided` material does not
 count), so the inside of a closed room is not seen. It is ray casting on one core: on a recent laptop about 0.02 s for 5,000
-triangles with 240 seam edges, 0.1 s for 50,000 with 840 and 0.4 s for 200,000 with 1,500; more seam edges cost more, up to the
-2 million rays.
+triangles with 240 seam edges, 0.1 s for 50,000 with 840 and 0.4 s for 200,000 with 1,500; more seam edges cost more. Past
+about 125,000 seam edges the 16 directions are the least it uses, and the rays grow with the seams (about 16 per edge).
 
 **Style and staleness.** When the section gives no `texelsPerUnit` the project's `style.texelsPerUnit` is used, and the recipe
 records it: change the style and the `.glb` is stale (`assets.regenerate` builds it again). The `uv` section is part of the
