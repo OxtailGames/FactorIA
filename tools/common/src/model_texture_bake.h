@@ -20,7 +20,9 @@ inline constexpr const char* kLayerDecals = "model: decals";
 inline constexpr const char* kLayerWear = "model: wear";
 inline constexpr const char* kLayerOcclusion = "model: occlusion";
 inline constexpr const char* kLayerUv = "model: uv";
-// What the wear entries paint on a channel other than the base colour is a layer "model: wear" (kLayerWear) of that
+// Followed by the fill's name (texturing.fills): under the decals and the wear.
+inline constexpr const char* kLayerFill = "model: fill ";
+// What the fills and the wear entries paint on a channel other than the base colour are layers of the same names in that
 // channel's document.
 
 // True when a layer of the user's in that image document has something on it, or when the document has none of the

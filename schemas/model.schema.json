@@ -1623,6 +1623,169 @@
             }
           },
           "description": "Projected pictures."
+        },
+        "fills": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "material"
+            ],
+            "description": "A node graph material painted over the model: the graph is evaluated on the CPU for every texel (uv, position and normal in model space, vertex colour) at every bake. Nodes that need the camera, the clock or a sprite or post pass are refused.",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "The texture's layer is \"model: fill <name>\". Default fill1, fill2..."
+              },
+              "material": {
+                "type": "string",
+                "description": "A project *.material.json of kind mesh with a node graph."
+              },
+              "params": {
+                "type": "object",
+                "description": "Values for the material's params, over their defaults."
+              },
+              "channels": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "base",
+                    "roughness",
+                    "metal",
+                    "emission"
+                  ]
+                },
+                "default": [
+                  "base"
+                ],
+                "description": "What it paints: base (the graph's albedo), roughness, metal (metallic), emission."
+              },
+              "parts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Only these parts; leave it out for all."
+              },
+              "mask": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "Where it goes (default: everywhere).",
+                "properties": {
+                  "preset": {
+                    "type": "string",
+                    "enum": [
+                      "edge_wear",
+                      "dust",
+                      "cavity_dirt",
+                      "drips"
+                    ],
+                    "description": "Fills in the mask and what it paints (the entry's own fields win). edge_wear: chipped convex edges; dust: on what faces up; cavity_dirt: grime in corners; drips: streaks running down."
+                  },
+                  "mask": {
+                    "type": "string",
+                    "enum": [
+                      "edges",
+                      "cavity",
+                      "ao",
+                      "thickness",
+                      "position",
+                      "up",
+                      "drips"
+                    ],
+                    "default": "edges",
+                    "description": "Where it goes. edges: along convex edges; cavity: concave corners and occluded places; ao: wherever occlusion is; thickness: where the shell is thin; position: a gradient along an axis; up: surfaces facing `direction`; drips: seeds on steep surfaces that walk down the mesh."
+                  },
+                  "amount": {
+                    "type": "number",
+                    "minimum": 0.0,
+                    "maximum": 1.0,
+                    "description": "Opacity at the strongest. Default 0.8 (wear), 1 (layer masks)."
+                  },
+                  "width": {
+                    "type": "number",
+                    "minimum": 0.0001,
+                    "maximum": 10000.0,
+                    "description": "Metres of the band (edges, cavity; default maps.edgeWidth) or of a drip (default 2% of the model's diagonal, at most 10%)."
+                  },
+                  "threshold": {
+                    "type": "number",
+                    "minimum": 0.0,
+                    "maximum": 0.99,
+                    "description": "The mask below this value is nothing. Default 0.1."
+                  },
+                  "noise": {
+                    "type": "number",
+                    "minimum": 0.0,
+                    "maximum": 1.0,
+                    "description": "How much noise breaks the mask up. Default 0.4."
+                  },
+                  "noiseScale": {
+                    "type": "number",
+                    "minimum": 0.001,
+                    "maximum": 1000.0,
+                    "description": "Metres per noise feature. Default 0.15."
+                  },
+                  "seed": {
+                    "type": "integer",
+                    "minimum": 0.0,
+                    "maximum": 2147483647.0,
+                    "description": "Changes the noise pattern and where drips start."
+                  },
+                  "upBias": {
+                    "type": "number",
+                    "minimum": -1.0,
+                    "maximum": 1.0,
+                    "description": "Positive: more on surfaces that face up. Negative: more on surfaces that face down."
+                  },
+                  "axis": {
+                    "type": "string",
+                    "enum": [
+                      "x",
+                      "y",
+                      "z"
+                    ],
+                    "default": "y",
+                    "description": "position: the model axis of the gradient."
+                  },
+                  "range": {
+                    "type": "array",
+                    "description": "position: [from, to] in metres along the axis, where the mask is 0 and 1. Default the model's bounds, low to high."
+                  },
+                  "direction": {
+                    "type": "array",
+                    "description": "up: [x, y, z], the way the surfaces face. Default [0, 1, 0]."
+                  },
+                  "count": {
+                    "type": "integer",
+                    "minimum": 1.0,
+                    "maximum": 128.0,
+                    "description": "drips: how many. Default 24."
+                  },
+                  "length": {
+                    "type": "number",
+                    "minimum": 0.001,
+                    "maximum": 10000.0,
+                    "description": "drips: metres of the longest. Default 35% of the model's height, and at least 5% of its diagonal."
+                  },
+                  "invert": {
+                    "type": "boolean",
+                    "description": "true: the fill goes where the mask is not."
+                  }
+                }
+              },
+              "opacity": {
+                "type": "number",
+                "minimum": 0.0,
+                "maximum": 1.0,
+                "description": "Default 1."
+              }
+            }
+          },
+          "description": "Graph materials painted in this order, under the wear and the decals."
         }
       }
     },

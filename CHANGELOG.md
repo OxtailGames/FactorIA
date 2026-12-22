@@ -6,6 +6,11 @@ Older versions, one file per minor version with its patch releases: [0.72](chang
 
 ## Unreleased
 
+- **Fill layers: node materials painted on a model.** `texturing.fills` of a model document takes a `.material.json`
+  with a node graph and paints it over the surface at every bake, in the base colour, roughness, metal and emission,
+  with its params, parts and a mask. The graph is computed on the processor from the atlas uv and the model's positions
+  and normals, so it looks like the shader without being equal to it bit for bit; nodes that need the camera or the
+  clock are refused by name. A changed material or texture of the graph makes the model stale.
 - **Draw a shape, get a solid.** The new `outline` operation of model documents turns a closed polygon with holes into a closed mesh whose surface rises with the distance from the border (`round`, `cone`, `smooth`, `flat` or your own curve, with a mirrored, flat or separate back), and `model.from_outline` makes such a document from a list of points or from the shape of a picture (`docs/modeling/MODELING_SHAPES.md`, "Outlines").
 - **Generators and smart masks for model textures.** `texturing.wear` entries take a `preset` (`edge_wear`, `dust`, `cavity_dirt`, `drips`), the new masks `position` (a gradient along an axis), `up` (what faces a direction) and `drips` (streaks that run down the mesh), and can paint `roughness`, `metal` and `height` as well as the colour. `texturing.layerMasks` puts any of these masks on a layer you painted, measured again at every bake without touching its pixels. `model.bake_maps` also measures `position` and `normal`.
 - **Fixed: a model bake could write over a file of yours.** A file with the name of one of the pictures a bake makes

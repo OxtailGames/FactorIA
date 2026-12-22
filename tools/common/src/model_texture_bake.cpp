@@ -12,9 +12,11 @@
 #include "assets_internal.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/hash.h"
+#include "fa/core/jobs.h"
 #include "fa/core/strings.h"
 #include "fa/scene/model_texture.h"
 #include "fa/tooling/image_doc.h"
+#include "fa/tooling/material_graph_eval.h"
 #include "fa/tooling/project_fs.h"
 #include "model_paint_bake.h"
 #include "util.h"
@@ -45,12 +47,17 @@ bool write_png_if_changed(const std::string& projectDir, const std::string& rel,
 
 // The layers the bake owns, bottom first, with the picture each shows.
 struct Reserved {
-    const char* name;
+    std::string name;
     std::string file;
     const char* blend;
     bool visible;
     float opacity;
 };
+
+std::string layer_name(const Json& layer) {
+    const auto it = layer.is_object() ? layer.find("name") : layer.end();
+    return it != layer.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
 
 Json layer_json(const Reserved& r) {
     Json l = Json::object({{"kind", "pixels"}, {"name", r.name}, {"source", r.file}});
@@ -62,7 +69,7 @@ Json layer_json(const Reserved& r) {
 
 bool is_reserved_name(const std::string& name) {
     return name == kLayerBase || name == kLayerDecals || name == kLayerWear || name == kLayerOcclusion ||
-           name == kLayerUv;
+           name == kLayerUv || starts_with(name, kLayerFill);
 }
 
 // A layer people made: has it anything drawn on it? (A blank paint layer, the one the first bake adds, has not.)
@@ -100,6 +107,16 @@ std::string wear_file(const std::string& stem, PaintChannel channel) {
 std::string mask_file(const std::string& stem, std::size_t index) {
     return stem + ".mask_" + std::to_string(index + 1) + ".png";
 }
+std::string fill_file(const std::string& stem, std::size_t index, const std::string& channel) {
+    return stem + ".fill_" + std::to_string(index + 1) + "_" + channel + ".png";
+}
+bool fills(const ModelTexturing& t, PaintChannel channel) {
+    for (const ModelFillSpec& f : t.fills)
+        if (std::find(f.channels.begin(), f.channels.end(), paint_channel_name(channel)) != f.channels.end())
+            return true;
+    return false;
+}
+// The wear entries paint `channel`.
 bool drives(const ModelTexturing& t, PaintChannel channel) {
     for (const ModelWearSpec& w : t.wear)
         if ((channel == PaintChannel::Roughness && w.roughness) || (channel == PaintChannel::Metal && w.metal) ||
@@ -107,6 +124,71 @@ bool drives(const ModelTexturing& t, PaintChannel channel) {
             return true;
     return false;
 }
+// What the bake paints on a channel other than the base colour, bottom first: the fills that list it, then the wear.
+std::vector<Reserved> channel_layers(const ModelTexturing& t, const std::string& stem, PaintChannel channel) {
+    std::vector<Reserved> out;
+    const std::string name = paint_channel_name(channel);
+    for (std::size_t i = 0; i < t.fills.size(); ++i) {
+        const ModelFillSpec& f = t.fills[i];
+        if (std::find(f.channels.begin(), f.channels.end(), name) != f.channels.end())
+            out.push_back({kLayerFill + f.name, fill_file(stem, i, name), "normal", true, 1.0f});
+    }
+    if (drives(t, channel)) out.push_back({kLayerWear, wear_file(stem, channel), "normal", true, 1.0f});
+    return out;
+}
+bool all_there(const std::string& projectDir, const std::vector<Reserved>& layers);
+
+// `layers` with the bake's own layers (`bakes` says which names are) brought to `wanted`, bottom first: those not wanted
+// are taken off, those there keep their place and settings and show the new picture, the missing ones go above the
+// nearest wanted one below them (else at the bottom), and the fills follow the order of `wanted` among their places.
+// `dropRepeats`: only the first layer of a name stays.
+Json arrange_layers(const Json& layers, const std::vector<Reserved>& wanted,
+                    const std::function<bool(const std::string&)>& bakes, bool dropRepeats) {
+    const auto rank = [&wanted](const std::string& name) {
+        std::size_t k = 0;
+        while (k < wanted.size() && wanted[k].name != name) ++k;
+        return k;
+    };
+    std::vector<Json> out;
+    std::set<std::string> seen;
+    for (const Json& l : layers) {
+        const std::string name = layer_name(l);
+        if (bakes(name) && (rank(name) == wanted.size() || (!seen.insert(name).second && dropRepeats))) continue;
+        out.push_back(l);
+    }
+    const auto find_layer = [&out](const std::string& name) {
+        std::size_t i = 0;
+        while (i < out.size() && layer_name(out[i]) != name) ++i;
+        return i;
+    };
+    for (std::size_t k = 0; k < wanted.size(); ++k) {
+        if (const std::size_t at = find_layer(wanted[k].name); at < out.size()) {
+            out[at]["source"] = wanted[k].file;
+            continue;
+        }
+        std::size_t pos = 0;
+        for (std::size_t j = k; j-- > 0;)
+            if (const std::size_t p = find_layer(wanted[j].name); p < out.size()) {
+                pos = p + 1;
+                break;
+            }
+        out.insert(out.begin() + std::ptrdiff_t(pos), layer_json(wanted[k]));
+    }
+    std::vector<std::size_t> places;
+    std::vector<Json> fillLayers;
+    for (std::size_t i = 0; i < out.size(); ++i)
+        if (starts_with(layer_name(out[i]), kLayerFill)) {
+            places.push_back(i);
+            fillLayers.push_back(out[i]);
+        }
+    std::stable_sort(fillLayers.begin(), fillLayers.end(),
+                     [&rank](const Json& a, const Json& b) { return rank(layer_name(a)) < rank(layer_name(b)); });
+    for (std::size_t i = 0; i < places.size(); ++i) out[places[i]] = fillLayers[i];
+    Json result = Json::array();
+    for (Json& l : out) result.push_back(std::move(l));
+    return result;
+}
+
 // A mask the bake attached: a pixels mask showing one of this model's mask pictures.
 bool is_model_mask(const Json& mask, const std::string& stem) {
     if (!mask.is_object()) return false;
@@ -116,14 +198,24 @@ bool is_model_mask(const Json& mask, const std::string& stem) {
     if (!starts_with(s, head) || !ends_with(s, ".png") || s.size() <= head.size() + 4) return false;
     return s.find_first_not_of("0123456789", head.size()) == s.size() - 4;
 }
-std::string layer_name(const Json& layer) {
-    const auto it = layer.is_object() ? layer.find("name") : layer.end();
-    return it != layer.end() && it->is_string() ? it->get<std::string>() : std::string();
-}
-
 bool has_file(const std::string& projectDir, const std::string& rel) {
     std::error_code ec;
     return stdfs::is_regular_file(project_file(projectDir, rel), ec);
+}
+
+bool all_there(const std::string& projectDir, const std::vector<Reserved>& layers) {
+    return std::all_of(layers.begin(), layers.end(),
+                       [&projectDir](const Reserved& r) { return has_file(projectDir, r.file); });
+}
+
+// Who paints a channel, for the messages about its document: {what paints it, what to take out}.
+std::pair<std::string, std::string> channel_painter(const ModelTexturing& t, PaintChannel channel) {
+    const std::string name = paint_channel_name(channel);
+    if (drives(t, channel)) return {"texturing.wear", ", or take `" + name + "` out of the wear entries"};
+    return {"texturing.fills", ", or take \"" + name + "\" out of the channels of the fills"};
+}
+const char* channel_painters(const ModelTexturing& t, PaintChannel channel) {
+    return fills(t, channel) ? "model.paint.*, texturing.fills, texturing.wear" : "model.paint.*, texturing.wear";
 }
 
 // Puts each layer mask on the layer of that name of an image document and takes off the ones no longer wanted; the other
@@ -235,9 +327,9 @@ Result<void> check_document_readable(const std::string& projectDir, const std::s
     return {};
 }
 
-// Brings a channel's document up to the texturing section: its "model: wear" layer (made with the document when a wear entry
-// drives the channel and there is none, taken off when none does) and the layer masks. The base colour's document only gets
-// the masks here.
+// Brings a channel's document up to the texturing section: its fill and "model: wear" layers (made with the document when
+// a fill or a wear entry paints the channel and there is none, taken off when nothing does) and the layer masks. The base
+// colour's document only gets the masks here.
 Result<void> update_channel(const std::string& projectDir, const ModelDoc& doc, const std::string& output,
                             PaintChannel channel, int size) {
     const ModelTexturing& t = *doc.texturing;
@@ -245,8 +337,9 @@ Result<void> update_channel(const std::string& projectDir, const ModelDoc& doc, 
     const std::string rel = model_paint_detail::channel_document(doc, output, channel);
     const bool base = channel == PaintChannel::Base;
     // (no picture: a bake that keeps the last one's layers, after the entry was added; the next full bake makes it)
-    const bool driven = !base && drives(t, channel);
-    const bool wanted = driven && has_file(projectDir, wear_file(stem, channel));
+    const std::vector<Reserved> mine = base ? std::vector<Reserved>() : channel_layers(t, stem, channel);
+    const bool driven = !mine.empty();
+    const bool wanted = driven && all_there(projectDir, mine);
     Json json, before;
     if (base || model_paint_detail::is_paint_document(projectDir, rel, channel)) {
         auto read = read_document_json(projectDir, rel);
@@ -254,10 +347,11 @@ Result<void> update_channel(const std::string& projectDir, const ModelDoc& doc, 
         json = std::move(*read);
         before = json;
     } else if (wanted) {
-        const std::string name = paint_channel_name(channel);
+        const auto [painter, otherwise] = channel_painter(t, channel);
         json = model_paint_detail::new_channel_document(projectDir, rel, channel, output, size,
-                                                        "texturing.wear paints " + name + ", so the bake would write",
-                                                        ", or take `" + name + "` out of the wear entries");
+                                                        painter + " paints " + paint_channel_name(channel) +
+                                                            ", so the bake would write",
+                                                        otherwise, channel_painters(t, channel));
     } else {
         return {};
     }
@@ -265,25 +359,104 @@ Result<void> update_channel(const std::string& projectDir, const ModelDoc& doc, 
     if (layers == json.end() || !layers->is_array())
         return make_error(rel + ": not an image document with a `layers` list.",
                           "Delete the file: the next model bake writes a new one.");
-    if (!base && wanted == driven) {
-        Json out = Json::array();
-        bool found = false;
-        for (const Json& l : *layers) {
-            if (layer_name(l) != kLayerWear) {
-                out.push_back(l);
-            } else if (wanted && !found) {
-                Json mine = l;
-                mine["source"] = wear_file(stem, channel);
-                out.push_back(mine);
-                found = true;
-            }
-        }
-        if (wanted && !found)  // at the bottom: what is painted by hand goes over it
-            out.insert(out.begin(), layer_json({kLayerWear, wear_file(stem, channel), "normal", true, 1.0f}));
-        json["layers"] = out;
+    if (!base && wanted == driven) {  // (new ones at the bottom: what is painted by hand goes over them)
+        Json arranged = arrange_layers(
+            *layers, mine, [](const std::string& name) { return name == kLayerWear || starts_with(name, kLayerFill); },
+            true);
+        json["layers"] = std::move(arranged);
     }
     set_layer_masks(projectDir, json, t, stem);
     return json == before ? Result<void>{} : save_document(projectDir, rel, json);
+}
+
+// The output of the graph each channel of a fill is painted from.
+constexpr std::pair<const char*, const char*> kFillOutputs[] = {
+    {"base", "albedo"}, {"roughness", "roughness"}, {"metal", "metallic"}, {"emission", "emission"}};
+
+Result<std::vector<GraphEvaluator>> load_fills(const std::string& projectDir, const ModelTexturing& t,
+                                               const GraphEvaluator::ImageSource& images,
+                                               std::vector<std::string>& warnings) {
+    std::vector<GraphEvaluator> out;
+    for (std::size_t i = 0; i < t.fills.size(); ++i) {
+        const ModelFillSpec& f = t.fills[i];
+        const std::string where = std::format("/texturing/fills/{} (\"{}\")", i, f.name);
+        auto graph = GraphEvaluator::load(projectDir, f.material, f.params, images);
+        if (!graph.ok()) return make_error(where + ": " + graph.error().message, graph.error().hint);
+        for (const auto& [channel, output] : kFillOutputs) {
+            const bool listed = std::find(f.channels.begin(), f.channels.end(), channel) != f.channels.end();
+            if (listed && !graph->sets(output))
+                return make_error(std::format("{} paints \"{}\", and the graph of {} does not set \"{}\" on its "
+                                              "output node.",
+                                              where, channel, f.material, output),
+                                  std::format("Link or set \"{}\" on the node \"output\", or take \"{}\" out of the "
+                                              "fill's channels.",
+                                              output, channel));
+            if (!listed && graph->sets(output))
+                warnings.push_back(std::format("fill \"{}\": the graph sets {}, which the fill does not paint (add "
+                                               "\"{}\" to its channels to paint it).",
+                                               f.name, output, channel));
+        }
+        for (const std::string& ignored : graph->ignored())
+            warnings.push_back(
+                std::format("fill \"{}\": the graph sets {}, which a fill does not paint.", f.name, ignored));
+        out.push_back(std::move(*graph));
+    }
+    return out;
+}
+
+std::uint8_t byte_of(float v) { return std::uint8_t(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); }
+
+// The pictures of one fill, one per channel: the graph at every texel `coverage` reaches, with the coverage times the
+// graph's alpha as alpha. The uv is the atlas's; position and normal are the model's own.
+Result<std::vector<Image>> paint_fill(const MeshData& mesh, const ModelTexelMap& map, const Image& coverage,
+                                      const GraphEvaluator& graph, const ModelFillSpec& f) {
+    const std::size_t total = map.triangle.size();
+    Image blank;
+    blank.width = blank.height = map.size;
+    blank.rgba.assign(total * 4, 0);
+    std::vector<Image> out(f.channels.size(), blank);
+    const bool colored = mesh.colors.size() == mesh.vertex_count() * 4;
+    auto done = jobs::parallel_for("model.fill", total, 4096, [&](const jobs::Chunk& chunk) {
+        for (std::size_t i = chunk.begin; i < chunk.end; ++i) {
+            const std::uint8_t covers = coverage.rgba[i * 4];
+            if (!covers || !map.has(i)) continue;
+            const std::size_t t = std::size_t(map.triangle[i]);
+            const std::array<float, 3> w = {1.0f - map.b1[i] - map.b2[i], map.b1[i], map.b2[i]};
+            GraphPoint point;
+            point.position = map.point(i);
+            point.normal = map.normal(i);
+            Vec4 color{0, 0, 0, 0};
+            for (std::size_t k = 0; k < 3; ++k) {
+                const std::size_t v = mesh.indices[t * 3 + k];
+                point.uv.x += mesh.uvs[v * 2] * w[k];
+                point.uv.y += mesh.uvs[v * 2 + 1] * w[k];
+                if (colored)
+                    color = color + Vec4{mesh.colors[v * 4], mesh.colors[v * 4 + 1], mesh.colors[v * 4 + 2],
+                                         mesh.colors[v * 4 + 3]} *
+                                        w[k];
+            }
+            if (colored) point.vertexColor = color;
+            const GraphSample s = graph.sample(point);
+            const std::uint8_t alpha = byte_of(float(covers) / 255.0f * std::clamp(s.alpha, 0.0f, 1.0f));
+            if (!alpha) continue;
+            for (std::size_t c = 0; c < f.channels.size(); ++c) {
+                Vec3 value = s.albedo;
+                if (f.channels[c] == "roughness")
+                    value = Vec3{s.roughness, s.roughness, s.roughness};
+                else if (f.channels[c] == "metal")
+                    value = Vec3{s.metallic, s.metallic, s.metallic};
+                else if (f.channels[c] == "emission")
+                    value = s.emission;
+                std::uint8_t* const to = out[c].rgba.data() + i * 4;
+                to[0] = byte_of(value.x);
+                to[1] = byte_of(value.y);
+                to[2] = byte_of(value.z);
+                to[3] = alpha;
+            }
+        }
+    });
+    if (!done.ok()) return done.error();
+    return out;
 }
 
 }  // namespace
@@ -322,6 +495,8 @@ std::vector<std::string> layer_files(const ModelDoc& doc, const std::string& out
     const ModelTexturing& t = *doc.texturing;
     const std::string stem = output_stem(output);
     out.push_back(stem + ".base.png");
+    for (std::size_t i = 0; i < t.fills.size(); ++i)
+        for (const std::string& channel : t.fills[i].channels) out.push_back(fill_file(stem, i, channel));
     if (!t.decals.empty()) out.push_back(stem + ".decals.png");
     if (!t.wear.empty()) out.push_back(stem + ".wear.png");
     for (const PaintChannel c : kPaintChannels)
@@ -389,14 +564,15 @@ Result<std::vector<std::string>> check_outputs(const std::string& projectDir, co
             if (c == PaintChannel::Base) continue;
             const std::string rel = model_paint_detail::channel_document(doc, output, c);
             const bool painted = model_paint_detail::is_paint_document(projectDir, rel, c);
-            const bool wanted = drives(t, c) && (!keepLayers || has_file(projectDir, wear_file(stem, c)));
+            const std::vector<Reserved> mine = channel_layers(t, stem, c);
+            const bool wanted = !mine.empty() && (!keepLayers || all_there(projectDir, mine));
             if (painted) {
                 if (auto ok = check_document_readable(projectDir, rel, stem); !ok.ok()) return ok.error();
             } else if (wanted) {
-                const std::string name = paint_channel_name(c);
+                const auto [painter, otherwise] = channel_painter(t, c);
                 (void)model_paint_detail::new_channel_document(
-                    projectDir, rel, c, output, 1, "texturing.wear paints " + name + ", so the bake would write",
-                    ", or take `" + name + "` out of the wear entries");
+                    projectDir, rel, c, output, 1,
+                    painter + " paints " + paint_channel_name(c) + ", so the bake would write", otherwise);
             }
             if (!painted && !wanted) continue;
             // the map the bake derives from this channel
@@ -511,6 +687,7 @@ Json report_json(const ModelTextureReport& r) {
                              {"overlap", round_to(r.overlap, 4)}});
     out["maps"] = stats(r.maps);
     out["wear"] = stats(r.wear);
+    if (!r.fills.empty()) out["fills"] = stats(r.fills);
     if (!r.masks.empty()) out["layerMasks"] = stats(r.masks);
     Json decals = Json::array();
     for (const auto& d : r.decals)
@@ -565,6 +742,10 @@ Result<TextureBake> bake_model_texture(const std::string& projectDir, const Mode
     in.images = [limits](const std::string& path) -> Result<Image> { return load_image(path, limits); };
     if (build.uv) in.uvTextureSize = build.uv->textureSize;
     if (doc.uv) in.uvPadding = doc.uv->padding;
+    // the graphs of the fills first: nothing is written when one cannot be painted
+    std::vector<std::string> fillNotes;
+    auto graphs = load_fills(projectDir, T, in.images, fillNotes);
+    if (!graphs.ok()) return graphs.error();
     auto baked = bake_model_textures(in);
     if (!baked.ok()) return baked.error();
     const ModelTextureLayers& L = *baked;
@@ -572,7 +753,11 @@ Result<TextureBake> bake_model_texture(const std::string& projectDir, const Mode
     out.report = L.report;
     out.layout = layout_fingerprint(build.data);
     out.warnings = L.report.warnings;
+    out.warnings.insert(out.warnings.end(), fillNotes.begin(), fillNotes.end());
+    out.report.warnings = out.warnings;
     out.inputs = L.inputs;
+    for (const GraphEvaluator& graph : *graphs)
+        out.inputs.insert(out.inputs.end(), graph.files().begin(), graph.files().end());
 
     // ---- the pictures
     const std::string stem = output_stem(output);
@@ -599,6 +784,19 @@ Result<TextureBake> bake_model_texture(const std::string& projectDir, const Mode
         write_png_if_changed(projectDir, p.file, *p.image);
         out.files.push_back(p.file);
     }
+    if (!T.fills.empty()) {
+        auto map = model_texel_map(build.data, L.size, L.report.bleed);
+        if (!map.ok()) return map.error();
+        for (std::size_t i = 0; i < T.fills.size(); ++i) {  // one at a time: each holds a picture per channel
+            auto painted = paint_fill(build.data, *map, L.fills[i], (*graphs)[i], T.fills[i]);
+            if (!painted.ok()) return painted.error();
+            for (std::size_t c = 0; c < painted->size(); ++c) {
+                const std::string file = fill_file(stem, i, T.fills[i].channels[c]);
+                write_png_if_changed(projectDir, file, (*painted)[c]);
+                out.files.push_back(file);
+            }
+        }
+    }
     // the files the document says it makes must be the ones made: a mismatch would leave the model "missing" for ever
     {
         std::set<std::string> a(wanted.begin(), wanted.end()), b(out.files.begin(), out.files.end());
@@ -613,6 +811,9 @@ Result<TextureBake> bake_model_texture(const std::string& projectDir, const Mode
 
     std::vector<Reserved> reserved;
     reserved.push_back({kLayerBase, file_of("base"), "normal", true, 1.0f});
+    for (std::size_t i = 0; i < T.fills.size(); ++i)
+        if (std::find(T.fills[i].channels.begin(), T.fills[i].channels.end(), "base") != T.fills[i].channels.end())
+            reserved.push_back({kLayerFill + T.fills[i].name, fill_file(stem, i, "base"), "normal", true, 1.0f});
     if (L.hasDecals) reserved.push_back({kLayerDecals, file_of("decals"), "normal", true, 1.0f});
     if (L.hasWear) reserved.push_back({kLayerWear, file_of("wear"), "normal", true, 1.0f});
     if (!L.occlusion.empty()) reserved.push_back({kLayerOcclusion, file_of("occlusion"), "multiply", true, 1.0f});
@@ -686,48 +887,9 @@ Result<TextureBake> bake_model_texture(const std::string& projectDir, const Mode
                                    "' keep their pixels, which no longer line up with the model. "
                                    "Paint them again; keep a uv change for before you start painting.");
         }
-        // remove the model's layers that this bake does not make, keep the others where they are
-        Json kept = Json::array();
-        for (const Json& l : layers) {
-            const std::string name = l.is_object() ? l.value("name", std::string()) : std::string();
-            if (is_reserved_name(name)) {
-                bool still = false;
-                for (const Reserved& r : reserved) still = still || name == r.name;
-                if (!still) continue;
-            }
-            kept.push_back(l);
-        }
-        layers = kept;
-        // point the model's layers at this bake's pictures (their other settings, such as opacity, are the user's), and add the missing ones
-        std::vector<std::string> canon;
-        for (const Reserved& r : reserved) canon.push_back(r.name);
-        auto find_layer = [&](const std::string& name) -> int {
-            for (std::size_t i = 0; i < layers.size(); ++i)
-                if (layers[i].is_object() && layers[i].value("name", std::string()) == name) return int(i);
-            return -1;
-        };
-        for (std::size_t k = 0; k < reserved.size(); ++k) {
-            const Reserved& r = reserved[k];
-            const int at = find_layer(r.name);
-            if (at >= 0) {
-                layers[std::size_t(at)]["source"] = r.file;
-                continue;
-            }
-            // after the nearest model layer below it in the canonical order, else at the bottom
-            int pos = 0;
-            for (std::size_t j = k; j-- > 0;) {
-                const int p = find_layer(reserved[j].name);
-                if (p >= 0) {
-                    pos = p + 1;
-                    break;
-                }
-            }
-            Json copy = Json::array();
-            for (int i = 0; i < pos; ++i) copy.push_back(layers[std::size_t(i)]);
-            copy.push_back(layer_json(r));
-            for (std::size_t i = std::size_t(pos); i < layers.size(); ++i) copy.push_back(layers[i]);
-            layers = copy;
-        }
+        // the model's layers this bake does not make go, the others stay where they are and show its pictures (their
+        // other settings, such as opacity, are the user's), and the missing ones are added
+        layers = arrange_layers(layers, reserved, is_reserved_name, false);
         json["layers"] = layers;
         set_layer_masks(projectDir, json, T, stem);
         changed = json != before;
