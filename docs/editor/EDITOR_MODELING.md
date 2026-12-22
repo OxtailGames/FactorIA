@@ -209,8 +209,10 @@ painted layer, an image document or the model was changed since by something els
 layers, stencil, symmetry and **Replace foreign file** are those of the Model panel's **Paint**, with the same settings, the same `model.paint.stroke` and the same
 Undo steps. There is one brush: opening the window turns **Paint** off in the Model panel, and turning it on there closes the window.
 
-- **The mouse.** A left drag on the model paints; Alt+click, the pickers, **Place** and Escape work as in the Model panel, and the other buttons and the wheel move
-  the view as usual. A click on another entity selects that one.
+- **The mouse.** A left drag on the model paints; Alt+click, the pickers, **Place** and Escape work as in the Model panel. A click on another entity selects that one.
+  While the window is behind another tab (the Inspector, say) the brush is off and the gizmos work.
+- **The view.** The viewport is the game's camera: it does not orbit. To reach another side, turn the entity or move the camera with the window behind another tab,
+  or paint that side in the Model panel, which orbits.
 - **What hides the brush.** Another mesh or a `Terrain3D` in front of the model: the window says which one, and nothing is painted through it. Sprites, particles,
   voxels and UI are not considered. A drag that passes behind something goes straight on from the last point to the next.
 - **Scale.** The radius is in metres of the model, not of the world: on a scaled entity (or under a scaled parent) the brush covers as much more or less, and on an

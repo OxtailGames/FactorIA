@@ -20,6 +20,8 @@ struct MeshSurface {
     std::vector<Vec3> positions;
     std::vector<Vec2> uvs;               // one per position (texcoord 0; (0, 0) for a model without any)
     std::vector<std::uint32_t> indices;  // three per triangle, indexing `positions`
+    // The box of `positions`, filled for a primitive and a model file (a procedural mesh has it in MeshStore::Entry::data).
+    Vec3 bmin{}, bmax{};
 };
 
 // The surface of `mesh`: a primitive name ("cube", "sphere", "plane", "cylinder", "capsule", "cone", "quad") or a

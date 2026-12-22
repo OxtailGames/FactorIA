@@ -45,6 +45,7 @@ std::string paint_radius_note(const Mat4& world, float radius);
 
 struct ScenePaintUi {
     bool wasOpen = false, modelerWasPainting = false;
+    bool tabShown = false;  // the window is in front of the tabs it shares a place with: behind them the brush is off
     // the target: the selected entity when it has a MeshRenderer ("" = none)
     std::string target, mesh, scene;
     std::string doc;  // the model document `mesh` was baked from ("" = `why` says why the brush is off)

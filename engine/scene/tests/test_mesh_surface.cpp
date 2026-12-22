@@ -72,6 +72,19 @@ TEST_CASE("mesh surface: a cylinder is curved, so the UV follows the surface and
     CHECK(h.uv.y < 0.5f);
 }
 
+TEST_CASE("mesh surface: a loaded surface carries the box of its positions") {
+    auto plane = load_mesh_surface("plane");  // flat in y: a box with no height, not one that reaches the origin only
+    REQUIRE(plane.ok());
+    CHECK((**plane).bmin.x == doctest::Approx(-0.5f));
+    CHECK((**plane).bmax.x == doctest::Approx(0.5f));
+    CHECK((**plane).bmin.y == doctest::Approx(0.0f));
+    CHECK((**plane).bmax.z == doctest::Approx(0.5f));
+    auto capsule = load_mesh_surface("capsule");
+    REQUIRE(capsule.ok());
+    CHECK((**capsule).bmin.y == doctest::Approx(-1.0f));
+    CHECK((**capsule).bmax.y == doctest::Approx(1.0f));
+}
+
 TEST_CASE("mesh surface: surface_uv_on_plane continues past the edge of the triangle") {
     auto s = load_mesh_surface("quad");
     REQUIRE(s.ok());

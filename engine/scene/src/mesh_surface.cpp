@@ -2,6 +2,7 @@
 
 #include <cgltf.h>
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <map>
@@ -59,6 +60,15 @@ void add_disc(MeshSurface& s, int segments, float radius, float y) {
     }
     for (int i = 0; i < segments; ++i)
         s.indices.insert(s.indices.end(), {base, base + 1 + std::uint32_t(i), base + 2 + std::uint32_t(i)});
+}
+
+void measure(MeshSurface& s) {
+    if (s.positions.empty()) return;
+    s.bmin = s.bmax = s.positions.front();
+    for (const Vec3& p : s.positions) {
+        s.bmin = {std::min(s.bmin.x, p.x), std::min(s.bmin.y, p.y), std::min(s.bmin.z, p.z)};
+        s.bmax = {std::max(s.bmax.x, p.x), std::max(s.bmax.y, p.y), std::max(s.bmax.z, p.z)};
+    }
 }
 
 bool build_primitive_surface(const std::string& name, MeshSurface& s) {
@@ -171,6 +181,7 @@ Result<std::shared_ptr<const MeshSurface>> load_gltf_surface(const std::string& 
         return make_error(
             std::format("'{}' contains no triangle meshes, so the pointer cannot reach a texture on it", path),
             "Export the model with at least one mesh made of triangles.");
+    measure(*s);
     return std::shared_ptr<const MeshSurface>(std::move(s));
 }
 
@@ -208,6 +219,7 @@ Result<std::shared_ptr<const MeshSurface>> load_mesh_surface(const std::string& 
     if (primitive) {
         auto s = std::make_shared<MeshSurface>();
         build_primitive_surface(key, *s);
+        measure(*s);
         out = std::shared_ptr<const MeshSurface>(std::move(s));
     } else {
         const std::string lower = to_lower(mesh);

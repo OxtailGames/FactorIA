@@ -198,7 +198,7 @@ void Editor::scene_paint_tick() {
 
 bool Editor::scene_paint_active() {
     const ScenePaintUi& s = scenePaint_;
-    if (!showScenePaint_ || play_ != PlayState::Edit || s.doc.empty() || !modeler_.paint) return false;
+    if (!showScenePaint_ || !s.tabShown || play_ != PlayState::Edit || s.doc.empty() || !modeler_.paint) return false;
     const Entity e = selected();
     return !e.is_null() && world().id_of(e) == s.target;
 }
@@ -290,7 +290,8 @@ void Editor::draw_scene_paint_panel() {
     if (ImGuiWindow* insp = ImGui::FindWindowByName("Inspector"); insp && insp->DockId != 0)
         ImGui::SetNextWindowDockID(insp->DockId, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(340, 560), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("Model paint", &showScenePaint_)) {
+    scenePaint_.tabShown = ImGui::Begin("Model paint", &showScenePaint_);
+    if (!scenePaint_.tabShown) {
         ImGui::End();
         return;
     }

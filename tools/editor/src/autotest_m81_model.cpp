@@ -702,6 +702,7 @@ void Editor::at_section_M6(AtScript& at) {
     struct ScenePaint {
         std::string scene, before;
         std::size_t undo = 0;
+        bool tabs = false;
     };
     auto sp = std::make_shared<ScenePaint>();
     auto on_screen = [this](Vec3 world) {
@@ -818,6 +819,19 @@ void Editor::at_section_M6(AtScript& at) {
                  "a click on it selects it and paints nothing");
         select_id("sp_box");
     });
+    // behind the Inspector's tab the gizmos have the mouse again
+    step(3, [this, sp] {
+        const ImGuiWindow* paint = ImGui::FindWindowByName("Model paint");
+        const ImGuiWindow* inspector = ImGui::FindWindowByName("Inspector");
+        sp->tabs = paint && inspector && paint->DockId != 0 && paint->DockId == inspector->DockId;
+        if (sp->tabs) pendingFocus_ = "Inspector";
+    });
+    step(4, [this, sp] {
+        if (!sp->tabs) return;
+        at_check(!scene_paint_active(), "the brush is off behind another tab");
+        pendingFocus_ = "Model paint";
+    });
+    step(4, [this] { at_check(scene_paint_active(), "...and on again with its window in front"); });
     step(3, [this] { play(); });
     step(3, [this] { at_check(!scene_paint_active(), "the brush is off while the game runs"); });
     step(3, [this] { stop(); });
