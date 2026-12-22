@@ -194,7 +194,8 @@ model in turns.
 Opening paint mode evaluates and unwraps the model on a worker thread ("Preparing..."), which takes seconds on a dense one. While the button is down the picture
 shows the stroke and nothing is written; letting go runs ONE `model.paint.stroke` ("Painting..." while it runs and bakes), which writes what the picture showed. The
 first stroke of a model also gives it its texture. A stroke holds at most what one command takes: the panel says so when it is full. Nothing is painted while the
-game plays.
+game plays. When something outside the editor writes the model or its painted files (the CLI, an AI's own process), the panel reads them again; a stroke begun
+before it did is refused with a message.
 
 **Undo.** A stroke, a stamp, a fill and every change to the layers are one step of the editor's Undo each, which puts back every file the command wrote. When a
 painted layer, an image document or the model was changed since by something else, the step is refused and nothing is written; a baked file (`.glb`, a flattened
