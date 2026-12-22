@@ -121,10 +121,15 @@ reads the simulation: it changes no physics result, replay or state hash.
 
 - **`Sprite`.** The picture is cut into a grid (the Sprite's `meshColumns` x `meshRows` when it has them, else 16 cells
   along the longer side, leaving out the empty ones) and each vertex follows the outline points with fixed weights (mean
-  value coordinates of the outline at rest), so the uvs never move. A body that is not deformed draws exactly the plain
+  value coordinates of the outline at rest), so the uvs never move. A body that is not deformed draws like the plain
   sprite. Atlas regions, `flipX` / `flipY`, the pivot, animated frames and a picture larger than the outline work. The
   outline should match the picture: [take it from the alpha](#an-outline-from-a-sprites-alpha). With a `SpriteSkin` on
   the entity, the bones draw the sprite and the outline does not bend it.
+  - A 9-slice (`slice`, without a mesh grid) keeps its borders: the grid has a line on each one and keeps every cell,
+    and the outline command maps the picture the same way. Its `spriteAlpha` shadow, like a plain 9-slice sprite's,
+    stretches the whole picture over the sprite's size.
+  - The outer effects of a `SpriteFx` (outline, glow, drop shadow) draw around the sprite as around a plain one (every
+    cell is kept then). As with a plain sprite, a 9-slice or a mesh grid cuts them at the sprite's box.
 - **`Shape2D`.** The outline is filled with `color`, concave outlines too; `filled: false` draws a border `thickness`
   wide inside it (a tyre). `shape`, `size`, `radius`, `gradient`, `softness` and `cornerRadius` are not used. An outline
   that crosses itself is drawn as a fan from its centre until it untangles.

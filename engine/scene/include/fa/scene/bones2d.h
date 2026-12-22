@@ -94,6 +94,9 @@ void bind_pending_skins(World& w);
 // (sprite size placed by the pivot).
 struct SkinBox {
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    // What the renderer draws with, used by a soft body's mesh only (a SpriteSkin's ignores both):
+    float srcW = 0, srcH = 0;  // pixels of the region shown, for Sprite.slice (0 = no 9-slice)
+    float padX = 0, padY = 0;  // room around the box for the outer effects of a SpriteFx, local units
 };
 
 // The deformed mesh of a skinned sprite, in the sprite's local space (before skew and the entity matrix).

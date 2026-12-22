@@ -3,6 +3,7 @@
 #include "test_util.h"
 
 #include "fa/scene/soft_body2d.h"
+#include "fa/scene/soft_body2d_draw.h"
 
 using namespace fa;
 using namespace fa::test;
@@ -22,6 +23,21 @@ const std::vector<float> kSquare = {-32, -32, 32, -32, 32, 32, -32, 32};
 const std::vector<float> kTopUp = {0, 0, 0, 0, 0, 20, 0, 20};
 
 void black_camera(World& w) { w.add<Camera>(make(w, "cam")).clearColor = Color::black(); }
+
+// The state of a running simulation that has not moved the body yet, filled by hand: the sprite is drawn as a mesh.
+void run_at_rest(World& w, Entity e) {
+    SoftBody2D& body = *w.get<SoftBody2D>(e);
+    const Vec3 position = w.get<Transform>(e)->position;
+    body.rt.owner = e.bits();
+    body.rt.rest = soft_body2d_outline(body);
+    for (const Vec2& q : body.rt.rest) body.rt.points.push_back(q + Vec2{position.x, position.y});
+    body.rt.previous = body.rt.points;
+    body.rt.center = body.rt.previousCenter = {position.x, position.y};
+    body.rt.lastPos = position;
+    SoftBody2DPose pose;
+    REQUIRE(soft_body2d_pose(w, e, body, 1.0f, pose));
+    REQUIRE(pose.deformed);
+}
 
 // The colour at a world position (one unit per pixel, y up, the camera at the origin of a 320 x 180 picture).
 Color at(const Image& img, int x, int y) { return img.pixel(160 + x, 90 - y); }
@@ -106,6 +122,79 @@ TEST_CASE("SoftBody2D: the sprite bends with the outline, flipped or not") {
         CHECK(at(img, -16, -28).b > 0.9f);                       // the bottom did not move
         CHECK(at(img, -16, -38).b < 0.05f);
     }
+}
+
+TEST_CASE("SoftBody2D: a 9-slice sprite on a simulated body at rest draws as the plain one, flipped or not") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // Borders of four widths and colours (left 6 red, right 10 green, top 4 blue, bottom 8 yellow), a stripe in the middle.
+    Image img = solid_image(32, 32, Color::white());
+    for (int y = 0; y < 32; ++y)
+        for (int x = 0; x < 32; ++x) {
+            if (x >= 8 && x < 12) img.set_pixel(x, y, Color{0, 1, 1, 1});
+            if (x < 6) img.set_pixel(x, y, Color{1, 0, 0, 1});
+            if (x >= 22) img.set_pixel(x, y, Color{0, 1, 0, 1});
+            if (y < 4) img.set_pixel(x, y, Color{0, 0, 1, 1});
+            if (y >= 24) img.set_pixel(x, y, Color{1, 1, 0, 1});
+        }
+    REQUIRE(save_png(img, "assets/soft_sliced.png").ok());
+    for (const int flip : {0, 1, 2}) {  // none, flipX, both
+        CAPTURE(flip);
+        auto sprite = [&](World& w, Entity e) {
+            Sprite& s = w.add<Sprite>(e);
+            s.texture = "assets/soft_sliced.png";
+            s.size = {200, 60};
+            s.slice = {6, 4, 10, 8};
+            s.flipX = flip > 0;
+            s.flipY = flip > 1;
+        };
+        World plain;
+        black_camera(plain);
+        sprite(plain, make(plain, "blob"));
+        const Image reference = g.render(plain);
+        CHECK(at(reference, -97, 0).r + at(reference, -97, 0).g > 0.9f);  // a side border
+        CHECK(at(reference, -85, 0).b > 0.9f);                            // past it: the stretched middle
+
+        World live;
+        black_camera(live);
+        const Entity e = soft_at(live, {}, kSquare);
+        sprite(live, e);
+        run_at_rest(live, e);
+        CHECK(diff_images(reference, g.render(live), 4.0f / 255.0f).meanError < 0.0005);
+    }
+}
+
+TEST_CASE("SoftBody2D: the outer effects of a SpriteFx are not cut at a soft sprite's picture") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // An opaque square with two clear pixels around it.
+    Image img = solid_image(16, 16, Color{0, 0, 0, 0});
+    for (int y = 2; y < 14; ++y)
+        for (int x = 2; x < 14; ++x) img.set_pixel(x, y, Color::white());
+    REQUIRE(save_png(img, "assets/soft_padded.png").ok());
+    auto sprite = [&](World& w, Entity e) {
+        Sprite& s = w.add<Sprite>(e);
+        s.texture = "assets/soft_padded.png";
+        s.size = {64, 64};  // 4 units per pixel
+        SpriteFx& fx = w.add<SpriteFx>(e);
+        fx.outlineWidth = 4;
+        fx.outlineColor = Color{1, 0, 0, 1};
+    };
+    World plain;
+    black_camera(plain);
+    sprite(plain, make(plain, "blob"));
+    const Image reference = g.render(plain);
+
+    World live;
+    black_camera(live);
+    const Entity e = soft_at(live, {}, kSquare);
+    sprite(live, e);
+    run_at_rest(live, e);
+    const Image soft = g.render(live);
+    CHECK(at(soft, -36, 0).r > 0.9f);  // outside the sprite's box
+    CHECK(at(soft, -36, 0).g < 0.1f);
+    CHECK(at(soft, -30, 0).r > 0.9f);  // in the clear margin of the picture, away from any opaque pixel
+    CHECK(diff_images(reference, soft, 4.0f / 255.0f).meanError < 0.0005);
 }
 
 TEST_CASE("SoftBody2D: a Shape2D fills the bent outline, concave too, and a crossed one leaves no hole") {

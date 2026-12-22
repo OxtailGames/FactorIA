@@ -2,6 +2,7 @@
 // opaque pixels of a Sprite, with nothing moving on screen, and the errors for a picture that has no single outline.
 #include <doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -42,6 +43,8 @@ struct Project {
         picture("disc", [](int x, int y) { return std::hypot(x + 0.5 - 40, y + 0.5 - 24) <= 20; });
         picture("two", [](int x, int y) { return y >= 8 && y < 24 && (x < 16 || x >= 48); });
         picture("none", [](int, int) { return false; });
+        // A square with its corners cut 14 pixels along each side.
+        picture("notched", [](int x, int y) { return std::min(x, 63 - x) + std::min(y, 63 - y) >= 14; });
         picture("ring", [](int x, int y) {
             const double d = std::hypot(x + 0.5 - 32, y + 0.5 - 32);
             return (d <= 30 && d >= 20) || d <= 5;  // a dot inside the hole is part of the ring's body
@@ -181,6 +184,34 @@ TEST_CASE("softbody.outline_from_sprite: flips, regions, holes and an existing b
     const CommandResult ring = p.trace(z);
     REQUIRE_MESSAGE(ring.ok, ring.error.dump());
     CHECK(inside(outline_of(*w.get<SoftBody2D>(z)), {0, 0}));
+}
+
+TEST_CASE("softbody.outline_from_sprite: a 9-slice is traced as it is drawn") {
+    Project p;
+    World& w = p.e.world();
+    // Where the top edge of the 200 x 100 sprite's outline starts and ends.
+    auto top_edge = [&](const Json& slice, bool flipX) {
+        const Entity e = p.sprite("notched", Json{{"size", {200, 100}}, {"slice", slice}, {"flipX", flipX}});
+        const CommandResult r = p.trace(e);
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        const Vec3 at = w.get<Transform>(e)->position;
+        Vec2 ends{1000, -1000};
+        for (const Vec2& q : outline_of(*w.get<SoftBody2D>(e))) {
+            if (at.y + q.y < 49) continue;
+            ends.x = std::min(ends.x, at.x + q.x);
+            ends.y = std::max(ends.y, at.x + q.x);
+        }
+        return ends;
+    };
+    // The cut corners are inside the borders, which keep their size: 14 pixels, not the 44 units of a stretched picture.
+    const Vec2 sliced = top_edge(Json{16, 16, 16, 16}, false);
+    CHECK(sliced.x < -80);
+    CHECK(sliced.y > 80);
+    // No right border, mirrored: the left of the screen shows it, stretched, and the right keeps the source's left one.
+    const Vec2 flipped = top_edge(Json{16, 16, 0, 16}, true);
+    CHECK(flipped.x > -66);
+    CHECK(flipped.x < -40);
+    CHECK(flipped.y > 80);
 }
 
 TEST_CASE("softbody.outline_from_sprite: pictures with no single outline teach and change nothing") {

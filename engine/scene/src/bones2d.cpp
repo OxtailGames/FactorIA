@@ -12,6 +12,7 @@
 #include "fa/core/strings.h"
 #include "fa/scene/bounds.h"
 #include "fa/scene/character_appearance.h"
+#include "fa/scene/nine_slice.h"
 #include "fa/scene/soft_body2d.h"
 #include "fa/scene/soft_body2d_draw.h"
 
@@ -573,25 +574,80 @@ namespace {
 // Cells across the longer side of the mesh a soft body deforms, when the Sprite has no grid of its own.
 constexpr int kSoftBodyMeshDetail = 16;
 
+// A grid line of one axis: a fraction of the box and the fraction of the picture shown there.
+struct GridLine {
+    float at, uv;
+};
+
+// The lines of one axis (from the left, or from the top): about `cells` of them over the box, one on each border of a
+// 9-slice and, without one, one `pad` (a fraction of the box) outside each edge, the uvs going on past the picture.
+std::vector<GridLine> grid_lines(const NineSliceAxis* nine, int cells, float pad) {
+    std::vector<GridLine> out;
+    auto add = [&](float at, float uv) {
+        if (out.empty() || out.back().at != at || out.back().uv != uv) out.push_back({at, uv});
+    };
+    if (pad > 0) add(-pad, -pad);
+    if (nine) {
+        for (int k = 0; k < 3; ++k) {
+            const float span = nine->at[k + 1] - nine->at[k];
+            if (!(span > 0)) continue;
+            const int n = std::max(1, int(std::lround(span * float(cells))));
+            for (int i = 0; i <= n; ++i) {
+                const float t = float(i) / float(n);
+                add(std::lerp(nine->at[k], nine->at[k + 1], t), std::lerp(nine->uv[k], nine->uv[k + 1], t));
+            }
+        }
+    } else {
+        for (int i = 0; i <= cells; ++i) add(float(i) / float(cells), float(i) / float(cells));
+    }
+    if (pad > 0) add(1 + pad, 1 + pad);
+    return out;
+}
+
 // The sprite of a soft body: a grid (the Sprite's own meshColumns x meshRows, else one cut to the picture's outline)
-// whose vertices follow the body's outline with fixed weights. The picture may be larger than the outline.
+// whose vertices follow the body's outline with fixed weights. The picture may be larger than the outline. With no
+// outline bent it matches the plain sprite, 9-slice and the margin of its outer effects included.
 bool build_soft_mesh(const World& w, Entity e, const Sprite& s, const SoftBody2D& body, const SkinBox& box, float blend,
                      SkinMesh& out) {
     SoftBody2DPose pose;
     if (!soft_body2d_pose(w, e, body, blend, pose) || !pose.deformed) return false;
     std::shared_ptr<const OutlineGrid> outline;
     std::vector<float> offsets;
-    if (sprite_mesh_grid(s, out.columns, out.rows)) {
-        offsets = sprite_vertex_offsets(s, out.columns, out.rows);
+    std::vector<GridLine> across, down;
+    const float boxW = box.x1 - box.x0, boxH = box.y1 - box.y0;
+    int columns = 0, rows = 0;
+    if (sprite_mesh_grid(s, columns, rows)) {
+        offsets = sprite_vertex_offsets(s, columns, rows);
+        across = grid_lines(nullptr, columns, 0);
+        down = grid_lines(nullptr, rows, 0);
     } else {
-        skin_outline_dimensions(box, kSoftBodyMeshDetail, out.columns, out.rows);
-        outline = sprite_outline_grid(character_texture_source(w, s.texture), s.region, out.columns, out.rows,
-                                      w.import_limits());
+        skin_outline_dimensions(box, kSoftBodyMeshDetail, columns, rows);
+        const bool sliced =
+            box.srcW > 0 && box.srcH > 0 && (s.slice.x > 0 || s.slice.y > 0 || s.slice.z > 0 || s.slice.w > 0);
+        // A plain 9-slice sprite clips its outer effects at its box, so a soft one does too.
+        const bool padded = !sliced && (box.padX > 0 || box.padY > 0) && boxW != 0 && boxH != 0;
+        if (sliced) {
+            const NineSliceMap nine = nine_slice_map(s.slice, box.srcW, box.srcH, boxW, boxH, s.flipX, s.flipY);
+            across = grid_lines(&nine.x, columns, 0);
+            down = grid_lines(&nine.y, rows, 0);
+        } else {
+            across = grid_lines(nullptr, columns, padded ? box.padX / boxW : 0.0f);
+            down = grid_lines(nullptr, rows, padded ? box.padY / boxH : 0.0f);
+            // Empty cells are left out, unless effects reach into them.
+            if (!padded)
+                outline = sprite_outline_grid(character_texture_source(w, s.texture), s.region, columns, rows,
+                                              w.import_limits());
+        }
     }
-    const std::size_t stride = std::size_t(out.columns) + 1;
-    std::vector<std::int32_t> remap(stride * (std::size_t(out.rows) + 1), -1);
+    out.columns = int(across.size()) - 1;
+    out.rows = int(down.size()) - 1;
+    const std::size_t stride = across.size();
+    std::vector<std::int32_t> remap(stride * down.size(), -1);
     for (int r = 0; r < out.rows; ++r)
         for (int c = 0; c < out.columns; ++c) {
+            if (across[std::size_t(c) + 1].at - across[std::size_t(c)].at <= 1.0e-6f ||
+                down[std::size_t(r) + 1].at - down[std::size_t(r)].at <= 1.0e-6f)
+                continue;  // the two sides of a jump in the picture (borders that cover the whole box)
             // The renderer flips by swapping the uvs, so the cell that shows picture cell (c, r) is the mirrored one.
             const int pc = s.flipX ? out.columns - 1 - c : c, pr = s.flipY ? out.rows - 1 - r : r;
             if (outline && !outline->keep[std::size_t(pr) * std::size_t(out.columns) + std::size_t(pc)]) continue;
@@ -603,11 +659,11 @@ bool build_soft_mesh(const World& w, Entity e, const Sprite& s, const SoftBody2D
                 const std::size_t g = corner[k];
                 if (remap[g] < 0) {
                     remap[g] = std::int32_t(out.position.size());
-                    const float fx = float(g % stride) / float(out.columns), fy = float(g / stride) / float(out.rows);
-                    Vec2 p{box.x0 + (box.x1 - box.x0) * fx, box.y1 + (box.y0 - box.y1) * fy};
+                    const GridLine x = across[g % stride], y = down[g / stride];
+                    Vec2 p{box.x0 + boxW * x.at, box.y1 + (box.y0 - box.y1) * y.at};
                     if (!offsets.empty()) p += Vec2{offsets[g * 2], offsets[g * 2 + 1]};
                     out.position.push_back(p);
-                    out.uv.push_back({fx, fy});
+                    out.uv.push_back({x.uv, y.uv});
                 }
                 cell[std::size_t(k)] = std::uint32_t(remap[g]);
             }

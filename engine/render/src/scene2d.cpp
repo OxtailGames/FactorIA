@@ -9,6 +9,7 @@
 #include "fa/scene/bounds.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/model_kernel.h"
+#include "fa/scene/nine_slice.h"
 #include "fa/scene/soft_body2d.h"
 #include "fa/scene/soft_body2d_draw.h"
 #include "fa/scene/sprite_cut.h"
@@ -20,7 +21,6 @@
 #include "color_space.h"
 #include "fa/render/text_reveal.h"
 #include "frame.h"
-#include "nine_slice.h"
 #include "render_jobs.h"
 #include "render_scene.h"
 #include "scene2d.h"
@@ -587,7 +587,8 @@ void emit_sprite(const World& world, const Frame& f, const SpritePrep& prep, boo
     if (buffered) list.set_buffer_draw(prep.instances);
     if (const auto flash = inherited_flash(world, f, e)) list.set_flash(pack_color(*flash));
     // SpriteFx (M105): the row of the active effects, over the frame of the picture the sprite shows. A plain rectangle grows by the
-    // reach of the outer effects (outline, glow, shadow); the other shapes (9-slice, mesh, skin, buffers) keep their quad and clip them.
+    // reach of the outer effects (outline, glow, shadow), a soft body's sprite too; the other shapes (9-slice, mesh, skin, buffers)
+    // keep their quad and clip them.
     float fxPadX = 0.0f, fxPadY = 0.0f;  // world units around the plain rectangle
     if (const SpriteFx* own = world.get<SpriteFx>(e)) {
         SpriteFx windyFx;  // the SpriteFx with the scene's wind added, when there is one
@@ -646,8 +647,9 @@ void emit_sprite(const World& world, const Frame& f, const SpritePrep& prep, boo
     if (!buffered && !screen) {
         const bool hasSkin = world.has<SpriteSkin>(e);
         if (hasSkin || world.has<SoftBody2D>(e)) {
-            skinned = build_skin_mesh(world, e, s, SkinBox{bx0, by0, bx1, by1}, skinMesh, &notes.skinProblem,
-                                      world.interp().blend(e));
+            const bool textured = !s.texture.empty();
+            const SkinBox box{bx0, by0, bx1, by1, textured ? r.w : 0.0f, textured ? r.h : 0.0f, fxPadX, fxPadY};
+            skinned = build_skin_mesh(world, e, s, box, skinMesh, &notes.skinProblem, world.interp().blend(e));
             soft = skinned && !hasSkin;
             if (skinned) meshCols = 0;  // the skin replaces the plain mesh
         }

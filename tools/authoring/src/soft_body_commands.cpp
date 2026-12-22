@@ -12,7 +12,9 @@
 #include "authoring_internal.h"
 #include "fa/core/det_math.h"
 #include "fa/core/image.h"
+#include "fa/scene/bounds.h"
 #include "fa/scene/card_cut.h"
+#include "fa/scene/nine_slice.h"
 #include "fa/scene/soft_body2d.h"
 #include "fa/scene/sprite_animator.h"
 
@@ -200,20 +202,32 @@ Json outline_from_sprite(Engine::Impl& I, const Json& args) {
     if (cut->polygons != 1 || loop.size() < std::size_t(kSoftBody2DMinPoints) || loop.size() > std::size_t(points))
         throw CommandError("internal", std::format("The outline of '{}' could not be traced.", id),
                            "Write SoftBody2D.points by hand, or try another `points` or `alpha`.");
-    loop = spread_points(loop, points);
-
-    // Texels to the local space of the sprite: its size and pivot, mirrored by flipX / flipY.
+    // Texels to the local space of the sprite: its size and pivot, mirrored by flipX / flipY, through the borders of a
+    // 9-slice as the renderer draws them.
     Vec2 size = sprite->size;
     if (size.x <= 0) size.x = r.w;
     if (size.y <= 0) size.y = r.h;
-    Vec2 mean{};
+    int meshColumns = 0, meshRows = 0;
+    const Vec4 slice = sprite->slice;
+    const bool sliced =
+        !sprite_mesh_grid(*sprite, meshColumns, meshRows) && (slice.x > 0 || slice.y > 0 || slice.z > 0 || slice.w > 0);
+    const NineSliceMap nine =
+        nine_slice_map(sliced ? slice : Vec4{}, r.w, r.h, size.x, size.y, sprite->flipX, sprite->flipY);
+    // Points are spaced along the outline as it is drawn: after the 9-slice stretched it.
+    if (!sliced) loop = spread_points(loop, points);
     for (Vec2& p : loop) {
         float fx = (p.x - r.x) / r.w, fy = (p.y - r.y) / r.h;
         if (sprite->flipX) fx = 1.0f - fx;
         if (sprite->flipY) fy = 1.0f - fy;
+        if (sliced) {
+            fx = nine_slice_at(nine.x, fx);
+            fy = nine_slice_at(nine.y, fy);
+        }
         p = {(fx - pivot.x) * size.x, (1.0f - fy - pivot.y) * size.y};
-        mean += p;
     }
+    if (sliced) loop = spread_points(loop, points);
+    Vec2 mean{};
+    for (const Vec2& p : loop) mean += p;
     mean /= float(loop.size());
     // Counter-clockwise, y up.
     float twice = 0;
