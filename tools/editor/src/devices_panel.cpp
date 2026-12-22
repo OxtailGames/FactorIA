@@ -42,6 +42,7 @@ long long number_of(const Json& object, const char* key) {
 void Editor::reset_devices_state() {
     devices_.shutdown();
     forget_deployed_devices();
+    deviceConsole_.cancel();  // before the link goes: an answer must not land in the next project
     live_host().stop();
     devicesLast_.reset();
     devicesLan_ = false;

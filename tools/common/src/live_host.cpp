@@ -101,6 +101,13 @@ std::optional<std::string> hash_file(const stdfs::path& file, std::string* keep)
     return sha.finish_hex();
 }
 
+// What a script of the bot imports, read again when the file changes: every look of the watcher needs it.
+struct BotImports {
+    std::uint64_t size = ~std::uint64_t{0};
+    stdfs::file_time_type mtime{};
+    std::vector<std::string> specifiers;
+};
+
 // One project file as the watcher knows it.
 struct FileEntry {
     std::uint64_t size = 0;
@@ -258,7 +265,8 @@ struct LiveHost::Impl {
 
     // The watcher.
     std::map<std::string, FileEntry> files;
-    std::set<std::string> deleted;  // seen to disappear since the start
+    std::map<std::string, BotImports> botImports;  // by script
+    std::set<std::string> deleted;                 // seen to disappear since the start
     std::uint64_t generation = 1, keptBytes = 0;
     std::set<std::string> changedAssets;  // since the start
     bool restartNeeded = false;
@@ -351,7 +359,7 @@ struct LiveHost::Impl {
 
     // scripts/autoplay.js and what it imports. The export leaves the bot out, and may leave out what it uses, and a
     // play.auto on a device needs all of it.
-    std::vector<std::string> bot_files() const {
+    std::vector<std::string> bot_files() {
         const auto exists = [this](const std::string& p) {
             std::error_code ec;
             return live::valid_path(p) && stdfs::is_regular_file(fs::os_path(dir / fs::path_from_utf8(p)), ec);
@@ -365,11 +373,17 @@ struct LiveHost::Impl {
             const std::string from = out[i];  // a copy: add() moves the strings
             if (!ends_with(from, ".js") && !ends_with(from, ".mjs")) continue;
             const stdfs::path file = dir / fs::path_from_utf8(from);
-            std::error_code ec;
-            if (stdfs::file_size(fs::os_path(file), ec) > live::kMaxFileBytes || ec) continue;
-            const std::optional<std::string> source = tooling_detail::read_file(file);
-            if (!source) continue;
-            for (const std::string& spec : scan_imports(*source).specifiers) {
+            std::error_code ec, timeError;
+            const std::uint64_t size = stdfs::file_size(fs::os_path(file), ec);
+            const auto mtime = stdfs::last_write_time(fs::os_path(file), timeError);
+            if (ec || timeError || size > live::kMaxFileBytes) continue;
+            BotImports& imports = botImports[from];
+            if (imports.size != size || imports.mtime != mtime) {
+                const std::optional<std::string> source = tooling_detail::read_file(file);
+                if (!source) continue;
+                imports = {size, mtime, scan_imports(*source).specifiers};
+            }
+            for (const std::string& spec : imports.specifiers) {
                 const Result<std::string> named = resolve_module_path(from, spec, exists);
                 if (!named) continue;
                 const std::string target = module_file_of(*named);
@@ -932,8 +946,7 @@ struct LiveHost::Impl {
             std::map<std::string, std::string> kept;  // what the device did not take: path -> why
             if (auto list = m.json.find("errors"); list != m.json.end() && list->is_array())
                 for (const Json& e : *list)
-                    if (e.is_object() && kept.size() < 64)
-                        kept[live::string_field(e, "path")] = live::string_field(e, "message");
+                    if (e.is_object()) kept[live::string_field(e, "path")] = live::string_field(e, "message");
             for (const Item& item : c.batch) {
                 // What was said about the version this one replaces; the new one's errors come after this result.
                 for (auto e = c.errors.begin(); e != c.errors.end();)
@@ -1184,7 +1197,9 @@ struct LiveHost::Impl {
                 if (offset == m.json.end() || total == m.json.end() || !offset->is_number_unsigned() ||
                     !total->is_number_unsigned() || offset->get<std::uint64_t>() != call.file.size() ||
                     total->get<std::uint64_t>() > live::kMaxReplyFileBytes ||
-                    call.file.size() + m.body.size() > total->get<std::uint64_t>()) {
+                    call.file.size() + m.body.size() > total->get<std::uint64_t>() ||
+                    // What expect_file() counted is what the first piece announced: a later one may not raise it.
+                    (!call.file.empty() && total->get<std::uint64_t>() != call.announced)) {
                     c.dead = true;  // not a picture any more: the link is not to be trusted with the next piece
                     return;
                 }

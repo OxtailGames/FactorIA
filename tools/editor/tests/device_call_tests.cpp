@@ -43,9 +43,10 @@ bool wait_until(const std::function<bool()>& done) {
 }  // namespace
 
 TEST_CASE("device commands in the editor: Stop and the request's cancel both end the wait, on the caller's thread") {
-    CHECK(command_runs_on_device(Json::object({{"device", "any"}})));
-    CHECK_FALSE(command_runs_on_device(Json::object({{"id", "x"}})));
-    CHECK_FALSE(command_runs_on_device(Json()));
+    CHECK(command_runs_on_device("game.state", Json::object({{"device", "any"}})));
+    CHECK_FALSE(command_runs_on_device("game.state", Json::object({{"id", "x"}})));
+    CHECK_FALSE(command_runs_on_device("game.state", Json()));
+    CHECK_FALSE(command_runs_on_device("lightmap.bake", Json::object({{"device", "gpu"}})));  // the graphics card
 
     for (const bool byRequest : {false, true}) {
         CAPTURE(byRequest);
@@ -55,7 +56,8 @@ TEST_CASE("device commands in the editor: Stop and the request's cancel both end
             (byRequest ? request : stop) = true;
         });
         const CommandCancelScope scope(&request);
-        CHECK(code_of([&] { run_waiting_for_device(waits_for(answer, waiting), Json::object(), stop); }) == "cancelled");
+        CHECK(code_of([&] { run_waiting_for_device(waits_for(answer, waiting), Json::object(), stop); }) ==
+              "cancelled");
         presser.join();
         CHECK(command_cancel_flag() == &request);
     }

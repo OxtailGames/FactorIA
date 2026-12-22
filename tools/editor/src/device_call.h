@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <future>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -13,7 +14,8 @@
 
 namespace fa::editor {
 
-bool command_runs_on_device(const Json& args);
+// Whether this call goes to a linked device. `device` alone does not say it: lightmap.bake has an argument of that name.
+bool command_runs_on_device(std::string_view name, const Json& args);
 
 // The AI's: runs `handler` on the calling thread, an agent's. `stop` (the run's Stop) and the request's own cancel
 // (command_cancel_flag) both end the wait.

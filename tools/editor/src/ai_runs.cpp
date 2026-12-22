@@ -1,5 +1,7 @@
 #include "ai_runs.h"
 
+#include "device_call.h"
+
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -212,7 +214,7 @@ std::vector<std::string> command_touched_files(const std::string& name, const Js
     if (readOnly) return {};
     // With `device` the command ran on a linked game: of this project it wrote at most the picture it was asked for, and
     // what else its answer names is the device's word, never a file the run changed (and may be asked to revert).
-    const bool onDevice = args.is_object() && args.contains("device");
+    const bool onDevice = command_runs_on_device(name, args);
     if (onDevice && name != "game.screenshot") return {};
     std::set<std::string> out;
     if (editsScene) add_path(out, Json(openScene), projectDir);

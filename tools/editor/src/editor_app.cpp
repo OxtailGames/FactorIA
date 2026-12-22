@@ -1619,7 +1619,7 @@ void Editor::reset_feel_choices() {
 }
 
 bool Editor::command_edits_scene(const std::string& name, const Json& args) const {
-    if (command_runs_on_device(args)) return false;  // a linked game changes; nothing here
+    if (command_runs_on_device(name, args)) return false;  // a linked game changes; nothing here
     if (name == "prefab.save" || name == "scene.format" || name == "scene.ascii_edit" || name == "fs.delete")
         return false;                          // files only
     if (name == "project.test") return false;  // puts the edited scene back (install_command_overrides)
@@ -1659,7 +1659,7 @@ bool Editor::command_edits_scene(const std::string& name, const Json& args) cons
 }
 
 void Editor::after_command(const std::string& name, const Json& args, const CommandResult& r) {
-    if (command_runs_on_device(args)) return;  // what follows reads this computer's world and files
+    if (command_runs_on_device(name, args)) return;  // what follows reads this computer's world and files
     if (engine_ && name.rfind("foliage.", 0) == 0) note_foliage_result(args, r);  // also a refusal: stale_history
     if (!r.ok || !engine_) return;
     // A tile edit (a stroke of the Tilemap tool, the Console, the AI, an Undo or a Redo) changes what the rules of a map read: the

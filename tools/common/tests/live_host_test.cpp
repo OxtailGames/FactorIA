@@ -452,6 +452,30 @@ TEST_CASE("live host: the files of answers under way are bounded, whatever the d
     CHECK(host.linked().size() == 1);
 }
 
+TEST_CASE("live host: a device that announces a small file and then a larger one loses its link") {
+    testing::TempDir tmp;
+    const stdfs::path dir = tmp.path / "proj";
+    make_project(dir);
+    LiveHost host;
+    REQUIRE(host.start(options_for(dir)).ok());
+    Puppet puppet(fs::path_from_utf8(host.status()["pairingFile"].get<std::string>()));
+    CHECK(puppet.next().json["type"] == "welcome");
+    puppet.send(Json::object({{"type", "have"}, {"name", "puppet"}, {"files", Json::object()}}));
+    REQUIRE(wait_for([&] { return !host.linked().empty(); }, [&] { puppet.poll(); }));
+    const std::shared_ptr<DeviceCall> call = host.call(host.linked().front().id, "game.screenshot", Json::object());
+    live::Message command = puppet.next();
+    while (command.json["type"] != "command") command = puppet.next();
+    const Json id = command.json["id"];
+    puppet.send(Json::object({{"type", "commandData"}, {"id", id}, {"offset", 0}, {"total", 20}}), "0123456789");
+    puppet.send(
+        Json::object({{"type", "commandData"}, {"id", id}, {"offset", 10}, {"total", live::kMaxReplyFileBytes}}),
+        "0123456789");
+    REQUIRE(wait_for([&] { return host.linked().empty(); }));
+    const std::lock_guard<std::mutex> lock(call->mutex);
+    CHECK(call->done);
+    CHECK_FALSE(call->ok);
+}
+
 TEST_CASE("live host: nothing a device answers makes this computer read or attach a file of the device's choosing") {
     testing::TempDir tmp;
     const stdfs::path dir = tmp.path / "proj";
@@ -532,6 +556,20 @@ TEST_CASE("live host: nothing a device answers makes this computer read or attac
     }
     std::error_code ec;
     CHECK_FALSE(stdfs::exists(dir / ".factoria" / "sessions", ec));
+
+    // What the scripts threw is a list of texts, and the kept session has it.
+    const std::string session = Json::object({{"scriptErrors", Json::array({"scripts/main.js:3: boom", 7})}}).dump();
+    const CommandResult kept = answered(
+        "play.auto", Json::object({{"seconds", 1}}), true,
+        Json::object({{"files", Json::array({Json::object({{"name", "session.json"}, {"bytes", session.size()}})})}}),
+        session);
+    REQUIRE_MESSAGE(kept.ok, kept.error.dump());
+    std::string written;
+    for (const auto& entry : stdfs::recursive_directory_iterator(dir / ".factoria" / "sessions"))
+        if (entry.path().filename() == "session.json") written = testing::read_all(entry.path());
+    const auto parsed = parse_json(written, "session.json");
+    REQUIRE(parsed.ok());
+    CHECK((*parsed)["scriptErrors"] == Json::array({"scripts/main.js:3: boom"}));
 
     live_host().stop();
     engine.shutdown();

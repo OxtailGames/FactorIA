@@ -58,7 +58,7 @@ void Editor::run_console_line(const std::string& raw) {
             FA_ERROR("console", "arguments are not valid JSON: {}", args.error().to_string());
             return;
         }
-        if (command_runs_on_device(*args) && live::is_device_command(name)) {
+        if (command_runs_on_device(name, *args)) {
             const CommandInfo* info = engine_->commands().info(name);
             CommandHandler handler = engine_->commands().handler(name);
             if (info && handler) {  // it waits for the game on the device: off the UI thread

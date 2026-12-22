@@ -431,19 +431,21 @@ std::shared_ptr<CommandRegistry> Editor::make_proxy_registry(AiRun& run) {
             // A run plays for minutes in a `factoria` child process and touches no engine state of the editor, so it runs right here on
             // the agent thread: through the queue it would hold the UI thread for the whole run (the window frozen, Stop and closing
             // unable to end it). The run's cancel flag kills the child when the person presses Stop.
-            reg->add(info, [this, r, onDevice, dir = projectDir_](const Json& args) -> Json {
+            reg->add(info, [this, r, name, onDevice, dir = projectDir_](const Json& args) -> Json {
                 struct Listed {  // the Play sessions window reads the folder again, whether the run ended well or not
                     std::atomic<bool>& flag;
                     ~Listed() { flag = true; }
                 } listed{playSessionsOutside_};
-                if (onDevice && command_runs_on_device(args))  // no child: the link to the device is this process's
+                if (onDevice &&
+                    command_runs_on_device(name, args))  // no child: the link to the device is this process's
                     return run_waiting_for_device(onDevice, args, r->cancel);
                 return play_auto_in_child(dir, args, &r->cancel);
             });
             continue;
         }
         reg->add(info, [this, r, name, onDevice](const Json& args) -> Json {
-            if (onDevice && command_runs_on_device(args)) return run_waiting_for_device(onDevice, args, r->cancel);
+            if (onDevice && command_runs_on_device(name, args))
+                return run_waiting_for_device(onDevice, args, r->cancel);
             // The run's chat id tags the job: the main thread knows which chat each command belongs to (ai_note_command).
             CommandResult res = queue_.call(name, args, &r->cancel, r->chatId);
             if (!res.ok) {

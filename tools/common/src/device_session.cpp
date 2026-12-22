@@ -23,7 +23,8 @@ void clamp_numbers(Json& value) {
     } else if (value.is_number_unsigned()) {
         value = std::min<std::uint64_t>(value.get<std::uint64_t>(), std::uint64_t(kMostNumber));
     } else if (value.is_number_integer()) {
-        value = std::clamp<std::int64_t>(value.get<std::int64_t>(), -std::int64_t(kMostNumber), std::int64_t(kMostNumber));
+        value =
+            std::clamp<std::int64_t>(value.get<std::int64_t>(), -std::int64_t(kMostNumber), std::int64_t(kMostNumber));
     } else if (value.is_structured()) {
         for (Json& child : value) clamp_numbers(child);  // the parser bounds the nesting (kMaxJsonDepth)
     }
@@ -150,7 +151,7 @@ Json session_from_device(const Json& sent) {
     take(s, sent, "endScreenshot", Kind::Picture);
     take_close_ups(s, sent, "endCloseUps");
     take_strings(s, sent, "notes");
-    take_as_is(s, sent, "scriptErrors");
+    take_strings(s, sent, "scriptErrors");
     // `replay` is a command line the editor offers to copy and play.report repeats: a device run has none.
     Json run = Json::object();
     if (const auto it = sent.find("auto"); it != sent.end() && it->is_object())

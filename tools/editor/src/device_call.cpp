@@ -6,9 +6,13 @@
 #include <mutex>
 #include <thread>
 
+#include "fa/live/protocol.h"
+
 namespace fa::editor {
 
-bool command_runs_on_device(const Json& args) { return args.is_object() && args.contains("device"); }
+bool command_runs_on_device(std::string_view name, const Json& args) {
+    return args.is_object() && args.contains("device") && live::is_device_command(name);
+}
 
 Json run_waiting_for_device(const CommandHandler& handler, const Json& args, const std::atomic<bool>& stop) {
     const std::atomic<bool>* request = command_cancel_flag();
@@ -46,7 +50,8 @@ Json run_waiting_for_device(const CommandHandler& handler, const Json& args, con
 void DeviceConsoleCalls::start(const CommandInfo& info, CommandHandler handler, Json args) {
     auto one = std::make_shared<CommandRegistry>();
     one->add(info, std::move(handler));
-    calls_.emplace_back(info.name, std::async(std::launch::async, [this, one, name = info.name, args = std::move(args)] {
+    calls_.emplace_back(info.name,
+                        std::async(std::launch::async, [this, one, name = info.name, args = std::move(args)] {
                             const CommandCancelScope scope(&stop_);
                             return one->call(name, args);
                         }));
