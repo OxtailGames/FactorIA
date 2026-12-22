@@ -39,7 +39,8 @@ Result<PaintedMaps> apply_paint(const std::string& projectDir, const ModelDoc& d
 // picture it would bake to, is somebody else's file; `doing` starts that message ("Painting the metal channel would
 // write") and `otherwise` ends its hint. Hold a ProjectRootGuard.
 Json new_channel_document(const std::string& projectDir, const std::string& rel, PaintChannel channel,
-                          const std::string& output, int size, const std::string& doing, const std::string& otherwise);
+                          const std::string& output, int size, const std::string& doing, const std::string& otherwise,
+                          const char* painters = "model.paint.*, texturing.wear");
 
 // True when `rel` is the document model.paint made for `channel` (its "paintChannel" says so). A document of that name the
 // user had before is theirs: never used, changed or resized. One that no longer parses counts when it names a

@@ -540,8 +540,8 @@ Json model_material_texturing_schema_properties() {
 namespace {
 
 const std::vector<std::string>& tex_keys() {
-    static const std::vector<std::string> v = {"size", "bleed", "vertexColors", "background", "document",
-                                               "ao",   "maps",  "wear",         "decals",     "layerMasks"};
+    static const std::vector<std::string> v = {"size", "bleed", "vertexColors", "background", "document", "ao",
+                                               "maps", "wear",  "decals",       "layerMasks", "fills"};
     return v;
 }
 const std::vector<std::string>& map_names() {
@@ -668,8 +668,9 @@ void read_mask(Reader& r, const Json& w, const std::string& at, ModelMaskSpec& s
     if (only("count", "drips")) r.integer(w, "count", at, 1, kModelMaxDrips, s.count, "How many drips. Default 24.");
     if (only("length", "drips")) {
         float len = 0;
-        if (r.number(w, "length", at, 0.001, 10000, len,
-                     "Metres of the longest drip (default 35% of the model's height)."))
+        if (r.number(
+                w, "length", at, 0.001, 10000, len,
+                "Metres of the longest drip (default 35% of the model's height, and at least 5% of its diagonal)."))
             s.length = len;
     }
 }
@@ -686,6 +687,75 @@ std::string read_preset(Reader& r, const Json& w, const std::string& at) {
               "A preset fills in the mask and what it paints; the entry's own fields win over it.");
     return {};
 }
+const std::vector<std::string>& fill_keys() {
+    static const std::vector<std::string> v = {"name", "material", "params", "channels", "parts", "mask", "opacity"};
+    return v;
+}
+// What a fill's `mask` object takes: the fields of a mask without the ones the fill itself has, and `invert`.
+const std::vector<std::string>& fill_mask_keys() {
+    static const std::vector<std::string> v = [] {
+        std::vector<std::string> keys = mask_keys({"invert"});
+        std::erase_if(keys, [](const std::string& k) { return k == "name" || k == "parts"; });
+        return keys;
+    }();
+    return v;
+}
+
+void read_fill(Reader& r, const Json& w, const std::string& at, ModelFillSpec& s) {
+    r.text(w, "name", at, s.name, "The fill's layer in the texture is \"model: fill <name>\".");
+    if (s.name.empty() || s.name.size() > kModelMaxFillName)
+        r.err(at + "/name", std::format("a fill's name has 1 to {} bytes", kModelMaxFillName), "Example: \"rust\".");
+    if (const auto m = w.find("material"); m == w.end() || !m->is_string() || m->get<std::string>().empty())
+        r.err(at + "/material", "a fill needs `material`, a project material with a node graph",
+              "Example: \"material\": \"materials/rust.material.json\" (docs/SHADERS.md, \"Node graphs\").");
+    else
+        s.material = m->get<std::string>();
+    if (const auto p = w.find("params"); p != w.end()) {
+        if (!p->is_object())
+            r.err(at + "/params", "params must be an object of the material's params, got " + describe_json_value(*p),
+                  "Example: {\"amount\": 0.5, \"tint\": \"#8a3b12\"}.");
+        else
+            s.params = *p;
+    }
+    if (auto c =
+            r.strings(w, "channels", at, "What the fill paints: \"base\", \"roughness\", \"metal\", \"emission\".")) {
+        const std::vector<std::string>& all = model_fill_channels();
+        for (const std::string& name : *c)
+            if (std::find(all.begin(), all.end(), name) == all.end())
+                r.err(at + "/channels", "\"" + name + "\" is not a channel a fill paints (" + quoted(all) + ")",
+                      name == "height" ? "A node graph has no height output: paint height with model.paint or a wear "
+                                         "entry."
+                                       : did_you_mean(name, all));
+        if (c->empty()) r.err(at + "/channels", "channels is empty: the fill paints nothing", "Leave it out for base.");
+        s.channels.clear();
+        for (const std::string& name : all)
+            if (std::find(c->begin(), c->end(), name) != c->end()) s.channels.push_back(name);
+    }
+    if (auto p = r.strings(w, "parts", at, "Only these parts; leave it out for all.")) s.parts = *p;
+    r.number(w, "opacity", at, 0, 1, s.opacity, "0 to 1. Default 1.");
+    const auto m = w.find("mask");
+    if (m == w.end()) return;
+    const std::string mat = at + "/mask";
+    if (!m->is_object()) {
+        r.err(mat, "mask must be an object like {\"mask\": \"edges\"}, got " + describe_json_value(*m),
+              "Fields: " + quoted(fill_mask_keys()) + ".");
+        return;
+    }
+    r.unknown_keys(*m, mat, fill_mask_keys(), "a fill's mask");
+    ModelMaskSpec mask;
+    if (const std::string preset = read_preset(r, *m, mat); !preset.empty()) {
+        ModelWearSpec from;
+        apply_preset(preset, from);
+        mask = from;
+    }
+    mask.amount = 1;
+    read_mask(r, *m, mat, mask);
+    mask.name = s.name;
+    mask.parts = s.parts;
+    r.boolean(*m, "invert", mat, s.invert, "true fills where the mask is not.");
+    s.mask = std::move(mask);
+}
+
 const std::vector<std::string>& decal_keys() {
     static const std::vector<std::string> v = {"name", "image", "parts",    "faces",   "position", "normal",
                                                "size", "depth", "rotation", "opacity", "tint",     "maxAngle"};
@@ -699,6 +769,11 @@ bool is_image_path(const std::string& p) {
 }
 
 }  // namespace
+
+const std::vector<std::string>& model_fill_channels() {
+    static const std::vector<std::string> v = {"base", "roughness", "metal", "emission"};
+    return v;
+}
 
 const std::vector<std::string>& model_wear_presets() {
     static const std::vector<std::string> v = {"edge_wear", "dust", "cavity_dirt", "drips"};
@@ -887,6 +962,33 @@ std::optional<ModelTexturing> parse_model_texturing(const Json& json, std::vecto
                 t.layerMasks.push_back(std::move(s));
             }
     }
+    if (auto it = json.find("fills"); it != json.end()) {
+        if (!it->is_array() || it->size() > kModelMaxFills)
+            r.err(at0 + "/fills",
+                  std::format("fills must be a list of at most {} fills, got {}", kModelMaxFills,
+                              it->is_array() ? std::to_string(it->size()) + " entries" : describe_json_value(*it)),
+                  "Example: [{\"material\": \"materials/rust.material.json\", \"mask\": {\"mask\": \"cavity\"}}].");
+        else
+            for (std::size_t i = 0; i < it->size(); ++i) {
+                const Json& w = (*it)[i];
+                const std::string at = at0 + "/fills/" + std::to_string(i);
+                if (!w.is_object()) {
+                    r.err(at,
+                          "a fill must be an object like {\"material\": \"materials/rust.material.json\"}, got " +
+                              describe_json_value(w),
+                          "Fields: " + quoted(fill_keys()) + ".");
+                    continue;
+                }
+                r.unknown_keys(w, at, fill_keys(), "a fill");
+                ModelFillSpec s;
+                s.name = "fill" + std::to_string(i + 1);
+                read_fill(r, w, at, s);
+                for (const ModelFillSpec& o : t.fills)
+                    if (o.name == s.name)
+                        r.err(at + "/name", "two fills are named \"" + s.name + "\"", "Give each a different name.");
+                t.fills.push_back(std::move(s));
+            }
+    }
     if (auto it = json.find("decals"); it != json.end()) {
         if (!it->is_array())
             r.err(at0 + "/decals",
@@ -1051,6 +1153,24 @@ Json model_texturing_json(const ModelTexturing& t) {
         }
         j["layerMasks"] = arr;
     }
+    if (!t.fills.empty()) {
+        Json arr = Json::array();
+        for (const ModelFillSpec& f : t.fills) {
+            Json o = Json::object(
+                {{"name", f.name}, {"material", f.material}, {"channels", f.channels}, {"opacity", jf(f.opacity)}});
+            if (!f.params.empty()) o["params"] = f.params;
+            if (!f.parts.empty()) o["parts"] = f.parts;
+            if (f.mask) {
+                Json m = mask_json(*f.mask);
+                m.erase("name");
+                m.erase("parts");
+                if (f.invert) m["invert"] = true;
+                o["mask"] = m;
+            }
+            arr.push_back(o);
+        }
+        j["fills"] = arr;
+    }
     if (!t.decals.empty()) {
         Json arr = Json::array();
         for (const ModelDecalSpec& d : t.decals) {
@@ -1128,7 +1248,9 @@ Json model_texturing_schema() {
          {"direction", num("array", "up: [x, y, z], the way the surfaces face. Default [0, 1, 0].")},
          {"count", bounded("integer", 1, kModelMaxDrips, "drips: how many. Default 24.")},
          {"length",
-          bounded("number", 0.001, 10000, "drips: metres of the longest. Default 35% of the model's height.")}});
+          bounded(
+              "number", 0.001, 10000,
+              "drips: metres of the longest. Default 35% of the model's height, and at least 5% of its diagonal.")}});
     Json wearProps = maskProps;
     wearProps["color"] = withDoc(
         colorProp,
@@ -1142,6 +1264,37 @@ Json model_texturing_schema() {
     Json layerProps = maskProps;
     layerProps["layer"] = num("string", "The painted layer (of model.paint, e.g. \"paint\") the mask hides and shows.");
     layerProps["invert"] = num("boolean", "true: the layer shows where the mask is not.");
+    Json fillMaskProps = maskProps;
+    fillMaskProps.erase("name");
+    fillMaskProps.erase("parts");
+    fillMaskProps["invert"] = num("boolean", "true: the fill goes where the mask is not.");
+    Json fillChannels = Json::array();
+    for (const std::string& name : model_fill_channels()) fillChannels.push_back(name);
+    Json fill = Json::object(
+        {{"type", "object"},
+         {"additionalProperties", false},
+         {"required", Json::array({"material"})},
+         {"description",
+          "A node graph material painted over the model: the graph is evaluated on the CPU for every texel (uv, "
+          "position and normal in model space, vertex colour) at every bake. Nodes that need the camera, the clock or "
+          "a sprite or post pass are refused."},
+         {"properties",
+          Json::object(
+              {{"name", num("string", "The texture's layer is \"model: fill <name>\". Default fill1, fill2...")},
+               {"material", num("string", "A project *.material.json of kind mesh with a node graph.")},
+               {"params", num("object", "Values for the material's params, over their defaults.")},
+               {"channels",
+                Json::object({{"type", "array"},
+                              {"items", Json::object({{"type", "string"}, {"enum", fillChannels}})},
+                              {"default", Json::array({"base"})},
+                              {"description",
+                               "What it paints: base (the graph's albedo), roughness, metal (metallic), emission."}})},
+               {"parts", withDoc(strs, "Only these parts; leave it out for all.")},
+               {"mask", Json::object({{"type", "object"},
+                                      {"additionalProperties", false},
+                                      {"description", "Where it goes (default: everywhere)."},
+                                      {"properties", fillMaskProps}})},
+               {"opacity", bounded("number", 0, 1, "Default 1.")}})}});
     Json wear = Json::object(
         {{"type", "object"},
          {"additionalProperties", false},
@@ -1270,8 +1423,12 @@ Json model_texturing_schema() {
                               {"maxItems", kModelMaxLayerMasks},
                               {"items", layerMask},
                               {"description", "Masks over the painted layers, recomputed at every bake."}})},
-               {"decals",
-                Json::object({{"type", "array"}, {"items", decal}, {"description", "Projected pictures."}})}})}});
+               {"decals", Json::object({{"type", "array"}, {"items", decal}, {"description", "Projected pictures."}})},
+               {"fills", Json::object({{"type", "array"},
+                                       {"maxItems", kModelMaxFills},
+                                       {"items", fill},
+                                       {"description", "Graph materials painted in this order, under the wear and the "
+                                                       "decals."}})}})}});
 }
 
 }  // namespace fa

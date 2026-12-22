@@ -375,6 +375,8 @@ Result<ModelTextureLayers> bake_model_textures(const ModelTextureInput& in) {
     std::vector<const ModelMaskSpec*> specs;
     for (const ModelWearSpec& w : S.wear) specs.push_back(&w);
     for (const ModelLayerMaskSpec& w : S.layerMasks) specs.push_back(&w);
+    for (const ModelFillSpec& f : S.fills)
+        if (f.mask) specs.push_back(&*f.mask);
     for (const ModelMaskSpec* w : specs) {
         wantAo = wantAo || w->mask == "ao" || w->mask == "cavity";
         wantThick = wantThick || w->mask == "thickness";
@@ -564,6 +566,29 @@ Result<ModelTextureLayers> bake_model_textures(const ModelTextureInput& in) {
         if (!add_stats(rep.masks, w.name, shows))
             rep.warnings.push_back(std::format("layer mask \"{}\" (mask {}) hides the whole layer \"{}\": {}.", w.name,
                                                w.mask, w.layer, remedy(w)));
+    }
+
+    // ---- fills: where each goes
+    for (const ModelFillSpec& f : S.fills) {
+        const std::string where = "texturing.fills \"" + f.name + "\"";
+        std::vector<float> covers(total, 0.0f);
+        if (f.mask) {
+            const std::vector<float> values = mask_values(*f.mask, where);
+            for (std::size_t i = 0; i < total; ++i) {
+                if (values[i] < 0) continue;
+                const float a = saturate(values[i] * f.mask->amount);
+                covers[i] = (f.invert ? 1 - a : a) * f.opacity;
+            }
+        } else {
+            check_parts(f.parts, where + " parts");
+            for (std::size_t i = 0; i < total; ++i)
+                if (tx.has(i) && needs(f.parts, mats[g.sub[std::size_t(tx.tri[i])]].part)) covers[i] = f.opacity;
+        }
+        std::vector<std::uint8_t>& bytes = out.fills.emplace_back(total, std::uint8_t(0));
+        for (std::size_t i = 0; i < total; ++i) bytes[i] = to_byte(std::isnan(covers[i]) ? 0.0f : covers[i]);
+        if (!add_stats(rep.fills, f.name, covers))
+            rep.warnings.push_back(std::format("fill \"{}\" covers nothing: {}.", f.name,
+                                               f.mask ? remedy(*f.mask) : "check `parts` and `opacity`"));
     }
 
     // ---- decals

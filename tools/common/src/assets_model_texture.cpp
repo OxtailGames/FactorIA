@@ -256,7 +256,8 @@ Json model_texture_command(const std::string& projectDir, const Json& a) {
         fail("invalid_argument",
              "model.texture: `set` must be an object such as {\"size\": 1024, \"ao\": true, \"wear\": [{\"mask\": "
              "\"edges\"}]}.",
-             "Fields: size, bleed, vertexColors, background, document, ao, maps, wear, decals, layerMasks. A null "
+             "Fields: size, bleed, vertexColors, background, document, ao, maps, wear, decals, layerMasks, fills. A "
+             "null "
              "value removes a field.");
     if (replace && !hasSet)
         fail("invalid_argument", "model.texture: `replace` needs a `set` to put in place of the section.",
@@ -291,8 +292,9 @@ Json model_texture_command(const std::string& projectDir, const Json& a) {
     std::vector<std::string> steps;
     if (!doc.texturing) {
         steps.push_back(
-            clear ? "The texturing section is gone: the layer pictures were removed with the next bake; the texture's "
-                    "image document and its paint layers stay (delete them yourself if they are not wanted)."
+            clear ? "The texturing section is gone: the bake removed the layer pictures and took its own layers and "
+                    "masks off the image documents; those documents and your paint layers stay (delete them yourself "
+                    "if they are not wanted)."
                   : "The document has no texturing section: model.texture {\"path\":\"" + edit.rel +
                         "\",\"set\":{\"ao\":true}} adds one.");
     }
@@ -711,7 +713,10 @@ void register_model_texture_commands(CommandRegistry& registry, const std::strin
             "(position), direction (up), count/length (drips)}: worn paint on convex edges, dirt in concave "
             "corners, dust on top faces, streaks running down; roughness, metal and height also go to those "
             "channels of the material), `layerMasks` (a list of {layer, mask and the same mask fields, invert}: "
-            "a mask over a layer you painted, measured again at every bake) and `decals` (see model.decal). "
+            "a mask over a layer you painted, measured again at every bake), `fills` (a list of {name, material, "
+            "params, channels, parts, mask, opacity}: a node graph material evaluated for every texel at each bake, "
+            "under the wear and the decals; channels base, roughness, metal, emission) and `decals` (see "
+            "model.decal). "
             "`maps` sets how the maps are measured (samples, distance, thicknessDistance, edgeAngle, "
             "edgeWidth) and `write` lists the maps (ao, curvature, thickness, position, normal) also kept as "
             "pictures next to the model. "
@@ -722,8 +727,9 @@ void register_model_texture_commands(CommandRegistry& registry, const std::strin
             "texture; the LOD .glbs of `gameReady` use the same picture. Open that document like any image "
             "(image.info, image.* commands) and paint on the layer \"paint\" or any layer of your own: a "
             "re-bake only rewrites the layers named \"model: ...\" and never touches yours. With `set` the "
-            "fields are merged into the section (a null removes one; `maps` merges field by field, `wear` "
-            "`layerMasks` and `decals` are replaced as lists), `replace: true` puts `set` in place of the section, "
+            "fields are merged into the section (a null removes one; `maps` merges field by field, `wear`, "
+            "`layerMasks`, `fills` and `decals` are replaced as lists), `replace: true` puts `set` in place of the "
+            "section, "
             "`clear: true` removes it. The document is checked as a whole and a mistake returns every issue "
             "with its JSON pointer and writes nothing. Then the model is baked (unless bake is false). With "
             "no `set` or `clear` it bakes only if something is out of date and reports. The result has the "
@@ -739,10 +745,11 @@ void register_model_texture_commands(CommandRegistry& registry, const std::strin
               obj({{"path",
                     prop("string", "The model document, project-relative, under assets/, ending in .model.json.")},
                    {"set",
-                    prop("object", "Fields of the texturing section to change: size, bleed, vertexColors, background, "
-                                   "document, ao, maps, wear, layerMasks, decals. A null value removes a field; maps "
-                                   "merges field by field; the lists are replaced whole (model.decal edits single "
-                                   "decals).")},
+                    prop("object",
+                         "Fields of the texturing section to change: size, bleed, vertexColors, background, "
+                         "document, ao, maps, wear, layerMasks, fills, decals. A null value removes a field; maps "
+                         "merges field by field; the lists are replaced whole (model.decal edits single "
+                         "decals).")},
                    {"replace",
                     prop_default("boolean", "Put `set` in place of the whole section instead of merging it.", false)},
                    {"clear", prop_default("boolean",

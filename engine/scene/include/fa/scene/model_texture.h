@@ -128,7 +128,8 @@ struct ModelMaskSpec {
     std::optional<std::pair<float, float>> range;  // position: metres where it is 0 and 1 (default: the model's bounds)
     Vec3 direction{0, 1, 0};                       // up: the surfaces that face this way
     int count = 24;                                // drips: how many
-    std::optional<float> length;                   // drips: metres of the longest (default 35% of the model's height)
+    std::optional<float>
+        length;  // drips: metres of the longest (default: 35% of the height, at least 5% of the diagonal)
 };
 // A generator: a mask that paints its own colour and, when they are set, roughness, metal and height.
 struct ModelWearSpec : ModelMaskSpec {
@@ -142,6 +143,21 @@ struct ModelLayerMaskSpec : ModelMaskSpec {
     bool invert = false;
 };
 inline constexpr std::size_t kModelMaxLayerMasks = 16;
+// A node graph material painted over the model, evaluated again at every bake. The engine reads the entry and measures
+// where it goes; the tools evaluate the graph (fa/tooling/material_graph_eval.h).
+struct ModelFillSpec {
+    std::string name;                           // the texture's layer is "model: fill <name>"
+    std::string material;                       // a project *.material.json with a node graph
+    Json params = Json::object();               // over the defaults of the material's params
+    std::vector<std::string> channels{"base"};  // of model_fill_channels()
+    std::vector<std::string> parts;             // only these parts (empty: all)
+    std::optional<ModelMaskSpec> mask;          // where (none: everywhere)
+    bool invert = false;                        // where the mask is not
+    float opacity = 1;
+};
+inline constexpr std::size_t kModelMaxFills = 8;
+inline constexpr std::size_t kModelMaxFillName = 48;
+const std::vector<std::string>& model_fill_channels();  // "base", "roughness", "metal", "emission"
 inline constexpr int kModelMaxDrips = 128;
 const std::vector<std::string>& model_wear_presets();  // "edge_wear", "dust", "cavity_dirt", "drips"
 struct ModelDecalSpec {
@@ -180,6 +196,7 @@ struct ModelTexturing {
     std::vector<ModelWearSpec> wear;
     std::vector<ModelDecalSpec> decals;
     std::vector<ModelLayerMaskSpec> layerMasks;
+    std::vector<ModelFillSpec> fills;  // under the wear, in this order
 };
 
 // Reads the `texturing` section. `materials` are the document's material names (for the references inside). Problems go to `issues` with
@@ -228,6 +245,7 @@ struct ModelTextureReport {
     std::vector<ModelMapStats> maps;   // ao, curvature, thickness when computed
     std::vector<ModelMapStats> wear;   // one per wear entry
     std::vector<ModelMapStats> masks;  // one per layer mask
+    std::vector<ModelMapStats> fills;  // one per fill: where it goes, before the graph's alpha
     struct DecalInfo {
         std::string name;
         std::size_t texels = 0;     // painted
@@ -256,6 +274,8 @@ struct ModelTextureLayers {
     // What the wear entries paint on the other channels, grey with the strength in alpha; empty when no entry drives it.
     Image wearRoughness, wearMetal, wearHeight;
     std::vector<Image> layerMasks;  // one per settings.layerMasks, grey: white shows the layer
+    // One per settings.fills, a byte per texel: how much the fill covers (mask and opacity).
+    std::vector<std::vector<std::uint8_t>> fills;
     bool hasDecals = false, hasWear = false;
     ModelTextureReport report;
     std::vector<std::string> inputs;  // project images read
