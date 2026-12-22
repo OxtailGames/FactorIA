@@ -198,7 +198,7 @@ struct DeviceLink::Impl {
 
     void apply(Engine& engine, const Json& m) {
         Engine::Impl& I = engine.runtime_impl();
-        std::vector<std::string> scripts, tables, scenes;
+        std::vector<std::string> scripts, tables;
         bool locales = false;
         Json notes = Json::array();
         int files = 0;

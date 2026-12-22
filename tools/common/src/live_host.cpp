@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <deque>
+#include <exception>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -222,6 +223,7 @@ struct LiveHost::Impl {
             if (kind == live::FileKind::Ignored) continue;
             if (live::is_sent(kind) && ++carried > live::kMaxFiles) {
                 problem("more than 10000 scripts and data files: the rest are not sent");
+                present.insert(path);  // one that was carried before is not gone
                 continue;
             }
             const stdfs::path full = fs::os_path(dir / relative);
@@ -262,6 +264,16 @@ struct LiveHost::Impl {
             if (live::is_sent(it->second.kind)) deleted.insert(it->first);
             ++generation;
             it = files.erase(it);
+        }
+    }
+
+    // The watcher's thread must not end the process: listing throws on a name the system's code page cannot write.
+    void scan_guarded(bool first) {
+        try {
+            scan(first);
+        } catch (const std::exception&) {
+            problem(
+                "the project's files could not be listed: look for a file name the system cannot write and rename it");
         }
     }
 
@@ -677,7 +689,7 @@ struct LiveHost::Impl {
 
     void run() {
         std::vector<char> buffer(64u << 10);
-        scan(true);
+        scan_guarded(true);
         auto scanned = Clock::now();
         while (!stopping) {
             bool busy = false;
@@ -701,7 +713,7 @@ struct LiveHost::Impl {
                 }
             }
             if (now - scanned >= std::chrono::milliseconds(options.scanMs)) {
-                scan(false);
+                scan_guarded(false);
                 scanned = Clock::now();
             }
             for (auto& c : connections)

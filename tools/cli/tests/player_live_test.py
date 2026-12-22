@@ -140,10 +140,9 @@ def shipped_players(tmp, game, env):
     found = marker_files(os.path.join(tmp, "release"))
     check(not found, "a --release export holds nothing of the live link", "\n".join(found))
 
-    # A development player next to a release pack runs it and links to nothing. (The export signs it and writes the
-    # game's keys into it: the one file of the export that is a program's size.)
-    exported = [os.path.join(d, n) for d, _, names in os.walk(os.path.join(tmp, "release-dev"))
-                for n in names if os.path.getsize(os.path.join(d, n)) > 4 * 1024 * 1024]
+    # A development player next to a release pack runs it and links to nothing. (The export names, signs and writes
+    # the game's keys into it: it is the one file of the export that holds the protocol's marker.)
+    exported = marker_files(os.path.join(tmp, "release-dev"))
     if check(len(exported) == 1, "the exported player is found", "\n".join(exported)):
         code, out = run([exported[0], "--headless", "--frames", "5"], env)
         check(code == 0 and "no live link: this is a release build" in out,

@@ -40,7 +40,7 @@ Call `project.live {"stop": true}` to stop the server.
 
 | You change | In the running game |
 |---|---|
-| A script (`.js`, `.mjs`), or a `.json`, `.txt` or `.csv` data file | The behaviours that use it are made again: entities and components stay, a behaviour's own fields start over and `onStart` runs again |
+| A script (`.js`, `.mjs`), or a `.json`, `.txt` or `.csv` data file | The behaviours that come from it or import it are made again: entities and components stay, a behaviour's own fields start over and `onStart` runs again |
 | The scene that is running | A patch (below), or the scene is loaded again |
 | Another scene | Used the next time the game loads it |
 | A table (`.table.json`) or a locale (`locales/`) | Reloaded, as `factoria run` does |
