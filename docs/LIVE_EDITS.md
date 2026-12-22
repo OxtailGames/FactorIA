@@ -34,7 +34,16 @@ The player can run its own copy of the game, on this computer or another: what i
 it connects. What arrives is kept in memory, in front of the game's files; nothing is written to the player's disk, so a
 player that is started again receives the differences again.
 
-Call `project.live {"stop": true}` to stop the server.
+The development player copies the scripts, scenes, prefabs, tables, locales and data files of its game into memory
+before it loads the game, and plays that copy. So when it runs in the same folder as the server, a file you change
+reaches it through the link only, also one changed before the link was up. The copy costs one more read of those files
+at start and their size in memory, up to 10000 files and 256 MB; assets are not copied.
+
+The player drops a link on which it has heard nothing for 60 seconds (the server sends a ping every 10) and dials again,
+so a computer that went to sleep or left the network is noticed. A long load in the game does not count as silence.
+
+Calling `project.live` again keeps the server as it is, unless `lan` or `port` asks for something else: then it restarts
+and the players connect again. `project.live {"stop": true}` stops it.
 
 ## What arrives
 
@@ -50,7 +59,11 @@ Call `project.live {"stop": true}` to stop the server.
 
 Files under `tools/`, `tests/`, `build/`, `types/` and `node_modules/`, `*.test.js`, `*.d.ts` and names that start with
 a dot are never sent. A scene that does not load is not sent either: the game keeps the last one that did, and
-`problems` says why.
+`problems` says why. It is tried again after any other change (the prefab it lacked, for example), and its line leaves
+`problems` when it loads.
+
+The server only knows of the deletions it has seen: a file deleted before it started stays in a player that runs its own
+copy.
 
 ### Scene patches
 
@@ -62,8 +75,12 @@ it is.
 Give entities an `id`: that is how the two sides name the same entity. When a patch cannot say the change, the scene is
 loaded again (what the game had changed is lost) and `lastResult.reason` says why. That happens when:
 
-- an entity without an `id` is added (one that hangs under another added entity can be patched), or entities without one
-  are added, removed or moved;
+- an entity without an `id` is added (one that a prefab names under an added instance can be patched), or entities
+  without one are no longer where they were;
+- an entity is added or removed **before** one without an `id`: those are numbered in the order the file is read, so its
+  number changes and it cannot be told apart (give it an `id`);
+- the order of the top-level entities changes, or one is added anywhere but at the end: a running game keeps the order it
+  created them in, which is the order it draws them in;
 - two entities declare the same `id`;
 - an entity changes the prefab it is an instance of, or stops being one;
 - a component field is removed from the file (the patch has no value to write);
@@ -74,7 +91,9 @@ loaded again (what the game had changed is lost) and `lastResult.reason` says wh
 
 `devices.list` returns the players that are connected: `name`, `platform`, `scene`, `state` (`upToDate` or `sending`),
 `lastResult` (how many files were applied, whether the scene was `patched` or `reloaded` and why, the entities spawned,
-changed and destroyed, and notes) and `scriptErrors` with file and line.
+changed and destroyed, and notes) and `scriptErrors` with file and line. Each error has the `seq` of the last batch the
+game had applied when it happened (compare it with `lastResult.seq`), and the errors of a file are dropped when a new
+version of it is applied.
 
 A script error on the player does not stop the game: fix the file and save. The player's log and errors also arrive in
 the log of the process that serves, with the category `device`.
