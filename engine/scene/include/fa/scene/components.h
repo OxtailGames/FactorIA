@@ -1947,6 +1947,33 @@ struct Animator {
     AnimatorRuntime rt;
 };
 
+// What a GeometryCache does at the end of its range.
+enum class GeometryCacheLoop : std::int32_t { Once, Loop, PingPong };
+
+// Plays a deforming mesh animation imported as a geometry cache (.fageo, docs/assets/ASSETS_GEOMETRY_CACHE.md). The clock runs
+// in the fixed step (update_geometry_caches, geo_cache_player.h); the renderer streams and draws the frame of `time`.
+struct GeometryCache {
+    std::string cache;     // .fageo path
+    std::string track;     // "" = every track of the cache
+    std::string material;  // material of every slot `materials` does not name
+    Json materials = Json::object();  // slot name of the cache -> *.material.json
+    std::string texture;
+    std::string normalMap;
+    Color color{1, 1, 1, 1};
+    float metallic = 0.0f;
+    float roughness = 0.6f;
+    float time = 0.0f;  // seconds from the first frame of the cache
+    float speed = 1.0f;
+    bool playing = true;
+    GeometryCacheLoop loop = GeometryCacheLoop::Loop;
+    bool backwards = false;  // runtime: a ping-pong is on its returning half
+    float startTime = 0.0f;
+    float endTime = 0.0f;  // 0 = the last frame
+    bool interpolate = true;
+    bool castShadows = true;
+    bool receiveShadows = true;
+};
+
 // The weights of the morph targets (blend shapes) of the model on this entity (M108). `names` (a JSON array of strings) are targets of the model by name, empty
 // = the model's own order (the engine never fills it); `weights[i]` belongs to `names[i]`. The Animator writes it when a clip has weight tracks; a script or a game may set it.
 struct MorphWeights {

@@ -1,4 +1,5 @@
 #include "fa/scene/serialize.h"
+#include "fa/scene/geo_cache_player.h"
 #include "fa/scene/terrain.h"
 
 #include <algorithm>
@@ -787,6 +788,8 @@ Entity Loader::load_entity(const Json& jIn, Entity parent, const std::string& pt
             world_problems("StreamedWorld", streamed_world_problems(*sw));
         if (const Terrain3D* tr = world_.get<Terrain3D>(e)) world_problems("Terrain", terrain_problems(*tr));
         if (const Foliage* fo = world_.get<Foliage>(e)) world_problems("Foliage", foliage_problems(*fo));
+        if (const GeometryCache* gc = world_.get<GeometryCache>(e))
+            world_problems("GeometryCache", geometry_cache_problems(*gc));
         if (const Spline* sp = world_.get<Spline>(e)) world_problems("Spline", spline_problems(*sp));
         // A SplineMesh and a SplineJunction are Mesh3D components: the small player has none to check (and not their checks).
         if (feature_on(player_features(), Feature::Mesh3D)) {

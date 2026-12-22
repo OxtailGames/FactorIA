@@ -871,10 +871,11 @@ void Engine::Impl::poll_hot_reload(bool force) {
             continue;
         }
         if (has_ext(p, {".glb", ".gltf"})) forget_mesh_surface(p);  // the triangles rays are cast against
+        if (has_ext(p, {".fageo"})) geoCaches.forget(p);
         const bool songAsset = ends_with(p, ".song.json");
         const bool renderAsset = ends_with(p, ".material.json") || ends_with(p, ".lightmap.json") ||
                                  has_ext(p, {".glsl", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".ttf", ".otf", ".obj",
-                                             ".gltf", ".glb", ".cube", ".hdr", ".exr", ".ies"});
+                                             ".gltf", ".glb", ".cube", ".hdr", ".exr", ".ies", ".fageo"});
         if (ends_with(
                 p,
                 ".table.json")) {  // data tables are read through the commands, so the editor's assets-only mode keeps them too
@@ -1040,6 +1041,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
                                                               graphicsLimits.animationBakedDistance, design_size()});
             update_animators(world,
                              float(fixedDt * scale));  // skeletal animation + its events, before they are dispatched
+            if (feature_on(player_features(), Feature::Mesh3D))
+                update_geometry_caches(world, geoCaches, float(fixedDt * scale));
             // The motion matchers pick the frame of their database and pose their Animators (and hand their movement to Animator.rootDelta)
             // on top of what update_animators wrote; the root motion below then moves the entities by it.
             if (feature_on(player_features(), Feature::Mesh3D)) update_motion_matchers(world, float(fixedDt * scale));
@@ -2152,6 +2155,7 @@ void Engine::reload_assets(const std::vector<std::string>& paths) {
         const std::string p = fs::normalize(path);
         if (p.empty()) continue;
         if (has_ext(p, {".glb", ".gltf"})) forget_mesh_surface(p);
+        if (has_ext(p, {".fageo"})) I.geoCaches.forget(p);
         if (I.renderer) I.renderer->reload_asset(p);
         // (read now: the poll must not read it a second time)
         if (I.watchSeeded && fs::exists(p)) I.watched[p] = fs::modified_time(p);
