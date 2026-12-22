@@ -661,7 +661,8 @@ public:
             for (int v : tris[n]) of_[std::size_t(v)].push_back(int(n));
     }
 
-    // Returns how many triangles are still thinner than a model check accepts (half the area asked for here).
+    // Returns how many triangles are still thinner than a model check accepts (half the area asked for here), on the faces or on the
+    // wall below a short border edge.
     std::size_t run() {
         std::vector<int> todo;
         for (int n = int(tris.size()) - 1; n >= 0; --n)
@@ -675,9 +676,11 @@ public:
             // a step aside that does not mend everything around the point comes last: repeating it would creep forever
             if (!nudge(n, todo, area_) && !open_up(n, todo) && !collapse(n, todo)) nudge(n, todo, 0);
         }
-        std::erase_if(tris, [](const std::array<int, 3>& t) { return t[0] < 0; });
-        return std::size_t(
-            std::count_if(tris.begin(), tris.end(), [&](const std::array<int, 3>& t) { return thin(t, 0.5 * area_); }));
+        std::size_t slivers = 0;
+        for (std::size_t n = 0; n < tris.size(); ++n)
+            if (tris[n][0] >= 0 && (thin(tris[n], 0.5 * area_) || short_border(int(n), 0.5 * wall_))) ++slivers;
+        std::erase_if(tris, [](const std::array<int, 3>& t) { return t[0] < 0; });  // the lists of `of_` end here
+        return slivers;
     }
 
 private:
@@ -721,13 +724,15 @@ private:
         return false;
     }
 
-    bool bad(int n) const {
+    // Whether the triangle has a border edge shorter than `wanted`: the wall below it would be a sliver.
+    bool short_border(int n, double wanted) const {
         const auto& t = tris[std::size_t(n)];
-        if (thin(t, area_)) return true;
-        for (int i = 0; i < 3 && wall_ > 0; ++i)
-            if (length_of(t[i], t[(i + 1) % 3]) < wall_ && other(t[i], t[(i + 1) % 3], n) < 0) return true;
+        for (int i = 0; i < 3 && wanted > 0; ++i)
+            if (length_of(t[i], t[(i + 1) % 3]) < wanted && other(t[i], t[(i + 1) % 3], n) < 0) return true;
         return false;
     }
+
+    bool bad(int n) const { return thin(tris[std::size_t(n)], area_) || short_border(n, wall_); }
 
     // Takes the sliver's longest edge away: flips it, or when that is not allowed (it would join two border points) or does not
     // help, puts a point inside the triangle on the other side and joins it to the four corners.
@@ -1245,7 +1250,7 @@ private:
         const double area = 2e-7 * size * size;
         const double wall = welded ? 0.0 : area / (edge[0] - edge[1]);
         // the height of a face (0 = front, 1 = back) at distance `d` from the border, when the profile is `width` wide
-        const auto height = [&](int s, double d, double width) {
+        const auto face_height = [&](int s, double d, double width) {
             const double t = width > 0 ? std::min(1.0, d / width) : 1.0;
             return sign[s] * std::max(least[s], depth[s] * profile_height(*side[s], t));
         };
@@ -1260,7 +1265,7 @@ private:
             if (border) return {edge[0] / unit_, edge[1] / unit_};
             if (guess <= 0) guess = inner_radius(tree, distances({}));
             const double d = tree.distance(world(p));
-            return {height(0, d, guess) / unit_, height(1, d, guess) / unit_};
+            return {face_height(0, d, guess) / unit_, face_height(1, d, guess) / unit_};
         };
         slivers_ =
             SliverCleanup(tris, cdt_.pts, area / (unit_ * unit_), wall / unit_, 4e-3 * longest_ / unit_, prism(), lift)
@@ -1289,7 +1294,7 @@ private:
                 z[0][v] = edge[0], z[1][v] = edge[1];
                 continue;
             }
-            for (int s = 0; s < 2; ++s) z[s][v] = height(s, d[v], width);
+            for (int s = 0; s < 2; ++s) z[s][v] = face_height(s, d[v], width);
         }
 
         ModelMesh mesh;

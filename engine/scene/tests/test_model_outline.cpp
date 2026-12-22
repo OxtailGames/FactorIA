@@ -52,9 +52,11 @@ void check_solid(const ModelOutlineOp& op) {
     const std::vector<ModelIssue> problems = model_outline_problems(op);
     REQUIRE_MESSAGE(problems.empty(),
                     (problems.empty() ? std::string() : problems[0].pointer + " " + problems[0].message));
-    const ModelMesh m = model_outline_mesh(op);
+    std::size_t slivers = 1;
+    const ModelMesh m = model_outline_mesh(op, &slivers);
     CHECK(m.triangle_count() > 0);
     if (m.triangle_count() == 0) return;
+    CHECK(slivers == 0);
     CHECK(m.normals.size() == m.vertex_count());
     CHECK(m.uvs.size() == m.vertex_count());
     CHECK(m.triParts.size() == m.triangle_count());
