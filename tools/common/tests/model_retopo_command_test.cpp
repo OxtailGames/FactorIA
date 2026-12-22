@@ -240,6 +240,17 @@ TEST_CASE("model.retopo: without a colour map a cut-out material turns opaque, a
     args["overwrite"] = true;
     p.ok("model.retopo", args);
     CHECK(parsed(p, "assets/models/leaf_retopo.model.json")["materials"]["leaf"]["alphaMode"] == "clip");
+
+    // tinted glass is see-through by its own colour, not only by its picture
+    write_all(p.file("assets/models/glass.model.json"),
+              R"({"format":"factoria.model/1",
+                  "materials":{"glass":{"texture":"assets/tex/leaf.png","blend":true,"color":[1,1,1,0.4]}},
+                  "nodes":[{"op":"sphere","radius":0.5,"segments":48,"material":"glass"}]})");
+    args["path"] = "assets/models/glass.model.json";
+    args["bake"]["color"] = false;
+    const Json glass = p.ok("model.retopo", args);
+    CHECK(glass["report"]["warnings"].dump().find("is opaque") == std::string::npos);
+    CHECK(parsed(p, "assets/models/glass_retopo.model.json")["materials"]["glass"]["blend"] == true);
 }
 
 TEST_CASE("model.retopo: the default name keeps the dots, and a source outside assets/ asks for `out`") {

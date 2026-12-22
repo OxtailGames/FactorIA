@@ -721,6 +721,17 @@ TEST_CASE("retopo: a crease with slivers beside it or on it stays a line") {
     CHECK(ridge.report.hardEdgeKept == doctest::Approx(1.0));
 }
 
+TEST_CASE("retopo: the long thin walls of a low step stay between hard edges") {
+    // a plate of 1 x 1 with a step of 2 cm across the middle: a face of the result is ten times higher than the step
+    Shape s;
+    s.grid({-0.5f, 0, -0.5f}, {0, 0, 1}, {0.5f, 0, 0}, 1, 1);
+    s.grid({0, 0, -0.5f}, {0, 0, 1}, {0, 0.02f, 0}, 1, 1);
+    s.grid({0, 0.02f, -0.5f}, {0, 0, 1}, {0.5f, 0, 0}, 1, 1);
+    const RetopoResult r = run(s.done(), faces_of(25));
+    MESSAGE("hard " << r.report.hardEdgeLength << ", faces " << r.report.faces);
+    CHECK(r.report.hardEdgeLength == doctest::Approx(2.0).epsilon(0.01));
+}
+
 TEST_CASE("retopo: bad input is refused with the option at fault") {
     const MeshData input = box();
     auto starts = [&](const RetopoOptions& o, const char* pointer) {

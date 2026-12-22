@@ -592,15 +592,21 @@ private:
 
     // x, y and the triangles reached from them through triangles within the radius of `mid`, nearest first.
     void collect(const P& mid, std::uint32_t x, std::uint32_t y) {
+        gather(mid, x, y);
+        std::sort(near_.begin(), near_.end());
+    }
+
+    void gather(const P& mid, std::uint32_t x, std::uint32_t y) {
         ++stamp_;
         near_.assign({{0, x}, {0, y}});
         seen_[x] = seen_[y] = stamp_;
         std::size_t looked = 0;
-        for (std::size_t i = 0; i < near_.size() && near_.size() < kAngleTriangles; ++i)
+        for (std::size_t i = 0; i < near_.size(); ++i)
             for (std::uint32_t v : m_.t[near_[i].tri].v)
                 for (std::uint32_t t : m_.vt[v]) {
-                    if (seen_[t] == stamp_ || near_.size() >= kAngleTriangles || ++looked > 8 * kAngleTriangles)
-                        continue;
+                    if (seen_[t] == stamp_) continue;
+                    // over a limit: stop, not go on through the rest of a fan of thousands for every edge of its rim
+                    if (near_.size() >= kAngleTriangles || ++looked > 8 * kAngleTriangles) return;
                     seen_[t] = stamp_;
                     const Tri& s = m_.t[t];
                     const P &p = m_.p[s.v[0]], &q = m_.p[s.v[1]], &r = m_.p[s.v[2]];
@@ -608,7 +614,6 @@ private:
                     const double d = norm_sq(p * w[0] + q * w[1] + r * w[2] - mid);
                     if (d <= radius_ * radius_) near_.push_back({d, t});
                 }
-        std::sort(near_.begin(), near_.end());
     }
 
     const DMesh& m_;
@@ -765,9 +770,13 @@ DMesh make_dmesh(const Soup& s, double cosKeep, int seamAxis, double at, double 
     std::vector<std::vector<std::uint32_t>> lines(s.p.size());  // constraint neighbours
     const double radius = kAngleRadius * h, fair = kFairTriangle * h;
     EdgeAngle angle(m, radius);
-    // The normal of a sliver, or of a triangle much smaller than a face of the result, may be noise: the angle beside one
-    // is measured over the surface round the edge. A well-shaped triangle of a fair size speaks for itself.
-    auto doubtful = [&](std::uint32_t tri) { return is_sliver(m, tri) || longest_side_sq(m, tri) < fair * fair; };
+    // The normal of a triangle much smaller than a face of the result, or of a sliver smaller than one, may be noise: the
+    // angle beside one is measured over the surface round the edge. A well-shaped triangle of a fair size speaks for
+    // itself, and so does a sliver longer than a face: it is the wall of a low step or a groove, not noise.
+    auto doubtful = [&](std::uint32_t tri) {
+        const double longest = longest_side_sq(m, tri);
+        return longest < fair * fair || (longest < h * h && is_sliver(m, tri));
+    };
     for (std::size_t i = 0; i < uses.size();) {
         std::size_t j = i + 1;
         while (j < uses.size() && uses[j].key == uses[i].key) ++j;

@@ -481,9 +481,10 @@ MeshMaterial new_material(const MeshMaterial& from, const std::map<std::string, 
     const bool hadMetalRough = !m.metalRoughTexture.empty();
     clear_mesh_textures(m);
     if (!colorBaked && !from.texture.empty()) {
-        // the alpha that cut or faded it was in the picture that goes: opaque, not a card or a pane of one plain colour
+        // the alpha that cut or faded it was in the picture that goes: opaque, not a card or a pane of one plain colour.
+        // Tinted glass is see-through by its own colour too, and stays so.
         m.clip = false;
-        m.blend = false;
+        m.blend = from.blend && from.color.a < 1;
     }
     if (hadMetalRough) {
         m.metallic.reset();
@@ -685,7 +686,8 @@ Json model_retopo_command(const std::string& projectDir, const Json& a) {
         MeshSubmesh& sm = mesh.submeshes[s];
         const float emissiveScale = baked ? baked->report.emissiveScale : 1.0f;
         const bool colorBaked = args.bake && args.color;
-        if (!colorBaked && !sm.material.texture.empty() && (sm.material.clip || sm.material.blend))
+        if (!colorBaked && !sm.material.texture.empty() &&
+            (sm.material.clip || (sm.material.blend && sm.material.color.a >= 1)))
             warnings.push_back("the material '" + sm.material.name +
                                "' was cut out or see-through by the alpha of its colour picture, which is left out "
                                "without a colour map: the new material is opaque. Bake with `color` on to keep it.");
