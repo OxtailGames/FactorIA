@@ -14080,6 +14080,26 @@ Moves the weights of each vertex towards the average of the vertices that share 
 | `iterations` | integer | no | Passes, 1 to 50 (default 1). |
 | `strength` | number | no | How far each pass moves a vertex to its neighbours' average, 0 to 1 (default 0.5). |
 
+## scene
+
+### `softbody.outline_from_sprite` (modifies state)
+
+Not released yet (on main after 0.74.0).
+
+Trace a SoftBody2D outline around the opaque pixels of the entity's Sprite.
+
+Capabilities: read, state
+
+Writes SoftBody2D.points (shape polygon) from the alpha of what the Sprite shows (its region or animator frame, with flipX / flipY, size and pivot), adding a SoftBody2D (preset jelly) when the entity has none. The outline covers every pixel with alpha >= `alpha`, holes filled, with `points` points spread along it. The entity moves to the centre of the outline and Sprite.pivot and the children are moved back, so nothing moves on screen; dents are cleared. An empty picture or one in several separate parts is an error. Result: {entity, points, centre: [x, y] (where the new origin was in the old local space), added?}. Example: softbody.outline_from_sprite {"entity":"blob","points":20}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The Sprite entity (id or name). |
+| `points` | integer | no | Points of the outline. Default 24. |
+| `alpha` | integer | no | A pixel belongs to the body when its alpha (0..255) is at least this. Default 128. |
+
+## assets
+
 ### `spline.bake_mesh` (modifies state)
 
 Since 0.65.0.

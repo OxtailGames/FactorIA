@@ -11,6 +11,13 @@ Older versions, one file per minor version with its patch releases: [0.73](chang
   tilemaps and one-way platforms, piles up with other soft bodies and can keep dents. Raycasts, shape casts, overlaps,
   `isGrounded`, collision and trigger events, impulses, forces, velocities and knockback work with it, and it is
   deterministic (docs/SOFT_BODIES_2D.md).
+- Soft bodies 2D are drawn: a `Sprite` on a `SoftBody2D` entity bends with the body without a `SpriteSkin`, and a
+  `Shape2D` fills (or borders) its outline; bounds, normal maps, 2D shadows and interpolation on fast displays follow it
+  (docs/SOFT_BODIES_2D.md).
+- New command `softbody.outline_from_sprite`: takes the outline of a soft body from its sprite's alpha, keeping the
+  picture where it is.
+- Editor: **Create soft body** (jelly, slime, balloon, tyre) in the Hierarchy menu, a soft body tool to move, add and
+  remove outline points, outlines under **Show colliders**, and picking inside the outline.
 - The MCP server's `instructions` are under 2,000 characters, with the most important rules first, so clients that cut
   long instructions no longer lose them; the rest is in `factoria docs ai-guide`.
 - Written files are flushed to disk before they take the target's name, so a power cut right after a save does not leave

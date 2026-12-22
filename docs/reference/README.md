@@ -852,6 +852,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`skin.auto_weights`](commands/scene.md#skinauto_weights-modifies-state): Write the skin's automatic weights out as explicit ones, to paint over with skin.set_weights. _Since 0.7.0._
 - [`skin.bind`](commands/scene.md#skinbind-modifies-state): Skin a Sprite to bones: add the SpriteSkin, name its bones and bind it at the pose they have now. _Since 0.7.0._
 - [`skin.set_weights`](commands/scene.md#skinset_weights-modifies-state): Paint the bone weights of chosen vertices: set, add or smooth. _Since 0.7.0._
+- [`softbody.outline_from_sprite`](commands/scene.md#softbodyoutline_from_sprite-modifies-state): Trace a SoftBody2D outline around the opaque pixels of the entity's Sprite. _Not released yet._
 - [`spline.connect`](commands/scene.md#splineconnect-modifies-state): Join the ends of 2 to 6 splines at one point and add the junction that fills the gap. _Since 0.65.0._
 - [`spline.info`](commands/scene.md#splineinfo): The length, shape and bounds of the Spline on an entity. _Since 0.65.0._
 - [`spline.nearest`](commands/scene.md#splinenearest): The point of a Spline nearest to a point. _Since 0.65.0._
