@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -15,6 +16,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/runtime/engine.h"
+#include "fa/scene/bounds.h"
 #include "fa/scene/components.h"
 #include "fa/scene/soft_body2d.h"
 #include "fa/scene/world.h"
@@ -45,6 +47,7 @@ struct Project {
         picture("none", [](int, int) { return false; });
         // A square with its corners cut 14 pixels along each side.
         picture("notched", [](int x, int y) { return std::min(x, 63 - x) + std::min(y, 63 - y) >= 14; });
+        picture("diamond", [](int x, int y) { return std::abs(x + 0.5 - 32) + std::abs(y + 0.5 - 32) <= 32; });
         picture("ring", [](int x, int y) {
             const double d = std::hypot(x + 0.5 - 32, y + 0.5 - 32);
             return (d <= 30 && d >= 20) || d <= 5;  // a dot inside the hole is part of the ring's body
@@ -212,6 +215,42 @@ TEST_CASE("softbody.outline_from_sprite: a 9-slice is traced as it is drawn") {
     CHECK(flipped.x > -66);
     CHECK(flipped.x < -40);
     CHECK(flipped.y > 80);
+}
+
+TEST_CASE("softbody.outline_from_sprite: an edge bends where it crosses a 9-slice border") {
+    Project p;
+    World& w = p.e.world();
+    const Entity e = p.sprite("diamond", Json{{"size", {200, 100}}, {"slice", {16, 16, 16, 16}}});
+    for (const int points : {8, 24}) {
+        CAPTURE(points);
+        const CommandResult r = p.trace(e, Json{{"points", points}});
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        CHECK(r.result.value("points", 0) == points);
+        const Vec3 at = w.get<Transform>(e)->position;
+        // Texel (16, 16) is on the diamond's edge and is drawn 16 units from both sides: (-84, 34). The straight edge between
+        // the corners passes at y = 8 there.
+        const std::vector<Vec2> outline = outline_of(*w.get<SoftBody2D>(e));
+        for (const Vec2 q : {Vec2{-80, 28}, Vec2{80, 28}, Vec2{80, -28}, Vec2{-80, -28}})
+            CHECK(inside(outline, {q.x - at.x, q.y - at.y}));
+        CHECK_FALSE(inside(outline, {-92 - at.x, 42 - at.y}));
+    }
+}
+
+TEST_CASE("softbody.outline_from_sprite: the bounds of a deformed 9-slice are those of what is drawn") {
+    Project p;
+    World& w = p.e.world();
+    // The disc leaves 20 texels empty on its left: 20 units through the border, not the 62 of a stretched picture.
+    const Entity e =
+        p.sprite("disc", Json{{"size", {200, 100}}, {"slice", {20, 16, 16, 16}}, {"region", {0, 0, 64, 64}}});
+    REQUIRE(p.trace(e).ok);
+    SoftBody2D& body = *w.get<SoftBody2D>(e);
+    std::vector<float> dents(body.points.size(), 0.0f);
+    dents[0] = 0.01f;
+    body.dents.assign(dents.data(), dents.size());
+    const std::optional<Rect> box = entity_world_rect(w, e);
+    REQUIRE(box);
+    CHECK(box->x == doctest::Approx(-100.0f).epsilon(0.01));
+    CHECK(box->w == doctest::Approx(200.0f).epsilon(0.01));
 }
 
 TEST_CASE("softbody.outline_from_sprite: pictures with no single outline teach and change nothing") {

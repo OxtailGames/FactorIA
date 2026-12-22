@@ -122,6 +122,48 @@ std::vector<Vec2> spread_points(const std::vector<Vec2>& loop, int count) {
     return out;
 }
 
+// `loop` (fractions of the picture) as a 9-slice draws it: `local` maps a point. An edge bends where it crosses a border of
+// the slice, so it gets a point there; when they do not all fit in `count`, those that bend it most stay.
+template <class Map>
+std::vector<Vec2> slice_loop(const std::vector<Vec2>& loop, const NineSliceMap& nine, int count, const Map& local) {
+    struct Point {
+        Vec2 at;
+        float bend;  // distance to the straight edge; negative: a point of the loop itself
+    };
+    std::vector<Point> out;
+    std::vector<float> bends;
+    for (std::size_t i = 0; i < loop.size(); ++i) {
+        const Vec2 a = loop[i], b = loop[(i + 1) % loop.size()], from = local(a), side = local(b) - from;
+        out.push_back({from, -1.0f});
+        std::vector<float> cuts;
+        for (int k = 1; k <= 2; ++k) {
+            const float x = nine.x.uv[k], y = nine.y.uv[k];
+            if ((a.x < x) != (b.x < x)) cuts.push_back((x - a.x) / (b.x - a.x));
+            if ((a.y < y) != (b.y < y)) cuts.push_back((y - a.y) / (b.y - a.y));
+        }
+        std::sort(cuts.begin(), cuts.end());
+        for (std::size_t k = 0; k < cuts.size(); ++k) {
+            if (k > 0 && cuts[k] - cuts[k - 1] < 1e-4f) continue;
+            const Vec2 at = local(a + (b - a) * cuts[k]);
+            const float len = length(side), bend = len > 0 ? std::abs(cross(side, at - from)) / len : length(at - from);
+            if (bend < 0.01f) continue;
+            out.push_back({at, bend});
+            bends.push_back(bend);
+        }
+    }
+    const std::size_t room = std::size_t(std::max(0, count - int(loop.size())));
+    std::sort(bends.begin(), bends.end(), std::greater<>());
+    const float least = bends.size() > room ? (room > 0 ? bends[room - 1] : 1e30f) : 0.0f;
+    std::size_t left = room;
+    std::vector<Vec2> points;
+    for (const Point& p : out) {
+        if (p.bend >= 0 && (p.bend < least || left == 0)) continue;
+        if (p.bend >= 0) --left;
+        points.push_back(p.at);
+    }
+    return points;
+}
+
 Json outline_from_sprite(Engine::Impl& I, const Json& args) {
     World& w = I.world;
     const Entity e = need_entity(w, args, "entity");
@@ -216,15 +258,18 @@ Json outline_from_sprite(Engine::Impl& I, const Json& args) {
     // Points are spaced along the outline as it is drawn: after the 9-slice stretched it.
     if (!sliced) loop = spread_points(loop, points);
     for (Vec2& p : loop) {
-        float fx = (p.x - r.x) / r.w, fy = (p.y - r.y) / r.h;
-        if (sprite->flipX) fx = 1.0f - fx;
-        if (sprite->flipY) fy = 1.0f - fy;
-        if (sliced) {
-            fx = nine_slice_at(nine.x, fx);
-            fy = nine_slice_at(nine.y, fy);
-        }
-        p = {(fx - pivot.x) * size.x, (1.0f - fy - pivot.y) * size.y};
+        p = {(p.x - r.x) / r.w, (p.y - r.y) / r.h};
+        if (sprite->flipX) p.x = 1.0f - p.x;
+        if (sprite->flipY) p.y = 1.0f - p.y;
     }
+    auto local = [&](Vec2 p) {
+        if (sliced) p = {nine_slice_at(nine.x, p.x), nine_slice_at(nine.y, p.y)};
+        return Vec2{(p.x - pivot.x) * size.x, (1.0f - p.y - pivot.y) * size.y};
+    };
+    if (sliced)
+        loop = slice_loop(loop, nine, points, local);
+    else
+        for (Vec2& p : loop) p = local(p);
     if (sliced) loop = spread_points(loop, points);
     Vec2 mean{};
     for (const Vec2& p : loop) mean += p;

@@ -150,19 +150,19 @@ std::vector<VisualFootprint> visual_footprints(const World& W, Entity e, const V
         if (animator) plan = sprite_animator_plan(*animator, s->texture);
         const Vec2 pivot = animator ? sprite_effective_pivot(*s, *animator, plan) : s->pivot;
         Vec2 size = s->size;
-        if (size.x <= 0 || size.y <= 0) {  // 0 = the region, else the whole texture; 32 for a plain colour quad
+        auto picture = [&] {  // pixels shown: the region, else the whole texture; 32 for a plain colour quad
             Vec2 base{32.0f, 32.0f};
-            if (!s->texture.empty()) {
-                if (s->region.w > 0 && s->region.h > 0) {
-                    base = {s->region.w, s->region.h};
-                } else {
-                    if (measure.textureSize) base = measure.textureSize(s->texture);
-                    if (animator) {  // the renderer sets the region to one frame of the sheet
-                        const Rect cell = sprite_frame_rect(plan, 0, int(base.x), int(base.y));
-                        base = {cell.w, cell.h};
-                    }
-                }
+            if (s->texture.empty()) return base;
+            if (s->region.w > 0 && s->region.h > 0) return Vec2{s->region.w, s->region.h};
+            if (measure.textureSize) base = measure.textureSize(s->texture);
+            if (animator) {  // the renderer sets the region to one frame of the sheet
+                const Rect cell = sprite_frame_rect(plan, 0, int(base.x), int(base.y));
+                base = {cell.w, cell.h};
             }
+            return base;
+        };
+        if (size.x <= 0 || size.y <= 0) {
+            const Vec2 base = picture();
             size = {size.x > 0 ? size.x : base.x, size.y > 0 ? size.y : base.y};
         }
         const float x0 = -pivot.x * size.x, y0 = -pivot.y * size.y, x1 = (1.0f - pivot.x) * size.x,
@@ -172,9 +172,15 @@ std::vector<VisualFootprint> visual_footprints(const World& W, Entity e, const V
         const std::vector<float> offsets =
             sprite_mesh_grid(*s, cols, rows) ? sprite_vertex_offsets(*s, cols, rows) : std::vector<float>();
         SkinMesh skinMesh;
+        SkinBox skinBox{x0, y0, x1, y1};
+        const bool sliced = s->slice.x > 0 || s->slice.y > 0 || s->slice.z > 0 || s->slice.w > 0;
+        if (sliced && !s->texture.empty() && W.has<SoftBody2D>(e)) {  // its mesh keeps the borders of the 9-slice
+            const Vec2 base = picture();
+            skinBox.srcW = base.x;
+            skinBox.srcH = base.y;
+        }
         const bool skinned = (W.has<SpriteSkin>(e) || W.has<SoftBody2D>(e)) &&
-                             build_skin_mesh(W, e, *s, SkinBox{x0, y0, x1, y1}, skinMesh, nullptr) &&
-                             !skinMesh.position.empty();
+                             build_skin_mesh(W, e, *s, skinBox, skinMesh, nullptr) && !skinMesh.position.empty();
         if (skinned) {  // a skinned or soft sprite: the rectangle around its moved, sheared vertices
             float lox = 1e30f, loy = 1e30f, hix = -1e30f, hiy = -1e30f;
             for (const Vec2& v : skinMesh.position) {
