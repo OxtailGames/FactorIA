@@ -244,6 +244,10 @@ stick values are the state at the time of the call. Consequences:
 - `this.entity` — the owning `Entity`; `this.world` — the world.
 - `this.after(seconds, fn)` / `this.every(seconds, fn)` — timers, cancelled
   automatically on destroy; return a handle with `.cancel()`.
+- `this.on(name, fn)` — `world.on` owned by this behaviour; returns the function that stops listening. It ends when
+  the entity is destroyed (from the `destroy()` call on, also for an event being delivered at that moment), when its
+  `Script` component is removed or its path changes, on hot reload (the new instance registers again) and on a scene
+  load. `this.enabled = false` and an inactive entity do not stop it.
 - `this.enabled` — `false` skips update callbacks.
 
 ## Vectors everywhere
