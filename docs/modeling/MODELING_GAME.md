@@ -279,7 +279,7 @@ document. `out` chooses the document. The source is never changed. In the editor
 |---|---|
 | `faces` | Faces wanted, about (required): 2000 suits a prop, 8000 to 20000 a character. |
 | `symmetry` | `x`, `y` or `z`: rebuilds the half on the positive side of that plane through the origin and mirrors it. |
-| `keepHard` | Edges sharper than this many degrees stay edges (default 40; 180 keeps none). |
+| `keepHard` | Edges sharper than this many degrees stay edges (default 40; 180 keeps none). Use 180 when a smooth organic mesh (a dense `sdf`, a scan) comes out with far more faces than asked: the noise of its small triangles is being read as hard edges. |
 | `uv` | `hidden` (default: seams out of sight), `unwrap` (xatlas) or `none` (no uvs, only with `bake: false`). |
 | `bake` | `true` (default), `false`, or `{size, cage, aoSamples, color}`. |
 | `overwrite` | Replaces outputs that exist. |

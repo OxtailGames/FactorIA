@@ -597,8 +597,15 @@ Json model_retopo_command(const std::string& projectDir, const Json& a) {
         report_command_progress("retopo: unwrapping");
         ModelUvReport report;
         low = unwrap(projectDir, args, *made, report);
-        for (const std::string& w : report.warnings)
-            if (!args.bake || w.find("`texelsPerUnit`") == std::string::npos) warnings.push_back("uv: " + w);
+        for (const std::string& w : report.warnings) {
+            if (args.bake && w.find("`texelsPerUnit`") != std::string::npos) continue;
+            std::string text = w;
+            // the advice of a stretched chart names an option of model.uv: say what this command offers instead
+            if (const auto at = text.find("; use more seams"); at != std::string::npos)
+                text.replace(at, std::string::npos,
+                             args.uv == "hidden" ? "; try `uv` \"unwrap\" or more `faces`" : "; try more `faces`");
+            warnings.push_back("uv: " + text);
+        }
         uvReport = std::move(report);
     }
     stop_if_cancelled();
