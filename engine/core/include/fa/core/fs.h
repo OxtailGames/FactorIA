@@ -281,6 +281,9 @@ private:
 };
 // Like read_bytes (same paths, same pack, same errors, counts in disk_reads), but answers a FileView.
 Result<FileView> read_view(std::string_view path);
+// write_bytes and write_text replace the file in one step: the bytes go to a temporary file next to it, which is flushed to
+// disk and then takes its name (on POSIX the folder is flushed too). A reader, a crash or a power cut sees the old file or
+// the new one. About 1 ms a file on a Mac's disk.
 Result<void> write_text(std::string_view path, std::string_view text);  // creates parent dirs
 Result<void> write_bytes(std::string_view path, const void* data, std::size_t size);
 bool exists(std::string_view path);

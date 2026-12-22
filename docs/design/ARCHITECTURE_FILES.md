@@ -78,6 +78,12 @@ that may be read uses `fs::replace_file` / `fs::remove_file` (they wait for read
 `std::filesystem::last_write_time`, and still reads once more after a change (a time that did not move does not prove the
 file did not change). With the mode off, the registry costs one atomic load per call.
 
+**Writes are atomic and flushed.** `fs::write_bytes` / `write_text` write a temporary file next to the target, flush it to
+disk, and only then rename it over the target (on POSIX the folder is flushed after), so after a power cut the file is the old
+one or the new one, never empty. Linux and Android use `fsync`; macOS and iOS `F_BARRIERFSYNC`, which keeps the order of
+data and rename for about 1 ms a file (`F_FULLFSYNC`, which also empties the drive's cache, takes about 7 ms: too slow for
+every write); Windows `FlushFileBuffers`; the web build flushes nothing (`flush_user_dir` stores its files).
+
 **Private files** (`core/private_file.h`): `fs::write_private(path, bytes)` writes a file only its owner can open (secrets: the
 AI config with a key, the feedback admin token) and `fs::make_private(path)` restricts a file another program made (the Android
 keystore). The file is created restricted from its first byte (`open` with 0600 on POSIX; on Windows a protected DACL whose only
