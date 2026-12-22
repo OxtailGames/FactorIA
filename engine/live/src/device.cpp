@@ -283,15 +283,15 @@ struct DeviceLink::Impl {
     }
     // Every file the link puts in the overlay, or takes out of it (0), is noted here.
     void overlay_holds(const std::string& path, std::uint64_t size) {
-        std::uint64_t& held = overlaySizes[path];
-        if (staged.count(path)) stagedOld = stagedOld - held + size;
-        held = size;
+        std::uint64_t& holds = overlaySizes[path];
+        if (staged.count(path)) stagedOld = stagedOld - holds + size;
+        holds = size;
     }
     void asset_holds(const std::string& path, std::uint64_t size) {
-        std::uint64_t& held = assetSizes[path];
-        if (staged.count(path)) stagedOldAssets = stagedOldAssets - held + size;
-        assetBytes = assetBytes - held + size;
-        held = size;
+        std::uint64_t& holds = assetSizes[path];
+        if (staged.count(path)) stagedOldAssets = stagedOldAssets - holds + size;
+        assetBytes = assetBytes - holds + size;
+        holds = size;
     }
     void stage(const std::string& path, std::optional<std::vector<std::uint8_t>> bytes) {
         const std::uint64_t size = bytes ? bytes->size() : 0;
@@ -503,7 +503,7 @@ struct DeviceLink::Impl {
             CommandResult r;
             {
                 const CommandCapabilityScope scope(capability_sets::changes_state());
-                const ScreenshotSink sink(png);
+                const ScreenshotSink pngSink(png);
                 r = engine.commands().call(call.name, call.args);
             }
             answer(call.id, r, std::move(png));
