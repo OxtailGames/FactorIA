@@ -1799,7 +1799,7 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
     const std::vector<std::string> projectFiles = files;  // before the asset steps swap files for their converted forms
     const SetupContext thisMachine;
     if (auto assetsReady = prepare_game_assets(p, platform, files, report, options.setup ? *options.setup : thisMachine,
-                                               options.vulkan);
+                                               options.vulkan, options.live);
         !assetsReady.ok()) {
         remove_output(outRoot, kept, ec);
         return assetsReady.error();

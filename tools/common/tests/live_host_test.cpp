@@ -23,10 +23,12 @@
 #include "fa/scene/world.h"
 #include "fa/tooling/live_host.h"
 #include "fa/tooling/net.h"
+#include "live_test_helpers.h"
 #include "test_helpers.h"
 
 using namespace fa;
 namespace stdfs = std::filesystem;
+using namespace fa::live_test;
 
 namespace {
 
@@ -73,17 +75,6 @@ struct Lines {
     }
 };
 
-// `step` then `done`, until done. The cap is a safety net far above what a loaded machine takes.
-bool wait_for(const std::function<bool()>& done, const std::function<void()>& step = [] {}) {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-    while (!done()) {
-        if (std::chrono::steady_clock::now() > deadline) return false;
-        step();
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
-    return true;
-}
-
 // Sends an HTTP upgrade and returns the status line of the answer ("" when the server only closes).
 std::string upgrade(int port, const std::string& path, const std::string& host, const std::string& extra = "") {
     const net::Socket s = net::connect_loopback(static_cast<std::uint16_t>(port));
@@ -102,58 +93,6 @@ std::string upgrade(int port, const std::string& path, const std::string& host, 
     }
     net::close_socket(s);
     return answer.substr(0, answer.find("\r\n"));
-}
-
-LiveOptions options_for(const stdfs::path& dir) {
-    LiveOptions o;
-    o.projectDir = dir.string();
-    o.scanMs = 30;
-    return o;
-}
-
-struct Device {
-    Engine engine;
-    std::unique_ptr<live::DeviceLink> link;
-
-    Device(const stdfs::path& dir, const stdfs::path& pairingFile) {
-        EngineConfig c;
-        c.projectDir = fs::path_to_utf8(dir);
-        c.headless = true;
-        std::string error;
-        REQUIRE_MESSAGE(engine.init(c, nullptr, &error), error);
-        live::DeviceOptions o;
-        o.pairing = [pairingFile] { return live::read_pairing_file(pairingFile); };
-        o.name = "test device";
-        o.platform = "test";
-        link = std::make_unique<live::DeviceLink>(std::move(o));
-    }
-    ~Device() {
-        link.reset();
-        engine.shutdown();
-        fs::overlay_clear();
-    }
-    void tick() {
-        link->pump(engine);
-        engine.frame(1.0 / 60.0);
-    }
-    float walker_x() {
-        World& w = engine.world();
-        return w.get<Transform>(w.find_by_id("walker"))->position.x;
-    }
-};
-
-Json device_of(const LiveHost& host) {
-    const Json status = host.status();
-    const auto list = status.find("devices");
-    return list != status.end() && !list->empty() ? (*list)[0] : Json::object();
-}
-
-// The sequence number of the last batch the device applied, when it is up to date.
-int applied(const LiveHost& host) {
-    const Json d = device_of(host);
-    if (d.value("state", std::string()) != "upToDate") return -1;
-    const auto r = d.find("lastResult");
-    return r != d.end() && r->is_object() ? r->value("seq", 0) : 0;
 }
 
 // A device played by the test: it proves the token, then says and reads what the test wants.
@@ -309,10 +248,10 @@ TEST_CASE("live host: scripts, scenes and script errors, and the running game ke
     REQUIRE(wait_for([&] { return !host.status()["problems"].empty(); }, tick));
     CHECK(host.status()["problems"][0].get<std::string>().find("scenes/main.scene.json") != std::string::npos);
 
-    // An asset is reported, not sent.
+    // An asset the device cannot read is not taken, and the problem names it.
     testing::write_all(dir / "textures" / "new.png", "not really a picture");
-    REQUIRE(wait_for([&] { return !host.status()["notSent"].empty(); }, tick));
-    CHECK(host.status()["notSent"] == Json::array({"textures/new.png"}));
+    REQUIRE(wait_for([&] { return host.status()["problems"].dump().find("textures/new.png") != std::string::npos; }, tick));
+    CHECK(host.status()["notSent"].empty());
 
     // A script error comes back with its place and the game goes on.
     testing::write_all(dir / "scripts" / "walk.js", "import { Behaviour } from \"factoria\";\n"

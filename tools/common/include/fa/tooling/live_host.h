@@ -6,8 +6,10 @@
 //   - The token is in <project>/.factoria/live-pairing.json, readable by its owner only, and stays the same across
 //     restarts. It is never logged and no result holds it.
 //   - Bounded: 8 connections, 4 of them unproven (10 s and 16 KB to prove themselves), 20 failed proofs a minute, 256 MB
-//     of files kept in memory, 200 device log lines in 10 s.
-//   - One thread does everything; status() copies what it last published.
+//     of scripts, scenes and data kept in memory, 200 device log lines in 10 s. Assets are compared by hash and read
+//     from disk when they are sent: 128 MB each at most, large ones in pieces.
+//   - One thread does everything but compile shaders (a second one, for the materials a device lacks); status() copies
+//     what the first last published.
 #pragma once
 
 #include <memory>
@@ -48,7 +50,7 @@ public:
     bool serves(const LiveOptions& options) const;
     // What the running server was started with, `port` being the one it listens on; empty when none runs.
     std::optional<LiveOptions> serving() const;
-    // {running, lan, port, urls[], pairingFile, devices[], notSent[], restartNeeded, problems[]}
+    // {running, lan, port, urls[], pairingFile, devices[], notSent[{path, reason}], restartNeeded, problems[]}
     Json status() const;
 
 private:

@@ -119,8 +119,12 @@ void Editor::draw_devices_panel() {
     if (flag_of(status, "restartNeeded"))
         ImGui::TextColored(kStatusWarn, "factoria.json changed: run the game again for it to apply.");
     if (const Json& notSent = list_of(status, "notSent"); !notSent.empty()) {
-        ImGui::TextColored(kStatusWarn, "%zu changed assets are not sent live: run on the device again.",
-                           notSent.size());
+        ImGui::TextColored(kStatusWarn, "%zu changed assets do not reach a linked device.", notSent.size());
+        if (ImGui::IsItemHovered() && ImGui::BeginTooltip()) {
+            for (std::size_t i = 0; i < notSent.size() && i < 10; ++i)
+                ImGui::TextUnformatted((text_of(notSent[i], "path") + ": " + text_of(notSent[i], "reason")).c_str());
+            ImGui::EndTooltip();
+        }
     }
     for (const Json& p : list_of(status, "problems"))
         ImGui::TextColored(kStatusFailed, "%s", p.is_string() ? p.get<std::string>().c_str() : p.dump().c_str());
@@ -140,7 +144,7 @@ void Editor::draw_devices_panel() {
         if (const auto r = d.find("lastResult"); r != d.end() && r->is_object()) {
             const std::string scene = text_of(*r, "scene");
             const std::string reason = text_of(*r, "reason");
-            ImGui::TextDisabled("Last change: %zu files%s%s%s%s", list_of(*r, "files").size(),
+            ImGui::TextDisabled("Last change: %lld files%s%s%s%s", number_of(*r, "files"),
                                 scene.empty() ? "" : ", scene ", scene.c_str(), reason.empty() ? "" : ": ",
                                 reason.c_str());
         }

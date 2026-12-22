@@ -486,6 +486,10 @@ struct Engine::Impl {
     VisualMeasure
     measure() const;  // text sizes from the renderer, else from the CPU measurer (same fonts, same numbers)
     void poll_hot_reload(bool force = false);
+    // The caches that hold the asset at `path` read it again: visemes, moods, the mesh surfaces rays are cast against,
+    // songs, the renderer's textures, models, materials, shaders and fonts, and the audio's clips. False when `path` is
+    // none of those (a script, a scene, a table...). The file watcher and the live link call it.
+    bool reload_asset_file(const std::string& path);
     void apply_scene_change();
 
     // Input injection by name: action ("jump"), key ("Space") or mouse button ("MouseLeft").

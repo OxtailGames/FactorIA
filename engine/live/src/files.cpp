@@ -23,6 +23,7 @@ FileKind file_kind(std::string_view path) {
     for (const char* folder : {"tools/", "tests/", "build/", "types/", "node_modules/"})
         if (starts_with(p, folder)) return FileKind::Ignored;
     if (ends_with(p, ".test.js") || ends_with(p, ".d.ts")) return FileKind::Ignored;
+    if (p == kAssetIndexFile) return FileKind::Ignored;
     if (p == "factoria.json") return FileKind::Config;
     if (ends_with(p, ".js") || ends_with(p, ".mjs")) return FileKind::Script;
     if (ends_with(p, ".scene.json")) return FileKind::Scene;

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <deque>
 #include <exception>
 #include <filesystem>
@@ -12,9 +13,11 @@
 #include <optional>
 #include <set>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "export_internal.h"
+#include "fa/core/asset_manifest.h"
 #include "fa/core/crypto.h"
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
@@ -27,6 +30,7 @@
 #include "fa/platform/websocket_codec.h"
 #include "fa/tooling/live_diff.h"
 #include "fa/tooling/net.h"
+#include "fa/tooling/shaders.h"
 
 namespace fa {
 namespace {
@@ -47,6 +51,11 @@ constexpr std::uint64_t kInFlightBytes = 16u << 20;    // file bytes sent and no
 constexpr std::size_t kLineBytes = 2000;
 constexpr std::size_t kKeptErrors = 20;
 constexpr std::size_t kKeptProblems = 20;
+constexpr std::uint64_t kBatchAssetBytes = 32u << 20;  // small assets read into memory for one batch
+constexpr int kChunkWindow = 2;                        // pieces of a large asset sent and not yet acknowledged
+constexpr std::size_t kListedNotSent = 100;
+const char* const kOldDevice = "the app on the device is older than this link: run on the device again";
+const char* const kTooLarge = "larger than the link carries (128 MB): run on the device again";
 
 // A peer's text as one printable line of bounded length.
 std::string clean(const std::string& text, std::size_t max = kLineBytes) {
@@ -93,7 +102,8 @@ struct FileEntry {
     live::FileKind kind = live::FileKind::Ignored;
     std::string hash;       // of the published version ("" = not published yet)
     std::string candidate;  // a new version seen once; published when the next look finds the same
-    Content content;        // the published bytes of a file that travels (null when too large to carry)
+    Content content;        // the published bytes of a file that travels (null when too large to carry, and for assets)
+    std::string snippet;    // a material's shader file
     int missing = 0;
 };
 
@@ -101,7 +111,51 @@ struct Item {
     std::string path;
     Content content;  // null = a deletion
     std::string hash;
+    bool asset = false;
+    std::string version;  // an asset: not sent again in this version when the device keeps the one it had
+    std::map<std::string, std::string> sources;  // a compiled twin: the files it was made from, which never travel
 };
+
+Item file_item(std::string path, Content content, std::string hash) {
+    Item item;
+    item.path = std::move(path);
+    item.content = std::move(content);
+    item.hash = std::move(hash);
+    return item;
+}
+
+Item asset_item(std::string path, Content content, std::string hash, std::string version) {
+    Item item = file_item(std::move(path), std::move(content), std::move(hash));
+    item.asset = true;
+    item.version = std::move(version);
+    return item;
+}
+
+// A large asset on its way to one device.
+struct Big {
+    std::string path, hash;
+    std::uint64_t total = 0, sent = 0;
+    int unacked = 0;
+    std::unique_ptr<fs::ReadStream> in;
+};
+
+// The compiled twin of one material for one dialect.
+struct Twin {
+    std::string version;  // of the material and its snippet
+    bool pending = false;
+    std::string text, error;  // one of them when done; both "" = nothing to send for this dialect
+};
+struct ShaderJob {
+    std::string material, dialect, version;
+};
+
+// The shader a material names, as the game reads it ("" = none).
+std::string snippet_of(const std::string& material) {
+    const Result<Json> json = parse_json(material, "material");
+    if (!json || !json->is_object()) return {};
+    const std::string shader = live::string_field(*json, "shader");
+    return shader.empty() ? std::string() : fs::normalize(shader);
+}
 
 enum class Phase { Idle, Wanting, Sending, Waiting };
 
@@ -135,6 +189,14 @@ struct Connection {
     Json applyScenes;
     Json lastResult;
     Json errors = Json::array();
+
+    bool takesAssets = false, assetsKnown = false;
+    std::string dialect;                          // of its shaders
+    std::map<std::string, std::string> assets;    // path -> hash of the source of what the device has
+    std::map<std::string, std::string> refused;   // path -> the version it kept its old one for
+    std::map<std::string, std::string> skipped;   // path -> why it is not sent
+    std::optional<Big> big;
+    bool compiling = false;  // waits for a shader
 };
 
 }  // namespace
@@ -154,7 +216,7 @@ struct LiveHost::Impl {
     std::map<std::string, FileEntry> files;
     std::set<std::string> deleted;  // seen to disappear since the start
     std::uint64_t generation = 1, keptBytes = 0;
-    std::set<std::string> notSent;
+    std::set<std::string> changedAssets;  // since the start
     bool restartNeeded = false;
     std::vector<std::pair<std::string, std::string>> problems;  // {the file it goes away with, or "", the line}
 
@@ -168,9 +230,27 @@ struct LiveHost::Impl {
     std::mutex publishedMutex;
     Json published;
 
-    ~Impl() {
+    // Shaders are compiled on a thread of their own, so that scripts and scenes do not wait for them.
+    std::thread compiler;
+    std::mutex shaderMutex;
+    std::condition_variable shaderWake;
+    std::deque<ShaderJob> shaderJobs;                               // under shaderMutex
+    std::map<std::pair<std::string, std::string>, Twin> twins;       // {material, dialect}; under shaderMutex
+    bool shadersDone = false;                                       // under shaderMutex: one finished
+
+    void stop_threads() {
         stopping = true;
-        if (thread.joinable()) thread.join();
+        if (thread.joinable()) thread.join();  // first: only it queues shader jobs
+        {
+            const std::lock_guard<std::mutex> lock(shaderMutex);
+            shaderJobs.clear();
+        }
+        shaderWake.notify_all();
+        if (compiler.joinable()) compiler.join();
+    }
+
+    ~Impl() {
+        stop_threads();
         for (auto& c : connections) net::close_socket(c->socket);
         if (listener.socket != net::kNoSocket) net::close_socket(listener.socket);
     }
@@ -191,6 +271,8 @@ struct LiveHost::Impl {
     }
 
     void publish_file(const std::string& path, FileEntry& e, std::string hash, std::string bytes, bool first) {
+        e.snippet.clear();
+        if (e.kind == live::FileKind::Asset && ends_with(path, ".material.json")) e.snippet = snippet_of(bytes);
         e.hash = std::move(hash);
         e.candidate.clear();
         if (e.content) keptBytes -= e.content->size();
@@ -210,9 +292,7 @@ struct LiveHost::Impl {
         solved(path);  // what was wrong was the version before; the next device says if this one is wrong too
         ++generation;
         if (e.kind == live::FileKind::Asset) {
-            if (notSent.insert(path).second)
-                FA_WARN("live", "{}: textures, models, sounds and shaders are not sent yet; export and install again",
-                        path);
+            changedAssets.insert(path);
         } else if (e.kind == live::FileKind::Config) {
             restartNeeded = true;
             FA_WARN("live", "factoria.json changed: the player reads it at start, so start it again (not sent)");
@@ -223,7 +303,7 @@ struct LiveHost::Impl {
         std::string feedback = "ENGINE_FEEDBACK.json";
         std::set<std::string> present;
         std::error_code ec;
-        std::size_t carried = 0;
+        std::size_t carried = 0, assetCount = 0;
         const auto now = stdfs::file_time_type::clock::now();
         for (const std::string& listed : export_detail::list_game_files(dir, feedback)) {
             if (stopping) return;
@@ -234,6 +314,11 @@ struct LiveHost::Impl {
             if (live::is_sent(kind) && ++carried > live::kMaxFiles) {
                 problem("more than 10000 scripts and data files: the rest are not sent");
                 present.insert(path);  // one that was carried before is not gone
+                continue;
+            }
+            if (kind == live::FileKind::Asset && ++assetCount > live::kMaxAssets) {
+                problem("more than 10000 assets: the rest are not sent");
+                present.insert(path);
                 continue;
             }
             const stdfs::path full = fs::os_path(dir / relative);
@@ -251,7 +336,8 @@ struct LiveHost::Impl {
                               (now - mtime < std::chrono::seconds(2));
             if (!look) continue;
             std::string bytes;
-            const std::optional<std::string> hash = hash_file(dir / relative, live::is_sent(kind) ? &bytes : nullptr);
+            const bool keep = live::is_sent(kind) || (kind == live::FileKind::Asset && ends_with(path, ".material.json"));
+            const std::optional<std::string> hash = hash_file(dir / relative, keep ? &bytes : nullptr);
             if (!hash) continue;  // being written: the next look finds it
             e.size = size;
             e.mtime = mtime;
@@ -271,7 +357,7 @@ struct LiveHost::Impl {
                 continue;
             }
             if (it->second.content) keptBytes -= it->second.content->size();
-            if (live::is_sent(it->second.kind)) deleted.insert(it->first);
+            if (live::is_sent(it->second.kind) || it->second.kind == live::FileKind::Asset) deleted.insert(it->first);
             solved(it->first);
             ++generation;
             it = files.erase(it);
@@ -319,10 +405,13 @@ struct LiveHost::Impl {
             if (c.unacked > 0 && c.unacked + size > kInFlightBytes) return;  // wait for an acknowledgement
             c.inFlight[item.path] = size;
             c.unacked += size;
-            if (item.content)
-                send(c, Json::object({{"type", "file"}, {"path", item.path}}), *item.content);
-            else
+            if (item.content) {
+                Json head = Json::object({{"type", "file"}, {"path", item.path}});
+                if (!item.sources.empty()) head["sources"] = item.sources;
+                send(c, head, *item.content);
+            } else {
                 send(c, Json::object({{"type", "delete"}, {"path", item.path}}));
+            }
             c.queue.pop_front();
         }
         if (c.queue.empty() && c.phase == Phase::Sending) {
@@ -334,11 +423,183 @@ struct LiveHost::Impl {
     // One scene at a time: each answer may be as large as a file, and a device's answers are not acknowledged.
     void want_next(Connection& c) { send(c, Json::object({{"type", "want"}, {"path", *c.wanted.begin()}})); }
 
+    // ---- assets -------------------------------------------------------------------------------------------------------
+
+    // The file's bytes when they are still the version the watcher published.
+    Content read_asset(const std::string& path, const std::string& hash) {
+        std::string bytes;
+        const std::optional<std::string> now = hash_file(dir / fs::path_from_utf8(path), &bytes);
+        if (!now || *now != hash) return nullptr;  // being written: the next look finds it
+        return std::make_shared<const std::string>(std::move(bytes));
+    }
+
+    void compile_loop() {
+        for (;;) {
+            ShaderJob job;
+            {
+                std::unique_lock<std::mutex> lock(shaderMutex);
+                shaderWake.wait(lock, [this] { return stopping || !shaderJobs.empty(); });
+                if (stopping) return;
+                job = std::move(shaderJobs.front());
+                shaderJobs.pop_front();
+            }
+            Twin twin;
+            twin.version = job.version;
+            try {
+                ShaderCompileOptions compile;
+                compile.dialects = {job.dialect};
+                const Result<ShaderCompileResult> r = compile_material(options.projectDir, job.material, compile);
+                if (!r) {
+                    twin.error = r.error().to_string();
+                } else if (!r->errors.empty()) {
+                    twin.error = r->errors.front().to_string();
+                } else if (const auto made = r->twins.find(job.dialect); made != r->twins.end()) {
+                    twin.text = made->second.dump();
+                }
+            } catch (const std::exception& e) {
+                twin.error = e.what();
+            }
+            const std::lock_guard<std::mutex> lock(shaderMutex);
+            twins[{job.material, job.dialect}] = std::move(twin);
+            shadersDone = true;
+        }
+    }
+
+    // The compiled twin of this version, or nothing while it is being made.
+    std::optional<Twin> twin_of(const std::string& material, const std::string& dialect, const std::string& version) {
+        {
+            const std::lock_guard<std::mutex> lock(shaderMutex);
+            Twin& twin = twins[{material, dialect}];
+            if (twin.version == version) return twin.pending ? std::nullopt : std::optional<Twin>(twin);
+            twin = Twin{};
+            twin.version = version;
+            twin.pending = true;
+            shaderJobs.push_back({material, dialect, version});
+        }
+        if (!compiler.joinable()) compiler = std::thread([this] { compile_loop(); });
+        shaderWake.notify_all();
+        return std::nullopt;
+    }
+
+    // A material travels with the compiled form of its shader: the device cannot compile one.
+    void material_changes(Connection& c, const std::string& path, const FileEntry& e, std::vector<Item>& out) {
+        std::string snippetHash;
+        if (!e.snippet.empty()) {
+            const auto it = files.find(e.snippet);
+            if (it != files.end()) snippetHash = it->second.hash;
+        }
+        const auto has = c.assets.find(path);
+        bool stale = has == c.assets.end() || has->second != e.hash;
+        if (!snippetHash.empty()) {
+            const auto snippet = c.assets.find(e.snippet);
+            stale = stale || snippet == c.assets.end() || snippet->second != snippetHash;
+        }
+        if (!stale) return solved(path);
+        const std::string version = e.hash + snippetHash;
+        if (const auto no = c.refused.find(path); no != c.refused.end() && no->second == version) return;
+        Twin twin;
+        if (!e.snippet.empty()) {
+            const std::vector<std::string>& dialects = shader_dialects_all();
+            if (std::find(dialects.begin(), dialects.end(), c.dialect) == dialects.end()) {
+                c.skipped[path] = "the device did not say which shaders it draws with";
+                return;
+            }
+            std::optional<Twin> made = twin_of(path, c.dialect, version);
+            if (!made) {
+                c.compiling = true;
+                return;
+            }
+            if (!made->error.empty()) return problem("not sent, its shader does not compile: " + clean(made->error), path);
+            twin = std::move(*made);
+        }
+        const Content content = read_asset(path, e.hash);
+        if (!content) return;
+        solved(path);
+        out.push_back(asset_item(path, content, e.hash, version));
+        if (!twin.text.empty()) {
+            Item item = asset_item(path + "." + c.dialect + ".shader",
+                                   std::make_shared<const std::string>(std::move(twin.text)), "", version);
+            if (!snippetHash.empty()) item.sources[e.snippet] = snippetHash;
+            out.push_back(std::move(item));
+        } else if (!snippetHash.empty()) {
+            out.back().sources[e.snippet] = snippetHash;
+        }
+    }
+
+    void pump_big(Connection& c) {
+        while (!c.dead && c.big && c.big->sent < c.big->total && c.big->unacked < kChunkWindow) {
+            Big& big = *c.big;
+            std::string piece(static_cast<std::size_t>(std::min<std::uint64_t>(live::kChunkBytes, big.total - big.sent)),
+                              '\0');
+            big.in->read(piece.data(), static_cast<std::streamsize>(piece.size()));
+            if (static_cast<std::size_t>(big.in->gcount()) != piece.size()) {
+                c.big.reset();  // shorter than it was: the watcher finds the new version
+                return;
+            }
+            const Json head = Json::object(
+                {{"type", "chunk"}, {"path", big.path}, {"offset", big.sent}, {"total", big.total}, {"hash", big.hash}});
+            big.sent += piece.size();
+            ++big.unacked;
+            send(c, head, piece);
+        }
+    }
+
+    // The large assets travel on their own, one at a time, so that scripts and scenes do not wait behind them.
+    void start_big(Connection& c, const std::string& path, const FileEntry& e) {
+        Big big;
+        big.path = path;
+        big.hash = e.hash;
+        big.total = e.size;
+        big.in = std::make_unique<fs::ReadStream>(fs::os_path(dir / fs::path_from_utf8(path)), std::ios_base::binary);
+        if (!*big.in) return;
+        c.big = std::move(big);
+        pump_big(c);
+    }
+
+    // The assets the device lacks: the small ones join the batch, the next large one starts.
+    void asset_changes(Connection& c, std::vector<Item>& out) {
+        if (c.big) {
+            const auto it = files.find(c.big->path);
+            if (it == files.end() || it->second.hash != c.big->hash) c.big.reset();
+        }
+        std::uint64_t batch = 0;
+        for (const auto& [path, e] : files) {
+            // A shader source travels as the compiled twin of its materials.
+            if (e.kind != live::FileKind::Asset || e.hash.empty() || ends_with(path, ".glsl")) continue;
+            if (ends_with(path, ".material.json")) {
+                material_changes(c, path, e, out);
+                continue;
+            }
+            if (const auto has = c.assets.find(path); has != c.assets.end() && has->second == e.hash) {
+                solved(path);
+                continue;
+            }
+            if (const auto no = c.refused.find(path); no != c.refused.end() && no->second == e.hash) continue;
+            if (e.size > live::kMaxAssetBytes) {
+                c.skipped[path] = kTooLarge;
+            } else if (e.size > live::kChunkBytes) {
+                if (!c.big) start_big(c, path, e);
+            } else if (batch + e.size <= kBatchAssetBytes) {  // the rest goes with the next batch
+                if (const Content content = read_asset(path, e.hash)) {
+                    batch += content->size();
+                    out.push_back(asset_item(path, content, e.hash, e.hash));
+                }
+            }
+        }
+        for (const std::string& path : deleted)
+            if (live::file_kind(path) == live::FileKind::Asset && !ends_with(path, ".glsl") && c.assets.count(path))
+                out.push_back(asset_item(path, nullptr, "", ""));
+    }
+
     // What the device lacks, sent as one batch that it applies at once.
     void sync(Connection& c) {
         if (!c.listed || c.phase != Phase::Idle) return;
         c.stale = false;
         c.seenGeneration = generation;
+        c.compiling = false;
+        c.skipped.clear();
+        if (!c.takesAssets)
+            for (const std::string& path : changedAssets) c.skipped[path] = kOldDevice;
         std::vector<Item> changed;
         c.wanted.clear();
         for (const auto& [path, e] : files) {
@@ -353,7 +614,7 @@ struct LiveHost::Impl {
                 continue;
             if (e.kind == live::FileKind::Scene && has != c.manifest.end() && !c.shadows.count(path))
                 c.wanted.insert(path);
-            changed.push_back({path, e.content, e.hash});
+            changed.push_back(file_item(path, e.content, e.hash));
         }
         if (!c.wanted.empty()) {
             c.phase = Phase::Wanting;
@@ -361,13 +622,14 @@ struct LiveHost::Impl {
             return;
         }
         for (const std::string& path : deleted)
-            if (c.manifest.count(path)) changed.push_back({path, nullptr, ""});
+            if (c.manifest.count(path)) changed.push_back(file_item(path, nullptr, ""));
+        if (c.takesAssets && c.assetsKnown) asset_changes(c, changed);
 
         c.applyScenes = Json::array();
         c.batch.clear();
         std::size_t patchBytes = 0;
         for (Item& item : changed) {
-            if (item.content && files.at(item.path).kind == live::FileKind::Scene) {
+            if (item.content && !item.asset && files.at(item.path).kind == live::FileKind::Scene) {
                 Json entry = Json::object({{"path", item.path}, {"mode", "none"}, {"reason", ""}});
                 if (const auto shadow = c.shadows.find(item.path); shadow != c.shadows.end()) {
                     const Result<Json> after = parse_json(*item.content, item.path);
@@ -459,6 +721,14 @@ struct LiveHost::Impl {
         c.platform = clean(live::string_field(m, "platform"), 32);
         c.ref = clean(live::string_field(m, "ref"), 128);
         c.scene = clean(live::string_field(m, "scene"), 512);
+        const auto takes = m.find("assets");
+        c.takesAssets = takes != m.end() && takes->is_boolean() && takes->get<bool>();
+        c.assetsKnown = false;
+        c.dialect = clean(live::string_field(m, "shaderDialect"), 32);
+        c.assets.clear();
+        c.refused.clear();
+        c.skipped.clear();
+        c.big.reset();
         c.phase = Phase::Idle;
         c.listed = true;
         c.stale = true;
@@ -466,10 +736,48 @@ struct LiveHost::Impl {
         return true;
     }
 
+    bool on_have_assets(Connection& c, const Json& m) {
+        const auto list = m.find("files");
+        if (!c.takesAssets || list == m.end() || !list->is_object() || list->size() > live::kMaxAssets) return false;
+        for (const auto& [path, hash] : list->items()) {
+            if (!live::valid_path(path) || !hash.is_string() || !is_hash(hash.get_ref<const std::string&>()))
+                return false;
+            c.assets[path] = hash.get<std::string>();
+        }
+        c.assetsKnown = true;
+        c.stale = true;
+        return true;
+    }
+
+    // The device keeps the file it had: say why, once, and do not send this version again.
+    void refused_by(Connection& c, const std::string& path, const std::string& version, const std::string& why) {
+        c.refused[path] = version;
+        problem(c.name + ": " + path + " was not taken: " + clean(why), path);
+    }
+
     void on_message(Connection& c, const live::Message& m) {
         const std::string type = live::string_field(m.json, "type");
         if (type == "have") {
             if (!on_have(c, m.json)) c.dead = true;
+        } else if (type == "haveAssets") {
+            if (!c.listed || !on_have_assets(c, m.json)) c.dead = true;
+        } else if (type == "chunkAck") {
+            if (!c.big || c.big->path != live::string_field(m.json, "path")) return;
+            c.big->unacked = std::max(0, c.big->unacked - 1);
+            pump_big(c);
+        } else if (type == "assetResult") {
+            const std::string path = live::string_field(m.json, "path");
+            if (!c.big || c.big->path != path) return;
+            const auto ok = m.json.find("ok");
+            if (ok != m.json.end() && ok->is_boolean() && ok->get<bool>()) {
+                c.assets[path] = c.big->hash;
+                solved(path);
+                FA_INFO("live", "{}: {} applied", c.name, path);
+            } else {
+                refused_by(c, path, c.big->hash, live::string_field(m.json, "message"));
+            }
+            c.big.reset();
+            c.stale = true;
         } else if (type == "content") {
             const std::string path = live::string_field(m.json, "path");
             if (c.wanted.erase(path) == 0 || m.body.size() > live::kMaxFileBytes) {
@@ -494,6 +802,11 @@ struct LiveHost::Impl {
         } else if (type == "result") {
             if (c.phase != Phase::Waiting || number_of(m.json, "seq") != static_cast<std::int64_t>(c.seq)) return;
             c.applied = c.seq;
+            std::map<std::string, std::string> kept;  // what the device did not take: path -> why
+            if (auto list = m.json.find("errors"); list != m.json.end() && list->is_array())
+                for (const Json& e : *list)
+                    if (e.is_object() && kept.size() < 64)
+                        kept[live::string_field(e, "path")] = live::string_field(e, "message");
             for (const Item& item : c.batch) {
                 // What was said about the version this one replaces; the new one's errors come after this result.
                 for (auto e = c.errors.begin(); e != c.errors.end();)
@@ -501,7 +814,20 @@ struct LiveHost::Impl {
                         e = c.errors.erase(e);
                     else
                         ++e;
-                if (item.content) {
+                if (const auto no = kept.find(item.path); no != kept.end()) {
+                    if (item.asset)
+                        refused_by(c, item.path, item.version, no->second);
+                    else
+                        c.rejected[item.path] = {item.hash, generation};
+                    continue;
+                }
+                if (item.asset) {
+                    if (!item.content)
+                        c.assets.erase(item.path);
+                    else if (!item.hash.empty())
+                        c.assets[item.path] = item.hash;
+                    for (const auto& [source, hash] : item.sources) c.assets[source] = hash;
+                } else if (item.content) {
                     c.manifest[item.path] = item.hash;
                     if (files.count(item.path) && files.at(item.path).kind == live::FileKind::Scene)
                         c.shadows[item.path] = item.content;
@@ -510,6 +836,14 @@ struct LiveHost::Impl {
                     c.shadows.erase(item.path);
                 }
             }
+            // A twin the device did not take: its material must go again with it.
+            for (const Item& item : c.batch)
+                if (item.asset && kept.count(item.path) && ends_with(item.path, ".shader"))
+                    for (const Item& other : c.batch)
+                        if (other.asset && other.version == item.version) {
+                            c.assets.erase(other.path);
+                            c.refused[other.path] = other.version;
+                        }
             c.batch.clear();
             Json notes = Json::array();
             if (auto list = m.json.find("notes"); list != m.json.end() && list->is_array())
@@ -700,9 +1034,12 @@ struct LiveHost::Impl {
 
     void publish_status() {
         Json devices = Json::array();
+        std::map<std::string, std::string> skipped;
         for (const auto& c : connections) {
             if (!c->listed || c->dead) continue;
-            const bool synced = c->phase == Phase::Idle && !c->stale && c->seenGeneration == generation;
+            skipped.insert(c->skipped.begin(), c->skipped.end());
+            const bool synced = c->phase == Phase::Idle && !c->stale && c->seenGeneration == generation && !c->big &&
+                                !c->compiling && (!c->takesAssets || c->assetsKnown);
             Json device = Json::object({{"id", c->id},
                                         {"name", c->name},
                                         {"platform", c->platform},
@@ -715,14 +1052,14 @@ struct LiveHost::Impl {
         }
         Json lines = Json::array();
         for (const auto& p : problems) lines.push_back(p.second);
-        Json assets = Json::array();
-        for (const std::string& path : notSent) {
-            if (assets.size() >= 100) break;
-            assets.push_back(path);
+        Json notSent = Json::array();
+        for (const auto& [path, reason] : skipped) {
+            if (notSent.size() >= kListedNotSent) break;
+            notSent.push_back(Json::object({{"path", path}, {"reason", reason}}));
         }
         std::lock_guard<std::mutex> lock(publishedMutex);
         published["devices"] = std::move(devices);
-        published["notSent"] = std::move(assets);
+        published["notSent"] = std::move(notSent);
         published["restartNeeded"] = restartNeeded;
         published["problems"] = std::move(lines);
     }
@@ -759,6 +1096,10 @@ struct LiveHost::Impl {
             if (now - scanned >= std::chrono::milliseconds(options.scanMs)) {
                 scan_guarded(false);
                 scanned = Clock::now();
+            }
+            {
+                const std::lock_guard<std::mutex> lock(shaderMutex);
+                if (std::exchange(shadersDone, false)) ++generation;
             }
             for (auto& c : connections)
                 if (!c->dead && (c->stale || c->seenGeneration != generation)) sync(*c);
@@ -878,10 +1219,7 @@ void LiveHost::stop_running() {
         impl_.reset();
     }
     // Joined here, not in whatever thread drops the last reference.
-    if (old) {
-        old->stopping = true;
-        if (old->thread.joinable()) old->thread.join();
-    }
+    if (old) old->stop_threads();
 }
 
 bool LiveHost::running() const { return current() != nullptr; }

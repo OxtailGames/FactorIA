@@ -35,6 +35,9 @@ inline constexpr std::size_t kMaxMessageBytes = kMaxFileBytes + kMaxJsonBytes + 
 inline constexpr std::size_t kMaxHandshakeBytes = 1024;      // one handshake message
 inline constexpr std::size_t kMaxFiles = 10000;              // files the device's overlay holds
 inline constexpr std::uint64_t kMaxTotalBytes = 256u << 20;  // and their bytes
+inline constexpr std::size_t kMaxAssets = 10000;              // assets the two sides compare
+inline constexpr std::size_t kChunkBytes = 4u << 20;          // an asset larger than this travels in pieces of this size
+inline constexpr std::uint64_t kMaxAssetBytes = 128u << 20;   // one asset
 inline constexpr std::size_t kMaxMessagesPerWindow = 20000;  // messages a peer may send in ...
 inline constexpr double kRateWindowSeconds = 10.0;           // ... this long, before the link is closed
 

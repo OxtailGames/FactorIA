@@ -1,13 +1,18 @@
 #include "fa/live/device.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <deque>
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
+#include <thread>
 #include <vector>
 
+#include "asset_check.h"
+#include "fa/core/asset_manifest.h"
 #include "fa/core/fs.h"
 #include "fa/core/fs_overlay.h"
 #include "fa/core/hash.h"
@@ -17,6 +22,7 @@
 #include "fa/live/protocol.h"
 #include "fa/live/scene_patch.h"
 #include "fa/platform/websocket.h"
+#include "fa/render/renderer.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/internal/engine_impl.h"
 #include "fa/script/script.h"
@@ -48,6 +54,45 @@ std::string clipped(const std::string& s) {
     return s.substr(0, end) + "...";
 }
 
+bool is_hash(const std::string& s) {
+    return s.size() == 64 && s.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
+std::uint64_t unsigned_field(const Json& object, const char* key) {
+    const auto it = object.find(key);
+    return it != object.end() && it->is_number_unsigned() ? it->get<std::uint64_t>() : 0;
+}
+
+// The hashes of a project folder's assets, read on a thread of their own so that the game starts without waiting.
+struct Hashing {
+    struct File {
+        std::string path;
+        std::int64_t size = 0, modified = 0;  // at start: a file written since is not what the game may have loaded
+    };
+    std::vector<File> files;
+    std::map<std::string, std::string> hashes;  // the thread's until `done`
+    std::atomic<bool> done{false}, stop{false};
+
+    void run() {
+        for (const File& f : files) {
+            if (stop) break;
+            const auto bytes = fs::read_bytes(f.path);
+            if (bytes && fs::file_size(f.path) == f.size && fs::modified_time(f.path) == f.modified)
+                hashes[f.path] = sha256_hex(bytes->data(), bytes->size());
+        }
+        done = true;
+    }
+};
+
+// A large asset on its way, piece by piece.
+struct Incoming {
+    std::string path, hash;
+    std::uint64_t total = 0;
+    std::vector<std::uint8_t> bytes;
+};
+
+using Staged = std::map<std::string, std::optional<std::vector<std::uint8_t>>>;
+
 }  // namespace
 
 struct DeviceLink::Impl {
@@ -68,8 +113,68 @@ struct DeviceLink::Impl {
     std::string lastProblem;  // said once, not on every retry
 
     // What has arrived and waits for "apply". An absent value = a deletion.
-    std::map<std::string, std::optional<std::vector<std::uint8_t>>> staged;
+    Staged staged;
     std::uint64_t stagedBytes = 0;
+    // The sources a staged compiled twin was made from ({path: hash}), which never travel themselves.
+    std::map<std::string, std::map<std::string, std::string>> stagedSources;
+    Json refused = Json::array();  // assets of the batch kept as they were: {path, message}
+    std::optional<Incoming> incoming;
+    std::string refusedIncoming;  // whose further pieces are ignored
+
+    // The assets, across connections.
+    bool prepared = false;
+    std::optional<Json> shippedManifest;  // assets.json as the app holds it, before anything of the computer's
+    std::optional<Json> sourceManifest;   // assets.json as the computer sent it
+    std::string manifestHash;             // of the project's assets.json the device has ("" = the file as it reads)
+    bool exported = false;                // the app has an index of its assets
+    std::set<std::string> indexed;        // the files of that index
+    std::map<std::string, std::string> assetHashes;   // what the device has
+    std::map<std::string, std::uint64_t> assetSizes;  // bytes the overlay holds of the computer's assets
+    std::set<std::string> replaced;                   // assets the computer replaced or deleted
+    std::unique_ptr<Hashing> hashing;
+    std::thread hasher;
+    bool assetsSaid = false;  // "haveAssets" went on this connection
+
+    ~Impl() {
+        if (hashing) hashing->stop = true;
+        if (hasher.joinable()) hasher.join();
+    }
+
+    // What the app holds before the computer changes anything.
+    void prepare() {
+        if (prepared) return;
+        prepared = true;
+        if (const auto text = fs::read_text(assets::kManifestFile))
+            if (auto json = parse_json(*text, assets::kManifestFile); json && json->is_object())
+                shippedManifest = std::move(json.value());
+        if (const auto text = fs::read_text(kAssetIndexFile)) {
+            const auto json = parse_json(*text, std::string(kAssetIndexFile));
+            if (json && json->is_object() && string_field(*json, "format") == kAssetIndexFormat) {
+                if (const auto list = json->find("files"); list != json->end() && list->is_object()) {
+                    exported = true;
+                    for (const auto& [path, hash] : list->items()) {
+                        if (!valid_path(path) || !hash.is_string() || !is_hash(hash.get_ref<const std::string&>()))
+                            continue;
+                        if (path == assets::kManifestFile) {
+                            manifestHash = hash.get<std::string>();
+                        } else if (indexed.size() < kMaxAssets) {
+                            indexed.insert(path);
+                            assetHashes[path] = hash.get<std::string>();
+                        }
+                    }
+                }
+            }
+        }
+        if (exported) return;
+        hashing = std::make_unique<Hashing>();
+        for (const std::string& path : fs::list("", true)) {
+            if (file_kind(path) != FileKind::Asset || hashing->files.size() >= kMaxAssets) continue;
+            const std::int64_t size = fs::file_size(path);
+            if (size < 0 || std::uint64_t(size) > kMaxAssetBytes) continue;  // the link never carries it
+            hashing->files.push_back({path, size, fs::modified_time(path)});
+        }
+        hasher = std::thread([h = hashing.get()] { h->run(); });
+    }
 
     Clock::time_point windowStart{};
     std::size_t received = 0, logged = 0;
@@ -84,6 +189,7 @@ struct DeviceLink::Impl {
     std::uint64_t heldBytes = 0;
 
     void hold_files() {
+        prepare();
         std::size_t count = 0;
         for (const std::string& path : fs::list("", true)) {
             if (!is_sent(file_kind(path))) continue;
@@ -121,12 +227,21 @@ struct DeviceLink::Impl {
         }
         socket.reset();
         handshake.reset();
-        staged.clear();
-        stagedBytes = 0;
+        clear_staged();
+        incoming.reset();
+        refusedIncoming.clear();
+        assetsSaid = false;
         state = State::Idle;
         retryAt = Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(retry));
         retry = std::min(retry * 2, kLongestRetry);
         ++url;
+    }
+
+    void clear_staged() {
+        staged.clear();
+        stagedSources.clear();
+        stagedBytes = 0;
+        refused = Json::array();
     }
 
     void dial() {
@@ -184,13 +299,42 @@ struct DeviceLink::Impl {
             auto read = fs::read_bytes(path);
             if (read) files[path] = sha256_hex(read->data(), read->size());
         }
+        if (!manifestHash.empty()) files[assets::kManifestFile] = manifestHash;
+        const Renderer* renderer = engine.runtime_impl().renderer.get();
         Json have = Json::object({{"type", "have"},
                                   {"files", std::move(files)},
+                                  {"assets", true},  // then "haveAssets", when their hashes are known
+                                  {"shaderDialect", renderer ? renderer->shader_dialect() : std::string()},
                                   {"scene", engine.runtime_impl().currentScene},
                                   {"platform", options.platform},
                                   {"name", options.name}});
         if (!ref.empty()) have["ref"] = ref;
         send(have);
+        send_assets(engine);
+    }
+
+    void send_assets(Engine& engine) {
+        if (state != State::Linked || assetsSaid || (hashing && !hashing->done)) return;
+        if (hashing) {
+            if (hasher.joinable()) hasher.join();
+            for (auto& [path, hash] : hashing->hashes)
+                if (!replaced.count(path)) assetHashes[path] = std::move(hash);
+            hashing.reset();
+        }
+        const Renderer* renderer = engine.runtime_impl().renderer.get();
+        const std::string dialect = renderer ? renderer->shader_dialect() : std::string();
+        Json files = Json::object();
+        for (const auto& [path, hash] : assetHashes) {
+            if (files.size() >= kMaxAssets) break;
+            // A project folder holds no compiled shaders and the player compiles none: a material without its twin here is
+            // left out, so that the computer sends both.
+            if (!exported && !dialect.empty() && ends_with(path, ".material.json") &&
+                !fs::exists(path + "." + dialect + ".shader"))
+                continue;
+            files[path] = hash;
+        }
+        assetsSaid = true;
+        send(Json::object({{"type", "haveAssets"}, {"files", std::move(files)}}));
     }
 
     void on_message(Engine& engine, const Message& m) {
@@ -205,10 +349,12 @@ struct DeviceLink::Impl {
             // (and a scene from the start, losing what the patch keeps).
             engine.runtime_impl().cfg.hotReload = false;
             FA_INFO("live", "Linked to the computer");
+            prepare();
             return send_have(engine);
         }
         if (type == "want") return on_want(m.json);
         if (type == "file" || type == "delete") return on_file(m, type == "delete");
+        if (type == "chunk") return on_chunk(engine, m);
         if (type == "apply") return apply(engine, m.json);
         // "ping" (and any type a newer computer adds) is nothing to do: that it arrived is what counts.
     }
@@ -226,31 +372,219 @@ struct DeviceLink::Impl {
         send(Json::object({{"type", "content"}, {"path", path}, {"missing", true}}));
     }
 
+    // Whether `bytes` more of the asset at `path` still fit beside what the overlay and the batch hold.
+    bool fits(const std::string& path, std::uint64_t bytes) const {
+        const auto old = assetSizes.find(path);
+        const std::uint64_t kept = fs::overlay_bytes() - (old == assetSizes.end() ? 0 : old->second);
+        return kept + stagedBytes + bytes <= kMaxTotalBytes + heldBytes;
+    }
+
+    static Json refusal(const std::string& path, const std::string& why) {
+        return Json::object({{"path", path}, {"message", clipped(why)}});
+    }
+
     void on_file(const Message& m, bool deletion) {
         const std::string path = string_field(m.json, "path");
-        if (!is_sent(file_kind(path))) return drop("the computer sent '" + path + "', which never travels");
+        const FileKind kind = file_kind(path);
+        const bool asset = kind == FileKind::Asset;
+        if (!asset && !is_sent(kind)) return drop("the computer sent '" + path + "', which never travels");
         if (auto old = staged.find(path); old != staged.end() && old->second) stagedBytes -= old->second->size();
+        staged.erase(path);
         if (deletion) {
             staged[path] = std::nullopt;
         } else {
             if (m.body.size() > kMaxFileBytes) return drop("'" + path + "' is too large");
-            stagedBytes += m.body.size();
-            staged[path] = m.body;
+            if (asset && !fits(path, m.body.size())) {
+                // One asset too many does not end the link: it keeps the one it had.
+                refused.push_back(refusal(path, "it does not fit in the 256 MB the link keeps on the device"));
+            } else {
+                stagedBytes += m.body.size();
+                staged[path] = m.body;
+                if (const auto also = m.json.find("sources"); asset && also != m.json.end() && also->is_object())
+                    for (const auto& [source, hash] : also->items())
+                        if (valid_path(source) && hash.is_string() && stagedSources[path].size() < 16)
+                            stagedSources[path][source] = hash.get<std::string>();
+            }
         }
         // What hold_files() copied is not what the computer sent.
-        if (staged.size() > kMaxFiles || fs::overlay_bytes() + stagedBytes > kMaxTotalBytes + heldBytes)
+        if (staged.size() > kMaxFiles + kMaxAssets ||
+            (!asset && (staged.size() > kMaxFiles || fs::overlay_bytes() + stagedBytes > kMaxTotalBytes + heldBytes)))
             return drop("the computer sent more than the device keeps");
         send(Json::object({{"type", "ack"}, {"path", path}}));
     }
 
+    void on_chunk(Engine& engine, const Message& m) {
+        const std::string path = string_field(m.json, "path");
+        const std::string hash = string_field(m.json, "hash");
+        const std::uint64_t offset = unsigned_field(m.json, "offset"), total = unsigned_field(m.json, "total");
+        if (file_kind(path) != FileKind::Asset || m.body.empty() || m.body.size() > kChunkBytes || !is_hash(hash))
+            return drop("a piece of '" + path + "' that cannot be one");
+        if (offset == 0) {
+            incoming.reset();
+            refusedIncoming.clear();
+            std::string why;
+            if (total > kMaxAssetBytes)
+                why = "it is larger than the link carries (128 MB)";
+            else if (!fits(path, total))
+                why = "it does not fit in the 256 MB the link keeps on the device";
+            if (!why.empty()) {
+                refusedIncoming = path;
+                send(Json::object({{"type", "assetResult"}, {"path", path}, {"ok", false}, {"message", why}}));
+                return;
+            }
+            incoming.emplace(Incoming{path, hash, total, {}});
+            incoming->bytes.reserve(static_cast<std::size_t>(total));
+        } else if (path == refusedIncoming) {
+            return;  // sent before our answer arrived
+        }
+        if (!incoming || incoming->path != path || incoming->hash != hash || incoming->total != total ||
+            offset != incoming->bytes.size() || incoming->bytes.size() + m.body.size() > total)
+            return drop("the pieces of '" + path + "' do not fit together");
+        incoming->bytes.insert(incoming->bytes.end(), m.body.begin(), m.body.end());
+        if (incoming->bytes.size() < total) {
+            send(Json::object({{"type", "chunkAck"}, {"path", path}}));
+            return;
+        }
+        std::string message;
+        if (sha256_hex(incoming->bytes.data(), incoming->bytes.size()) != hash) {
+            message = "it changed while it was sent";
+        } else {
+            Staged one;
+            one[path] = std::move(incoming->bytes);
+            Json errors = Json::array();
+            std::vector<std::string> changed = put_assets(engine, one, errors);
+            if (!errors.empty()) message = string_field(errors.front(), "message");
+            if (!changed.empty()) {
+                assetHashes[path] = hash;
+                merge_manifest();
+                engine.runtime_impl().reload_asset_file(path);
+                FA_INFO("live", "{} from the computer applied", path);
+            }
+        }
+        incoming.reset();
+        send(Json::object({{"type", "assetResult"}, {"path", path}, {"ok", message.empty()}, {"message", message}}));
+    }
+
+    // Puts the assets in place (no value = a deletion): each is read as the player would before it takes the place of
+    // the old one, its converted twins are hidden and what the device has is written down. Returns the paths that
+    // changed; `errors` gets the ones kept as they were. merge_manifest() and the reload come after.
+    std::vector<std::string> put_assets(Engine& engine, Staged& files, Json& errors) {
+        const ImportLimits limits = engine.runtime_impl().project.importLimits;
+        std::vector<std::string> order, changed;
+        for (const auto& [path, bytes] : files) order.push_back(path);
+        // A .gltf reads its .bin and pictures from the files next to it: after them.
+        std::stable_partition(order.begin(), order.end(),
+                              [](const std::string& p) { return !ends_with(to_lower(p), ".gltf"); });
+        for (const std::string& path : order) {
+            std::optional<std::vector<std::uint8_t>>& bytes = files[path];
+            std::uint64_t size = 0;
+            std::string hash;
+            if (bytes) {
+                if (const Result<void> ok = check_asset(path, *bytes, limits); !ok) {
+                    errors.push_back(refusal(path, ok.error().to_string()));
+                    continue;
+                }
+                size = bytes->size();
+                hash = sha256_hex(bytes->data(), bytes->size());
+            }
+            const Result<void> r = bytes ? fs::overlay_put(path, std::move(*bytes)) : fs::overlay_remove(path);
+            if (!r) {
+                errors.push_back(refusal(path, r.error().to_string()));
+                continue;
+            }
+            if (hash.empty()) {
+                assetHashes.erase(path);
+                assetSizes.erase(path);
+            } else {
+                assetHashes[path] = hash;
+                assetSizes[path] = size;
+            }
+            replaced.insert(path);
+            changed.push_back(path);
+            // What an export made of the file would be read instead of it (a compressed texture) or beside it.
+            if (exported) {
+                for (const char* suffix : {".ktx2", ".qoa"}) {
+                    const std::string twin = path + suffix;
+                    if (!indexed.count(twin) && fs::exists(twin)) (void)fs::overlay_remove(twin);
+                }
+            }
+        }
+        return changed;
+    }
+
+    // assets.json as the game must read it now: the project's import settings, with what only the export knows (where a
+    // texture sits in an atlas, the analysis of a clip) kept for the files the computer has not replaced.
+    void merge_manifest() {
+        if (!sourceManifest && replaced.empty()) return;
+        if (!sourceManifest && !shippedManifest) return;
+        Json merged = sourceManifest ? *sourceManifest : *shippedManifest;
+        if (const auto list = merged.find("assets"); list == merged.end() || !list->is_object())
+            merged["assets"] = Json::object();
+        Json& entries = merged["assets"];
+        if (shippedManifest) {
+            if (const auto list = shippedManifest->find("assets");
+                list != shippedManifest->end() && list->is_object()) {
+                for (const auto& [path, entry] : list->items()) {
+                    if (replaced.count(path) || !entry.is_object()) continue;
+                    for (const char* key : {"packed", "analysis"}) {
+                        const auto value = entry.find(key);
+                        if (value == entry.end()) continue;
+                        Json& mine = entries[path];
+                        if (mine.is_null() || mine.is_object()) mine[key] = *value;
+                    }
+                }
+            }
+        }
+        for (const std::string& path : replaced) {
+            const auto entry = entries.find(path);
+            if (entry == entries.end() || !entry->is_object()) continue;
+            entry->erase("packed");
+            if (!sourceManifest) entry->erase("analysis");
+        }
+        const std::string text = dump_json(merged);
+        if (const Result<void> r = fs::overlay_put(assets::kManifestFile, {text.begin(), text.end()}); !r)
+            FA_WARN("live", "{}", r.error().to_string());
+    }
+
+    // The project's assets.json is merged, not put in place as it is.
+    bool take_manifest(Staged& files, Json& errors) {
+        const auto it = files.find(assets::kManifestFile);
+        if (it == files.end()) return false;
+        const std::optional<std::vector<std::uint8_t>> bytes = std::move(it->second);
+        files.erase(it);
+        if (!bytes) {
+            sourceManifest = Json::object({{"format", assets::kManifestFormat}});
+            manifestHash.clear();
+            return true;
+        }
+        auto json = parse_json(std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()),
+                               assets::kManifestFile);
+        if (!json || !json->is_object()) {
+            errors.push_back(
+                refusal(assets::kManifestFile, json ? "it must be a JSON object" : json.error().to_string()));
+            return false;
+        }
+        sourceManifest = std::move(json.value());
+        manifestHash = sha256_hex(bytes->data(), bytes->size());
+        return true;
+    }
+
     void apply(Engine& engine, const Json& m) {
         Engine::Impl& I = engine.runtime_impl();
-        std::vector<std::string> scripts, tables;
+        std::vector<std::string> scripts, tables, reread;
         bool locales = false;
         Json notes = Json::array();
+        Json errors = std::move(refused);
         int files = 0;
         // 1. The files, all of them before anything reads them.
+        const bool manifest = take_manifest(staged, errors);
+        if (manifest) ++files;
+        Staged assetFiles;
         for (auto& [path, bytes] : staged) {
+            if (file_kind(path) == FileKind::Asset) {
+                assetFiles[path] = std::move(bytes);
+                continue;
+            }
             const Result<void> r = bytes ? fs::overlay_put(path, std::move(*bytes)) : fs::overlay_remove(path);
             if (!r) {
                 notes.push_back(r.error().to_string());
@@ -258,11 +592,7 @@ struct DeviceLink::Impl {
             }
             ++files;
             const FileKind kind = file_kind(path);
-            if (ends_with(path, ".visemes.json")) I.visemeTracks.clear();
-            if (ends_with(path, ".moods.json")) {
-                I.moodDocs.clear();
-                I.lastMoodsEntry = nullptr;
-            }
+            if (kind == FileKind::Data) reread.push_back(path);
             if (kind == FileKind::Script || kind == FileKind::Data) scripts.push_back(path);
             if (kind == FileKind::Table) tables.push_back(path);
             if (kind == FileKind::Locale) locales = true;
@@ -270,9 +600,18 @@ struct DeviceLink::Impl {
                 notes.push_back(path + ": what is spawned from now on uses it; the instances already in the game do "
                                        "not change");
         }
-        staged.clear();
-        stagedBytes = 0;
+        std::vector<std::string> changed = put_assets(engine, assetFiles, errors);
+        files += static_cast<int>(changed.size());
+        for (const std::string& path : changed) {
+            const auto from = stagedSources.find(path);
+            if (from != stagedSources.end())
+                for (const auto& [source, hash] : from->second) assetHashes[source] = hash;
+            if (fs::exists(path)) reread.push_back(path);  // a deleted asset stays as loaded, as on the computer
+        }
+        if (manifest || !changed.empty()) merge_manifest();
+        clear_staged();
         // 2. What runs, as `factoria run` reloads it.
+        for (const std::string& path : reread) I.reload_asset_file(path);
         for (const std::string& path : scripts) I.scripts.reload_module(path);
         if (!tables.empty() && I.dataFilesChanged) I.dataFilesChanged(tables);
         if (locales && I.i18n.enabled()) I.reload_localization();
@@ -302,15 +641,15 @@ struct DeviceLink::Impl {
                             string_field(s, "reason").empty() ? "" : ": " + string_field(s, "reason"));
             }
         }
-        std::uint64_t seq = 0;
-        if (auto v = m.find("seq"); v != m.end() && v->is_number_unsigned()) seq = v->get<std::uint64_t>();
+        const std::uint64_t seq = unsigned_field(m, "seq");
         FA_INFO("live", "{} file(s) from the computer applied", files);
         send(Json::object({{"type", "result"},
                            {"seq", seq},
                            {"files", files},
                            {"scene", scene},
                            {"entities", std::move(counts)},
-                           {"notes", std::move(notes)}}));
+                           {"notes", std::move(notes)},
+                           {"errors", std::move(errors)}}));
     }
 
     void read(Engine& engine) {
@@ -407,6 +746,7 @@ struct DeviceLink::Impl {
         if (state != State::Idle && state != State::Linked && since(dialled) > kHandshakeSeconds)
             drop("the computer did not answer in time");
         if (state == State::Linked && (silent += step) > options.silenceSeconds) drop("the computer stopped answering");
+        if (state == State::Linked) send_assets(engine);
         if (state == State::Linked) send_reports(engine);
     }
 };

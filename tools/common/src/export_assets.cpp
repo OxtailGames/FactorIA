@@ -3,6 +3,9 @@
 
 #include "export_internal.h"
 #include "fa/core/asset_manifest.h"
+#include "fa/core/fs.h"
+#include "fa/core/hash.h"
+#include "fa/live/files.h"
 
 namespace fa::export_detail {
 
@@ -16,7 +19,24 @@ void ExportAssets::replace(const std::string& original, const std::string& shipp
 }
 
 Result<void> prepare_game_assets(Project& p, const std::string& platform, std::vector<std::string>& files,
-                                 ExportReport& report, const SetupContext& setup, bool vulkan) {
+                                 ExportReport& report, const SetupContext& setup, bool vulkan, bool liveIndex) {
+    // The sources of the assets, before the steps below swap some for their converted forms.
+    Json live = Json::object();
+    if (liveIndex) {
+        for (const std::string& file : files) {
+            const std::string path = fs::path_to_utf8(stdfs::path(file));
+            if (path != assets::kManifestFile && live::file_kind(path) != live::FileKind::Asset) continue;
+            fs::ReadStream in(fs::os_path(p.dir / stdfs::path(file)), std::ios_base::binary);
+            if (!in) return err("export: cannot read '" + path + "'");
+            Sha256 sha;
+            std::vector<char> chunk(64u << 10);
+            while (in) {
+                in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+                sha.update(chunk.data(), static_cast<std::size_t>(in.gcount()));
+            }
+            live[path] = sha.finish_hex();
+        }
+    }
     ExportAssets ea{p, platform, files, p.dir / ".factoria" / "export-cache" / platform, Json(), report, setup, vulkan};
     const bool hasManifest = std::find(files.begin(), files.end(), assets::kManifestFile) != files.end();
     ea.manifest = Json::object({{"format", assets::kManifestFormat}});
@@ -45,6 +65,14 @@ Result<void> prepare_game_assets(Project& p, const std::string& platform, std::v
     if (auto r = convert_audio(ea); !r.ok()) return r;
     if (auto r = stage_builtin_fonts(ea); !r.ok()) return r;
     if (auto r = strip_asset_sources(ea); !r.ok()) return r;
+
+    if (liveIndex) {
+        const stdfs::path index = ea.cacheDir / std::string(live::kAssetIndexFile);
+        std::string e;
+        const Json json = Json::object({{"format", std::string(live::kAssetIndexFormat)}, {"files", std::move(live)}});
+        if (!write_file(index, dump_json(json), &e)) return err("export: " + e);
+        ea.replace("", std::string(live::kAssetIndexFile), index);
+    }
 
     if (hasManifest || ea.manifest.size() > 1) {
         const stdfs::path shipped = ea.cacheDir / assets::kManifestFile;

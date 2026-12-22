@@ -859,28 +859,14 @@ void Engine::Impl::poll_hot_reload(bool force) {
         if (now.find(path) == now.end() && ends_with(path, ".table.json")) tableFiles.push_back(path);
     watched = std::move(now);
     for (const std::string& p : changed) {
-        if (ends_with(p, ".visemes.json")) {  // a track of a LipSync: read again the next step that asks for it
-            visemeTracks.clear();
-            continue;
-        }
-        if (ends_with(p, ".moods.json")) {  // the moods of a Face: read again the next step that asks for them
-            moodDocs.clear();
-            lastMoodsEntry = nullptr;
-            continue;
-        }
-        if (has_ext(p, {".glb", ".gltf"})) forget_mesh_surface(p);  // the triangles rays are cast against
-        const bool songAsset = ends_with(p, ".song.json");
-        const bool renderAsset = ends_with(p, ".material.json") || ends_with(p, ".lightmap.json") ||
-                                 has_ext(p, {".glsl", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".ttf", ".otf", ".obj",
-                                             ".gltf", ".glb", ".cube", ".hdr", ".ies"});
         if (ends_with(
                 p,
                 ".table.json")) {  // data tables are read through the commands, so the editor's assets-only mode keeps them too
             tableFiles.push_back(p);
             continue;
         }
-        if (assetsOnly && !renderAsset && !songAsset && !has_ext(p, {".wav", ".ogg", ".mp3", ".qoa"}))
-            continue;  // scripts, scenes and locales belong to the host
+        if (reload_asset_file(p)) continue;
+        if (assetsOnly) continue;  // scripts, scenes and locales belong to the host
         if (starts_with(p, "locales/") && has_ext(p, {".json"})) {
             if (i18n.enabled()) {
                 FA_INFO("hotreload", "String table {} changed on disk, reloading the tables", p);
@@ -892,23 +878,45 @@ void Engine::Impl::poll_hot_reload(bool force) {
                 scripts.reload_tools();
             else
                 scripts.reload_module(p);
-        } else if (songAsset) {
-            FA_INFO("hotreload", "Song {} changed on disk, the players that play it crossfade to the new version", p);
-            audio.reload_song(p);
         } else if (p.size() > 11 && ends_with(p, ".scene.json")) {
             if (p == currentScene) {
                 FA_INFO("hotreload", "Scene {} changed on disk, reloading", p);
                 std::string err;
                 load_scene_impl(p, &err, true, 0, true);  // the scene file changed: same scene, same props
             }
-        } else if (renderAsset) {
-            // A material, a snippet (the renderer rebuilds every material using it), a texture, font or model.
-            if (renderer) renderer->reload_asset(p);
-        } else if (has_ext(p, {".wav", ".ogg", ".mp3", ".qoa"})) {
-            audio.reload_clip(p);
         }
     }
     if (!tableFiles.empty() && dataFilesChanged) dataFilesChanged(tableFiles);
+}
+
+bool Engine::Impl::reload_asset_file(const std::string& p) {
+    if (ends_with(p, ".visemes.json")) {  // a track of a LipSync: read again the next step that asks for it
+        visemeTracks.clear();
+        return true;
+    }
+    if (ends_with(p, ".moods.json")) {  // the moods of a Face: read again the next step that asks for them
+        moodDocs.clear();
+        lastMoodsEntry = nullptr;
+        return true;
+    }
+    if (has_ext(p, {".glb", ".gltf"})) forget_mesh_surface(p);  // the triangles rays are cast against
+    if (ends_with(p, ".song.json")) {
+        FA_INFO("hotreload", "Song {} changed, the players that play it crossfade to the new version", p);
+        audio.reload_song(p);
+        return true;
+    }
+    if (ends_with(p, ".material.json") || ends_with(p, ".lightmap.json") ||
+        has_ext(p, {".glsl", ".shader", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".ktx2", ".ttf", ".otf", ".obj",
+                    ".gltf", ".glb", ".cube", ".hdr", ".ies"})) {
+        // A material, a snippet or a compiled twin (the renderer rebuilds every material using it), a texture, font or model.
+        if (renderer) renderer->reload_asset(p);
+        return true;
+    }
+    if (has_ext(p, {".wav", ".ogg", ".mp3", ".qoa"})) {
+        audio.reload_clip(p);
+        return true;
+    }
+    return false;
 }
 
 // The engine clock of pad rumble: the frame's own duration (real time, not scaled by time.scale: a slow-motion hit-stop does not
