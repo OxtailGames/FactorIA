@@ -1,0 +1,27 @@
+#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+    timeCodesPerSecond = 24
+)
+
+def Xform "Slider"
+{
+    double3 xformOp:translate.timeSamples = { 0: (0, 0, 0), 48: (4, 0, 0), }
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+def PointInstancer "Field"
+{
+    int[] protoIndices = [0, 0]
+    point3f[] positions = [(0, 0, 0), (5, 0, 0)]
+    rel prototypes = </Field/Protos/Tri>
+    over "Protos"
+    {
+        def Mesh "Tri"
+        {
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+            point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        }
+    }
+}

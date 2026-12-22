@@ -1,0 +1,53 @@
+#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+    timeCodesPerSecond = 24
+)
+
+def Xform "Root"
+{
+    def Mesh "Two"
+    {
+        int[] faceVertexCounts = [3, 3]
+        int[] faceVertexIndices = [0, 1, 2, 1, 3, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (0, 1), (1, 1)] (interpolation = "vertex")
+        uniform token subsetFamily:materialBind:familyType = "partition"
+        def GeomSubset "a" (prepend apiSchemas = ["MaterialBindingAPI"])
+        {
+            uniform token familyName = "materialBind"
+            int[] indices = [0]
+            rel material:binding = </Root/Red>
+        }
+        def GeomSubset "b" (prepend apiSchemas = ["MaterialBindingAPI"])
+        {
+            uniform token familyName = "materialBind"
+            int[] indices = [1]
+            rel material:binding = </Root/Glass>
+        }
+    }
+    def Material "Red"
+    {
+        token outputs:surface.connect = </Root/Red/S.outputs:surface>
+        def Shader "S"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (1, 0, 0)
+            float inputs:metallic = 1
+            float inputs:roughness = 0.25
+            token outputs:surface
+        }
+    }
+    def Material "Glass"
+    {
+        token outputs:surface.connect = </Root/Glass/S.outputs:surface>
+        float inputs:alpha = 0.5
+        def Shader "S"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            float inputs:opacity.connect = </Root/Glass.inputs:alpha>
+            token outputs:surface
+        }
+    }
+}

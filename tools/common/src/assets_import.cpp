@@ -785,6 +785,10 @@ const std::map<std::string, Route>& routes() {
                                                    {".obj", {"obj", ".gltf", import_obj}},
                                                    {".fbx", {"fbx", ".glb", import_fbx}},
                                                    {".abc", {"abc", ".fageo", import_abc}},
+                                                   {".usd", {"usd", ".glb", import_usd}},
+                                                   {".usda", {"usd", ".glb", import_usd}},
+                                                   {".usdc", {"usd", ".glb", import_usd}},
+                                                   {".usdz", {"usd", ".glb", import_usd}},
                                                    {".gltf", {"gltf", ".gltf", import_gltf}},
                                                    {".glb", {"glb", ".glb", import_glb}},
                                                    {".png", {"copy", ".png", import_copy}},
@@ -823,7 +827,7 @@ std::string supported_extensions() {
 
 // ---- the command ----------------------------------------------------------------------------------------------
 
-// The options of the formats that hold a scene (.fbx, .abc). Their importers check the values.
+// The options of the formats that hold a scene (.fbx, .abc, USD). Their importers check the values.
 void read_scene_options(const Json& a, ImportRequest& request) {
     const auto number = [&](const char* key, double& out) {
         if (!a.contains(key) || a[key].is_null()) return;
@@ -835,6 +839,15 @@ void read_scene_options(const Json& a, ImportRequest& request) {
     number("precision", request.precision);
     request.upAxis = arg_string(a, "upAxis", false);
     request.frontAxis = arg_string(a, "frontAxis", false);
+    if (a.contains("variants") && !a["variants"].is_null()) {
+        if (!a["variants"].is_object())
+            fail("invalid_argument", "`variants` is an object: {\"<set name>\": \"<variant>\"}.");
+        for (const auto& [set, variant] : a["variants"].items()) {
+            if (!variant.is_string())
+                fail("invalid_argument", "/variants/" + set + ": the variant is a text (its name).");
+            request.variants[set] = variant.get<std::string>();
+        }
+    }
     if (!a.contains("frames") || a["frames"].is_null()) return;
     const Json& frames = a["frames"];
     std::array<long long, 2> range{0, 0};
@@ -1133,9 +1146,9 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
     info.name = "assets.import";
     info.category = "assets";
     info.readOnly = false;
-    info.summary =
-        "Bring a file made elsewhere (Aseprite, PSD, MagicaVoxel, OBJ, FBX, Alembic, PNG, WAV, glTF, MP4...) into the "
-        "project's assets/ folder and record where it came from.";
+    info.summary = "Bring a file made elsewhere (Aseprite, PSD, MagicaVoxel, OBJ, FBX, Alembic, USD, PNG, WAV, glTF, "
+                   "MP4...) into the "
+                   "project's assets/ folder and record where it came from.";
     info.description =
         "Copies or converts `source` (an absolute path on this machine, or relative to the project) into "
         "assets/ and writes its provenance (origin imported, source, license, author, ai, date) in "
@@ -1195,6 +1208,13 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "slots) and visibility are read; curves, points, NURBS, cameras and lights are left out with a warning. "
         "Options: `scale`, `upAxis`, `frontAxis`, `frames`, `fps`, `precision` "
         "(docs/assets/ASSETS_GEOMETRY_CACHE.md).\n"
+        "- .usd .usda .usdc .usdz: a USD stage (text, binary or package), read and composed by the engine's own "
+        "readers (sublayers, references, payloads, inherits, specializes, variant sets; only files inside the "
+        "source's folder or the package) into one .glb (meshes, materials from UsdPreviewSurface and their "
+        "textures, skeletons, blend shapes, animation), its textures next to it and, when it has cameras or "
+        "lights, a <name>.prefab.json that places them. `scale`, `upAxis`, `frontAxis` and `skip` adjust it, "
+        "`variants` picks variants; `details` count what came in and list the variant sets, `warnings` say what "
+        "did not come in (docs/assets/ASSETS_USD.md).\n"
         "- .cube: a 3D colour lookup table for PostProcess.colorGradingLut, checked and copied to "
         "assets/luts/ (LUT_3D_SIZE 2 to 65, the 0 to 1 domain; a malformed file is an error that names the "
         "line; a 1D table is refused).\n"
@@ -1234,7 +1254,7 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
       "type":"object","required":["source"],
       "properties":{
         "source":{"type":"string","description":"The file to import: an absolute path on this machine, or a path relative to the project folder. Not a URL: download it first."},
-        "path":{"type":"string","description":"Where it lands, under assets/ (a path ending in / is a folder). Default: assets/<name>.<ext>, or assets/models/, assets/audio/, assets/fonts/, assets/video/, assets/luts/ or assets/lights/ for those kinds. The extension is the importer's output (.png for Aseprite and PSD, .gltf for OBJ, .glb for FBX, .fageo or .glb for Alembic, .mpg for a video, .voxel.json for MagicaVoxel)."},
+        "path":{"type":"string","description":"Where it lands, under assets/ (a path ending in / is a folder). Default: assets/<name>.<ext>, or assets/models/, assets/audio/, assets/fonts/, assets/video/, assets/luts/ or assets/lights/ for those kinds. The extension is the importer's output (.png for Aseprite and PSD, .gltf for OBJ, .glb for FBX and USD, .fageo or .glb for Alembic, .mpg for a video, .voxel.json for MagicaVoxel)."},
         "license":{"type":"string","description":"License or terms of the file, e.g. \"CC0\", \"CC-BY 4.0\", \"bought from itch.io, single project\". Recorded in assets.json."},
         "author":{"type":"string","description":"Who made it. Recorded in assets.json for the credits."},
         "sourceUrl":{"type":"string","description":"Where the file came from (a page URL). Recorded as the provenance source instead of the local path."},
@@ -1244,10 +1264,11 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "name":{"type":"string","description":".gif only: the name of the clip in the sheet entry. Default: the file's name."},
         "layer":{"type":"string","description":".exr only: the layer (\"diffuse\"), part or channel to take from a file that holds several; the file written then holds that picture alone (scanlines, ZIP). Without it the file is copied as it is and the engine reads its own R, G, B or Y."},
         "timing":{"type":"string","enum":["exact","average"],"default":"exact","description":".gif only: exact repeats a frame that shows longer so one fps plays the delays as they were; average keeps every frame once at the average speed."},
-        "scale":{"type":"number","exclusiveMinimum":0,"default":1,"description":".fbx: multiplies the file's unit (1 = as the file says, so centimetres become metres). .abc: metres per unit of the file, which does not say it (0.01 for a file in centimetres)."},
-        "upAxis":{"type":"string","enum":["x","-x","y","-y","z","-z"],"description":".fbx and .abc: the file's up axis, which becomes +Y. Default: the one an .fbx declares; y for an .abc."},
-        "frontAxis":{"type":"string","enum":["x","-x","y","-y","z","-z"],"description":".fbx and .abc: the file's axis a model faces along, which becomes +Z. Default: the one an .fbx declares; for an .abc z, or -y when up is z."},
-        "skip":{"type":"array","items":{"type":"string","enum":["meshes","materials","skins","blendShapes","animations","cameras","lights"]},"description":".fbx only: parts of the file to leave out."},
+        "scale":{"type":"number","exclusiveMinimum":0,"default":1,"description":".fbx and USD: multiplies the file's unit (1 = as the file says, so centimetres become metres). .abc: metres per unit of the file, which does not say it (0.01 for a file in centimetres)."},
+        "upAxis":{"type":"string","enum":["x","-x","y","-y","z","-z"],"description":".fbx, .abc and USD: the file's up axis, which becomes +Y. Default: the one an .fbx or a USD stage declares; y for an .abc."},
+        "frontAxis":{"type":"string","enum":["x","-x","y","-y","z","-z"],"description":".fbx, .abc and USD: the file's axis a model faces along, which becomes +Z. Default: the one an .fbx declares; for an .abc or a USD stage z, or -y when up is z."},
+        "skip":{"type":"array","items":{"type":"string","enum":["meshes","materials","skins","blendShapes","animations","cameras","lights"]},"description":".fbx and USD: parts of the file to leave out."},
+        "variants":{"type":"object","additionalProperties":{"type":"string"},"description":"USD only: which variant of a variant set to take, {\"<set>\": \"<variant>\"} for every set of that name or {\"/Prim{<set>}\": \"<variant>\"} for one prim. Default: the file's own selection; details.variants lists the sets."},
         "frames":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2,"description":".abc only: [first, last] frame numbers to import, counted at `fps` (frame n is at n / fps seconds). Default: the whole animation."},
         "fps":{"type":"number","minimum":0.001,"maximum":1000,"description":".abc only: frames per second to sample at. Default: the file's own rate, or its sample times when they are not evenly spaced."},
         "precision":{"type":"number","minimum":0.0000001,"maximum":1000,"default":0.0001,"description":".abc only, geometry caches: the step positions are quantised to, in metres; the error of a position is below it."},

@@ -1,0 +1,25 @@
+#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+    timeCodesPerSecond = 24
+)
+
+def Xform "Car" (
+    variantSets = ["wheels"]
+    variants = { string wheels = "four" }
+)
+{
+    variantSet "wheels" = {
+        "four" {
+            def Xform "Four"
+            {
+            }
+        }
+        "six" {
+            def Xform "Six"
+            {
+            }
+        }
+    }
+}

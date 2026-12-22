@@ -92,4 +92,9 @@ Result<std::vector<std::uint8_t>> decompress(Codec codec, std::span<const std::u
 // up to 128 KiB of literals) and the gdeflate decoder its code tables (~10 KiB), which they free before returning.
 Result<void> decompress_into(Codec codec, std::span<const std::uint8_t> block, std::span<std::uint8_t> out);
 
+// One LZ4 block whose decoded size is not stored anywhere (file formats of other programs): decodes at most out.size()
+// bytes into `out` and gives how many it wrote. A block that would write more, or is damaged, is an error. An LZ4 block
+// decodes to less than 256 times its own size, so a caller that does not know the size needs no larger buffer.
+Result<std::size_t> lz4_decompress_bounded(std::span<const std::uint8_t> block, std::span<std::uint8_t> out);
+
 }  // namespace fa

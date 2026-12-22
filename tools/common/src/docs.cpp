@@ -234,6 +234,8 @@ const std::vector<DocManifestEntry>& manifest() {
         {"assets-exr",
          "OpenEXR pictures: what is read and written, HDRI and textures, .exr screenshots and baked pages.",
          aud({kGameAi, kUser})},
+        {"assets-usd", "USD files (.usd, .usda, .usdc, .usdz): composition, variants and what is read.",
+         aud({kGameAi, kUser})},
         {"assets-import-limits", "The size limits every importer checks before it allocates, and how to raise them.",
          aud({kGameAi, kUser})},
         {"assets-import-maps",
