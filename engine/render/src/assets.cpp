@@ -3111,6 +3111,15 @@ Json Assets::report() const {
     j["materials"] = mats;
     j["meshes"] = meshes;
     j["failures"] = fails;
+    if (geo_) {
+        const GeoCacheStats g = geo_->stats();
+        j["geometryCaches"] = Json::object({{"instances", g.instances},
+                                            {"vertices", g.vertices},
+                                            {"triangles", g.triangles},
+                                            {"gpuBytes", g.gpuBytes},
+                                            {"frameBytes", g.frameBytes},
+                                            {"peakFrameBytes", g.peakFrameBytes}});
+    }
     return j;
 }
 

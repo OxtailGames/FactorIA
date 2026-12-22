@@ -3083,6 +3083,15 @@ Json Engine::device_info() const {
                          {"handheld", steamDeck || form != "desktop"}});
 }
 
+bool Engine::geometry_cache_box(Entity e, Vec3& lo, Vec3& hi) {
+    Impl& I = *impl_;
+    if (!feature_on(player_features(), Feature::Mesh3D)) return false;
+    const GeometryCache* gc = I.world.get<GeometryCache>(e);
+    if (!gc) return false;
+    const std::shared_ptr<const GeoCache> cache = I.geoCaches.get(gc->cache);
+    return cache && geometry_cache_bounds(*gc, *cache, lo, hi);
+}
+
 Json Engine::render_stats_now() {
     Impl& I = *impl_;
     if (!I.renderer) return Json();
@@ -3189,7 +3198,10 @@ ProfMemory Engine::profile_memory() {
     m.peakProcessBytes = peak_memory_bytes();
     m.entities = int(I.world.entity_count());
     m.jsHeapBytes = std::uint64_t(I.scripts.stats().value("memoryBytes", 0LL));
-    if (I.renderer) m.textureBytes = I.renderer->texture_bytes();
+    if (I.renderer) {
+        m.textureBytes = I.renderer->texture_bytes();
+        m.geometryCacheBytes = I.renderer->stats(false).geometryCacheBytes;
+    }
     const Json audio = I.audio.stats();
     m.audioDecodedBytes = std::uint64_t(audio.value("decodedBytes", 0LL));
     m.musicBytes = std::uint64_t(audio.value("musicBytes", 0LL));

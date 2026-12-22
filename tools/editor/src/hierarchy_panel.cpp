@@ -402,6 +402,21 @@ void Editor::draw_hierarchy_panel() {
     if (ImGui::BeginPopupContextItem("##ctx_empty")) {
         if (ImGui::MenuItem("Create empty entity")) hierarchy_spawn("", "New Entity");
         at_track("tree:ctx:new");
+        if (ImGui::MenuItem("Create geometry cache")) {
+            std::string err;
+            const CommandResult r = edit_command(
+                "hier:spawn:" + std::to_string(uiFrame_), "scene.spawn",
+                Json::object({{"name", "Geometry Cache"},
+                              {"components", Json::object({{"Transform", Json::object()},
+                                                           {"GeometryCache", Json::object()}})}}),
+                &err);
+            if (!r.ok)
+                notify("Could not create the entity: " + err, 2);
+            else
+                select_id(r.result.value("id", std::string()));
+        }
+        ImGui::SetItemTooltip("An entity with a GeometryCache: choose its .fageo in the Inspector");
+        at_track("tree:ctx:geocache");
         ImGui::EndPopup();
     }
     ImGui::EndChild();

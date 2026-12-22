@@ -330,6 +330,11 @@ struct RenderStats {
     int crowdDropped =
         0;  // agents left out: past QualityLimits.maxCrowdAgents (the nearest stay), or of a Crowd that cannot be drawn
     int crowdDrawCalls = 0;  // draw calls of batches that start with a crowd agent (also in drawCalls)
+    // GeometryCache (M119): the entities that play one, the vertices of the frames they hold and the memory of their vertex
+    // and index buffers plus the decoded frames waiting in memory.
+    int geometryCaches = 0;
+    int geometryCacheVertices = 0;
+    std::uint64_t geometryCacheBytes = 0;
     // Subsurface scattering (M73.5), summed over the cameras of the frame.
     int subsurfaceCameras =
         0;  // cameras that scattered the light of MeshRenderer.subsurface (0 when none could: no prepass, no RGBA16F)

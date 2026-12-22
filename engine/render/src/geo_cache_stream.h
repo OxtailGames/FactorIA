@@ -69,7 +69,6 @@ private:
     // Cache, track and the two chunks: frames that name the same chunks hold the same vertices.
     using Key = std::tuple<const GeoCache*, std::size_t, std::uint32_t, std::uint32_t>;
 
-    static std::uint64_t most_bytes(const GeoCacheTrackInfo& t);
     static void read(const GeoCache& cache, std::size_t track, std::size_t frame, State& out);
     Slot& add(const std::shared_ptr<const GeoCache>& cache, std::size_t track, std::size_t frame, const Key& key,
               bool now);

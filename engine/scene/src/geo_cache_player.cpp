@@ -150,6 +150,12 @@ std::vector<WorldProblem> geometry_cache_problems(const GeometryCache& c) {
     return out;
 }
 
+std::uint64_t geo_cache_frame_bytes(const GeoCacheTrackInfo& t) {
+    const std::uint64_t per = sizeof(Vec3) * (1u + (t.hasNormals ? 1u : 0u) + (t.hasVelocities ? 1u : 0u)) +
+                              (t.hasUvs ? sizeof(Vec2) : 0u) + (t.hasColors ? 4u * sizeof(float) : 0u);
+    return std::uint64_t(t.maxVertices) * per + std::uint64_t(t.maxIndices) * sizeof(std::uint32_t);
+}
+
 bool geometry_cache_bounds(const GeometryCache& c, const GeoCache& cache, Vec3& lo, Vec3& hi) {
     const GeoCacheInfo& info = cache.info();
     if (info.times.empty()) return false;

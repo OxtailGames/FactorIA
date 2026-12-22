@@ -1,4 +1,5 @@
 #include "geo_cache_stream.h"
+#include "fa/scene/geo_cache_player.h"
 
 #include <algorithm>
 
@@ -14,12 +15,6 @@ std::uint64_t vector_bytes(const std::vector<T>& v) {
 }
 
 }  // namespace
-
-std::uint64_t GeoFrameStream::most_bytes(const GeoCacheTrackInfo& t) {
-    const std::uint64_t per = sizeof(Vec3) * (1u + (t.hasNormals ? 1u : 0u) + (t.hasVelocities ? 1u : 0u)) +
-                              (t.hasUvs ? sizeof(Vec2) : 0u) + (t.hasColors ? 4u * sizeof(float) : 0u);
-    return std::uint64_t(t.maxVertices) * per + std::uint64_t(t.maxIndices) * sizeof(std::uint32_t);
-}
 
 void GeoFrameStream::read(const GeoCache& cache, std::size_t track, std::size_t frame, State& out) {
     const Result<void> r = cache.read_frame(track, frame, out.frame);
@@ -77,7 +72,7 @@ GeoFrameStream::Slot& GeoFrameStream::add(const std::shared_ptr<const GeoCache>&
     Slot slot;
     slot.cache = cache;
     slot.state = std::make_shared<State>();
-    slot.bytes = most_bytes(cache->info().tracks[track]);
+    slot.bytes = geo_cache_frame_bytes(cache->info().tracks[track]);
     slot.used = tick_;
     ++reads_;
     if (now) {
@@ -102,7 +97,7 @@ std::shared_ptr<const GeoCacheFrame> GeoFrameStream::get(const std::shared_ptr<c
     const Key key{cache.get(), track, ref.geometryChunk, ref.topologyChunk};
     auto it = slots_.find(key);
     if (it == slots_.end()) {
-        (void)make_room(cache.get(), most_bytes(cache->info().tracks[track]));  // needed now: kept even without room
+        (void)make_room(cache.get(), geo_cache_frame_bytes(cache->info().tracks[track]));  // needed now: kept even without room
         add(cache, track, frame, key, wait);
         it = slots_.find(key);
     }
@@ -133,7 +128,7 @@ void GeoFrameStream::prefetch(const std::shared_ptr<const GeoCache>& cache, std:
         settle(key, it->second);
         return;
     }
-    if (make_room(cache.get(), most_bytes(cache->info().tracks[track]))) add(cache, track, frame, key, false);
+    if (make_room(cache.get(), geo_cache_frame_bytes(cache->info().tracks[track]))) add(cache, track, frame, key, false);
 }
 
 void GeoFrameStream::forget(const GeoCache& cache) {

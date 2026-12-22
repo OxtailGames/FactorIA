@@ -239,6 +239,7 @@ void ProfileSummary::add_memory(const ProfMemory& m) {
     memPeak_.processBytes = std::max({memPeak_.processBytes, m.processBytes, m.peakProcessBytes});
     memPeak_.jsHeapBytes = std::max(memPeak_.jsHeapBytes, m.jsHeapBytes);
     memPeak_.textureBytes = std::max(memPeak_.textureBytes, m.textureBytes);
+    memPeak_.geometryCacheBytes = std::max(memPeak_.geometryCacheBytes, m.geometryCacheBytes);
     memPeak_.audioDecodedBytes = std::max(memPeak_.audioDecodedBytes, m.audioDecodedBytes);
     memPeak_.musicBytes = std::max(memPeak_.musicBytes, m.musicBytes);
     memPeak_.entities = std::max(memPeak_.entities, m.entities);
@@ -252,6 +253,7 @@ Json mem_json(const ProfMemory& m) {
     return Json::object({{"processMB", mb(m.processBytes)},
                          {"jsHeapMB", mb(m.jsHeapBytes)},
                          {"textureMB", mb(m.textureBytes)},
+                         {"geometryCacheMB", mb(m.geometryCacheBytes)},
                          {"audioDecodedMB", mb(m.audioDecodedBytes)},
                          {"musicMB", mb(m.musicBytes)},
                          {"entities", m.entities}});

@@ -2,6 +2,7 @@
 // what `factoria validate` says about it and the box it takes. docs/assets/ASSETS_GEOMETRY_CACHE.md, "Playing a cache".
 #pragma once
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
@@ -44,6 +45,9 @@ void update_geometry_caches(World& world, GeoCacheLibrary& caches, float dt);
 
 // What is wrong or useless in the data of the component; opens the cache to check its tracks and material slots.
 std::vector<WorldProblem> geometry_cache_problems(const GeometryCache& c);
+
+// The most bytes a decoded frame of a track takes in memory (positions, normals, uvs, colours, velocities, indices).
+std::uint64_t geo_cache_frame_bytes(const GeoCacheTrackInfo& t);
 
 // The box, in the entity's space, of what `c` shows at its `time`. False when it shows nothing.
 bool geometry_cache_bounds(const GeometryCache& c, const GeoCache& cache, Vec3& lo, Vec3& hi);

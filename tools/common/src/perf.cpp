@@ -469,7 +469,7 @@ void register_perf_commands(CommandRegistry& registry, const std::string& projec
         "world.on handlers and promise jobs are the bucket \"(timers, events and promises)\"), gpu: {avgMs, "
         "p95Ms, maxMs, samples, reason} (milliseconds the GPU took to draw the world; null with a `reason` "
         "where the graphics backend has no timer queries: Metal, GLES3, WebGL2, or no GPU), memory: {start, "
-        "end, peak: {processMB, jsHeapMB, textureMB, audioDecodedMB, musicMB, entities}}}. Example: "
+        "end, peak: {processMB, jsHeapMB, textureMB, geometryCacheMB, audioDecodedMB, musicMB, entities}}}. Example: "
         "{\"frames\":300,\"input\":\"replays/play.json\"}." FA_COMMAND_DETAILS
         "profile also has zones: [{name, avgMs, maxMs, callsPerFrame}], the 30 slowest named stretches inside a "
         "system: each pass of the renderer's frame graph, named `<job>/<pass>` like `camera:0/bloom-bright` (its "

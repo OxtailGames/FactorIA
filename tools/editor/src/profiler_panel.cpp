@@ -230,6 +230,7 @@ void Editor::draw_profiler_panel() {
                     mb(v.memory.peakProcessBytes), mb(v.memory.jsHeapBytes));
         ImGui::Text("Textures %.1f MB   audio %.1f MB (music %.1f)   entities %d", mb(v.memory.textureBytes),
                     mb(v.memory.audioDecodedBytes), mb(v.memory.musicBytes), v.memory.entities);
+        if (v.memory.geometryCacheBytes) ImGui::Text("Geometry caches %.1f MB", mb(v.memory.geometryCacheBytes));
     }
 
     constexpr ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable |

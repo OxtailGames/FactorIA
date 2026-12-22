@@ -79,6 +79,9 @@ Json RenderStats::to_json() const {
                 {"crowdImpostors", crowdImpostors},
                 {"crowdDropped", crowdDropped},
                 {"crowdDrawCalls", crowdDrawCalls},
+                {"geometryCaches", geometryCaches},
+                {"geometryCacheVertices", geometryCacheVertices},
+                {"geometryCacheBytes", geometryCacheBytes},
                 {"materials", materials},
                 {"materialFallbacks", materialFallbacks},
                 {"materialResolves", materialResolves},
@@ -2684,6 +2687,12 @@ void Renderer::Impl::render(World& world, float dt) {
     passTimesPending = true;  // stats() and the frame graph report build them from the graph when asked for
     stats.sortKeyFallbacks = int(std::min<std::uint64_t>(renderScene.sort_key_fallbacks(), 0x7fffffffu));
 
+    if (const GeoCacheMeshes* geo = assets->geo_caches_if_made()) {
+        const GeoCacheStats g = geo->stats();
+        stats.geometryCaches = int(g.instances);
+        stats.geometryCacheVertices = int(std::min<std::uint64_t>(g.vertices, 0x7fffffffu));
+        stats.geometryCacheBytes = g.gpuBytes + g.frameBytes;
+    }
     renderScene.reset();  // it points into the world, which the game may change before the next frame
     lodFades.end_frame();
     release_unused_views();
