@@ -288,8 +288,8 @@ void register_soft_body2d_components(TypeRegistry& r) {
                "Bounce of a hit, as Collider2D.restitution: 0 = none, 1 = all. Below 0 = the preset's value.")
         .range(-1, 1)
         .field("density", &SoftBody2D::density,
-               "Mass per area, as Collider2D.density; mass = density * outline area. Against a rigid body more than 4 "
-               "times heavier the soft body resists as if it weighed a quarter of it.")
+               "Mass per area, as Collider2D.density; mass = density * outline area. A dynamic rigid body and this one "
+               "trade momentum by their masses: raise it to carry or stop heavy things.")
         .range(0.01f, 10000)
         .field("gravityScale", &SoftBody2D::gravityScale,
                "Multiplier on world gravity. 0 = floats, negative = falls upwards.")
@@ -311,7 +311,8 @@ void register_soft_body2d_components(TypeRegistry& r) {
             "point before the next physics step and keeps the wobble.")
         .field("dents", &SoftBody2D::dents,
                "Written by the simulation when plasticity bends the outline: [dx0, dy0, ...] per point, empty without "
-               "dents. Saved with the scene; write [] to repair the body.");
+               "dents. Their mean is taken out (dents never move the body). Saved with the scene; write [] to repair "
+               "the body.");
 }
 
 }  // namespace fa
