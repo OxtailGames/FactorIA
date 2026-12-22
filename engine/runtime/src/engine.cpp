@@ -2251,13 +2251,13 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
     }
     const bool canDraw = !I.inFrame && (guard.on || !I.windowed || I.cfg.editorMode || I.frame == 0);
     // A game window does not wait for GeometryCache frames while it plays, a picture that is asked for does: it shows the
-    // cache frame of `time`, drawn again when what is on screen is older.
+    // cache frame of `time`, drawn again when what is on screen is older (never from inside a frame).
     struct CacheWaitGuard {
         Renderer& r;
         bool before;
         ~CacheWaitGuard() { r.set_geometry_cache_wait(before); }
     } caches{*I.renderer, I.renderer->geometry_cache_wait()};
-    const bool cachesBehind = I.renderer->geometry_caches_behind();
+    const bool cachesBehind = !I.inFrame && I.renderer->geometry_caches_behind();
     I.renderer->set_geometry_cache_wait(true);
     if (I.renderStale) I.draw(I.lastRenderDt);  // OnDemand: draw the state of the current frame
     // Also show changes made since the last draw without stepping (a test or script_eval opening a panel right after an
