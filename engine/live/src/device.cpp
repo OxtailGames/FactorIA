@@ -241,8 +241,7 @@ struct DeviceLink::Impl {
                 if (mode == "patch" && patch != s.end()) {
                     const PatchOutcome o = apply_scene_patch(engine.world(), *patch);
                     scene = "patched";
-                    counts = Json::object(
-                        {{"spawned", o.spawned}, {"changed", o.changed}, {"destroyed", o.destroyed}});
+                    counts = Json::object({{"spawned", o.spawned}, {"changed", o.changed}, {"destroyed", o.destroyed}});
                     for (const std::string& n : o.notes) notes.push_back(n);
                 } else if (mode == "reload") {
                     std::string error;

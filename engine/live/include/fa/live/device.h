@@ -12,7 +12,7 @@
 namespace fa {
 class Engine;
 class WebSocketClient;
-}
+}  // namespace fa
 
 namespace fa::live {
 

@@ -21,11 +21,11 @@
 namespace fa {
 
 struct LiveOptions {
-    std::string projectDir;  // folder with factoria.json (native path)
-    bool lan = false;        // listen on every interface instead of 127.0.0.1 only
-    int port = 0;            // 0: the port the pairing file had when it is free, else any free one
-    int scanMs = 400;        // how often the project is looked at
-    int authTimeoutMs = 10000;  // how long a connection may take to prove the token (tests make it shorter)
+    std::string projectDir;       // folder with factoria.json (native path)
+    bool lan = false;             // listen on every interface instead of 127.0.0.1 only
+    int port = 0;                 // 0: the port the pairing file had when it is free, else any free one
+    int scanMs = 400;             // how often the project is looked at
+    int authTimeoutMs = 10000;    // how long a connection may take to prove the token (tests make it shorter)
     int logLinesPerWindow = 200;  // device log lines taken per window; the rest are dropped and counted
     int logWindowMs = 10000;
 };

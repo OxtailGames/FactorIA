@@ -326,7 +326,9 @@ const std::vector<DocManifestEntry>& manifest() {
         {"images-to-material", "Layered images: a tileable material from one picture, and what it cannot know.",
          aud({kGameAi})},
         {"legal", "Privacy policy and EULA templates for a game you ship.", aud({kUser, kGameAi})},
-        {"live-edits", "Change a script or a scene and see it in a game that is already running: the development player and project.live.",
+        {"live-edits",
+         "Change a script or a scene and see it in a game that is already running: the development player and "
+         "project.live.",
          aud({kGameAi, kUser})},
         {"localization", "Translate a game: string tables, languages, plurals and fonts.", aud({kGameAi})},
         {"make-by-hand", "Tutorial: make a small game by editing the files yourself, no AI.", aud({kUser})},

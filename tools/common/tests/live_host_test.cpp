@@ -243,8 +243,7 @@ TEST_CASE("live host: scripts, scenes and script errors, and the running game ke
     CHECK(device.engine.world().find_by_id("flag") != kNullEntity);
 
     // What a patch cannot say: loaded again, and the result says why.
-    testing::write_all(dir / "scenes" / "main.scene.json",
-                       scene_with(R"(, {"name": "nameless", "components": {}})"));
+    testing::write_all(dir / "scenes" / "main.scene.json", scene_with(R"(, {"name": "nameless", "components": {}})"));
     REQUIRE(wait_for([&] { return applied(host) == 3; }, tick));
     CHECK(device_of(host)["lastResult"]["scene"] == "reloaded");
     CHECK(device_of(host)["lastResult"]["reason"].get<std::string>().find("\"id\"") != std::string::npos);
@@ -260,11 +259,10 @@ TEST_CASE("live host: scripts, scenes and script errors, and the running game ke
     CHECK(host.status()["notSent"] == Json::array({"textures/new.png"}));
 
     // A script error comes back with its place and the game goes on.
-    testing::write_all(dir / "scripts" / "walk.js",
-                       "import { Behaviour } from \"factoria\";\n"
-                       "export default class Walk extends Behaviour {\n"
-                       "  onFixedUpdate() { this.nothing.here = 1; }\n"
-                       "}\n");
+    testing::write_all(dir / "scripts" / "walk.js", "import { Behaviour } from \"factoria\";\n"
+                                                    "export default class Walk extends Behaviour {\n"
+                                                    "  onFixedUpdate() { this.nothing.here = 1; }\n"
+                                                    "}\n");
     REQUIRE(wait_for([&] { return !device_of(host).value("scriptErrors", Json::array()).empty(); }, tick));
     const Json error = device_of(host)["scriptErrors"][0];
     CHECK(error["file"] == "scripts/walk.js");

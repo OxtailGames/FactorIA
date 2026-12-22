@@ -103,9 +103,8 @@ void register_live_commands(CommandRegistry& registry, const std::string& projec
     });
 
     declare_command_capabilities(
-        registry,
-        {{"project.live", CapabilitySet{Capability::Read, Capability::WriteProject, Capability::Network}},
-         {"devices.list", CapabilitySet{Capability::Read}}});
+        registry, {{"project.live", CapabilitySet{Capability::Read, Capability::WriteProject, Capability::Network}},
+                   {"devices.list", CapabilitySet{Capability::Read}}});
 }
 
 }  // namespace fa

@@ -115,7 +115,8 @@ Result<std::string> Handshake::receive(std::string_view text) {
 
     // The message that opens a side's half: the device's hello to the host, the host's challenge to the device.
     const bool host = role_ == Role::Host;
-    if (type != (host ? "hello" : "challenge")) return refused("expected the " + std::string(host ? "hello" : "challenge"));
+    if (type != (host ? "hello" : "challenge"))
+        return refused("expected the " + std::string(host ? "hello" : "challenge"));
     if (string_field(m, "protocol") != kProtocol)
         return refused("the other side speaks another protocol version than " + std::string(kProtocol));
     if (string_field(m, "role") != role_name(host ? Role::Device : Role::Host))
@@ -146,8 +147,7 @@ Channel Handshake::channel() const {
         const std::string info = std::string(kProtocol) + " " + direction;
         crypto::Digest out{};
         // 32 bytes is far below HKDF's limit: it cannot fail.
-        const auto derived =
-            crypto::hkdf_sha256(token_, crypto::as_bytes(salt), crypto::as_bytes(info), out.size());
+        const auto derived = crypto::hkdf_sha256(token_, crypto::as_bytes(salt), crypto::as_bytes(info), out.size());
         if (derived.ok()) std::copy(derived.value().begin(), derived.value().end(), out.begin());
         return out;
     };

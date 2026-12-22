@@ -497,9 +497,7 @@ struct LiveHost::Impl {
             device_log(LogLevel::Error, c, file + ":" + std::to_string(line) + ": " + message, 0);
         } else if (type == "log") {
             const std::string level = live::string_field(m.json, "level");
-            const LogLevel lv = level == "error"  ? LogLevel::Error
-                                : level == "warn" ? LogLevel::Warn
-                                                  : LogLevel::Info;
+            const LogLevel lv = level == "error" ? LogLevel::Error : level == "warn" ? LogLevel::Warn : LogLevel::Info;
             device_log(lv, c,
                        clean(live::string_field(m.json, "category"), 64) + ": " +
                            clean(live::string_field(m.json, "message")),
@@ -636,8 +634,8 @@ struct LiveHost::Impl {
         while (net::accept_pending(listener.socket, s) == net::Accepted::Connection) {
             const auto now = Clock::now();
             while (!failedProofs.empty() && now - failedProofs.front() > kFailedWindow) failedProofs.pop_front();
-            const auto unproven = std::count_if(connections.begin(), connections.end(),
-                                                [](const auto& c) { return !c->proven; });
+            const auto unproven =
+                std::count_if(connections.begin(), connections.end(), [](const auto& c) { return !c->proven; });
             if (connections.size() >= kMaxConnections || static_cast<std::size_t>(unproven) >= kMaxUnproven ||
                 failedProofs.size() >= kMaxFailedProofs) {
                 net::close_socket(s);
@@ -786,8 +784,8 @@ Result<void> LiveHost::start(const LiveOptions& options) {
         for (const std::string& a : net::lan_addresses())
             if (urls.size() < 15) urls.push_back("ws://" + a + ":" + port + std::string(live::kUrlPath));
     urls.push_back("ws://127.0.0.1:" + port + std::string(live::kUrlPath));
-    impl->pairing.project = fs::path_to_utf8(impl->dir.filename().empty() ? impl->dir.parent_path().filename()
-                                                                          : impl->dir.filename());
+    impl->pairing.project =
+        fs::path_to_utf8(impl->dir.filename().empty() ? impl->dir.parent_path().filename() : impl->dir.filename());
     stdfs::create_directories(fs::os_path(impl->dir / ".factoria"), ec);
     if (const Result<void> r =
             fs::write_private(impl->pairingFile, live::json_text(live::pairing_json(impl->pairing)) + "\n");

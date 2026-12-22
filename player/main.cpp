@@ -564,7 +564,8 @@ void print_usage() {
         "                [--version] [--help]\n"
 #if defined(FA_PLAYER_LIVE)
         "                [--live <pairing file>] [--headless]\n"
-        "  --live F    the development player: the pairing file of the computer (`project.live` writes it in the project's\n"
+        "  --live F    the development player: the pairing file of the computer (`project.live` writes it in the "
+        "project's\n"
         "              .factoria folder, the default). Its changes to scripts and scenes reach the running game.\n"
         "  --headless  no window: run at 60 frames a second, until --frames or game.quit()\n"
 #endif
@@ -979,8 +980,8 @@ int main(int argc, char** argv) {
         player_live::Options live;
         // Next to the game: the project's folder, or the folder of the pack it runs.
         live.pairingFile = !liveArg.empty() ? stdfs::path(liveArg)
-                                            : (packFile.empty() ? projectDir : packFile.parent_path()) /
-                                                  ".factoria" / "live-pairing.json";
+                                            : (packFile.empty() ? projectDir : packFile.parent_path()) / ".factoria" /
+                                                  "live-pairing.json";
         live.headless = headlessLive;
         live.frames = frames;
         if (releasePack) {

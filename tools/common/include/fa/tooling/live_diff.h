@@ -11,9 +11,9 @@
 namespace fa {
 
 struct SceneDiff {
-    bool reload = false;  // a patch cannot say the change
-    std::string reason;   // why, when `reload`
-    Json patch;           // otherwise; null when nothing that loads differs
+    bool reload = false;              // a patch cannot say the change
+    std::string reason;               // why, when `reload`
+    Json patch;                       // otherwise; null when nothing that loads differs
     std::vector<std::string> errors;  // what does not load in `after` (at most 8 lines)
 };
 

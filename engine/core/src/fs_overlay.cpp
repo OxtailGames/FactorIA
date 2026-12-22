@@ -47,8 +47,8 @@ public:
         std::lock_guard<std::mutex> lock(mutex);
         const std::string prefix = dir.empty() || dir.back() == '/' ? dir : dir + "/";
         std::set<std::string> merged(out.begin(), out.end());
-        for (auto it = files.lower_bound(prefix);
-             it != files.end() && it->first.compare(0, prefix.size(), prefix) == 0; ++it) {
+        for (auto it = files.lower_bound(prefix); it != files.end() && it->first.compare(0, prefix.size(), prefix) == 0;
+             ++it) {
             const std::string& path = it->first;
             if (!recursive && path.find('/', prefix.size()) != std::string::npos) continue;
             if (!wantExt.empty() && extension(path) != wantExt) continue;

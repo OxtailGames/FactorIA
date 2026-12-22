@@ -169,8 +169,9 @@ TEST_CASE("live device: a script and a scene patch reach the running game, which
     CHECK(fs::read_text("scripts/walk.js").value() == walk(100));
 
     // A script that does not compile comes back with its file and line, and the game goes on.
-    g.send(Json::object({{"type", "file"}, {"path", "scripts/walk.js"}}),
-           "import { Behaviour } from \"factoria\";\nexport default class Walk extends Behaviour {\n  onUpdate( {}\n}\n");
+    g.send(
+        Json::object({{"type", "file"}, {"path", "scripts/walk.js"}}),
+        "import { Behaviour } from \"factoria\";\nexport default class Walk extends Behaviour {\n  onUpdate( {}\n}\n");
     g.send(Json::object({{"type", "apply"}, {"seq", 8}}));
     g.frames(3);
     const Message error = g.next("scriptError");

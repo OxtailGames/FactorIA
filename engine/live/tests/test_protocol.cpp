@@ -157,8 +157,8 @@ TEST_CASE("live protocol: an altered, repeated, reordered or foreign message doe
 }
 
 TEST_CASE("live files: what travels, and paths that never do") {
-    for (const char* bad : {"", "/etc/passwd", "../x.js", "scripts/../../x", "a//b", "a/", ".factoria/live-pairing.json",
-                            "scripts/.hidden", "C:/x", "a\\b", "a\nb"})
+    for (const char* bad : {"", "/etc/passwd", "../x.js", "scripts/../../x", "a//b", "a/",
+                            ".factoria/live-pairing.json", "scripts/.hidden", "C:/x", "a\\b", "a\nb"})
         CHECK_MESSAGE(!valid_path(bad), bad);
     CHECK(valid_path("scripts/player.js"));
     CHECK(file_kind("scripts/player.js") == FileKind::Script);

@@ -25,7 +25,7 @@ TEST_CASE("live patch: fields, components, spawns, moves and removals, and the r
     World world;
     load(world);
     const Entity hero = world.find_by_id("hero");
-    world.get<Transform>(hero)->position = {123, 45, 0};  // the game moved it
+    world.get<Transform>(hero)->position = {123, 45, 0};     // the game moved it
     const Entity bullet = world.create("Bullet", "bullet");  // and spawned something
 
     const PatchOutcome o = apply_scene_patch(world, Json::parse(R"JSON({
@@ -84,7 +84,8 @@ TEST_CASE("live patch: what the game destroyed or took is a note, and the rest a
 
     // Junk of the wrong types does nothing.
     const PatchOutcome junk = apply_scene_patch(
-        world, Json::parse(R"({"spawn": [1, {"entity": 2}], "change": [3, {"id": 4}], "destroy": [5], "settings": 6})"));
+        world,
+        Json::parse(R"({"spawn": [1, {"entity": 2}], "change": [3, {"id": 4}], "destroy": [5], "settings": 6})"));
     CHECK(junk.spawned == 0);
     CHECK(junk.changed == 0);
     CHECK(junk.destroyed == 0);

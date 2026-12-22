@@ -14,7 +14,8 @@ using namespace fa;
 namespace {
 
 Json scene(const char* entities, const char* more = "") {
-    const std::string text = std::string(R"({"format": "factoria.scene/1", )") + more + "\"entities\": " + entities + "}";
+    const std::string text =
+        std::string(R"({"format": "factoria.scene/1", )") + more + "\"entities\": " + entities + "}";
     return parse_json(text, "test.scene.json").value();
 }
 
@@ -70,8 +71,9 @@ TEST_CASE("live diff: nothing that loads differs, no patch") {
 TEST_CASE("live diff: settings, names, parents and components") {
     const SceneDiff diff = diff_scenes(
         scene(R"([{"id": "p", "components": {}}, {"id": "c", "name": "one", "components": {"Sprite": {}}}])"),
-        scene(R"([{"id": "p", "components": {}, "children": [{"id": "c", "name": "two", "components": {"Camera": {}}}]}])",
-              R"("settings": {"gravity2D": [0, -5]}, )"),
+        scene(
+            R"([{"id": "p", "components": {}, "children": [{"id": "c", "name": "two", "components": {"Camera": {}}}]}])",
+            R"("settings": {"gravity2D": [0, -5]}, )"),
         "test.scene.json");
     REQUIRE_FALSE(diff.reload);
     CHECK(diff.errors.empty());

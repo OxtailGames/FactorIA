@@ -29,11 +29,11 @@ inline constexpr std::string_view kSubprotocol = "fa-live.1";  // the WebSocket 
 inline constexpr std::string_view kUrlPath = "/live";
 
 // ---- limits -------------------------------------------------------------------------------------------------------------
-inline constexpr std::size_t kMaxFileBytes = 16u << 20;    // one file
-inline constexpr std::size_t kMaxJsonBytes = 8u << 20;     // the JSON of one message
+inline constexpr std::size_t kMaxFileBytes = 16u << 20;  // one file
+inline constexpr std::size_t kMaxJsonBytes = 8u << 20;   // the JSON of one message
 inline constexpr std::size_t kMaxMessageBytes = kMaxFileBytes + kMaxJsonBytes + 64;
-inline constexpr std::size_t kMaxHandshakeBytes = 1024;    // one handshake message
-inline constexpr std::size_t kMaxFiles = 10000;            // files the device's overlay holds
+inline constexpr std::size_t kMaxHandshakeBytes = 1024;      // one handshake message
+inline constexpr std::size_t kMaxFiles = 10000;              // files the device's overlay holds
 inline constexpr std::uint64_t kMaxTotalBytes = 256u << 20;  // and their bytes
 inline constexpr std::size_t kMaxMessagesPerWindow = 20000;  // messages a peer may send in ...
 inline constexpr double kRateWindowSeconds = 10.0;           // ... this long, before the link is closed
