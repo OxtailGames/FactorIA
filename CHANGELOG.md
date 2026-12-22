@@ -6,6 +6,20 @@ Older versions, one file per minor version with its patch releases: [0.73](chang
 
 ## Unreleased
 
+- The MCP server's `instructions` are under 2,000 characters, with the most important rules first, so clients that cut
+  long instructions no longer lose them; the rest is in `factoria docs ai-guide`.
+- Written files are flushed to disk before they take the target's name, so a power cut right after a save does not leave
+  an empty file.
+- The Claude price table is corrected (Opus 5, cache reads of Sonnet 5.5/5.6, long prompts of Haiku 5.5, Fable and the
+  4.x models). A Claude model that is not listed counts at the highest known price, so the spending cap still applies, and
+  the result says in `costNote` that the cost is an estimate.
+- `project.validate` warns about a colour written 0..255 (`[255, 128, 0]`) and gives the 0..1 value. Emissive, ambient
+  light and light colours are not warned.
+- The Spanish README is translated again from the current English one.
+- The broken links of the older changelogs are fixed, and the docs link test reads them.
+- A `data:` picture in a glTF file whose base64 text is only padding no longer wraps its computed size.
+- Fixed: a mesh under a mirroring transform (a negative scale on one axis, or a mirrored parent) is drawn from outside, as the mirror image of the plain one, instead of showing the inside of its one-sided surfaces. The scene paint brush follows the new picture.
+
 ## 0.74.0
 
 Texturing and sculpted shapes without leaving the engine: paint a model's colour, roughness, metal, height and glow in the Model panel, in the scene viewport or from `model.paint.*`, with layers, smart masks and fill layers made of node materials; turn a picture into a tileable material (`image.to_material`) or a larger texture (`image.synthesize`); draw an outline and get a solid; and remake a dense model as a light mesh of quads with the original's detail baked onto it (`model.retopo`). The editor now asks before it drops unsaved work, and the configuration of AI tools in a project is protected from every command.
