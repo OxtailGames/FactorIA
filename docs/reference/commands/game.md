@@ -504,7 +504,8 @@ A PNG holds 8 bits, at most paper white. In a window on an HDR display the frame
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `path` | string | no | Output PNG, inside the project (needs the writeProject capability; absolute paths need writeAnywhere, and the managed folders are refused). Given: the file is kept. Omitted: a temporary picture that the client deletes after reading it. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `path` | string | no | Output PNG (or .exr, see format), inside the project (needs the writeProject capability; absolute paths need writeAnywhere, and the managed folders are refused). Given: the file is kept. Omitted: a temporary PNG that the client deletes after reading it. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `format` | string ["png","exr"] | no | png = the picture as shown, 8 bits. exr = OpenEXR half floats of the scene's linear light before exposure, tone mapping, colour grading and the interface, so bright areas stay above 1; needs `path` ending in .exr, a linear colour space and float render targets, and returns no image to look at. Default: what the extension of `path` says, else png. |
 | `keep` | string | no | Keep the picture as .factoria/screenshots/keep_<name>.png: not deleted after it is shown, needs no writeProject, the newest 16 stay. Pass the path it returns (or "keep:<name>") to game.screenshot_diff. Not together with path. |
 | `scale` | number | no | Render scale of the whole view (default 1): image size = design size * scale, drawn natively (sharp), same HUD and visible area. 1.5 on 1280x720 = 1920x1080. Not together with zoom. |
 | `region` | array | no | [x, y, width, height] in design pixels (origin top-left): only this part of the view is captured, magnified by zoom. |
@@ -863,17 +864,18 @@ The picture needs a GPU that traces rays (D3D12, Vulkan or Metal: choose it with
 
 Since 0.39.0.
 
-Renders the scene from the main camera with the path tracer until it converges and writes the image (PNG).
+Renders the scene from the main camera with the path tracer until it converges and writes the image (PNG or EXR).
 
 Capabilities: read, state
 
-Accumulates `samples` paths per pixel (default 64) from the current camera at `scale` times the design size, then writes the picture as the engine shows it (the post stack and the tonemap apply, so the file is an 8-bit PNG: there is no EXR writer yet). `maxBounces` (default: the render.path_tracer setting) is the path length. `timeBudgetMs` (default 0 = none) stops early and returns `converged` false with the samples reached. The path tracer setting and the render scale are put back afterwards. Returns {path, samples, converged, timeMs, device, width, height, maxBounces}. Example: render.pathtrace {"samples":256,"path":"shots/ref.png"}
+Accumulates `samples` paths per pixel (default 64) from the current camera at `scale` times the design size, then writes the picture as the engine shows it (the post stack and the tonemap apply, 8-bit PNG), or, with `format` "exr" or a `path` ending in .exr, the accumulated scene-linear light before exposure, tone mapping, grading and the interface as OpenEXR half floats (needs a linear colour space). `maxBounces` (default: the render.path_tracer setting) is the path length. `timeBudgetMs` (default 0 = none) stops early and returns `converged` false with the samples reached. The path tracer setting and the render scale are put back afterwards. Returns {path, samples, converged, timeMs, device, width, height, maxBounces} (an .exr also says `format`, `holds` and `peak`). Example: render.pathtrace {"samples":256,"path":"shots/ref.png"}
 
 Needs a GPU that traces rays: on any other device the command fails with `unavailable` and says to choose D3D12, Vulkan or Metal with graphics.backend (renderer.supports("raytracing") says whether this device can). The same camera, scene, `seed` and samples give the same picture on a device. The path tracer has no textures, hard sun shadows and treats area lights as points (docs/design/ARCHITECTURE_RT_PATHTRACER.md, "Limits"). `timeMs` is the wall time of the render and is not part of the picture.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `path` | string | no | Output PNG, inside the project (needs the writeProject capability; absolute paths need writeAnywhere). Omitted: a temporary picture under .factoria/screenshots/. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `path` | string | no | Output PNG (or .exr, see format), inside the project (needs the writeProject capability; absolute paths need writeAnywhere). Omitted: a temporary PNG under .factoria/screenshots/. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `format` | string ["png","exr"] | no | png = the picture as shown, 8 bits. exr = OpenEXR half floats of the path-traced light before exposure, tone mapping, grading and the interface; needs `path` ending in .exr and a linear colour space. Default: what the extension of `path` says, else png. |
 | `samples` | integer | no | Samples per pixel to accumulate. Default 64. |
 | `scale` | number | no | Image size = design size * scale, drawn natively. Default 1. |
 | `maxBounces` | integer | no | Path length: 1 = direct light only. Default: the render.path_tracer setting. |
