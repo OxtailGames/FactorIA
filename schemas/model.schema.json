@@ -457,13 +457,13 @@
                 },
                 "minItems": 3,
                 "maxItems": 4,
-                "description": "Light the surface gives off [r, g, b], 0..1. Default none."
+                "description": "Light the surface gives off [r, g, b], 0 or more: above 1 passes white and feeds bloom. Default none."
               },
               {
                 "$ref": "#/$defs/knob_ref"
               }
             ],
-            "description": "Light the surface gives off [r, g, b], 0..1. Default none."
+            "description": "Light the surface gives off [r, g, b], 0 or more: above 1 passes white and feeds bloom. Default none."
           },
           "doubleSided": {
             "anyOf": [
