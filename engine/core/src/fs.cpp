@@ -48,7 +48,24 @@
 namespace stdfs = std::filesystem;
 
 namespace fa::fs {
+
+std::atomic<const detail::Overlay*> detail::g_overlay{nullptr};
+
 namespace {
+
+// What the memory overlay says about `normalized`: Kind::None without one, for the price of one atomic load.
+detail::Overlay::Hit overlay_find(const std::string& normalized) {
+    const detail::Overlay* o = detail::g_overlay.load(std::memory_order_acquire);
+    if (!o || is_absolute(normalized)) return {};
+    return o->find(normalized);
+}
+using OverlayKind = detail::Overlay::Kind;
+
+// The overlay answers for this path: what was read ahead of the files below it no longer counts.
+bool overlaid(const std::string& normalized) {
+    const OverlayKind kind = overlay_find(normalized).kind;
+    return kind == OverlayKind::File || kind == OverlayKind::Deleted;
+}
 
 struct FsState {
     std::mutex mutex;
@@ -1439,7 +1456,7 @@ Result<std::vector<std::uint8_t>> read_bytes_source(std::string_view path);
 Result<std::vector<std::uint8_t>> read_bytes(std::string_view path) {
     auto n = normalize_checked(path);
     if (!n) return n.error();
-    {
+    if (!overlaid(n.value())) {
         std::unique_lock<std::mutex> lock(state().mutex);
         auto it = state().warm.find(n.value());
         if (it != state().warm.end()) {
@@ -1553,9 +1570,18 @@ Result<std::vector<std::uint8_t>> read_bytes_source(std::string_view path) {
     return r;
 }
 
+Error overlay_deleted(std::string_view path) {
+    return make_error("File not found: '" + std::string(path) + "' was deleted by the live link",
+                      "It was removed on the computer; restore it there.");
+}
+
 Result<std::vector<std::uint8_t>> read_bytes_untraced(std::string_view path) {
     auto n = normalize_checked(path);
     if (!n) return n.error();
+    if (const auto hit = overlay_find(n.value()); hit.kind == OverlayKind::File)
+        return *hit.bytes;
+    else if (hit.kind == OverlayKind::Deleted)
+        return overlay_deleted(path);
     if (auto pack = pack_for(n.value())) {
         if (!pack->contains(n.value()) && !pack->is_directory(n.value())) return pack->not_found(path, n.value());
         return report_tamper(pack->read(n.value()));  // a directory gets its own error from the pack
@@ -1609,6 +1635,12 @@ std::string_view FileView::text() const {
 Result<FileView> read_view(std::string_view path) {
     auto n = normalize_checked(path);
     if (!n) return n.error();
+    const auto hit = overlay_find(n.value());
+    if (hit.kind == OverlayKind::Deleted) return overlay_deleted(path);
+    if (hit.kind == OverlayKind::File) {  // shared, not copied
+        LoadTrace::file_used(n.value());
+        return FileView(hit.bytes, hit.bytes->data(), hit.bytes->size(), true);
+    }
     {
         std::unique_lock<std::mutex> lock(state().mutex);
         auto it = state().warm.find(n.value());
@@ -1719,6 +1751,8 @@ Result<void> write_text(std::string_view path, std::string_view text) {
 bool exists(std::string_view path) {
     auto n = normalize_checked(path);
     if (!n) return false;
+    if (const OverlayKind kind = overlay_find(n.value()).kind; kind != OverlayKind::None)
+        return kind != OverlayKind::Deleted;
     if (auto pack = pack_for(n.value())) return pack->contains(n.value()) || pack->is_directory(n.value());
     if (use_assets(n.value())) {
 #ifdef __ANDROID__
@@ -1732,6 +1766,8 @@ bool exists(std::string_view path) {
 bool is_directory(std::string_view path) {
     auto n = normalize_checked(path);
     if (!n) return false;
+    if (const OverlayKind kind = overlay_find(n.value()).kind; kind != OverlayKind::None)
+        return kind == OverlayKind::Folder;
     if (auto pack = pack_for(n.value())) return pack->is_directory(n.value());
     if (use_assets(n.value())) {
 #ifdef __ANDROID__
@@ -1745,6 +1781,10 @@ bool is_directory(std::string_view path) {
 std::int64_t file_size(std::string_view path) {
     auto n = normalize_checked(path);
     if (!n) return -1;
+    if (const auto hit = overlay_find(n.value()); hit.kind == OverlayKind::File)
+        return std::int64_t(hit.bytes->size());
+    else if (hit.kind == OverlayKind::Deleted)
+        return -1;
     if (auto pack = pack_for(n.value())) return pack->size_of(n.value());
     if (use_assets(n.value())) {
 #ifdef __ANDROID__
@@ -1783,13 +1823,24 @@ std::int64_t host_modified_time(const stdfs::path& file) {
     return ns;
 }
 
+namespace {
+// modified_time without the overlay.
+std::int64_t modified_below(std::string_view path, const std::string& normalized) {
+    if (auto pack = pack_for(normalized))
+        return pack->contains(normalized) || pack->is_directory(normalized) ? pack->modified_time() : -1;
+    if (use_assets(normalized)) return -1;
+    return host_modified_time(resolve(path));
+}
+}  // namespace
+
 std::int64_t modified_time(std::string_view path) {
     auto n = normalize_checked(path);
     if (!n) return -1;
-    if (auto pack = pack_for(n.value()))
-        return pack->contains(n.value()) || pack->is_directory(n.value()) ? pack->modified_time() : -1;
-    if (use_assets(n.value())) return -1;
-    return host_modified_time(resolve(path));
+    const auto hit = overlay_find(n.value());
+    if (hit.kind == OverlayKind::File) return hit.modified;
+    if (hit.kind == OverlayKind::Deleted) return -1;
+    const std::int64_t below = modified_below(path, n.value());
+    return hit.kind == OverlayKind::Folder ? std::max(below, hit.modified) : below;
 }
 
 namespace {
@@ -1884,20 +1935,24 @@ std::vector<std::string> list(std::string_view dir, bool recursive, std::string_
     if (!wantExt.empty() && wantExt[0] != '.') wantExt.insert(0, ".");
     auto accept = [&](const std::string& p) { return wantExt.empty() || extension(p) == wantExt; };
 
+    bool listed = false;
     if (auto pack = pack_for(prefix)) {
         for (std::string& p : pack->list(prefix, recursive))
             if (accept(p)) out.push_back(std::move(p));
-        return out;  // the pack's index is already sorted
+        listed = true;  // the pack's index is already sorted
     }
-    if (use_assets(prefix)) {
+    if (!listed && use_assets(prefix)) {
 #ifdef __ANDROID__
         for (std::string& p : detail::android_list(prefix, recursive))
             if (accept(p)) out.push_back(std::move(p));
         std::sort(out.begin(), out.end());
-        return out;
+        listed = true;
 #endif
     }
-    return list_disk(resolve(dir), prefix, recursive, wantExt, SIZE_MAX, nullptr);
+    if (!listed) out = list_disk(resolve(dir), prefix, recursive, wantExt, SIZE_MAX, nullptr);
+    if (const detail::Overlay* o = detail::g_overlay.load(std::memory_order_acquire); o && !is_absolute(prefix))
+        o->merge_list(prefix, recursive, wantExt, out);
+    return out;
 }
 
 std::vector<std::string> list_folder(const stdfs::path& root, std::string_view dir, bool recursive,
