@@ -209,7 +209,7 @@ TEST_CASE("model.info: with no arguments lists the operations; with a document c
           "every issue of a broken one") {
     AssetsProject p;
     const Json catalog = p.ok("model.info", {});
-    REQUIRE(catalog["operations"].size() == 51);
+    REQUIRE(catalog["operations"].size() == 52);
     CHECK(catalog["operations"][0]["op"] == "box");
     // the modifiers are in the catalogue with their children, ranges and defaults
     const Json* array = nullptr;
@@ -1424,4 +1424,213 @@ TEST_CASE("model document face section: reads, normalises, writes back the same,
     CHECK(problems(R"({"eyeL":{"at":[0,1,0],"radius":1},"forward":[0,1,0]})").find("/face/up") != std::string::npos);
     CHECK(problems(R"({})").find("no landmark") != std::string::npos);
     CHECK(problems("3").find("/face") != std::string::npos);
+}
+
+namespace {
+
+// A picture of `w` x `h` pixels of `back`, with `ink` where `inside(x, y)`.
+template <class F>
+Image drawing(int w, int h, std::uint32_t back, std::uint32_t ink, F&& inside) {
+    Image img;
+    img.width = w;
+    img.height = h;
+    img.rgba.resize(std::size_t(w) * std::size_t(h) * 4);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const std::uint32_t c = inside(x, y) ? ink : back;  // 0xRRGGBBAA
+            for (int k = 0; k < 4; ++k)
+                img.rgba[(std::size_t(y) * std::size_t(w) + std::size_t(x)) * 4 + std::size_t(k)] =
+                    std::uint8_t(c >> (24 - 8 * k));
+        }
+    return img;
+}
+
+void check_closed(const Json& r) {
+    CHECK(r["measurements"]["closed"] == true);
+    CHECK(r["measurements"]["boundaryEdges"] == 0);
+    CHECK(r["measurements"]["nonManifoldEdges"] == 0);
+}
+
+// A frame (a square with a square hole) on the left, a small square on the right and a speck of two pixels.
+bool frame_and_square(int x, int y) {
+    const bool frame = x >= 8 && x < 72 && y >= 16 && y < 80 && !(x >= 28 && x < 52 && y >= 36 && y < 60);
+    const bool square = x >= 90 && x < 114 && y >= 56 && y < 80;
+    const bool speck = x >= 100 && x < 102 && y == 4;
+    return frame || square || speck;
+}
+
+}  // namespace
+
+TEST_CASE("model.from_outline: points make a document and a closed .glb; mistakes are told and write nothing") {
+    AssetsProject p;
+    const std::string rel = "assets/models/sign.model.json";
+    const Json square = Json::array({{0, 0}, {1, 0}, {1, 1}, {0, 1}});
+    const Json r = p.ok("model.from_outline", {{"path", rel},
+                                               {"points", square},
+                                               {"holes", Json::array({{{0.3, 0.3}, {0.7, 0.3}, {0.5, 0.7}}})},
+                                               {"profile", "cone"},
+                                               {"thickness", 0.4}});
+    check_closed(r);
+    CHECK(r["tree"][0]["op"] == "outline");
+    CHECK_FALSE(r.contains("trace"));
+    CHECK(p.exists("assets/models/sign.glb"));
+    const Json saved = parse_json(read_all(p.file(rel)), "doc").value();
+    CHECK(saved["nodes"][0]["points"] == square);
+    CHECK(saved["nodes"][0]["holes"].size() == 1);
+    CHECK(saved["nodes"][0]["profile"] == "cone");
+    CHECK_FALSE(saved["nodes"][0].contains("back"));
+
+    auto again = p.call("model.from_outline", {{"path", rel}, {"points", square}});
+    CHECK_FALSE(again.ok);
+    CHECK(contains(again.error, "overwrite"));
+    CHECK(read_all(p.file(rel)) == dump_json(saved));
+    check_closed(p.ok("model.from_outline", {{"path", rel}, {"points", square}, {"overwrite", true}}));
+
+    const Json dry =
+        p.ok("model.from_outline", {{"path", "assets/models/dry.model.json"}, {"points", square}, {"dryRun", true}});
+    CHECK(dry["nodes"][0]["op"] == "outline");
+    CHECK_FALSE(p.exists("assets/models/dry.model.json"));
+
+    const std::string no = "assets/models/no.model.json";
+    auto refused = [&](Json args, const std::string& say) {
+        args["path"] = no;
+        const CommandResult result = p.call("model.from_outline", args);
+        CHECK_FALSE(result.ok);
+        CHECK_MESSAGE(contains(result.error, say), result.error.dump());
+        CHECK_FALSE(p.exists(no));
+    };
+    refused(Json::object(), "/points");
+    refused({{"points", square}, {"image", "assets/a.png"}}, "not both");
+    refused({{"points", square}, {"size", 2}}, "/size");
+    refused({{"image", "assets/a.png"}, {"holes", Json::array()}}, "/holes");
+    refused({{"image", "assets/missing.png"}}, "missing.png");
+    refused({{"points", square}, {"thickness", -1}}, "/thickness");
+    refused({{"points", Json::array({{0, 0}, {1, 1}, {1, 0}, {0, 1}})}}, "/points");
+    CHECK_FALSE(p.call("model.from_outline", {{"path", "assets/../../out.model.json"}, {"points", square}}).ok);
+
+    // an MCP client writes and reads inside the project only, and a caller that may not write is refused
+    TempDir other;
+    write_png(other.path / "secret.png", drawing(16, 16, 0x00000000, 0x000000ff, [](int x, int) { return x < 8; }));
+    {
+        const CommandCallerScope mcp(CommandCaller::Mcp);
+        refused({{"image", (other.path / "secret.png").generic_string()}}, "absolute_path_denied");
+        // a protected folder of the project: a model document lives under assets/ only
+        const CommandResult git = p.call("model.from_outline", {{"path", ".git/evil.model.json"}, {"points", square}});
+        CHECK_FALSE(git.ok);
+        CHECK_MESSAGE(contains(git.error, "under assets/"), git.error.dump());
+        CHECK_FALSE(p.exists(".git/evil.model.json"));
+    }
+    const CommandCapabilityScope readOnly(CapabilitySet{Capability::Read, Capability::State});
+    refused({{"points", square}}, "write");
+}
+
+TEST_CASE("model.from_outline: traces a transparent picture, the largest shape or all of them") {
+    AssetsProject p;
+    write_png(p.file("assets/art/two.png"), drawing(128, 96, 0x00000000, 0x2040a0ff, frame_and_square));
+    const Json r = p.ok("model.from_outline", {{"path", "assets/models/frame.model.json"},
+                                               {"image", "assets/art/two.png"},
+                                               {"size", 2},
+                                               {"profile", "flat"}});
+    check_closed(r);
+    CHECK(r["trace"]["shapes"] == 2);
+    CHECK(r["trace"]["used"] == 1);
+    CHECK(r["trace"]["leftOut"] == 1);
+    CHECK(r["trace"]["specks"].get<int>() >= 1);
+    CHECK(r["trace"]["holes"] == 1);
+    CHECK(r["trace"]["mask"] == "alpha");
+    CHECK(contains(r["warnings"], "left out"));
+    const Json bounds = r["measurements"]["bounds"];
+    CHECK(bounds["size"][0].get<double>() == doctest::Approx(2.0).epsilon(0.01));
+    CHECK(bounds["size"][1].get<double>() == doctest::Approx(2.0).epsilon(0.01));
+    CHECK(bounds["min"][0].get<double>() == doctest::Approx(-1.0).epsilon(0.01));
+    CHECK(std::abs(bounds["min"][1].get<double>()) < 0.001);
+    // the points are few, whatever the size of the picture
+    CHECK(r["trace"]["points"].get<int>() < 40);
+
+    const Json all =
+        p.ok("model.from_outline",
+             {{"path", "assets/models/both.model.json"}, {"image", "assets/art/two.png"}, {"shapes", "all"}});
+    check_closed(all);
+    CHECK(all["trace"]["used"] == 2);
+    CHECK(all["trace"]["leftOut"] == 0);
+    CHECK(all["nodeCount"] == 2);
+    CHECK_FALSE(all.contains("warnings"));
+    const Json saved = parse_json(read_all(p.file("assets/models/both.model.json")), "doc").value();
+    // cells of one size: the small shape gets fewer
+    CHECK(saved["nodes"][1]["resolution"].get<int>() < saved["nodes"][0]["resolution"].get<int>());
+}
+
+TEST_CASE("model.from_outline: a tiny shape among others is left out, and a bad setting keeps its own hint") {
+    AssetsProject p;
+    write_png(p.file("assets/art/dot.png"), drawing(128, 64, 0x00000000, 0x000000ff, [](int x, int y) {
+                  return (x >= 10 && x < 70 && y >= 2 && y < 62) || (x >= 100 && x < 106 && y >= 2 && y < 8);
+              }));
+    // the small square would be 0.6 mm wide
+    const Json r = p.ok("model.from_outline", {{"path", "assets/models/dot.model.json"},
+                                               {"image", "assets/art/dot.png"},
+                                               {"size", 0.01},
+                                               {"thickness", 0.002},
+                                               {"shapes", "all"}});
+    CHECK(r["trace"]["used"] == 1);
+    CHECK(r["trace"]["leftOut"] == 1);
+    CHECK(contains(r["warnings"], "too small at this `size`"));
+    CHECK_FALSE(contains(r["warnings"], "at most"));
+    CHECK(r["measurements"]["bounds"]["size"][0].get<double>() == doctest::Approx(0.01).epsilon(0.01));
+
+    const std::string no = "assets/models/no.model.json";
+    const CommandResult huge =
+        p.call("model.from_outline", {{"path", no}, {"image", "assets/art/dot.png"}, {"size", 2000}});
+    CHECK_FALSE(huge.ok);
+    CHECK_MESSAGE(contains(huge.error, "/size"), huge.error.dump());
+    // too thin only for an outline this long, which is known once the picture is traced
+    const CommandResult thin = p.call(
+        "model.from_outline", {{"path", no}, {"image", "assets/art/dot.png"}, {"size", 1000}, {"thickness", 0.05}});
+    CHECK_FALSE(thin.ok);
+    CHECK_MESSAGE(contains(thin.error, "/thickness"), thin.error.dump());
+    CHECK_MESSAGE(contains(thin.error, "visible share"), thin.error.dump());
+    CHECK_FALSE(contains(thin.error, "tolerance"));
+    CHECK_FALSE(p.exists(no));
+}
+
+TEST_CASE("model.from_outline: opaque pictures, the border, an empty picture and pixels that touch at a corner") {
+    AssetsProject p;
+    write_png(p.file("assets/art/flat.png"),
+              drawing(64, 64, 0xf0f0f0ff, 0x101010ff, [](int x, int y) { return x >= 16 && x < 64 && y >= 16; }));
+    const Json r =
+        p.ok("model.from_outline", {{"path", "assets/models/flat.model.json"}, {"image", "assets/art/flat.png"}});
+    check_closed(r);
+    CHECK(r["trace"]["mask"] == "background #f0f0f0");
+    CHECK(contains(r["warnings"], "border"));
+
+    write_png(p.file("assets/art/empty.png"), drawing(32, 32, 0x00000000, 0x00000000, [](int, int) { return false; }));
+    write_png(p.file("assets/art/plain.png"), drawing(32, 32, 0x336699ff, 0x336699ff, [](int, int) { return false; }));
+    write_png(p.file("assets/art/specks.png"),
+              drawing(32, 32, 0x00000000, 0x000000ff, [](int x, int y) { return x % 8 == 0 && y % 8 == 0; }));
+    for (const char* image : {"assets/art/empty.png", "assets/art/plain.png", "assets/art/specks.png"}) {
+        const CommandResult bad =
+            p.call("model.from_outline", {{"path", "assets/models/empty.model.json"}, {"image", image}});
+        CHECK_FALSE(bad.ok);
+        CHECK_MESSAGE(contains(bad.error, "/image"), bad.error.dump());
+        CHECK_FALSE(p.exists("assets/models/empty.model.json"));
+    }
+
+    // squares that share corners, and noise: every corner the tracer could turn into two loops through one vertex
+    write_png(p.file("assets/art/checks.png"),
+              drawing(64, 64, 0x00000000, 0x000000ff, [](int x, int y) { return (x / 8 + y / 8) % 2 == 0; }));
+    check_closed(
+        p.ok("model.from_outline", {{"path", "assets/models/checks.model.json"}, {"image", "assets/art/checks.png"}}));
+    for (std::uint32_t seed = 1; seed <= 4; ++seed) {
+        std::uint32_t state = seed;
+        const Image noise = drawing(48, 40, 0x00000000, 0x000000ff, [&](int, int) {
+            state = state * 1664525u + 1013904223u;
+            return (state >> 16) % 100 < 45 + seed * 5;
+        });
+        write_png(p.file("assets/art/noise.png"), noise);
+        const Json n = p.ok("model.from_outline", {{"path", "assets/models/noise.model.json"},
+                                                   {"image", "assets/art/noise.png"},
+                                                   {"shapes", "all"},
+                                                   {"overwrite", true}});
+        INFO("seed " << seed);
+        check_closed(n);
+    }
 }

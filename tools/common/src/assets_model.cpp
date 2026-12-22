@@ -628,6 +628,8 @@ Json written_result(const std::string& projectDir, const std::string& rel, const
     return result;
 }
 
+}  // namespace
+
 Json model_create_command(const std::string& projectDir, const Json& a) {
     check_arg_keys("model.create", a, "",
                    {"path", "nodes", "materials", "uv", "texturing", "vertexColors", "output", "doc", "overwrite",
@@ -657,6 +659,8 @@ Json model_create_command(const std::string& projectDir, const Json& a) {
     write_document(projectDir, rel, json);
     return written_result(projectDir, rel, json, tooling_detail::arg_bool(a, "bake", true), a);
 }
+
+namespace {
 
 // True for the operations that hold `children`: groups and modifiers.
 bool holds_children(const std::string& op) {
@@ -1528,6 +1532,7 @@ void register_model_commands(CommandRegistry& registry, const std::string& proje
             return model_generate_lods_command(projectDir, args.is_null() ? Json::object() : args);
         });
     }
+    register_model_outline_command(registry, projectDir);
     register_model_uv_command(registry, projectDir);
     register_model_face_command(registry, projectDir);
     register_model_morph_commands(registry, projectDir);

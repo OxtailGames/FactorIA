@@ -9,6 +9,7 @@
 #include "fa/core/fs.h"
 #include "fa/scene/gltf_mesh.h"
 #include "fa/scene/model_hair_cards.h"
+#include "fa/scene/model_outline.h"
 #include "fa/scene/model_doc.h"
 #include "fa/scene/model_modifiers.h"
 #include "fa/scene/model_select.h"
@@ -69,10 +70,28 @@ void fail(Eval& eval, const ModelNode& n, const std::string& message, const std:
     eval.error = n.pointer + ": " + message + (hint.empty() ? "" : " (hint: " + hint + ")");
 }
 
+bool within_limit(Eval& eval, const ModelNode& n, const char* what, std::size_t triangles, const char* hint);
+
 // The mesh of one primitive node, before align and transform. False with eval.error set when it cannot be made.
 bool build_primitive(Eval& eval, const ModelNode& n, ModelMesh& mesh) {
     const Json& p = n.params;
-    if (n.op == "box") {
+    if (n.op == "outline") {
+        std::size_t slivers = 0;
+        mesh = model_outline_mesh(model_outline_op_read(p), &slivers);
+        if (mesh.empty()) {
+            fail(eval, n, "the outline could not be triangulated",
+                 "Simplify it, or move nearly touching points apart.");
+            return false;
+        }
+        if (!within_limit(eval, n, "the outline", mesh.triangle_count(),
+                          "Lower `resolution`, or simplify the outline."))
+            return false;
+        if (slivers > 0)
+            eval.out.warnings.push_back(std::format("{}: {} triangle(s) of the outline are too thin for a model check, "
+                                                    "which may report the mesh open; move "
+                                                    "nearly touching points apart or change `resolution`",
+                                                    n.pointer, slivers));
+    } else if (n.op == "box") {
         ModelBoxParams q;
         q.size = v3(p["size"]);
         q.segX = p["segments"][0].get<int>();
@@ -263,8 +282,6 @@ bool build_mesh_node(Eval& eval, const ModelNode& n, const Inherited& in, ModelM
     }
     return true;
 }
-
-bool within_limit(Eval& eval, const ModelNode& n, const char* what, std::size_t triangles, const char* hint);
 
 // A `spline` node (model_spline_op.h): the kernels of SplineMesh, so the mesh is the one the live component draws. A `repeat` reads its
 // piece from a project file (a .glb/.gltf, or a *.model.json evaluated on its own, at most three levels deep).

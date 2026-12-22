@@ -10,6 +10,7 @@
 #include "fa/core/strings.h"
 #include "fa/scene/model_spline_op.h"
 #include "fa/scene/model_cliff.h"
+#include "fa/scene/model_outline.h"
 #include "fa/scene/model_strata.h"
 #include "fa/scene/model_tree.h"
 #include "fa/scene/model_doc.h"
@@ -387,9 +388,10 @@ std::vector<ModelOpInfo> build_ops() {
              part_material("trim")}));
     }
 
-    ops.push_back(model_spline_op_info());  // a mesh along a curve (model_spline_op.cpp)
-    ops.push_back(model_tree_op_info());    // a tree, bush, palm or grass tuft (model_tree.cpp)
-    ops.push_back(model_cliff_op_info());   // a wall of rock along a line (model_cliff.cpp)
+    ops.push_back(model_spline_op_info());   // a mesh along a curve (model_spline_op.cpp)
+    ops.push_back(model_tree_op_info());     // a tree, bush, palm or grass tuft (model_tree.cpp)
+    ops.push_back(model_cliff_op_info());    // a wall of rock along a line (model_cliff.cpp)
+    ops.push_back(model_outline_op_info());  // a drawn outline made solid (model_outline.cpp)
 
     // ---- modifiers (they wrap their children) ---------------------------------------------------------------------------------------
     ops.push_back(
@@ -1278,6 +1280,47 @@ bool read_field(Reader& r, const ModelFieldInfo& f, const Json& v, const std::st
         }
         return read_points(r, f, v, pointer, dims, out);
     }
+    if (t == "loops") {
+        if (!v.is_array() || v.size() > std::size_t(f.maxItems.value_or(1 << 20))) {
+            r.err(pointer,
+                  f.key + " must be a list of loops, each a list of [a, b] points (at most " +
+                      std::to_string(static_cast<long long>(f.maxItems.value_or(0))) + " loops), got " +
+                      (v.is_array() ? std::to_string(v.size()) + " entries" : describe_json_value(v)),
+                  f.doc);
+            return false;
+        }
+        Json loops = Json::array();
+        bool ok = true;
+        for (std::size_t k = 0; k < v.size(); ++k) {
+            Json one;
+            ModelFieldInfo inner = f;
+            inner.minItems = f.innerMinItems;
+            inner.maxItems = f.innerMaxItems;
+            if (read_points(r, inner, v[k], pointer + "/" + std::to_string(k), 2, one))
+                loops.push_back(one);
+            else
+                ok = false;
+        }
+        if (ok) out = loops;
+        return ok;
+    }
+    if (t == "profile") {  // a name, or a curve [[t, h], ...]
+        if (v.is_string()) {
+            const std::string s = v.get<std::string>();
+            if (std::find(f.choices.begin(), f.choices.end(), s) != f.choices.end()) {
+                out = v;
+                return true;
+            }
+            r.err(pointer, "unknown " + f.key + " \"" + s + "\"", did_you_mean(s, f.choices) + " " + f.doc);
+            return false;
+        }
+        ModelFieldInfo curve = f;
+        curve.minItems = 2;
+        curve.maxItems = double(kModelOutlineMaxProfilePoints);
+        curve.min = 0;
+        curve.max = 1;
+        return read_points(r, curve, v, pointer, 2, out);
+    }
     if (t == "splinepoints") {
         const std::size_t before = r.issues.size();
         if (!v.is_array() || v.size() < std::size_t(f.minItems.value_or(0)) ||
@@ -1364,6 +1407,9 @@ void check_op(Reader& r, const ModelNode& n, const std::string& at) {
             r.err(at + w.pointer, w.message, w.hint);
     if (n.op == "cliff")
         for (const ModelIssue& w : model_cliff_problems(model_cliff_op_read(p)))
+            r.err(at + w.pointer, w.message, w.hint);
+    if (n.op == "outline")
+        for (const ModelIssue& w : model_outline_problems(model_outline_op_read(p)))
             r.err(at + w.pointer, w.message, w.hint);
     if (n.op == "tree")
         for (const ModelIssue& w : model_tree_problems(model_tree_op_read(p))) r.err(at + w.pointer, w.message, w.hint);
@@ -2502,6 +2548,26 @@ Json field_schema(const ModelFieldInfo& f) {
         if (f.maxItems) s["maxItems"] = std::size_t(*f.maxItems);
     } else if (t == "treeleaves") {
         s = Json::object({{"type", "object"}});
+    } else if (t == "loops") {
+        Json loop = Json::object(
+            {{"type", "array"},
+             {"items",
+              Json::object(
+                  {{"type", "array"}, {"items", number_schema(f, false)}, {"minItems", 2}, {"maxItems", 2}})}});
+        if (f.innerMinItems) loop["minItems"] = std::size_t(*f.innerMinItems);
+        if (f.innerMaxItems) loop["maxItems"] = std::size_t(*f.innerMaxItems);
+        s = Json::object({{"type", "array"}, {"items", loop}});
+        if (f.maxItems) s["maxItems"] = std::size_t(*f.maxItems);
+    } else if (t == "profile") {
+        Json names = Json::array();
+        for (const std::string& c : f.choices) names.push_back(c);
+        Json share = Json::object({{"type", "number"}, {"minimum", 0}, {"maximum", 1}});
+        Json curve = Json::object(
+            {{"type", "array"},
+             {"items", Json::object({{"type", "array"}, {"items", share}, {"minItems", 2}, {"maxItems", 2}})},
+             {"minItems", 2},
+             {"maxItems", kModelOutlineMaxProfilePoints}});
+        s = Json::object({{"anyOf", Json::array({Json::object({{"type", "string"}, {"enum", names}}), curve})}});
     } else if (t == "rings") {
         Json section = Json::object(
             {{"type", "array"},

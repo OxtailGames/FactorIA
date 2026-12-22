@@ -188,6 +188,10 @@ void register_audio_doc_commands(
 void register_model_commands(
     CommandRegistry& registry,
     const std::string& projectDir);  // model.info, model.bake, model.create, model.edit (assets_model.cpp)
+void register_model_outline_command(CommandRegistry& registry,
+                                    const std::string& projectDir);  // model.from_outline (assets_model_outline.cpp)
+// The model.create command itself, for the commands that write a document they made (assets_model.cpp).
+Json model_create_command(const std::string& projectDir, const Json& args);
 void register_building_commands(
     CommandRegistry& registry,
     const std::string& projectDir);  // building.generate (assets_building.cpp, docs/modeling/MODELING_SHAPES.md)
