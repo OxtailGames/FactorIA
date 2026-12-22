@@ -762,38 +762,6 @@ std::string supported_extensions() {
 
 // ---- the command ----------------------------------------------------------------------------------------------
 
-std::vector<std::string> default_next_steps(const std::string& path) {
-    if (to_lower(fs::extension(path)) == ".cube")
-        return {"Use it: a PostProcess with \"colorGradingEnabled\": true and \"colorGradingLut\": \"" + path +
-                "\" (\"colorGradingLutContribution\" blends it in; docs/rendering/RENDERING_POSTPROCESS.md, \"Colour "
-                "grading with a LUT\")."};
-    if (to_lower(fs::extension(path)) == ".ies")
-        return {"Use it: a Light (point or spot) with \"ies\": \"" + path +
-                "\". The table is divided by its peak, so \"intensity\" stays the brightness; the profile's nadir "
-                "points along the "
-                "light's forward direction (docs/rendering/RENDERING_LIGHTING.md, \"IES profiles\")."};
-    switch (assets::kind_of(path)) {
-        case assets::AssetKind::Texture:
-            return {"Draw it: a Sprite with \"texture\": \"" + path +
-                    "\" (or a MeshRenderer \"texture\", a Tilemap \"tileset\"). A sheet of several frames needs "
-                    "assets.slice_sheet first."};
-        case assets::AssetKind::Model: return {"Show it: a MeshRenderer with \"mesh\": \"" + path + "\"."};
-        case assets::AssetKind::Audio:
-            return {"Play it: audio.play(\"" + path +
-                    "\") in a script, an AudioSource \"clip\", or SceneSettings \"music\"."};
-        case assets::AssetKind::Font: return {"Use it: a Text with \"font\": \"" + path + "\"."};
-        case assets::AssetKind::Hdri:
-            return {"Use it: SceneSettings \"environmentMap\": \"" + path +
-                    "\" (it lights the meshes and is the background; \"environmentRotation\", \"environmentIntensity\" "
-                    "and \"environmentBackground\" tune it; docs/rendering/RENDERING_LIGHTING.md, \"The environment "
-                    "map\")."};
-        case assets::AssetKind::Video:
-            return {"Show it: a Video component with \"path\": \"" + path +
-                    "\" and a \"size\"; entity.video.play() / seek() / on(\"ended\") in a script."};
-        default: return {};
-    }
-}
-
 Json import_asset(const std::string& projectDir, const Json& a) {
     const std::string sourceArg = arg_string(a, "source", true);
     const ImportLimits limits = project_import_limits(projectDir);
@@ -837,6 +805,12 @@ Json import_asset(const std::string& projectDir, const Json& a) {
     request.flat = arg_bool(a, "flat", false);
     request.clipName = arg_string(a, "name", false);
     request.timing = arg_string(a, "timing", false);
+    if (a.contains("scale") && a["scale"].is_number()) request.scale = a["scale"].get<double>();
+    request.upAxis = arg_string(a, "upAxis", false);
+    request.frontAxis = arg_string(a, "frontAxis", false);
+    if (a.contains("skip") && a["skip"].is_array())
+        for (const Json& part : a["skip"])
+            if (part.is_string()) request.skip.push_back(part.get<std::string>());
     const bool overwrite = arg_bool(a, "overwrite", false);
     auto exists = [&](const std::string& rel) {
         std::error_code ec;
@@ -867,7 +841,8 @@ Json import_asset(const std::string& projectDir, const Json& a) {
             if (i == 0) {
                 clashes.push_back(f.path);
             } else if (same_bytes(f.path, f.bytes)) {
-            } else if (to_lower(fs::extension(f.path)) == ".bin" || !out.documentPath.empty()) {
+            } else if (to_lower(fs::extension(f.path)) == ".bin" || ends_with(f.path, ".prefab.json") ||
+                       !out.documentPath.empty()) {
                 clashes.push_back(f.path);
             } else {
                 out.warnings.push_back(
@@ -998,6 +973,38 @@ Json import_asset(const std::string& projectDir, const Json& a) {
 }  // namespace
 
 namespace assets_detail {
+
+std::vector<std::string> default_next_steps(const std::string& path) {
+    if (to_lower(fs::extension(path)) == ".cube")
+        return {"Use it: a PostProcess with \"colorGradingEnabled\": true and \"colorGradingLut\": \"" + path +
+                "\" (\"colorGradingLutContribution\" blends it in; docs/rendering/RENDERING_POSTPROCESS.md, \"Colour "
+                "grading with a LUT\")."};
+    if (to_lower(fs::extension(path)) == ".ies")
+        return {"Use it: a Light (point or spot) with \"ies\": \"" + path +
+                "\". The table is divided by its peak, so \"intensity\" stays the brightness; the profile's nadir "
+                "points along the "
+                "light's forward direction (docs/rendering/RENDERING_LIGHTING.md, \"IES profiles\")."};
+    switch (assets::kind_of(path)) {
+        case assets::AssetKind::Texture:
+            return {"Draw it: a Sprite with \"texture\": \"" + path +
+                    "\" (or a MeshRenderer \"texture\", a Tilemap \"tileset\"). A sheet of several frames needs "
+                    "assets.slice_sheet first."};
+        case assets::AssetKind::Model: return {"Show it: a MeshRenderer with \"mesh\": \"" + path + "\"."};
+        case assets::AssetKind::Audio:
+            return {"Play it: audio.play(\"" + path +
+                    "\") in a script, an AudioSource \"clip\", or SceneSettings \"music\"."};
+        case assets::AssetKind::Font: return {"Use it: a Text with \"font\": \"" + path + "\"."};
+        case assets::AssetKind::Hdri:
+            return {"Use it: SceneSettings \"environmentMap\": \"" + path +
+                    "\" (it lights the meshes and is the background; \"environmentRotation\", \"environmentIntensity\" "
+                    "and \"environmentBackground\" tune it; docs/rendering/RENDERING_LIGHTING.md, \"The environment "
+                    "map\")."};
+        case assets::AssetKind::Video:
+            return {"Show it: a Video component with \"path\": \"" + path +
+                    "\" and a \"size\"; entity.video.play() / seek() / on(\"ended\") in a script."};
+        default: return {};
+    }
+}
 Json import_asset_file(const std::string& projectDir, const Json& a) { return import_asset(projectDir, a); }
 void check_model_files(const std::string& projectDir, std::vector<ValidationIssue>& errors) {
     check_model_files_impl(projectDir, errors);
@@ -1071,8 +1078,10 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "- .obj (with its .mtl and textures): becomes a .gltf with an embedded buffer and the textures next "
         "to it; polygons are triangulated, objects/groups/materials become separate meshes, missing normals "
         "give flat shading, and the result has the bounds so you can scale it.\n"
-        "- .fbx: converted to .glb by FBX2glTF ($FACTORIA_FBX2GLTF or PATH) or by Blender (PATH or its "
-        "install folder). With neither installed the error says where to get them.\n"
+        "- .fbx (binary or ASCII 7.x): read by FactorIA itself into one .glb (meshes, materials and textures, "
+        "skeletons, blend shapes, animation), its textures next to it and, when it has cameras or lights, a "
+        "<name>.prefab.json that places them. `scale`, `upAxis`, `frontAxis` and `skip` adjust it; the result's "
+        "`details` count what came in and `warnings` say what did not.\n"
         "- .cube: a 3D colour lookup table for PostProcess.colorGradingLut, checked and copied to "
         "assets/luts/ (LUT_3D_SIZE 2 to 65, the 0 to 1 domain; a malformed file is an error that names the "
         "line; a 1D table is refused).\n"
@@ -1118,13 +1127,17 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "flat":{"type":"boolean","default":false,"description":"Aseprite only: skip the image document and write ONE PNG sprite sheet with its `sheet` entry (the layers are flattened, a ping-pong or reverse tag becomes a forward clip)."},
         "name":{"type":"string","description":".gif only: the name of the clip in the sheet entry. Default: the file's name."},
         "timing":{"type":"string","enum":["exact","average"],"default":"exact","description":".gif only: exact repeats a frame that shows longer so one fps plays the delays as they were; average keeps every frame once at the average speed."},
+        "scale":{"type":"number","exclusiveMinimum":0,"default":1,"description":".fbx only: multiplies the file's unit (1 = as the file says, so centimetres become metres)."},
+        "upAxis":{"type":"string","enum":["x","-x","y","-y","z","-z"],"description":".fbx only: the file's up axis, when the one it declares is wrong."},
+        "frontAxis":{"type":"string","enum":["x","-x","y","-y","z","-z"],"description":".fbx only: the axis the model's front faces in the file, when the one it declares is wrong."},
+        "skip":{"type":"array","items":{"type":"string","enum":["meshes","materials","skins","blendShapes","animations","cameras","lights"]},"description":".fbx only: parts of the file to leave out."},
         "overwrite":{"type":"boolean","default":false,"description":"Replace files that already exist."}
       }})");
     mark_paths(info.inputSchema, "read", {"source"});
     mark_paths(info.inputSchema, "write", {"path"});
     registry.add(info, [projectDir](const Json& args) { return import_asset(projectDir, args); });
-    // Capabilities (capability.h): the imported files and their assets.json entries are project files; a video or an FBX/OBJ model
-    // is converted by a child process (ffmpeg, a converter), hence process.
+    // Capabilities (capability.h): the imported files and their assets.json entries are project files; a video is converted by a
+    // child process (ffmpeg), hence process.
     declare_command_capabilities(registry,
                                  {{"assets.import", capability_sets::writes_project().with(Capability::Process)}});
     register_slice_sheet_command(registry, projectDir);

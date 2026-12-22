@@ -307,6 +307,6 @@ TEST_CASE("fuzz coverage: the check says which reader, which target file and whe
     in.importerExtensions = {".psd"};
     in.targetFiles = {"psd"};
     in.cmakeTargets = {"psd"};
-    in.tableLines = {"import:.psd psd", "import:.fbx none an outside program converts it"};
+    in.tableLines = {"import:.psd psd", "import:.mp4 none an outside program converts it"};
     CHECK(fuzz_coverage_problems(in).empty());
 }

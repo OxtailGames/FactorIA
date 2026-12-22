@@ -215,7 +215,7 @@ and next steps with the component settings to use. Each written file gets an `as
 | `.vox` | A voxel document (`<name>.voxel.json`, see MagicaVoxel below): the palette, the models placed by the scene, the layers and the animation frames. |
 | `.psd` | A layered image document (`<name>.image.json`) with one PNG per layer in `<name>.layers/`, and the PNG baked from it (see PSD below). A file whose layers cannot be read imports its merged image as a PNG. |
 | `.obj` (+ `.mtl`, textures) | A `.gltf` with its data embedded, plus the textures next to it. |
-| `.fbx` | A `.glb`, converted by FBX2glTF or Blender (see below). |
+| `.fbx` | A `.glb` read by FactorIA itself, its textures next to it and, when it has cameras or lights, a `<name>.prefab.json` (see FBX below). |
 | `.mpg` `.mpeg` | Copied into `assets/video/` after the engine opened it (it must be MPEG-1 video; the size, length and frame rate are in `details`). |
 | `.ies` | Copied into `assets/lights/` after it was parsed (an IES photometric file, LM-63, type C: vertical angles ascending within 0 to 180, one horizontal plane or a 0 to 90, 0 to 180 or 0 to 360 table, candela values of 0 or more with some light in them; a file the parser refuses is an error that names the line and the fix; the lamp's `name`, the number of `verticalAngles` and `horizontalAngles`, the `peakCandela` and, when the file gives it, the `lampLumens` are in `details`). Set `Light.ies` to it (docs/rendering/RENDERING_LIGHTING.md, "IES profiles"). The file only shapes the light: the renderer divides the table by its peak, so `Light.intensity` and `color` still set how bright it is. |
 | `.cube` | Copied into `assets/luts/` after it was parsed (a 3D colour lookup table, 2 to 65 entries per side; a 1D table, a domain other than 0 to 1 or a wrong row count is an error with the line number; the size and title are in `details`). Set `PostProcess.colorGradingLut` to it (docs/rendering/RENDERING_POSTPROCESS.md, "Colour grading with a LUT"). |
@@ -379,15 +379,47 @@ is a warning, not an error. Smoothing groups and the other material maps (bump, 
 
 ### FBX
 
-FBX is a closed format, so FactorIA converts it with a program that reads it. Neither ships with the engine:
+FactorIA reads `.fbx` itself (binary and ASCII, versions 7.0 to 7.7): no other program is needed. An older, encrypted or
+cut file is refused with its version, the byte or line, and how to export it again. **The reader has been tested with
+files written by its own tests, not yet with files of the programs that export FBX**: check what came in with
+`game.screenshot` and the result's `details` and `warnings`, and report a file that reads wrong.
 
-- **FBX2glTF** (<https://github.com/godotengine/FBX2glTF/releases>): put it in `PATH` or set `FACTORIA_FBX2GLTF` to its
-  path. Tried first.
-- **Blender** (<https://www.blender.org/download/>): found in `PATH` or in its standard install folder; it runs in the
-  background.
+```
+assets.import {"source": "~/art/knight.fbx", "path": "assets/models/", "license": "CC0"}
+```
 
-When neither is found the error says so and links both. The converted `.glb` has meshes and materials; skins and
-animations are not used by the engine yet. Check scale and orientation with `game.screenshot`.
+What lands:
+
+- **One `.glb`** with the node tree, meshes, materials, skeletons, blend shapes and animation. FBX pivots, offsets,
+  pre and post rotation, rotation order, inherit type and geometric transforms are applied; the file's axes and unit
+  become the engine's (+Y up, metres), and a left-handed file is converted without mirroring the model. `scale`
+  multiplies the unit; `upAxis` and `frontAxis` (`"x"`, `"-x"`, `"y"`, `"-y"`, `"z"`, `"-z"`) replace what the file
+  declares when that is wrong.
+- **Meshes**: positions, normals (computed smooth when the file has none), two UV sets, vertex colors, one primitive per
+  material. Polygons of any number of sides are triangulated, concave ones too.
+- **Skins** from clusters and the bind pose. A vertex keeps its 4 strongest bones (the warning says how many had more);
+  a skin over 128 joints or over 64 morph targets is imported whole and reported, because the renderer draws no more.
+- **Blend shapes** become morph targets with their names; an in-between shape is a target of its own
+  (`smile@50`), driven by the clip.
+- **Animation**: each stack is a clip with its name (`Take`, `Take_2` when names repeat). Cubic, linear and constant
+  keys are kept when glTF can say the same; the others (rotations about several axes, weighted tangents, several layers)
+  are sampled at the file's frame rate. Layers are added by their weight (additive) or replace what is under them
+  (override). A visibility curve hides the mesh. Curves of anything else (cameras, lights, material values) are not
+  imported and are named in a warning.
+- **Materials** to metallic-roughness: color, opacity, normal map, emission (above 1 kept), roughness and metalness,
+  from the standard Phong/Lambert properties and the common PBR names. A shininess becomes a roughness. A height map
+  connected as "bump" is reported, not imported: bake it to a normal map.
+- **Textures** are copied next to the `.glb`: taken from inside the file, else looked up by the relative path, then by
+  file name next to the `.fbx`, in `textures/` and in `<name>.fbm/`. Absolute paths of the machine that exported the file
+  are never opened. What was not found is listed in `details.missingTextures`; put it next to the `.fbx` and import
+  again with `overwrite`.
+- **Cameras and lights** (perspective or orthographic cameras; point, directional and spot lights): a model file cannot
+  place them in a game, so `<name>.prefab.json` holds the model with them as children. Instantiate it; none of its
+  cameras is the primary one.
+
+`skip` leaves parts out: `meshes`, `materials`, `skins`, `blendShapes`, `animations`, `cameras`, `lights`. Not imported,
+each with a warning: constraints, NURBS and patches, external vertex caches and layered textures past their first layer;
+hidden meshes are left out. Model files over `importLimits` are refused.
 
 ### Checking a model file: assets.validate_model
 

@@ -1,173 +1,114 @@
-// FBX (.fbx) -> glb. FBX is a closed format, so the file is converted by a program that reads it: FBX2glTF, or Blender run
-// in the background. Neither ships with FactorIA; without them assets.import says where to get one.
-#include <algorithm>
-#include <cstdlib>
+// FBX (.fbx) -> one .glb, its textures next to it and, when the scene has cameras or lights, a prefab: FactorIA's own
+// reader (fbx_document.h), with no other program. What the file means is in fbx_scene.h.
 #include <format>
-#include <mutex>
-#include <optional>
 
 #include "assets_internal.h"
-#include "fa/core/process.h"
 #include "fa/core/strings.h"
-#include "fa/tooling/asset_import.h"
-#include "util.h"
+#include "fbx_scene.h"
+#include "scene_prefab.h"
 
-namespace fa {
+namespace fa::assets_detail {
 
 namespace {
 
-std::mutex g_overrideMutex;
-std::optional<FbxConverters> g_override;  // set by tests
+constexpr const char* kSkippable[] = {"meshes", "materials", "skins", "blendShapes", "animations", "cameras", "lights"};
 
-std::string blender_in_install_folders() {
-    namespace stdfs = std::filesystem;
-    std::error_code ec;
-#if defined(_WIN32)
-    // "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe": the newest version wins.
-    std::string best;
-    std::vector<int> bestVersion;
-    for (const char* var : {"ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"}) {
-        const char* root = std::getenv(var);
-        if (!root) continue;
-        for (const auto& dir : stdfs::directory_iterator(stdfs::path(root) / "Blender Foundation", ec)) {
-            const stdfs::path exe = dir.path() / "blender.exe";
-            if (!stdfs::is_regular_file(exe, ec)) continue;
-            std::vector<int> version;
-            for (const std::string& part : split(replace_all(dir.path().filename().string(), "Blender", ""), '.'))
-                version.push_back(std::atoi(part.c_str()));
-            if (best.empty() || version > bestVersion) {
-                best = exe.string();
-                bestVersion = version;
-            }
-        }
-    }
-    return best;
-#elif defined(__APPLE__)
-    const stdfs::path exe = "/Applications/Blender.app/Contents/MacOS/Blender";
-    return stdfs::is_regular_file(exe, ec) ? exe.string() : std::string();
-#else
-    for (const char* exe : {"/usr/bin/blender", "/usr/local/bin/blender", "/snap/bin/blender", "/opt/blender/blender"})
-        if (stdfs::is_regular_file(exe, ec)) return exe;
-    return {};
-#endif
+Result<std::optional<GltfAxis>> axis_option(const std::string& text, const char* key) {
+    if (text.empty()) return std::optional<GltfAxis>();
+    constexpr const char* kNames[] = {"x", "-x", "y", "-y", "z", "-z"};
+    for (int i = 0; i < 6; ++i)
+        if (to_lower(text) == kNames[i] || to_lower(text) == std::string("+") + kNames[i])
+            return std::optional<GltfAxis>(GltfAxis(i));
+    return make_error(std::format("/{}: '{}' is not an axis.", key, text),
+                      "Use \"x\", \"-x\", \"y\", \"-y\", \"z\" or \"-z\" (leave it out to use the file's).");
 }
 
-// Written next to the FBX, run by Blender: imports it into an empty scene and exports a glb.
-constexpr const char* kBlenderScript = R"(import sys
-import bpy
-src, dst = sys.argv[sys.argv.index("--") + 1:][:2]
-for obj in list(bpy.data.objects):
-    bpy.data.objects.remove(obj, do_unlink=True)
-if hasattr(bpy.ops.import_scene, "fbx"):
-    bpy.ops.import_scene.fbx(filepath=src)
-else:
-    bpy.ops.wm.fbx_import(filepath=src)
-bpy.ops.export_scene.gltf(filepath=dst, export_format="GLB")
-)";
-
-std::string tail(const ProcessResult& r) {
-    std::vector<std::string> lines = split(r.stderrText + "\n" + r.stdoutText, '\n');
-    if (lines.size() > 12) lines.erase(lines.begin(), lines.end() - 12);
-    return join(lines, "\n");
+Result<fbx::Options> read_options(const ImportRequest& request) {
+    fbx::Options out;
+    out.scale = request.scale;
+    if (!(out.scale > 0) || out.scale > 1e9)
+        return make_error("/scale: it must be a number larger than 0.",
+                          "Leave it out to use the file's unit; 0.01 makes the model a hundred times smaller.");
+    auto up = axis_option(request.upAxis, "upAxis");
+    if (!up.ok()) return up.error();
+    auto front = axis_option(request.frontAxis, "frontAxis");
+    if (!front.ok()) return front.error();
+    out.up = *up;
+    out.front = *front;
+    if (out.up && out.front && int(*out.up) / 2 == int(*out.front) / 2)
+        return make_error("/frontAxis: it lies on the same axis as upAxis.", "Up and front are two different axes.");
+    for (std::size_t i = 0; i < request.skip.size(); ++i) {
+        const std::string& what = request.skip[i];
+        bool* flags[] = {&out.meshes,     &out.materials, &out.skins, &out.blendShapes,
+                         &out.animations, &out.cameras,   &out.lights};
+        std::size_t k = 0;
+        while (k < std::size(kSkippable) && what != kSkippable[k]) ++k;
+        if (k == std::size(kSkippable)) {
+            const std::vector<std::string> names(std::begin(kSkippable), std::end(kSkippable));
+            const std::string close = closest_match(what, names);
+            return make_error(std::format("/skip/{}: '{}' is not a part of an FBX.", i, what),
+                              (close.empty() ? std::string() : "Did you mean \"" + close + "\"? ") + "The parts are " +
+                                  join(names, ", ") + ".");
+        }
+        *flags[k] = false;
+    }
+    return out;
 }
 
 }  // namespace
 
-FbxConverters find_fbx_converters() {
-    {
-        std::lock_guard lock(g_overrideMutex);
-        if (g_override) return *g_override;
-    }
-    namespace stdfs = std::filesystem;
-    FbxConverters found;
-    std::error_code ec;
-    if (const char* env = std::getenv("FACTORIA_FBX2GLTF"); env && *env && stdfs::is_regular_file(env, ec))
-        found.fbx2gltf = env;
-    if (found.fbx2gltf.empty()) found.fbx2gltf = which("FBX2glTF");
-    found.blender = which("blender");
-    if (found.blender.empty()) found.blender = blender_in_install_folders();
-    return found;
-}
+Result<ImportOutput> import_fbx_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request) {
+    const std::string name = fs::path_to_utf8(request.source.filename());
+    auto options = read_options(request);
+    if (!options.ok()) return options.error();
+    auto document = fbx::parse_document(bytes, request.limits, name);
+    if (!document.ok()) return document.error();
+    auto built = fbx::build_scene(*document, *options, request.source.parent_path(), request.limits, name);
+    if (!built.ok()) return built.error();
 
-void set_fbx_converters(const FbxConverters* converters) {
-    std::lock_guard lock(g_overrideMutex);
-    if (converters)
-        g_override = *converters;
-    else
-        g_override.reset();
-}
+    GltfSceneOptions write;
+    write.limits = request.limits;
+    auto glb = write_gltf_scene(built->scene, write);
+    if (!glb.ok()) return make_error(std::format("'{}': {}", name, glb.error().message), glb.error().hint);
 
-namespace assets_detail {
-
-Result<ImportOutput> import_fbx(const ImportRequest& request) {
-    const FbxConverters converters = find_fbx_converters();
-    if (converters.fbx2gltf.empty() && converters.blender.empty())
-        return make_error(
-            "FBX is a closed format, so FactorIA converts it with another program, and neither FBX2glTF nor Blender "
-            "was found.",
-            "Install Blender (free, https://www.blender.org/download/; it is found in PATH or its standard install "
-            "folder) or FBX2glTF "
-            "(https://github.com/godotengine/FBX2glTF/releases; put it in PATH or set FACTORIA_FBX2GLTF to its path), "
-            "then import "
-            "again. Or convert the model to .glb yourself (Blender: File > Export > glTF 2.0) and import that file.");
-
-    auto workDir = fs::make_temp_dir("fa_fbx");
-    if (!workDir.ok()) return workDir.error();
-    const stdfs::path work = *workDir;
-    struct Cleanup {
-        stdfs::path dir;
-        ~Cleanup() {
-            std::error_code ec;
-            stdfs::remove_all(dir, ec);
-        }
-    } cleanup{work};
-    const stdfs::path glb = work / "model.glb";
-    std::string used, failure;
-
-    auto run = [&](const std::string& program, std::vector<std::string> args) {
-        ProcessOptions options;
-        options.argv = {program};
-        options.argv.insert(options.argv.end(), args.begin(), args.end());
-        options.timeoutSeconds = 300;
-        auto r = run_process(options);
-        std::error_code ec;
-        if (r.ok() && r->exitCode == 0 && stdfs::is_regular_file(glb, ec) && stdfs::file_size(glb, ec) > 0) return true;
-        failure = r.ok() ? (r->timedOut ? "it did not finish in 5 minutes"
-                                        : "it exited with code " + std::to_string(r->exitCode) + ":\n" + tail(*r))
-                         : r.error().message;
-        stdfs::remove(glb, ec);
-        return false;
-    };
-    if (!converters.fbx2gltf.empty() &&
-        run(converters.fbx2gltf,
-            {"--binary", "--input", fs::path_to_utf8(request.source), "--output", fs::path_to_utf8(work / "model")}))
-        used = "FBX2glTF";
-    if (used.empty() && !converters.blender.empty()) {
-        const stdfs::path script = work / "convert.py";
-        if (!tooling_detail::write_file(script, kBlenderScript))
-            return make_error("cannot write a temporary file in " + fs::path_to_utf8(work));
-        if (run(converters.blender,
-                {"-b", "--factory-startup", "--python-exit-code", "1", "--python", fs::path_to_utf8(script), "--",
-                 fs::path_to_utf8(request.source), fs::path_to_utf8(glb)}))
-            used = "Blender";
-    }
-    if (used.empty())
-        return make_error("Converting '" + fs::path_to_utf8(request.source.filename()) + "' failed: " + failure,
-                          "Open the FBX in Blender (File > Import > FBX) to see whether it loads, and export it as "
-                          ".glb from there; then import the .glb.");
-
-    auto bytes = read_bytes(glb);
-    if (!bytes.ok()) return make_error("The converter did not leave a readable file.");
     ImportOutput out;
-    out.files.push_back({request.dest, std::move(*bytes)});
-    out.details = Json::object({{"converter", used}});
-    out.warnings.push_back(
-        "Converted with " + used +
-        ". The engine draws the meshes and materials; skins and animations are not used yet. Check the "
-        "scale and orientation with game.screenshot.");
+    const std::string folder = fs::parent(request.dest);
+    out.files.push_back({request.dest, std::move(glb->bytes)});
+    for (fbx::Built::File& texture : built->textures)
+        out.files.push_back({folder + "/" + texture.name, std::move(texture.bytes)});
+    out.details = std::move(built->details);
+    out.warnings = std::move(built->warnings);
+    out.warnings.insert(out.warnings.end(), glb->warnings.begin(), glb->warnings.end());
+
+    const GltfScene& scene = built->scene;
+    if (scene.meshes.empty() && !scene.clips.empty())
+        out.warnings.push_back("The file has animation and no mesh: an Animator plays the clips of the model it shows, "
+                               "so these clips only "
+                               "serve as a source (retarget them, or export the mesh together with its animation).");
+    out.nextSteps = default_next_steps(request.dest);
+    if (!scene.meshes.empty() && !scene.clips.empty()) {
+        std::string names;
+        for (const AnimClip& clip : scene.clips) names += (names.empty() ? "\"" : ", \"") + clip.name + "\"";
+        out.nextSteps.push_back("Animate it: add an Animator with \"clip\": one of " + names + ".");
+    }
+    if (!scene.cameras.empty() || !scene.lights.empty()) {
+        std::string stem = request.dest.substr(request.dest.find_last_of('/') + 1);
+        stem = stem.substr(0, stem.find_last_of('.'));
+        const std::string path = folder + "/" + stem + ".prefab.json";
+        const std::string text = scene_prefab(scene, stem, request.dest).dump(2) + "\n";
+        out.files.push_back({path, std::vector<std::uint8_t>(text.begin(), text.end())});
+        out.details["prefab"] = path;
+        out.nextSteps.push_back("Cameras and lights are not read from a model file: instantiate \"" + path +
+                                "\" (the model with them as children).");
+    }
     return out;
 }
 
-}  // namespace assets_detail
+Result<ImportOutput> import_fbx(const ImportRequest& request) {
+    if (auto fits = check_file_size(request.source, request.limits); !fits.ok()) return fits.error();
+    auto bytes = read_bytes(request.source);
+    if (!bytes.ok()) return bytes.error();
+    return import_fbx_bytes(*bytes, request);
+}
 
-}  // namespace fa
+}  // namespace fa::assets_detail
