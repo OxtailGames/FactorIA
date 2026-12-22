@@ -92,7 +92,8 @@ emblems, coins, leaves, blades, cookies and signs.
   depth) on the same scale.
 - Limits: 4096 points and 256 holes, a longest side from 1 mm to 1000 m, a thickness of at least a ten-thousandth of it, and at
   most 40,000 points along the border once the edges are cut to the resolution (the error says which `resolution` fits). Edges
-  that cross or touch, repeated points and holes that leave the outline are errors that say where.
+  that cross or touch, repeated points and holes that leave the outline are errors that say where. A node may make at most
+  1,000,000 triangles, which takes a high resolution with a very long border and a many-point curve: lower `resolution` then.
 
 `model.from_outline` writes a document with this operation and bakes it. It takes `path`, the node's fields (`profile`, `back`,
 `thickness`, `width`, `resolution`), and the outline as `points` (and `holes`) or as `image`, a project picture:

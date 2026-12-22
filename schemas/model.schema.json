@@ -8857,7 +8857,7 @@
               "$ref": "#/$defs/knob_ref"
             }
           ],
-          "description": "Cells along the longest side of the outline. Triangles grow with its square: 64 gives about 20,000 for a disc, 384 about 700,000.",
+          "description": "Cells along the longest side of the outline. Triangles grow with its square: 64 gives about 16,000 for a disc, 384 about 540,000.",
           "default": 64
         }
       }

@@ -70,6 +70,8 @@ void fail(Eval& eval, const ModelNode& n, const std::string& message, const std:
     eval.error = n.pointer + ": " + message + (hint.empty() ? "" : " (hint: " + hint + ")");
 }
 
+bool within_limit(Eval& eval, const ModelNode& n, const char* what, std::size_t triangles, const char* hint);
+
 // The mesh of one primitive node, before align and transform. False with eval.error set when it cannot be made.
 bool build_primitive(Eval& eval, const ModelNode& n, ModelMesh& mesh) {
     const Json& p = n.params;
@@ -80,6 +82,9 @@ bool build_primitive(Eval& eval, const ModelNode& n, ModelMesh& mesh) {
                  "Simplify it, or move nearly touching points apart.");
             return false;
         }
+        if (!within_limit(eval, n, "the outline", mesh.triangle_count(),
+                          "Lower `resolution`, or simplify the outline."))
+            return false;
     } else if (n.op == "box") {
         ModelBoxParams q;
         q.size = v3(p["size"]);
@@ -271,8 +276,6 @@ bool build_mesh_node(Eval& eval, const ModelNode& n, const Inherited& in, ModelM
     }
     return true;
 }
-
-bool within_limit(Eval& eval, const ModelNode& n, const char* what, std::size_t triangles, const char* hint);
 
 // A `spline` node (model_spline_op.h): the kernels of SplineMesh, so the mesh is the one the live component draws. A `repeat` reads its
 // piece from a project file (a .glb/.gltf, or a *.model.json evaluated on its own, at most three levels deep).

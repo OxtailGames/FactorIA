@@ -1529,7 +1529,7 @@ ModelOpInfo model_outline_op_info() {
     ModelFieldInfo resolution =
         mk("resolution", "integer",
            "Cells along the longest side of the outline. Triangles grow with its square: 64 gives about "
-           "20,000 for a disc, 384 about 700,000.");
+           "16,000 for a disc, 384 about 540,000.");
     resolution.def = Json(64);
     resolution.min = 4;
     resolution.max = kModelOutlineMaxResolution;
@@ -1643,20 +1643,29 @@ std::vector<ModelIssue> model_outline_problems(const ModelOutlineOp& op) {
     issues = geometry_problems(op, min_gap(longest, op.thickness));
     if (!issues.empty()) return issues;
 
-    const double cell = longest / op.resolution;
-    double border = 0;
-    auto measure = [&](const ModelOutlineLoop& l) {
-        for (std::size_t i = 0, j = l.size() - 1; i < l.size(); j = i++)
-            border += cells_along(length2({l[i][0] - l[j][0], l[i][1] - l[j][1]}), cell);
+    auto border_at = [&](int resolution) {
+        const double cell = longest / resolution;
+        double border = 0;
+        auto measure = [&](const ModelOutlineLoop& l) {
+            for (std::size_t i = 0, j = l.size() - 1; i < l.size(); j = i++)
+                border += cells_along(length2({l[i][0] - l[j][0], l[i][1] - l[j][1]}), cell);
+        };
+        measure(op.points);
+        for (const ModelOutlineLoop& h : op.holes) measure(h);
+        return border;
     };
-    measure(op.points);
-    for (const ModelOutlineLoop& h : op.holes) measure(h);
+    const double border = border_at(op.resolution);
     if (border > double(kModelOutlineMaxBorderPoints)) {
-        const int fits = int(double(op.resolution) * double(kModelOutlineMaxBorderPoints) / border);
+        // the largest resolution that does fit (every side is rounded up to whole cells, so no rule of three gives it)
+        int fits = 3, over = op.resolution;
+        while (over - fits > 1) {
+            const int mid = (fits + over) / 2;
+            (border_at(mid) > double(kModelOutlineMaxBorderPoints) ? over : fits) = mid;
+        }
         issues.push_back({"/resolution",
                           std::format("at resolution {} the border needs {} points, more than {}", op.resolution,
                                       static_cast<long long>(border), kModelOutlineMaxBorderPoints),
-                          fits >= 4 ? std::format("Lower `resolution` to about {}, or simplify the outline.", fits)
+                          fits >= 4 ? std::format("Lower `resolution` to {}, or simplify the outline.", fits)
                                     : std::string("Simplify the outline: its length is huge for its size.")});
     }
     return issues;

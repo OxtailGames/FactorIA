@@ -352,6 +352,18 @@ TEST_CASE("outline: errors say where and how to fix it") {
     const std::string dense = message(op);
     CHECK(has(dense, "/resolution"));
     CHECK(has(dense, "more than 40000"));
+    // the resolution it names is the largest that fits, also when every side is rounded up to whole cells
+    ModelOutlineLoop comb{{0, 0}, {1, 0}};
+    for (int i = 0; i < 400; ++i) {
+        const double x = 1.0 - i / 400.0, half = 0.5 / 400.0;
+        comb.insert(comb.end(), {{x, 1}, {x - half, 1}, {x - half, 0.1}, {x - 2 * half, 0.1}});
+    }
+    const std::string crowded = message(op_of(comb, 200));
+    const std::size_t at = crowded.find("Lower `resolution` to ");
+    REQUIRE(at != std::string::npos);
+    const int fits = std::stoi(crowded.substr(at + 22));
+    CHECK(message(op_of(comb, fits)).empty());
+    CHECK(has(message(op_of(comb, fits + 1)), "more than 40000"));
     CHECK(model_outline_mesh(op_of({{0, 0}, {1, 0}})).empty());
 }
 
