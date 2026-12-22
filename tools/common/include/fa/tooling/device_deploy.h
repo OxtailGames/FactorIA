@@ -10,6 +10,8 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -33,6 +35,35 @@ struct DeployOptions {
     std::string adb;       // "" = $FACTORIA_ADB, else the Android SDK's, else the one on PATH
     std::string xcrun;     // "" = $FACTORIA_XCRUN, else the one on PATH
     int linkTimeoutMs = 90000;  // how long the launched app has to connect
+};
+
+// True while a deploy_to_device that is not a dry run works anywhere in this process (the Devices panel's, an AI's
+// devices.deploy): whoever would stop project.live or change its `lan` under it asks this first.
+bool deploy_running();
+
+// deploy_to_device holds one while it works; deploy_running() is true while any lives. Public for tests.
+class DeployRunningScope {
+public:
+    DeployRunningScope();
+    ~DeployRunningScope();
+    DeployRunningScope(const DeployRunningScope&) = delete;
+    DeployRunningScope& operator=(const DeployRunningScope&) = delete;
+};
+
+// One deploy per project at a time: two would share build/live and the pairing. An OS lock (flock, LockFileEx) on the
+// file deploy.lock of `folder` (<project>/.factoria): it holds between threads and between processes, and the system
+// drops it when its holder ends, crash or not.
+class DeployLock {
+public:
+    DeployLock() = default;
+    DeployLock(const DeployLock&) = delete;
+    DeployLock& operator=(const DeployLock&) = delete;
+    ~DeployLock();
+    // Makes the folder and takes the lock, without waiting. Call it once on an object.
+    Result<void> take(const std::filesystem::path& folder);
+
+private:
+    std::intptr_t handle_ = -1;  // a HANDLE on Windows, a file descriptor elsewhere
 };
 
 // Starts project.live for the project when it does not run, exports the development app, builds, installs, gives it the

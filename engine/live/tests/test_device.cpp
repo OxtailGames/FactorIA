@@ -53,8 +53,9 @@ struct Game {
     std::size_t read = 0;  // messages of the device taken
 
     // `hold`: as the development player, which copies the project's files before the game loads them. `silence` and
-    // `step` are DeviceOptions::silenceSeconds and silenceStepSeconds.
-    explicit Game(bool hold = false, double silence = 60.0, double step = 1.0) {
+    // `step` are DeviceOptions::silenceSeconds and silenceStepSeconds; `kept` and `code` its keptBytes and codeBytes.
+    explicit Game(bool hold = false, double silence = 60.0, double step = 1.0, std::uint64_t kept = kMaxTotalBytes,
+                  std::uint64_t code = kReservedCodeBytes) {
         dir = fs::make_temp_dir("fa_live_device").value();
         put("factoria.json", kProject);
         put("scenes/main.scene.json", kScene);
@@ -73,6 +74,8 @@ struct Game {
         options.client = net;
         options.silenceSeconds = silence;
         options.silenceStepSeconds = step;
+        options.keptBytes = kept;
+        options.codeBytes = code;
         link = std::make_unique<DeviceLink>(std::move(options));
         if (hold) {
             fs::set_project_root(fs::path_from_utf8(c.projectDir));
@@ -307,4 +310,67 @@ TEST_CASE("live device: a computer that stops talking is dropped and dialled aga
     CHECK(g.net->peer(0)->closed);
     CHECK(g.net->peer_count() == 2);
     CHECK_FALSE(g.link->linked());
+}
+
+TEST_CASE("live device: it runs only the commands of its own list, whatever the computer asks") {
+    Game g;
+    g.connect(g.pairing.token);
+    g.welcome();
+    int id = 0;
+    const auto refused = [&](const std::string& name, const Json& args) {
+        g.send(Json::object({{"type", "command"}, {"id", ++id}, {"name", name}, {"args", args}}));
+        g.frames(1);
+        const Message r = g.next("commandResult");
+        CHECK(r.json["id"] == id);
+        CHECK(r.json["ok"] == false);
+        return r.json["error"].value("code", std::string());
+    };
+    CHECK(refused("fs.write", Json::object({{"path", "scripts/walk.js"}, {"content", ""}})) == "not_allowed");
+    CHECK(refused("project.live", Json::object()) == "not_allowed");
+    CHECK(refused("scene.save", Json::object()) == "not_allowed");
+    CHECK(refused("game.screenshot", Json::object({{"path", "a.png"}})) == "not_allowed");
+    CHECK(refused("game.screenshot", Json::object({{"keep", "a"}})) == "not_allowed");
+    CHECK(refused("game.state", Json::array()) == "not_allowed");
+    CHECK(fs::read_text("scripts/walk.js").value() == walk(1));
+
+    g.send(Json::object(
+        {{"type", "command"}, {"id", 99}, {"name", "script.eval"}, {"args", Json::object({{"code", "40 + 2"}})}}));
+    g.frames(1);
+    CHECK(g.next("commandStarted").json["id"] == 99);
+    const Message answer = g.next("commandResult");
+    CHECK(answer.json["ok"] == true);
+    CHECK(answer.json.dump().find("42") != std::string::npos);
+}
+
+TEST_CASE("live device: assets leave room for scripts, a replaced file counts once and one too many is only refused") {
+    Game g(false, 60.0, 1.0, 64u << 10, 16u << 10);  // assets may take 48 KB of the 64
+    g.connect(g.pairing.token);
+    g.welcome();
+    g.next("have");
+    int seq = 0;
+    const auto apply = [&g, &seq](const std::vector<std::pair<std::string, std::string>>& files) {
+        for (const auto& [path, body] : files) g.send(Json::object({{"type", "file"}, {"path", path}}), body);
+        g.send(Json::object({{"type", "apply"}, {"seq", ++seq}, {"scenes", Json::array()}}));
+        g.frames(2);
+        return g.next("result").json;
+    };
+
+    Json result = apply({{"assets/a.bin", std::string(40u << 10, 'a')}, {"assets/b.bin", std::string(10u << 10, 'b')}});
+    REQUIRE(result["errors"].size() == 1);
+    CHECK(result["errors"][0]["path"] == "assets/b.bin");
+    CHECK(result["files"] == 1);
+
+    // The new copy takes the old one's place (40 + 46 KB would not fit), and the script has the reserved room.
+    result = apply({{"assets/a.bin", std::string(46u << 10, 'c')}, {"scripts/walk.js", walk(2)}});
+    CHECK(result["errors"].empty());
+    CHECK(result["files"] == 2);
+
+    // A script that does not fit keeps the one the device had; the rest of the batch and the link go on.
+    result = apply({{"scripts/big.js", "//" + std::string(30u << 10, 'x')}, {"scripts/walk.js", walk(3)}});
+    REQUIRE(result["errors"].size() == 1);
+    CHECK(result["errors"][0]["path"] == "scripts/big.js");
+    CHECK(result["files"] == 1);
+    CHECK(g.link->linked());
+    CHECK(fs::read_text("scripts/walk.js").value_or("") == walk(3));
+    CHECK_FALSE(fs::exists("scripts/big.js"));
 }

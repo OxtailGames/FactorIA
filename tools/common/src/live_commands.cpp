@@ -5,6 +5,7 @@
 #include "fa/core/capability.h"
 #include "fa/tooling/device_deploy.h"
 #include "fa/tooling/live_host.h"
+#include "live_internal.h"
 #include "util.h"
 
 namespace fa {
@@ -12,16 +13,16 @@ namespace {
 
 std::atomic<bool> g_oneShot{false};
 
-void require_living_process(const char* command) {
+}  // namespace
+
+void require_living_process(const std::string& command) {
     if (!g_oneShot.load()) return;
     throw CommandError("failed",
-                       std::string(command) + " needs a process that stays alive: `factoria call` ends as soon as the "
-                                              "command returns, and the server with it.",
-                       "Run `factoria session --project <game>` and send {\"command\":\"" + std::string(command) +
+                       command + " needs a process that stays alive: `factoria call` ends as soon as the command "
+                                 "returns, and the server with it.",
+                       "Run `factoria session --project <game>` and send {\"command\":\"" + command +
                            "\"}, or call it from `factoria mcp` or the editor (View > Devices).");
 }
-
-}  // namespace
 
 void set_live_one_shot(bool oneShot) { g_oneShot = oneShot; }
 
@@ -30,16 +31,17 @@ void register_live_commands(CommandRegistry& registry, const std::string& projec
     info.name = "project.live";
     info.category = "project";
     info.readOnly = false;
-    info.summary = "Send changed scripts and scenes to a game that is running in a development player, without "
+    info.summary = "Send changed scripts, scenes and assets to a game that is running in a development player, without "
                    "restarting it.";
     info.description =
         "Starts a server inside this process that development players (factoria_player_dev) connect to, and watches "
         "the project: a changed script reloads (behaviours are made again, entities and components stay), a changed "
         "scene arrives as a patch (what the game moved and the edit did not touch keeps its value), or the scene is "
-        "loaded again when a patch cannot say the change, and tables, locales and prefab files reload. Textures, "
-        "models, sounds and shaders are not sent yet. Returns {running, lan, port, urls[], pairingFile, devices[], "
-        "notSent[], restartNeeded, problems[]}. Start the player with `factoria_player_dev <project> --live "
-        "<pairingFile>`." FA_COMMAND_DETAILS
+        "loaded again when a patch cannot say the change, and tables, locales and prefab files reload. A changed "
+        "texture, model, sound, font, material or shader (compiled here for the device's graphics API) is read again "
+        "by the running game; a file the device cannot read keeps the old one and says why in problems[]. Returns "
+        "{running, lan, port, urls[], pairingFile, devices[], notSent[{path, reason}], restartNeeded, problems[]}. "
+        "Start the player with `factoria_player_dev <project> --live <pairingFile>`." FA_COMMAND_DETAILS
         "The player dials the computer (it never listens). It listens on 127.0.0.1 unless `lan` is true. Both sides "
         "prove they hold the token in the pairing file before anything else is accepted; the token stays the same "
         "for the project and is never in a result or a log: give the device the file. The traffic is not encrypted, "
@@ -101,8 +103,9 @@ void register_live_commands(CommandRegistry& registry, const std::string& projec
         "Returns {running, devices[{id, name, platform, scene, state (\"upToDate\" or \"sending\"), lastResult {seq, "
         "files, scene (\"patched\", \"reloaded\" or \"\"), reason, entities {spawned, changed, destroyed}, notes[]}, "
         "scriptErrors[{file, line, column, message, seq (the last batch the game had applied when it happened)}]}], "
-        "notSent[] (changed assets, which are not sent yet), "
-        "restartNeeded (factoria.json changed), problems[] (files that were not sent and why)}. Without a running "
+        "notSent[{path, reason}] (assets a linked device does not get: over 128 MB, or an app older than this "
+        "link), restartNeeded (factoria.json changed), problems[] (files that were not sent or not taken, and why)}. "
+        "Without a running "
         "server it returns {running:false, devices:[]}. A device started by devices.deploy also has ref (its id "
         "there). "
         "attached[{id, name, platform, kind (\"device\", \"emulator\" or \"simulator\"), state (\"ready\", "
@@ -151,7 +154,8 @@ void register_live_commands(CommandRegistry& registry, const std::string& projec
         "Only the chosen device is touched: nothing is uninstalled or cleared and no emulator or simulator is started. "
         "A first build compiles the engine when there are no prebuilt players, which takes many minutes; "
         "`factoria setup android` installs the Android tools. After this, edits reach the running game by "
-        "themselves: deploy again only after a change to factoria.json, assets or native settings. Needs a process "
+        "themselves (scripts, scenes and assets): deploy again only after a change to factoria.json or native "
+        "settings, and many commands then take `device` to run in that game. Needs a process "
         "that stays alive (the editor, `factoria mcp`, `factoria session`), except with dryRun. Details: docs_read "
         "{\"name\":\"live-edits\"}.";
     deploy.inputSchema = Json::parse(R"({

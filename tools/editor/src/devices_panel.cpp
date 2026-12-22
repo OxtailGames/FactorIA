@@ -42,6 +42,7 @@ long long number_of(const Json& object, const char* key) {
 void Editor::reset_devices_state() {
     devices_.shutdown();
     forget_deployed_devices();
+    deviceConsole_.cancel();  // before the link goes: an answer must not land in the next project
     live_host().stop();
     devicesLast_.reset();
     devicesLan_ = false;
@@ -57,6 +58,16 @@ void Editor::draw_devices_panel() {
                : done->cancelled ? 1
                                  : 2);
         devicesLast_ = std::move(done);
+    }
+    if (const std::optional<DeviceShot> shot = devices_.take_shot()) {
+        if (!shot->error.empty()) {
+            notify("No picture of " + shot->device + ": " + shot->error + (shot->hint.empty() ? "" : " " + shot->hint),
+                   2);
+        } else {
+            const std::string why =
+                devices_.show_picture ? devices_.show_picture(shot->path) : open_picture(shot->path);
+            notify(why.empty() ? "Picture of " + shot->device + " saved to " + shot->path : why, why.empty() ? 0 : 1);
+        }
     }
     if (!showDevices_ || !engine_) return;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -74,8 +85,10 @@ void Editor::draw_devices_panel() {
     const bool changing = devices_.changing_live();
 
     // ---- live updates
-    // The run that goes on reaches this server: it is not stopped or moved under it.
-    ImGui::BeginDisabled(changing || devices_.deploying());
+    // The run that goes on reaches this server: it is not stopped or moved under it, whoever started it (this panel, or
+    // a devices.deploy of the editor's AI).
+    const bool deployBusy = devices_.deploying() || deploy_running();
+    ImGui::BeginDisabled(changing || deployBusy);
     if (ImGui::Button(running ? "Stop live updates" : "Start live updates")) {
         if (running)
             devices_.stop_live();
@@ -84,10 +97,10 @@ void Editor::draw_devices_panel() {
     }
     ImGui::EndDisabled();
     at_track("devices:start");
-    ImGui::SetItemTooltip("project.live: scripts and scenes you save reach the games that are connected");
+    ImGui::SetItemTooltip("project.live: scripts, scenes and assets you save reach the games that are connected");
     ImGui::SameLine();
     if (running) devicesLan_ = flag_of(status, "lan");
-    ImGui::BeginDisabled(changing || devices_.deploying());
+    ImGui::BeginDisabled(changing || deployBusy);
     if (ImGui::Checkbox("Network (LAN)", &devicesLan_) && running) devices_.start_live(projectDir_, devicesLan_);
     ImGui::EndDisabled();
     at_track("devices:lan");
@@ -96,6 +109,7 @@ void Editor::draw_devices_panel() {
         ImGui::TextColored(kStatusWarn,
                            "Whoever holds the pairing file can read the project's files over the network, and the "
                            "traffic is not encrypted: use a network you trust.");
+    if (deployBusy && !devices_.deploying()) ImGui::TextDisabled("A devices.deploy started elsewhere is running.");
     if (changing)
         ImGui::TextDisabled("Working...");
     else if (const std::string why = devices_.live_error(); !why.empty())
@@ -115,8 +129,12 @@ void Editor::draw_devices_panel() {
     if (flag_of(status, "restartNeeded"))
         ImGui::TextColored(kStatusWarn, "factoria.json changed: run the game again for it to apply.");
     if (const Json& notSent = list_of(status, "notSent"); !notSent.empty()) {
-        ImGui::TextColored(kStatusWarn, "%zu changed assets are not sent live: run on the device again.",
-                           notSent.size());
+        ImGui::TextColored(kStatusWarn, "%zu changed assets do not reach a linked device.", notSent.size());
+        if (ImGui::IsItemHovered() && ImGui::BeginTooltip()) {
+            for (std::size_t i = 0; i < notSent.size() && i < 10; ++i)
+                ImGui::TextUnformatted((text_of(notSent[i], "path") + ": " + text_of(notSent[i], "reason")).c_str());
+            ImGui::EndTooltip();
+        }
     }
     for (const Json& p : list_of(status, "problems"))
         ImGui::TextColored(kStatusFailed, "%s", p.is_string() ? p.get<std::string>().c_str() : p.dump().c_str());
@@ -133,10 +151,17 @@ void Editor::draw_devices_panel() {
         ImGui::SameLine();
         ImGui::TextColored(state == "upToDate" ? kStatusReady : kStatusWarn, "%s",
                            state == "upToDate" ? "up to date" : "sending");
+        ImGui::SameLine();
+        const int id = static_cast<int>(number_of(d, "id"));
+        ImGui::BeginDisabled(devices_.taking_screenshot());
+        if (ImGui::SmallButton("Screenshot")) devices_.screenshot(id, text_of(d, "name"), projectDir_);
+        ImGui::EndDisabled();
+        at_track("devices:shot:" + std::to_string(id));
+        ImGui::SetItemTooltip("Takes the picture of the game on this device and opens it");
         if (const auto r = d.find("lastResult"); r != d.end() && r->is_object()) {
             const std::string scene = text_of(*r, "scene");
             const std::string reason = text_of(*r, "reason");
-            ImGui::TextDisabled("Last change: %zu files%s%s%s%s", list_of(*r, "files").size(),
+            ImGui::TextDisabled("Last change: %lld files%s%s%s%s", number_of(*r, "files"),
                                 scene.empty() ? "" : ", scene ", scene.c_str(), reason.empty() ? "" : ": ",
                                 reason.c_str());
         }
@@ -225,7 +250,7 @@ void Editor::draw_devices_panel() {
     } else if (devicesLast_) {
         ImGui::SeparatorText("Last run");
         if (devicesLast_->ok) {
-            ImGui::TextColored(kStatusReady, "Running on %s: saved scripts and scenes now reach it.",
+            ImGui::TextColored(kStatusReady, "Running on %s: saved scripts, scenes and assets now reach it.",
                                devicesLast_->device.c_str());
             for (const Json& w : list_of(devicesLast_->result, "warnings"))
                 ImGui::TextColored(kStatusWarn, "%s", w.is_string() ? w.get<std::string>().c_str() : w.dump().c_str());

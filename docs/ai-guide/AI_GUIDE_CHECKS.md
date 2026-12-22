@@ -114,6 +114,8 @@ extension): [DEBUGGING.md](../DEBUGGING.md).
 
 Inside `script.eval`, the globals are the `"factoria"` names: `world`, `input`, `time`, `session`, `physics`, `rng` and the rest. `game` there is the game object (`game.paused`, `game.project`, `game.screenSize`), not the test object: `game.world` and `game.time` do not exist in scripts.
 
+To check a change on a phone, an emulator or a simulator, keep one process alive (`factoria mcp`, `factoria session` or the editor) and call `devices_deploy` once; from then on every file you save reaches the running app, and `game_state`, `game_logs`, `script_errors`, `game_screenshot`, `game_step`, `game_input`, `scene_get_entity`, `scene_set_component`, `script_eval` and `play_auto` take `"device": "any"` (or an id of `devices_list`) to run in that game. After a save, wait until `devices_list` says the device is `upToDate` and look at its `scriptErrors` and `problems` before you judge the picture. The list of commands and what differs: `docs_read {"name":"live-edits"}`.
+
 ### 11.2 Input replays
 
 `factoria run --headless --frames N --input replay.json --state-out state.json --json` drives a headless run from a file. Frames are 0-based. An entry is applied before its frame is simulated. A screenshot listed for frame N is taken after frame N was simulated. Each entry may hold:

@@ -2,6 +2,7 @@
 #include "fa/tooling/device_deploy.h"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cctype>
 #include <chrono>
@@ -416,69 +417,6 @@ ReverseKeeper& keeper() {
     return k;
 }
 
-// One deploy per project at a time: two would share build/live and the pairing. An OS lock (flock, LockFileEx) on a file
-// of <project>/.factoria: it holds between threads and between processes, and the system drops it when its holder ends,
-// crash or not.
-class DeployLock {
-public:
-    DeployLock() = default;
-    DeployLock(const DeployLock&) = delete;
-    DeployLock& operator=(const DeployLock&) = delete;
-    ~DeployLock() {
-#if defined(_WIN32)
-        if (handle_ == INVALID_HANDLE_VALUE) return;
-        OVERLAPPED at{};
-        UnlockFileEx(handle_, 0, 1, 0, &at);  // at once: after a plain CloseHandle Windows unlocks when it gets to it
-        CloseHandle(handle_);
-#else
-        if (fd_ >= 0) ::close(fd_);  // unlocks
-#endif
-    }
-    Result<void> take(const stdfs::path& folder) {
-        const stdfs::path file = folder / "deploy.lock";
-        std::error_code ec;
-        stdfs::create_directories(fs::os_path(folder), ec);
-        const std::string name = fs::path_to_utf8(file);
-        const Error busy = make_error("deploy: another deploy of this project is running",
-                                      "wait for it to end, or cancel it where it was started (the editor's Devices "
-                                      "panel, an AI's devices.deploy, another factoria)");
-#if defined(_WIN32)
-        handle_ = CreateFileW(fs::os_path(file).c_str(), GENERIC_READ | GENERIC_WRITE,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
-                              FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (handle_ == INVALID_HANDLE_VALUE)
-            return make_error("deploy: cannot open " + name + " (Windows error " + std::to_string(GetLastError()) + ")",
-                              "check that the project folder can be written");
-        OVERLAPPED at{};
-        if (!LockFileEx(handle_, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &at)) {
-            const DWORD error = GetLastError();
-            if (error == ERROR_LOCK_VIOLATION || error == ERROR_IO_PENDING) return busy;
-            return make_error("deploy: cannot lock " + name + " (Windows error " + std::to_string(error) + ")",
-                              "the project must be on a disk that takes file locks");
-        }
-#else
-        fd_ = ::open(file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);  // no program we start inherits the lock
-        if (fd_ < 0)
-            return make_error("deploy: cannot open " + name + ": " + std::strerror(errno),
-                              "check that the project folder can be written");
-        while (::flock(fd_, LOCK_EX | LOCK_NB) != 0) {
-            if (errno == EINTR) continue;
-            if (errno == EWOULDBLOCK) return busy;
-            return make_error("deploy: cannot lock " + name + ": " + std::strerror(errno),
-                              "the project must be on a disk that takes file locks");
-        }
-#endif
-        return {};
-    }
-
-private:
-#if defined(_WIN32)
-    HANDLE handle_ = INVALID_HANDLE_VALUE;
-#else
-    int fd_ = -1;
-#endif
-};
-
 // The pairing files a deploy that was killed left in <project>/.factoria (they hold the token). Only under the lock.
 void remove_left_pairings(const stdfs::path& folder) {
     std::error_code ec;
@@ -758,10 +696,71 @@ Json AttachedCache::get() {
 
 void forget_deployed_devices() { keeper().clear(); }
 
+namespace {
+std::atomic<int> g_deploys{0};
+}  // namespace
+
+bool deploy_running() { return g_deploys.load() > 0; }
+DeployRunningScope::DeployRunningScope() { g_deploys.fetch_add(1); }
+DeployRunningScope::~DeployRunningScope() { g_deploys.fetch_sub(1); }
+
+DeployLock::~DeployLock() {
+#if defined(_WIN32)
+    if (handle_ == -1) return;
+    const HANDLE file = reinterpret_cast<HANDLE>(handle_);
+    OVERLAPPED at{};
+    UnlockFileEx(file, 0, 1, 0, &at);  // at once: after a plain CloseHandle Windows unlocks when it gets to it
+    CloseHandle(file);
+#else
+    if (handle_ >= 0) ::close(static_cast<int>(handle_));  // unlocks
+#endif
+}
+
+Result<void> DeployLock::take(const stdfs::path& folder) {
+    const stdfs::path file = folder / "deploy.lock";
+    std::error_code ec;
+    stdfs::create_directories(fs::os_path(folder), ec);
+    const std::string name = fs::path_to_utf8(file);
+    const Error busy = make_error("deploy: another deploy of this project is running",
+                                  "wait for it to end, or cancel it where it was started (the editor's Devices "
+                                  "panel, an AI's devices.deploy, another factoria)");
+#if defined(_WIN32)
+    const HANDLE opened = CreateFileW(fs::os_path(file).c_str(), GENERIC_READ | GENERIC_WRITE,
+                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
+                                      FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (opened == INVALID_HANDLE_VALUE)
+        return make_error("deploy: cannot open " + name + " (Windows error " + std::to_string(GetLastError()) + ")",
+                          "check that the project folder can be written");
+    handle_ = reinterpret_cast<std::intptr_t>(opened);
+    OVERLAPPED at{};
+    if (!LockFileEx(opened, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &at)) {
+        const DWORD error = GetLastError();
+        if (error == ERROR_LOCK_VIOLATION || error == ERROR_IO_PENDING) return busy;
+        return make_error("deploy: cannot lock " + name + " (Windows error " + std::to_string(error) + ")",
+                          "the project must be on a disk that takes file locks");
+    }
+#else
+    const int fd = ::open(file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);  // no program we start inherits the lock
+    if (fd < 0)
+        return make_error("deploy: cannot open " + name + ": " + std::strerror(errno),
+                          "check that the project folder can be written");
+    handle_ = fd;
+    while (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        if (errno == EINTR) continue;
+        if (errno == EWOULDBLOCK) return busy;
+        return make_error("deploy: cannot lock " + name + ": " + std::strerror(errno),
+                          "the project must be on a disk that takes file locks");
+    }
+#endif
+    return {};
+}
+
 Result<Json> deploy_to_device(const DeployOptions& o) {
     if (!o.platform.empty() && o.platform != "android" && o.platform != "ios")
         return make_error("deploy: /platform must be \"android\" or \"ios\", not '" + o.platform + "'",
                           "on a computer run factoria_player_dev <project> --live <pairing file> (docs/LIVE_EDITS.md)");
+    std::optional<DeployRunningScope> working;
+    if (!o.dryRun) working.emplace();
     Deploy d{o};
     DeployOptions want = o;
     Attached dev;

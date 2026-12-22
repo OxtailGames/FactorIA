@@ -566,8 +566,10 @@ struct ExportAssets {
 };
 
 // Runs the asset steps on `files` (what collect_game_files found) and records the converted files in p.staged.
+// `liveIndex` (a live export): adds fa-live-assets.json, the hashes of the assets as the project has them.
 Result<void> prepare_game_assets(Project& p, const std::string& platform, std::vector<std::string>& files,
-                                 ExportReport& report, const SetupContext& setup, bool vulkan = false);
+                                 ExportReport& report, const SetupContext& setup, bool vulkan = false,
+                                 bool liveIndex = false);
 
 // Custom materials (export_shaders.cpp): every shipped *.material.json gets <material>.json.<slang>.shader for each dialect
 // of the platform, and the snippets they name are not shipped. A material that does not compile fails the export.

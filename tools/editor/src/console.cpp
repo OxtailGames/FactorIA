@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "editor_internal.h"
+#include "fa/live/protocol.h"
 
 namespace fa::editor {
 
@@ -57,6 +58,15 @@ void Editor::run_console_line(const std::string& raw) {
             FA_ERROR("console", "arguments are not valid JSON: {}", args.error().to_string());
             return;
         }
+        if (command_runs_on_device(name, *args)) {
+            const CommandInfo* info = engine_->commands().info(name);
+            CommandHandler handler = engine_->commands().handler(name);
+            if (info && handler) {  // it waits for the game on the device: off the UI thread
+                FA_INFO("console", "{}: sent to the device, the answer appears here", name);
+                deviceConsole_.start(*info, std::move(handler), std::move(*args));
+                return;
+            }
+        }
         fx_preview_before_command(name);
         const CommandInfo* ci = engine_->commands().info(name);
         if (ci && !ci->readOnly && command_edits_scene(name, *args) && play_ == PlayState::Edit) {
@@ -67,10 +77,21 @@ void Editor::run_console_line(const std::string& raw) {
             after_command(name, *args, r);
         }
     }
+    console_print(r);
+}
+
+void Editor::console_print(const CommandResult& r) {
     if (r.ok)
         FA_INFO("console", "{}", r.result.dump(2));
     else
         FA_ERROR("console", "{}", r.error.dump(2));
+}
+
+void Editor::console_poll_device() {
+    for (const auto& [name, r] : deviceConsole_.poll()) {
+        if (name == "play.auto") playSessionsOutside_ = true;  // the Play sessions window reads the folder again
+        console_print(r);
+    }
 }
 
 namespace {

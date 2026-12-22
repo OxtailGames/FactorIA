@@ -80,6 +80,7 @@
 #include "dialogue_ui.h"
 #include "viewport_view.h"
 #include "editor_tools.h"
+#include "device_call.h"
 #include "devices_model.h"
 #include "export_job.h"
 #include "fa/tooling/live_host.h"
@@ -413,6 +414,8 @@ public:
     set_window_title(const std::string& title);  // the OS window's title (editor_window_title); windowTitle_ keeps it
     void focus_window(const char* name) { pendingFocus_ = name; }
     void run_console_line(const std::string& line);
+    void console_print(const CommandResult& r);
+    void console_poll_device();  // the answers of the commands typed with `device`
     // Commands typed in the Console or called by the AI go through these two hooks (editor_app.cpp):
     // command_edits_scene() is false for commands that only write FILES (prefab.save, scene.format, scene.ascii_edit,
     // scene.import_ascii with `path`) and for the feel.* effects (a moment of the running game), so they neither take an undo snapshot nor mark the scene dirty; after_command() reloads
@@ -2101,6 +2104,7 @@ public:
     // Devices panel
     bool showDevices_ = false, devicesLan_ = false;
     DevicesModel devices_;
+    DeviceConsoleCalls deviceConsole_;          // the Console's commands that wait for a device
     std::optional<DeployOutcome> devicesLast_;  // the last "Run on this device", shown under the lists
 
     // Play on Phone window
@@ -2863,6 +2867,8 @@ void maximize_window();
 std::string open_in_file_manager(const std::string& dir);
 // Shows one file in the file manager, selected where the system can (Finder, Explorer); on Linux its folder opens.
 std::string reveal_in_file_manager(const std::string& path);
+// Opens a picture file in the system's viewer without waiting for it. Returns "" or what went wrong.
+std::string open_picture(const std::string& path);
 const char* file_manager_name();
 // Opens an https:// address in the default browser without waiting. Returns "" or what went wrong.
 std::string open_url(const std::string& url);

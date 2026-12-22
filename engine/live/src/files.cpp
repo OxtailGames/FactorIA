@@ -23,6 +23,7 @@ FileKind file_kind(std::string_view path) {
     for (const char* folder : {"tools/", "tests/", "build/", "types/", "node_modules/"})
         if (starts_with(p, folder)) return FileKind::Ignored;
     if (ends_with(p, ".test.js") || ends_with(p, ".d.ts")) return FileKind::Ignored;
+    if (p == kAssetIndexFile) return FileKind::Ignored;
     if (p == "factoria.json") return FileKind::Config;
     if (ends_with(p, ".js") || ends_with(p, ".mjs")) return FileKind::Script;
     if (ends_with(p, ".scene.json")) return FileKind::Scene;
@@ -39,6 +40,21 @@ FileKind file_kind(std::string_view path) {
 bool is_sent(FileKind kind) {
     return kind == FileKind::Script || kind == FileKind::Scene || kind == FileKind::Prefab || kind == FileKind::Table ||
            kind == FileKind::Locale || kind == FileKind::Data;
+}
+
+bool is_bot_support(std::string_view path) {
+    if (!valid_path(path)) return false;
+    const std::string p = to_lower(path);
+    if (!starts_with(p, "tools/") && !starts_with(p, "tests/")) return false;
+    for (const char* suffix : {".js", ".mjs", ".json", ".txt", ".csv"})
+        if (ends_with(p, suffix)) return true;
+    return false;
+}
+
+FileKind carried_kind(std::string_view path) {
+    if (!is_bot_support(path)) return file_kind(path);
+    const std::string p = to_lower(path);
+    return ends_with(p, ".js") || ends_with(p, ".mjs") ? FileKind::Script : FileKind::Data;
 }
 
 }  // namespace fa::live

@@ -1,4 +1,4 @@
-<!-- follows README.md sha256:c57fa6e71b4f64fd -->
+<!-- follows README.md sha256:01a1ecc0ac1497cd -->
 # FactorIA
 
 [English](README.md) | **Español**
@@ -161,7 +161,7 @@ Empieza por las tres primeras; la guía para IAs es lo primero que lee un agente
 - [docs/reference/README.md](docs/reference/README.md): referencia navegable de la API, una página por componente y por categoría de comandos (generada).
 - [docs/COMPONENTS.md](docs/COMPONENTS.md): todos los componentes y campos en un archivo (generado, 1,8 MB, no va en el binario: `docs.components` lo sirve componente a componente).
 - [docs/DEBUGGING.md](docs/DEBUGGING.md): depurar scripts: puntos de interrupción y ejecución paso a paso en VS Code (F5), `script.trace` para las IAs.
-- [docs/LIVE_EDITS.md](docs/LIVE_EDITS.md): cambiar un script o una escena y verlo en un juego que ya está en marcha (`project.live`, el player de desarrollo).
+- [docs/LIVE_EDITS.md](docs/LIVE_EDITS.md): cambiar un script, una escena o un recurso y verlo en un juego que ya está en marcha, y manejar ese juego desde tus herramientas (`project.live`, el player de desarrollo).
 - [docs/ENGINE_FEEDBACK.md](docs/ENGINE_FEEDBACK.md): cómo anotan las IAs lo que le falta al motor.
 - [docs/SKILLS.md](docs/SKILLS.md): Agent Skills: guías por tema que una IA carga cuando el trabajo las pide.
 - [docs/HOOKS.md](docs/HOOKS.md): hooks: programas o módulos JavaScript que se ejecutan antes y después de las llamadas a herramientas de la IA y de los comandos del motor, con cualquier proveedor.

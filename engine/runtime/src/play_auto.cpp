@@ -19,6 +19,7 @@
 #include "fa/core/perf.h"
 #include "fa/core/strings.h"
 #include "fa/render/renderer.h"
+#include "fa/runtime/play_run.h"
 #include "fa/runtime/play_session.h"
 #include "fa/scene/bounds.h"
 #include "fa/ui/ui.h"
@@ -460,164 +461,106 @@ Rect close_up_region(const CloseUpTarget& t, Vec2 view) {
 
 }  // namespace
 
-Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt) {
-    if (!(opt.seconds > 0.0) || opt.seconds > kPlayAutoMaxSeconds)
-        return make_error(
-            std::format("seconds must be between 0 and {} game seconds, got {}.", kPlayAutoMaxSeconds, opt.seconds),
-            "A minute of play is 60.");
-    if (opt.speed < 1 || opt.speed > kPlayAutoMaxSpeed)
-        return make_error(
-            std::format("speed must be a whole number from 1 to {}, got {}.", kPlayAutoMaxSpeed, opt.speed),
-            "It is how many fixed steps one frame runs.");
-    if (!(opt.stuckSeconds > 0.0) || opt.stuckSeconds > kPlayAutoMaxSeconds)
-        return make_error(std::format("stuckSeconds must be between 0 and {} game seconds, got {}.",
-                                      kPlayAutoMaxSeconds, opt.stuckSeconds),
-                          "10 is the default.");
-
-    if (opt.closeUps && !opt.screenshots)
-        return make_error("/closeUps: close-ups are crops of the screenshots, and screenshots is false.",
-                          "Leave screenshots out (it is on by default), or set closeUps to false.");
-
-    EngineConfig config = configIn;
-    config.headless = true;
-    config.audioDevice = false;
-    config.hotReload = false;
-    config.hotReloadAssets = false;
-    config.memoryStorage = true;
-    config.renderMode = RenderMode::OnDemand;
-    config.seed = opt.seed;
-    config.traceLoads =
-        true;  // the session's `loading` section (play.report); the order goes to configIn's loadOrderSink, if any
-    if (config.platformBackend.empty()) config.platformBackend = "fake";
-    if (config.date.empty()) config.dateUtcOffsetMinutes = 0;
-
-    Engine engine;
-    std::string initError;
-    if (!engine.init(config, nullptr, &initError))
-        return make_error(
-            "The project did not start: " + initError,
-            "Run 'factoria run --headless --frames 5' to see the same problem, and fix the scene or script it names.");
-    // The session's reads are this engine's (its load trace and play.report's loading section): the frames, the draws and the
-    // scene loads say so themselves, and this covers the bot hook too (autoplay_begin / autoplay_step load scripts).
-    const LoadTrace::ReadingFor reading(engine.load_trace_owner());
-    Engine::Impl& I = engine.runtime_impl();
-    World& world = engine.world();
-    if (!config.scene.empty() && !fs::is_absolute(config.scene) &&
-        !fs::exists(config.scene))  // init only logs it, and plays nothing
-        return make_error(std::format("The scene '{}' does not exist in the project.", config.scene),
-                          I.sceneIssues.empty()
-                              ? std::string("Name a scene file of the project, like scenes/main.scene.json.")
-                              : I.sceneIssues.front());
-    const double fixedDt = engine.fixed_dt();
-    const double hz = fixedDt > 0.0 ? 1.0 / fixedDt : 60.0;
-    const std::uint64_t startFrame = engine.frame_index();
-    const std::uint64_t logSeq = log_last_seq();
-    const std::size_t errorsBefore = error_count();
-
-    // ---- the bot
-    bool hookFound = false;
-    std::string hookError;
-    if (opt.useHook)
-        hookError = engine.scripts().autoplay_begin(true, &hookFound);
-    else
-        engine.scripts().autoplay_begin(false, nullptr);
-    const bool useHook = opt.useHook && hookFound;
-    const bool hookFileExists = opt.useHook && fs::exists("scripts/autoplay.js");
-    Explorer explorer(opt.seed);
-    PlaySession s;
-    engine.dialogue_seen(true);  // the record of this run starts here
-    s.source = "auto";
-    s.fixedHz = hz;
-    Json notes = Json::array();
-    auto note = [&](const std::string& text) {
-        if (notes.size() < kMaxNotes) notes.push_back(text);
+struct PlayRun::Impl {
+    struct PendingPicture {
+        std::size_t phase;
+        std::int64_t dueStep;
     };
-    // A hook that is there but cannot be loaded is a problem of the game, never a reason to play with another bot unseen: the run ends
-    // "broken" before the first step (below) and the session says why. A project with no hook file falls back to the explorer, and so does
-    // a file that never calls game.autoplay unless the caller demanded the hook (bot "hook").
+    struct ProfilerGuard {
+        bool was;
+        ~ProfilerGuard() { Profiler::get().set_enabled(was); }
+    };
+
+    Engine& engine;
+    const PlayAutoOptions opt;
+    PlayPictures* sink;
+    Engine::Impl& I;
+    World& world;
+    const double fixedDt;
+    const double hz;
+    std::uint64_t startFrame;
+    std::uint64_t logSeq;
+    std::size_t errorsBefore;
+    std::uint64_t cutsBefore = 0;  // watchdog cuts and script errors from before the run (count_from_now)
+    std::size_t scriptErrorSkip = 0;
+
+    bool useHook = false;
     std::string hookProblem;
-    if (!hookError.empty())
-        hookProblem = "scripts/autoplay.js could not be loaded: " + hookError;
-    else if (opt.useHook && !hookFound && opt.hookRequired)
-        hookProblem =
-            hookFileExists
-                ? "scripts/autoplay.js never called game.autoplay(fn), so the project has no bot; call "
-                  "game.autoplay((bot) => [...]) at the top level of the file (docs/SCRIPTING.md, \"The bot\")"
-                : "the project has no scripts/autoplay.js";
-    if (!opt.useHook)
-        note("The hook was switched off (bot \"explorer\"): the generic explorer played.");
-    else if (hookProblem.empty() && !hookFound && hookFileExists)
-        note("scripts/autoplay.js never called game.autoplay(fn), so the generic explorer played: it holds the "
-             "declared actions in seeded patterns. Call game.autoplay((bot) => [...]) at the top level of the file, "
-             "see docs/SCRIPTING.md, \"The bot\".");
-    else if (hookProblem.empty() && !hookFound)
-        note("The project has no scripts/autoplay.js (game.autoplay), so the generic explorer played: it holds the "
-             "declared actions in seeded patterns. Write a hook to make the bot play the game, see docs/SCRIPTING.md, "
-             "\"The bot\".");
-
+    Explorer explorer;
+    PlaySession s;
+    Json notes = Json::array();
     std::vector<std::string> actions, uiActions;
-    if (I.project.inputActions.is_object())
-        for (auto it = I.project.inputActions.begin(); it != I.project.inputActions.end(); ++it)
-            if (!starts_with(it.key(), "ui_") && engine.input().has_action(it.key())) actions.push_back(it.key());
-    for (const char* a :
-         {"ui_up", "ui_down", "ui_left", "ui_right", "ui_next", "ui_previous", "ui_submit", "ui_cancel"})
-        if (engine.input().has_action(a)) uiActions.push_back(a);
 
-    // ---- the session folder and the pictures
-    remove_stale_scratch_dirs();
-    std::string name = opt.sessionName.empty() ? play_session_name(std::time(nullptr)) + "-auto" : opt.sessionName;
-    {
-        const std::string base = name;
-        for (int n = 2; n < 1000; ++n) {
-            std::error_code ec;
-            if (!std::filesystem::exists(fs::os_path(fs::resolve(std::string(kPlaySessionsDir) + "/" + name)), ec))
-                break;
-            name = base + "-" + std::to_string(n);
-        }
-    }
-    s.name = name;
-    const std::string relDir = std::string(kPlaySessionsDir) + "/" + name;
-    const std::string absDir =
-        fs::path_to_utf8(fs::resolve(relDir));  // UTF-8, never the Windows code page: it goes into JSON
-    bool canShoot = opt.screenshots && engine.renderer() != nullptr;
-    // The pictures are taken into a scratch folder of the project (.factoria/cache) and moved into the session's folder at the end,
-    // when the session is complete: a run that is cancelled leaves nothing under .factoria/sessions, and a run that is killed leaves
-    // only its scratch folder, which the next run deletes (remove_stale_scratch_dirs).
-    static std::atomic<unsigned> scratchCounter{0};
-    struct Scratch {
-        std::string rel;  // project-relative, "" = none
-        ~Scratch() {
-            if (rel.empty()) return;
-            std::error_code ec;
-            fs::remove_tree(fs::resolve(rel), ec);
-        }
-    } scratch;
-    std::vector<std::string> taken;  // the picture files in the scratch folder
-    if (canShoot) {
-        scratch.rel = std::format("{}/{}{}-{}", kScratchRoot, kScratchPrefix, this_process_id(), scratchCounter++);
-        std::error_code ec;
-        fs::remove_tree(fs::resolve(scratch.rel), ec);
-        std::filesystem::create_directories(fs::os_path(fs::resolve(scratch.rel)), ec);
-        if (ec) {
-            note("No screenshots: the folder " + scratch.rel + " for them could not be made (" + ec.message() + ").");
-            scratch.rel.clear();
-            canShoot = false;
-        }
-    }
-    if (!opt.screenshots) {
-        note("Screenshots were switched off.");
-    } else if (!engine.renderer()) {
-        std::string why = config.graphics ? "this computer has no graphics device the engine can use"
-                                          : "the run was started without graphics";
-        for (const std::string& p : I.startupProblems)
-            if (p.rfind("Graphics unavailable", 0) == 0) why = p;
-        note("No screenshots: " + why +
-             ". The session has no pictures; the numbers, phases and marks are complete. A Linux machine without a "
-             "display needs Mesa's EGL (llvmpipe).");
-    }
+    // ---- the pictures
+    bool canShoot = false;
+    std::vector<std::string> taken;  // the picture files kept
     int pictures = 0;
     bool pictureCapNoted = false;
-    auto shoot = [&](const std::string& file) -> std::string {
+    bool pictureFullNoted = false;
+    int closeUpCount = 0;
+    bool closeUpCapNoted = false;
+    bool closeUpsFailed = false;  // a crop could not be made or saved: no more are tried in this run
+
+    // ---- phases
+    std::vector<PendingPicture> pendingPictures;
+    std::int64_t steps = 0;   // fixed steps run since the start of the run
+    std::int64_t frames = 0;  // frames run
+    std::uint64_t lastGeneration = 0;
+    std::string currentPhase;
+    int droppedPhases = 0;
+
+    // ---- the run
+    Json replayFrames = Json::object();
+    Json replayTiming = Json::array();
+    std::vector<std::string> held;
+    std::vector<std::string> replayProblems;
+    std::vector<double> frameMs;
+    ProfileSummary profile;
+    std::unique_ptr<ProfilerGuard> profilerGuard;
+    std::int64_t totalSteps = 0, stuckSteps = 1, checkEvery = 1;
+    std::chrono::steady_clock::time_point wallStart;
+    int stepsThis = 0;
+    double dt = 0;
+
+    std::string ended, endedWhy;
+    Json score;
+    bool hasScore = false;
+    int hookFailures = 0;
+    std::set<std::string> botNotes;
+
+    // ---- stuck / broken bookkeeping
+    Snapshot ref{};
+    std::int64_t refStep = 0;
+    std::uint64_t refSig = 0;
+    double fallLimit = 0, sceneLowest = 0;
+    bool haveFallLimit = false;
+    std::uint64_t limitSignature = 0;
+    std::uint64_t errorEventsSeen = 0;
+    std::int64_t secondStart = 0;
+    int badSeconds = 0;
+    int phaseMarks = 0;                          // game.phase marks seen: part of the signature
+    std::vector<std::string> scriptErrorsExtra;  // problems of the hook itself, listed with the script errors
+    // The text on screen counts as a change too (a turn-based game shows its progress in labels), unless it changes more
+    // than twice a game second, which is a clock or an animation and would hide every stuck screen.
+    std::vector<std::int64_t> textChangeSteps;
+    std::uint64_t refTextEpoch = 0;
+    std::uint64_t lastText = 0;
+
+    // ---- the end
+    std::size_t logCount = 0;
+    Json scriptErrors = Json::array();
+    std::string replayCommand;
+
+    Impl(Engine& e, const PlayAutoOptions& options, PlayPictures* to)
+        : engine(e), opt(options), sink(to), I(e.runtime_impl()), world(e.world()), fixedDt(e.fixed_dt()),
+          hz(fixedDt > 0.0 ? 1.0 / fixedDt : 60.0), startFrame(e.frame_index()), logSeq(log_last_seq()),
+          errorsBefore(error_count()), explorer(options.seed) {}
+
+    void note(const std::string& text) {
+        if (notes.size() < kMaxNotes) notes.push_back(text);
+    }
+
+    std::string shoot(const std::string& file) {
         if (!canShoot) return {};
         if (pictures >= kPlayAutoMaxPictures && file != "end.png") {  // the end picture is the one that is always kept
             if (!pictureCapNoted)
@@ -627,8 +570,14 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
             pictureCapNoted = true;
             return {};
         }
+        std::string why;
+        if (sink->full(file, why)) {
+            if (!pictureFullNoted) note(why);
+            pictureFullNoted = true;
+            return {};
+        }
         std::string err;
-        if (!engine.screenshot(scratch.rel + "/" + file, &err)) {  // project-relative, like every path the engine takes
+        if (!sink->take(file, err)) {
             note("A screenshot failed, the rest were not tried: " + err);
             canShoot = false;
             return {};
@@ -636,13 +585,11 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
         ++pictures;
         taken.push_back(file);
         return file;
-    };
+    }
 
-    // The crops of the characters on screen next to the picture `file` just taken: the files go next to it, the entries are returned.
-    int closeUpCount = 0;
-    bool closeUpCapNoted = false;
-    bool closeUpsFailed = false;  // a crop could not be made or saved: no more are tried in this run
-    auto shoot_close_ups = [&](const std::string& file) -> Json {
+    // The crops of the characters on screen next to the picture `file` just taken: the files go next to it, the entries are
+    // returned.
+    Json shoot_close_ups(const std::string& file) {
         Json list = Json::array();
         if (!opt.closeUps || !canShoot || closeUpsFailed || file.empty()) return list;
         const Vec2 view = engine.design_size();
@@ -667,8 +614,8 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
                 break;
             }
             const std::string crop = std::format("{}-close-{}.png", stem, ++n);
-            if (auto saved = save_png(img, scratch.rel + "/" + crop); !saved.ok()) {
-                note("A close-up could not be saved, so no more are taken in this run: " + saved.error().message);
+            if (!sink->keep(img, crop, err)) {
+                note("A close-up could not be saved, so no more are taken in this run: " + err);
                 closeUpsFailed = true;
                 break;
             }
@@ -685,20 +632,9 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
                               {"picture", crop}}));
         }
         return list;
-    };
+    }
 
-    // ---- phases
-    struct PendingPicture {
-        std::size_t phase;
-        std::int64_t dueStep;
-    };
-    std::vector<PendingPicture> pendingPictures;
-    std::int64_t steps = 0;   // fixed steps run since the start of the run
-    std::int64_t frames = 0;  // frames run
-    std::uint64_t lastGeneration = world.scene_generation();
-    std::string currentPhase;
-    int droppedPhases = 0;
-    auto add_phase = [&](const std::string& phaseName, const char* kind, bool scenePhase) {
+    void add_phase(const std::string& phaseName, const char* kind, bool scenePhase) {
         currentPhase = phaseName;
         if (int(s.phases.size()) >= kPlayAutoMaxPhases) {
             ++droppedPhases;
@@ -717,8 +653,9 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
             s.phases.back().screenshot = shoot(std::format("phase-{}.png", s.phases.size()));
             s.phases.back().closeUps = shoot_close_ups(s.phases.back().screenshot);
         }
-    };
-    auto take_due_pictures = [&](bool all) {
+    }
+
+    void take_due_pictures(bool all) {
         for (auto it = pendingPictures.begin(); it != pendingPictures.end();) {
             if (all || steps >= it->dueStep) {
                 s.phases[it->phase].screenshot = shoot(std::format("phase-{}.png", it->phase + 1));
@@ -728,51 +665,9 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
                 ++it;
             }
         }
-    };
-    add_phase(world.scene_path(), "scene", true);
-    s.scene = world.scene_path();
+    }
 
-    // ---- the run
-    Json replayFrames = Json::object();
-    Json replayTiming = Json::array();
-    std::vector<std::string> held;
-    std::vector<std::string> replayProblems;
-    std::vector<double> frameMs;
-    ProfileSummary profile;
-    struct ProfilerGuard {
-        bool was;
-        ~ProfilerGuard() { Profiler::get().set_enabled(was); }
-    } profilerGuard{Profiler::on()};
-    Profiler::get().set_enabled(true);
-    profile.add_memory(engine.profile_memory());
-    constexpr int kProfileWarmup = 10;
-
-    const std::int64_t totalSteps = std::int64_t(std::ceil(opt.seconds * hz - 1e-9));
-    const std::int64_t stuckSteps = std::max<std::int64_t>(1, std::int64_t(std::ceil(opt.stuckSeconds * hz - 1e-9)));
-    const std::int64_t checkEvery =
-        std::max<std::int64_t>(opt.speed, std::int64_t(std::ceil(hz / 10.0)));  // 0.1 game seconds
-    const auto wallStart = std::chrono::steady_clock::now();
-
-    std::string ended, endedWhy;
-    Json score;
-    bool hasScore = false;
-    int hookFailures = 0;
-    std::set<std::string> botNotes;
-
-    // stuck / broken bookkeeping
-    Snapshot ref = take_snapshot(world);
-    std::int64_t refStep = 0;
-    std::uint64_t refSig = 0;
-    double fallLimit = 0, sceneLowest = 0;
-    bool haveFallLimit = false;
-    std::uint64_t limitSignature = 0;
-    std::uint64_t errorEventsSeen = engine.scripts().error_events();
-    std::int64_t secondStart = 0;
-    int badSeconds = 0;
-    int phaseMarks = 0;                          // game.phase marks seen: part of the signature
-    std::vector<std::string> scriptErrorsExtra;  // problems of the hook itself, listed with the script errors
-
-    auto signature = [&]() {
+    std::uint64_t signature() const {
         std::uint64_t h = 1469598103934665603ull;
         h = mix(h, world.scene_generation());
         h = mix(h, std::uint64_t(phaseMarks));
@@ -780,15 +675,9 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
         h = mix(h, I.ui.focused().bits());
         h = mix(h, std::uint64_t(world.entity_count()));  // something spawned or went away
         return h;
-    };
-    // The text on screen counts as a change too (a turn-based game shows its progress in labels), unless it changes more than twice a game
-    // second, which is a clock or an animation and would hide every stuck screen.
-    std::vector<std::int64_t> textChangeSteps;
-    std::uint64_t refTextEpoch = 0;
-    std::uint64_t lastText = ui_text_hash(world);
-    refSig = mix(signature(), refTextEpoch);
+    }
 
-    auto add_problem = [&](const char* kind, const std::string& text, const char* endedAs) {
+    void add_problem(const char* kind, const std::string& text, const char* endedAs) {
         if (int(s.marks.size()) >= kMaxMarks) return;
         PlayMark m;
         m.frame = std::uint64_t(frames);
@@ -803,30 +692,130 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
             ended = endedAs;
             endedWhy = text;
         }
-    };
-
-    auto latest_script_error = [&]() {
-        const auto& errs = engine.scripts().errors();
-        return errs.empty() ? std::string() : errs.back().to_string();
-    };
-
-    if (!hookProblem.empty()) {
-        add_problem("hook", hookProblem, "broken");
-        scriptErrorsExtra.push_back(hookProblem);
     }
 
-    while (ended.empty()) {
+    std::string latest_script_error() const {
+        const auto& errs = engine.scripts().errors();
+        return errs.empty() ? std::string() : errs.back().to_string();
+    }
+
+    void start() {
+        // ---- the bot
+        bool hookFound = false;
+        std::string hookError;
+        if (opt.useHook)
+            hookError = engine.scripts().autoplay_begin(true, &hookFound);
+        else
+            engine.scripts().autoplay_begin(false, nullptr);
+        useHook = opt.useHook && hookFound;
+        const bool hookFileExists = opt.useHook && fs::exists("scripts/autoplay.js");
+        engine.dialogue_seen(true);  // the record of this run starts here
+        s.source = "auto";
+        s.fixedHz = hz;
+        // A hook that is there but cannot be loaded is a problem of the game, never a reason to play with another bot
+        // unseen: the run ends "broken" before the first step (below) and the session says why. A project with no hook
+        // file falls back to the explorer, and so does a file that never calls game.autoplay unless the caller demanded
+        // the hook (bot "hook").
+        if (!hookError.empty())
+            hookProblem = "scripts/autoplay.js could not be loaded: " + hookError;
+        else if (opt.useHook && !hookFound && opt.hookRequired)
+            hookProblem =
+                hookFileExists
+                    ? "scripts/autoplay.js never called game.autoplay(fn), so the project has no bot; call "
+                      "game.autoplay((bot) => [...]) at the top level of the file (docs/SCRIPTING.md, \"The bot\")"
+                    : "the project has no scripts/autoplay.js";
+        if (!opt.useHook)
+            note("The hook was switched off (bot \"explorer\"): the generic explorer played.");
+        else if (hookProblem.empty() && !hookFound && hookFileExists)
+            note(
+                "scripts/autoplay.js never called game.autoplay(fn), so the generic explorer played: it holds the "
+                "declared actions in seeded patterns. Call game.autoplay((bot) => [...]) at the top level of the file, "
+                "see docs/SCRIPTING.md, \"The bot\".");
+        else if (hookProblem.empty() && !hookFound)
+            note("The project has no scripts/autoplay.js (game.autoplay), so the generic explorer played: it holds the "
+                 "declared actions in seeded patterns. Write a hook to make the bot play the game, see "
+                 "docs/SCRIPTING.md, \"The bot\".");
+
+        if (I.project.inputActions.is_object())
+            for (auto it = I.project.inputActions.begin(); it != I.project.inputActions.end(); ++it)
+                if (!starts_with(it.key(), "ui_") && engine.input().has_action(it.key())) actions.push_back(it.key());
+        for (const char* a :
+             {"ui_up", "ui_down", "ui_left", "ui_right", "ui_next", "ui_previous", "ui_submit", "ui_cancel"})
+            if (engine.input().has_action(a)) uiActions.push_back(a);
+
+        // ---- the pictures
+        canShoot = opt.screenshots && sink && engine.renderer() != nullptr;
+        if (canShoot)
+            if (const std::string why = sink->open(); !why.empty()) {
+                note(why);
+                canShoot = false;
+            }
+        if (!opt.screenshots) {
+            note("Screenshots were switched off.");
+        } else if (!engine.renderer()) {
+            std::string why = engine.config().graphics ? "this computer has no graphics device the engine can use"
+                                                       : "the run was started without graphics";
+            for (const std::string& p : I.startupProblems)
+                if (p.rfind("Graphics unavailable", 0) == 0) why = p;
+            note("No screenshots: " + why +
+                 ". The session has no pictures; the numbers, phases and marks are complete. A Linux machine without a "
+                 "display needs Mesa's EGL (llvmpipe).");
+        }
+
+        lastGeneration = world.scene_generation();
+        add_phase(world.scene_path(), "scene", true);
+        s.scene = world.scene_path();
+
+        profilerGuard = std::make_unique<ProfilerGuard>(Profiler::on());
+        Profiler::get().set_enabled(true);
+        profile.add_memory(engine.profile_memory());
+
+        totalSteps = std::int64_t(std::ceil(opt.seconds * hz - 1e-9));
+        stuckSteps = std::max<std::int64_t>(1, std::int64_t(std::ceil(opt.stuckSeconds * hz - 1e-9)));
+        checkEvery = std::max<std::int64_t>(opt.speed, std::int64_t(std::ceil(hz / 10.0)));  // 0.1 game seconds
+        wallStart = std::chrono::steady_clock::now();
+
+        ref = take_snapshot(world);
+        errorEventsSeen = engine.scripts().error_events();
+        lastText = ui_text_hash(world);
+        refSig = mix(signature(), refTextEpoch);
+
+        if (!hookProblem.empty()) {
+            add_problem("hook", hookProblem, "broken");
+            scriptErrorsExtra.push_back(hookProblem);
+        }
+    }
+
+    // Applies the difference between what the bot holds and `want`.
+    void hold(const std::vector<std::string>& want) {
+        Json entry = Json::object();
+        Json press = Json::array(), release = Json::array();
+        for (const std::string& a : want)
+            if (std::find(held.begin(), held.end(), a) == held.end()) press.push_back(a);
+        for (const std::string& a : held)
+            if (std::find(want.begin(), want.end(), a) == want.end()) release.push_back(a);
+        if (!press.empty()) entry["press"] = press;
+        if (!release.empty()) entry["release"] = release;
+        if (!entry.empty()) {
+            engine.apply_input_entry(entry, replayProblems, int(frames));
+            replayFrames[std::to_string(frames)] = entry;
+        }
+        held = want;
+    }
+
+    bool decide() {
+        if (!ended.empty()) return false;
         if (steps >= totalSteps) {
             ended = "timeout";
             endedWhy = std::format("the {} game seconds asked for passed without the game ending", round3(opt.seconds));
-            break;
+            return false;
         }
         if (std::chrono::duration<double>(std::chrono::steady_clock::now() - wallStart).count() > opt.wallSecondsCap) {
             ended = "aborted";
             endedWhy =
                 std::format("the safety limit of {} real seconds passed (the machine is far slower than normal use)",
                             opt.wallSecondsCap);
-            break;
+            return false;
         }
 
         // ---- decide what to hold during this frame
@@ -858,7 +847,7 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
                     ended = ans.end;
                     endedWhy = std::format("scripts/autoplay.js ended the run with \"{}\"{}", ans.end,
                                            ans.note.empty() ? std::string() : ": " + ans.note);
-                    break;
+                    return false;
                 }
             }
         } else {
@@ -871,34 +860,23 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
                 }(),
                 uiActions);
         }
-        Json entry = Json::object();
-        Json press = Json::array(), release = Json::array();
-        for (const std::string& a : want)
-            if (std::find(held.begin(), held.end(), a) == held.end()) press.push_back(a);
-        for (const std::string& a : held)
-            if (std::find(want.begin(), want.end(), a) == want.end()) release.push_back(a);
-        if (!press.empty()) entry["press"] = press;
-        if (!release.empty()) entry["release"] = release;
-        if (!entry.empty()) {
-            engine.apply_input_entry(entry, replayProblems, int(frames));
-            replayFrames[std::to_string(frames)] = entry;
-        }
-        held = want;
+        hold(want);
 
         // ---- one frame of `speed` fixed steps (fewer at the very end)
-        const int stepsThis = int(std::min<std::int64_t>(opt.speed, totalSteps - steps));
-        const double dt = std::min(fixedDt * double(stepsThis), kMaxFrameDt);
+        stepsThis = int(std::min<std::int64_t>(opt.speed, totalSteps - steps));
+        dt = std::min(fixedDt * double(stepsThis), kMaxFrameDt);
         if (opt.speed > 1) {
             while (replayTiming.size() < std::size_t(frames)) replayTiming.push_back(Json::array({fixedDt, 1}));
             replayTiming.push_back(Json::array({dt, stepsThis}));
         }
-        const double cpu0 = process_cpu_seconds();
-        I.interpAlpha = 1.0;  // the bot draws the real pose, like Engine::step
-        I.run_frame(dt, stepsThis);
-        const double ms = (process_cpu_seconds() - cpu0) * 1000.0;
-        steps += stepsThis;
+        return true;
+    }
+
+    void observe(int stepsRun, double ms) {
+        steps += stepsRun;
         ++frames;
         frameMs.push_back(ms);
+        constexpr int kProfileWarmup = 10;
         if (frames > kProfileWarmup) profile.add_frame(Profiler::get().last());
         if (ms > 20.0 && (s.spikes.size() < 10 || ms > s.spikes.back().ms)) {
             PlaySpike k;
@@ -913,7 +891,7 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
         if (engine.quit_requested()) {
             ended = "quit";
             endedWhy = "the game asked to quit";
-            break;
+            return;
         }
         if (world.scene_generation() != lastGeneration) {
             lastGeneration = world.scene_generation();
@@ -929,7 +907,7 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
             }
         }
         take_due_pictures(false);
-        if (!ended.empty()) break;
+        if (!ended.empty()) return;
 
         // ---- broken: script errors every second
         if (steps - secondStart >= std::int64_t(hz)) {
@@ -943,85 +921,397 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
                             std::format("a script raised errors every frame for {} game seconds{}", kLoopSeconds,
                                         last.empty() ? std::string() : ": " + last),
                             "broken");
-                break;
+                return;
             }
         }
 
-        // ---- stuck / broken: looks at the player (or what moves) every 0.1 game seconds
-        if (steps % checkEvery < opt.speed || frames == 1) {
-            Snapshot cur = take_snapshot(world);
-            if (const std::uint64_t ws = world_signature(world);
-                ws != limitSignature) {  // the scene, or what a script generated in it, changed
-                limitSignature = ws;
-                const WorldExtent x = measure_world(world, cur);
-                haveFallLimit = false;
-                if (x.any) {
-                    const double unit = x.any2d ? 10.0 * double(I.project.pixelsPerMeter) : 10.0;
-                    sceneLowest = x.lowest;
-                    fallLimit = x.lowest - std::max(x.highest - x.lowest, unit);
-                    haveFallLimit = true;
-                }
+        // ---- stuck / broken: looks at the player (or what moves) every 0.1 game seconds. A frame of a running game may
+        // run more steps than `speed`: the check must not be stepped over.
+        if (steps % checkEvery >= std::max(opt.speed, stepsRun) && frames != 1) return;
+        Snapshot cur = take_snapshot(world);
+        if (const std::uint64_t ws = world_signature(world);
+            ws != limitSignature) {  // the scene, or what a script generated in it, changed
+            limitSignature = ws;
+            const WorldExtent x = measure_world(world, cur);
+            haveFallLimit = false;
+            if (x.any) {
+                const double unit = x.any2d ? 10.0 * double(I.project.pixelsPerMeter) : 10.0;
+                sceneLowest = x.lowest;
+                fallLimit = x.lowest - std::max(x.highest - x.lowest, unit);
+                haveFallLimit = true;
             }
-            bool broken = false;
-            for (std::size_t i = 0; i < cur.items.size() && !broken; ++i) {
-                const Tracked& t = cur.items[i];
-                if (!finite3(t.pos)) {
-                    add_problem("not finite",
-                                std::format("'{}' has a position that is not a number ({}): a division by zero or a "
-                                            "NaN in a script or the physics",
-                                            cur.names[i], describe_pos(t.pos)),
-                                "broken");
-                    broken = true;
-                } else if (haveFallLimit && t.falls && double(t.pos.y) < fallLimit) {
-                    add_problem("fall",
-                                std::format("'{}' fell out of the world: its y is {:.0f}, below the limit {:.0f} (the "
-                                            "lowest thing in the scene is at y {:.0f})",
-                                            cur.names[i], t.pos.y, fallLimit, sceneLowest),
-                                "broken");
-                    broken = true;
-                }
+        }
+        bool broken = false;
+        for (std::size_t i = 0; i < cur.items.size() && !broken; ++i) {
+            const Tracked& t = cur.items[i];
+            if (!finite3(t.pos)) {
+                add_problem("not finite",
+                            std::format("'{}' has a position that is not a number ({}): a division by zero or a "
+                                        "NaN in a script or the physics",
+                                        cur.names[i], describe_pos(t.pos)),
+                            "broken");
+                broken = true;
+            } else if (haveFallLimit && t.falls && double(t.pos.y) < fallLimit) {
+                add_problem("fall",
+                            std::format("'{}' fell out of the world: its y is {:.0f}, below the limit {:.0f} (the "
+                                        "lowest thing in the scene is at y {:.0f})",
+                                        cur.names[i], t.pos.y, fallLimit, sceneLowest),
+                            "broken");
+                broken = true;
             }
-            if (broken) break;
-            std::uint64_t sig = signature();
-            if (const std::uint64_t text = ui_text_hash(world); text != lastText) {
-                lastText = text;
-                textChangeSteps.push_back(steps);
-                while (!textChangeSteps.empty() && textChangeSteps.front() < steps - std::int64_t(hz))
-                    textChangeSteps.erase(textChangeSteps.begin());
-                if (textChangeSteps.size() <= 2) refTextEpoch += 1;  // a real change: the reference moves on
-            }
-            sig = mix(sig, refTextEpoch);
-            if (sig != refSig || moved_since(ref, cur, I.project.pixelsPerMeter)) {
-                ref = std::move(cur);
-                refSig = sig;
-                refStep = steps;
-            } else if (steps - refStep >= stuckSteps) {
-                const bool menu = cur.kind == FocusKind::Scripts || cur.kind == FocusKind::None ||
-                                  bool(ui_modal_panel(world)) || bool(I.ui.focused());
-                std::string where;
-                if (!cur.items.empty())
-                    where = std::format(" ('{}' stays at {})", cur.names[0], describe_pos(cur.items[0].pos));
-                if (menu)
-                    add_problem("menu",
-                                std::format("nothing changed for {} game seconds and the bot found no way on: a menu "
-                                            "or screen without an action that leaves it{}",
-                                            round3(double(steps - refStep) * fixedDt), where),
-                                "stuck");
-                else
-                    add_problem("stuck",
-                                std::format("nothing moved for {} game seconds{}",
-                                            round3(double(steps - refStep) * fixedDt), where),
-                                "stuck");
-                break;
-            }
+        }
+        if (broken) return;
+        std::uint64_t sig = signature();
+        if (const std::uint64_t text = ui_text_hash(world); text != lastText) {
+            lastText = text;
+            textChangeSteps.push_back(steps);
+            while (!textChangeSteps.empty() && textChangeSteps.front() < steps - std::int64_t(hz))
+                textChangeSteps.erase(textChangeSteps.begin());
+            if (textChangeSteps.size() <= 2) refTextEpoch += 1;  // a real change: the reference moves on
+        }
+        sig = mix(sig, refTextEpoch);
+        if (sig != refSig || moved_since(ref, cur, I.project.pixelsPerMeter)) {
+            ref = std::move(cur);
+            refSig = sig;
+            refStep = steps;
+        } else if (steps - refStep >= stuckSteps) {
+            const bool menu = cur.kind == FocusKind::Scripts || cur.kind == FocusKind::None ||
+                              bool(ui_modal_panel(world)) || bool(I.ui.focused());
+            std::string where;
+            if (!cur.items.empty())
+                where = std::format(" ('{}' stays at {})", cur.names[0], describe_pos(cur.items[0].pos));
+            if (menu)
+                add_problem("menu",
+                            std::format("nothing changed for {} game seconds and the bot found no way on: a menu "
+                                        "or screen without an action that leaves it{}",
+                                        round3(double(steps - refStep) * fixedDt), where),
+                            "stuck");
+            else
+                add_problem("stuck",
+                            std::format("nothing moved for {} game seconds{}",
+                                        round3(double(steps - refStep) * fixedDt), where),
+                            "stuck");
         }
     }
 
+    void end_pictures() {
+        engine.render_now();
+        take_due_pictures(true);
+        s.endScreenshot = shoot("end.png");
+        s.endCloseUps = shoot_close_ups(s.endScreenshot);
+    }
+
+    void drop_pictures(const std::set<std::string>& lost) {
+        if (lost.empty()) return;
+        for (PlayPhase& p : s.phases)
+            if (lost.count(p.screenshot)) p.screenshot.clear();
+        for (PlayMark& m : s.marks)
+            if (lost.count(m.screenshot)) m.screenshot.clear();
+        if (lost.count(s.endScreenshot)) s.endScreenshot.clear();
+        auto drop_lost = [&](Json& list) {  // a crop that could not be moved is not listed
+            if (!list.is_array()) return;
+            Json kept = Json::array();
+            for (const Json& c : list) {
+                if (lost.count(c.value("picture", std::string())))
+                    --closeUpCount;
+                else
+                    kept.push_back(c);
+            }
+            list = kept;
+        };
+        for (PlayPhase& p : s.phases) drop_lost(p.closeUps);
+        for (PlayMark& m : s.marks) drop_lost(m.closeUps);
+        drop_lost(s.endCloseUps);
+        int lostCloseUps = 0;
+        for (const std::string& f : lost)
+            if (f.find("-close-") != std::string::npos) ++lostCloseUps;
+        pictures -= int(lost.size()) - lostCloseUps;
+        note(std::format("{} screenshot(s) could not be moved into the session's folder and were dropped.",
+                         lost.size()));
+    }
+
+    PlaySession& close(const std::string& name, const std::string& replay) {
+        if (droppedPhases > 0)
+            note(std::format("{} more phase(s) were not listed: a session lists the first {}.", droppedPhases,
+                             kPlayAutoMaxPhases));
+        if (hookFailures > 0)
+            note(std::format("The hook threw in {} step(s) (nothing was pressed in them); see scriptErrors.",
+                             hookFailures));
+        if (engine.scripts().watchdog_cut_count() > cutsBefore) {
+            // The script watchdog cut a callback: the input.json of this session does not replay to the same run.
+            const auto& cuts = engine.scripts().watchdog_cuts();
+            // The system keeps the latest cuts only: the front of the list is the oldest one kept, the first one of the
+            // run only while nothing was dropped.
+            const std::uint64_t cutCount = engine.scripts().watchdog_cut_count() - cutsBefore;
+            const std::string oldest = cuts.empty() ? std::string() : cuts.front().to_string();
+            note(std::format("INVALID RUN: the script watchdog stopped {} callback(s) ({}{}), so the input replay of "
+                             "this session may not "
+                             "play back to the same run. Fix the slow script and play again.",
+                             cutCount, cutCount > cuts.size() ? "the oldest one listed: " : "", oldest));
+            scriptErrorsExtra.push_back(oldest);
+        }
+        if (!replayProblems.empty()) note("The bot named an input the engine did not take: " + replayProblems.front());
+
+        {
+            std::set<std::string> distinct;
+            for (const std::string& e : scriptErrorsExtra)
+                if (scriptErrors.size() < 20 && distinct.insert(e).second) scriptErrors.push_back(e);
+            std::size_t skip = scriptErrorSkip;
+            for (const ScriptError& e : engine.scripts().errors()) {
+                if (skip > 0) {
+                    --skip;
+                    continue;
+                }
+                if (scriptErrors.size() < 20 && distinct.insert(e.to_string()).second)
+                    scriptErrors.push_back(e.to_string());
+            }
+        }
+        const std::size_t logErrors = error_count() - errorsBefore;
+        profile.add_memory(engine.profile_memory());
+        profile.set_gpu_status(false, "the GPU time is not measured in an automatic run");
+        profile.set_latency_status("none", "the input-to-present time is not measured in an automatic run");
+
+        s.name = name;
+        s.durationSec = double(steps) * fixedDt;
+        s.frames = std::uint64_t(frames);
+        s.perf = compute_frame_stats(frameMs);
+        for (const LogEntry& l : recent_logs(200, LogLevel::Warn, logSeq))
+            s.logs.push_back(Json::object({{"seq", l.seq},
+                                           {"frame", l.frame >= startFrame ? l.frame - startFrame : 0},
+                                           {"level", log_level_name(l.level)},
+                                           {"category", l.category},
+                                           {"message", l.message}}));
+        if (profile.frames() > 0) s.profile = profile.to_json();
+        s.score = hasScore ? score : Json();
+        s.ended = ended.empty() ? "aborted" : ended;
+        s.endedWhy = endedWhy;
+        s.notes = notes;
+        s.dialogueSeen = engine.dialogue_seen(true);
+        s.scriptErrors = scriptErrors;
+        s.input = Json::object({{"frames", replayFrames}});
+        if (opt.speed > 1) s.input["timing"] = replayTiming;
+        replayCommand = replay;
+        s.autoInfo = Json::object({{"bot", useHook ? "hook" : "explorer"},
+                                   {"seed", opt.seed},
+                                   {"speed", opt.speed},
+                                   {"secondsAsked", round3(opt.seconds)},
+                                   {"stuckSeconds", round3(opt.stuckSeconds)},
+                                   {"steps", steps},
+                                   {"errorsLogged", logErrors},
+                                   {"replay", replayCommand}});
+        engine.scripts().autoplay_end();
+        s.loading = engine.loading_report();
+        logCount = s.logs.size();
+        return s;
+    }
+
+    Json summary(const std::string& name, const std::string& dir) const {
+        Json phases = Json::array();
+        int n = 0;
+        for (const PlayPhase& p : s.phases) {
+            Json phase = Json::object({{"n", ++n},
+                                       {"name", p.name},
+                                       {"kind", p.kind},
+                                       {"time", round3(p.time)},
+                                       {"screenshot", p.screenshot}});
+            if (p.closeUps.is_array() && !p.closeUps.empty()) phase["closeUps"] = p.closeUps;
+            phases.push_back(std::move(phase));
+        }
+        Json problems = Json::array();
+        n = 0;
+        for (const PlayMark& m : s.marks) {
+            Json problem = Json::object({{"n", ++n},
+                                         {"kind", m.kind},
+                                         {"step", m.step},
+                                         {"time", round3(m.time)},
+                                         {"note", m.note},
+                                         {"screenshot", m.screenshot}});
+            if (m.closeUps.is_array() && !m.closeUps.empty()) problem["closeUps"] = m.closeUps;
+            problems.push_back(std::move(problem));
+        }
+        Json out = Json::object();
+        out["session"] = name;
+        out["dir"] = dir;
+        out["ended"] = s.ended;
+        out["endedWhy"] = s.endedWhy;
+        out["score"] = s.score;
+        out["gameSeconds"] = round3(s.durationSec);
+        out["steps"] = steps;
+        out["frames"] = frames;
+        out["bot"] = useHook ? "hook" : "explorer";
+        out["seed"] = opt.seed;
+        out["speed"] = opt.speed;
+        out["phases"] = phases;
+        out["problems"] = problems;
+        out["scriptErrors"] = scriptErrors;
+        out["warningsAndErrorsLogged"] = logCount;
+        out["notes"] = notes;
+        out["avgFrameMs"] = std::round(s.perf.avgMs * 10.0) / 10.0;
+        out["maxFrameMs"] = std::round(s.perf.maxMs * 10.0) / 10.0;
+        out["screenshots"] = pictures;  // shoot() counts the end picture too
+        if (opt.closeUps) {
+            out["closeUps"] = closeUpCount;  // the crops, a budget of their own (kPlayAutoMaxCloseUps)
+            out["endCloseUps"] = s.endCloseUps.is_array() ? s.endCloseUps : Json::array();
+        }
+        out["endScreenshot"] = s.endScreenshot.empty() ? std::string() : dir + "/" + s.endScreenshot;
+        out["replay"] = replayCommand;
+        out["next"] = "play.report {\"session\":\"" + name +
+                      "\"} has the numbers, the logs and every picture; the replay command plays the same input again.";
+        return out;
+    }
+};
+
+PlayRun::PlayRun(Engine& engine, const PlayAutoOptions& options, PlayPictures* pictures)
+    : impl_(std::make_unique<Impl>(engine, options, pictures)) {}
+PlayRun::~PlayRun() = default;
+
+void PlayRun::count_from_now() {
+    impl_->cutsBefore = impl_->engine.scripts().watchdog_cut_count();
+    impl_->scriptErrorSkip = impl_->engine.scripts().errors().size();
+}
+void PlayRun::start() { impl_->start(); }
+bool PlayRun::decide() { return impl_->decide(); }
+int PlayRun::next_steps() const { return impl_->stepsThis; }
+void PlayRun::observe(int stepsRun, double ms) { impl_->observe(stepsRun, ms); }
+void PlayRun::stop(const std::string& ended, const std::string& why) {
+    if (!impl_->ended.empty()) return;
+    impl_->ended = ended;
+    impl_->endedWhy = why;
+}
+void PlayRun::note(const std::string& text) { impl_->note(text); }
+void PlayRun::release_input() { impl_->hold({}); }
+void PlayRun::end_pictures() { impl_->end_pictures(); }
+void PlayRun::drop_pictures(const std::set<std::string>& files) { impl_->drop_pictures(files); }
+PlaySession& PlayRun::close(const std::string& name, const std::string& replay) { return impl_->close(name, replay); }
+Json PlayRun::summary(const std::string& name, const std::string& dir) const { return impl_->summary(name, dir); }
+std::int64_t PlayRun::frames_run() const { return impl_->frames; }
+const std::vector<std::string>& PlayRun::pictures_kept() const { return impl_->taken; }
+
+Result<void> play_auto_options_error(const PlayAutoOptions& opt) {
+    if (!(opt.seconds > 0.0) || opt.seconds > kPlayAutoMaxSeconds)
+        return make_error(
+            std::format("seconds must be between 0 and {} game seconds, got {}.", kPlayAutoMaxSeconds, opt.seconds),
+            "A minute of play is 60.");
+    if (opt.speed < 1 || opt.speed > kPlayAutoMaxSpeed)
+        return make_error(
+            std::format("speed must be a whole number from 1 to {}, got {}.", kPlayAutoMaxSpeed, opt.speed),
+            "It is how many fixed steps one frame runs.");
+    if (!(opt.stuckSeconds > 0.0) || opt.stuckSeconds > kPlayAutoMaxSeconds)
+        return make_error(std::format("stuckSeconds must be between 0 and {} game seconds, got {}.",
+                                      kPlayAutoMaxSeconds, opt.stuckSeconds),
+                          "10 is the default.");
+
+    if (opt.closeUps && !opt.screenshots)
+        return make_error("/closeUps: close-ups are crops of the screenshots, and screenshots is false.",
+                          "Leave screenshots out (it is on by default), or set closeUps to false.");
+    return {};
+}
+
+namespace {
+
+// The pictures of a run of its own engine: PNG files in a scratch folder of the project.
+struct ScratchPictures : PlayPictures {
+    Engine& engine;
+    std::string rel;  // project-relative, "" = none
+
+    explicit ScratchPictures(Engine& e) : engine(e) {}
+    ~ScratchPictures() override {
+        if (rel.empty()) return;
+        std::error_code ec;
+        fs::remove_tree(fs::resolve(rel), ec);
+    }
+    std::string open() override {
+        static std::atomic<unsigned> scratchCounter{0};
+        rel = std::format("{}/{}{}-{}", kScratchRoot, kScratchPrefix, this_process_id(), scratchCounter++);
+        std::error_code ec;
+        fs::remove_tree(fs::resolve(rel), ec);
+        std::filesystem::create_directories(fs::os_path(fs::resolve(rel)), ec);
+        if (!ec) return {};
+        std::string why = "No screenshots: the folder " + rel + " for them could not be made (" + ec.message() + ").";
+        rel.clear();
+        return why;
+    }
+    bool take(const std::string& file, std::string& error) override {
+        return engine.screenshot(rel + "/" + file, &error);  // project-relative, like every path the engine takes
+    }
+    bool keep(const Image& image, const std::string& file, std::string& error) override {
+        const auto saved = save_png(image, rel + "/" + file);
+        if (!saved.ok()) error = saved.error().message;
+        return saved.ok();
+    }
+};
+
+}  // namespace
+
+Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt) {
+    if (auto wrong = play_auto_options_error(opt); !wrong.ok()) return wrong.error();
+
+    EngineConfig config = configIn;
+    config.headless = true;
+    config.audioDevice = false;
+    config.hotReload = false;
+    config.hotReloadAssets = false;
+    config.memoryStorage = true;
+    config.renderMode = RenderMode::OnDemand;
+    config.seed = opt.seed;
+    config.traceLoads =
+        true;  // the session's `loading` section (play.report); the order goes to configIn's loadOrderSink, if any
+    if (config.platformBackend.empty()) config.platformBackend = "fake";
+    if (config.date.empty()) config.dateUtcOffsetMinutes = 0;
+
+    Engine engine;
+    std::string initError;
+    if (!engine.init(config, nullptr, &initError))
+        return make_error(
+            "The project did not start: " + initError,
+            "Run 'factoria run --headless --frames 5' to see the same problem, and fix the scene or script it names.");
+    // The session's reads are this engine's (its load trace and play.report's loading section): the frames, the draws and the
+    // scene loads say so themselves, and this covers the bot hook too (autoplay_begin / autoplay_step load scripts).
+    const LoadTrace::ReadingFor reading(engine.load_trace_owner());
+    Engine::Impl& I = engine.runtime_impl();
+    if (!config.scene.empty() && !fs::is_absolute(config.scene) &&
+        !fs::exists(config.scene))  // init only logs it, and plays nothing
+        return make_error(std::format("The scene '{}' does not exist in the project.", config.scene),
+                          I.sceneIssues.empty()
+                              ? std::string("Name a scene file of the project, like scenes/main.scene.json.")
+                              : I.sceneIssues.front());
+
+    // The pictures are taken into a scratch folder of the project (.factoria/cache) and moved into the session's folder at
+    // the end, when the session is complete: a run that is cancelled leaves nothing under .factoria/sessions, and a run that
+    // is killed leaves only its scratch folder, which the next run deletes (remove_stale_scratch_dirs).
+    ScratchPictures scratch(engine);
+    PlayRun run(engine, opt, &scratch);
+
+    // ---- the session folder
+    remove_stale_scratch_dirs();
+    std::string name = opt.sessionName.empty() ? play_session_name(std::time(nullptr)) + "-auto" : opt.sessionName;
+    {
+        const std::string base = name;
+        for (int n = 2; n < 1000; ++n) {
+            std::error_code ec;
+            if (!std::filesystem::exists(fs::os_path(fs::resolve(std::string(kPlaySessionsDir) + "/" + name)), ec))
+                break;
+            name = base + "-" + std::to_string(n);
+        }
+    }
+    const std::string relDir = std::string(kPlaySessionsDir) + "/" + name;
+    const std::string absDir =
+        fs::path_to_utf8(fs::resolve(relDir));  // UTF-8, never the Windows code page: it goes into JSON
+
+    run.start();
+    while (run.decide()) {
+        const int stepsThis = run.next_steps();
+        const double fixedDt = engine.fixed_dt();
+        const double dt = std::min(fixedDt * double(stepsThis), kMaxFrameDt);
+        const double cpu0 = process_cpu_seconds();
+        I.interpAlpha = 1.0;  // the bot draws the real pose, like Engine::step
+        I.run_frame(dt, stepsThis);
+        run.observe(stepsThis, (process_cpu_seconds() - cpu0) * 1000.0);
+    }
+
     // ---- the end
-    engine.render_now();
-    take_due_pictures(true);
-    s.endScreenshot = shoot("end.png");
-    s.endCloseUps = shoot_close_ups(s.endScreenshot);
+    run.end_pictures();
+    const std::vector<std::string>& taken = run.pictures_kept();
     if (!taken
              .empty()) {  // the session is complete: the pictures move to its folder (a picture that cannot is dropped from the session)
         std::error_code ec;
@@ -1039,156 +1329,19 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
             }
             if (mv) lost.insert(file);
         }
-        if (!lost.empty()) {
-            for (PlayPhase& p : s.phases)
-                if (lost.count(p.screenshot)) p.screenshot.clear();
-            for (PlayMark& m : s.marks)
-                if (lost.count(m.screenshot)) m.screenshot.clear();
-            if (lost.count(s.endScreenshot)) s.endScreenshot.clear();
-            auto drop_lost = [&](Json& list) {  // a crop that could not be moved is not listed
-                if (!list.is_array()) return;
-                Json kept = Json::array();
-                for (const Json& c : list) {
-                    if (lost.count(c.value("picture", std::string())))
-                        --closeUpCount;
-                    else
-                        kept.push_back(c);
-                }
-                list = kept;
-            };
-            for (PlayPhase& p : s.phases) drop_lost(p.closeUps);
-            for (PlayMark& m : s.marks) drop_lost(m.closeUps);
-            drop_lost(s.endCloseUps);
-            int lostCloseUps = 0;
-            for (const std::string& f : lost)
-                if (f.find("-close-") != std::string::npos) ++lostCloseUps;
-            pictures -= int(lost.size()) - lostCloseUps;
-            note(std::format("{} screenshot(s) could not be moved into the session's folder and were dropped.",
-                             lost.size()));
-        }
+        run.drop_pictures(lost);
     }
-    if (droppedPhases > 0)
-        note(std::format("{} more phase(s) were not listed: a session lists the first {}.", droppedPhases,
-                         kPlayAutoMaxPhases));
-    if (hookFailures > 0)
-        note(
-            std::format("The hook threw in {} step(s) (nothing was pressed in them); see scriptErrors.", hookFailures));
-    if (engine.scripts().watchdog_cut_count() > 0) {
-        // The script watchdog cut a callback: the input.json of this session does not replay to the same run.
-        const auto& cuts = engine.scripts().watchdog_cuts();
-        // The system keeps the latest cuts only: the front of the list is the oldest one kept, the first one of the run only
-        // while nothing was dropped.
-        const std::uint64_t cutCount = engine.scripts().watchdog_cut_count();
-        const std::string oldest = cuts.empty() ? std::string() : cuts.front().to_string();
-        note(std::format("INVALID RUN: the script watchdog stopped {} callback(s) ({}{}), so the input replay of this "
-                         "session may not "
-                         "play back to the same run. Fix the slow script and play again.",
-                         cutCount, cutCount > cuts.size() ? "the oldest one listed: " : "", oldest));
-        scriptErrorsExtra.push_back(oldest);
-    }
-    if (!replayProblems.empty()) note("The bot named an input the engine did not take: " + replayProblems.front());
-
-    Json scriptErrors = Json::array();
-    {
-        std::set<std::string> distinct;
-        for (const std::string& e : scriptErrorsExtra)
-            if (scriptErrors.size() < 20 && distinct.insert(e).second) scriptErrors.push_back(e);
-        for (const ScriptError& e : engine.scripts().errors())
-            if (scriptErrors.size() < 20 && distinct.insert(e.to_string()).second)
-                scriptErrors.push_back(e.to_string());
-    }
-    const std::size_t logErrors = error_count() - errorsBefore;
-    profile.add_memory(engine.profile_memory());
-    profile.set_gpu_status(false, "the GPU time is not measured in an automatic run");
-    profile.set_latency_status("none", "the input-to-present time is not measured in an automatic run");
-
-    s.durationSec = double(steps) * fixedDt;
-    s.frames = std::uint64_t(frames);
-    s.perf = compute_frame_stats(frameMs);
-    for (const LogEntry& l : recent_logs(200, LogLevel::Warn, logSeq))
-        s.logs.push_back(Json::object({{"seq", l.seq},
-                                       {"frame", l.frame >= startFrame ? l.frame - startFrame : 0},
-                                       {"level", log_level_name(l.level)},
-                                       {"category", l.category},
-                                       {"message", l.message}}));
-    if (profile.frames() > 0) s.profile = profile.to_json();
-    s.score = hasScore ? score : Json();
-    s.ended = ended.empty() ? "aborted" : ended;
-    s.endedWhy = endedWhy;
-    s.notes = notes;
-    s.dialogueSeen = engine.dialogue_seen(true);
-    s.scriptErrors = scriptErrors;
-    s.input = Json::object({{"frames", replayFrames}});
-    if (opt.speed > 1) s.input["timing"] = replayTiming;
     const std::string replayCommand =
-        std::format("factoria run --headless --frames {} --input {}/input.json --seed {}{}", frames, relDir, opt.seed,
-                    config.scene.empty() ? std::string() : " --scene " + shell_word(config.scene));
-    s.autoInfo = Json::object({{"bot", useHook ? "hook" : "explorer"},
-                               {"seed", opt.seed},
-                               {"speed", opt.speed},
-                               {"secondsAsked", round3(opt.seconds)},
-                               {"stuckSeconds", round3(opt.stuckSeconds)},
-                               {"steps", steps},
-                               {"errorsLogged", logErrors},
-                               {"replay", replayCommand}});
-    engine.scripts().autoplay_end();
-    s.loading = engine.loading_report();
+        std::format("factoria run --headless --frames {} --input {}/input.json --seed {}{}", run.frames_run(), relDir,
+                    opt.seed, config.scene.empty() ? std::string() : " --scene " + shell_word(config.scene));
+    const PlaySession& s = run.close(name, replayCommand);
     engine.shutdown();
 
     if (auto w = write_play_session(relDir, s); !w.ok())
         return make_error("The session could not be written to " + absDir + ": " + w.error().message, w.error().hint);
     prune_auto_play_sessions(std::size_t(kPlayAutoKeepSessions),
                              name);  // the oldest automatic ones beyond the newest N go
-
-    Json phases = Json::array();
-    int n = 0;
-    for (const PlayPhase& p : s.phases) {
-        Json phase = Json::object(
-            {{"n", ++n}, {"name", p.name}, {"kind", p.kind}, {"time", round3(p.time)}, {"screenshot", p.screenshot}});
-        if (p.closeUps.is_array() && !p.closeUps.empty()) phase["closeUps"] = p.closeUps;
-        phases.push_back(std::move(phase));
-    }
-    Json problems = Json::array();
-    n = 0;
-    for (const PlayMark& m : s.marks) {
-        Json problem = Json::object({{"n", ++n},
-                                     {"kind", m.kind},
-                                     {"step", m.step},
-                                     {"time", round3(m.time)},
-                                     {"note", m.note},
-                                     {"screenshot", m.screenshot}});
-        if (m.closeUps.is_array() && !m.closeUps.empty()) problem["closeUps"] = m.closeUps;
-        problems.push_back(std::move(problem));
-    }
-    Json out = Json::object();
-    out["session"] = name;
-    out["dir"] = absDir;
-    out["ended"] = s.ended;
-    out["endedWhy"] = s.endedWhy;
-    out["score"] = s.score;
-    out["gameSeconds"] = round3(s.durationSec);
-    out["steps"] = steps;
-    out["frames"] = frames;
-    out["bot"] = useHook ? "hook" : "explorer";
-    out["seed"] = opt.seed;
-    out["speed"] = opt.speed;
-    out["phases"] = phases;
-    out["problems"] = problems;
-    out["scriptErrors"] = scriptErrors;
-    out["warningsAndErrorsLogged"] = s.logs.size();
-    out["notes"] = notes;
-    out["avgFrameMs"] = std::round(s.perf.avgMs * 10.0) / 10.0;
-    out["maxFrameMs"] = std::round(s.perf.maxMs * 10.0) / 10.0;
-    out["screenshots"] = pictures;  // shoot() counts the end picture too
-    if (opt.closeUps) {
-        out["closeUps"] = closeUpCount;  // the crops, a budget of their own (kPlayAutoMaxCloseUps)
-        out["endCloseUps"] = s.endCloseUps.is_array() ? s.endCloseUps : Json::array();
-    }
-    out["endScreenshot"] = s.endScreenshot.empty() ? std::string() : absDir + "/" + s.endScreenshot;
-    out["replay"] = replayCommand;
-    out["next"] = "play.report {\"session\":\"" + name +
-                  "\"} has the numbers, the logs and every picture; the replay command plays the same input again.";
-    return out;
+    return run.summary(name, absDir);
 }
 
 }  // namespace fa

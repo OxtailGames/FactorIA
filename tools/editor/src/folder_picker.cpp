@@ -178,6 +178,11 @@ std::string open_in_file_manager(const std::string& dir) {
         reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
     return r > 32 ? std::string() : "Explorer could not open " + dir + " (error " + std::to_string(r) + ")";
 }
+std::string open_picture(const std::string& path) {
+    std::error_code ec;
+    if (!std::filesystem::exists(utf8_path(path), ec)) return "the file " + path + " does not exist";
+    return open_in_file_manager(path);  // ShellExecute's "open" takes a file as it takes a folder
+}
 std::string reveal_in_file_manager(const std::string& path) {
     std::error_code ec;
     if (!std::filesystem::exists(utf8_path(path), ec)) return "the file " + path + " does not exist";
@@ -194,17 +199,18 @@ const char* file_manager_name() {
     return "file manager";
 #endif
 }
-std::string open_in_file_manager(const std::string& dir) {
-    std::error_code ec;
-    if (!std::filesystem::is_directory(dir, ec)) return "the folder " + dir + " does not exist (yet)";
+namespace {
+
+// What a double click would do with a file or a folder.
+std::string open_with_system(const std::string& path) {
 #ifdef __APPLE__
     const char* opener = "open";
 #else
     const char* opener = "xdg-open";
-    if (ai::which(opener).empty()) return "xdg-open is not installed: open " + dir + " yourself";
+    if (ai::which(opener).empty()) return "xdg-open is not installed: open " + path + " yourself";
 #endif
     // Detached: xdg-open can wait for the file manager it starts.
-    std::thread([argv = std::vector<std::string>{opener, dir}] {
+    std::thread([argv = std::vector<std::string>{opener, path}] {
         ai::ProcessOptions po;
         po.argv = argv;
         po.timeoutSeconds = 30;
@@ -213,6 +219,19 @@ std::string open_in_file_manager(const std::string& dir) {
             FA_WARN("editor", "{} {} failed: {}", argv[0], argv[1], r ? r->stderrText : r.error().to_string());
     }).detach();
     return {};
+}
+
+}  // namespace
+
+std::string open_in_file_manager(const std::string& dir) {
+    std::error_code ec;
+    if (!std::filesystem::is_directory(dir, ec)) return "the folder " + dir + " does not exist (yet)";
+    return open_with_system(dir);
+}
+std::string open_picture(const std::string& path) {
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) return "the file " + path + " does not exist";
+    return open_with_system(path);
 }
 std::string reveal_in_file_manager(const std::string& path) {
     std::error_code ec;
