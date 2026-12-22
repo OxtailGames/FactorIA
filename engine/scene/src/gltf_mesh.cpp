@@ -219,11 +219,14 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
                     const std::string b64 = comma + 1;
                     void* decodedData = nullptr;
                     cgltf_options o{};
-                    // base64: size = 3/4 of the text minus padding
+                    // base64: size = 3/4 of the text minus padding. A text that is all padding ("==") holds nothing:
+                    // never subtract more than there is, or the size wraps to nearly SIZE_MAX.
                     const cgltf_size padding =
                         b64.size() >= 2 ? (b64[b64.size() - 1] == '=') + (b64[b64.size() - 2] == '=') : 0;
-                    const cgltf_size size = (b64.size() * 3) / 4 - padding;
-                    if (cgltf_load_buffer_base64(&o, size, b64.c_str(), &decodedData) == cgltf_result_success &&
+                    const cgltf_size whole = (b64.size() * 3) / 4;
+                    const cgltf_size size = whole > padding ? whole - padding : 0;
+                    if (size > 0 &&
+                        cgltf_load_buffer_base64(&o, size, b64.c_str(), &decodedData) == cgltf_result_success &&
                         decodedData) {
                         emb.bytes.assign(static_cast<std::uint8_t*>(decodedData),
                                          static_cast<std::uint8_t*>(decodedData) + size);
