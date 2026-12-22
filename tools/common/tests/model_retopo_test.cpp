@@ -1,0 +1,443 @@
+// Retopology (fa/tooling/model_retopo.h): a valid quad mesh out of boxes, cylinders, tori, spheres, open and dirty
+// meshes; hard edges, borders, parts and symmetry are kept, and the same input gives the same bytes.
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "fa/tooling/model_retopo.h"
+
+using namespace fa;
+
+namespace {
+
+constexpr float kPi = 3.14159265358979f;
+
+// A mesh being put together: triangles of the open submesh.
+struct Shape {
+    MeshInput in;
+    std::uint32_t vertex(float x, float y, float z) {
+        for (const float v : {x, y, z}) in.positions.push_back(v);
+        return std::uint32_t(in.positions.size() / 3 - 1);
+    }
+    void triangle(std::uint32_t a, std::uint32_t b, std::uint32_t c) {
+        for (const std::uint32_t v : {a, b, c}) in.indices.push_back(v);
+    }
+    // nu x nv cells over o + i*du + j*dv; the faces look along du x dv.
+    void grid(Vec3 o, Vec3 du, Vec3 dv, int nu, int nv) {
+        const std::uint32_t base = std::uint32_t(in.positions.size() / 3);
+        for (int j = 0; j <= nv; ++j)
+            for (int i = 0; i <= nu; ++i) {
+                const Vec3 p = o + du * (float(i) / float(nu)) + dv * (float(j) / float(nv));
+                vertex(p.x, p.y, p.z);
+            }
+        for (int j = 0; j < nv; ++j)
+            for (int i = 0; i < nu; ++i) {
+                const std::uint32_t a = base + std::uint32_t(j * (nu + 1) + i), b = a + 1,
+                                    c = a + std::uint32_t(nu + 1), d = c + 1;
+                triangle(a, b, d);
+                triangle(a, d, c);
+            }
+    }
+    // A closed or open band over a parametric surface: faces look along dv x du.
+    template <class F>
+    void surface(int nu, int nv, F&& at) {
+        const std::uint32_t base = std::uint32_t(in.positions.size() / 3);
+        for (int j = 0; j <= nv; ++j)
+            for (int i = 0; i <= nu; ++i) {
+                const Vec3 p = at(i % nu, j);
+                vertex(p.x, p.y, p.z);
+            }
+        for (int j = 0; j < nv; ++j)
+            for (int i = 0; i < nu; ++i) {
+                const std::uint32_t a = base + std::uint32_t(j * (nu + 1) + i), u = a + 1,
+                                    v = a + std::uint32_t(nu + 1), uv = v + 1;
+                triangle(a, v, uv);
+                triangle(a, uv, u);
+            }
+    }
+    void end_part(const std::string& part, Color color = {1, 1, 1, 1}) {
+        std::uint32_t start = 0;
+        for (const MeshSubmesh& s : in.submeshes) start += s.count;
+        MeshMaterial material;
+        material.color = color;
+        in.submeshes.push_back({material, start, std::uint32_t(in.indices.size()) - start, part});
+    }
+    MeshData done() {
+        std::uint32_t covered = 0;
+        for (const MeshSubmesh& s : in.submeshes) covered += s.count;
+        if (covered < in.indices.size()) end_part("");
+        in.hasIndices = true;
+        auto built = build_mesh_data(in);
+        REQUIRE_MESSAGE(built, built ? "" : built.error().message);
+        return std::move(*built);
+    }
+};
+
+void add_box(Shape& s, Vec3 c, float h, int n) {
+    const float d = 2 * h;
+    s.grid(c + Vec3{h, -h, -h}, {0, d, 0}, {0, 0, d}, n, n);
+    s.grid(c + Vec3{-h, -h, -h}, {0, 0, d}, {0, d, 0}, n, n);
+    s.grid(c + Vec3{-h, -h, -h}, {d, 0, 0}, {0, 0, d}, n, n);
+    s.grid(c + Vec3{-h, -h, h}, {d, 0, 0}, {0, d, 0}, n, n);
+    s.grid(c + Vec3{-h, -h, -h}, {0, d, 0}, {d, 0, 0}, n, n);
+    s.grid(c + Vec3{-h, h, -h}, {0, 0, d}, {d, 0, 0}, n, n);  // the top last
+}
+
+MeshData box() {
+    Shape s;
+    add_box(s, {0, 0, 0}, 0.5f, 4);
+    return s.done();
+}
+
+MeshData torus(float cx = 0) {
+    Shape s;
+    s.surface(48, 24, [&](int i, int j) {
+        const float u = 2 * kPi * float(i) / 48, v = 2 * kPi * float(j % 24) / 24;
+        const float r = 1.0f + 0.35f * std::cos(v);
+        return Vec3{cx + r * std::cos(u), 0.35f * std::sin(v), r * std::sin(u)};
+    });
+    return s.done();
+}
+
+MeshData sphere() {
+    Shape s;
+    s.surface(40, 20, [&](int i, int j) {
+        if (j == 0) return Vec3{0, -1, 0};
+        if (j == 20) return Vec3{0, 1, 0};
+        const float u = 2 * kPi * float(i) / 40, v = kPi * (float(j) / 20 - 0.5f);
+        return Vec3{std::cos(v) * std::cos(u), std::sin(v), std::cos(v) * std::sin(u)};
+    });
+    return s.done();
+}
+
+MeshData cylinder() {
+    Shape s;
+    static constexpr int around = 32;
+    auto ring = [](int i, float y) {
+        const float a = 2 * kPi * float(i % around) / around;
+        return Vec3{0.5f * std::cos(a), y, 0.5f * std::sin(a)};
+    };
+    s.surface(around, 8, [&](int i, int j) { return ring(i, float(j) / 8 * 2.0f - 1.0f); });
+    for (const float y : {1.0f, -1.0f}) {
+        const std::uint32_t center = s.vertex(0, y, 0);
+        for (int i = 0; i < around; ++i) {
+            const Vec3 p = ring(i, y), q = ring(i + 1, y);
+            const std::uint32_t a = s.vertex(p.x, p.y, p.z), b = s.vertex(q.x, q.y, q.z);
+            if (y > 0)
+                s.triangle(center, b, a);
+            else
+                s.triangle(center, a, b);
+        }
+    }
+    return s.done();
+}
+
+// The result as faces over positions that are joined when they are the very same numbers.
+struct Topology {
+    std::vector<std::array<float, 3>> points;
+    std::vector<std::vector<std::uint32_t>> faces;
+    std::size_t edges = 0, borderEdges = 0, badEdges = 0;
+    long euler() const { return long(points.size()) - long(edges) + long(faces.size()); }
+};
+
+Topology topology(const RetopoResult& r) {
+    Topology t;
+    std::map<std::array<float, 3>, std::uint32_t> ids;
+    auto id = [&](std::uint32_t v) {
+        const std::array<float, 3> p = {r.mesh.positions[v * 3], r.mesh.positions[v * 3 + 1],
+                                        r.mesh.positions[v * 3 + 2]};
+        const auto [it, added] = ids.emplace(p, std::uint32_t(t.points.size()));
+        if (added) t.points.push_back(p);
+        return it->second;
+    };
+    REQUIRE(r.quads.size() == r.mesh.submeshes.size());
+    for (std::size_t s = 0; s < r.mesh.submeshes.size(); ++s) {
+        const MeshSubmesh& sub = r.mesh.submeshes[s];
+        const std::uint32_t* index = r.mesh.indices.data() + sub.start;
+        REQUIRE(r.quads[s] * 6 <= sub.count);
+        for (std::uint32_t q = 0; q < r.quads[s]; ++q) {
+            const std::uint32_t* i = index + q * 6;
+            CHECK(i[0] == i[3]);  // the two triangles (a b c) (a c d) of a quad
+            CHECK(i[2] == i[4]);
+            t.faces.push_back({id(i[0]), id(i[1]), id(i[2]), id(i[5])});
+        }
+        for (std::uint32_t i = r.quads[s] * 6; i < sub.count; i += 3)
+            t.faces.push_back({id(index[i]), id(index[i + 1]), id(index[i + 2])});
+    }
+    std::map<std::pair<std::uint32_t, std::uint32_t>, int> directed;
+    for (const auto& f : t.faces)
+        for (std::size_t k = 0; k < f.size(); ++k) ++directed[{f[k], f[(k + 1) % f.size()]}];
+    std::set<std::pair<std::uint32_t, std::uint32_t>> undirected;
+    for (const auto& [e, count] : directed) {
+        if (count > 1 || e.first == e.second) ++t.badEdges;
+        undirected.insert({std::min(e.first, e.second), std::max(e.first, e.second)});
+        if (!directed.count({e.second, e.first})) ++t.borderEdges;
+    }
+    t.edges = undirected.size();
+    return t;
+}
+
+RetopoResult run(const MeshData& input, const RetopoOptions& options) {
+    auto result = model_retopo(input, options);
+    REQUIRE_MESSAGE(result, result ? "" : result.error().message);
+    return std::move(*result);
+}
+
+RetopoOptions faces_of(int faces) {
+    RetopoOptions o;
+    o.faces = faces;
+    return o;
+}
+
+// What holds for every result whose input had no trouble: manifold, facing out, no new holes, the counts agree.
+Topology check_valid(const RetopoResult& r) {
+    const Topology t = topology(r);
+    const std::string report = retopo_report_json(r.report).dump();
+    INFO(report);
+    CHECK(t.badEdges == 0);
+    CHECK(r.report.nonManifoldEdges == 0);
+    CHECK(r.report.flippedFaces == 0);
+    CHECK(r.report.boundaryLoopsOut == r.report.boundaryLoopsIn);
+    CHECK(r.report.faces == t.faces.size());
+    CHECK(r.report.quads + r.report.triangles == r.report.faces);
+    for (const std::uint32_t i : r.mesh.indices) REQUIRE(i < r.mesh.vertex_count());
+    return t;
+}
+
+bool near_count(const RetopoResult& r, int wanted) {
+    MESSAGE("faces " << r.report.faces << " for " << wanted);
+    return std::fabs(double(r.report.faces) - wanted) <= kRetopoFaceTolerance * wanted;
+}
+
+}  // namespace
+
+TEST_CASE("retopo: a sphere becomes quads near the count asked for") {
+    const RetopoResult r = run(sphere(), faces_of(800));
+    const Topology t = check_valid(r);
+    CHECK(t.borderEdges == 0);
+    CHECK(t.euler() == 2);
+    CHECK(r.report.triangles == 0);
+    CHECK(r.report.quadShare == 1.0);
+    CHECK(near_count(r, 800));
+    CHECK(r.report.degenerateRemoved > 0);  // the triangles at the poles
+    CHECK(r.report.maxDistance < 0.05);
+    CHECK(r.report.maxMissing < 0.08);
+    CHECK(r.report.irregularVertices < r.report.vertices / 4);
+}
+
+TEST_CASE("retopo: a torus keeps its hole") {
+    const RetopoResult r = run(torus(), faces_of(1000));
+    const Topology t = check_valid(r);
+    CHECK(t.borderEdges == 0);
+    CHECK(t.euler() == 0);
+    CHECK(r.report.quadShare == 1.0);
+    CHECK(near_count(r, 1000));
+    CHECK(r.report.maxDistance < 0.05);
+    CHECK(r.report.irregularVertices < r.report.vertices / 4);
+}
+
+TEST_CASE("retopo: the edges and corners of a box stay where they are") {
+    const RetopoResult r = run(box(), faces_of(600));
+    const Topology t = check_valid(r);
+    CHECK(t.borderEdges == 0);
+    CHECK(t.euler() == 2);
+    CHECK(near_count(r, 600));
+    CHECK(r.report.hardEdgeLength == doctest::Approx(12.0));
+    CHECK(r.report.hardEdgeKept == 1.0);
+    CHECK(r.report.maxDistance < 1e-6);
+    CHECK(r.report.maxMissing < 1e-6);
+    int corners = 0;
+    for (const auto& p : t.points)
+        if (std::fabs(p[0]) == 0.5f && std::fabs(p[1]) == 0.5f && std::fabs(p[2]) == 0.5f) ++corners;
+    CHECK(corners == 8);
+}
+
+TEST_CASE("retopo: the rims of a cylinder stay edges") {
+    const RetopoResult r = run(cylinder(), faces_of(700));
+    const Topology t = check_valid(r);
+    CHECK(t.borderEdges == 0);
+    CHECK(t.euler() == 2);
+    CHECK(near_count(r, 700));
+    CHECK(r.report.hardEdgeKept > 0.99);
+    CHECK(r.report.maxDistance < 0.03);
+}
+
+TEST_CASE("retopo: an open grid keeps its one border and its colours") {
+    Shape s;
+    s.grid({-1, 0, -1}, {0, 0, 2}, {2, 0, 0}, 12, 12);
+    for (std::size_t v = 0; v * 3 < s.in.positions.size(); ++v) {
+        const float x = s.in.positions[v * 3];
+        for (const float c : {(x + 1) * 0.5f, 0.0f, 0.0f, 1.0f}) s.in.colors.push_back(c);
+    }
+    const RetopoResult r = run(s.done(), faces_of(400));
+    const Topology t = check_valid(r);
+    CHECK(t.borderEdges > 0);
+    CHECK(r.report.boundaryLoopsIn == 1);
+    CHECK(t.euler() == 1);
+    CHECK(r.report.maxMissing < 1e-6);
+    REQUIRE(r.mesh.colors.size() == r.mesh.vertex_count() * 4);
+    for (std::size_t v = 0; v < r.mesh.vertex_count(); ++v)
+        REQUIRE(r.mesh.colors[v * 4] == doctest::Approx((r.mesh.positions[v * 3] + 1) * 0.5f).epsilon(0.001));
+}
+
+TEST_CASE("retopo: two pieces stay two pieces, and parts keep their names and materials") {
+    Shape two;
+    add_box(two, {-1.5f, 0, 0}, 0.5f, 2);
+    two.end_part("left", {1, 0, 0, 1});
+    add_box(two, {1.5f, 0, 0}, 0.5f, 2);
+    two.end_part("right", {0, 1, 0, 1});
+    const RetopoResult r = run(two.done(), faces_of(500));
+    const Topology t = check_valid(r);
+    CHECK(t.euler() == 4);
+    REQUIRE(r.mesh.submeshes.size() == 2);
+    CHECK(r.mesh.submeshes[0].part == "left");
+    CHECK(r.mesh.submeshes[1].part == "right");
+    CHECK(r.mesh.submeshes[0].material.color.r == 1.0f);
+    CHECK(r.mesh.submeshes[1].material.color.g == 1.0f);
+
+    // A part border inside one surface: the lid of a box.
+    Shape lidded;
+    add_box(lidded, {0, 0, 0}, 0.5f, 3);
+    const std::uint32_t lid = 3 * 3 * 2 * 3;
+    MeshMaterial material;
+    lidded.in.submeshes.push_back({material, 0, std::uint32_t(lidded.in.indices.size()) - lid, "body"});
+    lidded.in.submeshes.push_back({material, std::uint32_t(lidded.in.indices.size()) - lid, lid, "lid"});
+    const RetopoResult l = run(lidded.done(), faces_of(300));
+    check_valid(l);
+    REQUIRE(l.mesh.submeshes.size() == 2);
+    CHECK(l.mesh.submeshes[1].part == "lid");
+    const MeshSubmesh& top = l.mesh.submeshes[1];
+    for (std::uint32_t i = top.start; i < top.start + top.count; ++i)
+        CHECK(l.mesh.positions[l.mesh.indices[i] * 3 + 1] == doctest::Approx(0.5f));
+}
+
+TEST_CASE("retopo: a dirty mesh is cleaned and reported") {
+    Shape s;
+    // Every triangle with vertices of its own, then a second copy of one face (both ways round), a face turned over,
+    // and two triangles without area.
+    Shape clean;
+    clean.grid({-1, 0, -1}, {0, 0, 2}, {2, 0, 0}, 6, 6);
+    for (std::size_t i = 0; i < clean.in.indices.size(); i += 3) {
+        std::array<std::uint32_t, 3> v{};
+        for (std::size_t k = 0; k < 3; ++k) {
+            const float* p = &clean.in.positions[std::size_t(clean.in.indices[i + k]) * 3];
+            v[k] = s.vertex(p[0], p[1], p[2]);
+        }
+        if (i == 30)
+            s.triangle(v[0], v[2], v[1]);
+        else
+            s.triangle(v[0], v[1], v[2]);
+    }
+    s.triangle(0, 1, 2);
+    s.triangle(2, 1, 0);
+    s.triangle(0, 0, 1);
+    const std::uint32_t a = s.vertex(3, 0, 0), b = s.vertex(4, 0, 0), c = s.vertex(5, 0, 0);
+    s.triangle(a, b, c);
+    const RetopoResult r = run(s.done(), faces_of(300));
+    const Topology t = check_valid(r);
+    CHECK(r.report.duplicateRemoved == 2);
+    CHECK(r.report.degenerateRemoved == 2);
+    CHECK(r.report.reoriented == 1);
+    CHECK(r.report.boundaryLoopsIn == 1);
+    CHECK(t.euler() == 1);
+}
+
+TEST_CASE("retopo: three faces on one edge are cut apart and said so") {
+    Shape s;
+    s.grid({0, 0, 0}, {0, 0, 1}, {1, 0, 0}, 1, 1);
+    s.grid({0, 0, 0}, {0, 0, 1}, {0, 1, 0}, 1, 1);
+    s.grid({0, 0, 0}, {0, 0, 1}, {-1, 0, 0}, 1, 1);
+    const RetopoResult r = run(s.done(), faces_of(200));
+    const Topology t = topology(r);
+    CHECK(r.report.nonManifoldCut > 0);
+    CHECK(r.report.nonManifoldEdges == 0);
+    CHECK(!r.report.warnings.empty());
+    CHECK(t.faces.size() == r.report.faces);
+}
+
+TEST_CASE("retopo: symmetry gives two halves that are each other's mirror") {
+    RetopoOptions o = faces_of(900);
+    o.symmetry = RetopoSymmetry::X;
+    const RetopoResult r = run(torus(), o);
+    const Topology t = check_valid(r);
+    CHECK(t.borderEdges == 0);
+    CHECK(t.euler() == 0);
+    CHECK(near_count(r, 900));
+    std::set<std::array<float, 3>> points(t.points.begin(), t.points.end());
+    std::size_t onPlane = 0, unmatched = 0;
+    for (const auto& p : t.points) {
+        if (p[0] == 0.0f) ++onPlane;
+        if (p[0] != 0.0f && std::fabs(p[0]) < 1e-5f) ++unmatched;  // near the plane means on it
+        if (!points.count({p[0] == 0.0f ? p[0] : -p[0], p[1], p[2]})) ++unmatched;
+    }
+    CHECK(onPlane > 8);
+    CHECK(unmatched == 0);
+
+    o.symmetryAt = 10.0;
+    auto none = model_retopo(torus(), o);
+    REQUIRE(!none);
+    CHECK(none.error().message.rfind("/symmetry", 0) == 0);
+}
+
+TEST_CASE("retopo: triangles may stay when quads only are not asked for") {
+    RetopoOptions o = faces_of(600);
+    o.allQuads = false;
+    const RetopoResult r = run(sphere(), o);
+    const Topology t = check_valid(r);
+    CHECK(t.euler() == 2);
+    CHECK(r.report.quadShare > 0.7);
+    CHECK(near_count(r, 600));
+}
+
+TEST_CASE("retopo: the same input gives the same bytes") {
+    const MeshData input = torus();
+    const RetopoResult a = run(input, faces_of(500)), b = run(input, faces_of(500));
+    CHECK(a.mesh.positions == b.mesh.positions);
+    CHECK(a.mesh.normals == b.mesh.normals);
+    CHECK(a.mesh.indices == b.mesh.indices);
+    CHECK(a.quads == b.quads);
+    CHECK(retopo_report_json(a.report).dump() == retopo_report_json(b.report).dump());
+}
+
+TEST_CASE("retopo: fewer faces than the constraints need is warned, not hidden") {
+    const RetopoResult r = run(cylinder(), faces_of(4));
+    check_valid(r);
+    CHECK(r.report.faces > 5);
+    CHECK(!r.report.warnings.empty());
+}
+
+TEST_CASE("retopo: bad input is refused with the option at fault") {
+    const MeshData input = box();
+    auto starts = [&](const RetopoOptions& o, const char* pointer) {
+        auto result = model_retopo(input, o);
+        REQUIRE(!result);
+        CHECK(result.error().message.rfind(pointer, 0) == 0);
+        CHECK(!result.error().hint.empty());
+    };
+    starts(faces_of(1), "/faces");
+    starts(faces_of(kRetopoMaxFaces + 1), "/faces");
+    RetopoOptions o;
+    o.keepHard = -1;
+    starts(o, "/keepHard");
+    o.keepHard = std::nan("");
+    starts(o, "/keepHard");
+    o = {};
+    o.symmetryAt = INFINITY;
+    starts(o, "/symmetryAt");
+    CHECK(!model_retopo(MeshData{}));
+    MeshData broken = input;
+    broken.indices[0] = 100000;
+    CHECK(!model_retopo(broken));
+    broken = input;
+    broken.positions[0] = std::nanf("");
+    CHECK(!model_retopo(broken));
+}
