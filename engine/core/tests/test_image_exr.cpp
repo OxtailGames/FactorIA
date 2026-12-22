@@ -830,6 +830,74 @@ TEST_CASE("exr: layers, one channel, vectors and several parts (built by the tes
     }
 }
 
+TEST_CASE("exr: a vector needs X, Y and Z, and a layer with one channel is grey (built by the test)") {
+    const auto value = [](float v) { return [v](int, int) { return float_bits(v); }; };
+    TestPart part = rgb_part(2, 2, kFloat, kNone);
+    ExrReadOptions options;
+    ExrInfo info;
+
+    // A grey picture that carries its depth: Y is the picture, Z is not the end of a vector.
+    part.channels = {{"Y", kFloat, value(7.0f)}, {"Z", kFloat, value(9.0f)}};
+    auto image = read(build({part}).file, options, &info);
+    REQUIRE_MESSAGE(image.ok(), why(image));
+    CHECK(image->at(0, 0)[0] == 7.0f);
+    CHECK(image->at(0, 0)[2] == 7.0f);
+    CHECK(info.layers == std::vector<std::string>{""});
+
+    // A layer with one channel is grey, not a vector with one side.
+    part.channels = {{"Y", kFloat, value(7.0f)}, {"depth.Z", kFloat, value(9.0f)}, {"mask.A", kFloat, value(0.5f)}};
+    const Bytes file = build({part}).file;
+    for (const auto& [layer, expected_value] : {std::pair{"depth", 9.0f}, std::pair{"mask", 0.5f}}) {
+        options.layer = layer;
+        image = read(file, options, &info);
+        REQUIRE_MESSAGE(image.ok(), why(image));
+        CHECK(image->channels == 3);
+        for (int c = 0; c < 3; ++c) CHECK(image->at(1, 1)[c] == expected_value);
+    }
+
+    // X, Y and Z at the top and nothing else is no picture, and the error does not deny the Y it lists.
+    part.channels = {{"X", kFloat, value(1.0f)}, {"Y", kFloat, value(2.0f)}, {"Z", kFloat, value(3.0f)}};
+    options.layer.clear();
+    image = read(build({part}).file, options);
+    REQUIRE_FALSE(image.ok());
+    CHECK(image.error().message.find("no Y outside an X, Y, Z vector") != std::string::npos);
+}
+
+TEST_CASE("exr: a header with a great many layer names is read in one pass (built by the test)") {
+    // 64 parts of 1000 layers: comparing each name with each would take billions of string comparisons.
+    constexpr int kParts = 64, kLayers = 1000;
+    std::vector<TestPart> parts;
+    std::vector<std::string> names{""};
+    const auto value = [](float v) { return [v](int, int) { return float_bits(v); }; };
+    for (int p = 0; p < kParts; ++p) {
+        TestPart part = rgb_part(1, 1, kFloat, kNone);
+        part.name = std::format("part{:02}", p);
+        if (p != 0) part.channels.clear();
+        for (int i = 0; i < kLayers; ++i) {
+            names.push_back(std::format("layer{:06}", p * kLayers + i));
+            part.channels.push_back({names.back() + ".Y", kFloat, value(float(p))});
+        }
+        parts.push_back(std::move(part));
+    }
+    BuildOptions multi;
+    multi.multipart = true;
+    const Bytes file = build(parts, multi).file;
+    ExrInfo info;
+    ExrReadOptions options;
+    auto image = read(file, options, &info);
+    REQUIRE_MESSAGE(image.ok(), why(image));
+    check_pattern(*image, kFloat);
+    CHECK((info.layers == names));  // every part's, the unnamed one first, in the order of the channels
+    options.layer = names.back();
+    image = read(file, options);
+    REQUIRE_MESSAGE(image.ok(), why(image));
+    CHECK(image->at(0, 0)[0] == float(kParts - 1));
+    options.layer = "no_such_layer";
+    image = read(file, options);
+    REQUIRE_FALSE(image.ok());
+    CHECK(image.error().hint.find("more)") != std::string::npos);
+}
+
 TEST_CASE("exr: other primaries are converted to Rec.709 (built by the test)") {
     TestPart part = rgb_part(2, 2, kFloat, kNone);
     for (TestChannel& c : part.channels) c.bits = [](int, int) { return float_bits(0.5f); };

@@ -369,9 +369,16 @@ TEST_CASE("render.pathtrace: teaches where no device traces rays; where one does
     std::ifstream in(p.dir / "pt.png", std::ios::binary);
     CHECK(first == std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
     // The same render as OpenEXR: the light before tone mapping, which needs a linear colour space.
+    const std::string exr = (p.dir / "pt.exr").generic_string();
+    // In a gamma scene it is refused before a sample is drawn (a billion of them would never end).
+    e.world().settings().colorSpace = ColorSpace::Gamma;
+    const std::uint64_t drawn = e.renderer()->path_tracer_status().samples;
+    r = c.call("render.pathtrace", Json::parse(R"({"samples":4096,"path":")" + exr + R"("})"));
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.dump().find("gamma colour space") != std::string::npos);
+    CHECK(e.renderer()->path_tracer_status().samples == drawn);
     e.world().settings().colorSpace = ColorSpace::Linear;
     e.step(1);
-    const std::string exr = (p.dir / "pt.exr").generic_string();
     r = c.call("render.pathtrace", Json::parse(R"({"samples":8,"path":")" + exr + R"("})"));
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     CHECK(r.result["format"] == "exr");

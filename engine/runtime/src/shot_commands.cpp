@@ -1712,6 +1712,9 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
             if (I.inFrame)
                 throw CommandError("unavailable", "render.pathtrace cannot draw from inside a frame.",
                                    "Call it from a tool or the command line, not from a script callback.");
+            // A linear picture that cannot be saved is refused before the samples are spent.
+            if (std::string why; exr && !I.renderer->can_capture_linear(I.world, &why))
+                throw CommandError("unavailable", "Capture failed: " + why, "A .png needs neither.");
             // Everything the command changes is put back when it ends, also when it fails.
             const double previousScale = I.heldScale;
             const bool previousPlayer = I.playerScale;

@@ -215,27 +215,45 @@ void Renderer::set_screen_items(bool on) {
     if (impl_) impl_->screenItems = on;
 }
 
-bool Renderer::capture_linear(ImageF& out, std::string* error) {
-    if (!initialized()) {
-        if (error) *error = "Renderer is not initialized";
-        return false;
-    }
-    Impl& im = *impl_;
-    if (!im.gpu.linear()) {
+namespace {
+
+// What a linear capture needs; false + `error` says which part is missing.
+bool linear_capture_possible(bool linear, bool floatScene, std::string* error) {
+    if (!linear) {
         if (error)
             *error = "this scene is drawn in gamma colour space, so it has no linear light to save: set "
                      "SceneSettings.colorSpace to \"linear\" (scene.set_component {\"component\":\"SceneSettings\","
                      "\"fields\":{\"colorSpace\":\"linear\"}}), or save a .png";
         return false;
     }
-    const gpu::PixelFormat scene = im.gpu.scene_format();
-    if (scene != gpu::PixelFormat::Rgba16F && scene != gpu::PixelFormat::Rg11B10F) {
+    if (!floatScene) {
         if (error)
             *error = "this GPU draws the scene in 8 bits (no float render target: WebGL 2 and OpenGL ES 3 need "
                      "EXT_color_buffer_float or EXT_color_buffer_half_float), so there are no values above 1 to save: "
                      "save a .png";
         return false;
     }
+    return true;
+}
+
+}  // namespace
+
+bool Renderer::can_capture_linear(const World& world, std::string* error) const {
+    if (!initialized()) {
+        if (error) *error = "Renderer is not initialized";
+        return false;
+    }
+    const bool linear = world.settings().colorSpace == ColorSpace::Linear;
+    return linear_capture_possible(linear, impl_->gpu.linear_scene_is_float(), error);
+}
+
+bool Renderer::capture_linear(ImageF& out, std::string* error) {
+    if (!initialized()) {
+        if (error) *error = "Renderer is not initialized";
+        return false;
+    }
+    Impl& im = *impl_;
+    if (!linear_capture_possible(im.gpu.linear(), im.gpu.scene_is_float(), error)) return false;
     const int w = im.physW, h = im.physH;
     std::vector<float> rgba;
     if (!im.read_view_floats(im.gameTarget.texView, w, h, false, rgba, error)) return false;

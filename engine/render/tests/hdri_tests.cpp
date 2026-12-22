@@ -347,6 +347,55 @@ TEST_CASE("texture: an .exr is read as linear light, the same in a gamma and in 
     }
 }
 
+TEST_CASE("texture: a sprite and a UI box show an .exr as linear light") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto picture = ImageF::create(4, 4, 3);
+    REQUIRE(picture.ok());
+    for (float& v : picture->data) v = 0.25f;
+    auto exr = encode_exr(*picture);
+    REQUIRE_MESSAGE(exr.ok(), exr.error().message);
+    write_file("assets/quarter2d.exr", *exr);
+    for (const ColorSpace space : {ColorSpace::Gamma, ColorSpace::Linear}) {
+        CAPTURE(int(space));
+        for (const bool ui : {false, true}) {
+            CAPTURE(ui);
+            World w;
+            w.settings().colorSpace = space;
+            const Entity e = make(w, "quad");
+            if (ui) {
+                Panel& panel = w.add<Panel>(e);
+                panel.texture = "assets/quarter2d.exr";
+                panel.color = Color::white();
+                panel.size = {4000, 4000};
+                panel.anchor = {0.5f, 0.5f};
+            } else {
+                Sprite& sprite = w.add<Sprite>(e);
+                sprite.texture = "assets/quarter2d.exr";
+                sprite.size = {4000, 4000};
+            }
+            const Color c = g.render(w).pixel(160, 90);
+            CHECK(std::fabs(c.r - linear_to_srgb(0.25f)) < 0.03f);
+            CHECK(std::fabs(c.g - linear_to_srgb(0.25f)) < 0.03f);
+        }
+    }
+}
+
+TEST_CASE("capture_linear: whether a world can be saved as linear light is known before it is drawn") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    std::string error;
+    CHECK_FALSE(g.renderer.can_capture_linear(w, &error));
+    CHECK(error.find("gamma colour space") != std::string::npos);
+    w.settings().colorSpace = ColorSpace::Linear;
+    // Asked of a world no frame has drawn yet: the answer is the one the capture after its frame gives.
+    const bool can = g.renderer.can_capture_linear(w, &error);
+    g.render(w);
+    ImageF light;
+    CHECK(g.renderer.capture_linear(light, &error) == can);
+}
+
 TEST_CASE("environment map: a gamma scene and a linear scene show the same picture, and the intensity multiplies it") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

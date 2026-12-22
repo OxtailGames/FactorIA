@@ -186,6 +186,12 @@ bool Gpu::scene_has_alpha() const { return sceneFormat_ != gpu::PixelFormat::Rg1
 bool Gpu::scene_is_float() const {
     return sceneFormat_ == gpu::PixelFormat::Rgba16F || sceneFormat_ == gpu::PixelFormat::Rg11B10F;
 }
+bool Gpu::linear_scene_is_float() const {
+    const SceneChain& c = sceneChain_[1];
+    if (c.count <= 0) return scene_is_float();
+    const gpu::PixelFormat f = c.formats[std::min(c.at, c.count - 1)];
+    return f == gpu::PixelFormat::Rgba16F || f == gpu::PixelFormat::Rg11B10F;
+}
 
 gpu::PixelFormat Gpu::texture_format(gpu::PixelFormat unorm) const {
     if (!linear_) return unorm;

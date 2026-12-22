@@ -722,6 +722,8 @@ public:
     // scene format; false + `error` says which is missing. Without a final pass the screen-space items (UI, HUD) are drawn into
     // this target, so draw the frame after set_screen_items(false).
     bool capture_linear(ImageF& out, std::string* error = nullptr);
+    // Whether capture_linear can work on a frame of `world`, asked before that frame is drawn; false + `error` as capture_linear.
+    bool can_capture_linear(const World& world, std::string* error = nullptr) const;
     // false: the next frames leave out what is in screen space (UI, screen sprites and text). For captures; on again afterwards.
     void set_screen_items(bool on);
     // capture() resampled to width x height (both >= 1): the whole frame squeezed into that aspect when `stretch`, else

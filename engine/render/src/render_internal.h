@@ -2408,6 +2408,8 @@ public:
     bool scene_has_alpha() const;
     // The scene holds values above 1 (RGBA16F, R11G11B10).
     bool scene_is_float() const;
+    // scene_is_float() of a linear scene, also while a gamma one is drawn.
+    bool linear_scene_is_float() const;
     // The format a COLOUR texture of this format is made in now: in a linear scene the sRGB variant (SRGB8A8, BC7/ASTC/ETC2 sRGB)
     // where the GPU samples and filters it, so the GPU decodes the texels to linear light before filtering; the format itself in
     // a gamma scene or where there is no sRGB variant (the shader then decodes: TextureAsset::enc, tex_fix).

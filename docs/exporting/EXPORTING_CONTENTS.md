@@ -91,7 +91,8 @@ Textures are the one thing an export changes instead of copying (import settings
 - Encoding is cached in `.factoria/export-cache/<platform>/` (never shipped), so only the first export is slow. A texture
   that cannot be converted ships as a PNG with a warning; the export never fails because of it.
 - `.exr` and `.hdr` pictures (HDRI skies, lightmap and probe pages, textures of linear values) travel as they are: no
-  KTX2 twin and no atlas. A playable ad leaves them out with the rest of 3D lighting.
+  KTX2 twin and no atlas. A playable ad packs them too, although the small player reads neither: the export warns about
+  them, and `export.exclude` removes them.
 
 ### Meshes
 

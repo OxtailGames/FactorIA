@@ -6,8 +6,10 @@
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <map>
 #include <new>
 #include <optional>
+#include <set>
 
 #include "fa/core/features.h"
 #include "fa/core/fs.h"
@@ -82,6 +84,22 @@ struct Channel {
     int xSampling = 1, ySampling = 1;
 };
 
+// The channels of one layer that have a meaning: their index in the part, -1 for none.
+struct Layer {
+    int r = -1, g = -1, b = -1, a = -1, x = -1, y = -1, z = -1, ry = -1, by = -1;
+    int first = -1;  // the first channel of the layer, of any name
+    int count = 0;
+};
+
+std::string_view layer_of(std::string_view name) {
+    const std::size_t dot = name.rfind('.');
+    return dot == std::string_view::npos ? std::string_view() : name.substr(0, dot);
+}
+std::string_view base_of(std::string_view name) {
+    const std::size_t dot = name.rfind('.');
+    return dot == std::string_view::npos ? name : name.substr(dot + 1);
+}
+
 struct Box {
     std::int64_t x0 = 0, y0 = 0, x1 = -1, y1 = -1;
     std::int64_t width() const { return x1 - x0 + 1; }
@@ -90,6 +108,8 @@ struct Box {
 
 struct Part {
     std::vector<Channel> channels;
+    std::map<std::string, Layer, std::less<>> layers;  // the channels by layer name ("" = no layer)
+    std::vector<std::string> layerOrder;               // the layer names, as their first channel comes
     int compression = -1;
     std::optional<Box> data, display;
     std::optional<std::array<float, 8>> chromaticities;
@@ -140,13 +160,43 @@ struct Cursor {
 std::int64_t load_i32(const std::uint8_t* p) { return std::int32_t(exr::load_u32(p)); }
 float load_f32(const std::uint8_t* p) { return std::bit_cast<float>(exr::load_u32(p)); }
 
+// One pass over the channels: a header may name a great many, so nothing here or later compares each with each.
+void index_layers(Part& part) {
+    part.layers.clear();
+    part.layerOrder.clear();
+    for (std::size_t i = 0; i < part.channels.size(); ++i) {
+        const std::string_view name = part.channels[i].name, base = base_of(name);
+        const auto [at, added] = part.layers.try_emplace(std::string(layer_of(name)));
+        if (added) part.layerOrder.push_back(at->first);
+        Layer& layer = at->second;
+        const int index = int(i);
+        const auto take = [index, base](int& slot, std::string_view wanted) {
+            if (slot < 0 && base == wanted) slot = index;
+        };
+        take(layer.r, "R");
+        take(layer.g, "G");
+        take(layer.b, "B");
+        take(layer.a, "A");
+        take(layer.x, "X");
+        take(layer.y, "Y");
+        take(layer.z, "Z");
+        take(layer.ry, "RY");
+        take(layer.by, "BY");
+        if (layer.first < 0) layer.first = index;
+        ++layer.count;
+    }
+}
+
 Result<void> parse_channels(const std::uint8_t* value, std::size_t size, Part& part) {
     Cursor c{value, size};
     part.channels.clear();
     for (;;) {
         Channel channel;
         if (!c.text(channel.name)) return damaged("its channel list is cut short");
-        if (channel.name.empty()) return {};
+        if (channel.name.empty()) {
+            index_layers(part);
+            return {};
+        }
         if (c.size - c.at < 16) return damaged("its channel list is cut short");
         const std::int64_t type = load_i32(value + c.at), xs = load_i32(value + c.at + 8),
                            ys = load_i32(value + c.at + 12);
@@ -307,34 +357,20 @@ struct Selection {
     bool colour = false;                            // real R, G, B: chromaticities apply
 };
 
-std::string_view layer_of(std::string_view name) {
-    const std::size_t dot = name.rfind('.');
-    return dot == std::string_view::npos ? std::string_view() : name.substr(0, dot);
-}
-std::string_view base_of(std::string_view name) {
-    const std::size_t dot = name.rfind('.');
-    return dot == std::string_view::npos ? name : name.substr(dot + 1);
-}
-
-int channel_in(const Part& part, std::string_view layer, std::string_view base) {
-    for (std::size_t i = 0; i < part.channels.size(); ++i)
-        if (layer_of(part.channels[i].name) == layer && base_of(part.channels[i].name) == base) return int(i);
-    return -1;
-}
+bool is_vector(const Layer& l) { return l.x >= 0 && l.y >= 0 && l.z >= 0; }
 
 // A layer is a picture when it has R, G or B, or a Y that is not the middle of an X, Y, Z vector.
 bool has_colour(const Part& part, std::string_view layer) {
-    if (channel_in(part, layer, "R") >= 0 || channel_in(part, layer, "G") >= 0 || channel_in(part, layer, "B") >= 0)
-        return true;
-    return channel_in(part, layer, "Y") >= 0 && channel_in(part, layer, "X") < 0 && channel_in(part, layer, "Z") < 0;
+    const auto at = part.layers.find(layer);
+    if (at == part.layers.end()) return false;
+    const Layer& l = at->second;
+    return l.r >= 0 || l.g >= 0 || l.b >= 0 || (l.y >= 0 && !is_vector(l));
 }
 
 std::vector<std::string> colour_layers(const Part& part) {
     std::vector<std::string> out;
-    for (const Channel& channel : part.channels) {
-        const std::string layer(layer_of(channel.name));
-        if (std::find(out.begin(), out.end(), layer) == out.end() && has_colour(part, layer)) out.push_back(layer);
-    }
+    for (const std::string& layer : part.layerOrder)
+        if (has_colour(part, layer)) out.push_back(layer);
     const auto root = std::find(out.begin(), out.end(), std::string());
     if (root != out.end()) std::rotate(out.begin(), root, root + 1);
     return out;
@@ -344,23 +380,28 @@ Result<Selection> from_layer(const Part& part, std::size_t index, const std::str
     Selection s;
     s.part = index;
     s.layer = layer;
-    s.r = channel_in(part, layer, "R");
-    s.g = channel_in(part, layer, "G");
-    s.b = channel_in(part, layer, "B");
-    s.a = channel_in(part, layer, "A");
-    if (channel_in(part, layer, "RY") >= 0 || channel_in(part, layer, "BY") >= 0)
+    const auto at = part.layers.find(layer);
+    if (at == part.layers.end()) return s;
+    const Layer& l = at->second;
+    if (l.ry >= 0 || l.by >= 0)
         return exr_error("it stores luminance and chroma (Y, RY, BY), which the engine does not read",
                          "Save it again with R, G and B channels.");
-    if (s.r < 0 && s.g < 0 && s.b < 0) {
-        s.grey = channel_in(part, layer, "Y");
-        if (!has_colour(part, layer)) {  // a vector asked for by name: X, Y, Z as red, green, blue
-            s.grey = -1;
-            s.r = channel_in(part, layer, "X");
-            s.g = channel_in(part, layer, "Y");
-            s.b = channel_in(part, layer, "Z");
-        }
-    } else {
+    if (l.count == 1) {  // one channel, whatever its name (a depth.Z, a mask): grey
+        s.grey = l.first;
+        return s;
+    }
+    s.a = l.a;
+    if (l.r >= 0 || l.g >= 0 || l.b >= 0) {
+        s.r = l.r;
+        s.g = l.g;
+        s.b = l.b;
         s.colour = true;
+    } else if (is_vector(l)) {  // a vector asked for by name: X, Y, Z as red, green, blue
+        s.r = l.x;
+        s.g = l.y;
+        s.b = l.z;
+    } else {
+        s.grey = l.y;
     }
     return s;
 }
@@ -376,13 +417,15 @@ Selection one_channel(std::size_t part, std::size_t channel, const std::string& 
 // Every name `layer` can take, for the errors.
 std::vector<std::string> layer_names(const File& file) {
     std::vector<std::string> out;
-    const auto add = [&out](const std::string& name) {
-        if (!name.empty() && std::find(out.begin(), out.end(), name) == out.end()) out.push_back(name);
+    std::set<std::string_view> seen;  // views into `file`, which outlives it
+    const auto add = [&out, &seen](const std::string& name) {
+        if (!name.empty() && seen.insert(name).second) out.push_back(name);
     };
     for (const Part& part : file.parts) {
         if (part.deep) continue;
         add(part.name);
-        for (const std::string& layer : colour_layers(part)) add(layer);
+        for (const std::string& layer : part.layerOrder)
+            if (has_colour(part, layer)) add(layer);
         for (const Channel& channel : part.channels) add(channel.name);
     }
     return out;
@@ -403,9 +446,7 @@ Result<Selection> select(const File& file, const std::string& wanted) {
             }
         for (std::size_t i : flat) {
             const Part& part = file.parts[i];
-            const bool named = std::any_of(part.channels.begin(), part.channels.end(),
-                                           [&](const Channel& ch) { return layer_of(ch.name) == wanted; });
-            if (named) {
+            if (part.layers.contains(wanted)) {
                 auto s = from_layer(part, i, wanted);
                 if (!s) return s;
                 if (s->r >= 0 || s->g >= 0 || s->b >= 0 || s->grey >= 0) return s;
@@ -430,7 +471,8 @@ Result<Selection> select(const File& file, const std::string& wanted) {
     }
     const Part& first = file.parts[flat.front()];
     if (first.channels.size() == 1) return one_channel(flat.front(), 0, first.channels.front().name);
-    return exr_error("it has no R, G, B or Y channels, only " + quoted_list(layer_names(file)),
+    return exr_error("it has no R, G or B channels and no Y outside an X, Y, Z vector, only " +
+                         quoted_list(layer_names(file)),
                      "Say which channel to read (the `layer` option of asset.import), or save it with R, G and B.");
 }
 
@@ -555,12 +597,12 @@ Result<Plan> plan_read(const std::uint8_t* data, std::size_t size, const ExrRead
     info.width = int(display.width());
     info.height = int(display.height());
 
+    std::set<std::string> listed;
     for (const Part& other : plan.file.parts) {
         if (&other != &part && !other.name.empty()) info.otherParts.push_back(other.name);
         if (other.deep) continue;
         for (const std::string& layer : colour_layers(other))
-            if (std::find(info.layers.begin(), info.layers.end(), layer) == info.layers.end())
-                info.layers.push_back(layer);
+            if (listed.insert(layer).second) info.layers.push_back(layer);
     }
     if (window.x0 != display.x0 || window.y0 != display.y0 || window.x1 != display.x1 || window.y1 != display.y1)
         info.notes.push_back(std::format(
