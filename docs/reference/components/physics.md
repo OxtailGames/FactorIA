@@ -202,7 +202,7 @@ Simple 3D physics body for arcade games (spheres, oriented boxes, capsules and c
 
 ## SoftBody2D
 
-Not released yet (on main after 0.74.0).
+Since 0.75.0.
 
 A soft 2D body: a closed outline of points that falls, squashes, pushes rigid bodies and is pushed by them, rests on colliders and tilemaps and collides with other soft bodies (jelly, slime, a balloon, a tyre). It is simulated in the 2D physics step; do not add a RigidBody2D or a Collider2D to the same entity. The Transform follows the centre of the points and the outline's rotation. See docs/SOFT_BODIES_2D.md.
 

@@ -11301,135 +11301,135 @@ declare module "factoria" {
    * A soft 2D body: a closed outline of points that falls, squashes, pushes rigid bodies and is pushed by them, rests on colliders and tilemaps and collides with other soft bodies (jelly, slime, a balloon, a tyre). It is simulated in the 2D physics step; do not add a RigidBody2D or a Collider2D to the same entity. The Transform follows the centre of the points and the outline's rotation. See docs/SOFT_BODIES_2D.md.
    * 
    * Category: Physics
-   * @since unreleased
+   * @since 0.75.0
    */
   export interface SoftBody2DComponent {
     /**
      * false = not simulated, not found by queries, no contacts; the component and its shape stay.
-     * @since unreleased
+     * @since 0.75.0
      */
     enabled: boolean;
     /**
      * The material: jelly (wobbles and springs back), slime (soft, sticky, keeps dents), balloon (round, bouncy, holds its area) or tyre (firm, keeps its shape, grippy). A material field written with 0 or more wins over the preset's value.
-     * @since unreleased
+     * @since 0.75.0
      */
     preset: "jelly" | "slime" | "balloon" | "tyre";
     /**
      * The outline: circle (radius), box (size), capsule (size, vertical) or polygon (points).
-     * @since unreleased
+     * @since 0.75.0
      */
     shape: "circle" | "box" | "capsule" | "polygon";
     /**
      * circle: radius in world units.
-     * @since unreleased
+     * @since 0.75.0
      */
     radius: number;
     /**
      * box/capsule: [width, height] in world units (capsule is vertical).
-     * @since unreleased
+     * @since 0.75.0
      */
     get size(): Vec2;
     set size(value: Vec2Like);
     /**
      * circle/box/capsule: how many points the outline has. More points bend more finely and cost more.
-     * @since unreleased
+     * @since 0.75.0
      */
     pointCount: number;
     /**
      * polygon: [x0, y0, x1, y1, ...] in the entity's local space, in order around the outline, 3 to 64 points. The outline is centred on the entity: only its shape matters. Put points along long sides. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
-     * @since unreleased
+     * @since 0.75.0
      */
     get points(): Float32Array;
     set points(value: Float32Array | readonly number[]);
     /**
      * How strongly the outline keeps the length of its sides, 0..1. Below 0 = the preset's value.
-     * @since unreleased
+     * @since 0.75.0
      */
     stiffness: number;
     /**
      * How strongly the body pulls back to its shape, 0..1; 0 = only sides and area hold it. Below 0 = the preset's value.
-     * @since unreleased
+     * @since 0.75.0
      */
     shapeStiffness: number;
     /**
      * How strongly the body keeps its area, 0..1; 0 = it can be flattened freely. Below 0 = the preset's value.
-     * @since unreleased
+     * @since 0.75.0
      */
     pressure: number;
     /**
      * The area the pressure holds, as a multiple of the outline's area: above 1 = blown up like a balloon, 0.25..3. Below 0 = the preset's value.
-     * @since unreleased
+     * @since 0.75.0
      */
     inflation: number;
     /**
      * How fast the wobble dies out, per second; it does not slow the body as a whole. Below 0 = the preset's value.
-     * @since unreleased
+     * @since 0.75.0
      */
     damping: number;
     /**
      * How much of a deep deformation stays as a dent, 0..1; 0 = it springs back. Below 0 = the preset's value.
-     * @since unreleased
+     * @since 0.75.0
      */
     plasticity: number;
     /**
      * The furthest a dent moves a point from the authored outline, as a share of the body's mean radius.
-     * @since unreleased
+     * @since 0.75.0
      */
     dentLimit: number;
     /**
      * Surface friction; 0 = ice, 1 = grippy. Below 0 = the preset's value.
-     * @since unreleased
+     * @since 0.75.0
      */
     friction: number;
     /**
      * Bounce of a hit, as Collider2D.restitution: 0 = none, 1 = all. Below 0 = the preset's value.
-     * @since unreleased
+     * @since 0.75.0
      */
     bounciness: number;
     /**
      * Mass per area, as Collider2D.density; mass = density * outline area. A dynamic rigid body and this one trade momentum by their masses: raise it to carry or stop heavy things.
-     * @since unreleased
+     * @since 0.75.0
      */
     density: number;
     /**
      * Multiplier on world gravity. 0 = floats, negative = falls upwards.
-     * @since unreleased
+     * @since 0.75.0
      */
     gravityScale: number;
     /**
      * Air resistance for movement; 0 = none, higher slows faster.
-     * @since unreleased
+     * @since 0.75.0
      */
     linearDamping: number;
     /**
      * true = the body keeps the Transform's rotation: it deforms but does not roll (a player character).
-     * @since unreleased
+     * @since 0.75.0
      */
     fixedRotation: boolean;
     /**
      * true = a body at rest stops being simulated until something touches it, moves it or takes its support.
-     * @since unreleased
+     * @since 0.75.0
      */
     allowSleep: boolean;
     /**
      * Collision category of this body, 0..31 (as Collider2D.layer).
-     * @since unreleased
+     * @since 0.75.0
      */
     layer: number;
     /**
      * Bitmask of layers this body collides with. -1 = all layers (bit i = layer i).
-     * @since unreleased
+     * @since 0.75.0
      */
     mask: number;
     /**
      * Velocity of the centre [x, y] in world units per second. Read/write: a write changes the speed of every point before the next physics step and keeps the wobble.
-     * @since unreleased
+     * @since 0.75.0
      */
     get velocity(): Vec2;
     set velocity(value: Vec2Like);
     /**
      * Written by the simulation when plasticity bends the outline: [dx0, dy0, ...] per point, empty without dents. Their mean is taken out (dents never move the body). Saved with the scene; write [] to repair the body. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
-     * @since unreleased
+     * @since 0.75.0
      */
     get dents(): Float32Array;
     set dents(value: Float32Array | readonly number[]);

@@ -97,7 +97,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [NavMesh3D](components/physics.md#navmesh3d): A navigation mesh for path finding on 3D ground. _Since 0.3.0._
 - [RigidBody2D](components/physics.md#rigidbody2d): Puts the entity under 2D physics (Box2D).
 - [RigidBody3D](components/physics.md#rigidbody3d): Simple 3D physics body for arcade games (spheres, oriented boxes, capsules and convex hulls; a triangle-mesh collider is for static level geometry only).
-- [SoftBody2D](components/physics.md#softbody2d): A soft 2D body: a closed outline of points that falls, squashes, pushes rigid bodies and is pushed by them, rests on colliders and tilemaps and collides with other soft bodies (jelly, slime, a balloon, a tyre). _Not released yet._
+- [SoftBody2D](components/physics.md#softbody2d): A soft 2D body: a closed outline of points that falls, squashes, pushes rigid bodies and is pushed by them, rests on colliders and tilemaps and collides with other soft bodies (jelly, slime, a balloon, a tyre). _Since 0.75.0._
 
 ### [Scene](components/scene.md)
 
@@ -852,7 +852,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`skin.auto_weights`](commands/scene.md#skinauto_weights-modifies-state): Write the skin's automatic weights out as explicit ones, to paint over with skin.set_weights. _Since 0.7.0._
 - [`skin.bind`](commands/scene.md#skinbind-modifies-state): Skin a Sprite to bones: add the SpriteSkin, name its bones and bind it at the pose they have now. _Since 0.7.0._
 - [`skin.set_weights`](commands/scene.md#skinset_weights-modifies-state): Paint the bone weights of chosen vertices: set, add or smooth. _Since 0.7.0._
-- [`softbody.outline_from_sprite`](commands/scene.md#softbodyoutline_from_sprite-modifies-state): Trace a SoftBody2D outline around the opaque pixels of the entity's Sprite. _Not released yet._
+- [`softbody.outline_from_sprite`](commands/scene.md#softbodyoutline_from_sprite-modifies-state): Trace a SoftBody2D outline around the opaque pixels of the entity's Sprite. _Since 0.75.0._
 - [`spline.connect`](commands/scene.md#splineconnect-modifies-state): Join the ends of 2 to 6 splines at one point and add the junction that fills the gap. _Since 0.65.0._
 - [`spline.info`](commands/scene.md#splineinfo): The length, shape and bounds of the Spline on an entity. _Since 0.65.0._
 - [`spline.nearest`](commands/scene.md#splinenearest): The point of a Spline nearest to a point. _Since 0.65.0._

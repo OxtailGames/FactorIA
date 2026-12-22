@@ -1234,7 +1234,7 @@ Capabilities: read, state
 
 ## `softbody.outline_from_sprite` (modifies state)
 
-Not released yet (on main after 0.74.0).
+Since 0.75.0.
 
 Trace a SoftBody2D outline around the opaque pixels of the entity's Sprite.
 
