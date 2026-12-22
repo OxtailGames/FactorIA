@@ -1045,8 +1045,14 @@ Result<ModelBuild> evaluate_model(const ModelDoc& doc, const ModelEvalOptions& o
             "Lower `segments` on the round primitives, or use fewer nodes.");
 
     // The `uv` section replaces every node's own uvs (a primitive's, an sdf's box default) once the model is complete: the settings see the
-    // whole merged mesh and the part of each triangle.
-    if (doc.uv) {
+    // whole merged mesh and the part of each triangle. The source of a morph target takes the model's cut instead of making one.
+    build.verticesBeforeUv = mesh.vertex_count();
+    if (options.uvSplit) {
+        if (auto cut = model_uv_apply_split(mesh, *options.uvSplit))
+            mesh = std::move(*cut);
+        else
+            build.uvSplitRefused = true;
+    } else if (doc.uv) {
         std::vector<std::string> partNames;
         for (const auto& g : eval.groups) partNames.push_back(g.part);
         ModelUvOptions uvOptions;
@@ -1054,6 +1060,8 @@ Result<ModelBuild> evaluate_model(const ModelDoc& doc, const ModelEvalOptions& o
         uvOptions.seamInSight = false;  // rays: whoever shows the report asks for it (model_uv_measure_sight)
         auto made = model_uv_apply(mesh, partNames, *doc.uv, uvOptions);
         if (!made) return make_error("uv: " + made.error().message, made.error().hint);
+        // also of a projection: which way a face looks decides where `box` and the round ones cut, so a bent source would be cut elsewhere
+        build.uvSplit = std::make_shared<const ModelUvSplit>(model_uv_split(mesh, made->mesh));
         mesh = std::move(made->mesh);
         for (const auto& [name, settings] : doc.uv->parts) {
             if (std::find(partNames.begin(), partNames.end(), name) == partNames.end()) {

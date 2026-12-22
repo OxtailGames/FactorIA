@@ -16,6 +16,7 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -222,6 +223,9 @@ struct ModelEvalOptions {
     std::function<void(const ModelNode& node, const ModelMesh& input, const ModelEditContext& context)> probe;
     // The project's importLimits (fa/core/import_limits.h) for the glTF files a `mesh` node reads. The tools fill it from factoria.json.
     ImportLimits importLimits;
+    // The cut of another build (ModelBuild::uvSplit), for the source of a morph target: the finished mesh is cut like that
+    // one, with its uvs, and the document's own `uv` section (if it has one) is not applied.
+    std::shared_ptr<const ModelUvSplit> uvSplit;
 };
 
 // One submesh of the result: a part with a material.
@@ -251,6 +255,12 @@ struct ModelBuild {
         edits;  // one per edit node (extrude_faces...), in evaluation order: what its selection matched
     std::vector<std::string> inputs;  // project files the evaluation read (fonts, material textures), sorted
     std::optional<ModelUvReport> uv;  // the measurements of the document's `uv` section; none when it has none
+    // How the `uv` section cut the mesh, for the sources of the morph targets; null without the section.
+    std::shared_ptr<const ModelUvSplit> uvSplit;
+    // ModelEvalOptions::uvSplit was given and the mesh is not the one it cuts (another vertex count, other triangles or
+    // parts): nothing was cut.
+    bool uvSplitRefused = false;
+    std::size_t verticesBeforeUv = 0;  // of the finished mesh, before any `uv` section or cut
     std::optional<ModelVertexColorReport>
         vertexColors;  // what the document's `vertexColors` section did; none when it has none
 };

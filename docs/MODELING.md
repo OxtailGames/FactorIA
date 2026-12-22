@@ -294,7 +294,11 @@ A document can carry `morphs`: whole-mesh shapes (a smile, a wider body) that th
 - `{"generator": "name"}`: a generator that fills the target from the model (the face morph generator registers the face shapes); an unknown
   name is an error that lists the registered ones.
 
-The rule: a source must give the same vertices in the same order as the model, only moved. A source that changes the vertex count (a knob
+The rule: a source must give the same vertices in the same order as the model, only moved. When the model has a `uv` section
+(any `method`), it runs once, on the model: a `knobs`, `ops` or `doc` source
+is evaluated without it and takes the model's cut and uvs (a `doc` source's own `uv` section is not used), keeping its own
+positions, normals and tangents. Its vertices and triangles are then compared with the model's before that cut. A `mesh` source is a finished
+file, compared with the finished model. A source that changes the vertex count (a knob
 that sets the rows, a `subdivide` op) fails with the pointer of the source and, for `ops`, the op that changes the count. A `doc` that
 is the document itself, or a path outside the project, is an error. The sources are inputs of the bake recipe, so a changed source
 makes the .glb stale and `assets.regenerate` rebuilds the same bytes. A target that moves no vertex is an error. A model baked with
