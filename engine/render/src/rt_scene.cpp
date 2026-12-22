@@ -486,10 +486,11 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 if (casts) ++stats_.untracedCasters;
                 if (!warnedGeoCache_) {
                     warnedGeoCache_ = true;
-                    FA_WARN("render", "Ray tracing scene: the meshes of GeometryCache components are left out of the "
-                                      "acceleration structure, so they cast no ray-traced shadow and appear in no "
-                                      "ray-traced reflection (shadow maps and screen-space effects still see them). Hint: "
-                                      "nothing to fix in the project.");
+                    FA_WARN("render",
+                            "Ray tracing scene: the meshes of GeometryCache components are left out of the "
+                            "acceleration structure, so they cast no ray-traced shadow and appear in no "
+                            "ray-traced reflection (shadow maps and screen-space effects still see them). Hint: "
+                            "nothing to fix in the project.");
                 }
                 continue;
             }

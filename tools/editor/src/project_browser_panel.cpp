@@ -580,7 +580,8 @@ void Editor::viewport_accept_drop(Renderer& r, Vec2 design) {
         const std::string path(static_cast<const char*>(live->Data));
         const std::string type = asset_type_of(path);
         if (type != "prefab" && type != "geometryCache") {
-            ImGui::SetTooltip("Only prefabs (.prefab.json) and geometry caches (.fageo) can be dropped on the Viewport");
+            ImGui::SetTooltip(
+                "Only prefabs (.prefab.json) and geometry caches (.fageo) can be dropped on the Viewport");
         } else if (const ImGuiPayload* got = ImGui::AcceptDragDropPayload(kAssetPayload)) {
             (void)got;
             Json pos;
@@ -597,10 +598,10 @@ void Editor::viewport_accept_drop(Renderer& r, Vec2 design) {
             if (type == "geometryCache") {
                 const std::size_t slash = path.find_last_of('/');
                 const std::string file = slash == std::string::npos ? path : path.substr(slash + 1);
-                args = Json::object(
-                    {{"name", file.substr(0, file.find_last_of('.'))},
-                     {"position", pos},
-                     {"components", Json::object({{"GeometryCache", Json::object({{"cache", path}})}})}});
+                args =
+                    Json::object({{"name", file.substr(0, file.find_last_of('.'))},
+                                  {"position", pos},
+                                  {"components", Json::object({{"GeometryCache", Json::object({{"cache", path}})}})}});
             }
             std::string err;
             CommandResult res = edit_command("proj:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);

@@ -1815,8 +1815,8 @@ private:
     bool warnedMorphFormat_ = false;                     // upload_morph: the GPU cannot sample RGBA32F (said once)
     std::function<void(const MeshAsset*)> meshRelease_;  // set_mesh_release_hook
     std::function<void()> clipPartHook_;                 // set_clip_part_hook
-    std::shared_ptr<GeoCacheMeshes> geo_;                // geo_caches(); shared so that its destructor is bound where made
-    bool geoWait_ = true;                                // set_geometry_cache_wait
+    std::shared_ptr<GeoCacheMeshes> geo_;  // geo_caches(); shared so that its destructor is bound where made
+    bool geoWait_ = true;                  // set_geometry_cache_wait
     gpu::Buffer zeroUv1_{};
     std::size_t zeroUv1Vertices_ = 0;
     struct ProceduralMesh {

@@ -406,9 +406,9 @@ void Editor::draw_hierarchy_panel() {
             std::string err;
             const CommandResult r = edit_command(
                 "hier:spawn:" + std::to_string(uiFrame_), "scene.spawn",
-                Json::object({{"name", "Geometry Cache"},
-                              {"components", Json::object({{"Transform", Json::object()},
-                                                           {"GeometryCache", Json::object()}})}}),
+                Json::object(
+                    {{"name", "Geometry Cache"},
+                     {"components", Json::object({{"Transform", Json::object()}, {"GeometryCache", Json::object()}})}}),
                 &err);
             if (!r.ok)
                 notify("Could not create the entity: " + err, 2);

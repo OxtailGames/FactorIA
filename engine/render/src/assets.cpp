@@ -132,7 +132,6 @@ void generate_tangents(std::vector<MeshVertex>& v, const std::vector<std::uint32
     }
 }
 
-
 bool build_primitive(const std::string& rawName, std::vector<MeshVertex>& v, std::vector<std::uint32_t>& idx) {
     std::string name = to_lower(rawName);
     v.clear();

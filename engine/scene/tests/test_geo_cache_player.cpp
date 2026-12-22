@@ -85,7 +85,8 @@ TEST_CASE("geo cache component: contradictions in its data") {
     c.materials = Json::object({{"skin", 3}});
     const auto problems = geometry_cache_problems(c);
     auto at = [&](const std::string& pointer) {
-        return std::any_of(problems.begin(), problems.end(), [&](const WorldProblem& p) { return p.pointer == pointer; });
+        return std::any_of(problems.begin(), problems.end(),
+                           [&](const WorldProblem& p) { return p.pointer == pointer; });
     };
     CHECK(at("/endTime"));
     CHECK(at("/materials/skin"));

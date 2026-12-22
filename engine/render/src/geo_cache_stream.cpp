@@ -79,9 +79,8 @@ GeoFrameStream::Slot& GeoFrameStream::add(const std::shared_ptr<const GeoCache>&
         read(*cache, track, frame, *slot.state);
     } else {
         // The job holds what it touches: a slot, a cache or this stream may go before it ends.
-        slot.job = jobs::submit("geocache.read", [cache, state = slot.state, track, frame] {
-            read(*cache, track, frame, *state);
-        });
+        slot.job = jobs::submit("geocache.read",
+                                [cache, state = slot.state, track, frame] { read(*cache, track, frame, *state); });
     }
     bytes_ += slot.bytes;
     perCacheBytes_[cache.get()] += slot.bytes;
@@ -97,7 +96,8 @@ std::shared_ptr<const GeoCacheFrame> GeoFrameStream::get(const std::shared_ptr<c
     const Key key{cache.get(), track, ref.geometryChunk, ref.topologyChunk};
     auto it = slots_.find(key);
     if (it == slots_.end()) {
-        (void)make_room(cache.get(), geo_cache_frame_bytes(cache->info().tracks[track]));  // needed now: kept even without room
+        (void)make_room(cache.get(),
+                        geo_cache_frame_bytes(cache->info().tracks[track]));  // needed now: kept even without room
         add(cache, track, frame, key, wait);
         it = slots_.find(key);
     }
@@ -128,7 +128,8 @@ void GeoFrameStream::prefetch(const std::shared_ptr<const GeoCache>& cache, std:
         settle(key, it->second);
         return;
     }
-    if (make_room(cache.get(), geo_cache_frame_bytes(cache->info().tracks[track]))) add(cache, track, frame, key, false);
+    if (make_room(cache.get(), geo_cache_frame_bytes(cache->info().tracks[track])))
+        add(cache, track, frame, key, false);
 }
 
 void GeoFrameStream::forget(const GeoCache& cache) {

@@ -18,8 +18,10 @@ constexpr std::uint64_t kMobileVertices = 100000;
 
 std::string pointer_key(std::string key) {
     for (std::size_t i = 0; i < key.size(); ++i) {
-        if (key[i] == '~') key.replace(i++, 1, "~0");
-        else if (key[i] == '/') key.replace(i++, 1, "~1");
+        if (key[i] == '~')
+            key.replace(i++, 1, "~0");
+        else if (key[i] == '/')
+            key.replace(i++, 1, "~1");
     }
     return key;
 }
@@ -137,16 +139,18 @@ std::vector<WorldProblem> geometry_cache_problems(const GeometryCache& c) {
                                "'" + c.cache + "' has no material slot '" + slot + "': this entry does nothing.",
                                did_you_mean(slot, slots)});
     if (info.duration() > 0.0 && static_cast<double>(c.startTime) >= info.duration())
-        out.push_back({false, "/startTime",
-                       std::format("startTime ({}) is at or after the end of the cache ({} s): only the last frame shows.",
-                                   c.startTime, static_cast<float>(info.duration())),
-                       "Lower startTime."});
+        out.push_back(
+            {false, "/startTime",
+             std::format("startTime ({}) is at or after the end of the cache ({} s): only the last frame shows.",
+                         c.startTime, static_cast<float>(info.duration())),
+             "Lower startTime."});
     if (vertices > kMobileVertices)
-        out.push_back({false, "/cache",
-                       std::format("'{}' has up to {} vertices per frame, which is too much for a phone: every frame of "
-                                   "it is decoded and uploaded while it plays.",
-                                   c.cache, vertices),
-                       "For Android or iOS, export a lighter mesh (under 100000 vertices) or draw one `track`."});
+        out.push_back(
+            {false, "/cache",
+             std::format("'{}' has up to {} vertices per frame, which is too much for a phone: every frame of "
+                         "it is decoded and uploaded while it plays.",
+                         c.cache, vertices),
+             "For Android or iOS, export a lighter mesh (under 100000 vertices) or draw one `track`."});
     return out;
 }
 

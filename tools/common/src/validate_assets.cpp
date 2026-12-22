@@ -101,7 +101,8 @@ void check_shipped_assets(const std::string& projectDir, std::vector<ValidationI
         // A phone keeps at most 24 MB of the decoded frames of one cache (geo_cache_stream.h): under five of them, the
         // one shown and four ahead, it cannot read far enough ahead.
         if (mobile && to_lower(fs::extension(rel)) == ".fageo") {
-            if (auto cache = GeoCache::open(fs::path_to_utf8(fs::path_from_utf8(projectDir) / fs::path_from_utf8(rel)))) {
+            if (auto cache =
+                    GeoCache::open(fs::path_to_utf8(fs::path_from_utf8(projectDir) / fs::path_from_utf8(rel)))) {
                 std::uint64_t frame = 0, vertices = 0;
                 for (const GeoCacheTrackInfo& t : (*cache)->info().tracks) {
                     frame += geo_cache_frame_bytes(t);
@@ -110,10 +111,11 @@ void check_shipped_assets(const std::string& projectDir, std::vector<ValidationI
                 if (frame > 24 * kMiB / 5)
                     warnings.push_back(
                         {rel, "",
-                         std::format("A frame of this geometry cache takes {} ({} vertices) and factoria.json lists a "
-                                     "mobile platform, where 24 MB of its frames are kept: it cannot be read far enough "
-                                     "ahead and playback can fall behind.",
-                                     megabytes(frame), vertices),
+                         std::format(
+                             "A frame of this geometry cache takes {} ({} vertices) and factoria.json lists a "
+                             "mobile platform, where 24 MB of its frames are kept: it cannot be read far enough "
+                             "ahead and playback can fall behind.",
+                             megabytes(frame), vertices),
                          "Import it from a lighter mesh (fewer vertices, or without colours and velocities)."});
             }
         }

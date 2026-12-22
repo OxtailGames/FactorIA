@@ -1953,9 +1953,9 @@ enum class GeometryCacheLoop : std::int32_t { Once, Loop, PingPong };
 // Plays a deforming mesh animation imported as a geometry cache (.fageo, docs/assets/ASSETS_GEOMETRY_CACHE.md). The clock runs
 // in the fixed step (update_geometry_caches, geo_cache_player.h); the renderer streams and draws the frame of `time`.
 struct GeometryCache {
-    std::string cache;     // .fageo path
-    std::string track;     // "" = every track of the cache
-    std::string material;  // material of every slot `materials` does not name
+    std::string cache;                // .fageo path
+    std::string track;                // "" = every track of the cache
+    std::string material;             // material of every slot `materials` does not name
     Json materials = Json::object();  // slot name of the cache -> *.material.json
     std::string texture;
     std::string normalMap;

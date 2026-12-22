@@ -55,7 +55,7 @@ private:
     struct State {
         GeoCacheFrame frame;
         std::string error;
-        std::uint64_t bytes = 0;    // of the decoded frame
+        std::uint64_t bytes = 0;     // of the decoded frame
         std::atomic<int> status{0};  // 0 = not read, 1 = read, 2 = failed
     };
     struct Slot {

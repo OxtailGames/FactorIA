@@ -94,8 +94,8 @@ void GeoCacheMeshes::forget_unused(const std::vector<std::shared_ptr<const GeoCa
 void GeoCacheMeshes::sweep(const World* world, std::uint64_t build) {
     std::vector<std::shared_ptr<const GeoCache>> gone;
     for (auto it = instances_.begin(); it != instances_.end();) {
-        const bool drop = it->first.first == world ? it->second.seen != build
-                                                   : build - it->second.seen > kForeignGraceBuilds;
+        const bool drop =
+            it->first.first == world ? it->second.seen != build : build - it->second.seen > kForeignGraceBuilds;
         if (!drop) {
             ++it;
             continue;
@@ -439,14 +439,12 @@ bool GeoCacheMeshes::motion(const SubMesh& part, std::uint64_t serial, bool prev
     const double dt = k.time - k.historyPrevTime;
     const bool blends = k.positions && k.historyPrev && k.historyPrev != k.positions && k.historyPrev->size() == n &&
                         k.positions->size() == n;
-    const bool drifts =
-        k.velocities && k.velocities->size() == n && dt != 0.0 && std::fabs(dt) <= kMaxMotionSeconds;
+    const bool drifts = k.velocities && k.velocities->size() == n && dt != 0.0 && std::fabs(dt) <= kMaxMotionSeconds;
     if (!blends && !drifts) return false;
     texels_.assign(rows * width * 4, 0.0f);
     bool moved = false;
     for (std::size_t i = 0; i < n; ++i) {
-        const Vec3 d = blends ? (*k.historyPrev)[i] - (*k.positions)[i]
-                              : (*k.velocities)[i] * static_cast<float>(-dt);
+        const Vec3 d = blends ? (*k.historyPrev)[i] - (*k.positions)[i] : (*k.velocities)[i] * static_cast<float>(-dt);
         texels_[i * 4] = d.x;
         texels_[i * 4 + 1] = d.y;
         texels_[i * 4 + 2] = d.z;
