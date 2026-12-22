@@ -244,6 +244,20 @@ TEST_CASE("make_vision_model: the pictures reach the provider on the user messag
     REQUIRE((*text)("s", "u").ok());
     CHECK(provider->requests.back().messages[0].images.empty());
 
+    // a model with no listed price: its answer says so to whoever adds up the cost
+    cfg.roles[kRoleFast].model = "claude-unlisted-9";
+    provider->script = {text_response("ok")};
+    provider->script[0].usage.inputTokens = 1000;
+    provider->calls = 0;
+    std::string assumed;
+    mo.onAssumedPrice = [&](const std::string& m, const Pricing& price, const Usage& u) {
+        if (price.assumed && u.inputTokens == 1000) assumed += m;
+    };
+    auto unlisted = make_text_model(cfg, mo);
+    REQUIRE(unlisted.ok());
+    REQUIRE((*unlisted)("s", "u").ok());
+    CHECK(assumed == "claude-unlisted-9");
+
     // a provider that rejects the pictures: the error says to pick a vision model
     provider->script.clear();
     class Rejecting : public ChatProvider {

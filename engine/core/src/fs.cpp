@@ -1666,8 +1666,13 @@ namespace {
 // a file another program holds for a moment, does not fail the write.
 #ifdef _WIN32
 std::string flush_file(const stdfs::path& file) {
-    const HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                 nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE h = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; attempt < 5; ++attempt) {  // an antivirus may hold the new file for a moment
+        if (attempt > 0) Sleep(10);
+        h = CreateFileW(file.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION) break;
+    }
     if (h == INVALID_HANDLE_VALUE) return {};
     const DWORD error = FlushFileBuffers(h) ? DWORD(ERROR_SUCCESS) : GetLastError();
     CloseHandle(h);
@@ -1718,7 +1723,13 @@ void flush_folder(const stdfs::path& folder) {
     ::close(fd);
 }
 #endif
+
+thread_local int unflushedWrites = 0;
 }  // namespace
+
+UnflushedWrites::UnflushedWrites() { ++unflushedWrites; }
+UnflushedWrites::~UnflushedWrites() { --unflushedWrites; }
+bool UnflushedWrites::active() { return unflushedWrites > 0; }
 
 Result<void> write_bytes(std::string_view path, const void* data, std::size_t size) {
     auto n = normalize_checked(path);
@@ -1761,7 +1772,8 @@ Result<void> write_bytes(std::string_view path, const void* data, std::size_t si
         }
     }
     // Before the permissions below: a read-only file cannot be opened to be flushed on Windows.
-    if (const std::string lost = flush_file(osTmp); !lost.empty()) {
+    const bool flush = !UnflushedWrites::active();
+    if (const std::string lost = flush ? flush_file(osTmp) : std::string(); !lost.empty()) {
         stdfs::remove(osTmp, ec);
         return make_error("Failed while writing '" + to_generic(full) + "': " + lost,
                           "Is the disk full or failing? The original file was left untouched.");
@@ -1776,7 +1788,7 @@ Result<void> write_bytes(std::string_view path, const void* data, std::size_t si
             "Cannot replace '" + to_generic(full) + "': " + ec.message(),
             "Is it a folder, read-only, or open in another program? The original file was left untouched.");
     }
-    flush_folder(osFull.has_parent_path() ? osFull.parent_path() : stdfs::path("."));
+    if (flush) flush_folder(osFull.has_parent_path() ? osFull.parent_path() : stdfs::path("."));
     return {};
 }
 

@@ -793,9 +793,10 @@ bool CliStreamParser::count_message(const Json& msg) {
     }
     m.seen = true;
     const std::string model = str(msg, "model");
-    // The model of each message first (a run may use several), then the provider's price, then the highest one listed.
-    Pricing price = builtin_pricing(model);
-    if (!price.known) price = pricing_;
+    // The price the user set on the provider, as pricing_for does; then the one listed for the model of each message (a run
+    // may use several), then the highest one listed.
+    Pricing price = pricing_;
+    if (!price.known) price = builtin_pricing(model);
     if (!price.known && kind_ == ProviderKind::ClaudeCode) price = highest_claude_pricing();
     if (price.assumed && now.total() > 0 && !assumedNotes_.count(model))
         newNote_ = assumedNotes_[model] = assumed_price_note(model, price);

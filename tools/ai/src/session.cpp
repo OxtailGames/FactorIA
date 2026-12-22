@@ -391,6 +391,7 @@ void AgentSession::maybe_retrospective(const SessionResult& r) {
     if (opt_.env) ro.runtime.env = opt_.env;
     ro.cancel = cancel_;
     ro.onUsage = [this](const Usage& u, double cost) { add_usage(u, cost); };
+    ro.onAssumedPrice = [this](const std::string& m, const Pricing& p, const Usage& u) { note_assumed_price(m, p, u); };
     auto result = run_retrospective(config_, ro, opt_.projectDir);
     AgentEvent info;
     info.type = AgentEvent::Type::Info;
@@ -464,6 +465,9 @@ void AgentSession::maybe_consolidate_memory(const SessionResult& r) {
     if (opt_.env) co.text.runtime.env = opt_.env;
     co.text.cancel = cancel_;
     co.text.onUsage = [this](const Usage& u, double cost) { add_usage(u, cost); };
+    co.text.onAssumedPrice = [this](const std::string& m, const Pricing& p, const Usage& u) {
+        note_assumed_price(m, p, u);
+    };
     auto result = memory_consolidate(opt_.projectDir, config_, registry_, co);
     AgentEvent info;
     info.type = AgentEvent::Type::Info;

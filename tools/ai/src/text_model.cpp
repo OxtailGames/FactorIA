@@ -62,8 +62,9 @@ Result<VisionModel> make_vision_model(const AiConfig& cfg, const TextModelOption
         const std::string model = rc.model, effort = rc.effort;
         const Pricing pricing = pricing_for(*pc, model);
         const auto onUsage = options.onUsage;
+        const auto onAssumed = options.onAssumedPrice;
         const CancelFlag* cancel = options.cancel;
-        return VisionModel([chat, model, effort, roleName, pricing, onUsage,
+        return VisionModel([chat, model, effort, roleName, pricing, onUsage, onAssumed,
                             cancel](const std::string& system, const std::string& user,
                                     const std::vector<ImageData>& images) -> Result<std::string> {
             ChatRequest req;
@@ -75,6 +76,7 @@ Result<VisionModel> make_vision_model(const AiConfig& cfg, const TextModelOption
             auto res = chat->chat(req, {}, cancel);
             if (!res.ok()) return with_vision_hint(res.error(), model, roleName);
             if (onUsage) onUsage(res->usage, estimate_cost(res->usage, pricing));
+            if (onAssumed && pricing.assumed) onAssumed(model, pricing, res->usage);
             return res->message.text;
         });
     }
@@ -146,8 +148,9 @@ Result<VisionModel> make_vision_model(const AiConfig& cfg, const TextModelOption
     const std::string model = rc.model, effort = rc.effort;
     const Pricing pricing = pricing_for(*pc, model);
     const auto onUsage = options.onUsage;
+    const auto onAssumed = options.onAssumedPrice;
     const CancelFlag* cancel = options.cancel;
-    return VisionModel([chat, model, effort, roleName, pricing, onUsage,
+    return VisionModel([chat, model, effort, roleName, pricing, onUsage, onAssumed,
                         cancel](const std::string& system, const std::string& user,
                                 const std::vector<ImageData>& images) -> Result<std::string> {
         ChatRequest req;
@@ -159,6 +162,7 @@ Result<VisionModel> make_vision_model(const AiConfig& cfg, const TextModelOption
         auto res = chat->chat(req, {}, cancel);
         if (!res.ok()) return with_vision_hint(res.error(), model, roleName);
         if (onUsage) onUsage(res->usage, estimate_cost(res->usage, pricing));
+        if (onAssumed && pricing.assumed) onAssumed(model, pricing, res->usage);
         return res->message.text;
     });
 }

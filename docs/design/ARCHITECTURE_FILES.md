@@ -83,6 +83,8 @@ disk, and only then rename it over the target (on POSIX the folder is flushed af
 one or the new one, never empty. Linux and Android use `fsync`; macOS and iOS `F_BARRIERFSYNC`, which keeps the order of
 data and rename for about 1 ms a file (`F_FULLFSYNC`, which also empties the drive's cache, takes about 7 ms: too slow for
 every write); Windows `FlushFileBuffers`; the web build flushes nothing (`flush_user_dir` stores its files).
+Files that can be made again (an export, the live files of the graph preview) are written under
+`fs::UnflushedWrites`, which skips the flush for its thread and keeps the atomic replace.
 
 **Private files** (`core/private_file.h`): `fs::write_private(path, bytes)` writes a file only its owner can open (secrets: the
 AI config with a key, the feedback admin token) and `fs::make_private(path)` restricts a file another program made (the Android

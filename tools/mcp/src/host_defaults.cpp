@@ -47,7 +47,7 @@ CONVENTIONS
 - Deterministic: engine rng and dt, never Math.random or wall-clock time.
 - A tool name is the command name with dots as underscores; tools/*.js appear as project_<name>.
 
-More: docs_read {"name":"ai-guide"}, resources factoria://docs/<file> and factoria://project/..., prompts make-game, add-feature, fix-bug, report-engine-gap.)";
+More: resources factoria://docs/<file> and factoria://project/..., prompts make-game, add-feature, fix-bug, report-engine-gap.)";
 }
 
 std::vector<McpPrompt> default_mcp_prompts() {

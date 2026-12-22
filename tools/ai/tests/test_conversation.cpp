@@ -553,6 +553,15 @@ TEST_CASE("claude stream: a model with no price in the table uses the provider's
     ev.clear();
     priced.feed_line(line, ev);
     CHECK(last_usage(ev).costUsd == doctest::Approx(3.0));
+
+    // The price the user set wins over the listed one of a known model too.
+    CliStreamParser negotiated(ProviderKind::ClaudeCode);
+    negotiated.set_pricing(price);
+    std::string known = line;
+    known.replace(known.find("my-model"), 8, "claude-opus-5-6");
+    ev.clear();
+    negotiated.feed_line(known, ev);
+    CHECK(last_usage(ev).costUsd == doctest::Approx(3.0));
 }
 
 TEST_CASE("codex stream: every turn adds its usage, with an estimate when the price is known") {
