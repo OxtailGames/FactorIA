@@ -8,6 +8,7 @@
 
 #include "fa/core/types.h"
 #include "fa/live/pairing.h"
+#include "fa/live/protocol.h"
 
 namespace fa {
 class Engine;
@@ -28,6 +29,10 @@ struct DeviceOptions {
     // stop does not cut a healthy link (tests make both shorter).
     double silenceSeconds = 60.0;
     double silenceStepSeconds = 1.0;
+    // What the link keeps of the computer's files in memory, and how much of it assets cannot take (tests make both
+    // smaller).
+    std::uint64_t keptBytes = kMaxTotalBytes;
+    std::uint64_t codeBytes = kReservedCodeBytes;
 };
 
 class DeviceLink {

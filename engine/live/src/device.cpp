@@ -119,7 +119,8 @@ struct DeviceLink::Impl {
 
     // What has arrived and waits for "apply". An absent value = a deletion.
     Staged staged;
-    std::uint64_t stagedBytes = 0;
+    std::uint64_t stagedBytes = 0, stagedAssetBytes = 0;
+    std::uint64_t stagedOld = 0, stagedOldAssets = 0;  // what the overlay holds of the paths the batch replaces
     // The sources a staged compiled twin was made from ({path: hash}), which never travel themselves.
     std::map<std::string, std::map<std::string, std::string>> stagedSources;
     Json refused = Json::array();  // assets of the batch kept as they were: {path, message}
@@ -133,9 +134,11 @@ struct DeviceLink::Impl {
     std::string manifestHash;             // of the project's assets.json the device has ("" = the file as it reads)
     bool exported = false;                // the app has an index of its assets
     std::set<std::string> indexed;        // the files of that index
-    std::map<std::string, std::string> assetHashes;   // what the device has
-    std::map<std::string, std::uint64_t> assetSizes;  // bytes the overlay holds of the computer's assets
-    std::set<std::string> replaced;                   // assets the computer replaced or deleted
+    std::map<std::string, std::string> assetHashes;     // what the device has
+    std::map<std::string, std::uint64_t> assetSizes;    // bytes the overlay holds of the computer's assets
+    std::uint64_t assetBytes = 0;                       // their sum
+    std::map<std::string, std::uint64_t> overlaySizes;  // of every file the link put in the overlay
+    std::set<std::string> replaced;                     // assets the computer replaced or deleted
     std::unique_ptr<Hashing> hashing;
     std::thread hasher;
     bool assetsSaid = false;  // "haveAssets" went on this connection
@@ -229,6 +232,7 @@ struct DeviceLink::Impl {
             if (!read) continue;
             const std::uint64_t n = read->size();
             if (!fs::overlay_put(path, std::move(read.value()))) continue;
+            overlay_holds(path, n);
             ++count;
             heldBytes += n;
         }
@@ -269,8 +273,47 @@ struct DeviceLink::Impl {
     void clear_staged() {
         staged.clear();
         stagedSources.clear();
-        stagedBytes = 0;
+        stagedBytes = stagedAssetBytes = stagedOld = stagedOldAssets = 0;
         refused = Json::array();
+    }
+
+    static std::uint64_t size_in(const std::map<std::string, std::uint64_t>& sizes, const std::string& path) {
+        const auto it = sizes.find(path);
+        return it == sizes.end() ? 0 : it->second;
+    }
+    // Every file the link puts in the overlay, or takes out of it (0), is noted here.
+    void overlay_holds(const std::string& path, std::uint64_t size) {
+        std::uint64_t& held = overlaySizes[path];
+        if (staged.count(path)) stagedOld = stagedOld - held + size;
+        held = size;
+    }
+    void asset_holds(const std::string& path, std::uint64_t size) {
+        std::uint64_t& held = assetSizes[path];
+        if (staged.count(path)) stagedOldAssets = stagedOldAssets - held + size;
+        assetBytes = assetBytes - held + size;
+        held = size;
+    }
+    void stage(const std::string& path, std::optional<std::vector<std::uint8_t>> bytes) {
+        const std::uint64_t size = bytes ? bytes->size() : 0;
+        stagedBytes += size;
+        stagedOld += size_in(overlaySizes, path);
+        if (file_kind(path) == FileKind::Asset) {
+            stagedAssetBytes += size;
+            stagedOldAssets += size_in(assetSizes, path);
+        }
+        staged[path] = std::move(bytes);
+    }
+    void unstage(const std::string& path) {
+        const auto it = staged.find(path);
+        if (it == staged.end()) return;
+        const std::uint64_t size = it->second ? it->second->size() : 0;
+        stagedBytes -= size;
+        stagedOld -= size_in(overlaySizes, path);
+        if (file_kind(path) == FileKind::Asset) {
+            stagedAssetBytes -= size;
+            stagedOldAssets -= size_in(assetSizes, path);
+        }
+        staged.erase(it);
     }
 
     void dial() {
@@ -545,11 +588,24 @@ struct DeviceLink::Impl {
         send(Json::object({{"type", "content"}, {"path", path}, {"missing", true}}));
     }
 
-    // Whether `bytes` more of the asset at `path` still fit beside what the overlay and the batch hold.
+    // Whether `bytes` at `path` (which the batch does not hold) still fit beside what the overlay and the batch hold.
+    // A file that is replaced counts once, and assets leave codeBytes to the scripts and the data.
     bool fits(const std::string& path, std::uint64_t bytes) const {
-        const auto old = assetSizes.find(path);
-        const std::uint64_t kept = fs::overlay_bytes() - (old == assetSizes.end() ? 0 : old->second);
-        return kept + stagedBytes + bytes <= kMaxTotalBytes + heldBytes;
+        const bool fresh = !staged.count(path);
+        const std::uint64_t all =
+            fs::overlay_bytes() - stagedOld - (fresh ? size_in(overlaySizes, path) : 0) + stagedBytes + bytes;
+        if (all > options.keptBytes + heldBytes) return false;
+        if (file_kind(path) != FileKind::Asset) return true;
+        const std::uint64_t assets =
+            assetBytes - stagedOldAssets - (fresh ? size_in(assetSizes, path) : 0) + stagedAssetBytes + bytes;
+        return assets <= options.keptBytes - std::min(options.codeBytes, options.keptBytes);
+    }
+
+    std::string no_room(bool asset) const {
+        const std::string all = std::to_string(options.keptBytes >> 20) + " MB the link keeps on the device";
+        if (!asset) return "it does not fit in the " + all;
+        const std::uint64_t most = options.keptBytes - std::min(options.codeBytes, options.keptBytes);
+        return "it does not fit: assets may take " + std::to_string(most >> 20) + " MB of the " + all;
     }
 
     static Json refusal(const std::string& path, const std::string& why) {
@@ -558,31 +614,28 @@ struct DeviceLink::Impl {
 
     void on_file(const Message& m, bool deletion) {
         const std::string path = string_field(m.json, "path");
-        const FileKind kind = file_kind(path);
+        const FileKind kind = carried_kind(path);
         const bool asset = kind == FileKind::Asset;
         if (!asset && !is_sent(kind)) return drop("the computer sent '" + path + "', which never travels");
-        if (auto old = staged.find(path); old != staged.end() && old->second) stagedBytes -= old->second->size();
-        staged.erase(path);
+        unstage(path);
         if (deletion) {
-            staged[path] = std::nullopt;
+            stage(path, std::nullopt);
         } else {
             if (m.body.size() > kMaxFileBytes) return drop("'" + path + "' is too large");
-            if (asset && !fits(path, m.body.size())) {
-                // One asset too many does not end the link: it keeps the one it had.
-                refused.push_back(refusal(path, "it does not fit in the 256 MB the link keeps on the device"));
+            if (!fits(path, m.body.size())) {
+                // One file too many does not end the link (the overlay outlives it, so it would end again and again):
+                // the device keeps the one it had.
+                refused.push_back(refusal(path, no_room(asset)));
             } else {
-                stagedBytes += m.body.size();
-                staged[path] = m.body;
+                stage(path, m.body);
                 if (const auto also = m.json.find("sources"); asset && also != m.json.end() && also->is_object())
                     for (const auto& [source, hash] : also->items())
                         if (valid_path(source) && hash.is_string() && stagedSources[path].size() < 16)
                             stagedSources[path][source] = hash.get<std::string>();
             }
         }
-        // What hold_files() copied is not what the computer sent.
-        if (staged.size() > kMaxFiles + kMaxAssets ||
-            (!asset && (staged.size() > kMaxFiles || fs::overlay_bytes() + stagedBytes > kMaxTotalBytes + heldBytes)))
-            return drop("the computer sent more than the device keeps");
+        if (staged.size() > kMaxFiles + kMaxAssets || (!asset && staged.size() > kMaxFiles))
+            return drop("the computer sent more files than the device keeps");
         send(Json::object({{"type", "ack"}, {"path", path}}));
     }
 
@@ -599,10 +652,11 @@ struct DeviceLink::Impl {
             if (total > kMaxAssetBytes)
                 why = "it is larger than the link carries (128 MB)";
             else if (!fits(path, total))
-                why = "it does not fit in the 256 MB the link keeps on the device";
+                why = no_room(true);
             if (!why.empty()) {
                 refusedIncoming = path;
-                send(Json::object({{"type", "assetResult"}, {"path", path}, {"ok", false}, {"message", why}}));
+                send(Json::object(
+                    {{"type", "assetResult"}, {"path", path}, {"hash", hash}, {"ok", false}, {"message", why}}));
                 return;
             }
             incoming.emplace(Incoming{path, hash, total, {}});
@@ -615,7 +669,7 @@ struct DeviceLink::Impl {
             return drop("the pieces of '" + path + "' do not fit together");
         incoming->bytes.insert(incoming->bytes.end(), m.body.begin(), m.body.end());
         if (incoming->bytes.size() < total) {
-            send(Json::object({{"type", "chunkAck"}, {"path", path}}));
+            send(Json::object({{"type", "chunkAck"}, {"path", path}, {"hash", hash}}));
             return;
         }
         std::string message;
@@ -635,7 +689,8 @@ struct DeviceLink::Impl {
             }
         }
         incoming.reset();
-        send(Json::object({{"type", "assetResult"}, {"path", path}, {"ok", message.empty()}, {"message", message}}));
+        send(Json::object(
+            {{"type", "assetResult"}, {"path", path}, {"hash", hash}, {"ok", message.empty()}, {"message", message}}));
     }
 
     // Puts the assets in place (no value = a deletion): each is read as the player would before it takes the place of
@@ -665,20 +720,19 @@ struct DeviceLink::Impl {
                 errors.push_back(refusal(path, r.error().to_string()));
                 continue;
             }
-            if (hash.empty()) {
+            overlay_holds(path, size);
+            asset_holds(path, size);
+            if (hash.empty())
                 assetHashes.erase(path);
-                assetSizes.erase(path);
-            } else {
+            else
                 assetHashes[path] = hash;
-                assetSizes[path] = size;
-            }
             replaced.insert(path);
             changed.push_back(path);
             // What an export made of the file would be read instead of it (a compressed texture) or beside it.
             if (exported) {
                 for (const char* suffix : {".ktx2", ".qoa"}) {
                     const std::string twin = path + suffix;
-                    if (!indexed.count(twin) && fs::exists(twin)) (void)fs::overlay_remove(twin);
+                    if (!indexed.count(twin) && fs::exists(twin) && fs::overlay_remove(twin)) overlay_holds(twin, 0);
                 }
             }
         }
@@ -717,6 +771,8 @@ struct DeviceLink::Impl {
         const std::string text = dump_json(merged);
         if (const Result<void> r = fs::overlay_put(assets::kManifestFile, {text.begin(), text.end()}); !r)
             FA_WARN("live", "{}", r.error().to_string());
+        else
+            overlay_holds(assets::kManifestFile, text.size());
     }
 
     // The project's assets.json is merged, not put in place as it is.
@@ -763,13 +819,15 @@ struct DeviceLink::Impl {
                 assetFiles[path] = std::move(bytes);
                 continue;
             }
+            const std::uint64_t size = bytes ? bytes->size() : 0;
             const Result<void> r = bytes ? fs::overlay_put(path, std::move(*bytes)) : fs::overlay_remove(path);
             if (!r) {
                 notes.push_back(r.error().to_string());
                 continue;
             }
+            overlay_holds(path, size);
             ++files;
-            const FileKind kind = file_kind(path);
+            const FileKind kind = carried_kind(path);
             if (kind == FileKind::Data) reread.push_back(path);
             if (kind == FileKind::Script || kind == FileKind::Data) scripts.push_back(path);
             if (kind == FileKind::Table) tables.push_back(path);

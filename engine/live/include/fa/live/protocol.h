@@ -35,6 +35,8 @@ inline constexpr std::size_t kMaxMessageBytes = kMaxFileBytes + kMaxJsonBytes + 
 inline constexpr std::size_t kMaxHandshakeBytes = 1024;      // one handshake message
 inline constexpr std::size_t kMaxFiles = 10000;              // files the device's overlay holds
 inline constexpr std::uint64_t kMaxTotalBytes = 256u << 20;  // and their bytes
+// Of those bytes, what assets leave to scripts, scenes and data, so that edits keep arriving when assets are many.
+inline constexpr std::uint64_t kReservedCodeBytes = 64u << 20;
 inline constexpr std::size_t kMaxAssets = 10000;             // assets the two sides compare
 inline constexpr std::size_t kChunkBytes = 4u << 20;         // an asset larger than this travels in pieces of this size
 inline constexpr std::uint64_t kMaxAssetBytes = 128u << 20;  // one asset

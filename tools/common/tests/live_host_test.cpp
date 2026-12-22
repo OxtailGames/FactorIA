@@ -5,6 +5,7 @@
 #include <chrono>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -13,6 +14,7 @@
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
 #include "fa/core/fs_overlay.h"
+#include "fa/core/image.h"
 #include "fa/core/log.h"
 #include "fa/live/device.h"
 #include "fa/live/pairing.h"
@@ -23,6 +25,7 @@
 #include "fa/scene/world.h"
 #include "fa/tooling/live_host.h"
 #include "fa/tooling/net.h"
+#include "fa/tooling/tooling.h"
 #include "live_test_helpers.h"
 #include "test_helpers.h"
 
@@ -373,6 +376,165 @@ TEST_CASE("live host: one scene asked for at a time, pings, and the errors of a 
     CHECK(errors[0]["seq"] == 0);
     CHECK(errors[1]["file"] == "scripts/late.js");
     CHECK(errors[1]["seq"] == 1);
+}
+
+TEST_CASE("live host: an answer about an asset's earlier version is not taken for the one on its way") {
+    testing::TempDir tmp;
+    const stdfs::path dir = tmp.path / "proj";
+    make_project(dir);
+    testing::write_all(dir / "assets" / "big.bin", std::string(live::kChunkBytes + 16, 'a'));
+    LiveHost host;
+    REQUIRE(host.start(options_for(dir)).ok());
+    Puppet puppet(fs::path_from_utf8(host.status()["pairingFile"].get<std::string>()));
+    CHECK(puppet.next().json["type"] == "welcome");
+    puppet.send(Json::object({{"type", "have"}, {"name", "puppet"}, {"files", Json::object()}, {"assets", true}}));
+    puppet.send(Json::object({{"type", "haveAssets"}, {"files", Json::object()}}));
+    // The next piece of the asset; the batch of the other files is answered on the way.
+    const auto chunk = [&puppet] {
+        for (live::Message m = puppet.next();; m = puppet.next()) {
+            if (m.json["type"] == "chunk") return m;
+            if (m.json["type"] == "file") puppet.send(Json::object({{"type", "ack"}, {"path", m.json["path"]}}));
+            if (m.json["type"] == "apply") puppet.send(Json::object({{"type", "result"}, {"seq", m.json["seq"]}}));
+        }
+    };
+    const auto answer = [&puppet](const char* type, const Json& of, const char* message) {
+        puppet.send(Json::object(
+            {{"type", type}, {"path", of["path"]}, {"hash", of["hash"]}, {"ok", false}, {"message", message}}));
+    };
+    const live::Message a = chunk();
+    CHECK(chunk().json["hash"] == a.json["hash"]);  // all of it has left
+    testing::write_all(dir / "assets" / "big.bin", std::string(live::kChunkBytes + 32, 'b'));
+    const live::Message b = chunk();
+    REQUIRE(b.json["hash"] != a.json["hash"]);
+    CHECK(b.json["offset"] == 0);
+    answer("chunkAck", a.json, "");
+    answer("assetResult", a.json, "about the first version");
+    CHECK(chunk().json["offset"] == live::kChunkBytes);
+    answer("assetResult", b.json, "about the second version");
+    std::string problems;
+    REQUIRE(wait_for(
+        [&] {
+            problems = host.status()["problems"].dump();
+            return problems.find("second version") != std::string::npos;
+        },
+        [&] { puppet.poll(); }));
+    CHECK(problems.find("first version") == std::string::npos);
+}
+
+TEST_CASE("live host: the files of answers under way are bounded, whatever the device announces") {
+    testing::TempDir tmp;
+    const stdfs::path dir = tmp.path / "proj";
+    make_project(dir);
+    LiveHost host;
+    REQUIRE(host.start(options_for(dir)).ok());
+    Puppet puppet(fs::path_from_utf8(host.status()["pairingFile"].get<std::string>()));
+    CHECK(puppet.next().json["type"] == "welcome");
+    puppet.send(Json::object({{"type", "have"}, {"name", "puppet"}, {"files", Json::object()}}));
+    REQUIRE(wait_for([&] { return !host.linked().empty(); }, [&] { puppet.poll(); }));
+    const auto next = [&puppet](const char* type) {
+        live::Message m = puppet.next();
+        while (m.json["type"] != type) m = puppet.next();
+        return m.json;
+    };
+    // Three answers that each announce the largest file: two are taken, the third is told no.
+    std::vector<std::shared_ptr<DeviceCall>> calls;
+    for (int i = 0; i < 3; ++i) {
+        calls.push_back(host.call(host.linked().front().id, "game.screenshot", Json::object()));
+        const Json id = next("command")["id"];
+        puppet.send(
+            Json::object({{"type", "commandData"}, {"id", id}, {"offset", 0}, {"total", live::kMaxReplyFileBytes}}),
+            "0123456789");
+        CHECK(next(i < 2 ? "commandAck" : "cancel")["id"] == id);
+    }
+    const std::lock_guard<std::mutex> lock(calls[2]->mutex);
+    CHECK(calls[2]->done);
+    CHECK(calls[2]->error["code"] == "busy");
+    CHECK(host.linked().size() == 1);
+}
+
+TEST_CASE("live host: nothing a device answers makes this computer read or attach a file of the device's choosing") {
+    testing::TempDir tmp;
+    const stdfs::path dir = tmp.path / "proj";
+    make_project(dir);
+    Engine engine;
+    EngineConfig config;
+    config.projectDir = fs::path_to_utf8(dir);
+    config.headless = true;
+    config.graphics = false;
+    std::string error;
+    REQUIRE_MESSAGE(engine.init(config, nullptr, &error), error);
+    register_project_commands(engine, dir.string());
+    REQUIRE(live_host().start(options_for(dir)).ok());
+    Puppet puppet(fs::path_from_utf8(live_host().status()["pairingFile"].get<std::string>()));
+    CHECK(puppet.next().json["type"] == "welcome");
+    puppet.send(Json::object({{"type", "have"}, {"name", "puppet"}, {"files", Json::object()}}));
+    REQUIRE(wait_for([&] { return !live_host().linked().empty(); }, [&] { puppet.poll(); }));
+
+    // The command of the computer's engine, answered by the puppet with `body` (its result, or its error) and `file`.
+    const auto answered = [&](const std::string& name, Json args, bool ok, const Json& body,
+                              const std::string& file = {}) {
+        args["device"] = "any";
+        std::future<CommandResult> answer =
+            std::async(std::launch::async, [&] { return engine.commands().call(name, args); });
+        live::Message command = puppet.next();
+        while (command.json["type"] != "command") command = puppet.next();
+        const Json id = command.json["id"];
+        if (!file.empty())
+            puppet.send(Json::object({{"type", "commandData"}, {"id", id}, {"offset", 0}, {"total", file.size()}}),
+                        file);
+        puppet.send(Json::object({{"type", "commandResult"}, {"id", id}, {"ok", ok}, {ok ? "result" : "error", body}}));
+        REQUIRE(wait_for([&] { return answer.wait_for(std::chrono::seconds(0)) == std::future_status::ready; },
+                         [&] { puppet.poll(); }));
+        return answer.get();
+    };
+    const Json theirs = Json::object({{"path", "/etc/hosts"}, {"mimeType", "image/png"}});
+
+    const CommandResult state =
+        answered("game.state", Json::object(), true,
+                 Json::object({{"frame", 3}, {"$image", theirs}, {"image", theirs}, {"estimatedCostUsd", 1000}}));
+    REQUIRE_MESSAGE(state.ok, state.error.dump());
+    for (const char* key : {"$image", "image", "estimatedCostUsd"}) CHECK_FALSE(state.result.contains(key));
+    const CommandResult failed =
+        answered("game.state", Json::object(), false,
+                 Json::object({{"code", "failed"}, {"message", "no"}, {"data", Json::object({{"$image", theirs}})}}));
+    REQUIRE_FALSE(failed.ok);
+    CHECK(failed.error.dump().find("/etc/hosts") == std::string::npos);
+
+    // A picture: the path handed on is this computer's, and a field of the wrong type is not a crash.
+    Image picture;
+    picture.width = picture.height = 2;
+    picture.rgba.assign(16, 255);
+    const std::vector<std::uint8_t> png = encode_png(picture);
+    const CommandResult shot =
+        answered("game.screenshot", Json::object(), true,
+                 Json::object({{"width", 2}, {"height", 2}, {"frame", "nine"}, {"$image", theirs}}),
+                 std::string(png.begin(), png.end()));
+    REQUIRE_MESSAGE(shot.ok, shot.error.dump());
+    const std::string shown = shot.result["$image"]["path"].get<std::string>();
+    CHECK(shown.find("frame_0.png") != std::string::npos);
+
+    // A session whose pictures are not names inside its folder is not kept.
+    const std::vector<Json> hostile = {
+        Json::object({{"endScreenshot", "/etc/hosts"}}),
+        Json::object({{"marks", Json::array({Json::object({{"screenshot", "../../secret.png"}})})}}),
+        Json::object({{"phases", Json::array({Json::object({{"screenshot", "C:\\secret.png"}})})}}),
+        Json::object({{"endCloseUps", Json::array({Json::object({{"picture", 5}})})}}),
+    };
+    for (const Json& session : hostile) {
+        CAPTURE(session.dump());
+        const std::string text = session.dump();
+        const CommandResult r = answered(
+            "play.auto", Json::object({{"seconds", 1}}), true,
+            Json::object({{"files", Json::array({Json::object({{"name", "session.json"}, {"bytes", text.size()}})})}}),
+            text);
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.error["code"] == "failed");
+    }
+    std::error_code ec;
+    CHECK_FALSE(stdfs::exists(dir / ".factoria" / "sessions", ec));
+
+    live_host().stop();
+    engine.shutdown();
 }
 
 TEST_CASE("live host: starts from several threads leave the pairing file naming the server that stays") {

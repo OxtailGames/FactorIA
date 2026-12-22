@@ -58,6 +58,7 @@ struct DeviceCall {
     bool ok = false;
     Json result, error;              // error: {code, message, hint, data?}, as of a local command
     std::vector<std::uint8_t> file;  // what came with the result (a picture)
+    std::uint64_t announced = 0;     // the size the device said the file has; the server's thread's own
 };
 
 class LiveHost {

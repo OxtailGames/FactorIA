@@ -24,6 +24,11 @@ FileKind file_kind(std::string_view path);
 // Whether files of this kind travel as text of the game (held in memory by both sides). Assets travel too, but are
 // compared by hash and read from disk when they are sent.
 bool is_sent(FileKind kind);
+// A script or data file under tools/ or tests/: never part of the running game, and carried only when
+// scripts/autoplay.js imports it (play.auto on a device needs the bot whole).
+bool is_bot_support(std::string_view path);
+// file_kind, but a bot support file is the Script or Data it is: how one that did arrive is treated.
+FileKind carried_kind(std::string_view path);
 
 // What a live export adds to the app: {"format": "factoria.live-assets/1", "files": {path: SHA-256 of the SOURCE file}}
 // for every asset (and assets.json) of the project it was made from, so the device says what it has without reading it.

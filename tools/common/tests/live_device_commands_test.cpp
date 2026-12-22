@@ -279,6 +279,33 @@ TEST_CASE("live device commands: a game that runs no frames, and no server at al
     CHECK(once.error["hint"].get<std::string>().find("factoria session") != std::string::npos);
 }
 
+TEST_CASE("live device commands: an exported game, without the bot, is sent it and what it imports") {
+    testing::TempDir tmp;
+    const stdfs::path dir = make_game(tmp);
+    testing::write_all(dir / "scripts" / "autoplay.js",
+                       "import { game } from 'factoria';\nimport { steps } from '../tests/steps.js';\n"
+                       "game.autoplay((bot) => steps(bot));\n");
+    testing::write_all(dir / "tests" / "steps.js",
+                       "export function steps(bot) { return bot.time >= 0.2 ? { end: 'won', score: 9 } : []; }\n");
+    // The device's game is what an export holds: no bot, no tests/.
+    const stdfs::path app = tmp.path / "app";
+    for (const char* file : {"factoria.json", "scenes/main.scene.json"})
+        testing::write_all(app / file, testing::read_all(dir / file));
+    Computer computer(dir);
+    Device device(app, pairing_file());
+    link(device);
+    REQUIRE(wait_for([&] { return fs::exists("scripts/autoplay.js") && fs::exists("tests/steps.js"); },
+                     [&] { device.tick(); }));
+    CHECK_FALSE(stdfs::exists(app / "scripts" / "autoplay.js"));
+
+    const CommandResult r =
+        ask(computer, device, "play.auto", Json::object({{"seconds", 5}, {"bot", "hook"}, {"screenshots", false}}));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["bot"] == "hook");
+    CHECK(r.result["ended"] == "won");
+    CHECK(r.result["score"] == 9.0);
+}
+
 TEST_CASE("live device commands: play.auto plays the game on the device and the computer keeps the session") {
     testing::TempDir tmp;
     const stdfs::path dir = make_game(tmp);
@@ -319,7 +346,10 @@ TEST_CASE("live device commands: play.auto plays the game on the device and the 
         // The bot gave the input back, and the computer's own game did not run.
         CHECK_FALSE(device.engine.input().action_down("jump"));
         const CommandResult report = computer.call("play.report", Json::object({{"session", r.result["session"]}}));
-        CHECK_MESSAGE(report.ok, report.error.dump());
+        REQUIRE_MESSAGE(report.ok, report.error.dump());
+        CHECK(report.result["replayHow"].get<std::string>().find("device") != std::string::npos);
+        CHECK(kept["auto"]["device"] == true);
+        CHECK_FALSE(kept["auto"].contains("replay"));
     }
     CHECK(computer.engine.frame_index() == 0);
 

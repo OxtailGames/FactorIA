@@ -28,9 +28,12 @@
 #include "fa/live/pairing.h"
 #include "fa/live/protocol.h"
 #include "fa/platform/websocket_codec.h"
+#include "fa/script/module_path.h"
 #include "fa/tooling/live_diff.h"
 #include "fa/tooling/net.h"
+#include "fa/tooling/project_trust.h"
 #include "fa/tooling/shaders.h"
+#include "util.h"
 
 namespace fa {
 namespace {
@@ -53,7 +56,9 @@ constexpr std::size_t kLineBytes = 2000;
 constexpr std::size_t kKeptErrors = 20;
 constexpr std::size_t kKeptProblems = 20;
 constexpr std::uint64_t kBatchAssetBytes = 32u << 20;  // small assets read into memory for one batch
+constexpr std::size_t kMaxBotFiles = 256;              // scripts/autoplay.js and what it imports
 constexpr int kChunkWindow = 2;                        // pieces of a large asset sent and not yet acknowledged
+constexpr std::uint64_t kMaxHeldReplyBytes = 2 * live::kMaxReplyFileBytes;  // answers' files under way, all devices
 constexpr std::size_t kListedNotSent = 100;
 const char* const kOldDevice = "the app on the device is older than this link: run on the device again";
 const char* const kTooLarge = "larger than the link carries (128 MB): run on the device again";
@@ -137,7 +142,6 @@ struct Big {
     std::string path, hash;
     std::uint64_t total = 0, sent = 0;
     int unacked = 0;
-    std::unique_ptr<fs::ReadStream> in;
 };
 
 // The compiled twin of one material for one dialect.
@@ -345,17 +349,67 @@ struct LiveHost::Impl {
         }
     }
 
+    // scripts/autoplay.js and what it imports. The export leaves the bot out, and may leave out what it uses, and a
+    // play.auto on a device needs all of it.
+    std::vector<std::string> bot_files() const {
+        const auto exists = [this](const std::string& p) {
+            std::error_code ec;
+            return live::valid_path(p) && stdfs::is_regular_file(fs::os_path(dir / fs::path_from_utf8(p)), ec);
+        };
+        std::vector<std::string> out;
+        const auto add = [&out](const std::string& p) {
+            if (out.size() < kMaxBotFiles && std::find(out.begin(), out.end(), p) == out.end()) out.push_back(p);
+        };
+        if (exists("scripts/autoplay.js")) add("scripts/autoplay.js");
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            const std::string from = out[i];  // a copy: add() moves the strings
+            if (!ends_with(from, ".js") && !ends_with(from, ".mjs")) continue;
+            const stdfs::path file = dir / fs::path_from_utf8(from);
+            std::error_code ec;
+            if (stdfs::file_size(fs::os_path(file), ec) > live::kMaxFileBytes || ec) continue;
+            const std::optional<std::string> source = tooling_detail::read_file(file);
+            if (!source) continue;
+            for (const std::string& spec : scan_imports(*source).specifiers) {
+                const Result<std::string> named = resolve_module_path(from, spec, exists);
+                if (!named) continue;
+                const std::string target = module_file_of(*named);
+                if (target.find('*') == std::string::npos) {
+                    if (exists(target)) add(target);
+                    continue;
+                }
+                const std::size_t slash = target.rfind('/');
+                const std::string folder = slash == std::string::npos ? "" : target.substr(0, slash + 1);
+                std::vector<std::string> matches;
+                stdfs::directory_iterator it(fs::os_path(dir / fs::path_from_utf8(folder)), ec), end;
+                for (; !ec && it != end; it.increment(ec)) {
+                    const std::string match = folder + fs::path_to_utf8(it->path().filename());
+                    if (glob_match(target, match) && exists(match)) matches.push_back(match);
+                }
+                std::sort(matches.begin(), matches.end());
+                for (const std::string& match : matches) add(match);
+            }
+        }
+        return out;
+    }
+
     void scan(bool first) {
         std::string feedback = "ENGINE_FEEDBACK.json";
         std::set<std::string> present;
         std::error_code ec;
         std::size_t carried = 0, assetCount = 0;
         const auto now = stdfs::file_time_type::clock::now();
-        for (const std::string& listed : export_detail::list_game_files(dir, feedback)) {
+        std::vector<std::string> listed;  // UTF-8
+        for (const std::string& native : export_detail::list_game_files(dir, feedback))
+            listed.push_back(fs::path_to_utf8(stdfs::path(native)));
+        const std::vector<std::string> bot = bot_files();
+        const std::set<std::string> known(listed.begin(), listed.end());
+        for (const std::string& path : bot)
+            if (!known.count(path)) listed.push_back(path);
+        for (const std::string& path : listed) {
             if (stopping) return;
-            const stdfs::path relative(listed);
-            const std::string path = fs::path_to_utf8(relative);
-            const live::FileKind kind = live::file_kind(path);
+            const stdfs::path relative = fs::path_from_utf8(path);
+            const bool ofBot = std::find(bot.begin(), bot.end(), path) != bot.end();
+            const live::FileKind kind = ofBot ? live::carried_kind(path) : live::file_kind(path);
             if (kind == live::FileKind::Ignored) continue;
             if (live::is_sent(kind) && ++carried > live::kMaxFiles) {
                 problem("more than 10000 scripts and data files: the rest are not sent");
@@ -577,11 +631,12 @@ struct LiveHost::Impl {
     void pump_big(Connection& c) {
         while (!c.dead && c.big && c.big->sent < c.big->total && c.big->unacked < kChunkWindow) {
             Big& big = *c.big;
+            // Open only while a piece is read: on Windows an open file makes a save by rename fail. A file that changes
+            // between two pieces no longer matches its hash at the device.
             std::string piece(
                 static_cast<std::size_t>(std::min<std::uint64_t>(live::kChunkBytes, big.total - big.sent)), '\0');
-            big.in->read(piece.data(), static_cast<std::streamsize>(piece.size()));
-            if (static_cast<std::size_t>(big.in->gcount()) != piece.size()) {
-                c.big.reset();  // shorter than it was: the watcher finds the new version
+            if (!read_piece(big, piece)) {
+                c.big.reset();  // gone or shorter than it was: the watcher finds the new version
                 return;
             }
             const Json head = Json::object({{"type", "chunk"},
@@ -595,14 +650,19 @@ struct LiveHost::Impl {
         }
     }
 
+    bool read_piece(const Big& big, std::string& piece) const {
+        fs::ReadStream in(fs::os_path(dir / fs::path_from_utf8(big.path)), std::ios_base::binary);
+        if (!in || !in.seekg(static_cast<std::streamoff>(big.sent))) return false;
+        in.read(piece.data(), static_cast<std::streamsize>(piece.size()));
+        return static_cast<std::size_t>(in.gcount()) == piece.size();
+    }
+
     // The large assets travel on their own, one at a time, so that scripts and scenes do not wait behind them.
     void start_big(Connection& c, const std::string& path, const FileEntry& e) {
         Big big;
         big.path = path;
         big.hash = e.hash;
         big.total = e.size;
-        big.in = std::make_unique<fs::ReadStream>(fs::os_path(dir / fs::path_from_utf8(path)), std::ios_base::binary);
-        if (!*big.in) return;
         c.big = std::move(big);
         pump_big(c);
     }
@@ -826,12 +886,15 @@ struct LiveHost::Impl {
             }
             c.calls.clear();
         } else if (type == "chunkAck") {
-            if (!c.big || c.big->path != live::string_field(m.json, "path")) return;
+            // The hash says which version is meant: an answer about the one before may still be on its way.
+            if (!c.big || c.big->path != live::string_field(m.json, "path") ||
+                c.big->hash != live::string_field(m.json, "hash"))
+                return;
             c.big->unacked = std::max(0, c.big->unacked - 1);
             pump_big(c);
         } else if (type == "assetResult") {
             const std::string path = live::string_field(m.json, "path");
-            if (!c.big || c.big->path != path) return;
+            if (!c.big || c.big->path != path || c.big->hash != live::string_field(m.json, "hash")) return;
             const auto ok = m.json.find("ok");
             if (ok != m.json.end() && ok->is_boolean() && ok->get<bool>()) {
                 c.assets[path] = c.big->hash;
@@ -879,10 +942,12 @@ struct LiveHost::Impl {
                     else
                         ++e;
                 if (const auto no = kept.find(item.path); no != kept.end()) {
-                    if (item.asset)
+                    if (item.asset) {
                         refused_by(c, item.path, item.version, no->second);
-                    else
+                    } else {
                         c.rejected[item.path] = {item.hash, generation};
+                        problem(c.name + ": " + item.path + " was not taken: " + clean(no->second), item.path);
+                    }
                     continue;
                 }
                 if (item.asset) {
@@ -1123,6 +1188,16 @@ struct LiveHost::Impl {
                     c.dead = true;  // not a picture any more: the link is not to be trusted with the next piece
                     return;
                 }
+            }
+            if (call.file.empty() && !expect_file(call, total->get<std::uint64_t>())) {
+                fail(call, "busy", "The devices are already sending as many pictures as this computer holds at once.",
+                     "Ask for fewer pictures at a time: run the command again when the others have answered.");
+                send(c, Json::object({{"type", "cancel"}, {"id", it->first}}));
+                c.calls.erase(it);
+                return;
+            }
+            {
+                const std::lock_guard<std::mutex> lock(call.mutex);
                 call.file.insert(call.file.end(), m.body.begin(), m.body.end());
             }
             send(c, Json::object({{"type", "commandAck"}, {"id", it->first}}));
@@ -1139,6 +1214,18 @@ struct LiveHost::Impl {
         else
             finish(call, false, {}, std::move(body));
         c.calls.erase(it);
+    }
+
+    // Whether `bytes` more of answers' files fit beside the ones announced and not finished: a device may have kMaxCalls
+    // answers of kMaxReplyFileBytes under way, and several devices may be linked.
+    bool expect_file(DeviceCall& call, std::uint64_t bytes) {
+        std::uint64_t held = 0;
+        for (const auto& c : connections)
+            for (const auto& [id, other] : c->calls)
+                if (other.get() != &call) held += other->announced;
+        if (held + bytes > kMaxHeldReplyBytes) return false;
+        call.announced = bytes;
+        return true;
     }
 
     Connection* linked_to(int id) {
