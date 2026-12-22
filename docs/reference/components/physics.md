@@ -200,3 +200,37 @@ Simple 3D physics body for arcade games (spheres, oriented boxes, capsules and c
 | `angularDamping` | float | `0.0` | Rotation drag of a dynamic body: angularVelocity is divided by (1 + dt * angularDamping) every step, so 0 = a spinning body keeps spinning in the air, larger values slow it down faster. Range 0.0..1000.0. |
 | `lockRotation` | bool | `false` | true = collisions and friction never turn this body (a dynamic box, or a sphere with rollWithMotion = false): it stays upright and slides, as boxes did before rotation dynamics. Use it for characters and upright crates. angularVelocity and Transform.rotation written by gameplay still turn it. A rollWithMotion sphere is never turned by contacts either way. |
 
+## SoftBody2D
+
+Not released yet (on main after 0.74.0).
+
+A soft 2D body: a closed outline of points that falls, squashes, pushes rigid bodies and is pushed by them, rests on colliders and tilemaps and collides with other soft bodies (jelly, slime, a balloon, a tyre). It is simulated in the 2D physics step; do not add a RigidBody2D or a Collider2D to the same entity. The Transform follows the centre of the points and the outline's rotation. See docs/SOFT_BODIES_2D.md.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `true` | false = not simulated, not found by queries, no contacts; the component and its shape stay. |
+| `preset` | enum: jelly \| slime \| balloon \| tyre | `"jelly"` | The material: jelly (wobbles and springs back), slime (soft, sticky, keeps dents), balloon (round, bouncy, holds its area) or tyre (firm, keeps its shape, grippy). A material field written with 0 or more wins over the preset's value. |
+| `shape` | enum: circle \| box \| capsule \| polygon | `"circle"` | The outline: circle (radius), box (size), capsule (size, vertical) or polygon (points). |
+| `radius` | float | `32.0` | circle: radius in world units. |
+| `size` | vec2 | `[64.0,64.0]` | box/capsule: [width, height] in world units (capsule is vertical). |
+| `pointCount` | int | `24` | circle/box/capsule: how many points the outline has. More points bend more finely and cost more. Range 8..64. |
+| `points` | arrayF32 | `[]` | polygon: [x0, y0, x1, y1, ...] in the entity's local space, in order around the outline, 3 to 64 points. The outline is centred on the entity: only its shape matters. Put points along long sides. |
+| `stiffness` | float | `-1.0` | How strongly the outline keeps the length of its sides, 0..1. Below 0 = the preset's value. Range -1.0..1.0. |
+| `shapeStiffness` | float | `-1.0` | How strongly the body pulls back to its shape, 0..1; 0 = only sides and area hold it. Below 0 = the preset's value. Range -1.0..1.0. |
+| `pressure` | float | `-1.0` | How strongly the body keeps its area, 0..1; 0 = it can be flattened freely. Below 0 = the preset's value. Range -1.0..1.0. |
+| `inflation` | float | `-1.0` | The area the pressure holds, as a multiple of the outline's area: above 1 = blown up like a balloon, 0.25..3. Below 0 = the preset's value. Range -1.0..3.0. |
+| `damping` | float | `-1.0` | How fast the wobble dies out, per second; it does not slow the body as a whole. Below 0 = the preset's value. Range -1.0..30.0. |
+| `plasticity` | float | `-1.0` | How much of a deep deformation stays as a dent, 0..1; 0 = it springs back. Below 0 = the preset's value. Range -1.0..1.0. |
+| `dentLimit` | float | `0.35` | The furthest a dent moves a point from the authored outline, as a share of the body's mean radius. Range 0.0..1.0. |
+| `friction` | float | `-1.0` | Surface friction; 0 = ice, 1 = grippy. Below 0 = the preset's value. Range -1.0..10.0. |
+| `bounciness` | float | `-1.0` | Bounce of a hit, as Collider2D.restitution: 0 = none, 1 = all. Below 0 = the preset's value. Range -1.0..1.0. |
+| `density` | float | `1.0` | Mass per area, as Collider2D.density; mass = density * outline area. A dynamic rigid body and this one trade momentum by their masses: raise it to carry or stop heavy things. Range 0.01..10000.0. |
+| `gravityScale` | float | `1.0` | Multiplier on world gravity. 0 = floats, negative = falls upwards. Range -100.0..100.0. |
+| `linearDamping` | float | `0.0` | Air resistance for movement; 0 = none, higher slows faster. Range 0.0..1000.0. |
+| `fixedRotation` | bool | `false` | true = the body keeps the Transform's rotation: it deforms but does not roll (a player character). |
+| `allowSleep` | bool | `true` | true = a body at rest stops being simulated until something touches it, moves it or takes its support. |
+| `layer` | int | `0` | Collision category of this body, 0..31 (as Collider2D.layer). Range 0..31. |
+| `mask` | int | `-1` | Bitmask of layers this body collides with. -1 = all layers (bit i = layer i). |
+| `velocity` | vec2 | `[0.0,0.0]` | Velocity of the centre [x, y] in world units per second. Read/write: a write changes the speed of every point before the next physics step and keeps the wobble. |
+| `dents` | arrayF32 | `[]` | Written by the simulation when plasticity bends the outline: [dx0, dy0, ...] per point, empty without dents. Their mean is taken out (dents never move the body). Saved with the scene; write [] to repair the body. |
+

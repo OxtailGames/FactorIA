@@ -8124,7 +8124,7 @@ declare module "factoria" {
      */
     flashAmount: number;
     /**
-     * Colour of the hit flash (its alpha is ignored; values above 1 give a bright HDR flash).
+     * Colour of the hit flash (its alpha is ignored).
      * @since 0.60.0
      */
     get flashColor(): Color;
@@ -10441,7 +10441,7 @@ declare module "factoria" {
      */
     clear: "sky" | "color";
     /**
-     * The colour of the empty space with clear color (alpha is ignored; values above 1 are allowed, an HDR colour). Default black.
+     * The colour of the empty space with clear color (alpha is ignored). Default black.
      * @since 0.33.0
      */
     get clearColor(): Color;
@@ -11296,6 +11296,143 @@ declare module "factoria" {
      * @since 0.2.0
      */
     readonly translation: number;
+  }
+  /**
+   * A soft 2D body: a closed outline of points that falls, squashes, pushes rigid bodies and is pushed by them, rests on colliders and tilemaps and collides with other soft bodies (jelly, slime, a balloon, a tyre). It is simulated in the 2D physics step; do not add a RigidBody2D or a Collider2D to the same entity. The Transform follows the centre of the points and the outline's rotation. See docs/SOFT_BODIES_2D.md.
+   * 
+   * Category: Physics
+   * @since unreleased
+   */
+  export interface SoftBody2DComponent {
+    /**
+     * false = not simulated, not found by queries, no contacts; the component and its shape stay.
+     * @since unreleased
+     */
+    enabled: boolean;
+    /**
+     * The material: jelly (wobbles and springs back), slime (soft, sticky, keeps dents), balloon (round, bouncy, holds its area) or tyre (firm, keeps its shape, grippy). A material field written with 0 or more wins over the preset's value.
+     * @since unreleased
+     */
+    preset: "jelly" | "slime" | "balloon" | "tyre";
+    /**
+     * The outline: circle (radius), box (size), capsule (size, vertical) or polygon (points).
+     * @since unreleased
+     */
+    shape: "circle" | "box" | "capsule" | "polygon";
+    /**
+     * circle: radius in world units.
+     * @since unreleased
+     */
+    radius: number;
+    /**
+     * box/capsule: [width, height] in world units (capsule is vertical).
+     * @since unreleased
+     */
+    get size(): Vec2;
+    set size(value: Vec2Like);
+    /**
+     * circle/box/capsule: how many points the outline has. More points bend more finely and cost more.
+     * @since unreleased
+     */
+    pointCount: number;
+    /**
+     * polygon: [x0, y0, x1, y1, ...] in the entity's local space, in order around the outline, 3 to 64 points. The outline is centred on the entity: only its shape matters. Put points along long sides. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * @since unreleased
+     */
+    get points(): Float32Array;
+    set points(value: Float32Array | readonly number[]);
+    /**
+     * How strongly the outline keeps the length of its sides, 0..1. Below 0 = the preset's value.
+     * @since unreleased
+     */
+    stiffness: number;
+    /**
+     * How strongly the body pulls back to its shape, 0..1; 0 = only sides and area hold it. Below 0 = the preset's value.
+     * @since unreleased
+     */
+    shapeStiffness: number;
+    /**
+     * How strongly the body keeps its area, 0..1; 0 = it can be flattened freely. Below 0 = the preset's value.
+     * @since unreleased
+     */
+    pressure: number;
+    /**
+     * The area the pressure holds, as a multiple of the outline's area: above 1 = blown up like a balloon, 0.25..3. Below 0 = the preset's value.
+     * @since unreleased
+     */
+    inflation: number;
+    /**
+     * How fast the wobble dies out, per second; it does not slow the body as a whole. Below 0 = the preset's value.
+     * @since unreleased
+     */
+    damping: number;
+    /**
+     * How much of a deep deformation stays as a dent, 0..1; 0 = it springs back. Below 0 = the preset's value.
+     * @since unreleased
+     */
+    plasticity: number;
+    /**
+     * The furthest a dent moves a point from the authored outline, as a share of the body's mean radius.
+     * @since unreleased
+     */
+    dentLimit: number;
+    /**
+     * Surface friction; 0 = ice, 1 = grippy. Below 0 = the preset's value.
+     * @since unreleased
+     */
+    friction: number;
+    /**
+     * Bounce of a hit, as Collider2D.restitution: 0 = none, 1 = all. Below 0 = the preset's value.
+     * @since unreleased
+     */
+    bounciness: number;
+    /**
+     * Mass per area, as Collider2D.density; mass = density * outline area. A dynamic rigid body and this one trade momentum by their masses: raise it to carry or stop heavy things.
+     * @since unreleased
+     */
+    density: number;
+    /**
+     * Multiplier on world gravity. 0 = floats, negative = falls upwards.
+     * @since unreleased
+     */
+    gravityScale: number;
+    /**
+     * Air resistance for movement; 0 = none, higher slows faster.
+     * @since unreleased
+     */
+    linearDamping: number;
+    /**
+     * true = the body keeps the Transform's rotation: it deforms but does not roll (a player character).
+     * @since unreleased
+     */
+    fixedRotation: boolean;
+    /**
+     * true = a body at rest stops being simulated until something touches it, moves it or takes its support.
+     * @since unreleased
+     */
+    allowSleep: boolean;
+    /**
+     * Collision category of this body, 0..31 (as Collider2D.layer).
+     * @since unreleased
+     */
+    layer: number;
+    /**
+     * Bitmask of layers this body collides with. -1 = all layers (bit i = layer i).
+     * @since unreleased
+     */
+    mask: number;
+    /**
+     * Velocity of the centre [x, y] in world units per second. Read/write: a write changes the speed of every point before the next physics step and keeps the wobble.
+     * @since unreleased
+     */
+    get velocity(): Vec2;
+    set velocity(value: Vec2Like);
+    /**
+     * Written by the simulation when plasticity bends the outline: [dx0, dy0, ...] per point, empty without dents. Their mean is taken out (dents never move the body). Saved with the scene; write [] to repair the body. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * @since unreleased
+     */
+    get dents(): Float32Array;
+    set dents(value: Float32Array | readonly number[]);
   }
   /**
    * Simple 3D physics body for arcade games (spheres, oriented boxes, capsules and convex hulls; a triangle-mesh collider is for static level geometry only). Pair it with a Collider3D; add a Joint3D to hinge it to the world or to another body. A capsule body with lockRotation is a simple physics character (for a controller that slides, climbs steps and checks slopes use CharacterController3D instead). Gravity comes from scene settings (gravity3D). Fast bodies are swept against every solid collider (continuous collision, automatic). A dynamic BOX is a rigid body: collisions and friction apply torque at the contact points (inertia from its size and mass), so it tips over a ledge, tumbles and settles on a face; set lockRotation for a character or an upright crate. A sphere is an arcade rolling ball by default (rollWithMotion = true: spun to match its motion, contacts never turn it); with rollWithMotion = false it is a rigid body too: friction at the contact point spins it, so it rolls down slopes and a glancing hit spins it. A tumbling box precesses like a real one. A dynamic body whose fastest point stays under 5 cm/s for half a second falls asleep together with the bodies it touches (no cost, no events); in a pile of 64 or more bodies up to one in 64 may still creep, slower than 0.3 m/s, and the pile sleeps anyway. It wakes when touched by something moving, when gameplay writes its position, rotation or velocity, applies a force, places a static or kinematic body on it, or when what it rests on goes away. A slow rotating body pressed against another dynamic body loses speed (1/s below 0.5 m/s), so a capsule rolling on a pile comes to rest; a body alone on the ground keeps its motion.
@@ -17252,6 +17389,7 @@ declare module "factoria" {
     RigidBody2D: RigidBody2DComponent;
     Collider2D: Collider2DComponent;
     Joint2D: Joint2DComponent;
+    SoftBody2D: SoftBody2DComponent;
     RigidBody3D: RigidBody3DComponent;
     Collider3D: Collider3DComponent;
     Heightfield3D: Heightfield3DComponent;
@@ -17355,6 +17493,7 @@ declare module "factoria" {
     RigidBody2D: { type?: "static" | "dynamic" | "kinematic"; gravityScale?: number; linearDamping?: number; angularDamping?: number; fixedRotation?: boolean; bullet?: boolean; velocity?: Vec2Like; angularVelocity?: number };
     Collider2D: { shape?: "box" | "circle" | "capsule"; size?: Vec2Like; radius?: number; offset?: Vec2Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; density?: number; layer?: number; mask?: number; oneWay?: boolean };
     Joint2D: { type?: "revolute" | "distance" | "prismatic" | "weld"; connected?: EntityLike; anchor?: Vec2Like; connectedAnchor?: Vec2Like; axis?: Vec2Like; collideConnected?: boolean; length?: number; enableLimit?: boolean; lowerLimit?: number; upperLimit?: number; enableMotor?: boolean; motorSpeed?: number; maxMotorTorque?: number; enableSpring?: boolean; springHertz?: number; dampingRatio?: number };
+    SoftBody2D: { enabled?: boolean; preset?: "jelly" | "slime" | "balloon" | "tyre"; shape?: "circle" | "box" | "capsule" | "polygon"; radius?: number; size?: Vec2Like; pointCount?: number; points?: Float32Array; stiffness?: number; shapeStiffness?: number; pressure?: number; inflation?: number; damping?: number; plasticity?: number; dentLimit?: number; friction?: number; bounciness?: number; density?: number; gravityScale?: number; linearDamping?: number; fixedRotation?: boolean; allowSleep?: boolean; layer?: number; mask?: number; velocity?: Vec2Like; dents?: Float32Array };
     RigidBody3D: { type?: "static" | "dynamic" | "kinematic"; mass?: number; gravityScale?: number; linearDamping?: number; velocity?: Vec3Like; angularVelocity?: Vec3Like; rollWithMotion?: boolean; rollingFriction?: number; angularDamping?: number; lockRotation?: boolean };
     Collider3D: { shape?: "box" | "sphere" | "capsule" | "convex" | "mesh" | "heightfield"; size?: Vec3Like; radius?: number; height?: number; mesh?: string; offset?: Vec3Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; layer?: number; mask?: number; navObstacle?: boolean; navWalkable?: boolean };
     Heightfield3D: { rows?: number; columns?: number; cellSize?: Vec2Like; heightScale?: number; heightOffset?: number; heights?: Float32Array; holes?: Uint8Array };
