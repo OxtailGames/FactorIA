@@ -1399,6 +1399,18 @@ TEST_CASE("fbx: texture paths stay near the FBX, and one picture is written once
     CHECK(warned(out, "leads far from the FBX"));
     REQUIRE(out.details["missingTextures"].size() == 1);
     CHECK(out.details["missingTextures"][0] == "outside.png");
+
+    // "C:near.png" is relative to a drive's own folder on Windows: only the name counts, next to the FBX.
+    write_all(root / "files" / "models" / "near.png", red);
+    Fbx g;
+    const std::int64_t other = g.model("M");
+    triangle(g, other);
+    const std::int64_t tiles = g.add("Material", "floor", "");
+    g.link(tiles, other);
+    g.link(g.add("Texture", "t", "", {one("FileName", std::string("C:near.png"))}), tiles, "DiffuseColor");
+    const ImportOutput beside = convert(g.binary(), request);
+    REQUIRE(beside.files.size() == 2);
+    CHECK(beside.files[1].path == "assets/models/near.png");
 }
 
 TEST_CASE("fbx: animated cameras are named, and a mesh under an animated visibility keeps its switch") {

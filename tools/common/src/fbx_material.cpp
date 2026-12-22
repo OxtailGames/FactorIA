@@ -40,7 +40,8 @@ std::string clean(std::string text) {
     return text;
 }
 
-std::string last_part(const std::string& path) { return path.substr(path.find_last_of('/') + 1); }
+// The name alone: a drive goes too ("C:a.png" is relative to that drive's folder and would replace the FBX's).
+std::string last_part(const std::string& path) { return path.substr(path.find_last_of("/:") + 1); }
 
 bool is_absolute(const std::string& path) {
     return !path.empty() && (path.front() == '/' || (path.size() > 1 && path[1] == ':'));

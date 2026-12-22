@@ -615,8 +615,9 @@ Result<void> Importer::build_animations() {
     }
     for (std::size_t i = 0; i < models.size(); ++i)
         if (animated[i] && (lost[i] || !used[i]))
-            warn(std::format("The animated visibility of '{}' is not imported (only that of meshes without a skin is).",
-                             models[i].object->name));
+            warn(std::format(
+                "The animated visibility of '{}' is not imported (only that of meshes without a skin is){}.",
+                models[i].object->name, lost[i] ? ": the skinned mesh under it is always shown" : ""));
 
     std::set<std::string> names;
     std::map<std::string, int> nextName;
@@ -638,6 +639,7 @@ Result<void> Importer::build_animations() {
             std::vector<std::pair<const Model*, const std::vector<Layered>*>> chain;
             bool moves = false;
             std::vector<double> times{b.range.start};
+            std::set<const Curve*> read;  // a file may give one curve to every node of the chain
             for (const int at : child->second.models) {
                 const Model& above = models[std::size_t(at)];
                 const auto found = stack.animated.find({above.object->id, kVisibility});
@@ -645,7 +647,7 @@ Result<void> Importer::build_animations() {
                 if (found == stack.animated.end()) continue;
                 moves = true;
                 for (const Layered& l : found->second)
-                    if (l.curve[0])
+                    if (l.curve[0] && read.insert(l.curve[0]).second)
                         for (const Key& k : l.curve[0]->keys)
                             if (k.t > b.range.start && k.t <= b.range.stop) times.push_back(k.t);
             }
