@@ -72,6 +72,14 @@ inline std::uint64_t layout_of(const std::uint64_t cached, const Animator* a) {
     return cached ? cached : skin_layout_key(a);
 }
 
+// Whether `m` mirrors: its 3x3 has a negative determinant (an odd number of negative scales, its own or a parent's). What it
+// places has its triangles wound the other way round on screen.
+inline bool mirrors(const Mat4& m) {
+    const Vec3 x{m.at(0, 0), m.at(0, 1), m.at(0, 2)}, y{m.at(1, 0), m.at(1, 1), m.at(1, 2)},
+        z{m.at(2, 0), m.at(2, 1), m.at(2, 2)};
+    return dot(cross(x, y), z) < 0.0f;
+}
+
 // One MeshRenderer entity, gathered for this frame.
 struct MeshItem {
     MeshAsset* mesh = nullptr;
@@ -150,6 +158,8 @@ struct MeshItem {
     // data (the layer's share of the height). Not a mesh of the scene (renderStats.meshes does not count it); never in the G-buffer or the ray
     // tracing scene.
     bool shell = false;
+    // mirrors(model), set by build_batches. A batch holds one sign, so its draw can take the pipeline of the other winding.
+    bool mirrored = false;
     // M76: where the previous model matrix of this item is, in the rows fill_prev_models made (DrawContext::prevRows), for a camera that
     // asks for the velocity image; build_batches copies that row next to the item's instance.
     std::uint32_t prevIdx = 0;

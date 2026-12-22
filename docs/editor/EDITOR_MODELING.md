@@ -215,9 +215,10 @@ Undo steps. There is one brush: opening the window turns **Paint** off in the Mo
   or paint that side in the Model panel, which orbits.
 - **What hides the brush.** Another mesh or a `Terrain3D` in front of the model: the window says which one, and nothing is painted through it. Sprites, particles,
   voxels and UI are not considered. A drag that passes behind something goes straight on from the last point to the next.
-- **Scale.** The radius is in metres of the model, not of the world: on a scaled entity (or under a scaled parent) the brush covers as much more or less, and on an
-  uneven scale the ring is stretched with the model. A mirrored entity (a negative scale) is drawn showing the inside of its one-sided surfaces, and the brush paints
-  what is shown. A scale of zero has nothing to paint.
+- **Scale.** The radius is in metres of the model, not of the world: on a scaled entity (or under a scaled parent) the brush
+  covers as much more or less, and on an uneven scale the ring is stretched with the model. A mirrored entity (a negative
+  scale) is drawn and painted from outside like any other: the ring under the mouse is the mirror image of the one on the
+  plain model. A scale of zero has nothing to paint.
 - **What is shown.** `MeshRenderer.texture` and `material` draw instead of the model's textures, and `color` and `tint` multiply them: the window warns. An animated
   model is painted at its rest pose. The layers of every entity that shows the same `.glb` change together.
 - **Play.** The brush is off while the game runs; a stroke already let go is written after **Stop**.

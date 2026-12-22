@@ -310,6 +310,15 @@ sokol call:
 - **The Target helpers take the device** (`make_target(gpu.device(), desc)`, `destroy_target(gpu.device(), t)`,
   `Target::valid(device)`); there is no overload that asks a global device (P5a, P5d1).
 
+**Mirrored meshes.** A model matrix with a negative determinant (a scale of -1 on one axis, or such a parent) winds a mesh's
+triangles the other way round on screen. `build_batches` marks the sign of every item (`MeshItem::mirrored`) and never puts two
+signs in one batch; each mesh draw loop holds a `Gpu::MirroredDraw` (the item's sign, reversed again by a camera whose view
+mirrors) while it asks for its pipeline, and `find_or_make` then makes or finds the variant with a clockwise front face. So
+culling and `gl_FrontFacing` are right in every pass with no shader change (normals and the tangent's handedness already follow
+the determinant, `mesh_common.glsl`), and a scene without a mirror makes no extra pipeline. The engine's shadow program culls
+nothing, so only a material's own shadow program takes the variant there. Impostor cards and billboards are built in the
+world, not from the entity's matrix.
+
 Before (a sokol call site):
 
 ```cpp

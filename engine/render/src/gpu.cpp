@@ -594,6 +594,7 @@ gpu::Pipeline Gpu::find_or_make(PipelineKey key, const TargetFormat& format, con
         return {};
     }
     key.format = format;
+    if (mirrored_) key.bits |= PipelineKey::kMirrored;
     auto it = pipelines_.find(key);
     if (it != pipelines_.end()) {
         it->second.lastUsed = pipelineTick_;
@@ -603,6 +604,7 @@ gpu::Pipeline Gpu::find_or_make(PipelineKey key, const TargetFormat& format, con
     }
     const gpu::TargetFormat target = format;
     gpu::PipelineDesc desc = request;  // a copy only on a miss (the description is more than 1 KB)
+    if (mirrored_) desc.faceWinding = gpu::FaceWinding::Cw;
     desc.colors[0].pixelFormat = target.color;
     if (target.color1 != gpu::PixelFormat::None) {
         desc.colorCount = 2;
