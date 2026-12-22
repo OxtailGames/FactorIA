@@ -9,6 +9,8 @@
 #include "fa/core/det_math.h"
 #include "fa/core/utf8.h"
 #include "fa/scene/rich_text.h"
+#include "fa/scene/soft_body2d.h"
+#include "fa/scene/soft_body2d_draw.h"
 #include "fa/scene/tilemap.h"
 #include "fa/scene/ui_rect.h"
 
@@ -170,10 +172,10 @@ std::vector<VisualFootprint> visual_footprints(const World& W, Entity e, const V
         const std::vector<float> offsets =
             sprite_mesh_grid(*s, cols, rows) ? sprite_vertex_offsets(*s, cols, rows) : std::vector<float>();
         SkinMesh skinMesh;
-        const bool skinned = W.has<SpriteSkin>(e) &&
+        const bool skinned = (W.has<SpriteSkin>(e) || W.has<SoftBody2D>(e)) &&
                              build_skin_mesh(W, e, *s, SkinBox{x0, y0, x1, y1}, skinMesh, nullptr) &&
                              !skinMesh.position.empty();
-        if (skinned) {  // a skinned sprite: the rectangle around its bone-driven, sheared vertices
+        if (skinned) {  // a skinned or soft sprite: the rectangle around its moved, sheared vertices
             float lox = 1e30f, loy = 1e30f, hix = -1e30f, hiy = -1e30f;
             for (const Vec2& v : skinMesh.position) {
                 const Vec2 p = sprite_shear_point(v, s->skew);
@@ -223,7 +225,18 @@ std::vector<VisualFootprint> visual_footprints(const World& W, Entity e, const V
             rect_quad(std::min(x0, x0 + d.x), std::min(y0, y0 + d.y), std::max(x1, x1 + d.x), std::max(y1, y1 + d.y))));
     }
 
-    if (const Shape2D* s = W.get<Shape2D>(e); s && (includeScreenSpace || s->space == RenderSpace::World)) {
+    const SoftBody2D* soft = W.get<SoftBody2D>(e);
+    SoftBody2DPose softPose;
+    if (const Shape2D* s = W.get<Shape2D>(e);
+        s && soft && s->space == RenderSpace::World && soft_body2d_pose(W, e, *soft, 1.0f, softPose)) {
+        // A soft body's shape is its outline as it is now.
+        Vec2 lo = softPose.now.front(), hi = lo;
+        for (const Vec2& p : softPose.now) {
+            lo = {std::min(lo.x, p.x), std::min(lo.y, p.y)};
+            hi = {std::max(hi.x, p.x), std::max(hi.y, p.y)};
+        }
+        out.push_back(make("Shape2D", s->space, s->layer, s->anchor, s->safeArea, rect_quad(lo.x, lo.y, hi.x, hi.y)));
+    } else if (s && (includeScreenSpace || s->space == RenderSpace::World)) {
         const float bx0 = -s->pivot.x * s->size.x, by0 = -s->pivot.y * s->size.y;
         switch (s->shape) {
             case ShapeType::Rectangle: {  // a soft edge reaches softness / 2 beyond the box

@@ -104,12 +104,14 @@ struct SkinMesh {
     std::vector<std::array<std::uint32_t, 4>> quads;  // vertex indices of each cell, in the winding the renderer draws
 };
 
-// Builds the mesh of the SpriteSkin on `e` for `sprite` laid out in `box`. False with `*problem` set when it cannot (no SpriteSkin
-// leaves it empty; a sprite with neither a mesh grid nor `outline` says how to fix it). May return true and still set `*problem`
+// Builds the deformed mesh of `sprite` laid out in `box`: of the SpriteSkin on `e`, else of the SoftBody2D there (the
+// picture follows the body's outline; docs/SOFT_BODIES_2D.md, "Drawing"). `blend` is for a soft body only: 0..1 from the
+// step before the latest one to the latest (InterpState::blend). False for a soft body that is not deformed (draw the
+// sprite as always) and, for a skin, with `*problem` set when it cannot (no SpriteSkin leaves it empty; a sprite with neither a mesh grid nor `outline` says how to fix it). May return true and still set `*problem`
 // (an outline that could not be traced draws the full grid; bones that were not found are left out): log it once.
 // A skin that is not bound yet draws undeformed. `problem` may be null.
 bool build_skin_mesh(const World& w, Entity e, const Sprite& sprite, const SkinBox& box, SkinMesh& out,
-                     std::string* problem);
+                     std::string* problem, float blend = 1.0f);
 
 // One vertex's bones: up to 4, weights summing to 1.
 struct VertexWeights {

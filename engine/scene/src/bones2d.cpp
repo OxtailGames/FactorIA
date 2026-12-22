@@ -12,6 +12,8 @@
 #include "fa/core/strings.h"
 #include "fa/scene/bounds.h"
 #include "fa/scene/character_appearance.h"
+#include "fa/scene/soft_body2d.h"
+#include "fa/scene/soft_body2d_draw.h"
 
 namespace fa {
 
@@ -566,10 +568,65 @@ std::vector<VertexWeights> weights_of_vertices(const World& w, Entity e, const S
 
 }  // namespace
 
-bool build_skin_mesh(const World& w, Entity e, const Sprite& s, const SkinBox& box, SkinMesh& out,
-                     std::string* problem) {
+namespace {
+
+// Cells across the longer side of the mesh a soft body deforms, when the Sprite has no grid of its own.
+constexpr int kSoftBodyMeshDetail = 16;
+
+// The sprite of a soft body: a grid (the Sprite's own meshColumns x meshRows, else one cut to the picture's outline)
+// whose vertices follow the body's outline with fixed weights. The picture may be larger than the outline.
+bool build_soft_mesh(const World& w, Entity e, const Sprite& s, const SoftBody2D& body, const SkinBox& box, float blend,
+                     SkinMesh& out) {
+    SoftBody2DPose pose;
+    if (!soft_body2d_pose(w, e, body, blend, pose) || !pose.deformed) return false;
+    std::shared_ptr<const OutlineGrid> outline;
+    std::vector<float> offsets;
+    if (sprite_mesh_grid(s, out.columns, out.rows)) {
+        offsets = sprite_vertex_offsets(s, out.columns, out.rows);
+    } else {
+        skin_outline_dimensions(box, kSoftBodyMeshDetail, out.columns, out.rows);
+        outline = sprite_outline_grid(character_texture_source(w, s.texture), s.region, out.columns, out.rows,
+                                      w.import_limits());
+    }
+    const std::size_t stride = std::size_t(out.columns) + 1;
+    std::vector<std::int32_t> remap(stride * (std::size_t(out.rows) + 1), -1);
+    for (int r = 0; r < out.rows; ++r)
+        for (int c = 0; c < out.columns; ++c) {
+            // The renderer flips by swapping the uvs, so the cell that shows picture cell (c, r) is the mirrored one.
+            const int pc = s.flipX ? out.columns - 1 - c : c, pr = s.flipY ? out.rows - 1 - r : r;
+            if (outline && !outline->keep[std::size_t(pr) * std::size_t(out.columns) + std::size_t(pc)]) continue;
+            const std::size_t corner[4] = {
+                std::size_t(r) * stride + std::size_t(c), std::size_t(r + 1) * stride + std::size_t(c),
+                std::size_t(r + 1) * stride + std::size_t(c + 1), std::size_t(r) * stride + std::size_t(c + 1)};
+            std::array<std::uint32_t, 4> cell{};
+            for (int k = 0; k < 4; ++k) {
+                const std::size_t g = corner[k];
+                if (remap[g] < 0) {
+                    remap[g] = std::int32_t(out.position.size());
+                    const float fx = float(g % stride) / float(out.columns), fy = float(g / stride) / float(out.rows);
+                    Vec2 p{box.x0 + (box.x1 - box.x0) * fx, box.y1 + (box.y0 - box.y1) * fy};
+                    if (!offsets.empty()) p += Vec2{offsets[g * 2], offsets[g * 2 + 1]};
+                    out.position.push_back(p);
+                    out.uv.push_back({fx, fy});
+                }
+                cell[std::size_t(k)] = std::uint32_t(remap[g]);
+            }
+            out.quads.push_back(cell);
+        }
+    soft_body2d_deform(pose, out.position.data(), out.position.size());
+    return true;
+}
+
+}  // namespace
+
+bool build_skin_mesh(const World& w, Entity e, const Sprite& s, const SkinBox& box, SkinMesh& out, std::string* problem,
+                     float blend) {
     out = {};
     if (problem) problem->clear();
+    if (!w.has<SpriteSkin>(e)) {
+        const SoftBody2D* body = w.get<SoftBody2D>(e);
+        return body && build_soft_mesh(w, e, s, *body, box, blend, out);
+    }
     SkinSetup setup;
     if (!setup_skin(w, e, s, box, setup, problem)) return false;
     const SpriteSkin& skin = *w.get<SpriteSkin>(e);

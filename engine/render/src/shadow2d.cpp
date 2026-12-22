@@ -13,6 +13,8 @@
 #include "fa/core/image.h"
 #include "fa/core/log.h"
 #include "fa/scene/bounds.h"
+#include "fa/scene/soft_body2d.h"
+#include "fa/scene/soft_body2d_draw.h"
 #include "fa/scene/sprite_animator.h"
 #include "frame.h"
 
@@ -380,6 +382,30 @@ const ContourCache::Alpha& alpha_plane(ContourCache& c, const TextureAsset& tex,
     return c.planes.emplace(key, std::move(plane)).first->second;
 }
 
+// The loop `pts` of a soft body's picture as the body has bent it: long edges are cut first, so a straight side of the
+// picture curves with the body, without going over `budget` segments.
+void deform_loop(const SoftBody2DPose& pose, std::vector<Vec2>& pts, std::size_t budget) {
+    const std::size_t n = pts.size();
+    if (!pose.deformed || n < 2) return;
+    float length_total = 0;
+    for (std::size_t i = 0; i < n; ++i) length_total += length(pts[(i + 1) % n] - pts[i]);
+    if (budget > n && length_total > 0.0f) {
+        const float step = length_total / float(budget - n);
+        std::vector<Vec2> cut;
+        cut.reserve(budget);
+        for (std::size_t i = 0; i < n; ++i) {
+            const Vec2 a = pts[i], d = pts[(i + 1) % n] - a;
+            const int parts = 1 + int(std::min(length(d) / step, float(budget)));
+            for (int k = 0; k < parts && cut.size() < budget; ++k) cut.push_back(a + d * (float(k) / float(parts)));
+        }
+        pts = std::move(cut);
+    }
+    soft_body2d_deform(pose, pts.data(), pts.size());
+}
+
+// Segments given to each loop of a soft body's spriteAlpha caster, at most: enough to follow the bend.
+constexpr std::size_t kSoftCasterSegments = 64;
+
 }  // namespace
 
 void gather_shadow_casters(World& world, Frame& f, ContourCache& cache, CasterSet& out) {
@@ -398,6 +424,11 @@ void gather_shadow_casters(World& world, Frame& f, ContourCache& cache, CasterSe
         const Mat4 m = visual_world_matrix(world, e);
         Builder b{out, m, {}, false};
         b.begin(sc.lightLayers, sc.selfShadow);
+        // On a soft body the polygon is the body's outline and the spriteAlpha picture bends with it.
+        SoftBody2DPose soft;
+        bool isSoft = false;
+        if (const SoftBody2D* body = sc.shape != ShadowCaster2DShape::Box ? world.get<SoftBody2D>(e) : nullptr)
+            isSoft = soft_body2d_pose(world, e, *body, world.interp().blend(e), soft);
         auto box = [&](float x0, float y0, float x1, float y1) {
             const Vec2 p[4] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
             b.loop(p, 4);
@@ -405,6 +436,8 @@ void gather_shadow_casters(World& world, Frame& f, ContourCache& cache, CasterSe
         if (sc.shape == ShadowCaster2DShape::Box) {
             if (sc.size.x > 0 && sc.size.y > 0 && std::isfinite(sc.size.x) && std::isfinite(sc.size.y))
                 box(-sc.size.x * 0.5f, -sc.size.y * 0.5f, sc.size.x * 0.5f, sc.size.y * 0.5f);
+        } else if (sc.shape == ShadowCaster2DShape::Polygon && isSoft) {
+            b.loop(soft.now.data(), soft.now.size());
         } else if (sc.shape == ShadowCaster2DShape::Polygon) {
             std::size_t n = sc.points.size() / 2;
             if (n > std::size_t(kMaxCasterSegments2D)) {
@@ -507,13 +540,18 @@ void gather_shadow_casters(World& world, Frame& f, ContourCache& cache, CasterSe
                                 const float v = s->flipY ? float(rh) - p.y : p.y;
                                 pts.push_back({bx0 + u / float(rw) * size.x, by1 - v / float(rh) * size.y});
                             }
+                            if (isSoft) deform_loop(soft, pts, std::max(kSoftCasterSegments, pts.size()));
                             b.loop(pts.data(), pts.size());
                         }
                     } else if (it != cache.contours.end()) {
                         it->second.used = cache.tick;
                     }
                 }
-                if (boxed && b.body.first == out.segs.size()) box(bx0, by0, bx1, by1);
+                if (boxed && b.body.first == out.segs.size()) {
+                    std::vector<Vec2> pts = {{bx0, by0}, {bx1, by0}, {bx1, by1}, {bx0, by1}};
+                    if (isSoft) deform_loop(soft, pts, kSoftCasterSegments);
+                    b.loop(pts.data(), pts.size());
+                }
             }
         }
         b.end();
