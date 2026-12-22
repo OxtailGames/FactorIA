@@ -24,7 +24,9 @@ using retopo::ClosestTree;
 
 constexpr float kMaxCoordinate = 1e9f;  // beyond this the products of the ray tests overflow a float
 constexpr float kMaxUv = 1000.0f;
-constexpr float kAutoCageCap = 0.1f;  // of the original's diagonal
+constexpr float kAutoCageCap = 0.1f;      // of the original's diagonal
+constexpr double kMaxRasterWork = 4e9;    // pixels of the uv triangles' bounding boxes, all together
+constexpr float kBlendAlphaSeen = 0.02f;  // below this a blended surface of the original is not there
 
 Error cancelled() { return make_error("Cancelled: the bake was stopped", "run it again"); }
 
@@ -124,29 +126,35 @@ Result<void> check_options(const BakeHighOptions& o) {
     return {};
 }
 
-// The uvs of the baked mesh, bounded so that the rasteriser's integer and work counts stay small.
+// The uvs of the baked mesh. An atlas has each triangle in its own place, so the pixels its triangles cover plus those
+// along their edges stay near size x size; a stack of triangles does not. The rasterisers walk each triangle's bounding
+// box, which is far larger than that for long thin triangles (a fan disc): its sum has its own, much higher, limit.
 Result<bool> check_low_uvs(const MeshData& low, const Tris& tris, int size) {
     if (!low.hasUvs || low.uvs.empty())
         return make_error("/low/uvs: the mesh has no uvs", "Unwrap it first (a uv atlas), then bake.");
     if (auto r = check_floats(low.uvs, 2 * low.vertex_count(), kMaxUv, "/low/uvs"); !r) return r.error();
     bool outside = false;
     const float S = float(size);
-    std::uint64_t work = 0;
-    const std::uint64_t budget = std::max<std::uint64_t>(64'000'000, 64 * std::uint64_t(size) * std::uint64_t(size));
+    double covered = 0, boxes = 0;
+    const double budget = std::max(64e6, 8.0 * double(size) * double(size));
     for (const auto& t : tris.v) {
-        Vec2 lo{kMaxUv, kMaxUv}, hi{-kMaxUv, -kMaxUv};
-        for (std::uint32_t i : t) {
-            const Vec2 uv{low.uvs[2 * i], low.uvs[2 * i + 1]};
-            lo = {std::min(lo.x, uv.x), std::min(lo.y, uv.y)};
-            hi = {std::max(hi.x, uv.x), std::max(hi.y, uv.y)};
+        std::array<Vec2, 3> c;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const Vec2 uv{low.uvs[2 * t[k]], low.uvs[2 * t[k] + 1]};
+            outside = outside || uv.x < -1e-3f || uv.y < -1e-3f || uv.x > 1.001f || uv.y > 1.001f;
+            c[k] = Vec2{std::clamp(uv.x, 0.0f, 1.0f) * S, std::clamp(uv.y, 0.0f, 1.0f) * S};
         }
-        outside = outside || lo.x < -1e-3f || lo.y < -1e-3f || hi.x > 1.001f || hi.y > 1.001f;
-        const float w = std::clamp(hi.x, 0.0f, 1.0f) - std::clamp(lo.x, 0.0f, 1.0f);
-        const float h = std::clamp(hi.y, 0.0f, 1.0f) - std::clamp(lo.y, 0.0f, 1.0f);
-        work += std::uint64_t(w * S + 1) * std::uint64_t(h * S + 1);
-        if (work > budget)
+        const Vec2 lo{std::min({c[0].x, c[1].x, c[2].x}), std::min({c[0].y, c[1].y, c[2].y})};
+        const Vec2 hi{std::max({c[0].x, c[1].x, c[2].x}), std::max({c[0].y, c[1].y, c[2].y})};
+        covered += 0.5 * std::fabs(double(cross(c[1] - c[0], c[2] - c[0]))) + double(length(c[1] - c[0])) +
+                   double(length(c[2] - c[1])) + double(length(c[0] - c[2])) + 1;
+        boxes += double(hi.x - lo.x + 1) * double(hi.y - lo.y + 1);
+        if (covered > budget)
             return make_error("/low/uvs: the uv triangles lie on top of each other many times over",
                               "A bake needs an atlas: each triangle in its own place (unwrap the mesh).");
+        if (boxes > kMaxRasterWork)
+            return make_error("/low/uvs: too many long thin uv triangles for this map size",
+                              "Unwrap the mesh again (a uv atlas with compact charts), or bake a smaller `size`.");
     }
     return outside;
 }
@@ -182,49 +190,175 @@ std::size_t count_overlaps(const MeshData& low, const Tris& tris, int size) {
     return overlapped;
 }
 
-// ---- the source colour ----------------------------------------------------------------------------------------------
+// ---- the source maps ------------------------------------------------------------------------------------------------
 
-struct SourceColor {
-    std::vector<Image> images;
-    std::vector<std::int32_t> imageOf;  // per submesh of `high`, -1 = none
-    bool any = false;                   // the original is not plain white
+struct SubmeshMaps {
+    std::int32_t color = -1, normal = -1, metalRough = -1, emissive = -1, occlusion = -1;  // into Sources::images
 };
 
-Result<SourceColor> read_colors(const MeshData& high, const Tris& tris, const BakeHighOptions& o) {
-    SourceColor out;
-    out.imageOf.assign(high.submeshes.size(), -1);
+struct Sources {
+    std::vector<Image> images;
+    std::vector<SubmeshMaps> of;  // per submesh of `high`
+    // which maps the baked mesh gets
+    bool color = false, alpha = false, normals = false, metalRough = false, emissive = false, occlusion = false;
+    float emissiveScale = 1;
+};
+
+// Half the size, each pixel the mean of four; with `weighted`, transparent pixels do not colour their neighbours.
+Image halve(const Image& in, bool weighted) {
+    Image out;
+    out.width = std::max(1, in.width / 2);
+    out.height = std::max(1, in.height / 2);
+    out.rgba.resize(4 * std::size_t(out.width) * std::size_t(out.height));
+    for (int y = 0; y < out.height; ++y)
+        for (int x = 0; x < out.width; ++x) {
+            std::array<std::uint32_t, 4> sum{}, seen{};
+            for (int k = 0; k < 4; ++k) {
+                const int px = std::min(2 * x + (k & 1), in.width - 1), py = std::min(2 * y + (k >> 1), in.height - 1);
+                const std::uint8_t* p = &in.rgba[4 * (std::size_t(py) * std::size_t(in.width) + std::size_t(px))];
+                for (std::size_t c = 0; c < 4; ++c) sum[c] += p[c];
+                for (std::size_t c = 0; c < 3; ++c) seen[c] += std::uint32_t(p[c]) * p[3];
+            }
+            std::uint8_t* to = &out.rgba[4 * (std::size_t(y) * std::size_t(out.width) + std::size_t(x))];
+            for (std::size_t c = 0; c < 4; ++c) to[c] = std::uint8_t((sum[c] + 2) / 4);
+            if (weighted && sum[3] > 0)
+                for (std::size_t c = 0; c < 3; ++c) to[c] = std::uint8_t((seen[c] + sum[3] / 2) / sum[3]);
+        }
+    return out;
+}
+
+double uv_area(const std::vector<float>& uvs, const std::array<std::uint32_t, 3>& t) {
+    const double ax = double(uvs[2 * t[1]]) - double(uvs[2 * t[0]]);
+    const double ay = double(uvs[2 * t[1] + 1]) - double(uvs[2 * t[0] + 1]);
+    const double bx = double(uvs[2 * t[2]]) - double(uvs[2 * t[0]]);
+    const double by = double(uvs[2 * t[2] + 1]) - double(uvs[2 * t[0] + 1]);
+    return 0.5 * std::fabs(ax * by - ay * bx);
+}
+
+double surface_area(const MeshData& m, const std::array<std::uint32_t, 3>& t) {
+    const Vec3 a = vec3_at(m.positions, t[0]);
+    return 0.5 * double(length(cross(vec3_at(m.positions, t[1]) - a, vec3_at(m.positions, t[2]) - a)));
+}
+
+Result<Sources> read_sources(const MeshData& low, const Tris& lowTris, const MeshData& high, const Tris& tris,
+                             const BakeHighOptions& o) {
+    Sources out;
+    out.of.assign(high.submeshes.size(), {});
     std::vector<char> used(high.submeshes.size(), 0);
     for (std::uint32_t s : tris.submesh) used[s] = 1;
-    std::map<std::string, std::int32_t> byPath;
-    std::uint64_t pixels = 0;
+
+    bool textured = false;
     for (std::size_t s = 0; s < high.submeshes.size(); ++s) {
         if (!used[s]) continue;
         const MeshMaterial& m = high.submeshes[s].material;
         const std::string where = std::format("/high/submeshes/{}/material", s);
-        for (float v : {m.color.r, m.color.g, m.color.b})
+        for (float v : {m.color.r, m.color.g, m.color.b, m.color.a})
             if (!(v >= 0 && v <= kMaxCoordinate))
                 return make_error(where + "/color: not a colour", "Components are 0 or more.");
-        out.any = out.any || m.color.r != 1 || m.color.g != 1 || m.color.b != 1 || !m.texture.empty();
-        if (m.texture.empty()) continue;
-        if (auto r = check_floats(high.uvs, 2 * high.vertex_count(), 1e6f, "/high/uvs"); !r) return r.error();
-        auto [it, added] = byPath.emplace(m.texture, std::int32_t(out.images.size()));
-        out.imageOf[s] = it->second;
-        if (!added) continue;
-        auto img = o.loadTexture ? o.loadTexture(m.texture) : load_image(m.texture);
-        if (!img)
-            return make_error(where + "/texture: " + img.error().message,
-                              "Check that the image file is in the project.");
-        const Image& i = img.value();
-        if (i.empty() || i.rgba.size() != std::uint64_t(i.width) * std::uint64_t(i.height) * 4)
-            return make_error(where + "/texture: the image is empty", "Give a readable image.");
-        pixels += std::uint64_t(i.width) * std::uint64_t(i.height);
-        if (pixels > kBakeHighMaxTexturePixels)
-            return make_error(std::format("{}/texture: the original's textures are over {} pixels together", where,
-                                          kBakeHighMaxTexturePixels),
-                              "Shrink them or bake without the colour.");
-        out.images.push_back(std::move(img).value());
+        for (float v : {m.emissive.r, m.emissive.g, m.emissive.b})
+            if (!(v >= 0 && v <= kMaxCoordinate))
+                return make_error(where + "/emissive: not a colour", "Components are 0 or more.");
+        const bool seeThrough = m.clip || m.blend;
+        out.alpha = out.alpha || (o.color && seeThrough);
+        out.color =
+            out.color || (o.color && (m.color.r != 1 || m.color.g != 1 || m.color.b != 1 || !m.texture.empty()));
+        out.normals = out.normals || !m.normalTexture.empty();
+        out.metalRough = out.metalRough || (o.color && !m.metalRoughTexture.empty());
+        out.emissive = out.emissive || (o.color && !m.emissiveTexture.empty());
+        out.occlusion = out.occlusion || !m.occlusionTexture.empty();
+        textured = textured || !m.normalTexture.empty() || !m.occlusionTexture.empty() ||
+                   (!m.texture.empty() && (o.color || seeThrough)) ||
+                   (o.color && (!m.metalRoughTexture.empty() || !m.emissiveTexture.empty()));
     }
-    out.any = out.any || !high.colors.empty();
+    out.color = out.color || out.alpha || (o.color && !high.colors.empty());
+    if (out.emissive)
+        for (std::size_t s = 0; s < high.submeshes.size(); ++s) {
+            if (!used[s]) continue;
+            const Color e = high.submeshes[s].material.emissive;
+            out.emissiveScale = std::max({out.emissiveScale, e.r, e.g, e.b});
+        }
+    if (!textured) return out;
+    if (auto r = check_floats(high.uvs, 2 * high.vertex_count(), 1e6f, "/high/uvs"); !r) return r.error();
+    if (out.normals)
+        if (auto r = check_floats(high.tangents, 4 * high.vertex_count(), kMaxCoordinate, "/high/tangents"); !r)
+            return r.error();
+
+    // How much of each picture's detail the atlas of `low` can hold: the uv and surface area of the triangles that use it.
+    struct Use {
+        std::string at;
+        double uvArea = 0, area = 0;
+        bool weighted = false;
+    };
+    std::map<std::string, Use> uses;
+    std::vector<double> submeshUv(high.submeshes.size(), 0), submeshArea(high.submeshes.size(), 0);
+    double highArea = 0, lowUv = 0;
+    for (std::size_t t = 0; t < tris.v.size(); ++t) {
+        const std::size_t s = tris.submesh[t];
+        submeshUv[s] += uv_area(high.uvs, tris.v[t]);
+        const double a = surface_area(high, tris.v[t]);
+        submeshArea[s] += a;
+        highArea += a;
+    }
+    for (const auto& t : lowTris.v) lowUv += uv_area(low.uvs, t);
+
+    const auto wanted = [&](const MeshMaterial& m, std::size_t slot) -> const std::string* {
+        static const std::string none;
+        switch (slot) {
+            case 0: return o.color || m.clip || m.blend ? &m.texture : &none;
+            case 1: return &m.normalTexture;
+            case 2: return o.color ? &m.metalRoughTexture : &none;
+            case 3: return o.color ? &m.emissiveTexture : &none;
+            default: return &m.occlusionTexture;
+        }
+    };
+    static constexpr const char* kKeys[5] = {"texture", "normalTexture", "metalRoughTexture", "emissiveTexture",
+                                             "occlusionTexture"};
+    for (std::size_t s = 0; s < high.submeshes.size(); ++s) {
+        if (!used[s]) continue;
+        const MeshMaterial& m = high.submeshes[s].material;
+        for (std::size_t slot = 0; slot < 5; ++slot) {
+            const std::string& path = *wanted(m, slot);
+            if (path.empty()) continue;
+            Use& u = uses[path];
+            if (u.at.empty()) u.at = std::format("/high/submeshes/{}/material/{}", s, kKeys[slot]);
+            u.uvArea += submeshUv[s];
+            u.area += submeshArea[s];
+            u.weighted = u.weighted || (slot == 0 && (m.clip || m.blend));
+        }
+    }
+
+    std::map<std::string, std::int32_t> byPath;
+    std::uint64_t pixels = 0;
+    const auto tooMany = [](const std::string& at) {
+        return make_error(
+            std::format("{}: the original's textures are over {} pixels together", at, kBakeHighMaxTexturePixels),
+            "Shrink them or bake without the colour.");
+    };
+    for (const auto& [path, u] : uses) {
+        auto img = o.loadTexture ? o.loadTexture(path) : load_image(path);
+        if (!img) return make_error(u.at + ": " + img.error().message, "Check that the image file is in the project.");
+        Image i = std::move(img).value();
+        if (i.empty() || i.rgba.size() != std::uint64_t(i.width) * std::uint64_t(i.height) * 4)
+            return make_error(u.at + ": the image is empty", "Give a readable image.");
+        if (std::uint64_t(i.width) * std::uint64_t(i.height) > kBakeHighMaxTexturePixels) return tooMany(u.at);
+        // source texels per baked texel on the same surface, squared
+        const double baked = double(o.size) * double(o.size) * lowUv * (highArea > 0 ? u.area / highArea : 0);
+        double ratio = baked > 0 ? u.uvArea * double(i.width) * double(i.height) / baked : 0;
+        for (; ratio >= 4 && (i.width > 1 || i.height > 1); ratio /= 4) i = halve(i, u.weighted);
+        pixels += std::uint64_t(i.width) * std::uint64_t(i.height);
+        if (pixels > kBakeHighMaxTexturePixels) return tooMany(u.at);
+        byPath.emplace(path, std::int32_t(out.images.size()));
+        out.images.push_back(std::move(i));
+    }
+    for (std::size_t s = 0; s < high.submeshes.size(); ++s) {
+        if (!used[s]) continue;
+        const MeshMaterial& m = high.submeshes[s].material;
+        const auto index = [&](std::size_t slot) {
+            const std::string& path = *wanted(m, slot);
+            return path.empty() ? -1 : byPath.at(path);
+        };
+        out.of[s] = {index(0), index(1), index(2), index(3), index(4)};
+    }
     return out;
 }
 
@@ -233,20 +367,84 @@ double to_srgb(double c) { return c <= 0.0031308 ? c * 12.92 : 1.055 * det::f64:
 
 std::uint8_t to_byte(float v) { return std::uint8_t(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); }
 
-// Bilinear, repeating, the colour channels in 0..1.
-Vec3 sample(const Image& img, Vec2 uv) {
+// A colour of a texture times a factor, as the renderer composes them in the scene's colour space.
+float composed(float tex, float factor, bool linear) {
+    if (!linear) return tex * factor;
+    return float(to_srgb(std::clamp(to_linear(double(tex)) * double(factor), 0.0, 1.0)));
+}
+
+// Bilinear, repeating, all four channels in 0..1.
+Vec4 sample(const Image& img, Vec2 uv) {
     const float x = (uv.x - std::floor(uv.x)) * float(img.width) - 0.5f;
     const float y = (uv.y - std::floor(uv.y)) * float(img.height) - 0.5f;
     const float fx = x - std::floor(x), fy = y - std::floor(y);
     const int x0 = (int(std::floor(x)) + img.width) % img.width, x1 = (x0 + 1) % img.width;
     const int y0 = (int(std::floor(y)) + img.height) % img.height, y1 = (y0 + 1) % img.height;
-    const auto at = [&](int px, int py) {
-        const std::size_t k = 4 * (std::size_t(py) * std::size_t(img.width) + std::size_t(px));
-        return Vec3{float(img.rgba[k]), float(img.rgba[k + 1]), float(img.rgba[k + 2])};
-    };
-    const Vec3 top = at(x0, y0) * (1 - fx) + at(x1, y0) * fx, bottom = at(x0, y1) * (1 - fx) + at(x1, y1) * fx;
-    return (top * (1 - fy) + bottom * fy) / 255.0f;
+    Vec4 out{0, 0, 0, 0};
+    const std::array<std::array<int, 2>, 4> at{{{x0, y0}, {x1, y0}, {x0, y1}, {x1, y1}}};
+    const std::array<float, 4> weight{(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy};
+    for (std::size_t k = 0; k < 4; ++k) {
+        const std::size_t p = 4 * (std::size_t(at[k][1]) * std::size_t(img.width) + std::size_t(at[k][0]));
+        out.x += float(img.rgba[p]) * weight[k];
+        out.y += float(img.rgba[p + 1]) * weight[k];
+        out.z += float(img.rgba[p + 2]) * weight[k];
+        out.w += float(img.rgba[p + 3]) * weight[k];
+    }
+    return {out.x / 255, out.y / 255, out.z / 255, out.w / 255};
 }
+
+// A point of the original: triangle `tri` of highTris at the weights (u, v) of its corners 1 and 2.
+struct HighPoint {
+    const MeshData& high;
+    const Tris& tris;
+    std::array<std::uint32_t, 3> corner;
+    std::array<float, 3> weight;
+    std::uint32_t submesh;
+
+    HighPoint(const MeshData& h, const Tris& t, std::int32_t tri, float u, float v)
+        : high(h), tris(t), corner(t.v[std::size_t(tri)]), weight{1 - u - v, u, v},
+          submesh(t.submesh[std::size_t(tri)]) {}
+
+    const MeshMaterial& material() const { return high.submeshes[submesh].material; }
+    Vec2 uv() const {
+        Vec2 out{};
+        for (std::size_t k = 0; k < 3; ++k)
+            out += Vec2{high.uvs[2 * std::size_t(corner[k])], high.uvs[2 * std::size_t(corner[k]) + 1]} * weight[k];
+        return out;
+    }
+    Vec4 vertex_color() const {
+        if (high.colors.empty()) return {1, 1, 1, 1};
+        Vec4 out{0, 0, 0, 0};
+        for (std::size_t k = 0; k < 3; ++k) {
+            const float* c = &high.colors[4 * std::size_t(corner[k])];
+            out.x += c[0] * weight[k];
+            out.y += c[1] * weight[k];
+            out.z += c[2] * weight[k];
+            out.w += c[3] * weight[k];
+        }
+        return out;
+    }
+};
+
+// What the rays of the bake see.
+struct Visibility {
+    const MeshData& high;
+    const Tris& tris;
+    const Sources& sources;
+    bool testAlpha = true;
+
+    static bool accept(const void* context, std::int32_t tri, float u, float v, bool front) {
+        const Visibility& self = *static_cast<const Visibility*>(context);
+        const HighPoint p(self.high, self.tris, tri, u, v);
+        const MeshMaterial& m = p.material();
+        if (!front && !m.doubleSided) return false;
+        if (!self.testAlpha || !(m.clip || m.blend)) return true;
+        float alpha = m.color.a * p.vertex_color().w;
+        const std::int32_t image = self.sources.of[p.submesh].color;
+        if (image >= 0) alpha *= sample(self.sources.images[std::size_t(image)], p.uv()).w;
+        return alpha >= (m.clip ? m.alphaCutoff : kBlendAlphaSeen);
+    }
+};
 
 // ---- cage -----------------------------------------------------------------------------------------------------------
 
@@ -319,6 +517,17 @@ Result<double> farthest(const ClosestTree& tree, const std::vector<Vec3>& points
 
 Result<float> measure_distance(const MeshData& low, const Tris& lowTris, const MeshData& high, const Tris& highTris,
                                const std::atomic<bool>* cancel) {
+    // Meshes in different places or scales make the closest point searches visit nearly every triangle.
+    const float ratio = highTris.diag > 0 ? lowTris.diag / highTris.diag : 1;  // 1: a point, said below
+    const Vec3 gap = max(lowTris.lo - highTris.hi, highTris.lo - lowTris.hi);
+    if (highTris.diag > 0 && (ratio > 4 || ratio < 0.25f || std::max({gap.x, gap.y, gap.z}) > 0.1f * highTris.diag))
+        return make_error(
+            std::format("/cage: the two meshes are not in the same place and scale (the mesh is {:.3g} across around "
+                        "({:.3g}, {:.3g}, {:.3g}), the original {:.3g} around ({:.3g}, {:.3g}, {:.3g}))",
+                        lowTris.diag, (lowTris.lo.x + lowTris.hi.x) / 2, (lowTris.lo.y + lowTris.hi.y) / 2,
+                        (lowTris.lo.z + lowTris.hi.z) / 2, highTris.diag, (highTris.lo.x + highTris.hi.x) / 2,
+                        (highTris.lo.y + highTris.hi.y) / 2, (highTris.lo.z + highTris.hi.z) / 2),
+            "Give both meshes in the same object space (apply the same transform), or give `cage`.");
     ClosestTree lowTree, highTree;
     build_closest(lowTree, low, lowTris);
     build_closest(highTree, high, highTris);
@@ -359,19 +568,32 @@ struct Baker {
     const MeshData& high;
     const BakeHighOptions& options;
     const Tris& highTris;
-    const SourceColor& colors;
+    const Sources& sources;
     const ModelTexelMap& map;
     const std::vector<Vec3>& cageN;
     const TriBvh& tree;
     float cage = 0;
     float nudge = 0;  // a sideways step for a ray that slips between two triangles
     float aoDistance = 0;
-    bool bakeColor = false;
     std::vector<std::uint8_t> state;
     BakeHighResult out;
 
+    bool cast(Vec3 origin, Vec3 direction, float length, bool testAlpha, RayHit& hit) const;
     void texel(std::size_t i, Counts& counts);
+    void materials(std::size_t i, const HighPoint& point);
 };
+
+// The first surface seen along the ray, with two nudged retries for a ray that slips between triangles.
+bool Baker::cast(Vec3 origin, Vec3 direction, float reach, bool testAlpha, RayHit& hit) const {
+    const Visibility seen{high, highTris, sources, testAlpha};
+    if (tree.closest_where(origin, direction, reach, Visibility::accept, &seen, hit)) return true;
+    const Vec3 side =
+        unit_or(cross(direction, std::fabs(direction.x) < 0.9f ? Vec3{1, 0, 0} : Vec3{0, 1, 0}), Vec3{0, 0, 1});
+    const Vec3 up = cross(direction, side);
+    for (const Vec3& step : {side, up})
+        if (tree.closest_where(origin + step * nudge, direction, reach, Visibility::accept, &seen, hit)) return true;
+    return false;
+}
 
 void Baker::texel(std::size_t i, Counts& counts) {
     if (map.triangle[i] < 0) return;
@@ -398,18 +620,10 @@ void Baker::texel(std::size_t i, Counts& counts) {
     const float reach = cage / std::max(dot(direction, face), 0.5f);
 
     RayHit hit;
-    Vec3 origin = p + direction * reach;
-    bool found = tree.closest_front(origin, -direction, 2 * reach, hit);
-    if (!found) {
-        const Vec3 side =
-            unit_or(cross(direction, std::fabs(direction.x) < 0.9f ? Vec3{1, 0, 0} : Vec3{0, 1, 0}), Vec3{0, 0, 1});
-        const Vec3 up = cross(direction, side);
-        for (const Vec3& step : {side, up}) {
-            found = tree.closest_front(origin + step * nudge, -direction, 2 * reach, hit);
-            if (found) break;
-        }
-    }
-    std::uint8_t* nm = &out.normal.rgba[4 * i];
+    const Vec3 origin = p + direction * reach;
+    // Nothing solid may mean a hole of a cut-out: then the see-through surface itself is taken, with its alpha.
+    bool found = cast(origin, -direction, 2 * reach, true, hit);
+    if (!found && sources.alpha) found = cast(origin, -direction, 2 * reach, false, hit);
     if (!found) {
         ++counts.missed;
         if (tree.closest(origin, -direction, 2 * reach, -1, hit)) ++counts.backFaceOnly;
@@ -418,15 +632,42 @@ void Baker::texel(std::size_t i, Counts& counts) {
     }
     state[i] = kHit;
 
-    const auto& h = highTris.v[std::size_t(hit.tri)];
-    const std::array<float, 3> hw{1 - hit.u - hit.v, hit.u, hit.v};
+    const HighPoint point(high, highTris, hit.tri, hit.u, hit.v);
+    const auto& h = point.corner;
     const Vec3 a = vec3_at(high.positions, h[0]), b = vec3_at(high.positions, h[1]), c = vec3_at(high.positions, h[2]);
-    const Vec3 highFace = unit_or(cross(b - a, c - a), direction);
+    Vec3 highFace = unit_or(cross(b - a, c - a), direction);
     Vec3 highNormal{};
-    for (std::size_t k = 0; k < 3; ++k) highNormal += unit_or(vec3_at(high.normals, h[k]), highFace) * hw[k];
+    for (std::size_t k = 0; k < 3; ++k) highNormal += unit_or(vec3_at(high.normals, h[k]), highFace) * point.weight[k];
     highNormal = unit_or(highNormal, highFace);
+    const bool back = dot(highFace, direction) < 0;  // the back of a doubleSided surface
+    if (back) highFace = -highFace;
+
+    const std::int32_t bumps = sources.of[point.submesh].normal;
+    if (bumps >= 0) {
+        // the original's normal map, in the frame the renderer builds for the original
+        Vec3 highTangent{};
+        float highHandedness = 0;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const float* tg = &high.tangents[4 * std::size_t(h[k])];
+            highTangent += unit_or({tg[0], tg[1], tg[2]}, Vec3{}) * point.weight[k];
+            highHandedness += (tg[3] < 0 ? -1.0f : 1.0f) * point.weight[k];
+        }
+        const Vec3 across = highTangent - highNormal * dot(highNormal, highTangent);
+        if (length(across) > 1e-4f) {
+            const Vec3 tu = across / length(across);
+            const Vec3 bv = cross(highNormal, tu) * (highHandedness < 0 ? -1.0f : 1.0f);
+            const Vec4 m = sample(sources.images[std::size_t(bumps)], point.uv());
+            const float scale = point.material().normalScale;
+            highNormal = unit_or(
+                tu * ((m.x * 2 - 1) * scale) + bv * ((m.y * 2 - 1) * scale) + highNormal * (m.z * 2 - 1), highNormal);
+        }
+    }
+    // What is seen from behind faces the other way. As the renderer does it (fa_tangent_normal): the frame and the normal
+    // map go on the front normal, and the result is turned round.
+    if (back) highNormal = -highNormal;
 
     // The inverse of the shader's frame: n = t * m.x + cross(n, t) * w * m.y + n * m.z.
+    std::uint8_t* nm = &out.normal.rgba[4 * i];
     const Vec3 tg = tangent - normal * dot(normal, tangent);
     if (length(tg) < 1e-4f || std::fabs(handedness) < 0.1f) {
         ++counts.badFrames;
@@ -440,38 +681,53 @@ void Baker::texel(std::size_t i, Counts& counts) {
         nm[2] = to_byte(m.z * 0.5f + 0.5f);
     }
 
-    const Vec3 at = a * hw[0] + b * hw[1] + c * hw[2];
-    if (options.aoSamples > 0) {
-        const float ao = model_point_occlusion(tree, at + highFace * (highTris.diag * 5e-4f), highFace, hit.tri, i,
-                                               options.aoSamples, aoDistance);
+    if (!out.occlusion.empty()) {
+        const Vec3 at = a * point.weight[0] + b * point.weight[1] + c * point.weight[2];
+        float ao = 1;
+        if (options.aoSamples > 0)
+            ao = model_point_occlusion(tree, at + highFace * (highTris.diag * 5e-4f), highFace, hit.tri, i,
+                                       options.aoSamples, aoDistance);
+        const std::int32_t own = sources.of[point.submesh].occlusion;
+        if (own >= 0) {
+            const float red = sample(sources.images[std::size_t(own)], point.uv()).x;
+            ao = std::min(ao, 1 + point.material().occlusionStrength * (red - 1));
+        }
         std::uint8_t* px = &out.occlusion.rgba[4 * i];
         px[0] = px[1] = px[2] = to_byte(ao);
     }
-    if (!bakeColor) return;
-    const std::uint32_t s = highTris.submesh[std::size_t(hit.tri)];
-    const Color factor = high.submeshes[s].material.color;
-    Vec3 mul{factor.r, factor.g, factor.b};
-    if (!high.colors.empty()) {
-        Vec3 vc{};
-        for (std::size_t k = 0; k < 3; ++k) {
-            const float* col = &high.colors[4 * std::size_t(h[k])];
-            vc += Vec3{col[0], col[1], col[2]} * hw[k];
-        }
-        mul = {mul.x * vc.x, mul.y * vc.y, mul.z * vc.z};
+    materials(i, point);
+}
+
+void Baker::materials(std::size_t i, const HighPoint& point) {
+    const MeshMaterial& m = point.material();
+    const SubmeshMaps& maps = sources.of[point.submesh];
+    const auto read = [&](std::int32_t image) {
+        return image < 0 ? Vec4{1, 1, 1, 1} : sample(sources.images[std::size_t(image)], point.uv());
+    };
+    if (!out.color.empty()) {
+        const Vec4 vc = point.vertex_color();
+        const Vec4 tex = read(maps.color);
+        std::uint8_t* px = &out.color.rgba[4 * i];
+        px[0] = to_byte(composed(tex.x, m.color.r * vc.x, options.linearColor));
+        px[1] = to_byte(composed(tex.y, m.color.g * vc.y, options.linearColor));
+        px[2] = to_byte(composed(tex.z, m.color.b * vc.z, options.linearColor));
+        px[3] = m.clip || m.blend ? to_byte(tex.w * m.color.a * vc.w) : std::uint8_t(255);
     }
-    Vec3 tex{1, 1, 1};
-    if (colors.imageOf[s] >= 0) {
-        Vec2 uv{};
-        for (std::size_t k = 0; k < 3; ++k)
-            uv += Vec2{high.uvs[2 * std::size_t(h[k])], high.uvs[2 * std::size_t(h[k]) + 1]} * hw[k];
-        tex = sample(colors.images[std::size_t(colors.imageOf[s])], uv);
+    if (!out.metalRough.empty()) {
+        // the factors the renderer uses: 1 for one not set next to a texture, its own defaults without either
+        const bool mapped = maps.metalRough >= 0;
+        const Vec4 tex = read(maps.metalRough);
+        std::uint8_t* px = &out.metalRough.rgba[4 * i];
+        px[1] = to_byte(tex.y * m.roughness.value_or(mapped ? 1.0f : 0.6f));
+        px[2] = to_byte(tex.z * m.metallic.value_or(mapped ? 1.0f : 0.0f));
     }
-    std::uint8_t* px = &out.color.rgba[4 * i];
-    for (int k = 0; k < 3; ++k) {
-        float value = tex[k] * mul[k];
-        if (options.linearColor)
-            value = float(to_srgb(std::clamp(to_linear(double(tex[k])) * double(mul[k]), 0.0, 1.0)));
-        px[k] = to_byte(value);
+    if (!out.emissive.empty()) {
+        const Vec4 tex = read(maps.emissive);
+        const float k = 1 / sources.emissiveScale;
+        std::uint8_t* px = &out.emissive.rgba[4 * i];
+        px[0] = to_byte(composed(tex.x, m.emissive.r * k, options.linearColor));
+        px[1] = to_byte(composed(tex.y, m.emissive.g * k, options.linearColor));
+        px[2] = to_byte(composed(tex.z, m.emissive.b * k, options.linearColor));
     }
 }
 
@@ -549,12 +805,9 @@ Result<BakeHighResult> bake_high_to_low(const MeshData& low, const MeshData& hig
     if (!outside) return outside.error();
     if (auto r = check_floats(low.tangents, 4 * low.vertex_count(), kMaxCoordinate, "/low/tangents"); !r)
         return r.error();
-    SourceColor colors;
-    if (options.color) {
-        auto c = read_colors(high, highTris.value(), options);
-        if (!c) return c.error();
-        colors = std::move(c).value();
-    }
+    auto sources = read_sources(low, lowTris.value(), high, highTris.value(), options);
+    if (!sources) return sources.error();
+    const Sources& maps = sources.value();
 
     const std::atomic<bool>* cancel = command_cancel_flag();
     const auto stopped = [cancel] { return cancel && cancel->load(); };
@@ -594,16 +847,19 @@ Result<BakeHighResult> bake_high_to_low(const MeshData& low, const MeshData& hig
     }
 
     const std::vector<Vec3> cageN = cage_normals(low, lowTris.value());
-    Baker baker{low, high, options, highTris.value(), colors, map, cageN, tree, 0, 0, 0, false, {}, {}};
+    Baker baker{low, high, options, highTris.value(), maps, map, cageN, tree, 0, 0, 0, {}, {}};
     baker.cage = report.cage;
     baker.nudge = highTris.value().diag * 2e-5f;
     baker.aoDistance = options.aoDistance > 0 ? options.aoDistance : 0.15f * highTris.value().diag;
-    baker.bakeColor = options.color && colors.any;
     const std::size_t count = std::size_t(options.size) * std::size_t(options.size);
     baker.state.assign(count, kOutside);
-    baker.out.normal = filled(options.size, 128, 128, 255);
-    if (options.aoSamples > 0) baker.out.occlusion = filled(options.size, 255, 255, 255);
-    if (baker.bakeColor) baker.out.color = filled(options.size, 255, 255, 255);
+    BakeHighResult& result = baker.out;
+    result.normal = filled(options.size, 128, 128, 255);
+    if (options.aoSamples > 0 || maps.occlusion) result.occlusion = filled(options.size, 255, 255, 255);
+    if (maps.color) result.color = filled(options.size, 255, 255, 255);
+    if (maps.metalRough) result.metalRough = filled(options.size, 255, 153, 0);
+    if (maps.emissive) result.emissive = filled(options.size, 0, 0, 0);
+    report.emissiveScale = maps.emissiveScale;
 
     // In batches, so that progress is reported and a cancel is seen; every texel writes its own pixels only.
     const std::size_t batch = std::max<std::size_t>(4096, (count + 39) / 40);
@@ -655,25 +911,18 @@ Result<BakeHighResult> bake_high_to_low(const MeshData& low, const MeshData& hig
             "{} texels are used by two or more triangles and hold one of them (right only for mirrored equal halves)",
             report.overlapped));
     if (outside.value()) report.warnings.emplace_back("some uvs are outside 0..1: nothing is baked there");
-    for (std::size_t s : highTris.value().submesh)
-        if (!high.submeshes[s].material.normalTexture.empty()) {
-            report.warnings.emplace_back(
-                "the original's normal maps are not applied: the baked normals come from its geometry");
-            break;
-        }
 
-    // Missed texels take occlusion and colour from the hits around them, then everything bleeds past the charts.
+    // Missed texels take the other maps from the hits around them, then everything bleeds past the charts.
     auto state = baker.state;
     const auto holes = grow(state, options.size, kHit, kMissed, 0);
-    copy_texels(baker.out.occlusion, holes);
-    copy_texels(baker.out.color, holes);
+    for (Image* img : {&result.occlusion, &result.color, &result.metalRough, &result.emissive})
+        copy_texels(*img, holes);
     for (std::uint8_t& s : state)
         if (s != kOutside) s = kHit;
     if (options.bleed > 0) {
         const auto bled = grow(state, options.size, kHit, kOutside, options.bleed);
-        copy_texels(baker.out.normal, bled);
-        copy_texels(baker.out.occlusion, bled);
-        copy_texels(baker.out.color, bled);
+        for (Image* img : {&result.normal, &result.occlusion, &result.color, &result.metalRough, &result.emissive})
+            copy_texels(*img, bled);
     }
 
     BakeHighResult out = std::move(baker.out);

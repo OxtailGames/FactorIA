@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <functional>
 #include <limits>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -180,6 +181,65 @@ Errors compare_normals(const MeshData& low, const Image& map, const std::functio
     return e;
 }
 
+Image solid(int size, std::array<std::uint8_t, 4> c) {
+    Image img;
+    img.width = img.height = size;
+    for (int i = 0; i < size * size; ++i) img.rgba.insert(img.rgba.end(), c.begin(), c.end());
+    return img;
+}
+
+// A flat quad facing +Z at height `z` (or -Z when `flip`), its uvs given by the position.
+MeshData quad_with(float z, const std::function<Vec2(float, float)>& uv, const MeshMaterial& material,
+                   bool flip = false) {
+    MeshInput in;
+    add_grid(in, 4, -1, 1, [z](float, float) { return z; }, flip);
+    for (std::size_t i = 0; i < in.positions.size() / 3; ++i) {
+        const Vec2 t = uv(in.positions[3 * i], in.positions[3 * i + 1]);
+        in.uvs[2 * i] = t.x;
+        in.uvs[2 * i + 1] = t.y;
+    }
+    MeshSubmesh s;
+    s.material = material;
+    s.count = std::uint32_t(in.indices.size());
+    in.submeshes = {s};
+    return built(in);
+}
+
+Vec2 upright(float x, float y) { return {(x + 1) / 2, (1 - y) / 2}; }
+
+MeshData joined(const MeshData& a, const MeshData& b) {
+    MeshInput in;
+    for (const MeshData* m : {&a, &b}) {
+        const auto base = std::uint32_t(in.positions.size() / 3);
+        const auto start = std::uint32_t(in.indices.size());
+        in.positions.insert(in.positions.end(), m->positions.begin(), m->positions.end());
+        in.normals.insert(in.normals.end(), m->normals.begin(), m->normals.end());
+        in.uvs.insert(in.uvs.end(), m->uvs.begin(), m->uvs.end());
+        for (std::uint32_t i : m->indices) in.indices.push_back(base + i);
+        for (MeshSubmesh s : m->submeshes) {
+            s.start += start;
+            in.submeshes.push_back(s);
+        }
+    }
+    return built(in);
+}
+
+std::function<Result<Image>(std::string_view)> textures(std::map<std::string, Image> images) {
+    return [held = std::move(images)](std::string_view path) -> Result<Image> {
+        const auto it = held.find(std::string(path));
+        if (it == held.end()) return make_error("no such file", "");
+        return it->second;
+    };
+}
+
+bool near_to(std::array<int, 3> a, std::array<int, 3> b, int by = 1) {
+    return std::abs(a[0] - b[0]) <= by && std::abs(a[1] - b[1]) <= by && std::abs(a[2] - b[2]) <= by;
+}
+
+int alpha(const Image& img, int x, int y) {
+    return img.rgba[4 * (std::size_t(y) * std::size_t(img.width) + std::size_t(x)) + 3];
+}
+
 std::array<int, 3> pixel(const Image& img, int x, int y) {
     const std::size_t k = 4 * (std::size_t(y) * std::size_t(img.width) + std::size_t(x));
     return {img.rgba[k], img.rgba[k + 1], img.rgba[k + 2]};
@@ -349,6 +409,148 @@ TEST_CASE("bake high to low: the colour is composed as the renderer composes it"
     CHECK(missing.error().message == "/high/submeshes/0/material/texture: no such file");
 }
 
+TEST_CASE("bake high to low: the original's normal map is part of the baked one") {
+    MeshMaterial material;
+    material.normalTexture = "assets/n.png";
+    // one tilt everywhere: (0.5, 0.2, 0.84) as stored in bytes
+    const Vec3 tilt = normalize(Vec3{191 / 255.0f * 2 - 1, 153 / 255.0f * 2 - 1, 235 / 255.0f * 2 - 1});
+    BakeHighOptions o = quick(32);
+    o.loadTexture = textures({{"assets/n.png", solid(8, {191, 153, 235, 255})}});
+    const MeshData low = grid(2, flat);
+    const auto expect = [&](const MeshData& high, Vec3 want) {
+        const auto r = bake(low, high, o);
+        const Errors e = compare_normals(low, r.normal, [want](Vec3) { return want; });
+        CHECK(e.max < 1.0f);
+        CHECK(r.color.empty());
+    };
+    expect(quad_with(0, upright, material), tilt);
+    // uvs turned a quarter: the tangent is +Y and up in the picture is -X
+    const auto turned = [](float x, float y) { return Vec2{(y + 1) / 2, (x + 1) / 2}; };
+    expect(quad_with(0, turned, material), {-tilt.y, tilt.x, tilt.z});
+    // mirrored: the tangent is -X, up stays +Y
+    const auto mirrored = [](float x, float y) { return Vec2{(1 - x) / 2, (1 - y) / 2}; };
+    expect(quad_with(0, mirrored, material), {-tilt.x, tilt.y, tilt.z});
+    // seen from behind: the frame of the front with its map, turned round (what the renderer draws for the original)
+    MeshMaterial sheet = material;
+    sheet.doubleSided = true;
+    expect(quad_with(0, upright, sheet, true), {-tilt.x, -tilt.y, tilt.z});
+    material.normalScale = 0;
+    expect(quad_with(0, upright, material), {0, 0, 1});
+}
+
+TEST_CASE("bake high to low: metal, roughness, emission and occlusion arrive in their channels") {
+    MeshMaterial mapped;
+    mapped.metalRoughTexture = "assets/mr.png";
+    mapped.occlusionTexture = "assets/mr.png";
+    mapped.roughness = 0.5f;
+    mapped.emissiveTexture = "assets/e.png";
+    mapped.emissive = {2, 1, 0, 1};
+    MeshMaterial plain;
+    plain.metallic = 0.8f;
+    plain.roughness = 0.25f;
+    const auto left = [](float x, float y) { return Vec2{x + 1, (1 - y) / 2}; };
+    MeshData a = quad_with(0, left, mapped), b = quad_with(0, upright, plain);
+    for (MeshData* m : {&a, &b})
+        for (std::size_t i = 0; i < m->positions.size(); i += 3)
+            m->positions[i] = m->positions[i] * 0.5f + (m == &a ? -0.5f : 0.5f);
+    BakeHighOptions o = quick(32);
+    o.loadTexture =
+        textures({{"assets/mr.png", solid(4, {128, 200, 40, 255})}, {"assets/e.png", solid(4, {100, 100, 100, 255})}});
+    const auto r = bake(grid(2, flat), joined(a, b), o);
+    REQUIRE_FALSE(r.metalRough.empty());
+    REQUIRE_FALSE(r.emissive.empty());
+    REQUIRE_FALSE(r.occlusion.empty());
+    CHECK(r.color.empty());
+    CHECK(near_to(pixel(r.metalRough, 8, 16), {255, 100, 40}));
+    CHECK(near_to(pixel(r.metalRough, 24, 16), {255, 64, 204}));
+    CHECK(r.report.emissiveScale == 2.0f);
+    CHECK(near_to(pixel(r.emissive, 8, 16), {100, 50, 0}));
+    CHECK(near_to(pixel(r.emissive, 24, 16), {0, 0, 0}));
+    CHECK(std::abs(pixel(r.occlusion, 8, 16)[0] - 128) <= 1);
+    CHECK(pixel(r.occlusion, 24, 16)[0] == 255);
+    o.color = false;
+    const auto without = bake(grid(2, flat), joined(a, b), o);
+    CHECK(without.metalRough.empty());
+    CHECK(without.emissive.empty());
+}
+
+TEST_CASE("bake high to low: rays pass where the original is transparent and meet both faces of a double-sided one") {
+    MeshMaterial card;
+    card.clip = true;
+    card.texture = "assets/card.png";
+    MeshMaterial wall;
+    wall.color = {1, 0, 0, 1};
+    Image half = solid(8, {0, 255, 0, 255});
+    for (std::size_t y = 0; y < 8; ++y)
+        for (std::size_t x = 0; x < 4; ++x) half.rgba[4 * (8 * y + x) + 3] = 0;  // the left half is a hole
+    BakeHighOptions o = quick(32);
+    o.cage = 0.5f;
+    o.loadTexture = textures({{"assets/card.png", half}});
+    const MeshData low = grid(2, flat), front = quad_with(0.3f, upright, card);
+    const auto r = bake(low, joined(front, quad_with(0, upright, wall)), o);
+    CHECK(r.report.missed == 0);
+    CHECK(near_to(pixel(r.color, 8, 16), {255, 0, 0}));
+    CHECK(near_to(pixel(r.color, 24, 16), {0, 255, 0}));
+    CHECK(alpha(r.color, 8, 16) == 255);
+    // nothing behind the hole: as transparent as the card
+    const auto alone = bake(low, front, o);
+    CHECK(alone.report.missed == 0);
+    CHECK(alpha(alone.color, 8, 16) == 0);
+    CHECK(alpha(alone.color, 24, 16) == 255);
+
+    MeshMaterial sheet;
+    sheet.doubleSided = true;
+    const auto seen = bake(low, quad_with(0, upright, sheet, true), o);
+    CHECK(seen.report.missed == 0);
+    CHECK(compare_normals(low, seen.normal, [](Vec3) { return Vec3{0, 0, 1}; }).max < 1.0f);
+    const auto unseen = bake_high_to_low(low, quad_with(0, upright, MeshMaterial{}, true), o);
+    REQUIRE_FALSE(unseen.ok());
+    CHECK_MESSAGE(unseen.error().message.find("only from behind") != std::string::npos, unseen.error().message);
+}
+
+TEST_CASE("bake high to low: a source texture finer than the atlas is averaged, not sampled") {
+    Image stripes = solid(256, {0, 0, 0, 255});
+    for (int y = 0; y < 256; ++y)
+        for (int x = 0; x < 256; ++x)
+            if (x % 16 < 4)
+                for (std::size_t c = 0; c < 3; ++c) stripes.rgba[4 * std::size_t(y * 256 + x) + c] = 255;
+    MeshMaterial material;
+    material.texture = "assets/stripes.png";
+    BakeHighOptions o = quick(16);
+    o.loadTexture = textures({{"assets/stripes.png", stripes}});
+    const auto r = bake(grid(1, flat), quad_with(0, upright, material), o);
+    for (int x : {3, 8, 13}) CHECK(std::abs(pixel(r.color, x, 8)[0] - 64) <= 2);
+}
+
+TEST_CASE("bake high to low: an atlas of long thin triangles is not mistaken for a stack") {
+    constexpr int kSlices = 1200;
+    MeshInput in;
+    add_vertex(in, {0, 0, 0}, {0.5f, 0.5f});
+    for (int i = 0; i < kSlices; ++i) {
+        const float a = 2 * kPi * float(i) / float(kSlices);
+        add_vertex(in, {std::cos(a), std::sin(a), 0}, {0.5f + 0.5f * std::cos(a), 0.5f - 0.5f * std::sin(a)});
+    }
+    for (int i = 0; i < kSlices; ++i)
+        in.indices.insert(in.indices.end(), {0u, std::uint32_t(1 + i), std::uint32_t(1 + (i + 1) % kSlices)});
+    const MeshData disc = built(in);
+    const auto r = bake(disc, disc, quick(1024));
+    CHECK(r.report.overlapped == 0);
+    CHECK(r.report.missed < r.report.texels / 100);
+}
+
+TEST_CASE("bake high to low: meshes in different places or scales are refused before the cage search") {
+    const MeshData low = grid(2, flat);
+    MeshData big = grid(2, flat), away = grid(2, flat);
+    for (float& v : big.positions) v *= 10;
+    for (std::size_t i = 0; i < away.positions.size(); i += 3) away.positions[i] += 5;
+    for (const MeshData* high : {&big, &away}) {
+        const auto r = bake_high_to_low(low, *high, quick(32));
+        REQUIRE_FALSE(r.ok());
+        CHECK_MESSAGE(r.error().message.starts_with("/cage: the two meshes are not in the same place and scale"),
+                      r.error().message);
+    }
+}
+
 TEST_CASE("bake high to low: the same bytes with any number of threads") {
     const MeshData low = sphere(12, 8, true), high = sphere(48, 24, false);
     const BakeHighOptions o = quick(96, 8);
@@ -499,6 +701,40 @@ TEST_CASE("bake high to low: the renderer lights the baked quad like the detaile
     MESSAGE("mean difference from the detailed mesh: with the map " << with << ", without " << without);
     CHECK(without > 2.0);
     CHECK(with < 1.0);
+
+    // The same with a normal map on the original: waves, on uvs turned a quarter from the light mesh's.
+    Image waves = solid(128, {128, 128, 255, 255});
+    for (int y = 0; y < 128; ++y)
+        for (int x = 0; x < 128; ++x) {
+            const float a = 2 * kPi * float(x) / 64, b = 2 * kPi * float(y) / 128;
+            const Vec3 n = normalize(Vec3{0.45f * std::sin(a), 0.35f * std::sin(b), 1});
+            std::uint8_t* px = &waves.rgba[4 * std::size_t(y * 128 + x)];
+            for (int c = 0; c < 3; ++c) px[c] = std::uint8_t((n[c] * 0.5f + 0.5f) * 255 + 0.5f);
+        }
+    REQUIRE(save_png(waves, "assets/waves.png").ok());
+    MeshMaterial bumpy;
+    bumpy.normalTexture = "assets/waves.png";
+    const MeshData original = quad_with(0, [](float x, float y) { return Vec2{(y + 1) / 2, (x + 1) / 2}; }, bumpy);
+    const auto composed = bake(mirrored_low(), original, quick(256));
+    REQUIRE(save_png(composed.normal, "assets/composed.png").ok());
+    write(original, "assets/waves.glb");
+    MeshData plain = mirrored_low();
+    write(plain, "assets/plain.glb");
+    for (MeshSubmesh& sm : plain.submeshes) sm.material.normalTexture = "assets/composed.png";
+    write(plain, "assets/composed.glb");
+    const Image source = render("assets/waves.glb");
+    const auto from_source = [&](const Image& img) {
+        double sum = 0;
+        for (int y = 16; y < 112; ++y)
+            for (int x = 16; x < 112; ++x)
+                for (int k = 0; k < 3; ++k)
+                    sum += std::abs(pixel(img, x, y)[std::size_t(k)] - pixel(source, x, y)[std::size_t(k)]);
+        return sum / (96 * 96 * 3);
+    };
+    const double kept = from_source(render("assets/composed.glb")), lost = from_source(render("assets/plain.glb"));
+    MESSAGE("mean difference from the normal mapped original: composed " << kept << ", without " << lost);
+    CHECK(lost > 4.0);
+    CHECK(kept < 1.5);
     renderer.shutdown();
     gpu.shutdown();
     fs::set_project_root(previousRoot);

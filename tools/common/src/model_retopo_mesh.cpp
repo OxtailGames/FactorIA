@@ -473,6 +473,157 @@ void DMesh::compute_normals() {
 
 namespace {
 
+// The point of the triangle closest to p, as barycentric weights (the regions of its corners, sides and face).
+std::array<double, 3> closest_weights(const P& p, const P& a, const P& b, const P& c) {
+    const P ab = b - a, ac = c - a, ap = p - a;
+    const double d1 = dot(ab, ap), d2 = dot(ac, ap);
+    if (d1 <= 0 && d2 <= 0) return {1, 0, 0};
+    const P bp = p - b;
+    const double d3 = dot(ab, bp), d4 = dot(ac, bp);
+    if (d3 >= 0 && d4 <= d3) return {0, 1, 0};
+    const double vc = d1 * d4 - d3 * d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+        const double v = d1 - d3 > 0 ? d1 / (d1 - d3) : 0;
+        return {1 - v, v, 0};
+    }
+    const P cp = p - c;
+    const double d5 = dot(ab, cp), d6 = dot(ac, cp);
+    if (d6 >= 0 && d5 <= d6) return {0, 0, 1};
+    const double vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+        const double w = d2 - d6 > 0 ? d2 / (d2 - d6) : 0;
+        return {1 - w, 0, w};
+    }
+    const double va = d3 * d6 - d5 * d4;
+    if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
+        const double sum = (d4 - d3) + (d5 - d6);
+        const double w = sum > 0 ? (d4 - d3) / sum : 0;
+        return {0, 1 - w, w};
+    }
+    const double total = va + vb + vc;
+    if (!(total > 0)) return {1, 0, 0};
+    const double v = vb / total, w = vc / total;
+    return {1 - v - w, v, w};
+}
+
+// The radius, in face sizes, the angle at an edge is measured over, and the most triangles read for one edge (a count,
+// so that a fan of thousands of triangles costs the same everywhere).
+constexpr double kAngleRadius = 0.25;
+constexpr std::size_t kAngleTriangles = 192;
+// A well-shaped triangle whose longest side is over this, in face sizes, has a normal that is taken as it is.
+constexpr double kFairTriangle = 0.5;
+// A triangle whose height on its longest side is under this share of that side is a sliver: its normal says little.
+constexpr double kSliver = 0.15;
+// Triangles turned further than this (cosine of 105 degrees) from the outward direction of the edge belong to the other
+// side of a thin part.
+constexpr double kCosOpposite = -0.25;
+
+double longest_side_sq(const DMesh& m, std::uint32_t tri) {
+    const Tri& s = m.t[tri];
+    return std::max(
+        {norm_sq(m.p[s.v[1]] - m.p[s.v[0]]), norm_sq(m.p[s.v[2]] - m.p[s.v[1]]), norm_sq(m.p[s.v[0]] - m.p[s.v[2]])});
+}
+
+bool is_sliver(const DMesh& m, std::uint32_t tri) { return norm(m.cross_of(tri)) < kSliver * longest_side_sq(m, tri); }
+
+// The angle across an edge as the surface round it has it, not as the two triangles beside it do: on a dense mesh (a
+// meshed distance field, a scan) a sliver's normal is nearly random, and the noise of many joins into long lines.
+class EdgeAngle {
+public:
+    EdgeAngle(const DMesh& m, double radius) : m_(m), radius_(radius), seen_(m.t.size(), 0), normal_(m.p.size()) {
+        for (std::uint32_t i = 0; i < m.t.size(); ++i) {
+            const P c = m.cross_of(i);
+            for (std::uint32_t v : m.t[i].v) normal_[v] += c;
+        }
+    }
+
+    // The cosine of the angle between the two sides of the edge a-b of the triangles x and y: each side is the normal,
+    // weighted by area (a sliver weighs nothing), of the triangles within the radius on its side of the plane through
+    // the edge that halves the angle. `raw` when one side has nothing to say.
+    double cosine(std::uint32_t a, std::uint32_t b, std::uint32_t x, std::uint32_t y, double raw) {
+        const P mid = (m_.p[a] + m_.p[b]) * 0.5;
+        const P along = unit(m_.p[b] - m_.p[a]);
+        const P around = unit(normal_[a] + normal_[b]);
+        // The halving plane comes from the directions the two triangles leave the edge in, which depend neither on their
+        // sizes nor on a sliver's normal.
+        const double base = norm(m_.p[b] - m_.p[a]);
+        auto wing = [&](std::uint32_t tri) {
+            for (std::uint32_t v : m_.t[tri].v)
+                if (v != a && v != b) return m_.p[v] - mid;
+            return P{};
+        };
+        auto away = [&](std::uint32_t tri) {
+            const P to = wing(tri), side = to - along * dot(to, along);
+            const bool clear = norm(side) >= kSliver * std::max(norm(to), base);
+            return clear ? unit(side) : P{};
+        };
+        P towards = away(x) - away(y);
+        if (!(norm(towards) > 0.1)) {  // two slivers, or folded back on each other
+            towards = cross(around, along);
+            if (dot(wing(x), towards) < 0) towards = -towards;
+        }
+        towards = unit(towards);
+        P out = unit(cross(along, towards));
+        if (dot(out, around) < 0) out = -out;
+        collect(mid, x, y);
+        std::array<P, 2> sum{};
+        for (const Near& entry : near_) {
+            const P c = m_.cross_of(entry.tri);
+            std::size_t side = entry.tri == x ? 0 : 1;
+            if (entry.tri != x && entry.tri != y) {
+                // what faces the other way is the far side of a thin part, not one of the two sides of this edge
+                if (!(dot(unit(c), out) > kCosOpposite)) continue;
+                const Tri& s = m_.t[entry.tri];
+                const P center = (m_.p[s.v[0]] + m_.p[s.v[1]] + m_.p[s.v[2]]) * (1.0 / 3.0);
+                side = dot(center - mid, towards) >= 0 ? 0 : 1;
+            }
+            sum[side] += c;
+        }
+        if (norm_sq(sum[0]) == 0 || norm_sq(sum[1]) == 0) return raw;
+        return dot(unit(sum[0]), unit(sum[1]));
+    }
+
+private:
+    struct Near {
+        double distSq;
+        std::uint32_t tri;
+        bool operator<(const Near& o) const { return distSq != o.distSq ? distSq < o.distSq : tri < o.tri; }
+    };
+
+    // x, y and the triangles reached from them through triangles within the radius of `mid`, nearest first.
+    void collect(const P& mid, std::uint32_t x, std::uint32_t y) {
+        gather(mid, x, y);
+        std::sort(near_.begin(), near_.end());
+    }
+
+    void gather(const P& mid, std::uint32_t x, std::uint32_t y) {
+        ++stamp_;
+        near_.assign({{0, x}, {0, y}});
+        seen_[x] = seen_[y] = stamp_;
+        std::size_t looked = 0;
+        for (std::size_t i = 0; i < near_.size(); ++i)
+            for (std::uint32_t v : m_.t[near_[i].tri].v)
+                for (std::uint32_t t : m_.vt[v]) {
+                    if (seen_[t] == stamp_) continue;
+                    // over a limit: stop, not go on through the rest of a fan of thousands for every edge of its rim
+                    if (near_.size() >= kAngleTriangles || ++looked > 8 * kAngleTriangles) return;
+                    seen_[t] = stamp_;
+                    const Tri& s = m_.t[t];
+                    const P &p = m_.p[s.v[0]], &q = m_.p[s.v[1]], &r = m_.p[s.v[2]];
+                    const auto w = closest_weights(mid, p, q, r);
+                    const double d = norm_sq(p * w[0] + q * w[1] + r * w[2] - mid);
+                    if (d <= radius_ * radius_) near_.push_back({d, t});
+                }
+    }
+
+    const DMesh& m_;
+    double radius_;
+    std::vector<std::uint32_t> seen_;
+    std::uint32_t stamp_ = 0;
+    std::vector<P> normal_;  // per vertex, weighted by area
+    std::vector<Near> near_;
+};
+
 // Takes the hard flag off the edges that are noise rather than lines: short loose ends (less than 3 h long), small
 // frayed clusters (less than 4 h across) that enclose nothing a face of the result (h x h) fits in. A line that closes
 // on itself, runs from line to line or border, or is long is not touched, and a box or a button keeps its edges whatever
@@ -617,6 +768,15 @@ DMesh make_dmesh(const Soup& s, double cosKeep, int seamAxis, double at, double 
     };
     const std::vector<Use> uses = edge_uses(s.t);
     std::vector<std::vector<std::uint32_t>> lines(s.p.size());  // constraint neighbours
+    const double radius = kAngleRadius * h, fair = kFairTriangle * h;
+    EdgeAngle angle(m, radius);
+    // The normal of a triangle much smaller than a face of the result, or of a sliver smaller than one, may be noise: the
+    // angle beside one is measured over the surface round the edge. A well-shaped triangle of a fair size speaks for
+    // itself, and so does a sliver longer than a face: it is the wall of a low step or a groove, not noise.
+    auto doubtful = [&](std::uint32_t tri) {
+        const double longest = longest_side_sq(m, tri);
+        return longest < fair * fair || (longest < h * h && is_sliver(m, tri));
+    };
     for (std::size_t i = 0; i < uses.size();) {
         std::size_t j = i + 1;
         while (j < uses.size() && uses[j].key == uses[i].key) ++j;
@@ -628,18 +788,44 @@ DMesh make_dmesh(const Soup& s, double cosKeep, int seamAxis, double at, double 
             if (seamAxis >= 0 && axis_of(s.p[a], seamAxis) == at && axis_of(s.p[b], seamAxis) == at) {
                 bits |= kSeamEdge;
                 // The face on the other side is the mirror image: the ridge of a roof is a hard edge too.
-                const double along = axis_of(unit(m.cross_of(uses[i].tri)), seamAxis);
-                if (1.0 - 2.0 * along * along < cosKeep) bits |= kHardEdge;
+                const double out = axis_of(unit(m.cross_of(uses[i].tri)), seamAxis);
+                if (1.0 - 2.0 * out * out < cosKeep) bits |= kHardEdge;
             }
         } else {
             const std::uint32_t x = uses[i].tri, y = uses[i + 1].tri;
             if (s.region[x] != s.region[y]) bits |= kRegionEdge;
-            const P nx = unit(m.cross_of(x)), ny = unit(m.cross_of(y));
-            if (dot(nx, ny) < cosKeep) bits |= kHardEdge;
+            const double raw = dot(unit(m.cross_of(x)), unit(m.cross_of(y)));
+            if (raw < cosKeep && (!(doubtful(x) || doubtful(y)) || angle.cosine(a, b, x, y, raw) < cosKeep))
+                bits |= kHardEdge;
         }
         if (bits)
             for (std::size_t k = i; k < j; ++k) m.t[uses[k].tri].f[side_of(uses[k].tri, key)] = bits;
         i = j;
+    }
+    // The opposite error: a crease whose angle is split between the sides of a sliver lying on it, each step under
+    // keepHard. When the two neighbours of the sliver differ by more than that, its longest side is asked at the same
+    // small scale.
+    for (std::uint32_t i = 0; i < m.t.size(); ++i) {
+        Tri& tri = m.t[i];
+        if ((tri.f[0] | tri.f[1] | tri.f[2]) & kHardEdge || !is_sliver(m, i)) continue;
+        std::size_t k = 0;
+        for (std::size_t o = 1; o < 3; ++o)
+            if (norm_sq(m.p[tri.v[(o + 1) % 3]] - m.p[tri.v[o]]) > norm_sq(m.p[tri.v[(k + 1) % 3]] - m.p[tri.v[k]]))
+                k = o;
+        const std::uint32_t a = tri.v[k], b = tri.v[(k + 1) % 3];
+        std::array<std::uint32_t, 4> beside{};
+        if (tri.f[k] || m.edge_tris(a, b, beside) != 2) continue;
+        const std::uint32_t o = beside[0] == i ? beside[1] : beside[0];
+        // The neighbour across the other two sides of the sliver is where the second step of the angle is.
+        double raw = 1.0;
+        for (std::size_t other = 1; other < 3; ++other) {
+            const std::uint32_t c = tri.v[(k + other) % 3], d = tri.v[(k + other + 1) % 3];
+            std::array<std::uint32_t, 4> next{};
+            if (m.edge_tris(c, d, next) != 2) continue;
+            const std::uint32_t beyond = next[0] == i ? next[1] : next[0];
+            if (!is_sliver(m, beyond)) raw = std::min(raw, dot(unit(m.cross_of(o)), unit(m.cross_of(beyond))));
+        }
+        if (raw < cosKeep && angle.cosine(a, b, i, o, raw) < cosKeep) m.set_edge_flags(a, b, kHardEdge);
     }
     m.smoothedEdges = drop_loose_hard_edges(m, h);
     for (std::size_t i = 0; i < uses.size(); ++i) {
@@ -747,39 +933,6 @@ bool subdivide(DMesh& m, double maxEdge, std::size_t maxTriangles) {
 namespace {
 
 constexpr std::uint32_t kLeafSize = 4;
-
-// The point of the triangle closest to p, as barycentric weights (the regions of its corners, sides and face).
-std::array<double, 3> closest_weights(const P& p, const P& a, const P& b, const P& c) {
-    const P ab = b - a, ac = c - a, ap = p - a;
-    const double d1 = dot(ab, ap), d2 = dot(ac, ap);
-    if (d1 <= 0 && d2 <= 0) return {1, 0, 0};
-    const P bp = p - b;
-    const double d3 = dot(ab, bp), d4 = dot(ac, bp);
-    if (d3 >= 0 && d4 <= d3) return {0, 1, 0};
-    const double vc = d1 * d4 - d3 * d2;
-    if (vc <= 0 && d1 >= 0 && d3 <= 0) {
-        const double v = d1 - d3 > 0 ? d1 / (d1 - d3) : 0;
-        return {1 - v, v, 0};
-    }
-    const P cp = p - c;
-    const double d5 = dot(ab, cp), d6 = dot(ac, cp);
-    if (d6 >= 0 && d5 <= d6) return {0, 0, 1};
-    const double vb = d5 * d2 - d1 * d6;
-    if (vb <= 0 && d2 >= 0 && d6 <= 0) {
-        const double w = d2 - d6 > 0 ? d2 / (d2 - d6) : 0;
-        return {1 - w, 0, w};
-    }
-    const double va = d3 * d6 - d5 * d4;
-    if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
-        const double sum = (d4 - d3) + (d5 - d6);
-        const double w = sum > 0 ? (d4 - d3) / sum : 0;
-        return {0, 1 - w, w};
-    }
-    const double total = va + vb + vc;
-    if (!(total > 0)) return {1, 0, 0};
-    const double v = vb / total, w = vc / total;
-    return {1 - v - w, v, w};
-}
 
 double box_distance_sq(const P& q, const P& lo, const P& hi) {
     const double dx = std::max({lo.x - q.x, q.x - hi.x, 0.0}), dy = std::max({lo.y - q.y, q.y - hi.y, 0.0}),

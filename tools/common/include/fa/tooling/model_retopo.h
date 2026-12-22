@@ -41,9 +41,10 @@ enum class RetopoSymmetry : std::uint8_t { None, X, Y, Z };
 
 struct RetopoOptions {
     int faces = 2000;  // faces wanted in the whole result (kRetopoMinFaces..kRetopoMaxFaces)
-    // Edges whose two faces differ by more than this many degrees stay edges (0..180; 180 = none). Short loose runs of
-    // such edges, noise more than lines, are smoothed over (reported). On the mirror plane the other face is the mirror
-    // image.
+    // Edges whose two faces differ by more than this many degrees stay edges (0..180; 180 = none). Beside a sliver or a
+    // triangle small next to a face of the result, the surface round the edge (a quarter of a face wide) must differ by
+    // that much too. Short loose runs of such edges, noise more than lines, are smoothed over (reported). On the mirror
+    // plane the other face is the mirror image.
     double keepHard = 40.0;
     // The half of the mesh on the POSITIVE side of the plane (axis = `symmetryAt`) is rebuilt and mirrored onto the
     // other; the vertices on the plane are exactly on it.

@@ -98,7 +98,8 @@ struct DMesh {
     void compute_normals();
 };
 
-// Builds the working mesh: constraint bits (hard: the faces differ by more than the angle with cosine `cosKeep`),
+// Builds the working mesh: constraint bits (hard: the faces differ by more than the angle with cosine `cosKeep`, and
+// beside a sliver or a tiny triangle so does the surface round the edge),
 // corners and normals. `seamAxis` >= 0: border edges lying on the plane axis = `at` are mirror seams. `h` is the size
 // of a face of the result: hard edges that are short and loose next to it are dropped.
 DMesh make_dmesh(const Soup& s, double cosKeep, int seamAxis, double at, double h);

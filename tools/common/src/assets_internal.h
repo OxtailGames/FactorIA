@@ -435,8 +435,10 @@ inline constexpr std::array<std::string_view, 15> kPngRecipeMakers = {
     "assets.bake_directions", "image.tileset.extract",   "sprite.generate",   "kit.compose",
     "assets.bake_stack",      "image.make_seamless",     "image.synthesize"};
 // Writers of the chunk whose recipe is shown by assets.inspect but never run from a picture: their output names (every
-// store/capsules/** file, a rig's prefab and parts) are not fixed by the arguments of one picture.
-inline constexpr std::array<std::string_view, 2> kPngRecipeShownOnly = {"assets.draw_capsules", "vector.to_rig"};
+// store/capsules/** file, a rig's prefab and parts, a retopology's maps, which depend on what the source has)
+// are not fixed by the arguments of one picture.
+inline constexpr std::array<std::string_view, 3> kPngRecipeShownOnly = {"assets.draw_capsules", "vector.to_rig",
+                                                                        "model.retopo"};
 bool is_png_recipe_maker(std::string_view command);
 // The arguments a recipe taken from a picture may carry for `command` (the rest is refused with its JSON pointer), and the ones the
 // command has but that write more files (a prefab, extra layers) and so are refused too. A test keeps both equal to the command's
@@ -502,6 +504,14 @@ bool write_png_with_recipe(const stdfs::path& file, std::vector<std::uint8_t> pn
 // ("<path> does not carry its source: <why> assets.json has the record.") once wrap_embed_warnings wrapped the command. Returns the
 // size of the file afterwards (0 when it cannot be read), which a maker reports as `bytes`.
 std::uintmax_t embed_recorded_source(const std::string& projectDir, const std::string& rel);
+// What the records of `inputs` say about who made them, for a file built from them (model.bake, model.retopo): one AI-made
+// input makes it AI-made, and their licenses and authors travel with it.
+struct SourceRights {
+    bool ai = false;
+    std::string license,
+        author;  // the distinct texts joined with "; " ("" = no record has one); licenseId counts as license
+};
+SourceRights joined_rights(const std::string& projectDir, const std::vector<std::string>& inputs);
 // Collects, while it lives, what embed_recorded_source could not do on this thread (scopes nest: the innermost collects; with none the
 // failure goes to the log). The wrapper of wrap_embed_warnings holds one per call; an export holds one around its bakes.
 class EmbedWarningScope {

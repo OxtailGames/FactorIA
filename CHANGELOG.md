@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.72](chang
 
 ## Unreleased
 
+- `model.bake` records a texture's `licenseId` as the model's licence when the texture's record has no `license` text (the model was recorded as CC0-1.0).
+- **Retopology.** `model.retopo` remakes a dense `.glb` or model document as a light mesh of quads with its own uvs, in a new model document, and bakes the original's normal, occlusion, colour, metal-rough and emissive maps onto it; the source is not changed. In the editor, right-click a model in the Project panel and pick **Retopologise...** (`docs/modeling/MODELING_GAME.md`, "New topology with the original's detail").
 - **Fill layers: node materials painted on a model.** `texturing.fills` of a model document takes a `.material.json`
   with a node graph and paints it over the surface at every bake, in the base colour, roughness, metal and emission,
   with its params, parts and a mask. The graph is computed on the processor from the atlas uv and the model's positions

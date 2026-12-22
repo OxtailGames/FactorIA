@@ -313,6 +313,32 @@ Result<std::vector<std::string>> model_bake_footprint(const std::string& project
     return files;
 }
 
+namespace assets_detail {
+
+SourceRights joined_rights(const std::string& projectDir, const std::vector<std::string>& inputs) {
+    SourceRights out;
+    std::set<std::string> licenses, authors;
+    for (const std::string& input : inputs) {
+        const Json entry = manifest_entry(projectDir, input);
+        const Json prov = entry.is_object() ? entry.value("provenance", Json()) : Json();
+        if (!prov.is_object()) continue;
+        if (const auto ai = prov.find("ai"); ai != prov.end() && ai->is_boolean()) out.ai = out.ai || ai->get<bool>();
+        auto text = [&](const char* key) {
+            const auto it = prov.find(key);
+            return it != prov.end() && it->is_string() ? it->get<std::string>() : std::string();
+        };
+        std::string license = text("license");
+        if (license.empty()) license = text("licenseId");
+        if (!license.empty()) licenses.insert(license);
+        if (const std::string author = text("author"); !author.empty()) authors.insert(author);
+    }
+    out.license = join(std::vector<std::string>(licenses.begin(), licenses.end()), "; ");
+    out.author = join(std::vector<std::string>(authors.begin(), authors.end()), "; ");
+    return out;
+}
+
+}  // namespace assets_detail
+
 Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const std::string& relIn,
                                             const ModelBakeOptions& options) {
     const std::string rel = normalized(relIn);
@@ -500,17 +526,8 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
     result.inputs = inputs;
 
     // who made the pieces: AI-made textures or fonts make the model AI-made, and their licenses travel
-    bool ai = false;
-    std::set<std::string> licenses, authors;
-    for (const std::string& input : build->inputs) {
-        const Json entry = manifest_entry(projectDir, input);
-        const Json prov = entry.is_object() ? entry.value("provenance", Json()) : Json();
-        if (!prov.is_object()) continue;
-        ai = ai || prov.value("ai", false);
-        if (prov.contains("license") && prov["license"].is_string())
-            licenses.insert(prov["license"].get<std::string>());
-        if (prov.contains("author") && prov["author"].is_string()) authors.insert(prov["author"].get<std::string>());
-    }
+    const assets_detail::SourceRights rights = assets_detail::joined_rights(projectDir, build->inputs);
+    const bool ai = rights.ai;
 
     try {
         assets_detail::require_usable_manifest(projectDir);
@@ -595,12 +612,10 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
 
         const bool madeHere =
             previousProv.is_object() && previousProv.value("provider", std::string()) == "factoria model.bake";
-        std::string license =
-            licenses.empty() ? "CC0-1.0" : join(std::vector<std::string>(licenses.begin(), licenses.end()), "; ");
+        std::string license = rights.license.empty() ? "CC0-1.0" : rights.license;
         if (madeHere && previousProv.contains("license") && previousProv["license"].is_string())
             license = previousProv["license"].get<std::string>();
-        std::string author =
-            authors.empty() ? "factoria" : join(std::vector<std::string>(authors.begin(), authors.end()), "; ");
+        std::string author = rights.author.empty() ? "factoria" : rights.author;
         if (madeHere && previousProv.contains("author") && previousProv["author"].is_string())
             author = previousProv["author"].get<std::string>();
         std::vector<std::string> partNames;

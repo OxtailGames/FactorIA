@@ -2212,6 +2212,7 @@
     "model.generate_lods": "0.35.0",
     "model.hair_cards": "0.48.0",
     "model.import_clean": "0.16.0",
+    "model.retopo": "unreleased",
     "model.info": "0.16.0",
     "model.morph.add": "0.69.0",
     "model.morph.face": "0.69.0",

@@ -42,6 +42,7 @@ struct Eval {
     std::map<std::pair<std::string, std::string>, std::uint32_t> groupIds;
     std::set<std::string> inputs;
     std::string error;
+    std::map<std::uint32_t, bool> quadGroups;  // per group a `mesh` node filled: whether it is all quads
 
     std::uint32_t group_of(const Inherited& in) {
         const std::string part = in.part.value_or(""), material = in.material.value_or("");
@@ -271,6 +272,9 @@ bool build_mesh_node(Eval& eval, const ModelNode& n, const Inherited& in, ModelM
         const std::uint32_t group = eval.group_of(g);
         for (std::uint32_t k = sm.start; k < sm.start + sm.count; ++k) mesh.indices.push_back(d.indices[k]);
         mesh.triParts.insert(mesh.triParts.end(), sm.count / 3, group);
+        // quads are kept when the document is this file alone: every run that goes into the group must be quads
+        const auto [entry, fresh] = eval.quadGroups.emplace(group, sm.quads);
+        if (!fresh) entry->second = entry->second && sm.quads;
     }
     if (!unknown.empty()) {
         std::string names;
@@ -1128,6 +1132,12 @@ Result<ModelBuild> evaluate_model(const ModelDoc& doc, const ModelEvalOptions& o
         sm.start = start[g];
         sm.count = counts[g] * 3;
         sm.part = eval.groups[g].part;
+        // only a document that is one `mesh` node keeps them: another node or a modifier remakes the triangles
+        if (doc.nodes.size() == 1 && doc.nodes[0].op == "mesh") {
+            const auto quads = eval.quadGroups.find(std::uint32_t(g));
+            sm.quads = quads != eval.quadGroups.end() && quads->second &&
+                       triangles_are_quad_pairs(in.positions, in.indices, sm.start, sm.count);
+        }
         if (!eval.groups[g].material.empty()) {
             for (const auto& [name, mat] : doc.materials)
                 if (name == eval.groups[g].material) {

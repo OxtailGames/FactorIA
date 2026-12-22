@@ -28,22 +28,31 @@ std::string directory_of(const std::string& path) {
     return slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
 }
 
-// The part a primitive names in its extras ({"part": "wheel"}), "" when it has none.
-std::string primitive_part(const cgltf_data* data, const cgltf_primitive& prim) {
+// What a primitive says in its extras: the part it is ({"part": "wheel"}) and whether it is quads ({"quads": true}).
+struct PrimitiveExtras {
+    std::string part;
+    bool quads = false;
+};
+
+PrimitiveExtras primitive_extras(const cgltf_data* data, const cgltf_primitive& prim) {
     if (prim.extras.start_offset == prim.extras.end_offset) return {};
     cgltf_size size = 0;
     if (cgltf_copy_extras_json(data, &prim.extras, nullptr, &size) != cgltf_result_success || size == 0) return {};
     std::string text(size, '\0');
     if (cgltf_copy_extras_json(data, &prim.extras, text.data(), &size) != cgltf_result_success) return {};
     auto json = parse_json(text.c_str(), "extras");
-    if (!json.ok() || !json->is_object() || !json->contains("part") || !(*json)["part"].is_string()) return {};
-    return (*json)["part"].get<std::string>();
+    if (!json.ok() || !json->is_object()) return {};
+    PrimitiveExtras out;
+    if (auto it = json->find("part"); it != json->end() && it->is_string()) out.part = it->get<std::string>();
+    if (auto it = json->find("quads"); it != json->end() && it->is_boolean()) out.quads = it->get<bool>();
+    return out;
 }
 
 struct Group {
     std::size_t material = kNoMaterial;
     std::string part;
     std::vector<std::uint32_t> indices;  // into the merged vertex arrays
+    bool quads = true;                   // every primitive merged into it said so
 };
 
 }  // namespace
@@ -518,7 +527,8 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
                                0.0f);  // keeps the arrays the same length; dropped below when any primitive had none
 
             const std::size_t material = material_of(prim.material);
-            const std::string part = primitive_part(data, prim);
+            const PrimitiveExtras extras = primitive_extras(data, prim);
+            const std::string& part = extras.part;
             if (part.find('+') != std::string::npos &&
                 std::find(plusParts.begin(), plusParts.end(), part) == plusParts.end()) {
                 plusParts.push_back(part);
@@ -534,6 +544,7 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
                 groups.push_back({material, part, {}});
                 it = groups.end() - 1;
             }
+            it->quads = it->quads && extras.quads;
             const cgltf_size count = prim.indices ? prim.indices->count : pos->count;
             indexTotal += count - count % 3;
             if (indexTotal > kMaxProceduralIndices)
@@ -589,6 +600,7 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
         sm.start = std::uint32_t(in.indices.size());
         sm.count = std::uint32_t(g.indices.size());
         sm.part = g.part;
+        sm.quads = g.quads && triangles_are_quad_pairs(in.positions, g.indices, 0, std::uint32_t(g.indices.size()));
         if (g.material != kNoMaterial) sm.material = out.materials[g.material];
         in.indices.insert(in.indices.end(), g.indices.begin(), g.indices.end());
         in.submeshes.push_back(sm);

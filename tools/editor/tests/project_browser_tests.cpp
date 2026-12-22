@@ -383,6 +383,12 @@ TEST_CASE("project browser: a file gets the art actions of its type") {
     CHECK(browser_actions("assets/hero.png.json").empty());
     CHECK(browser_actions("assets.v2/hero").empty());  // a dot in a folder is not an extension
     CHECK(browser_actions("scenes/main.scene.json").empty());
+    CHECK(browser_actions("assets/models/hero.glb") == std::vector<A>{A::Retopologise});
+    CHECK(browser_actions("assets/models/Hero.GLTF") == std::vector<A>{A::Retopologise});
+    CHECK(browser_actions("assets/models/hero.model.json") == std::vector<A>{A::Retopologise});
+    CHECK(browser_actions("assets/models/hero.json").empty());
+    CHECK(std::string(browser_action_command(A::Retopologise)) == "model.retopo");
+    CHECK(std::string(browser_action_label(A::Retopologise)) == "Retopologise...");
     CHECK(std::string(browser_action_command(A::SheetFromVideo)) == "image.sheet_from_video");
     CHECK(std::string(browser_action_command(A::FixSheet)) == "image.sheet_fix");
     CHECK(std::string(browser_action_command(A::TraceToVector)) == "vector.trace");
@@ -564,4 +570,52 @@ TEST_CASE("project browser: results of the art commands become popup lines and a
                               file) == "Wrote w.png (8 frames, 4 x 5 px each).");
     CHECK(browser_action_next_step(Json::parse(R"({"nextSteps":[1,"Look at it."]})")) == "Look at it.");
     CHECK(browser_action_next_step(Json::array()).empty());
+}
+
+TEST_CASE("project browser: the retopology popup builds model.retopo arguments and keeps its report") {
+    const std::string path = "assets/models/hero.glb";
+    RetopoForm f;
+    Json a = retopo_args(path, f);
+    CHECK(a == Json::parse(R"({"path":"assets/models/hero.glb","faces":2000,"keepHard":40.0,"bake":{"size":1024}})"));
+    CHECK(retopo_problem(path, f).empty());
+
+    f.faces = 800;
+    f.symmetry = "x";
+    f.bake = false;
+    f.uv = "unwrap";
+    f.out = "  assets/models/hero_low.model.json ";
+    f.overwrite = true;
+    a = retopo_args(path, f);
+    CHECK(a["symmetry"] == "x");
+    CHECK(a["bake"] == false);
+    CHECK(a["uv"] == "unwrap");
+    CHECK(a["out"] == "assets/models/hero_low.model.json");
+    CHECK(a["overwrite"] == true);
+    CHECK(retopo_problem(path, f).empty());
+    f.out = "scenes/hero.model.json";
+    CHECK(retopo_problem(path, f).find("/out:") == 0);
+    f.out = "assets/models/hero.glb";
+    CHECK(retopo_problem(path, f).find("/out:") == 0);
+
+    const Json result = Json::parse(R"({
+        "path":"assets/models/hero_retopo.model.json","summary":"Retopologised.",
+        "maps":{"color":"assets/a.png","normal":"assets/b.png"},
+        "report":{"meanDistance":0.0012,"maxDistance":0.01,"uv":{"charts":6,"seamInSight":{"share":0.25}},
+                  "warnings":["a warning"]},
+        "nextSteps":["Open it."]})");
+    const std::vector<std::string> lines = browser_action_preview(BrowserAction::Retopologise, result);
+    REQUIRE(lines.size() == 7);
+    CHECK(lines[0] == "Retopologised.");
+    CHECK(lines[1] == "Wrote assets/models/hero_retopo.model.json.");
+    CHECK(lines[2] == "Distance to the original: 0.0012 on average, 0.0100 at most.");
+    CHECK(lines[3] == "UVs: 6 charts, 25% of the seam length in sight.");
+    CHECK(lines[4] == "Maps baked: color, normal.");
+    CHECK(lines[5] == "Warning: a warning");
+    CHECK(lines[6] == "Next: Open it.");
+    std::string file;
+    CHECK(browser_action_done(BrowserAction::Retopologise, result, file) ==
+          "Wrote assets/models/hero_retopo.model.json. Retopologised.");
+    CHECK(file == "assets/models/hero_retopo.model.json");
+    CHECK(browser_action_done(BrowserAction::Retopologise, Json::object(), file) == "Nothing was written.");
+    CHECK(file.empty());
 }
