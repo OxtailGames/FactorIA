@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "asset_check.h"
+#include "prefab_reapply.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/fs.h"
 #include "fa/core/fs_overlay.h"
@@ -579,6 +580,11 @@ struct DeviceLink::Impl {
         // 1. The files, all of them before anything reads them.
         const bool manifest = take_manifest(staged, errors);
         if (manifest) ++files;
+        // What the instances of a changed prefab are compared with, loaded before anything of the batch is in place.
+        std::map<std::string, std::unique_ptr<PrefabShot>> prefabs;
+        for (const auto& [path, bytes] : staged)
+            if (file_kind(path) == FileKind::Prefab && bytes)
+                if (auto shot = shoot_prefab(engine.world(), path)) prefabs.emplace(path, std::move(shot));
         Staged assetFiles;
         for (auto& [path, bytes] : staged) {
             if (file_kind(path) == FileKind::Asset) {
@@ -596,9 +602,6 @@ struct DeviceLink::Impl {
             if (kind == FileKind::Script || kind == FileKind::Data) scripts.push_back(path);
             if (kind == FileKind::Table) tables.push_back(path);
             if (kind == FileKind::Locale) locales = true;
-            if (kind == FileKind::Prefab)
-                notes.push_back(path + ": what is spawned from now on uses it; the instances already in the game do "
-                                       "not change");
         }
         std::vector<std::string> changed = put_assets(engine, assetFiles, errors);
         files += static_cast<int>(changed.size());
@@ -615,6 +618,13 @@ struct DeviceLink::Impl {
         for (const std::string& path : scripts) I.scripts.reload_module(path);
         if (!tables.empty() && I.dataFilesChanged) I.dataFilesChanged(tables);
         if (locales && I.i18n.enabled()) I.reload_localization();
+        PatchOutcome instances;
+        for (const auto& [path, before] : prefabs)
+            if (const auto after = shoot_prefab(engine.world(), path))
+                reapply_prefab(engine.world(), path, *before, *after, instances);
+        for (const std::string& n : instances.notes) notes.push_back(n);
+        if (instances.changed)
+            notes.push_back(std::to_string(instances.changed) + " entities of prefab instances took the change");
         // 3. The scene that is running.
         std::string scene;
         Json counts = Json::object();
