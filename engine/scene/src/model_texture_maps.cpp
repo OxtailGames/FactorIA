@@ -208,21 +208,7 @@ std::vector<float> compute_ao(const Geo& g, const Bvh& bvh, const Texels& t, int
             continue;
         }
         const Vec3 o = texel_point(g, t, i) + fn * eps;
-        const Basis bs = basis_of(fn);
-        const float rot = hash01(i);
-        float occ = 0;
-        for (int s = 0; s < samples; ++s) {
-            const float u1 = (float(s) + 0.5f) / float(samples);
-            float phi = radical2(std::uint32_t(s)) + rot;
-            phi -= std::floor(phi);
-            float sn, cs;
-            det::sin_cos(phi * kTau, sn, cs);
-            const float r = std::sqrt(u1);
-            const Vec3 dir = bs.to_world({r * cs, r * sn, std::sqrt(1 - u1)});
-            const float hit = bvh.nearest(o, dir, distance, ti);
-            if (hit >= 0) occ += 1 - hit / distance;
-        }
-        out[i] = 1 - occ / float(samples);
+        out[i] = model_point_occlusion(bvh.tree(), o, fn, ti, i, samples, distance);
     }
     return out;
 }
@@ -403,6 +389,26 @@ float value_noise(Vec3 p, int seed) {
 }  // namespace fa::mt
 
 namespace fa {
+
+float model_point_occlusion(const TriBvh& tree, Vec3 origin, Vec3 normal, std::int32_t skip, std::uint64_t seed,
+                            int samples, float distance) {
+    if (samples <= 0 || !(distance > 0)) return 1;
+    const mt::Basis bs = mt::basis_of(normal);
+    const float rot = mt::hash01(seed);
+    float occ = 0;
+    for (int s = 0; s < samples; ++s) {
+        const float u1 = (float(s) + 0.5f) / float(samples);
+        float phi = mt::radical2(std::uint32_t(s)) + rot;
+        phi -= std::floor(phi);
+        float sn, cs;
+        det::sin_cos(phi * kTau, sn, cs);
+        const float r = std::sqrt(u1);
+        const Vec3 dir = bs.to_world({r * cs, r * sn, std::sqrt(1 - u1)});
+        const float hit = tree.nearest(origin, dir, distance, skip);
+        if (hit >= 0) occ += 1 - hit / distance;
+    }
+    return 1 - occ / float(samples);
+}
 
 Result<ModelTexelMap> model_texel_map(const MeshData& mesh, int size, int bleed) {
     if (!mesh.hasUvs) return make_error("the model has no uvs", "Add a `uv` section with layout \"atlas\" (model.uv).");
