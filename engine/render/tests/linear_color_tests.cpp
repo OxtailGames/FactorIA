@@ -11,6 +11,9 @@
 #include <memory>
 #include <string>
 #include <tuple>
+#include <utility>
+
+#include "fa/scene/postprocess.h"
 
 #include "gpu/sokol_device.h"  // the sokol calls this test makes to check the GPU directly
 #include "color_space.h"
@@ -697,4 +700,109 @@ TEST_CASE(
         CHECK(viewed(r) >= 126);  // the encoded copy again, at the old size
     }
     if (!wasEnabled) sg_disable_stats();
+}
+
+TEST_CASE("color space: a material's data textures read what their files hold in gamma and linear scenes, also after "
+          "the same file was loaded as colour") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    install_materials();
+    const std::string file = "assets/lin_data_normal.png";
+    Image flatNormal = solid(4, 4, 128);
+    for (std::size_t i = 2; i < flatNormal.rgba.size(); i += 4) flatNormal.rgba[i] = 255;
+    save(flatNormal, file.c_str());
+    Image tilted = flatNormal;
+    for (std::size_t i = 0; i < tilted.rgba.size(); i += 4) tilted.rgba[i] = 200;
+    const sg_pixelformat_info srgb = sg_query_pixelformat(gpu::to_sg(gpu::PixelFormat::Srgb8A8));
+    const bool gpuDecodes = srgb.sample && srgb.filter;
+
+    // One full-screen pass of `material`; the pixel in the middle.
+    const auto draw = [&](Own& r, World& w, const char* material, const char* texture) {
+        Entity cam = kNullEntity;
+        w.each<Camera>([&](Entity e, Camera&) { cam = e; });
+        PostProcess* p = w.get<PostProcess>(cam);
+        if (!p) p = &w.add<PostProcess>(cam);
+        const bool data = std::string(material) == "materials/post_data.material.json";
+        p->customPasses = Json::array({Json::object(
+            {{"material", material}, {"materialParams", Json::object({{data ? "normalTex" : "mask", texture}})}})});
+        return r.draw(g, w).pixel(160, 90);
+    };
+    const char* kData = "materials/post_data.material.json";
+    const auto as_stored = [](const Color& c) { return c.r > 0.99f && c.g > 0.99f && c.b < 0.01f; };
+    // The images held for `path`: the colour one and the data one, by format ("" = none).
+    const auto formats = [&](Own& r, const std::string& path) {
+        std::pair<std::string, std::string> f;
+        const Json report = r.r.asset_report();
+        for (const Json& t : report["textures"])
+            if (t["path"] == path) (t.value("data", false) ? f.second : f.first) = t["format"].get<std::string>();
+        return f;
+    };
+
+    SUBCASE("a linear scene, then a gamma one") {
+        for (const bool colourFirst : {false, true}) {
+            CAPTURE(colourFirst);
+            Own r(g);
+            REQUIRE_MESSAGE(r.ok, r.error);
+            World w;
+            camera(w);
+            linear(w);
+            if (colourFirst) draw(r, w, "materials/post_tex.material.json", file.c_str());
+            CHECK(as_stored(draw(r, w, kData, file.c_str())));
+            if (gpuDecodes) {
+                // In a linear scene the data image is its own, next to the colour one only when a colour use asked for it.
+                CHECK(formats(r, file).first == (colourFirst ? "SRGB8A8" : ""));
+                CHECK(formats(r, file).second == "RGBA8");
+            }
+            linear(w, false);
+            CHECK(as_stored(draw(r, w, kData, file.c_str())));
+        }
+    }
+    SUBCASE("a gamma scene holds one image for both uses, then turns linear") {
+        Own r(g);
+        REQUIRE_MESSAGE(r.ok, r.error);
+        World w;
+        camera(w);
+        CHECK(as_stored(draw(r, w, kData, file.c_str())));
+        draw(r, w, "materials/post_tex.material.json", file.c_str());
+        CHECK(formats(r, file) == std::pair<std::string, std::string>("RGBA8", ""));
+        linear(w);
+        CHECK(as_stored(draw(r, w, kData, file.c_str())));
+    }
+    SUBCASE("a reload reads the new file into both images") {
+        Own r(g);
+        REQUIRE_MESSAGE(r.ok, r.error);
+        World w;
+        camera(w);
+        linear(w);
+        draw(r, w, "materials/post_tex.material.json", file.c_str());
+        CHECK(as_stored(draw(r, w, kData, file.c_str())));
+        save(tilted, file.c_str());
+        r.r.reload_asset(file);
+        const Color bent = draw(r, w, kData, file.c_str());
+        CHECK(bent.r < 0.01f);
+        CHECK(bent.g > 0.99f);
+        save(flatNormal, file.c_str());
+        r.r.reload_asset(file);
+        CHECK(as_stored(draw(r, w, kData, file.c_str())));
+    }
+    SUBCASE("prepared in the background as data") {
+        Own r(g);
+        REQUIRE_MESSAGE(r.ok, r.error);
+        World w;
+        camera(w);
+        linear(w);
+        r.draw(g, w);  // the renderer is a linear one now
+        const auto kind = Renderer::BackgroundKind::DataTexture;
+        CHECK_FALSE(r.r.background_cached(file, kind));
+        auto work = r.r.background_work(file, kind);
+        auto read = work.read();
+        REQUIRE_MESSAGE(bool(read), read.error().message);
+        IoResult result = work.decode(*read);
+        REQUIRE(result.ok);
+        CHECK(r.r.adopt_background(file, kind, result) > 0);
+        CHECK(r.r.background_cached(file, kind));
+        CHECK(formats(r, file).first == "");
+        CHECK(formats(r, file).second == (gpuDecodes ? "RGBA8" : ""));
+        CHECK(as_stored(draw(r, w, kData, file.c_str())));
+    }
 }

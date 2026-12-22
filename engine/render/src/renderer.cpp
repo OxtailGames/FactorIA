@@ -2781,6 +2781,10 @@ bool Renderer::background_cached(std::string_view pathIn, BackgroundKind kind) c
             const assets::PackedTexture packed = assets::packed_texture(path);
             return impl_->assets->has_texture(packed.atlas.empty() ? path : packed.atlas);
         }
+        case BackgroundKind::DataTexture: {
+            const assets::PackedTexture packed = assets::packed_texture(path);
+            return impl_->assets->has_data_texture(packed.atlas.empty() ? path : packed.atlas);
+        }
         case BackgroundKind::Model:
             // Without Mesh3D no mesh is ever drawn (load_mesh answers the placeholder): a preload has nothing to prepare, so it
             // does not decode the file, make a mesh nobody draws or keep the glTF decoder in the player.
@@ -2795,12 +2799,14 @@ Renderer::BackgroundWork Renderer::background_work(std::string_view pathIn, Back
     const std::string path(pathIn);
     BackgroundWork w;
     switch (kind) {
-        case BackgroundKind::Texture: {
+        case BackgroundKind::Texture:
+        case BackgroundKind::DataTexture: {
+            const bool data = kind == BackgroundKind::DataTexture;
             const gpu::PixelFormat format =
                 impl_ ? render::ktx2_target_format(impl_->gpu.device()) : gpu::PixelFormat::Rgba8;
             // The colour space the texture will be made for (asked here, on the calling thread, not in the worker).
             const bool srgbMips =
-                impl_ && impl_->gpu.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
+                !data && impl_ && impl_->gpu.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
             const bool ktx2 = feature_on(player_features(), Feature::KTX2);  // read here, not on the IO thread
             w.read = [path, useKtx2 = ktx2]() -> Result<IoFile> {
                 // As Assets::load_texture: an export packed it into an atlas (read the atlas), or made a KTX2 twin.
@@ -2811,12 +2817,13 @@ Renderer::BackgroundWork Renderer::background_work(std::string_view pathIn, Back
                 // Without KTX2 the player has no twin decoder: the key itself is read (a PNG with a twin is no failure).
                 return background_read(useKtx2 && fs::exists(twin) ? twin : key);
             };
-            w.decode = [path, format, srgbMips, limits = impl_->assets->import_limits()](IoFile& f) {
+            w.decode = [path, data, format, srgbMips, limits = impl_->assets->import_limits()](IoFile& f) {
                 const assets::PackedTexture packed = assets::packed_texture(path);
                 const std::string key = packed.atlas.empty() ? path : packed.atlas;
                 auto p =
                     render::decode_texture_file(key, f.path, f.view.data(), f.view.size(), format, srgbMips, limits);
                 if (!p) return background_failure(p.error().message, p.error().hint);
+                p->data = data;
                 IoResult r;
                 r.ok = true;
                 r.value = std::make_shared<PreparedTexture>(std::move(*p));
@@ -2870,6 +2877,7 @@ std::uint64_t Renderer::adopt_background(std::string_view pathIn, BackgroundKind
     const std::string path(pathIn);
     switch (kind) {
         case BackgroundKind::Texture:
+        case BackgroundKind::DataTexture:
             return impl_->assets->adopt_texture(*std::static_pointer_cast<PreparedTexture>(result.value),
                                                 std::move(result.files));
         case BackgroundKind::Model:

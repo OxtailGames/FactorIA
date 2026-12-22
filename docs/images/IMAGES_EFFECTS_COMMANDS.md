@@ -100,7 +100,8 @@ reads, each with its sha256}` ([ASSETS.md](../ASSETS.md), "Recipes: make an asse
 - `factoria validate` warns about a stale bake with the exact command, like for any made asset.
 - `ai` is `true` when the document has a `provider` layer or any file a layer reads is recorded as AI-made in `assets.json`
   (store disclosure, [ASSETS.md](../ASSETS.md) "Provenance and store disclosure"). A `license` and `author` a person recorded for
-  the PNG are kept; otherwise the license is that of the inputs, or `CC0-1.0`.
+  the PNG are kept; otherwise the license is that of the inputs, or `CC0-1.0`. A record that names a `source` and no
+  license (or no author) keeps none: a bake claims nothing that nobody said.
 - The PNG is not rewritten when its bytes would not change.
 
 A document with `frames` or `tags` bakes a sprite sheet and its clips instead (see "Frames and tags"); the recipe and the staleness

@@ -574,6 +574,51 @@ TEST_CASE("material.graph.generate: writes the snippet and graphHash, and a seco
     CHECK(p.doc()["graphHash"] == upd.result["hash"]);
 }
 
+TEST_CASE("material.graph.generate: a texture a data node reads is declared data, and a mixed use is said") {
+    Project p;
+    const auto material = [](const char* extraTexture, const char* albedoFrom) {
+        return std::string(R"({"format":"factoria.material/1","shader":"shaders/n.surface.glsl",
+          "textures":{"albedoTex":{"doc":"Albedo."},"normalTex":{"doc":"Normal.")") +
+               extraTexture + R"(}},
+          "graph":{"nodes":[{"id":"n","type":"texture.normal","texture":"normalTex"},
+                            {"id":"c","type":"texture","texture":")" +
+               albedoFrom + R"("},
+                            {"id":"out","type":"output"}],
+                   "links":[{"from":"n.normal","to":"out.tangentNormal"},{"from":"c.rgb","to":"out.albedo"}]}})";
+    };
+    p.write("materials/n.material.json", material("", "albedoTex"));
+    auto gen = p.call("material.graph.generate", R"({"material":"materials/n"})");
+    REQUIRE_MESSAGE(gen.ok, failure(gen));
+    CHECK(gen.result["markedData"] == Json::array({"normalTex"}));
+    CHECK(gen.result["warnings"].empty());
+    Json doc = p.doc("materials/n.material.json");
+    CHECK(doc["textures"]["normalTex"]["data"] == true);
+    CHECK_FALSE(doc["textures"]["albedoTex"].contains("data"));
+    // nothing left to mark: the second run leaves the file alone
+    const std::string before = p.read("materials/n.material.json");
+    auto again = p.call("material.graph.generate", R"({"material":"materials/n"})");
+    REQUIRE_MESSAGE(again.ok, failure(again));
+    CHECK(again.result["markedData"].empty());
+    CHECK(p.read("materials/n.material.json") == before);
+
+    // what the file says stays, with a warning
+    p.write("materials/n.material.json", material(R"(,"data":false)", "albedoTex"));
+    auto kept = p.call("material.graph.generate", R"({"material":"materials/n","force":true})");
+    REQUIRE_MESSAGE(kept.ok, failure(kept));
+    CHECK(kept.result["markedData"].empty());
+    REQUIRE(kept.result["warnings"].size() == 1);
+    CHECK(kept.result["warnings"][0]["pointer"] == "/textures/normalTex/data");
+    CHECK(p.doc("materials/n.material.json")["textures"]["normalTex"]["data"] == false);
+
+    // one texture read as a normal map and as a colour
+    p.write("materials/n.material.json", material("", "normalTex"));
+    auto mixed = p.call("material.graph.generate", R"({"material":"materials/n","force":true})");
+    REQUIRE_MESSAGE(mixed.ok, failure(mixed));
+    CHECK(mixed.result["markedData"] == Json::array({"normalTex"}));
+    REQUIRE(mixed.result["warnings"].size() == 1);
+    CHECK(mixed.result["warnings"][0]["pointer"] == "/graph/nodes/1/texture");
+}
+
 TEST_CASE("material.graph.generate: a hand-edited snippet is never overwritten without force") {
     Project p;
     REQUIRE(p.call("material.graph.generate", R"({"material":"materials/dissolve.material.json"})").ok);

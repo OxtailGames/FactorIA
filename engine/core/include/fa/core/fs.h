@@ -335,6 +335,8 @@ bool is_scratch_path(std::string_view relativePath);  // ".factoria/tmp" or anyt
 // `.claude`, `.codex`, `.cursor`, `.gemini`, `.vscode` or `.mcp.json` at the project root, or anything below one, in any
 // letter case (a disk that ignores case opens `.MCP.json` for `.mcp.json`).
 bool is_ai_config_path(std::string_view relativePath);
+// True when a disk that ignores case takes the two names (UTF-8) for one: compared with the full case fold, not to_lower.
+bool same_name_ignoring_case(std::string_view a, std::string_view b);
 // What commands do not write: the VCS folder, ".factoria" or below (except the scratch folder) and is_ai_config_path.
 bool is_managed_path(std::string_view relativePath);
 // Ok when a command may write or delete `path` (project-relative, or absolute: then only paths inside the project root

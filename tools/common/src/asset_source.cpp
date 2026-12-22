@@ -100,6 +100,7 @@ Json embedded_source_of(const Json& provenance, const Json* recipe) {
         p.erase("recipe");
     }
     p.erase("extras");
+    p.erase("files");  // hashes of the files a recipe wrote: about this project's copies, not about the asset
     // No `date`: the embedded copy is a function of the record's other fields, so making the same asset again on another day gives
     // the same bytes (assets.regenerate says "unchanged", a recipe's input hashes stay right, git sees no churn). assets.json has the date.
     p.erase("date");

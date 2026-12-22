@@ -8,6 +8,13 @@ Older versions, one file per minor version with its patch releases: [0.72](chang
 
 - **Draw a shape, get a solid.** The new `outline` operation of model documents turns a closed polygon with holes into a closed mesh whose surface rises with the distance from the border (`round`, `cone`, `smooth`, `flat` or your own curve, with a mirrored, flat or separate back), and `model.from_outline` makes such a document from a list of points or from the shape of a picture (`docs/modeling/MODELING_SHAPES.md`, "Outlines").
 - **Painting on a model.** `model.paint.stroke` paints the surface of a model from 3D points and a radius in metres, so a stroke crosses UV seams without a gap: base colour, roughness, metal, height and emission, with mirror, erase, masks by part or face and a picture projected as a stencil. `model.paint.layer` adds, removes, reorders, blends and fills layers, `model.paint.info` lists them, and the bake puts the painted channels into the `.glb` as metallic-roughness, normal and emissive maps (`docs/modeling/MODELING_EDITING.md`, "Painting").
+- **A picture becomes a material.** `image.to_material` turns a picture of a flat surface into a tileable material:
+  albedo with the light removed, height, normal, roughness (inside the range of the chosen surface) and occlusion maps
+  as image documents, the `.material.json` that uses them and a sheet of it under three lights. These are estimates
+  from brightness: each map comes with a confidence and its reasons (docs/images/IMAGES_TO_MATERIAL.md).
+  `assets.regenerate` makes the set again and refuses to write over a map or a material changed by hand.
+- **Changed: `image.bake` claims no license that was never recorded.** A picture whose record names a `source` and no
+  license or author stays without one, where the bake used to write `CC0-1.0` and `factoria`.
 - **Textures from an example picture**: `image.make_seamless` turns a picture into one of the same size that repeats
   without a seam (checked, with a 3 x 3 view of the repeat), and `image.synthesize` makes a larger texture, up to
   4096 x 4096, that looks like a small example, optionally tileable. Pixel art keeps its exact colours; the same seed
@@ -24,6 +31,11 @@ Older versions, one file per minor version with its patch releases: [0.72](chang
 - **Protected files.** `game.screenshot()` of a script cannot write over the configuration of an AI tool (`.mcp.json`,
   `.claude/`...), and a protected name written with invisible characters, which some Mac disks ignore, is refused too.
 - **How much of a model's UV seams is seen.** The UV report of `model.uv`, `model.info`, `model.create`, `model.edit` and `model.bake` has `seamInSight`: the length and share of the seams that can be seen from outside the model, so two ways of cutting it can be compared (`docs/modeling/MODELING_EDITING.md`, "UVs").
+- **Fixed: normal maps of a graph material came out tilted in linear scenes.** A custom material read every texture as
+  colour. A texture declared `"data": true` in the `.material.json` (normals, roughness, occlusion, masks, heights) is now
+  read as the file holds it, in gamma and linear scenes alike. `material.graph.generate` declares it for the textures of
+  `texture.normal` and `parallax` nodes: run it again on a graph material made before; a hand-written material declares it
+  itself (docs/SHADERS.md, "Data textures").
 - **Fixed: materials with accented names on Windows.** A `.material.json` (or its shader or textures) whose path has a letter outside the ANSI code page or an accent was looked up under a mangled name and did not load.
 - **Physical values for materials and lights.** `material.presets` lists real surfaces (base color, roughness, metalness, ior) and lights (color temperature, relative intensity), the Inspector has a **Physical value...** picker under MeshRenderer and Light, and `material.check` warns about values no real surface has in a material, an entity or a scene.
 - **Fixed: listeners and tweens end with their behaviour.** A `this.on` listener kept running after its entity was destroyed or its `Script` component was removed or changed, and a hot reload added a second copy of it. The listeners of `animator.on`, `spriteAnimator.on`, `textReveal.onEnded`/`onChar`, `video.on`, `music.on` and `ui.on` with an `Entity` target could answer to a new entity with the same id; they now end with their entity, and those a behaviour registers on its own entity end with it too, so a hot reload leaves one of each (registered on another entity they outlive the behaviour, as before). What a method called with `entity.send()` registers belongs to the receiver. `this.tween` now ends like `this.after`, and `this.after`/`every`/`tween`/`wait` called after an `await` by a behaviour that has ended do nothing. Destroying many entities with many timers is no longer quadratic.

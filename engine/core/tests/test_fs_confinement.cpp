@@ -657,3 +657,8 @@ TEST_CASE("resolve_for_write: Windows alternate data streams and NT object paths
     // canonical form, and MinGW's does not expand it. A test could only pass or skip depending on the machine.
 }
 #endif
+
+TEST_CASE("fs: names that a disk which ignores case takes for one") {
+    CHECK(fs::same_name_ignoring_case("assets/Piedr\xC3\x81.png", "ASSETS/piedr\xC3\xA1.PNG"));
+    CHECK_FALSE(fs::same_name_ignoring_case("assets/piedra.png", "assets/piedr\xC3\xA1.png"));
+}

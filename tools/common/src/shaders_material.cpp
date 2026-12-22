@@ -331,7 +331,7 @@ struct Checker {
                       "\": {\"default\": \"textures/x.png\", \"sampler\": \"linear\", \"doc\": \"What it holds.\"}.");
             return;
         }
-        static const std::vector<std::string> known = {"default", "sampler", "doc"};
+        static const std::vector<std::string> known = {"default", "sampler", "doc", "data"};
         for (auto it = t.begin(); it != t.end(); ++it)
             if (std::find(known.begin(), known.end(), it.key()) == known.end())
                 error(base + "/" + escape_token(it.key()), "unknown key \"" + it.key() + "\"",
@@ -346,6 +346,15 @@ struct Checker {
         else
             tex.doc = d->get<std::string>();
         read_enum(t, base, "sampler", kSamplers, tex.sampler);
+        if (auto d = t.find("data"); d != t.end()) {
+            if (!d->is_boolean())
+                error(base + "/data", "expected true or false, got " + describe_json_value(*d),
+                      "Write \"data\": true for a texture that is not colour (a normal map, roughness, a mask, a "
+                      "height), "
+                      "or leave it out.");
+            else
+                tex.data = d->get<bool>();
+        }
         if (auto d = t.find("default"); d != t.end()) {
             if (!d->is_string()) {
                 error(base + "/default", "expected a texture path, got " + describe_json_value(*d),

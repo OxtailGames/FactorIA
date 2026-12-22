@@ -513,6 +513,8 @@ void add_entry_commands(CommandRegistry& registry, const std::string& projectDir
                 R"({"type":"string","description":"Project-relative texture used when an entity gives none."})");
             props["index"] = Json::parse(
                 R"({"type":"integer","minimum":0,"description":"Position in \"textures\" to insert at (0 = first; past the end = last): the order decides the texture slots. Default: the end. material.texture.delete returns it: pass it to put a deleted texture back in its slot."})");
+            props["data"] = Json::parse(
+                R"({"type":"boolean","description":"true for a texture that is not colour (a normal map, roughness, a mask, a height): read as the file holds it in every scene."})");
             props["sampler"] = Json::parse(
                 R"({"type":"string","description":"linear (default), linearRepeat, nearest or nearestRepeat: filtering and wrapping of the sampler."})");
         }
@@ -552,7 +554,7 @@ void add_entry_commands(CommandRegistry& registry, const std::string& projectDir
                 for (const char* key : {"min", "max", "instanced"})
                     if (auto it = args.find(key); it != args.end()) entry[key] = *it;
             } else {
-                for (const char* key : {"default", "sampler"})
+                for (const char* key : {"default", "sampler", "data"})
                     if (auto it = args.find(key); it != args.end()) entry[key] = *it;
             }
             entry["doc"] = args.contains("doc")
@@ -934,10 +936,12 @@ void register_material_graph_commands(CommandRegistry& registry, const std::stri
             "match the recorded hash was edited by hand (or was written without a graph): the command refuses and "
             "changes "
             "nothing, because the edit would be lost. Then either pass force true to overwrite it, or delete \"graph\" "
-            "from the material to keep the hand-written code. With dryRun true nothing is written. The "
+            "from the material to keep the hand-written code. A texture that a texture.normal or parallax node reads "
+            "gets \"data\": true when it says nothing about it (`markedData` names them). With dryRun true nothing is "
+            "written. The "
             "material file is rewritten "
             "(2-space JSON, same key order; hand formatting is lost). Returns {material, shader, state, written, hash, "
-            "usedNodes, warnings}; "
+            "usedNodes, markedData, warnings}; "
             "state is the "
             "one material.graph.validate reports before the write. Run shader.compile afterwards. Example: "
             "{\"material\":\"materials/dissolve.material.json\"}";
@@ -987,15 +991,22 @@ void register_material_graph_commands(CommandRegistry& registry, const std::stri
             const bool snippetChanges = !st.existing || *st.existing != g.snippet;
             // the material file changes when the hash does, or when `graph` is not what the file holds
             const bool hashChanges = m.def.graphHash != g.hash || (graphArg && m.fileGraph != *graphArg);
+            // Textures a data node reads are declared data, unless the file already says one way or the other.
+            std::vector<std::string> marked;
+            for (const MaterialTexture& t : m.def.textures)
+                if (!t.data && std::binary_search(g.dataTextures.begin(), g.dataTextures.end(), t.name))
+                    marked.push_back(t.name);
+            const bool materialChanges = hashChanges || !marked.empty();
             Json out = Json::object({{"material", m.path},
                                      {"shader", m.def.shader},
                                      {"state", st.state},
                                      {"hash", g.hash},
                                      {"usedNodes", Json(g.usedNodes)},
+                                     {"markedData", Json(marked)},
                                      {"warnings", issues_json(g.check.warnings)},
                                      {"dryRun", dryRun}});
-            out["written"] = !dryRun && (snippetChanges || hashChanges);
-            if (dryRun || (!snippetChanges && !hashChanges)) return out;
+            out["written"] = !dryRun && (snippetChanges || materialChanges);
+            if (dryRun || (!snippetChanges && !materialChanges)) return out;
             // Both paths are checked (inside the project, not .git or .factoria) before anything is written.
             const stdfs::path snippetPath = assets_detail::project_write_file(projectDir, m.def.shader);
             const stdfs::path materialPath = assets_detail::project_write_file(projectDir, m.path);
@@ -1004,8 +1015,9 @@ void register_material_graph_commands(CommandRegistry& registry, const std::stri
             if (snippetChanges && !tooling_detail::write_file(snippetPath, g.snippet, &err))
                 throw CommandError("failed", "cannot write " + m.def.shader + ": " + err,
                                    "Check that the file is not open elsewhere or read-only. Nothing was changed.");
-            if (hashChanges) {
+            if (materialChanges) {
                 m.doc["graphHash"] = g.hash;
+                for (const std::string& name : marked) m.doc["textures"][name]["data"] = true;
                 if (!tooling_detail::write_file(materialPath, dump_json(m.doc, JsonFormat{}) + "\n", &err)) {
                     // Put the snippet back: a snippet that no hash covers would look hand-edited.
                     bool restored = true;

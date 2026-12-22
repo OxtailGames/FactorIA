@@ -6,6 +6,7 @@
 
 #include "assets_internal.h"
 #include "fa/core/asset_manifest.h"
+#include "fa/core/fs.h"
 #include "fa/core/hash.h"
 #include "fa/core/strings.h"
 #include "util.h"
@@ -53,7 +54,7 @@ struct Snapshot {
 Snapshot snapshot(const std::string& projectDir, const std::string& rel, const Json& entry,
                   const ImportLimits& limits) {
     Snapshot s;
-    const stdfs::path file = stdfs::path(projectDir) / rel;
+    const stdfs::path file = fs::path_from_utf8(projectDir) / fs::path_from_utf8(rel);
     std::error_code ec;
     s.exists = stdfs::is_regular_file(file, ec);
     if (entry.is_object()) {
@@ -71,7 +72,7 @@ Snapshot snapshot(const std::string& projectDir, const std::string& rel, const J
 }
 
 Json manifest_entry(const std::string& projectDir, const std::string& rel) {
-    auto text = tooling_detail::read_file(stdfs::path(projectDir) / assets::kManifestFile);
+    auto text = tooling_detail::read_file(fs::path_from_utf8(projectDir) / assets::kManifestFile);
     if (!text) return Json::object();
     auto parsed = parse_json(*text, assets::kManifestFile);
     if (!parsed.ok() || !parsed->is_object() || !parsed->contains("assets") || !(*parsed)["assets"].is_object())
@@ -135,9 +136,67 @@ Json describe_change(const Snapshot& before, const Snapshot& after, const Json& 
          "Make it with its command again (the command records its recipe now), or edit the file by hand.");
 }
 
+// What assets.json says about `outputs` in the `provenance.files` of its records (the hash of each file a maker wrote).
+struct Account {
+    // A record of `command` itself lists one: that maker replaces its unchanged files without `overwrite` and refuses the
+    // ones changed since.
+    bool own = false;
+    // An output that belongs to a set another command made and that was changed by hand since.
+    std::string changed;
+    std::string changedBy;  // the command that made the set
+};
+
+// True when the picture `rel` is what the last run of its own recipe wrote: a bake keeps its recipe inside the file, and a
+// picture saved by another program does not carry the recipe assets.json records.
+bool written_by_its_recipe(const std::string& projectDir, const std::string& rel) {
+    const Json entry = manifest_entry(projectDir, rel);
+    const Json recorded = entry.is_object() ? recipe_of(entry) : Json();
+    return !recorded.is_null() && recipe_from_png_file(projectDir, rel) == recorded;
+}
+
+Account account_of(const std::string& projectDir, const std::string& command, const std::vector<std::string>& outputs) {
+    Account account;
+    auto text = tooling_detail::read_file(fs::path_from_utf8(projectDir) / assets::kManifestFile);
+    if (!text) return account;
+    auto parsed = parse_json(*text, assets::kManifestFile);
+    if (!parsed.ok() || !parsed->is_object() || !parsed->contains("assets") || !(*parsed)["assets"].is_object())
+        return account;
+    for (const auto& [rel, entry] : (*parsed)["assets"].items()) {
+        if (!entry.is_object() || !entry.contains("provenance") || !entry["provenance"].is_object()) continue;
+        const Json& prov = entry["provenance"];
+        if (!prov.contains("files") || !prov["files"].is_object()) continue;
+        const Json recipe = recipe_of(entry);
+        const std::string maker = recipe.is_object() ? recipe.value("command", std::string()) : std::string();
+        for (const std::string& out : outputs) {
+            const auto listed = prov["files"].find(out);
+            if (listed == prov["files"].end()) continue;
+            if (maker == command) {
+                account.own = true;
+                continue;
+            }
+            if (!account.changed.empty() || !listed->is_string()) continue;
+            const auto now = sha256_file_hex(fs::path_from_utf8(projectDir) / fs::path_from_utf8(out));
+            if (now.ok() && *now != listed->get<std::string>() && !written_by_its_recipe(projectDir, out)) {
+                account.changed = out;
+                account.changedBy = maker.empty() ? "another command" : maker;
+            }
+        }
+    }
+    return account;
+}
+
 Json run_group(const CommandRegistry& registry, const std::string& projectDir, const Group& g, bool single) {
     const ImportLimits limits = project_import_limits(projectDir);
     Json item = Json::object({{"command", g.command}, {"outputs", Json(g.outputs)}});
+    const Account account = account_of(projectDir, g.command, g.outputs);
+    if (!account.own && !account.changed.empty()) {
+        const std::string message = "'" + account.changed + "' is part of what " + account.changedBy +
+                                    " made and was changed by hand since, so it was not written.";
+        const std::string hint = "To replace it with a new one, run " + g.command + " " + g.args.dump() + ".";
+        if (single) fail("exists", message, hint);
+        item["error"] = Json::object({{"code", "exists"}, {"message", message}, {"hint", hint}});
+        return item;
+    }
     std::map<std::string, Snapshot> before;
     for (const std::string& rel : g.outputs)
         before[rel] = snapshot(projectDir, rel, manifest_entry(projectDir, rel), limits);
@@ -146,13 +205,22 @@ Json run_group(const CommandRegistry& registry, const std::string& projectDir, c
     // a model bake repeats the knob values it recorded; when the document no longer allows them it bakes the defaults and warns
     // (the same as bake_model_documents_if_needed), instead of failing with invalid_document
     if (g.command == "model.bake" && args.is_object()) args.erase("knobs");
-    if (const CommandInfo* info = registry.info(g.command))
-        if (info->inputSchema.contains("properties") && info->inputSchema["properties"].contains("overwrite"))
-            args["overwrite"] = true;
+    // Overwriting is forced only for a maker that cannot tell its own files from the ones a person changed.
+    if (const CommandInfo* info = registry.info(g.command); info && !account.own &&
+                                                            info->inputSchema.contains("properties") &&
+                                                            info->inputSchema["properties"].contains("overwrite"))
+        args["overwrite"] = true;
     CommandResult r = registry.call(g.command, args);
     if (!r.ok) {
         const std::string message = r.error.value("message", std::string("the command failed"));
-        const std::string hint = r.error.value("hint", std::string());
+        std::string hint = r.error.value("hint", std::string());
+        if (account.own && r.error.value("code", std::string()) == "exists") {
+            Json forced = args;
+            forced["overwrite"] = true;
+            hint = "assets.regenerate keeps what was changed by hand, so nothing was written. To replace it with a new "
+                   "one, run " +
+                   g.command + " " + forced.dump() + ".";
+        }
         if (single)
             fail(r.error.value("code", std::string("failed")).c_str(),
                  "Making '" + g.outputs.front() + "' again with " + g.command + " failed: " + message, hint);
@@ -179,7 +247,7 @@ Json run_group(const CommandRegistry& registry, const std::string& projectDir, c
         Json merged = fresh.is_object() ? fresh.value("provenance", Json()) : Json();
         if (old.is_object() && merged.is_object()) {
             merged = old;
-            for (const char* key : {"recipe", "date"}) {
+            for (const char* key : {"recipe", "date", "files"}) {
                 if (fresh["provenance"].contains(key))
                     merged[key] = fresh["provenance"][key];
                 else
@@ -222,7 +290,7 @@ Json regenerate(const CommandRegistry& registry, const std::string& projectDir, 
              "source changed).",
              "Example: {\"stale\":true,\"dryRun\":true} lists what is out of date.");
 
-    auto text = tooling_detail::read_file(stdfs::path(projectDir) / assets::kManifestFile);
+    auto text = tooling_detail::read_file(fs::path_from_utf8(projectDir) / assets::kManifestFile);
     Json doc = Json::object();
     if (text) {
         auto parsed = parse_json(*text, assets::kManifestFile);
