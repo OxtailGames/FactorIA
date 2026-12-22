@@ -85,6 +85,11 @@ reader:Session::feed                    websocket
 reader:parse_client_request             websocket
 reader:parse_url                        websocket
 reader:find_head_end                    websocket
+# fa-live/1: what a peer sends, the pairing file and the scene patch (engine/live).
+reader:fa::live::Handshake::receive        live
+reader:fa::live::Channel::open             live
+reader:fa::live::parse_pairing             live
+reader:fa::live::apply_scene_patch         live
 reader:open_blob                        sealed_blob
 reader:public_key_from_hex              sealed_blob
 reader:der_read                         der_x509
