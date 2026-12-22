@@ -6,6 +6,10 @@ Older versions, one file per minor version with its patch releases: [0.72](chang
 
 ## Unreleased
 
+- **A picture becomes a material.** `image.to_material` turns a picture of a flat surface into a tileable material:
+  albedo with the light removed, height, normal, roughness (inside the range of the chosen surface) and occlusion maps
+  as image documents, the `.material.json` that uses them and a sheet of it under three lights. These are estimates
+  from brightness: each map comes with a confidence and its reasons (docs/images/IMAGES_TO_MATERIAL.md).
 - **Textures from an example picture**: `image.make_seamless` turns a picture into one of the same size that repeats
   without a seam (checked, with a 3 x 3 view of the repeat), and `image.synthesize` makes a larger texture, up to
   4096 x 4096, that looks like a small example, optionally tileable. Pixel art keeps its exact colours; the same seed

@@ -15,6 +15,8 @@
 #include "fa/scene/level_doc.h"
 #include "fa/scene/voxel_doc.h"
 #include "fa/tooling/audio_analysis.h"
+#include "fa/tooling/material_graph.h"
+#include "fa/tooling/shaders.h"
 #include "fa/tooling/validate.h"
 #include "fa_test_paths.h"
 
@@ -191,6 +193,10 @@ TEST_CASE("every recipe command writes an assets.json that passes schemas/assets
     run(p, "music.create", {{"path", "assets/music/theme.song.json"}, {"picture", false}, {"arpeggio", false}});
     run(p, "music.preview", {{"path", "assets/music/theme.song.json"}, {"sampleRate", 22050}, {"picture", false}});
     run(p, "music.render", {{"path", "assets/music/theme.song.json"}, {"sampleRate", 22050}});
+    register_shader_commands(p.registry,
+                             p.dir);  // image.to_material writes its material through material.graph.generate
+    register_material_graph_commands(p.registry, p.dir);
+    run(p, "image.to_material", {{"path", "art/a.png"}, {"out", "assets/materials/a.material.json"}});
     run(p, "image.create",
         {{"path", "assets/src/sky.image.json"},
          {"width", 16},
