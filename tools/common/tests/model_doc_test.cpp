@@ -731,6 +731,7 @@ TEST_CASE("model.uv: a document with no uv section is measured on the primitives
     CHECK(r["source"].get<std::string>().find("primitives' own uvs") != std::string::npos);
     CHECK(r["report"]["triangles"].get<int>() > 0);
     CHECK(r["report"]["parts"].size() == 2);
+    CHECK(r["report"].contains("seamInSight"));
     CHECK(read_all(p.file(kCratePath)) == before);
     CHECK_FALSE(p.exists("assets/models/crate.glb"));  // an unchanged document is not baked by a measurement
     REQUIRE(r.contains("$image"));
@@ -752,6 +753,13 @@ TEST_CASE("model.uv: set writes the section, bakes the .glb with the uvs and mea
     CHECK(r["bake"]["state"] == "baked");
     CHECK(p.exists("assets/models/crate.glb"));
     CHECK(r["report"]["texelsPerUnit"] == 256);
+    REQUIRE(r["report"].contains("seamInSight"));
+    CHECK(r["report"]["seamInSight"].value("share", 0.0) > 0.5);  // a barrel on a crate, in the open
+    CHECK(r["report"]["seamInSight"].value("share", 2.0) <= 1.0);
+    CHECK(r["report"]["seamInSight"].value("length", 0.0) > 0.0);
+    CHECK(r["report"]["seamInSight"].value("directions", 0) == 128);
+    const Json info = p.ok("model.info", {{"path", kCratePath}});  // the same numbers in the model's measurements
+    CHECK(info["measurements"]["uv"]["seamInSight"] == r["report"]["seamInSight"]);
     CHECK(r["report"]["overlap"].get<double>() < 0.001);
     CHECK(r["report"]["flippedTriangles"] == 0);
     CHECK(r["report"]["utilization"].get<double>() > 0.2);

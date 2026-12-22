@@ -1,0 +1,24 @@
+{
+ "format": "factoria.song/1",
+ "tempo": 100,
+ "meter": "4/4",
+ "tracks": {
+  "lead": {
+   "instrument": "lead_saw",
+   "patterns": {
+    "empty": "{ { { { { }x256 }x256 }x256 }x256 }x256 r:1",
+    "full": "{ { { { C4 }x256 }x256 }x256 }x256"
+   }
+  }
+ },
+ "sections": [
+  {
+   "name": "loop",
+   "play": {
+    "lead": [
+     "empty"
+    ]
+   }
+  }
+ ]
+}

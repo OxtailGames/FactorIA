@@ -161,7 +161,7 @@ Result<ModelUvResult> model_uv_apply(const ModelMesh& mesh, const std::vector<st
         shrink = packed->shrink;
     }
     result.mesh = rebuild_mesh(w);
-    result.report = model_uv_measure(result.mesh, partNames, settings.layout, textureSize);
+    result.report = model_uv_measure(result.mesh, partNames, settings.layout, textureSize, options.seamInSight);
     ModelUvReport& r = result.report;
     r.texelsPerUnit = baseDensity;
     r.texelsPerUnitUsed = baseDensity * shrink;
