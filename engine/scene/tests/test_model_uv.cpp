@@ -10,6 +10,7 @@
 
 #include "fa/scene/model_doc.h"
 #include "fa/scene/model_uv.h"
+#include "model_uv_set.h"
 
 using namespace fa;
 
@@ -656,19 +657,290 @@ TEST_CASE("unwrap: a heavy mesh (tens of thousands of triangles) unwraps in boun
     CHECK(r.report.flippedTriangles == 0);
 }
 
-TEST_CASE("uv: the hidden method and cuts are declared and refused until they are built") {
+// ---- method "hidden" ---------------------------------------------------------------------------------------------------------
+
+namespace {
+
+// A mesh from corners alone, all of one part.
+ModelMesh raw(std::vector<Vec3> positions, std::vector<std::uint32_t> indices) {
+    ModelMesh m;
+    m.positions = std::move(positions);
+    m.normals.assign(m.positions.size(), Vec3{0, 1, 0});
+    m.uvs.assign(m.positions.size(), Vec2{});
+    m.indices = std::move(indices);
+    m.triParts.assign(m.indices.size() / 3, 0);
+    return m;
+}
+
+// Every `n`th triangle of the mesh is left out: holes all over it.
+ModelMesh with_holes(const ModelMesh& from, std::size_t n) {
+    ModelMesh m = from;
+    m.indices.clear();
+    m.triParts.clear();
+    for (std::size_t t = 0; t < from.triangle_count(); ++t) {
+        if (t % n == 0) continue;
+        for (int k = 0; k < 3; ++k) m.indices.push_back(from.indices[t * 3 + std::size_t(k)]);
+        m.triParts.push_back(from.triParts[t]);
+    }
+    return m;
+}
+
+// What must hold for any mesh: every triangle there with finite uvs inside the texture, none mirrored, none on another.
+void check_guarantees(const ModelMesh& before, const ModelUvResult& r) {
+    check_same_geometry(before, r.mesh);
+    bool inside = true, upright = true;
+    for (const Vec2& uv : r.mesh.uvs)
+        inside =
+            inside && std::isfinite(uv.x) && std::isfinite(uv.y) && uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1;
+    for (std::size_t t = 0; t < r.mesh.triangle_count(); ++t) upright = upright && signed_uv_area(r.mesh, t) <= 1e-9;
+    CHECK(inside);
+    CHECK(upright);
+    CHECK(r.report.flippedTriangles == 0);
+    CHECK(r.report.overlap == 0);
+    CHECK(r.report.outsideTriangles == 0);
+}
+
+// Of the edges whose two ends `chosen` takes, those whose two triangles do not share their uvs.
+template <typename Chosen>
+std::size_t split_edges(const ModelMesh& m, Chosen chosen) {
+    struct Side {
+        Vec3 a, b;  // the lower end first
+        Vec2 ua, ub;
+    };
+    auto less = [](Vec3 a, Vec3 b) { return a.x != b.x ? a.x < b.x : a.y != b.y ? a.y < b.y : a.z < b.z; };
+    auto same = [](Vec3 a, Vec3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+    std::vector<Side> sides;
+    for (std::size_t i = 0; i < m.indices.size(); ++i) {
+        const std::uint32_t v = m.indices[i], n = m.indices[i % 3 == 2 ? i - 2 : i + 1];
+        Side s{m.positions[v], m.positions[n], m.uvs[v], m.uvs[n]};
+        if (!chosen(s.a, s.b)) continue;
+        if (less(s.b, s.a)) std::swap(s.a, s.b), std::swap(s.ua, s.ub);
+        sides.push_back(s);
+    }
+    std::size_t split = 0;
+    for (std::size_t i = 0; i < sides.size(); ++i)
+        for (std::size_t j = i + 1; j < sides.size(); ++j) {
+            if (!same(sides[i].a, sides[j].a) || !same(sides[i].b, sides[j].b)) continue;
+            const Vec2 d = sides[i].ua - sides[j].ua, e = sides[i].ub - sides[j].ub;
+            if (std::fabs(d.x) + std::fabs(d.y) + std::fabs(e.x) + std::fabs(e.y) > 1e-5f) ++split;
+        }
+    return split;
+}
+
+bool warned(const ModelUvResult& r, const char* what) {
+    return std::any_of(r.report.warnings.begin(), r.report.warnings.end(),
+                       [&](const std::string& w) { return w.find(what) != std::string::npos; });
+}
+
+}  // namespace
+
+TEST_CASE("hidden: a box unfolds without stretch, a flat sheet is left whole and one triangle is one piece") {
     const ModelMesh box = model_box({});
-    CHECK(std::string(model_uv_method_name(ModelUvMethod::Hidden)) == "hidden");
-    const auto& names = model_uv_method_names();
-    CHECK(std::find(names.begin(), names.end(), "hidden") == names.end());
-    auto hidden = model_uv_apply(box, {"a"}, with_method(ModelUvMethod::Hidden));
-    REQUIRE_FALSE(hidden.ok());
-    CHECK(hidden.error().message.find("hidden") != std::string::npos);
+    ModelUvSettings sized = with_method(ModelUvMethod::Hidden);
+    sized.texelsPerUnit = 100.0f;  // the box's net is 4 m long: 400 texels, inside the 512 texture it gets
+    const ModelUvResult r = apply_ok(box, sized);
+    check_guarantees(box, r);
+    CHECK(r.report.charts == 1);
+    CHECK(r.report.stretchMax < 1.05);
+    CHECK(r.report.parts[0].method == "hidden");
+    CHECK(r.report.texelsPerMeter == doctest::Approx(100).epsilon(0.03));
+    // at 128 the net is 512 texels long, more than that texture: cut in two rather than doubling the texture
+    const ModelUvResult dense = apply_ok(box, with_method(ModelUvMethod::Hidden));
+    check_guarantees(box, dense);
+    CHECK(dense.report.charts == 2);
+    CHECK(dense.report.textureSize == 512);
+    CHECK(dense.report.stretchMax < 1.05);
+
+    const ModelMesh sheet =
+        raw({{0, 0, 0}, {0, 0, 1}, {1, 0, 1}, {1, 0, 0}, {2, 0, 1}, {2, 0, 0}}, {0, 1, 2, 0, 2, 3, 3, 2, 4, 3, 4, 5});
+    const ModelUvResult flat = apply_ok(sheet, with_method(ModelUvMethod::Hidden));
+    check_guarantees(sheet, flat);
+    CHECK(flat.report.charts == 1);
+    CHECK(flat.report.seamEdges == 0);
+    CHECK(flat.report.stretchMax < 1.01);
+
+    const ModelMesh one = raw({{0, 0, 0}, {0, 0, 1}, {1, 0, 0}}, {0, 1, 2});
+    const ModelUvResult single = apply_ok(one, with_method(ModelUvMethod::Hidden));
+    check_guarantees(one, single);
+    CHECK(single.report.charts == 1);
+    CHECK(single.report.stretchMax < 1.01);
+}
+
+TEST_CASE("hidden: curved and closed surfaces are cut and flattened with little stretch, the same on every run") {
+    std::vector<std::string> names;
+    for (const ModelMesh& m :
+         {model_sphere({}), model_cylinder({}), model_torus({}), model_capsule({}), three_parts(names)}) {
+        const std::vector<std::string> parts = {"box", "cylinder", "sphere"};
+        const ModelUvResult r = apply_ok(m, with_method(ModelUvMethod::Hidden), parts);
+        check_guarantees(m, r);
+        CHECK(r.report.stretchMean < 1.2);
+        CHECK(r.report.stretchMax < 2.2);
+        CHECK(r.report.seamEdges > 0);
+        CHECK(r.report.texelsPerMeter == doctest::Approx(128).epsilon(0.1));
+        CHECK(same_bits(r.mesh, apply_ok(m, with_method(ModelUvMethod::Hidden), parts).mesh));
+    }
+}
+
+TEST_CASE("hidden: open, non-manifold, doubled, degenerate and holed meshes keep every guarantee") {
+    const ModelMesh fin =
+        raw({{0, 0, 0}, {1, 0, 0}, {0.5f, 1, 0}, {0.5f, 0, 1}, {0.5f, 0, -1}}, {0, 1, 2, 0, 1, 3, 1, 0, 4, 0, 1, 4});
+    // a sheet with both sides, and one of its triangles a third time
+    const ModelMesh doubled =
+        raw({{0, 0, 0}, {0, 0, 1}, {1, 0, 1}, {1, 0, 0}}, {0, 1, 2, 0, 2, 3, 2, 1, 0, 3, 2, 0, 0, 1, 2});
+    ModelMesh slivers = model_box({});
+    for (std::uint32_t i : {0u, 0u, 1u, 2u, 2u, 2u}) slivers.indices.push_back(i);
+    const std::uint32_t at = std::uint32_t(slivers.positions.size());
+    for (float x : {2.0f, 3.0f, 4.0f}) {  // three corners in a line
+        slivers.positions.push_back({x, 0, 0});
+        slivers.normals.push_back({0, 1, 0});
+        slivers.uvs.push_back({});
+    }
+    for (std::uint32_t i = 0; i < 3; ++i) slivers.indices.push_back(at + i);
+    slivers.triParts.assign(slivers.indices.size() / 3, 0);
+    const ModelMesh nothing = raw({{0, 0, 0}, {1, 0, 0}, {2, 0, 0}}, {0, 1, 2});
+    ModelSphereParams sp;
+    sp.segments = 24;
+    const ModelMesh holed = with_holes(model_sphere(sp), 7);
+    const ModelMesh holedTorus = with_holes(model_torus({}), 11);
+
+    for (const ModelMesh* m : {&fin, &doubled, static_cast<const ModelMesh*>(&slivers), &holed, &holedTorus}) {
+        CAPTURE(m->triangle_count());
+        const ModelUvResult r = apply_ok(*m, with_method(ModelUvMethod::Hidden));
+        check_guarantees(*m, r);
+        CHECK(same_bits(r.mesh, apply_ok(*m, with_method(ModelUvMethod::Hidden)).mesh));
+    }
+    // nothing with any area: every triangle still has uvs
+    const ModelUvResult r = apply_ok(nothing, with_method(ModelUvMethod::Hidden));
+    REQUIRE(r.mesh.uvs.size() == r.mesh.positions.size());
+    for (const Vec2& uv : r.mesh.uvs) {
+        CHECK(std::isfinite(uv.x));
+        CHECK(std::isfinite(uv.y));
+    }
+}
+
+TEST_CASE("hidden: cuts and keep are followed, and keep says when an edge had to be cut") {
+    const ModelMesh box = model_box({});
+    const char* topBorder = R"({"by":"border","faces":{"by":"normal","direction":"top"}})";
+    auto at_top = [](Vec3 a, Vec3 b) { return a.y > 0.49f && b.y > 0.49f; };
+
+    ModelUvSettings cut = with_method(ModelUvMethod::Hidden);
+    cut.cuts.push_back(J(topBorder));
+    const ModelUvResult separated = apply_ok(box, cut);
+    check_guarantees(box, separated);
+    CHECK(separated.report.charts >= 2);
+    CHECK(split_edges(separated.mesh, at_top) == 4);  // the diagonal of the top face stays whole
+
+    ModelUvSettings keep = with_method(ModelUvMethod::Hidden);
+    keep.keep.push_back(J(topBorder));
+    const ModelUvResult whole = apply_ok(box, keep);
+    check_guarantees(box, whole);
+    CHECK(split_edges(whole.mesh, at_top) == 0);
+    CHECK_FALSE(warned(whole, "were cut all the same"));
+
+    const ModelMesh cylinder = model_cylinder({});
+    ModelUvSettings all = with_method(ModelUvMethod::Hidden);
+    all.keep.push_back(J(R"({"by":"all"})"));
+    const ModelUvResult forced = apply_ok(cylinder, all);
+    check_guarantees(cylinder, forced);
+    CHECK(warned(forced, "were cut all the same"));
+
+    ModelUvSettings turned = with_method(ModelUvMethod::Hidden);
+    turned.rotate = true;
+    CHECK(warned(apply_ok(box, turned), "uv.rotate is not used"));
+}
+
+TEST_CASE("hidden: a contradiction, cuts without the method and a tile layout are errors that say where") {
+    const ModelMesh box = model_box({});
+    ModelUvSettings both = with_method(ModelUvMethod::Hidden);
+    both.cuts.push_back(J(R"({"by":"sharp"})"));
+    both.keep.push_back(J(R"({"by":"sharp"})"));
+    auto r = model_uv_apply(box, {"a"}, both);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("/uv/cuts/0") != std::string::npos);
+    CHECK(r.error().message.find("/uv/keep/0") != std::string::npos);
+
     ModelUvSettings cuts;
     cuts.cuts.push_back(J(R"({"by":"sharp"})"));
-    CHECK_FALSE(model_uv_apply(box, {"a"}, cuts).ok());
-    ModelUvSettings keep;
-    keep.keep.push_back(J(R"({"by":"sharp"})"));
-    CHECK_FALSE(model_uv_apply(box, {"a"}, keep).ok());
-    CHECK(apply_ok(box, ModelUvSettings{}).report.seamInSight.has_value());
+    auto without = model_uv_apply(box, {"a"}, cuts);
+    REQUIRE_FALSE(without.ok());
+    CHECK(without.error().message.find("/uv/cuts") != std::string::npos);
+    CHECK_FALSE(model_uv_apply(box, {"a"}, with_method(ModelUvMethod::Hidden, "tile")).ok());
+
+    auto issue_at = [](const char* text) {
+        std::vector<ModelIssue> issues;
+        parse_model_uv(J(text), issues);
+        return issues.empty() ? std::string() : issues.front().pointer;
+    };
+    CHECK(issue_at(R"({"method":"hidden","cuts":[{"by":"sharp"}],"keep":[{"by":"all"}]})") == "");
+    CHECK(issue_at(R"({"parts":{"a":{"method":"hidden"}},"cuts":[{"by":"sharp"}]})") == "");
+    CHECK(issue_at(R"({"method":"hidden","cuts":{"by":"sharp"}})") == "/uv/cuts");
+    CHECK(issue_at(R"({"method":"hidden","keep":[{"by":"sharpp"}]})").starts_with("/uv/keep/0"));
+    CHECK(issue_at(R"({"method":"box","keep":[{"by":"sharp"}]})") == "/uv/keep");
+    CHECK(issue_at(R"({"method":"hidden","layout":"tile"})") == "/uv/method");
+
+    const auto& names = model_uv_method_names();
+    CHECK(std::find(names.begin(), names.end(), "hidden") != names.end());
+    const Json uv = model_doc_schema()["properties"]["uv"];
+    CHECK(uv["properties"].contains("cuts"));
+    CHECK(uv["properties"].contains("keep"));
+}
+
+TEST_CASE("hidden: a mesh over its triangle limit is unwrapped with xatlas and says so") {
+    ModelMesh m = raw({{0, 0, 0}, {0, 0, 1}, {1, 0, 0}}, {0, 1, 2});
+    m.indices.resize(3 * 250'001, 0);  // one triangle and 250000 with no area
+    m.triParts.assign(250'001, 0);
+    const ModelUvResult r = apply_ok(m, with_method(ModelUvMethod::Hidden));
+    CHECK(warned(r, "takes meshes up to 250000 triangles"));
+    CHECK(r.report.parts[0].method == "unwrap");
+}
+
+TEST_CASE("hidden: a heavy mesh (tens of thousands of triangles) is cut and flattened in bounded time") {
+    ModelSphereParams sp;
+    sp.segments = 160;
+    const ModelMesh sphere = model_sphere(sp);
+    REQUIRE(sphere.triangle_count() > 20000);
+    const ModelUvResult r = apply_ok(sphere, with_method(ModelUvMethod::Hidden));
+    check_guarantees(sphere, r);
+    CHECK(r.report.parts[0].method == "hidden");
+}
+
+TEST_CASE("hidden: a fixed texture too small for the surface lowers the density instead of cutting more pieces") {
+    ModelSphereParams sp;
+    sp.radius = 4.0f;
+    const ModelMesh sphere = model_sphere(sp);
+    ModelUvSettings s = with_method(ModelUvMethod::Hidden);
+    s.texelsPerUnit = 128.0f;
+    const ModelUvResult free = apply_ok(sphere, s);
+    s.textureSize = 256;
+    const ModelUvResult fixed = apply_ok(sphere, s);
+    check_guarantees(sphere, fixed);
+    CHECK(fixed.report.textureSize == 256);
+    CHECK(fixed.report.texelsPerUnitUsed < 64);
+    CAPTURE(free.report.charts);
+    CAPTURE(fixed.report.charts);
+    CHECK(fixed.report.charts <= free.report.charts + 2);
+}
+
+TEST_CASE("the fixed set of models: \"hidden\" shows less seam than \"unwrap\" without giving up stretch or texture") {
+    std::size_t lower = 0;
+    for (const std::string& model : uv_set::models()) {
+        CAPTURE(model);
+        const uv_set::Source source = uv_set::load(model);
+        const auto unwrap = uv_set::run(source, ModelUvMethod::Unwrap);
+        const auto hidden = uv_set::run(source, ModelUvMethod::Hidden);
+        REQUIRE(unwrap.ok());
+        REQUIRE(hidden.ok());
+        const ModelUvReport &a = unwrap->report, &b = hidden->report;
+        MESSAGE(uv_set::row(model, ModelUvMethod::Unwrap, a) << " charts " << a.charts << " texture " << a.textureSize);
+        MESSAGE(uv_set::row(model, ModelUvMethod::Hidden, b) << " charts " << b.charts << " texture " << b.textureSize);
+        REQUIRE(a.seamInSight.has_value());
+        REQUIRE(b.seamInSight.has_value());
+        check_guarantees(source.mesh, *hidden);
+        CHECK(b.parts[0].method == "hidden");
+        CHECK(b.stretchMean <= a.stretchMean + 0.08);
+        CHECK(b.stretchMax <= 2.2);
+        CHECK(b.utilization >= a.utilization * 0.75);
+        if (b.seamInSight->length < a.seamInSight->length) ++lower;
+    }
+    CHECK(lower >= 7);
 }
