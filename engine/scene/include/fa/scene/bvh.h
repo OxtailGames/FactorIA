@@ -38,6 +38,11 @@ public:
     // The nearest hit whose front face the ray meets (counter-clockwise corners seen from `origin`): back faces are passed
     // through. False for none.
     bool closest_front(Vec3 origin, Vec3 dir, float tmax, RayHit& hit) const;
+    // The nearest hit that `accept` takes: it is asked about every triangle the ray meets before the best one so far, with the
+    // barycentric weights of the point and whether the ray meets its front face, and returns false to let the ray through
+    // (a transparent texel, a back face of a one-sided surface). It must be a plain function of its arguments.
+    using RayFilter = bool (*)(const void* context, std::int32_t tri, float u, float v, bool front);
+    bool closest_where(Vec3 origin, Vec3 dir, float tmax, RayFilter accept, const void* context, RayHit& hit) const;
     // True when anything is hit before tmax (stops at the first one found: cheaper than closest()).
     bool occluded(Vec3 origin, Vec3 dir, float tmax, std::int32_t skip) const;
     // Distance of the nearest hit, or a negative number for none.
@@ -50,7 +55,8 @@ private:
         bool leaf = false;
     };
     std::uint32_t build_range(std::uint32_t first, std::uint32_t count, const std::atomic<bool>* cancel);
-    bool query(Vec3 origin, Vec3 dir, float tmax, std::int32_t skip, bool anyHit, bool frontOnly, RayHit& hit) const;
+    bool query(Vec3 origin, Vec3 dir, float tmax, std::int32_t skip, bool anyHit, bool frontOnly, RayHit& hit,
+               RayFilter accept = nullptr, const void* context = nullptr) const;
     std::vector<Vec3> corners_;
     std::vector<Node> nodes_;
     std::vector<std::uint32_t> order_;

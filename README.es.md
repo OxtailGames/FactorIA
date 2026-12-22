@@ -4,7 +4,7 @@
 [English](README.md) | **Español**
 
 > La versión en inglés es la referencia: si esta traducción difiere de ella, prevalece la versión en inglés. Traducción
-> del [README en inglés](README.md), al día en la versión 0.73.
+> del [README en inglés](README.md), al día en la versión 0.74.
 
 Motor de juegos 2D/3D en C++20, hecho para que las IAs puedan crear juegos.
 

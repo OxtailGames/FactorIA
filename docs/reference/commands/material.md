@@ -2,6 +2,25 @@
 
 # Commands: material
 
+## `material.check`
+
+Since 0.74.0.
+
+Warn about values no real surface has, in a material, an entity or a scene, naming the nearest preset.
+
+Capabilities: read
+
+Give one of material (.material.json, .model.json, .glb, .gltf), entity (an id of the open scene) or scene (a scene file). Returns {count, warnings: [{code, material|entity, field, value, range, why, preset}], skipped?, note}; a scene groups equal ones: entities, entityIds. Warnings, never errors; `ignore` hides codes a stylised game keeps. Example: {"scene": "scenes/main.scene.json"}
+
+Codes: too_dark (darker than charcoal), too_bright (brighter than fresh snow), metal_too_dark, A brightness warning adds luminanceLinear and its range is {minLuminanceLinear, maxLuminanceLinear}. partial_metalness (between 0 and 1 over a whole surface), value_out_of_range, ior_out_of_range (under 1.3 or over 2.5), ior_on_metal, coloured_reflectance (a tinted specularColor on a non-metal). A color that a texture multiplies, an exactly white color, unlit and custom-lit materials and see-through surfaces (blend, color alpha, transmission) are not judged for brightness. A model file's materials are checked, not the MeshRenderer color that tints them; a materialColors entry is judged in place of the file's color. In a .material.json the params named color, baseColor, albedo, metallic, roughness and ior are read; what an entity's material has no param for is checked on its MeshRenderer, though surface() may override it. Lights are not checked. At most 200 warnings are listed (notListed counts the rest).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `material` | string | no | Project-relative .material.json, .model.json, .glb or .gltf to check. Path the command reads. |
+| `entity` | string | no | Id of an entity of the open scene; its MeshRenderer is checked. |
+| `scene` | string | no | Project-relative scene file; every MeshRenderer in it is checked. Path the command reads. |
+| `ignore` | array | no | Warning codes to leave out, for values you keep on purpose. |
+
 ## `material.graph.generate` (modifies state)
 
 Since 0.32.0.
@@ -10,7 +29,7 @@ Generate the GLSL snippet of a material from its node graph and record its hash 
 
 Capabilities: read, writeProject
 
-Checks the "graph" of the material (as material.graph.validate), generates the snippet (readable GLSL, one line per node with a comment naming the node id; the same graph gives the same bytes) into the file named by "shader" and writes "graphHash" (SHA-256 of the snippet) into the material file. With `graph` the command checks, stores and generates that graph instead of the one in the file (the node editor saves through it, so the snippet and the hash have one writer). A snippet that does not match the recorded hash was edited by hand (or was written without a graph): the command refuses and changes nothing, because the edit would be lost. Then either pass force true to overwrite it, or delete "graph" from the material to keep the hand-written code. With dryRun true nothing is written. The material file is rewritten (2-space JSON, same key order; hand formatting is lost). Returns {material, shader, state, written, hash, usedNodes, warnings}; state is the one material.graph.validate reports before the write. Run shader.compile afterwards. Example: {"material":"materials/dissolve.material.json"}
+Checks the "graph" of the material (as material.graph.validate), generates the snippet (readable GLSL, one line per node with a comment naming the node id; the same graph gives the same bytes) into the file named by "shader" and writes "graphHash" (SHA-256 of the snippet) into the material file. With `graph` the command checks, stores and generates that graph instead of the one in the file (the node editor saves through it, so the snippet and the hash have one writer). A snippet that does not match the recorded hash was edited by hand (or was written without a graph): the command refuses and changes nothing, because the edit would be lost. Then either pass force true to overwrite it, or delete "graph" from the material to keep the hand-written code. A texture that a texture.normal or parallax node reads gets "data": true when it says nothing about it (`markedData` names them). With dryRun true nothing is written. The material file is rewritten (2-space JSON, same key order; hand formatting is lost). Returns {material, shader, state, written, hash, usedNodes, markedData, warnings}; state is the one material.graph.validate reports before the write. Run shader.compile afterwards. Example: {"material":"materials/dissolve.material.json"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -58,7 +77,7 @@ Describe a custom material: lighting, alpha mode, params with types, defaults, r
 
 Capabilities: read
 
-Reads a *.material.json (schemas/material.schema.json) and returns {material, doc, kind, mode, shader, lighting, alphaMode, doubleSided, params: [{name, type, default, min?, max?, doc, implicit?, instanced?}], textures: [{name, default, sampler, doc}], vertexAttributes?, instanceLayout?, programs, compile: {state, dialect, toolFound, hint?}}. `kind` is "mesh" (default), "sprite", "sky", "post" or "compute". params are listed in the order of the uniform block (alphabetical); `implicit` marks alphaCutoff, which alphaMode "clip" adds by itself. compile.state is "compiled" when the cache holds this exact material for this machine's dialect, else "not_compiled" (run shader.compile); nothing is compiled by this command. A material file with errors returns them (JSON pointer, message, fix). Example: {"material": "materials/water.material.json"}
+Reads a *.material.json (schemas/material.schema.json) and returns {material, doc, kind, mode, shader, lighting, alphaMode, doubleSided, params: [{name, type, default, min?, max?, doc, implicit?, instanced?}], textures: [{name, default, sampler, doc, data?}], vertexAttributes?, instanceLayout?, programs, compile: {state, dialect, toolFound, hint?}}. `kind` is "mesh" (default), "sprite", "sky", "post" or "compute". params are listed in the order of the uniform block (alphabetical); `implicit` marks alphaCutoff, which alphaMode "clip" adds by itself. compile.state is "compiled" when the cache holds this exact material for this machine's dialect, else "not_compiled" (run shader.compile); nothing is compiled by this command. A material file with errors returns them (JSON pointer, message, fix). Example: {"material": "materials/water.material.json"}
 
 `lighting` is "pbr", "unlit" or "custom" (the snippet defines light(), the engine's light loop calls it once per light, or lighting(), your own loop). `programs` are the shader programs the material makes: mesh, mesh_skin, prepass and prepass_skin, plus shadow and shadow_skin when the snippet defines vertex() or the alpha mode is clip, then the variants that blend morph targets (mesh_morph, mesh_skin_morph, [shadow_morph, shadow_skin_morph,] prepass_morph, prepass_skin_morph); a sprite material makes quad and quad_plain, a sky material one program, sky, a post material one, post. `mode` is "snippet" or "full". A full-shader material (the file holds your own vertex and fragment stages, docs/shaders/SHADERS_FULL.md) has no lighting, alphaMode or doubleSided; it returns shadow ("depth", "custom" or "none"), prepass and passes [{name, cull, depthTest, depthWrite, blend, program, programSkin}], and its `programs` list one program and one skinned program per pass (mesh, mesh_skin, pass1, pass1_skin, ...), then shadow and shadow_skin for "custom", then prepass and prepass_skin. A compute material also returns workgroupSize [x, y, z] and buffers [{name, binding, access, stride, doc, fields: [{name, type, offset, doc}]}] (std430 layout) and images [{name, binding, format, access, width, height, doc}]; `runsOn` and `notOn` list the platforms the kind has shaders for (compute: not android or web). `instanced` marks a mesh or sprite param whose value every entity (sprite: every quad) gives itself inside ONE draw (it travels in the instance data instead of the uniform block); `instanceLayout` {vec4, slots: [{name, vec4, offset, components}]} says where; `vertexAttributes` lists the extra mesh channels (uv1, color1) vertex() reads as vertex_uv1 and vertex_color1 (docs/SHADERS.md, "The material file").
 
@@ -142,6 +161,23 @@ Writes `value` as the "default" of the param `param` in the material file and ch
 | `value` | any | yes | The new default: a number for a float param, an array of 2 to 4 numbers for the others. |
 | `dryRun` | boolean | no | Check and report what would be written, and write nothing. Default false. |
 
+## `material.presets`
+
+Since 0.74.0.
+
+Physical values of real surfaces and lights by name: base color, roughness, metalness, ior; color temperature and relative intensity.
+
+Capabilities: read
+
+Returns {materials: [{name, kind, doc, color: {srgb, linear}, colorRange, roughness: [min, max], metallic, ior?, transmission?}], lights: [{name, kind, doc, temperature, color, intensity}], note}. Example: {"kind": "metal"}
+
+Metals have measured reflectances and no ior. `color` is the middle of colorRange. Light `intensity` is relative (noon_sun = 1, the default Light.intensity), not a photometric unit, and `color` comes from the temperature (black body). docs/SHADERS.md, "Physical values".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `kind` | string | no | A family such as metal, wood, stone, plastic, sun or screen, or 'material' or 'light' for one whole table. |
+| `query` | string | no | Words that must all appear in the name, kind or description. |
+
 ## `material.texture.create` (modifies state)
 
 Since 0.32.0.
@@ -158,6 +194,7 @@ Adds the texture `name` to "textures" of the material file and changes nothing e
 | `name` | string | yes | The new texture's name: a GLSL identifier (it is a variable of the snippet), unique among the params and textures, without the prefix gn_ or fa_. |
 | `default` | string | no | Project-relative texture used when an entity gives none. |
 | `index` | integer | no | Position in "textures" to insert at (0 = first; past the end = last): the order decides the texture slots. Default: the end. material.texture.delete returns it: pass it to put a deleted texture back in its slot. |
+| `data` | boolean | no | true for a texture that is not colour (a normal map, roughness, a mask, a height): read as the file holds it in every scene. |
 | `sampler` | string | no | linear (default), linearRepeat, nearest or nearestRepeat: filtering and wrapping of the sampler. |
 | `doc` | string | no | What it holds or does, with its unit. Default: a placeholder to replace. |
 | `dryRun` | boolean | no | Check and report what would be written, and write nothing. Default false. |

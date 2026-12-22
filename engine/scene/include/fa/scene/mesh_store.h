@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -73,7 +74,13 @@ struct MeshSubmesh {
     std::uint32_t count = 0;  // number of indices, a multiple of 3
     std::string
         part;  // the part of a model this run is (model documents, fa/scene/model_doc.h); "" = none. Saved in the .glb as the primitive's extras {"part"}
+    bool quads =
+        false;  // the triangles are quads split in two (model.retopo): saved as extras {"quads"} while they still are
 };
+
+// Whether a run of indices is quads split in two, compared by position: every six are (a, b, c) (a, c, d).
+bool triangles_are_quad_pairs(std::span<const float> positions, std::span<const std::uint32_t> indices,
+                              std::uint32_t start, std::uint32_t count);
 
 constexpr std::uint32_t kSubmeshToEnd = 0xFFFFFFFFu;  // MeshSubmesh::count in an input: up to the end of the index list
 

@@ -11,6 +11,7 @@
 #include "fa/scene/gltf_mesh.h"
 #include "fa/scene/mesh_geometry.h"
 #include "fa/scene/mesh_store.h"
+#include "fa/scene/model_doc.h"
 #include "fa/scene/model_game_ready.h"
 #include "fa/scene/world.h"
 
@@ -852,4 +853,45 @@ TEST_CASE("mesh materials: the other maps are read from a document material and 
     auto refused = mesh_input_from_json(args);
     REQUIRE_FALSE(refused.ok());
     CHECK(has(refused.error().message, "normalTexture"));
+}
+
+TEST_CASE("mesh glb: quads are kept by the writer, the reader and a document that is one mesh node") {
+    TempProject project;
+    MeshInput in = quad();
+    MeshSubmesh sm{{}, 0, 6};
+    sm.quads = true;
+    in.submeshes = {sm};
+    auto data = build_mesh_data(in);
+    REQUIRE(data.ok());
+    CHECK(data->submeshes[0].quads);
+    auto glb = mesh_to_glb(*data, "assets/models/tile.glb");
+    REQUIRE(glb.ok());
+    CHECK(has(std::string(glb->begin(), glb->end()), "\"quads\":true"));
+    auto back = read_gltf_mesh_bytes(*glb, "assets/models/tile.glb");
+    REQUIRE(back.ok());
+    CHECK(back->data.submeshes[0].quads);
+
+    // triangles that are no longer pairs are not said to be quads
+    data->indices = {0, 1, 2, 2, 3, 0};
+    auto turned = mesh_to_glb(*data, "assets/models/turned.glb");
+    REQUIRE(turned.ok());
+    CHECK_FALSE(has(std::string(turned->begin(), turned->end()), "\"quads\""));
+    const std::vector<float> at = data->positions;
+    CHECK_FALSE(triangles_are_quad_pairs(at, data->indices, 0, 6));
+    CHECK_FALSE(triangles_are_quad_pairs(at, data->indices, 0, 3));
+    CHECK_FALSE(triangles_are_quad_pairs(at, data->indices, 3, 6));  // past the end
+
+    REQUIRE(fs::write_bytes("assets/models/tile.glb", glb->data(), glb->size()).ok());
+    const auto built = [](const char* nodes) {
+        auto doc = parse_model_doc(Json::parse(std::string(R"({"format":"factoria.model/1","nodes":[)") + nodes + "]}"),
+                                   "assets/models/doc.model.json");
+        REQUIRE(doc.ok());
+        auto made = evaluate_model(*doc);
+        REQUIRE(made.ok());
+        return std::move(made->data);
+    };
+    const std::string mesh = R"({"op":"mesh","source":"assets/models/tile.glb"})";
+    CHECK(built(mesh.c_str()).submeshes[0].quads);
+    const std::string two = mesh + R"(,{"op":"box","size":[1,1,1],"position":[3,0,0]})";
+    for (const MeshSubmesh& s : built(two.c_str()).submeshes) CHECK_FALSE(s.quads);
 }
