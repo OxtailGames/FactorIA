@@ -6,6 +6,11 @@ Older versions, one file per minor version with its patch releases: [0.72](chang
 
 ## Unreleased
 
+- **Textures from an example picture**: `image.make_seamless` turns a picture into one of the same size that repeats
+  without a seam (checked, with a 3 x 3 view of the repeat), and `image.synthesize` makes a larger texture, up to
+  4096 x 4096, that looks like a small example, optionally tileable. Pixel art keeps its exact colours; the same seed
+  gives the same bytes, and `assets.regenerate` makes them again.
+
 - **Fixed: `this.on` listeners end with their behaviour.** A listener kept running after its entity was destroyed or its `Script` component was removed or changed, and a hot reload added a second copy of it.
 
 ## 0.73.0

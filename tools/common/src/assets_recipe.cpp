@@ -348,6 +348,9 @@ PngRecipeKeys png_recipe_keys(std::string_view command) {
         return {{"image", "tileSize", "offset", "flips", "rotations", "tolerance", "crop", "columns", "out", "tilemap",
                  "overwrite"},
                 {}};
+    if (command == "image.make_seamless") return {{"path", "out", "overlap", "seed", "exact", "overwrite"}, {}};
+    if (command == "image.synthesize")
+        return {{"example", "size", "out", "seed", "patch", "overlap", "tile", "exact", "overwrite"}, {}};
     return {};
 }
 
@@ -357,7 +360,7 @@ namespace {
 bool is_path_key(const std::string& key) {
     static const char* const keys[] = {"path",    "source", "prefab", "scene",   "keyArt", "foreground",
                                        "folder",  "out",    "table",  "atlas",   "image",  "font",
-                                       "palette", "ramp",   "model",  "tilemap", "kit"};
+                                       "palette", "ramp",   "model",  "tilemap", "kit",    "example"};
     return std::find_if(std::begin(keys), std::end(keys), [&](const char* k) { return key == k; }) != std::end(keys);
 }
 
@@ -493,6 +496,10 @@ std::vector<Written> files_written(const std::string& projectDir, const std::str
         }
         return out;
     }
+    if (command == "image.make_seamless") return {{"/args/out", make_seamless_out(need("path"), str("out"))}};
+    if (command == "image.synthesize")
+        return {{"/args/out",
+                 checked_assets_png(need("out"), "image.synthesize", "picture", "assets/textures/stone-large.png")}};
     if (command == "image.bake") {
         const std::string doc = need("path");
         auto loaded = load_image_document(projectDir, doc);

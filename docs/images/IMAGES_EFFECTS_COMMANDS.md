@@ -295,3 +295,43 @@ tangent-space normals: red is +X to the right, green is +Y UP the picture (OpenG
 
 The work happens in `fa/tooling/image_normal.h`; the Image panel's preview and the `shade` adjustment use the same formula
 (each pixel's colour times `max(0, 1 + 2 * intensity * (n . L - L.z))`), so a flat area keeps its colour.
+
+### Textures from an example
+
+Two commands make a texture out of a picture you already have (PNG, JPG, TGA or BMP, each side 8 to 4096; for an image
+document, pass the PNG it bakes). Both lay square pieces of the picture and cut each along the path where it differs least
+from what is already there, so pixels are copied rather than blended. `out` is a PNG under `assets/`, replaced only when
+the same command made it or with `overwrite: true`.
+
+- `image.make_seamless {path, out?, overlap?, seed?, exact?, overwrite?}`: a picture of the same size whose opposite edges
+  join. It is shifted by half, which makes the outer edges join, and pieces of the original are laid over the cross where
+  the old edges now meet. The picture stays where it was, unless moving it round (it repeats, so nothing is lost) halves
+  the edge pixels that would have to be changed. `out` defaults to `<path>-seamless.png`. The result has `seamCheck` and `before` (`{seamless,
+  tolerance, interior, pixelPairs, mismatched, worst}`: the seam check of [Tiles](IMAGES_FRAMES_TILES.md#the-seam-check)
+  on the whole picture, before and after), `edgeAdjusted`, `warnings`, and `$image` with the result repeated 3 x 3 (also
+  written to `.factoria/previews/`, the `preview` field). A picture that already passes is copied unchanged.
+- `image.synthesize {example, size, out, seed?, patch?, overlap?, tile?, exact?, overwrite?}`: a picture of `size` (a
+  side, or `[width, height]`, each 8 to 4096) that looks like `example`. `patch` is the side of the pieces (default a
+  quarter of the example's shorter side, 8 to 96): make it big enough to hold the largest shape, a whole brick or stone.
+  `overlap` (default a quarter of the patch, at most half) is how much neighbouring pieces share. With `tile` the result
+  also repeats without a seam and reports `seamCheck` and `edgeAdjusted`.
+
+**Exact colours.** With `exact` true (by default when the style guide says `pixelArt`, or the picture has at most 64
+colours) no pixel is ever mixed: the result only has colours of the original, and the seam check demands equal facing
+pixels. Otherwise the check's automatic tolerance applies, and facing edge pixels that the cuts left further apart than
+that are mixed towards each other, no further than needed. `edgeAdjusted` counts the pixels changed (or, with exact
+colours, copied) this way; a large number comes with a warning.
+
+**What it cannot do.** The check compares the pixels of the two edges, so look at the 3 x 3 repeat: a shape cut in two
+or a feature that shows up in every copy is improved with another `seed` or another `patch` or `overlap`. A cut hides an
+edge, not a change of light across the picture (`warnings` says when one side is brighter): even out the lighting first.
+
+The same input, arguments and seed give the same bytes on every platform. The PNG carries its recipe and `assets.json`
+records it with the hash of the input, so `assets.regenerate` makes it again after the original changes; the input's
+`license`, `author` and `ai` mark are carried over.
+
+```json
+{"command": "image.make_seamless", "args": {"path": "assets/textures/stone.png"}}
+{"command": "image.synthesize", "args": {"example": "assets/textures/stone.png", "size": 1024, "tile": true,
+  "out": "assets/textures/stone-large.png"}}
+```

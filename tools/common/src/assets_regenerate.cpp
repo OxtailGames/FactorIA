@@ -504,7 +504,7 @@ void register_regenerate_command(CommandRegistry& registry, const std::string& p
         "its "
         "command is assets.bake_sheet, slice_sheet, rasterize_svg, generate_texture, pack_atlas, animate_svg (no "
         "`prefab` or `layers`), draw_icon, bake_directions, bake_stack, image.bake, image.tileset.extract, "
-        "sprite.generate or "
+        "image.make_seamless, image.synthesize, sprite.generate or "
         "kit.compose (`as: \"sheet\"`), it has only that "
         "command's arguments (`ai`, `author` and `license` among them are dropped with a warning: set the provenance "
         "with assets.set_provenance), the files the maker "

@@ -29,6 +29,7 @@ Result<Image> apply_image_remap(const ImageRemap& remap, const Image& source);
 struct ImageSeamlessOptions {
     int overlap = 0;  // pixels the cuts may move in; 0 = chosen from the size
     std::uint64_t seed = 0;
+    bool exact = false;  // exact colours (pixel art): edge pixels are copied, never mixed
 };
 
 struct ImageSynthesizeOptions {
@@ -37,15 +38,21 @@ struct ImageSynthesizeOptions {
     int overlap = 0;    // 0 = chosen from the patch
     bool tile = false;  // the result also tiles
     std::uint64_t seed = 0;
+    bool exact = false;  // exact colours (pixel art): edge pixels are copied, never mixed
 };
 
 struct ImageSynthResult {
     Image image;
     ImageRemap remap;  // apply_image_remap(remap, the source) == image
+    // Pixels of the right column and the bottom row mixed with (or, with exact colours, copied from) the facing pixel so that the
+    // seam check passes. 0 when the cuts alone were enough. Always 0 without a seam (synthesize without `tile`).
+    int edgeAdjusted = 0;
     std::vector<std::string> warnings;
 };
 
-// A picture the size of `source` whose opposite edges join.
+// Both functions report progress and stop when cancelled (fa/core/command.h). Errors start with the JSON pointer of the option at fault
+// when there is one ("/overlap: ..."). A side is 8 to kImageSynthMaxSize pixels.
+// A picture the size of `source` whose opposite edges join: check_tile_opposites (tolerance automatic, `exact`) passes on it.
 Result<ImageSynthResult> make_seamless(const Image& source, const ImageSeamlessOptions& options = {});
 // A width x height picture that looks like `example`.
 Result<ImageSynthResult> synthesize_image(const Image& example, const ImageSynthesizeOptions& options);
