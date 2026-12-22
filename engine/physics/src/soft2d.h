@@ -1,7 +1,7 @@
 // Private: the soft bodies of the 2D physics (SoftBody2D, fa/scene/soft_body2d.h). Physics2D owns one Soft2D and runs it
 // inside its fixed step, after b2World_Step: a position based solver of the points of every body (sides, area, shape
 // matching) against the Box2D shapes around it and against each other. A dynamic body and the points that touch it get
-// equal and opposite impulses.
+// equal and opposite impulses, unless the world holds the body, which is then a wall to the points.
 //
 // Determinism: bodies in creation order, points by index, what a Box2D query returns sorted by entity and position before
 // it is solved, ordered maps only, fa::det for every angle.
@@ -78,6 +78,8 @@ private:
         bool signatureDirty = false;
         std::set<std::uint64_t> oneWayHeld;  // one-way shapes the body stood on in the last step
         std::vector<b2BodyId> touchedBodies;
+        std::vector<b2BodyId> resting;  // dynamic bodies put to sleep with this one
+        std::vector<Vec2> ground;       // directions it cannot be moved in: the world is behind it that way
     };
     struct Touch {
         bool trigger = false;

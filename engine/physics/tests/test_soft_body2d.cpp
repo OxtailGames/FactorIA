@@ -1080,6 +1080,295 @@ std::uint64_t soft_replay() {
 
 }  // namespace
 
+// A static box whose top is at kGround and that is `thickness` thick.
+Entity add_floor(World& w, float thickness) {
+    return add_box(w, "floor", {0, kGround - thickness / 2}, {600, thickness}, BodyType::Static, false);
+}
+
+// Momentum and kinetic energy of soft bodies (default ppm, world units).
+Motion motion_of(const Sim& s, std::initializer_list<Entity> bodies) {
+    Motion m;
+    for (const Entity e : bodies) {
+        const SoftBody2D& sb = *s.world.get<SoftBody2D>(e);
+        const float density = sb.density > 0.0f ? sb.density : 1.0f;
+        const float point = density * soft_body2d_area(sb.rt.rest) / 10000.0f / static_cast<float>(sb.rt.points.size());
+        for (const Vec2& v : sb.rt.velocities) {
+            m.px += point * v.x;
+            m.py += point * v.y;
+            m.energy += 0.5f * point * (v.x * v.x + v.y * v.y);
+        }
+    }
+    return m;
+}
+
+TEST_CASE("soft2d: a ball under a falling jelly stays on its floor, however thin") {
+    for (const float thickness : {16.0f, 8.0f, 4.0f}) {
+        for (const float density : {1.0f, 20.0f}) {
+            CAPTURE(thickness);
+            CAPTURE(density);
+            Sim s;
+            add_floor(s.world, thickness);
+            Entity ball = add_box(s.world, "ball", {0, kGround + 8}, {16, 16}, BodyType::Dynamic);
+            s.world.get<Collider2D>(ball)->shape = ColliderShape::Circle;
+            s.world.get<Collider2D>(ball)->radius = 8.0f;
+            s.run(30);
+            Entity jelly = add_soft(s.world, "jelly", {0, kGround + 100}, 48.0f);
+            s.world.get<SoftBody2D>(jelly)->density = density;
+            float low = 1.0e9f, jump = 0.0f;
+            for (int i = 0; i < 180; ++i) {
+                const Vec3 before = pos_of(s, ball);
+                s.run(1);
+                jump = std::max(jump, std::fabs(pos_of(s, ball).x - before.x));
+                // It may roll off the end of the floor; what is checked is that it does not go through it.
+                if (std::fabs(pos_of(s, ball).x) < 280.0f) low = std::min(low, pos_of(s, ball).y);
+            }
+            CHECK(low > kGround + 6.0f);
+            CHECK(jump < 20.0f);  // it rolls out from under, it does not turn up somewhere else
+            CHECK(pos_of(s, jelly).y > kGround);
+            CHECK(all_finite(s, jelly));
+        }
+    }
+}
+
+TEST_CASE("soft2d: a soft body crushed flat stays on its side of the floor") {
+    for (const float thickness : {16.0f, 8.0f}) {
+        CAPTURE(thickness);
+        Sim s;
+        add_floor(s.world, thickness);
+        Entity small = add_soft(s.world, "small", {0, kGround + 20}, 19.0f);
+        s.world.get<SoftBody2D>(small)->density = 0.8f;
+        Entity low = add_box(s.world, "low", {0, kGround + 90}, {58, 59}, BodyType::Dynamic);
+        Entity high = add_box(s.world, "high", {0, kGround + 200}, {58, 43}, BodyType::Dynamic);
+        s.world.get<Collider2D>(high)->density = 3.3f;
+        Entity top = add_soft(s.world, "top", {0, kGround + 300}, 32.0f);
+        float lowest_point = 1.0e9f;
+        for (int i = 0; i < 240; ++i) {
+            s.run(1);
+            lowest_point = std::min(lowest_point, lowest(s, small).y);
+        }
+        CHECK(lowest_point > kGround - 4.0f);
+        CHECK(pos_of(s, low).y > kGround);
+        CHECK(pos_of(s, high).y > kGround);
+        CHECK(pos_of(s, top).y > kGround);
+    }
+}
+
+TEST_CASE("soft2d: a soft character cannot push a crate into a thin wall") {
+    for (const float thickness : {16.0f, 8.0f, 4.0f}) {
+        CAPTURE(thickness);
+        Sim s;
+        add_ground(s.world);
+        add_box(s.world, "wall", {100 + thickness / 2, kGround + 100}, {thickness, 200}, BodyType::Static, false);
+        Entity crate = add_box(s.world, "crate", {90, kGround + 8}, {16, 16}, BodyType::Dynamic);
+        Entity jelly = add_soft(s.world, "jelly", {-40, kGround + 33});
+        s.world.get<SoftBody2D>(jelly)->fixedRotation = true;
+        s.world.get<SoftBody2D>(jelly)->allowSleep = false;
+        s.run(20);
+        float furthest = 0.0f;
+        for (int i = 0; i < 180; ++i) {
+            SoftBody2D& sb = *s.world.get<SoftBody2D>(jelly);
+            sb.velocity = {200.0f, sb.velocity.y};
+            s.run(1);
+            furthest = std::max(furthest, pos_of(s, crate).x);
+        }
+        CHECK(furthest < 93.5f);  // touching the wall is at 92
+        CHECK(pos_of(s, jelly).x < 100.0f);
+    }
+}
+
+TEST_CASE("soft2d: a row of crates against a wall holds like the wall") {
+    Sim s;
+    add_ground(s.world);
+    add_box(s.world, "wall", {104, kGround + 100}, {8, 200}, BodyType::Static, false);
+    Entity by_wall = add_box(s.world, "far", {92, kGround + 8}, {16, 16}, BodyType::Dynamic);
+    Entity behind = add_box(s.world, "near", {76, kGround + 8}, {16, 16}, BodyType::Dynamic);
+    Entity jelly = add_soft(s.world, "jelly", {-40, kGround + 33});
+    s.world.get<SoftBody2D>(jelly)->density = 20.0f;
+    s.world.get<SoftBody2D>(jelly)->allowSleep = false;
+    s.run(20);
+    float furthest = 0.0f, closest = 1.0e9f;
+    for (int i = 0; i < 180; ++i) {
+        SoftBody2D& sb = *s.world.get<SoftBody2D>(jelly);
+        sb.velocity = {200.0f, sb.velocity.y};
+        s.run(1);
+        furthest = std::max(furthest, pos_of(s, by_wall).x);
+        closest = std::min(closest, pos_of(s, by_wall).x - pos_of(s, behind).x);
+    }
+    CHECK(furthest < 93.5f);
+    CHECK(closest > 13.0f);  // neither was moved into the other
+}
+
+TEST_CASE("soft2d: thin capsules, tilemap floors and kinematic platforms hold a rigid body under a soft one") {
+    for (const int kind : {0, 1, 2, 3}) {  // thin capsule, tilemap, platform going up, platform going down
+        CAPTURE(kind);
+        Sim s;
+        Entity platform = kNullEntity;
+        if (kind == 0) {
+            Entity floor = add_box(s.world, "floor", {0, kGround - 3}, {6, 600}, BodyType::Static, false);
+            s.world.get<Collider2D>(floor)->shape = ColliderShape::Capsule;
+            s.world.get<Transform>(floor)->rotation.z = 90.0f;
+        } else if (kind == 1) {
+            Entity map = s.world.create("map", "map");
+            s.world.get<Transform>(map)->position = {-320, kGround, 0};
+            Tilemap& tm = s.world.add<Tilemap>(map);
+            tm.tileSize = {16, 8};
+            tm.solidTiles = {1};
+            set_tilemap_grid(tm, 40, 1, std::vector<int>(40, 1));
+        } else {
+            platform = add_box(s.world, "platform", {0, kGround - 4}, {600, 8}, BodyType::Kinematic);
+        }
+        Entity box = add_box(s.world, "box", {0, kGround + 9}, {16, 16}, BodyType::Dynamic);
+        s.run(30);
+        if (kind >= 2) s.world.get<RigidBody2D>(platform)->velocity.y = kind == 2 ? 40.0f : -40.0f;
+        Entity jelly = add_soft(s.world, "jelly", {0, kGround + 110}, 48.0f);
+        s.world.get<SoftBody2D>(jelly)->density = 10.0f;
+        const float top = kind == 1 ? kGround + 0.0f : kGround;
+        float low = 1.0e9f;
+        for (int i = 0; i < 90; ++i) {
+            s.run(1);
+            const float surface = kind >= 2 ? pos_of(s, platform).y + 4 : top;
+            low = std::min(low, pos_of(s, box).y - surface);
+        }
+        CHECK(low > 5.5f);  // half of the box, less what Box2D lets a contact sink
+        CHECK(all_finite(s, jelly));
+    }
+}
+
+TEST_CASE("soft2d: a soft body tips a plank over its pivot") {
+    Sim s;
+    add_ground(s.world);
+    add_box(s.world, "pivot", {0, kGround + 20}, {16, 40}, BodyType::Static, false);
+    Entity plank = add_box(s.world, "plank", {0, kGround + 44}, {160, 8}, BodyType::Dynamic);
+    s.run(60);
+    Entity jelly = add_soft(s.world, "jelly", {60, kGround + 90}, 24.0f);
+    s.world.get<SoftBody2D>(jelly)->density = 2.0f;
+    float lowest_turn = 0.0f;
+    for (int i = 0; i < 120; ++i) {
+        s.run(1);
+        lowest_turn = std::min(lowest_turn, s.world.get<Transform>(plank)->rotation.z);
+    }
+    CHECK(lowest_turn < -10.0f);  // it tips towards the side the jelly fell on
+    CHECK(all_finite(s, jelly));
+}
+
+TEST_CASE("soft2d: soft bodies trade momentum by their true masses, and no energy appears") {
+    struct Case {
+        float radiusA, densityA, radiusB, densityB, speedA, speedB;
+    };
+    const Case cases[] = {
+        {32, 1, 32, 1, 300, 0},  {32, 4, 32, 1, 200, 0},   {32, 1, 32, 4, 200, 0},      {32, 20, 32, 1, 200, 0},
+        {32, 1, 32, 20, 200, 0}, {32, 100, 32, 1, 200, 0}, {32, 1, 32, 100, 200, 0},    {12, 1, 64, 1, 300, 0},
+        {64, 1, 12, 1, 300, 0},  {40, 1, 40, 20, 200, 0},  {32, 1, 32, 100, 600, -100},
+    };
+    for (const Case& c : cases) {
+        CAPTURE(c.radiusA);
+        CAPTURE(c.densityA);
+        CAPTURE(c.radiusB);
+        CAPTURE(c.densityB);
+        Sim s;
+        s.world.settings().gravity2D = {0, 0};
+        Entity a = add_soft(s.world, "a", {-c.radiusA - c.radiusB - 10, 0}, c.radiusA);
+        Entity b = add_soft(s.world, "b", {0, 7}, c.radiusB);
+        s.world.get<SoftBody2D>(a)->density = c.densityA;
+        s.world.get<SoftBody2D>(b)->density = c.densityB;
+        s.world.get<SoftBody2D>(a)->allowSleep = false;  // sleeping takes away the little a heavy one is left with
+        s.world.get<SoftBody2D>(b)->allowSleep = false;
+        s.run(1);
+        s.physics.set_velocity(s.world, a, {c.speedA, 0, 0});
+        s.physics.set_velocity(s.world, b, {c.speedB, 0, 0});
+        s.run(1);
+        const Motion before = motion_of(s, {a, b});
+        const float scale = std::fabs(before.px) + 1.0e-3f;
+        float most = before.energy, drift = 0.0f;
+        bool met = false;
+        for (int i = 0; i < 120; ++i) {
+            s.run(1);
+            const Motion now = motion_of(s, {a, b});
+            most = std::max(most, now.energy);
+            drift = std::max(drift, std::max(std::fabs(now.px - before.px), std::fabs(now.py - before.py)));
+            met = met || !s.events.empty();
+        }
+        CHECK(met);
+        CHECK(drift < 0.02f * scale);
+        CHECK(most < before.energy * 1.01f);
+    }
+}
+
+TEST_CASE("soft2d: a heavy soft body rests steadily on a light one") {
+    for (const float density : {4.0f, 20.0f, 100.0f}) {
+        CAPTURE(density);
+        Sim s;
+        add_ground(s.world);
+        // Walls on both sides: a ball balanced on a ball rolls off it, which is not what this is about.
+        for (const float x : {-44.0f, 44.0f})
+            add_box(s.world, x < 0 ? "left" : "right", {x, kGround + 150}, {16, 300}, BodyType::Static, false);
+        Entity light = add_soft(s.world, "light", {0, kGround + 33});
+        Entity heavy = add_soft(s.world, "heavy", {0, kGround + 100});
+        s.world.get<SoftBody2D>(heavy)->density = density;
+        float fastest = 0.0f;
+        for (int i = 0; i < 600; ++i) {
+            s.run(1);
+            REQUIRE(all_finite(s, light));
+            REQUIRE(all_finite(s, heavy));
+            if (i >= 480)
+                for (const Entity e : {light, heavy})
+                    for (const Vec2& v : s.world.get<SoftBody2D>(e)->rt.velocities)
+                        fastest = std::max(fastest, length(v));
+        }
+        CHECK(fastest < 30.0f);
+        CHECK(lowest(s, light).y > kGround - 2.0f);
+        CHECK(lowest(s, heavy).y > kGround - 2.0f);
+    }
+}
+
+TEST_CASE("soft2d: a box resting on a jelly falls asleep with it, and wakes with it") {
+    Sim s;
+    add_ground(s.world);
+    Entity jelly = add_soft(s.world, "jelly", {0, kGround + 65}, 64.0f);
+    s.run(60);
+    Entity box = add_box(s.world, "box", {0, kGround + 140}, {32, 12}, BodyType::Dynamic);
+    s.run(600);
+    REQUIRE(pos_of(s, box).y > kGround + 100.0f);  // still on top of it
+    REQUIRE_FALSE(s.awake(jelly));
+    REQUIRE_FALSE(s.awake(box));
+    const Vec3 rest = pos_of(s, box);
+    s.run(120);
+    CHECK_FALSE(s.awake(jelly));
+    CHECK_FALSE(s.awake(box));
+    CHECK(pos_of(s, box).y == rest.y);
+
+    SUBCASE("the jelly is pushed") {
+        s.physics.apply_impulse(s.world, jelly, {200, 100, 0});
+        s.run(2);
+        CHECK(s.awake(box));
+    }
+    SUBCASE("the jelly goes away") {
+        s.world.destroy(jelly);
+        s.run(60);
+        CHECK(pos_of(s, box).y < rest.y - 20.0f);
+    }
+    SUBCASE("the box is pushed") {
+        s.physics.set_velocity(s.world, box, {0, 200, 0});
+        s.run(2);
+        CHECK(s.awake(jelly));
+    }
+}
+
+TEST_CASE("soft2d: far from the world's centre a soft body rests, sleeps and stays on its floor") {
+    for (const float x : {20000.0f, 100000.0f}) {
+        for (const SoftBody2DPreset preset : {SoftBody2DPreset::Jelly, SoftBody2DPreset::Slime}) {
+            CAPTURE(x);
+            CAPTURE(static_cast<int>(preset));
+            Sim s;
+            add_box(s.world, "floor", {x, kGround - 20}, {600, 40}, BodyType::Static, false);
+            Entity body = add_soft(s.world, "body", {x, kGround + 60}, 32.0f, preset);
+            s.run(900);
+            CHECK(lowest(s, body).y > kGround - 2.0f);
+            CHECK_FALSE(s.awake(body));
+        }
+    }
+}
+
 TEST_CASE("physics replay: soft bodies give the same hash twice") {
     const std::uint64_t first = soft_replay();
     std::printf("FA_PHYSICS_SOFT_REPLAY_HASH %s\n", state_hash_hex(first).c_str());

@@ -9,8 +9,15 @@ by `engine/physics/src/soft2d.cpp`, a position-based solver of its own, inside t
 `b2World_Step`. Box2D holds no body for it: the solver reads the shapes around each outline with an overlap query (sorted,
 so the order of Box2D's tree never matters) and moves them back along the step for its substeps. A contact with a
 dynamic body is solved on the velocities as equal and opposite impulses on the body and the points, with their true
-masses; depth is taken out of both positions (the body is moved when the step is done), which adds no speed. Raycasts, shape casts, overlaps and `is_touching` of `Physics2D` merge the soft
-bodies into Box2D's answers. A renderer reads `rt.points` and `rt.previous` and blends them as it blends Transforms.
+masses; depth is taken out of both positions, which adds no speed. The body is moved when the step is done: at most
+`kMaxShift` a step, only as far as a cast of its shapes finds free, and never when it has a joint. A body that Box2D's
+contacts show held (by static or kinematic geometry, directly or through other dynamic bodies, `find_holds`) does not
+give that way: to the points it is a wall, and `stay_held` removes what the impulses added into its support. Soft against
+soft is position based, with the true masses, except that a light body with the world behind it gives way as at least
+`1 / kMaxMassRatio` of the other. Static geometry is swept from where each point was when the substep began (`from`),
+which no correction moves, and each body is solved around its own centre. Raycasts, shape casts, overlaps and
+`is_touching` of `Physics2D` merge the soft bodies into Box2D's answers. A renderer reads `rt.points` and `rt.previous`
+and blends them as it blends Transforms.
 
 ## Animation
 Skeletal animation is GPU-free and lives in `fa_scene`, so simulation and tests never need a renderer:

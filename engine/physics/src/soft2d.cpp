@@ -27,6 +27,7 @@ constexpr float kMaxAccel = 1.0e6f;    // of a body under apply_force, world uni
 constexpr float kMaxGravityScale = 1000.0f;
 constexpr float kMaxMassRatio =
     4.0f;                           // soft against soft: a point gives way as if it weighed at least 1/4 of the other
+constexpr float kMaxShift = 4.0f;   // px a step (at 100 px per metre) that a dynamic body is moved out of soft ones
 constexpr int kContactPasses = 8;   // passes over the contacts with dynamic rigid bodies, per substep
 constexpr float kSleepTime = 0.5f;  // seconds
 constexpr int kEndAfter = 3;        // steps without a touch before a contact ends
@@ -497,6 +498,203 @@ struct Shift {
     Vec2 by{};
 };
 
+// ---- what holds a dynamic body: static and kinematic shapes it touches, and dynamic bodies that are held themselves
+
+// The supports of a body are the directions it cannot move in: unit vectors towards what holds it.
+struct Hold {
+    std::vector<Vec2> supports;
+    bool jointed = false;  // never moved by hand: that would pull its joints apart
+    Vec2 before{};         // its velocity (Box2D units) when the rigid step ended
+};
+constexpr std::size_t kMaxHeldBodies = 256;  // of one pile followed from the bodies the soft ones touch
+
+// Adds a contact with normal d (towards what holds); false when it says nothing new.
+bool add_support(std::vector<Vec2>& supports, Vec2 d) {
+    for (const Vec2 s : supports)
+        if (dot2(s, d) > 0.9f) return false;
+    supports.push_back(d);
+    return true;
+}
+
+// What is left of the direction `m` once the supports took what goes into them: nothing when wedged.
+Vec2 give_way(const std::vector<Vec2>& supports, Vec2 m) {
+    for (int pass = 0; pass < 2; ++pass)
+        for (const Vec2 s : supports)
+            if (const float k = dot2(m, s); k > 0.0f) m -= s * k;
+    for (const Vec2 s : supports)
+        if (dot2(m, s) > 0.05f) return {};
+    return dot2(m, m) > 1.0e-4f ? m : Vec2{};
+}
+
+// The supports of `seeds` and of every body piled up with them, from Box2D's contacts.
+std::map<std::uint64_t, Hold> find_holds(const std::vector<b2BodyId>& seeds) {
+    struct Leaning {
+        std::size_t on;
+        Vec2 n;  // towards the other
+    };
+    std::vector<b2BodyId> bodies;
+    std::map<std::uint64_t, std::size_t> index;
+    auto index_of = [&](b2BodyId body) {
+        const auto [it, fresh] = index.emplace(b2StoreBodyId(body), bodies.size());
+        if (fresh) bodies.push_back(body);
+        return it->second;
+    };
+    for (const b2BodyId body : seeds) index_of(body);
+    std::vector<Hold> holds;
+    std::vector<std::vector<Leaning>> leaning;
+    std::vector<b2ContactData> contacts;
+    for (std::size_t i = 0; i < bodies.size(); ++i) {
+        const b2BodyId body = bodies[i];
+        Hold hold;
+        hold.jointed = b2Body_GetJointCount(body) > 0;
+        const b2Vec2 velocity = b2Body_GetLinearVelocity(body);
+        hold.before = {velocity.x, velocity.y};
+        std::vector<Leaning> on;
+        contacts.resize(static_cast<std::size_t>(std::max(b2Body_GetContactCapacity(body), 0)));
+        const int n =
+            contacts.empty() ? 0 : b2Body_GetContactData(body, contacts.data(), static_cast<int>(contacts.size()));
+        for (int c = 0; c < n; ++c) {
+            const b2ContactData& data = contacts[static_cast<std::size_t>(c)];
+            if (data.manifold.pointCount <= 0) continue;
+            const bool first = B2_ID_EQUALS(b2Shape_GetBody(data.shapeIdA), body);
+            const b2BodyId other = b2Shape_GetBody(first ? data.shapeIdB : data.shapeIdA);
+            const Vec2 normal = Vec2{data.manifold.normal.x, data.manifold.normal.y} * (first ? 1.0f : -1.0f);
+            if (b2Body_GetType(other) != b2_dynamicBody) {
+                add_support(hold.supports, normal);
+            } else if (index.count(b2StoreBodyId(other)) != 0 || bodies.size() < kMaxHeldBodies) {
+                on.push_back({index_of(other), normal});
+            }
+        }
+        holds.push_back(std::move(hold));
+        leaning.push_back(std::move(on));
+    }
+    // A body held along a contact holds whoever leans on it that way: wall - box - box.
+    bool changed = true;
+    for (std::size_t round = 0; changed && round <= bodies.size(); ++round) {
+        changed = false;
+        for (std::size_t i = 0; i < bodies.size(); ++i)
+            for (const Leaning& l : leaning[i]) {
+                if (dot2(give_way(holds[l.on].supports, l.n), l.n) >= 0.5f) continue;
+                changed = add_support(holds[i].supports, l.n) || changed;
+            }
+    }
+    std::map<std::uint64_t, Hold> out;
+    for (std::size_t i = 0; i < bodies.size(); ++i) out.emplace(b2StoreBodyId(bodies[i]), std::move(holds[i]));
+    return out;
+}
+
+// Takes from a held body the speed into what holds it that the soft contacts gave it: Box2D would only take it out in
+// the next step, and by then a light body under a heavy soft one is through a thin floor. A body that already moved
+// that way (on a lift going down) keeps doing so.
+void stay_held(b2BodyId body, const Hold& hold) {
+    const b2Vec2 now = b2Body_GetLinearVelocity(body);
+    Vec2 v{now.x, now.y};
+    for (const Vec2 d : hold.supports)
+        if (const float more = dot2(v, d) - std::max(dot2(hold.before, d), 0.0f); more > 0.0f) v -= d * more;
+    if (v.x != now.x || v.y != now.y) b2Body_SetLinearVelocity(body, {v.x, v.y});
+}
+
+// ---- moving a dynamic body without putting it into anything
+
+struct CastCtx {
+    b2BodyId self;
+    float fraction = 1.0f;
+};
+float clear_cb(b2ShapeId shape, b2Vec2, b2Vec2, float fraction, void* context) {
+    CastCtx& ctx = *static_cast<CastCtx*>(context);
+    if (b2Shape_IsSensor(shape) || B2_ID_EQUALS(b2Shape_GetBody(shape), ctx.self)) return -1.0f;
+    ctx.fraction = std::min(ctx.fraction, fraction);
+    return ctx.fraction;
+}
+
+// The part (0..1) of the move `by` (metres) that the body's shapes can make before one of them runs into something.
+float clear_fraction(b2WorldId world, b2BodyId body, b2Vec2 by) {
+    std::vector<b2ShapeId> shapes(static_cast<std::size_t>(std::max(b2Body_GetShapeCount(body), 0)));
+    if (shapes.empty()) return 1.0f;
+    const int n = b2Body_GetShapes(body, shapes.data(), static_cast<int>(shapes.size()));
+    const b2Transform xf = b2Body_GetTransform(body);
+    // Cast slightly shrunk shapes: a body rests on its floor touching it, which is not a hit on the way along it.
+    constexpr float kInset = 0.02f;  // metres, four times Box2D's slop
+    CastCtx ctx{body};
+    for (int i = 0; i < n; ++i) {
+        const b2ShapeId shape = shapes[static_cast<std::size_t>(i)];
+        if (b2Shape_IsSensor(shape)) continue;
+        std::array<b2Vec2, B2_MAX_POLYGON_VERTICES> v{};
+        int count = 0;
+        float radius = 0.0f;
+        switch (b2Shape_GetType(shape)) {
+            case b2_circleShape: {
+                const b2Circle c = b2Shape_GetCircle(shape);
+                v[0] = c.center;
+                count = 1;
+                radius = c.radius - std::min(kInset, 0.5f * c.radius);
+                break;
+            }
+            case b2_capsuleShape: {
+                const b2Capsule c = b2Shape_GetCapsule(shape);
+                v[0] = c.center1;
+                v[1] = c.center2;
+                count = 2;
+                radius = c.radius - std::min(kInset, 0.5f * c.radius);
+                break;
+            }
+            case b2_polygonShape: {
+                const b2Polygon g = b2Shape_GetPolygon(shape);
+                count = std::min<int>(g.count, B2_MAX_POLYGON_VERTICES);
+                float inner = 1.0e30f;
+                for (int k = 0; k < count; ++k)
+                    inner = std::min(inner, b2Dot(g.normals[k], b2Sub(g.vertices[k], g.centroid)));
+                float inset = std::min(kInset, 0.5f * std::max(inner + g.radius, 0.0f));
+                radius = std::max(g.radius - inset, 0.0f);
+                inset -= g.radius - radius;
+                for (int k = 0; k < count; ++k) {
+                    const b2Vec2 a = g.normals[(k + count - 1) % count], b = g.normals[k];
+                    const float s = inset / std::max(1.0f + b2Dot(a, b), 0.1f);
+                    v[static_cast<std::size_t>(k)] = b2MulSub(g.vertices[k], s, b2Add(a, b));
+                }
+                break;
+            }
+            case b2_segmentShape: {
+                const b2Segment s = b2Shape_GetSegment(shape);
+                v[0] = s.point1;
+                v[1] = s.point2;
+                count = 2;
+                break;
+            }
+            default: continue;
+        }
+        for (int k = 0; k < count; ++k)
+            v[static_cast<std::size_t>(k)] = b2TransformPoint(xf, v[static_cast<std::size_t>(k)]);
+        const b2ShapeProxy proxy = b2MakeProxy(v.data(), count, radius);
+        const b2Filter own = b2Shape_GetFilter(shape);
+        b2QueryFilter filter = b2DefaultQueryFilter();
+        filter.categoryBits = own.categoryBits;
+        filter.maskBits = own.maskBits;
+        b2World_CastShape(world, &proxy, by, filter, clear_cb, &ctx);
+    }
+    return ctx.fraction;
+}
+
+// A dynamic body still enough (`still` in metres per second) to sleep with the soft body it rests on: Box2D alone
+// never lets it, as the gravity it gets each step is only taken back afterwards.
+bool can_rest(b2WorldId world, b2BodyId body, float still) {
+    if (!b2World_IsSleepingEnabled(world) || !b2Body_IsSleepEnabled(body) || b2Body_GetJointCount(body) > 0)
+        return false;
+    const b2Vec2 v = b2Body_GetLinearVelocity(body);
+    if (!(b2Length(v) < still) || !(std::fabs(b2Body_GetAngularVelocity(body)) < 0.2f)) return false;
+    // Alone: putting it to sleep puts its whole pile to sleep.
+    std::vector<b2ContactData> contacts(static_cast<std::size_t>(std::max(b2Body_GetContactCapacity(body), 0)));
+    const int n =
+        contacts.empty() ? 0 : b2Body_GetContactData(body, contacts.data(), static_cast<int>(contacts.size()));
+    for (int i = 0; i < n; ++i) {
+        const b2ContactData& c = contacts[static_cast<std::size_t>(i)];
+        const b2BodyId a = b2Shape_GetBody(c.shapeIdA);
+        const b2BodyId other = B2_ID_EQUALS(a, body) ? b2Shape_GetBody(c.shapeIdB) : a;
+        if (b2Body_GetType(other) == b2_dynamicBody) return false;
+    }
+    return true;
+}
+
 struct Seen {
     bool trigger = false;
     Vec2 point{}, normal{};  // normal from the pair's first entity to the second
@@ -527,8 +725,11 @@ struct Soft2D::Frame {
     float mass = 1.0f, pointMass = 1.0f, radius = 1.0f, restArea = 1.0f;
     std::uint64_t category = 1, mask = ~0ull;
     bool awake = true;
-    bool touchesDynamic = false;  // an awake dynamic body: no sleeping under or on it
+    bool touchesDynamic = false;  // an awake dynamic body that is not at rest: no sleeping under or on it
+    Vec2 origin{};                // p, x0 and predicted are solved around it: as precise far out as at the centre
     std::vector<Vec2> x0, predicted, staticNormal, staticBefore;
+    // Where each point was when the substep began, which no correction moves: the side it came from against the world.
+    std::vector<Vec2> from;
     std::vector<Bounce> bounces;
     std::vector<Obstacle> obstacles;
     Box2 box;
@@ -541,7 +742,6 @@ struct Soft2D::Frame {
         x0[i] += by;
         predicted[i] += by;
     }
-
     void add_contact(Entity other, Vec2 normal, Vec2 point, float speed) {
         for (Contact& c : rec->contacts)
             if (c.other == other && dot2(c.normal, normal) > 0.9f) {
@@ -798,7 +998,7 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
         f.gravity = gravity * std::clamp(finite_or(sb->gravityScale, 1.0f), -kMaxGravityScale, kMaxGravityScale);
         f.category = category_bits(sb->layer);
         f.mask = mask_bits(sb->mask);
-        f.x0 = f.rt->points;
+        f.x0 = f.from = f.rt->points;
         f.predicted = f.rt->points;
         f.staticNormal.assign(f.n, {});
         f.staticBefore.assign(f.n, {});
@@ -897,6 +1097,12 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
         if (f.awake) {
             f.rec->contacts.clear();
             f.rec->touchedBodies.clear();
+            // What fell asleep resting on it wakes with it.
+            for (const b2BodyId b : f.rec->resting)
+                if (b2Body_IsValid(b)) b2Body_SetAwake(b, true);
+            if (!f.rec->resting.empty())
+                for (Obstacle& o : f.obstacles) o.awake = o.type != 0 && b2Body_IsAwake(o.body);
+            f.rec->resting.clear();
         }
         // One-way platforms: the body lands on one it was wholly above, or keeps standing on one it stood on.
         std::set<std::uint64_t> held;
@@ -915,10 +1121,31 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
         f.rec->oneWayHeld = std::move(held);
     }
 
-    // Contacts with dynamic rigid bodies: found with the positions, solved on the velocities with the true masses of both
-    // sides, so that every impulse one gets the other loses. Depth is taken out of both positions, which moves nothing
-    // faster: `shifts` is what the rigid bodies are moved by, applied when the step is done.
+    // Contacts with dynamic rigid bodies and between soft ones: found with the positions, solved on the velocities with
+    // the true masses of both sides, so that every impulse one gets the other loses. Depth is taken out of both
+    // positions, which moves nothing faster: `shifts` is what the rigid bodies are moved by, applied when the step is
+    // done. A rigid body held by the world gives only as far as what holds it lets it.
+    std::vector<b2BodyId> seeds;
+    std::set<std::uint64_t> seeded;
+    for (const Frame& f : frames) {
+        if (!f.awake) continue;
+        for (const Obstacle& o : f.obstacles)
+            if (o.type == 2 && !o.trigger && o.collides && seeded.insert(b2StoreBodyId(o.body)).second)
+                seeds.push_back(o.body);
+    }
+    const std::map<std::uint64_t, Hold> holds = find_holds(seeds);
     std::vector<RigidContact> rigid;
+    struct Touching {
+        Frame* one;
+        Frame* two;
+        Vec2 n;  // the push on `one`
+    };
+    std::vector<Touching> touching;  // of this substep
+    // Whether a body cannot be moved along `m`: asleep, or the world is behind it, directly or through other bodies.
+    auto grounded = [](const Frame& f, Vec2 m) {
+        return !f.awake ||
+               std::any_of(f.rec->ground.begin(), f.rec->ground.end(), [&](Vec2 d) { return dot2(d, m) > 0.5f; });
+    };
     std::map<std::uint64_t, Shift> shifts;
     auto shift_of = [&](b2BodyId body) {
         auto it = shifts.find(b2StoreBodyId(body));
@@ -933,20 +1160,45 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
         const float wc = dot2(n, f.staticBefore[b]) < -0.5f ? 0.0f : 1.0f / f.pointMass;
         float target = depth / h;  // apart: it may close the gap and no more
         if (depth > 0.0f) target = approach < -40.0f * scale ? -e * approach : 0.0f;
+        const auto found = holds.find(b2StoreBodyId(o.body));
+        static const Hold loose;
+        const Hold& hold = found == holds.end() ? loose : found->second;
+        const float points = wa * u * u + wc * t * t;
         rigid.push_back({&f, a, b, u, t, wa, wc, o.body, at, n, mu, target});
         if (!(depth > 0.0f)) return;
-        const float wl = 1.0f / b2Body_GetMass(o.body);
-        const float lambda = depth / (wa * u * u + wc * t * t + wl);
+        // The correction moves a body outside the rigid step, so only where Box2D's contacts say nothing holds it.
+        const float invMass = 1.0f / b2Body_GetMass(o.body);
+        const Vec2 way = hold.jointed ? Vec2{} : give_way(hold.supports, -n);
+        const float wl = std::max(dot2(way, -n), 0.0f) * invMass;
+        if (!(points + wl > 0.0f)) return;  // held on both sides
+        const float lambda = depth / (points + wl);
+        if (!(wl > 0.0f)) {
+            // Held: a wall as far as the points go. The correction counts in their speed, so none of it is stored
+            // up in the body's shape.
+            const Vec2 surface = body_velocity_at(o.body, at, ppm);
+            f.p()[a] += n * (lambda * wa * u);
+            f.p()[b] += n * (lambda * wc * t);
+            if (wa * u > 0.0f) f.bounces.push_back({a, n, surface, std::min(approach, 0.0f), e});
+            if (wc * t > 0.0f) f.bounces.push_back({b, n, surface, std::min(approach, 0.0f), e});
+            return;
+        }
         f.move(a, n * (lambda * wa * u));
         f.move(b, n * (lambda * wc * t));
         Shift& s = shifts[b2StoreBodyId(o.body)];
         s.body = o.body;
-        s.by -= n * (lambda * wl);
+        s.by += way * (lambda * invMass);
     };
     // A dynamic body that gives way. One asleep that is only touched holds like a wall.
     auto gives = [&](const Obstacle& o, float approach) {
         return o.type == 2 && b2Body_GetMass(o.body) > 0.0f && (b2Body_IsAwake(o.body) || approach < -10.0f * scale);
     };
+
+    for (Frame& f : frames) {
+        if (!f.awake) continue;
+        const Vec2 c = mean_of(f.p());
+        f.origin = {std::floor(finite_or(c.x, 0.0f)), std::floor(finite_or(c.y, 0.0f))};
+        for (Vec2& q : f.p()) q -= f.origin;
+    }
 
     // ---- the substeps
     for (int sub = 0; sub < steps; ++sub) {
@@ -960,7 +1212,7 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
             std::vector<Vec2>& p = f.p();
             std::vector<Vec2>& v = f.rt->velocities;
             for (std::size_t i = 0; i < f.n; ++i) {
-                f.x0[i] = p[i];
+                f.x0[i] = f.from[i] = p[i];
                 v[i] = (v[i] + accel * h) * drag;
                 p[i] += v[i] * h;
                 f.predicted[i] = p[i];
@@ -1035,55 +1287,69 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
         }
 
         // -- soft against soft
+        touching.clear();
         for (std::size_t a = 0; a < frames.size(); ++a) {
             for (std::size_t b = a + 1; b < frames.size(); ++b) {
                 Frame& first = frames[a];
                 Frame& second = frames[b];
-                if ((!first.awake && !second.awake) || !collide_pair(first, second) ||
-                    !first.box.overlaps(second.box, skin))
-                    continue;
+                if ((!first.awake && !second.awake) || !collide_pair(first, second)) continue;
+                Box2 there = first.box;  // in the second's coordinates
+                there.lo += first.origin - second.origin;
+                there.hi += first.origin - second.origin;
+                if (!there.overlaps(second.box, skin)) continue;
                 const float mu = std::sqrt(first.mat.friction * second.mat.friction);
                 auto points_against = [&](Frame& one, Frame& two) {
                     std::vector<Vec2>& p = one.p();
                     std::vector<Vec2>& poly = two.p();
+                    const Vec2 across = one.origin - two.origin;
                     for (std::size_t i = 0; i < one.n; ++i) {
-                        if (!two.box.contains(p[i], skin + touch)) continue;
-                        const bool in = inside_outline(poly, p[i]);
-                        const EdgeHit hit = nearest_edge(poly, p[i]);
+                        const Vec2 q = p[i] + across;
+                        if (!two.box.contains(q, skin + touch)) continue;
+                        const bool in = inside_outline(poly, q);
+                        const EdgeHit hit = nearest_edge(poly, q);
                         if (!in && hit.dist >= skin + touch) continue;
                         const float depth = in ? hit.dist + skin : skin - hit.dist;
-                        const Vec2 n =
-                            normalised(in ? hit.point - p[i] : p[i] - hit.point, edge_normal(poly, hit.edge));
+                        const Vec2 n = normalised(in ? hit.point - q : q - hit.point, edge_normal(poly, hit.edge));
                         const std::size_t j = hit.edge, k = (hit.edge + 1) % two.n;
                         const float closing = std::max(0.0f, -dot2(one.rt->velocities[i] - two.rt->velocities[j], n));
-                        one.add_contact(two.rec->e, n, hit.point, closing);
-                        two.add_contact(one.rec->e, -n, hit.point, closing);
+                        one.add_contact(two.rec->e, n, hit.point + two.origin, closing);
+                        two.add_contact(one.rec->e, -n, hit.point + two.origin, closing);
+                        if (touching.empty() || touching.back().one != &one || touching.back().two != &two ||
+                            dot2(touching.back().n, n) < 0.9f)
+                            touching.push_back({&one, &two, n});
                         if (depth <= 0.0f) continue;
                         // Weights; a point held against the world, or a sleeping body, does not give.
                         auto held = [](const Frame& f, std::size_t at, Vec2 push) {
                             return !f.awake || dot2(push, f.staticBefore[at]) < -0.5f;
                         };
-                        const float m1 = std::max(one.pointMass, two.pointMass / kMaxMassRatio);
-                        const float m2 = std::max(two.pointMass, one.pointMass / kMaxMassRatio);
-                        const float w1 = held(one, i, n) ? 0.0f : 1.0f / m1;
-                        const float wj = held(two, j, -n) ? 0.0f : 1.0f / m2;
-                        const float wk = held(two, k, -n) ? 0.0f : 1.0f / m2;
+                        const float free1 = held(one, i, n) ? 0.0f : 1.0f;
+                        const float freej = held(two, j, -n) ? 0.0f : 1.0f;
+                        const float freek = held(two, k, -n) ? 0.0f : 1.0f;
+                        // The true masses, so that no momentum is made up. A light body with the world behind it gives
+                        // way as if it were heavier: a heavy one on top would go through it, and the world takes what
+                        // that adds.
+                        const float m1 =
+                            grounded(one, n) ? std::max(one.pointMass, two.pointMass / kMaxMassRatio) : one.pointMass;
+                        const float m2 =
+                            grounded(two, -n) ? std::max(two.pointMass, one.pointMass / kMaxMassRatio) : two.pointMass;
                         const float u = 1.0f - hit.t, t = hit.t;
+                        const float w1 = free1 / m1, wj = freej / m2, wk = freek / m2;
                         const float total = w1 + wj * u * u + wk * t * t;
                         if (!(total > 0.0f)) continue;
                         const float lambda = depth / total;
                         p[i] += n * (lambda * w1);
                         poly[j] -= n * (lambda * wj * u);
                         poly[k] -= n * (lambda * wk * t);
-                        // Friction.
+                        // Friction: along the surface the world gives no hold, so always by the true masses.
+                        const float f1 = free1 / one.pointMass, fj = freej / two.pointMass, fk = freek / two.pointMass;
                         const Vec2 rel = (p[i] - one.x0[i]) - ((poly[j] - two.x0[j]) * u + (poly[k] - two.x0[k]) * t);
                         Vec2 slide = rel - n * dot2(rel, n);
                         const float l = len2(slide), limit = mu * depth;
                         if (l > limit) slide *= limit / l;
-                        const float each = 1.0f / total;
-                        p[i] -= slide * (w1 * each);
-                        poly[j] += slide * (wj * u * each);
-                        poly[k] += slide * (wk * t * each);
+                        const float each = 1.0f / (f1 + fj * u * u + fk * t * t);
+                        p[i] -= slide * (f1 * each);
+                        poly[j] += slide * (fj * u * each);
+                        poly[k] += slide * (fk * t * each);
                     }
                 };
                 points_against(first, second);
@@ -1099,7 +1365,8 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
             for (const int type : {2, 1, 0}) {  // static last: a wall has the last word
                 for (const Obstacle& o : f.obstacles) {
                     if (o.type != type || o.trigger || !o.collides) continue;
-                    const Vec2 base = o.type == 0 ? Vec2{} : o.velocity * -later;
+                    // Where the shape is in the body's coordinates, at this substep.
+                    const Vec2 base = (o.type == 0 ? Vec2{} : o.velocity * -later) - f.origin;
                     auto offset = [&] { return o.type == 2 ? base + shift_of(o.body) : base; };
                     f.box.set(p);
                     Box2 reach = o.box;
@@ -1107,6 +1374,7 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
                     reach.hi += offset();
                     Box2 swept = f.box;
                     for (const Vec2& q : f.x0) swept.add(q);
+                    for (const Vec2& q : f.from) swept.add(q);
                     if (!reach.overlaps(swept, skin + touch + len2(o.velocity) * h)) continue;
                     const float mu = std::sqrt(std::max(f.mat.friction, 0.0f) * std::max(o.friction, 0.0f));
                     const float e = std::clamp(std::max(f.mat.bounciness, o.bounciness), 0.0f, 1.0f);
@@ -1114,7 +1382,6 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
                     auto record = [&](Vec2 normal, Vec2 at, float closing) {
                         f.add_contact(o.entity, normal, at, closing);
                         if (o.type == 2) {
-                            if (o.awake) f.touchesDynamic = true;
                             auto& list = f.rec->touchedBodies;
                             if (list.empty() || b2StoreBodyId(list.back()) != bodyKey) list.push_back(o.body);
                         }
@@ -1122,7 +1389,7 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
                     // The points against the shape.
                     for (std::size_t i = 0; i < f.n; ++i) {
                         const Vec2 off = offset();
-                        const Vec2 start = f.x0[i] + o.velocity * h;
+                        const Vec2 start = (o.type == 2 ? f.x0[i] : f.from[i]) + o.velocity * h;
                         Box2 path;
                         path.lo = path.hi = p[i];
                         path.add(start);
@@ -1135,9 +1402,9 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
                             if (d >= touch) continue;
                             depth = -d;
                         }
-                        const Vec2 surface = o.type == 0 ? Vec2{} : body_velocity_at(o.body, p[i], ppm);
+                        const Vec2 surface = o.type == 0 ? Vec2{} : body_velocity_at(o.body, p[i] + f.origin, ppm);
                         const float approach = dot2((f.predicted[i] - f.x0[i]) / h - surface, n);
-                        record(n, p[i] - n * skin, std::max(0.0f, -approach));
+                        record(n, p[i] + f.origin - n * skin, std::max(0.0f, -approach));
                         if (gives(o, approach)) {
                             meet(f, i, i, 0.0f, o, n, p[i] - n * skin - off, depth, approach, mu, e);
                             continue;
@@ -1165,10 +1432,10 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
                         const Vec2 n = normalised(in ? c - hit.point : hit.point - c, -edge_normal(p, hit.edge));
                         const std::size_t a = hit.edge, b = (hit.edge + 1) % f.n;
                         const float t = hit.t, u = 1.0f - hit.t;
-                        const Vec2 surface = o.type == 0 ? Vec2{} : body_velocity_at(o.body, c, ppm);
+                        const Vec2 surface = o.type == 0 ? Vec2{} : body_velocity_at(o.body, c + f.origin, ppm);
                         const float approach =
                             dot2(((f.predicted[a] - f.x0[a]) * u + (f.predicted[b] - f.x0[b]) * t) / h - surface, n);
-                        record(n, c, std::max(0.0f, -approach));
+                        record(n, c + f.origin, std::max(0.0f, -approach));
                         depth = std::min(depth, std::max(2.0f * scale, 0.25f * f.radius));
                         if (gives(o, approach)) {
                             meet(f, a, b, t, o, n, feature.p, depth, approach, mu, e);
@@ -1225,6 +1492,25 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
                 c.jt = jt;
             }
         }
+        // Once for the whole substep, so that pushes from two sides have cancelled out first.
+        for (const RigidContact& c : rigid)
+            if (const auto held = holds.find(b2StoreBodyId(c.body)); held != holds.end())
+                stay_held(c.body, held->second);
+        // What has the world behind it now, for the soft pairs of the next substep.
+        for (Frame& f : frames) {
+            if (!f.awake) continue;
+            f.rec->ground.clear();
+            for (const Vec2 n : f.staticNormal)
+                if (dot2(n, n) > 0.25f) add_support(f.rec->ground, -n);
+        }
+        bool spread = true;
+        for (std::size_t round = 0; spread && round < frames.size(); ++round) {
+            spread = false;
+            for (const Touching& c : touching) {
+                if (c.one->awake && grounded(*c.two, -c.n)) spread = add_support(c.one->rec->ground, -c.n) || spread;
+                if (c.two->awake && grounded(*c.one, c.n)) spread = add_support(c.two->rec->ground, c.n) || spread;
+            }
+        }
         for (Frame& f : frames) {
             if (!f.awake) continue;
             std::vector<Vec2>& p = f.p();
@@ -1252,8 +1538,14 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
     }
 
     for (const auto& [id, s] : shifts) {
+        // A correction, not a way to travel: what is left is for the next steps, and the speed comes from the impulses.
+        const float wanted = len2(s.by), most = kMaxShift * scale;
+        const float keep = wanted > most ? most / wanted : 1.0f;
+        const b2Vec2 by{s.by.x * keep / ppm, s.by.y * keep / ppm};
+        const float part = clear_fraction(physicsWorld, s.body, by);
+        if (!(part > 0.0f)) continue;
         const b2Vec2 at = b2Body_GetPosition(s.body);
-        b2Body_SetTransform(s.body, {at.x + s.by.x / ppm, at.y + s.by.y / ppm}, b2Body_GetRotation(s.body));
+        b2Body_SetTransform(s.body, {at.x + by.x * part, at.y + by.y * part}, b2Body_GetRotation(s.body));
         b2Body_SetAwake(s.body, true);
     }
 
@@ -1269,14 +1561,19 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
             det::sin_cos(rt.angle, s, c);
             for (std::size_t i = 0; i < f.n; ++i) p[i] = center + rotate(rt.plastic[i], s, c) * size;
             rt.velocities.assign(f.n, velocity);
+            // A body squashed flat against the ground must not come back on the other side of it.
+            for (const Obstacle& o : f.obstacles) {
+                if (o.type == 2 || o.trigger || !o.collides) continue;
+                for (Vec2& q : p) {
+                    Vec2 entry{}, n{};
+                    if (sweep_into(o, center, q, -f.origin, 0.0f, entry, n)) q = entry + n * skin;
+                }
+            }
         };
         bool sound = true;
         for (std::size_t i = 0; i < f.n; ++i) sound = sound && finite2(p[i]) && finite2(rt.velocities[i]);
-        if (!sound) {
-            rebuild(rt.previousCenter, {});
-            rt.previous = p;
-        }
-        rt.center = mean_of(p);
+        if (!sound) rebuild(rt.previousCenter - f.origin, {});
+        rt.center = mean_of(p);  // still around the origin, like p, until the end of this loop
         {
             float a = 0.0f, b = 0.0f;
             for (std::size_t i = 0; i < f.n; ++i) {
@@ -1347,19 +1644,62 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
             }
         }
 
-        // Sleeping.
+        // Back to world coordinates.
+        for (Vec2& q : p) q += f.origin;
+        rt.center += f.origin;
+        if (!sound) rt.previous = p;
+        f.box.set(p);
+
+        // A dynamic body that is not at rest, on or under this one, keeps it awake.
+        for (const b2BodyId b : f.rec->touchedBodies)
+            f.touchesDynamic = f.touchesDynamic || (b2Body_IsAwake(b) && !can_rest(physicsWorld, b, still / ppm));
         const bool quiet = max_speed(rt.velocities) < still && !f.touchesDynamic;
         rt.stillTime = quiet ? rt.stillTime + dt : 0.0f;
-        if (f.sb->allowSleep && rt.stillTime >= kSleepTime) {
-            rt.asleep = true;
-            rt.velocities.assign(f.n, {});
-            rt.previous = p;
-            f.box.set(p);
-            f.rec->sleepSignature = signature(f);
-            f.rec->signatureDirty = false;
-        }
+    }
 
-        // Velocity and Transform.
+    // ---- sleeping: a soft body and what rests on it go to sleep together, so every soft body that touches such a
+    // dynamic body has to be ready
+    std::vector<bool> ready(frames.size(), false);
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        const Frame& f = frames[i];
+        ready[i] = f.awake && f.sb->allowSleep && f.rt->stillTime >= kSleepTime;
+    }
+    std::map<std::uint64_t, std::vector<std::size_t>> resting;  // dynamic body -> the soft bodies on it
+    for (std::size_t i = 0; i < frames.size(); ++i)
+        if (frames[i].awake)
+            for (const b2BodyId b : frames[i].rec->touchedBodies)
+                if (b2Body_IsAwake(b)) resting[b2StoreBodyId(b)].push_back(i);
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (const auto& [body, on] : resting) {
+            if (std::all_of(on.begin(), on.end(), [&](std::size_t i) { return ready[i]; })) continue;
+            for (const std::size_t i : on) {
+                changed = changed || ready[i];
+                ready[i] = false;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        if (!ready[i]) continue;
+        Frame& f = frames[i];
+        f.rt->asleep = true;
+        f.rt->velocities.assign(f.n, {});
+        f.rt->previous = f.p();
+        f.rec->sleepSignature = signature(f);
+        // What goes to sleep with it counts from the next step on.
+        f.rec->resting.clear();
+        for (const b2BodyId b : f.rec->touchedBodies)
+            if (resting.count(b2StoreBodyId(b)) != 0) f.rec->resting.push_back(b);
+        f.rec->signatureDirty = !f.rec->resting.empty();
+    }
+    for (std::size_t i = 0; i < frames.size(); ++i)
+        if (ready[i])
+            for (const b2BodyId b : frames[i].rec->resting) b2Body_SetAwake(b, false);
+
+    // ---- velocity and Transform
+    for (Frame& f : frames) {
+        if (!f.awake) continue;
+        SoftBody2DRuntime& rt = *f.rt;
         rt.lastVelocity = mean_of(rt.velocities);
         f.sb->velocity = rt.lastVelocity;
         const Entity entity = f.rec->e;

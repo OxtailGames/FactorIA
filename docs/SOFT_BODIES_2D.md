@@ -69,9 +69,19 @@ game runs keeps the body's velocity and drops the wobble of that moment.
 - Other soft bodies.
 - `layer` and `mask` filter in both directions, as between colliders.
 
-A dynamic rigid body and a soft body trade momentum: what one gains the other loses, according to their masses. A soft
-body is light (a circle of radius 32 with `density` 1 weighs about 0.3 kg), so give it more `density` when it has to
-carry or stop heavy things: a much heavier body squashes it.
+A dynamic rigid body and a soft body, or two soft bodies, trade momentum: what one gains the other loses, according to
+their masses. A soft body is light (a circle of radius 32 with `density` 1 weighs about 0.3 kg), so give it more
+`density` when it has to carry or stop heavy things: a much heavier body squashes it.
+
+The world comes first:
+
+- A rigid body that rests against a floor or a wall (static or kinematic, or through other rigid bodies that do) does not
+  give further that way. The soft body treats it as part of the wall, and the speed a hit gives it into the wall is lost
+  there.
+- Of two soft bodies, a light one with the ground or a wall behind it gives way as if it weighed at least a quarter of
+  the other, so a much heavier one does not pass through it. The ground takes the difference.
+- A soft body never pushes a rigid body into static or kinematic geometry. It moves it out of its own outline by at
+  most a few units a step (4 at 100 units per metre), and a rigid body with a joint only through its velocity.
 
 A kinematic body goes where its script puts it, and the soft body gets out of its way.
 
@@ -101,17 +111,22 @@ export default class Blob extends Behaviour {
 
 ## Sleeping
 
-A body that barely moves for half a second, and touches no moving dynamic body, falls asleep and costs almost nothing. It
-wakes when something moves into it or an awake dynamic body presses on it however slowly, when a force, an impulse, a
-velocity or a teleport reaches it, when what is around it changes (its support goes away, a soft one too), when it is
-switched on again, or when gravity or its material change. Sensors report it asleep or awake. `allowSleep: false` keeps
-it awake.
+A body that barely moves for half a second, and touches no moving dynamic body, falls asleep and costs almost nothing.
+A still rigid body on or under it goes to sleep with it when that body has no joint and touches no other dynamic body (a
+single crate on a jelly sleeps, a stack of crates keeps it awake). It wakes when something moves into it or an awake
+dynamic body presses on it however slowly, when a force, an impulse, a velocity or a teleport reaches it, when what is
+around it changes (its support goes away, a soft one too), when it is switched on again, or when gravity or its material
+change. Sensors report it asleep or awake. `allowSleep: false` keeps it awake.
 
 ## Limits and cost
 
 - At most 64 points an outline. A fast body does not pass through a thin wall: each step is solved in substeps of at
   most 1/480 s.
-- A body that turns inside out, is flattened to nothing or stays tangled is put back into its shape where it is.
+- A body that turns inside out, is flattened to nothing or stays tangled is put back into its shape where it is, on the
+  same side of the floors and walls.
+- A kinematic body that closes on a floor or a wall crushes what is between them, and can push it through.
+- In heavy piles of bodies with very different masses, light ones can shiver, and a hit can now and then add a little
+  speed.
 - The cost grows with the number of awake bodies and their points, and with how many shapes are around each. Scenes
   without soft bodies pay nothing.
 - Joints to a soft body are not supported: move the other end from a script to the body's position.
