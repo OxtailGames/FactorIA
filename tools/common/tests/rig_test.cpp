@@ -162,7 +162,7 @@ TEST_CASE("rig.create and rig.fit: a retopologised model keeps its parts, so the
     const Json made = p.ok("model.retopo", {{"path", kModel}, {"faces", 600}, {"bake", false}});
     CHECK(made["output"] == "assets/models/person_retopo.glb");
     Json args = create_args();
-    args["model"] = made["output"];
+    args["model"] = made["path"];
     const Json r = p.ok("rig.create", args);
     CHECK(r["fit"]["state"] == "fitted");
     CHECK(r["fit"]["landmarks"]["estimated"] == 0);

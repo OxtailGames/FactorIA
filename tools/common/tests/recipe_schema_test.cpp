@@ -300,6 +300,8 @@ TEST_CASE("every recipe command writes an assets.json that passes schemas/assets
         write_all(p.file("assets/levels/hall.level.json"), dump_json(level_doc_to_json(doc)));
         run(p, "level.bake", {{"path", "assets/levels/hall.level.json"}});
     }
+    run(p, "model.retopo",
+        {{"path", "assets/models/hero.model.json"}, {"faces", 100}, {"bake", {{"size", 32}, {"aoSamples", 4}}}});
     // The commands this test ran are the ones whose recipes are in assets.json; every recipe command named in the sources must be one of them.
     std::set<std::string> ran;
     const Json manifest = p.manifest();
