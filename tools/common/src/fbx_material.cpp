@@ -2,14 +2,17 @@
 //
 // FBX has Lambert and Phong materials, and the tools that have a PBR material add their own properties to them
 // ("Maya|...", "3dsMax|..."). Both become glTF's metallic-roughness: a PBR property wins over the classic one; a texture
-// replaces the color it is connected to (the factor still multiplies).
+// that loads replaces the color or number it is connected to (a color factor still multiplies). A texture that does not
+// load changes nothing: the material keeps the values the file has.
 //
 // A picture is taken, in this order, from the file itself (embedded), from the relative path the file records, and from
-// its file name next to the FBX (also in "textures" and "<name>.fbm"). Absolute paths are never opened. It is written
-// under a safe name next to the .glb.
+// its file name next to the FBX (also in "textures" and "<name>.fbm"). Absolute paths are never opened, and a relative
+// one goes no higher than the folder around the FBX's own. It is written under a safe name next to the .glb, once for
+// each distinct content.
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <functional>
 
 #include "assets_internal.h"
 #include "fa/core/fs.h"
@@ -43,6 +46,27 @@ bool is_absolute(const std::string& path) {
     return !path.empty() && (path.front() == '/' || (path.size() > 1 && path[1] == ':'));
 }
 
+// True when the relative path, taken from the FBX's folder, stays inside the folder around it ("../textures/a.png"
+// does). A name of only dots and spaces is refused too: Windows reads some of them as "..".
+bool stays_near(const std::string& path) {
+    std::size_t depth = 1;  // folders that can still be left, counting from the parent of the FBX's folder
+    for (std::size_t at = 0; at <= path.size();) {
+        const std::size_t end = std::min(path.find('/', at), path.size());
+        const std::string part = path.substr(at, end - at);
+        at = end + 1;
+        if (part.empty() || part == ".") continue;
+        if (part == "..") {
+            if (depth == 0) return false;
+            --depth;
+        } else if (part.find_first_not_of(". ") == std::string::npos) {
+            return false;
+        } else {
+            ++depth;
+        }
+    }
+    return true;
+}
+
 std::string child_text(const Node& node, std::string_view name) {
     const Node* c = node.child(name);
     return c ? clean(c->text()) : std::string();
@@ -71,9 +95,11 @@ Reference read_reference(const Importer& im, const Object& texture) {
             if (first.kind == Value::Kind::Raw || im.doc.binary) {
                 out.embedded.assign(first.text.begin(), first.text.end());
             } else {
-                std::string base64;
-                for (const Value& v : content->values) base64 += v.text;
-                out.embedded = base64_decode(base64);
+                // Each string is base64 of its own (with its own padding): the bytes are joined, not the text.
+                for (const Value& v : content->values) {
+                    const std::vector<std::uint8_t> part = base64_decode(v.text);
+                    out.embedded.insert(out.embedded.end(), part.begin(), part.end());
+                }
             }
         }
         add(child_text(*video->node, "Filename"), false);
@@ -101,7 +127,14 @@ const Picture* picture(Importer& im, const Object& texture, std::string& key) {
 
     std::vector<std::uint8_t> bytes = ref.embedded;
     if (bytes.empty() && !im.sourceDir.empty()) {
-        std::vector<std::string> candidates = ref.relative;
+        std::vector<std::string> candidates;
+        for (const std::string& path : ref.relative)
+            if (stays_near(path))
+                candidates.push_back(path);
+            else
+                im.warn(std::format("Texture '{}' records the path '{}', which leads far from the FBX: it is not "
+                                    "followed, only the file name is looked for next to the FBX.",
+                                    ref.label, path));
         std::string stem = last_part(clean(im.file));
         stem = stem.substr(0, stem.find_last_of('.'));
         for (const char* folder : {"", "textures/"})
@@ -146,14 +179,22 @@ const Picture* picture(Importer& im, const Object& texture, std::string& key) {
 int add_image(Importer& im, const std::string& key, const std::string& stem, const std::string& extension,
               const std::vector<std::uint8_t>& bytes) {
     if (auto it = im.imageOf.find(key); it != im.imageOf.end()) return it->second;
+    const std::size_t hash = std::hash<std::string_view>{}({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+    for (auto [it, end] = im.imageByHash.equal_range(hash); it != end; ++it)
+        if (im.out.textures[std::size_t(it->second)].bytes == bytes) return im.imageOf[key] = it->second;
     std::string name = stem + extension;
-    for (int n = 2; !im.fileNames.insert(to_lower(name)).second; ++n) name = std::format("{}_{}{}", stem, n, extension);
+    int& n = im.nextFileName[to_lower(name)];
+    while (!im.fileNames.insert(to_lower(name)).second) {
+        n = n < 2 ? 2 : n + 1;
+        name = std::format("{}_{}{}", stem, n, extension);
+    }
     GltfSceneImage image;
     image.name = stem;
     image.uri = name;
     im.out.textures.push_back({name, bytes});
     const int index = int(im.out.scene.images.size());
     im.out.scene.images.push_back(std::move(image));
+    im.imageByHash.emplace(hash, index);
     return im.imageOf[key] = index;
 }
 
@@ -269,6 +310,9 @@ Maps read_maps(Importer& im, const Object& material) {
     auto use = [](const Object*& slot, const Object* texture) {
         if (!slot) slot = texture;
     };
+    // A material that has a switch for its maps ("use_color_map" and the like) says 0 for one it does not use.
+    auto off = [&](const char* name) { return im.number(material, name, 1) == 0; };
+    const Object* emissionWeight = nullptr;
     for (const Link& link : links->second) {
         const Object* texture = im.find(link.other);
         if (!texture || link.property.empty()) continue;
@@ -285,10 +329,11 @@ Maps read_maps(Importer& im, const Object& material) {
         auto is = [&](std::initializer_list<const char*> names) {
             return std::any_of(names.begin(), names.end(), [&](const char* n) { return slot == n; });
         };
-        if (is({"diffusecolor", "diffuse", "basecolor", "base_color", "base_color_map", "tex_color_map"})) {
-            use(out.base, texture);
-        } else if (is({"normalmap", "normal_map", "norm_map", "normalcamera", "tex_normal_map"})) {
-            use(out.normal, texture);
+        if (is({"diffusecolor", "diffuse", "basecolor", "base_color", "base_color_map", "basecolormap",
+                "tex_color_map"})) {
+            if (!off("Maya|use_color_map")) use(out.base, texture);
+        } else if (is({"normalmap", "normal_map", "norm_map", "norm", "normal", "normalcamera", "tex_normal_map"})) {
+            if (!off("Maya|use_normal_map")) use(out.normal, texture);
         } else if (is({"bump", "bumpfactor", "bump_map"})) {
             // A "bump" connection holds a height map or, in many exports, a normal map.
             const Reference ref = read_reference(im, *texture);
@@ -300,16 +345,18 @@ Maps read_maps(Importer& im, const Object& material) {
                 im.warn(std::format("Material '{}' has a bump (height) map ('{}'): only normal maps are imported; "
                                     "bake it to a normal map.",
                                     material.name, ref.label));
-        } else if (is({"emissivecolor", "emissive", "emissioncolor", "emission_color_map", "emit_color_map",
-                       "tex_emissive_map"})) {
-            use(out.emissive, texture);
+        } else if (is({"emissivecolor", "emissive", "emissioncolor", "emission_color", "emission_color_map",
+                       "emit_color", "emit_color_map", "emissive_map", "tex_emissive_map"})) {
+            if (!off("Maya|use_emissive_map")) use(out.emissive, texture);
+        } else if (is({"emission", "emission_map"})) {
+            use(emissionWeight, texture);  // a weight; it stands for the color map when there is none
         } else if (is({"metalness", "metalness_map", "tex_metallic_map"})) {
-            use(out.metalness, texture);
+            if (!off("Maya|use_metallic_map")) use(out.metalness, texture);
         } else if (is({"specularroughness", "roughness", "roughness_map", "tex_roughness_map"})) {
-            use(out.roughness, texture);
-        } else if (is({"tex_ao_map"})) {
-            use(out.occlusion, texture);
-        } else if (is({"opacity", "cutout_map"})) {
+            if (!off("Maya|use_roughness_map")) use(out.roughness, texture);
+        } else if (is({"tex_ao_map", "ao_map", "ao", "ambientocclusion"})) {
+            if (!off("Maya|use_ao_map")) use(out.occlusion, texture);
+        } else if (is({"opacity", "opacity_map", "cutout", "cutout_map", "alpha"})) {
             use(out.opacity, texture);
         } else if (is({"transparentcolor", "transparencyfactor"})) {
             if (!out.opacity) out.transparency = true;
@@ -327,6 +374,7 @@ Maps read_maps(Importer& im, const Object& material) {
                                 "uvs).",
                                 texture->name));
     }
+    if (!out.emissive) out.emissive = emissionWeight;
     return out;
 }
 
@@ -341,68 +389,26 @@ int Importer::material(const Object& object) {
     const Maps maps = read_maps(*this, object);
 
     // The first of these properties the object has.
-    auto first = [&](std::initializer_list<const char*> names) -> const char* {
+    auto first = [&](std::initializer_list<const char*> names) -> std::string_view {
         for (const char* n : names)
             if (property(object, n)) return n;
-        return nullptr;
+        return {};
+    };
+    // A property record with three numbers, not one.
+    auto is_color = [&](std::string_view name) {
+        const Node* p = name.empty() ? nullptr : property(object, name);
+        return p && p->values.size() >= 7;
     };
     const Node* shading = object.node->child("ShadingModel");
     const bool lambert = shading && to_lower(shading->text()) == "lambert";
 
-    // Base color.
-    D3 base{0.8, 0.8, 0.8};
-    double factor = number(object, "DiffuseFactor", 1.0);
-    if (const char* pbr = first({"Maya|baseColor", "3dsMax|Parameters|base_color"})) {
-        base = vector(object, pbr, base);
-        factor = number(object, "Maya|base", 1.0);
-    } else {
-        base = vector(object, "DiffuseColor", vector(object, "Diffuse", base));
-    }
-    if (maps.base) base = {1, 1, 1};
-    base = base * factor;
-
-    // Opacity.
-    double alpha = 1.0;
-    if (property(object, "Opacity")) {
-        alpha = number(object, "Opacity", 1.0);
-    } else if (property(object, "TransparentColor")) {
-        const D3 t = vector(object, "TransparentColor", {});
-        alpha = 1.0 - (t.x + t.y + t.z) / 3.0 * number(object, "TransparencyFactor", 1.0);
-    }
-    if (alpha <= 0.001 && !maps.opacity) {
-        warn(std::format("Material '{}' is fully transparent in the file: it is imported opaque.", object.name));
-        alpha = 1.0;
-    }
-    m.baseColor = {unit(base.x), unit(base.y), unit(base.z), unit(alpha)};
-    if (alpha < 0.999 || maps.opacity) m.alphaMode = GltfAlphaMode::Blend;
-
-    // Roughness and metalness.
-    double roughness = 1.0, metallic = 0.0;
-    if (const char* pbr = first({"Maya|specularRoughness", "3dsMax|Parameters|roughness"})) {
-        roughness = number(object, pbr, 1.0);
-    } else if (!lambert) {
-        if (const char* shine = first({"Shininess", "ShininessExponent"}))
-            roughness = std::sqrt(2.0 / (std::max(0.0, number(object, shine, 20.0)) + 2.0));
-    }
-    if (const char* pbr = first({"Maya|metalness", "3dsMax|Parameters|metalness"})) metallic = number(object, pbr, 0.0);
-    m.roughness = maps.roughness ? 1.0f : float(std::clamp(roughness, 0.05, 1.0));
-    m.metallic = maps.metalness ? 1.0f : unit(metallic);
-
-    // Emission.
-    D3 emissive = vector(object, "EmissiveColor", vector(object, "Emissive", {}));
-    double strength = number(object, "EmissiveFactor", 1.0);
-    if (const char* pbr = first({"Maya|emissionColor", "3dsMax|Parameters|emit_color"})) {
-        emissive = vector(object, pbr, {});
-        strength = number(object, first({"Maya|emission"}) ? "Maya|emission" : "3dsMax|Parameters|emission", 1.0);
-    }
-    if (maps.emissive) emissive = {1, 1, 1};
-    emissive = emissive * std::clamp(strength, 0.0, 1000.0);
-    auto light = [](double v) { return float(std::clamp(v, 0.0, 1000.0)); };
-    m.emissive = {light(emissive.x), light(emissive.y), light(emissive.z), 1.0f};
-
-    // Maps. When the color picture is also the opacity map, its own alpha channel is the opacity.
+    // Maps first: only one that loads changes the values. When the color picture is also the opacity map, its own alpha
+    // channel is the opacity.
+    std::string key;
+    const bool colorLoaded = maps.base && picture(*this, *maps.base, key);
     const bool sameFile = maps.base && maps.opacity &&
                           read_reference(*this, *maps.base).label == read_reference(*this, *maps.opacity).label;
+    const bool opacityLoaded = maps.opacity && (sameFile ? colorLoaded : picture(*this, *maps.opacity, key) != nullptr);
     m.baseColorTexture.image = maps.opacity && !sameFile
                                    ? cutout_image(*this, maps.base, maps.opacity, maps.transparency)
                                    : direct_image(*this, maps.base);
@@ -410,12 +416,88 @@ int Importer::material(const Object& object) {
     m.emissiveTexture.image = direct_image(*this, maps.emissive);
     if (maps.roughness || maps.metalness)
         m.metallicRoughnessTexture.image = packed_image(*this, maps.roughness, maps.metalness);
+    const bool packed = m.metallicRoughnessTexture.image >= 0;
+    const bool roughnessLoaded = packed && maps.roughness && picture(*this, *maps.roughness, key);
+    const bool metalnessLoaded = packed && maps.metalness && picture(*this, *maps.metalness, key);
     m.occlusionTexture.image = direct_image(*this, maps.occlusion);
     m.specularColorTexture.image = direct_image(*this, maps.specular);
-    if (maps.base && m.baseColorTexture.image < 0) {  // the picture is missing: keep the color the file has
-        const D3 plain = vector(object, "DiffuseColor", {0.8, 0.8, 0.8}) * factor;
-        m.baseColor = {unit(plain.x), unit(plain.y), unit(plain.z), m.baseColor.a};
+
+    // Base color.
+    D3 base{0.8, 0.8, 0.8};
+    double factor = 1.0;
+    const std::string_view color = first({"Maya|base_color", "Maya|baseColor", "3dsMax|Parameters|base_color",
+                                          "3dsMax|main|base_color", "3dsMax|main|baseColor"});
+    if (!color.empty()) {
+        base = vector(object, color, base);
+        if (color == "Maya|baseColor") factor = number(object, "Maya|base", 1.0);
+        if (color == "3dsMax|Parameters|base_color") factor = number(object, "3dsMax|Parameters|base_weight", 1.0);
+    } else {
+        base = vector(object, "DiffuseColor", vector(object, "Diffuse", base));
+        factor = number(object, "DiffuseFactor", 1.0);
     }
+    if (colorLoaded) base = {1, 1, 1};
+    base = base * factor;
+
+    // Opacity.
+    double alpha = 1.0;
+    const std::string_view opacity =
+        first({"Maya|opacity", "3dsMax|main|opacity", "3dsMax|Parameters|cutout", "3dsMax|main|Alpha"});
+    if (!opacity.empty()) {
+        const D3 c = is_color(opacity) ? vector(object, opacity, {1, 1, 1}) : D3{};
+        alpha = is_color(opacity) ? (c.x + c.y + c.z) / 3.0 : number(object, opacity, 1.0);
+    } else if (property(object, "Opacity")) {
+        alpha = number(object, "Opacity", 1.0);
+    } else if (property(object, "TransparentColor")) {
+        const D3 t = vector(object, "TransparentColor", {});
+        alpha = 1.0 - (t.x + t.y + t.z) / 3.0 * number(object, "TransparencyFactor", 1.0);
+    }
+    if (opacityLoaded) alpha = 1.0;  // the map says it
+    if (alpha <= 0.001) {
+        warn(std::format("Material '{}' is fully transparent in the file: it is imported opaque.", object.name));
+        alpha = 1.0;
+    }
+    m.baseColor = {unit(base.x), unit(base.y), unit(base.z), unit(alpha)};
+    if (alpha < 0.999 || opacityLoaded) m.alphaMode = GltfAlphaMode::Blend;
+
+    // Roughness and metalness. A picture that holds only one of them is white in the other channel: the number stays.
+    double roughness = 1.0, metallic = 0.0;
+    const std::string_view rough =
+        first({"Maya|roughness", "Maya|specularRoughness", "3dsMax|Parameters|roughness", "3dsMax|main|roughness"});
+    if (!rough.empty()) {
+        roughness = number(object, rough, 1.0);
+    } else if (!lambert) {
+        if (const std::string_view shine = first({"Shininess", "ShininessExponent"}); !shine.empty())
+            roughness = std::sqrt(2.0 / (std::max(0.0, number(object, shine, 20.0)) + 2.0));
+    }
+    const std::string_view metal =
+        first({"Maya|metallic", "Maya|metalness", "3dsMax|Parameters|metalness", "3dsMax|main|metalness"});
+    if (!metal.empty()) metallic = number(object, metal, 0.0);
+    m.roughness = roughnessLoaded ? 1.0f : float(std::clamp(roughness, 0.05, 1.0));
+    m.metallic = metalnessLoaded ? 1.0f : unit(metallic);
+
+    // Emission.
+    D3 emissive = vector(object, "EmissiveColor", vector(object, "Emissive", {}));
+    double strength = number(object, "EmissiveFactor", 1.0);
+    const std::string_view main = first({"3dsMax|main|emit_color", "3dsMax|main|emissionColor"});
+    const std::string_view emit = first({"Maya|emissive", "Maya|emissionColor", "3dsMax|Parameters|emit_color"});
+    if (!emit.empty()) {
+        emissive = vector(object, emit, {});
+        strength = number(object,
+                          emit == "Maya|emissive"        ? "Maya|emissive_intensity"
+                          : emit == "Maya|emissionColor" ? "Maya|emission"
+                                                         : "3dsMax|Parameters|emission",
+                          1.0);
+    } else if (!main.empty()) {
+        emissive = vector(object, main, {});
+        strength = is_color("3dsMax|main|emission") ? 1.0 : number(object, "3dsMax|main|emission", 1.0);
+    } else if (is_color("3dsMax|main|emission")) {
+        emissive = vector(object, "3dsMax|main|emission", {});
+        strength = 1.0;
+    }
+    if (m.emissiveTexture.image >= 0) emissive = {1, 1, 1};
+    emissive = emissive * std::clamp(strength, 0.0, 1000.0);
+    auto light = [](double v) { return float(std::clamp(v, 0.0, 1000.0)); };
+    m.emissive = {light(emissive.x), light(emissive.y), light(emissive.z), 1.0f};
 
     const int index = int(out.scene.materials.size());
     out.scene.materials.push_back(std::move(m));

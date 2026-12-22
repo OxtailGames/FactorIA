@@ -202,12 +202,23 @@ void triangulate(Importer& im, const std::string& mesh, const Polygons& p, std::
     };
     if (n == 3) return fan();
     constexpr std::size_t kEarCorners = 2048;  // ear clipping is cubic in the worst case
+    // What all the polygons of a file may cost together (corners cubed, a count and not a time): two of 2048 corners,
+    // or thousands of 200.
+    constexpr std::uint64_t kEarWork = std::uint64_t(1) << 34;
     const D3 normal = normalized(newell(p, first, end), {});
     if (n > kEarCorners || normal == D3{}) {
         im.warn(std::format("Mesh '{}' has a polygon with no area or more than {} corners: it is filled as a fan.",
                             mesh, kEarCorners));
         return fan();
     }
+    const std::uint64_t work = std::uint64_t(n) * n * n;
+    if (work > kEarWork - im.earWork) {
+        im.warn(std::format("Mesh '{}': the file's polygons with many corners are more than the importer triangulates, "
+                            "so the rest are filled as fans (triangulate them before exporting).",
+                            mesh));
+        return fan();
+    }
+    im.earWork += work;
     // A plane basis with u x v = normal, so the outline is counter-clockwise in it.
     int least = 0;
     for (int k = 1; k < 3; ++k)
@@ -226,19 +237,6 @@ void triangulate(Importer& im, const std::string& mesh, const Polygons& p, std::
     if (tris.size() != (n - 2) * 3)
         im.warn(std::format("Mesh '{}' has a polygon that crosses itself: parts of it may be missing.", mesh));
     for (const std::uint32_t i : tris) out.push_back(std::uint32_t(first + std::min<std::size_t>(i, n - 1)));
-}
-
-// ---- global matrices ----------------------------------------------------------------------------------------------
-
-DMat local_matrix(const Model& m) {
-    return DMat::trs(m.translation_at(m.t, m.r, m.s), m.rotation_at(m.r), m.scale_at(m.s));
-}
-
-DMat rest_global(const Importer& im, int model) {
-    DMat out = local_matrix(im.models[std::size_t(model)]);
-    for (int at = im.models[std::size_t(model)].parent; at >= 0; at = im.models[std::size_t(at)].parent)
-        out = local_matrix(im.models[std::size_t(at)]) * out;
-    return out;
 }
 
 // ---- skins ------------------------------------------------------------------------------------------------------
@@ -264,7 +262,7 @@ std::optional<SkinData> read_skin(Importer& im, const Object& geometry, int mesh
 
     auto bind_global = [&](int model) {
         const auto it = pose.find(im.models[std::size_t(model)].object->id);
-        return it != pose.end() ? it->second : rest_global(im, model);
+        return it != pose.end() ? it->second : im.restGlobal[std::size_t(model)];
     };
     std::vector<Cluster> clusters;
     for (const Object* c : im.connected(skins.front()->id, "Deformer", "Cluster")) {
@@ -350,15 +348,14 @@ std::optional<SkinData> read_skin(Importer& im, const Object& geometry, int mesh
     }
 
     // Bones under a skinned bone that move no vertex (finger tips, sockets) are joints too, while they fit.
-    std::vector<int> others;
-    for (std::size_t i = 0; i < im.models.size(); ++i) {
-        if (im.models[i].object->subclass != "LimbNode" || jointOf.count(int(i))) continue;
-        for (int at = im.models[i].parent; at >= 0; at = im.models[std::size_t(at)].parent)
-            if (jointOf.count(at)) {
-                others.push_back(int(i));
-                break;
-            }
+    std::vector<bool> under(im.models.size(), false);  // some node above is a joint
+    for (const int i : im.topological) {
+        const int parent = im.models[std::size_t(i)].parent;
+        under[std::size_t(i)] = parent >= 0 && (under[std::size_t(parent)] || jointOf.count(parent));
     }
+    std::vector<int> others;
+    for (std::size_t i = 0; i < im.models.size(); ++i)
+        if (under[i] && im.models[i].object->subclass == "LimbNode" && !jointOf.count(int(i))) others.push_back(int(i));
     if (out.skin.joints.size() + others.size() <= std::size_t(kBonesKept))
         for (const int bone : others) {
             DMat inverse;
@@ -374,9 +371,12 @@ struct Shape {
     std::vector<std::pair<std::uint32_t, D3>> positions, normals;  // (control point, delta), in geometry space
 };
 
-std::vector<std::pair<MorphChannel, std::vector<Shape>>> read_shapes(Importer& im, const Object& geometry,
-                                                                     std::size_t points) {
-    std::vector<std::pair<MorphChannel, std::vector<Shape>>> out;
+using Channels = std::vector<std::pair<MorphChannel, std::vector<Shape>>>;
+
+// `vertices` is what each morph target will hold: the limit is checked before a shape is copied.
+Result<Channels> read_shapes(Importer& im, const Object& geometry, std::size_t points, std::size_t vertices) {
+    Channels out;
+    std::uint64_t bytes = 0;
     for (const Object* deformer : im.connected(geometry.id, "Deformer", "BlendShape"))
         for (const Object* channel : im.connected(deformer->id, "Deformer", "BlendShapeChannel")) {
             const auto shapes = im.connected(channel->id, "Geometry", "Shape");
@@ -387,7 +387,8 @@ std::vector<std::pair<MorphChannel, std::vector<Shape>>> read_shapes(Importer& i
             info.percent = percent ? percent->number() : im.number(*channel, "DeformPercent", 0);
             if (!std::isfinite(info.percent)) info.percent = 0;
             std::vector<double> full;
-            if (!read_doubles(child_array(*channel->node, "FullWeights"), full) || full.size() != shapes.size()) {
+            const Value* weights = child_array(*channel->node, "FullWeights");
+            if (array_size(weights) != shapes.size() || !read_doubles(weights, full)) {
                 full.clear();
                 for (std::size_t i = 0; i < shapes.size(); ++i)
                     full.push_back(100.0 * double(i + 1) / double(shapes.size()));
@@ -400,20 +401,28 @@ std::vector<std::pair<MorphChannel, std::vector<Shape>>> read_shapes(Importer& i
             std::vector<Shape> read;
             for (const std::size_t at : order) {
                 const Object& shape = *shapes[at];
+                const Value* indexList = child_array(*shape.node, "Indexes");
+                const Value* deltaList = child_array(*shape.node, "Vertices");
+                const Value* normalList = child_array(*shape.node, "Normals");
+                const std::size_t listed = array_size(indexList);
+                bytes += std::uint64_t(std::max({points, vertices, listed})) * 24;
+                if (auto fits = check_import_limit(im.limits, ImportLimit::DecompressedBytes, bytes, im.file,
+                                                   "bytes of blend shapes");
+                    !fits.ok())
+                    return fits.error();
                 Shape s;
                 s.name = channel->name.empty() ? shape.name : channel->name;
                 if (s.name.empty()) s.name = "shape";
                 if (at != order.back()) s.name += std::format("@{}", std::lround(std::clamp(full[at], -1e6, 1e6)));
                 std::vector<std::int64_t> indices;
                 std::vector<double> delta, normal;
-                if (!read_ints(child_array(*shape.node, "Indexes"), indices) ||
-                    !read_doubles(child_array(*shape.node, "Vertices"), delta) || delta.size() != indices.size() * 3) {
+                if (array_size(deltaList) != listed * 3 || !read_ints(indexList, indices) ||
+                    !read_doubles(deltaList, delta)) {
                     im.warn(std::format("Blend shape '{}' of mesh '{}' does not match its vertex list: it is empty.",
                                         s.name, geometry.name));
                     indices.clear();
                 }
-                if (!read_doubles(child_array(*shape.node, "Normals"), normal) || normal.size() != indices.size() * 3)
-                    normal.clear();
+                if (array_size(normalList) != indices.size() * 3 || !read_doubles(normalList, normal)) normal.clear();
                 for (std::size_t i = 0; i < indices.size(); ++i) {
                     if (indices[i] < 0 || std::uint64_t(indices[i]) >= points) continue;
                     const std::uint32_t point = std::uint32_t(indices[i]);
@@ -426,6 +435,91 @@ std::vector<std::pair<MorphChannel, std::vector<Shape>>> read_shapes(Importer& i
             }
             out.emplace_back(std::move(info), std::move(read));
         }
+    return out;
+}
+
+// ---- normals a file does not give ---------------------------------------------------------------------------------
+
+// The normal of each polygon corner: the polygons around its control point weighted by their area, as far as the
+// smoothing of the file joins them (groups per polygon are bit masks that must share a bit; per edge, 0 is hard).
+// Without smoothing, all of them.
+std::vector<D3> computed_normals(Importer& im, const std::string& mesh, const Node& geometry, const Polygons& p) {
+    const std::size_t faces = p.start.size() - 1;
+    std::vector<D3> face(faces), out(p.corners.size());
+    for (std::size_t f = 0; f < faces; ++f)
+        if (p.start[f + 1] - p.start[f] >= 3) face[f] = newell(p, p.start[f], p.start[f + 1]);
+
+    std::vector<std::int64_t> smoothing;
+    std::optional<Layer::Mapping> mapping;
+    if (const auto e = elements(geometry, "LayerElementSmoothing");
+        !e.empty() && read_ints(child_array(*e.front(), "Smoothing"), smoothing) && !smoothing.empty())
+        mapping = mapping_of(*e.front());
+    const bool hasEdges = std::any_of(p.edgeOf.begin(), p.edgeOf.end(), [](std::size_t e) { return e != kNone; });
+    auto computed = [&](const char* from) {
+        im.warn(std::format("Mesh '{}' has no normals: they were computed from its smoothing {}.", mesh, from));
+    };
+
+    if (mapping == Layer::Mapping::Polygon) {
+        constexpr std::size_t kMasks = 64;  // distinct groups around one point; a corner of a further one is flat
+        std::vector<std::vector<std::pair<std::uint32_t, D3>>> around(p.points.size());
+        auto mask = [&](std::size_t f) { return f < smoothing.size() ? std::uint32_t(smoothing[f]) : 0u; };
+        for (std::size_t c = 0; c < p.corners.size(); ++c) {
+            const std::size_t f = p.polygonOf[c];
+            if (!mask(f)) continue;
+            auto& list = around[p.corners[c]];
+            const auto same = std::find_if(list.begin(), list.end(), [&](const auto& g) { return g.first == mask(f); });
+            if (same != list.end())
+                same->second = same->second + face[f];
+            else if (list.size() < kMasks)
+                list.emplace_back(mask(f), face[f]);
+        }
+        for (std::size_t c = 0; c < p.corners.size(); ++c) {
+            const std::size_t f = p.polygonOf[c];
+            const auto& list = around[p.corners[c]];
+            const bool known = std::any_of(list.begin(), list.end(), [&](const auto& g) { return g.first == mask(f); });
+            if (!known) {
+                out[c] = face[f];
+                continue;
+            }
+            for (const auto& [group, sum] : list)
+                if (group & mask(f)) out[c] = out[c] + sum;
+        }
+        computed("groups");
+    } else if (mapping == Layer::Mapping::Edge && hasEdges) {
+        // Corners of one control point are one where a smooth edge joins their polygons.
+        std::vector<std::size_t> root(p.corners.size());
+        for (std::size_t c = 0; c < root.size(); ++c) root[c] = c;
+        auto find = [&](std::size_t c) {
+            while (root[c] != c) c = root[c] = root[root[c]];
+            return c;
+        };
+        std::unordered_map<std::size_t, std::pair<std::size_t, std::size_t>> first;  // edge -> its two corners
+        for (std::size_t c = 0; c < p.corners.size(); ++c) {
+            const std::size_t f = p.polygonOf[c], e = p.edgeOf[c];
+            if (e == kNone || e >= smoothing.size() || !smoothing[e] || p.start[f + 1] - p.start[f] < 3) continue;
+            std::size_t low = c, high = c + 1 < p.start[f + 1] ? c + 1 : std::size_t(p.start[f]);
+            if (p.corners[low] > p.corners[high]) std::swap(low, high);
+            const auto [it, added] = first.try_emplace(e, low, high);
+            if (added) continue;
+            root[find(low)] = find(it->second.first);
+            root[find(high)] = find(it->second.second);
+        }
+        std::vector<D3> sum(p.corners.size());
+        for (std::size_t c = 0; c < p.corners.size(); ++c) sum[find(c)] = sum[find(c)] + face[p.polygonOf[c]];
+        for (std::size_t c = 0; c < p.corners.size(); ++c) out[c] = sum[find(c)];
+        computed("edges");
+    } else if (mapping == Layer::Mapping::All && smoothing.front() == 0) {
+        for (std::size_t c = 0; c < p.corners.size(); ++c) out[c] = face[p.polygonOf[c]];
+        im.warn(std::format("Mesh '{}' has no normals and its smoothing is off: they were computed flat.", mesh));
+    } else {
+        std::vector<D3> smooth(p.points.size());
+        for (std::size_t c = 0; c < p.corners.size(); ++c)
+            smooth[p.corners[c]] = smooth[p.corners[c]] + face[p.polygonOf[c]];
+        for (std::size_t c = 0; c < p.corners.size(); ++c) out[c] = smooth[p.corners[c]];
+        im.warn(std::format("Mesh '{}' has no normals: smooth ones were computed (export normals or smoothing to keep "
+                            "hard edges).",
+                            mesh));
+    }
     return out;
 }
 
@@ -488,19 +582,8 @@ Result<Made> make_mesh(Importer& im, const Object& geometry, int meshModel, cons
     }
     const bool useTangents = tangents && normals && !uvs.empty();
 
-    // Without normals: smooth ones, the polygons of each control point weighted by their area.
-    std::vector<D3> smooth;
-    if (!normals) {
-        smooth.resize(p.points.size());
-        for (std::size_t f = 0; f + 1 < p.start.size(); ++f) {
-            if (p.start[f + 1] - p.start[f] < 3) continue;
-            const D3 n = newell(p, p.start[f], p.start[f + 1]);
-            for (std::size_t c = p.start[f]; c < p.start[f + 1]; ++c) smooth[p.corners[c]] = smooth[p.corners[c]] + n;
-        }
-        im.warn(std::format("Mesh '{}' has no normals: smooth ones were computed (export normals or smoothing to keep "
-                            "hard edges).",
-                            name));
-    }
+    std::vector<D3> computed;  // per corner, for a mesh without normals
+    if (!normals) computed = computed_normals(im, name, node, p);
 
     // The material slot of each polygon.
     std::vector<std::int64_t> slots;
@@ -532,7 +615,7 @@ Result<Made> make_mesh(Importer& im, const Object& geometry, int meshModel, cons
         if (const double* d = value(normals))
             n = {d[0], d[1], d[2]};
         else if (!normals)
-            n = smooth[v.point];
+            n = computed[corner];
         const D3 turned = normalized(apply(turn, n), {0, 1, 0});
         for (int k = 0; k < 3; ++k) v.values[std::size_t(k)] = to_float(turned[k]);
         for (std::size_t set = 0; set < uvs.size(); ++set)
@@ -638,23 +721,16 @@ Result<Made> make_mesh(Importer& im, const Object& geometry, int meshModel, cons
 
     std::vector<MorphChannel> channels;
     if (im.options.blendShapes) {
-        auto shapes = read_shapes(im, geometry, p.points.size());
-        std::size_t count = 0;
-        for (const auto& c : shapes) count += c.second.size();
-        if (auto fits =
-                check_import_limit(im.limits, ImportLimit::DecompressedBytes,
-                                   std::uint64_t(count) * vertices.size() * 24, im.file, "bytes of blend shapes");
-            !fits.ok())
-            return fits.error();
+        auto shapes = read_shapes(im, geometry, p.points.size(), vertices.size());
+        if (!shapes.ok()) return shapes.error();
         std::set<std::string> names;
+        std::map<std::string, int> nextName;
         std::vector<D3> delta(p.points.size()), normalDelta(p.points.size());
-        for (auto& [channel, list] : shapes) {
+        for (auto& [channel, list] : *shapes) {
             for (std::size_t s = 0; s < list.size(); ++s) {
                 Shape& shape = list[s];
                 MeshMorphTarget target;
-                target.name = shape.name;
-                for (int n = 2; !names.insert(target.name).second; ++n)
-                    target.name = std::format("{}_{}", shape.name, n);
+                target.name = unique_name(names, nextName, shape.name);
                 std::fill(delta.begin(), delta.end(), D3{});
                 std::fill(normalDelta.begin(), normalDelta.end(), D3{});
                 for (const auto& [point, d3] : shape.positions) delta[point] = d3;
@@ -712,15 +788,23 @@ std::map<std::int64_t, DMat> read_bind_pose(const Importer& im) {
 
 bool switched_by_a_curve(const Importer& im, const Model& m) {
     const auto links = im.sources.find(m.object->id);
-    return links != im.sources.end() && std::any_of(links->second.begin(), links->second.end(),
-                                                    [](const Link& l) { return l.property == "Visibility"; });
+    return links != im.sources.end() && std::any_of(links->second.begin(), links->second.end(), [&](const Link& l) {
+               return l.property == "Visibility" && !im.connected(l.other, "AnimationCurve").empty();
+           });
 }
 
 // glTF wants the joints of a skin in one tree: skins whose bones hang from several roots get a common one.
 void join_skin_roots(GltfScene& scene) {
+    std::vector<int> known(scene.nodes.size(), -1);  // each chain of parents is walked once
     auto root = [&](int at) {
-        while (scene.nodes[std::size_t(at)].parent >= 0) at = scene.nodes[std::size_t(at)].parent;
-        return at;
+        std::vector<int> chain;
+        while (known[std::size_t(at)] < 0 && scene.nodes[std::size_t(at)].parent >= 0) {
+            chain.push_back(at);
+            at = scene.nodes[std::size_t(at)].parent;
+        }
+        const int top = known[std::size_t(at)] < 0 ? at : known[std::size_t(at)];
+        for (const int n : chain) known[std::size_t(n)] = top;
+        return top;
     };
     std::set<int> loose;
     for (const GltfSceneSkin& skin : scene.skins) {
@@ -744,16 +828,18 @@ Result<void> Importer::build_meshes() {
     std::vector<std::string> hidden;
     std::uint64_t total = 0;
     const std::size_t count = models.size();
+    // A hidden node hides what is under it. It is left out, unless a curve switches it on and off (fbx_anim.cpp).
+    std::vector<bool> shown(count, false);
+    for (const int i : topological) {
+        const Model& m = models[std::size_t(i)];
+        shown[std::size_t(i)] = (m.parent < 0 || shown[std::size_t(m.parent)]) &&
+                                (m.visible || (options.animations && switched_by_a_curve(*this, m)));
+    }
     for (std::size_t i = 0; i < count; ++i) {
         const Model& m = models[i];
         const auto geometries = connected(m.object->id, "Geometry", "Mesh");
         if (geometries.empty()) continue;
-        // A hidden node is left out, unless a curve switches it on and off (fbx_anim.cpp).
-        bool visible = true;
-        for (int at = int(i); at >= 0; at = models[std::size_t(at)].parent)
-            visible = visible && (models[std::size_t(at)].visible ||
-                                  (options.animations && at == int(i) && switched_by_a_curve(*this, m)));
-        if (!visible) {
+        if (!shown[i]) {
             hidden.push_back(m.object->name);
             continue;
         }

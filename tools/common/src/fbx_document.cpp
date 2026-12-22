@@ -96,7 +96,7 @@ struct Binary {
     }
 
     Result<void> array(char type, std::size_t& at, std::size_t end, Value& v) {
-        const std::size_t width = type == 'd' || type == 'l' ? 8 : type == 'b' ? 1 : 4;
+        const std::size_t width = type == 'd' || type == 'l' ? 8 : type == 'b' || type == 'c' ? 1 : 4;
         if (end - at < 12) return damaged(at, "an array header does not fit its record");
         const std::uint64_t count = little(at, 4), encoding = little(at + 4, 4), stored = little(at + 8, 4);
         at += 12;
@@ -142,6 +142,7 @@ struct Binary {
             for (std::size_t i = 0; i < count; ++i)
                 v.ints[i] = type == 'l'   ? std::int64_t(element(i))
                             : type == 'i' ? std::int64_t(std::int32_t(std::uint32_t(element(i))))
+                            : type == 'c' ? std::int64_t(std::int8_t(std::uint8_t(element(i))))
                                           : std::int64_t(element(i) & 1);
         }
         return {};
@@ -192,7 +193,8 @@ struct Binary {
             case 'd':
             case 'l':
             case 'i':
-            case 'b': return array(type, at, end, v);
+            case 'b':
+            case 'c': return array(type, at, end, v);
             default: break;
         }
         return damaged(at - 1, std::format("unknown value type 0x{:02x}", unsigned(std::uint8_t(type))));
@@ -353,6 +355,25 @@ struct Ascii {
         return true;
     }
 
+    // A quoted string cannot hold a quote or a line break: the text writes those three as entities, and nothing else.
+    static void unescape(std::string& text) {
+        if (text.find('&') == std::string::npos) return;
+        std::string out;
+        out.reserve(text.size());
+        for (std::size_t i = 0; i < text.size(); ++i) {
+            const std::string_view rest = std::string_view(text).substr(i);
+            if (rest.starts_with("&quot;"))
+                out += '"', i += 5;
+            else if (rest.starts_with("&cr;"))
+                out += '\r', i += 3;
+            else if (rest.starts_with("&lf;"))
+                out += '\n', i += 3;
+            else
+                out += text[i];
+        }
+        text = std::move(out);
+    }
+
     // `*N { a: 1,2,3 }`: the one array value of a record.
     Result<void> array(Value& out) {
         Value count;
@@ -422,6 +443,7 @@ struct Ascii {
                     v.kind = Value::Kind::Text;
                     v.text = std::string(s.substr(at + 1, end - at - 1));
                     line += std::size_t(std::count(v.text.begin(), v.text.end(), '\n'));
+                    unescape(v.text);
                     at = end + 1;
                 } else if (next == '*') {
                     ++at;

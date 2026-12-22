@@ -9,6 +9,9 @@
 // times and one kind of interpolation (linear, constant, or unweighted cubic for translations and scales; a linear
 // rotation also needs a single turning axis and less than 180 degrees between keys). Everything else is sampled at the
 // file's frame rate, plus every key time, and written as linear keys.
+//
+// A cubic key stores slopes only when its tangents are the user's own (0x400). Automatic tangents are worked out from
+// the neighbouring keys, and the two stored floats are then a bias towards one side.
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -20,14 +23,14 @@ namespace fa::fbx {
 
 namespace {
 
-constexpr double kTicksPerSecond = 46186158000.0;  // FbxTime
-constexpr double kStepGap = 1e-4;                  // seconds before a step, when a constant segment is sampled
+constexpr double kStepGap = 1e-4;  // seconds before a step, when a constant segment is sampled
 
 enum class Interp : std::uint8_t { Constant, Linear, Cubic };
 
 struct Key {
     double t = 0, v = 0;
     Interp interp = Interp::Linear;
+    std::int64_t flags = 0;  // KeyAttrFlags: how the tangents of this key are made
     bool constantNext = false, weighted = false;
     double slope = 0, nextSlope = 0;                    // value per second: leaving this key, reaching the next
     double weight = 1.0 / 3.0, nextWeight = 1.0 / 3.0;  // of those two tangents, as a part of the segment
@@ -66,6 +69,31 @@ struct Curve {
     }
 };
 
+// The automatic tangent (value per second) of key k; `flags` are the tangent flags, `bias` in -100..100 leans it
+// towards the slope before (negative) or after (positive) the key.
+double auto_slope(const std::vector<Key>& keys, std::size_t k, std::int64_t flags, double bias) {
+    constexpr std::int64_t kClamp = 0x1000, kTimeIndependent = 0x2000, kProgressive = 0x4000;
+    const std::size_t n = keys.size();
+    if (n < 2) return 0;
+    auto slope = [&](std::size_t a, std::size_t b) { return (keys[b].v - keys[a].v) / (keys[b].t - keys[a].t); };
+    if (k == 0 || k + 1 == n) return flags & kProgressive ? 0 : k == 0 ? slope(0, 1) : slope(n - 2, n - 1);
+    const double v = keys[k].v, near = 1e-6 * std::max(1.0, std::fabs(v));
+    if ((flags & kClamp) && (std::fabs(v - keys[k - 1].v) <= near || std::fabs(v - keys[k + 1].v) <= near)) return 0;
+    const double left = slope(k - 1, k), right = slope(k, k + 1), chord = slope(k - 1, k + 1);
+    double out = chord;
+    if (!(flags & kTimeIndependent)) {
+        const double d = (keys[k].t - keys[k - 1].t) / (keys[k + 1].t - keys[k - 1].t);
+        out = 0.5 * chord + 0.5 * (left * (1 - d) + right * d);
+    }
+    out += ((bias > 0 ? right : left) - out) * (std::min(std::fabs(bias), 100.0) / 100.0);
+    if (flags & kProgressive) {  // no overshoot: flat at an extreme, else at most three times the smaller neighbour
+        if (!(left * right > 0)) return 0;
+        const double most = 3 * std::min(std::fabs(left), std::fabs(right));
+        out = left > 0 ? std::clamp(out, 0.0, most) : std::clamp(out, -most, 0.0);
+    }
+    return out;
+}
+
 Curve read_curve(Importer& im, const Object& object) {
     Curve out;
     std::vector<std::int64_t> times, flags, counts;
@@ -91,10 +119,11 @@ Curve read_curve(Importer& im, const Object& object) {
         }
         ++used;
         Key k;
-        k.t = double(times[i]) / kTicksPerSecond;
+        k.t = double(times[i]) / im.ticksPerSecond;
         k.v = values[i];
         if (group < flags.size()) {
             const std::int64_t f = flags[group];
+            k.flags = f;
             k.interp = f & 0x8 ? Interp::Cubic : f & 0x2 ? Interp::Constant : Interp::Linear;
             k.constantNext = k.interp == Interp::Constant && (f & 0x100);
             if (k.interp == Interp::Cubic && (f & 0x200)) {
@@ -110,12 +139,12 @@ Curve read_curve(Importer& im, const Object& object) {
                 k.nextSlope = number(1);
                 if (f & 0x03000000) {
                     // Two 16-bit weights (in 1/9999) stored in the bits of a float; an ASCII file writes those bits
-                    // as a whole number.
+                    // as a whole number or as the text of that (tiny) float.
                     const double raw = array_number(*attributes, group * 4 + 2);
                     std::uint32_t bits = 0;
-                    if (im.doc.binary)
+                    if (im.doc.binary || (raw > 0 && raw < 1))
                         bits = std::bit_cast<std::uint32_t>(to_float(raw));
-                    else if (raw >= 0 && raw < 4294967296.0)
+                    else if (raw >= 1 && raw < 4294967296.0)
                         bits = std::uint32_t(raw);
                     auto weight = [](std::uint32_t half) { return std::clamp(double(half) / 9999.0, 0.0, 1.0); };
                     if (f & 0x01000000) k.weight = weight(bits & 0xFFFF);
@@ -129,6 +158,16 @@ Curve read_curve(Importer& im, const Object& object) {
             continue;
         }
         out.keys.push_back(k);
+    }
+    // Automatic tangents need the neighbours. The two floats of a key are its own leaving tangent and the next key's
+    // arriving one; each is the user's slope or an automatic one according to the key it belongs to.
+    for (std::size_t i = 0; i + 1 < out.keys.size(); ++i) {
+        Key& k = out.keys[i];
+        if (k.interp != Interp::Cubic) continue;
+        const Key& next = out.keys[i + 1];
+        const std::int64_t arriving = next.interp == Interp::Cubic ? next.flags : k.flags;
+        if (!(k.flags & 0x400)) k.slope = auto_slope(out.keys, i, k.flags, k.slope);
+        if (!(arriving & 0x400)) k.nextSlope = auto_slope(out.keys, i + 1, arriving, k.nextSlope);
     }
     return out;
 }
@@ -506,8 +545,8 @@ Range stack_range(Importer& im, const Stack& stack) {
     const Node* start = im.property(*stack.object, "LocalStart");
     const Node* stop = im.property(*stack.object, "LocalStop");
     if (stop) {
-        const double a = (start ? start->number(4, 0) : 0.0) / kTicksPerSecond;
-        const double b = stop->number(4, 0) / kTicksPerSecond;
+        const double a = (start ? start->number(4, 0) : 0.0) / im.ticksPerSecond;
+        const double b = stop->number(4, 0) / im.ticksPerSecond;
         if (std::isfinite(a) && std::isfinite(b) && b > a) out = {a, b};
     }
     return out;
@@ -521,31 +560,66 @@ Result<void> Importer::build_animations() {
     for (const Object* o : order)
         if (o->kind == "AnimationStack") stacks.push_back(read_stack(*this, *o, curves));
 
-    // A mesh whose node is switched on and off moves to a child of that node, which the clips scale to 0 or 1.
-    std::map<int, int> switched;  // model index -> that child
-    for (std::size_t i = 0; i < models.size(); ++i) {
-        const Model& m = models[i];
-        const bool animatedVisibility = std::any_of(stacks.begin(), stacks.end(), [&](const Stack& s) {
-            return s.animated.count({m.object->id, kVisibility}) > 0;
+    // A mesh that is switched on and off, by its own node or by one above it, moves to a child of its node, which the
+    // clips scale to 0 or 1.
+    constexpr std::size_t kSwitches = 64;  // animated nodes above one mesh that are followed
+    struct Switched {
+        int node = -1;            // that child
+        std::vector<int> models;  // the animated ones: the mesh's own node and those above it
+    };
+    std::map<int, Switched> switched;  // model index of the mesh
+    std::vector<bool> animated(models.size(), false), used(models.size(), false), lost(models.size(), false);
+    for (std::size_t i = 0; i < models.size(); ++i)
+        animated[i] = std::any_of(stacks.begin(), stacks.end(), [&](const Stack& s) {
+            return s.animated.count({models[i].object->id, kVisibility}) > 0;
         });
-        if (!animatedVisibility) continue;
-        const auto mesh = meshNodeOf.find(int(i));
-        if (mesh == meshNodeOf.end() || out.scene.nodes[std::size_t(mesh->second)].skin >= 0) {
-            warn(std::format("The animated visibility of '{}' is not imported (only that of a mesh without a skin is).",
-                             m.object->name));
+    std::vector<int> nearest(models.size(), -1);  // the model itself or the first one above it that is animated
+    // At rest: `visible` = shown; `steady` = no node that no curve switches hides it.
+    std::vector<bool> visible(models.size(), true), steady(models.size(), true);
+    for (const int i : topological) {
+        const Model& m = models[std::size_t(i)];
+        nearest[std::size_t(i)] = animated[std::size_t(i)] ? i : m.parent >= 0 ? nearest[std::size_t(m.parent)] : -1;
+        visible[std::size_t(i)] = m.visible && (m.parent < 0 || visible[std::size_t(m.parent)]);
+        steady[std::size_t(i)] =
+            (m.visible || animated[std::size_t(i)]) && (m.parent < 0 || steady[std::size_t(m.parent)]);
+    }
+    for (const auto& [i, meshNode] : meshNodeOf) {
+        Switched entry;
+        for (int at = nearest[std::size_t(i)]; at >= 0;) {
+            entry.models.push_back(at);
+            const int parent = models[std::size_t(at)].parent;
+            at = parent >= 0 ? nearest[std::size_t(parent)] : -1;
+            if (at >= 0 && entry.models.size() == kSwitches) {
+                warn(std::format("Mesh node '{}' has more than {} nodes with animated visibility above it: only the "
+                                 "nearest ones switch it.",
+                                 models[std::size_t(i)].object->name, kSwitches));
+                break;
+            }
+        }
+        if (entry.models.empty()) continue;
+        if (out.scene.nodes[std::size_t(meshNode)].skin >= 0) {
+            for (const int at : entry.models) lost[std::size_t(at)] = true;
             continue;
         }
+        for (const int at : entry.models) used[std::size_t(at)] = true;
+        const Model& m = models[std::size_t(i)];
         GltfSceneNode child;
         child.name = m.object->name + " visibility";
         child.parent = m.node;
         child.mesh = out.scene.nodes[std::size_t(m.node)].mesh;
-        if (!m.visible) child.scale = {0, 0, 0};
+        if (!visible[std::size_t(i)]) child.scale = {0, 0, 0};
         out.scene.nodes[std::size_t(m.node)].mesh = -1;
-        switched[int(i)] = int(out.scene.nodes.size());
+        entry.node = int(out.scene.nodes.size());
         out.scene.nodes.push_back(std::move(child));
+        switched.emplace(i, std::move(entry));
     }
+    for (std::size_t i = 0; i < models.size(); ++i)
+        if (animated[i] && (lost[i] || !used[i]))
+            warn(std::format("The animated visibility of '{}' is not imported (only that of meshes without a skin is).",
+                             models[i].object->name));
 
     std::set<std::string> names;
+    std::map<std::string, int> nextName;
     Builder b{*this, {}};
     for (const Stack& stack : stacks) {
         b.range = stack_range(*this, stack);
@@ -560,22 +634,36 @@ Result<void> Importer::build_animations() {
                                  m.object->name));
             if (auto done = model_channels(b, clip, m, stack.animated); !done.ok()) return done.error();
             const auto child = switched.find(int(i));
-            const auto visibility = stack.animated.find({m.object->id, kVisibility});
-            if (child == switched.end() || visibility == stack.animated.end()) continue;
+            if (child == switched.end()) continue;
+            std::vector<std::pair<const Model*, const std::vector<Layered>*>> chain;
+            bool moves = false;
+            std::vector<double> times{b.range.start};
+            for (const int at : child->second.models) {
+                const Model& above = models[std::size_t(at)];
+                const auto found = stack.animated.find({above.object->id, kVisibility});
+                chain.emplace_back(&above, found == stack.animated.end() ? nullptr : &found->second);
+                if (found == stack.animated.end()) continue;
+                moves = true;
+                for (const Layered& l : found->second)
+                    if (l.curve[0])
+                        for (const Key& k : l.curve[0]->keys)
+                            if (k.t > b.range.start && k.t <= b.range.stop) times.push_back(k.t);
+            }
+            if (!moves) continue;
+            std::sort(times.begin(), times.end());
+            times.erase(std::unique(times.begin(), times.end()), times.end());
+            if (auto fits = b.count(times.size()); !fits.ok()) return fits.error();
             AnimChannel channel;
-            channel.node = child->second;
+            channel.node = child->second.node;
             channel.path = AnimPath::Scale;
             channel.interp = AnimInterp::Step;
-            std::vector<double> times{b.range.start};
-            for (const Layered& l : visibility->second)
-                if (l.curve[0])
-                    for (const Key& k : l.curve[0]->keys)
-                        if (k.t > b.range.start && k.t <= b.range.stop) times.push_back(k.t);
-            std::sort(times.begin(), times.end());
-            if (auto fits = b.count(times.size()); !fits.ok()) return fits.error();
+            // Hidden by a node that no curve switches: stays hidden. Else shown while every animated one says so.
             for (const double at : times) {
                 if (!b.time(channel, at)) continue;
-                const bool shown = evaluate(visibility->second, {m.visible ? 1.0 : 0.0, 0, 0}, false, at).x > 0.5;
+                bool shown = steady[i];
+                for (const auto& [above, layers] : chain)
+                    shown = shown && (layers ? evaluate(*layers, {above->visible ? 1.0 : 0.0, 0, 0}, false, at).x > 0.5
+                                             : above->visible);
                 push(channel, shown ? D3{1, 1, 1} : D3{});
             }
             clip.channels.push_back(std::move(channel));
@@ -592,8 +680,7 @@ Result<void> Importer::build_animations() {
             warn(std::format("Animation '{}' moves nothing that is imported: it is left out.", base));
             continue;
         }
-        clip.name = base;
-        for (int n = 2; !names.insert(clip.name).second; ++n) clip.name = std::format("{}_{}", base, n);
+        clip.name = unique_name(names, nextName, base);
         for (const AnimChannel& c : clip.channels) clip.duration = std::max(clip.duration, c.times.back());
         out.scene.clips.push_back(std::move(clip));
     }

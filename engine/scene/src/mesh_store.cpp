@@ -1073,11 +1073,17 @@ Result<std::vector<std::uint8_t>> mesh_to_glb(const MeshData& d, const std::stri
         accessors[std::size_t(a)]["max"] = Json::array({d.bmax.x, d.bmax.y, d.bmax.z});
         attributes["POSITION"] = a;
     }
-    attributes["NORMAL"] = add_accessor(add_view(d.normals.data(), d.normals.size() * 4, 34962), 0, 5126, n, "VEC3");
-    attributes["TEXCOORD_0"] = add_accessor(add_view(d.uvs.data(), d.uvs.size() * 4, 34962), 0, 5126, n, "VEC2");
+    // What the mesh does not have is left out: an accessor over no bytes is not valid glTF.
+    if (!d.normals.empty())
+        attributes["NORMAL"] =
+            add_accessor(add_view(d.normals.data(), d.normals.size() * 4, 34962), 0, 5126, n, "VEC3");
+    if (!d.uvs.empty())
+        attributes["TEXCOORD_0"] = add_accessor(add_view(d.uvs.data(), d.uvs.size() * 4, 34962), 0, 5126, n, "VEC2");
     if (!d.uvs1.empty())
         attributes["TEXCOORD_1"] = add_accessor(add_view(d.uvs1.data(), d.uvs1.size() * 4, 34962), 0, 5126, n, "VEC2");
-    attributes["TANGENT"] = add_accessor(add_view(d.tangents.data(), d.tangents.size() * 4, 34962), 0, 5126, n, "VEC4");
+    if (!d.tangents.empty())
+        attributes["TANGENT"] =
+            add_accessor(add_view(d.tangents.data(), d.tangents.size() * 4, 34962), 0, 5126, n, "VEC4");
     if (!d.colors.empty())
         attributes["COLOR_0"] = add_accessor(add_view(d.colors.data(), d.colors.size() * 4, 34962), 0, 5126, n, "VEC4");
     if (!d.windData.empty())

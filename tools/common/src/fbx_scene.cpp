@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <tuple>
 
 #include "fa/core/det_math.h"
 #include "fa/core/strings.h"
@@ -241,6 +242,20 @@ std::vector<const Object*> Importer::connected(std::int64_t id, std::string_view
     return out_;
 }
 
+namespace {
+
+// Strings of the file end up in messages and JSON: cut at a NUL, and bytes that are not UTF-8 (an old ANSI export)
+// become '_'.
+std::string readable(std::string text) {
+    if (const std::size_t cut = text.find('\0'); cut != std::string::npos) text.resize(cut);
+    if (!is_valid_utf8(text))
+        for (char& c : text)
+            if (static_cast<unsigned char>(c) >= 0x80) c = '_';
+    return text;
+}
+
+}  // namespace
+
 Result<void> Importer::read_objects() {
     const Node* list = doc.root.child("Objects");
     if (!list) return error("the file holds no objects (there is no Objects record).");
@@ -258,11 +273,8 @@ Result<void> Importer::read_objects() {
         } else if (const std::size_t cut = o.name.find("::"); cut != std::string::npos) {
             o.name.erase(0, cut + 2);
         }
-        // Names go into JSON: bytes that are not UTF-8 (an old ANSI export) become '_'.
-        if (!is_valid_utf8(o.name))
-            for (char& c : o.name)
-                if (static_cast<unsigned char>(c) >= 0x80) c = '_';
-        o.subclass = n.text(2);
+        o.name = readable(o.name);
+        o.subclass = readable(n.text(2));
         o.node = &n;
         const std::int64_t id = o.id;
         if (id == 0) continue;  // 0 is the root of the connections
@@ -274,6 +286,7 @@ Result<void> Importer::read_objects() {
     }
 
     std::size_t missing = 0;
+    std::set<std::tuple<std::int64_t, std::int64_t, std::string>> connected_;  // a connection said twice counts once
     if (const Node* connections = doc.root.child("Connections"))
         for (const Node& c : connections->children) {
             if (c.name != "C" || c.values.size() < 3) continue;
@@ -284,7 +297,8 @@ Result<void> Importer::read_objects() {
                 ++missing;
                 continue;
             }
-            const std::string property_ = type == "OP" ? c.text(3) : std::string();
+            const std::string property_ = type == "OP" ? readable(c.text(3)) : std::string();
+            if (!connected_.insert({from, to, property_}).second) continue;
             sources[to].push_back({from, property_});
             targets[from].push_back({to, property_});
         }
@@ -347,10 +361,11 @@ Result<void> Importer::read_models() {
         m.scalingPivot = vector(o, "ScalingPivot", {});
         const double rotationOrder = number(o, "RotationOrder", 0);
         m.rotationOrder = rotationOrder >= 0 && rotationOrder <= 6 ? int(rotationOrder) : 0;
-        m.rotationActive = number(o, "RotationActive", 0) != 0;
+        // With RotationSpaceForLimitOnly the pre/post rotations and the order only frame the rotation limits.
+        m.rotationActive = number(o, "RotationActive", 0) != 0 && number(o, "RotationSpaceForLimitOnly", 0) == 0;
         if (m.rotationActive && m.rotationOrder == 6)
             warn(std::format("Node '{}' uses the spherical rotation order: it is read as XYZ.", o.name));
-        const double inherit = number(o, "InheritType", 1);
+        const double inherit = number(o, "InheritType", 0);
         m.inheritType = inherit == 0 ? 0 : inherit == 2 ? 2 : 1;
         m.geometricT = vector(o, "GeometricTranslation", {});
         m.geometricR = vector(o, "GeometricRotation", {});
@@ -359,7 +374,7 @@ Result<void> Importer::read_models() {
     }
 
     // Parents before children, and no cycles.
-    std::vector<int> state(models.size(), 0), topological;
+    std::vector<int> state(models.size(), 0);
     for (std::size_t i = 0; i < models.size(); ++i) {
         std::vector<int> chain;
         int at = int(i);
@@ -399,6 +414,13 @@ Result<void> Importer::read_models() {
         stretched[std::size_t(i)] = !uniform(m.s) || (m.parent >= 0 && stretched[std::size_t(m.parent)]);
     }
 
+    restGlobal.resize(models.size());
+    for (const int i : topological) {
+        const Model& m = models[std::size_t(i)];
+        const DMat local = DMat::trs(m.translation_at(m.t, m.r, m.s), m.rotation_at(m.r), m.scale_at(m.s));
+        restGlobal[std::size_t(i)] = m.parent >= 0 ? restGlobal[std::size_t(m.parent)] * local : local;
+    }
+
     for (Model& m : models) {
         GltfSceneNode node;
         node.name = m.object->name;
@@ -416,13 +438,37 @@ namespace {
 
 // ---- cameras and lights --------------------------------------------------------------------------------------------
 
+// The nodes that move in some clip: themselves or a node above them.
+std::vector<bool> moving_models(const Importer& im) {
+    std::vector<bool> out(im.models.size(), false);
+    for (const int i : im.topological) {
+        const Model& m = im.models[std::size_t(i)];
+        bool moves = m.parent >= 0 && out[std::size_t(m.parent)];
+        if (const auto links = im.sources.find(m.object->id); links != im.sources.end())
+            for (const Link& l : links->second) {
+                if (l.property != "Lcl Translation" && l.property != "Lcl Rotation" && l.property != "Lcl Scaling")
+                    continue;
+                moves = moves || !im.connected(l.other, "AnimationCurve").empty();
+            }
+        out[std::size_t(i)] = moves;
+    }
+    return out;
+}
+
 void read_cameras_and_lights(Importer& im) {
     constexpr double kRadians = kDeg;
-    for (const Model& m : im.models) {
+    const std::vector<bool> moving = im.options.animations ? moving_models(im) : std::vector<bool>();
+    for (std::size_t index = 0; index < im.models.size(); ++index) {
+        const Model& m = im.models[index];
         const Object& model = *m.object;
         if (model.subclass != "Camera" && model.subclass != "Light") continue;
         const auto attributes = im.connected(model.id, "NodeAttribute");
         const Object& a = attributes.empty() ? model : *attributes.front();
+        if (!moving.empty() && moving[index] &&
+            ((model.subclass == "Camera" && im.options.cameras) || (model.subclass == "Light" && im.options.lights)))
+            im.warn(std::format("{} '{}' is animated (itself or a node above it): the prefab places it where it is at "
+                                "rest and does not move it.",
+                                model.subclass, model.name));
         if (model.subclass == "Camera" && im.options.cameras) {
             GltfSceneCamera c;
             c.name = model.name;
@@ -442,12 +488,15 @@ void read_cameras_and_lights(Importer& im) {
                                     model.name));
                 if (c.zfar <= c.znear) c.zfar = c.znear + 10000.0f;
             } else {
-                // ApertureMode 0 = both angles, 1 = horizontal, 2 = vertical, 3 = focal length. FieldOfView is the
-                // horizontal angle except in mode 2.
-                const double mode = im.number(a, "ApertureMode", 1);
+                // ApertureMode 0 = both angles, 1 = horizontal, 2 = vertical (the default), 3 = focal length (mm,
+                // with the film's height in inches). FieldOfView is the horizontal angle except in mode 2.
+                const double mode = im.number(a, "ApertureMode", 2);
                 const double fovY = im.number(a, "FieldOfViewY", 0), fov = im.number(a, "FieldOfView", 40.0);
+                const double focal = im.number(a, "FocalLength", 0), film = im.number(a, "FilmHeight", 0);
                 double vertical = 0;
-                if (mode == 0 && fovY > 0)
+                if (mode == 3 && focal > 0 && film > 0)
+                    vertical = 2.0 * det::f64::atan2(film * 25.4, 2.0 * focal);
+                else if (mode == 0 && fovY > 0)
                     vertical = fovY * kRadians;
                 else if (mode == 2)
                     vertical = fov * kRadians;
@@ -475,8 +524,11 @@ void read_cameras_and_lights(Importer& im) {
                 l.range = to_float(std::max(0.0, im.number(a, "FarAttenuationEnd", 0)));
             if (l.type == GltfLightType::Spot) {
                 // FBX gives full cone angles in degrees.
-                const double outer = std::clamp(im.number(a, "OuterAngle", 45.0), 1.0, 179.0);
-                const double inner = std::clamp(im.number(a, "InnerAngle", 0.0), 0.0, outer - 0.5);
+                // ("Cone angle" and "HotSpot" are the names older files use.)
+                const double outer =
+                    std::clamp(im.number(a, "OuterAngle", im.number(a, "Cone angle", 45.0)), 1.0, 179.0);
+                const double inner =
+                    std::clamp(im.number(a, "InnerAngle", im.number(a, "HotSpot", 0.0)), 0.0, outer - 0.5);
                 l.outerCone = to_float(outer * 0.5 * kRadians);
                 l.innerCone = to_float(inner * 0.5 * kRadians);
             }
@@ -566,7 +618,18 @@ Conventions read_conventions(Importer& im) {
     const double mode = value("TimeMode", 0);
     const int at = mode >= 0 && mode <= 18 ? int(mode) : 0;
     im.frameRate = at == 14 ? value("CustomFrameRate", 30) : kRates[at];
-    if (!(im.frameRate >= 1 && im.frameRate <= 240)) im.frameRate = 30;
+    if (!(im.frameRate >= 1)) im.frameRate = 30;
+    im.frameRate = std::min(im.frameRate, 240.0);  // the highest rate clips are sampled at
+
+    // A header of 1004 or later may choose the finer time unit (TCDefinition other than 127).
+    if (const Node* header = im.doc.root.child("FBXHeaderExtension")) {
+        const Node* version = header->child("FBXHeaderVersion");
+        const Node* flags = header->child("OtherFlags");
+        const Node* definition = flags ? flags->child("TCDefinition") : nullptr;
+        if (!definition) definition = header->child("TCDefinition");
+        if (version && version->integer() >= 1004 && definition && definition->integer() != 127)
+            im.ticksPerSecond = 141120000.0;
+    }
     return out_;
 }
 

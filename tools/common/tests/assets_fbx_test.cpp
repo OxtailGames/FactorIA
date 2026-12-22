@@ -40,7 +40,7 @@ struct Blob {
     std::string bytes;
 };
 using Val = std::variant<int, std::int64_t, double, std::string, ObjectName, Blob, std::vector<int>,
-                         std::vector<std::int64_t>, std::vector<float>, std::vector<double>>;
+                         std::vector<std::int64_t>, std::vector<float>, std::vector<double>, std::vector<std::int8_t>>;
 struct Rec {
     std::string name;
     std::vector<Val> values;
@@ -97,6 +97,8 @@ void put_value(std::string& out, const Val& v, bool deflate) {
         put_array(out, 'l', *al, 8, deflate);
     } else if (const auto* af = std::get_if<std::vector<float>>(&v)) {
         put_array(out, 'f', *af, 4, deflate);
+    } else if (const auto* ac = std::get_if<std::vector<std::int8_t>>(&v)) {
+        put_array(out, 'c', *ac, 1, deflate);
     } else {
         put_array(out, 'd', std::get<std::vector<double>>(v), 8, deflate);
     }
@@ -136,6 +138,7 @@ std::string ascii_value(const Val& v) {
     if (const auto* ai = std::get_if<std::vector<int>>(&v)) return list(*ai);
     if (const auto* al = std::get_if<std::vector<std::int64_t>>(&v)) return list(*al);
     if (const auto* af = std::get_if<std::vector<float>>(&v)) return list(*af);
+    if (const auto* ac = std::get_if<std::vector<std::int8_t>>(&v)) return list(*ac);
     return list(std::get<std::vector<double>>(v));
 }
 
@@ -265,6 +268,8 @@ struct Keys {
     std::string channel;  // "d|X"
     std::vector<double> seconds, values;
     int flags = kLinear;
+    Val data = std::vector<float>{0, 0, 0, 0};  // KeyAttrDataFloat
+    std::int64_t second = kSecond;              // the file's ticks in one second
 };
 
 void animate(Fbx& f, std::int64_t layer, std::int64_t target, const std::string& property,
@@ -274,12 +279,12 @@ void animate(Fbx& f, std::int64_t layer, std::int64_t target, const std::string&
     f.link(node, target, property);
     for (const Keys& k : curves) {
         std::vector<std::int64_t> times;
-        for (const double s : k.seconds) times.push_back(std::int64_t(s * double(kSecond)));
-        const std::int64_t curve = f.add(
-            "AnimationCurve", "", "",
-            {one("KeyTime", times), one("KeyValueFloat", std::vector<float>(k.values.begin(), k.values.end())),
-             one("KeyAttrFlags", std::vector<int>{k.flags}), one("KeyAttrDataFloat", std::vector<float>{0, 0, 0, 0}),
-             one("KeyAttrRefCount", std::vector<int>{int(k.seconds.size())})});
+        for (const double s : k.seconds) times.push_back(std::int64_t(s * double(k.second)));
+        const std::int64_t curve =
+            f.add("AnimationCurve", "", "",
+                  {one("KeyTime", times), one("KeyValueFloat", std::vector<float>(k.values.begin(), k.values.end())),
+                   one("KeyAttrFlags", std::vector<int>{k.flags}), one("KeyAttrDataFloat", k.data),
+                   one("KeyAttrRefCount", std::vector<int>{int(k.seconds.size())})});
         f.link(curve, node, k.channel);
     }
 }
@@ -760,7 +765,8 @@ TEST_CASE("fbx: cubic, linear and constant keys, layers and several stacks") {
     const std::int64_t m = f.model("M");
     triangle(f, m, {0, 0, 0, 1, 0, 0, 0, 1, 0});
     const Take smooth = take(f, "Walk");
-    animate(f, smooth.layer, m, "Lcl Translation", {{"d|X", {0, 1}, {0, 1}, kCubic}});
+    constexpr int kProgressive = 0x4000;  // automatic tangents that are flat at both ends
+    animate(f, smooth.layer, m, "Lcl Translation", {{"d|X", {0, 1}, {0, 1}, kCubic | kProgressive}});
     const Take stepped = take(f, "Walk");  // a second stack of the same name
     animate(f, stepped.layer, m, "Lcl Translation", {{"d|X", {0, 0.5, 1}, {0, 3, 5}, kConstant}});
     const Take layered = take(f, "Sum");
@@ -1095,4 +1101,378 @@ TEST_CASE("fbx: old, encrypted, damaged and hostile files are refused with the r
     Fbx dangling = cube();
     dangling.link(99999, 0);
     CHECK(warned(convert(dangling.binary()), "name an object that is not in the file"));
+}
+
+TEST_CASE("fbx: automatic tangents are worked out from the neighbouring keys, not read from the stored floats") {
+    constexpr int kAuto = 0x100, kIndependent = 0x2000, kUser = 0x400, kWeighted = 0x03000000;
+    // 0x0D050D05 is the pair of weights 3333/9999: stored as an auto bias it is a tiny number that changes nothing.
+    const float thirds = std::bit_cast<float>(0x0D050D05u);
+    auto curve = [](Keys keys) {
+        Fbx f;
+        f.settings = {prop("UnitScaleFactor", 100)};
+        const std::int64_t m = f.model("M");
+        triangle(f, m, {0, 0, 0, 1, 0, 0, 0, 1, 0});
+        animate(f, take(f, "T").layer, m, "Lcl Translation", {std::move(keys)});
+        return f;
+    };
+    auto x = [](const Fbx& f, float time, bool ascii = false) {
+        return corners(convert(ascii ? f.ascii() : f.binary()), 0, time)[0].x;
+    };
+    const Fbx a = curve({"d|X", {0, 1}, {0, 1}, kCubic | kAuto | kIndependent, std::vector<float>{0, 0, thirds, 0}});
+    CHECK(std::fabs(x(a, 0.25f) - 0.25f) < 1e-5f);  // both ends have the slope of the chord
+    CHECK(std::fabs(x(a, 0.25f, true) - 0.25f) < 1e-5f);
+
+    // Slopes 1, 2 and 3.
+    const Fbx b = curve({"d|X", {0, 1, 2}, {0, 1, 4}, kCubic | kAuto | kIndependent});
+    CHECK(std::fabs(x(b, 0.5f) - 0.375f) < 1e-5f);
+    CHECK(std::fabs(x(b, 1.5f) - 2.375f) < 1e-5f);
+
+    // Keys at uneven times without "time independent": the middle slope is 0.75.
+    const Fbx c = curve({"d|X", {0, 1, 3}, {0, 1, 2}, kCubic | kAuto});
+    CHECK(std::fabs(x(c, 0.5f) - 0.53125f) < 1e-5f);
+
+    // Weights in ASCII: the whole number of their bits, or the text of the tiny float with those bits.
+    const int user = kCubic | kUser | kWeighted;
+    const Fbx whole = curve({"d|X", {0, 1}, {0, 1}, user, std::vector<double>{0, 0, 218434821, 0}});
+    CHECK(std::fabs(x(whole, 0.25f, true) - 0.15625f) < 1e-5f);
+    const Fbx text = curve({"d|X", {0, 1}, {0, 1}, user, std::vector<float>{0, 0, thirds, 0}});
+    CHECK(std::fabs(x(text, 0.25f, true) - 0.15625f) < 1e-5f);
+    CHECK(std::fabs(x(text, 0.25f) - 0.15625f) < 1e-5f);
+}
+
+TEST_CASE("fbx: the time unit a newer header chooses, and frame rates up to 240") {
+    auto clip = [](std::vector<Rec> header, std::int64_t second, std::vector<Rec> settings = {}) {
+        Fbx f;
+        f.header = std::move(header);
+        f.settings = std::move(settings);
+        const std::int64_t m = f.model("M");
+        triangle(f, m);
+        Keys keys{"d|X", {0, 1}, {0, 1}, kLinear};
+        keys.second = second;
+        animate(f, take(f, "T").layer, m, "Lcl Translation", {keys});
+        return convert(f.binary()).details;
+    };
+    auto header = [](int definition) {
+        return std::vector<Rec>{one("FBXHeaderVersion", 1004), group("OtherFlags", {one("TCDefinition", definition)})};
+    };
+    CHECK(clip(header(0), 141120000)["clips"][0]["duration"] == 1.0);
+    CHECK(clip(header(127), kSecond)["clips"][0]["duration"] == 1.0);
+    CHECK(clip({}, kSecond)["clips"][0]["duration"] == 1.0);
+    const Json fast = clip({}, kSecond, {prop("TimeMode", 14), prop("CustomFrameRate", 1000)});
+    CHECK(fast["frameRate"] == 240.0);
+}
+
+TEST_CASE("fbx: ASCII entities, base64 cut into several strings and arrays of bytes") {
+    Fbx f;
+    triangle(f, f.model("a&quot;b"));
+    triangle(f, f.model("R&D &amp;"));
+    const std::int64_t painted = f.model("W");
+    triangle(f, painted);
+    const std::int64_t wall = f.add("Material", "wall", "");
+    f.link(wall, painted);
+    const std::string red = png_string(make_image(2, 2, {255, 0, 0, 255}));
+    const std::int64_t t = f.add("Texture", "t", "", {one("RelativeFilename", std::string("red.png"))});
+    f.link(t, wall, "DiffuseColor");
+    // Cut where each half needs its own padding.
+    f.link(f.add("Video", "v", "Clip", {{"Content", {Blob{red.substr(0, 10)}, Blob{red.substr(10)}}, {}}}), t);
+
+    const ImportOutput out = convert(f.ascii());
+    const Cgltf file = parse(out.files.front().bytes);
+    auto named = [&](const std::string& name) {
+        return std::any_of(file->nodes, file->nodes + file->nodes_count, [&](const cgltf_node& n) {
+            std::string decoded = n.name ? n.name : "";  // cgltf keeps the JSON escapes of a name
+            decoded.resize(cgltf_decode_string(decoded.data()));
+            return decoded == name;
+        });
+    };
+    CHECK(named("a\"b"));
+    CHECK(named("R&D &amp;"));
+    REQUIRE(out.files.size() == 2);
+    CHECK(std::string(out.files[1].bytes.begin(), out.files[1].bytes.end()) == red);
+
+    Fbx bytes;
+    triangle(bytes, bytes.model("M"));
+    bytes.add("Thing", "x", "", {one("Flags", std::vector<std::int8_t>{1, -1, 0})});
+    CHECK(convert(bytes.binary()).details["meshes"] == 1);
+}
+
+TEST_CASE("fbx: a camera by focal length, the default aperture, rotation limits, InheritType and old light names") {
+    auto camera = [](std::vector<Rec> lines) {
+        Fbx f;
+        const std::int64_t eye = f.model("Eye", "Camera");
+        f.link(f.add("NodeAttribute", "eye", "Camera", {props(std::move(lines))}), eye);
+        const ImportOutput out = convert(f.binary());
+        const Cgltf file = parse(out.files.front().bytes);
+        REQUIRE(file->cameras_count == 1);
+        return double(file->cameras[0].data.perspective.yfov) * 57.29577951308232;
+    };
+    CHECK(std::fabs(camera({prop("ApertureMode", 3), prop("FocalLength", 100), prop("FilmHeight", 0.94488),
+                            prop("FieldOfView", 40)}) -
+                    13.69) < 0.01);
+    CHECK(std::fabs(camera({prop("FieldOfView", 40), prop("AspectWidth", 2), prop("AspectHeight", 1)}) - 40) < 1e-4);
+
+    auto turned = [](double limitOnly) {
+        Fbx f;
+        const std::int64_t m = f.model(
+            "M", "Mesh",
+            {prop("RotationActive", 1), prop("RotationSpaceForLimitOnly", limitOnly), prop("PreRotation", -90, 0, 0)});
+        triangle(f, m);
+        return corners(convert(f.binary()));
+    };
+    check_triangle(turned(1), {{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}});
+    check_triangle(turned(0), {{{0, 0, 0}, {1, 0, 0}, {0, 0, -1}}});
+
+    // No InheritType anywhere is 0 (RrSs), which glTF cannot say under a parent with a non-uniform scale.
+    Fbx scaled;
+    const std::int64_t wide = scaled.model("Wide", "Null", {prop("Lcl Scaling", 2, 1, 1)});
+    triangle(scaled, scaled.model("M", "Mesh", {prop("Lcl Rotation", 0, 0, 90)}, wide));
+    CHECK(warned(convert(scaled.binary()), "with InheritType RrSs"));
+
+    Fbx old;
+    const std::int64_t lamp = old.model("Lamp", "Light");
+    old.link(old.add("NodeAttribute", "lamp", "Light",
+                     {props({prop("LightType", 2), prop("Cone angle", 60), prop("HotSpot", 30)})}),
+             lamp);
+    const ImportOutput out = convert(old.binary());
+    const Cgltf file = parse(out.files.front().bytes);
+    REQUIRE(file->lights_count == 1);
+    CHECK(file->lights[0].spot_outer_cone_angle == doctest::Approx(0.5235988f));
+    CHECK(file->lights[0].spot_inner_cone_angle == doctest::Approx(0.2617994f));
+}
+
+TEST_CASE("fbx: without normals, the file's smoothing by polygon or by edge says where the hard edges are") {
+    // Two quads that fold along the edge from point 1 to point 2: 6 vertices when smooth, 8 when the edge is hard.
+    auto vertices = [](const std::string& mapping, Val smoothing) {
+        Fbx f;
+        std::vector<Rec> layers;
+        if (!mapping.empty())
+            layers.push_back({"LayerElementSmoothing",
+                              {0},
+                              {one("MappingInformationType", mapping), one("Smoothing", std::move(smoothing))}});
+        const std::int64_t shape = geometry(f, f.model("M"), {0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 2, 0, 1, 2, 1, 1},
+                                            {{0, 1, 2, 3}, {1, 4, 5, 2}}, std::move(layers));
+        for (Rec& object : f.objects)
+            if (std::get<std::int64_t>(object.values[0]) == shape)
+                object.kids.push_back(one("Edges", std::vector<int>{0, 1, 2, 3, 4, 5, 6}));
+        const ImportOutput out = convert(f.binary());
+        const Cgltf file = parse(out.files.front().bytes);
+        return file->meshes[0].primitives[0].attributes[0].data->count;
+    };
+    CHECK(vertices("", std::vector<int>{}) == 6);
+    CHECK(vertices("ByPolygon", std::vector<int>{1, 1}) == 6);
+    CHECK(vertices("ByPolygon", std::vector<int>{1, 2}) == 8);
+    CHECK(vertices("ByEdge", std::vector<std::int8_t>{1, 1, 1, 1, 1, 1, 1}) == 6);
+    CHECK(vertices("ByEdge", std::vector<std::int8_t>{1, 0, 1, 1, 1, 1, 1}) == 8);
+    CHECK(vertices("AllSame", std::vector<int>{0}) == 8);
+}
+
+TEST_CASE("fbx: a mesh without uvs or without normals is still a valid .glb") {
+    Fbx plain;
+    triangle(plain, plain.model("M"));
+    const ImportOutput bare = convert(plain.binary());
+    const Cgltf a = parse(bare.files.front().bytes);
+    CHECK(attribute(a->meshes[0].primitives[0], "TEXCOORD_0").empty());
+    CHECK(attribute(a->meshes[0].primitives[0], "NORMAL").size() == 9);
+
+    Fbx mapped;
+    geometry(mapped, mapped.model("M"), {0, 0, 0, 1, 0, 0, 0, 1, 0}, {{0, 1, 2}},
+             {layer("LayerElementUV", "ByPolygonVertex", "UV", {0, 0, 1, 0, 0, 1})});
+    const ImportOutput uv = convert(mapped.binary());
+    const Cgltf b = parse(uv.files.front().bytes);
+    CHECK(attribute(b->meshes[0].primitives[0], "TEXCOORD_0").size() == 6);
+    CHECK(attribute(b->meshes[0].primitives[0], "NORMAL").size() == 9);
+
+    // The editable mesh's writer leaves out what a mesh does not have.
+    MeshData mesh;
+    mesh.positions = {0, 0, 0, 1, 0, 0, 0, 1, 0};
+    mesh.indices = {0, 1, 2};
+    MeshSubmesh sub;
+    sub.count = 3;
+    mesh.submeshes.push_back(sub);
+    auto glb = mesh_to_glb(mesh, "assets/bare.glb");
+    REQUIRE_MESSAGE(glb.ok(), glb.error().message);
+    const Cgltf c = parse(*glb);
+    CHECK(c->meshes[0].primitives[0].attributes_count == 1);
+}
+
+TEST_CASE("fbx: a map that does not load changes none of the material's numbers") {
+    TempDir source;
+    write_all(source.path / "there.png", png_string(make_image(2, 2, {128, 128, 128, 255})));
+    auto material = [&](std::vector<Rec> lines, const std::vector<std::pair<std::string, std::string>>& maps) {
+        Fbx f;
+        const std::int64_t m = f.model("M");
+        triangle(f, m);
+        const std::int64_t wall = f.add("Material", "wall", "", {props(std::move(lines))});
+        f.link(wall, m);
+        for (const auto& [property, file] : maps)
+            f.link(f.add("Texture", "t", "", {one("RelativeFilename", file)}), wall, property);
+        ImportRequest request;
+        request.source = source.path / "room.fbx";
+        return convert(f.binary(), request);
+    };
+    const ImportOutput lost = material({prop("Maya|roughness", 0.25)}, {{"EmissiveColor", "no_e.png"},
+                                                                        {"Maya|metalness", "no_m.png"},
+                                                                        {"Maya|roughness", "no_r.png"},
+                                                                        {"TransparentColor", "no_o.png"}});
+    const Cgltf a = parse(lost.files.front().bytes);
+    const cgltf_material& flat = a->materials[0];
+    CHECK(flat.emissive_factor[0] == 0.0f);
+    CHECK(flat.pbr_metallic_roughness.metallic_factor == 0.0f);
+    CHECK(flat.pbr_metallic_roughness.roughness_factor == 0.25f);
+    CHECK(flat.pbr_metallic_roughness.base_color_factor[3] == 1.0f);
+    CHECK(flat.alpha_mode == cgltf_alpha_mode_opaque);
+
+    // The color picture is missing and the opacity map is there: the color is the one the material records.
+    const ImportOutput cut = material({prop("Maya|base_color", 1, 0, 0)},
+                                      {{"Maya|base_color", "no_c.png"}, {"TransparentColor", "there.png"}});
+    const Cgltf b = parse(cut.files.front().bytes);
+    const cgltf_material& red = b->materials[0];
+    CHECK(red.pbr_metallic_roughness.base_color_factor[0] == 1.0f);
+    CHECK(red.pbr_metallic_roughness.base_color_factor[1] == 0.0f);
+    CHECK(red.alpha_mode == cgltf_alpha_mode_blend);
+
+    // A packed picture with only the roughness in it: the metalness stays the material's number.
+    const ImportOutput half =
+        material({prop("Maya|metalness", 0)}, {{"Maya|roughness", "there.png"}, {"Maya|metalness", "no_m.png"}});
+    const Cgltf c = parse(half.files.front().bytes);
+    REQUIRE(c->materials[0].pbr_metallic_roughness.metallic_roughness_texture.texture);
+    CHECK(c->materials[0].pbr_metallic_roughness.metallic_factor == 0.0f);
+    CHECK(c->materials[0].pbr_metallic_roughness.roughness_factor == 1.0f);
+}
+
+TEST_CASE("fbx: the material names of the PBR materials of other programs, and the switches of their maps") {
+    TempDir source;
+    write_all(source.path / "there.png", png_string(make_image(2, 2, {128, 128, 128, 255})));
+    auto material = [&](std::vector<Rec> lines, const std::string& map = "") {
+        Fbx f;
+        const std::int64_t m = f.model("M");
+        triangle(f, m);
+        const std::int64_t wall = f.add("Material", "wall", "", {props(std::move(lines))});
+        f.link(wall, m);
+        if (!map.empty())
+            f.link(f.add("Texture", "t", "", {one("RelativeFilename", std::string("there.png"))}), wall, map);
+        ImportRequest request;
+        request.source = source.path / "room.fbx";
+        const ImportOutput out = convert(f.binary(), request);
+        const Cgltf file = parse(out.files.front().bytes);
+        const cgltf_material& got = file->materials[0];
+        const cgltf_pbr_metallic_roughness& pbr = got.pbr_metallic_roughness;
+        return std::array<double, 6>{double(pbr.base_color_factor[0]), double(pbr.base_color_factor[1]),
+                                     double(pbr.base_color_factor[2]), double(pbr.metallic_factor),
+                                     double(pbr.roughness_factor),     pbr.base_color_texture.texture ? 1.0 : 0.0};
+    };
+    using Six = std::array<double, 6>;
+    CHECK(material({prop("Maya|base_color", 1, 0, 0), prop("Maya|metallic", 1), prop("Maya|roughness", 0.25)}) ==
+          Six{1, 0, 0, 1, 0.25, 0});
+    CHECK(material({prop("3dsMax|main|base_color", 0, 1, 0), prop("3dsMax|main|metalness", 1),
+                    prop("3dsMax|main|roughness", 0.5)}) == Six{0, 1, 0, 1, 0.5, 0});
+    CHECK(material({prop("Maya|base_color", 1, 0, 0), prop("Maya|use_color_map", 0)}, "Maya|TEX_color_map") ==
+          Six{1, 0, 0, 0, 1, 0});
+    CHECK(material({prop("Maya|use_color_map", 1)}, "Maya|TEX_color_map")[5] == 1);
+}
+
+TEST_CASE("fbx: texture paths stay near the FBX, and one picture is written once") {
+    TempDir source;
+    const std::filesystem::path root = source.path;
+    std::filesystem::create_directories(root / "files" / "models");
+    std::filesystem::create_directories(root / "files" / "textures");
+    const std::string red = png_string(make_image(2, 2, {255, 0, 0, 255}));
+    write_all(root / "files" / "textures" / "x.png", red);
+    write_all(root / "outside.png", png_string(make_image(2, 2, {0, 0, 255, 255})));
+    Fbx f;
+    const std::int64_t m = f.model("M");
+    triangle(f, m);
+    const std::int64_t wall = f.add("Material", "wall", "");
+    f.link(wall, m);
+    auto texture = [&](const std::string& relative, const std::string& property) {
+        f.link(f.add("Texture", "t", "", {one("RelativeFilename", relative)}), wall, property);
+    };
+    texture("..\\textures\\x.png", "DiffuseColor");
+    texture("../textures/x.png", "EmissiveColor");  // a second Texture object of the same file
+    texture("..\\..\\outside.png", "NormalMap");
+    ImportRequest request;
+    request.source = root / "files" / "models" / "room.fbx";
+    const ImportOutput out = convert(f.binary(), request);
+    REQUIRE(out.files.size() == 2);
+    CHECK(out.files[1].path == "assets/models/x.png");
+    CHECK(std::string(out.files[1].bytes.begin(), out.files[1].bytes.end()) == red);
+    CHECK(warned(out, "leads far from the FBX"));
+    REQUIRE(out.details["missingTextures"].size() == 1);
+    CHECK(out.details["missingTextures"][0] == "outside.png");
+}
+
+TEST_CASE("fbx: animated cameras are named, and a mesh under an animated visibility keeps its switch") {
+    Fbx f;
+    const std::int64_t rig = f.model("Rig", "Null", {prop("Visibility", 0)});
+    triangle(f, f.model("Child", "Mesh", {}, rig));
+    f.model("Eye", "Camera", {}, rig);
+    const Take t = take(f, "Show");
+    animate(f, t.layer, rig, "Visibility", {{"d|Visibility", {0, 0.5}, {0, 1}, kConstant}});
+    animate(f, t.layer, rig, "Lcl Translation", {{"d|X", {0, 1}, {0, 0}, kLinear}});
+    const ImportOutput out = convert(f.binary());
+    CHECK(out.details["meshes"] == 1);
+    CHECK(warned(out, "Camera 'Eye' is animated (itself or a node above it)"));
+    for (const Vec3 v : corners(out, 0, 0.25f)) check_at(v, 0, 0, 0);
+    check_triangle(corners(out, 0, 0.75f), {{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}});
+}
+
+TEST_CASE("fbx: names that are not UTF-8 do not break the report") {
+    Fbx f;
+    const std::int64_t m = f.model("M");
+    triangle(f, m);
+    f.add("Geometry", "path", "Nurbs\xff");
+    animate(f, take(f, "T").layer, m, "Bad\xffProperty", {{"d|X", {0, 1}, {0, 1}, kLinear}});
+    const std::int64_t wall = f.add("Material", "wall", "");
+    f.link(wall, m);
+    f.link(f.add("Texture", "t", ""), wall, "Odd\xffSlot");
+    const ImportOutput out = convert(f.binary());
+    CHECK(warned(out, "Nurbs_"));
+    CHECK(warned(out, "'Bad_Property'"));
+    CHECK(warned(out, "'Odd_Slot'"));
+    CHECK_NOTHROW(Json(out.warnings).dump());
+    CHECK_NOTHROW(out.details.dump());
+}
+
+TEST_CASE("fbx: repeated connections, many shapes, equal names and many large polygons cost what they should") {
+    auto shapes = [](int channels, int links, const std::string& name) {
+        Fbx f;
+        const std::int64_t shape = triangle(f, f.model("M"));
+        const std::int64_t all = f.add("Deformer", "shapes", "BlendShape");
+        f.link(all, shape);
+        for (int i = 0; i < channels; ++i) {
+            const std::int64_t c = f.add("Deformer", name, "BlendShapeChannel");
+            f.link(c, all);
+            const std::int64_t target =
+                f.add("Geometry", "", "Shape",
+                      {one("Indexes", std::vector<int>{0}), one("Vertices", std::vector<double>{0, 0, 1})});
+            for (int k = 0; k < links; ++k) f.link(target, c);
+        }
+        return f;
+    };
+    CHECK(convert(shapes(1, 500, "once").binary()).details["morphTargets"] == 1);
+
+    const ImportOutput three = convert(shapes(3, 1, "smile").binary());
+    const Cgltf file = parse(three.files.front().bytes);
+    REQUIRE(file->meshes[0].target_names_count == 3);
+    CHECK(std::string(file->meshes[0].target_names[0]) == "smile");
+    CHECK(std::string(file->meshes[0].target_names[1]) == "smile_2");
+    CHECK(std::string(file->meshes[0].target_names[2]) == "smile_3");
+
+    // 50 shapes of 3 vertices take 3600 bytes of deltas: the limit is met before they are copied.
+    ImportRequest tight;
+    tight.limits.maxDecompressedBytes = 2000;
+    CHECK(refusal(shapes(50, 1, "s").binary(), tight).find("maxDecompressedBytes") != std::string::npos);
+
+    // Three convex polygons of 2048 corners (on a parabola): two are clipped, the third is filled as a fan.
+    Fbx big;
+    std::vector<double> points;
+    std::vector<int> outline;
+    for (int i = 0; i < 2048; ++i) {
+        points.insert(points.end(), {double(i), double(i) * double(i) / 1000.0, 0});
+        outline.push_back(i);
+    }
+    geometry(big, big.model("M"), points, {outline, outline, outline});
+    const ImportOutput out = convert(big.binary());
+    CHECK(warned(out, "more than the importer triangulates"));
+    CHECK(out.details["meshes"] == 1);
 }

@@ -395,27 +395,32 @@ What lands:
   become the engine's (+Y up, metres), and a left-handed file is converted without mirroring the model. `scale`
   multiplies the unit; `upAxis` and `frontAxis` (`"x"`, `"-x"`, `"y"`, `"-y"`, `"z"`, `"-z"`) replace what the file
   declares when that is wrong.
-- **Meshes**: positions, normals (computed smooth when the file has none), two UV sets, vertex colors, one primitive per
-  material. Polygons of any number of sides are triangulated, concave ones too.
+- **Meshes**: positions, normals (computed when the file has none: from its smoothing groups or hard edges, smooth
+  when it has neither), two UV sets, vertex colors, one primitive per material. Polygons of any number of sides are
+  triangulated, concave ones too; past 2048 corners, or past what one file may cost together, a polygon is filled as a
+  fan and a warning says so.
 - **Skins** from clusters and the bind pose. A vertex keeps its 4 strongest bones (the warning says how many had more);
   a skin over 128 joints or over 64 morph targets is imported whole and reported, because the renderer draws no more.
 - **Blend shapes** become morph targets with their names; an in-between shape is a target of its own
   (`smile@50`), driven by the clip.
-- **Animation**: each stack is a clip with its name (`Take`, `Take_2` when names repeat). Cubic, linear and constant
-  keys are kept when glTF can say the same; the others (rotations about several axes, weighted tangents, several layers)
+- **Animation**: each stack is a clip with its name (`Take`, `Take_2` when names repeat). Automatic tangents are worked
+  out from the neighbouring keys. Cubic, linear and constant keys are kept when glTF can say the same; the others (rotations about several axes, weighted tangents, several layers)
   are sampled at the file's frame rate. Layers are added by their weight (additive) or replace what is under them
-  (override). A visibility curve hides the mesh. Curves of anything else (cameras, lights, material values) are not
+  (override). A visibility curve hides the meshes without a skin of its node and of the nodes below it. Curves of
+  anything else (cameras, lights, material values) are not
   imported and are named in a warning.
 - **Materials** to metallic-roughness: color, opacity, normal map, emission (above 1 kept), roughness and metalness,
   from the standard Phong/Lambert properties and the common PBR names. A shininess becomes a roughness. A height map
   connected as "bump" is reported, not imported: bake it to a normal map.
-- **Textures** are copied next to the `.glb`: taken from inside the file, else looked up by the relative path, then by
-  file name next to the `.fbx`, in `textures/` and in `<name>.fbm/`. Absolute paths of the machine that exported the file
-  are never opened. What was not found is listed in `details.missingTextures`; put it next to the `.fbx` and import
+- **Textures** are copied next to the `.glb`, the same picture once: taken from inside the file, else looked up by the
+  relative path, then by file name next to the `.fbx`, in `textures/` and in `<name>.fbm/`. A relative path is followed
+  at most one folder above the `.fbx`'s own, and absolute paths of the machine that exported the file are never opened.
+  A map that was not found leaves the material's numbers as they are. What was not found is listed in `details.missingTextures`; put it next to the `.fbx` and import
   again with `overwrite`.
 - **Cameras and lights** (perspective or orthographic cameras; point, directional and spot lights): a model file cannot
   place them in a game, so `<name>.prefab.json` holds the model with them as children. Instantiate it; none of its
-  cameras is the primary one.
+  cameras is the primary one. A camera or light that is animated, itself or a node above it, stays where it is at rest
+  (a warning names it).
 
 `skip` leaves parts out: `meshes`, `materials`, `skins`, `blendShapes`, `animations`, `cameras`, `lights`. Not imported,
 each with a warning: constraints, NURBS and patches, external vertex caches and layered textures past their first layer;

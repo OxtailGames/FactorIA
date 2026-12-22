@@ -164,9 +164,13 @@ struct Importer {
     std::vector<Model> models;
     std::map<std::int64_t, int> modelOf;  // object id -> model index
     double frameRate = 30.0;
+    double ticksPerSecond = 46186158000.0;                 // of KeyTime and of the stacks' LocalStart / LocalStop
     std::vector<std::vector<MorphChannel>> morphChannels;  // per GltfScene mesh
     std::map<int, int> meshNodeOf;                         // model index -> the node that holds its mesh
     std::set<std::string> warned;
+    std::vector<int> topological;  // the model indices, parents before children
+    std::vector<DMat> restGlobal;  // each model's rest transform in the scene
+    std::uint64_t earWork = 0;     // the ear clipping done so far (fbx_mesh.cpp has its budget)
 
     // Each distinct text once.
     void warn(const std::string& text) {
@@ -194,8 +198,22 @@ struct Importer {
     std::map<std::string, std::optional<Picture>> pictures;  // by source; empty = missing or unreadable
     std::map<std::string, int> imageOf;                      // source (or packed pair) -> GltfScene image
     std::set<std::string> fileNames;                         // lower case: the sidecars written so far
+    std::map<std::string, int> nextFileName;                 // unique_name's memory for `fileNames`
+    std::multimap<std::size_t, int> imageByHash;             // of its bytes -> GltfScene image
     std::uint64_t textureBytes = 0;
 };
+
+// `base`, or base_2, base_3... when `used` already holds it. `next` remembers where each base got to, so that many equal
+// names cost no more than distinct ones.
+inline std::string unique_name(std::set<std::string>& used, std::map<std::string, int>& next, const std::string& base) {
+    std::string name = base;
+    int& n = next[base];
+    while (!used.insert(name).second) {
+        n = n < 2 ? 2 : n + 1;
+        name = base + "_" + std::to_string(n);
+    }
+    return name;
+}
 
 // A number of a list that was read as integers or reals.
 inline std::size_t array_size(const Value* v) { return v ? (v->ints.empty() ? v->reals.size() : v->ints.size()) : 0; }
