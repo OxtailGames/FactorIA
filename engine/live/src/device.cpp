@@ -156,6 +156,9 @@ struct DeviceLink::Impl {
             state = State::Linked;
             retry = kFirstRetry;
             lastProblem.clear();
+            // From here the computer says what changed; the engine's own watcher would reload the same files again
+            // (and a scene from the start, losing what the patch keeps).
+            engine.runtime_impl().cfg.hotReload = false;
             FA_INFO("live", "Linked to the computer");
             return send_have(engine);
         }

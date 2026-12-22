@@ -14,6 +14,7 @@
 #include "fa/scene/serialize.h"
 #include "fa/tooling/api_export.h"
 #include "fa/tooling/bundle.h"
+#include "fa/tooling/live_host.h"
 #include "fa/tooling/validate.h"
 
 namespace fa::cli {
@@ -210,6 +211,11 @@ Command make_call_command() {
         "elapsed\"}}]'",
         "factoria call docs.search '{\"query\":\"collision\"}'"};
     c.run = [](Context& ctx) {
+        // This process ends with the call: a command that starts a server says so instead.
+        set_live_one_shot(true);
+        struct Restore {
+            ~Restore() { set_live_one_shot(false); }
+        } restore;
         const bool batch = ctx.args.has("batch") || ctx.args.has("batch-file");
         if (!batch && ctx.args.positional().empty())
             throw UsageError("Missing command name.", "Usage: factoria call <command> ['<json>']  or  factoria call "

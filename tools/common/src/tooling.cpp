@@ -9,6 +9,7 @@
 #include "fa/tooling/crypto_sign.h"
 #include "fa/tooling/ios_sim.h"
 #include "fa/tooling/level_texture.h"
+#include "fa/tooling/live_host.h"
 #include "fa/tooling/material_graph.h"
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/menu_kit.h"
@@ -51,6 +52,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_export_commands(registry, projectDir);
     register_project_keys_commands(registry, projectDir);
     register_serve_web_commands(registry, projectDir);
+    register_live_commands(registry, projectDir);
     register_validator_commands(registry, projectDir);
     register_publish_commands(registry, projectDir);
     register_ios_sim_commands(registry, projectDir);
