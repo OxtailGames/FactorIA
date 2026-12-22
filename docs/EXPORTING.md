@@ -66,8 +66,8 @@ project_export {"platform":"android","dryRun":true}
 project_export {"platform":"android","live":true}
 ```
 
-`live: true` (CLI `--live`; Android and iOS, never with `release`) exports the development app, the one scripts and scenes
-reach while it runs: [the development app](exporting/EXPORTING_MOBILE.md#the-development-app---live).
+`live: true` (CLI `--live`; Android and iOS, never with `release`) exports the development app, the one scripts, scenes
+and assets reach while it runs: [the development app](exporting/EXPORTING_MOBILE.md#the-development-app---live).
 
 ## From the editor
 

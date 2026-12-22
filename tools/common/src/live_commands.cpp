@@ -31,7 +31,7 @@ void register_live_commands(CommandRegistry& registry, const std::string& projec
     info.name = "project.live";
     info.category = "project";
     info.readOnly = false;
-    info.summary = "Send changed scripts and scenes to a game that is running in a development player, without "
+    info.summary = "Send changed scripts, scenes and assets to a game that is running in a development player, without "
                    "restarting it.";
     info.description =
         "Starts a server inside this process that development players (factoria_player_dev) connect to, and watches "
@@ -154,7 +154,8 @@ void register_live_commands(CommandRegistry& registry, const std::string& projec
         "Only the chosen device is touched: nothing is uninstalled or cleared and no emulator or simulator is started. "
         "A first build compiles the engine when there are no prebuilt players, which takes many minutes; "
         "`factoria setup android` installs the Android tools. After this, edits reach the running game by "
-        "themselves: deploy again only after a change to factoria.json, assets or native settings. Needs a process "
+        "themselves (scripts, scenes and assets): deploy again only after a change to factoria.json or native "
+        "settings, and many commands then take `device` to run in that game. Needs a process "
         "that stays alive (the editor, `factoria mcp`, `factoria session`), except with dryRun. Details: docs_read "
         "{\"name\":\"live-edits\"}.";
     deploy.inputSchema = Json::parse(R"({
