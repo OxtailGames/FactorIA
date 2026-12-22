@@ -5,7 +5,7 @@
 #include <format>
 #include <map>
 
-#include "model_uv_internal.h"
+#include "model_uv_visibility.h"
 
 namespace fa::uv {
 
@@ -91,6 +91,68 @@ void rasterize(std::vector<std::uint16_t>& grid, int R, const Vec2 (&t)[3]) {
         }
 }
 
+// The seams: inner edges (two triangles) that do not agree on the uvs of their two ends, sorted by welded ends.
+std::vector<SightEdge> seam_edges(const Work& w, const std::vector<Vec2>& cornerUv) {
+    struct Use {
+        std::uint32_t lo, hi, tri;
+        Vec2 uvLo, uvHi;
+    };
+    const std::size_t tris = w.triangle_count();
+    std::vector<Use> uses;
+    uses.reserve(tris * 3);
+    for (std::size_t t = 0; t < tris; ++t)
+        for (int k = 0; k < 3; ++k) {
+            const int n = (k + 1) % 3;
+            std::uint32_t a = w.corner_weld(t, k), b = w.corner_weld(t, n);
+            Vec2 ua = cornerUv[t * 3 + std::size_t(k)], ub = cornerUv[t * 3 + std::size_t(n)];
+            if (a == b) continue;
+            if (a > b) {
+                std::swap(a, b);
+                std::swap(ua, ub);
+            }
+            uses.push_back({a, b, std::uint32_t(t), ua, ub});
+        }
+    std::stable_sort(uses.begin(), uses.end(),
+                     [](const Use& x, const Use& y) { return x.lo != y.lo ? x.lo < y.lo : x.hi < y.hi; });
+    auto same = [](Vec2 a, Vec2 b) {
+        const float tol = 1e-6f * std::max({1.0f, std::fabs(a.x), std::fabs(a.y)});
+        return std::fabs(a.x - b.x) <= tol && std::fabs(a.y - b.y) <= tol;
+    };
+    std::vector<SightEdge> seams;
+    for (std::size_t i = 0; i + 1 < uses.size();) {
+        std::size_t j = i + 1;
+        while (j < uses.size() && uses[j].lo == uses[i].lo && uses[j].hi == uses[i].hi) ++j;
+        if (j - i == 2 && !(same(uses[i].uvLo, uses[i + 1].uvLo) && same(uses[i].uvHi, uses[i + 1].uvHi)))
+            seams.push_back({uses[i].lo, uses[i].hi});
+        i = j;
+    }
+    return seams;
+}
+
+double edge_length(const Work& w, const SightEdge& e) { return double(length(w.wpos[e.b] - w.wpos[e.a])); }
+
+ModelUvSeamInSight seam_in_sight(const Work& w, const std::vector<SightEdge>& seams) {
+    const EdgeSight sight = edge_visibility(w, seams);
+    ModelUvSeamInSight out;
+    out.directions = sight.directions;
+    double total = 0;
+    for (std::size_t i = 0; i < seams.size(); ++i) {
+        const double len = edge_length(w, seams[i]);
+        total += len;
+        out.length += len * double(sight.visibility[i]);
+    }
+    if (total > 0) out.share = out.length / total;
+    return out;
+}
+
+// The uvs of the mesh per triangle corner.
+std::vector<Vec2> corner_uvs(const Work& w) {
+    std::vector<Vec2> uv(w.triangle_count() * 3);
+    for (std::size_t t = 0; t < w.triangle_count(); ++t)
+        for (int k = 0; k < 3; ++k) uv[t * 3 + std::size_t(k)] = w.mesh->uvs[w.corner_vertex(t, k)];
+    return uv;
+}
+
 }  // namespace
 }  // namespace fa::uv
 
@@ -98,8 +160,14 @@ namespace fa {
 
 using namespace uv;
 
+void model_uv_measure_sight(const ModelMesh& mesh, ModelUvReport& report) {
+    if (mesh.uvs.size() != mesh.positions.size()) return;
+    const Work w = make_work(mesh, {});
+    report.seamInSight = seam_in_sight(w, seam_edges(w, corner_uvs(w)));
+}
+
 ModelUvReport model_uv_measure(const ModelMesh& mesh, const std::vector<std::string>& partNames,
-                               const std::string& layout, int textureSize) {
+                               const std::string& layout, int textureSize, bool seamInSight) {
     ModelUvReport r;
     r.layout = layout;
     r.textureSize = textureSize;
@@ -111,9 +179,7 @@ ModelUvReport model_uv_measure(const ModelMesh& mesh, const std::vector<std::str
     const double texSize = textureSize > 0 ? double(textureSize) : 1024.0;
     Work w = make_work(mesh, partNames);
     const std::size_t tris = mesh.triangle_count();
-    std::vector<Vec2> cornerUv(tris * 3);
-    for (std::size_t t = 0; t < tris; ++t)
-        for (int k = 0; k < 3; ++k) cornerUv[t * 3 + std::size_t(k)] = mesh.uvs[w.corner_vertex(t, k)];
+    const std::vector<Vec2> cornerUv = corner_uvs(w);
     std::int32_t chartCount = 0;
     const std::vector<std::int32_t> chart = charts_by_uv(w, cornerUv, chartCount);
     r.charts = std::size_t(chartCount);
@@ -183,40 +249,10 @@ ModelUvReport model_uv_measure(const ModelMesh& mesh, const std::vector<std::str
             ++r.flippedTriangles;  // a tie goes to the expected side (negative: counter-clockwise from outside)
     }
 
-    // seams: an inner edge whose two triangles do not agree on the uvs of its two ends
-    struct Use {
-        std::uint32_t lo, hi, tri;
-        Vec2 uvLo, uvHi;
-    };
-    std::vector<Use> uses;
-    uses.reserve(tris * 3);
-    for (std::size_t t = 0; t < tris; ++t)
-        for (int k = 0; k < 3; ++k) {
-            const int n = (k + 1) % 3;
-            std::uint32_t a = w.corner_weld(t, k), b = w.corner_weld(t, n);
-            Vec2 ua = cornerUv[t * 3 + std::size_t(k)], ub = cornerUv[t * 3 + std::size_t(n)];
-            if (a == b) continue;
-            if (a > b) {
-                std::swap(a, b);
-                std::swap(ua, ub);
-            }
-            uses.push_back({a, b, std::uint32_t(t), ua, ub});
-        }
-    std::stable_sort(uses.begin(), uses.end(),
-                     [](const Use& x, const Use& y) { return x.lo != y.lo ? x.lo < y.lo : x.hi < y.hi; });
-    auto same = [](Vec2 a, Vec2 b) {
-        const float tol = 1e-6f * std::max({1.0f, std::fabs(a.x), std::fabs(a.y)});
-        return std::fabs(a.x - b.x) <= tol && std::fabs(a.y - b.y) <= tol;
-    };
-    for (std::size_t i = 0; i + 1 < uses.size();) {
-        std::size_t j = i + 1;
-        while (j < uses.size() && uses[j].lo == uses[i].lo && uses[j].hi == uses[i].hi) ++j;
-        if (j - i == 2 && !(same(uses[i].uvLo, uses[i + 1].uvLo) && same(uses[i].uvHi, uses[i + 1].uvHi))) {
-            ++r.seamEdges;
-            r.seamLength += double(length(w.wpos[uses[i].hi] - w.wpos[uses[i].lo]));
-        }
-        i = j;
-    }
+    const std::vector<SightEdge> seams = seam_edges(w, cornerUv);
+    r.seamEdges = seams.size();
+    for (const SightEdge& e : seams) r.seamLength += edge_length(w, e);
+    if (seamInSight) r.seamInSight = seam_in_sight(w, seams);
 
     if (layout == "atlas") {
         const int R = std::clamp(textureSize > 0 ? textureSize : 1024, 16, 1024);

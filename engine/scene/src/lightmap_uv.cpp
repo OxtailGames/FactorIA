@@ -66,7 +66,9 @@ Result<LightmapUvResult> generate_lightmap_uv(const std::vector<Vec3>& positions
     // A density a little above the one that fills the square: the packer lowers it until the charts fit, so they use the whole texture.
     const double side = std::sqrt(std::max(area, 1e-12));
     s.texelsPerUnit = float(std::min(1e6, 1.6 * double(kLightmapUvReferenceSize) / side));
-    auto r = model_uv_apply(m, {}, s);
+    ModelUvOptions o;
+    o.seamInSight = false;  // nobody reads this report's, and this runs on the render thread
+    auto r = model_uv_apply(m, {}, s, o);
     if (!r)
         return make_error("the lightmap UVs could not be made: " + r.error().message,
                           r.error().hint.empty() ? "Check the mesh for zero-area triangles and non-finite positions."
