@@ -13,9 +13,6 @@ namespace fa {
 
 namespace {
 
-// Above this a phone cannot decode and upload a cache within a frame at 60 fps.
-constexpr std::uint64_t kMobileVertices = 100000;
-
 std::string pointer_key(std::string key) {
     for (std::size_t i = 0; i < key.size(); ++i) {
         if (key[i] == '~')
@@ -119,11 +116,9 @@ std::vector<WorldProblem> geometry_cache_problems(const GeometryCache& c) {
     const GeoCacheInfo& info = (*opened)->info();
 
     std::vector<std::string> tracks, slots;
-    std::uint64_t vertices = 0;
     for (const GeoCacheTrackInfo& t : info.tracks) {
         tracks.push_back(t.name);
         if (!c.track.empty() && t.name != c.track) continue;
-        vertices += t.maxVertices;
         for (const std::string& slot : t.materials)
             if (std::find(slots.begin(), slots.end(), slot) == slots.end()) slots.push_back(slot);
     }
@@ -144,13 +139,6 @@ std::vector<WorldProblem> geometry_cache_problems(const GeometryCache& c) {
              std::format("startTime ({}) is at or after the end of the cache ({} s): only the last frame shows.",
                          c.startTime, static_cast<float>(info.duration())),
              "Lower startTime."});
-    if (vertices > kMobileVertices)
-        out.push_back(
-            {false, "/cache",
-             std::format("'{}' has up to {} vertices per frame, which is too much for a phone: every frame of "
-                         "it is decoded and uploaded while it plays.",
-                         c.cache, vertices),
-             "For Android or iOS, export a lighter mesh (under 100000 vertices) or draw one `track`."});
     return out;
 }
 

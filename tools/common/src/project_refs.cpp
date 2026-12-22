@@ -12,6 +12,22 @@ void for_each_component_asset(const std::string& typeName, const Json& fields, c
         if (it == fields.end()) continue;
         visit(pointer + "/" + f.name, f, *it);
     }
+    // A material per slot of the cache: {"<slot>": "<file>.material.json"}.
+    if (typeName != "GeometryCache") return;
+    const auto map = fields.find("materials");
+    const FieldInfo* material = t->field("material");
+    if (map == fields.end() || !map->is_object() || !material) return;
+    for (const auto& [slot, value] : map->items()) {
+        std::string key;  // escaped as a JSON pointer does
+        for (const char ch : slot)
+            if (ch == '~')
+                key += "~0";
+            else if (ch == '/')
+                key += "~1";
+            else
+                key += ch;
+        visit(pointer + "/materials/" + key, *material, value);
+    }
 }
 
 std::string entity_prefab_path(const Json& entity) {
