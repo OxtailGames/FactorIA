@@ -404,6 +404,8 @@ std::vector<BrowserAction> browser_actions(std::string_view path) {
     if (ext == ".mpg" || ext == ".mpeg") return {BrowserAction::SheetFromVideo};
     if (ext == ".png") return {BrowserAction::FixSheet, BrowserAction::TraceToVector};
     if (ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".tga") return {BrowserAction::TraceToVector};
+    if (ext == ".glb" || ext == ".gltf" || ends_with(to_lower(path), ".model.json"))
+        return {BrowserAction::Retopologise};
     return {};
 }
 
@@ -412,6 +414,7 @@ const char* browser_action_label(BrowserAction a) {
         case BrowserAction::SheetFromVideo: return "Make sprite sheet...";
         case BrowserAction::FixSheet: return "Fix sheet...";
         case BrowserAction::TraceToVector: return "Trace to vector...";
+        case BrowserAction::Retopologise: return "Retopologise...";
     }
     return "";
 }
@@ -420,6 +423,7 @@ const char* browser_action_command(BrowserAction a) {
         case BrowserAction::SheetFromVideo: return "image.sheet_from_video";
         case BrowserAction::FixSheet: return "image.sheet_fix";
         case BrowserAction::TraceToVector: return "vector.trace";
+        case BrowserAction::Retopologise: return "model.retopo";
     }
     return "";
 }
@@ -428,6 +432,7 @@ const char* browser_action_track(BrowserAction a) {
         case BrowserAction::SheetFromVideo: return "sheet-from-video";
         case BrowserAction::FixSheet: return "fix-sheet";
         case BrowserAction::TraceToVector: return "trace";
+        case BrowserAction::Retopologise: return "retopo";
     }
     return "";
 }
@@ -473,6 +478,30 @@ Json trace_args(std::string_view path, const TraceForm& f, bool dryRun) {
     a["preview"] = false;  // the popup shows numbers; the vector panel shows the picture
     if (dryRun) a["dryRun"] = true;
     return a;
+}
+
+Json retopo_args(std::string_view path, const RetopoForm& f) {
+    Json a = Json::object({{"path", std::string(path)}});
+    a["faces"] = std::clamp(f.faces, 4, 200000);
+    if (f.symmetry == "x" || f.symmetry == "y" || f.symmetry == "z") a["symmetry"] = f.symmetry;
+    a["keepHard"] = std::clamp(std::round(f.keepHard), 0.0, 180.0);
+    if (f.bake)
+        a["bake"] = Json::object({{"size", std::clamp(f.size, 16, 4096)}});
+    else
+        a["bake"] = false;
+    if (f.uv == "unwrap") a["uv"] = "unwrap";
+    const std::string out = trim_text(f.out);
+    if (!out.empty()) a["out"] = out;
+    if (f.overwrite) a["overwrite"] = true;
+    return a;
+}
+
+std::string retopo_problem(std::string_view, const RetopoForm& f) {
+    const std::string out = trim_text(f.out);
+    if (!out.empty() && !(starts_with(out, "assets/") && ends_with(to_lower(out), ".model.json")))
+        return "/out: '" + out +
+               "' is not a .model.json file under assets/. Example: assets/models/hero_low.model.json.";
+    return {};
 }
 
 std::string video_sheet_problem(std::string_view, const VideoSheetForm& f) {
@@ -597,6 +626,35 @@ std::vector<std::string> browser_action_preview(BrowserAction a, const Json& r, 
             }
             if (!offsets.empty()) lines.push_back("Frame offsets (frame: dx,dy): " + offsets + ".");
         }
+    } else if (a == BrowserAction::Retopologise) {
+        // model.retopo has no dry run: these are the lines of its result, kept on screen after the run
+        if (json_string(r, "summary", text)) lines.push_back(text);
+        if (json_string(r, "path", text)) lines.push_back("Wrote " + text + ".");
+        if (const auto rep = r.find("report"); rep != r.end() && rep->is_object()) {
+            double mean = 0, largest = 0;
+            if (json_double(*rep, "meanDistance", mean) && json_double(*rep, "maxDistance", largest))
+                lines.push_back("Distance to the original: " + num_text(mean, 4) + " on average, " +
+                                num_text(largest, 4) + " at most.");
+            if (const auto uv = rep->find("uv"); uv != rep->end() && uv->is_object()) {
+                long long charts = 0;
+                json_int(*uv, "charts", charts);
+                std::string line = "UVs: " + std::to_string(charts) + (charts == 1 ? " chart" : " charts");
+                double share = 0;
+                if (const auto s = uv->find("seamInSight");
+                    s != uv->end() && s->is_object() && json_double(*s, "share", share))
+                    line += ", " + num_text(share * 100.0, 0) + "% of the seam length in sight";
+                lines.push_back(line + ".");
+            }
+        }
+        if (const auto m = r.find("maps"); m != r.end() && m->is_object()) {
+            std::string list;
+            for (auto it = m->begin(); it != m->end(); ++it) list += (list.empty() ? "" : ", ") + it.key();
+            lines.push_back("Maps baked: " + list + ".");
+        }
+        if (const auto rep = r.find("report"); rep != r.end() && rep->is_object())
+            if (const auto wr = rep->find("warnings"); wr != rep->end() && wr->is_array())
+                for (const Json& x : *wr)
+                    if (x.is_string()) lines.push_back("Warning: " + x.get<std::string>());
     } else {
         if (json_int(r, "width", w) && json_int(r, "height", h))
             lines.push_back("Picture " + std::to_string(w) + " x " + std::to_string(h) + " px.");
@@ -654,6 +712,14 @@ std::string browser_action_done(BrowserAction a, const Json& r, std::string& fil
                 json_int(r, "paths", paths);
                 json_int(r, "nodes", nodes);
                 return "Wrote " + file + " (" + std::to_string(paths) + " paths, " + std::to_string(nodes) + " nodes).";
+            }
+            return "Nothing was written.";
+        }
+        case BrowserAction::Retopologise: {
+            if (json_string(r, "path", file)) {
+                std::string summary;
+                json_string(r, "summary", summary);
+                return "Wrote " + file + (summary.empty() ? std::string(".") : ". " + summary);
             }
             return "Nothing was written.";
         }

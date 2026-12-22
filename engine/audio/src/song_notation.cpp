@@ -39,6 +39,7 @@ struct Parser {
     std::vector<Token> toks;
     std::vector<int> match;  // for a "{": index of its "}"
     bool failed = false;
+    std::size_t* textLeft = nullptr;  // characters the groups may still write out
 
     // sticky state
     std::int64_t tick = 0;
@@ -116,9 +117,14 @@ struct Parser {
         match.assign(toks.size(), -1);
         std::vector<int> stack;
         for (std::size_t i = 0; i < toks.size(); ++i) {
-            if (toks[i].text == "{")
+            if (toks[i].text == "{") {
+                if (stack.size() >= kSongMaxGroupDepth) {
+                    at(toks[i], 0, std::format("more than {} groups inside each other", kSongMaxGroupDepth),
+                       "Write the inner repeats out, or make them patterns of their own and arrange those.");
+                    return false;
+                }
                 stack.push_back(int(i));
-            else if (toks[i].text[0] == '}') {
+            } else if (toks[i].text[0] == '}') {
                 if (stack.empty()) {
                     at(toks[i], 0, "`}` closes a group that was never opened",
                        "A repeated group is `{ C4 E4 }x2`; add the `{` or remove the `}`.");
@@ -407,6 +413,16 @@ struct Parser {
     void run(std::size_t begin, std::size_t end) {
         for (std::size_t i = begin; i < end && !failed; ++i) {
             const Token& t = toks[i];
+            // Repeats multiply: without this a few bytes of nested groups write out billions of notes.
+            if (t.text.size() >= *textLeft) {
+                at(t, 0,
+                   std::format("the note text of the song writes out more than {} characters, repeats included",
+                               kSongMaxNoteText),
+                   "Lower the counts of the `{ }` groups; to repeat longer passages, arrange patterns in the sections "
+                   "(\"a*4\").");
+                return;
+            }
+            *textLeft -= t.text.size() + 1;
             if (t.text == "{") {
                 const std::size_t close = std::size_t(match[i]);
                 const Token& ct = toks[close];
@@ -420,7 +436,7 @@ struct Parser {
                        "Write `{ C4 E4 }x2` to play the group twice (1 to 256).");
                     return;
                 }
-                for (int r = 0; r < count && !failed; ++r) run(i + 1, close);
+                for (int r = 0; r < count && !failed && close > i + 1; ++r) run(i + 1, close);
                 i = close;
                 continue;
             }
@@ -440,8 +456,10 @@ struct Parser {
 }  // namespace
 
 bool song_parse_note_text(std::string_view text, const std::string& pointer, const SongMeter& meter, int declaredBars,
-                          SongPattern& out, std::vector<SongIssue>& issues) {
+                          SongPattern& out, std::vector<SongIssue>& issues, std::size_t* textLeft) {
+    std::size_t ownAllowance = kSongMaxNoteText;
     Parser p;
+    p.textLeft = textLeft ? textLeft : &ownAllowance;
     p.pointer = pointer;
     p.meter = meter;
     p.out = &out;

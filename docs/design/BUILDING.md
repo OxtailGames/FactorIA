@@ -98,8 +98,8 @@ the same components with your package manager.
 ## What the agents cost
 
 The engine is developed with Claude Code: a main session (the orchestrator) that hands packages to subagents (workers
-and reviewers; CLAUDE.md, "Agent work"). `scripts/agent-usage.py` adds up what each of them really used, from the
-transcripts Claude Code keeps on this machine (`~/.claude/projects/`); nothing is sent anywhere.
+and reviewers; `.claude/skills/agent-work/SKILL.md`). `scripts/agent-usage.py` adds up what each of them really used,
+from the transcripts Claude Code keeps on this machine (`~/.claude/projects/`); nothing is sent anywhere.
 
 ```bash
 python3 scripts/agent-usage.py                 # the 5 sessions of this checkout that changed last
@@ -118,7 +118,8 @@ for all its subagents and for each kind and model of subagent:
   files again. `rewrites`: calls that wrote most of their context to the cache again (after a summary, or after a pause
   longer than the cache keeps it).
 
-What three milestones (M70, M90, M91) showed, and what the rules in CLAUDE.md and `.claude/agents/` come from:
+What three milestones (M70, M90, M91) showed, and what the rules in `.claude/skills/agent-work/` and `.claude/agents/`
+come from:
 
 - The subagents are about four fifths of a milestone: the workers two thirds to three quarters, the reviewers an
   eighth. The orchestrator is the rest, in tokens of the biggest model.
@@ -152,6 +153,11 @@ it:
 - Seven POLISH packages were 13%: each starts from zero and reads the code again. A milestone has at most two, and
   reviewers keep only POLISH items with a real effect (wrong docs or messages, untested behaviour, other platforms).
 - 93% of the workers' calls still carried one tool call, and 320 calls (4%) only asked whether a build had finished.
+
+CLAUDE.md is part of the context of every worker, reviewer and researcher, so it holds only what each of them needs.
+What only the main session does is in two skills, which Claude Code loads when they are needed:
+`.claude/skills/agent-work/` (running subagents) and `.claude/skills/finish-milestone/` (from the version bump to the
+tag). Add a rule for the main session there, not to CLAUDE.md.
 
 ## Troubleshooting
 

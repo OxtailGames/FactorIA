@@ -263,6 +263,10 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         with(toggle("Terrain tool", showTerrainTool_), "menu:terraintool",
              "Sculpt, paint and cut holes in the selected Terrain with a brush in the viewport; one stroke is one "
              "undo step and Save writes the terrain files"));
+    view.push_back(
+        with(toggle("Model paint", showScenePaint_), "menu:modelpaint",
+             "Paint on the selected model in the viewport: a MeshRenderer whose .glb was baked from a model document. "
+             "The brush, the layers and the undo steps are the ones of the Model panel's Paint"));
     view.push_back(with(
         toggle("Foliage tool", showFoliageTool_), "menu:foliagetool",
         "Paint or erase the instances of the selected Foliage with a brush on its terrain; one stroke is one undo step "

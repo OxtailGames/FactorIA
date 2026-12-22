@@ -398,14 +398,13 @@ void Editor::at_section_D3(AtScript& at) {
     });
     // ---- a project switch waits for an answer while the buffer has edits
     step(2, [this] { pendingOpen_ = projectDir_; });
-    wait_until([this] { return at_visible("dlg:project:cancel"); });
+    wait_until([this] { return at_visible("switch:cancel"); });
     step(3, [this] {
         at_check(!pendingOpen_.empty() && dialogue_.model.is_open() && dialogue_.model.dirty(),
                  "a project switch with dialogue edits waits for an answer and keeps the buffer");
-        at_check(at_visible("dlg:project:save") && at_visible("dlg:project:discard"),
-                 "...offering Save, Discard and Cancel");
+        at_check(at_visible("switch:save") && at_visible("switch:discard"), "...offering Save, Discard and Cancel");
     });
-    click_widget("dlg:project:cancel");
+    click_widget("switch:cancel");
     wait_until([this] { return pendingOpen_.empty(); });
     step(3, [this] {
         at_check(dialogue_.model.is_open() && dialogue_.model.dirty(), "Cancel drops the switch and keeps the edits");

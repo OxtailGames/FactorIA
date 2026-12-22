@@ -94,6 +94,7 @@ struct FillStyle {
     float cr = 0.5f, cg = 0.5f, cb = 0.5f;
     bool checker = false;
     int cell = 8;
+    const ModelViewAtlas* atlas = nullptr;  // Shaded: the surface's picture; (cr, cg, cb) is what shows under it
 };
 
 struct ShadedVertex {
@@ -101,7 +102,32 @@ struct ShadedVertex {
     V3d n;   // view space
     V3d wn;  // world space (the Normals mode)
     float cr = 1, cg = 1, cb = 1;
+    double uq = 0, vq = 0,
+           q = 1;  // the uvs times q, which interpolates linearly on the screen (1 / depth in perspective)
 };
+
+// The atlas's picture at (u, v) over `under`: bilinear and premultiplied, so the colour of transparent texels does not leak.
+void sample_atlas(const ModelViewAtlas& atlas, double u, double v, const float under[3], double out[3]) {
+    const Image& img = *atlas.picture;
+    const double x = u * img.width - 0.5, y = v * img.height - 0.5;
+    const double fx = std::floor(x), fy = std::floor(y);
+    const double tx = x - fx, ty = y - fy;
+    // (clamped before the conversion: uvs far outside 0..1, or not a number, stay in range)
+    const auto inside = [](double i, int size) { return i > 0 ? (i < double(size - 1) ? int(i) : size - 1) : 0; };
+    const int xs[2] = {inside(fx, img.width), inside(fx + 1, img.width)};
+    const int ys[2] = {inside(fy, img.height), inside(fy + 1, img.height)};
+    double sum[3] = {0, 0, 0}, alpha = 0;
+    for (int j = 0; j < 2; ++j)
+        for (int i = 0; i < 2; ++i) {
+            const std::uint8_t* t = &img.rgba[(std::size_t(ys[j]) * std::size_t(img.width) + std::size_t(xs[i])) * 4];
+            const double a = t[3] / 255.0 * (i ? tx : 1 - tx) * (j ? ty : 1 - ty);
+            sum[0] += t[0] / 255.0 * a;
+            sum[1] += (atlas.grey ? t[0] : t[1]) / 255.0 * a;
+            sum[2] += (atlas.grey ? t[0] : t[2]) / 255.0 * a;
+            alpha += a;
+        }
+    for (int c = 0; c < 3; ++c) out[c] = sum[c] + under[c] * (1 - alpha);
+}
 
 void fill_triangle(Buffers& bf, const ShadedVertex& v0, const ShadedVertex& v1, const ShadedVertex& v2, bool shaded,
                    const FillStyle& style) {
@@ -166,6 +192,26 @@ void fill_triangle(Buffers& bf, const ShadedVertex& v0, const ShadedVertex& v1, 
             if (!front) n = {-n.x, -n.y, -n.z};
             const double diffuse = std::max(0.0, dot3(n, toLight));
             const double light = 0.28 + 0.12 * n.y + 0.72 * diffuse;
+            if (style.atlas) {  // encoded values: a surface colour takes the root of the light, a value only its shape
+                const double q = w0 * v0.q + w1 * v1.q + w2 * v2.q;
+                const double u = (w0 * v0.uq + w1 * v1.uq + w2 * v2.uq) / q,
+                             v = (w0 * v0.vq + w1 * v1.vq + w2 * v2.vq) / q;
+                const float under[3] = {style.cr, style.cg, style.cb};
+                double c[3];
+                sample_atlas(*style.atlas, u, v, under, c);
+                const double root = std::sqrt(std::clamp(light, 0.0, 1.0));
+                const double scale = style.atlas->lit ? root : 0.75 + 0.25 * root;
+                for (double& channel : c) channel *= scale;
+                if (!front) {
+                    c[0] = c[0] * 0.2 + 0.85 * 0.8 * root;
+                    c[1] = c[1] * 0.2 + 0.03 * 0.8 * root;
+                    c[2] = c[2] * 0.2 + 0.03 * 0.8 * root;
+                }
+                bf.r[at] = float(std::clamp(c[0], 0.0, 1.0));
+                bf.g[at] = float(std::clamp(c[1], 0.0, 1.0));
+                bf.b[at] = float(std::clamp(c[2], 0.0, 1.0));
+                continue;
+            }
             double cr = w0 * v0.cr + w1 * v1.cr + w2 * v2.cr, cg = w0 * v0.cg + w1 * v1.cg + w2 * v2.cg,
                    cb = w0 * v0.cb + w1 * v1.cb + w2 * v2.cb;
             if (!front) {  // the inside of a surface: a dark red tint
@@ -399,7 +445,15 @@ Image render_model_view(const std::vector<ModelViewItem>& items, const ModelView
                 if (!wnrm.empty()) wnrm[i] = norm3(wn);
             }
         }
-        for (const MeshSubmesh& sm : m.submeshes) {
+        const ModelViewAtlas* atlas =
+            item.atlas && item.atlas->picture && hasUv && o.mode == ModelViewMode::Shaded &&
+                    item.atlas->picture->width > 0 && item.atlas->picture->height > 0 &&
+                    item.atlas->picture->rgba.size() ==
+                        std::size_t(item.atlas->picture->width) * std::size_t(item.atlas->picture->height) * 4
+                ? item.atlas
+                : nullptr;
+        for (std::size_t s = 0; s < m.submeshes.size(); ++s) {
+            const MeshSubmesh& sm = m.submeshes[s];
             Color base = item.flat ? item.flatColor : sm.material.color;
             if (accent_part(sm, item))
                 base = Color{base.r * 0.35f + 1.0f * 0.65f, base.g * 0.35f + 0.55f * 0.65f,
@@ -444,9 +498,24 @@ Image render_model_view(const std::vector<ModelViewItem>& items, const ModelView
                         style.cb = c.b;
                     }
                 }
+                if (atlas) {
+                    style.atlas = atlas;
+                    const Color under = s < atlas->under.size() ? atlas->under[s]
+                                                                : Color{std::sqrt(std::clamp(base.r, 0.0f, 1.0f)),
+                                                                        std::sqrt(std::clamp(base.g, 0.0f, 1.0f)),
+                                                                        std::sqrt(std::clamp(base.b, 0.0f, 1.0f)), 1};
+                    style.cr = under.r;
+                    style.cg = under.g;
+                    style.cb = under.b;
+                }
                 ShadedVertex tri[3];
                 for (int c = 0; c < 3; ++c) {
                     tri[c].p = proj[id[c]];
+                    if (atlas) {
+                        tri[c].q = o.orthographic ? 1.0 : proj[id[c]].key;
+                        tri[c].uq = double(m.uvs[id[c] * 2]) * tri[c].q;
+                        tri[c].vq = double(m.uvs[id[c] * 2 + 1]) * tri[c].q;
+                    }
                     tri[c].cr = base.r;
                     tri[c].cg = base.g;
                     tri[c].cb = base.b;

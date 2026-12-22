@@ -323,6 +323,8 @@ const std::vector<DocManifestEntry>& manifest() {
         {"images-effects-commands", "Layered images: adjustments, effects, baking and the commands.", aud({kGameAi})},
         {"images-pixel-art", "Layered images: pixel art drawing and palettes.", aud({kGameAi})},
         {"images-frames-tiles", "Layered images: animation frames, tags and tiles.", aud({kGameAi})},
+        {"images-to-material", "Layered images: a tileable material from one picture, and what it cannot know.",
+         aud({kGameAi})},
         {"legal", "Privacy policy and EULA templates for a game you ship.", aud({kUser, kGameAi})},
         {"localization", "Translate a game: string tables, languages, plurals and fonts.", aud({kGameAi})},
         {"make-by-hand", "Tutorial: make a small game by editing the files yourself, no AI.", aud({kUser})},

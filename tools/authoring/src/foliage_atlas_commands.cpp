@@ -65,10 +65,13 @@ bool is_gltf_path(const std::string& p) {
 
 // What makes two materials one batch: the renderer sorts by the base picture and the state of the material.
 std::string batch_key(const MeshMaterial& m, const std::string& texture) {
-    return std::format("{}|{},{},{},{}|{},{}|{}|{}|{}", texture, m.color.r, m.color.g, m.color.b, m.color.a,
-                       m.metallic.value_or(-1), m.roughness.value_or(-1),
-                       int(m.doubleSided) * 4 + int(m.blend) * 2 + int(m.clip), m.alphaCutoff,
-                       m.emissive.r + m.emissive.g * 7 + m.emissive.b * 13);
+    std::string key = std::format("{}|{},{},{},{}|{},{}|{}|{}|{}", texture, m.color.r, m.color.g, m.color.b, m.color.a,
+                                  m.metallic.value_or(-1), m.roughness.value_or(-1),
+                                  int(m.doubleSided) * 4 + int(m.blend) * 2 + int(m.clip), m.alphaCutoff,
+                                  m.emissive.r + m.emissive.g * 7 + m.emissive.b * 13);
+    for (MeshMap map : kMeshMaps)
+        if (map != MeshMap::BaseColor) key += "|" + mesh_map_path(m, map);
+    return key;
 }
 
 // One material of one mesh file.
@@ -178,6 +181,10 @@ std::string document_refuses(const DocInfo& d, const std::string& name, const st
     if (m.contains("mapping") && m["mapping"].get<std::string>() != "uv")
         return "material '" + name + "' is mapped triplanar, so its uvs are not used";
     if (m.contains("textureRect")) return "material '" + name + "' already uses part of a picture (textureRect)";
+    for (MeshMap map : kMeshMaps)
+        if (map != MeshMap::BaseColor && m.contains(mesh_map_key(map)))
+            return "material '" + name + "' has a `" + mesh_map_key(map) +
+                   "`, which follows the same uvs and would not move into the atlas with the base colour";
     return {};
 }
 

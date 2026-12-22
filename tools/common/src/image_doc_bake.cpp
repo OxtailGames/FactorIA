@@ -202,12 +202,15 @@ Result<ImageBakeResult> bake_image_document(const std::string& projectDir, const
             return make_error("Cannot write '" + result.output + "': " + err, "Check that the folder is writable.");
         result.written = true;
 
-        std::string license = "CC0-1.0";
+        // A record that says where the picture came from (`source`) and names no license or author keeps none: the bake
+        // claims nothing that nobody said.
+        const bool sourced = previousProv.is_object() && previousProv.contains("source");
+        std::string license = sourced ? "" : "CC0-1.0";
         if (previousProv.is_object() && previousProv.contains("license") && previousProv["license"].is_string())
             license = previousProv["license"].get<std::string>();
         else if (!licenses.empty())
             license = join(std::vector<std::string>(licenses.begin(), licenses.end()), "; ");
-        std::string author = "factoria";
+        std::string author = sourced ? "" : "factoria";
         if (previousProv.is_object() && previousProv.contains("author") && previousProv["author"].is_string())
             author = previousProv["author"].get<std::string>();
         std::string notes =
@@ -231,6 +234,8 @@ Result<ImageBakeResult> bake_image_document(const std::string& projectDir, const
                                   {"source", rel},
                                   {"notes", notes},
                                   {"date", assets::today()}});
+        if (license.empty()) prov.erase("license");
+        if (author.empty()) prov.erase("author");
         prov["recipe"] = recipe;
         // a picture imported from another program's file keeps saying so (the recipe says what bakes it now)
         if (previousProv.is_object() && previousProv.value("origin", std::string()) == "imported") {

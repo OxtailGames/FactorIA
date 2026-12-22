@@ -255,6 +255,47 @@ TEST_CASE("song notation: errors name the token's line and column") {
     CHECK_FALSE(issues.empty());
 }
 
+TEST_CASE("song notation: repeat groups cannot write out without end") {
+    // Four groups of 256 inside each other are 4 billion notes in a few bytes.
+    std::vector<SongIssue> issues;
+    notes_of("{ { { { C4 }x256 }x256 }x256 }x256", &issues);
+    REQUIRE(issues.size() == 1);
+    CHECK(issues[0].message.find("writes out more than 2000000 characters") != std::string::npos);
+    CHECK(issues[0].line == 1);
+    CHECK_FALSE(issues[0].hint.empty());
+
+    std::string deep, close;
+    for (int i = 0; i < 2000; ++i) deep += "{ ", close += " }x1";
+    issues.clear();
+    notes_of(deep + "C4" + close, &issues);  // one stack frame per group
+    REQUIRE(issues.size() == 1);
+    CHECK(issues[0].message == "more than 16 groups inside each other");
+    CHECK(issues[0].column == 33);
+
+    issues.clear();
+    const SongPattern sixteen = notes_of(deep.substr(0, 32) + "C4" + close.substr(0, 64), &issues, 1);
+    CHECK(issues.empty());
+    CHECK(sixteen.events.size() == 1);
+
+    // Empty groups write nothing out.
+    issues.clear();
+    const SongPattern empty = notes_of("{ { }x256 }x256 r:1", &issues);
+    CHECK(issues.empty());
+    CHECK(empty.bars == 1);
+
+    // The allowance is the song's: patterns that each fit share it.
+    std::size_t left = kSongMaxNoteText;
+    issues.clear();
+    SongPattern p;
+    int parsed = 0;
+    while (parsed < 10000 && song_parse_note_text("{ { r:64 }x256 }x4", "/p", SongMeter{}, 0, p, issues, &left))
+        ++parsed;
+    CHECK(parsed > 100);
+    CHECK(parsed < 1000);
+    REQUIRE_FALSE(issues.empty());
+    CHECK(issues.back().message.find("writes out more than") != std::string::npos);
+}
+
 TEST_CASE("song notation: drum grids") {
     SongPattern p;
     std::vector<SongIssue> issues;
@@ -946,4 +987,21 @@ TEST_CASE("song write: a velocity with an accent is written as the base velocity
     const SongPattern p = parse_pattern(*text);
     CHECK(p.events[0].velocity == 112);
     CHECK(p.events[0].accent);
+}
+
+TEST_CASE("song: a track with a name of many kilobytes is refused without reading its notes") {
+    // Every event would keep a copy of the name in its JSON pointer: 65536 of them here.
+    Json j = Json::parse(R"({"format":"factoria.song/1","tempo":120,"tracks":{}})");
+    j["tracks"][std::string(200'000, 'n')] =
+        Json::object({{"instrument", "pluck"}, {"patterns", Json::object({{"a", "{ { C4 }x256 }x256 } }"}})}});
+    std::vector<SongIssue> issues;
+    auto r = parse_song(j, "x.song.json", &issues);
+    CHECK_FALSE(bool(r));
+    int named = 0, notes = 0;
+    for (const SongIssue& i : issues) {
+        if (i.message.find("must be 1 to 32") != std::string::npos) ++named;
+        if (i.pointer.find("/patterns") != std::string::npos) ++notes;
+    }
+    CHECK(named == 1);
+    CHECK(notes == 0);  // the pattern has an unmatched brace, which reading it would report
 }

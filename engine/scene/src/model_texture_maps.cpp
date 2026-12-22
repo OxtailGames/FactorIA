@@ -1,5 +1,6 @@
 // Texturing, the measuring half: the mesh as triangles, the uv atlas rasterised into texels, a BVH, and the baked maps (ambient occlusion,
 // thickness, curvature). CPU only, serial, deterministic.
+#include <format>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -43,6 +44,7 @@ Geo make_geo(const MeshData& mesh) {
         for (std::size_t k = sm.start; k + 3 <= end; k += 3) {
             g.tri.push_back({mesh.indices[k], mesh.indices[k + 1], mesh.indices[k + 2]});
             g.sub.push_back(std::uint32_t(s));
+            g.src.push_back(std::uint32_t(k / 3));
         }
     }
     g.faceN.resize(g.tri.size());
@@ -206,21 +208,7 @@ std::vector<float> compute_ao(const Geo& g, const Bvh& bvh, const Texels& t, int
             continue;
         }
         const Vec3 o = texel_point(g, t, i) + fn * eps;
-        const Basis bs = basis_of(fn);
-        const float rot = hash01(i);
-        float occ = 0;
-        for (int s = 0; s < samples; ++s) {
-            const float u1 = (float(s) + 0.5f) / float(samples);
-            float phi = radical2(std::uint32_t(s)) + rot;
-            phi -= std::floor(phi);
-            float sn, cs;
-            det::sin_cos(phi * kTau, sn, cs);
-            const float r = std::sqrt(u1);
-            const Vec3 dir = bs.to_world({r * cs, r * sn, std::sqrt(1 - u1)});
-            const float hit = bvh.nearest(o, dir, distance, ti);
-            if (hit >= 0) occ += 1 - hit / distance;
-        }
-        out[i] = 1 - occ / float(samples);
+        out[i] = model_point_occlusion(bvh.tree(), o, fn, ti, i, samples, distance);
     }
     return out;
 }
@@ -259,24 +247,29 @@ std::vector<float> compute_thickness(const Geo& g, const Bvh& bvh, const Texels&
 
 // ---- edges and curvature -----------------------------------------------------------------------------------------------------
 
-void EdgeIndex::build(const Geo& g, float edgeAngleDeg, float maxWidth) {
-    segs_.clear();
-    vertexH_.assign(g.pos.size(), 0.0f);
-    // weld by position
+std::vector<std::uint32_t> weld_vertices(const Geo& g, std::vector<Vec3>& places) {
     const float q = std::max(g.diag * 1e-5f, 1e-7f);
     std::map<std::array<std::int64_t, 3>, std::uint32_t> ids;
     std::vector<std::uint32_t> weld(g.pos.size());
-    std::vector<Vec3> wpos;
+    places.clear();
     for (std::size_t v = 0; v < g.pos.size(); ++v) {
         const std::array<std::int64_t, 3> key = {std::llround(g.pos[v].x / q), std::llround(g.pos[v].y / q),
                                                  std::llround(g.pos[v].z / q)};
         auto it = ids.find(key);
         if (it == ids.end()) {
-            it = ids.emplace(key, std::uint32_t(wpos.size())).first;
-            wpos.push_back(g.pos[v]);
+            it = ids.emplace(key, std::uint32_t(places.size())).first;
+            places.push_back(g.pos[v]);
         }
         weld[v] = it->second;
     }
+    return weld;
+}
+
+void EdgeIndex::build(const Geo& g, float edgeAngleDeg, float maxWidth) {
+    segs_.clear();
+    vertexH_.assign(g.pos.size(), 0.0f);
+    std::vector<Vec3> wpos;
+    const std::vector<std::uint32_t> weld = weld_vertices(g, wpos);
     struct E {
         std::uint32_t a, b, tri;
         int opposite;  // corner index (0..2) of the vertex that is not on the edge
@@ -399,3 +392,77 @@ float value_noise(Vec3 p, int seed) {
 }
 
 }  // namespace fa::mt
+
+namespace fa {
+
+float model_point_occlusion(const TriBvh& tree, Vec3 origin, Vec3 normal, std::int32_t skip, std::uint64_t seed,
+                            int samples, float distance) {
+    if (samples <= 0 || !(distance > 0)) return 1;
+    const mt::Basis bs = mt::basis_of(normal);
+    const float rot = mt::hash01(seed);
+    float occ = 0;
+    for (int s = 0; s < samples; ++s) {
+        const float u1 = (float(s) + 0.5f) / float(samples);
+        float phi = mt::radical2(std::uint32_t(s)) + rot;
+        phi -= std::floor(phi);
+        float sn, cs;
+        det::sin_cos(phi * kTau, sn, cs);
+        const float r = std::sqrt(u1);
+        const Vec3 dir = bs.to_world({r * cs, r * sn, std::sqrt(1 - u1)});
+        const float hit = tree.nearest(origin, dir, distance, skip);
+        if (hit >= 0) occ += 1 - hit / distance;
+    }
+    return 1 - occ / float(samples);
+}
+
+Result<ModelTexelMap> model_texel_map(const MeshData& mesh, int size, int bleed) {
+    if (!mesh.hasUvs) return make_error("the model has no uvs", "Add a `uv` section with layout \"atlas\" (model.uv).");
+    if (size < kModelTextureMinSize || size > kModelTextureMaxSize)
+        return make_error(
+            std::format("the map size {} is outside {} to {}", size, kModelTextureMinSize, kModelTextureMaxSize),
+            "Use a power of two such as 1024.");
+    if (bleed < 0 || bleed > kModelTextureMaxBleed)
+        return make_error(std::format("the bleed {} is outside 0 to {}", bleed, kModelTextureMaxBleed),
+                          "4 texels is enough for mipmapped drawing at usual sizes.");
+    const mt::Geo g = mt::make_geo(mesh);
+    mt::Texels tx = mt::rasterize(g, size, bleed);
+    if (tx.covered == 0)
+        return make_error("no triangle covers a texel of the atlas: the uvs are empty or outside 0..1",
+                          "Check the `uv` section (model.uv check:true measures it).");
+    ModelTexelMap out;
+    out.size = size;
+    out.covered = tx.covered;
+    out.overlapped = tx.overlapped;
+    out.positions.resize(mesh.indices.size() / 3);
+    out.normals.resize(mesh.indices.size() / 3);
+    for (std::size_t t = 0; t < g.tri.size(); ++t)
+        for (int k = 0; k < 3; ++k) {
+            out.positions[g.src[t]][std::size_t(k)] = g.corner(t, k);
+            out.normals[g.src[t]][std::size_t(k)] = g.nrm[g.tri[t][std::size_t(k)]];
+        }
+    for (std::int32_t& t : tx.tri)
+        if (t >= 0) t = std::int32_t(g.src[std::size_t(t)]);
+    out.triangle = std::move(tx.tri);
+    out.b1 = std::move(tx.b1);
+    out.b2 = std::move(tx.b2);
+    out.bled = std::move(tx.bled);
+    return out;
+}
+
+Vec3 ModelTexelMap::point(std::size_t i) const {
+    const auto& p = positions[std::size_t(triangle[i])];
+    return p[0] + (p[1] - p[0]) * b1[i] + (p[2] - p[0]) * b2[i];
+}
+
+Vec3 ModelTexelMap::normal(std::size_t i) const {
+    const auto& v = normals[std::size_t(triangle[i])];
+    const Vec3 n = v[0] * (1 - b1[i] - b2[i]) + v[1] * b1[i] + v[2] * b2[i];
+    const float l = length(n);
+    if (l > 1e-6f) return n / l;
+    const auto& p = positions[std::size_t(triangle[i])];
+    const Vec3 face = cross(p[1] - p[0], p[2] - p[0]);
+    const float area = length(face);
+    return area > 1e-12f ? face / area : Vec3{};
+}
+
+}  // namespace fa

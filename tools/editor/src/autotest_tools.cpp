@@ -498,6 +498,8 @@ void Editor::at_build_tools_script() {
     at_section_N3(at);
     section("M6");
     at_section_M6(at);
+    section("M9");
+    at_section_M9(at);
     section("P3");
     at_section_P3(at);
     section("G3");
@@ -572,6 +574,10 @@ void Editor::at_build_tools_script() {
     at_section_L2(at);
     section("L5");
     at_section_L5(at);
+    section("UW");
+    at_section_UW(at);
+    section("UX");
+    at_section_UX(at);
 
     // ------------------------------------------------------------------------------------------------------ done
     keep = true;

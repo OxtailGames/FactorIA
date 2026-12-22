@@ -860,6 +860,8 @@ public:
     // not loaded yet; {} before init().
     Json material_cost(const MeshRenderer& mr);
     std::uint64_t texture_bytes() const;  // GPU memory of the loaded textures (and the CPU copies kept for decals)
+    // The textures made from the images inside the loaded models (a .glb with embedded pictures); each is freed with its model.
+    std::size_t embedded_texture_count() const;
     // What the Terrain textures cost the GPU work since the renderer started (a test looks at them; not a stat of the picture): the height
     // textures sent whole, the rectangles of them a sculpt re-sent, the layer and control arrays built, the sub-rectangles of the splat maps
     // a repaint re-sent (`splatRects`) and the layer decoding jobs started (`layerLoads`).
@@ -887,7 +889,8 @@ public:
     // job decodes it (background_work), then the main thread uploads it into the caches (adopt_background) under the
     // frame's upload budget. The asset is then what a load on first use would have made, and its first use reads nothing.
     // None: a file the renderer does not prepare (a glTF .bin buffer, a video): it is only read ahead (fs::warm).
-    enum class BackgroundKind { None, Texture, Model, Font };
+    // DataTexture: a texture a material declares "data": true (Assets::data_texture); background_kind never answers it.
+    enum class BackgroundKind { None, Texture, Model, Font, DataTexture };
     static BackgroundKind background_kind(std::string_view path);  // by extension: textures, .gltf/.glb, .ttf/.otf
     // `path` (normalized, project-relative) is in the cache already, loaded or failed: there is nothing to prepare.
     bool background_cached(std::string_view path, BackgroundKind kind) const;

@@ -9,6 +9,7 @@
 #include "fa/core/fs.h"
 #include "fa/scene/gltf_mesh.h"
 #include "fa/scene/model_hair_cards.h"
+#include "fa/scene/model_outline.h"
 #include "fa/scene/model_doc.h"
 #include "fa/scene/model_modifiers.h"
 #include "fa/scene/model_select.h"
@@ -41,6 +42,7 @@ struct Eval {
     std::map<std::pair<std::string, std::string>, std::uint32_t> groupIds;
     std::set<std::string> inputs;
     std::string error;
+    std::map<std::uint32_t, bool> quadGroups;  // per group a `mesh` node filled: whether it is all quads
 
     std::uint32_t group_of(const Inherited& in) {
         const std::string part = in.part.value_or(""), material = in.material.value_or("");
@@ -69,10 +71,28 @@ void fail(Eval& eval, const ModelNode& n, const std::string& message, const std:
     eval.error = n.pointer + ": " + message + (hint.empty() ? "" : " (hint: " + hint + ")");
 }
 
+bool within_limit(Eval& eval, const ModelNode& n, const char* what, std::size_t triangles, const char* hint);
+
 // The mesh of one primitive node, before align and transform. False with eval.error set when it cannot be made.
 bool build_primitive(Eval& eval, const ModelNode& n, ModelMesh& mesh) {
     const Json& p = n.params;
-    if (n.op == "box") {
+    if (n.op == "outline") {
+        std::size_t slivers = 0;
+        mesh = model_outline_mesh(model_outline_op_read(p), &slivers);
+        if (mesh.empty()) {
+            fail(eval, n, "the outline could not be triangulated",
+                 "Simplify it, or move nearly touching points apart.");
+            return false;
+        }
+        if (!within_limit(eval, n, "the outline", mesh.triangle_count(),
+                          "Lower `resolution`, or simplify the outline."))
+            return false;
+        if (slivers > 0)
+            eval.out.warnings.push_back(std::format("{}: {} triangle(s) of the outline are too thin for a model check, "
+                                                    "which may report the mesh open; move "
+                                                    "nearly touching points apart or change `resolution`",
+                                                    n.pointer, slivers));
+    } else if (n.op == "box") {
         ModelBoxParams q;
         q.size = v3(p["size"]);
         q.segX = p["segments"][0].get<int>();
@@ -252,6 +272,9 @@ bool build_mesh_node(Eval& eval, const ModelNode& n, const Inherited& in, ModelM
         const std::uint32_t group = eval.group_of(g);
         for (std::uint32_t k = sm.start; k < sm.start + sm.count; ++k) mesh.indices.push_back(d.indices[k]);
         mesh.triParts.insert(mesh.triParts.end(), sm.count / 3, group);
+        // quads are kept when the document is this file alone: every run that goes into the group must be quads
+        const auto [entry, fresh] = eval.quadGroups.emplace(group, sm.quads);
+        if (!fresh) entry->second = entry->second && sm.quads;
     }
     if (!unknown.empty()) {
         std::string names;
@@ -263,8 +286,6 @@ bool build_mesh_node(Eval& eval, const ModelNode& n, const Inherited& in, ModelM
     }
     return true;
 }
-
-bool within_limit(Eval& eval, const ModelNode& n, const char* what, std::size_t triangles, const char* hint);
 
 // A `spline` node (model_spline_op.h): the kernels of SplineMesh, so the mesh is the one the live component draws. A `repeat` reads its
 // piece from a project file (a .glb/.gltf, or a *.model.json evaluated on its own, at most three levels deep).
@@ -1028,14 +1049,23 @@ Result<ModelBuild> evaluate_model(const ModelDoc& doc, const ModelEvalOptions& o
             "Lower `segments` on the round primitives, or use fewer nodes.");
 
     // The `uv` section replaces every node's own uvs (a primitive's, an sdf's box default) once the model is complete: the settings see the
-    // whole merged mesh and the part of each triangle.
-    if (doc.uv) {
+    // whole merged mesh and the part of each triangle. The source of a morph target takes the model's cut instead of making one.
+    build.verticesBeforeUv = mesh.vertex_count();
+    if (options.uvSplit) {
+        if (auto cut = model_uv_apply_split(mesh, *options.uvSplit))
+            mesh = std::move(*cut);
+        else
+            build.uvSplitRefused = true;
+    } else if (doc.uv) {
         std::vector<std::string> partNames;
         for (const auto& g : eval.groups) partNames.push_back(g.part);
         ModelUvOptions uvOptions;
         uvOptions.defaultTexelsPerMeter = options.defaultTexelsPerMeter;
+        uvOptions.seamInSight = false;  // rays: whoever shows the report asks for it (model_uv_measure_sight)
         auto made = model_uv_apply(mesh, partNames, *doc.uv, uvOptions);
         if (!made) return make_error("uv: " + made.error().message, made.error().hint);
+        // also of a projection: which way a face looks decides where `box` and the round ones cut, so a bent source would be cut elsewhere
+        build.uvSplit = std::make_shared<const ModelUvSplit>(model_uv_split(mesh, made->mesh));
         mesh = std::move(made->mesh);
         for (const auto& [name, settings] : doc.uv->parts) {
             if (std::find(partNames.begin(), partNames.end(), name) == partNames.end()) {
@@ -1102,11 +1132,18 @@ Result<ModelBuild> evaluate_model(const ModelDoc& doc, const ModelEvalOptions& o
         sm.start = start[g];
         sm.count = counts[g] * 3;
         sm.part = eval.groups[g].part;
+        // only a document that is one `mesh` node keeps them: another node or a modifier remakes the triangles
+        if (doc.nodes.size() == 1 && doc.nodes[0].op == "mesh") {
+            const auto quads = eval.quadGroups.find(std::uint32_t(g));
+            sm.quads = quads != eval.quadGroups.end() && quads->second &&
+                       triangles_are_quad_pairs(in.positions, in.indices, sm.start, sm.count);
+        }
         if (!eval.groups[g].material.empty()) {
             for (const auto& [name, mat] : doc.materials)
                 if (name == eval.groups[g].material) {
                     sm.material = mat;
-                    if (!mat.texture.empty()) eval.inputs.insert(mat.texture);
+                    for (MeshMap map : kMeshMaps)
+                        if (const std::string& path = mesh_map_path(mat, map); !path.empty()) eval.inputs.insert(path);
                 }
         }
         in.submeshes.push_back(sm);

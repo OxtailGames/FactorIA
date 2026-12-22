@@ -152,8 +152,8 @@ mouse; `[` `]` change the radius; Esc takes a stroke back).
   are the same bytes (rivers carved by the command aside).
 - **Generate full world** saves the map and runs `terrain.from_map` (asks first): heights, biome paint, rivers, lakes and scatter.
   Ctrl+Z removes the entities it made; the heights are the terrain's data, taken back with `terrain.undo`.
-- **Unsaved work.** An unsaved map counts like an unsaved terrain: the quit dialog and a project switch ask (Save, Discard, Cancel).
-  Save writes the layers that changed and the document.
+- **Unsaved work.** An unsaved map counts like an unsaved terrain: the quit dialog and a project switch ask about it with the
+  rest of the [unsaved work](../EDITOR.md#unsaved-work). Saving from there writes the layers that changed and the document.
 
 The details of the model and the files are in [Big worlds: the world map](../BIG_WORLDS_WORLDMAP.md#the-world-map-panel).
 

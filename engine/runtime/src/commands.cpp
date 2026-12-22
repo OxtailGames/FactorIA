@@ -695,7 +695,8 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
          parse_schema(R"({"type":"object","required":["path"],"properties":{
                "path":{"type":"string","description":"Project-relative scene path."},
                "props":{"type":"object","description":"Plain JSON the new scene's scripts read with game.sceneProps() (default: none, {})."},
-               "async":{"type":"boolean","default":false,"description":"Read the scene's files in the background and switch once they are ready (answers {async, loadId} at once). Default false: load now (or at the end of the frame)."}}})"),
+               "async":{"type":"boolean","default":false,"description":"Read the scene's files in the background and switch once they are ready (answers {async, loadId} at once). Default false: load now (or at the end of the frame)."},
+               "discardUnsaved":{"type":"boolean","default":false,"description":"Only the editor looks at this: while the scene has unsaved changes it refuses this command unless true, which drops them. Elsewhere there is nothing to drop and it is ignored."}}})"),
          false, "scene"},
         [&engine, &I](const Json& a) {
             std::string path = a["path"].get<std::string>();
@@ -803,7 +804,9 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
                     "the modules importing "
                     "them), factoria.json input actions, fixedHz, deadzone and ui.scale; script errors are cleared. "
                     "Example: scene.reload {}",
-                    parse_schema(R"({"type":"object","properties":{}})"), false, "scene"},
+                    parse_schema(R"({"type":"object","properties":{
+               "discardUnsaved":{"type":"boolean","default":false,"description":"Only the editor looks at this: while the scene has unsaved changes it refuses this command unless true, which drops them. Elsewhere there is nothing to drop and it is ignored."}}})"),
+                    false, "scene"},
                    [&I](const Json&) {
                        if (I.currentScene.empty())
                            throw CommandError("unavailable", "No scene is loaded.", "Use scene.load first.");

@@ -31,6 +31,7 @@ struct Geo {
     std::vector<Vec4> col;  // empty when the mesh has no colours
     std::vector<std::array<std::uint32_t, 3>> tri;
     std::vector<std::uint32_t> sub;  // submesh of each triangle
+    std::vector<std::uint32_t> src;  // triangle of the mesh (first index / 3) each one is
     std::vector<Vec3> faceN;         // unit; zero for a triangle with no area
     std::vector<float> area;
     Vec3 bmin{}, bmax{};
@@ -60,6 +61,7 @@ public:
     void build(const Geo& g);
     // Distance along `dir` (unit) to the nearest triangle closer than `tmax`, or a negative number for none. `skip` is a triangle to ignore.
     float nearest(Vec3 origin, Vec3 dir, float tmax, std::int32_t skip) const;
+    const TriBvh& tree() const { return tree_; }
 
 private:
     TriBvh tree_;
@@ -68,6 +70,18 @@ private:
 // Ambient occlusion (1 = open, lower = occluded) and thickness (0..1 of `maxDist`, 1 = thick or open) per texel; NaN where no texel is covered.
 std::vector<float> compute_ao(const Geo& g, const Bvh& bvh, const Texels& t, int samples, float distance);
 std::vector<float> compute_thickness(const Geo& g, const Bvh& bvh, const Texels& t, int samples, float distance);
+
+// The vertices welded by position: for each vertex of `g` the index of its place in `places` (in the order they first appear).
+std::vector<std::uint32_t> weld_vertices(const Geo& g, std::vector<Vec3>& places);
+
+// Drips: `count` seeds on the steep surfaces of the triangles `from` marks, each walking down the surface for up to `length` metres
+// across welded edges, until the surface flattens, turns under or ends. Returns the strength 0..1 per texel (0 where none passes).
+struct Drips {
+    int count = 0;
+    float length = 0, width = 0;  // metres
+    int seed = 0;
+};
+std::vector<float> compute_drips(const Geo& g, const Texels& t, const std::vector<std::uint8_t>& from, const Drips& d);
 
 // Edges of the mesh welded by position: sharp edges (the surface turns at least `edgeAngle`) as segments with a sign, and the smooth
 // curvature of the vertices between them.

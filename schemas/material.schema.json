@@ -69,7 +69,8 @@
         "properties": {
           "default": { "type": "string", "description": "Project-relative texture used when an entity gives none." },
           "sampler": { "enum": ["linear", "linearRepeat", "nearest", "nearestRepeat"], "default": "linear", "description": "Filtering and wrapping of the sampler." },
-          "doc": { "type": "string", "minLength": 1, "description": "What the texture holds (channels, color space). Required." }
+          "doc": { "type": "string", "minLength": 1, "description": "What the texture holds (channels, color space). Required." },
+          "data": { "type": "boolean", "default": false, "description": "The texture is not colour (a normal map, roughness, occlusion, a mask, a height): the shader reads the values of the file as they are in every scene, never decoded from sRGB, with mips averaged on those values." }
         }
       }
     },

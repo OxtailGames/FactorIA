@@ -157,7 +157,7 @@ std::vector<std::string> Editor::ai_command_files(const std::string& name, const
     const bool editsWorld = (name.rfind("scene.", 0) == 0 || is_tilemap_edit(name)) && name != "scene.save" &&
                             command_edits_scene(name, args);
     const CommandInfo* info = engine_ ? engine_->commands().info(name) : nullptr;
-    return command_touched_files(name, args, result, false, editsWorld, scenePath_, projectDir_,
+    return command_touched_files(name, args, result, false, editsWorld, command_scene_path(), projectDir_,
                                  info ? &info->inputSchema : nullptr);
 }
 
@@ -276,7 +276,7 @@ void Editor::ai_note_command(const std::string& chatId, const std::string& name,
                             name != "scene.load" && name != "scene.reload" && command_edits_scene(name, args);
     if (editsWorld) ai_run_of(chatId)->sceneEdited = true;
     ai_note_files(chatId, name, args,
-                  command_touched_files(name, args, result.result, false, editsWorld, scenePath_, projectDir_,
+                  command_touched_files(name, args, result.result, false, editsWorld, command_scene_path(), projectDir_,
                                         &info->inputSchema));
 }
 
@@ -502,7 +502,8 @@ void Editor::ai_revert_apply(bool includeShared) {
     const bool dirtyBefore = dirty_;
     const std::string pathBefore = scenePath_;
 
-    auto restored = checkpoint_restore(projectDir_, req.target, only);
+    // The user pressed the button: a run by an agent with its own file tools may have changed .mcp.json or .claude/ too.
+    auto restored = checkpoint_restore(projectDir_, req.target, only, /*includeAiConfig=*/true);
     if (!restored.ok()) {
         notify("Revert failed: " + restored.error().to_string(), 2);
         return;

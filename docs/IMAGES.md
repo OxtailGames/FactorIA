@@ -28,9 +28,10 @@ picture (`$image`). The schema is `schemas/image.schema.json`; `$schema` may poi
 
 ## Pages
 
-- [Images: effects, baking and commands](images/IMAGES_EFFECTS_COMMANDS.md): Adjustments and effects, baking and staleness, the commands, and normal maps (`image.normal.generate`, the `normal*` adjustments, painting a slope, the PNG for `Sprite.normalMap`).
+- [Images: effects, baking and commands](images/IMAGES_EFFECTS_COMMANDS.md): Adjustments and effects, baking and staleness, the commands, and normal maps (`image.normal.generate`, the `normal*` adjustments, painting a slope, the PNG for `Sprite.normalMap`), textures from an example (`image.make_seamless`, `image.synthesize`).
 - [Images: pixel art](images/IMAGES_PIXEL_ART.md): Pixel art drawing, palettes and tools.
 - [Images: frames, tags and tiles](images/IMAGES_FRAMES_TILES.md): Animation frames and tags, tiles.
+- [Images: a picture becomes a material](images/IMAGES_TO_MATERIAL.md): `image.to_material`, a tileable material (albedo, height, normal, roughness, occlusion) from one picture, and what it cannot know.
 
 ## The document
 
@@ -41,6 +42,7 @@ picture (`$image`). The schema is `schemas/image.schema.json`; `$schema` may poi
 | `background` | A colour the canvas starts with. Without it the canvas starts fully transparent. |
 | `output` | The PNG to bake, project-relative, ending in `.png`. Default: the document's name with `.image.json` replaced by `.png`. |
 | `description` | A sentence for people and AIs; unused by the drawing. |
+| `paintChannel` | Written by `model.paint.*` on the document of a painted channel ([modeling/MODELING_EDITING.md](modeling/MODELING_EDITING.md), "Painting"); unused by the drawing. |
 | `palette`, `ramps` | The colours the `indexed` layers are locked to, and their shades (see "Pixel art"; palette files, dither methods, indexed export and the colour limit: images/IMAGES_PIXEL_ART.md, "Dither methods, palettes and colour limits"). |
 | `tile` | Tile mode: the picture repeats, so editing wraps around the edges of a tile (see "Tiles"). `true`, or `{"width", "height"}` for a sheet of tiles. |
 | `frames`, `tags`, `sheet` | Make the document an animation: how long each frame shows, named runs of frames, the sheet's layout (see "Frames and tags"). |

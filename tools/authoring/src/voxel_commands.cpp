@@ -678,6 +678,7 @@ Json cmd_from_model(const Json& a, Engine::Impl& I) {
     // A texture inside the file: decode it and give its materials a private key.
     for (std::size_t e = 0; e < gltf->embedded.size(); ++e) {
         const GltfEmbeddedImage& emb = gltf->embedded[e];
+        if (!emb.is(MeshMap::BaseColor)) continue;  // the voxels take their colours from the base colour
         bool used = false;  // some submesh of the material that owns this image has no texture file of its own
         for (std::size_t s = 0; s < mesh.submeshes.size() && s < gltf->submeshMaterial.size(); ++s)
             if (gltf->submeshMaterial[s] == emb.material && mesh.submeshes[s].material.texture.empty()) used = true;

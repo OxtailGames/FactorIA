@@ -19,7 +19,7 @@ The reference is split by topic (every heading keeps its name, so `docs.read edi
 - [Lightmap, terrain, cells, scene settings and graph panels](editor/EDITOR_PANELS_WORLD.md): The world panels.
 - [Foliage tool](editor/EDITOR_FOLIAGE.md): The brush that paints and erases the instances of a Foliage.
 - [Dress-up window](editor/EDITOR_DRESSUP.md): Dressing an entity from a character kit: items, ramps, Random and Bake.
-- [Voxel and level panels](editor/EDITOR_MODELING.md): The Voxel panel (palette, layers, frames, viewport tools) and the Level panel (brushes, groups, materials, undo).
+- [Voxel and level panels](editor/EDITOR_MODELING.md): The Voxel panel (palette, layers, frames, viewport tools), the Level panel (brushes, groups, materials, undo) and painting on a model.
 - [Tilemap tool](editor/EDITOR_TILEMAP.md): Painting the tiles and the logic values of a Tilemap layer in the viewport.
 - [Model, particles, animation and bone tools](editor/EDITOR_ANIMATION.md): The model, particles and animation panels and the bone tools.
 - [Testing the editor](editor/EDITOR_TESTING.md): The editor autotest: sections, environment variables and how to add a check.
@@ -88,6 +88,39 @@ the Open or create a project dialog). The version is the one `factoria version` 
 shows it too on Windows and Linux (`FactorIA 0.8.1`; hover it for the build fingerprint), and on macOS **FactorIA > About
 FactorIA** shows it with the build fingerprint.
 
+## Unsaved work
+
+Work that is only in memory: the scene (with terrain edits and changed streaming cells), an open dialogue, the open world
+map, a Graph material, the platform settings and the graphics settings. Closing the editor and switching to another project or to the welcome
+screen (My games, File > Recent Projects, Open, Create project) ask once, in an **Unsaved changes** window that lists each
+of them:
+
+- On closing: **Save and quit**, **Discard and quit** or **Cancel**.
+- On a switch: **Save and open**, **Discard and open** or **Cancel** (the open project and its work stay as they are).
+
+A save that fails keeps the editor on the open project with the work intact, and a message says why (a Graph material that
+changed on disk, or whose snippet was edited by hand, is saved from the Graph panel, which asks about it; graphics settings
+that factoria.json cannot take are fixed or reverted in the Graphics window). Create project
+writes the new project's folder before the question, so it is there after Cancel.
+
+In Edit mode, `scene.load` and `scene.reload` run by the AI, an MCP client or the Console are refused while the scene has
+unsaved changes: the error names the scene and says to run `scene.save` first or to pass `"discardUnsaved": true`, which
+drops them. So are `scene.import_ascii` and `scene.ascii_edit` when the file they would write is the open scene's: they
+reload it (after `discardUnsaved`, Ctrl+Z still brings back what was on screen; an import a script makes is on screen when
+the script's call ends). Changed streaming cells are written by the editor's Save (Ctrl+S), not by `scene.save`.
+
+A script's own `scene.load()` and `scene.reload()` (`script.eval`, a `>` line of the Console) are asked the same way: over
+unsaved work, also work the script itself did before the load, the scene does not change and the call fails with the same
+error; otherwise the scene changes when the call ends. An async `scene.load` switches in a later simulated frame (in Edit
+mode, a `game.step`); if the scene has changed with unsaved work meanwhile, it is dropped and the Console says so.
+
+`project.test` in Edit mode leaves the editor as it was: the scene on screen, its unsaved mark and its Undo and Redo steps.
+The tests run on the files on disk, and the result has a `note` saying so when the scene has unsaved changes.
+
+While the game runs, the edited scene waits for Stop with its path, unsaved mark and undo steps, also when the game goes to
+another scene (the status bar then shows both). `scene.reload` and `scene.save` without a path mean the scene the game is in,
+and `scene.save` refuses to write another scene of the game over the edited one.
+
 ## The menu bar
 
 On **Windows and Linux** the menus (File, Edit, View, Play, AI, Help) are a bar at the top of the editor window, with a
@@ -154,6 +187,7 @@ Profiler stay closed). Two editors open at once share the file: the last one to 
 | Voxel | (View > Voxel, or double click a `*.voxel.json` in the Project panel) edits a voxel document: palette, layers, frames and one Y slice to paint on; every edit is a `voxel.*` command and one Ctrl+Z step ([Voxel panel](editor/EDITOR_MODELING.md#voxel-panel)). |
 | Level | (View > Level, or double click a `*.level.json` in the Project panel) edits a greybox level document: brushes, groups, material slots and hollow, mirror, array and clip on the selection; every edit is a `level.*` command and one Ctrl+Z step ([Level panel](editor/EDITOR_MODELING.md#level-panel)). |
 | Terrain tool | (View > Terrain tool, a tab next to Inspector) brushes on the selected `Terrain`: sculpt (raise, lower, smooth, flatten), paint a layer, cut and fill holes; radius, strength, falloff, a cursor ring on the ground, `[` `]` for the radius; a stroke is one undo step and Save writes the terrain files ([Terrain tool](editor/EDITOR_PANELS_WORLD.md#terrain-tool)). |
+| Model paint | (View > Model paint, a tab next to Inspector) paints the model of the selected `MeshRenderer` (a `.glb` baked from a model document) in the viewport, with the brush, layers and undo steps of the Model panel ([Painting in the scene](editor/EDITOR_MODELING.md#painting-in-the-scene)). |
 | Foliage tool | (View > Foliage tool, a tab next to Inspector) a brush on the selected `Foliage`: add or remove instances (Ctrl swaps them), radius, density and mesh, Scatter all and Clear (it asks first), a cursor ring on the terrain; a stroke is one undo step, Esc takes it back ([Foliage tool](editor/EDITOR_FOLIAGE.md#foliage-tool)). |
 | Tilemap tool | (View > Tilemap tool, a tab next to Inspector) paints the selected `Tilemap` layer (a map's layers are listed in the panel): brush, line, rectangle, flood fill, eraser, picker (Alt+click), stamp and drag-select copy, a terrain brush, a palette of the tileset picture (click a tile, drag a block as a stamp, flips, animated and solid marks), and the `logic` layer with the names of `rules.values`; ghost tiles show the stroke before you release; a stroke is one undo step and Esc takes it back ([Tilemap tool](editor/EDITOR_TILEMAP.md)). |
 | Dress-up | (View > Dress-up, a window) dresses the selected entity's `CharacterAppearance` from its character kit: a row per slot with its item and colour ramp (a required slot has no "none"; a covered slot says "hidden by <slot>"), the problems of `kit_resolve`, Random (the next seed) and Bake (`kit.compose` to a sheet or a prefab); the viewport is the preview and every change is one undo step ([Dress-up window](editor/EDITOR_DRESSUP.md)). |
@@ -300,6 +334,11 @@ not compile shows its error with the snippet's file and line; it disappears when
 of a material are not editable here yet (use the Console or the AI). **Render cost** under the fields says what the entity's material costs the renderer
 (the answer of `render.material_cost`, asked about twice a second, never computed by the editor): a summary line ("transmission (+6 passes); 6 extra passes
 in all") and the active features, each with its note as a tooltip. [Transmission and the cost view](rendering/RENDERING_TRANSMISSION.md).
+
+**Physical value...** (in the MeshRenderer and Light sections) lists the presets of `material.presets` by family. Picking
+one writes `color` (keeping its alpha), `metallic`, `roughness`, `ior` and `transmission`, or a light's `color` and
+`intensity`, to every selected entity as one Undo step. A model file (`.glb`, `.gltf`, `.model.json`) keeps its own metallic and roughness:
+the color only tints it. [Physical values](SHADERS.md#physical-values).
 
 **Prefab instances.** An entity a prefab file made (a scene entry with `prefab`, `scene.spawn {prefab}`, a prefab dropped on the
 viewport) shows its prefab under its name: the path, and `Part of prefab <path> (<root id>)` for something below the root. The

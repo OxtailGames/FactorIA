@@ -153,6 +153,7 @@ struct MaterialTexture {
     std::string defaultPath;  // project-relative texture used when an entity gives none; "" = none
     std::string sampler;      // "linear" | "linearRepeat" | "nearest" | "nearestRepeat"
     std::string doc;
+    std::optional<bool> data;  // "data" as written: not colour, sampled as the file holds it (absent = false)
 };
 
 // One field of an element of a compute material's storage buffer (kind "compute", "buffers").

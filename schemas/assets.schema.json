@@ -383,6 +383,7 @@
         "tags": { "type": "array", "maxItems": 32, "items": { "type": "string", "minLength": 1, "maxLength": 40 }, "description": "Words someone would search the asset by (\"forest\", \"low-poly\", \"boss\"), up to 32 of up to 40 characters. assets.search matches them (weight 8, the second after the file name)." },
         "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "Date the asset was generated or imported (YYYY-MM-DD)." },
         "notes": { "type": "string", "description": "Anything else (post-processing applied, edits made by hand)." },
+        "files": { "type": "object", "additionalProperties": { "type": "string" }, "description": "The files image.to_material wrote for one material, project-relative path to SHA-256, on the entry of its albedo layer: a later call replaces those that are still as it wrote them and asks before it replaces any other. Not written by hand." },
         "extras": { "type": "array", "items": { "type": "string" }, "description": "The other files one bake of a model wrote (its LODs, collider and prefab from model.game_ready, the layers of its texture), project-relative. Written by model.bake and model.game_ready on the entry of the model's .glb so a later bake can remove files that are no longer made; not written by hand." },
         "recipe": {
           "type": "object",

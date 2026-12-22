@@ -61,11 +61,8 @@ SurfaceScene collect_surface_scene(World& world, Entity root, std::size_t maxIte
             item.lo = m->data.bmin;
             item.hi = m->data.bmax;
         } else {
-            item.lo = item.hi = item.surface->positions.front();
-            for (const Vec3& p : item.surface->positions) {
-                item.lo = Vec3{std::min(item.lo.x, p.x), std::min(item.lo.y, p.y), std::min(item.lo.z, p.z)};
-                item.hi = Vec3{std::max(item.hi.x, p.x), std::max(item.hi.y, p.y), std::max(item.hi.z, p.z)};
-            }
+            item.lo = item.surface->bmin;  // (measured once, when the mesh was read: this runs while the mouse moves)
+            item.hi = item.surface->bmax;
         }
         const Vec3 pad{1.0e-3f, 1.0e-3f, 1.0e-3f};
         item.lo = item.lo - pad;

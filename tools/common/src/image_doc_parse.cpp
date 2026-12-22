@@ -1259,7 +1259,7 @@ Result<ImageDocument> parse_image_document(const Json& json, const std::string& 
     } else {
         p.unknown_keys(json, "",
                        {"$schema", "format", "width", "height", "background", "output", "description", "palette",
-                        "ramps", "tile", "frames", "tags", "sheet", "layers"},
+                        "ramps", "tile", "frames", "tags", "sheet", "layers", "paintChannel"},
                        "an image document");
         if (auto it = json.find("format");
             it != json.end() && (!it->is_string() || it->get<std::string>() != kImageDocFormat))
@@ -1280,6 +1280,8 @@ Result<ImageDocument> parse_image_document(const Json& json, const std::string& 
             if (p.get_color(json, "", "background", c)) doc.background = c;
         }
         p.get_string(json, "", "description", doc.description, true);
+        std::string paintChannel;  // model.paint's mark on the documents it makes; unused by the drawing
+        p.get_string(json, "", "paintChannel", paintChannel, true);
         if (p.get_string(json, "", "output", doc.output)) {
             if (!doc.output.empty()) {
                 auto norm = fs::normalize_checked(doc.output);

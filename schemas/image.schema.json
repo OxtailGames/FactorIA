@@ -19,6 +19,10 @@
       "const": "factoria.image/1",
       "description": "File format identifier. Always \"factoria.image/1\"; may be left out."
     },
+    "paintChannel": {
+      "type": "string",
+      "description": "Written by model.paint.* on the document of a painted channel (roughness, metal, height, emission); a document without it is never used by a model. Unused by the drawing."
+    },
     "width": {
       "type": "integer",
       "description": "Canvas width in pixels, 1 to 4096.",

@@ -77,7 +77,8 @@ std::uint32_t TriBvh::build_range(std::uint32_t first, std::uint32_t count, cons
     return self;
 }
 
-bool TriBvh::query(Vec3 o, Vec3 d, float tmax, std::int32_t skip, bool anyHit, RayHit& out) const {
+bool TriBvh::query(Vec3 o, Vec3 d, float tmax, std::int32_t skip, bool anyHit, bool frontOnly, RayHit& out,
+                   RayFilter accept, const void* context) const {
     if (nodes_.empty()) return false;
     const Vec3 inv{std::fabs(d.x) > 1e-12f ? 1.0f / d.x : 1e12f, std::fabs(d.y) > 1e-12f ? 1.0f / d.y : 1e12f,
                    std::fabs(d.z) > 1e-12f ? 1.0f / d.z : 1e12f};
@@ -109,6 +110,7 @@ bool TriBvh::query(Vec3 o, Vec3 d, float tmax, std::int32_t skip, bool anyHit, R
                 const Vec3 pv = cross(d, e2);
                 const float det = dot(e1, pv);
                 if (std::fabs(det) < 1e-14f) continue;
+                if (frontOnly && det < 0) continue;  // det > 0: the ray meets the counter-clockwise side
                 const float idet = 1.0f / det;
                 const Vec3 tv = o - p0;
                 const float u = dot(tv, pv) * idet;
@@ -118,6 +120,7 @@ bool TriBvh::query(Vec3 o, Vec3 d, float tmax, std::int32_t skip, bool anyHit, R
                 if (v < 0 || u + v > 1) continue;
                 const float tt = dot(e2, qv) * idet;
                 if (tt > 1e-7f && tt < best) {
+                    if (accept && !accept(context, std::int32_t(t), u, v, det > 0)) continue;
                     best = tt;
                     hit = true;
                     out.t = tt;
@@ -137,17 +140,27 @@ bool TriBvh::query(Vec3 o, Vec3 d, float tmax, std::int32_t skip, bool anyHit, R
 
 bool TriBvh::closest(Vec3 o, Vec3 d, float tmax, std::int32_t skip, RayHit& hit) const {
     hit = RayHit{};
-    return query(o, d, tmax, skip, false, hit);
+    return query(o, d, tmax, skip, false, false, hit);
+}
+
+bool TriBvh::closest_front(Vec3 o, Vec3 d, float tmax, RayHit& hit) const {
+    hit = RayHit{};
+    return query(o, d, tmax, -1, false, true, hit);
+}
+
+bool TriBvh::closest_where(Vec3 o, Vec3 d, float tmax, RayFilter accept, const void* context, RayHit& hit) const {
+    hit = RayHit{};
+    return query(o, d, tmax, -1, false, false, hit, accept, context);
 }
 
 bool TriBvh::occluded(Vec3 o, Vec3 d, float tmax, std::int32_t skip) const {
     RayHit h;
-    return query(o, d, tmax, skip, true, h);
+    return query(o, d, tmax, skip, true, false, h);
 }
 
 float TriBvh::nearest(Vec3 o, Vec3 d, float tmax, std::int32_t skip) const {
     RayHit h;
-    return query(o, d, tmax, skip, false, h) ? h.t : -1.0f;
+    return query(o, d, tmax, skip, false, false, h) ? h.t : -1.0f;
 }
 
 }  // namespace fa

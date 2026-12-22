@@ -3,6 +3,7 @@
 // modifiers, selections, uv and gameReady apply to it (docs/MODELING.md, "Cleaning an imported mesh"). The mesh work is fa_scene's; this is the
 // project side: reading the file, the textures, the files written, the document and the bake.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <map>
@@ -94,10 +95,16 @@ Json color_json(Color c) {
 
 Json material_json(const MeshMaterial& m) {
     Json j = Json::object({{"color", color_json(m.color)}});
-    if (!m.texture.empty()) j["texture"] = m.texture;
+    for (MeshMap map : kMeshMaps)
+        if (const std::string& path = mesh_map_path(m, map); !path.empty()) j[mesh_map_key(map)] = path;
+    if (!m.normalTexture.empty() && m.normalScale != 1.0f) j["normalScale"] = round_to(m.normalScale, 4);
+    if (!m.occlusionTexture.empty() && m.occlusionStrength != 1.0f)
+        j["occlusionStrength"] = round_to(m.occlusionStrength, 4);
     if (m.metallic) j["metallic"] = round_to(*m.metallic, 4);
     if (m.roughness) j["roughness"] = round_to(*m.roughness, 4);
-    if (m.emissive.r > 0 || m.emissive.g > 0 || m.emissive.b > 0) j["emissive"] = color_json(m.emissive);
+    // With an emissive map a document's default factor is white, so black is written too.
+    if (m.emissive.r > 0 || m.emissive.g > 0 || m.emissive.b > 0 || !m.emissiveTexture.empty())
+        j["emissive"] = color_json(m.emissive);
     if (m.doubleSided) j["doubleSided"] = true;
     if (m.blend) j["blend"] = true;
     if (m.clip) {
@@ -322,17 +329,17 @@ Json model_import_clean_command(const std::string& projectDir, const Json& a) {
     // embedded textures become project files
     for (const GltfEmbeddedImage& e : gm.embedded) {
         if (e.material >= gm.materials.size()) continue;
-        const std::string rel = std::format("{}.tex{}.{}", docStem, e.material + 1, e.extension);
+        static constexpr std::array<const char*, kMeshMaps.size()> kSuffix = {"", "_mr", "_normal", "_occlusion",
+                                                                              "_emissive"};
+        const std::string rel =
+            std::format("{}.tex{}{}.{}", docStem, e.material + 1, kSuffix[std::size_t(e.maps.front())], e.extension);
         std::string err;
         if (!tooling_detail::write_file(project_write_file(projectDir, rel),
                                         std::string_view(reinterpret_cast<const char*>(e.bytes.data()), e.bytes.size()),
                                         &err))
             fail("failed", "model.import_clean: cannot write '" + rel + "': " + err,
                  "Check that the folder is writable.");
-        gm.materials[e.material].texture = rel;
-        for (std::size_t s = 0; s < gm.data.submeshes.size(); ++s)
-            if (s < gm.submeshMaterial.size() && gm.submeshMaterial[s] == e.material)
-                gm.data.submeshes[s].material.texture = rel;
+        set_gltf_image_path(gm, e, rel);
     }
     // the texture sampler of the remesh
     std::map<std::string, Image> images;
@@ -364,9 +371,16 @@ Json model_import_clean_command(const std::string& projectDir, const Json& a) {
     const bool needUnwrap = unwrap == "always" || (unwrap == "auto" && (!rep.hadUvs || rep.remeshed));
     if (rep.remeshed) {
         // the remesh made new triangles with no uvs: textures cannot stay, their colour is carried by the vertex colours (when it could be read)
-        for (MeshSubmesh& sm : mesh.submeshes) sm.material.texture.clear();
+        const bool otherMaps = std::any_of(mesh.submeshes.begin(), mesh.submeshes.end(), [](const MeshSubmesh& sm) {
+            return !same_mesh_maps(sm.material, MeshMaterial{});
+        });
+        for (MeshSubmesh& sm : mesh.submeshes) clear_mesh_textures(sm.material);
+        if (otherMaps)
+            rep.warnings.push_back(
+                "the remesh cannot keep texture coordinates, so the metal-rough, normal, occlusion and emissive maps "
+                "were left out of the materials.");
     } else if (needUnwrap && rep.hadUvs) {
-        for (MeshSubmesh& sm : mesh.submeshes) sm.material.texture.clear();
+        for (MeshSubmesh& sm : mesh.submeshes) clear_mesh_textures(sm.material);
         rep.warnings.push_back(
             "`unwrap` replaced the mesh's own uvs, so its textures (made for those uvs) no longer fit and were left "
             "out of the materials. Paint or generate new ones for the new uvs (assets.generate_texture, model.uv).");

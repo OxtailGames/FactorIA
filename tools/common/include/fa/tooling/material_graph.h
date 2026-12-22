@@ -49,6 +49,9 @@ struct GraphNodeType {
     bool fragmentOnly =
         false;        // runs in surface() only (samples a texture, reads the view direction...), not in vertex()
     std::string ref;  // "param" or "texture": the node names one of the material's params or textures
+    // A texture node that reads numbers and not colour (a normal map, a height): material.graph.generate declares its
+    // texture "data": true.
+    bool readsData = false;
     // How the generator writes the node (see material_graph_lib.cpp): one GLSL expression per output, written as
     // `type n_<id>_<output> = <expr>;` on one line. {input} is an input, {ref} the param or texture, {self} the node's variable
     // prefix, $uv/$world_pos/... the surface values.
@@ -81,8 +84,9 @@ struct GeneratedGraph {
     std::string snippet;  // empty when `check` has errors
     std::string hash;     // graph_snippet_hash(snippet)
     GraphCheck check;
-    std::vector<std::string> usedNodes;  // ids of the nodes the snippet draws (reachable from the output), sorted
-    bool hasVertex = false;              // the snippet defines vertex()
+    std::vector<std::string> usedNodes;     // ids of the nodes the snippet draws (reachable from the output), sorted
+    std::vector<std::string> dataTextures;  // textures a `readsData` node names, sorted
+    bool hasVertex = false;                 // the snippet defines vertex()
     // Which node wrote each line of the snippet: lineNodes[n - 1] is the id of the node whose code is line n ("" for the header, the
     // helper functions and the braces). The output node's lines name the output node. A compiler error on line n belongs to that node.
     std::vector<std::string> lineNodes;

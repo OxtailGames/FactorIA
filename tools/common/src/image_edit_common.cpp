@@ -347,7 +347,7 @@ Result<Image> read_project_picture(const std::string& projectDir, const std::str
 }
 
 void write_png_file(const std::string& projectDir, const std::string& rel, const Image& img) {
-    auto path = resolve_project_path(projectDir, rel);
+    auto path = resolve_tool_output_path(projectDir, rel);
     if (!path.ok()) fail("invalid_argument", path.error().message, path.error().hint);
     const auto png = encode_png(img);
     std::string err;
@@ -738,7 +738,7 @@ void write_layer_png(const std::string& projectDir, const std::string& pngRel, c
 void write_layer_png_bytes(const std::string& projectDir, const std::string& pngRel, const std::string& docRel,
                            const std::vector<std::uint8_t>& png, const char* command, bool ai) {
     {
-        auto path = resolve_project_path(projectDir, pngRel);
+        auto path = resolve_tool_output_path(projectDir, pngRel);
         if (!path.ok()) fail("invalid_argument", path.error().message, path.error().hint);
         std::string err;
         if (!tooling_detail::write_file(*path, std::string_view(reinterpret_cast<const char*>(png.data()), png.size()),

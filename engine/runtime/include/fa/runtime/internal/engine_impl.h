@@ -375,6 +375,9 @@ struct Engine::Impl {
     std::uint64_t pendingTraceTag = 0;  // the pending scene change is an async scene load's (its load-trace tag)
     int pendingLoadId = 0;              // ... and that load's id (0: not an async load's switch)
     BackgroundLoader::Origin pendingLoadOrigin = BackgroundLoader::Origin::Tool;
+    // Set by a host (Engine::set_scene_change_guard).
+    std::function<bool(const std::string&)> sceneChangeAllow;
+    std::function<void()> sceneChangeDone;
 
     // Background loading (scene.preload, assets.preload, scene.load {async: true}; background_loader.h). Made after the job
     // pool started (whether its IO thread runs depends on the pool), stopped before the engine waits for its jobs.

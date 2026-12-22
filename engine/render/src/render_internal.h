@@ -28,6 +28,7 @@
 #include "fa/scene/lightmap_manifest.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/material_layers.h"
+#include "fa/scene/mesh_store.h"
 #include "fa/scene/rich_text.h"
 #include "fa/scene/sprite_cut.h"
 #include "fa/scene/voxel_doc.h"
@@ -527,6 +528,9 @@ struct MeshAsset {
     // The morph target names of the model (M108.1): the union of its parts' MorphData::names, first seen first; empty without targets.
     // What the weights of a MorphWeights whose names are empty follow (renderer_draw.cpp, upload_skin_palettes).
     Json morphNames = Json::array();
+    // The textures of Assets::anonymous_ made for this mesh (the images inside its file and the maps packed from a material's
+    // layers): destroy_mesh frees them, so a model that is loaded again does not keep the old ones.
+    std::vector<TextureAsset*> embedded;
     std::unique_ptr<MeshLightmap>
         lightmap;  // built by Assets::lightmap_use for a mesh a manifest lists; dropped when the mesh reloads
 };
@@ -568,6 +572,7 @@ struct PreparedTexture {
     Image image;                   // !ktx2: the picture
     std::vector<Image> chain;      // !ktx2: its mip chain (chain[0] unused, as mip_chain gives it)
     bool srgbMips = false;         // !ktx2: the chain was averaged in linear light (see decode_texture_file's srgbMips)
+    bool data = false;             // for Assets::data_texture: uploaded as the file holds it (never as sRGB)
     TranscodedTexture transcoded;  // ktx2
 };
 struct PreparedTextureRef {  // one texture slot of a glTF material
@@ -961,6 +966,7 @@ struct MaterialTextureDef {
     std::string name;
     TextureAsset* defaultTex = nullptr;
     SamplerKind sampler = SamplerKind::Linear;
+    bool data = false;  // "data": true in the material file: sampled through Assets::data_texture
 };
 
 // One field of the element of a compute material's storage buffer, as the twin lists it (std430 offsets made by the
@@ -1513,6 +1519,12 @@ public:
     }
     const ImportLimits& import_limits() const { return importLimits_; }
     TextureAsset* texture(const std::string& path);  // never null (placeholder on failure)
+    // texture(path) for a use that is not colour (a material texture declared "data": true: normals, roughness, masks,
+    // heights): the values of the file in any scene, never decoded from sRGB, mips averaged on the stored bytes. Where
+    // texture(path) holds them already (a gamma scene, or no sRGB textures) it borrows that GPU image, so nothing is held
+    // twice; in a linear scene it is an image of its own, next to the colour one. Never null. Render targets and compute
+    // images are what texture() gives; a run-time texture too (made as a colour: warns once when that decodes it).
+    TextureAsset* data_texture(const std::string& path);
     // M74 (Sprite.normalFrom): the normal map made from the picture of `path` (`fromHeight` false: its silhouette and brightness, see
     // normal_map_from_sprite) or from the grey image `path` read as a height field (normal_map_from_height_image), at `strength`.
     // Made once, when first asked, and cached per source and strength; made again in place when the source file is reloaded (the
@@ -1683,6 +1695,7 @@ public:
     Json report() const;
     // GPU memory of the loaded textures (packed ones are counted in their atlas) plus the CPU copies kept for decals.
     std::size_t texture_bytes() const;
+    std::size_t embedded_textures() const { return anonymous_.size(); }  // MeshAsset::embedded of every loaded mesh
     // Used by fonts for font-file failures.
     // `limitRefusal`: the file was refused by an import limit (fa::is_import_limit_error of the error the caller still
     // has): it is tried again when the limits change.
@@ -1712,6 +1725,7 @@ public:
     std::uint64_t adopt_texture(PreparedTexture& p, std::vector<std::string> files);
     std::uint64_t adopt_mesh(const std::string& key, PreparedMesh& p, std::vector<std::string> files);
     bool has_texture(const std::string& key) const { return textures_.count(key) > 0; }
+    bool has_data_texture(const std::string& key) const;  // data_texture(key) has nothing left to read
     bool has_mesh(const std::string& key) const { return meshes_.count(key) > 0; }
     // The loaded mesh `name` (as mesh() names it), or null: never loads.
     const MeshAsset* find_mesh(const std::string& name) const {
@@ -1762,13 +1776,14 @@ private:
     // True (and the record of the failure is dropped, so a new refusal is logged once) when `path` failed as `kind` because it was over
     // an import limit, under limits that are not the current ones: the caller loads it again.
     bool retry_limit_refusal(const char* kind, const std::string& path);
-    TextureAsset* load_texture(const std::string& path);
+    TextureAsset* load_texture(const std::string& path, bool data = false);
     void destroy_texture(TextureAsset& t);
-    void upload_texture(TextureAsset& t, const Image& img, bool mips);
-    void upload_rgba(TextureAsset& t, const Image& img, const std::vector<Image>& chain);
+    // `data`: the pixels are not colour, so the image is never made as sRGB (data_texture).
+    void upload_texture(TextureAsset& t, const Image& img, bool mips, bool data = false);
+    void upload_rgba(TextureAsset& t, const Image& img, const std::vector<Image>& chain, bool data = false);
     bool upload_ktx2(TextureAsset& t, const std::vector<std::uint8_t>& file, std::string_view name, std::string& error,
-                     std::string& hint, bool& limitRefusal);
-    bool upload_transcoded(TextureAsset& t, const TranscodedTexture& tex);
+                     std::string& hint, bool& limitRefusal, bool data = false);
+    bool upload_transcoded(TextureAsset& t, const TranscodedTexture& tex, bool data = false);
     void report_first_use(TextureAsset& t);
     void report_first_use(MeshAsset& m);
     void use_placeholder(TextureAsset& t);
@@ -1793,8 +1808,8 @@ private:
             ibStage{};  // write-transient staging buffers of an updatable pair (id 0 = immutable buffers)
         std::size_t vbCap = 0, ibCap = 0;  // bytes the buffers hold
         std::uint64_t stagedFrame = 0;     // Gpu::frame() + 1 of the last write into the staging buffers, 0 = never
-        std::vector<std::string>
-            partTextures;  // base color texture of each part ("" = none), resolved again on every use
+        // the pictures of each part by MeshMap ("" = none), resolved again on every use
+        std::vector<std::array<std::string, kMeshMaps.size()>> partTextures;
     };
     MeshAsset* procedural_mesh(const std::string& id);
     void upload_procedural(ProceduralMesh& pm, const MeshData& d);
@@ -1831,6 +1846,9 @@ private:
     ImportLimits importLimits_;
     std::uint64_t limitsGen_ = 0;  // counts the changes of importLimits_
     std::unordered_map<std::string, std::unique_ptr<TextureAsset>> textures_;
+    // data_texture(): by the same keys as textures_. An entry with `atlas` set borrows a colour image.
+    std::unordered_map<std::string, std::unique_ptr<TextureAsset>> dataTextures_;
+    std::set<std::string> warnedDataRuntime_;  // run-time textures warned about as data
     std::unordered_map<std::string, std::unique_ptr<LutAsset>> luts_;
     void destroy_lut(LutAsset& l);
     std::unordered_map<std::string, std::unique_ptr<PaletteAsset>> palettes_;

@@ -39,13 +39,19 @@ Look first for what CI finds and the orchestrator's machine does not:
 Then the usual: logic errors, missing error handling (errors must teach: location, what, how to fix), tests that do
 not test what they claim, docs that do not match the code, generated files not regenerated.
 
+Tests that got weaker: read every line the diff removes or changes in a test, a test's CMake entry, a perf budget or a
+golden image. A test deleted, skipped (`doctest::skip`, `may_fail`, `DISABLED`) or loosened (a CHECK removed, a wider
+tolerance, a longer timeout, a new baseline) is BLOCKING unless a commit message of the branch says why and the code
+bears it out. When your brief names acceptance tests, `git diff <base>...<branch> -- <those files>` must be empty: any
+change to them is BLOCKING.
+
 Sort every finding into one of two groups. BLOCKING: a bug users hit, a CI failure on another platform or a slow VM,
-data loss, a security or privacy hole, a result that depends on the machine, or docs that promise what the code does
-not do. POLISH: what has a real effect but is not blocking (a message or doc string that says what the code does
-not do, a behaviour with no test, a slow path users will reach, a missing tooltip on a new control). Leave out
-wording, naming, style and tidiness unless they mislead: every POLISH item costs a worker that reads the code again.
-Only BLOCKING findings send a package back for another round; POLISH ones are collected and fixed together near the
-end of the milestone. Do not inflate POLISH into BLOCKING to make sure it gets fixed.
+data loss, a security or privacy hole, a result that depends on the machine, a test weakened without a reason, or docs
+that promise what the code does not do. POLISH: what has a real effect but is not blocking (a message or doc string that
+says what the code does not do, a behaviour with no test, a slow path users will reach, a missing tooltip on a new
+control). Leave out wording, naming, style and tidiness unless they mislead: every POLISH item costs a worker that reads
+the code again. Only BLOCKING findings send a package back for another round; POLISH ones are collected and fixed
+together near the end of the milestone. Do not inflate POLISH into BLOCKING to make sure it gets fixed.
 
 Reply in the language your brief asks for, with the BLOCKING group first, then POLISH, each ordered by severity. For each: file and line, what goes
 wrong and on which platform or condition, how sure you are (certain / likely / worth a check), and the fix in one or

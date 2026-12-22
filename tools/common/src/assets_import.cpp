@@ -1166,6 +1166,10 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
     register_subset_font_command(registry, projectDir);
     register_image_commands(registry, projectDir);
     register_vector_commands(registry, projectDir);
+    register_model_paint_commands(registry, projectDir);
+    register_material_check_commands(registry, projectDir);
+    register_model_retopo_command(registry, projectDir);
+    register_image_material_command(registry, projectDir);
     register_regenerate_command(registry, projectDir);
     register_inspect_command(registry, projectDir);
     assets_detail::wrap_embed_warnings(registry, already);  // after every capability declaration above

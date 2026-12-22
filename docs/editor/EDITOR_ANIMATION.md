@@ -26,6 +26,7 @@ again by itself when it changes on disk and no gesture is running; the undo step
   not pick by clicking.
 - **Viewport.** Drag to orbit, wheel to zoom, **Shaded** / **Wire**, **Figure** (the 1.8 m reference figure) and **Reset view**. The highlighted part is orange and a
   back face is dark red.
+- **Paint.** The **Paint** checkbox turns the left button into a brush that paints on the model ([Painting on a model](EDITOR_MODELING.md#painting-on-a-model)).
 - **View modes.** The row under the options picks what the picture paints: **Shaded** (the default), **Normals** (the world normal as a colour), **UV density** (texels
   of the base colour texture per pixel against a target of 1: blue is blurry, green is right, red wastes texture) or **Overdraw** (triangles covering each pixel, hidden ones
   included). It is the software view of `assets.compare_models` and `model.preview`'s `modes` (the same colours and legend wording, and the swatch scale under the row); the three analysis

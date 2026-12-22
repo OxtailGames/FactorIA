@@ -15,6 +15,8 @@
 #include "fa/scene/level_doc.h"
 #include "fa/scene/voxel_doc.h"
 #include "fa/tooling/audio_analysis.h"
+#include "fa/tooling/material_graph.h"
+#include "fa/tooling/shaders.h"
 #include "fa/tooling/validate.h"
 #include "fa_test_paths.h"
 
@@ -177,6 +179,8 @@ TEST_CASE("every recipe command writes an assets.json that passes schemas/assets
          {"tileSize", {4, 4}},
          {"out", "assets/art/a_tiles.png"},
          {"tilemap", "assets/art/a.tilemap.json"}});
+    run(p, "image.make_seamless", {{"path", "art/a.png"}, {"out", "assets/art/a_seamless.png"}});
+    run(p, "image.synthesize", {{"example", "art/a.png"}, {"size", 16}, {"out", "assets/art/a_large.png"}});
     run(p, "assets.animate_svg",
         {{"path", "assets/art/coin.png"},
          {"source", "art/coin.anim.js"},
@@ -189,6 +193,10 @@ TEST_CASE("every recipe command writes an assets.json that passes schemas/assets
     run(p, "music.create", {{"path", "assets/music/theme.song.json"}, {"picture", false}, {"arpeggio", false}});
     run(p, "music.preview", {{"path", "assets/music/theme.song.json"}, {"sampleRate", 22050}, {"picture", false}});
     run(p, "music.render", {{"path", "assets/music/theme.song.json"}, {"sampleRate", 22050}});
+    register_shader_commands(p.registry,
+                             p.dir);  // image.to_material writes its material through material.graph.generate
+    register_material_graph_commands(p.registry, p.dir);
+    run(p, "image.to_material", {{"path", "art/a.png"}, {"out", "assets/materials/a.material.json"}});
     run(p, "image.create",
         {{"path", "assets/src/sky.image.json"},
          {"width", 16},
@@ -292,6 +300,8 @@ TEST_CASE("every recipe command writes an assets.json that passes schemas/assets
         write_all(p.file("assets/levels/hall.level.json"), dump_json(level_doc_to_json(doc)));
         run(p, "level.bake", {{"path", "assets/levels/hall.level.json"}});
     }
+    run(p, "model.retopo",
+        {{"path", "assets/models/hero.model.json"}, {"faces", 100}, {"bake", {{"size", 32}, {"aoSamples", 4}}}});
     // The commands this test ran are the ones whose recipes are in assets.json; every recipe command named in the sources must be one of them.
     std::set<std::string> ran;
     const Json manifest = p.manifest();

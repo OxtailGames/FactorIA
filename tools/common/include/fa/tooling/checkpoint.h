@@ -44,8 +44,9 @@ struct CheckpointDiff {
 };
 
 struct CheckpointRestored {
-    CheckpointDiff changes;  // what restore did: modified/deleted files written back, added files deleted
-    std::string safetyId;    // the automatic "Before restoring <label>" checkpoint: restoring it takes this back
+    CheckpointDiff changes;         // what restore did: modified/deleted files written back, added files deleted
+    std::string safetyId;           // the automatic "Before restoring <label>" checkpoint: restoring it takes this back
+    std::vector<std::string> kept;  // AI tools' configuration files that differ and were left as they are
 };
 
 Result<CheckpointCreated> checkpoint_create(const std::string& projectDir, const std::string& label);
@@ -58,9 +59,12 @@ Result<std::string> checkpoint_read(const std::string& projectDir, const std::st
 Result<std::vector<std::string>> checkpoint_files(const std::string& projectDir, const std::string& id);
 // Puts the project back as the checkpoint had it. With `only`, just those files (project-relative, forward slashes) are
 // touched and every other file stays as it is now (the editor reverts one AI run without taking back what another run did
-// at the same time); a name in `only` that does not differ from the checkpoint is ignored.
+// at the same time); a name in `only` that does not differ from the checkpoint is ignored. The AI tools' configuration
+// (fs::is_ai_config_path) is left as it is and listed in `kept`, unless `includeAiConfig`: that is for the user's own
+// Revert, never for a command an agent can call.
 Result<CheckpointRestored> checkpoint_restore(const std::string& projectDir, const std::string& id,
-                                              const std::optional<std::vector<std::string>>& only = std::nullopt);
+                                              const std::optional<std::vector<std::string>>& only = std::nullopt,
+                                              bool includeAiConfig = false);
 
 // checkpoint.{create,list,diff,read,restore}
 void register_checkpoint_commands(CommandRegistry& registry, const std::string& projectDir);

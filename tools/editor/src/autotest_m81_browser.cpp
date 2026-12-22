@@ -28,6 +28,7 @@ struct P5World {
     bool exe = false;
     bool haveVideo = false;
     std::string walk = "assets/at_p5_walk.png", flat = "assets/at_p5_flat.png", video = "assets/video/at_p5_walk.mpg";
+    std::string blob = "assets/models/at_p5_blob.model.json", retopo = "assets/models/at_p5_blob_retopo.model.json";
 };
 
 void fill(Image& im, int x, int y, int w, int h, std::uint8_t r, std::uint8_t g, std::uint8_t b) {
@@ -65,11 +66,12 @@ std::string png_bytes(const Image& im) {
 
 void Editor::at_section_P5(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
-    // ------------------------------------------------------- P5. Right-click a file: Fix sheet, Trace to vector, Make sprite sheet
+    // ------------------------------------------------------- P5. Right-click a file: Fix sheet, Trace to vector, Make sprite sheet, Retopologise
     // A rough sheet (six frames that drift, one facing the other way) gets Fix sheet: Preview lists the offsets and the mirrored frame
     // and writes nothing, Apply writes <name>_fixed.png with its sheet entry. A flat two-colour picture gets Trace to vector, which
     // opens the new SVG in the Vector panel; a second trace of it stops with "already exists" and replaces nothing. A video (the
-    // engine's own MPEG-1 test file) gets Make sprite sheet. Every wait is a state, not a frame count.
+    // engine's own MPEG-1 test file) gets Make sprite sheet. A model document gets Retopologise: it writes the new model and its report
+    // stays in the popup. Every wait is a state, not a frame count.
     auto w = std::make_shared<P5World>();
     auto click_widget = [this, &step](const std::string& name) {
         step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget(name)); });
@@ -328,6 +330,50 @@ void Editor::at_section_P5(AtScript& at) {
         }
         browserAct_.open = false;
         projBrowser_.query = BrowserQuery{};  // the filter this section set is not carried over
+        projBrowser_.stale = true;
+    });
+    wait_until([this] { return !at_visible("proj:act:run"); });
+
+    // ---- the menu of a model: Retopologise
+    step(3, [this, w, project_file] {
+        write_file(project_file(w->blob),
+                   R"({"format":"factoria.model/1","materials":{"clay":{"color":[0.6,0.4,0.25,1]}},)"
+                   R"("nodes":[{"op":"sphere","radius":0.5,"segments":32,"material":"clay"}]})");
+        projBrowser_.query = BrowserQuery{};
+        projBrowser_.query.search = "at_p5_blob";
+        projBrowser_.stale = true;
+        focus_window("Project");
+    });
+    wait_until([this, w] { return at_visible("proj:file:" + w->blob); });
+    right_click_widget("proj:file:" + w->blob);
+    step(3, [this] {
+        at_check(at_visible("proj:ctx:retopo"), "a model's menu has Retopologise...");
+        at_check(!at_visible("proj:ctx:trace"), "...and not the picture commands");
+    });
+    click_widget("proj:ctx:retopo");
+    wait_until([this] { return at_visible("proj:act:run"); });
+    step(3, [this, w] {
+        at_check(browserAct_.open && browserAct_.action == BrowserAction::Retopologise && browserAct_.path == w->blob,
+                 "the Retopologise popup is open for the model");
+        for (const char* name : {"faces", "symmetry", "keephard", "uv", "bake", "mapsize", "out", "overwrite", "run"})
+            at_check(at_visible(std::string("proj:act:") + name), std::string("the popup shows ") + name);
+        at_check(!at_visible("proj:act:preview"), "...and no Preview: the command has no dry run");
+        browserAct_.retopo.faces = 200;
+        browserAct_.retopo.size = 64;
+    });
+    click_if([w] { return w->exe; }, "proj:act:run");
+    wait_until([w, answered] { return !w->exe || answered(); }, 4);
+    step(3, [this, w, has_line] {
+        if (w->exe) {
+            at_check(browserAct_.open && has_line("Wrote " + w->retopo),
+                     "the report stays in the popup (" + browserAct_.message + ")");
+            at_check(stdfs::exists(stdfs::path(projectDir_) / w->retopo), "the new model was written");
+        }
+    });
+    snap("editor_project_retopo.png");
+    step(3, [this] {
+        browserAct_.open = false;
+        projBrowser_.query = BrowserQuery{};
         projBrowser_.stale = true;
     });
     wait_until([this] { return !at_visible("proj:act:run"); });

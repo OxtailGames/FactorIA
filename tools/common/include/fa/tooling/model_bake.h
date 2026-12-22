@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -55,6 +56,14 @@ struct ModelBakeOptions {
     // member of a kit stays that member. False bakes the defaults (`model.bake {path, knobs: {}}`). It only applies to the recipe of
     // this same document (recipe args.path).
     bool keepRecordedKnobs = true;
+    // The document already evaluated with `knobs`, for a caller that had to evaluate it first (model.paint.*); else null.
+    const ModelBuild* build = nullptr;
+    // With `texturing`: keep the layer pictures and maps as the last bake drew them and only compose the image documents and the
+    // painted maps again. Only for a model that was Fresh but for what was painted on it.
+    bool keepTextureLayers = false;
+    // Called once, right before the .glb and the files of the gameReady settings are written, with their project-relative paths:
+    // for a caller that puts a failed bake back (which of those files there are is only known after the evaluation).
+    std::function<void(const std::vector<std::string>& files)> beforeWrite = {};
 };
 struct ModelBakeResult {
     std::string document;  // project-relative
@@ -91,6 +100,9 @@ Result<ModelGameReadyFiles> model_game_ready_files(const ModelDoc& doc, const Mo
                                                    const std::string& output);
 // The extra files the settings are sure to make (LODs, a single convex hull, the prefab); a decomposition's pieces are only known after a bake.
 std::vector<std::string> model_expected_extras(const ModelDoc& doc, const std::string& output);
+// Every extra file the settings could make: model_expected_extras plus the levels of a lodChain and the pieces of a decomposed collider,
+// whose number is only known once they are made.
+std::vector<std::string> model_possible_extras(const ModelDoc& doc, const std::string& output);
 // Evaluates the document and writes the .glb through the mesh.save path (deterministic bytes), then records provenance + recipe {command
 // "model.bake", args {path}, inputs: the document and every file it read} in assets.json. Keeps the license and author a person recorded.
 Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const std::string& rel,

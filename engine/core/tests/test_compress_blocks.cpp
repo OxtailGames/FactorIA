@@ -550,3 +550,28 @@ TEST_CASE("zstd: round trip through the zstd command line tool when it is on the
     fs::remove_all(dir, ec);
 }
 #endif
+
+TEST_CASE("deflate_decompress: the raw stream of a zip entry, never more than the size asked for") {
+    std::string text;
+    for (int i = 0; i < 500; ++i) text += "the quick brown fox " + std::to_string(i % 17) + "\n";
+    const std::string z = zlib_compress(text);
+    const std::string_view raw = std::string_view(z).substr(2, z.size() - 6);  // without the zlib header and Adler-32
+    const auto back = deflate_decompress(raw, text.size());
+    REQUIRE(back.ok());
+    CHECK(*back == text);
+    const auto huge = deflate_decompress(raw, std::uint64_t(1) << 60);  // a size a file claims is not an allocation
+    REQUIRE(huge.ok());
+    CHECK(*huge == text);
+    const auto over = deflate_decompress(raw, text.size() - 1);
+    REQUIRE_FALSE(over.ok());
+    CHECK(over.error().message.find("more than") != std::string::npos);
+    const auto cut = deflate_decompress(raw.substr(0, raw.size() / 2), text.size());
+    REQUIRE_FALSE(cut.ok());
+    CHECK(cut.error().message.find("damaged or cut short") != std::string::npos);
+    CHECK_FALSE(cut.error().hint.empty());
+    // A fixed-Huffman block: "aaa", then the reserved length symbol 286 where the output is full.
+    const std::string reserved("\x4b\x4c\x4c\x1c\x7b\x00", 6);
+    const auto bad = deflate_decompress(reserved, 3);
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().message.find("damaged") != std::string::npos);
+}

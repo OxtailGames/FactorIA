@@ -6,12 +6,15 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "fa/core/json.h"
+#include "model_paint_tool.h"
 #include "modeler_before_after.h"
 #include "modeler_model.h"
+#include "outline_draw.h"
 
 namespace fa::editor {
 
@@ -44,6 +47,34 @@ struct ModelerUi {
     std::vector<Dead> graveyard;
     std::uint64_t renderCount = 0;  // pictures made so far (the autotest waits for it to change)
     double renderMs = 0;
+
+    // ---- paint mode (model_paint_panel.cpp): the left button paints, the other two orbit
+    std::unique_ptr<ModelPaintTool> paint;  // made on first use
+    bool painting = false;
+    bool paintPicking = false, paintPlacing = false;  // the next click picks a value, or places the stencil
+    bool paintArmed = false;                 // the left button is down and the stroke has not met the model yet
+    float paintLastX = 0, paintLastY = 0;    // where the mouse was on the last frame of a stroke
+    std::optional<PaintHit> paintHit;        // where the brush touches the model
+    std::string paintNewLayer, paintRemove;  // the name typed for a new layer; the layer asked to be removed
+    std::string paintLayerName;              // the layer whose opacity the slider holds
+    float paintLayerOpacity = 1;
+    bool paintLayerEditing = false;
+
+    // ---- drawing outlines (modeler_outline_panel.cpp): the left button draws, the other two pan
+    struct Outline {
+        bool on = false;
+        OutlineDraw tool;
+        OutlineView view = OutlineView::Front;
+        int step = 3;  // of the grid steps in the panel: 0 is off, 3 is 10 cm
+        float zoom = 1;
+        Vec3 center{};           // the middle of the view, which does not follow the model while drawing
+        float radius = 1.5f;     // what the view holds, in metres
+        std::string path;        // the document the drawing belongs to
+        std::string framedNode;  // the edited node ("" = a new outline) and the view the framing was made for
+        int framedView = -1;
+        bool keepFrame = false;     // the next change of node keeps the view (after drawing one, or New outline)
+        bool popupWasOpen = false;  // in the last frame: the Escape that closed it is not the drawing's
+    } outline;
 
     // ---- parameters
     std::string textKey, text;  // the text field being typed in (its key) and what it holds

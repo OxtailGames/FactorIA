@@ -579,7 +579,7 @@ Json skin3d_preview_command(const std::string& projectDir, const Json& a) {
     for (MeshSubmesh& sm : colored.submeshes) {
         sm.material.color = Color{1, 1, 1, 1};
         sm.material.emissive = Color{0, 0, 0, 1};
-        sm.material.texture.clear();
+        clear_mesh_textures(sm.material);
     }
     const std::size_t vc = colored.vertex_count();
     colored.colors.assign(vc * 4, 1.0f);

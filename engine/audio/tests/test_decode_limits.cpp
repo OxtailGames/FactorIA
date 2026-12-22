@@ -522,3 +522,37 @@ TEST_CASE("playable profile: an .mp3 and a song answer the teaching error, WAV s
     CHECK(junk.error().message.find("not in this player") == std::string::npos);
 }
 #endif
+
+TEST_CASE("Soundfont::from_memory: nothing after the samples of 'sdta' is read as a table") {
+    // TinySoundFont stopped reading 'sdta' at bytes that are no chunk and read on from inside the list: tables hidden
+    // there replaced the checked ones (indices past the arrays) or leaked them.
+    const auto plain = Soundfont::from_memory(corpus_bytes("soundfont", "tiny.sf2"), "tiny.sf2");
+    REQUIRE(plain.ok());
+    for (const char* name : {"hidden_tables_in_sdta.sf2", "hidden_pbag_in_sdta.sf2"}) {
+        CAPTURE(name);
+        const auto font = Soundfont::from_memory(corpus_bytes("soundfont", name), name);
+        REQUIRE_MESSAGE(font.ok(), (font.ok() ? "" : font.error().message));
+        REQUIRE(font->presets().size() == plain->presets().size());
+        for (std::size_t i = 0; i < font->presets().size(); ++i)
+            CHECK(font->presets()[i].name == plain->presets()[i].name);
+    }
+
+    // The same stop refused a valid file: an odd 'sm24' chunk and its pad byte after 'smpl'.
+    std::vector<std::uint8_t> file = fa::testing::tiny_sf2();
+    const std::string tag = "sdta";
+    const auto it = std::search(file.begin(), file.end(), tag.begin(), tag.end());
+    REQUIRE(it != file.end());
+    const std::size_t list = std::size_t(it - file.begin()) - 8;
+    const std::uint32_t size = get32(file, list + 4);
+    const std::uint8_t sm24[12] = {'s', 'm', '2', '4', 3, 0, 0, 0, 1, 2, 3, 0};
+    file.insert(file.begin() + std::ptrdiff_t(list + 8 + size), std::begin(sm24), std::end(sm24));
+    set32(file, list + 4, size + 12);
+    set32(file, 4, std::uint32_t(file.size() - 8));
+    const auto odd = Soundfont::from_memory(file, "sm24.sf2");
+    REQUIRE_MESSAGE(odd.ok(), (odd.ok() ? "" : odd.error().message));
+    std::vector<double> left, right, plainLeft, plainRight;
+    const std::vector<SoundfontNote> notes{SoundfontNote{0, 4000, 69, 0.8f}};
+    REQUIRE(odd->render(0, 44100, notes, 5000, left, right).ok());
+    REQUIRE(plain->render(0, 44100, notes, 5000, plainLeft, plainRight).ok());
+    CHECK(left == plainLeft);  // the same font (tiny.sf2 of the corpus is tiny_sf2()), so the same samples
+}

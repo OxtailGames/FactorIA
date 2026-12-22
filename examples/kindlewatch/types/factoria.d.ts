@@ -393,7 +393,7 @@ declare module "factoria" {
      */
     readonly behaviour: (Behaviour & Record<string, any>) | null;
     /**
-     * Calls behaviour[method](...args) if it exists.
+     * Calls behaviour[method](...args) if it exists and returns its result. The method runs as the receiving behaviour: what it registers on its own entity ends with that behaviour, not with the caller.
      */
     send(method: string, ...args: any[]): any;
     /**
@@ -497,25 +497,25 @@ declare module "factoria" {
      */
     runWhilePaused: boolean;
     /**
-     * One-shot timer (scaled game time); cancelled automatically on destroy.
+     * One-shot timer (scaled game time). It ends with the behaviour: entity destroyed, Script removed or changed, hot reload or scene load. Called by a behaviour that already ended (code after an await), it does nothing.
      */
     after(seconds: number, fn: () => void): TimerHandle;
     /**
-     * Repeating timer.
+     * Repeating timer; it ends with the behaviour, like after().
      */
     every(seconds: number, fn: () => void): TimerHandle;
     /**
-     * Like tween(), but owned by this behaviour: when its entity is destroyed (or the scene unloads) the tween is dropped and `await this.tween(...).finished` never resumes, so the code after it does not run and needs no alive check. Example: await this.tween(this.entity.position, { y: 3 }, { duration: 0.5 }).finished; this.entity.color = ...
+     * Like tween(), but owned by this behaviour: when the behaviour ends (entity destroyed, Script removed or changed, hot reload, scene load) the tween is dropped and `await this.tween(...).finished` never resumes, so the code after it does not run and needs no alive check. Example: await this.tween(this.entity.position, { y: 3 }, { duration: 0.5 }).finished; this.entity.color = ...
      * @since 0.4.0
      */
     tween(target: object, props: { [property: string]: number | string | readonly number[] | { [channel: string]: number } }, options?: TweenOptions): Tween;
     /**
-     * Resolves after `seconds` of scaled game time (like after()); never resolves if this entity is destroyed first or the scene unloads, so `await this.wait(1); this.entity.x = 0` needs no alive check. Example: await this.wait(0.5).
+     * Resolves after `seconds` of scaled game time (like after()); never resolves if this behaviour ends first (see after()), so `await this.wait(1); this.entity.x = 0` needs no alive check. Example: await this.wait(0.5).
      * @since 0.4.0
      */
     wait(seconds: number): Promise<void>;
     /**
-     * Subscribe to world events for this behaviour; returns unsubscribe.
+     * Subscribe to world events for this behaviour; returns unsubscribe. It also ends with the behaviour: entity destroyed, Script removed or changed, hot reload or scene load.
      */
     on(name: string, fn: (data: any, source: Entity | null) => void): () => void;
     /**
@@ -5021,7 +5021,7 @@ declare module "factoria" {
      */
     on(type: "chartHover", fn: (e: UiChartEvent) => void): () => void;
     /**
-     * Like on("chartHover", fn) for one Chart, e.g. ui.on("chartHover", "sales_chart", (e) => showDay(e.index)).
+     * Like on("chartHover", fn) for one Chart, e.g. ui.on("chartHover", "sales_chart", (e) => showDay(e.index)). With an Entity as the target the listener ends with that entity; with an id it hears whoever has the id.
      * @since 0.1.6
      */
     on(type: "chartHover", target: Entity | string, fn: (e: UiChartEvent) => void): () => void;
@@ -5031,7 +5031,7 @@ declare module "factoria" {
      */
     on(type: "viewPointer", fn: (e: UiViewPointerEvent) => void): () => void;
     /**
-     * Like on("viewPointer", fn) for one CameraView, e.g. ui.on("viewPointer", "item_view", (e) => turn(e)).
+     * Like on("viewPointer", fn) for one CameraView, e.g. ui.on("viewPointer", "item_view", (e) => turn(e)). With an Entity as the target the listener ends with that entity; with an id it hears whoever has the id.
      * @since 0.1.6
      */
     on(type: "viewPointer", target: Entity | string, fn: (e: UiViewPointerEvent) => void): () => void;
@@ -5041,7 +5041,7 @@ declare module "factoria" {
      */
     on(type: "dragStart" | "dragOver" | "drop" | "dragCancel", fn: (e: UiDragEvent) => void): () => void;
     /**
-     * Like on(type, fn) for one widget: for dragStart and dragCancel `target` is the dragged widget, for dragOver and drop it is the drop target, e.g. ui.on("drop", "slot_1", (e) => assign(e.payload)).
+     * Like on(type, fn) for one widget: for dragStart and dragCancel `target` is the dragged widget, for dragOver and drop it is the drop target, e.g. ui.on("drop", "slot_1", (e) => assign(e.payload)). With an Entity as the target the listener ends with that entity (a dragCancel listener still gets the one its destruction sends); with an id it hears whoever has the id.
      * @since 0.1.6
      */
     on(type: "dragStart" | "dragOver" | "drop" | "dragCancel", target: Entity | string, fn: (e: UiDragEvent) => void): () => void;
@@ -5051,7 +5051,7 @@ declare module "factoria" {
      */
     on(type: "click" | "change" | "submit" | "focus" | "blur" | "hover" | "press" | "release" | "cancel", fn: (e: UiEvent) => void | boolean): () => void;
     /**
-     * Listens to a widget event from one widget only (a "cancel" handler that returns true consumes ui_cancel, see above); `target` is the widget Entity or its entity id, e.g. ui.on("click", "play_button", () => scene.load("scenes/level1.scene.json")).
+     * Listens to a widget event from one widget only (a "cancel" handler that returns true consumes ui_cancel, see above); `target` is the widget Entity or its entity id, e.g. ui.on("click", "play_button", () => scene.load("scenes/level1.scene.json")). With an Entity as the target the listener ends with that entity; with an id it hears whoever has the id.
      * @since 0.1.6
      */
     on(type: "click" | "change" | "submit" | "focus" | "blur" | "hover" | "press" | "release" | "cancel", target: Entity | string, fn: (e: UiEvent) => void | boolean): () => void;
@@ -6718,7 +6718,7 @@ declare module "factoria" {
      */
     playLayer(layer: string, clip: string, fadeSeconds?: number): void;
     /**
-     * Listens to a game event of THIS entity's animator: a clip event from the Animator's `events`, a state's `onEnter` name, or "anim.finished". Returns the unsubscribe function. world.on(name, fn) hears every entity.
+     * Listens to a game event of THIS entity's animator: a clip event from the Animator's `events`, a state's `onEnter` name, or "anim.finished". Returns the unsubscribe function. world.on(name, fn) hears every entity. It ends with this entity; registered by this entity's own behaviour, with that behaviour too.
      * @since 0.2.0
      */
     on(event: string, fn: (data: { id: string; clip?: string; time?: number; state?: string }, source: Entity | null) => void): () => void;
@@ -6800,7 +6800,7 @@ declare module "factoria" {
      */
     clipInfo(clip: string): { name: string; firstFrame: number; lastFrame: number; frames: number; fps: number; loop: boolean; pivot?: [number, number] };
     /**
-     * Listens to the game event of THIS entity's animator: "clipEnded", sent once when a clip that does not loop (loop false in the sheet or the component) reaches its end. Returns the unsubscribe function. world.on("clipEnded", fn) hears every entity.
+     * Listens to the game event of THIS entity's animator: "clipEnded", sent once when a clip that does not loop (loop false in the sheet or the component) reaches its end. Returns the unsubscribe function. world.on("clipEnded", fn) hears every entity. It ends with this entity; registered by this entity's own behaviour, with that behaviour too.
      * @since 0.6.0
      */
     on(event: "clipEnded", fn: (data: { id: string; clip: string }, source: Entity | null) => void): () => void;
@@ -6892,12 +6892,12 @@ declare module "factoria" {
      */
     readonly duration: number;
     /**
-     * Listens to "textRevealed" of THIS entity's Text: sent once when the last character is at rest or after skip(). Returns the unsubscribe function. world.on("textRevealed", fn) hears every Text.
+     * Listens to "textRevealed" of THIS entity's Text: sent once when the last character is at rest or after skip(). Returns the unsubscribe function. world.on("textRevealed", fn) hears every Text. It ends with this entity; registered by this entity's own behaviour, with that behaviour too.
      * @since 0.60.0
      */
     onEnded(fn: (data: { id: string }, source: Entity | null) => void): () => void;
     /**
-     * Listens to "textRevealChar" of THIS entity's Text, sent in each simulation step that reveals characters when Text.revealCharEvents is true: `index` is the number of the last character that appeared, `count` how many appeared in the step, `char` the last one (spaces included: skip them for a blip). Returns the unsubscribe function.
+     * Listens to "textRevealChar" of THIS entity's Text, sent in each simulation step that reveals characters when Text.revealCharEvents is true: `index` is the number of the last character that appeared, `count` how many appeared in the step, `char` the last one (spaces included: skip them for a blip). Returns the unsubscribe function. It ends with this entity; registered by this entity's own behaviour, with that behaviour too.
      * @since 0.60.0
      */
     onChar(fn: (data: { id: string; index: number; count: number; char: string }, source: Entity | null) => void): () => void;
@@ -7031,7 +7031,7 @@ declare module "factoria" {
      */
     seek(seconds: number): void;
     /**
-     * Listens to the "ended" event of THIS entity's video: a video that does not loop reached its end (once per play). Returns the unsubscribe function. world.on("video.ended", fn) hears every Video.
+     * Listens to the "ended" event of THIS entity's video: a video that does not loop reached its end (once per play). Returns the unsubscribe function. world.on("video.ended", fn) hears every Video. It ends with this entity; registered by this entity's own behaviour, with that behaviour too.
      * @since 0.3.0
      */
     on(event: "ended", fn: (data: { id: string; path: string }, source: Entity | null) => void): () => void;
@@ -7130,7 +7130,7 @@ declare module "factoria" {
      */
     crossfadeTo(song: string, options?: { section?: string; quantize?: "none" | "beat" | "bar" | "section"; bars?: number }): MusicChange;
     /**
-     * Listens to an event of THIS entity's player; returns the unsubscribe function. world.on("music.beat", fn) hears every player. Besides id, song, frame (the audio frame) and time (seconds): ready has mode; beat has bar, beat, section, index (beats since play); bar has bar, section, count; section has section, pass, bar; loop has count; ended has stopped; stinger has kind ("clip" or "section") and section.
+     * Listens to an event of THIS entity's player; returns the unsubscribe function. world.on("music.beat", fn) hears every player. It ends with this entity; registered by this entity's own behaviour, with that behaviour too. Besides id, song, frame (the audio frame) and time (seconds): ready has mode; beat has bar, beat, section, index (beats since play); bar has bar, section, count; section has section, pass, bar; loop has count; ended has stopped; stinger has kind ("clip" or "section") and section.
      * @since 0.16.0
      */
     on(event: "ready" | "beat" | "bar" | "section" | "loop" | "ended" | "stinger" | "crossfade", fn: (data: { id: string; song: string; frame: number; time: number; [key: string]: any }, source: Entity | null) => void): () => void;

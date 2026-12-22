@@ -791,6 +791,17 @@ TEST_CASE("examples download: the zip's own sizes are checked before a buffer is
     REQUIRE_FALSE(limited.ok());
 }
 
+TEST_CASE("examples download: a deflate entry with a reserved length symbol is an error, not a write past the buffer") {
+    // The weekly fuzz run's finding: 63 literals fill the declared size, then length symbol 286. miniz's inflater read and
+    // wrote 3 bytes past the buffer.
+    const stdfs::path zip = stdfs::path(FA_REPO_ROOT) / "tools/fuzz/corpus/zip/reserved_length_symbol.zip";
+    for (const std::uint64_t limit : {std::uint64_t(0), std::uint64_t(1) << 20}) {
+        auto entry = export_detail::zip_read_entry(zip, "a.txt", limit);
+        REQUIRE_FALSE(entry.ok());
+        CHECK(has(entry.error().message, "does not inflate to its declared size"));
+    }
+}
+
 TEST_CASE("examples download: capitals are folded for ASCII and Latin-1") {
     TempDir work;
     const std::string project = R"({"format":"factoria.project/1"})";

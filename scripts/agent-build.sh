@@ -82,7 +82,10 @@ ncpu="$( (nproc || sysctl -n hw.ncpu) 2>/dev/null || echo 4)"
 # slot (it shows as `RUNNING (waiting for a build slot ...)`). Each job's share of the cores is its default -j.
 MAX_JOBS="${FA_AGENT_MAX_JOBS:-3}"
 case "$MAX_JOBS" in ''|*[!0-9]*|0) MAX_JOBS=3 ;; esac
-SLOTS_DIR="${FA_AGENT_SLOTS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/factoria/agent-build-slots}"
+# The account's home, not $HOME: a job that tests with a temporary HOME would otherwise count its slots apart.
+account_home="$(eval echo "~$(id -un)" 2>/dev/null)"
+[ -d "$account_home" ] || account_home="$HOME"
+SLOTS_DIR="${FA_AGENT_SLOTS_DIR:-$account_home/.cache/factoria/agent-build-slots}"
 share=$(( (ncpu + MAX_JOBS - 1) / MAX_JOBS ))
 [ $share -lt 2 ] && share=2
 JOBS="${FA_AGENT_JOBS:-$(( share < 8 ? share : 8 ))}"

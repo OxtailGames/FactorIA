@@ -12,6 +12,8 @@
 //     layers it owns and keeps every layer that was painted.
 #pragma once
 
+#include <array>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -26,6 +28,8 @@
 #include "fa/scene/model_kernel.h"
 
 namespace fa {
+
+class TriBvh;
 
 struct ModelIssue;
 
@@ -107,19 +111,55 @@ ModelVertexColorReport model_apply_vertex_colors(ModelMesh& mesh, const std::vec
 
 // ---- the texturing section ---------------------------------------------------------------------------------------------------
 
-struct ModelWearSpec {
+// Where a wear entry or a layer mask is strong, and how it is broken up.
+struct ModelMaskSpec {
     std::string name;            // a label for the report
-    std::string mask = "edges";  // edges, cavity, ao, thickness
-    std::optional<Vec4> color;   // default: light for edges and thickness, dark for cavity and ao
+    std::string mask = "edges";  // edges, cavity, ao, thickness, position, up, drips
     float amount = 0.8f;         // the opacity at the strongest
-    std::optional<float> width;  // edges, cavity: metres of the band at an edge (default maps.edgeWidth)
-    float threshold = 0.1f;      // the mask below this is nothing
-    float noise = 0.4f;          // how much noise breaks the mask up (0..1)
-    float noiseScale = 0.15f;    // metres per noise feature
+    std::optional<float>
+        width;               // edges, cavity: metres of the band at an edge (default maps.edgeWidth); drips: of a drip
+    float threshold = 0.1f;  // the mask below this is nothing
+    float noise = 0.4f;      // how much noise breaks the mask up (0..1)
+    float noiseScale = 0.15f;  // metres per noise feature
     int seed = 0;
-    float upBias = 0;                // -1..1: more on the surfaces that look up (dust, snow) or down
-    std::vector<std::string> parts;  // only these parts (empty: all)
+    float upBias = 0;                              // -1..1: more on the surfaces that look up (dust, snow) or down
+    std::vector<std::string> parts;                // only these parts (empty: all)
+    char axis = 'y';                               // position: the model axis of the gradient
+    std::optional<std::pair<float, float>> range;  // position: metres where it is 0 and 1 (default: the model's bounds)
+    Vec3 direction{0, 1, 0};                       // up: the surfaces that face this way
+    int count = 24;                                // drips: how many
+    std::optional<float>
+        length;  // drips: metres of the longest (default: 35% of the height, at least 5% of the diagonal)
 };
+// A generator: a mask that paints its own colour and, when they are set, roughness, metal and height.
+struct ModelWearSpec : ModelMaskSpec {
+    std::string preset;                             // "" or the preset the entry started from (model_wear_presets)
+    std::optional<Vec4> color;                      // default: light for edges, thickness and up, dark for the others
+    std::optional<float> roughness, metal, height;  // 0..1, the values model.paint paints; height 0.5 is flat
+};
+// The same mask over one of the painted layers: the layer shows where the mask is, and its paint is not touched.
+struct ModelLayerMaskSpec : ModelMaskSpec {
+    std::string layer;  // the name of the layer of the texture's image documents
+    bool invert = false;
+};
+inline constexpr std::size_t kModelMaxLayerMasks = 16;
+// A node graph material painted over the model, evaluated again at every bake. The engine reads the entry and measures
+// where it goes; the tools evaluate the graph (fa/tooling/material_graph_eval.h).
+struct ModelFillSpec {
+    std::string name;                           // the texture's layer is "model: fill <name>"
+    std::string material;                       // a project *.material.json with a node graph
+    Json params = Json::object();               // over the defaults of the material's params
+    std::vector<std::string> channels{"base"};  // of model_fill_channels()
+    std::vector<std::string> parts;             // only these parts (empty: all)
+    std::optional<ModelMaskSpec> mask;          // where (none: everywhere)
+    bool invert = false;                        // where the mask is not
+    float opacity = 1;
+};
+inline constexpr std::size_t kModelMaxFills = 8;
+inline constexpr std::size_t kModelMaxFillName = 48;
+const std::vector<std::string>& model_fill_channels();  // "base", "roughness", "metal", "emission"
+inline constexpr int kModelMaxDrips = 128;
+const std::vector<std::string>& model_wear_presets();  // "edge_wear", "dust", "cavity_dirt", "drips"
 struct ModelDecalSpec {
     std::string name;
     std::string image;               // a project image
@@ -136,12 +176,13 @@ struct ModelDecalSpec {
     float maxAngle = 75;  // degrees: surfaces turned more than this away from `normal` are left alone
 };
 struct ModelMapSettings {
-    int samples = 16;                // rays per texel for occlusion and thickness (4..256)
-    float distance = 0;              // metres an occluder may be away (0 = 15% of the model's diagonal)
-    float thicknessDistance = 0;     // metres the thickness is measured up to (0 = 50% of the diagonal)
-    float edgeAngle = 20;            // degrees: an edge turns the surface at least this much to count as a sharp edge
-    float edgeWidth = 0;             // metres: the width of the band a sharp edge gives (0 = 3% of the diagonal)
-    std::vector<std::string> write;  // maps also written as pictures: "ao", "curvature", "thickness"
+    int samples = 16;             // rays per texel for occlusion and thickness (4..256)
+    float distance = 0;           // metres an occluder may be away (0 = 15% of the model's diagonal)
+    float thicknessDistance = 0;  // metres the thickness is measured up to (0 = 50% of the diagonal)
+    float edgeAngle = 20;         // degrees: an edge turns the surface at least this much to count as a sharp edge
+    float edgeWidth = 0;          // metres: the width of the band a sharp edge gives (0 = 3% of the diagonal)
+    std::vector<std::string>
+        write;  // maps also written as pictures: "ao", "curvature", "thickness", "position", "normal"
 };
 struct ModelTexturing {
     int size = 0;                          // side of the atlas; 0 = the `uv` section's texture size
@@ -154,6 +195,8 @@ struct ModelTexturing {
     ModelMapSettings maps;
     std::vector<ModelWearSpec> wear;
     std::vector<ModelDecalSpec> decals;
+    std::vector<ModelLayerMaskSpec> layerMasks;
+    std::vector<ModelFillSpec> fills;  // under the wear, in this order
 };
 
 // Reads the `texturing` section. `materials` are the document's material names (for the references inside). Problems go to `issues` with
@@ -188,7 +231,7 @@ struct ModelTextureInput {
 
 // What a map looks like over the texels the model covers.
 struct ModelMapStats {
-    std::string name;                   // "ao", "curvature", "thickness", or a wear entry's name
+    std::string name;                   // "ao", "curvature", "thickness", or the name of a wear entry or layer mask
     double mean = 0, min = 0, max = 0;  // 0..1 over the covered texels
     double coverage =
         0;  // share of the covered texels at 0.1 or more (wear, decals), or that differ from the neutral value (maps)
@@ -199,8 +242,10 @@ struct ModelTextureReport {
     std::size_t texels = 0;  // covered by a triangle
     double utilization = 0;  // covered / size^2
     double overlap = 0;      // share of covered texels that two triangles claim (a painted texel shows on both)
-    std::vector<ModelMapStats> maps;  // ao, curvature, thickness when computed
-    std::vector<ModelMapStats> wear;  // one per wear entry
+    std::vector<ModelMapStats> maps;   // ao, curvature, thickness when computed
+    std::vector<ModelMapStats> wear;   // one per wear entry
+    std::vector<ModelMapStats> masks;  // one per layer mask
+    std::vector<ModelMapStats> fills;  // one per fill: where it goes, before the graph's alpha
     struct DecalInfo {
         std::string name;
         std::size_t texels = 0;     // painted
@@ -225,6 +270,12 @@ struct ModelTextureLayers {
     Image occlusion;  // opaque grey: 1 (white) is open, multiplied over the rest; empty when occlusion is not asked for
     Image uvWire;     // transparent with the triangles' edges drawn, a colour per part
     Image ao, curvature, thickness;  // the maps in `maps.write` (and the ones needed), grey; empty when not computed
+    Image position, normal;          // in `maps.write`: the point in the bounds and the normal (n * 0.5 + 0.5), as RGB
+    // What the wear entries paint on the other channels, grey with the strength in alpha; empty when no entry drives it.
+    Image wearRoughness, wearMetal, wearHeight;
+    std::vector<Image> layerMasks;  // one per settings.layerMasks, grey: white shows the layer
+    // One per settings.fills, a byte per texel: how much the fill covers (mask and opacity).
+    std::vector<std::vector<std::uint8_t>> fills;
     bool hasDecals = false, hasWear = false;
     ModelTextureReport report;
     std::vector<std::string> inputs;  // project images read
@@ -234,21 +285,52 @@ struct ModelTextureLayers {
 // size is out of range. The mesh must come from a document with an atlas `uv` section.
 Result<ModelTextureLayers> bake_model_textures(const ModelTextureInput& input);
 
-// The three maps alone, for a mesh and a size (what model.bake_maps writes). `maps` is the list asked for ("ao", "curvature", "thickness").
+// The maps alone, for a mesh and a size (what model.bake_maps shows). `maps` is the list asked for ("ao", "curvature", "thickness",
+// "position", "normal").
 struct ModelMapsResult {
     int size = 0;
     Image ao, curvature, thickness;
+    Image position, normal;  // RGB: the point in boundsMin..boundsMax, and the normal as n * 0.5 + 0.5
+    Vec3 boundsMin{}, boundsMax{};
     ModelTextureReport report;
 };
 Result<ModelMapsResult> bake_model_maps(const MeshData& mesh, int size, int bleed, const ModelMapSettings& settings,
                                         const std::vector<std::string>& maps);
 
-// The grey (0..1) a map holds at each covered texel, for tests and measurements: the same maps as above but as float arrays (row 0 = top).
+// The grey (0..1) a map holds at each covered texel, for tests and measurements: "ao", "curvature" or "thickness" as above, as a float
+// array (row 0 = top).
 struct ModelMapField {
     int size = 0;
     std::vector<float> values;  // size * size, NaN where no triangle covers the texel
 };
 Result<ModelMapField> compute_model_map(const MeshData& mesh, int size, const ModelMapSettings& settings,
                                         const std::string& map);
+
+// Ambient occlusion at one point of a surface, as the "ao" map measures it: `samples` cosine-weighted rays over the hemisphere
+// around the unit `normal`, occluders counted by how near they are within `distance`. 1 = open. `origin` is already lifted off
+// the surface by the caller, `skip` is the triangle it lies on (-1 = none) and `seed` turns the ray pattern (the texel index).
+float model_point_occlusion(const TriBvh& tree, Vec3 origin, Vec3 normal, std::int32_t skip, std::uint64_t seed,
+                            int samples, float distance);
+
+// The uv atlas texel by texel (row 0 = top): which point of the surface each texel of a picture of `size` x `size` holds. The same
+// rasterisation as the bakes, so what is painted through it lines up with the baked layers.
+struct ModelTexelMap {
+    int size = 0;
+    // size * size: the triangle of the mesh (indices[3t .. 3t + 2]) under the centre of the texel, -1 where there is none
+    std::vector<std::int32_t> triangle;
+    std::vector<float> b1, b2;       // barycentric weights of its corners 1 and 2
+    std::vector<std::uint8_t> bled;  // 1: outside every triangle, filled from a neighbour by the bleed
+    std::size_t covered = 0;         // texels inside a triangle (bled ones not counted)
+    std::size_t overlapped = 0;      // of those, claimed by two or more triangles (`triangle` holds the last one)
+    // per mesh triangle: the positions and vertex normals of its corners, which point() and normal() interpolate
+    std::vector<std::array<Vec3, 3>> positions, normals;
+
+    bool has(std::size_t i) const { return triangle[i] >= 0; }
+    // Only for a texel that has(). A bled texel repeats the point of the neighbour it was filled from.
+    Vec3 point(std::size_t i) const;
+    Vec3 normal(std::size_t i) const;  // unit, interpolated from the vertex normals
+};
+// Fails like bake_model_maps: no uvs, a size or bleed out of range, or no texel covered.
+Result<ModelTexelMap> model_texel_map(const MeshData& mesh, int size, int bleed);
 
 }  // namespace fa

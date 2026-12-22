@@ -324,6 +324,23 @@ case: audio streaming: a streamed mp3 plays to its end like the same mp3 decoded
 # ---- engine script (engine/script/tests)
 # test_animation_script.cpp: 2 of 8 cases
 case: entity.animator: play, parameters, events and a state machine from scripts
+# test_listener_lifetime.cpp: 16 of 23 cases (their scene has a Video and a MusicPlayer, which the profile does not load)
+case: entity events: on its own entity, a behaviour's listeners end with it and a hot reload leaves one of each
+case: entity events: a compile error and its fix neither lose a listener for good nor double it
+case: entity events: the listener ends with that entity, and a recycled id does not wake it
+case: entity events: a listener from global code outlives the behaviours
+case: entity events: registered on another entity, a listener lives with that entity only
+case: entity events: what send() registers is the receiver's, not the caller's
+case: entity events: what entity.behaviour.method() registers outlives the caller and stays with the entity
+case: entity events: registered from a behaviour's callbacks on its own entity, they are that behaviour's
+case: entity events: what onDisable and onDestroy set up stays, on the behaviour's own entity too
+case: entity events: a helper `new` inside onStart is refused and leaves the behaviour running as itself
+case: entity events: after an await nothing says who registers, so the listener lives with the entity only
+case: ui.on with an Entity target ends with that entity; with an id it hears whoever has the id
+case: ui.on dragCancel registered by the dragged widget's own behaviour
+case: this.tween: ends with its behaviour (Script removed, hot reload), like this.after
+case: an ended behaviour: after, every, tween, wait and on do nothing, and the log says so once
+case: an ended behaviour: a scene load ends it too
 # test_mesh_script.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: test_mesh_script.cpp
 # test_music_script.cpp: 5 of 6 cases

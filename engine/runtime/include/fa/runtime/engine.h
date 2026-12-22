@@ -255,7 +255,19 @@ public:
     // load_scene it does NOT change the current scene path (engine.info / game.state / scene.save / scene.reload keep
     // pointing at the file being edited), so editors can restore snapshots without temp files.
     bool load_scene_json(const Json& scene, std::string_view sourceName, std::string* error);
+    // Names the current scene without loading anything (what engine.info / scene.save / scene.reload mean). An editor puts its
+    // own back after a play session in which the game changed scene.
+    void set_scene_path(std::string_view path);
     void reload_scene();  // keeps the scene's props
+
+    // A scene change a script asked for (scene.load, scene.reload, an async load whose files are ready) waits for the end of a
+    // frame. A host whose frames do not always run the game (the editor) reads it, drops it or makes it now.
+    std::optional<std::string> pending_scene_change() const;
+    void cancel_scene_change();
+    void apply_scene_change_now();
+    // `allow` is asked with the path before a waiting change is made (false drops it); `done` is told after one that loaded.
+    // Either may be empty.
+    void set_scene_change_guard(std::function<bool(const std::string&)> allow, std::function<void()> done);
 
     // Input recording (docs/DEBUGGING.md, the `input.record` command): from now on every key, mouse, touch, gamepad and Back
     // event the game receives, the frame times, the clipboard reads and the answers of http.fetch are written in the input
@@ -288,6 +300,11 @@ public:
     // State
     bool paused() const;
     void set_paused(bool paused);
+    // Reads again project files that a tool has just written (project-relative paths) without waiting for the hot reload
+    // poll, and also when two writes fell in one step of the file system's clock (the poll compares file times): pictures,
+    // models and materials of the renderer, and the CPU mesh surfaces of .glb/.gltf files. For editor tools; a running
+    // game is not told anything else.
+    void reload_assets(const std::vector<std::string>& paths);
     std::uint64_t frame_index() const;
     std::uint64_t fixed_step_index() const;  // fixed simulation steps run so far (frame(dt) runs 0..5 of them)
     bool quit_requested() const;

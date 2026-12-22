@@ -863,6 +863,7 @@ The edited `rows` are written back to `file` (one row per line, every other key 
 |---|---|---|---|
 | `file` | string | yes | Project-relative JSON file with scene.import_ascii arguments (rows, legend/legendFrom, tilemap, path...); the edited rows are written back to it, so it stays inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `ops` | array | yes | Operations applied in order, all-or-nothing. fill {rect:[col,row,w,h], glyph}; replace {from, to, rect?}; insertColumns {at, count, glyph?}; deleteColumns {at, count}; put {col, glyph, row \| above}. 0-based, row 0 = top. |
+| `discardUnsaved` | boolean | no | Only the editor looks at this: while the open scene has unsaved changes it refuses to rebuild that scene's file (the level file's `path`) unless true, which drops them. Elsewhere it is ignored. Default false. |
 | `rebuild` | boolean | no | Rebuild the level with scene.import_ascii on the edited file when it has a `path`. Default true. |
 | `dryRun` | boolean | no | Write nothing; return the edited rows (and the import's dry run). Needs no writeProject: `file` is only read. Default false. |
 
@@ -973,6 +974,7 @@ Its position is the map's TOP-LEFT corner (+Y up, like Tilemap everywhere; an is
 | `save` | boolean | no | Running-world mode: also write the current scene file (like scene.save). Refused when the running scene is only the default mainScene (no --scene, no scene.load): pass `path` instead. Ignored when `path` is given. Default false. |
 | `position` | array | no | [x, y] (or [x, y, z]) world position of the map's anchor point. Default: a new tilemap sits at [0,0] (its top-left corner); an existing one stays where it is. |
 | `anchor` | string ["top-left","bottom-left","center"] | no | Which point of the map is placed at `position` (assumes an unrotated map). Default top-left, the Tilemap entity's own origin. |
+| `discardUnsaved` | boolean | no | Only the editor looks at this: while the open scene has unsaved changes it refuses to write that scene's file (`path`) unless true, which drops them. Elsewhere it is ignored. Default false. |
 
 ## `scene.import_map` (modifies state)
 
@@ -1025,6 +1027,7 @@ Loads immediately (outside a frame) or at the end of the current frame. Like sce
 | `path` | string | yes | Project-relative scene path. |
 | `props` | object | no | Plain JSON the new scene's scripts read with game.sceneProps() (default: none, {}). |
 | `async` | boolean | no | Read the scene's files in the background and switch once they are ready (answers {async, loadId} at once). Default false: load now (or at the end of the frame). Default false. |
+| `discardUnsaved` | boolean | no | Only the editor looks at this: while the scene has unsaved changes it refuses this command unless true, which drops them. Elsewhere there is nothing to drop and it is ignored. Default false. |
 
 ## `scene.paste_entities` (modifies state)
 
@@ -1087,6 +1090,10 @@ Reload the current scene from disk (discards runtime changes).
 Capabilities: read, state
 
 Resets the world to the saved scene file. Also re-reads what changed on disk: script modules (and the modules importing them), factoria.json input actions, fixedHz, deadzone and ui.scale; script errors are cleared. Example: scene.reload {}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `discardUnsaved` | boolean | no | Only the editor looks at this: while the scene has unsaved changes it refuses this command unless true, which drops them. Elsewhere there is nothing to drop and it is ignored. Default false. |
 
 ## `scene.remove_component` (modifies state)
 

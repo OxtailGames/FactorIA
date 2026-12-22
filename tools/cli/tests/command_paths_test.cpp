@@ -208,6 +208,7 @@ Json extra_arguments(const std::string& name) {
         {"assets.pack_atlas", Json::parse(R"({"out":"atlas.png"})")},
         {"assets.bake_stack", Json::parse(R"({"voxel":"assets/art/hero.voxel.json"})")},
         {"sprite.generate", Json::parse(R"({"kind":"creature"})")},
+        {"image.synthesize", Json::parse(R"({"size":64})")},
         {"image.clean_edges", Json::parse(R"({"png":"assets/art/hero.png"})")},
         {"image.remove_background", Json::parse(R"({"png":"assets/art/hero.png"})")},
         {"image.pixel.dither", Json::parse(R"({"gradient":null,"level":0.5,"colors":["#000000","#ffffff"]})")},

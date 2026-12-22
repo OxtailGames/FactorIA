@@ -333,6 +333,7 @@ Source read_model(const Spec& s, const std::string& projectDir) {
     }
     for (std::size_t e = 0; e < gltf->embedded.size(); ++e) {
         const GltfEmbeddedImage& emb = gltf->embedded[e];
+        if (!emb.is(MeshMap::BaseColor)) continue;  // the voxels take their colours from the base colour
         auto img = decode_image(emb.bytes.data(), emb.bytes.size(), limits);
         if (!img.ok()) {
             // Only a picture some submesh would have used is worth a warning (voxel.from_model's rule): a material no submesh

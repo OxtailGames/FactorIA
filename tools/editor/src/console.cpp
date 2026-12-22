@@ -46,8 +46,8 @@ void Editor::run_console_line(const std::string& raw) {
             }
         }
         fx_preview_stop();  // a script may read or write anything
-        if (play_ == PlayState::Edit) begin_edit("console:" + std::to_string(uiFrame_));
-        r = engine_->commands().call("script.eval", Json::object({{argName, code}}));
+        r = edit_command("console:" + std::to_string(uiFrame_), "script.eval", Json::object({{argName, code}}), nullptr,
+                         false, false);
     } else {
         size_t sp = line.find_first_of(" \t");
         std::string name = line.substr(0, sp);

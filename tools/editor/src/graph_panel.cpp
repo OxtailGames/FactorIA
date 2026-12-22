@@ -40,6 +40,18 @@ void hint(const std::string& text) {
     ImGui::EndTooltip();
 }
 
+// The text of an error in a box of at most eight lines with its own scroll: a compiler's output is long, and the buttons under
+// it must stay within reach.
+void error_text(const char* id, const std::string& text) {
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0, 0), ImVec2(FLT_MAX, ImGui::GetTextLineHeightWithSpacing() * 8.0f));
+    if (ImGui::BeginChild(id, ImVec2(0, 0), ImGuiChildFlags_AutoResizeY)) {
+        ImGui::PushTextWrapPos(0.0f);
+        ImGui::TextUnformatted(text.c_str());
+        ImGui::PopTextWrapPos();
+    }
+    ImGui::EndChild();
+}
+
 // Buttons that wrap: the next one goes on the same line when it fits (a narrow window must not push a button out of
 // reach).
 struct FitRow {
@@ -1345,9 +1357,7 @@ void Editor::draw_graph_side(GraphModel& m) {
         case PreviewState::Error:
             ImGui::TextColored(kBad, "The preview is behind: the graph does not build.");
             at_track("gr:preview:error");
-            ImGui::PushTextWrapPos(0.0f);
-            ImGui::TextUnformatted(pv.message().c_str());
-            ImGui::PopTextWrapPos();
+            error_text("##previewError", pv.message());
             if (!pv.node_errors().empty())
                 ImGui::TextDisabled("%d node(s) marked red on the canvas.", int(pv.node_errors().size()));
             break;
@@ -1355,9 +1365,7 @@ void Editor::draw_graph_side(GraphModel& m) {
     }
     if (comparing && pv.saved_state() == PreviewState::Error) {
         ImGui::TextColored(kBad, "The saved version does not build.");
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextUnformatted(pv.saved_message().c_str());
-        ImGui::PopTextWrapPos();
+        error_text("##savedError", pv.saved_message());
     } else if (comparing &&
                (pv.saved_state() == PreviewState::Waiting || pv.saved_state() == PreviewState::Compiling)) {
         ImGui::TextDisabled("the saved version is compiling...");

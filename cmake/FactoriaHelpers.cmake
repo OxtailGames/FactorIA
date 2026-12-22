@@ -178,6 +178,8 @@ endfunction()
 # record per test, so a test that makes a project never writes the user's real trust record and two tests that run at once
 # never share one. A doctest executable replaces it with a record of its own process (cmake/doctest_main.cpp), which also
 # covers one run by hand, outside ctest.
+# And FACTORIA_AI_CONFIG=<the same folder>/ai.json: the user settings folder of the test (ai.json, ai-trust.json, and the trust
+# record of a program that ignores the variable above, as `factoria mcp` does), never the developer's ~/.factoria.
 # It is the "NAME <name> COMMAND ..." form only (all this repo uses). A test that sets its own ENVIRONMENT must APPEND to
 # the property (set_property(TEST <name> APPEND PROPERTY ENVIRONMENT ...)): set_tests_properties(... ENVIRONMENT ...)
 # replaces this one.
@@ -190,6 +192,8 @@ function(add_test)
                      "FA_SECRET_STORE_DIR=${CMAKE_BINARY_DIR}/test-cache/secret-store/${_fa_trust_id}")
         set_property(TEST ${ARGV1} APPEND PROPERTY ENVIRONMENT
                      "FACTORIA_PROJECT_TRUST_FILE=${CMAKE_BINARY_DIR}/test-cache/trust/${_fa_trust_id}/project-trust.json")
+        set_property(TEST ${ARGV1} APPEND PROPERTY ENVIRONMENT
+                     "FACTORIA_AI_CONFIG=${CMAKE_BINARY_DIR}/test-cache/trust/${_fa_trust_id}/ai.json")
     endif()
     if(FA_COVERAGE AND "${ARGV0}" STREQUAL "NAME")
         set_property(TEST ${ARGV1} APPEND PROPERTY ENVIRONMENT "LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/coverage/raw/%4m.profraw")

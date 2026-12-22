@@ -188,6 +188,10 @@ void register_audio_doc_commands(
 void register_model_commands(
     CommandRegistry& registry,
     const std::string& projectDir);  // model.info, model.bake, model.create, model.edit (assets_model.cpp)
+void register_model_outline_command(CommandRegistry& registry,
+                                    const std::string& projectDir);  // model.from_outline (assets_model_outline.cpp)
+// The model.create command itself, for the commands that write a document they made (assets_model.cpp).
+Json model_create_command(const std::string& projectDir, const Json& args);
 void register_building_commands(
     CommandRegistry& registry,
     const std::string& projectDir);  // building.generate (assets_building.cpp, docs/modeling/MODELING_SHAPES.md)
@@ -320,11 +324,22 @@ void register_model_impostor_command(CommandRegistry& registry,
 Json model_uv_report_json(
     const ModelUvReport&
         report);  // the measurements of a uv section as JSON (model.uv, and `uv` in the model.* measurements)
+// The same for the `uv` of a build (which must have one), with `seamInSight` measured on its mesh.
+Json model_build_uv_json(const ModelBuild& build);
 void register_audio_commands(CommandRegistry& registry,
                              const std::string& projectDir);  // assets.generate_loop, assets.convert_audio
 void register_subset_font_command(CommandRegistry& registry, const std::string& projectDir);
 void register_image_commands(CommandRegistry& registry,
                              const std::string& projectDir);  // image.bake, image.save (image_doc_commands.cpp)
+// M114: each registers nothing until its package adds its commands.
+void register_model_paint_commands(CommandRegistry& registry,
+                                   const std::string& projectDir);  // model.paint.* (assets_model_paint.cpp)
+void register_material_check_commands(
+    CommandRegistry& registry, const std::string& projectDir);  // material.check, presets (material_check_commands.cpp)
+void register_model_retopo_command(CommandRegistry& registry,
+                                   const std::string& projectDir);  // model.retopo (assets_model_retopo.cpp)
+void register_image_material_command(CommandRegistry& registry,
+                                     const std::string& projectDir);  // image.to_material (image_material_commands.cpp)
 void register_vector_commands(CommandRegistry& registry,
                               const std::string& projectDir);  // vector.* (vector_commands.cpp, docs/VECTOR.md)
 void register_vector_rig_command(CommandRegistry& registry,
@@ -414,14 +429,16 @@ inline constexpr const char* kPngRecipeKey = "factoria.recipe";
 // Every maker of a picture writes the chunk. assets.regenerate runs a recipe taken from a picture only for the makers whose
 // written files can be listed from the arguments alone (kPngRecipeMakers): a copied picture is not trusted to pick the command,
 // nor the files it overwrites.
-inline constexpr std::array<std::string_view, 13> kPngRecipeMakers = {
+inline constexpr std::array<std::string_view, 15> kPngRecipeMakers = {
     "assets.bake_sheet",      "assets.slice_sheet",      "assets.pack_atlas", "assets.animate_svg",
     "assets.rasterize_svg",   "assets.generate_texture", "assets.draw_icon",  "image.bake",
     "assets.bake_directions", "image.tileset.extract",   "sprite.generate",   "kit.compose",
-    "assets.bake_stack"};
+    "assets.bake_stack",      "image.make_seamless",     "image.synthesize"};
 // Writers of the chunk whose recipe is shown by assets.inspect but never run from a picture: their output names (every
-// store/capsules/** file, a rig's prefab and parts) are not fixed by the arguments of one picture.
-inline constexpr std::array<std::string_view, 2> kPngRecipeShownOnly = {"assets.draw_capsules", "vector.to_rig"};
+// store/capsules/** file, a rig's prefab and parts, a retopology's maps, which depend on what the source has)
+// are not fixed by the arguments of one picture.
+inline constexpr std::array<std::string_view, 3> kPngRecipeShownOnly = {"assets.draw_capsules", "vector.to_rig",
+                                                                        "model.retopo"};
 bool is_png_recipe_maker(std::string_view command);
 // The arguments a recipe taken from a picture may carry for `command` (the rest is refused with its JSON pointer), and the ones the
 // command has but that write more files (a prefab, extra layers) and so are refused too. A test keeps both equal to the command's
@@ -467,6 +484,8 @@ struct ExtractPaths {
     std::string image, out, tilemap;
 };
 ExtractPaths tileset_extract_paths(const Json& args);
+// image.make_seamless (image_synth_commands.cpp): the picture it writes, `out` or else <path>-seamless.png. Throws like the command.
+std::string make_seamless_out(const std::string& path, const std::string& out);
 // The key a tilemap file written by image.tileset.extract carries (a file without it was not made by the command).
 inline constexpr const char* kTilesetExtractMarker = "extractedBy";
 // assets.draw_icon: the icon and, unless `foreground` is false, the Android foreground (the given paths, else factoria.json's, else assets/icon.png and assets/icon_fg.png).
@@ -485,6 +504,14 @@ bool write_png_with_recipe(const stdfs::path& file, std::vector<std::uint8_t> pn
 // ("<path> does not carry its source: <why> assets.json has the record.") once wrap_embed_warnings wrapped the command. Returns the
 // size of the file afterwards (0 when it cannot be read), which a maker reports as `bytes`.
 std::uintmax_t embed_recorded_source(const std::string& projectDir, const std::string& rel);
+// What the records of `inputs` say about who made them, for a file built from them (model.bake, model.retopo): one AI-made
+// input makes it AI-made, and their licenses and authors travel with it.
+struct SourceRights {
+    bool ai = false;
+    std::string license,
+        author;  // the distinct texts joined with "; " ("" = no record has one); licenseId counts as license
+};
+SourceRights joined_rights(const std::string& projectDir, const std::vector<std::string>& inputs);
 // Collects, while it lives, what embed_recorded_source could not do on this thread (scopes nest: the innermost collects; with none the
 // failure goes to the log). The wrapper of wrap_embed_warnings holds one per call; an export holds one around its bakes.
 class EmbedWarningScope {

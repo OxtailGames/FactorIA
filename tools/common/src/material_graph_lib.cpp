@@ -69,6 +69,11 @@ GraphNodeType with_ref(GraphNodeType n, const char* ref) {
     return n;
 }
 
+GraphNodeType reads_data(GraphNodeType n) {
+    n.readsData = true;
+    return n;
+}
+
 // A math node on `gen` values: `a op b`-like, with the named float inputs.
 GraphNodeType math2(const char* type, const char* doc, const char* expr, Json defB) {
     return node(type, "math", doc,
@@ -334,11 +339,12 @@ std::vector<GraphNodeType> build_library() {
               "{self}rgba.b", "{self}rgba.a"},
              kUvKinds),
         "texture")));
-    lib.push_back(fragment_only(with_instead(
+    lib.push_back(reads_data(fragment_only(with_instead(
         with_ref(node("texture.normal", "texture",
                       "Samples a tangent-space normal map (set \"texture\" to its name) and unpacks it to a vector of "
                       "length 1 for "
-                      "the output's tangentNormal.",
+                      "the output's tangentNormal. material.graph.generate declares the texture \"data\": true (its "
+                      "values are read as stored, in every scene).",
                       {in("uv", "vec2", "$uv", "Coordinates (default: the mesh's uv)."),
                        in("strength", "float", 1.0, "Scales the bumps: 0 is flat, 1 as painted, 2 twice as steep.")},
                       {out("normal", "vec3", "Tangent-space normal (x right, y up the uv, z out of the surface).")},
@@ -347,7 +353,7 @@ std::vector<GraphNodeType> build_library() {
                  "texture"),
         "sprite",
         "The output of a sprite graph has no normal: the engine's 2D lights use the sprite's own normal map. Use a "
-        "`texture` node to read a texture.")));
+        "`texture` node to read a texture."))));
     lib.push_back(fragment_only(with_instead(
         with_ref(
             node("triplanar", "texture",
@@ -376,13 +382,14 @@ std::vector<GraphNodeType> build_library() {
         "Projecting along three world axes needs a 3D surface; a sprite is flat. Sample the picture with a `texture` "
         "node "
         "(or `sprite.texture`) and move its uv with the `uv` node (tiling, offset) or `flow`.")));
-    lib.push_back(fragment_only(with_instead(
+    lib.push_back(reads_data(fragment_only(with_instead(
         with_ref(node("parallax", "texture",
                       "Parallax occlusion mapping: moves the uv along the view ray until it meets the height map (set "
                       "\"texture\" to "
                       "a height map: white is high, black is deep, red channel), so bricks and cobbles look deep. Feed "
                       "`uv` of this "
-                      "node to the texture nodes that draw the surface. Costs up to `steps` texture reads.",
+                      "node to the texture nodes that draw the surface. Costs up to `steps` texture reads. "
+                      "material.graph.generate declares the height map \"data\": true.",
                       {in("uv", "vec2", "$uv", "Coordinates (default: the mesh's uv)."),
                        in("scale", "float", 0.05, "Depth of the surface in uv units (0.02 subtle, 0.1 deep)."),
                        in("steps", "float", 16.0, "Layers of the search, 4 to 64: more is smoother and slower.")},
@@ -397,7 +404,7 @@ std::vector<GraphNodeType> build_library() {
         "sprite",
         "Parallax moves the uv along the view ray over a 3D surface; a sprite has no view ray. For depth in 2D shift "
         "the "
-        "uv of a `texture` node by an amount that depends on a height (math.mul, `uv`).")));
+        "uv of a `texture` node by an amount that depends on a height (math.mul, `uv`)."))));
     // ---- math ----
     lib.push_back(math2("math.add", "a + b, per component.", "{a} + {b}", 0.0));
     lib.push_back(math2("math.sub", "a - b, per component.", "{a} - {b}", 0.0));

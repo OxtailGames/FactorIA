@@ -595,39 +595,6 @@ void rebuild_view(WorldMapUi& W) {
 
 }  // namespace
 
-// A project switch (or a close to the welcome screen) builds a new engine and drops the open map: with unsaved strokes it waits here.
-void Editor::draw_world_map_project_ask() {
-    const bool waiting = (!pendingOpen_.empty() || pendingWelcome_) && has_unsaved_world_map();
-    if (waiting) ImGui::OpenPopup("Unsaved world map##project");
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::BeginPopupModal("Unsaved world map##project", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-    if (!waiting) {  // answered some other way (the map was saved or the switch dropped)
-        ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-        return;
-    }
-    ImGui::TextWrapped("The world map %s has strokes that are not saved. The project is about to close.",
-                       worldMap_.openPath.c_str());
-    if (ImGui::Button("Save and continue")) {
-        if (worldmap_save()) ImGui::CloseCurrentPopup();  // the next frame switches
-    }
-    at_track("wm:project:save");
-    ImGui::SameLine();
-    if (ImGui::Button("Discard and continue")) {
-        worldMap_ = WorldMapUi{};
-        ImGui::CloseCurrentPopup();
-    }
-    at_track("wm:project:discard");
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel")) {
-        pendingOpen_.clear();
-        pendingWelcome_ = false;
-        ImGui::CloseCurrentPopup();
-    }
-    at_track("wm:project:cancel");
-    ImGui::EndPopup();
-}
-
 // ------------------------------------------------------------------------------------------------------------------- panel --
 void Editor::draw_world_map_panel() {
     if (ImGuiWindow* insp = ImGui::FindWindowByName("Inspector"); insp && insp->DockId != 0)

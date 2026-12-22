@@ -42,6 +42,7 @@ std::string escape_pointer(const std::string& s) {
 
 struct Parser {
     std::vector<SongIssue> issues;
+    std::size_t noteTextLeft = kSongMaxNoteText;  // shared by every pattern of the document
 
     void err(const std::string& pointer, std::string message, std::string hint) {
         hint.erase(
@@ -415,6 +416,9 @@ struct Parser {
         if (!valid_name(name)) {
             err(pointer, "the track name `" + name + "` must be 1 to 32 letters, digits, - or _",
                 "Rename it, e.g. \"lead\" or \"bass_2\".");
+            // Every note event keeps the JSON pointer it came from: with a name of many kilobytes the notes of a track would take
+            // gigabytes, so such a track is not read further.
+            if (name.size() > 256) return;
         }
         if (!j.is_object()) {
             err(pointer, "a track must be an object, got " + describe_json_value(j),
@@ -587,7 +591,8 @@ struct Parser {
                      : "Write the notes as text: \"C4:4 E4 G4 r\" (docs/MUSIC.md \"Writing notes\").");
             return;
         }
-        if (song_parse_note_text(notes->get<std::string>(), notesPointer, meter, declaredBars, p, issues))
+        if (song_parse_note_text(notes->get<std::string>(), notesPointer, meter, declaredBars, p, issues,
+                                 &noteTextLeft))
             t.patterns.push_back(std::move(p));
     }
 

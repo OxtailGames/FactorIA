@@ -54,9 +54,22 @@ for it (they have their own limit, 3 vec4).
 
 **Textures.** Each key `waves` gives you the GLSL names `waves` (the texture) and `waves_smp` (its sampler). Fields:
 `default` (project-relative image used when an entity gives none), `sampler` (`linear` default, `linearRepeat`,
-`nearest`, `nearestRepeat`; use a `Repeat` one when you scroll or tile) and a required `doc` (channels, color space). At
-most **4 textures**; pack masks into the channels of one image. A texture can be read in `surface()`, in `light()`
+`nearest`, `nearestRepeat`; use a `Repeat` one when you scroll or tile), `data` (see below) and a required `doc`
+(channels, color space). At most **4 textures**; pack masks into the channels of one image. A texture can be read in `surface()`, in `light()`
 and in `vertex()` (see "Textures in `vertex()`" below).
+
+**Data textures.** A normal map, roughness, metalness, occlusion, a mask or a height holds numbers, not colour: declare it
+`"data": true` and the snippet reads the values of the file as they are in every scene, gamma or linear, with mips
+averaged on those values (a KTX2 twin too). Without it, the texture is colour: in a linear scene the GPU decodes it from
+sRGB, so a flat normal map (128, 128, 255) reads as a tilted one. It holds for the default and for the file an entity
+gives in `materialParams`. One file may be declared twice, as colour and as data; in a linear scene that keeps two images
+in memory, in a gamma scene one. A scene load prepares the data textures a material names as `default`; one that only an
+entity's `materialParams` names is loaded as data at its first draw. A texture of `render.textureFromPNG` is made as a colour (it has no data form; the log
+says so), and a render target or compute image gives what it holds.
+
+```json
+"textures": {"normalTex": {"default": "textures/brick_normal.png", "data": true, "doc": "Tangent-space normal."}}
+```
 
 **Names.** Params and textures share one namespace. A name is a GLSL identifier, must not start with `fa_` (the engine's
 prefix), must not be a GLSL keyword or one of `main`, `surface`, `vertex`, `Surface`, `SurfaceInput`, `VertexData`,
@@ -287,7 +300,48 @@ the colour `surface()` starts from (`albedo`: the tint and the texture) arrives 
 returns (`albedo`, `emission`) is taken as linear light, so a number you type in the snippet is not an sRGB value. A colour
 **param** is passed as you wrote it in the material file or in `materialParams` (sRGB, like every colour you pick): convert it
 in the snippet when the scene may be linear (`pow(c, vec3(2.2))` is close enough). A texture you sample yourself gives what the GPU
-holds: linear light when it was first loaded in a linear scene, the file's own numbers otherwise. In a gamma scene nothing changes.
+holds: linear light when it was first loaded in a linear scene, the file's own numbers otherwise. In a gamma scene nothing
+changes. A texture declared `"data": true` ("The material file") is never converted.
+
+## Physical values
+
+`material.presets {kind?, query?}` lists real surfaces (metals, wood, stone, brick, concrete, soil, sand, snow, ice,
+water, glass, plastics, rubber, fabrics, skin, paper, paint, asphalt, foliage...) with their base color (the middle of a
+range, in sRGB and in linear light), roughness range, metalness and, for non-metals, ior; and lights (candle, fire,
+bulbs, tubes, street lamp, the sun at several heights, sky, shade, moon, screens) with a color temperature, the color a
+black body of that temperature has, and an intensity. The numbers are typical ones, to start from.
+
+A `Light` has no unit: its `intensity` is relative. The presets use `noon_sun` = 1, the default `Light.intensity`, and
+the range between them is compressed (a candle is 0.25, the full moon 0.08), so that a scene reads without changing its
+exposure. They are not lux or lumen.
+
+`material.check` takes one of `{material}` (`.material.json`, `.model.json`, `.glb`, `.gltf`), `{entity}` (of the open
+scene) or `{scene}` and warns, per value, what no real surface has, with the value, the plausible range, why and the
+nearest preset. The three brightness warnings give the `luminanceLinear` they measured and a `range` of
+`minLuminanceLinear` and `maxLuminanceLinear`. A `{scene}` check gives one warning per distinct finding, with the number of
+`entities` and the first `entityIds`.
+
+| Code | When |
+|---|---|
+| `too_dark`, `too_bright` | a non-metal's base color under 1.5% or over 92% of linear luminance (exactly white, the untouched default, is left alone) |
+| `metal_too_dark` | a metal reflecting under 15% |
+| `partial_metalness` | `metallic` between 0.05 and 0.95 over a whole surface, with no metal map |
+| `value_out_of_range` | `metallic` or `roughness` outside 0..1 |
+| `ior_out_of_range`, `ior_on_metal` | an `ior` under 1.3 or over 2.5; any `ior` but the default 1.5 on a metal |
+| `coloured_reflectance` | a tinted `specularColor` on a non-metal |
+
+They are warnings only, and nothing acts on them. A stylised game keeps the values it chose and passes the codes it does
+not want to see: `{"scene": "scenes/main.scene.json", "ignore": ["too_bright", "too_dark"]}`. Brightness is not judged
+where a texture multiplies the color, on unlit, custom-lit or see-through surfaces (a blend material, a
+`MeshRenderer.color` alpha under 1 where there is no material, `transmission`), and an emissive one is never `too_dark`.
+For a model file the file's own materials are checked, not the `MeshRenderer.color` that tints them; a color that
+`MeshRenderer.materialColors` puts in place of one is judged instead of the file's. A glTF color factor is linear light,
+as the format defines it, and is judged as such. In a `.material.json` the params named `color`, `baseColor`, `albedo`,
+`metallic`, `roughness` and `ior` are read; what an entity's material has no param for is checked on its `MeshRenderer`,
+although `surface()` may override it. Lights are not checked.
+
+In the editor, **Physical value...** under a `MeshRenderer` or a `Light` in the Inspector writes a preset's values
+([EDITOR.md](EDITOR.md)).
 
 ## The retro 3D look
 
@@ -348,6 +402,11 @@ the editor's Graph panel (View > Graph, [EDITOR.md](EDITOR.md)) edits the same J
 - **Where a node can go.** Nodes that sample a texture or read the view direction (`texture`, `texture.normal`, `triplanar`,
   `parallax`, `view.dir`, `position.view`, `fresnel`) run in the fragment function only: they may not feed `vertexOffset`
   (no textures in the vertex stage). Each node lists the kinds it works in (`mesh`, `sprite`, `post`); another kind's node is refused and the error says what to use ([post graphs](shaders/SHADERS_POST.md)).
+- **Data textures.** `texture.normal` and `parallax` read numbers: `material.graph.generate` adds `"data": true` to their
+  texture when it has no `data` key (`markedData` in the result; a graph made before needs one more `generate`). A
+  `texture` or `triplanar` node on the same texture then reads the stored values too, with a warning: if it reads a colour,
+  declare a second texture with the same file. For roughness, metalness or a mask that a `texture` node reads, write
+  `"data": true` yourself (`material.texture.create` takes `data`).
 - **Commands.** `material.graph.nodes` (the library), `material.graph.validate {material}` (every problem with its JSON
   pointer, what is wrong and the fix: unknown node type with a "did you mean", a link to a node or port that does not exist,
   a type mismatch, a cycle, a missing output, a node used in the vertex path that needs the fragment stage), and
@@ -365,6 +424,11 @@ by hand (or the file was never generated), and the command refuses and changes n
 either pass `force: true` to overwrite the snippet with the graph's code, or delete `graph` and `graphHash` from the
 material to keep the hand-written code as a normal snippet. A snippet that is still what the previous graph made is simply
 updated. The generator also rewrites the material file (2-space JSON) to store the hash; the graph itself is kept as written.
+
+**A graph painted into a model.** `texturing.fills` of a model document evaluates the graph of a `mesh` material on the
+processor, texel by texel, into the model's texture (docs/modeling/MODELING_EDITING.md, "Texturing"). It reads the graph, not
+the snippet, so a snippet edited by hand changes nothing there; nodes that need the camera, the clock, a sprite or a post
+pass stop the bake with an error that names them.
 
 ## Errors you will see
 

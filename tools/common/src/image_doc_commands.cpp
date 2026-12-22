@@ -62,6 +62,7 @@ void register_image_commands(CommandRegistry& registry, const std::string& proje
     imgedit::register_sheet_video_commands(registry, projectDir);
     imgedit::register_sheet_fix_commands(registry, projectDir);
     imgedit::register_normal_command(registry, projectDir);
+    imgedit::register_synth_commands(registry, projectDir);
     imgedit::register_provider_commands(registry, projectDir);
     {
         CommandInfo info;

@@ -1,6 +1,7 @@
 // Lossless compression.
 //
-// zlib (RFC 1950, deflate): used by `storage.set(key, value, {compress: true})` and PSD/PNG code.
+// zlib (RFC 1950, deflate): used by `storage.set(key, value, {compress: true})` and PSD/PNG code. Raw deflate (RFC 1951)
+// is read for zip entries and gzip files.
 //
 // Block codecs (M70.4, M77), FactorIA's own implementations of public formats, used by game.pak:
 //   lz4   the LZ4 block format (no frame): very fast to decode (GB/s), modest ratio. For data read on the hot path
@@ -46,6 +47,11 @@ std::string zlib_compress(std::string_view data);
 // string holds) is an error too, whose hint says to lower maxDecompressedBytes; it never ends the program.
 Result<std::string> zlib_decompress(std::string_view stream, std::size_t expectedSize = 0,
                                     const ImportLimits& limits = {}, std::string_view file = {});
+
+// The bytes of a raw deflate stream (RFC 1951, no zlib header: a zip entry, a gzip member), never more than `maxSize` of
+// them. An error when the stream is damaged or cut short, would write byte maxSize + 1, or the memory for it cannot be
+// had. Nothing past `stream` is read, bytes after its last block are ignored and no checksum is checked.
+Result<std::string> deflate_decompress(std::string_view stream, std::uint64_t maxSize);
 
 // ---- Block codecs (game.pak) ------------------------------------------------------------------------------------
 

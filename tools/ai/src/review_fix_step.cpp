@@ -470,6 +470,8 @@ void register_review_fix_step(CommandRegistry& registry, std::function<Result<Ai
         const std::string checkpointId = checkpoint->info.id;
         out["checkpoint"] = checkpointId;
         std::string safetyId;
+        std::string
+            keptNote;  // the AI tools' configuration files the restore left as they are, for the hint of an error
         // Puts the project back; an error is a CommandError that says where the earlier state is.
         auto restore = [&]() -> void {
             auto restored = checkpoint_restore(dir, checkpointId);
@@ -483,6 +485,16 @@ void register_review_fix_step(CommandRegistry& registry, std::function<Result<Ai
                         " checkpoints: if this one was pruned meanwhile, use the project's version control).",
                     spent_data(num(out, "costUsd"), checkpointId));
             safetyId = restored->safetyId;
+            if (!restored->kept.empty()) {
+                std::string files;
+                for (const std::string& f : restored->kept) files += (files.empty() ? "" : ", ") + f;
+                const std::string note = "These files changed while the artist ran and were NOT put back, because they "
+                                         "decide which programs "
+                                         "an AI tool may start and only the user edits them: " +
+                                         files + ". Ask the user to review them.";
+                out["warnings"].push_back(note);
+                keptNote = " " + note;
+            }
             out["restored"] = true;
             out["safetyCheckpoint"] = safetyId;
         };
@@ -534,12 +546,12 @@ void register_review_fix_step(CommandRegistry& registry, std::function<Result<Ai
         if (!run.ok || cancelled()) {
             restore();
             if (cancelled() || stopCode == "cancelled" || stopCode == "client_cancelled")
-                throw CommandError("cancelled",
-                                   std::string(kCommand) +
-                                       " was cancelled: the project was put back as it was before the artist ran",
-                                   "Checkpoint " + checkpointId +
-                                       " holds that state; the artist's partial work is in " + safetyId + ".",
-                                   spent_data(num(out, "costUsd"), checkpointId));
+                throw CommandError(
+                    "cancelled",
+                    std::string(kCommand) + " was cancelled: the project was put back as it was before the artist ran",
+                    "Checkpoint " + checkpointId + " holds that state; the artist's partial work is in " + safetyId +
+                        "." + keptNote,
+                    spent_data(num(out, "costUsd"), checkpointId));
             const bool outOfBudget = stopCode == "budget" || stopCode == "max_turns";
             out["outcome"] = outOfBudget ? "budget" : "artist_failed";
             out["nextSteps"] = Json::array(
@@ -574,7 +586,7 @@ void register_review_fix_step(CommandRegistry& registry, std::function<Result<Ai
                     restore();
                     throw CommandError("cancelled",
                                        std::string(kCommand) + " was cancelled: the project was put back as it was",
-                                       "Checkpoint " + checkpointId + " holds that state.",
+                                       "Checkpoint " + checkpointId + " holds that state." + keptNote,
                                        spent_data(num(out, "costUsd"), checkpointId));
                 }
                 restore();
@@ -612,16 +624,17 @@ void register_review_fix_step(CommandRegistry& registry, std::function<Result<Ai
             out["costUsd"] = spent + artistCost + judgeSpent;
             restore();
             if (wasCancelled)
-                throw CommandError(
-                    "cancelled", std::string(kCommand) + " was cancelled: the project was put back as it was",
-                    "Checkpoint " + checkpointId + " holds that state.", spent_data(num(out, "costUsd"), checkpointId));
+                throw CommandError("cancelled",
+                                   std::string(kCommand) + " was cancelled: the project was put back as it was",
+                                   "Checkpoint " + checkpointId + " holds that state." + keptNote,
+                                   spent_data(num(out, "costUsd"), checkpointId));
             throw CommandError("judge_failed",
                                std::string(kCommand) +
                                    ": the blind A/B did not give an answer, so the change was not kept (the project "
                                    "was put back as it was): " +
                                    judged.error().message,
                                "The artist's version is checkpoint " + safetyId + " (checkpoint.restore). " +
-                                   judged.error().hint,
+                                   judged.error().hint + keptNote,
                                spent_data(num(out, "costUsd"), checkpointId));
         }
         out["judge"] = judged->to_json();

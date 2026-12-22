@@ -594,6 +594,28 @@ TEST_CASE("resolve_for_write: accents and spaces in the UTF-8 path and in the ro
 #endif
 }
 
+TEST_CASE("the AI tools' configuration: a long s is an s, for a file that does not exist yet") {
+    Confined c;
+    // A disk that ignores case opens ".mcp.json" for these; nothing on disk says so until the file exists.
+    for (const char* bad : {".mcp.j\xC5\xBFon",
+                            ".v\xC5\xBF"
+                            "code/tasks.json",
+                            ".CUR\xC5\xBFOR/mcp.json"}) {
+        CAPTURE(std::string(bad));
+        CHECK(fs::is_ai_config_path(bad));
+        CHECK_FALSE(fs::check_writable(bad).ok());
+        CHECK(code_of(fs::resolve_for_write(bad, fs::WriteRoot::Project, false)) == "managed_path_denied");
+        CHECK(code_of(fs::resolve_for_write(bad, fs::WriteRoot::Project, false,
+                                            fs::ManagedFolders::AllowExceptAiConfig)) == "managed_path_denied");
+    }
+    CHECK_FALSE(fs::is_ai_config_path("\xC5\xBF"
+                                      "cripts/a.js"));
+    CHECK(fs::resolve_for_write("\xC5\xBF"
+                                "cripts/a.js",
+                                fs::WriteRoot::Project, false)
+              .ok());
+}
+
 #ifdef _WIN32
 TEST_CASE("resolve_for_write: Windows long paths and drive paths") {
     Confined c;
@@ -635,3 +657,8 @@ TEST_CASE("resolve_for_write: Windows alternate data streams and NT object paths
     // canonical form, and MinGW's does not expand it. A test could only pass or skip depending on the machine.
 }
 #endif
+
+TEST_CASE("fs: names that a disk which ignores case takes for one") {
+    CHECK(fs::same_name_ignoring_case("assets/Piedr\xC3\x81.png", "ASSETS/piedr\xC3\xA1.PNG"));
+    CHECK_FALSE(fs::same_name_ignoring_case("assets/piedra.png", "assets/piedr\xC3\xA1.png"));
+}

@@ -12,6 +12,8 @@
 // through fa::det), elements are walked in index order and nothing depends on addresses.
 #pragma once
 
+#include <array>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -54,6 +56,14 @@ ModelSelectionReport model_select_report(const ModelMesh& mesh, const Json& quer
 // One flag per triangle of `mesh` (1: the face query chose it), for the code that works on a finished mesh (decals). Triangles the weld of
 // the selector drops because they have no area are 0.
 std::vector<char> model_select_triangles(const ModelMesh& mesh, const Json& query, const ModelEditContext& context);
+
+// The edges an edge query chose. An edge joins two WELDED vertices: vertices at the same place are one, whatever their normals and uvs.
+struct ModelEdgeSelection {
+    std::vector<std::uint32_t> welded;                // per vertex of the mesh: the id of its welded vertex
+    std::vector<std::array<std::uint32_t, 2>> edges;  // (lower, higher) welded ids, each edge once, in ascending order
+};
+// Like model_select_triangles, for edge queries: the query has been checked, and one that matches nothing gives no edges.
+ModelEdgeSelection model_select_edges(const ModelMesh& mesh, const Json& query, const ModelEditContext& context);
 
 // ---- the edit operations ------------------------------------------------------------------------------------------------------
 

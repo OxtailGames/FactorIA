@@ -145,6 +145,7 @@ bool file_or_twin_exists(const std::string& p, const std::string& ext) {
 
 struct ScanResult {
     std::vector<std::string> binaries;  // in the order they were found
+    std::vector<std::string> data;      // textures the materials declare "data": true
     std::uint64_t bytes = 0;
     std::shared_ptr<const Json> root;  // keepRoot: the parsed root file (the scene of a cell)
     std::string error, hint;
@@ -224,6 +225,28 @@ ScanResult scan_files(const std::vector<std::string>& roots, bool isScene, bool 
         } else {
             std::vector<std::string> strings;
             collect_strings(*parsed, strings);
+            // A material's data textures are prepared as data (Assets::data_texture), so one occurrence of each leaves
+            // the colour candidates; a file also named as a colour is prepared both ways.
+            if (ends_with(path, ".material.json") && parsed->is_object()) {
+                const auto textures = parsed->find("textures");
+                if (textures != parsed->end() && textures->is_object())
+                    for (const Json& t : *textures) {
+                        if (!t.is_object()) continue;
+                        const auto flag = t.find("data");
+                        const auto def = t.find("default");
+                        if (flag == t.end() || !flag->is_boolean() || !flag->get<bool>() || def == t.end() ||
+                            !def->is_string())
+                            continue;
+                        const std::string raw = def->get<std::string>();
+                        const std::string p = project_path(raw);
+                        if (p.empty() || Renderer::background_kind(p) != Renderer::BackgroundKind::Texture ||
+                            !file_or_twin_exists(p, to_lower(fs::extension(p))))
+                            continue;
+                        if (const auto at = std::find(strings.begin(), strings.end(), raw); at != strings.end())
+                            strings.erase(at);
+                        if (std::find(out.data.begin(), out.data.end(), p) == out.data.end()) out.data.push_back(p);
+                    }
+            }
             for (const std::string& s : strings) consider(s, false);
         }
         if (keepRoot && isScene && i == 0) out.root = std::make_shared<Json>(std::move(*parsed));
@@ -501,6 +524,15 @@ void BackgroundLoader::take_scan(Job& job, Renderer* renderer, Audio* audio) {
             models.push_back(std::move(u));
         else
             job.units.push_back(std::move(u));
+    }
+    for (const std::string& path : res.data) {
+        if (!renderer) break;
+        Unit u;
+        u.path = path;
+        u.kind = UnitKind::Render;
+        u.renderKind = Renderer::BackgroundKind::DataTexture;
+        u.trivial = renderer->background_cached(path, u.renderKind);
+        job.units.push_back(std::move(u));
     }
     for (Unit& m : models) job.units.push_back(std::move(m));
     job.total = 1 + int(job.units.size());

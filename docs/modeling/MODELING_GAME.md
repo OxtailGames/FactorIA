@@ -228,7 +228,8 @@ factoria call model.import_clean '{"source":"assets/models/robot.glb","height":1
 It writes `<name>_clean.mesh.glb` (the cleaned mesh), `<name>_clean.model.json` (a `mesh` node reading it, a `materials`
 section from the source and, when it unwraps, a `uv` section) and bakes `<name>_clean.glb` like any model, so the document
 can be edited afterwards (`model.edit`, `model.uv`, `model.game_ready`). Embedded textures are written next to the document
-as `<name>_clean.texN.<ext>`. `out` chooses the document; an existing one needs `overwrite`.
+as `<name>_clean.texN.<ext>` (base colour), with `_mr`, `_normal`, `_occlusion` or `_emissive` before the extension for the
+other maps (a picture that several maps use is written once). `out` chooses the document; an existing one needs `overwrite`.
 
 The steps, in this order, all deterministic:
 
@@ -254,11 +255,56 @@ degenerate counts), `weld`, `pieces` (found, removed, the list), `trianglesReori
 (factor and reason), `origin.offset`, `remesh` and `decimate` when they ran, and `warnings` that say what to change, and `budget`
 (the triangles and draw calls against every platform). The answer also carries `summary`, the `bake` result and `nextSteps`.
 
-**Limits.** Remeshing loses texture coordinates: base colour textures are sampled into vertex colours and the surface is
-unwrapped again; thin sheets (a leaf, a flag) become thin solids; the grid is bounded by the SDF sample limit, so a very
+**Limits.** Remeshing loses texture coordinates: base colour textures are sampled into vertex colours, the other maps are
+left out and the surface is unwrapped again; thin sheets (a leaf, a flag) become thin solids; the grid is bounded by the SDF sample limit, so a very
 fine `remeshCells` is an error. The decimator will not open non-manifold edges, so a thin shell or an open mesh may stay above
 the budget; the report says so and `remesh` helps. Skins and animations of the source are not read. `gameReady` (LODs, collider)
 is not written for you: add it with `model.game_ready` when the model is final.
+
+## New topology with the original's detail: `model.retopo`
+
+A sculpt, a scan or a generated mesh has its shape in hundreds of thousands of small triangles. `model.retopo` remakes it
+as a light mesh of quads with its own uvs and bakes the detail of the original onto it:
+
+```
+factoria call model.retopo '{"path":"assets/models/statue.glb","faces":4000}'
+```
+
+`path` is a `.glb`, a `.gltf` or a model document. It writes `<name>_retopo.model.json` (a `mesh` node and the materials),
+`<name>_retopo.mesh.glb` (the new mesh), the maps as `<name>_retopo_*.png`, and bakes `<name>_retopo.glb` like any
+document. `out` chooses the document. The source is never changed. In the editor: right-click a `.glb`, `.gltf` or
+`.model.json` in the Project panel, **Retopologise...**. A source outside `assets/` needs `out`.
+
+| Argument | What it does |
+|---|---|
+| `faces` | Faces wanted, about (required): 2000 suits a prop, 8000 to 20000 a character. |
+| `symmetry` | `x`, `y` or `z`: rebuilds the half on the positive side of that plane through the origin and mirrors it. |
+| `keepHard` | Edges sharper than this many degrees stay edges (default 40; 180 keeps none). Beside a sliver or a very small triangle the angle is measured over the surface round the edge, a quarter of a face of the result wide, so the noise of a dense `sdf` or a scan is not read as creases. A meshed `sdf` rounds a crease that does not follow its grid over about a `voxelSize`; such a crease may come out rounded, without an edge. |
+| `uv` | `hidden` (default: seams out of sight), `unwrap` (xatlas) or `none` (no uvs, only with `bake: false`). |
+| `bake` | `true` (default), `false`, or `{size, cage, aoSamples, color}`. |
+| `overwrite` | Replaces outputs that exist. |
+
+**Maps.** The bake writes the normal and occlusion maps and, when the original has them, colour with alpha,
+metallic-roughness and emissive. The original's own normal map is part of the baked one. `color: false` leaves only normal
+and occlusion. With `bake: false` the new mesh keeps the material factors and none of the pictures, which were made for the
+old uvs. Without a colour map (either way), a material cut out or see-through by the alpha of its colour picture becomes
+opaque, and the report warns. The new files are recorded as AI-made when the source or anything it was read from is, with
+their licenses and authors. Colours are composed for the `colorSpace` of the main scene. A bake in which more than a tenth of the
+texels would be shared by two triangles is refused, and nothing is written.
+
+**Running it again.** The same call replaces the files it wrote while nobody has changed them, so `assets.regenerate`
+works after the source changes. Any other existing output stops the call, before anything is written, unless `overwrite`
+is true. A model document with textures must be baked (`model.bake`) before it can be the source.
+
+**The report** has the faces, triangles and vertices before and after, the share of quads, the largest and mean distance
+to the original, the uv charts and how much of the seam is in sight, the bake's coverage (`texels`, `missed`, `cage`) and
+`warnings` in words. The quads are stored as pairs of triangles, marked with `"quads": true` in the primitive's extras,
+and a document that is a single `mesh` node keeps the mark when it is baked. Part names are kept, so `rig.fit` fits a
+skeleton to the result.
+
+**Limits.** Skinned, animated and morphed sources are refused: retopologise the mesh first, then rig it. The new mesh is
+not an artist's edge flow: joints that must bend well may want loops placed by hand. Thin sheets and features smaller than
+a face are rounded off; ask for more `faces`.
 
 ## Foliage cards cut to the picture: `foliage.cut_cards`
 

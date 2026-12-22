@@ -529,7 +529,8 @@ TextureAsset* material_texture(MaterialAsset& m, int i, const Json& overrides, A
     const MaterialTextureDef& t = m.textures[std::size_t(i)];
     auto it = overrides.is_object() ? overrides.find(t.name) : overrides.end();
     if (it == overrides.end()) return t.defaultTex;
-    if (it->is_string()) return assets.texture(it->get<std::string>());
+    if (it->is_string())
+        return t.data ? assets.data_texture(it->get<std::string>()) : assets.texture(it->get<std::string>());
     if (m.warned.insert(t.name).second)
         FA_WARN("render",
                 "{}.{} of {} using '{}' must be a texture path like \"assets/wood.png\" (the default texture is "
@@ -915,7 +916,9 @@ Result<void> Assets::build_material_checked(MaterialAsset& m) {
                                   "', which /textures of the material does not declare",
                               "The material changed after its shader was made. " + std::string(kReexportHint));
         d.sampler = sampler_kind(text_of(*it, "sampler"));
-        d.defaultTex = texture(text_of(*it, "default"));
+        const auto data = it->find("data");
+        d.data = data != it->end() && data->is_boolean() && data->get<bool>();
+        d.defaultTex = d.data ? data_texture(text_of(*it, "default")) : texture(text_of(*it, "default"));
         textures.push_back(std::move(d));
     }
 

@@ -45,7 +45,10 @@ std::uint64_t hash_input(const MeshInput& in) {
         h = hash_bytes(h, &s.count, sizeof s.count);
         h = hash_bytes(h, s.material.name.data(), s.material.name.size());
         h = hash_bytes(h, &s.material.color, sizeof s.material.color);
-        h = hash_bytes(h, s.material.texture.data(), s.material.texture.size());
+        for (MeshMap map : kMeshMaps) {
+            const std::string& texture = mesh_map_path(s.material, map);
+            h = hash_bytes(h, texture.data(), texture.size() + 1);  // with its NUL, so two maps cannot run together
+        }
         const float mr[2] = {s.material.metallic.value_or(-1.0f), s.material.roughness.value_or(-1.0f)};
         h = hash_bytes(h, mr, sizeof mr);
         h = hash_bytes(h, &s.material.blend, sizeof s.material.blend);

@@ -98,6 +98,7 @@
 #include "graph_ui.h"
 #include "particle_ui.h"
 #include "modeler_ui.h"
+#include "scene_paint.h"
 #include "music_ui.h"
 #include "imgui.h"
 #include "imgui_stdlib.h"
@@ -229,6 +230,13 @@ bool quad_in_front(const std::array<Vec3, 4>& quad, Vec3 eye, Vec3 forward);
 // The ray's distance to the quad (both sides hit); false for a miss.
 bool ray_hits_quad(Vec3 origin, Vec3 dir, const std::array<Vec3, 4>& quad, float& t);
 
+// One thing in memory that closing the project would lose (Editor::unsaved_things).
+struct UnsavedThing {
+    std::string what;              // a sentence for the dialogs
+    std::function<bool()> save;    // false: not written (a toast says why)
+    std::function<void()> forget;  // drops it
+};
+
 class Editor {
 public:
     explicit Editor(EditorOptions options);
@@ -262,6 +270,20 @@ public:
     const std::string& scene_path() const { return scenePath_; }
     bool open_scene(const std::string& path);
     void sync_scene_path();
+    std::string command_scene_path();  // what a command without a path means: the open scene, or the running game's
+    bool is_open_scene_file(const std::string& path) const;  // however it is spelled
+    // Whether a scene.import_ascii or scene.ascii_edit call would write the open scene's file.
+    bool writes_open_scene(const std::string& command, const Json& args) const;
+    void note_clean_scene();    // the world is what the scene's file holds: after a load or a save
+    void settle_clean_state();  // after the outermost edit: what a script changed since then is marked unsaved
+    // Replacing the scene now would lose something no file holds (inside a call: unsaved before it, or changed by it).
+    bool scene_drop_loses_work();
+    void follow_scene_change();  // a scene change a script or an async load asked for was just made
+    // What a script asked to load is made when its call ends, or dropped and answered with `unsaved_changes`.
+    void end_scripted_scene_change(CommandResult& r);
+    void begin_call_state();  // the outermost edit starts: remembers the scene if nothing of it is unsaved
+    void
+    reload_imported_scene();  // an import a script made over the open scene: the viewport reads the file when the call ends
     void install_command_overrides();
     bool save_scene_now();
     void reload_scene_from_disk(bool keepUndo = false);  // keepUndo: Ctrl+Z brings back what was on screen before
@@ -337,12 +359,22 @@ public:
     // Unsaved edits (scene or cells), or a Terrain has samples, holes or splat weights not written yet (they are not in the scene file):
     // what closing, reloading and opening another scene ask about.
     void save_focused_document();  // Ctrl+S and File > Save: the focused document panel saves its file, else the scene
-    bool
-    has_unsaved_work();  // the scene, terrain data or a dialogue buffer not written yet (what the quit dialog asks about)
+    // Unsaved work (unsaved.cpp): one list that the quit dialog, the project switch and has_unsaved_work() share.
+    std::vector<UnsavedThing> unsaved_things();
+    bool has_unsaved_work();                     // the list is not empty: closing the project would lose something
+    bool save_all_unsaved(std::string* failed);  // stops at the first save that fails and names it in *failed
+    void forget_all_unsaved();
     bool has_unsaved_scene();       // dirty() or has_unsaved_terrain(): what a scene reload, switch or export concerns
     bool has_unsaved_dialogue();    // the Dialogue panel's buffer has edits that are not saved
     bool has_unsaved_terrain();     // a Terrain has samples, holes or splat weights not written yet
     void forget_unsaved_terrain();  // "Discard and quit": the terrains count as written, so closing does not ask again
+    bool save_unsaved_graph();
+    bool save_unsaved_platform_settings();
+    bool save_unsaved_graphics_settings();
+    void draw_quit_ask();
+    void draw_project_switch_ask();
+    // Throws unsaved_changes when a command that replaces the scene would drop unsaved changes without discardUnsaved.
+    bool check_scene_replace(const char* command, const Json& args);
     void undo();
     void redo();
     // Records a command entry (forward and inverse command lists, nothing of the scene) as one undo step, coalesced the
@@ -639,7 +671,6 @@ public:
     void draw_dialogue_toolbar();
     void draw_dialogue_text(ImVec2 size);
     void draw_dialogue_side(ImVec2 size);
-    void draw_dialogue_project_ask();  // the question before a project switch drops a dialogue buffer with edits
     void draw_dialogue_status();
     bool open_dialogue_document(
         const std::string& rel);  // *.dialogue; shows the panel, asks first when the open file has edits
@@ -1117,12 +1148,42 @@ public:
     void modeler_edited(const ModelerEditOutcome& out);  // after an edit: the undo entry, a toast for an error
     void modeler_apply_undo(const Json& entry, bool forward);
     void modeler_collect_steps();  // drops the undo steps no stack entry points to
+    // Paint mode (model_paint_panel.cpp; the rules are in model_paint_tool.h): the brush's controls take the right column, and
+    // on the picture the left button paints. A stroke is one model.paint.stroke and one undo step.
+    ModelPaintTool& model_paint_tool();      // makes it on first use
+    void model_paint_tick(ModelerModel& m);  // every frame: the session's worker, and the stroke waiting to be written
+    void draw_model_paint_params(ModelerModel& m);
+    void draw_model_paint_controls(const std::string& doc);  // ...of the Model panel and of the Model paint window
+    void model_paint_input(const ModelViewCamera& camera, float x0, float y0, bool hovered);  // after the canvas button
+    void model_paint_overlay(const ModelViewCamera& camera, float x0, float y0);              // after the picture
+    // The button, the drag and Esc over a picture of the model: `pressed` = the left button went down on it this frame,
+    // `watching` = the cursor is over it (or a drag that began there goes on).
+    void model_paint_stroke_input(const PaintHitAt& hitAt, bool pressed, bool watching);
+    void model_paint_draw_brush(const PaintToScreen& project, float x0, float y0);  // ring, stencil; the note at x0, y0
+    void model_paint_reload(const std::vector<std::string>& files);                 // what the renderer reads again
+    // Painting in the scene viewport (scene_paint_tool.cpp; View > Model paint): the same brush on the selected entity.
+    void scene_paint_tick();  // every frame: the target, the brush's owner, the tool
+    void draw_scene_paint_panel();
+    bool scene_paint_active();  // the window is open and the selected entity can be painted (edit mode)
+    bool scene_paint_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
+    void scene_paint_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    void model_paint_outcome(const ModelPaintOutcome& out);  // the undo entry, the toasts
+    void model_paint_apply_undo(const Json& entry, bool forward);
+    void model_paint_collect_steps();
+    // Drawing outlines (modeler_outline_panel.cpp; the rules are in outline_draw.h).
+    void modeler_outline_sync(ModelerModel& m);  // before any input: the picked outline node, and what a change drops
+    void draw_modeler_outline_controls(ModelerModel& m);
+    void modeler_outline_view(const ModelerModel& m, ModelViewOptions& o);  // the camera of the drawing view
+    void modeler_outline_input(ModelerModel& m, const ModelViewCamera& camera, float x0, float y0, bool hovered);
+    void modeler_outline_overlay(const ModelViewCamera& camera, float x0, float y0, float w, float h);
+    void modeler_outline_write(ModelerModel& m, const OutlineWrite& write);  // one model.edit, one undo step
     void modeler_close_document();
     void modeler_release_textures();
     void modeler_save();
     Vec2 modeler_screen_pos(float fx,
                             float fy) const;  // the autotest drives the viewport: a point as fractions of the picture
     ModelerUi modeler_;
+    ScenePaintUi scenePaint_;
     ChildCommandJob modelerVariantsJob_;  // model.variants, then review.sheet (ModelerUi::variantsStage says which)
     ChildCommandJob modelerTreeJob_;      // tree.create (ModelerUi::treeRunning)
     ChildCommandJob modelerCompareJob_;   // model.compare_reference (ModelerUi::compareRunning)
@@ -1174,9 +1235,8 @@ public:
     // *.worldmap.json in a 2D view or on the 3D terrain; the target Terrain3D follows tile by tile (world_map_job.h). One stroke is
     // ONE editor undo entry ({"$worldmap": ...}) that undoes the painting in the model and rebuilds what it changed.
     void draw_world_map_panel();
-    void draw_world_map_project_ask();  // the question before a project switch drops a map with unsaved strokes
-    void worldmap_update();             // every frame: the overlays and the terrain tiles the workers finished
-    bool worldmap_tool_active();        // the panel is open, "Paint in the viewport" is on, a map is open and built
+    void worldmap_update();       // every frame: the overlays and the terrain tiles the workers finished
+    bool worldmap_tool_active();  // the panel is open, "Paint in the viewport" is on, a map is open and built
     bool worldmap_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
     void worldmap_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     void worldmap_apply_undo(const Json& entry, bool forward);  // an undo / redo step of a stroke
@@ -1716,6 +1776,10 @@ public:
     int stepPending_ = 0;
     // A long AI command (game.step with many frames, project.test) run one slice per UI frame; returns true when done.
     std::function<bool()> slicedJob_;
+    std::function<void()>
+        slicedAbort_;           // answers the caller of slicedJob_ when the project goes away before it is done
+    bool slicedTests_ = false;  // slicedJob_ is project.test
+    void drop_sliced_job();
     std::optional<CommandResult> run_queued(const std::string& name, const Json& args);
     Json playSnapshot_;
     // The terrains with unsaved edits or history that Play started with, held as they were (a terrain of the game world is a copy
@@ -1850,9 +1914,9 @@ public:
     bool showTimeline_ = false;
     bool showTable_ = false;
     bool showDialogue_ = false;
-    bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showFoliageTool_ = false,
-         showTilemapTool_ = false, showSplineTool_ = false, showWorldMap_ = false, showVoxel_ = false,
-         showLevel_ = false;
+    bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showScenePaint_ = false,
+         showFoliageTool_ = false, showTilemapTool_ = false, showSplineTool_ = false, showWorldMap_ = false,
+         showVoxel_ = false, showLevel_ = false;
     bool showLevelGen_ = false;
     bool showDressup_ = false;
     DressupUi dressup_;
@@ -1875,6 +1939,19 @@ public:
     std::string voxelBakePath_, voxelBakeProject_;  // the document and the project that bake was started for
     bool showProjectDialog_ = false, showValidation_ = false, showDocs_ = false;
     bool showQuitDialog_ = false, showReloadConfirm_ = false;
+    std::string switchSaveFailed_;  // "Unsaved changes##project": what "Save and open" could not write
+    // What was unsaved before the edit that is running a command (begin_edit marks the scene dirty ahead of the call):
+    // the guard of scene.load / scene.reload reads it. Empty outside such a call.
+    std::optional<bool> unsavedBeforeEdit_;
+    std::optional<Json> cleanState_;      // the world as the last load or save inside the running edit left it
+    std::optional<Json> callStartState_;  // the world as the running edit found it, when it had nothing unsaved
+    // An async scene.load the caller let drop the unsaved changes: the path and the state it was allowed to drop.
+    std::optional<std::pair<std::string, Json>> dropAccepted_;
+    // A short game.step or game.input is running as an edit, and whether the async load above was still allowed when it began.
+    bool simulating_ = false, simulatingAccepted_ = false;
+    bool testsRunning_ = false;         // project.test is using the live world: the editor's guards stay out
+    bool importReloadPending_ = false;  // a script imported over the open scene
+    std::uint64_t sceneSwaps_ = 0;      // scene loads that replaced the world
     // Engine update (fa/editor/update.h): checked once when the editor opens. While a newer release is offered the
     // modal popup blocks the editor until Update or Not now; Update installs it, then the editor quits and reopens.
     enum class UpdateStage { Idle, Offer, Installing, Failed, Installed };
@@ -2188,6 +2265,10 @@ public:
     Json renderCost_;
     double renderCostAt_ = -1e9;
     void draw_render_cost(const std::string& id);
+    // The "Physical value..." combo under a MeshRenderer or a Light: writes the preset to every entity of `ids` (`current` is
+    // each one's component JSON) as one undo step.
+    void draw_physical_picker(const std::string& component, const std::vector<std::string>& ids,
+                              const std::vector<Json>& current);
     std::map<std::string, std::pair<double, std::vector<std::string>>>
         assetFiles_;  // asset type -> files, refreshed every 2 s
 
@@ -2589,6 +2670,7 @@ public:
     void at_section_M3(AtScript& at);  // autotest_sound_music.cpp
     void at_section_N3(AtScript& at);
     void at_section_M6(AtScript& at);  // autotest_m81_model.cpp: the Model panel's knobs and variants
+    void at_section_M9(AtScript& at);  // autotest_m114_outline.cpp: drawing an outline in the Model panel
     void at_section_P3(AtScript& at);
     void at_section_O3(AtScript& at);  // autotest_model_particles.cpp
     void at_section_MD(AtScript& at);  // autotest_motion_debug.cpp
@@ -2618,6 +2700,8 @@ public:
     void at_section_L1(AtScript& at);  // autotest_level.cpp: the Level panel and its undo
     void at_section_L2(AtScript& at);  // autotest_level.cpp: the Level tool (draw, drag, clip, hollow, hidden groups)
     void at_section_L5(AtScript& at);  // autotest_level.cpp: the character guides, Check and Play from here
+    void at_section_UW(AtScript& at);  // autotest_unsaved.cpp: unsaved work is never dropped without asking
+    void at_section_UX(AtScript& at);  // autotest_unsaved_more.cpp: the quit dialog's halves, MCP, the start window
     void at_section_V1(AtScript& at);  // autotest_voxel.cpp: the Voxel panel's viewport tool
     void at_section_D4(AtScript& at);  // autotest_dressup.cpp: the Dress-up window
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp

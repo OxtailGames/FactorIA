@@ -27,6 +27,7 @@ const char* run_label(BrowserAction a) {
         case BrowserAction::SheetFromVideo: return "Make sheet";
         case BrowserAction::FixSheet: return "Apply";
         case BrowserAction::TraceToVector: return "Trace";
+        case BrowserAction::Retopologise: return "Retopologise";
     }
     return "Run";
 }
@@ -36,6 +37,7 @@ Json current_args(const BrowserActionUi& a, bool dryRun) {
         case BrowserAction::SheetFromVideo: return video_sheet_args(a.path, a.video, dryRun);
         case BrowserAction::FixSheet: return sheet_fix_args(a.path, a.fix, dryRun);
         case BrowserAction::TraceToVector: return trace_args(a.path, a.trace, dryRun);
+        case BrowserAction::Retopologise: return retopo_args(a.path, a.retopo);
     }
     return Json::object();
 }
@@ -45,6 +47,7 @@ std::string current_problem(const BrowserActionUi& a) {
         case BrowserAction::SheetFromVideo: return video_sheet_problem(a.path, a.video);
         case BrowserAction::FixSheet: return sheet_fix_problem(a.path, a.fix);
         case BrowserAction::TraceToVector: return trace_problem(a.path, a.trace);
+        case BrowserAction::Retopologise: return retopo_problem(a.path, a.retopo);
     }
     return {};
 }
@@ -129,6 +132,13 @@ void Editor::poll_browser_action() {
     const std::string text = browser_action_done(a.runAction, done->value, file);
     const std::string next = browser_action_next_step(done->value);
     notify(text + (next.empty() ? std::string() : " Next: " + next));
+    if (a.runAction == BrowserAction::Retopologise && a.open && a.path == a.runPath) {
+        // the report (distances, seam in sight, warnings) stays in the popup until it is closed
+        a.previewLines = browser_action_preview(a.runAction, done->value, a.runArgs);
+        a.previewKey = a.runArgs.dump();
+        a.message.clear();
+        return;
+    }
     const bool stillHere =
         a.open && a.path == a.runPath;  // the popup was not closed or turned to another file meanwhile
     if (a.runAction == BrowserAction::TraceToVector && !file.empty() && stillHere) open_vector_document(file);
@@ -225,6 +235,52 @@ void Editor::draw_browser_action_popup() {
             ImGui::SetItemTooltip(
                 "Save as is the picture itself: applying overwrites it. Leave it off to keep the original.");
         }
+    } else if (act == BrowserAction::Retopologise) {
+        RetopoForm& f = a.retopo;
+        ImGui::InputInt("Faces", &f.faces, 100, 1000);
+        f.faces = std::clamp(f.faces, 4, 200000);
+        at_track("proj:act:faces");
+        ImGui::SetItemTooltip("Faces wanted, about: 2000 suits a prop, 8000 to 20000 a character.");
+        static const char* kSym[] = {"none", "x", "y", "z"};
+        static const char* kSymLabel[] = {"None", "Across X", "Across Y", "Across Z"};
+        int sym = f.symmetry == "x" ? 1 : f.symmetry == "y" ? 2 : f.symmetry == "z" ? 3 : 0;
+        if (ImGui::Combo("Mirror", &sym, kSymLabel, 4)) f.symmetry = kSym[sym];
+        at_track("proj:act:symmetry");
+        ImGui::SetItemTooltip("Rebuild the half on the positive side of the plane through the origin and mirror it, so "
+                              "both sides match.");
+        ImGui::InputDouble("Hard edges from", &f.keepHard, 0.0, 0.0, "%.0f deg");
+        f.keepHard = std::clamp(f.keepHard, 0.0, 180.0);
+        at_track("proj:act:keephard");
+        ImGui::SetItemTooltip("Edges sharper than this many degrees stay sharp edges. 180 keeps none.");
+        static const char* kUv[] = {"Seams out of sight", "xatlas unwrap"};
+        int uv = f.uv == "unwrap" ? 1 : 0;
+        if (ImGui::Combo("UVs", &uv, kUv, 2)) f.uv = uv == 1 ? "unwrap" : "hidden";
+        at_track("proj:act:uv");
+        ImGui::SetItemTooltip("Where the new mesh is cut to lie flat.");
+        ImGui::Checkbox("Bake the original's maps", &f.bake);
+        at_track("proj:act:bake");
+        ImGui::SetItemTooltip(
+            "Normal, occlusion and colour maps (and metal-rough and emissive when it has them) taken from the dense "
+            "mesh. Off: the new mesh keeps the material factors but none of the pictures.");
+        ImGui::BeginDisabled(!f.bake);
+        if (ImGui::BeginCombo("Map size", std::to_string(f.size).c_str())) {
+            for (const int px : {512, 1024, 2048, 4096})
+                if (ImGui::Selectable(std::to_string(px).c_str(), f.size == px)) f.size = px;
+            ImGui::EndCombo();
+        }
+        at_track("proj:act:mapsize", f.bake);
+        ImGui::SetItemTooltip("Pixels of each side of the maps. Larger keeps finer detail and takes longer.");
+        ImGui::EndDisabled();
+        ImGui::InputTextWithHint("Save as", "<name>_retopo.model.json", &f.out);
+        at_track("proj:act:out");
+        ImGui::SetItemTooltip(
+            "The model document to write, under assets/. Empty: <name>_retopo.model.json next to the source, which is "
+            "never changed.");
+        ImGui::Checkbox("Replace files that exist", &f.overwrite);
+        at_track("proj:act:overwrite");
+        ImGui::SetItemTooltip(
+            "Without this the files of an earlier run are only remade with the same options and if nobody changed "
+            "them.");
     } else {
         TraceForm& f = a.trace;
         ImGui::InputInt("Colours", &f.colours);
@@ -258,7 +314,10 @@ void Editor::draw_browser_action_popup() {
     if (!a.previewLines.empty()) {
         const bool stale = a.previewKey != current_args(a, false).dump();
         ImGui::Spacing();
-        ImGui::TextDisabled(stale ? "Preview (the options changed: press Preview again)" : "Preview");
+        if (act == BrowserAction::Retopologise)
+            ImGui::TextDisabled(stale ? "Result of the last run (the options changed since)" : "Result");
+        else
+            ImGui::TextDisabled(stale ? "Preview (the options changed: press Preview again)" : "Preview");
         if (ImGui::BeginChild("##projactpreview", ImVec2(kPopupWidth, 120), ImGuiChildFlags_Borders)) {
             ImGui::PushTextWrapPos(kPopupWidth - 16);
             for (const std::string& line : a.previewLines) {
@@ -287,15 +346,20 @@ void Editor::draw_browser_action_popup() {
 
     ImGui::Separator();
     const bool blocked = a.running || !problem.empty();
+    if (act != BrowserAction::Retopologise) {  // model.retopo has no dry run
+        ImGui::BeginDisabled(blocked);
+        if (ImGui::Button("Preview", ImVec2(96, 0))) start_browser_action(true);
+        at_track("proj:act:preview", !blocked);
+        ImGui::SetItemTooltip("Run the command with dryRun: it reports what it would write and writes nothing.");
+        ImGui::EndDisabled();
+        fit_same_line(run_label(act));
+    }
     ImGui::BeginDisabled(blocked);
-    if (ImGui::Button("Preview", ImVec2(96, 0))) start_browser_action(true);
-    at_track("proj:act:preview", !blocked);
-    ImGui::SetItemTooltip("Run the command with dryRun: it reports what it would write and writes nothing.");
-    ImGui::EndDisabled();
-    fit_same_line(run_label(act));
-    ImGui::BeginDisabled(blocked);
-    if (ImGui::Button(run_label(act), ImVec2(96, 0))) start_browser_action(false);
+    if (ImGui::Button(run_label(act), ImVec2(std::max(96.0f, ImGui::CalcTextSize(run_label(act)).x + 16.0f), 0)))
+        start_browser_action(false);
     at_track("proj:act:run", !blocked);
+    if (act == BrowserAction::Retopologise)
+        ImGui::SetItemTooltip("Writes a new model next to the source; the source is not changed.");
     ImGui::EndDisabled();
     fit_same_line("Cancel");
     if (a.running) {

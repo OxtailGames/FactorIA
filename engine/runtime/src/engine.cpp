@@ -32,6 +32,7 @@
 #include "fa/scene/feel.h"
 #include "fa/scene/terrain_spline.h"
 #include "fa/scene/interpolation.h"
+#include "fa/scene/mesh_surface.h"
 #include "fa/script/script_budget.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/bones2d.h"
@@ -651,13 +652,17 @@ bool Engine::Impl::load_scene_json_impl(const Json& scene, std::string_view sour
 
 void Engine::Impl::apply_scene_change() {
     if (!hasPendingScene) return;
+    if (sceneChangeAllow && !sceneChangeAllow(pendingScene)) {
+        drop_pending_async_switch();
+        return;
+    }
     std::string path = pendingScene;
     hasPendingScene = false;
     const bool keep = std::exchange(pendingKeepProps, false);
     const std::uint64_t tag = std::exchange(pendingTraceTag, 0);  // an async scene load's switch
     pendingLoadId = 0;
     std::string err;
-    load_scene_impl(path, &err, keep, tag);
+    if (load_scene_impl(path, &err, keep, tag) && sceneChangeDone) sceneChangeDone();
 }
 
 BackgroundLoader::Budget Engine::Impl::load_budget() {
@@ -863,6 +868,7 @@ void Engine::Impl::poll_hot_reload(bool force) {
             lastMoodsEntry = nullptr;
             continue;
         }
+        if (has_ext(p, {".glb", ".gltf"})) forget_mesh_surface(p);  // the triangles rays are cast against
         const bool songAsset = ends_with(p, ".song.json");
         const bool renderAsset = ends_with(p, ".material.json") || ends_with(p, ".lightmap.json") ||
                                  has_ext(p, {".glsl", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".ttf", ".otf", ".obj",
@@ -2121,6 +2127,11 @@ void Engine::redraw(int frames) {
 }
 bool Engine::render_pending() const { return impl_->renderStale; }
 
+void Engine::set_scene_path(std::string_view path) {
+    impl_->currentScene = std::string(path);
+    impl_->world.set_scene_path(impl_->currentScene);
+}
+
 void Engine::reload_scene() {
     const LoadTrace::ReadingFor reading(impl_->traceOwner);
     Impl& I = *impl_;
@@ -2133,6 +2144,18 @@ bool Engine::plugins_held_back_for_trust() const { return impl_->pluginsHeldBack
 bool Engine::play_world() const { return impl_->playWorld; }
 void Engine::set_play_world(bool on) { impl_->playWorld = on; }
 bool Engine::paused() const { return impl_->paused; }
+void Engine::reload_assets(const std::vector<std::string>& paths) {
+    Impl& I = *impl_;
+    for (const std::string& path : paths) {
+        const std::string p = fs::normalize(path);
+        if (p.empty()) continue;
+        if (has_ext(p, {".glb", ".gltf"})) forget_mesh_surface(p);
+        if (I.renderer) I.renderer->reload_asset(p);
+        // (read now: the poll must not read it a second time)
+        if (I.watchSeeded && fs::exists(p)) I.watched[p] = fs::modified_time(p);
+    }
+}
+
 void Engine::set_paused(bool p) {
     if (p && !impl_->paused) impl_->input.stop_all_rumble();  // a paused game does not keep a pad shaking
     impl_->paused = p;
@@ -3095,6 +3118,19 @@ void Engine::request_scene_change_with_props(std::string_view scenePath, const J
 void Engine::request_scene_reload(std::string_view scenePath) {
     request_scene_change(scenePath);
     impl_->pendingKeepProps = true;
+}
+std::optional<std::string> Engine::pending_scene_change() const {
+    if (!impl_->hasPendingScene) return std::nullopt;
+    return impl_->pendingScene;
+}
+void Engine::cancel_scene_change() { impl_->drop_pending_async_switch(); }
+void Engine::apply_scene_change_now() {
+    const LoadTrace::ReadingFor reading(impl_->traceOwner);
+    impl_->apply_scene_change();
+}
+void Engine::set_scene_change_guard(std::function<bool(const std::string&)> allow, std::function<void()> done) {
+    impl_->sceneChangeAllow = std::move(allow);
+    impl_->sceneChangeDone = std::move(done);
 }
 const Json& Engine::scene_props() const { return impl_->sceneProps; }
 void Engine::request_quit() { impl_->quit = true; }

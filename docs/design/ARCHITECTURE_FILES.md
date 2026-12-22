@@ -38,12 +38,17 @@ into the project cannot be written through the link, only by its absolute path f
 returns the symlink-resolved form of a path). An
 absolute path (`/x`, `C:\x`, drive-relative `C:x`, UNC, `\\?\`, `~`) is `absolute_path_denied` unless `allowAnywhere`,
 which only a caller that owns the machine (the command-line user) is given, never an agent. With `WriteRoot::Project` the
-project's managed folders (`.git`, `.factoria/` except `.factoria/tmp/`: `check_writable`'s rule) are closed to a relative
+project's managed folders (`.git`, `.factoria/` except `.factoria/tmp/`, and the AI tools' configuration `.claude/`,
+`.codex/`, `.cursor/`, `.gemini/`, `.vscode/`, `.mcp.json` at the project root, `is_ai_config_path`: `check_writable`'s
+rule) are closed to a relative
 path and to an absolute one alike (`managed_path_denied`): a path is refused when EITHER its normalized spelling OR its
 canonical form (after symlinks) is managed, so a link `meta -> .factoria` and a link `.factoria -> data` both fail; names
 are folded to lower case on every system (a case-insensitive volume makes `.GIT` the same folder on Linux too) and lose a
 trailing dot or space (Windows strips it: `.git.` is `.git`); a command that picks such a target itself (selections,
-previews, review files under `.factoria/`) passes `ManagedFolders::Allow`. A NUL byte, a drive in the first segment of a
+previews, review files under `.factoria/`) passes `ManagedFolders::Allow`, and one that writes or deletes a path it derived
+from project data (a layer's PNG named by its document) passes `ManagedFolders::AllowExceptAiConfig`
+(`resolve_tool_output_path` in tooling). The engine's own setup (`factoria new`, `factoria ai`, skills) writes the AI
+tools' files without these checks. A NUL byte, a drive in the first segment of a
 relative path and, on Windows, a `:` in any segment are `invalid_path`; so is, on every system (a project must move
 between them), a name Windows cannot create: a device name (`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`,
 `COM1`-`COM9`, `LPT1`-`LPT9`, and `COM`/`LPT` with a superscript 1, 2 or 3, with or without an extension) or a name ending

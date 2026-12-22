@@ -526,39 +526,6 @@ void Editor::draw_dialogue_panel() {
     ImGui::End();
 }
 
-// A project switch (or a close to the welcome screen) builds a new engine and drops the buffer: with edits it waits for this answer.
-void Editor::draw_dialogue_project_ask() {
-    const bool waiting = (!pendingOpen_.empty() || pendingWelcome_) && has_unsaved_dialogue();
-    if (waiting) ImGui::OpenPopup("Unsaved dialogue##project");
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::BeginPopupModal("Unsaved dialogue##project", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-    if (!waiting) {  // answered some other way (the buffer was saved or the switch dropped)
-        ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-        return;
-    }
-    ImGui::TextWrapped("%s has changes that are not saved. The project is about to close.",
-                       dialogue_.model.path().c_str());
-    if (ImGui::Button("Save and continue")) {
-        if (dialogue_save(dialogue_.writeIds)) ImGui::CloseCurrentPopup();  // the next frame switches
-    }
-    at_track("dlg:project:save");
-    ImGui::SameLine();
-    if (ImGui::Button("Discard and continue")) {
-        dialogue_ = DialogueUi{};
-        ImGui::CloseCurrentPopup();
-    }
-    at_track("dlg:project:discard");
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel")) {
-        pendingOpen_.clear();
-        pendingWelcome_ = false;
-        ImGui::CloseCurrentPopup();
-    }
-    at_track("dlg:project:cancel");
-    ImGui::EndPopup();
-}
-
 void Editor::draw_dialogue_toolbar() {
     DialogueUi& u = dialogue_;
     DialogueModel& m = u.model;
