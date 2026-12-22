@@ -345,7 +345,9 @@ TEST_CASE("devices.deploy: an iOS simulator, its pairing written into the app's 
         b.state / "simulators",
         R"({"devices":{"com.apple.CoreSimulator.SimRuntime.iOS-18-0":[{"udid":"S-1","name":"iPhone 16"}]}})");
     // build_ios.sh --simulator --build only runs CMake: configure, then build the target.
-    const std::string cmake = script(b.tmp.path / "cmake", R"SH(if [ "$1" = --build ]; then
+    const stdfs::path cmakeLog = b.state / "cmake.log";
+    const std::string cmake = script(b.tmp.path / "cmake", "echo \"$@\" >> '" + cmakeLog.string() + R"SH('
+if [ "$1" = --build ]; then
   while [ $# -gt 1 ]; do [ "$1" = --target ] && { mkdir -p "$PWD/build/Debug-iphonesimulator/$2.app"; }; shift; done
 fi
 )SH");
@@ -365,6 +367,19 @@ fi
     CHECK(xcrun.find("uninstall") == std::string::npos);
     CHECK(xcrun.find(b.token()) == std::string::npos);
     CHECK((stdfs::status(pairing).permissions() & stdfs::perms::others_read) == stdfs::perms::none);
+    // Only the simulator's own architecture is built.
+    CHECK(in_order(b.log("cmake.log"), {"--target factoria_player_dev", "ARCHS=", "ONLY_ACTIVE_ARCH=YES"}));
+
+    // A failed build names its first error, not the end of its log.
+    script(b.tmp.path / "cmake", R"SH(if [ "$1" = --build ]; then
+  echo "/x/renderer.cpp:12:3: error: no member named 'boom'"
+  i=0; while [ $i -lt 40 ]; do echo "note: a long line of compiler arguments number $i"; i=$((i+1)); done
+  exit 65
+fi
+)SH");
+    const std::string failed = b.error_of(o);
+    CHECK(failed.find("renderer.cpp:12:3: error: no member named 'boom'") != std::string::npos);
+    CHECK(failed.find("number 39") == std::string::npos);
 }
 
 #endif

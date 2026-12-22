@@ -26,6 +26,11 @@ namespace {
 namespace stdfs = std::filesystem;
 
 constexpr const char* kActivity = "android.app.NativeActivity";  // platforms/android: the launcher activity
+#if defined(__aarch64__) || defined(_M_ARM64)
+constexpr const char* kHostArch = "arm64";  // as Xcode names it
+#else
+constexpr const char* kHostArch = "x86_64";
+#endif
 
 struct Attached {
     std::string id, name, platform, kind, state;
@@ -45,6 +50,27 @@ std::string said(const ProcessResult& r) {
     while (!t.empty() && std::isspace(static_cast<unsigned char>(t.back()))) t.pop_back();
     if (t.size() > 600) t = "..." + t.substr(t.size() - 600);
     return t.empty() ? "it printed nothing (exit code " + std::to_string(r.exitCode) + ")" : t;
+}
+
+// What a failed build says: its first error lines (a compiler or linker stops mid-log, and the log ends with the
+// list of failed commands), or the end of the output when it printed none.
+std::string build_said(const ProcessResult& r) {
+    const std::string t = r.stdoutText + "\n" + r.stderrText;
+    std::vector<std::string> lines;
+    std::size_t size = 0;
+    for (std::size_t at = 0; at < t.size() && lines.size() < 5 && size < 1200;) {
+        std::size_t end = t.find('\n', at);
+        if (end == std::string::npos) end = t.size();
+        const std::string_view line = std::string_view(t).substr(at, end - at);
+        at = end + 1;
+        if (line.find("error:") == std::string_view::npos && line.find("Undefined symbols") == std::string_view::npos)
+            continue;
+        std::string kept(line.substr(0, 300));
+        if (std::find(lines.begin(), lines.end(), kept) != lines.end()) continue;  // one per architecture
+        size += kept.size();
+        lines.push_back(std::move(kept));
+    }
+    return lines.empty() ? said(r) : join(lines, "\n");
 }
 
 Result<ProcessResult> run(ProcessOptions po, double seconds, const CancelFlag* cancel) {
@@ -426,6 +452,8 @@ Result<std::string> build_ios_app(Deploy& d, const Attached& dev, const std::str
     po.argv = {"bash", "build_ios.sh"};
     if (simulator) po.argv.push_back("--simulator");
     po.argv.push_back("--build");
+    // One simulator on this Mac runs one architecture: building the other one would double the wait.
+    if (simulator) po.argv.insert(po.argv.end(), {"--", std::string("ARCHS=") + kHostArch, "ONLY_ACTIVE_ARCH=YES"});
     po.workingDir = outputDir;
     if (!simulator) po.env["FA_IOS_DEVICE"] = dev.id;
     if (d.o.build.progress) po.onStdoutLine = [&](std::string_view line) { d.o.build.progress(std::string(line)); };
@@ -435,7 +463,7 @@ Result<std::string> build_ios_app(Deploy& d, const Attached& dev, const std::str
         simulator ? "read the first error of the build; Xcode and its iOS platform must be installed"
                   : "read the first error of the build; a device needs a team (export.ios.teamId of factoria.json or "
                     "FA_IOS_DEVELOPMENT_TEAM) signed in to Xcode, and Developer Mode on the iPhone";
-    if (built->exitCode != 0) return make_error("deploy: the iOS build failed: " + said(*built), hint);
+    if (built->exitCode != 0) return make_error("deploy: the iOS build failed: " + build_said(*built), hint);
     std::string app = find_app(fs::path_from_utf8(outputDir) / "build", "Debug-" + sysroot, target + ".app");
     if (app.empty()) return make_error("deploy: the build left no " + target + ".app for " + sysroot, hint);
     return app;
