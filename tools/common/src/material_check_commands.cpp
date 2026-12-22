@@ -388,8 +388,13 @@ struct FileUse {
     bool used = false;
     bool allHidden = false;
     std::set<std::string> hidden;  // names every user replaces (MeshRenderer.materialColors)
+    bool notEmissive = false;      // some user draws it with no MeshRenderer.emissive of its own
+    bool plain = false;            // some user draws it with no custom material over it
 
-    void add(const std::optional<std::set<std::string>>& mine) {  // nullopt: this user shows none of them opaque
+    // `mine` nullopt: this user shows none of them opaque.
+    void add(const std::optional<std::set<std::string>>& mine, bool emissive, bool customMaterial) {
+        notEmissive = notEmissive || !emissive;
+        plain = plain || !customMaterial;
         if (!used) {
             used = true;
             allHidden = !mine;
@@ -436,6 +441,8 @@ void check_model_files(Reader& reader, Report& out, Skipped& skipped) {
         for (const ModelSurface& m : file.materials) {
             Surface s = m.s;
             if (use.allHidden || use.hidden.count(m.name)) s.color.reset();
+            if (!use.notEmissive) s.emissive = true;
+            if (!use.plain) s.startValues = {s.colorField, s.metallicField, s.roughnessField, s.iorField};
             check_surface(s, out);
         }
     }
@@ -511,6 +518,7 @@ void check_replaced_colors(const std::string& id, const Json& mr, const ModelFil
         if (!s.metallic) s.metallic = member_number(mr, "metallic");
         s.seeThrough = s.seeThrough || entity.seeThrough;
         s.emissive = s.emissive || entity.emissive;
+        if (!member_string(mr, "material").empty()) s.startValues.insert(s.colorField);
         check_surface(s, out, true);
     }
 }
@@ -591,7 +599,7 @@ void check_mesh_renderer(Reader& reader, const std::string& id, const Json& mr, 
             for (const auto& [name, value] : it->items())
                 if (rgb_of(value)) hidden->insert(name);
     }
-    reader.uses[modelFile].add(hidden);
+    reader.uses[modelFile].add(hidden, s.emissive, !material.empty());
     check_replaced_colors(id, mr, reader.model(modelFile), s, out);
 }
 
@@ -702,7 +710,7 @@ Json check_command(const CommandRegistry& registry, const std::string& projectDi
         if (!stdfs::is_regular_file(projectRoot / fs::path_from_utf8(*rel), ec))
             not_found("/material", *rel, "Give a project-relative .material.json, .model.json, .glb or .gltf.");
         if (is_model_file(*rel)) {
-            reader.uses[*rel].add(std::set<std::string>{});
+            reader.uses[*rel].add(std::set<std::string>{}, false, false);
         } else if (lower_ascii(*rel).ends_with(".material.json")) {
             Surface s;
             s.where = Json::object({{"material", *rel}});

@@ -6,6 +6,7 @@
 #include <fstream>
 #include <set>
 
+#include "fa/core/fs.h"
 #include "fa/scene/world.h"
 #include "fa/tooling/material_presets.h"
 #include "fa/tooling/tooling.h"
@@ -33,8 +34,9 @@ struct Project {
         registry.add(info, [this](const Json&) { return Json::object({{"components", entity}}); });
     }
     void write(const std::string& rel, const std::string& text) {
-        stdfs::create_directories((dir / rel).parent_path());
-        std::ofstream(dir / rel, std::ios::binary) << text;
+        const stdfs::path file = dir / fs::path_from_utf8(rel);
+        stdfs::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary) << text;
     }
     Json call(const std::string& args, const char* command = "material.check") {
         CommandResult r = registry.call(command, Json::parse(args));
@@ -300,6 +302,37 @@ TEST_CASE("material.check: a replaced materialColors entry is judged instead of 
         R"({"id":"b","components":{"MeshRenderer":{"mesh":"assets/a.gltf"}}}]})");
     r = p.call(R"({"scene":"scenes/main.scene.json"})");
     CHECK(codes(r) == std::multiset<std::string>{"too_dark"});
+}
+
+TEST_CASE("material.check: what the users of a model file add over it: an emissive, a custom material") {
+    Project p;
+    p.write("assets/a.gltf",
+            R"({"materials":[{"name":"tar","pbrMetallicRoughness":{"baseColorFactor":[0.005,0.005,0.005,1],)"
+            R"("metallicFactor":0}}]})");
+    const std::string head = R"({"format":"factoria.scene/1","name":"main","entities":[)";
+    const std::string glows =
+        R"({"id":"a","components":{"MeshRenderer":{"mesh":"assets/a.gltf","emissive":[1,0.5,0]}}})";
+    p.write("scenes/main.scene.json", head + glows + "]}");
+    CHECK(codes(p.call(R"({"scene":"scenes/main.scene.json"})")).empty());
+    // One user that does not glow is enough for the file's color to be judged.
+    p.write("scenes/main.scene.json",
+            head + glows + R"(,{"id":"b","components":{"MeshRenderer":{"mesh":"assets/a.gltf"}}}]})");
+    CHECK(codes(p.call(R"({"scene":"scenes/main.scene.json"})")) == std::multiset<std::string>{"too_dark"});
+
+    // A custom material's surface() may override what the file or materialColors says, and the warning tells it.
+    p.write("shaders/m\u00e1rmol.surface.glsl", "void surface(inout Surface s) {}\n");
+    p.write("materials/m.material.json",
+            R"({"format":"factoria.material/1","shader":"shaders/m\u00e1rmol.surface.glsl",)"
+            R"("params":{"glow":{"type":"float","default":0,"doc":"g"}}})");
+    for (const char* colors : {"", R"(,"materialColors":{"tar":[0.01,0.01,0.01]})"}) {
+        CAPTURE(colors);
+        p.entity = Json::parse(
+            std::string(R"({"MeshRenderer":{"mesh":"assets/a.gltf","material":"materials/m.material.json")") + colors +
+            "}}");
+        const Json r = p.call(R"({"entity":"a"})");
+        REQUIRE(codes(r) == std::multiset<std::string>{"too_dark"});
+        CHECK(r["warnings"][0]["why"].get<std::string>().find("surface()") != std::string::npos);
+    }
 }
 
 TEST_CASE("material.check: a scene gives one warning per finding, however many entities share it") {
