@@ -26,6 +26,8 @@
 //     them. Sensors only detect non-sensor shapes (two triggers never report each other).
 //   * Events: contact begin/end (trigger=false, impulse = approach speed in world units/s) and sensor
 //     begin/end (trigger=true; a = the trigger, b = the visitor). Tilemap tiles do not generate trigger events.
+//   * SoftBody2D (fa/scene/soft_body2d.h, docs/SOFT_BODIES_2D.md): deformable outlines, solved inside the 2D step after
+//     Box2D. Queries, is_grounded, impulses, forces, velocities and collision events cover them like colliders.
 //   * TILEMAP: Tilemap.solidTiles => static boxes (horizontal runs per row merged, equal consecutive rows
 //     merged too). The Tilemap entity's world position is the map's TOP-LEFT corner, +Y up, row 0 = top row:
 //     tile (col,row) covers x in [px + col*tw, px + (col+1)*tw], y in [py - (row+1)*th, py - row*th]
@@ -406,12 +408,13 @@ public:
     // size = {diameter, full height, diameter} along the entity's local Y. Convex and Mesh: `center` and `size` are the
     // oriented bounding box of the model (draw it as a box; the triangles are in debug_state's `triangles`).
     struct DebugShape {
-        enum Kind { Box, Circle, Sphere, Capsule, Convex, Mesh } kind;
+        enum Kind { Box, Circle, Sphere, Capsule, Convex, Mesh, Polyline } kind;
         Vec3 center;
         Vec3 size;
         float rotation;
         bool trigger;
         Vec3 euler{};
+        std::vector<Vec3> points{};  // Polyline: the closed outline of a soft body, world units, counter-clockwise
     };
     std::vector<DebugShape> debug_shapes(const World& world) const;
 

@@ -5,6 +5,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/scene/components.h"
+#include "fa/scene/soft_body2d.h"
 #include "script_internal.h"
 
 namespace fa {
@@ -410,8 +411,9 @@ void ScriptSystem::dispatch_events() {
         JSContext* ctx = I.ctx;
 
         for (const CollisionEvent& ev : cols) {
-            bool is2d = W.alive(ev.a) && (W.get<Collider2D>(ev.a) || W.get<RigidBody2D>(ev.a));
-            if (!is2d && W.alive(ev.b)) is2d = W.get<Collider2D>(ev.b) != nullptr;
+            bool is2d = W.alive(ev.a) &&
+                        (W.get<Collider2D>(ev.a) || W.get<RigidBody2D>(ev.a) || W.get<SoftBody2D>(ev.a));
+            if (!is2d && W.alive(ev.b)) is2d = W.get<Collider2D>(ev.b) || W.get<SoftBody2D>(ev.b);
             const bool begin = ev.phase == CollisionEvent::Phase::Begin;
             const char* method = ev.trigger ? (begin ? "onTriggerEnter" : "onTriggerExit")
                                             : (begin ? "onCollisionEnter" : "onCollisionExit");

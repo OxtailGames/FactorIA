@@ -221,6 +221,7 @@ void Physics2D::shutdown() {
     deadNow_.clear();
     deadPrev_.clear();
     order_.clear();
+    soft_.reset();
     lastWorld_ = nullptr;
     lastGravity_ = {1e30f, 1e30f};
     seamSig_ = 0;
@@ -240,6 +241,7 @@ void Physics2D::reset() {
     deadNow_.clear();
     deadPrev_.clear();
     order_.clear();
+    soft_.reset();
     lastWorld_ = nullptr;
     lastGravity_ = {1e30f, 1e30f};
     seamSig_ = 0;
@@ -1256,6 +1258,7 @@ void Physics2D::sync(World& world) {
     update_tile_seams();
     sync_joints(world);  // after the bodies: a joint needs both of its bodies to exist
     apply_carry(world);
+    soft_.sync(world, settings_.pixelsPerMeter);
 }
 
 // A dynamic body resting on a kinematic one (found by find_carriers after the last step) is carried by it, as in 3D:
@@ -1332,7 +1335,11 @@ void Physics2D::sync_joints(World& world) {
         auto itA = bodies_.find(key);
         auto itB = toWorld ? bodies_.end() : bodies_.find(j->connected.bits());
         std::string problem;
-        if (itA == bodies_.end())
+        std::string fix = "Add a RigidBody2D to both entities, or leave `connected` empty to pin the joint to the world.";
+        if (world.has<SoftBody2D>(e) || (!toWorld && live(world, j->connected) && world.has<SoftBody2D>(j->connected))) {
+            problem = "a Joint2D cannot join a soft body (SoftBody2D)";
+            fix = "Join rigid bodies, or move what hangs from the soft body from a script.";
+        } else if (itA == bodies_.end())
             problem = "this entity has no RigidBody2D or Collider2D, so it has no body to join";
         else if (!toWorld && j->connected == e)
             problem = "`connected` names the entity itself";
@@ -1343,10 +1350,7 @@ void Physics2D::sync_joints(World& world) {
         if (!problem.empty()) {
             destroy_joint(key);
             if (jointWarned_.insert(key).second)
-                FA_WARN("physics",
-                        "Joint2D on '{}' is ignored: {}. Add a RigidBody2D to both entities, or leave `connected` "
-                        "empty to pin the joint to the world.",
-                        world.id_of(e), problem);
+                FA_WARN("physics", "Joint2D on '{}' is ignored: {}. {}", world.id_of(e), problem, fix);
             continue;
         }
         jointWarned_.erase(key);
@@ -1546,6 +1550,15 @@ void Physics2D::step(World& world, float dt) {
     tasks_.wide = b2World_GetAwakeBodyCount(world_) >= bigStep.awakeBodies ||
                   b2World_GetCounters(world_).contactCount >= bigStep.contacts;
     b2World_Step(world_, dt, std::max(settings_.subSteps, 1));
+    soft_.step(
+        world, world_,
+        [this](b2ShapeId s, Soft2DShapeInfo& info) {
+            auto it = shapes_.find(shape_key(s));
+            if (it == shapes_.end()) return false;
+            info = {Entity::from_bits(it->second.entity), it->second.trigger, it->second.oneWay, it->second.seams};
+            return true;
+        },
+        settings_.pixelsPerMeter, dt);
 
     // ---- 3. write back
     for (Entity e : order_) {
@@ -1614,13 +1627,14 @@ std::optional<RaycastHit> Physics2D::raycast(World& world, Vec2 from, Vec2 to, c
     qf.categoryBits = ~0ull;
     qf.maskBits = mask_bits(opt.mask);
     b2World_CastRay(world_, {from.x / ppm, from.y / ppm}, {d.x / ppm, d.y / ppm}, qf, ray_cb, &ctx);
-    if (!ctx.hit) return std::nullopt;
+    const std::optional<RaycastHit> soft = soft_.raycast(world, from, to, opt);
+    if (!ctx.hit) return soft;
     RaycastHit h;
     h.entity = entity_of(ctx.shape);
     h.point = {ctx.point.x * ppm, ctx.point.y * ppm, 0.0f};
     h.normal = {ctx.normal.x, ctx.normal.y, 0.0f};
     h.distance = ctx.fraction * len;
-    return h;
+    return soft && soft->distance < h.distance ? soft : h;
 }
 
 std::vector<RaycastHit> Physics2D::raycast_all(World& world, Vec2 from, Vec2 to, const RaycastOptions& opt) {
@@ -1664,6 +1678,9 @@ std::vector<RaycastHit> Physics2D::raycast_all(World& world, Vec2 from, Vec2 to,
     qf.categoryBits = ~0ull;
     qf.maskBits = mask_bits(opt.mask);
     b2World_CastRay(world_, origin, {d.x / ppm, d.y / ppm}, qf, cb, &ctx);
+    std::vector<RaycastHit> soft;
+    soft_.raycast_all(world, from, to, opt, soft);
+    for (const RaycastHit& h : soft) ctx.hits.emplace_back(b2_nullShapeId, h);
     // A body with several fixtures is one entity: keep the nearest hit of each entity.
     std::stable_sort(ctx.hits.begin(), ctx.hits.end(),
                      [](const auto& a, const auto& b) { return a.second.distance < b.second.distance; });
@@ -1701,6 +1718,7 @@ std::vector<Entity> Physics2D::overlap_circle(World& world, Vec2 center, float r
     qf.categoryBits = ~0ull;
     qf.maskBits = mask_bits(mask);
     b2World_OverlapShape(world_, &proxy, qf, overlap_cb, &ctx);
+    soft_.overlap_circle(world, center, radius, mask, bits);
     return finish_overlap(bits, world);
 }
 
@@ -1829,13 +1847,14 @@ std::optional<RaycastHit> Physics2D::shape_cast(World& world, const CastShape& s
     qf.maskBits = mask_bits(opt.mask);
     const b2ShapeProxy proxy = cast_proxy(s, start);
     b2World_CastShape(world_, &proxy, ctx.translation, qf, shape_cast_cb, &ctx);
-    if (B2_IS_NULL(ctx.shape)) return std::nullopt;
+    const std::optional<RaycastHit> soft = soft_.shape_cast(world, shape, from, to, opt);
+    if (B2_IS_NULL(ctx.shape)) return soft;
     RaycastHit h;
     h.entity = entity_of(ctx.shape);
     h.point = {ctx.point.x * ppm, ctx.point.y * ppm, 0.0f};
     h.normal = {ctx.normal.x, ctx.normal.y, 0.0f};
     h.distance = ctx.fraction * len;
-    return h;
+    return soft && soft->distance < h.distance ? soft : h;
 }
 
 std::vector<Entity> Physics2D::overlap_box(World& world, Rect box, std::int32_t mask) {
@@ -1855,11 +1874,13 @@ std::vector<Entity> Physics2D::overlap_box(World& world, Rect box, std::int32_t 
     qf.categoryBits = ~0ull;
     qf.maskBits = mask_bits(mask);
     b2World_OverlapShape(world_, &proxy, qf, overlap_cb, &ctx);
+    soft_.overlap_box(world, box, mask, bits);
     return finish_overlap(bits, world);
 }
 
 // ------------------------------------------------------- direct control ----
 void Physics2D::apply_impulse(World& world, Entity e, Vec3 impulse) {
+    if (soft_.has(e)) return soft_.apply_impulse(world, e, impulse, settings_.pixelsPerMeter);
     auto it = bodies_.find(e.bits());
     if (it == bodies_.end() || it->second.type != BodyType::Dynamic) return;
     const float inv = 1.0f / settings_.pixelsPerMeter;
@@ -1872,7 +1893,7 @@ void Physics2D::apply_impulse(World& world, Entity e, Vec3 impulse) {
 }
 
 void Physics2D::apply_force(World& world, Entity e, Vec3 force) {
-    (void)world;
+    if (soft_.has(e)) return soft_.apply_force(world, e, force);
     auto it = bodies_.find(e.bits());
     if (it == bodies_.end() || it->second.type != BodyType::Dynamic) return;
     const float inv = 1.0f / settings_.pixelsPerMeter;
@@ -1880,6 +1901,7 @@ void Physics2D::apply_force(World& world, Entity e, Vec3 force) {
 }
 
 void Physics2D::set_velocity(World& world, Entity e, Vec3 velocity) {
+    if (soft_.has(e)) return soft_.set_velocity(world, e, velocity);
     auto it = bodies_.find(e.bits());
     if (it == bodies_.end() || it->second.type == BodyType::Static) return;
     const float inv = 1.0f / settings_.pixelsPerMeter;
@@ -1891,11 +1913,14 @@ void Physics2D::set_velocity(World& world, Entity e, Vec3 velocity) {
 
 bool Physics2D::is_touching(World& world, Entity e, Vec2 dir, float tolerance) {
     (void)world;
-    auto it = bodies_.find(e.bits());
-    if (it == bodies_.end() || !it->second.enabled || !b2Body_IsValid(it->second.body)) return false;
     float dl = std::sqrt(dir.x * dir.x + dir.y * dir.y);
     if (dl < 1e-6f) return false;
     dir = {dir.x / dl, dir.y / dl};
+    if (soft_.has(e)) return soft_.is_touching(e, dir);
+    // A rigid body can rest on a soft one, which is no Box2D contact.
+    if (soft_.touched_from(e, dir)) return true;
+    auto it = bodies_.find(e.bits());
+    if (it == bodies_.end() || !it->second.enabled || !b2Body_IsValid(it->second.body)) return false;
     const float tol = tolerance / settings_.pixelsPerMeter;
     int cap = b2Body_GetContactCapacity(it->second.body);
     if (cap <= 0) return false;
@@ -1966,6 +1991,7 @@ void Physics2D::debug_state(const World& world, Json& out) const {
             out.push_back(j);
         }
     }
+    soft_.debug_state(world, out);
 }
 
 void Physics2D::debug_shapes(const World& world, std::vector<Physics::DebugShape>& out) const {
@@ -2020,10 +2046,12 @@ void Physics2D::debug_shapes(const World& world, std::vector<Physics::DebugShape
                                    false});
         }
     }
+    soft_.debug_shapes(world, out);
 }
 
 void Physics2D::origin_shifted(World& world, Vec3 offset) {
     if (!inited_ || B2_IS_NULL(world_)) return;
+    soft_.origin_shifted();  // World::rebase has moved the points with the entities
     const float inv = 1.0f / settings_.pixelsPerMeter;
     const b2Vec2 off{offset.x * inv, offset.y * inv};
     // SetTransform leaves a sleeping body asleep and wakes nothing around it (unlike a gameplay teleport, which wakes the
