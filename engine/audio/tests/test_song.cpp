@@ -988,3 +988,20 @@ TEST_CASE("song write: a velocity with an accent is written as the base velocity
     CHECK(p.events[0].velocity == 112);
     CHECK(p.events[0].accent);
 }
+
+TEST_CASE("song: a track with a name of many kilobytes is refused without reading its notes") {
+    // Every event would keep a copy of the name in its JSON pointer: 65536 of them here.
+    Json j = Json::parse(R"({"format":"factoria.song/1","tempo":120,"tracks":{}})");
+    j["tracks"][std::string(200'000, 'n')] =
+        Json::object({{"instrument", "pluck"}, {"patterns", Json::object({{"a", "{ { C4 }x256 }x256 } }"}})}});
+    std::vector<SongIssue> issues;
+    auto r = parse_song(j, "x.song.json", &issues);
+    CHECK_FALSE(bool(r));
+    int named = 0, notes = 0;
+    for (const SongIssue& i : issues) {
+        if (i.message.find("must be 1 to 32") != std::string::npos) ++named;
+        if (i.pointer.find("/patterns") != std::string::npos) ++notes;
+    }
+    CHECK(named == 1);
+    CHECK(notes == 0);  // the pattern has an unmatched brace, which reading it would report
+}

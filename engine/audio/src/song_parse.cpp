@@ -416,6 +416,9 @@ struct Parser {
         if (!valid_name(name)) {
             err(pointer, "the track name `" + name + "` must be 1 to 32 letters, digits, - or _",
                 "Rename it, e.g. \"lead\" or \"bass_2\".");
+            // Every note event keeps the JSON pointer it came from: with a name of many kilobytes the notes of a track would take
+            // gigabytes, so such a track is not read further.
+            if (name.size() > 256) return;
         }
         if (!j.is_object()) {
             err(pointer, "a track must be an object, got " + describe_json_value(j),
