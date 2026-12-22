@@ -1514,6 +1514,11 @@ TEST_CASE("model.from_outline: points make a document and a closed .glb; mistake
     {
         const CommandCallerScope mcp(CommandCaller::Mcp);
         refused({{"image", (other.path / "secret.png").generic_string()}}, "absolute_path_denied");
+        // a protected folder of the project: a model document lives under assets/ only
+        const CommandResult git = p.call("model.from_outline", {{"path", ".git/evil.model.json"}, {"points", square}});
+        CHECK_FALSE(git.ok);
+        CHECK_MESSAGE(contains(git.error, "under assets/"), git.error.dump());
+        CHECK_FALSE(p.exists(".git/evil.model.json"));
     }
     const CommandCapabilityScope readOnly(CapabilitySet{Capability::Read, Capability::State});
     refused({{"points", square}}, "write");

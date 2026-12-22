@@ -1274,8 +1274,8 @@ private:
                 // in double: the triangles of a small or needle-thin shape are below what normalize() takes for a direction
                 Vec3& normal = face[t];
                 const std::array<double, 3> c = cross_of(p[0], p[1], p[2]);
-                const double area = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
-                if (area > 0) normal = Vec3{float(c[0] / area), float(c[1] / area), float(c[2] / area)};
+                const double twice = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
+                if (twice > 0) normal = Vec3{float(c[0] / twice), float(c[1] / twice), float(c[2] / twice)};
                 for (int k = 0; k < 3; ++k) {
                     const std::size_t v = std::size_t(tri[std::size_t(k)]);
                     if (border[v].sharp)
