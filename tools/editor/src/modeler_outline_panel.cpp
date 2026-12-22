@@ -305,7 +305,7 @@ void Editor::modeler_outline_overlay(const ModelViewCamera& camera, float x0, fl
         if (i == 0) list->AddCircle(p, 8, kDraft, 0, 1.5f);
     }
     const ImVec2 mouse = ImGui::GetIO().MousePos;
-    OutlinePoint cursor;
+    OutlinePoint cursor{};
     const bool over = mouse.x >= x0 && mouse.y >= y0 && mouse.x < x0 + w && mouse.y < y0 + h &&
                       t.point_at(static_cast<double>(mouse.x - x0), static_cast<double>(mouse.y - y0), cursor);
     if (over) {

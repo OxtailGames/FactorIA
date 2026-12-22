@@ -188,22 +188,23 @@ Json sdf_shape(const char* op, Json fields) {
 
 // A dense sphere with its vertices moved along the surface (slivers) and off it by 5 % of the spacing.
 MeshData jittered_sphere() {
-    constexpr int kAround = 200, kUp = 100;
+    constexpr int kAround = 200, kRings = 100;
     std::uint32_t state = 98765;
     auto next = [&] {
         state = state * 1664525u + 1013904223u;
         return float(state >> 8) / float(1u << 24) - 0.5f;
     };
-    std::vector<std::array<float, 3>> jitter(kAround * (kUp + 1));
+    std::vector<std::array<float, 3>> jitter(kAround * (kRings + 1));
     for (auto& j : jitter)
         for (float& v : j) v = next();
     Shape s;
-    s.surface(kAround, kUp, [&](int i, int j) {
+    s.surface(kAround, kRings, [&](int i, int j) {
         if (j == 0) return Vec3{0, -1, 0};
-        if (j == kUp) return Vec3{0, 1, 0};
+        if (j == kRings) return Vec3{0, 1, 0};
         const auto& n = jitter[std::size_t(j * kAround + i)];
-        const float spacing = kPi / kUp;
-        const float u = 2 * kPi * (float(i) + 0.6f * n[0]) / kAround, v = kPi * ((float(j) + 0.6f * n[1]) / kUp - 0.5f);
+        const float spacing = kPi / kRings;
+        const float u = 2 * kPi * (float(i) + 0.6f * n[0]) / kAround,
+                    v = kPi * ((float(j) + 0.6f * n[1]) / kRings - 0.5f);
         const float r = 1 + 0.1f * spacing * det::cos(v) * n[2];  // the spacing shrinks towards the poles
         return Vec3{r * det::cos(v) * det::cos(u), r * det::sin(v), r * det::cos(v) * det::sin(u)};
     });
