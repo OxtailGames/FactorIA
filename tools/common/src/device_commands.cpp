@@ -19,8 +19,8 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-constexpr double kAnswerSeconds = 60.0;     // once the device took the command ...
-constexpr double kSecondsPerFrame = 0.05;   // ... and this much for each frame it was asked to run
+constexpr double kAnswerSeconds = 60.0;    // once the device took the command ...
+constexpr double kSecondsPerFrame = 0.05;  // ... and this much for each frame it was asked to run
 
 std::string names_of(const std::vector<LinkedDevice>& linked) {
     std::vector<std::string> list;
@@ -32,11 +32,12 @@ LinkedDevice device_named(const Json& asked, const std::vector<LinkedDevice>& li
     if (linked.empty())
         throw CommandError("unavailable", "No device is linked.",
                            "devices.list shows them; devices.deploy starts a game on one.");
-    const std::string text = asked.is_string() ? asked.get<std::string>()
+    const std::string text = asked.is_string()           ? asked.get<std::string>()
                              : asked.is_number_integer() ? std::to_string(asked.get<std::int64_t>())
                                                          : std::string();
     if (text.empty())
-        throw CommandError("invalid_argument", "`device` must be the id or ref of a linked device, or \"any\" (at /device).",
+        throw CommandError("invalid_argument",
+                           "`device` must be the id or ref of a linked device, or \"any\" (at /device).",
                            "Linked: " + names_of(linked) + ".");
     if (text == "any") {
         if (linked.size() == 1) return linked.front();
@@ -67,7 +68,8 @@ struct Picture {
         if (path != args.end() && path->is_string()) given = path->get<std::string>();
         if (const auto name = args.find("keep"); name != args.end()) {
             if (!name->is_string() || !is_valid_keep_name(name->get<std::string>()))
-                throw CommandError("invalid_argument", "keep must be 1 to 32 characters of a-z, 0-9, _ and - (at /keep).",
+                throw CommandError("invalid_argument",
+                                   "keep must be 1 to 32 characters of a-z, 0-9, _ and - (at /keep).",
                                    "Example: game.screenshot {\"keep\":\"before\"}");
             if (!given.empty())
                 throw CommandError("invalid_argument", "path and keep were both given.",
@@ -87,8 +89,8 @@ struct Picture {
         const bool temporary = given.empty() && keep.empty();
         const std::uint64_t frame = result.value("frame", std::uint64_t(0));
         const std::string path = !keep.empty() ? kept_screenshot_path(keep)
-                                 : temporary ? ".factoria/screenshots/frame_" + std::to_string(frame) + kind + ".png"
-                                             : given;
+                                 : temporary   ? ".factoria/screenshots/frame_" + std::to_string(frame) + kind + ".png"
+                                               : given;
         if (const Result<void> saved = fs::write_bytes(path, png.data(), png.size()); !saved.ok())
             throw CommandError("unavailable", saved.error().message,
                                !saved.error().hint.empty() ? saved.error().hint
@@ -143,9 +145,8 @@ struct Bot {
 
     static bool picture_name(const std::string& name) {
         if (name.size() < 5 || name.size() > 64 || !name.ends_with(".png") || name.front() == '-') return false;
-        return std::all_of(name.begin(), name.end() - 4, [](char c) {
-            return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
-        });
+        return std::all_of(name.begin(), name.end() - 4,
+                           [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'; });
     }
 
     // Writes the session under .factoria/sessions and makes the result name it. The device is not trusted: every file
@@ -192,9 +193,8 @@ struct Bot {
         for (const auto& [file, span] : files) {
             const std::string text = file == "session.json" ? dump_json(session) : std::string();
             const Result<void> saved =
-                file == "session.json"
-                    ? fs::write_text(relDir + "/" + file, text)
-                    : fs::write_bytes(relDir + "/" + file, blob.data() + span.first, span.second);
+                file == "session.json" ? fs::write_text(relDir + "/" + file, text)
+                                       : fs::write_bytes(relDir + "/" + file, blob.data() + span.first, span.second);
             if (!saved.ok())
                 throw CommandError("failed", "The session could not be written: " + saved.error().message,
                                    saved.error().hint);
@@ -208,8 +208,7 @@ struct Bot {
         result["dir"] = abs;
         result["endScreenshot"] = endPicture ? abs + "/end.png" : std::string();
         if (endPicture) result["$image"] = Json::object({{"path", abs + "/end.png"}, {"mimeType", "image/png"}});
-        result["next"] =
-            "play.report {\"session\":\"" + name + "\"} has the numbers, the logs and every picture.";
+        result["next"] = "play.report {\"session\":\"" + name + "\"} has the numbers, the logs and every picture.";
     }
 };
 
@@ -267,8 +266,8 @@ Json run_on_device(const std::string& command, const std::string& projectDir, Js
         }
         if (!started && waited * 1000.0 > serving->commandStartMs) {
             call->cancelled = true;
-            throw CommandError("unavailable", "The game on " + device.name + " runs no frames: " + command +
-                                                  " did not start.",
+            throw CommandError("unavailable",
+                               "The game on " + device.name + " runs no frames: " + command + " did not start.",
                                "The app is in the background, stopped at a breakpoint of a native debugger, or stuck "
                                "in one long frame. Bring it back and try again.");
         }
@@ -307,12 +306,14 @@ void register_device_commands(CommandRegistry& registry, const std::string& proj
                  {"description",
                   "With `device` only: load the scene again and seed the world with `seed` before the bot starts; "
                   "without it the run starts from what the game shows now."}});
-        info.details += std::string(info.details.empty() ? "" : "\n\n") +
-                        "With `device` it runs in the game on a linked device and not here: same arguments, same result "
-                        "plus `device`, same errors (docs/LIVE_EDITS.md, \"Commands on a device\").";
+        info.details +=
+            std::string(info.details.empty() ? "" : "\n\n") +
+            "With `device` it runs in the game on a linked device and not here: same arguments, same result "
+            "plus `device`, same errors (docs/LIVE_EDITS.md, \"Commands on a device\").";
         if (name == "play.auto")
             info.details +=
-                " The bot plays the game open there, in real time (`speed` is 1): from what it shows, or from the start "
+                " The bot plays the game open there, in real time (`speed` is 1): from what it shows, or from the "
+                "start "
                 "of its scene with `restart`, until it ends, `seconds` of game time pass or the call is cancelled. The "
                 "session is written on this computer; its run is not repeatable and has no replay command.";
         registry.add(info, [name, local, projectDir](const Json& args) {

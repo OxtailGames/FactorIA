@@ -481,7 +481,7 @@ struct PlayRun::Impl {
     std::uint64_t startFrame;
     std::uint64_t logSeq;
     std::size_t errorsBefore;
-    std::uint64_t cutsBefore = 0;     // watchdog cuts and script errors from before the run (count_from_now)
+    std::uint64_t cutsBefore = 0;  // watchdog cuts and script errors from before the run (count_from_now)
     std::size_t scriptErrorSkip = 0;
 
     bool useHook = false;
@@ -727,9 +727,10 @@ struct PlayRun::Impl {
         if (!opt.useHook)
             note("The hook was switched off (bot \"explorer\"): the generic explorer played.");
         else if (hookProblem.empty() && !hookFound && hookFileExists)
-            note("scripts/autoplay.js never called game.autoplay(fn), so the generic explorer played: it holds the "
-                 "declared actions in seeded patterns. Call game.autoplay((bot) => [...]) at the top level of the file, "
-                 "see docs/SCRIPTING.md, \"The bot\".");
+            note(
+                "scripts/autoplay.js never called game.autoplay(fn), so the generic explorer played: it holds the "
+                "declared actions in seeded patterns. Call game.autoplay((bot) => [...]) at the top level of the file, "
+                "see docs/SCRIPTING.md, \"The bot\".");
         else if (hookProblem.empty() && !hookFound)
             note("The project has no scripts/autoplay.js (game.autoplay), so the generic explorer played: it holds the "
                  "declared actions in seeded patterns. Write a hook to make the bot play the game, see "

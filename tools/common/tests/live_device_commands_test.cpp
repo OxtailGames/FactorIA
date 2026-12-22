@@ -65,8 +65,7 @@ void link(Device& device, std::size_t count = 1) {
 // Asks from another thread, as the command blocks, and runs the device's frames until the answer is there.
 CommandResult ask(Computer& computer, Device& device, const std::string& name, Json args) {
     if (!args.contains("device")) args["device"] = "any";
-    std::future<CommandResult> answer =
-        std::async(std::launch::async, [&] { return computer.call(name, args); });
+    std::future<CommandResult> answer = std::async(std::launch::async, [&] { return computer.call(name, args); });
     REQUIRE(wait_for([&] { return answer.wait_for(std::chrono::seconds(0)) == std::future_status::ready; },
                      [&] { device.tick(); }));
     return answer.get();
@@ -185,8 +184,8 @@ TEST_CASE("live device commands: each command of the list runs in the linked gam
         CHECK(stdfs::exists(fs::path_from_utf8(temporary.result["$image"]["path"].get<std::string>())));
 
         // The computer checks what it would write before anything is sent.
-        const CommandResult both = computer.call(
-            "game.screenshot", Json::object({{"path", "shots/a.png"}, {"keep", "b"}, {"device", "any"}}));
+        const CommandResult both =
+            computer.call("game.screenshot", Json::object({{"path", "shots/a.png"}, {"keep", "b"}, {"device", "any"}}));
         REQUIRE_FALSE(both.ok);
         CHECK(both.error["code"] == "invalid_argument");
         const CommandResult outside =
@@ -217,8 +216,7 @@ TEST_CASE("live device commands: each command of the list runs in the linked gam
         std::atomic<bool> cancelled{false};
         std::future<CommandResult> answer = std::async(std::launch::async, [&] {
             const CommandCancelScope scope(&cancelled);
-            return computer.call("scene.spawn",
-                                 Json::object({{"id", "late"}, {"name", "Late"}, {"device", "any"}}));
+            return computer.call("scene.spawn", Json::object({{"id", "late"}, {"name", "Late"}, {"device", "any"}}));
         });
         std::this_thread::sleep_for(std::chrono::milliseconds(100));  // the device runs no frames meanwhile
         cancelled = true;
@@ -232,9 +230,8 @@ TEST_CASE("live device commands: each command of the list runs in the linked gam
     }
 
     SUBCASE("the link lost before the answer says so") {
-        std::future<CommandResult> answer = std::async(std::launch::async, [&] {
-            return computer.call("game.state", Json::object({{"device", "any"}}));
-        });
+        std::future<CommandResult> answer = std::async(
+            std::launch::async, [&] { return computer.call("game.state", Json::object({{"device", "any"}})); });
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         device.link.reset();
         const CommandResult r = answer.get();
@@ -299,8 +296,8 @@ TEST_CASE("live device commands: play.auto plays the game on the device and the 
     // Twice: the second run finds the same bot.
     for (int run = 0; run < 2; ++run) {
         CAPTURE(run);
-        const CommandResult r = ask(computer, device, "play.auto",
-                                    Json::object({{"seconds", 5}, {"seed", 3}, {"restart", run == 1}}));
+        const CommandResult r =
+            ask(computer, device, "play.auto", Json::object({{"seconds", 5}, {"seed", 3}, {"restart", run == 1}}));
         REQUIRE_MESSAGE(r.ok, r.error.dump());
         CHECK(r.result["ended"] == "won");
         CHECK(r.result["score"] == 7.0);
@@ -321,8 +318,7 @@ TEST_CASE("live device commands: play.auto plays the game on the device and the 
             MESSAGE("no picture: " << r.result["notes"].dump());
         // The bot gave the input back, and the computer's own game did not run.
         CHECK_FALSE(device.engine.input().action_down("jump"));
-        const CommandResult report =
-            computer.call("play.report", Json::object({{"session", r.result["session"]}}));
+        const CommandResult report = computer.call("play.report", Json::object({{"session", r.result["session"]}}));
         CHECK_MESSAGE(report.ok, report.error.dump());
     }
     CHECK(computer.engine.frame_index() == 0);

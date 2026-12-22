@@ -145,10 +145,12 @@ TEST_CASE("live assets: an exported app takes the sources over its atlas, compre
     CHECK_FALSE(assets::packed_texture("assets/b.png").atlas.empty());
     CHECK_FALSE(fs::exists("assets/big.png.ktx2"));
     if (pictures) {
-        REQUIRE(wait_for([&] {
-            Rgba l, r;
-            return picture(device, l, r) && near_colour(l, kBlue) && near_colour(r, kMagenta);
-        }, tick));
+        REQUIRE(wait_for(
+            [&] {
+                Rgba l, r;
+                return picture(device, l, r) && near_colour(l, kBlue) && near_colour(r, kMagenta);
+            },
+            tick));
     }
 
     // A sound with a .qoa twin, a font and a model.
@@ -244,8 +246,8 @@ TEST_CASE("live assets: a changed prefab reaches its instances where neither the
     const auto prefab = [](int layer, int childLayer, const char* extra) {
         return std::string(R"({"format": "factoria.prefab/1", "entity": {"name": "gem", "components": {)") + extra +
                R"("Sprite": {"layer": )" + std::to_string(layer) +
-               R"(}}, "children": [{"name": "glow", "components": {"Sprite": {"layer": )" +
-               std::to_string(childLayer) + R"(}}}]}})";
+               R"(}}, "children": [{"name": "glow", "components": {"Sprite": {"layer": )" + std::to_string(childLayer) +
+               R"(}}}]}})";
     };
     testing::write_all(dir / "factoria.json", kProject);
     testing::write_all(dir / "prefabs" / "gem.prefab.json", prefab(1, 1, ""));

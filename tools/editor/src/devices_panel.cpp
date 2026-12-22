@@ -60,7 +60,8 @@ void Editor::draw_devices_panel() {
     }
     if (const std::optional<DeviceShot> shot = devices_.take_shot()) {
         if (!shot->error.empty()) {
-            notify("No picture of " + shot->device + ": " + shot->error + (shot->hint.empty() ? "" : " " + shot->hint), 2);
+            notify("No picture of " + shot->device + ": " + shot->error + (shot->hint.empty() ? "" : " " + shot->hint),
+                   2);
         } else {
             const std::string why =
                 devices_.show_picture ? devices_.show_picture(shot->path) : open_picture(shot->path);
@@ -107,8 +108,7 @@ void Editor::draw_devices_panel() {
         ImGui::TextColored(kStatusWarn,
                            "Whoever holds the pairing file can read the project's files over the network, and the "
                            "traffic is not encrypted: use a network you trust.");
-    if (deployBusy && !devices_.deploying())
-        ImGui::TextDisabled("A devices.deploy started elsewhere is running.");
+    if (deployBusy && !devices_.deploying()) ImGui::TextDisabled("A devices.deploy started elsewhere is running.");
     if (changing)
         ImGui::TextDisabled("Working...");
     else if (const std::string why = devices_.live_error(); !why.empty())

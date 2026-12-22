@@ -250,7 +250,8 @@ TEST_CASE("live host: scripts, scenes and script errors, and the running game ke
 
     // An asset the device cannot read is not taken, and the problem names it.
     testing::write_all(dir / "textures" / "new.png", "not really a picture");
-    REQUIRE(wait_for([&] { return host.status()["problems"].dump().find("textures/new.png") != std::string::npos; }, tick));
+    REQUIRE(
+        wait_for([&] { return host.status()["problems"].dump().find("textures/new.png") != std::string::npos; }, tick));
     CHECK(host.status()["notSent"].empty());
 
     // A script error comes back with its place and the game goes on.
@@ -476,8 +477,7 @@ TEST_CASE("live host: a link cut in the middle of a picture ends the call and ke
         CHECK(puppet->next().json["type"] == "welcome");
         puppet->send(Json::object({{"type", "have"}, {"name", "puppet"}, {"files", Json::object()}}));
         REQUIRE(wait_for([&] { return !host.linked().empty(); }, [&] { puppet->poll(); }));
-        const std::shared_ptr<DeviceCall> call =
-            host.call(host.linked().front().id, "game.screenshot", Json::object());
+        const std::shared_ptr<DeviceCall> call = host.call(host.linked().front().id, "game.screenshot", Json::object());
         live::Message command = puppet->next();
         while (command.json["type"] != "command") command = puppet->next();
         CHECK(command.json["name"] == "game.screenshot");

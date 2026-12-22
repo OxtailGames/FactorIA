@@ -111,8 +111,7 @@ void reapply_prefab(World& live, const std::string& path, const PrefabShot& befo
     Reapply r{live, before, after, out};
     for (const Entity e : instances_of(live, path))
         if (live.alive(e)) r.node(e, before.root, after.root);
-    if (r.structure)
-        out.note(path + ": it gained or lost children; the instances already in the game keep theirs");
+    if (r.structure) out.note(path + ": it gained or lost children; the instances already in the game keep theirs");
 }
 
 }  // namespace fa::live

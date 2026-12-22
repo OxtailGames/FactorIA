@@ -141,8 +141,9 @@ bool DeviceBot::pump(Engine& engine) {
 
 void DeviceBot::finish() {
     run_->release_input();
-    run_->note("Played on a device in real time: its frames and steps are its own, so the run is not repeatable and has "
-               "no replay command.");
+    run_->note(
+        "Played on a device in real time: its frames and steps are its own, so the run is not repeatable and has "
+        "no replay command.");
     if (!restarted_)
         run_->note("The game was already running: `seed` seeds the bot, not the world (\"restart\": true does both).");
     run_->end_pictures();

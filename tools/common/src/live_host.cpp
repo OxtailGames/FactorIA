@@ -46,9 +46,9 @@ constexpr std::size_t kMaxUnprovenBytes = 16u << 10;  // head and handshake mess
 constexpr std::size_t kMaxFailedProofs = 20;          // in kFailedWindow, then connections are refused for that long
 constexpr auto kFailedWindow = std::chrono::seconds(60);
 constexpr auto kPingEvery = std::chrono::seconds(15);
-constexpr auto kSilentFor = std::chrono::seconds(60);  // a device that says nothing for this long is gone
+constexpr auto kSilentFor = std::chrono::seconds(60);           // a device that says nothing for this long is gone
 constexpr auto kSilentWithCommands = std::chrono::minutes(10);  // ... unless it is running a command
-constexpr std::uint64_t kInFlightBytes = 16u << 20;    // file bytes sent and not yet acknowledged
+constexpr std::uint64_t kInFlightBytes = 16u << 20;             // file bytes sent and not yet acknowledged
 constexpr std::size_t kLineBytes = 2000;
 constexpr std::size_t kKeptErrors = 20;
 constexpr std::size_t kKeptProblems = 20;
@@ -192,14 +192,14 @@ struct Connection {
     Json errors = Json::array();
 
     bool takesAssets = false, assetsKnown = false;
-    std::string dialect;                          // of its shaders
-    std::map<std::string, std::string> assets;    // path -> hash of the source of what the device has
-    std::map<std::string, std::string> refused;   // path -> the version it kept its old one for
-    std::map<std::string, std::string> skipped;   // path -> why it is not sent
+    std::string dialect;                         // of its shaders
+    std::map<std::string, std::string> assets;   // path -> hash of the source of what the device has
+    std::map<std::string, std::string> refused;  // path -> the version it kept its old one for
+    std::map<std::string, std::string> skipped;  // path -> why it is not sent
     std::optional<Big> big;
     bool compiling = false;  // waits for a shader
 
-    bool background = false;                                    // its app is off the screen
+    bool background = false;                                     // its app is off the screen
     std::map<std::uint64_t, std::shared_ptr<DeviceCall>> calls;  // sent, not answered
 };
 
@@ -280,9 +280,9 @@ struct LiveHost::Impl {
     std::thread compiler;
     std::mutex shaderMutex;
     std::condition_variable shaderWake;
-    std::deque<ShaderJob> shaderJobs;                               // under shaderMutex
-    std::map<std::pair<std::string, std::string>, Twin> twins;       // {material, dialect}; under shaderMutex
-    bool shadersDone = false;                                       // under shaderMutex: one finished
+    std::deque<ShaderJob> shaderJobs;                           // under shaderMutex
+    std::map<std::pair<std::string, std::string>, Twin> twins;  // {material, dialect}; under shaderMutex
+    bool shadersDone = false;                                   // under shaderMutex: one finished
 
     void stop_threads() {
         stopping = true;
@@ -382,7 +382,8 @@ struct LiveHost::Impl {
                               (now - mtime < std::chrono::seconds(2));
             if (!look) continue;
             std::string bytes;
-            const bool keep = live::is_sent(kind) || (kind == live::FileKind::Asset && ends_with(path, ".material.json"));
+            const bool keep =
+                live::is_sent(kind) || (kind == live::FileKind::Asset && ends_with(path, ".material.json"));
             const std::optional<std::string> hash = hash_file(dir / relative, keep ? &bytes : nullptr);
             if (!hash) continue;  // being written: the next look finds it
             e.size = size;
@@ -555,7 +556,8 @@ struct LiveHost::Impl {
                 c.compiling = true;
                 return;
             }
-            if (!made->error.empty()) return problem("not sent, its shader does not compile: " + clean(made->error), path);
+            if (!made->error.empty())
+                return problem("not sent, its shader does not compile: " + clean(made->error), path);
             twin = std::move(*made);
         }
         const Content content = read_asset(path, e.hash);
@@ -575,15 +577,18 @@ struct LiveHost::Impl {
     void pump_big(Connection& c) {
         while (!c.dead && c.big && c.big->sent < c.big->total && c.big->unacked < kChunkWindow) {
             Big& big = *c.big;
-            std::string piece(static_cast<std::size_t>(std::min<std::uint64_t>(live::kChunkBytes, big.total - big.sent)),
-                              '\0');
+            std::string piece(
+                static_cast<std::size_t>(std::min<std::uint64_t>(live::kChunkBytes, big.total - big.sent)), '\0');
             big.in->read(piece.data(), static_cast<std::streamsize>(piece.size()));
             if (static_cast<std::size_t>(big.in->gcount()) != piece.size()) {
                 c.big.reset();  // shorter than it was: the watcher finds the new version
                 return;
             }
-            const Json head = Json::object(
-                {{"type", "chunk"}, {"path", big.path}, {"offset", big.sent}, {"total", big.total}, {"hash", big.hash}});
+            const Json head = Json::object({{"type", "chunk"},
+                                            {"path", big.path},
+                                            {"offset", big.sent},
+                                            {"total", big.total},
+                                            {"hash", big.hash}});
             big.sent += piece.size();
             ++big.unacked;
             send(c, head, piece);
@@ -1151,15 +1156,17 @@ struct LiveHost::Impl {
         for (Request& r : taken) {
             Connection* c = linked_to(r.device);
             if (!c) {
-                fail(*r.call, "unavailable", "That device is not linked any more.", "devices.list names the ones that are.");
+                fail(*r.call, "unavailable", "That device is not linked any more.",
+                     "devices.list names the ones that are.");
             } else if (c->background) {
                 in_background(*r.call, c->name);
             } else if (c->calls.size() >= live::kMaxCalls) {
-                fail(*r.call, "busy", c->name + " has not answered " + std::to_string(live::kMaxCalls) + " commands yet.",
+                fail(*r.call, "busy",
+                     c->name + " has not answered " + std::to_string(live::kMaxCalls) + " commands yet.",
                      "Wait for their results before asking for more.");
             } else {
-                Json message = Json::object(
-                    {{"type", "command"}, {"id", r.id}, {"name", r.name}, {"args", std::move(r.args)}});
+                Json message =
+                    Json::object({{"type", "command"}, {"id", r.id}, {"name", r.name}, {"args", std::move(r.args)}});
                 if (live::json_text(message).size() > live::kMaxReplyBytes) {
                     fail(*r.call, "too_large", "The arguments are larger than the link carries.",
                          "Send less at once, e.g. several smaller calls.");
@@ -1187,7 +1194,8 @@ struct LiveHost::Impl {
         for (Request& r : requests) fail(*r.call, "unavailable", "project.live was stopped.", "Start it again.");
         requests.clear();
         for (auto& c : connections) {
-            for (auto& [id, call] : c->calls) fail(*call, "unavailable", "project.live was stopped.", "Start it again.");
+            for (auto& [id, call] : c->calls)
+                fail(*call, "unavailable", "project.live was stopped.", "Start it again.");
             c->calls.clear();
         }
     }

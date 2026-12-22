@@ -41,9 +41,9 @@ struct DeviceShot {
 class DevicesModel {
 public:
     // Replaced before the first set_shown (tests); by default the machine's.
-    std::function<Json()> query_status;                            // live_host().status()
-    std::function<Json(const CancelFlag*)> query_attached;         // fa::attached_devices
-    std::function<Result<Json>(const DeployOptions&)> run_deploy;  // fa::deploy_to_device
+    std::function<Json()> query_status;                               // live_host().status()
+    std::function<Json(const CancelFlag*)> query_attached;            // fa::attached_devices
+    std::function<Result<Json>(const DeployOptions&)> run_deploy;     // fa::deploy_to_device
     std::function<std::shared_ptr<DeviceCall>(int)> call_screenshot;  // live_host().call, "game.screenshot"
     // What opens the picture; empty = the system's viewer (the panel's choice, so the model needs no window code).
     std::function<std::string(const std::string&)> show_picture;

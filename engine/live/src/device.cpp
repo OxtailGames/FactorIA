@@ -159,7 +159,7 @@ struct DeviceLink::Impl {
     std::unique_ptr<DeviceBot> bot;  // a play.auto under way, one at a time
     std::uint64_t botCall = 0;
     bool botAbandoned = false;  // nobody waits for it: it stops at the next pump, which has the engine
-    bool background = false;  // the app is not on screen: no frames run, so no command does
+    bool background = false;    // the app is not on screen: no frames run, so no command does
 
     ~Impl() {
         if (hashing) hashing->stop = true;
@@ -397,11 +397,10 @@ struct DeviceLink::Impl {
     }
 
     static Json failed(std::uint64_t id, const std::string& code, const std::string& message, const std::string& hint) {
-        return Json::object(
-            {{"type", "commandResult"},
-             {"id", id},
-             {"ok", false},
-             {"error", Json::object({{"code", code}, {"message", message}, {"hint", hint}})}});
+        return Json::object({{"type", "commandResult"},
+                             {"id", id},
+                             {"ok", false},
+                             {"error", Json::object({{"code", code}, {"message", message}, {"hint", hint}})}});
     }
 
     void on_command(const Json& m) {
@@ -470,7 +469,10 @@ struct DeviceLink::Impl {
 
     void start_bot(Engine& engine, const Call& call) {
         if (bot && !botAbandoned) {
-            replies.push_back({call.id, {}, 0, 0,
+            replies.push_back({call.id,
+                               {},
+                               0,
+                               0,
                                failed(call.id, "busy", "A play.auto runs on this device already.",
                                       "Wait for its result, or cancel it.")});
             return;
@@ -478,7 +480,10 @@ struct DeviceLink::Impl {
         stop_bot(engine);
         auto started = DeviceBot::start(engine, call.args);
         if (!started.ok()) {
-            replies.push_back({call.id, {}, 0, 0,
+            replies.push_back({call.id,
+                               {},
+                               0,
+                               0,
                                failed(call.id, "invalid_argument", started.error().message, started.error().hint)});
             return;
         }
@@ -509,8 +514,8 @@ struct DeviceLink::Impl {
             Reply& r = replies.front();
             while (r.sent < r.file.size() && r.unacked < 2) {
                 const std::size_t n = std::min(kChunkBytes, r.file.size() - r.sent);
-                const Json head = Json::object(
-                    {{"type", "commandData"}, {"id", r.id}, {"offset", r.sent}, {"total", r.file.size()}});
+                const Json head =
+                    Json::object({{"type", "commandData"}, {"id", r.id}, {"offset", r.sent}, {"total", r.file.size()}});
                 if (!send(head, {r.file.data() + r.sent, n})) return;  // drop() took `r` away
                 r.sent += n;
                 ++r.unacked;
