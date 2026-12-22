@@ -502,7 +502,8 @@ void Editor::ai_revert_apply(bool includeShared) {
     const bool dirtyBefore = dirty_;
     const std::string pathBefore = scenePath_;
 
-    auto restored = checkpoint_restore(projectDir_, req.target, only);
+    // The user pressed the button: a run by an agent with its own file tools may have changed .mcp.json or .claude/ too.
+    auto restored = checkpoint_restore(projectDir_, req.target, only, /*includeAiConfig=*/true);
     if (!restored.ok()) {
         notify("Revert failed: " + restored.error().to_string(), 2);
         return;

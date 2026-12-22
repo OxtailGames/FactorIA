@@ -421,3 +421,32 @@ TEST_CASE("checkpoint.restore with paths touches only the listed files") {
     CHECK(read_all(p.dir.path / "scenes/main.scene.json") == "{\"x\":1}\n");  // not listed: untouched
     CHECK(r.result.contains("safetyCheckpointId"));
 }
+
+TEST_CASE(
+    "checkpoint.restore leaves the AI tools' configuration as it is and lists it, unless the user's Revert asks") {
+    Project p;
+    write_all(p.dir.path / ".mcp.json", "{\"old\":1}\n");
+    CommandRegistry reg;
+    register_tooling_commands(reg, p.dir.str());
+    const std::string id = reg.call("checkpoint.create").result["id"];
+    write_all(p.dir.path / ".mcp.json", "{\"new\":1}\n");
+    write_all(p.dir.path / "scripts/player.js", "changed\n");
+
+    // Named in `paths`: refused, and nothing is restored, not even the other file.
+    const auto refused = reg.call(
+        "checkpoint.restore", Json::object({{"id", id}, {"paths", Json::array({"scripts/player.js", ".mcp.json"})}}));
+    REQUIRE_FALSE(refused.ok);
+    CHECK(refused.error["code"] == "managed_path_denied");
+    CHECK(read_all(p.dir.path / "scripts/player.js") == "changed\n");
+
+    const auto r = reg.call("checkpoint.restore", Json::object({{"id", id}}));
+    REQUIRE(r.ok);
+    CHECK(r.result["kept"] == Json::array({".mcp.json"}));
+    CHECK(read_all(p.dir.path / "scripts/player.js") == "let a = 1;\n");
+    CHECK(read_all(p.dir.path / ".mcp.json") == "{\"new\":1}\n");
+
+    const auto all = checkpoint_restore(p.dir.str(), id, std::nullopt, /*includeAiConfig=*/true);
+    REQUIRE(all.ok());
+    CHECK(all->kept.empty());
+    CHECK(read_all(p.dir.path / ".mcp.json") == "{\"old\":1}\n");
+}

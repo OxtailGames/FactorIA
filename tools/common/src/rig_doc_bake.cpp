@@ -45,7 +45,7 @@ bool same_material(const MeshMaterial& a, const MeshMaterial& b) {
            a.color.a == b.color.a && a.texture == b.texture && a.metallic == b.metallic && a.roughness == b.roughness &&
            a.emissive.r == b.emissive.r && a.emissive.g == b.emissive.g && a.emissive.b == b.emissive.b &&
            a.doubleSided == b.doubleSided && a.blend == b.blend && a.clip == b.clip &&
-           (!a.clip || a.alphaCutoff == b.alphaCutoff) && a.layers == b.layers;
+           (!a.clip || a.alphaCutoff == b.alphaCutoff) && a.layers == b.layers && same_mesh_maps(a, b);
 }
 
 }  // namespace
@@ -187,7 +187,8 @@ Result<RigEvaluation> rig_evaluate(const std::string& projectDir, const RigDoc& 
         auto pngFile = png.empty() ? Result<stdfs::path>(make_error("none")) : resolve_project_path(projectDir, png);
         std::error_code ec;
         if (!png.empty() && pngFile.ok() && stdfs::is_regular_file(*pngFile, ec)) {
-            model_texture_detail::apply_texture(out.mesh, out.model, png);
+            for (std::string& w : model_texture_detail::apply_texture(out.mesh, out.model, png))
+                out.warnings.push_back(std::move(w));
             if (std::find(out.inputs.begin(), out.inputs.end(), png) == out.inputs.end()) out.inputs.push_back(png);
         } else {
             out.warnings.push_back("The model '" + out.modelPath +

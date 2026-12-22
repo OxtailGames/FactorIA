@@ -250,7 +250,9 @@ void set_env(const char* name, const std::filesystem::path& value) {
 
 // The project trust record (tools/common/include/fa/tooling/project_trust.h) of this test process: a folder of its own under
 // FA_CACHE_DIR (add_test sets it to <build>/test-cache) or the temp folder, removed at the end, so a test never writes the
-// user's real record, two test processes never share one, and none grows from run to run. A test process started by
+// user's real record, two test processes never share one, and none grows from run to run. FACTORIA_AI_CONFIG points there
+// too: a process that stops reading FACTORIA_PROJECT_TRUST_FILE (drop_trusted_projects_env) falls back to the user
+// settings folder, which is then this one and not the developer's ~/.factoria. A test process started by
 // another one (FA_TEST_TRUST_OWNER is set) shares its parent's, so what the parent trusted counts in the child. A process that
 // crashed or was killed leaves its folder behind: each new one removes the folders "p*" not written for a day (no test
 // runs that long, so none of them is in use).
@@ -268,6 +270,7 @@ struct TrustFile {
         folder = base / "trust" / ("p" + std::to_string(rd()) + std::to_string(rd()));
         std::filesystem::create_directories(folder, ec);
         set_env("FACTORIA_PROJECT_TRUST_FILE", folder / "project-trust.json");
+        set_env("FACTORIA_AI_CONFIG", folder / "ai.json");
         set_env("FA_TEST_TRUST_OWNER", "1");
     }
     static void remove_orphans(const std::filesystem::path& trustDir) {

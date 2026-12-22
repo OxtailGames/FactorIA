@@ -346,6 +346,80 @@
             ],
             "description": "A project image used as the base colour texture, e.g. \"assets/textures/wood.png\". The model's uvs are the primitives' own unless the document has a `uv` section (docs/MODELING.md)."
           },
+          "metalRoughTexture": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "A project image in linear values: roughness in green, metalness in blue, each times its factor (with this map, a `metallic` or `roughness` that is not set is 1)."
+              },
+              {
+                "$ref": "#/$defs/knob_ref"
+              }
+            ],
+            "description": "A project image in linear values: roughness in green, metalness in blue, each times its factor (with this map, a `metallic` or `roughness` that is not set is 1)."
+          },
+          "normalTexture": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "A project image: a tangent-space normal map."
+              },
+              {
+                "$ref": "#/$defs/knob_ref"
+              }
+            ],
+            "description": "A project image: a tangent-space normal map."
+          },
+          "normalScale": {
+            "anyOf": [
+              {
+                "type": "number",
+                "description": "With `normalTexture`: its strength, as glTF `scale`. Default 1."
+              },
+              {
+                "$ref": "#/$defs/knob_ref"
+              }
+            ],
+            "description": "With `normalTexture`: its strength, as glTF `scale`. Default 1."
+          },
+          "occlusionTexture": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "A project image with ambient occlusion in red, linear. It may be the picture of `metalRoughTexture`."
+              },
+              {
+                "$ref": "#/$defs/knob_ref"
+              }
+            ],
+            "description": "A project image with ambient occlusion in red, linear. It may be the picture of `metalRoughTexture`."
+          },
+          "occlusionStrength": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "With `occlusionTexture`: how much it applies, 0..1. Default 1."
+              },
+              {
+                "$ref": "#/$defs/knob_ref"
+              }
+            ],
+            "description": "With `occlusionTexture`: how much it applies, 0..1. Default 1."
+          },
+          "emissiveTexture": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "A project image of the light the surface gives off, times `emissive` (which is white when you give this map and not `emissive`)."
+              },
+              {
+                "$ref": "#/$defs/knob_ref"
+              }
+            ],
+            "description": "A project image of the light the surface gives off, times `emissive` (which is white when you give this map and not `emissive`)."
+          },
           "metallic": {
             "anyOf": [
               {

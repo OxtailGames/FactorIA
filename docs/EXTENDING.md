@@ -553,6 +553,13 @@ projects there whose folders differ only in case share an entry); Linux keys kee
 
 A record that cannot be read is kept beside it as `project-trust.json.bad` when the next grant writes a new one.
 
+The record tidies itself: whenever it is written, and once when a program reads it and finds many of them, the entries
+of projects whose folder no longer exists are dropped (a project put back there is asked about again). An entry stays
+when the folder may only be out of reach: a network path, anything under `/Volumes`, `/media`, `/mnt`, `/run`, `/net`,
+`/Network` or `/afs`, a drive letter that is not there, a folder that cannot be looked at (no permission), one whose
+nearest existing parent is empty (a place a volume is mounted at) and, on macOS, a volume that tells case apart. A
+record that cannot be written is left as it is, and the command goes on.
+
 A project with no plugins section, no tools and no tests has nothing to gate and is trusted to run (`project_trusted` is true), so
 nothing asks. That is not the trust record: `project_in_trust_record(dir)` (and `inRecord` of `project.trust_status`) is true only for a
 project you recorded (`factoria trust`, the editor, `factoria new`, `project.create`, a downloaded example) or the machine's owner

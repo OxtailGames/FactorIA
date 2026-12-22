@@ -295,8 +295,9 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
         } catch (const CommandError& e) {
             return make_error(rel + ": " + e.what(), e.hint);
         }
-        model_texture_detail::apply_texture(build->data, doc, texture->png);
         for (const std::string& w : texture->warnings) result.warnings.push_back(w);
+        for (std::string& w : model_texture_detail::apply_texture(build->data, doc, texture->png))
+            result.warnings.push_back(std::move(w));
     }
     // textureRect (foliage.pack_atlas): the uvs of a material that uses part of an atlas picture are mapped into that part
     for (const auto& [name, mt] : doc.materialTexturing) {

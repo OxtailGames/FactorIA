@@ -324,13 +324,22 @@ std::string join(std::string_view a, std::string_view b);
 // (scene.save, scene.import_ascii with `path`, fs.write, fs.edit, fs.delete) refuse to touch them, with ONE exception:
 // the scratch folder `.factoria/tmp/` is the place for throw-away files (generated inputs, test output). Everything in
 // it may be created, overwritten and deleted by those commands; like the rest of `.factoria/` it is not committed.
+// The configuration of AI tools is closed to them too: `.claude/`, `.codex/`, `.cursor/`, `.gemini/`, `.vscode/` and
+// `.mcp.json` at the project root say which commands and servers those tools may run on the user's computer, so only the
+// user edits them (the engine's own setup, `factoria new` and `factoria ai`, writes them without these commands).
+// Commands may still read and list them.
 constexpr const char* kScratchDir = ".factoria/tmp";
 
 // `relativePath` is project-relative and normalized (forward slashes, no "." or ".." segments).
 bool is_scratch_path(std::string_view relativePath);  // ".factoria/tmp" or anything below it
-bool is_managed_path(std::string_view relativePath);  // the VCS folder, ".factoria" or below, except the scratch folder
+// `.claude`, `.codex`, `.cursor`, `.gemini`, `.vscode` or `.mcp.json` at the project root, or anything below one, in any
+// letter case (a disk that ignores case opens `.MCP.json` for `.mcp.json`).
+bool is_ai_config_path(std::string_view relativePath);
+// What commands do not write: the VCS folder, ".factoria" or below (except the scratch folder) and is_ai_config_path.
+bool is_managed_path(std::string_view relativePath);
 // Ok when a command may write or delete `path` (project-relative, or absolute: then only paths inside the project root
-// are judged). The error names the folder that is allowed (`.factoria/tmp/`).
+// are judged). The error says why: for the engine's folders it names the one that is allowed (`.factoria/tmp/`), for an
+// AI tool's configuration it says that the user edits it.
 // This is the managed-folder rule ONLY: it confines nothing. A path that comes from a caller (a command argument) goes
 // through resolve_for_write first, which keeps it inside a root; check_writable is the second step for a command that lets
 // its caller name any project path.
@@ -345,9 +354,11 @@ Result<void> check_writable(std::string_view path);
 //   Export   export_dir(), the folder export artifacts go to (set_export_dir; default <project>/build/export).
 enum class WriteRoot { Project, Save, Export };
 // Whether a path that lands in a managed folder of the project (the version-control folder, `.factoria/` except its scratch
-// folder `.factoria/tmp`) is refused. Refuse is the default: a path a caller names does not touch them. Allow is for a
-// command that chooses such a target itself (selections, previews and review files under `.factoria/`).
-enum class ManagedFolders { Refuse, Allow };
+// folder `.factoria/tmp`, and the AI tools' configuration) is refused. Refuse is the default: a path a caller names does
+// not touch them. Allow is for reading, and for a command that chooses such a target itself (selections, previews and
+// review files under `.factoria/`). AllowExceptAiConfig is for a file a command writes or deletes at a path it derived
+// (from a document, a sheet, a level's name): `.factoria/` is open, the AI tools' configuration is not.
+enum class ManagedFolders { Refuse, Allow, AllowExceptAiConfig };
 
 // Sets the export folder (absolute); an empty path goes back to the default. Nothing is created: the writer creates the
 // folder when it writes.
@@ -368,14 +379,16 @@ bool export_dir_is_set();
 //    `absolute_path_denied` unless `allowAnywhere` (the command-line user, who owns the machine; never an agent or a script
 //    that calls through the engine). When allowed it is normalized (".." cannot climb above the drive or share) and
 //    returned, EXCEPT that the managed folders of the project stay closed to it (`managed_path_denied`: check_writable's
-//    rule, so ".git" and ".factoria/" but not ".factoria/tmp/"), unless the path is inside the Save or Export root itself.
+//    rule, so ".git", ".factoria/" but not ".factoria/tmp/", and the AI tools' configuration), unless the path is inside
+//    the Save or Export root itself.
 //    A drive-relative path (C:name), a device path (\\.\) and the ~user form are always `invalid_path`; the Windows forms
 //    are `invalid_path` on other systems.
 //  - Names compare without regard to case on Windows and macOS (their default volumes), never on Linux. A case-sensitive
 //    macOS volume counts as case-insensitive for the "is it inside the root" test.
 //  - With WriteRoot::Project, a path that lands in a managed folder of the project is `managed_path_denied`, judged on the
 //    canonical path AND on the normalized spelling (refused when either is managed; names fold case and lose a trailing
-//    dot or space), unless `managed` is ManagedFolders::Allow. A relative path never CREATES a name Windows cannot
+//    dot or space), unless `managed` is ManagedFolders::Allow (AllowExceptAiConfig refuses only the AI tools'
+//    configuration). A relative path never CREATES a name Windows cannot
 //    (CON, NUL, COM1-9, COM/LPT with a superscript digit, a trailing dot or space: `invalid_path`); a name that already
 //    exists as a regular file, a folder or a link is left alone on Linux and macOS, so such a file can still be read and
 //    deleted. On Windows nothing is left alone: such a file cannot be there (NUL exists in every folder, `scenes.` is `scenes`).

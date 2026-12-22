@@ -15,6 +15,10 @@
 #include <thread>
 #include <unordered_map>
 
+#ifdef __APPLE__
+#include <unistd.h>  // pathconf
+#endif
+
 #include "fa/core/capability.h"
 #include "fa/core/command.h"
 #include "fa/core/date.h"
@@ -57,7 +61,9 @@ constexpr const char* kEnvTrusted = "FACTORIA_TRUSTED_PROJECTS";
 constexpr const char* kEnvFile = "FACTORIA_PROJECT_TRUST_FILE";
 constexpr const char* kEnvAiConfig = "FACTORIA_AI_CONFIG";
 constexpr const char* kEveryScript = "(every script)";
-constexpr double kLockWaitSeconds = 5.0;  // a loaded CI machine with many test processes: generous, still bounded
+constexpr double kLockWaitSeconds = 5.0;   // a loaded CI machine with many test processes: generous, still bounded
+constexpr std::size_t kManyGone = 32;      // entries of projects that are gone for which a read rewrites the record
+constexpr double kPruneWaitSeconds = 1.0;  // a read does not wait long for a lock to tidy the record
 constexpr std::int64_t kSettleNs = 2'000'000'000;  // a file's times this old: a write inside their granularity is over
 
 std::mutex g_mutex;                           // guards g_testFile and the facts cache
@@ -339,6 +345,70 @@ Result<void> write_record(const std::string& file, const Json& projects) {
     root["version"] = 1;
     root["projects"] = projects;
     return fs::write_private(file, dump_json(root));
+}
+
+// --- entries of projects that are gone -----------------------------------------------------------------------------
+
+// Whether the project of the record key `key` is certainly gone. What may only be out of reach is not: a volume that is
+// not mounted, a network path, a drive that is not there, a folder that cannot be looked at. Dropping an entry only ever
+// means asking again.
+bool certainly_gone(const std::string& key) {
+    const std::string lower = to_lower(key);
+    if (lower.rfind("//", 0) == 0) return false;  // a network share
+    for (const char* mounts : {"/volumes/", "/media/", "/mnt/", "/run/", "/net/", "/network/", "/afs/"})
+        if (lower.rfind(mounts, 0) == 0) return false;
+    const stdfs::path dir = fs::path_from_utf8(key);
+    if (!dir.is_absolute()) return false;
+    std::error_code ec;
+    if (stdfs::status(dir, ec).type() != stdfs::file_type::not_found) return false;  // there, or "cannot tell"
+    // The nearest folder above it that is there; none on a drive that is not.
+    stdfs::path above = dir.parent_path();
+    for (;;) {
+        const stdfs::file_type type = stdfs::status(above, ec).type();
+        if (type == stdfs::file_type::directory) break;
+        if (type != stdfs::file_type::not_found || !above.has_relative_path()) return false;
+        above = above.parent_path();
+    }
+    // An empty folder may be the place a volume is mounted at.
+    const stdfs::directory_iterator first(above, ec);
+    if (ec || first == stdfs::directory_iterator()) return false;
+#if defined(__APPLE__) && defined(_PC_CASE_SENSITIVE)
+    // Keys are lower case on macOS: on a volume that tells case apart they name nothing, so nothing is known.
+    if (::pathconf(above.c_str(), _PC_CASE_SENSITIVE) == 1) return false;
+#endif
+    return true;
+}
+
+std::vector<std::string> gone_keys(const Json& projects) {
+    std::vector<std::string> gone;
+    if (!projects.is_object()) return gone;
+    for (auto it = projects.begin(); it != projects.end(); ++it)
+        if (certainly_gone(it.key())) gone.push_back(it.key());
+    return gone;
+}
+
+void drop_gone(Json& projects) {
+    for (const std::string& key : gone_keys(projects)) projects.erase(key);
+}
+
+// A read that finds many entries of projects that are gone drops them; each record is looked through once per process.
+// Nothing fails for it: a record that is in use or cannot be written stays as it is.
+void prune_on_read(const std::string& file, const Record& rec) {
+    if (!rec.problem.empty() || !rec.projects.is_object() || rec.projects.size() < kManyGone) return;
+    {
+        static std::set<std::string> looked;  // guarded by g_mutex
+        std::lock_guard<std::mutex> lock(g_mutex);
+        if (!looked.insert(file).second) return;
+    }
+    if (gone_keys(rec.projects).size() < kManyGone) return;
+    const stdfs::path folder = fs::path_from_utf8(file).parent_path();
+    ShareWaitCap cap(kPruneWaitSeconds);
+    ShareLock lock(share_env(), folder.empty() ? stdfs::path(".") : folder, -1, kLockFile);
+    if (!lock.held()) return;
+    Record now = read_record(file);  // again, under the lock: another program may have written it
+    if (!now.problem.empty() || !now.projects.is_object()) return;
+    drop_gone(now.projects);
+    (void)write_record(file, now.projects);
 }
 
 // --- where the record is, and the environment ----------------------------------------------------------------------
@@ -978,6 +1048,7 @@ Built build_status(const stdfs::path& dir, const std::string& platform, bool qui
     b.place = record_place(&dir, &problems);
     Record rec = b.place.usable ? read_record(b.place.file) : Record{};
     if (!rec.problem.empty()) problems.push_back(rec.problem);
+    if (b.place.usable) prune_on_read(b.place.file, rec);
     const std::optional<Entry> entry = entry_of(rec, st.projectKey);
     bool idMismatch = false;
     std::string idNow;
@@ -1363,6 +1434,7 @@ Result<void> grant_project_trust(const stdfs::path& projectDir, TrustMode mode, 
     entry["when"] = iso_utc_ms(unix_time_ms_now());
     if (mode == TrustMode::Version) entry["hashes"] = hashes_of(now);
     if (mode == TrustMode::Folder) entry["projectId"] = project_id(projectDir);
+    drop_gone(rec.projects);
     rec.projects[now.projectKey] = std::move(entry);
     return write_record(file, rec.projects);
 }
@@ -1381,6 +1453,7 @@ Result<void> forget_project_trust(const stdfs::path& projectDir) {
             "Try again in a few seconds. A lock left by a program that crashed expires after about 10 s.");
     Record rec = read_record(file);
     if (!rec.problem.empty() || !rec.projects.is_object() || rec.projects.erase(to_key(projectDir)) == 0) return {};
+    drop_gone(rec.projects);
     return write_record(file, rec.projects);
 }
 

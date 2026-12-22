@@ -662,3 +662,57 @@ TEST_CASE("texturing: a bake with a size out of range fails and says the range")
     REQUIRE_FALSE(r.ok());
     CHECK(r.error().message.find("16") != std::string::npos);
 }
+
+TEST_CASE("texel map: the texels the maps are baked into, each with its point on the surface") {
+    const ModelBuild b = build_ok(parse_ok(R"({"format":"factoria.model/1",
+      "uv":{"method":"box","layout":"atlas","textureSize":128,"texelsPerUnit":32},"nodes":[{"op":"box","size":[1,1,1]}]})"));
+    auto plain = model_texel_map(b.data, 128, 0);
+    REQUIRE_MESSAGE(plain.ok(), (plain.ok() ? std::string() : plain.error().message));
+    auto map = model_texel_map(b.data, 128, 2);
+    REQUIRE(map.ok());
+    auto baked = bake_model_maps(b.data, 128, 2, ModelMapSettings{}, {});
+    REQUIRE(baked.ok());
+    CHECK(map->covered == baked->report.texels);
+    CHECK(plain->covered == map->covered);
+    // the texel centres on the diagonal of a face are claimed by both of its triangles, and counted as the bake counts them
+    CHECK(double(map->overlapped) / double(map->covered) == doctest::Approx(baked->report.overlap).epsilon(0.02));
+    REQUIRE(map->triangle.size() == 128 * 128);
+
+    std::size_t inside = 0, bled = 0, wrong = 0;
+    for (std::size_t i = 0; i < map->triangle.size(); ++i) {
+        CHECK_FALSE((!map->has(i) && map->bled[i]));
+        if (!map->has(i)) continue;
+        map->bled[i] ? ++bled : ++inside;
+        // the point is on the face of the box the triangle is, inside that triangle
+        const std::size_t t = std::size_t(map->triangle[i]);
+        REQUIRE(t < b.data.indices.size() / 3);
+        const Vec3 p = map->point(i), n = map->normal(i);
+        if (std::fabs(dot(p, n) - 0.5f) > 1e-4f) ++wrong;
+        if (std::max({std::fabs(p.x), std::fabs(p.y), std::fabs(p.z)}) > 0.5001f) ++wrong;
+        if (map->b1[i] < 0 || map->b2[i] < 0 || map->b1[i] + map->b2[i] > 1.001f) ++wrong;
+        // and the uv of that point is the centre of the texel
+        if (map->bled[i]) continue;
+        const float w[3] = {1 - map->b1[i] - map->b2[i], map->b1[i], map->b2[i]};
+        float u = 0, v = 0;
+        for (int k = 0; k < 3; ++k) {
+            const std::size_t at = b.data.indices[t * 3 + std::size_t(k)];
+            u += w[k] * b.data.uvs[at * 2];
+            v += w[k] * b.data.uvs[at * 2 + 1];
+        }
+        if (std::fabs(u * 128 - (float(i % 128) + 0.5f)) > 0.01f) ++wrong;
+        if (std::fabs(v * 128 - (float(i / 128) + 0.5f)) > 0.01f) ++wrong;
+    }
+    CHECK(wrong == 0);
+    CHECK(inside == map->covered);
+    CHECK(bled > 0);
+    CHECK(std::count(plain->bled.begin(), plain->bled.end(), std::uint8_t(1)) == 0);
+
+    CHECK_FALSE(model_texel_map(b.data, 8, 0).ok());
+    CHECK_FALSE(model_texel_map(b.data, 128, -1).ok());
+    CHECK_FALSE(model_texel_map(b.data, 128, kModelTextureMaxBleed + 1).ok());
+    MeshData bare = b.data;
+    bare.hasUvs = false;
+    auto refused = model_texel_map(bare, 128, 0);
+    REQUIRE_FALSE(refused.ok());
+    CHECK(refused.error().hint.find("uv") != std::string::npos);
+}

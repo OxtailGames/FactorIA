@@ -9,7 +9,12 @@
 //   project-trust.json   in the folder of ai-trust.json (user_config_dir(): FACTORIA_AI_CONFIG's folder, else
 //                        ~/.factoria or %APPDATA%\factoria), owner-only permissions. One entry per project, keyed by
 //                        project_trust_key: {"mode": "version" | "folder", "when": <UTC time>, "hashes": {...}} and, for
-//                        a folder, "projectId" (factoria.json's id when it was trusted).
+//                        a folder, "projectId" (factoria.json's id when it was trusted). Entries of projects that no
+//                        longer exist are dropped whenever the record is written, and once by a read that finds many of
+//                        them (a record that cannot be written stays as it is). An entry whose folder may only be out of
+//                        reach stays: a network path, anything under /Volumes, /media, /mnt, /run, /net, /Network or
+//                        /afs, a drive that is not there, a folder that cannot be looked at, one whose nearest existing
+//                        parent is empty (a mount point) and, on macOS, a volume that tells case apart.
 //   version              accepted for these contents, each by SHA-256: the `plugins` section of factoria.json (canonical
 //                        JSON), every native library the host would load (the files of the library's build folder, linked
 //                        folders inside the project followed), every tools/**/*.js the tool loader loads and every
@@ -207,8 +212,8 @@ bool project_in_trust_record(const std::filesystem::path& projectDir, const std:
 
 // What a caller can hand to a check besides the project.
 //   cancel   when it becomes true the check ends at the next file or folder entry it reaches (a single file that is being
-//            hashed is read to its end first); the status has `cancelled` set and `trusted` false, and nothing is written
-//            anywhere. A host that closes a project while a big one is being hashed sets it and joins the thread.
+//            hashed is read to its end first); the status has `cancelled` set and `trusted` false, and nothing is kept
+//            about the project. A host that closes a project while a big one is being hashed sets it and joins the thread.
 //   env      reads the environment variables the trust looks at (FACTORIA_TRUSTED_PROJECTS, FACTORIA_PROJECT_TRUST_FILE)
 //            from this function instead of the process (nullopt = not set), so a test can try values without changing the
 //            environment that the engine's other threads read. The rules about who honours a variable still apply.
@@ -281,8 +286,8 @@ bool trust_project_created_by_command(const std::filesystem::path& projectDir);
 
 // Where the record is: set_project_trust_file_for_test(path) points it at `path` (tests; "" goes back to the default),
 // else the environment variable FACTORIA_PROJECT_TRUST_FILE (an absolute path; the test executables point it at a file of
-// their own process, cmake/doctest_main.cpp, and add_test at one per test, so a test run never writes the user's real
-// record), else <user_config_dir>/project-trust.json. For one project the rules above may ignore the variable.
+// their own process, cmake/doctest_main.cpp, and add_test at one per test, both with FACTORIA_AI_CONFIG in the same
+// folder, so a test run never writes the user's real record), else <user_config_dir>/project-trust.json. For one project the rules above may ignore the variable.
 void set_project_trust_file_for_test(const std::string& path);
 std::string project_trust_file();
 

@@ -120,7 +120,7 @@ Json do_cut(Engine::Impl& I, const Json& a) {
     if (!gltf->embedded.empty())
         fail("invalid_argument",
              "\"" + *norm + "\" embeds " + std::to_string(gltf->embedded.size()) +
-                 " image(s) in the file: the cut model would be written with no texture.",
+                 " image(s) in the file: the cut model would be written without them.",
              "Save the textures as project files first (re-export the model with its images as separate files).");
     const MeshData& src = gltf->data;
     const std::size_t nv = src.vertex_count();
