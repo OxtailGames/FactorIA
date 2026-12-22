@@ -109,8 +109,8 @@ materials, images, cameras, lights, `AnimClip`s) and calls `write_gltf_scene`, w
 bytes of one `.glb`; it does not write a second vertex or material layout of its own (`MeshData`, `MeshMorphs` and
 `write_gltf_material_layers` are shared with `mesh_to_glb`). The project's import limits apply to what is written.
 `convert_gltf_scene` changes a source's up axis, front, handedness and unit without mirroring the model; call it
-before writing. What the engine does with a written file: the renderer skins up to `kSkinMaxJoints` (128) joints and
-blends the first `kMorphMaxTargets` (64) morph targets (the writer keeps the rest and warns), and nothing loads the
+before writing. What the engine does with a written file: the renderer skins up to `kSkinMaxJoints` (512) joints and
+keeps the first `kMorphMaxTargets` (256) morph targets, of which one draw blends 64 (the writer keeps the rest and warns), and nothing loads the
 file's cameras or `KHR_lights_punctual` lights.
 
 ## UI
