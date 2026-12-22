@@ -389,7 +389,7 @@ TEST_CASE("bake high to low: the colour is composed as the renderer composes it"
         CHECK(path == "assets/stone.png");
         Image img;
         img.width = img.height = 2;
-        for (int i = 0; i < 4; ++i) img.rgba.insert(img.rgba.end(), {200, 100, 50, 255});
+        img.rgba = {200, 100, 50, 255, 200, 100, 50, 255, 200, 100, 50, 255, 200, 100, 50, 255};
         return img;
     };
     const auto near_rgb = [](std::array<int, 3> a, std::array<int, 3> b) {
