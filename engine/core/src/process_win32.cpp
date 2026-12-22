@@ -175,7 +175,7 @@ Result<ProcessResult> run_process(const ProcessOptions& opt) {
                           "Is it installed and on PATH? Check the working directory exists.");
     }
 
-    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    HANDLE job = opt.keepDescendants ? nullptr : CreateJobObjectW(nullptr, nullptr);
     if (job) {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
         info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;

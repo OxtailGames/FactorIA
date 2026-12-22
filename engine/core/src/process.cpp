@@ -125,6 +125,7 @@ const std::vector<std::string>& base_child_env() {
         "FACTORIA_STEAMCMD",
         "FACTORIA_FASTLANE",
         "FACTORIA_XCRUN",  // where the tools it starts are (paths, not secrets)
+        "FACTORIA_ADB",
 #ifdef _WIN32
         "SystemRoot",
         "SystemDrive",

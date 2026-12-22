@@ -460,9 +460,14 @@ TEST_CASE("live commands: project.live says where the pairing file is; lan needs
     auto again = reg.call("project.live", Json::object());
     REQUIRE(again.ok);
     CHECK(again.result["port"] == started.result["port"]);
-    auto listed = reg.call("devices.list", Json::object());
-    REQUIRE(listed.ok);
-    CHECK(listed.result["devices"].empty());
+    {
+        // Without the process capability no tool of this machine is run (the attached devices: device_deploy_test.cpp).
+        const CommandCapabilityScope reading(CapabilitySet{Capability::Read});
+        auto listed = reg.call("devices.list", Json::object());
+        REQUIRE(listed.ok);
+        CHECK(listed.result["devices"].empty());
+        CHECK_FALSE(listed.result.contains("attached"));
+    }
     auto both = reg.call("project.live", Json::object({{"stop", true}, {"lan", true}}));
     CHECK_FALSE(both.ok);
     auto stopped = reg.call("project.live", Json::object({{"stop", true}}));

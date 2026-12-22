@@ -100,7 +100,7 @@ TEST_CASE("base_child_env: the common names, never a secret") {
 
 TEST_CASE("run_process: inheritEnv passes the tool-path variables of base_child_env, not other variables") {
     const char* const names[] = {"SOKOL_SHDC",        "FACTORIA_EXPORT_CONFIG", "FACTORIA_FFMPEG", "FACTORIA_STEAMCMD",
-                                 "FACTORIA_FASTLANE", "FACTORIA_XCRUN",         "FA_JOB_THREADS"};
+                                 "FACTORIA_FASTLANE", "FACTORIA_XCRUN",         "FACTORIA_ADB",    "FA_JOB_THREADS"};
     std::vector<std::unique_ptr<ScopedVar>> set;
     for (const char* n : names) set.push_back(std::make_unique<ScopedVar>(n, "value-of-it"));
     ScopedVar neighbour("FACTORIA_WINDOWS_PFX_PASSWORD", "hunter2");

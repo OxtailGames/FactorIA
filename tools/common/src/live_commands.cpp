@@ -2,6 +2,7 @@
 #include <atomic>
 
 #include "fa/core/capability.h"
+#include "fa/tooling/device_deploy.h"
 #include "fa/tooling/live_host.h"
 #include "util.h"
 
@@ -100,16 +101,79 @@ void register_live_commands(CommandRegistry& registry, const std::string& projec
         "scriptErrors[{file, line, column, message, seq (the last batch the game had applied when it happened)}]}], "
         "notSent[] (changed assets, which are not sent yet), "
         "restartNeeded (factoria.json changed), problems[] (files that were not sent and why)}. Without a running "
-        "server it returns {running:false, devices:[]}.";
+        "server it returns {running:false, devices:[]}. A device started by devices.deploy also has ref (its id "
+        "there). "
+        "attached[{id, name, platform, kind (\"device\", \"emulator\" or \"simulator\"), state (\"ready\", "
+        "\"unauthorized\", \"offline\" or \"unpaired\")}] lists the Android devices and emulators (adb), booted iOS "
+        "simulators and iPhones (xcrun) that are attached and not linked, and attachedProblems[] the tools that "
+        "failed; "
+        "a caller without the process capability gets neither.";
     list.inputSchema = Json::parse(R"({"type":"object","additionalProperties":false,"properties":{}})");
     registry.add(list, [](const Json&) {
         require_living_process("devices.list");
-        return live_host().status();
+        Json out = live_host().status();
+        if (!caller_capabilities().has(Capability::Process)) return out;
+        const Json attached = attached_devices();
+        Json unlinked = Json::array();
+        for (const Json& a : attached["devices"]) {
+            bool linked = false;
+            if (out.contains("devices"))
+                for (const Json& d : out["devices"]) linked = linked || (d.contains("ref") && d["ref"] == a["id"]);
+            if (!linked) unlinked.push_back(a);
+        }
+        out["attached"] = std::move(unlinked);
+        out["attachedProblems"] = attached["problems"];
+        return out;
+    });
+
+    CommandInfo deploy;
+    deploy.name = "devices.deploy";
+    deploy.category = "project";
+    deploy.readOnly = false;
+    deploy.summary = "Run the game on a phone, an emulator or a simulator, linked to project.live: one call builds the "
+                     "development app, installs it and launches it.";
+    deploy.description =
+        "Starts project.live when it is off, exports the development app (project.export with live) into "
+        "build/live, builds it, installs it, gives it the pairing, launches it and waits until it connects. Android "
+        "(adb): installs with `install -r`, writes the pairing into the app's private folder and sets `adb reverse`, "
+        "which is set again when the device comes back after a cable is pulled. iOS: a booted simulator, or with lan "
+        "an iPhone (devicectl; needs a signing team). Returns {device, deviceName, platform, lan, entry (the link, as "
+        "in devices.list), steps[], warnings[]}." FA_COMMAND_DETAILS
+        "Only the chosen device is touched: nothing is uninstalled or cleared and no emulator or simulator is started. "
+        "A first build compiles the engine when there are no prebuilt players, which takes many minutes; "
+        "`factoria setup android` installs the Android tools. After this, edits reach the running game by "
+        "themselves: deploy again only after a change to factoria.json, assets or native settings. Needs a process "
+        "that stays alive (the editor, `factoria mcp`, `factoria session`), except with dryRun. Details: docs_read "
+        "{\"name\":\"live-edits\"}.";
+    deploy.inputSchema = Json::parse(R"({
+      "type":"object",
+      "additionalProperties":false,
+      "properties":{
+        "device":{"type":"string","description":"Which attached device: an adb serial, a UDID or an iOS device's name. Left out: the only one attached."},
+        "platform":{"type":"string","enum":["android","ios"],"description":"Only devices of this platform. Left out: whatever the chosen device is."},
+        "lan":{"type":"boolean","description":"The device reaches this computer over the network. An iPhone needs it; an Android device without it uses the cable. true needs the publish capability.","default":false},
+        "dryRun":{"type":"boolean","description":"Check what the export checks and return the steps, without asking any device for anything (needs platform).","default":false}
+      }})");
+    registry.add(deploy, [projectDir](const Json& args) {
+        DeployOptions o;
+        o.build.projectDir = projectDir;
+        o.platform = tooling_detail::arg_string(args, "platform", false);
+        o.device = tooling_detail::arg_string(args, "device", false);
+        o.lan = tooling_detail::arg_bool(args, "lan", false);
+        o.dryRun = tooling_detail::arg_bool(args, "dryRun", false);
+        if (!o.dryRun) require_living_process("devices.deploy");
+        if (o.lan)
+            require_capability(Capability::Publish, "devices.deploy", "`lan: true` (serving the game to the network)");
+        Result<Json> r = deploy_to_device(o);
+        if (!r) throw CommandError("failed", r.error().message, r.error().hint);
+        return std::move(r.value());
     });
 
     declare_command_capabilities(
         registry, {{"project.live", CapabilitySet{Capability::Read, Capability::WriteProject, Capability::Network}},
-                   {"devices.list", CapabilitySet{Capability::Read}}});
+                   {"devices.list", CapabilitySet{Capability::Read}},
+                   {"devices.deploy", CapabilitySet{Capability::Read, Capability::WriteProject, Capability::Network,
+                                                    Capability::Process}}});
 }
 
 }  // namespace fa

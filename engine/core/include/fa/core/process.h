@@ -47,6 +47,9 @@ struct ProcessOptions {
     // run_process waits for the pipes to close, which for such a descendant is forever. Windows always behaves so
     // (its job object kills the descendants).
     bool endWithChild = false;
+    // Windows: what the program starts is not tied to it, so a server it leaves running (`adb start-server`) outlives it;
+    // a cancel or a timeout then ends only the program. Elsewhere a daemon that leaves the process group already does.
+    bool keepDescendants = false;
     // POSIX: the program runs in a session of its own (setsid() after fork), so it has no controlling terminal: a program that
     // would ask /dev/tty for a password (xcrun notarytool) reads its standard input instead, and a background process cannot be
     // stopped for reading the terminal. Its process group is its own as always, so a cancel, a timeout or the end of
@@ -77,7 +80,7 @@ bool env_name_matches(std::string_view pattern, std::string_view name, bool case
 // temp folder (TMPDIR, TEMP, TMP), the locale (LANG, LANGUAGE, LC_*), TERM, TZ, the few FACTORIA_*/FA_* variables a `factoria`
 // started by them reads (FACTORIA_AI_CONFIG, FACTORIA_HOME, FACTORIA_ENGINE_DIR, FACTORIA_CALLER, FACTORIA_CAPABILITIES,
 // FACTORIA_ROLE, FACTORIA_IN_HOOK, FA_CACHE_DIR, FA_LANGUAGE, FA_JOB_THREADS), the paths of the tools it finds by
-// variable (SOKOL_SHDC, FACTORIA_EXPORT_CONFIG, FACTORIA_FFMPEG, FACTORIA_STEAMCMD, FACTORIA_FASTLANE, FACTORIA_XCRUN: paths, not
+// variable (SOKOL_SHDC, FACTORIA_EXPORT_CONFIG, FACTORIA_FFMPEG, FACTORIA_STEAMCMD, FACTORIA_FASTLANE, FACTORIA_XCRUN, FACTORIA_ADB: paths, not
 // secrets) and, on Windows, what cmd.exe, Node and the compilers need (SystemRoot, ComSpec, PATHEXT,
 // USERPROFILE, APPDATA, LOCALAPPDATA, ProgramData, ProgramFiles*...). Never the signing passwords (FACTORIA_*_PASSWORD) nor API
 // keys. Use it as ProcessOptions::inheritEnv / ChildOptions::inheritEnv, with `extra` names added: see child_env_allow.
