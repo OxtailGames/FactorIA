@@ -98,6 +98,7 @@
 #include "graph_ui.h"
 #include "particle_ui.h"
 #include "modeler_ui.h"
+#include "scene_paint.h"
 #include "music_ui.h"
 #include "imgui.h"
 #include "imgui_stdlib.h"
@@ -1152,17 +1153,37 @@ public:
     ModelPaintTool& model_paint_tool();      // makes it on first use
     void model_paint_tick(ModelerModel& m);  // every frame: the session's worker, and the stroke waiting to be written
     void draw_model_paint_params(ModelerModel& m);
+    void draw_model_paint_controls(const std::string& doc);  // ...of the Model panel and of the Model paint window
     void model_paint_input(const ModelViewCamera& camera, float x0, float y0, bool hovered);  // after the canvas button
     void model_paint_overlay(const ModelViewCamera& camera, float x0, float y0);              // after the picture
+    // The button, the drag and Esc over a picture of the model: `pressed` = the left button went down on it this frame,
+    // `watching` = the cursor is over it (or a drag that began there goes on).
+    void model_paint_stroke_input(const PaintHitAt& hitAt, bool pressed, bool watching);
+    void model_paint_draw_brush(const PaintToScreen& project, float x0, float y0);  // ring, stencil; the note at x0, y0
+    void model_paint_reload(const std::vector<std::string>& files);                 // what the renderer reads again
+    // Painting in the scene viewport (scene_paint_tool.cpp; View > Model paint): the same brush on the selected entity.
+    void scene_paint_tick();  // every frame: the target, the brush's owner, the tool
+    void draw_scene_paint_panel();
+    bool scene_paint_active();  // the window is open and the selected entity can be painted (edit mode)
+    bool scene_paint_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
+    void scene_paint_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     void model_paint_outcome(const ModelPaintOutcome& out);  // the undo entry, the toasts
     void model_paint_apply_undo(const Json& entry, bool forward);
     void model_paint_collect_steps();
+    // Drawing outlines (modeler_outline_panel.cpp; the rules are in outline_draw.h).
+    void modeler_outline_sync(ModelerModel& m);  // before any input: the picked outline node, and what a change drops
+    void draw_modeler_outline_controls(ModelerModel& m);
+    void modeler_outline_view(const ModelerModel& m, ModelViewOptions& o);  // the camera of the drawing view
+    void modeler_outline_input(ModelerModel& m, const ModelViewCamera& camera, float x0, float y0, bool hovered);
+    void modeler_outline_overlay(const ModelViewCamera& camera, float x0, float y0, float w, float h);
+    void modeler_outline_write(ModelerModel& m, const OutlineWrite& write);  // one model.edit, one undo step
     void modeler_close_document();
     void modeler_release_textures();
     void modeler_save();
     Vec2 modeler_screen_pos(float fx,
                             float fy) const;  // the autotest drives the viewport: a point as fractions of the picture
     ModelerUi modeler_;
+    ScenePaintUi scenePaint_;
     ChildCommandJob modelerVariantsJob_;  // model.variants, then review.sheet (ModelerUi::variantsStage says which)
     ChildCommandJob modelerTreeJob_;      // tree.create (ModelerUi::treeRunning)
     ChildCommandJob modelerCompareJob_;   // model.compare_reference (ModelerUi::compareRunning)
@@ -1893,9 +1914,9 @@ public:
     bool showTimeline_ = false;
     bool showTable_ = false;
     bool showDialogue_ = false;
-    bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showFoliageTool_ = false,
-         showTilemapTool_ = false, showSplineTool_ = false, showWorldMap_ = false, showVoxel_ = false,
-         showLevel_ = false;
+    bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showScenePaint_ = false,
+         showFoliageTool_ = false, showTilemapTool_ = false, showSplineTool_ = false, showWorldMap_ = false,
+         showVoxel_ = false, showLevel_ = false;
     bool showLevelGen_ = false;
     bool showDressup_ = false;
     DressupUi dressup_;
@@ -2649,6 +2670,7 @@ public:
     void at_section_M3(AtScript& at);  // autotest_sound_music.cpp
     void at_section_N3(AtScript& at);
     void at_section_M6(AtScript& at);  // autotest_m81_model.cpp: the Model panel's knobs and variants
+    void at_section_M9(AtScript& at);  // autotest_m114_outline.cpp: drawing an outline in the Model panel
     void at_section_P3(AtScript& at);
     void at_section_O3(AtScript& at);  // autotest_model_particles.cpp
     void at_section_MD(AtScript& at);  // autotest_motion_debug.cpp

@@ -8,8 +8,10 @@
 #include <set>
 
 #include "fa/core/hash.h"
+#include "fa/core/image.h"
 #include "fa/core/json_schema.h"
 #include "fa/tooling/material_graph.h"
+#include "fa/tooling/material_graph_eval.h"
 #include "fa/tooling/shaders.h"
 #include "fa_test_paths.h"  // FA_REPO_ROOT
 #include "test_helpers.h"
@@ -1944,4 +1946,218 @@ TEST_CASE("material.param.set_default writes one default, checks the value, and 
     CHECK(unknown.error["code"].get<std::string>() == "not_found");
     CHECK(unknown.error["hint"].get<std::string>().find("dissolve") != std::string::npos);
     CHECK(p.read("materials/dissolve.material.json") == now);
+}
+
+// ---- on the CPU (fa/tooling/material_graph_eval.h): what a model bake paints with -----------------------------------
+
+namespace {
+
+struct EvalProject {
+    testing::TempDir dir;
+    EvalProject() {
+        stdfs::create_directories(dir.path / "materials");
+        stdfs::create_directories(dir.path / "assets");
+        // 2x2: red, green / blue, white
+        Image picture;
+        picture.width = picture.height = 2;
+        picture.rgba = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
+        const std::vector<std::uint8_t> png = encode_png(picture);
+        testing::write_all(dir.path / "assets/t.png", std::string(png.begin(), png.end()));
+    }
+    std::string root() const { return fs::path_to_utf8(dir.path); }
+
+    // A mesh material with the graph, params "amount" (0..1) and "tint" and the texture "pic".
+    Result<GraphEvaluator> load(const Json& graph, const Json& params = Json::object(), const char* kind = "mesh",
+                                const char* sampler = "nearestRepeat") {
+        Json doc = {{"format", "factoria.material/1"},
+                    {"kind", kind},
+                    {"shader", "shaders/g.surface.glsl"},
+                    {"params",
+                     {{"amount", {{"type", "float"}, {"default", 0.25}, {"min", 0}, {"max", 1}, {"doc", "A."}}},
+                      {"tint", {{"type", "color"}, {"default", {1, 0, 0, 1}}, {"doc", "T."}}}}},
+                    {"textures", {{"pic", {{"default", "assets/t.png"}, {"sampler", sampler}, {"doc", "P."}}}}},
+                    {"graph", graph}};
+        testing::write_all(dir.path / "materials/m.material.json", doc.dump());
+        const std::string at = root();
+        return GraphEvaluator::load(at, "materials/m.material.json", params, [this](const std::string& path) {
+            return load_image(fs::path_to_utf8(dir.path / fs::path_from_utf8(path)));
+        });
+    }
+};
+
+Json graph_of(Json nodes, const std::vector<std::pair<std::string, std::string>>& links) {
+    Json all = Json::array();
+    for (const auto& [from, to] : links) all.push_back({{"from", from}, {"to", to}});
+    return {{"nodes", std::move(nodes)}, {"links", std::move(all)}};
+}
+
+std::string error_of(const Result<GraphEvaluator>& r) {
+    return r.ok() ? std::string() : r.error().message + " " + r.error().hint;
+}
+
+// The albedo of a graph with one node "n" linked from `output` into the output node.
+Vec3 albedo_of(EvalProject& p, const char* node, const char* output, const GraphPoint& at = {}) {
+    Json n = Json::parse(node);
+    n["id"] = "n";
+    auto g = p.load(
+        graph_of(Json::array({n, {{"id", "out"}, {"type", "output"}}}), {{std::string("n.") + output, "out.albedo"}}));
+    INFO(error_of(g));
+    REQUIRE(g.ok());
+    return g->sample(at).albedo;
+}
+
+}  // namespace
+
+TEST_CASE("graph eval: every node of the library evaluates on the CPU or is refused by name, with what to do") {
+    // what a painted texture cannot have: the camera, the clock, a sprite or a post pass
+    const std::set<std::string> refused = {"time", "position.view", "view.dir", "fresnel", "parallax", "flow"};
+    EvalProject p;
+    std::size_t painted = 0;
+    for (const GraphNodeType& type : graph_node_library()) {
+        if (type.type == kGraphOutputNode) continue;
+        CAPTURE(type.type);
+        Json node = {{"id", "n"}, {"type", type.type}};
+        if (type.ref == "param") node["param"] = "amount";
+        if (type.ref == "texture") node["texture"] = "pic";
+        const Json graph =
+            graph_of(Json::array({node, {{"id", "s"}, {"type", "math.split"}}, {{"id", "out"}, {"type", "output"}}}),
+                     {{"n." + type.outputs.front().name, "s.value"}, {"s.x", "out.roughness"}});
+        auto g = p.load(graph);
+        const bool must_fail =
+            refused.contains(type.type) || type.type.starts_with("sprite.") || type.type.starts_with("post.");
+        INFO(error_of(g));
+        CHECK(g.ok() != must_fail);
+        if (must_fail) {
+            if (g.ok()) continue;
+            CHECK(error_of(g).find(type.type) != std::string::npos);
+            CHECK_FALSE(g.error().hint.empty());
+            continue;
+        }
+        if (!g.ok()) continue;
+        ++painted;
+        GraphPoint at;
+        at.uv = {0.3f, 0.7f};
+        at.position = {0.4f, -0.2f, 1.5f};
+        const GraphSample sample = g->sample(at);
+        CHECK(std::isfinite(sample.roughness));
+        CHECK(g->sample(at).roughness == sample.roughness);  // the same point, the same value
+    }
+    CHECK(painted >= 35);  // the loop above was not empty
+}
+
+TEST_CASE("graph eval: a clock or a camera input is refused unless the graph gives it a value") {
+    EvalProject p;
+    const auto one = [&p](Json node, const char* output) {
+        node["id"] = "n";
+        return p.load(graph_of(Json::array({node, {{"id", "out"}, {"type", "output"}}}),
+                               {{std::string("n.") + output, "out.roughness"}}));
+    };
+    const auto flow = one({{"type", "flow"}}, "blend");
+    CHECK(error_of(flow).find("\"n\" (flow) reads the game clock through its input \"time\"") != std::string::npos);
+    CHECK(error_of(flow).find("Set \"inputs\"") != std::string::npos);
+    auto still = one({{"type", "flow"}, {"inputs", {{"time", 0.25}}}}, "blend");
+    REQUIRE(still.ok());
+    CHECK(still->sample({}).roughness == doctest::Approx(0.5));
+    CHECK(error_of(one({{"type", "fresnel"}}, "value")).find("through its input \"view\"") != std::string::npos);
+    CHECK(one({{"type", "fresnel"}, {"inputs", {{"view", {0, 1, 0}}}}}, "value").ok());
+}
+
+TEST_CASE("graph eval: the values are those of the shader") {
+    EvalProject p;
+    GraphPoint at;
+    at.uv = {0.25f, 0.75f};
+    at.position = {1, 2, 3};
+    at.vertexColor = {0.5f, 0.25f, 1, 1};
+    CHECK(albedo_of(p, R"({"type": "math.add", "inputs": {"a": [1, 2, 3], "b": 1}})", "result").y == 3);
+    CHECK(albedo_of(p, R"({"type": "math.div", "inputs": {"a": 1, "b": [0, 2, 4]}})", "result").x == 0);  // not inf
+    CHECK(albedo_of(p, R"({"type": "math.div", "inputs": {"a": 1, "b": [0, 2, 4]}})", "result").y == 0.5f);
+    CHECK(albedo_of(p, R"({"type": "math.pow", "inputs": {"a": -2, "b": 0.5}})", "result").x == 0);  // not NaN
+    CHECK(albedo_of(p, R"({"type": "math.lerp", "inputs": {"a": [0, 0, 0], "b": [2, 4, 8], "t": 0.5}})", "result").z ==
+          4);
+    CHECK(albedo_of(p, R"({"type": "math.smoothstep", "inputs": {"x": [0, 0.5, 1]}})", "result").y == 0.5f);
+    CHECK(albedo_of(p, R"({"type": "position.world"})", "position", at).z == 3);
+    CHECK(albedo_of(p, R"({"type": "vertex.color"})", "rgb", at).y == 0.25f);
+    auto tiled =
+        p.load(graph_of(Json::parse(R"([{"id": "n", "type": "uv", "inputs": {"tiling": [2, 2], "offset": [0, 1]}},
+                        {"id": "s", "type": "math.split"}, {"id": "out", "type": "output"}])"),
+                        {{"n.uv", "s.value"}, {"s.x", "out.roughness"}, {"s.y", "out.metallic"}}));
+    REQUIRE(tiled.ok());
+    CHECK(tiled->sample(at).roughness == 0.5f);  // 0.25 * 2 + 0
+    CHECK(tiled->sample(at).metallic == 2.5f);   // 0.75 * 2 + 1: a sample is not clamped, the bake clamps
+    CHECK(albedo_of(p, R"({"type": "math.split", "inputs": {"value": [7, 8, 9]}})", "z").x == 9);
+    CHECK(albedo_of(p, R"({"type": "math.combine", "inputs": {"x": 1, "y": 2, "z": 3}})", "vec3").y == 2);
+    // the texture: (0, 0) is the top left
+    at.uv = {0.75f, 0.25f};
+    CHECK(albedo_of(p, R"({"type": "texture", "texture": "pic"})", "rgb", at).y == 1);
+    at.uv = {1.25f, -0.25f};  // repeats
+    CHECK(albedo_of(p, R"({"type": "texture", "texture": "pic"})", "rgb", at).z == 1);
+    // noise: 0..1, the same everywhere it is asked twice, and not flat
+    float low = 1, high = 0;
+    for (int i = 0; i < 64; ++i) {
+        at.uv = {float(i) * 0.137f, float(i % 7) * 0.211f};
+        const float v = albedo_of(p, R"({"type": "noise.fbm"})", "value", at).x;
+        low = std::min(low, v);
+        high = std::max(high, v);
+    }
+    CHECK(low >= 0);
+    CHECK(high <= 1);
+    CHECK(high - low > 0.2f);
+}
+
+TEST_CASE("graph eval: params take the material's values or the caller's, and say what is wrong with them") {
+    EvalProject p;
+    const Json graph = graph_of(Json::array({{{"id", "c"}, {"type", "param"}, {"param", "tint"}},
+                                             {{"id", "a"}, {"type", "param"}, {"param", "amount"}},
+                                             {{"id", "s"}, {"type", "math.split"}},
+                                             {{"id", "out"}, {"type", "output"}}}),
+                                {{"c.value", "s.value"}, {"s.x", "out.metallic"}, {"a.value", "out.roughness"}});
+    auto defaults = p.load(graph);
+    INFO(error_of(defaults));
+    REQUIRE(defaults.ok());
+    CHECK(defaults->sample({}).roughness == 0.25f);
+    CHECK(defaults->sample({}).metallic == 1);
+    CHECK(defaults->sets("roughness"));
+    CHECK_FALSE(defaults->sets("albedo"));
+    auto given = p.load(graph, {{"amount", 0.75}, {"tint", "#000000"}});
+    REQUIRE(given.ok());
+    CHECK(given->sample({}).roughness == 0.75f);
+    CHECK(given->sample({}).metallic == 0);
+    CHECK(error_of(p.load(graph, {{"amout", 1}})).find("amount") != std::string::npos);  // did you mean
+    CHECK(error_of(p.load(graph, {{"amount", 2}})).find("range") != std::string::npos);
+    CHECK(error_of(p.load(graph, {{"amount", "much"}})).find("cannot be") != std::string::npos);
+    CHECK(error_of(p.load(graph, {{"tint", 1}})).find("cannot be") != std::string::npos);
+}
+
+TEST_CASE("graph eval: broken, hostile and costly graphs are refused") {
+    EvalProject p;
+    const Json out = {{"id", "out"}, {"type", "output"}};
+    const Json cycle =
+        graph_of(Json::array({{{"id", "a"}, {"type", "math.add"}}, {{"id", "b"}, {"type", "math.add"}}, out}),
+                 {{"a.result", "b.a"}, {"b.result", "a.a"}, {"b.result", "out.roughness"}});
+    CHECK(error_of(p.load(cycle)).find("cycle") != std::string::npos);
+    CHECK_FALSE(p.load(graph_of(Json::array({out}), {{"gone.value", "out.roughness"}})).ok());
+    CHECK_FALSE(p.load(Json::object({{"nodes", 3}})).ok());
+    Json many = Json::array({out});
+    for (std::size_t i = 0; i < kGraphEvalMaxNodes; ++i)
+        many.push_back({{"id", "n" + std::to_string(i)}, {"type", "math.abs"}});
+    CHECK(error_of(p.load(graph_of(many, {}))).find("at most") != std::string::npos);
+    // 11 fbm of 8 octaves cost 440
+    Json nodes = Json::array({out});
+    std::vector<std::pair<std::string, std::string>> links;
+    std::string last;
+    for (int i = 0; i < 11; ++i) {
+        const std::string id = "f" + std::to_string(i);
+        nodes.push_back({{"id", id}, {"type", "noise.fbm"}, {"inputs", {{"octaves", 8}}}});
+        if (!last.empty()) links.emplace_back(last + ".value", id + ".gain");
+        last = id;
+    }
+    links.emplace_back(last + ".value", "out.roughness");
+    CHECK(error_of(p.load(graph_of(nodes, links))).find("costs 440 per point") != std::string::npos);
+    // no graph, another kind, a texture that is gone
+    CHECK(error_of(p.load(nullptr)).find("no node graph") != std::string::npos);
+    const Json textured =
+        graph_of(Json::array({{{"id", "t"}, {"type", "texture"}, {"texture", "pic"}}, out}), {{"t.rgb", "out.albedo"}});
+    CHECK(p.load(textured).ok());
+    stdfs::remove(p.dir.path / "assets/t.png");
+    CHECK(error_of(p.load(textured)).find("assets/t.png") != std::string::npos);
 }

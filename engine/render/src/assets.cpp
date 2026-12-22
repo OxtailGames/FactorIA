@@ -852,6 +852,7 @@ public:
                         out.morphNames.push_back(n);
         out.bmin = p.bmin;
         out.bmax = p.bmax;
+        out.embedded = std::move(made_);
         return bytes + embeddedBytes_;
     }
 
@@ -866,6 +867,7 @@ private:
                 if (packed)
                     if (auto it = packedTextures_.find(r.name); it != packedTextures_.end()) return it->second;
                 TextureAsset* t = assets_.make_texture(r.name, *r.image, true);
+                made_.push_back(t);
                 embeddedBytes_ += t->bytes;
                 if (packed) packedTextures_[r.name] = t;
                 return t;
@@ -880,6 +882,7 @@ private:
     Assets& assets_;
     std::uint64_t embeddedBytes_ = 0;
     std::unordered_map<std::string, TextureAsset*> packedTextures_;  // by name: <gltf-layers:...>
+    std::vector<TextureAsset*> made_;                                // for MeshAsset::embedded
 };
 
 // ---------------------------------------------------------------------------
@@ -998,6 +1001,13 @@ void Assets::destroy_mesh(MeshAsset& m) {
         if (p.morphTex.id) gpu_.device().destroy_image(p.morphTex);
     }
     m.parts.clear();
+    for (const TextureAsset* t : m.embedded) {
+        const auto it = std::find_if(anonymous_.begin(), anonymous_.end(), [&](const auto& a) { return a.get() == t; });
+        if (it == anonymous_.end()) continue;
+        destroy_texture(**it);
+        anonymous_.erase(it);
+    }
+    m.embedded.clear();
     m.hasWind = false;
 }
 
@@ -1107,10 +1117,10 @@ void Assets::clear() {
     for (auto& [k, h] : hdris_) destroy_hdri(*h);
     hdris_.clear();
     probeBakes_.clear();
+    for (auto& [k, m] : meshes_) destroy_mesh(*m);  // (with the textures each one made)
+    meshes_.clear();
     for (auto& t : anonymous_) destroy_texture(*t);
     anonymous_.clear();
-    for (auto& [k, m] : meshes_) destroy_mesh(*m);
-    meshes_.clear();
     for (auto& [k, m] : spriteQuads_) destroy_mesh(*m);
     spriteQuads_.clear();
     spriteQuadsWarned_ = false;
@@ -2166,6 +2176,7 @@ MeshAsset* Assets::load_mesh(const std::string& name) {
         ok = loader.load(path, tmp, error, limitRefusal);
         if (ok) {
             m.parts = std::move(tmp.parts);
+            m.embedded = std::move(tmp.embedded);
             m.hasWind = tmp.hasWind;
             m.bmin = tmp.bmin;
             m.bmax = tmp.bmax;

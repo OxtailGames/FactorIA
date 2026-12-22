@@ -528,6 +528,9 @@ struct MeshAsset {
     // The morph target names of the model (M108.1): the union of its parts' MorphData::names, first seen first; empty without targets.
     // What the weights of a MorphWeights whose names are empty follow (renderer_draw.cpp, upload_skin_palettes).
     Json morphNames = Json::array();
+    // The textures of Assets::anonymous_ made for this mesh (the images inside its file and the maps packed from a material's
+    // layers): destroy_mesh frees them, so a model that is loaded again does not keep the old ones.
+    std::vector<TextureAsset*> embedded;
     std::unique_ptr<MeshLightmap>
         lightmap;  // built by Assets::lightmap_use for a mesh a manifest lists; dropped when the mesh reloads
 };
@@ -1692,6 +1695,7 @@ public:
     Json report() const;
     // GPU memory of the loaded textures (packed ones are counted in their atlas) plus the CPU copies kept for decals.
     std::size_t texture_bytes() const;
+    std::size_t embedded_textures() const { return anonymous_.size(); }  // MeshAsset::embedded of every loaded mesh
     // Used by fonts for font-file failures.
     // `limitRefusal`: the file was refused by an import limit (fa::is_import_limit_error of the error the caller still
     // has): it is tried again when the limits change.

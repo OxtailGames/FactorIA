@@ -12,6 +12,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
@@ -53,7 +54,13 @@ struct ModelPaintOutcome {
     std::string error;  // the command's message and hint
     int step = 0;       // the undo step it recorded (0 = it changed no file)
     std::vector<std::string> warnings;
+    std::vector<std::string> files;  // the project files it wrote, for the renderer to read again
 };
+
+// What the panel and the viewport give the brush: the surface under a screen point, and where a point of the model is on
+// the screen (false: it cannot be shown).
+using PaintHitAt = std::function<std::optional<PaintHit>(float x, float y)>;
+using PaintToScreen = std::function<bool(Vec3 point, float& x, float& y)>;
 
 class ModelPaintTool {
 public:

@@ -1,10 +1,12 @@
 // The paint mode of the Model panel (docs/editor/EDITOR_MODELING.md, "Painting on a model"): the brush's controls in the right
 // column, the strokes and the brush ring on the picture, and the glue to the editor's undo. The rules are in model_paint_tool.h.
+// The controls, the button and drag, and the ring are also the scene viewport's (scene_paint_tool.cpp).
 #include <algorithm>
 #include <cmath>
 #include <format>
 
 #include "editor_internal.h"
+#include "fa/core/strings.h"
 #include "fa/tooling/image_doc.h"
 #include "imgui_stdlib.h"
 #include "inspector_model.h"
@@ -24,8 +26,7 @@ void tip(const char* text) {
 }
 
 // The points of a circle of `radius` metres around `centre`, in the plane that faces `normal`, as screen points.
-void draw_ring(const ModelViewCamera& camera, ImVec2 p0, Vec3 centre, Vec3 normal, float radius, ImU32 colour,
-               float thickness) {
+void draw_ring(const PaintToScreen& project, Vec3 centre, Vec3 normal, float radius, ImU32 colour, float thickness) {
     const Vec3 n = normalize(normal);
     const Vec3 ref = std::fabs(n.y) > 0.99f ? Vec3{0, 0, -1} : Vec3{0, 1, 0};
     const Vec3 a = normalize(cross(ref, n)), b = cross(n, a);
@@ -33,17 +34,16 @@ void draw_ring(const ModelViewCamera& camera, ImVec2 p0, Vec3 centre, Vec3 norma
     ImVec2 points[kSteps];
     for (int i = 0; i < kSteps; ++i) {
         const float angle = float(i) / kSteps * 6.2831853f;
-        double sx = 0, sy = 0, depth = 0;
-        if (!camera.project(centre + a * (std::cos(angle) * radius) + b * (std::sin(angle) * radius), sx, sy, depth))
+        if (!project(centre + a * (std::cos(angle) * radius) + b * (std::sin(angle) * radius), points[i].x,
+                     points[i].y))
             return;
-        points[i] = ImVec2(p0.x + float(sx), p0.y + float(sy));
     }
     ImGui::GetWindowDrawList()->AddPolyline(points, kSteps, colour, ImDrawFlags_Closed, thickness);
 }
 
 // The outline of the stencil's rectangle, with the frame model.paint.stroke gives it (a decal's).
-void draw_stencil_outline(const ModelViewCamera& camera, ImVec2 p0, const ModelPaintSettings& s, Vec3 position,
-                          Vec3 normal, ImU32 colour) {
+void draw_stencil_outline(const PaintToScreen& project, const ModelPaintSettings& s, Vec3 position, Vec3 normal,
+                          ImU32 colour) {
     const Vec3 n = normalize(normal);
     const Vec3 ref = std::fabs(n.y) > 0.99f ? Vec3{0, 0, -1} : Vec3{0, 1, 0};
     const Vec3 r = normalize(cross(ref, n)), u = cross(n, r);
@@ -53,11 +53,8 @@ void draw_stencil_outline(const ModelViewCamera& camera, ImVec2 p0, const ModelP
     const Vec3 corners[4] = {position - right * half + up * half, position + right * half + up * half,
                              position + right * half - up * half, position - right * half - up * half};
     ImVec2 points[4];
-    for (int i = 0; i < 4; ++i) {
-        double sx = 0, sy = 0, depth = 0;
-        if (!camera.project(corners[i], sx, sy, depth)) return;
-        points[i] = ImVec2(p0.x + float(sx), p0.y + float(sy));
-    }
+    for (int i = 0; i < 4; ++i)
+        if (!project(corners[i], points[i].x, points[i].y)) return;
     ImGui::GetWindowDrawList()->AddPolyline(points, 4, colour, ImDrawFlags_Closed, 1.5f);
     // the picture's top edge
     ImGui::GetWindowDrawList()->AddLine(points[0], points[1], colour, 3.5f);
@@ -80,7 +77,7 @@ ModelPaintTool& Editor::model_paint_tool() {
 
 void Editor::model_paint_tick(ModelerModel& m) {
     ModelerUi& u = modeler_;
-    if (!u.paint) return;
+    if (!u.paint || showScenePaint_) return;  // (the brush is in the viewport: scene_paint_tick runs the tool)
     ModelPaintTool& t = *u.paint;
     t.overwrite = u.overwriteBaked;
     if (!u.painting && t.stroking()) t.cancel();  // (a stroke already let go is still written)
@@ -97,14 +94,29 @@ void Editor::model_paint_outcome(const ModelPaintOutcome& out) {
         return;
     }
     for (const std::string& w : out.warnings) notify(w, 1);
+    model_paint_reload(out.files);
     if (out.step > 0) {
-        undo_.push_back(Json::object({{"$modelpaint", Json::object({{"step", out.step}})}}));
+        // (`scene`: painted in the viewport, so undoing it does not open the model in the Model panel)
+        undo_.push_back(Json::object(
+            {{"$modelpaint", Json::object({{"step", out.step}, {"scene", showScenePaint_ || scenePaint_.wasOpen}})}}));
         redo_.clear();
         lastEditKey_.clear();
         model_paint_collect_steps();
     }
     project_files_changed();
     if (modeler_.model) modeler_.model->poll_external();  // the first stroke names the texture in the document
+}
+
+// The scene draws the pictures and the model that were just written: read them now. The hot reload poll would see most of
+// them a quarter of a second later, but not a second write within one step of the file system's clock.
+void Editor::model_paint_reload(const std::vector<std::string>& files) {
+    if (play_ != PlayState::Edit) return;  // (a running game is left to its own hot reload)
+    std::vector<std::string> drawn;
+    for (const std::string& file : files) {
+        const std::string name = to_lower(file);
+        if (name.ends_with(".png") || name.ends_with(".glb") || name.ends_with(".gltf")) drawn.push_back(file);
+    }
+    if (!drawn.empty()) engine_->reload_assets(drawn);
 }
 
 void Editor::model_paint_collect_steps() {
@@ -131,27 +143,31 @@ void Editor::model_paint_apply_undo(const Json& entry, bool forward) {
         return;
     }
     const std::string doc = u.paint->step_document(id);
-    if (!doc.empty() && (!u.model || doc != u.model->path())) open_model_document(doc);
+    const bool fromScene = entry["$modelpaint"].value("scene", false);
+    if (!fromScene && !doc.empty() && (!u.model || doc != u.model->path())) open_model_document(doc);
     const ModelPaintOutcome out = u.paint->apply_step(id, forward);
     if (!out.ok) {
         notify("Could not " + std::string(forward ? "redo" : "undo") + " the paint edit: " + out.error, 2);
         return;
     }
     for (const std::string& w : out.warnings) notify(w, 1);
+    model_paint_reload(out.files);
     (forward ? undo_ : redo_).push_back(entry);
     project_files_changed();
     if (u.model) u.model->poll_external();
 }
 
 // ------------------------------------------------------------------------------------------------------------- controls --
-void Editor::draw_model_paint_params(ModelerModel& m) {
+void Editor::draw_model_paint_params(ModelerModel& m) { draw_model_paint_controls(m.path()); }
+
+void Editor::draw_model_paint_controls(const std::string& doc) {
     ModelerUi& u = modeler_;
     ModelPaintTool& t = model_paint_tool();
     ModelPaintSettings& s = t.settings;
     const bool canEdit = play_ == PlayState::Edit;
 
     ImGui::TextUnformatted("Paint");
-    const bool here = t.session() && t.session()->path() == m.path();
+    const bool here = t.session() && t.session()->path() == doc;
     if (!t.error().empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, kBad);
         ImGui::TextWrapped("%s", t.error().c_str());
@@ -397,20 +413,26 @@ void Editor::draw_model_paint_params(ModelerModel& m) {
 
 // --------------------------------------------------------------------------------------------------------------- canvas --
 void Editor::model_paint_input(const ModelViewCamera& camera, float x0, float y0, bool hovered) {
-    ModelerUi& u = modeler_;
     ModelPaintTool& t = model_paint_tool();
-    const ImGuiIO& io = ImGui::GetIO();
-    const auto hit_at = [&](float x, float y) {
+    const PaintHitAt hit_at = [&](float x, float y) {
         Vec3 origin, direction;
         camera.ray(double(x - x0), double(y - y0), origin, direction);
         return t.raycast(origin, direction);
     };
+    model_paint_stroke_input(hit_at, ImGui::IsItemActivated() && ImGui::IsMouseDown(ImGuiMouseButton_Left),
+                             hovered || ImGui::IsItemActive());
+}
+
+void Editor::model_paint_stroke_input(const PaintHitAt& hit_at, bool pressed, bool watching) {
+    ModelerUi& u = modeler_;
+    ModelPaintTool& t = model_paint_tool();
+    const ImGuiIO& io = ImGui::GetIO();
     const ImVec2 mouse = io.MousePos;
     u.paintHit.reset();
-    if (hovered || ImGui::IsItemActive()) u.paintHit = hit_at(mouse.x, mouse.y);
+    if (watching) u.paintHit = hit_at(mouse.x, mouse.y);
     if (play_ != PlayState::Edit) return;
 
-    if (ImGui::IsItemActivated() && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+    if (pressed) {
         u.paintArmed = false;
         if (u.paintPicking || io.KeyAlt) {
             if (u.paintHit && t.pick(*u.paintHit)) u.paintPicking = false;
@@ -454,25 +476,36 @@ void Editor::model_paint_input(const ModelViewCamera& camera, float x0, float y0
 }
 
 void Editor::model_paint_overlay(const ModelViewCamera& camera, float x0, float y0) {
+    const PaintToScreen project = [&](Vec3 point, float& x, float& y) {
+        double sx = 0, sy = 0, depth = 0;
+        if (!camera.project(point, sx, sy, depth)) return false;
+        x = x0 + float(sx);
+        y = y0 + float(sy);
+        return true;
+    };
+    model_paint_draw_brush(project, x0, y0);
+}
+
+void Editor::model_paint_draw_brush(const PaintToScreen& project, float x0, float y0) {
     ModelerUi& u = modeler_;
     ModelPaintTool& t = model_paint_tool();
     const ModelPaintSettings& s = t.settings;
     const ImVec2 p0(x0, y0);
     ImDrawList* dl = ImGui::GetWindowDrawList();
     if (s.stencil && s.stencilPlaced)
-        draw_stencil_outline(camera, p0, s, s.stencilPosition, s.stencilNormal, IM_COL32(120, 200, 255, 220));
+        draw_stencil_outline(project, s, s.stencilPosition, s.stencilNormal, IM_COL32(120, 200, 255, 220));
     if (u.paintHit) {
         const PaintHit& hit = *u.paintHit;
         if (u.paintPlacing) {
-            draw_stencil_outline(camera, p0, s, hit.point, hit.normal, IM_COL32(255, 220, 120, 255));
+            draw_stencil_outline(project, s, hit.point, hit.normal, IM_COL32(255, 220, 120, 255));
         } else {
-            draw_ring(camera, p0, hit.point, hit.normal, s.radius, IM_COL32(0, 0, 0, 200), 3.0f);
-            draw_ring(camera, p0, hit.point, hit.normal, s.radius, IM_COL32(255, 255, 255, 255), 1.0f);
+            draw_ring(project, hit.point, hit.normal, s.radius, IM_COL32(0, 0, 0, 200), 3.0f);
+            draw_ring(project, hit.point, hit.normal, s.radius, IM_COL32(255, 255, 255, 255), 1.0f);
             for (int mirror = 1; mirror < 8; ++mirror) {
                 const bool mx = mirror & 1, my = mirror & 2, mz = mirror & 4;
                 if ((mx && !s.mirrorX) || (my && !s.mirrorY) || (mz && !s.mirrorZ)) continue;
                 const Vec3 flip{mx ? -1.0f : 1.0f, my ? -1.0f : 1.0f, mz ? -1.0f : 1.0f};
-                draw_ring(camera, p0, {hit.point.x * flip.x, hit.point.y * flip.y, hit.point.z * flip.z},
+                draw_ring(project, {hit.point.x * flip.x, hit.point.y * flip.y, hit.point.z * flip.z},
                           {hit.normal.x * flip.x, hit.normal.y * flip.y, hit.normal.z * flip.z}, s.radius,
                           IM_COL32(255, 255, 255, 110), 1.0f);
             }

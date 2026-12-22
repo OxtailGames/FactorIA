@@ -201,3 +201,62 @@ start on the old files is refused with a message. One already in progress is pai
 **Undo.** A stroke, a stamp, a fill and every change to the layers are one step of the editor's Undo each, which puts back every file the command wrote. When a
 painted layer, an image document or the model was changed since by something else, the step is refused and nothing is written; a baked file (`.glb`, a flattened
 `.png`) that changed since is baked again. The steps keep the file contents in memory, up to 256 MiB: past that the oldest are forgotten.
+
+### Painting in the scene
+
+**View > Model paint** (a tab next to Inspector) paints the selected entity's model in the viewport, among the lights and neighbours of the scene. The entity needs a
+`MeshRenderer` whose `.glb` was baked from a model document (`model.create`, then `model.bake`); for anything else the window says what to do. The brush, channels,
+layers, stencil, symmetry and **Replace foreign file** are those of the Model panel's **Paint**, with the same settings, the same `model.paint.stroke` and the same
+Undo steps. There is one brush: opening the window turns **Paint** off in the Model panel, and turning it on there closes the window.
+
+- **The mouse.** A left drag on the model paints; Alt+click, the pickers, **Place** and Escape work as in the Model panel. A click on another entity selects that one.
+  While the window is behind another tab (the Inspector, say) the brush is off and the gizmos work.
+- **The view.** The viewport is the game's camera: it does not orbit. To reach another side, turn the entity or move the camera with the window behind another tab,
+  or paint that side in the Model panel, which orbits.
+- **What hides the brush.** Another mesh or a `Terrain3D` in front of the model: the window says which one, and nothing is painted through it. Sprites, particles,
+  voxels and UI are not considered. A drag that passes behind something goes straight on from the last point to the next.
+- **Scale.** The radius is in metres of the model, not of the world: on a scaled entity (or under a scaled parent) the brush covers as much more or less, and on an
+  uneven scale the ring is stretched with the model. A mirrored entity (a negative scale) is drawn showing the inside of its one-sided surfaces, and the brush paints
+  what is shown. A scale of zero has nothing to paint.
+- **What is shown.** `MeshRenderer.texture` and `material` draw instead of the model's textures, and `color` and `tint` multiply them: the window warns. An animated
+  model is painted at its rest pose. The layers of every entity that shows the same `.glb` change together.
+- **Play.** The brush is off while the game runs; a stroke already let go is written after **Stop**.
+
+While the button is down the model shows no paint yet in the viewport, only the brush; letting go writes the stroke and the renderer reads the `.glb` again.
+
+## Drawing an outline
+
+**Draw**, a checkbox next to Paint in the Model panel (View > Model, [Model panel](EDITOR_ANIMATION.md#model-panel)), makes and edits `outline` nodes by hand: a closed
+shape, with holes, that becomes a solid whose surface rises from the border ([Outlines](../modeling/MODELING_SHAPES.md#outlines-outline-and-modelfrom_outline)).
+Picking `outline` next to **Add** and pressing Add turns Draw on too, and so does **Edit in the view** next to the `points` or `holes` of a picked node. Draw and
+Paint are never on together.
+
+**The view.** **Front**, **Side** or **Top**, without perspective, over a grid. **Grid** sets the step points land on (1 cm to 1 m, or Off), in metres of the plane
+drawn on. The right and middle buttons move the view, the wheel zooms and **Frame** centres it again. The cursor's position in metres is shown in the corner.
+
+**A new outline** (no outline node picked):
+
+- Click to add points one by one, or hold the button and drag to leave a point every few pixels (a straight drag keeps its two ends).
+- A click on the first point, **Enter** or **Close** closes the shape. **Backspace** takes the last point back, **Escape** or **Cancel** drops the drawing.
+- Closing writes one `model.edit` that adds an `outline` node at the top level of the model, turned to face the view, with its points around the middle of the
+  drawing and `position` where you drew it: one Undo step. Nothing is written before that. The new node is picked, so its points can be edited at once and its
+  `thickness`, `profile` and the rest set in the right column.
+
+**An existing outline** (its node picked, in the operations list or because it was just drawn):
+
+- Drag a point to move it. Click an edge to add a point there (drag on from the same press to place it). Pick a point and press **Backspace** or **Delete** to
+  remove it; an outline and a hole keep at least 3.
+- **Add hole** draws a loop inside the shape, closed like the outline. **Remove hole** drops the hole of the picked point. Holes are kept when points move.
+- **New outline** lets go of the node, so the next clicks draw another one.
+- Every gesture is one `model.edit` and one Undo step. Points are edited in the node's own plane, wherever its groups, `position`, `rotation`, `scale` and `align`
+  put it; modifiers over it (mirror, array, bend...) change the mesh but not the lines. The view turns to face the node when you pick it; one seen edge-on says so.
+- Points written with a knob (`$knob`) are shown and not edited.
+
+**Keys.** Enter, Escape, Backspace and Delete act on the drawing while the Model panel has the focus (a click in its view gives it).
+
+**Crossings.** Edges that cross are drawn red while you draw or drag. A shape the operation would refuse (edges that cross or touch, a repeated point, a hole that
+leaves the outline) is not written: the panel shows the message `model.edit` would give, and the drawing stays to be corrected. A drag that would leave such a
+shape is put back.
+
+While a drawing is open, the editor's Undo still walks the document's steps and keeps the drawing: use Backspace to take back points. Opening another document
+or turning Draw off drops it. A change to the model from outside (an AI, the CLI) drops a drag in progress.

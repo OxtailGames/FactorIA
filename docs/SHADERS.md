@@ -425,6 +425,11 @@ either pass `force: true` to overwrite the snippet with the graph's code, or del
 material to keep the hand-written code as a normal snippet. A snippet that is still what the previous graph made is simply
 updated. The generator also rewrites the material file (2-space JSON) to store the hash; the graph itself is kept as written.
 
+**A graph painted into a model.** `texturing.fills` of a model document evaluates the graph of a `mesh` material on the
+processor, texel by texel, into the model's texture (docs/modeling/MODELING_EDITING.md, "Texturing"). It reads the graph, not
+the snippet, so a snippet edited by hand changes nothing there; nodes that need the camera, the clock, a sprite or a post
+pass stop the bake with an error that names them.
+
 ## Errors you will see
 
 Every error says where, what is wrong and how to fix it.

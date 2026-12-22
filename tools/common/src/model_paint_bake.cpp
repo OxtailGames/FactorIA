@@ -256,7 +256,8 @@ std::string channel_document(const ModelDoc& doc, const std::string& output, Pai
 }
 
 Json new_channel_document(const std::string& projectDir, const std::string& rel, PaintChannel channel,
-                          const std::string& output, int size, const std::string& doing, const std::string& otherwise) {
+                          const std::string& output, int size, const std::string& doing, const std::string& otherwise,
+                          const char* painters) {
     const std::string name = paint_channel_name(channel);
     const auto exists = [&projectDir](const std::string& file) {
         auto path = resolve_project_path(projectDir, file);
@@ -280,14 +281,13 @@ Json new_channel_document(const std::string& projectDir, const std::string& rel,
                                 doing + " '" + png + "', which already exists and was not made by it.",
                                 "Move or rename that file.");
     }
-    return Json::object(
-        {{"format", kImageDocFormat},
-         {"paintChannel", name},
-         {"width", size},
-         {"height", size},
-         {"description", "What was painted on the " + name + " of the model " + output +
-                             " (model.paint.*, texturing.wear). Transparent: the material's own value."},
-         {"layers", Json::array()}});
+    return Json::object({{"format", kImageDocFormat},
+                         {"paintChannel", name},
+                         {"width", size},
+                         {"height", size},
+                         {"description", "What was painted on the " + name + " of the model " + output + " (" +
+                                             painters + "). Transparent: the material's own value."},
+                         {"layers", Json::array()}});
 }
 
 bool is_paint_document(const std::string& projectDir, const std::string& rel, PaintChannel channel) {

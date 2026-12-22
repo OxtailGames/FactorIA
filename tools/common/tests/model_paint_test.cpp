@@ -12,6 +12,7 @@
 #include "fa/tooling/image_doc.h"
 #include "fa/tooling/model_bake.h"
 #include "fa/tooling/model_paint.h"
+#include "fa/tooling/model_paint_session.h"
 #include "fa_test_paths.h"
 #include "model_eval_cache.h"
 
@@ -757,4 +758,53 @@ TEST_CASE("model.paint.stroke: the .glb is the same with the evaluation remember
     model_eval_cache::clear();
     b.stroke(paint);
     CHECK(a.glb() == b.glb());
+}
+
+TEST_CASE("model.paint: a stroke written while a brush session is open takes its canvas, and writes the same bytes") {
+    const Crate alone, held;
+    alone.stroke({{"paint", {{"base", "#c03020"}}}});
+    held.stroke({{"paint", {{"base", "#c03020"}}}});
+    const std::uint64_t before = paint_canvases_reused();
+    alone.stroke({{"paint", {{"base", "#20a040"}, {"roughness", 0.2}}}});
+    CHECK(paint_canvases_reused() == before);  // no session: nothing to take
+    const auto session = ModelPaintSession::open(held.p.dir, kCrate, PaintChannel::Base, nullptr);
+    REQUIRE(session.ok());
+    held.stroke({{"paint", {{"base", "#20a040"}, {"roughness", 0.2}}}});
+    CHECK(paint_canvases_reused() == before + 1);
+    CHECK(snapshot(alone.p) == snapshot(held.p));
+}
+
+TEST_CASE("model paint: the model document a mesh was baked from, and what the bake moves it by") {
+    const Crate crate;
+    crate.p.ok("model.bake", {{"path", kCrate}});
+    const Result<std::string> doc = paint_model_of_mesh(crate.p.dir, "assets/models/crate.glb");
+    REQUIRE(doc.ok());
+    CHECK(*doc == kCrate);
+    const auto says = [&](const std::string& mesh, const char* part) {
+        const Result<std::string> r = paint_model_of_mesh(crate.p.dir, mesh);
+        REQUIRE_FALSE(r.ok());
+        CHECK_MESSAGE(r.error().message.find(part) != std::string::npos, r.error().message);
+        CHECK_FALSE(r.error().hint.empty());
+    };
+    says("", "no mesh");
+    says("cube", "built-in shape");
+    says("mesh:3", "made at run time");
+    const Crate painted;  // never baked by hand: the .glb a stroke writes says where it came from too
+    painted.stroke({{"paint", {{"base", "#c03020"}}}});
+    CHECK(paint_model_of_mesh(painted.p.dir, "assets/models/crate.glb").ok());
+    std::filesystem::copy_file(crate.p.file("assets/models/crate.glb"), crate.p.file("assets/models/other.glb"));
+    says("assets/models/other.glb", "was not baked from a model document");
+    std::filesystem::remove(crate.p.file(kCrate));
+    says("assets/models/crate.glb", "does not exist");
+
+    const char* moved = "assets/models/moved.model.json";
+    write_all(crate.p.file(moved), R"({"format": "factoria.model/1",
+    "nodes": [{"op": "box", "id": "body", "size": [1, 1, 1], "part": "body"}],
+    "uv": {"method": "unwrap"}, "texturing": {"size": 64}, "gameReady": {"origin": "bottom"}})");
+    const auto session = ModelPaintSession::open(crate.p.dir, moved, PaintChannel::Base, nullptr);
+    REQUIRE(session.ok());
+    const Vec3 offset = (*session)->origin_offset();
+    CHECK(offset.x == doctest::Approx(0.0f));
+    CHECK(offset.y == doctest::Approx(0.5f));
+    CHECK(offset.z == doctest::Approx(0.0f));
 }

@@ -32,6 +32,7 @@
 #include "fa/scene/feel.h"
 #include "fa/scene/terrain_spline.h"
 #include "fa/scene/interpolation.h"
+#include "fa/scene/mesh_surface.h"
 #include "fa/script/script_budget.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/bones2d.h"
@@ -867,6 +868,7 @@ void Engine::Impl::poll_hot_reload(bool force) {
             lastMoodsEntry = nullptr;
             continue;
         }
+        if (has_ext(p, {".glb", ".gltf"})) forget_mesh_surface(p);  // the triangles rays are cast against
         const bool songAsset = ends_with(p, ".song.json");
         const bool renderAsset = ends_with(p, ".material.json") || ends_with(p, ".lightmap.json") ||
                                  has_ext(p, {".glsl", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".ttf", ".otf", ".obj",
@@ -2142,6 +2144,18 @@ bool Engine::plugins_held_back_for_trust() const { return impl_->pluginsHeldBack
 bool Engine::play_world() const { return impl_->playWorld; }
 void Engine::set_play_world(bool on) { impl_->playWorld = on; }
 bool Engine::paused() const { return impl_->paused; }
+void Engine::reload_assets(const std::vector<std::string>& paths) {
+    Impl& I = *impl_;
+    for (const std::string& path : paths) {
+        const std::string p = fs::normalize(path);
+        if (p.empty()) continue;
+        if (has_ext(p, {".glb", ".gltf"})) forget_mesh_surface(p);
+        if (I.renderer) I.renderer->reload_asset(p);
+        // (read now: the poll must not read it a second time)
+        if (I.watchSeeded && fs::exists(p)) I.watched[p] = fs::modified_time(p);
+    }
+}
+
 void Engine::set_paused(bool p) {
     if (p && !impl_->paused) impl_->input.stop_all_rumble();  // a paused game does not keep a pad shaking
     impl_->paused = p;
