@@ -3763,6 +3763,56 @@ static void register_animator(TypeRegistry& r) {
 }
 
 // Feature::Mesh3D
+static void register_geometry_cache(TypeRegistry& r) {
+    r.add<GeometryCache>(
+         "GeometryCache",
+         "Plays a deforming mesh animation imported as a geometry cache (.fageo: cloth, fluids, simulations, "
+         "anything a skeleton cannot describe; docs/assets/ASSETS_GEOMETRY_CACHE.md). The entity needs no "
+         "MeshRenderer: this component draws the cache, with shadows, picking and motion vectors, placed by the "
+         "entity's Transform. The clock runs in the fixed step (game.paused and time.scale apply); frames are read "
+         "from the file as they are needed. A non-looping one sends the `geocache.finished` event when it stops.",
+         "3D")
+        .asset_field("cache", &GeometryCache::cache, "geometryCache",
+                     "Project-relative path of the .fageo (assets.import makes one from an Alembic file).")
+        .field("track", &GeometryCache::track,
+               "Name of the one track (mesh) of the cache to draw. Empty = all of them. assets.inspect lists them.")
+        .asset_field("material", &GeometryCache::material, "material",
+                     "A *.material.json used by every material slot `materials` does not name. Empty = the standard "
+                     "material with `color`, `texture`, `metallic`, `roughness` and `normalMap`.")
+        .field("materials", &GeometryCache::materials,
+               "Materials by slot name of the cache: {\"cloth\": \"materials/cloth.material.json\"}. assets.inspect "
+               "lists the slot names of each track.")
+        .asset_field("texture", &GeometryCache::texture, "texture", "Base color texture. Empty = none.")
+        .asset_field("normalMap", &GeometryCache::normalMap, "texture",
+                     "Tangent-space normal map (glTF convention, +Y up). Needs a cache with UVs.")
+        .field("color", &GeometryCache::color, "Base color, multiplied with the texture and the cache's vertex colors.")
+        .field("metallic", &GeometryCache::metallic, "0 = dielectric, 1 = metal.")
+        .range(0, 1)
+        .field("roughness", &GeometryCache::roughness, "0 = mirror, 1 = matte.")
+        .range(0, 1)
+        .field("time", &GeometryCache::time,
+               "Seconds from the first frame of the cache: what is shown. Advances while `playing`; assignable to "
+               "seek or scrub (a timeline or an animation clip can drive it, with `playing` false).")
+        .field("speed", &GeometryCache::speed,
+               "Playback speed multiplier: 1 = as authored, 0 = frozen, negative = backwards.")
+        .range(-100, 100)
+        .field("playing", &GeometryCache::playing, "false = `time` stays where it is.")
+        .enum_field("loop", &GeometryCache::loop, {"once", "loop", "pingpong"},
+                    "At the end of the range: once = stop there, set `playing` false and send `geocache.finished` "
+                    "(set `time` back to play it again); loop = start over; pingpong = play back and forth.")
+        .field("backwards", &GeometryCache::backwards,
+               "Set by the clock: a pingpong is on its returning half. Leave it alone.")
+        .field("startTime", &GeometryCache::startTime, "First second of the range that plays.")
+        .range(0, 1000000)
+        .field("endTime", &GeometryCache::endTime, "Last second of the range that plays. 0 = the last frame.")
+        .range(0, 1000000)
+        .field("interpolate", &GeometryCache::interpolate,
+               "Blend between frames (tracks whose topology changes move by their velocities instead). false = hold "
+               "each frame until the next.")
+        .field("castShadows", &GeometryCache::castShadows, "Cast shadows from shadow-casting lights.")
+        .field("receiveShadows", &GeometryCache::receiveShadows, "Receive shadows from shadow-casting lights.");
+}
+
 static void register_morph_weights(TypeRegistry& r) {
     r.add<MorphWeights>(
          "MorphWeights",
@@ -5787,6 +5837,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
         register_crowd(r);
         register_motion_matcher(r);
         register_morph_weights(r);
+        register_geometry_cache(r);
     }
     register_physics2d(r);
     if (feature_on(fs, Feature::Physics3D))

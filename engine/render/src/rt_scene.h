@@ -393,7 +393,8 @@ private:
     std::uint32_t untracedCollected_ = 0;  // RtSceneStats::untracedCasters as collect() left it
     bool warnedCap_ = false, warnedSkinned_ = false, warnedBlasMake_ = false, warnedBlasBuild_ = false,
          warnedTlasMake_ = false, warnedTlasBuild_ = false, warnedBuffers_ = false, warnedRead_ = false,
-         warnedSkinKernel_ = false, warnedMorph_ = false, warnedMorphRange_ = false, warnedBaked_ = false;
+         warnedSkinKernel_ = false, warnedMorph_ = false, warnedMorphRange_ = false, warnedBaked_ = false,
+         warnedGeoCache_ = false;
 };
 
 }  // namespace fa::render

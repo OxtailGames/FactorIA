@@ -379,6 +379,42 @@ void RenderScene::add_billboards(World& world, Assets& assets, Entity scopeRoot)
     });
 }
 
+void RenderScene::add_geometry_caches(World& world, Assets& assets, Entity scopeRoot) {
+    geoRenderers_.clear();
+    const bool any = world.any<GeometryCache>();
+    GeoCacheMeshes* store = any ? assets.geo_caches() : assets.geo_caches_if_made();
+    if (!store) return;
+    const bool wholeWorld = scopeRoot == kNullEntity;
+    if (wholeWorld) store->begin_build();
+    if (any)
+        world.each<GeometryCache>([&](Entity e, GeometryCache& gc) {
+            if (!entity_active_in_scope(world, scopeRoot, e)) return;
+            geoDraws_.clear();
+            store->update(world, e, gc, voxelBuild_, geoDraws_);
+            for (const GeoCacheDraw& d : geoDraws_) {
+                MeshRenderer& mr = geoRenderers_.emplace_back();
+                mr.material = gc.material;
+                if (gc.materials.is_object())
+                    if (const auto it = gc.materials.find(*d.slot); it != gc.materials.end() && it->is_string())
+                        mr.material = it->get<std::string>();
+                mr.texture = gc.texture;
+                mr.normalMap = gc.normalMap;
+                mr.color = gc.color;
+                mr.metallic = gc.metallic;
+                mr.roughness = gc.roughness;
+                mr.castShadows = gc.castShadows;
+                mr.receiveShadows = gc.receiveShadows;
+                SceneMesh& sm = meshes_.emplace_back();
+                sm.mr = &mr;
+                sm.entity = e;
+                sm.geo = d.mesh;
+                sm.geoMoves = d.moves;
+                sm.streamProxy = std::as_const(world).info(e).streamedProxy;
+            }
+        });
+    if (wholeWorld) store->sweep(&world, voxelBuild_);  // entities destroyed, hidden or of another scene
+}
+
 void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wantTargets,
                         const std::vector<ProbeVolume>* probeVolumes) {
     meshes_.clear();
@@ -389,6 +425,7 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
         // none of their code is in that player. The scene is built and empty, as a world with no MeshRenderer.
         hlodRenderers_.clear();
         billboardRenderers_.clear();
+        geoRenderers_.clear();
         lodGroups_.clear();
         lodChains_.clear();
         anyLods_ = false;
@@ -428,6 +465,7 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
         }
         assets.voxel_sweep();
     }
+    add_geometry_caches(world, assets, scopeRoot);
 
     // The asset lookups stay on this thread (a mesh, texture or material may be loaded), and so do the cache entries (a map
     // that grows); the jobs below only read the assets and write their own items and entries. Every active MeshRenderer is
@@ -446,8 +484,9 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
         SceneMesh& sm = meshes_[i];
         const MeshRenderer& mr = *sm.mr;
         sm.tex = mr.texture.empty() ? nullptr : assets.texture(mr.texture);
-        sm.mesh = sm.billboard ? assets.sprite_quad(sm.tex, sm.bb.region, sm.bb.flipX, sm.bb.flipY, sm.bb.cutoff)
-                               : assets.mesh(mr.mesh);
+        sm.mesh = sm.geo         ? sm.geo
+                  : sm.billboard ? assets.sprite_quad(sm.tex, sm.bb.region, sm.bb.flipX, sm.bb.flipY, sm.bb.cutoff)
+                                 : assets.mesh(mr.mesh);
         sm.material = mr.material.empty() ? nullptr : assets.material(mr.material);
         if (sm.material && sm.material->ok && sm.material->kind != MaterialKind::Mesh) {
             // A mesh is drawn with the programs of a mesh material only: a sprite material (quad programs) would be
@@ -469,7 +508,7 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
         // full-shader material, one drawn from compute buffers and one without the channel do not, and are lit as without a lightmap.
         const bool materialReads =
             !sm.material || (sm.material->ok && !sm.material->full && sm.material->buffers.empty() && sm.material->uv1);
-        if (lightmaps && mr.receiveGI && mr.lightmapScale > 0.0f && materialReads) {
+        if (lightmaps && !sm.geo && mr.receiveGI && mr.lightmapScale > 0.0f && materialReads) {
             static const std::string kCube = "cube";  // not a std::string made for every entity of every frame
             assets.lightmap_use(*lightmaps, world.id_of(sm.entity), *sm.mesh, mr.mesh.empty() ? kCube : mr.mesh, sm.lm);
         }
@@ -535,8 +574,17 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
                 mixed ^= mixed >> 32;
                 sm.paramsHash = std::size_t(mixed ? mixed : 1);
             }
-            sm.morphW = world.get<MorphWeights>(sm.entity);
-            mesh_cull_bounds(*sm.mesh, world.get<Animator>(sm.entity), sm.bmin, sm.bmax, sm.anim, sm.morphW, &sm.morph);
+            if (sm.geo) {
+                // Its vertices are already in place: no skin or morph targets of the entity apply to them. `morph` marks the
+                // ones that move, which get their motion vectors as a morph target (GeoCacheMeshes::motion).
+                sm.bmin = sm.mesh->bmin;
+                sm.bmax = sm.mesh->bmax;
+                sm.morph = sm.geoMoves;
+            } else {
+                sm.morphW = world.get<MorphWeights>(sm.entity);
+                mesh_cull_bounds(*sm.mesh, world.get<Animator>(sm.entity), sm.bmin, sm.bmax, sm.anim, sm.morphW,
+                                 &sm.morph);
+            }
             if (sm.anim || sm.morph) sm.lm = {};  // a deformed mesh: its baked light would not follow it
             if (probes && mr.receiveGI && !mr.unlit && !sm.lm.mesh &&
                 (!sm.material || (sm.material->ok && !sm.material->full && sm.material->buffers.empty()))) {

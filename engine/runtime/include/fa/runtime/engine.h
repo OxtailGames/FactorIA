@@ -510,6 +510,10 @@ public:
     // (the letterbox mapping of the renderer); without it, design pixels.
     void set_design_to_window(std::function<Vec2(Vec2)> mapper);
 
+    // The box, in the entity's space, of what its GeometryCache shows at its time (the editor picks and outlines with
+    // it). False when it has none or shows nothing.
+    bool geometry_cache_box(Entity e, Vec3& lo, Vec3& hi);
+
     // Profiler (switch it with Profiler::get().set_enabled; fa/core/profiler.h, docs/PERFORMANCE.md). Measurement only:
     // nothing it records reaches the simulation, game.state or replays.
     ProfMemory profile_memory();  // memory now: process, JS heap, textures, decoded audio, entities

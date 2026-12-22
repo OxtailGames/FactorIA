@@ -118,6 +118,11 @@ bool ray_box(Vec3 o, Vec3 d, Vec3 lo, Vec3 hi, float& tOut) {
 void Editor::mesh_local_box(Entity e, Vec3& lo, Vec3& hi) {
     lo = Vec3{-0.5f, -0.5f, -0.5f};
     hi = Vec3{0.5f, 0.5f, 0.5f};
+    if (Vec3 a, b; engine_ && world().has<GeometryCache>(e) && engine_->geometry_cache_box(e, a, b)) {
+        lo = a;
+        hi = b;
+        return;
+    }
     const MeshRenderer* mr = world().get<MeshRenderer>(e);
     if (!mr || !MeshStore::is_id(mr->mesh)) return;
     if (const MeshStore::Entry* m = world().meshes().find(mr->mesh)) {
@@ -150,6 +155,17 @@ Entity Editor::pick_at(Vec2 design) {
                 float tq;
                 if (billboard_quad(w, e, measure, view, quad) && ray_hits_quad(o, d, quad, tq) && tq < bestT) {
                     bestT = tq;
+                    best = e;
+                }
+            }
+            // A GeometryCache is picked by the box of the frame it shows.
+            if (Vec3 gmin, gmax; w.has<GeometryCache>(e) && engine_->geometry_cache_box(e, gmin, gmax)) {
+                const Mat4 toLocal = w.world_matrix(e).inverse();
+                const Vec3 pad{1e-4f, 1e-4f, 1e-4f};
+                float tg;
+                if (ray_box(toLocal.transform_point(o), toLocal.transform_dir(d), gmin - pad, gmax + pad, tg) &&
+                    tg < bestT) {
+                    bestT = tg;
                     best = e;
                 }
             }
@@ -244,7 +260,7 @@ std::vector<std::string> Editor::marquee_hits(Vec2 a, Vec2 b) {
         // Both what a click tests: the billboard quad and the mesh box (an entity with both is covered by both).
         const bool quad =
             !ortho && w.has<Billboard>(e) && billboard_quad(w, e, measure, billboard_view_of(w, cam), bbQuad);
-        const bool box = !ortho && w.has<MeshRenderer>(e);
+        const bool box = !ortho && (w.has<MeshRenderer>(e) || w.has<GeometryCache>(e));
         if (quad || box) {
             if (!mask.draws(w, e)) continue;
             bool behind = false;
@@ -579,7 +595,7 @@ void Editor::draw_viewport() {
         // What a click tests, outlined the same way: the mesh's box and the billboard quad (an entity with both gets both). The
         // camera is the one that draws the viewport centre, and a quad with a corner at or behind it has no outline (as in the marquee).
         bool outlined = false;
-        if (w.has<MeshRenderer>(sel) && !primary_is_ortho()) {
+        if ((w.has<MeshRenderer>(sel) || w.has<GeometryCache>(sel)) && !primary_is_ortho()) {
             outlined = true;
             ImVec2 c8[8];
             Vec3 lo, hi;

@@ -79,6 +79,9 @@ Json RenderStats::to_json() const {
                 {"crowdImpostors", crowdImpostors},
                 {"crowdDropped", crowdDropped},
                 {"crowdDrawCalls", crowdDrawCalls},
+                {"geometryCaches", geometryCaches},
+                {"geometryCacheVertices", geometryCacheVertices},
+                {"geometryCacheBytes", geometryCacheBytes},
                 {"materials", materials},
                 {"materialFallbacks", materialFallbacks},
                 {"materialResolves", materialResolves},
@@ -463,6 +466,7 @@ int Renderer::warm_step(const GfxSwapchain& swapchain, World& world) {
         const bool mesh3d = feature_on(player_features(), Feature::Mesh3D);
         bool meshes = false;
         if (mesh3d) world.each<MeshRenderer>([&](Entity, MeshRenderer&) { meshes = true; });
+        if (mesh3d && world.any<GeometryCache>()) meshes = true;
         const bool billboards =
             mesh3d &&
             world.any<Billboard>();  // M109: a sprite drawn as a mesh with an alpha cutout (the clip programs)
@@ -1073,6 +1077,14 @@ void Renderer::set_shader_compiler(ShaderCompiler compiler) {
 std::string Renderer::shader_dialect() const {
     return initialized() ? backend_dialect(impl_->gpu.device().info()) : std::string();
 }
+void Renderer::set_geometry_cache_wait(bool wait) {
+    if (impl_ && impl_->assets) impl_->assets->set_geometry_cache_wait(wait);
+}
+bool Renderer::geometry_cache_wait() const { return !impl_ || !impl_->assets || impl_->assets->geometry_cache_wait(); }
+bool Renderer::geometry_caches_behind() const {
+    const GeoCacheMeshes* geo = impl_ && impl_->assets ? impl_->assets->geo_caches_if_made() : nullptr;
+    return geo && geo->behind();
+}
 void Renderer::clear_asset_cache() {
     if (!impl_ || !impl_->assets) return;
     impl_->fonts->clear();
@@ -1516,6 +1528,22 @@ Vec2 Renderer::design_to_framebuffer(Vec2 d, int fbW, int fbH, ScaleMode mode) c
 // render_world
 // ---------------------------------------------------------------------------
 render::Gpu* RendererTestAccess::gpu(Renderer& r) { return r.impl_ ? &r.impl_->gpu : nullptr; }
+void RendererTestAccess::geo_cache_limits(Renderer& r, std::uint64_t perCache, std::uint64_t total) {
+    if (!r.impl_ || !r.impl_->assets) return;
+    if (auto* geo = r.impl_->assets->geo_caches()) geo->stream().set_limits(perCache, total);
+}
+std::uint64_t RendererTestAccess::geo_cache_reads(Renderer& r) {
+    const auto* geo = r.impl_ && r.impl_->assets ? r.impl_->assets->geo_caches_if_made() : nullptr;
+    return geo ? geo->stats().reads : 0;
+}
+std::uint64_t RendererTestAccess::geo_cache_uploads(Renderer& r) {
+    const auto* geo = r.impl_ && r.impl_->assets ? r.impl_->assets->geo_caches_if_made() : nullptr;
+    return geo ? geo->stats().uploads : 0;
+}
+bool RendererTestAccess::geo_cache_bounds(Renderer& r, const World& world, Entity e, Vec3& lo, Vec3& hi) {
+    const auto* geo = r.impl_ && r.impl_->assets ? r.impl_->assets->geo_caches_if_made() : nullptr;
+    return geo && geo->bounds(world, e, lo, hi);
+}
 render::OceanFft* RendererTestAccess::ocean_fft(Renderer& r) { return r.impl_ ? &r.impl_->oceanFft : nullptr; }
 const render::FrameGraph* RendererTestAccess::frame_graph(Renderer& r) { return r.impl_ ? &r.impl_->graph : nullptr; }
 render::TransientPoolStats RendererTestAccess::transient_stats(Renderer& r) {
@@ -2680,6 +2708,12 @@ void Renderer::Impl::render(World& world, float dt) {
     passTimesPending = true;  // stats() and the frame graph report build them from the graph when asked for
     stats.sortKeyFallbacks = int(std::min<std::uint64_t>(renderScene.sort_key_fallbacks(), 0x7fffffffu));
 
+    if (const GeoCacheMeshes* geo = assets->geo_caches_if_made()) {
+        const GeoCacheStats g = geo->stats();
+        stats.geometryCaches = int(g.instances);
+        stats.geometryCacheVertices = int(std::min<std::uint64_t>(g.vertices, 0x7fffffffu));
+        stats.geometryCacheBytes = g.gpuBytes + g.frameBytes;
+    }
     renderScene.reset();  // it points into the world, which the game may change before the next frame
     lodFades.end_frame();
     release_unused_views();

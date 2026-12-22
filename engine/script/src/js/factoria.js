@@ -6381,7 +6381,9 @@
     // impostors counts the cards of MeshRenderer.impostor drawn; foliageInstances the Foliage instances drawn in the main pass and
     // foliageInstancesCulled the ones left out of the picture (0 with no Foliage). crowdFull, crowdBaked and crowdImpostors count the
     // Crowd agents handed to the frame in each tier (Full and Baked also in meshes, the cards also in impostors), crowdDropped the agents
-    // left out (past QualityLimits.maxCrowdAgents or of a Crowd that cannot be drawn) and crowdDrawCalls the crowd draw calls. Throws
+    // left out (past QualityLimits.maxCrowdAgents or of a Crowd that cannot be drawn) and crowdDrawCalls the crowd draw calls.
+    // geometryCaches counts the entities that play a GeometryCache, geometryCacheVertices the vertices of the frames they hold
+    // and geometryCacheBytes their GPU buffers plus the decoded frames waiting in memory. Throws
     // without graphics. The same numbers as the game.render_stats command and the perf.measure render fields.
     renderStats() {
       const s = N.renderStatsNow();

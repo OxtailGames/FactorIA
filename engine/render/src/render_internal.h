@@ -106,6 +106,9 @@ inline std::uint32_t pack_vertex_color(float r, float g, float b, float a) {
     return q(r) | (q(g) << 8) | (q(b) << 16) | (q(a) << 24);
 }
 
+// Tangents from the UVs, averaged over each vertex; where the UVs give none, any direction across the normal (assets.cpp).
+void generate_tangents(std::vector<MeshVertex>& vertices, const std::vector<std::uint32_t>& indices);
+
 constexpr int kMaxQuadsPerDraw = 16384;  // 16-bit indices
 // The lights of a view in the light table of the data texture (src/light_clusters.h, shaders/light_data.glsl): the most relevant
 // ones when the scene has more (RenderStats.lightsDropped counts the rest). 4 texels of 16 bytes each (8 when a light has an area, a cookie or
@@ -519,6 +522,8 @@ struct SubMesh {
     float alphaCutoff = 0.5f;
     // False when the glTF primitive has no TEXCOORD_0 (its vertices then hold zeros): the debug view uvDensity paints a checker (M88).
     bool hasUv = true;
+    // A part of a GeometryCache's mesh (geo_cache_draw.h): what GeoCacheMeshes::motion knows it by, 0 for every other part.
+    std::uint32_t geoMotion = 0;
 };
 
 // What a mesh is drawn with when it is lit by a lightmap (made on first use by Assets::lightmap_use, M73.4a): its parts with the lightmap
@@ -1503,6 +1508,8 @@ struct ProbeBakeAsset {
 };
 
 // Texture/mesh/font caches keyed by project-relative path.
+class GeoCacheMeshes;  // geo_cache_draw.h
+
 class Assets {
 public:
     explicit Assets(Gpu& gpu);
@@ -1520,6 +1527,11 @@ public:
     const DitherAsset* dither_matrix(int method);
     // Frames a palette table or a dither matrix is kept after the last frame that used it (drawn frames, not time).
     static constexpr std::uint64_t kPaletteKeepFrames = 120;
+    // The meshes of the GeometryCache components, made on first use; null in a player without 3D meshes.
+    GeoCacheMeshes* geo_caches();
+    GeoCacheMeshes* geo_caches_if_made() const { return geo_.get(); }
+    bool geometry_cache_wait() const { return geoWait_; }
+    void set_geometry_cache_wait(bool wait);  // GeoCacheMeshes::set_wait, also of one made later
     // The number of palette tables and dither matrices alive (the tests check that they are released with the effect).
     std::size_t palette_resources() const;
     // The HDRI of a .hdr file, loaded on first use and cached like a LUT (a failed load too: one logged error, null from then on, until the
@@ -1820,6 +1832,8 @@ private:
     bool warnedMorphFormat_ = false;                     // upload_morph: the GPU cannot sample RGBA32F (said once)
     std::function<void(const MeshAsset*)> meshRelease_;  // set_mesh_release_hook
     std::function<void()> clipPartHook_;                 // set_clip_part_hook
+    std::shared_ptr<GeoCacheMeshes> geo_;  // geo_caches(); shared so that its destructor is bound where made
+    bool geoWait_ = true;                  // set_geometry_cache_wait
     gpu::Buffer zeroUv1_{};
     std::size_t zeroUv1Vertices_ = 0;
     struct ProceduralMesh {

@@ -871,10 +871,11 @@ void Engine::Impl::poll_hot_reload(bool force) {
             continue;
         }
         if (has_ext(p, {".glb", ".gltf"})) forget_mesh_surface(p);  // the triangles rays are cast against
+        if (has_ext(p, {".fageo"})) geoCaches.forget(p);
         const bool songAsset = ends_with(p, ".song.json");
         const bool renderAsset = ends_with(p, ".material.json") || ends_with(p, ".lightmap.json") ||
                                  has_ext(p, {".glsl", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".ttf", ".otf", ".obj",
-                                             ".gltf", ".glb", ".cube", ".hdr", ".exr", ".ies"});
+                                             ".gltf", ".glb", ".cube", ".hdr", ".exr", ".ies", ".fageo"});
         if (ends_with(
                 p,
                 ".table.json")) {  // data tables are read through the commands, so the editor's assets-only mode keeps them too
@@ -1040,6 +1041,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
                                                               graphicsLimits.animationBakedDistance, design_size()});
             update_animators(world,
                              float(fixedDt * scale));  // skeletal animation + its events, before they are dispatched
+            if (feature_on(player_features(), Feature::Mesh3D))
+                update_geometry_caches(world, geoCaches, float(fixedDt * scale));
             // The motion matchers pick the frame of their database and pose their Animators (and hand their movement to Animator.rootDelta)
             // on top of what update_animators wrote; the root motion below then moves the entities by it.
             if (feature_on(player_features(), Feature::Mesh3D)) update_motion_matchers(world, float(fixedDt * scale));
@@ -1570,6 +1573,8 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             I.renderer->set_upscaler(I.self->upscaler());  // the same: apply_project_settings ran before the renderer
             I.renderer->set_ray_tracing(I.rayTracing);     // the same
             I.renderer->set_path_tracer(I.pathTracer);     // the same
+            // A game in a window never waits for a geometry cache's frame; everything else gets the exact one.
+            I.renderer->set_geometry_cache_wait(!I.windowed || I.cfg.editorMode);
             // The low-latency setting: a window the game draws into only (the editor's own loop and a headless run have no display to pace).
             if (I.windowed && !config.editorMode) I.renderer->set_latency(I.latency);
             if (I.windowed && !config.editorMode) I.renderer->set_frame_generation(I.frameGeneration);
@@ -2152,6 +2157,7 @@ void Engine::reload_assets(const std::vector<std::string>& paths) {
         const std::string p = fs::normalize(path);
         if (p.empty()) continue;
         if (has_ext(p, {".glb", ".gltf"})) forget_mesh_surface(p);
+        if (has_ext(p, {".fageo"})) I.geoCaches.forget(p);
         if (I.renderer) I.renderer->reload_asset(p);
         // (read now: the poll must not read it a second time)
         if (I.watchSeeded && fs::exists(p)) I.watched[p] = fs::modified_time(p);
@@ -2244,10 +2250,19 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
         I.renderStale = true;
     }
     const bool canDraw = !I.inFrame && (guard.on || !I.windowed || I.cfg.editorMode || I.frame == 0);
+    // A game window does not wait for GeometryCache frames while it plays, a picture that is asked for does: it shows the
+    // cache frame of `time`, drawn again when what is on screen is older (never from inside a frame).
+    struct CacheWaitGuard {
+        Renderer& r;
+        bool before;
+        ~CacheWaitGuard() { r.set_geometry_cache_wait(before); }
+    } caches{*I.renderer, I.renderer->geometry_cache_wait()};
+    const bool cachesBehind = !I.inFrame && I.renderer->geometry_caches_behind();
+    I.renderer->set_geometry_cache_wait(true);
     if (I.renderStale) I.draw(I.lastRenderDt);  // OnDemand: draw the state of the current frame
     // Also show changes made since the last draw without stepping (a test or script_eval opening a panel right after an
     // earlier screenshot). A game window presents its own frames: there only the initial state is drawn here.
-    else if (canDraw)
+    else if (canDraw || cachesBehind)
         I.draw(0.0);
     // The terrain's layer pictures and the foliage's meshes are built by jobs and adopted by the next draw: a capture right after
     // a load waits for them and draws again, so the picture is the finished one (not the neutral layers). Three rounds at most:
@@ -3077,6 +3092,15 @@ Json Engine::device_info() const {
                          {"handheld", steamDeck || form != "desktop"}});
 }
 
+bool Engine::geometry_cache_box(Entity e, Vec3& lo, Vec3& hi) {
+    Impl& I = *impl_;
+    if (!feature_on(player_features(), Feature::Mesh3D)) return false;
+    const GeometryCache* gc = I.world.get<GeometryCache>(e);
+    if (!gc) return false;
+    const std::shared_ptr<const GeoCache> cache = I.geoCaches.get(gc->cache);
+    return cache && geometry_cache_bounds(*gc, *cache, lo, hi);
+}
+
 Json Engine::render_stats_now() {
     Impl& I = *impl_;
     if (!I.renderer) return Json();
@@ -3183,7 +3207,10 @@ ProfMemory Engine::profile_memory() {
     m.peakProcessBytes = peak_memory_bytes();
     m.entities = int(I.world.entity_count());
     m.jsHeapBytes = std::uint64_t(I.scripts.stats().value("memoryBytes", 0LL));
-    if (I.renderer) m.textureBytes = I.renderer->texture_bytes();
+    if (I.renderer) {
+        m.textureBytes = I.renderer->texture_bytes();
+        m.geometryCacheBytes = I.renderer->stats(false).geometryCacheBytes;
+    }
     const Json audio = I.audio.stats();
     m.audioDecodedBytes = std::uint64_t(audio.value("decodedBytes", 0LL));
     m.musicBytes = std::uint64_t(audio.value("musicBytes", 0LL));

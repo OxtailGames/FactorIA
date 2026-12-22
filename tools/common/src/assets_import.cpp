@@ -1093,8 +1093,9 @@ std::vector<std::string> default_next_steps(const std::string& path) {
                     "assets.slice_sheet first."};
         case assets::AssetKind::Model: return {"Show it: a MeshRenderer with \"mesh\": \"" + path + "\"."};
         case assets::AssetKind::GeometryCache:
-            return {"Look inside: assets.inspect {\"path\": \"" + path +
-                    "\"}. The engine does not draw geometry caches yet (docs/assets/ASSETS_GEOMETRY_CACHE.md)."};
+            return {"Play it: a GeometryCache with \"cache\": \"" + path +
+                    "\" (docs/assets/ASSETS_GEOMETRY_CACHE.md, "
+                    "\"Playing a cache\"); assets.inspect shows what is inside."};
         case assets::AssetKind::Audio:
             return {"Play it: audio.play(\"" + path +
                     "\") in a script, an AudioSource \"clip\", or SceneSettings \"music\"."};
@@ -1190,7 +1191,7 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "- .abc: an Alembic file in its Ogawa container (HDF5 files are refused), read by the engine's own "
         "reader. When no mesh deforms it becomes a .glb (meshes, hierarchy and a clip of the animated "
         "transforms); when a mesh deforms, changes its faces, appears or vanishes it becomes a .fageo geometry "
-        "cache, which assets.inspect describes and the engine does not draw yet. Transforms, polygon and "
+        "cache, which a GeometryCache component plays and assets.inspect describes. Transforms, polygon and "
         "subdivision meshes (the cage), normals, uvs, one vertex colour set, velocities, face sets (material "
         "slots) and visibility are read; curves, points, NURBS, cameras and lights are left out with a warning. "
         "Options: `scale`, `upAxis`, `frontAxis`, `frames`, `fps`, `precision` "

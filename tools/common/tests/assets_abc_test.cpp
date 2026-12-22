@@ -647,7 +647,7 @@ TEST_CASE("assets.import: a geometry cache is recorded, inspected and checked by
     CHECK(r["details"]["frames"] == 3);
     CHECK(r["written"][0]["kind"] == "geometryCache");
     CHECK(r["written"][0]["bytes"] == read_all(p.file("assets/models/flag.fageo")).size());
-    CHECK(has_text(r["nextSteps"], "does not draw"));
+    CHECK(has_text(r["nextSteps"], "a GeometryCache with \"cache\": \"assets/models/flag.fageo\""));
     CHECK(p.manifest()["assets"]["assets/models/flag.fageo"]["provenance"]["license"] == "CC0");
 
     CommandResult again = p.call("assets.import", {{"source", source.string()}});

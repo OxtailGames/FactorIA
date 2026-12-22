@@ -7,6 +7,7 @@
 #include "fa/core/asset_manifest.h"
 #include "fa/core/strings.h"
 #include "fa/scene/geo_cache.h"
+#include "fa/scene/geo_cache_player.h"
 #include "util.h"
 
 namespace fa::assets_detail {
@@ -26,7 +27,12 @@ Json inspect_geometry_cache(const stdfs::path& file, const std::string& rel) {
     if (!cache.ok()) fail("failed", cache.error().message, cache.error().hint);
     const GeoCacheInfo& info = (*cache)->info();
     Json tracks = Json::array();
+    // What playing it takes: each entity has vertex and index buffers for the largest frame of every mesh (52 bytes a
+    // vertex and 4 an index, twice: the GPU copy and its staging copy), and the decoded frames are shared by the entities.
+    std::uint64_t gpuBytes = 0, frameBytes = 0;
     for (const GeoCacheTrackInfo& t : info.tracks) {
+        gpuBytes += 2u * (std::uint64_t(t.maxVertices) * 52u + std::uint64_t(t.maxIndices) * 4u);
+        frameBytes += geo_cache_frame_bytes(t);
         Json attributes = Json::array();
         if (t.hasNormals) attributes.push_back("normals");
         if (t.hasUvs) attributes.push_back("uvs");
@@ -48,9 +54,12 @@ Json inspect_geometry_cache(const stdfs::path& file, const std::string& rel) {
                                          {"precision", rounded_precision(info.precision)},
                                          {"boundsMin", point(info.boundsMin)},
                                          {"boundsMax", point(info.boundsMax)},
-                                         {"tracks", tracks}})},
+                                         {"tracks", tracks},
+                                         {"memory", Json::object({{"gpuBytesPerEntity", gpuBytes},
+                                                                  {"decodedBytesPerFrame", frameBytes}})}})},
          {"nextSteps",
-          Json::array({"The engine does not draw geometry caches yet: the file is imported and can be inspected."})}});
+          Json::array({"Play it: scene.spawn {\"name\":\"Cache\",\"components\":{\"GeometryCache\":{\"cache\":\"" +
+                       rel + "\"}}}"})}});
 }
 
 Json inspect(const std::string& projectDir, const Json& a) {
@@ -189,7 +198,9 @@ void register_inspect_command(CommandRegistry& registry, const std::string& proj
         "grid (`sheet`), `frames` and the clip names. assets.regenerate uses the chunk when assets.json has no recipe "
         "for a file. For a .fageo geometry cache `geometryCache` holds frames, durationSeconds, precision, bounds and "
         "one entry per mesh in `tracks` (name, material slots, constantTopology, vertex and triangle counts, "
-        "attributes).";
+        "attributes), and `memory` what a GeometryCache that plays it takes: gpuBytesPerEntity (its vertex and index "
+        "buffers with their staging copies) and decodedBytesPerFrame (a frame waiting in memory, shared by the "
+        "entities that show it).";
     info.inputSchema = Json::object(
         {{"type", "object"},
          {"required", Json::array({"path"})},

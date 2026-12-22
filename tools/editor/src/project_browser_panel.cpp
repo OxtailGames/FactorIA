@@ -569,16 +569,19 @@ void Editor::draw_project_tile(const BrowserFile& f, ImVec2 size, const MeaningH
 }
 
 // A file dragged over the Viewport (viewport.cpp calls this right after the viewport's hit item; `design` is the mouse in design
-// pixels). A prefab dropped here becomes an entity with scene.spawn {prefab, position}: in 2D at the world point under the mouse
-// on the z = 0 plane, in 3D where the mouse ray meets the ground (y = 0), else 10 units in front of the camera. It is selected.
-// Other file types are refused (the tooltip says so).
+// pixels). A prefab dropped here becomes an entity with scene.spawn {prefab, position} and a geometry cache (.fageo) an entity
+// with a GeometryCache that plays it: in 2D at the world point under the mouse on the z = 0 plane, in 3D where the mouse ray
+// meets the ground (y = 0), else 10 units in front of the camera. It is selected. Other file types are refused (the tooltip
+// says so).
 void Editor::viewport_accept_drop(Renderer& r, Vec2 design) {
     if (!ImGui::BeginDragDropTarget()) return;
     const ImGuiPayload* live = ImGui::GetDragDropPayload();
     if (live && live->IsDataType(kAssetPayload) && live->Data) {
         const std::string path(static_cast<const char*>(live->Data));
-        if (asset_type_of(path) != "prefab") {
-            ImGui::SetTooltip("Only prefabs (.prefab.json) can be dropped on the Viewport");
+        const std::string type = asset_type_of(path);
+        if (type != "prefab" && type != "geometryCache") {
+            ImGui::SetTooltip(
+                "Only prefabs (.prefab.json) and geometry caches (.fageo) can be dropped on the Viewport");
         } else if (const ImGuiPayload* got = ImGui::AcceptDragDropPayload(kAssetPayload)) {
             (void)got;
             Json pos;
@@ -591,9 +594,17 @@ void Editor::viewport_accept_drop(Renderer& r, Vec2 design) {
                 const Vec3 wp = drop_point_3d(o, d);
                 pos = Json::array({wp.x, wp.y, wp.z});
             }
+            Json args = Json::object({{"prefab", path}, {"position", pos}});
+            if (type == "geometryCache") {
+                const std::size_t slash = path.find_last_of('/');
+                const std::string file = slash == std::string::npos ? path : path.substr(slash + 1);
+                args =
+                    Json::object({{"name", file.substr(0, file.find_last_of('.'))},
+                                  {"position", pos},
+                                  {"components", Json::object({{"GeometryCache", Json::object({{"cache", path}})}})}});
+            }
             std::string err;
-            CommandResult res = edit_command("proj:spawn:" + std::to_string(uiFrame_), "scene.spawn",
-                                             Json::object({{"prefab", path}, {"position", pos}}), &err);
+            CommandResult res = edit_command("proj:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);
             if (!res.ok)
                 notify("Could not spawn " + path + ": " + err, 2);
             else
