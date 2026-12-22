@@ -5,9 +5,11 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -17,6 +19,7 @@
 #include "fa/core/json.h"
 #include "fa/core/types.h"
 #include "fa/tooling/device_deploy.h"
+#include "fa/tooling/live_host.h"
 
 namespace fa::editor {
 
@@ -28,12 +31,22 @@ struct DeployOutcome {
     Json result;              // fa::deploy_to_device's, when ok
 };
 
+// The picture asked of a linked device.
+struct DeviceShot {
+    std::string device;       // its name in the list
+    std::string path;         // UTF-8, under .factoria/screenshots/ of the project; "" when it was not taken
+    std::string error, hint;  // then why
+};
+
 class DevicesModel {
 public:
     // Replaced before the first set_shown (tests); by default the machine's.
     std::function<Json()> query_status;                            // live_host().status()
     std::function<Json(const CancelFlag*)> query_attached;         // fa::attached_devices
     std::function<Result<Json>(const DeployOptions&)> run_deploy;  // fa::deploy_to_device
+    std::function<std::shared_ptr<DeviceCall>(int)> call_screenshot;  // live_host().call, "game.screenshot"
+    // What opens the picture; empty = the system's viewer (the panel's choice, so the model needs no window code).
+    std::function<std::string(const std::string&)> show_picture;
 
     DevicesModel();
     ~DevicesModel() { shutdown(); }
@@ -57,6 +70,13 @@ public:
     void cancel_deploy() { cancel_.store(true); }
     std::vector<std::string> lines() const;  // of the running or last deploy, oldest first (at most 200)
     std::optional<DeployOutcome> take_result();
+
+    // Asks the linked device `id` for its picture. False while one is still waited for.
+    bool screenshot(int id, const std::string& name, const std::string& projectDir);
+    bool taking_screenshot() const { return shot_ != nullptr; }
+    // The panel calls it every frame: the picture once it arrived (written to the project), or why there is none.
+    // Never waits.
+    std::optional<DeviceShot> take_shot();
 
     // Cancels what runs and joins the threads (project switch, quit). The model can be used again after it.
     void shutdown();
@@ -85,6 +105,13 @@ private:
     std::atomic<bool> deploying_{false};
     CancelFlag cancel_{false}, quitFlag_{false};
     std::string deployName_;  // written only by the UI thread
+    struct Shot {
+        std::shared_ptr<DeviceCall> call;
+        int id = 0;
+        std::string device, projectDir;
+        std::chrono::steady_clock::time_point begun;
+    };
+    std::unique_ptr<Shot> shot_;  // only the UI thread
 };
 
 }  // namespace fa::editor

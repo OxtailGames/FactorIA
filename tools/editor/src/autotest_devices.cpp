@@ -2,6 +2,8 @@
 // the attached ones and "Run on this device" are put in by the test, so no tool of a device is run.
 #include <atomic>
 #include <chrono>
+#include <filesystem>
+#include <memory>
 #include <optional>
 #include <thread>
 
@@ -16,12 +18,26 @@ void Editor::at_section_DV(AtScript& at) {
     static std::string askedFor;
     // Keeps the fake run going until the test lets it end (or the panel cancels it).
     static std::atomic<bool> hold{false};
+    // The picture the panel asked to open.
+    static std::string opened;
     // Stands for a devices.deploy that runs in this process and is not the panel's.
     static std::optional<DeployRunningScope> otherDeploy;
     step(1, [this] {
         hold = false;
         otherDeploy.reset();
+        opened.clear();
         devices_.shutdown();
+        // The device's answer: a PNG's first bytes are enough, nothing here draws it.
+        devices_.call_screenshot = [](int) {
+            auto call = std::make_shared<DeviceCall>();
+            call->started = call->done = call->ok = true;
+            call->file = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+            return call;
+        };
+        devices_.show_picture = [](const std::string& path) {
+            opened = path;
+            return std::string();
+        };
         devices_.query_status = [] {
             Json status = live_host().status();
             status["devices"] = Json::array(
@@ -86,6 +102,12 @@ void Editor::at_section_DV(AtScript& at) {
         at_check(askedFor == "android emulator-5554", "Run on this device asks for that device (" + askedFor + ")");
     });
     snap("editor_devices_failed.png");
+    click("devices:shot:1");
+    step(3, [this] {
+        std::error_code ec;
+        at_check(!opened.empty() && std::filesystem::is_regular_file(fa::fs::path_from_utf8(opened), ec),
+                 "Screenshot writes the device's picture and opens it (" + opened + ")");
+    });
     click("devices:log");
     step(3, [this] {
         at_check(showConsole_ && consoleFilter_ == "device", "Device log shows the Console filtered to the devices");

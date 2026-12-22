@@ -2,7 +2,10 @@
 #include "devices_model.h"
 
 #include <chrono>
+#include <filesystem>
 
+#include "fa/core/fs.h"
+#include "fa/core/screenshot_files.h"
 #include "fa/tooling/live_host.h"
 
 namespace fa::editor {
@@ -10,7 +13,8 @@ namespace fa::editor {
 DevicesModel::DevicesModel()
     : query_status([] { return live_host().status(); }),
       query_attached([](const CancelFlag* cancel) { return attached_devices({}, {}, cancel); }),
-      run_deploy([](const DeployOptions& o) { return deploy_to_device(o); }) {}
+      run_deploy([](const DeployOptions& o) { return deploy_to_device(o); }),
+      call_screenshot([](int id) { return live_host().call(id, "game.screenshot", Json::object()); }) {}
 
 void DevicesModel::start_threads() {
     if (statusThread_.joinable()) return;
@@ -179,7 +183,57 @@ std::optional<DeployOutcome> DevicesModel::take_result() {
     return out;
 }
 
+bool DevicesModel::screenshot(int id, const std::string& name, const std::string& projectDir) {
+    if (shot_) return false;
+    shot_ = std::make_unique<Shot>(Shot{call_screenshot(id), id, name, projectDir, std::chrono::steady_clock::now()});
+    return true;
+}
+
+std::optional<DeviceShot> DevicesModel::take_shot() {
+    if (!shot_) return std::nullopt;
+    DeviceShot out;
+    out.device = shot_->device;
+    std::vector<std::uint8_t> png;
+    {
+        DeviceCall& call = *shot_->call;
+        const std::unique_lock<std::mutex> lock(call.mutex, std::try_to_lock);
+        if (!lock.owns_lock()) return std::nullopt;  // the server's thread is writing it: the next frame
+        const auto waited = std::chrono::steady_clock::now() - shot_->begun;
+        if (!call.done) {
+            // The same two limits as game.screenshot with `device`: to start, and to answer.
+            if (waited < std::chrono::seconds(call.started ? 60 : 15)) return std::nullopt;
+            call.cancelled = true;
+            out.error = call.started ? "The picture did not arrive in time." : "The game runs no frames.";
+            out.hint = "Bring the app to the front and try again.";
+        } else if (!call.ok) {
+            out.error = call.error.is_object() ? call.error.value("message", std::string()) : std::string();
+            out.hint = call.error.is_object() ? call.error.value("hint", std::string()) : std::string();
+            if (out.error.empty()) out.error = "The device could not take the picture.";
+        } else {
+            png = std::move(call.file);
+            if (png.empty()) out.error = "The device answered without a picture.";
+        }
+    }
+    if (out.error.empty()) {
+        // A kept picture of the project (the oldest ones are removed), one for each device.
+        const std::filesystem::path project(shot_->projectDir);
+        const std::string relative = kept_screenshot_path("device-" + std::to_string(shot_->id));
+        const std::string path = fs::path_to_utf8(project / relative);
+        if (const Result<void> saved = fs::write_bytes(path, png.data(), png.size()); !saved.ok()) {
+            out.error = saved.error().message;
+            out.hint = saved.error().hint;
+        } else {
+            out.path = path;
+            prune_kept_screenshots(project, "keep_device-" + std::to_string(shot_->id) + ".png");
+        }
+    }
+    shot_.reset();
+    return out;
+}
+
 void DevicesModel::shutdown() {
+    if (shot_) shot_->call->cancelled = true;
+    shot_.reset();
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         quit_ = true;

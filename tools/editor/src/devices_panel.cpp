@@ -58,6 +58,15 @@ void Editor::draw_devices_panel() {
                                  : 2);
         devicesLast_ = std::move(done);
     }
+    if (const std::optional<DeviceShot> shot = devices_.take_shot()) {
+        if (!shot->error.empty()) {
+            notify("No picture of " + shot->device + ": " + shot->error + (shot->hint.empty() ? "" : " " + shot->hint), 2);
+        } else {
+            const std::string why =
+                devices_.show_picture ? devices_.show_picture(shot->path) : open_picture(shot->path);
+            notify(why.empty() ? "Picture of " + shot->device + " saved to " + shot->path : why, why.empty() ? 0 : 1);
+        }
+    }
     if (!showDevices_ || !engine_) return;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowSize(fit_work_area(ImVec2(560, 480)), ImGuiCond_FirstUseEver);  // a small screen scrolls it
@@ -86,7 +95,7 @@ void Editor::draw_devices_panel() {
     }
     ImGui::EndDisabled();
     at_track("devices:start");
-    ImGui::SetItemTooltip("project.live: scripts and scenes you save reach the games that are connected");
+    ImGui::SetItemTooltip("project.live: scripts, scenes and assets you save reach the games that are connected");
     ImGui::SameLine();
     if (running) devicesLan_ = flag_of(status, "lan");
     ImGui::BeginDisabled(changing || deployBusy);
@@ -141,6 +150,13 @@ void Editor::draw_devices_panel() {
         ImGui::SameLine();
         ImGui::TextColored(state == "upToDate" ? kStatusReady : kStatusWarn, "%s",
                            state == "upToDate" ? "up to date" : "sending");
+        ImGui::SameLine();
+        const int id = static_cast<int>(number_of(d, "id"));
+        ImGui::BeginDisabled(devices_.taking_screenshot());
+        if (ImGui::SmallButton("Screenshot")) devices_.screenshot(id, text_of(d, "name"), projectDir_);
+        ImGui::EndDisabled();
+        at_track("devices:shot:" + std::to_string(id));
+        ImGui::SetItemTooltip("Takes the picture of the game on this device and opens it");
         if (const auto r = d.find("lastResult"); r != d.end() && r->is_object()) {
             const std::string scene = text_of(*r, "scene");
             const std::string reason = text_of(*r, "reason");
@@ -233,7 +249,7 @@ void Editor::draw_devices_panel() {
     } else if (devicesLast_) {
         ImGui::SeparatorText("Last run");
         if (devicesLast_->ok) {
-            ImGui::TextColored(kStatusReady, "Running on %s: saved scripts and scenes now reach it.",
+            ImGui::TextColored(kStatusReady, "Running on %s: saved scripts, scenes and assets now reach it.",
                                devicesLast_->device.c_str());
             for (const Json& w : list_of(devicesLast_->result, "warnings"))
                 ImGui::TextColored(kStatusWarn, "%s", w.is_string() ? w.get<std::string>().c_str() : w.dump().c_str());

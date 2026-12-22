@@ -88,8 +88,8 @@ a stand-in player.
 
 ## Devices
 
-**View > Devices** puts the game on a phone, an emulator or a simulator and keeps it up to date: save a script or a
-scene and the running game changes ([LIVE_EDITS.md](../LIVE_EDITS.md), where the development app and what arrives are
+**View > Devices** puts the game on a phone, an emulator or a simulator and keeps it up to date: save a script, a
+scene or an asset (from any panel of the editor or another program) and the running game changes ([LIVE_EDITS.md](../LIVE_EDITS.md), where the development app and what arrives are
 explained).
 
 - **Attached to this computer** lists the Android phones and emulators (`adb`), the booted iOS simulators and the paired
@@ -99,7 +99,8 @@ explained).
 - **Start / Stop live updates** runs `project.live`. **Run on this device** starts it by itself. **Network (LAN)** lets
   devices connect over Wi-Fi (an iPhone needs it); the panel warns what that opens. Both wait while a run is going on.
 - **Connected** shows each linked game: up to date or sending, what the last change applied, and its script errors with
-  file and line. Clicking one shows the script in the file manager and copies `file:line`.
+  file and line. Clicking one shows the script in the file manager and copies `file:line`. **Screenshot** takes the
+  picture of the game on that device, keeps it under `.factoria/screenshots/` and opens it.
 - **Device log** shows the Console filtered to the category `device`: the log and errors of the connected games.
 - **Copy desktop command** copies the command that runs `factoria_player_dev` on this computer, linked like a device.
 

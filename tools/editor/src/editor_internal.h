@@ -2863,6 +2863,8 @@ void maximize_window();
 std::string open_in_file_manager(const std::string& dir);
 // Shows one file in the file manager, selected where the system can (Finder, Explorer); on Linux its folder opens.
 std::string reveal_in_file_manager(const std::string& path);
+// Opens a picture file in the system's viewer without waiting for it. Returns "" or what went wrong.
+std::string open_picture(const std::string& path);
 const char* file_manager_name();
 // Opens an https:// address in the default browser without waiting. Returns "" or what went wrong.
 std::string open_url(const std::string& url);
