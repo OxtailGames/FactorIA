@@ -10,6 +10,7 @@
 #include <unordered_map>
 
 #include "assets_internal.h"
+#include "fa/core/asset_manifest.h"
 #include "fa/core/det_math.h"
 #include "fa/core/strings.h"
 #include "fa/scene/model_texture.h"
@@ -254,6 +255,41 @@ std::string channel_document(const ModelDoc& doc, const std::string& output, Pai
     return model_texture_detail::output_stem(output) + "." + paint_channel_name(channel) + kImageDocSuffix;
 }
 
+Json new_channel_document(const std::string& projectDir, const std::string& rel, PaintChannel channel,
+                          const std::string& output, int size, const std::string& doing, const std::string& otherwise) {
+    const std::string name = paint_channel_name(channel);
+    const auto exists = [&projectDir](const std::string& file) {
+        auto path = resolve_project_path(projectDir, file);
+        return path.ok() && tooling_detail::read_file(*path).has_value();
+    };
+    if (exists(rel))
+        assets_detail::fail("invalid_argument",
+                            doing + " '" + rel + "', which already exists and was not made by model.paint.",
+                            "Move or rename that file" + otherwise + ".");
+    // the picture the document bakes to must not be a file somebody else made
+    const std::string png = image_document_output(ImageDocument{}, rel);
+    if (exists(png)) {
+        const Json recipe = assets_detail::recipe_of(assets::entry(png));
+        const Json args = recipe.is_object() ? recipe.value("args", Json()) : Json();
+        const auto text = [](const Json& object, const char* key) {
+            const auto it = object.is_object() ? object.find(key) : object.end();
+            return it != object.end() && it->is_string() ? it->get<std::string>() : std::string();
+        };
+        if (text(recipe, "command") != "image.bake" || text(args, "path") != rel)
+            assets_detail::fail("invalid_argument",
+                                doing + " '" + png + "', which already exists and was not made by it.",
+                                "Move or rename that file.");
+    }
+    return Json::object(
+        {{"format", kImageDocFormat},
+         {"paintChannel", name},
+         {"width", size},
+         {"height", size},
+         {"description", "What was painted on the " + name + " of the model " + output +
+                             " (model.paint.*, texturing.wear). Transparent: the material's own value."},
+         {"layers", Json::array()}});
+}
+
 bool is_paint_document(const std::string& projectDir, const std::string& rel, PaintChannel channel) {
     if (!in_project(projectDir, rel)) return false;
     const auto text = tooling_detail::read_file(assets_detail::project_file(projectDir, rel));
@@ -294,7 +330,8 @@ Result<PaintedMaps> apply_paint(const std::string& projectDir, const ModelDoc& d
         out.inputs.push_back(rel);
         out.inputs.push_back(png);
         if (!anything_painted(*image)) continue;
-        if (resized || layoutMoved)
+        // what the wear entries paint is measured again at every bake: only paint of yours can be left behind
+        if ((resized || layoutMoved) && model_texture_detail::user_painted(projectDir, rel))
             out.warnings.push_back(
                 std::format("The uv layout or the texture size changed since the last bake: what you painted on the {} "
                             "channel ('{}') "

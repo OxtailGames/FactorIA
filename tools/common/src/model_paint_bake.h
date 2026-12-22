@@ -35,6 +35,12 @@ struct PaintedMaps {
 Result<PaintedMaps> apply_paint(const std::string& projectDir, const ModelDoc& doc, MeshData& mesh,
                                 const std::string& output, int size, int bleed, bool layoutMoved);
 
+// The document of a channel that has none yet, with no layers. Throws CommandError (assets_detail::fail) when `rel`, or the
+// picture it would bake to, is somebody else's file; `doing` starts that message ("Painting the metal channel would
+// write") and `otherwise` ends its hint. Hold a ProjectRootGuard.
+Json new_channel_document(const std::string& projectDir, const std::string& rel, PaintChannel channel,
+                          const std::string& output, int size, const std::string& doing, const std::string& otherwise);
+
 // True when `rel` is the document model.paint made for `channel` (its "paintChannel" says so). A document of that name the
 // user had before is theirs: never used, changed or resized. One that no longer parses counts when it names a
 // paintChannel, so that a bake says it is broken instead of dropping what was painted.

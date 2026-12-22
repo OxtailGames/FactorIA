@@ -165,6 +165,27 @@ std::vector<float> curvature_map(const Geo& g, const EdgeIndex& edges, const Tex
     return out;
 }
 
+// The point in the bounds, or the normal as n * 0.5 + 0.5, as colours; mid grey where no triangle is.
+Image vector_image(const Geo& g, const Texels& t, int size, bool normals) {
+    Image img = make_image(size, 128, 128, 128, 255);
+    const Vec3 span = g.bmax - g.bmin;
+    const auto in_bounds = [](float v, float lo, float width) { return width > 0 ? (v - lo) / width : 0.0f; };
+    for (std::size_t i = 0; i < t.tri.size(); ++i) {
+        if (!t.has(i)) continue;
+        Vec3 c;
+        if (normals) {
+            c = texel_normal(g, t, i) * 0.5f + Vec3{0.5f, 0.5f, 0.5f};
+        } else {
+            const Vec3 q = texel_point(g, t, i);
+            c = {in_bounds(q.x, g.bmin.x, span.x), in_bounds(q.y, g.bmin.y, span.y), in_bounds(q.z, g.bmin.z, span.z)};
+        }
+        img.rgba[i * 4] = to_byte(c.x);
+        img.rgba[i * 4 + 1] = to_byte(c.y);
+        img.rgba[i * 4 + 2] = to_byte(c.z);
+    }
+    return img;
+}
+
 Image grey_image(const std::vector<float>& v, int size, float neutral) {
     Image img = make_image(size, 0, 0, 0, 255);
     for (std::size_t i = 0; i < v.size(); ++i) {
@@ -351,11 +372,14 @@ Result<ModelTextureLayers> bake_model_textures(const ModelTextureInput& in) {
         wantEdges = wantEdges || w == "curvature";
     }
     float maxWidth = prm.edgeWidth;
-    for (const ModelWearSpec& w : S.wear) {
-        wantAo = wantAo || w.mask == "ao" || w.mask == "cavity";
-        wantThick = wantThick || w.mask == "thickness";
-        wantEdges = wantEdges || w.mask == "edges" || w.mask == "cavity";
-        if (w.width) maxWidth = std::max(maxWidth, *w.width);
+    std::vector<const ModelMaskSpec*> specs;
+    for (const ModelWearSpec& w : S.wear) specs.push_back(&w);
+    for (const ModelLayerMaskSpec& w : S.layerMasks) specs.push_back(&w);
+    for (const ModelMaskSpec* w : specs) {
+        wantAo = wantAo || w->mask == "ao" || w->mask == "cavity";
+        wantThick = wantThick || w->mask == "thickness";
+        wantEdges = wantEdges || w->mask == "edges" || w->mask == "cavity";
+        if (w->width && w->mask != "drips") maxWidth = std::max(maxWidth, *w->width);
     }
     Bvh bvh;
     if (wantAo || wantThick) bvh.build(g);
@@ -383,6 +407,8 @@ Result<ModelTextureLayers> bake_model_textures(const ModelTextureInput& in) {
         rep.maps.push_back({"curvature", s.mean, s.min, s.max, s.coverage});
         out.curvature = grey_image(curv, size, 0.5f);
     }
+    if (has_write("position")) out.position = vector_image(g, tx, size, false);
+    if (has_write("normal")) out.normal = vector_image(g, tx, size, true);
 
     // ---- occlusion layer
     if (S.aoStrength) {
@@ -396,64 +422,148 @@ Result<ModelTextureLayers> bake_model_textures(const ModelTextureInput& in) {
         }
     }
 
+    // ---- masks: of the wear entries and of the layer masks
+    // 0..1 per texel after noise, threshold and upBias; -1 where the mask does not reach (no surface, or another part)
+    auto mask_values = [&](const ModelMaskSpec& w, const std::string& where) {
+        check_parts(w.parts, where + " parts");
+        std::vector<float> values(total, -1.0f);
+        const float width = w.width ? *w.width : prm.edgeWidth;
+        const float height = g.bmax.y - g.bmin.y;
+        std::vector<float> drips;
+        if (w.mask == "drips") {
+            std::vector<std::uint8_t> from(g.tri.size(), 0);
+            for (std::size_t t = 0; t < g.tri.size(); ++t) from[t] = needs(w.parts, mats[g.sub[t]].part) ? 1 : 0;
+            Drips d;
+            d.count = w.count;
+            d.length = std::min(w.length ? *w.length : std::max(0.35f * height, 0.05f * g.diag), 4 * g.diag);
+            d.width = std::min(w.width ? *w.width : 0.02f * g.diag, 0.1f * g.diag);
+            d.seed = w.seed;
+            drips = compute_drips(g, tx, from, d);
+        }
+        float low = 0, high = 0;
+        if (w.mask == "position") {
+            const auto of = [&w](Vec3 v) { return w.axis == 'x' ? v.x : w.axis == 'z' ? v.z : v.y; };
+            low = w.range ? w.range->first : of(g.bmin);
+            high = w.range ? w.range->second : of(g.bmax);
+        }
+        const Vec3 facing = length_sq(w.direction) > 0 ? normalize(w.direction) : Vec3{0, 1, 0};
+        for (std::size_t i = 0; i < total; ++i) {
+            if (!tx.has(i)) continue;
+            const std::size_t ti = std::size_t(tx.tri[i]);
+            if (!needs(w.parts, mats[g.sub[ti]].part)) continue;
+            const Vec3 p = texel_point(g, tx, i);
+            float m = 0;
+            if (w.mask == "edges" || w.mask == "cavity") {
+                float cv, cc;
+                edges.bands(p, width, cv, cc);
+                const float soft = std::clamp(edges.curvature(g, tx, i) * width * 0.5f, -1.0f, 1.0f);
+                m = w.mask == "edges" ? std::max(cv, std::max(0.0f, soft))
+                                      : std::max(std::max(cc, std::max(0.0f, -soft)), 1 - ao[i]);
+            } else if (w.mask == "ao")
+                m = 1 - ao[i];
+            else if (w.mask == "thickness")
+                m = 1 - thick[i];
+            else if (w.mask == "drips")
+                m = drips[i];
+            else if (w.mask == "up")
+                m = saturate(dot(texel_normal(g, tx, i), facing));
+            else {
+                const float at = w.axis == 'x' ? p.x : w.axis == 'z' ? p.z : p.y;
+                m = std::fabs(high - low) > 1e-9f ? saturate((at - low) / (high - low)) : 0.0f;
+            }
+            if (w.noise > 0) m *= 1 - w.noise * (1 - value_noise(p / w.noiseScale, w.seed));
+            m = saturate((m - w.threshold) / (1 - w.threshold));
+            if (w.upBias != 0) {
+                const float u01 = 0.5f + 0.5f * texel_normal(g, tx, i).y;
+                const float f = w.upBias > 0 ? 1 + (u01 - 1) * w.upBias : 1 + ((1 - u01) - 1) * -w.upBias;
+                m *= saturate(f);
+            }
+            values[i] = m;
+        }
+        return values;
+    };
+    // the statistics of a mask's strength over the covered texels; true when it reaches 0.1 somewhere
+    auto add_stats = [&](std::vector<ModelMapStats>& list, const std::string& name,
+                         const std::vector<float>& strength) {
+        ModelMapStats ms;
+        ms.name = name;
+        std::size_t n = 0, strong = 0;
+        double sum = 0, mx = 0;
+        for (std::size_t i = 0; i < total; ++i) {
+            if (!tx.has(i) || tx.bled[i]) continue;
+            ++n;
+            sum += strength[i];
+            mx = std::max<double>(mx, strength[i]);
+            if (strength[i] >= 0.1f) ++strong;
+        }
+        ms.mean = n ? sum / double(n) : 0;
+        ms.max = mx;
+        ms.coverage = n ? double(strong) / double(n) : 0;
+        list.push_back(ms);
+        return strong != 0;
+    };
+    auto remedy = [](const ModelMaskSpec& w) -> std::string {
+        if (w.mask == "edges")
+            return "lower `threshold`, raise `width` or `amount`, or lower maps.edgeAngle (the "
+                   "model may have no sharp edges)";
+        if (w.mask == "drips") return "raise `count`, `width` or `amount` (drips start on steep surfaces only)";
+        if (w.mask == "up") return "lower `threshold` or check `direction` (no surface may face that way)";
+        if (w.mask == "position") return "lower `threshold` or check `axis` and `range` (metres, model space)";
+        return "lower `threshold`, raise `width` or `amount`";
+    };
+
     // ---- wear
     if (!S.wear.empty()) {
         out.wear = make_image(size, 0, 0, 0, 0);
         out.hasWear = true;
+        struct Channel {
+            std::optional<float> ModelWearSpec::* value;
+            Image ModelTextureLayers::* image;
+        };
+        static constexpr Channel kChannels[] = {{&ModelWearSpec::roughness, &ModelTextureLayers::wearRoughness},
+                                                {&ModelWearSpec::metal, &ModelTextureLayers::wearMetal},
+                                                {&ModelWearSpec::height, &ModelTextureLayers::wearHeight}};
+        for (const Channel& c : kChannels)
+            for (const ModelWearSpec& w : S.wear)
+                if (w.*(c.value) && (out.*(c.image)).rgba.empty()) out.*(c.image) = make_image(size, 0, 0, 0, 0);
         for (const ModelWearSpec& w : S.wear) {
-            check_parts(w.parts, "texturing.wear \"" + w.name + "\" parts");
-            const float width = w.width ? *w.width : prm.edgeWidth;
             const Vec4 color = w.color ? *w.color
-                                       : ((w.mask == "edges" || w.mask == "thickness") ? Vec4{0.85f, 0.82f, 0.75f, 1}
-                                                                                       : Vec4{0.10f, 0.08f, 0.06f, 1});
-            std::vector<float> alphaOf(total, 0.0f);
+                                       : ((w.mask == "edges" || w.mask == "thickness" || w.mask == "up")
+                                              ? Vec4{0.85f, 0.82f, 0.75f, 1}
+                                              : Vec4{0.10f, 0.08f, 0.06f, 1});
+            const bool drives = w.roughness || w.metal || w.height;
+            const std::vector<float> values = mask_values(w, "texturing.wear \"" + w.name + "\"");
+            std::vector<float> strength(total, 0.0f);
             for (std::size_t i = 0; i < total; ++i) {
-                if (!tx.has(i)) continue;
-                const std::size_t ti = std::size_t(tx.tri[i]);
-                if (!needs(w.parts, mats[g.sub[ti]].part)) continue;
-                const Vec3 p = texel_point(g, tx, i);
-                float m = 0;
-                if (w.mask == "edges" || w.mask == "cavity") {
-                    float cv, cc;
-                    edges.bands(p, width, cv, cc);
-                    const float soft = std::clamp(edges.curvature(g, tx, i) * width * 0.5f, -1.0f, 1.0f);
-                    m = w.mask == "edges" ? std::max(cv, std::max(0.0f, soft))
-                                          : std::max(std::max(cc, std::max(0.0f, -soft)), 1 - ao[i]);
-                } else if (w.mask == "ao")
-                    m = 1 - ao[i];
-                else
-                    m = 1 - thick[i];
-                if (w.noise > 0) m *= 1 - w.noise * (1 - value_noise(p / w.noiseScale, w.seed));
-                m = saturate((m - w.threshold) / (1 - w.threshold));
-                if (w.upBias != 0) {
-                    const float u01 = 0.5f + 0.5f * texel_normal(g, tx, i).y;
-                    const float f = w.upBias > 0 ? 1 + (u01 - 1) * w.upBias : 1 + ((1 - u01) - 1) * -w.upBias;
-                    m *= saturate(f);
-                }
-                const float a = saturate(m * w.amount) * color.w;
-                alphaOf[i] = a;
+                if (values[i] < 0) continue;
+                const float a = saturate(values[i] * w.amount) * color.w;
+                // an entry that also drives channels counts where it does, whatever its colour
+                strength[i] = drives ? saturate(values[i] * w.amount) : a;
                 if (a > 0) over(out.wear, i, color.xyz(), a);
+                if (!drives) continue;
+                for (const Channel& c : kChannels)
+                    if (const auto& v = w.*(c.value); v && strength[i] > 0)
+                        over(out.*(c.image), i, Vec3{*v, *v, *v}, strength[i]);
             }
-            ModelMapStats ms;
-            ms.name = w.name;
-            std::size_t n = 0, strong = 0;
-            double sum = 0, mx = 0;
-            for (std::size_t i = 0; i < total; ++i) {
-                if (!tx.has(i) || tx.bled[i]) continue;
-                ++n;
-                sum += alphaOf[i];
-                mx = std::max<double>(mx, alphaOf[i]);
-                if (alphaOf[i] >= 0.1f) ++strong;
-            }
-            ms.mean = n ? sum / double(n) : 0;
-            ms.max = mx;
-            ms.coverage = n ? double(strong) / double(n) : 0;
-            rep.wear.push_back(ms);
-            if (strong == 0)
-                rep.warnings.push_back(std::format(
-                    "wear \"{}\" (mask {}) painted nothing: lower `threshold`, raise `width` or `amount`{}.", w.name,
-                    w.mask, w.mask == "edges" ? ", or lower maps.edgeAngle (the model may have no sharp edges)" : ""));
+            if (!add_stats(rep.wear, w.name, strength))
+                rep.warnings.push_back(
+                    std::format("wear \"{}\" (mask {}) painted nothing: {}.", w.name, w.mask, remedy(w)));
         }
+    }
+
+    // ---- layer masks
+    for (const ModelLayerMaskSpec& w : S.layerMasks) {
+        const std::vector<float> values = mask_values(w, "texturing.layerMasks \"" + w.name + "\"");
+        std::vector<float> shows(total, 0.0f);
+        for (std::size_t i = 0; i < total; ++i) {
+            if (values[i] < 0) continue;
+            const float a = saturate(values[i] * w.amount);
+            shows[i] = w.invert ? 1 - a : a;
+        }
+        out.layerMasks.push_back(grey_image(shows, size, 0.0f));
+        if (!add_stats(rep.masks, w.name, shows))
+            rep.warnings.push_back(std::format("layer mask \"{}\" (mask {}) hides the whole layer \"{}\": {}.", w.name,
+                                               w.mask, w.layer, remedy(w)));
     }
 
     // ---- decals
@@ -579,6 +689,10 @@ Result<ModelMapsResult> bake_model_maps(const MeshData& mesh, int size, int blee
     out.report.utilization = double(tx.covered) / (double(size) * double(size));
     out.report.overlap = double(tx.overlapped) / double(tx.covered);
     auto wants = [&](const char* n) { return std::find(maps.begin(), maps.end(), n) != maps.end(); };
+    out.boundsMin = g.bmin;
+    out.boundsMax = g.bmax;
+    if (wants("position")) out.position = vector_image(g, tx, size, false);
+    if (wants("normal")) out.normal = vector_image(g, tx, size, true);
     Bvh bvh;
     if (wants("ao") || wants("thickness")) bvh.build(g);
     if (wants("ao")) {

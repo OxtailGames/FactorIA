@@ -6,6 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.72](chang
 
 ## Unreleased
 
+- **Generators and smart masks for model textures.** `texturing.wear` entries take a `preset` (`edge_wear`, `dust`, `cavity_dirt`, `drips`), the new masks `position` (a gradient along an axis), `up` (what faces a direction) and `drips` (streaks that run down the mesh), and can paint `roughness`, `metal` and `height` as well as the colour. `texturing.layerMasks` puts any of these masks on a layer you painted, measured again at every bake without touching its pixels. `model.bake_maps` also measures `position` and `normal`.
 - **Painting on a model.** `model.paint.stroke` paints the surface of a model from 3D points and a radius in metres, so a stroke crosses UV seams without a gap: base colour, roughness, metal, height and emission, with mirror, erase, masks by part or face and a picture projected as a stencil. `model.paint.layer` adds, removes, reorders, blends and fills layers, `model.paint.info` lists them, and the bake puts the painted channels into the `.glb` as metallic-roughness, normal and emissive maps (`docs/modeling/MODELING_EDITING.md`, "Painting").
 - **Textures from an example picture**: `image.make_seamless` turns a picture into one of the same size that repeats
   without a seam (checked, with a 3 x 3 view of the repeat), and `image.synthesize` makes a larger texture, up to

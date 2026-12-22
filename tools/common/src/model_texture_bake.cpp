@@ -14,6 +14,7 @@
 #include "fa/core/strings.h"
 #include "fa/scene/model_texture.h"
 #include "fa/tooling/image_doc.h"
+#include "model_paint_bake.h"
 #include "util.h"
 
 namespace fa::model_texture_detail {
@@ -90,7 +91,156 @@ std::string layout_fingerprint(const MeshData& mesh) {
     return sha256_hex(bytes).substr(0, 16);
 }
 
+// The picture of what the wear entries paint on `channel`. No painted layer's picture can have this name.
+std::string wear_file(const std::string& stem, PaintChannel channel) {
+    return stem + ".wear_" + paint_channel_name(channel) + ".png";
+}
+std::string mask_file(const std::string& stem, std::size_t index) {
+    return stem + ".mask_" + std::to_string(index + 1) + ".png";
+}
+bool drives(const ModelTexturing& t, PaintChannel channel) {
+    for (const ModelWearSpec& w : t.wear)
+        if ((channel == PaintChannel::Roughness && w.roughness) || (channel == PaintChannel::Metal && w.metal) ||
+            (channel == PaintChannel::Height && w.height))
+            return true;
+    return false;
+}
+// A mask the bake attached: a pixels mask showing one of this model's mask pictures.
+bool is_model_mask(const Json& mask, const std::string& stem) {
+    if (!mask.is_object()) return false;
+    const auto source = mask.find("source");
+    if (source == mask.end() || !source->is_string()) return false;
+    const std::string s = source->get<std::string>(), head = stem + ".mask_";
+    if (!starts_with(s, head) || !ends_with(s, ".png") || s.size() <= head.size() + 4) return false;
+    return s.find_first_not_of("0123456789", head.size()) == s.size() - 4;
+}
+std::string layer_name(const Json& layer) {
+    const auto it = layer.is_object() ? layer.find("name") : layer.end();
+    return it != layer.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
+
+bool has_file(const std::string& projectDir, const std::string& rel) {
+    std::error_code ec;
+    return stdfs::is_regular_file(project_file(projectDir, rel), ec);
+}
+
+// Puts each layer mask on the layer of that name of an image document and takes off the ones no longer wanted; the other
+// masks of a layer, and its pixels, are left as they are.
+void set_layer_masks(const std::string& projectDir, Json& document, const ModelTexturing& t, const std::string& stem) {
+    const auto layers = document.find("layers");
+    if (layers == document.end() || !layers->is_array()) return;
+    for (Json& layer : *layers) {
+        if (!layer.is_object() || starts_with(layer_name(layer), "model:")) continue;
+        std::vector<std::string> wanted;
+        for (std::size_t i = 0; i < t.layerMasks.size(); ++i)
+            if (t.layerMasks[i].layer == layer_name(layer) && has_file(projectDir, mask_file(stem, i)))
+                wanted.push_back(mask_file(stem, i));
+        const auto old = layer.find("masks");
+        if (old != layer.end() && !old->is_array()) continue;  // the document's own error
+        Json masks = Json::array();
+        bool removed = false;
+        if (old != layer.end())
+            for (const Json& m : *old) {
+                if (is_model_mask(m, stem)) {
+                    const auto at = std::find(wanted.begin(), wanted.end(), m["source"].get<std::string>());
+                    if (at == wanted.end()) {
+                        removed = true;
+                        continue;
+                    }
+                    wanted.erase(at);
+                }
+                masks.push_back(m);
+            }
+        for (const std::string& file : wanted) masks.push_back(Json::object({{"type", "pixels"}, {"source", file}}));
+        if (!masks.empty())
+            layer["masks"] = masks;
+        else if (removed)
+            layer.erase("masks");
+    }
+}
+
+Result<Json> read_document_json(const std::string& projectDir, const std::string& rel) {
+    const auto text = tooling_detail::read_file(project_file(projectDir, rel));
+    if (!text) return make_error("Cannot read '" + rel + "'.", "Check the file.");
+    auto json = parse_json(*text, rel);
+    if (!json.ok() || !json->is_object())
+        return make_error(rel + ": " + (json.ok() ? std::string("not an object") : json.error().message),
+                          "Fix the JSON, or delete the file: what was painted in it is lost with it.");
+    return std::move(*json);
+}
+
+Result<void> save_document(const std::string& projectDir, const std::string& rel, const Json& json) {
+    auto saved = save_image_document(projectDir, rel, json, true);
+    if (!saved.ok()) return make_error(rel + ": " + saved.error().message, saved.error().hint);
+    return {};
+}
+
+// Brings a channel's document up to the texturing section: its "model: wear" layer (made with the document when a wear entry
+// drives the channel and there is none, taken off when none does) and the layer masks. The base colour's document only gets
+// the masks here.
+Result<void> update_channel(const std::string& projectDir, const ModelDoc& doc, const std::string& output,
+                            PaintChannel channel, int size) {
+    const ModelTexturing& t = *doc.texturing;
+    const std::string stem = output_stem(output);
+    const std::string rel = model_paint_detail::channel_document(doc, output, channel);
+    const bool base = channel == PaintChannel::Base;
+    // (no picture: a bake that keeps the last one's layers, after the entry was added; the next full bake makes it)
+    const bool driven = !base && drives(t, channel);
+    const bool wanted = driven && has_file(projectDir, wear_file(stem, channel));
+    Json json, before;
+    if (base || model_paint_detail::is_paint_document(projectDir, rel, channel)) {
+        auto read = read_document_json(projectDir, rel);
+        if (!read.ok()) return read.error();
+        json = std::move(*read);
+        before = json;
+    } else if (wanted) {
+        const std::string name = paint_channel_name(channel);
+        json = model_paint_detail::new_channel_document(projectDir, rel, channel, output, size,
+                                                        "texturing.wear paints " + name + ", so the bake would write",
+                                                        ", or take `" + name + "` out of the wear entries");
+    } else {
+        return {};
+    }
+    const auto layers = json.find("layers");
+    if (layers == json.end() || !layers->is_array())
+        return make_error(rel + ": not an image document with a `layers` list.",
+                          "Delete the file: the next model bake writes a new one.");
+    if (!base && wanted == driven) {
+        Json out = Json::array();
+        bool found = false;
+        for (const Json& l : *layers) {
+            if (layer_name(l) != kLayerWear) {
+                out.push_back(l);
+            } else if (wanted && !found) {
+                Json mine = l;
+                mine["source"] = wear_file(stem, channel);
+                out.push_back(mine);
+                found = true;
+            }
+        }
+        if (wanted && !found)  // at the bottom: what is painted by hand goes over it
+            out.insert(out.begin(), layer_json({kLayerWear, wear_file(stem, channel), "normal", true, 1.0f}));
+        json["layers"] = out;
+    }
+    set_layer_masks(projectDir, json, t, stem);
+    return json == before ? Result<void>{} : save_document(projectDir, rel, json);
+}
+
 }  // namespace
+
+bool user_painted(const std::string& projectDir, const std::string& document) {
+    auto json = read_document_json(projectDir, document);
+    if (!json.ok()) return true;
+    const auto layers = json->find("layers");
+    if (layers == json->end() || !layers->is_array()) return true;
+    const ImportLimits limits = assets_detail::project_import_limits(projectDir);
+    bool models = false;
+    for (const Json& l : *layers) models = models || starts_with(layer_name(l), "model:");
+    if (!models) return true;
+    for (const Json& l : *layers)
+        if (!starts_with(layer_name(l), "model:") && layer_has_content(projectDir, l, limits)) return true;
+    return false;
+}
 
 std::string output_stem(const std::string& output) {
     return output.size() > 4 && to_lower(output.substr(output.size() - 4)) == ".glb"
@@ -114,9 +264,12 @@ std::vector<std::string> layer_files(const ModelDoc& doc, const std::string& out
     out.push_back(stem + ".base.png");
     if (!t.decals.empty()) out.push_back(stem + ".decals.png");
     if (!t.wear.empty()) out.push_back(stem + ".wear.png");
+    for (const PaintChannel c : kPaintChannels)
+        if (drives(t, c)) out.push_back(wear_file(stem, c));
+    for (std::size_t i = 0; i < t.layerMasks.size(); ++i) out.push_back(mask_file(stem, i));
     if (t.aoStrength) out.push_back(stem + ".occlusion.png");
     out.push_back(stem + ".uv.png");
-    for (const char* map : {"ao", "curvature", "thickness"})
+    for (const char* map : {"ao", "curvature", "thickness", "position", "normal"})
         if (std::find(t.maps.write.begin(), t.maps.write.end(), map) != t.maps.write.end())
             out.push_back(stem + "." + map + ".png");
     return out;
@@ -137,6 +290,9 @@ Result<TextureBake> current_model_texture(const std::string& projectDir, const M
     out.layout = layout_fingerprint(build.data);
     out.files = layer_files(doc, output);
     out.document = document_path(doc, output);
+    // a layer added since the last bake gets its masks; the wear pictures and the masks themselves are that bake's
+    for (const PaintChannel c : kPaintChannels)
+        if (auto done = update_channel(projectDir, doc, output, c, out.size); !done.ok()) return done.error();
     auto loaded = load_image_document(projectDir, out.document);
     if (!loaded.ok()) return make_error(loaded.error().message, loaded.error().hint);
     out.png = image_document_output(*loaded, out.document);
@@ -170,6 +326,7 @@ Json report_json(const ModelTextureReport& r) {
                              {"overlap", round_to(r.overlap, 4)}});
     out["maps"] = stats(r.maps);
     out["wear"] = stats(r.wear);
+    if (!r.masks.empty()) out["layerMasks"] = stats(r.masks);
     Json decals = Json::array();
     for (const auto& d : r.decals)
         decals.push_back(Json::object({{"name", d.name}, {"texels", d.texels}, {"triangles", d.triangles}}));
@@ -247,6 +404,12 @@ Result<TextureBake> bake_model_texture(const std::string& projectDir, const Mode
     if (!L.ao.empty()) pictures.push_back({file_of("ao"), &L.ao});
     if (!L.curvature.empty()) pictures.push_back({file_of("curvature"), &L.curvature});
     if (!L.thickness.empty()) pictures.push_back({file_of("thickness"), &L.thickness});
+    if (!L.position.empty()) pictures.push_back({file_of("position"), &L.position});
+    if (!L.normal.empty()) pictures.push_back({file_of("normal"), &L.normal});
+    if (!L.wearRoughness.empty()) pictures.push_back({file_of("wear_roughness"), &L.wearRoughness});
+    if (!L.wearMetal.empty()) pictures.push_back({file_of("wear_metal"), &L.wearMetal});
+    if (!L.wearHeight.empty()) pictures.push_back({file_of("wear_height"), &L.wearHeight});
+    for (std::size_t i = 0; i < L.layerMasks.size(); ++i) pictures.push_back({mask_file(stem, i), &L.layerMasks[i]});
     for (const Out& p : pictures) {
         write_png_if_changed(projectDir, p.file, *p.image);
         out.files.push_back(p.file);
@@ -373,7 +536,19 @@ Result<TextureBake> bake_model_texture(const std::string& projectDir, const Mode
             layers = copy;
         }
         json["layers"] = layers;
+        set_layer_masks(projectDir, json, T, stem);
         changed = json != before;
+    }
+    if (out.documentCreated) set_layer_masks(projectDir, json, T, stem);
+    for (std::size_t i = 0; i < T.layerMasks.size(); ++i) {
+        const std::string& name = T.layerMasks[i].layer;
+        bool found = false;
+        for (const Json& l : json["layers"]) found = found || layer_name(l) == name;
+        if (!found)
+            out.warnings.push_back(
+                std::format("layer mask \"{}\": '{}' has no layer \"{}\" yet; the mask applies as soon as there is one "
+                            "(model.paint.layer op \"add\").",
+                            T.layerMasks[i].name, docPath, name));
     }
 
     // saving checks the document and bakes it; an unchanged one is only baked when its picture is not current
@@ -391,6 +566,9 @@ Result<TextureBake> bake_model_texture(const std::string& projectDir, const Mode
             if (!b.ok()) return make_error(docPath + ": " + b.error().message, b.error().hint);
         }
     }
+    for (const PaintChannel c : kPaintChannels)
+        if (c != PaintChannel::Base)
+            if (auto done = update_channel(projectDir, doc, output, c, L.size); !done.ok()) return done.error();
     out.png = pngPath;
     out.inputs.push_back(docPath);
     std::sort(out.inputs.begin(), out.inputs.end());

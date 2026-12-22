@@ -800,7 +800,7 @@
         },
         "rotate": {
           "type": "boolean",
-          "description": "atlas: let the packer turn pieces to fit more. Default true when every part is unwrapped, false when a part is projected (so projected pieces stay upright)."
+          "description": "atlas: let the packer turn pieces to fit more. Default true when every part is unwrapped, false when a part is projected (so projected pieces stay upright). A turned piece also reads mirrored in the picture (lettering painted there by hand reads backwards); false keeps every piece readable."
         },
         "parts": {
           "type": "object",
@@ -1203,7 +1203,7 @@
         "maps": {
           "type": "object",
           "additionalProperties": false,
-          "description": "How the occlusion, curvature and thickness maps are measured.",
+          "description": "How the maps are measured, and which are written.",
           "properties": {
             "samples": {
               "type": "integer",
@@ -1242,10 +1242,12 @@
                 "enum": [
                   "ao",
                   "curvature",
-                  "thickness"
+                  "thickness",
+                  "position",
+                  "normal"
                 ]
               },
-              "description": "Maps also written as grey pictures next to the model (<name>.ao.png ...)."
+              "description": "Maps also written as pictures next to the model (<name>.ao.png ...): ao, curvature and thickness in grey; position (in the bounds) and normal (n * 0.5 + 0.5) in colour."
             }
           }
         },
@@ -1254,11 +1256,21 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "description": "One kind of wear painted over the base colour from a baked map: worn edges, dirt in cavities, dust on top. All entries are composited into one transparent layer.",
+            "description": "One generator: what a mask of the model (worn edges, dirt in cavities, dust on top, drips) paints over the base colour and, if set, on roughness, metal and height.",
             "properties": {
               "name": {
                 "type": "string",
                 "description": "A label for the report."
+              },
+              "preset": {
+                "type": "string",
+                "enum": [
+                  "edge_wear",
+                  "dust",
+                  "cavity_dirt",
+                  "drips"
+                ],
+                "description": "Fills in the mask and what it paints (the entry's own fields win). edge_wear: chipped convex edges; dust: on what faces up; cavity_dirt: grime in corners; drips: streaks running down."
               },
               "mask": {
                 "type": "string",
@@ -1266,33 +1278,25 @@
                   "edges",
                   "cavity",
                   "ao",
-                  "thickness"
+                  "thickness",
+                  "position",
+                  "up",
+                  "drips"
                 ],
                 "default": "edges",
-                "description": "Where the wear goes. edges: along convex edges (paint chipped); cavity: concave corners and occluded places (dirt); ao: wherever occlusion is; thickness: where the shell is thin."
-              },
-              "color": {
-                "description": "The wear colour. Default: light for edges and thickness, dark for cavity and ao.",
-                "oneOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "array"
-                  }
-                ]
+                "description": "Where it goes. edges: along convex edges; cavity: concave corners and occluded places; ao: wherever occlusion is; thickness: where the shell is thin; position: a gradient along an axis; up: surfaces facing `direction`; drips: seeds on steep surfaces that walk down the mesh."
               },
               "amount": {
                 "type": "number",
                 "minimum": 0.0,
                 "maximum": 1.0,
-                "description": "Opacity at the strongest. Default 0.8."
+                "description": "Opacity at the strongest. Default 0.8 (wear), 1 (layer masks)."
               },
               "width": {
                 "type": "number",
                 "minimum": 0.0001,
                 "maximum": 10000.0,
-                "description": "edges, cavity: metres of the band. Default maps.edgeWidth."
+                "description": "Metres of the band (edges, cavity; default maps.edgeWidth) or of a drip (default 2% of the model's diagonal, at most 10%)."
               },
               "threshold": {
                 "type": "number",
@@ -1304,7 +1308,7 @@
                 "type": "number",
                 "minimum": 0.0,
                 "maximum": 1.0,
-                "description": "How much noise breaks the wear up. Default 0.4."
+                "description": "How much noise breaks the mask up. Default 0.4."
               },
               "noiseScale": {
                 "type": "number",
@@ -1316,7 +1320,7 @@
                 "type": "integer",
                 "minimum": 0.0,
                 "maximum": 2147483647.0,
-                "description": "Changes the noise pattern."
+                "description": "Changes the noise pattern and where drips start."
               },
               "upBias": {
                 "type": "number",
@@ -1329,11 +1333,200 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "Only these parts get this wear; leave it out for all."
+                "description": "Only these parts; leave it out for all."
+              },
+              "axis": {
+                "type": "string",
+                "enum": [
+                  "x",
+                  "y",
+                  "z"
+                ],
+                "default": "y",
+                "description": "position: the model axis of the gradient."
+              },
+              "range": {
+                "type": "array",
+                "description": "position: [from, to] in metres along the axis, where the mask is 0 and 1. Default the model's bounds, low to high."
+              },
+              "direction": {
+                "type": "array",
+                "description": "up: [x, y, z], the way the surfaces face. Default [0, 1, 0]."
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1.0,
+                "maximum": 128.0,
+                "description": "drips: how many. Default 24."
+              },
+              "length": {
+                "type": "number",
+                "minimum": 0.001,
+                "maximum": 10000.0,
+                "description": "drips: metres of the longest. Default 35% of the model's height."
+              },
+              "color": {
+                "description": "The colour painted. Default: light for edges, thickness and up, dark for the others. Alpha 0 (\"#00000000\") paints no colour, only the channels below.",
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array"
+                  }
+                ]
+              },
+              "roughness": {
+                "type": "number",
+                "minimum": 0.0,
+                "maximum": 1.0,
+                "description": "Also paint this roughness where the mask is (the model's roughness map)."
+              },
+              "metal": {
+                "type": "number",
+                "minimum": 0.0,
+                "maximum": 1.0,
+                "description": "Also paint this metalness where the mask is."
+              },
+              "height": {
+                "type": "number",
+                "minimum": 0.0,
+                "maximum": 1.0,
+                "description": "Also paint this height where the mask is (the normal map): 0.5 flat, less is a dent."
               }
             }
           },
-          "description": "Wear painted from the baked maps."
+          "description": "Generators: wear, dirt, dust and drips painted from masks."
+        },
+        "layerMasks": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "layer"
+            ],
+            "description": "A mask of the model over a painted layer, measured again at every bake; the paint under it is not touched.",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "A label for the report."
+              },
+              "preset": {
+                "type": "string",
+                "enum": [
+                  "edge_wear",
+                  "dust",
+                  "cavity_dirt",
+                  "drips"
+                ],
+                "description": "Fills in the mask and what it paints (the entry's own fields win). edge_wear: chipped convex edges; dust: on what faces up; cavity_dirt: grime in corners; drips: streaks running down."
+              },
+              "mask": {
+                "type": "string",
+                "enum": [
+                  "edges",
+                  "cavity",
+                  "ao",
+                  "thickness",
+                  "position",
+                  "up",
+                  "drips"
+                ],
+                "default": "edges",
+                "description": "Where it goes. edges: along convex edges; cavity: concave corners and occluded places; ao: wherever occlusion is; thickness: where the shell is thin; position: a gradient along an axis; up: surfaces facing `direction`; drips: seeds on steep surfaces that walk down the mesh."
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0.0,
+                "maximum": 1.0,
+                "description": "Opacity at the strongest. Default 0.8 (wear), 1 (layer masks)."
+              },
+              "width": {
+                "type": "number",
+                "minimum": 0.0001,
+                "maximum": 10000.0,
+                "description": "Metres of the band (edges, cavity; default maps.edgeWidth) or of a drip (default 2% of the model's diagonal, at most 10%)."
+              },
+              "threshold": {
+                "type": "number",
+                "minimum": 0.0,
+                "maximum": 0.99,
+                "description": "The mask below this value is nothing. Default 0.1."
+              },
+              "noise": {
+                "type": "number",
+                "minimum": 0.0,
+                "maximum": 1.0,
+                "description": "How much noise breaks the mask up. Default 0.4."
+              },
+              "noiseScale": {
+                "type": "number",
+                "minimum": 0.001,
+                "maximum": 1000.0,
+                "description": "Metres per noise feature. Default 0.15."
+              },
+              "seed": {
+                "type": "integer",
+                "minimum": 0.0,
+                "maximum": 2147483647.0,
+                "description": "Changes the noise pattern and where drips start."
+              },
+              "upBias": {
+                "type": "number",
+                "minimum": -1.0,
+                "maximum": 1.0,
+                "description": "Positive: more on surfaces that face up. Negative: more on surfaces that face down."
+              },
+              "parts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Only these parts; leave it out for all."
+              },
+              "axis": {
+                "type": "string",
+                "enum": [
+                  "x",
+                  "y",
+                  "z"
+                ],
+                "default": "y",
+                "description": "position: the model axis of the gradient."
+              },
+              "range": {
+                "type": "array",
+                "description": "position: [from, to] in metres along the axis, where the mask is 0 and 1. Default the model's bounds, low to high."
+              },
+              "direction": {
+                "type": "array",
+                "description": "up: [x, y, z], the way the surfaces face. Default [0, 1, 0]."
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1.0,
+                "maximum": 128.0,
+                "description": "drips: how many. Default 24."
+              },
+              "length": {
+                "type": "number",
+                "minimum": 0.001,
+                "maximum": 10000.0,
+                "description": "drips: metres of the longest. Default 35% of the model's height."
+              },
+              "layer": {
+                "type": "string",
+                "description": "The painted layer (of model.paint, e.g. \"paint\") the mask hides and shows."
+              },
+              "invert": {
+                "type": "boolean",
+                "description": "true: the layer shows where the mask is not."
+              }
+            }
+          },
+          "description": "Masks over the painted layers, recomputed at every bake."
         },
         "decals": {
           "type": "array",
