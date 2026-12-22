@@ -1,6 +1,8 @@
 // The memory overlay of fa::fs: files held in memory, looked up before the mounted pack, the loose files and the Android
 // assets by read_text, read_bytes, read_view, warm, exists, is_directory, file_size, modified_time and list (fs.h). Only the
 // development player's live link fills it (docs/LIVE_EDITS.md): nothing is written to disk, and it dies with the process.
+// write_bytes, write_text, remove_file and remove_tree keep a file it holds in step: it reads as what they left, not as the
+// copy from before.
 //
 // Paths are project-relative (an absolute path, or one that leaves the project with "../", is refused). Every function is
 // safe to call from any thread, so the loader threads read it while the game thread changes it; a FileView keeps the bytes

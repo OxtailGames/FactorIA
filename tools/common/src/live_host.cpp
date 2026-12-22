@@ -207,6 +207,7 @@ struct LiveHost::Impl {
         }
         deleted.erase(path);
         if (first) return;
+        solved(path);  // what was wrong was the version before; the next device says if this one is wrong too
         ++generation;
         if (e.kind == live::FileKind::Asset) {
             if (notSent.insert(path).second)
@@ -292,7 +293,15 @@ struct LiveHost::Impl {
     void flush(Connection& c) {
         if (c.dead || !c.session) return;
         const std::string out = c.session->take_output();
-        if (!out.empty() && !net::send_all(c.socket, out)) c.dead = true;
+        if (out.empty()) return;
+        const auto began = Clock::now();
+        if (!net::send_all(c.socket, out)) {
+            c.dead = true;
+            return;
+        }
+        // A send that had to wait went through because the device was taking it: during one big file on a slow line that
+        // is all there is to hear from it.
+        if (const auto now = Clock::now(); now - began >= std::chrono::seconds(1)) c.heard = now;
     }
 
     void send(Connection& c, const Json& message, std::string_view body = {}) {

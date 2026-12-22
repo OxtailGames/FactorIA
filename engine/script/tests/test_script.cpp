@@ -289,6 +289,43 @@ TEST_CASE("errors are recorded once, runaway scripts are stopped") {
     CHECK(typeErr == 1);
 }
 
+TEST_CASE("a reloaded script takes its errors with it, and the next ones are numbered on") {
+    TestHost h("errs-reload");
+    const auto broken = [&](const char* body) {
+        h.file("scripts/e.js", std::string("import { Behaviour } from 'factoria';\nexport default class E extends "
+                                           "Behaviour {\n  onUpdate() { ") +
+                                   body + " }\n}\n");
+    };
+    broken("this.nothing.x = 1;");
+    h.file("scripts/other.js", "import { Behaviour } from 'factoria';\nexport default class O extends Behaviour {\n  "
+                               "onStart() { this.gone.y = 1; }\n}\n");
+    Json ents = Json::array();
+    ents.push_back(Json::parse(R"({"id":"a","components":{"Script":{"path":"scripts/e.js"}}})"));
+    ents.push_back(Json::parse(R"({"id":"b","components":{"Script":{"path":"scripts/other.js"}}})"));
+    h.file("scenes/main.scene.json", scene_with(ents).dump());
+    REQUIRE(h.start());
+    h.load_scene_now("scenes/main.scene.json");
+    h.step_frames(3);
+    REQUIRE(h.scripts.errors().size() == 2);
+    const std::uint64_t last = std::max(h.scripts.errors()[0].serial, h.scripts.errors()[1].serial);
+
+    broken("this.still.x = 1;");
+    h.scripts.reload_module("scripts/e.js");
+    h.step_frames(3);
+    // The other script's stays; the old one of the reloaded file is gone, and the new one comes after both.
+    int kept = 0, fresh = 0;
+    for (const ScriptError& e : h.scripts.errors()) {
+        if (e.file == "scripts/other.js") ++kept;
+        if (e.file == "scripts/e.js") {
+            ++fresh;
+            CHECK(e.message.find("undefined") != std::string::npos);
+            CHECK(e.serial > last);
+        }
+    }
+    CHECK(kept >= 1);
+    CHECK(fresh == 1);
+}
+
 TEST_CASE(
     "JS tools: `capabilities` is declared, defaults follow readOnly, a typo is a script error with a suggestion") {
     TestHost h("toolcaps");

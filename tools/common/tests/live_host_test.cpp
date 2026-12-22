@@ -357,6 +357,26 @@ TEST_CASE("live host: a scene that did not load for what another file lacked goe
     CHECK(wait_for([&] { return host.status()["problems"].empty(); }, tick));
 }
 
+TEST_CASE("live host: a rejected file fixed while no device is linked leaves no problem line") {
+    testing::TempDir tmp;
+    const stdfs::path dir = tmp.path / "proj", copy = tmp.path / "device";
+    make_project(dir);
+    make_project(copy);
+    LiveHost host;
+    REQUIRE(host.start(options_for(dir)).ok());
+    {
+        Device device(copy, fs::path_from_utf8(host.status()["pairingFile"].get<std::string>()));
+        auto tick = [&] { device.tick(); };
+        REQUIRE(wait_for([&] { return applied(host) == 0; }, tick));
+        testing::write_all(dir / "scenes" / "main.scene.json", "{ not json");
+        REQUIRE(wait_for([&] { return !host.status()["problems"].empty(); }, tick));
+    }
+    REQUIRE(wait_for([&] { return host.status()["devices"].empty(); }, [] {}));
+    CHECK_FALSE(host.status()["problems"].empty());
+    testing::write_all(dir / "scenes" / "main.scene.json", scene_with(""));
+    CHECK(wait_for([&] { return host.status()["problems"].empty(); }, [] {}));
+}
+
 TEST_CASE("live host: one scene asked for at a time, pings, and the errors of a replaced file are dropped") {
     testing::TempDir tmp;
     const stdfs::path dir = tmp.path / "proj";

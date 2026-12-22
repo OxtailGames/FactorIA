@@ -113,6 +113,33 @@ TEST_CASE("fs overlay: in front of a mounted pack") {
     check_overlay();
 }
 
+TEST_CASE("fs overlay: what the game writes and deletes is not read back from the copy held before") {
+    Scratch s;
+    REQUIRE(fs::overlay_put("scripts/player.js", bytes_of("held")).ok());
+    REQUIRE(fs::overlay_put("scripts/enemy.js", bytes_of("held too")).ok());
+
+    const std::int64_t before = fs::modified_time("scripts/player.js");
+    REQUIRE(fs::write_text("scripts/player.js", "written").ok());
+    CHECK(fs::read_text("scripts/player.js").value() == "written");
+    CHECK(fs::modified_time("scripts/player.js") > before);
+    REQUIRE(fs::write_text(fs::path_to_utf8(s.dir / "game" / "scripts" / "player.js"), "by its whole path").ok());
+    CHECK(fs::read_text("scripts/player.js").value() == "by its whole path");
+
+    // A file the overlay never held stays on disk only.
+    REQUIRE(fs::write_text("levels/new.json", "{}").ok());
+    CHECK(fs::overlay_files().size() == 2);
+
+    std::error_code ec;
+    CHECK(fs::remove_file(s.dir / "game" / "scripts" / "player.js", ec));
+    CHECK(!fs::exists("scripts/player.js"));
+    CHECK(!fs::read_text("scripts/player.js").ok());
+
+    fs::remove_tree(s.dir / "game" / "scripts", ec);
+    CHECK(!ec);
+    CHECK(!fs::exists("scripts/enemy.js"));
+    CHECK(!fs::exists("scripts"));
+}
+
 TEST_CASE("fs overlay: refuses paths outside the project") {
     Scratch s;
     CHECK(!fs::overlay_put("../outside.js", bytes_of("x")).ok());

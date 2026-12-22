@@ -244,6 +244,38 @@ def live(tmp, game, device, env):
     check(session.wait(timeout=LIMIT) == 0, "the session ends")
 
 
+def held_from_the_start(tmp, game, env):
+    """The development player run from the project's own folder: a script changed before the two are linked reaches the
+    game, because the player kept what it loaded and not what is on disk by then."""
+    pairing = os.path.join(game, ".factoria", "live-pairing.json")
+    if os.path.exists(pairing):
+        os.remove(pairing)  # the player waits for the file project.live writes
+    player = subprocess.Popen([DEV, game, "--headless", "--live", pairing], env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT)
+    processes.append(player)
+    out = Lines(player.stdout)
+    if not check(out.wait("WALK v1 ") is not None, "the game runs before there is a computer", out.text()):
+        return
+    write(os.path.join(game, "scripts", "walk.js"), walk("v2", 1))
+    session = subprocess.Popen([FACTORIA, "session", "--project", game], env=env, stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    processes.append(session)
+    replies = Lines(session.stdout)
+    Lines(session.stderr)
+    if not check(replies.wait('"ready"') is not None, "a second session is ready"):
+        return
+    session.stdin.write(b'{"command": "project.live", "args": {}}\n')
+    session.stdin.flush()
+    check(out.wait("1 file(s) from the computer applied") is not None,
+          "the file changed before the link is sent: the player held the one it loaded", out.text())
+    check(out.wait("WALK v2 ") is not None, "and the game runs it", out.text())
+    session.stdin.write(b'{"command": "session.quit"}\n')
+    session.stdin.flush()
+    check(session.wait(timeout=LIMIT) == 0, "the second session ends")
+    player.kill()
+    player.wait()
+
+
 def main():
     tmp = tempfile.mkdtemp(prefix="fa_player_live_")
     try:
@@ -264,7 +296,10 @@ def main():
         shipped_players(tmp, game, env)
         device = os.path.join(tmp, "device")  # the device's own copy: only the link changes what it runs
         shutil.copytree(game, device)
+        same = os.path.join(tmp, "same")  # one folder for both
+        shutil.copytree(game, same)
         live(tmp, game, device, env)
+        held_from_the_start(tmp, same, env)
     finally:
         for p in processes:
             if p.poll() is None:

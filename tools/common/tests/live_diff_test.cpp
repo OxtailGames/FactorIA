@@ -137,6 +137,25 @@ TEST_CASE("live diff: the top-level entities keep the order of the file, or the 
     CHECK(roots == std::vector<std::string>{"b", "new"});
 }
 
+TEST_CASE("live diff: a child moved to the top level is a patch when the game has it where the file does") {
+    const Json before = scene(R"([{"id": "a"}, {"id": "group", "children": [{"id": "inside"}]}, {"id": "b"}])");
+    const SceneDiff diff = diff_scenes(
+        before, scene(R"([{"id": "a"}, {"id": "group"}, {"id": "inside"}, {"id": "b"}])"), "test.scene.json");
+    REQUIRE_MESSAGE(!diff.reload, diff.reason);
+    World running;
+    REQUIRE(load_scene(running, before, "test.scene.json").ok());
+    CHECK(live::apply_scene_patch(running, diff.patch).notes.empty());
+    std::vector<std::string> roots;
+    for (Entity e : running.roots()) roots.push_back(running.id_of(e));
+    CHECK(roots == std::vector<std::string>{"a", "group", "inside", "b"});
+
+    // At the end of the file, though the game would keep it where it was created: before "b".
+    const SceneDiff last = diff_scenes(
+        before, scene(R"([{"id": "a"}, {"id": "group"}, {"id": "b"}, {"id": "inside"}])"), "test.scene.json");
+    CHECK(last.reload);
+    CHECK(last.reason.find("order of the top-level entities") != std::string::npos);
+}
+
 TEST_CASE("live diff: an entity added before one without an id says that the numbering is the cause") {
     const SceneDiff diff = diff_scenes(scene(R"([{"id": "a"}, {"name": "anon"}])"),
                                        scene(R"([{"id": "a"}, {"id": "new"}, {"name": "anon"}])"), "test.scene.json");

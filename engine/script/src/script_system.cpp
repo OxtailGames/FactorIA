@@ -699,7 +699,10 @@ void ScriptSystem::Impl::record_error(ScriptError e, const std::string& where) {
     if (!e.stack.empty()) text += "\n" + e.stack;
     log(LogLevel::Error, "script", text);
     if (debugger) debugger->impl().on_error(e);
-    if (errors.size() < 500) errors.push_back(std::move(e));
+    if (errors.size() < 500) {
+        e.serial = ++errorSerial;
+        errors.push_back(std::move(e));
+    }
 }
 
 void ScriptSystem::Impl::report_pending_exception(const std::string& entityId, const std::string& where) {
@@ -1832,9 +1835,7 @@ TestReport ScriptSystem::run_tests(const std::vector<std::string>& files, std::s
     return impl_->run_tests(files, nameFilter);
 }
 const std::vector<ScriptError>& ScriptSystem::errors() const { return impl_->errors; }
-std::uint64_t ScriptSystem::errors_epoch() const { return impl_->errorsEpoch; }
 void ScriptSystem::clear_errors() {
-    ++impl_->errorsEpoch;
     impl_->errors.clear();
     impl_->loggedKeys.clear();
 }

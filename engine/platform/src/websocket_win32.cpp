@@ -321,6 +321,7 @@ public:
     }
 
     std::size_t poll(std::vector<WebSocketEvent>& out) { return queue_->drain(out); }
+    std::uint64_t bytes_received() const { return received_; }
 
     // WinHTTP's callback for a handle of this connection (not HANDLE_CLOSING, which winhttp_status_callback handles). It only records
     // what completed: it may run inline inside a WinHTTP call of the driver, which does not hold the mutex then.
@@ -465,6 +466,7 @@ private:
             return;
         }
         const std::size_t got = std::min<std::size_t>(bytes, receiveBuffer_.size());
+        received_ += got;
         const bool text =
             type == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE || type == WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE;
         const bool last = type == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE ||
@@ -922,6 +924,7 @@ private:
     std::shared_ptr<WebSocketEventQueue> queue_ =
         std::make_shared<WebSocketEventQueue>(WebSocketEventQueue::limit_for(options_.maxMessageBytes));
     std::atomic<WebSocketState> state_{WebSocketState::Connecting};  // written under mutex_, read without it
+    std::atomic<std::uint64_t> received_{0};
     // Written by WinHTTP while a receive is in flight, read by the READ_COMPLETE callback; the driver never touches them.
     std::vector<char> receiveBuffer_ = std::vector<char>(kReceiveChunk);
     DWORD receiveBytesOut_ = 0;
@@ -985,6 +988,7 @@ public:
     Result<void> close(int code, std::string_view reason) override { return core_->close(code, reason); }
     std::size_t buffered_amount() const override { return core_->buffered_amount(); }
     std::size_t poll(std::vector<WebSocketEvent>& out) override { return core_->poll(out); }
+    std::uint64_t bytes_received() const override { return core_->bytes_received(); }
 
 private:
     std::shared_ptr<Core> core_;

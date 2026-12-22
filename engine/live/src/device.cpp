@@ -72,10 +72,10 @@ struct DeviceLink::Impl {
 
     Clock::time_point windowStart{};
     std::size_t received = 0, logged = 0;
-    std::size_t errorsSeen = 0;
-    std::uint64_t errorsEpoch = 0;  // ScriptSystem::errors_epoch() that errorsSeen counts in
+    std::uint64_t errorSent = 0;  // ScriptError::serial of the last one sent
+    std::uint64_t bytesSeen = 0;  // socket->bytes_received() at the last pump
     Clock::time_point pumped{};
-    double silent = 0;  // seconds of pumps without a message from the computer
+    double silent = 0;  // seconds of pumps without a byte from the computer
 
     // hold_files(): the game reads the overlay's copy, but for `unheld`.
     bool held = false;
@@ -149,6 +149,7 @@ struct DeviceLink::Impl {
         auto connection = options.client->connect(request);
         if (!connection) return drop(connection.error().to_string());
         socket = std::move(connection.value());
+        bytesSeen = 0;
         state = State::Connecting;
         dialled = Clock::now();
     }
@@ -348,13 +349,11 @@ struct DeviceLink::Impl {
     }
 
     void send_reports(Engine& engine) {
-        const std::vector<ScriptError>& errors = engine.scripts().errors();
-        if (const std::uint64_t epoch = engine.scripts().errors_epoch(); epoch != errorsEpoch) {
-            errorsEpoch = epoch;  // cleared by a scene load
-            errorsSeen = 0;
-        }
-        while (errorsSeen < errors.size() && state == State::Linked) {
-            const ScriptError& e = errors[errorsSeen++];
+        // By serial number, not by index: a scene load empties the list and a script reload takes some out of it.
+        for (const ScriptError& e : engine.scripts().errors()) {
+            if (state != State::Linked) break;
+            if (e.serial <= errorSent) continue;
+            errorSent = e.serial;
             send(Json::object({{"type", "scriptError"},
                                {"file", e.file},
                                {"line", e.line},
@@ -393,6 +392,14 @@ struct DeviceLink::Impl {
             return;
         }
         read(engine);
+        // Anything that arrives counts, also a piece of a message still on its way: one big file on a slow line takes
+        // longer than the silence that drops the link.
+        if (socket) {
+            if (const std::uint64_t bytes = socket->bytes_received(); bytes != bytesSeen) {
+                bytesSeen = bytes;
+                silent = 0;
+            }
+        }
         if (state != State::Idle && state != State::Linked && since(dialled) > kHandshakeSeconds)
             drop("the computer did not answer in time");
         if (state == State::Linked && (silent += step) > options.silenceSeconds) drop("the computer stopped answering");

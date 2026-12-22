@@ -148,6 +148,7 @@ struct MemoryWebSocketClient::Peer::Link {
     bool abandoned =
         false;  // close() came while Connecting: Closing until poll() hands over Error and Close, then Closed
     std::vector<std::string> offered;
+    std::uint64_t received = 0;
 };
 
 class MemoryWebSocketConnection final : public WebSocket {
@@ -205,6 +206,7 @@ public:
         return {};
     }
     std::size_t buffered_amount() const override { return 0; }
+    std::uint64_t bytes_received() const override { return peer_->link_->received; }
     std::size_t poll(std::vector<WebSocketEvent>& out) override {
         auto& link = *peer_->link_;
         const std::size_t n = link.queue->drain(out);
@@ -247,14 +249,20 @@ void MemoryWebSocketClient::Peer::refuse(std::string message, int httpStatus) {
     closed = true;
 }
 
+void MemoryWebSocketClient::Peer::trickle(std::size_t bytes) { link_->received += bytes; }
+
 void MemoryWebSocketClient::Peer::send_text(std::string text) {
-    if ((link_->state == WebSocketState::Open || link_->state == WebSocketState::Closing) && !link_->abandoned)
+    if ((link_->state == WebSocketState::Open || link_->state == WebSocketState::Closing) && !link_->abandoned) {
+        link_->received += text.size();
         deliver(WebSocketEvent::text(std::move(text)));
+    }
 }
 
 void MemoryWebSocketClient::Peer::send_binary(std::string data) {
-    if ((link_->state == WebSocketState::Open || link_->state == WebSocketState::Closing) && !link_->abandoned)
+    if ((link_->state == WebSocketState::Open || link_->state == WebSocketState::Closing) && !link_->abandoned) {
+        link_->received += data.size();
         deliver(WebSocketEvent::binary(std::move(data)));
+    }
 }
 
 // A message the queue could not take (the game did not read): the queue holds [Error, Close 1008], the connection is over.

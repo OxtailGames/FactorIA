@@ -143,7 +143,9 @@ SceneDiff diff_scenes(const Json& before, const Json& after, std::string_view so
     // A running game keeps the top-level entities in the order it created them (it is the order it draws them in), and a
     // patch can only add at the end.
     std::vector<std::string> kept, wanted;
-    for (Entity e : a.roots()) {
+    // A child moved to the top level keeps its place in the order of creation, so every entity is looked at, not only the
+    // roots of before.
+    for (Entity e : a.entities()) {
         const std::string& id = a.info(e).id;
         if (const auto it = tb.byId.find(id); it != tb.byId.end() && it->second.parent.empty()) kept.push_back(id);
     }

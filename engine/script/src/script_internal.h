@@ -192,7 +192,7 @@ struct ScriptSystem::Impl {
 
     // ---- errors
     std::vector<ScriptError> errors;
-    std::uint64_t errorsEpoch = 0;  // times clear_errors() ran
+    std::uint64_t errorSerial = 0;  // ScriptError::serial of the last one kept
     std::uint64_t errorEvents =
         0;  // every record_error call, before the duplicates are dropped (ScriptSystem::error_events)
     // ---- the bot (script_autoplay.cpp): game.phase marks are kept only while a play.auto run is on

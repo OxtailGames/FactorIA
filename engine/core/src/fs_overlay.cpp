@@ -60,10 +60,33 @@ public:
         out.assign(merged.begin(), merged.end());
     }
 
+    void wrote(const std::string& path, const void* data, std::size_t size) override {
+        const auto* begin = static_cast<const std::uint8_t*>(data);
+        std::lock_guard<std::mutex> lock(mutex);
+        if (files.count(path)) set_locked(path, std::make_shared<const std::vector<std::uint8_t>>(begin, begin + size));
+    }
+
+    void removed(const std::string& path) override {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (files.count(path)) set_locked(path, nullptr);
+    }
+
+    void removed_below(const std::string& dir) override {
+        const std::string prefix = dir + "/";
+        std::lock_guard<std::mutex> lock(mutex);
+        for (auto it = files.lower_bound(prefix); it != files.end() && it->first.compare(0, prefix.size(), prefix) == 0;
+             ++it)
+            if (it->second.bytes) set_locked(it->first, nullptr);  // the key exists: the map does not move
+    }
+
     void set(const std::string& path, std::shared_ptr<const std::vector<std::uint8_t>> bytes) {
+        std::lock_guard<std::mutex> lock(mutex);
+        set_locked(path, std::move(bytes));
+    }
+
+    void set_locked(const std::string& path, std::shared_ptr<const std::vector<std::uint8_t>> bytes) {
         using namespace std::chrono;
         const std::int64_t now = duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count();
-        std::lock_guard<std::mutex> lock(mutex);
         last = std::max(now, last + 1);  // never the same twice, so a change is always seen
         Entry& e = files[path];
         if (e.bytes) total -= e.bytes->size();

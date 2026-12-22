@@ -24,12 +24,17 @@ public:
     // `files` (a sorted listing of `dir`) with the overlay's files added and its deleted ones removed.
     virtual void merge_list(const std::string& dir, bool recursive, const std::string& wantExt,
                             std::vector<std::string>& files) const = 0;
+    // fa::fs wrote or deleted the file below: what the overlay holds for it follows, so it is not read back old. A path
+    // the overlay does not hold stays out of it.
+    virtual void wrote(const std::string& path, const void* data, std::size_t size) = 0;
+    virtual void removed(const std::string& path) = 0;
+    virtual void removed_below(const std::string& dir) = 0;
 
 protected:
     ~Overlay() = default;
 };
 // Null until the overlay holds something (fs_overlay.cpp sets it).
-extern std::atomic<const Overlay*> g_overlay;
+extern std::atomic<Overlay*> g_overlay;
 #ifdef __ANDROID__
 // Reads an APK asset. Returns false if the asset does not exist.
 bool android_read(const std::string& path, std::vector<std::uint8_t>& out);

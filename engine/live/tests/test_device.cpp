@@ -270,6 +270,20 @@ TEST_CASE("live device: it says it has what the game loaded, not what the disk h
     CHECK(std::string(content.body.begin(), content.body.end()) == walk(1));
 }
 
+TEST_CASE("live device: a message still on its way is not silence") {
+    Game g(false, 0.2, 0.05);
+    g.connect(g.pairing.token);
+    g.welcome();
+    // Half a second of pumps, each with some bytes and no whole message.
+    for (int i = 0; i < 25; ++i) {
+        g.peer().trickle(100);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        g.frames(1);
+    }
+    CHECK(g.link->linked());
+    CHECK(g.net->peer_count() == 1);
+}
+
 TEST_CASE("live device: a computer that stops talking is dropped and dialled again; a long stall is not silence") {
     Game g(false, 0.2, 0.05);
     g.connect(g.pairing.token);

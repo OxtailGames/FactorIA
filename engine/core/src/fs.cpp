@@ -49,7 +49,7 @@ namespace stdfs = std::filesystem;
 
 namespace fa::fs {
 
-std::atomic<const detail::Overlay*> detail::g_overlay{nullptr};
+std::atomic<detail::Overlay*> detail::g_overlay{nullptr};
 
 namespace {
 
@@ -656,7 +656,28 @@ stdfs::path os_path(const stdfs::path& p) {
 #endif
 }
 
+namespace {
+// The overlay's name of a file or folder on disk: project-relative, "" when there is no overlay or it is not below the
+// project.
+std::string overlay_name(const stdfs::path& onDisk) {
+    if (!detail::g_overlay.load(std::memory_order_acquire)) return {};
+    const std::string rel = path_to_utf8(onDisk.lexically_relative(project_root()));
+    if (rel.empty() || rel == "." || rel == ".." || rel.starts_with("../")) return {};
+    return rel;
+}
+
+std::uintmax_t remove_tree_on_disk(const stdfs::path& dir, std::error_code& ec);
+}  // namespace
+
 std::uintmax_t remove_tree(const stdfs::path& dir, std::error_code& ec) {
+    const std::uintmax_t removed = remove_tree_on_disk(dir, ec);
+    if (const std::string name = ec ? std::string() : overlay_name(dir); !name.empty())
+        if (detail::Overlay* o = detail::g_overlay.load(std::memory_order_acquire)) o->removed_below(name);
+    return removed;
+}
+
+namespace {
+std::uintmax_t remove_tree_on_disk(const stdfs::path& dir, std::error_code& ec) {
     if (dir.empty()) {  // never the working directory (an empty path made by a caller that did not check)
         ec = std::make_error_code(std::errc::invalid_argument);
         return 0;
@@ -710,6 +731,7 @@ std::uintmax_t remove_tree(const stdfs::path& dir, std::error_code& ec) {
     if (!ec) forget_deleted(dir);  // the emulation: what was open with delete shared went with it
     return removed;
 }
+}  // namespace
 
 bool file_in_use(const stdfs::path& file, bool* markLost) {
     if (markLost) *markLost = false;
@@ -880,6 +902,8 @@ bool remove_file(const stdfs::path& file, std::error_code& ec) {
         retry_pause(i);
         attempt();
     }
+    if (const std::string name = removed ? overlay_name(file) : std::string(); !name.empty())
+        if (detail::Overlay* o = detail::g_overlay.load(std::memory_order_acquire)) o->removed(name);
     return removed;
 }
 
@@ -1695,6 +1719,7 @@ Result<void> write_bytes(std::string_view path, const void* data, std::size_t si
     auto n = normalize_checked(path);
     if (!n) return n.error();
     stdfs::path full = resolve(path);
+    const std::string held = overlay_name(full);  // before a link is followed
     std::error_code ec;
     if (full.has_parent_path()) stdfs::create_directories(os_path(full.parent_path()), ec);
     if (ec) {
@@ -1741,6 +1766,8 @@ Result<void> write_bytes(std::string_view path, const void* data, std::size_t si
             "Cannot replace '" + to_generic(full) + "': " + ec.message(),
             "Is it a folder, read-only, or open in another program? The original file was left untouched.");
     }
+    if (!held.empty())
+        if (detail::Overlay* o = detail::g_overlay.load(std::memory_order_acquire)) o->wrote(held, data, size);
     return {};
 }
 
