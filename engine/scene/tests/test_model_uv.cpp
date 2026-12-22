@@ -835,14 +835,14 @@ TEST_CASE("hidden: cuts and keep are followed, and keep says when an edge had to
     const ModelUvResult whole = apply_ok(box, keep);
     check_guarantees(box, whole);
     CHECK(split_edges(whole.mesh, at_top) == 0);
-    CHECK_FALSE(warned(whole, "had to be cut"));
+    CHECK_FALSE(warned(whole, "were cut all the same"));
 
     const ModelMesh cylinder = model_cylinder({});
     ModelUvSettings all = with_method(ModelUvMethod::Hidden);
     all.keep.push_back(J(R"({"by":"all"})"));
     const ModelUvResult forced = apply_ok(cylinder, all);
     check_guarantees(cylinder, forced);
-    CHECK(warned(forced, "had to be cut"));
+    CHECK(warned(forced, "were cut all the same"));
 
     ModelUvSettings turned = with_method(ModelUvMethod::Hidden);
     turned.rotate = true;
@@ -902,6 +902,23 @@ TEST_CASE("hidden: a heavy mesh (tens of thousands of triangles) is cut and flat
     const ModelUvResult r = apply_ok(sphere, with_method(ModelUvMethod::Hidden));
     check_guarantees(sphere, r);
     CHECK(r.report.parts[0].method == "hidden");
+}
+
+TEST_CASE("hidden: a fixed texture too small for the surface lowers the density instead of cutting more pieces") {
+    ModelSphereParams sp;
+    sp.radius = 4.0f;
+    const ModelMesh sphere = model_sphere(sp);
+    ModelUvSettings s = with_method(ModelUvMethod::Hidden);
+    s.texelsPerUnit = 128.0f;
+    const ModelUvResult free = apply_ok(sphere, s);
+    s.textureSize = 256;
+    const ModelUvResult fixed = apply_ok(sphere, s);
+    check_guarantees(sphere, fixed);
+    CHECK(fixed.report.textureSize == 256);
+    CHECK(fixed.report.texelsPerUnitUsed < 64);
+    CAPTURE(free.report.charts);
+    CAPTURE(fixed.report.charts);
+    CHECK(fixed.report.charts <= free.report.charts + 2);
 }
 
 TEST_CASE("the fixed set of models: \"hidden\" shows less seam than \"unwrap\" without giving up stretch or texture") {

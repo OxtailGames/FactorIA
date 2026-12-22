@@ -403,7 +403,7 @@ public:
     // Forgets the cuts this piece made.
     void release() {
         for (std::uint32_t t : c_.tris)
-            for (std::uint32_t k = 0; k < 3; ++k) s_.flags[t * 3 + k] &= std::uint8_t(~kCut);
+            for (std::uint32_t k = 0; k < 3; ++k) s_.flags[t * 3 + k] &= std::uint8_t(0xFF ^ kCut);
     }
 
     // Cheapest paths from `sources`: every time a vertex `wanted` says yes to is reached, the path to it is cut and joins the
@@ -1163,15 +1163,18 @@ private:
 };
 
 // The connected pieces of `tris` across the sides that have a partner and are not cut, in order of their first triangle.
-std::vector<std::vector<std::uint32_t>> connected(const Surface& s, const std::vector<std::uint32_t>& tris) {
-    std::vector<std::uint32_t> parent(s.area.size());
-    for (std::uint32_t t : tris) parent[t] = t;
+// `parent` and `id` are room to work in, one per triangle of the mesh: made once, since a mesh may have thousands of parts.
+std::vector<std::vector<std::uint32_t>> connected(const Surface& s, const std::vector<std::uint32_t>& tris,
+                                                  std::vector<std::uint32_t>& parent, std::vector<std::uint32_t>& id) {
+    for (std::uint32_t t : tris) {
+        parent[t] = t;
+        id[t] = kNone;
+    }
     for (std::uint32_t t : tris)
         for (std::uint32_t k = 0; k < 3; ++k) {
             const std::uint32_t side = t * 3 + k, other = s.partner[side];
             if (other != kNone && !(s.flags[side] & kForced)) join(parent, t, other / 3);
         }
-    std::vector<std::uint32_t> id(s.area.size(), kNone);
     std::vector<std::vector<std::uint32_t>> out;
     for (std::uint32_t t : tris) {
         const std::uint32_t root = find_root(parent, t);
@@ -1331,12 +1334,13 @@ HiddenResult hidden_charts(Work& w, const HiddenRequest& request) {
     std::size_t work = 0;
     const std::size_t limit = kWorkPerTriangle * triangles + kWorkFloor;
     bool spent = false;
+    std::vector<std::uint32_t> parent(triangles), id(triangles);
     for (std::uint32_t p : parts) {
         std::vector<std::uint32_t> tris;
         for (std::uint32_t t : request.partTris[p])
             if (s.area[t] > 0) tris.push_back(t);
         if (!spent)
-            for (std::vector<std::uint32_t>& piece : connected(s, tris))
+            for (std::vector<std::uint32_t>& piece : connected(s, tris, parent, id))
                 if (!lay_out(w, layout, std::move(piece), request.longest[p], work, limit)) {
                     spent = true;
                     break;
@@ -1386,7 +1390,7 @@ HiddenResult hidden_charts(Work& w, const HiddenRequest& request) {
         }
         if (cut > 0)
             result.warnings.push_back(std::format(
-                "uv.keep: {} of the edges it names had to be cut all the same: a piece could not lie flat without it, "
+                "uv.keep: {} of the edges it names were cut all the same: a piece had to be split there to lie flat, "
                 "or the edge is where two parts meet (parts are always separate pieces).",
                 cut));
     }

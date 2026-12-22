@@ -200,7 +200,7 @@ pointer and writes nothing.
 | `rotate` | Atlas: the packer may turn pieces by 90 degrees to fill the texture. Default: true when every part is unwrapped, false when a part is projected, so a texture drawn on a projected part stays upright. Not used when a part is `hidden`: nothing is turned by the packer then (if it is set to true, a warning names those parts). |
 | `parts` | `{part name: {method, axis, texelsPerUnit}}`: override those three for one part. The part `""` is the nodes that name no part. A name that is not a part of the model is a warning with "did you mean". |
 | `cuts` | `hidden` only: a list of edge queries (see "Selections") that must be cut, e.g. `[{"by": "sharp", "angle": 60}]`. At most 64. |
-| `keep` | `hidden` only: a list of edge queries to leave whole. An edge is still cut where a piece cannot lie flat without it, and a warning says how many were. An edge chosen by both `cuts` and `keep` is an error. |
+| `keep` | `hidden` only: a list of edge queries to leave whole. The method avoids them, but where a piece has to be split to lie flat the split may still take some, and a warning says how many. An edge chosen by both `cuts` and `keep` is an error. |
 
 **Methods.** `unwrap` is xatlas (vendored, MIT): it cuts the surface into charts that flatten with little stretch and packs
 them. A part is unwrapped on its own, so a seam never crosses from one part to another.
@@ -219,7 +219,7 @@ metre at 128 texels per metre comes out as two pieces in a 512 texture, not as i
 
 `hidden` takes meshes of up to 250,000 triangles; a bigger one, or a part that takes too many tries to flatten, is unwrapped
 with `unwrap` instead and a warning says so. The command that runs it waits for it: in a release build on a laptop about half
-a second for 5,000 triangles, up to 2 s for 50,000 and 3 s for 200,000, several times that in a debug build. It does not
+a second for 5,000 triangles, up to 2 s for 50,000 and 3 s for 200,000 on clean surfaces; rough, folded ones take longer, and a debug build several times that. It does not
 change `unwrap`, which is still the default, or the lightmap UVs.
 
 The projections give a texture that reads upright and not mirrored when the surface is seen from outside:

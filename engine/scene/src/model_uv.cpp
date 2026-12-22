@@ -57,7 +57,9 @@ std::vector<double> longest_pieces(const uv::Work& w, const std::vector<float>& 
         texels += double(w.area(t)) * double(density[w.part[t]]) * double(density[w.part[t]]);
     int side = settings.textureSize > 0 ? settings.textureSize : kModelUvMinTextureSize;
     while (settings.textureSize == 0 && side < kModelUvMaxTextureSize && double(side) * side * 0.6 < texels) side *= 2;
-    const double room = std::max(1, side - 2 * settings.padding - 2);
+    double room = std::max(1, side - 2 * settings.padding - 2);
+    // a texture too small for the surface at this density: the packer lowers the density, so longer pieces fit in it
+    if (const double fits = 0.6 * double(side) * side; texels > fits) room *= std::sqrt(texels / fits);
     std::vector<double> longest;
     longest.reserve(density.size());
     for (float d : density) longest.push_back(room / double(d));
