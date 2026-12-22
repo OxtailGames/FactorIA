@@ -74,7 +74,7 @@ Result<Message> Channel::open(std::span<const std::uint8_t> frame) {
     if (length > kMaxJsonBytes || length > sealed - kHeader) return refused("a message with a wrong length");
     const char* text = reinterpret_cast<const char*>(frame.data()) + kHeader;
     Message m;
-    m.json = Json::parse(text, text + length, nullptr, false);
+    m.json = parse_json_lenient({text, length});
     if (!m.json.is_object()) return refused("a message that is not a JSON object");
     m.body.assign(frame.begin() + std::ptrdiff_t(kHeader + length), frame.begin() + std::ptrdiff_t(sealed));
     ++received_;
@@ -97,7 +97,7 @@ std::string Handshake::hello() const {
 Result<std::string> Handshake::receive(std::string_view text) {
     if (done_) return refused("a handshake message after the handshake");
     if (text.size() > kMaxHandshakeBytes) return refused("a handshake message that is too long");
-    const Json m = Json::parse(text.begin(), text.end(), nullptr, false);
+    const Json m = parse_json_lenient(text);
     if (!m.is_object()) return refused("a handshake message that is not a JSON object");
     const std::string type = string_field(m, "type");
     const std::string sent = string_field(m, "proof");

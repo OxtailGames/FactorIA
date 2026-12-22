@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/json.h"
 #include "fa/live/files.h"
 #include "fa/live/pairing.h"
 #include "fa/live/protocol.h"
@@ -154,6 +155,17 @@ TEST_CASE("live protocol: an altered, repeated, reordered or foreign message doe
     CHECK_FALSE(other.open(first).ok());
 
     CHECK_FALSE(other.open(std::vector<std::uint8_t>(kMaxMessageBytes + 1, 0)).ok());
+}
+
+TEST_CASE("live protocol: JSON nested past the engine's limit is not a message") {
+    Handshake device(Role::Device, token(7), nonce(1)), host(Role::Host, token(7), nonce(2));
+    std::string why;
+    REQUIRE_MESSAGE(shake(device, host, &why), why);
+    Channel up = device.channel(), down = host.channel();
+    Json deep = Json::object();
+    for (int i = 0; i < kMaxJsonDepth + 10; ++i) deep = Json::object({{"a", std::move(deep)}});
+    const auto frame = down.seal(deep);
+    CHECK_FALSE(up.open(frame).ok());
 }
 
 TEST_CASE("live files: what travels, and paths that never do") {

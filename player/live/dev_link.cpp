@@ -5,6 +5,7 @@
 #include <memory>
 #include <thread>
 
+#include "fa/core/fs.h"
 #include "fa/live/device.h"
 #include "fa/live/pairing.h"
 #include "fa/platform/app.h"
@@ -23,7 +24,8 @@ constexpr const char* kPlatformName =
     "linux";
 #endif
 
-std::shared_ptr<fa::live::DeviceLink> make_link(const Options& options) {
+// Before Engine::init: what the game loads from here on is what the link holds (DeviceLink::hold_files).
+std::shared_ptr<fa::live::DeviceLink> make_link(const Options& options, const std::string& projectDir) {
     if (!options.refused.empty()) {
         std::fprintf(stderr, "warning: no live link: %s\n", options.refused.c_str());
         return nullptr;
@@ -32,7 +34,10 @@ std::shared_ptr<fa::live::DeviceLink> make_link(const Options& options) {
     device.pairing = [file = options.pairingFile] { return fa::live::read_pairing_file(file); };
     device.name = options.headless ? "desktop player (headless)" : "desktop player";
     device.platform = kPlatformName;
-    return std::make_shared<fa::live::DeviceLink>(std::move(device));
+    auto link = std::make_shared<fa::live::DeviceLink>(std::move(device));
+    fa::fs::set_project_root(fa::fs::path_from_utf8(projectDir));  // as Engine::init reads it
+    link->hold_files();
+    return link;
 }
 
 // No window: the frames are paced by the clock, so the game plays at its own speed while it is edited.
@@ -44,7 +49,7 @@ int run_without_window(fa::EngineConfig cfg, const Options& options) {
     cfg.memoryStorage = true;
     cfg.platformBackend = "fake";
     cfg.maxFrames = 0;
-    std::shared_ptr<fa::live::DeviceLink> link = make_link(options);
+    std::shared_ptr<fa::live::DeviceLink> link = make_link(options, cfg.projectDir);
     fa::Engine engine;
     std::string error;
     if (!engine.init(cfg, nullptr, &error)) {
@@ -71,7 +76,7 @@ int run_without_window(fa::EngineConfig cfg, const Options& options) {
 
 int run(const fa::EngineConfig& cfg, bool fullscreen, const Options& options) {
     if (options.headless) return run_without_window(cfg, options);
-    std::shared_ptr<fa::live::DeviceLink> link = make_link(options);
+    std::shared_ptr<fa::live::DeviceLink> link = make_link(options, cfg.projectDir);
     // make_app_desc owns its Engine; an extension is how a program reaches the one that Engine::init is building.
     auto engine = std::make_shared<fa::Engine*>(nullptr);
     if (link) fa::register_command_extension("live", [engine](fa::Engine& e) { *engine = &e; });

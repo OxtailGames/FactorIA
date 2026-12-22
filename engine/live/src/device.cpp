@@ -73,6 +73,37 @@ struct DeviceLink::Impl {
     Clock::time_point windowStart{};
     std::size_t received = 0, logged = 0;
     std::size_t errorsSeen = 0;
+    std::uint64_t errorsEpoch = 0;  // ScriptSystem::errors_epoch() that errorsSeen counts in
+    Clock::time_point pumped{};
+    double silent = 0;  // seconds of pumps without a message from the computer
+
+    // hold_files(): the game reads the overlay's copy, but for `unheld`.
+    bool held = false;
+    std::vector<std::string> unheld;
+    std::uint64_t heldBytes = 0;
+
+    void hold_files() {
+        std::size_t count = 0;
+        for (const std::string& path : fs::list("", true)) {
+            if (!is_sent(file_kind(path))) continue;
+            const std::int64_t size = fs::file_size(path);
+            if (size < 0 || size > std::int64_t(kMaxFileBytes)) continue;  // the link never carries it
+            if (count == kMaxFiles || heldBytes + std::uint64_t(size) > kMaxTotalBytes) {
+                unheld.push_back(path);
+                continue;
+            }
+            auto read = fs::read_bytes(path);
+            if (!read) continue;
+            const std::uint64_t n = read->size();
+            if (!fs::overlay_put(path, std::move(read.value()))) continue;
+            ++count;
+            heldBytes += n;
+        }
+        if (!unheld.empty())
+            FA_WARN("live", "{} project files are past what the link keeps and are read from the game's folder",
+                    unheld.size());
+        held = true;
+    }
 
     void problem(const std::string& what) {
         if (what == lastProblem) return;
@@ -130,12 +161,20 @@ struct DeviceLink::Impl {
         return r.ok();
     }
 
-    // Every file the link may carry, as the game sees it now, with the hash of its content.
+    // Every file the link may carry, as the game reads it, with the hash of its content. After hold_files() that is what
+    // the overlay holds: a file that appeared on disk since is left out, so the computer sends it.
     void send_have(Engine& engine) {
         Json files = Json::object();
         std::size_t count = 0;
-        std::vector<std::uint8_t> bytes;
-        for (const std::string& path : fs::list("", true)) {
+        std::vector<std::string> paths;
+        if (held) {
+            for (const fs::OverlayFile& f : fs::overlay_files())
+                if (!f.deleted) paths.push_back(f.path);
+            paths.insert(paths.end(), unheld.begin(), unheld.end());
+        } else {
+            paths = fs::list("", true);
+        }
+        for (const std::string& path : paths) {
             if (!is_sent(file_kind(path))) continue;
             const std::int64_t size = fs::file_size(path);
             if (size < 0 || size > std::int64_t(kMaxFileBytes) || ++count > kMaxFiles) continue;
@@ -154,6 +193,7 @@ struct DeviceLink::Impl {
         if (state == State::AwaitWelcome) {
             if (type != "welcome") return drop("the computer did not say welcome");
             state = State::Linked;
+            silent = 0;
             retry = kFirstRetry;
             lastProblem.clear();
             // From here the computer says what changed; the engine's own watcher would reload the same files again
@@ -165,6 +205,7 @@ struct DeviceLink::Impl {
         if (type == "want") return on_want(m.json);
         if (type == "file" || type == "delete") return on_file(m, type == "delete");
         if (type == "apply") return apply(engine, m.json);
+        // "ping" (and any type a newer computer adds) is nothing to do: that it arrived is what counts.
     }
 
     void on_want(const Json& m) {
@@ -191,7 +232,8 @@ struct DeviceLink::Impl {
             stagedBytes += m.body.size();
             staged[path] = m.body;
         }
-        if (staged.size() > kMaxFiles || fs::overlay_bytes() + stagedBytes > kMaxTotalBytes)
+        // What hold_files() copied is not what the computer sent.
+        if (staged.size() > kMaxFiles || fs::overlay_bytes() + stagedBytes > kMaxTotalBytes + heldBytes)
             return drop("the computer sent more than the device keeps");
         send(Json::object({{"type", "ack"}, {"path", path}}));
     }
@@ -294,6 +336,7 @@ struct DeviceLink::Impl {
                     const auto* data = reinterpret_cast<const std::uint8_t*>(event.data.data());
                     Result<Message> m = channel.open({data, event.data.size()});
                     if (!m) return drop(m.error().message);
+                    silent = 0;
                     on_message(engine, m.value());
                     break;
                 }
@@ -306,7 +349,10 @@ struct DeviceLink::Impl {
 
     void send_reports(Engine& engine) {
         const std::vector<ScriptError>& errors = engine.scripts().errors();
-        if (errors.size() < errorsSeen) errorsSeen = 0;  // cleared by a scene load
+        if (const std::uint64_t epoch = engine.scripts().errors_epoch(); epoch != errorsEpoch) {
+            errorsEpoch = epoch;  // cleared by a scene load
+            errorsSeen = 0;
+        }
         while (errorsSeen < errors.size() && state == State::Linked) {
             const ScriptError& e = errors[errorsSeen++];
             send(Json::object({{"type", "scriptError"},
@@ -335,6 +381,9 @@ struct DeviceLink::Impl {
     }
 
     void pump(Engine& engine) {
+        const Clock::time_point now = Clock::now();
+        const double step = std::min(std::chrono::duration<double>(now - pumped).count(), options.silenceStepSeconds);
+        pumped = now;
         if (since(windowStart) >= kRateWindowSeconds) {
             windowStart = Clock::now();
             received = logged = 0;
@@ -346,6 +395,7 @@ struct DeviceLink::Impl {
         read(engine);
         if (state != State::Idle && state != State::Linked && since(dialled) > kHandshakeSeconds)
             drop("the computer did not answer in time");
+        if (state == State::Linked && (silent += step) > options.silenceSeconds) drop("the computer stopped answering");
         if (state == State::Linked) send_reports(engine);
     }
 };
@@ -365,6 +415,8 @@ DeviceLink::DeviceLink(DeviceOptions options) : impl_(std::make_unique<Impl>()) 
 }
 
 DeviceLink::~DeviceLink() { remove_log_sink(impl_->sink); }
+
+void DeviceLink::hold_files() { impl_->hold_files(); }
 
 void DeviceLink::pump(Engine& engine) { impl_->pump(engine); }
 

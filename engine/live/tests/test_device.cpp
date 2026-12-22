@@ -52,7 +52,9 @@ struct Game {
     Channel channel;
     std::size_t read = 0;  // messages of the device taken
 
-    Game() {
+    // `hold`: as the development player, which copies the project's files before the game loads them. `silence` and
+    // `step` are DeviceOptions::silenceSeconds and silenceStepSeconds.
+    explicit Game(bool hold = false, double silence = 60.0, double step = 1.0) {
         dir = fs::make_temp_dir("fa_live_device").value();
         put("factoria.json", kProject);
         put("scenes/main.scene.json", kScene);
@@ -60,8 +62,7 @@ struct Game {
         EngineConfig c;
         c.projectDir = fs::path_to_utf8(dir);
         c.headless = true;
-        std::string error;
-        REQUIRE_MESSAGE(engine.init(c, nullptr, &error), error);
+        c.hotReload = false;
         pairing.project = "Live";
         pairing.urls = {"ws://127.0.0.1:1/live"};
         pairing.token.fill(5);
@@ -70,7 +71,15 @@ struct Game {
         options.name = "test device";
         options.platform = "test";
         options.client = net;
+        options.silenceSeconds = silence;
+        options.silenceStepSeconds = step;
         link = std::make_unique<DeviceLink>(std::move(options));
+        if (hold) {
+            fs::set_project_root(fs::path_from_utf8(c.projectDir));
+            link->hold_files();
+        }
+        std::string error;
+        REQUIRE_MESSAGE(engine.init(c, nullptr, &error), error);
     }
     ~Game() {
         link.reset();
@@ -179,6 +188,12 @@ TEST_CASE("live device: a script and a scene patch reach the running game, which
     CHECK(error.json["line"] == 4);  // where the parser gives up: the brace after the unclosed list
     CHECK(g.link->linked());
 
+    // A scene load forgets the errors; the one the new load raises is reported too, though there are no more than before.
+    g.send(Json::parse(R"({"type": "apply", "seq": 10,
+        "scenes": [{"path": "scenes/main.scene.json", "mode": "reload"}]})"));
+    g.frames(3);
+    CHECK(g.next("scriptError").json["file"] == "scripts/walk.js");
+
     // A full reload puts the scene back as its file says.
     g.send(Json::object({{"type", "file"}, {"path", "scripts/walk.js"}}), walk(1));
     g.send(Json::parse(R"({"type": "apply", "seq": 9,
@@ -233,4 +248,49 @@ TEST_CASE("live device: nothing is taken from a computer that has not proved its
         CHECK(g.peer().closed);
         CHECK(lines(g) == 0);
     }
+}
+
+TEST_CASE("live device: it says it has what the game loaded, not what the disk holds when the computer links") {
+    Game g(true);
+    // The computer's folder is the game's own, and it changed after the game started, before the script was first run.
+    g.put("scripts/walk.js", walk(5));
+    g.put("scripts/late.js", "export default 1;\n");
+    g.frames(10);
+    CHECK(g.walker_x() < 15);  // the version the game started with
+
+    g.connect(g.pairing.token);
+    g.welcome();
+    const Message have = g.next("have");
+    CHECK(have.json["files"]["scripts/walk.js"] == sha256_hex(walk(1)));
+    CHECK(have.json["files"]["scenes/main.scene.json"] == sha256_hex(std::string(kScene)));
+    CHECK_FALSE(have.json["files"].contains("scripts/late.js"));  // not the game's yet: the computer sends it
+    g.send(Json::object({{"type", "want"}, {"path", "scripts/walk.js"}}));
+    g.frames(1);
+    const Message content = g.next("content");
+    CHECK(std::string(content.body.begin(), content.body.end()) == walk(1));
+}
+
+TEST_CASE("live device: a computer that stops talking is dropped and dialled again; a long stall is not silence") {
+    Game g(false, 0.2, 0.05);
+    g.connect(g.pairing.token);
+    g.welcome();
+    // Half a second between two pumps (a load, a debugger stop) counts as one step.
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    g.frames(1);
+    CHECK(g.link->linked());
+    for (int i = 0; i < 20; ++i) {
+        g.send(Json::object({{"type", "ping"}}));
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        g.frames(1);
+    }
+    CHECK(g.link->linked());
+
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (g.net->peer_count() < 2 && std::chrono::steady_clock::now() < until) {
+        g.frames(1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    CHECK(g.net->peer(0)->closed);
+    CHECK(g.net->peer_count() == 2);
+    CHECK_FALSE(g.link->linked());
 }

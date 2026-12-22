@@ -1832,7 +1832,9 @@ TestReport ScriptSystem::run_tests(const std::vector<std::string>& files, std::s
     return impl_->run_tests(files, nameFilter);
 }
 const std::vector<ScriptError>& ScriptSystem::errors() const { return impl_->errors; }
+std::uint64_t ScriptSystem::errors_epoch() const { return impl_->errorsEpoch; }
 void ScriptSystem::clear_errors() {
+    ++impl_->errorsEpoch;
     impl_->errors.clear();
     impl_->loggedKeys.clear();
 }

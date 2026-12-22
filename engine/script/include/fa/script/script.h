@@ -636,6 +636,8 @@ public:
     TestReport run_tests(const std::vector<std::string>& files, std::string_view nameFilter = {});
     const std::vector<ScriptError>& errors() const;
     void clear_errors();
+    // How many times clear_errors() ran: whoever keeps its place in errors() starts over when this changes.
+    std::uint64_t errors_epoch() const;
     // Scene-load refresh: marks every loaded module whose file changed on disk (all of them with `force`), and the modules
     // importing them, for re-import on next use; reloads tools if affected; clears script errors. Behaviours are NOT
     // touched (the caller recreates them, e.g. on_scene_loaded). Returns the stale files.

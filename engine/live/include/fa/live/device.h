@@ -23,6 +23,11 @@ struct DeviceOptions {
     std::string platform;  // "macos", "android"...
     // The connections are opened with this; empty = the platform's client (tests pass a memory one).
     std::shared_ptr<WebSocketClient> client;
+    // The link is cut, and dialled again, when the computer says nothing for this long (it sends a "ping" every 10 s).
+    // The time is counted between pumps and one pump counts at most `silenceStepSeconds`, so a long load or a debugger
+    // stop does not cut a healthy link (tests make both shorter).
+    double silenceSeconds = 60.0;
+    double silenceStepSeconds = 1.0;
 };
 
 class DeviceLink {
@@ -31,6 +36,13 @@ public:
     ~DeviceLink();
     DeviceLink(const DeviceLink&) = delete;
     DeviceLink& operator=(const DeviceLink&) = delete;
+
+    // Copies every file of the project that the link may carry into the memory overlay (fa/core/fs_overlay.h). Call it
+    // once, with fs's project root set, BEFORE Engine::init: the game then loads that copy whatever happens on disk, so
+    // what the device tells the computer it has is what the game loaded, even when the two share the folder. Costs one
+    // read of those files and their size in memory (assets are not among them); past the link's limits (10000 files,
+    // 256 MB) the rest is read from below as before.
+    void hold_files();
 
     // Once per frame, on the game thread, outside Engine::frame: connects (again, with a growing wait), reads, applies,
     // and sends the log and the script errors.
