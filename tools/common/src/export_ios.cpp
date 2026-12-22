@@ -468,7 +468,10 @@ Result<void> export_ios(const ExportOptions& o, const Project& p, const MobileSe
          (hasStoreKit ? std::string("# Running the project from Xcode sells the products of ") + kStoreKitFileName +
                             " (no App Store Connect needed).\n"
                             "\"$CMAKE\" -DPROJECT=\"$HERE/build/FactorIA.xcodeproj\" -DSTOREKIT=\"$HERE/" +
-                            kStoreKitFileName + "\" -DSCHEME=" + appTarget + " -P \"$HERE/storekit_scheme.cmake\"\n"
+                            kStoreKitFileName + "\"" +
+                            // The script's own default is factoria_player: a normal export says nothing.
+                            (appTarget == "factoria_player" ? "" : " -DSCHEME=" + appTarget) +
+                            " -P \"$HERE/storekit_scheme.cmake\"\n"
                       : "");
     std::string build = R"SH(if [ "$BUILD" = 0 ]; then
   echo "Open $HERE/build/FactorIA.xcodeproj, pick the '@TARGET@' scheme, set Signing & Capabilities > Team, press Run."
