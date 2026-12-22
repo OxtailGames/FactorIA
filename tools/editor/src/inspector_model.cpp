@@ -9,6 +9,7 @@
 #include "fa/core/palette.h"
 #include "fa/core/strings.h"
 #include "fa/runtime/project.h"
+#include "fa/tooling/material_presets.h"
 
 namespace fa::editor {
 
@@ -95,6 +96,38 @@ Json field_edit_args(const std::string& entityId, const std::string& component, 
     Json a = Json::object({{"id", entityId}, {"component", component}, {"fields", Json::object({{field, value}})}});
     if (merge) a["merge"] = true;
     return a;
+}
+
+namespace {
+double round3(double v) { return std::floor(v * 1000.0 + 0.5) / 1000.0; }
+}  // namespace
+
+Json physical_preset_args(const std::string& entityId, const std::string& component, const std::string& preset,
+                          const Json& current) {
+    double alpha = 1.0;
+    if (current.is_object()) {
+        auto c = current.find("color");
+        if (c != current.end() && c->is_array() && c->size() > 3 && (*c)[3].is_number()) alpha = (*c)[3].get<double>();
+    }
+    auto color = [&](Vec3 v) { return Json::array({round3(v.x), round3(v.y), round3(v.z), round3(alpha)}); };
+    Json fields;
+    if (component == "MeshRenderer") {
+        auto p = find_material_preset(preset);
+        if (!p.ok()) return nullptr;
+        const MaterialPreset& m = **p;
+        fields = Json::object({{"color", color(preset_base_color(m))},
+                               {"metallic", int(m.metallic)},
+                               {"roughness", round3(preset_roughness(m))},
+                               {"ior", round3(m.ior.value_or(1.5f))},
+                               {"transmission", round3(m.transmission)}});
+    } else if (component == "Light") {
+        auto p = find_light_preset(preset);
+        if (!p.ok()) return nullptr;
+        fields = Json::object({{"color", color(light_preset_color(**p))}, {"intensity", round3((*p)->intensity)}});
+    } else {
+        return nullptr;
+    }
+    return Json::object({{"id", entityId}, {"component", component}, {"fields", std::move(fields)}});
 }
 
 SharedComponents shared_components(const std::vector<std::vector<std::string>>& perEntity) {

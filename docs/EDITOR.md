@@ -301,6 +301,11 @@ of a material are not editable here yet (use the Console or the AI). **Render co
 (the answer of `render.material_cost`, asked about twice a second, never computed by the editor): a summary line ("transmission (+6 passes); 6 extra passes
 in all") and the active features, each with its note as a tooltip. [Transmission and the cost view](rendering/RENDERING_TRANSMISSION.md).
 
+**Physical value...** (in the MeshRenderer and Light sections) lists the presets of `material.presets` by family. Picking
+one writes `color` (keeping its alpha), `metallic`, `roughness`, `ior` and `transmission`, or a light's `color` and
+`intensity`, to every selected entity as one Undo step. A model file (`.glb`, `.gltf`, `.model.json`) keeps its own metallic and roughness:
+the color only tints it. [Physical values](SHADERS.md#physical-values).
+
 **Prefab instances.** An entity a prefab file made (a scene entry with `prefab`, `scene.spawn {prefab}`, a prefab dropped on the
 viewport) shows its prefab under its name: the path, and `Part of prefab <path> (<root id>)` for something below the root. The
 Inspector asks `prefab.overrides` for it and marks what differs from the file: the label of an overridden field is blue (hover

@@ -1,0 +1,234 @@
+// material.presets and material.check: the table passes its own check, and each warning comes from a value no surface has.
+#include <doctest.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <set>
+
+#include "fa/scene/world.h"
+#include "fa/tooling/material_presets.h"
+#include "fa/tooling/tooling.h"
+#include "test_helpers.h"
+
+using namespace fa;
+namespace stdfs = std::filesystem;
+
+namespace {
+
+struct Project {
+    testing::TempDir tmp;
+    stdfs::path dir = tmp.path;
+    CommandRegistry registry;
+    Json entity = Json::object();  // the components the stand-in scene.get_entity answers with
+    Project() {
+        register_tooling_commands(registry, dir.string());
+        CommandInfo info;
+        info.name = "scene.get_entity";
+        info.category = "scene";
+        info.summary = "stand-in";
+        info.description = "stand-in";
+        info.readOnly = true;
+        info.inputSchema = Json::parse(R"({"type":"object","properties":{"id":{"type":"string"}}})");
+        registry.add(info, [this](const Json&) { return Json::object({{"components", entity}}); });
+    }
+    void write(const std::string& rel, const std::string& text) {
+        stdfs::create_directories((dir / rel).parent_path());
+        std::ofstream(dir / rel, std::ios::binary) << text;
+    }
+    Json call(const std::string& args, const char* command = "material.check") {
+        CommandResult r = registry.call(command, Json::parse(args));
+        INFO(r.error.dump());
+        REQUIRE(r.ok);
+        return r.result;
+    }
+};
+
+std::multiset<std::string> codes(const Json& result) {
+    std::multiset<std::string> out;
+    for (const Json& w : result["warnings"]) out.insert(w["code"].get<std::string>());
+    return out;
+}
+
+std::string mesh_entity(const std::string& id, const std::string& fields) {
+    return R"({"id":")" + id + R"(","components":{"MeshRenderer":{"mesh":"cube",)" + fields + "}}}";
+}
+
+}  // namespace
+
+TEST_CASE("material presets: at least 40 surfaces, each passing its own check, and lights from a temperature") {
+    CHECK(material_presets().size() >= 40);
+    std::set<std::string> names;
+    Project p;
+    for (const MaterialPreset& m : material_presets()) {
+        CAPTURE(m.name);
+        CHECK(names.insert(m.name).second);
+        CHECK(m.baseColorMin.x <= m.baseColorMax.x);
+        CHECK(m.baseColorMin.y <= m.baseColorMax.y);
+        CHECK(m.baseColorMin.z <= m.baseColorMax.z);
+        CHECK(m.roughnessMin <= m.roughnessMax);
+        CHECK(m.ior.has_value() == (m.metallic == 0.0f));
+        for (const Vec3 c : {m.baseColorMin, preset_base_color(m), m.baseColorMax}) {
+            p.entity = Json::object(
+                {{"MeshRenderer", Json::object({{"mesh", "cube"},
+                                                {"color", Json::array({c.x, c.y, c.z, 1})},
+                                                {"metallic", m.metallic},
+                                                {"roughness", preset_roughness(m)},
+                                                {"ior", m.ior.value_or(1.5f)},
+                                                {"transmission", m.transmission}})}});
+            CHECK(p.call(R"({"entity":"a"})")["count"] == 0);
+        }
+    }
+    CHECK(find_material_preset("gold").ok());
+    auto unknown = find_material_preset("golt");
+    REQUIRE_FALSE(unknown.ok());
+    CHECK(unknown.error().hint.find("gold") != std::string::npos);
+    // The black body: warm is red, daylight nearly white, a clear sky blue.
+    const Vec3 candle = temperature_color(1850), day = temperature_color(6500), sky = temperature_color(12000);
+    CHECK(candle.x == doctest::Approx(1.0f));
+    CHECK(candle.z < 0.3f);
+    CHECK(day.x > 0.95f);
+    CHECK(day.y > 0.95f);
+    CHECK(day.z > 0.95f);
+    CHECK(sky.z == doctest::Approx(1.0f));
+    CHECK(sky.x < 0.85f);
+    // Out of the locus' range is clamped, not extrapolated.
+    CHECK(temperature_color(100).z == temperature_color(1667).z);
+    CHECK(preset_linear_to_srgb(preset_srgb_to_linear(0.5f)) == doctest::Approx(0.5f));
+}
+
+TEST_CASE("material.presets: by kind and by words, an unknown kind says what there is") {
+    Project p;
+    const Json metals = p.call(R"({"kind":"metal"})", "material.presets");
+    CHECK(metals["materials"].size() >= 12);
+    CHECK(metals["lights"].empty());
+    for (const Json& m : metals["materials"]) CHECK_FALSE(m.contains("ior"));
+    const Json lights = p.call(R"({"kind":"light"})", "material.presets");
+    CHECK(lights["materials"].empty());
+    CHECK(lights["lights"].size() == light_presets().size());
+    const Json found = p.call(R"({"query":"clean WATER"})", "material.presets");
+    REQUIRE(found["materials"].size() == 1);
+    CHECK(found["materials"][0]["name"] == "water");
+    CommandResult bad = p.registry.call("material.presets", Json::parse(R"({"kind":"metl"})"));
+    REQUIRE_FALSE(bad.ok);
+    CHECK(bad.error.dump().find("metal") != std::string::npos);
+}
+
+TEST_CASE("material.check: an entity's values, one warning per implausible one, and `ignore`") {
+    Project p;
+    p.entity = Json::parse(
+        R"({"MeshRenderer":{"mesh":"cube","color":[0.02,0.02,0.02,1],"metallic":0.5,"roughness":0.5,"ior":3.0,)"
+        R"("specularColor":[1,1,1,1]}})");
+    Json r = p.call(R"({"entity":"a"})");
+    // Half a metal is judged neither as a metal nor as a non-metal for its colour.
+    CHECK(codes(r) == std::multiset<std::string>{"partial_metalness", "ior_out_of_range"});
+    CHECK(r["note"].get<std::string>().find("ignore") != std::string::npos);
+    for (const Json& w : r["warnings"]) {
+        CHECK(w["entity"] == "a");
+        CHECK(w.contains("value"));
+        CHECK(w.contains("range"));
+        CHECK_FALSE(w["why"].get<std::string>().empty());
+        CHECK(find_material_preset(w["preset"].get<std::string>()).ok());
+    }
+    r = p.call(R"({"entity":"a","ignore":["partial_metalness"]})");
+    CHECK(codes(r) == std::multiset<std::string>{"ior_out_of_range"});
+    CHECK(r["ignored"] == 1);
+
+    auto of = [&](const std::string& fields) {
+        p.entity = Json::parse(R"({"MeshRenderer":{"mesh":"cube",)" + fields + "}}");
+        return codes(p.call(R"({"entity":"a"})"));
+    };
+    CHECK(of(R"("color":[0.02,0.02,0.02,1])") == std::multiset<std::string>{"too_dark"});
+    CHECK(of(R"("color":[0.99,0.99,0.99,1])") == std::multiset<std::string>{"too_bright"});
+    CHECK(of(R"("color":[1,1,1,1])").empty());  // the untouched default
+    CHECK(of(R"("color":[0.02,0.02,0.02,1],"texture":"textures/a.png")").empty());
+    CHECK(of(R"("color":[0.02,0.02,0.02,1],"emissive":[1,0,0,1])").empty());
+    CHECK(of(R"("color":[0.02,0.02,0.02,1],"unlit":true)").empty());
+    CHECK(of(R"("color":[0.2,0.2,0.2,1],"metallic":1)") == std::multiset<std::string>{"metal_too_dark"});
+    CHECK(of(R"("color":[0.5,0.5,0.5,1],"specularColor":[1,0.2,0.2,1])") ==
+          std::multiset<std::string>{"coloured_reflectance"});
+    CHECK(of(R"("color":[0.9,0.9,0.9,1],"metallic":1,"ior":2.0)") == std::multiset<std::string>{"ior_on_metal"});
+
+    p.entity = Json::parse(R"({"Light":{"intensity":1}})");
+    r = p.call(R"({"entity":"a"})");
+    CHECK(r["count"] == 0);
+    CHECK(r["skipped"].size() == 1);
+}
+
+TEST_CASE("material.check: a custom material's params, a model document, a glTF file") {
+    Project p;
+    p.write("shaders/a.surface.glsl", "void surface(inout Surface s) {}\n");
+    p.write("materials/a.material.json",
+            R"({"format":"factoria.material/1","shader":"shaders/a.surface.glsl","params":{)"
+            R"("color":{"type":"color","default":[0.02,0.02,0.02,1],"doc":"c"},)"
+            R"("metallic":{"type":"float","default":0.4,"doc":"m"},)"
+            R"("roughness":{"type":"float","default":1.5,"doc":"r"}}})");
+    Json r = p.call(R"({"material":"materials/a.material.json"})");
+    CHECK(codes(r) == std::multiset<std::string>{"partial_metalness", "value_out_of_range"});
+    CHECK(r["warnings"][0]["field"].get<std::string>().starts_with("/params/"));
+    // An entity's overrides are what is checked there.
+    p.entity = Json::parse(
+        R"({"MeshRenderer":{"material":"materials/a.material.json","materialParams":{"metallic":0,"roughness":0.5}}})");
+    r = p.call(R"({"entity":"a"})");
+    CHECK(codes(r) == std::multiset<std::string>{"too_dark"});
+    CHECK(r["warnings"][0]["field"] == "MeshRenderer.materialParams.color");
+
+    p.write("assets/a.model.json",
+            R"({"format":"factoria.model/1","materials":{"tar":{"color":[0.005,0.005,0.005,1]},)"
+            R"("half":{"color":[0.3,0.3,0.3,1],"metallic":0.5}},"nodes":[{"op":"box","material":"tar"}]})");
+    r = p.call(R"({"material":"assets/a.model.json"})");
+    CHECK(codes(r) == std::multiset<std::string>{"partial_metalness", "too_dark"});
+    CHECK(r["warnings"][0].contains("name"));
+
+    const std::string gltf =
+        R"({"asset":{"version":"2.0"},"materials":[)"
+        R"({"name":"snowier","pbrMetallicRoughness":{"baseColorFactor":[0.97,0.97,0.97,1],"metallicFactor":0}},)"
+        R"({"name":"mapped","pbrMetallicRoughness":{"metallicFactor":0.5,"metallicRoughnessTexture":{"index":0}}},)"
+        R"({"name":"plain"}]})";
+    p.write("assets/a.gltf", gltf);
+    r = p.call(R"({"material":"assets/a.gltf"})");
+    CHECK(codes(r) == std::multiset<std::string>{"too_bright"});
+    // The same as a .glb: only the JSON chunk is read.
+    std::string json = gltf;
+    while (json.size() % 4) json += ' ';
+    auto u32 = [](std::size_t v) {
+        std::string s;
+        for (int i = 0; i < 4; ++i) s += char((v >> (8 * i)) & 0xff);
+        return s;
+    };
+    p.write("assets/a.glb", "glTF" + u32(2) + u32(20 + json.size()) + u32(json.size()) + "JSON" + json);
+    CHECK(codes(p.call(R"({"material":"assets/a.glb"})")) == std::multiset<std::string>{"too_bright"});
+    // A damaged file is reported as skipped, not read past its end.
+    p.write("assets/cut.glb", "glTF" + u32(2) + u32(4000) + u32(3000) + "JSON{");
+    r = p.call(R"({"material":"assets/cut.glb"})");
+    CHECK(r["count"] == 0);
+    CHECK(r["skipped"].size() == 1);
+}
+
+TEST_CASE("material.check: a whole scene, each model file once") {
+    Project p;
+    p.write("assets/a.gltf",
+            R"({"asset":{"version":"2.0"},"materials":[{"pbrMetallicRoughness":{"metallicFactor":0.5}}]})");
+    p.write("scenes/main.scene.json",
+            R"({"format":"factoria.scene/1","name":"main","entities":[)" + mesh_entity("dark", R"("color":[0,0,0,1])") +
+                "," + mesh_entity("fine", R"("color":[0.5,0.5,0.5,1])") +
+                R"(,{"id":"m1","components":{"MeshRenderer":{"mesh":"assets/a.gltf"}}})"
+                R"(,{"id":"m2","components":{"MeshRenderer":{"mesh":"assets/a.gltf"}}}]})");
+    const Json r = p.call(R"({"scene":"scenes/main.scene.json"})");
+    CHECK(r["meshRenderers"] == 4);
+    CHECK(codes(r) == std::multiset<std::string>{"partial_metalness", "too_dark"});
+    CHECK(r["count"] == 2);
+}
+
+TEST_CASE("material.check: arguments that cannot be meant") {
+    Project p;
+    for (const char* args :
+         {"{}", R"({"entity":"a","scene":"scenes/x.scene.json"})", R"({"scene":"scenes/none.scene.json"})",
+          R"({"material":"materials/none.material.json"})", R"({"entity":"a","ignore":["too_brigt"]})",
+          R"({"material":"../outside.material.json"})"}) {
+        CAPTURE(args);
+        CHECK_FALSE(p.registry.call("material.check", Json::parse(args)).ok);
+    }
+    CommandResult r = p.registry.call("material.check", Json::parse(R"({"entity":"a","ignore":["too_brigt"]})"));
+    CHECK(r.error.dump().find("too_bright") != std::string::npos);
+}

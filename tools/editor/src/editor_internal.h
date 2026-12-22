@@ -2188,6 +2188,10 @@ public:
     Json renderCost_;
     double renderCostAt_ = -1e9;
     void draw_render_cost(const std::string& id);
+    // The "Physical value..." combo under a MeshRenderer or a Light: writes the preset to every entity of `ids` (`current` is
+    // each one's component JSON) as one undo step.
+    void draw_physical_picker(const std::string& component, const std::vector<std::string>& ids,
+                              const std::vector<Json>& current);
     std::map<std::string, std::pair<double, std::vector<std::string>>>
         assetFiles_;  // asset type -> files, refreshed every 2 s
 
