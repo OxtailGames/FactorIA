@@ -1,6 +1,7 @@
 // GeometryCache end to end: the picture is that of the same mesh as a .glb (between frames, with changing topology, under a
 // mirrored or sheared transform, with shadows), its motion vectors, the memory the decoded frames take, a file that stops
-// being readable while it plays, and the engine around it (clock, events, state hash, saves, inspect, validate). The
+// being readable or is replaced while it plays, what a window that does not wait shows, and the engine around it (clock,
+// events, state hash, saves, screenshots, inspect, validate). The
 // caches are written with GeoCacheWriter, which is why these live here and not in the render tests.
 #include <doctest.h>
 
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -64,7 +66,7 @@ GeoCacheMesh sheet(int n, float phase, Vec3 offset = {}, float half = 0.6f) {
 
 // One track "sheet" with the slot "cloth": frame k of `frames` at k * `step` seconds.
 void write_cache(const std::string& path, const std::vector<GeoCacheMesh>& frames, double step,
-                 std::vector<Mat4> transforms = {Mat4::identity()}) {
+                 std::vector<Mat4> transforms = {Mat4::identity()}, std::vector<bool> visible = {true}) {
     std::stringstream out(std::ios::in | std::ios::out | std::ios::binary);
     GeoCacheWriter writer(out);
     std::vector<double> times;
@@ -73,7 +75,7 @@ void write_cache(const std::string& path, const std::vector<GeoCacheMesh>& frame
     track.name = "sheet";
     track.materials = {"cloth"};
     track.transforms = std::move(transforms);
-    track.visible = {true};
+    track.visible = std::move(visible);
     const auto begun = writer.begin(times, {track}, 1e-4f);
     REQUIRE_MESSAGE(begun.ok(), begun.error().message);
     for (std::size_t k = 0; k < frames.size(); ++k) {
@@ -259,6 +261,35 @@ std::vector<GeoCacheMesh> waves(int count) {
     return frames;
 }
 
+// Frame k of `count` is a small sheet moved 0.01 * (first + k) m to the right: its box tells which one is on screen.
+std::vector<GeoCacheMesh> march(int count, int first = 0, int cells = 4) {
+    std::vector<GeoCacheMesh> frames;
+    for (int k = 0; k < count; ++k) frames.push_back(sheet(cells, 0, {0.01f * float(first + k), 0, 0}));
+    return frames;
+}
+
+// The number of the march() frame on screen for `e`, -1 when nothing is.
+int on_screen(Stage& stage, const World& world, Entity e) {
+    Vec3 lo, hi;
+    if (!RendererTestAccess::geo_cache_bounds(stage.renderer, world, e, lo, hi)) return -1;
+    return static_cast<int>(std::lround((lo.x + 0.6f) / 0.01f));
+}
+
+// The `time` of frame `frame` of a cache with a frame every 0.1 s: its middle, so that no rounding names another.
+float at_frame(int frame) { return 0.1f * float(frame) + 0.05f; }
+
+// The job pool with no worker thread: a read runs at jobs::end_frame(), which stands for a worker that ends it between
+// two frames of a window. Nothing waits on the clock. Made before what it must outlive.
+struct ReadsBetweenFrames {
+    ReadsBetweenFrames() {
+        REQUIRE(jobs::start(jobs::Settings::threads(0)).ok());
+        REQUIRE(jobs::worker_count() == 0);
+    }
+    ~ReadsBetweenFrames() { jobs::stop(); }
+    ReadsBetweenFrames(const ReadsBetweenFrames&) = delete;
+    ReadsBetweenFrames& operator=(const ReadsBetweenFrames&) = delete;
+};
+
 // A project on disk with a scene that plays the cache "assets/wave.fageo" once.
 struct PlayProject : AssetsProject {
     std::filesystem::path previousRoot = fs::project_root();
@@ -373,6 +404,13 @@ TEST_CASE("geometry cache: changing topology shows the nearest frame, moved on b
     c.cache = "assets/fast.fageo";
     c.time = 0.4f;  // 0.4 s at 0.5 m/s from the first frame
     check_same(stage.render(v.world), mesh("assets/moved.glb"));
+    c.time = 10.0f;  // past the end: the last frame, not moved on along its velocities
+    check_same(stage.render(v.world), mesh("assets/right.glb"));
+    c.time = std::numeric_limits<float>::quiet_NaN();  // the start
+    check_same(stage.render(v.world), mesh("assets/left.glb"));
+    const std::uint64_t uploads = RendererTestAccess::geo_cache_uploads(stage.renderer);
+    check_same(stage.render(v.world), mesh("assets/left.glb"));
+    CHECK(RendererTestAccess::geo_cache_uploads(stage.renderer) == uploads);  // the same picture is not built again
 }
 
 TEST_CASE("geometry cache: a mirrored transform keeps the front faces and a sheared one its normals") {
@@ -521,6 +559,161 @@ TEST_CASE("geometry cache: a file removed or cut while it plays is one error and
     }
 }
 
+TEST_CASE("geometry cache: a window that never waits shows the last ready frame, and keeps advancing") {
+    ReadsBetweenFrames reads;
+    Stage stage;
+    constexpr int kFrames = 40;
+    write_cache("assets/march.fageo", march(kFrames), 0.1);
+    View v;
+    const Entity e = v.cache("assets/march.fageo", at_frame(0));
+    GeometryCache& c = *v.world.get<GeometryCache>(e);
+    c.interpolate = false;
+    c.playing = false;  // `time` is moved from outside, as a timeline or a script does
+    stage.renderer.set_geometry_cache_wait(false);
+    // A budget that holds nothing: a frame is kept only as long as something asks for it.
+    RendererTestAccess::geo_cache_limits(stage.renderer, 1, 1);
+    const auto draw = [&] {
+        stage.render(v.world);
+        jobs::end_frame();
+    };
+    draw();
+    REQUIRE(on_screen(stage, v.world, e) == 0);  // the first picture of an entity is read at once
+    CHECK_FALSE(stage.renderer.geometry_caches_behind());
+
+    // Another frame at every render: what was asked for by the render before is on screen.
+    for (int i = 1; i < kFrames; ++i) {
+        INFO("frame " << i);
+        c.time = at_frame(i);
+        draw();
+        CHECK(on_screen(stage, v.world, e) == i - 1);
+    }
+    CHECK(stage.renderer.geometry_caches_behind());
+    // Jumps of several frames, as a high speed or a slow frame make.
+    int asked = kFrames - 1;
+    for (int k = 0; k < 20; ++k) {
+        const int next = (asked + 7) % kFrames;
+        c.time = at_frame(next);
+        draw();
+        CHECK(on_screen(stage, v.world, e) == asked);
+        asked = next;
+    }
+    // Waiting again, the frame of `time` is there at once.
+    stage.renderer.set_geometry_cache_wait(true);
+    draw();
+    CHECK(on_screen(stage, v.world, e) == asked);
+    CHECK_FALSE(stage.renderer.geometry_caches_behind());
+    stage.renderer.set_geometry_cache_wait(false);
+
+    // Three entities of one cache at times of their own, over the same budget: each advances.
+    const Entity second = v.cache("assets/march.fageo", at_frame(13));
+    const Entity third = v.cache("assets/march.fageo", at_frame(26));
+    for (const Entity other : {second, third}) {
+        v.world.get<GeometryCache>(other)->interpolate = false;
+        v.world.get<GeometryCache>(other)->playing = false;
+    }
+    const Entity all[] = {e, second, third};
+    c.time = at_frame(0);
+    stage.renderer.set_geometry_cache_wait(true);
+    draw();
+    stage.renderer.set_geometry_cache_wait(false);
+    for (int k = 1; k <= 10; ++k) {
+        for (int n = 0; n < 3; ++n) v.world.get<GeometryCache>(all[n])->time = at_frame(13 * n + k);
+        draw();
+        for (int n = 0; n < 3; ++n) {
+            INFO("render " << k << ", entity " << n);
+            CHECK(on_screen(stage, v.world, all[n]) == 13 * n + k - 1);
+        }
+    }
+}
+
+TEST_CASE("geometry cache: a mesh that was hidden comes back while the window does not wait") {
+    ReadsBetweenFrames reads;
+    Stage stage;
+    std::vector<bool> visible(30, true);
+    for (std::size_t k = 10; k < 20; ++k) visible[k] = false;
+    write_cache("assets/blink.fageo", march(30), 0.1, {Mat4::identity()}, visible);
+    View v;
+    const Entity e = v.cache("assets/blink.fageo", at_frame(0));
+    GeometryCache& c = *v.world.get<GeometryCache>(e);
+    c.interpolate = false;
+    c.playing = false;
+    stage.renderer.set_geometry_cache_wait(false);
+    RendererTestAccess::geo_cache_limits(stage.renderer, 1, 1);
+    const auto draw = [&](int frame) {
+        c.time = at_frame(frame);
+        stage.render(v.world);
+        jobs::end_frame();
+        return on_screen(stage, v.world, e);
+    };
+    REQUIRE(draw(0) == 0);
+    for (int i = 1; i < 10; ++i) CHECK(draw(i) == i - 1);
+    for (int i = 10; i < 20; ++i) CHECK(draw(i) == -1);
+    CHECK(draw(20) == -1);  // not read yet: it does not come back with a pose from before it was hidden
+    for (int i = 21; i < 30; ++i) CHECK(draw(i) == i - 1);
+    // Hidden at every other render: the visible frames still arrive.
+    int last = 29;
+    for (const int frame : {2, 4, 6, 8}) {
+        CHECK(draw(12) == -1);
+        CHECK(draw(frame) == last);
+        last = frame;
+    }
+}
+
+TEST_CASE("geometry cache: a file replaced by another while it plays is taken up") {
+    for (const bool wait : {true, false}) {
+        INFO("wait: " << wait);
+        ReadsBetweenFrames reads;
+        Stage stage;
+        write_cache("assets/swap.fageo", march(6), 0.1);
+        View v;
+        const Entity e = v.cache("assets/swap.fageo", at_frame(2));
+        GeometryCache& c = *v.world.get<GeometryCache>(e);
+        c.interpolate = false;
+        stage.renderer.set_geometry_cache_wait(wait);
+        Errors errors;
+        const auto draw = [&] {
+            stage.render(v.world);
+            jobs::end_frame();
+            return on_screen(stage, v.world, e);
+        };
+        REQUIRE(draw() == 2);
+        c.time = at_frame(4);
+        CHECK(draw() == (wait ? 4 : 2));  // without wait a frame of the first file is asked for now
+        // Another cache under the same name: longer, with more vertices, and 0.3 m to the right.
+        write_cache("assets/swap.fageo", march(8, 30, 12), 0.1);
+        stage.renderer.reload_asset("assets/swap.fageo");
+        if (!wait) CHECK(draw() == 2);  // what is on screen stays until the new file is read
+        CHECK(draw() == 34);
+        c.time = at_frame(7);  // past the end of the first file
+        if (!wait) CHECK(draw() == 34);
+        CHECK(draw() == 37);
+        CHECK(errors.lines().empty());
+    }
+}
+
+TEST_CASE("geometry cache: a `time` moved from outside is read ahead the way it moves") {
+    REQUIRE(jobs::start(jobs::Settings::threads(2)).ok());
+    {
+        Stage stage;
+        write_cache("assets/march.fageo", march(40), 0.1);
+        View v;
+        const Entity e = v.cache("assets/march.fageo", at_frame(10));
+        GeometryCache& c = *v.world.get<GeometryCache>(e);
+        c.interpolate = false;
+        c.playing = false;
+        const auto reads_at = [&](int frame) {
+            c.time = at_frame(frame);
+            stage.render(v.world);
+            CHECK(on_screen(stage, v.world, e) == frame);
+            return RendererTestAccess::geo_cache_reads(stage.renderer);
+        };
+        CHECK(reads_at(10) == 1);
+        CHECK(reads_at(11) == 6);   // 11, and 12 to 15 ahead of it
+        CHECK(reads_at(10) == 10);  // backwards now: 10 is kept, 9 to 6 are new
+    }
+    jobs::stop();
+}
+
 TEST_CASE("geometry cache: the decoded frames stay inside their limits over a long play, and reads can be dropped") {
     Stage stage;  // for the project folder
     write_cache("assets/a.fageo", waves(40), 0.1);
@@ -536,8 +729,8 @@ TEST_CASE("geometry cache: the decoded frames stay inside their limits over a lo
         stream.set_limits(4 * frame, 6 * frame);
         for (std::size_t k = 0; k < 200; ++k) {
             stream.begin_frame();
-            REQUIRE(stream.get(a, 0, k % 40, true) != nullptr);
-            REQUIRE(stream.get(b, 0, k % 30, true) != nullptr);
+            REQUIRE(stream.frame(*a, stream.request(a, 0, k % 40, true)) != nullptr);
+            REQUIRE(stream.frame(*b, stream.request(b, 0, k % 30, true)) != nullptr);
             for (std::size_t ahead = 1; ahead <= 8; ++ahead) {
                 stream.prefetch(a, 0, (k + ahead) % 40);
                 stream.prefetch(b, 0, (k + ahead) % 30);
@@ -579,12 +772,44 @@ TEST_CASE("geometry cache in the engine: the clock, its event, the state hash an
     one.step(100);
     CHECK(flag(one).time == doctest::Approx(1.5f));
     CHECK_FALSE(flag(one).playing);
-    CHECK(run(one, "script.eval", {{"code", "done.join(',')"}}).dump().find("flag") != std::string::npos);
-    CHECK(run(one, "script.eval", {{"code", "done.length"}}).dump().find('1') != std::string::npos);
+    CHECK(run(one, "script.eval", {{"code", "done.join(',')"}}).at("value") == "flag");
+    CHECK(run(one, "script.eval", {{"code", "done.length"}}).at("value") == 1);
     run(one, "scene.load", {{"path", "scenes/saved.scene.json"}});
     one.step(0);
     CHECK(flag(one).time == doctest::Approx(0.75f).epsilon(0.001));
     CHECK(flag(one).playing);
+}
+
+TEST_CASE("geometry cache in the engine: a screenshot of a game that does not wait shows the frame of time") {
+    ReadsBetweenFrames reads;
+    PlayProject p;
+    Engine engine;
+    p.start(engine);
+    REQUIRE(engine.renderer() != nullptr);
+    engine.renderer()->set_geometry_cache_wait(false);  // what a game in a window does
+    const Entity e = engine.world().find("flag");
+    // A light from the side: the frames of the wave differ by their shading alone.
+    const Entity sun = engine.world().create("sun");
+    engine.world().get<Transform>(sun)->rotation = {-40, 35, 0};
+    engine.world().add<Light>(sun).type = LightType::Directional;
+    GeometryCache& c = *engine.world().get<GeometryCache>(e);
+    c.playing = false;
+    const auto shot = [&](float time) {
+        c.time = time;
+        Image img;
+        std::string error;
+        REQUIRE_MESSAGE(engine.capture_frame(img, &error), error);
+        CHECK_FALSE(engine.renderer()->geometry_cache_wait());  // the setting of the game is put back
+        return img;
+    };
+    const Image start = shot(0.0f);
+    const Image end = shot(1.5f);  // no worker has read this frame when the picture is asked for
+    CHECK(pixels_apart(start, end) > 0);
+    engine.renderer()->set_geometry_cache_wait(true);
+    Image exact;
+    std::string error;
+    REQUIRE_MESSAGE(engine.capture_frame(exact, &error), error);
+    check_same(end, exact);
 }
 
 TEST_CASE("geometry cache: inspect tells its memory and validate what is wrong with a component") {
@@ -611,10 +836,17 @@ TEST_CASE("geometry cache: inspect tells its memory and validate what is wrong w
     CHECK(range.find("endTime") != std::string::npos);
     const std::string slot = scene(R"({"cache":"assets/wave.fageo","materials":{"clot":"materials/a.material.json"}})");
     CHECK(slot.find("cloth") != std::string::npos);
+    const std::string missing =
+        scene(R"({"cache":"assets/wave.fageo","materials":{"cloth":"materials/nope.material.json"}})");
+    CHECK(missing.find("nope.material.json") != std::string::npos);
     const std::string track = scene(R"({"cache":"assets/wave.fageo","track":"shet"})");
     CHECK(track.find("sheet") != std::string::npos);
 
     // 420 x 420 vertices: a frame over a fifth of what a phone keeps of one cache.
     write_cache("assets/huge.fageo", {sheet(419, 0)}, 1.0);
     CHECK(validate_project(p.dir).to_text().find("huge.fageo") != std::string::npos);
+    // A scene load does not know the project's platforms: the component alone has nothing to say about it.
+    GeometryCache big;
+    big.cache = "assets/huge.fageo";
+    CHECK(geometry_cache_problems(big).empty());
 }

@@ -93,7 +93,8 @@ asset browser onto the Viewport, or right-click the empty space of the Hierarchy
                     "materials": {"cloth": "materials/cloth.material.json"}}}}
 ```
 
-**The clock.** `time` is the number of seconds from the first frame: what is shown. While `playing` it advances in the
+**The clock.** `time` is the number of seconds from the first frame: what is shown (before the start it shows the first
+frame, past the end the last). While `playing` it advances in the
 fixed step (a paused game stops it and `time.scale` applies) at `speed` seconds per second, backwards when negative.
 
 - `loop`: `loop` (the default) wraps, `pingpong` turns around at both ends, `once` stops at the end (at the start when it
@@ -117,19 +118,20 @@ blur get motion vectors from the vertices, or from the velocities when the faces
 it has no levels of detail, and ray tracing leaves it out (one warning), so it casts no ray-traced shadow and appears in
 no ray-traced reflection; shadow maps and screen-space effects do see it.
 
-**Reading and memory.** Frames are read from the file and decoded as they are needed, up to 4 ahead in the playing
-direction on worker threads, and entities that play the same cache share them. At most 64 MiB of decoded frames are kept
-per cache and 192 MiB in all (24 and 64 MiB on Android, iOS and the web); the frames on screen are kept even past those
-limits. Each entity also has vertex and index buffers of its own, sized for the largest frame of its tracks.
+**Reading and memory.** Frames are read from the file and decoded as they are needed, up to 4 ahead on worker threads
+(in the playing direction, or along the last step of a `time` you move yourself), and entities that play the same cache
+share them. At most 64 MiB of decoded frames are kept per cache and 192 MiB in all (24 and 64 MiB on Android, iOS and
+the web); the frames that are needed now are kept even past those limits. Each entity also has vertex and index buffers of its own, sized for the largest frame of its tracks.
 
-- A game window does not wait for a frame: one that is not ready leaves the last one on screen, and a screenshot shows
-  what the window showed. Headless runs (their screenshots and tests with them), the editor and the first frame of an
-  entity do wait, so their pictures are exactly the frame of `time`.
+- A game window does not wait for a frame: it shows the last one that is ready. The one it asked for is shown as soon as
+  it has been read, so the mesh keeps advancing when the reads are slower than `time`, skipping frames. Screenshots,
+  headless runs (recordings and tests with them), the editor and the first frame of an entity do wait, so their pictures
+  are exactly the frame of `time`.
 - A file that is removed or damaged while it plays logs one error and the last geometry stays.
 - `assets.inspect` gives what a cache takes (`geometryCache.memory`), `game.render_stats` the totals (`geometryCaches`,
   `geometryCacheVertices`, `geometryCacheBytes`) and the profiler `geometryCacheMB`.
-- `factoria validate` reports a missing file, a slot or track the cache does not have and an `endTime` that is not after
-  `startTime`. In a project for Android or iOS it warns about a cache whose frames are too large to read ahead (over
+- `factoria validate` reports a missing cache or material file, a slot or track the cache does not have and an `endTime`
+  that is not after `startTime`. In a project for Android or iOS it warns about a cache whose frames are too large to read ahead (over
   4.8 MiB each).
 
 ## The .fageo format

@@ -42,6 +42,13 @@ struct Linear {
 
 bool same(const Mat4& a, const Mat4& b) { return std::memcmp(a.m, b.m, sizeof(a.m)) == 0; }
 
+// The cache's own time that `seconds` of playback name: inside the cache, and its start when it is not a number.
+double cache_time(const GeoCacheInfo& info, float seconds) {
+    const double at = info.times.front() + static_cast<double>(seconds);
+    if (!(at > info.times.front())) return info.times.front();
+    return std::min(at, info.times.back());
+}
+
 // Area-weighted normals for a track that has none.
 void face_normals(const std::vector<MeshVertex>& v, const std::vector<std::uint32_t>& idx, std::vector<Vec3>& out) {
     out.assign(v.size(), Vec3{});
@@ -196,41 +203,92 @@ bool GeoCacheMeshes::upload(Track& k, bool indicesChanged, std::size_t vbMost, s
     return true;
 }
 
-// Brings `k` to what `sample` shows. A frame that is not there yet (or cannot be read) leaves it as it was.
+bool GeoCacheMeshes::shows(const Track& k, const GeoCache& cache, std::size_t track, const Wanted& want,
+                           bool tangents) {
+    const GeoCacheFrameRef& ra = cache.frame(track, want.a);
+    const GeoCacheFrameRef& rb = cache.frame(track, want.b);
+    return k.built && !k.stale && k.geo0 == ra.geometryChunk && k.geo1 == rb.geometryChunk &&
+           k.topo == ra.topologyChunk && k.alpha == want.alpha && k.offset == want.offset &&
+           same(k.transform0, ra.transform) && same(k.transform1, rb.transform) && k.tangents == tangents;
+}
+
+// Brings `k` to what `sample` shows. With wait, and the first time, the frames are read now. Otherwise nothing waits and the
+// last ready frame is shown: what was asked for is built as soon as it is there, and only then is another moment asked for,
+// so the picture advances however `time` moves, with the reads of one moment at most in flight per track.
 void GeoCacheMeshes::build_track(Track& k, const std::shared_ptr<const GeoCache>& cache, std::size_t track,
-                                 const GeometryCache& gc, const GeoCacheSample& sample, bool tangents) {
+                                 const GeometryCache& gc, const GeoCacheSample& sample, double time, bool tangents) {
     const GeoCacheInfo& info = cache->info();
     const GeoCacheTrackInfo& t = info.tracks[track];
-    const double time = info.times.front() + static_cast<double>(gc.time);
     // Two frames of one topology blend; frames whose topology changes cannot, so the nearest one is shown.
-    std::size_t a = sample.frame0, b = sample.frame0;
-    float alpha = 0.0f, offset = 0.0f;
+    Wanted want{sample.frame0, sample.frame0, 0.0f, 0.0f, time};
     if (gc.interpolate && sample.frame1 != sample.frame0 && sample.alpha > 0.0f) {
         if (t.constantTopology) {
-            b = sample.frame1;
-            alpha = sample.alpha;
+            want.b = sample.frame1;
+            want.alpha = sample.alpha;
         } else if (sample.alpha > 0.5f) {
-            a = b = sample.frame1;
+            want.a = want.b = sample.frame1;
         }
     }
-    if (gc.interpolate && !t.constantTopology && t.hasVelocities) offset = static_cast<float>(time - info.times[a]);
-    const GeoCacheFrameRef& ra = cache->frame(track, a);
-    const GeoCacheFrameRef& rb = cache->frame(track, b);
-    if (!ra.visible) {
+    if (gc.interpolate && !t.constantTopology && t.hasVelocities)
+        want.offset = static_cast<float>(time - info.times[want.a]);
+    k.behind = false;
+    if (!cache->frame(track, want.a).visible) {
+        // Hidden twice in a row: what was asked for before is too old to come back with.
+        if (!k.visible && k.pending) k.pending->superseded = true;
         k.visible = false;
         return;
     }
-    const bool wait = wait_ || !k.built;
-    if (k.built && !k.stale && k.geo0 == ra.geometryChunk && k.geo1 == rb.geometryChunk && k.topo == ra.topologyChunk &&
-        k.alpha == alpha && k.offset == offset && same(k.transform0, ra.transform) &&
-        same(k.transform1, rb.transform) && k.tangents == tangents) {
+    if (shows(k, *cache, track, want, tangents)) {
         k.visible = true;
+        if (k.pending) k.pending->superseded = true;
         return;
     }
-    const std::shared_ptr<const GeoCacheFrame> fa = stream_.get(cache, track, a, wait);
-    const std::shared_ptr<const GeoCacheFrame> fb = b == a ? fa : stream_.get(cache, track, b, wait);
-    if (!fa || !fb) return;
-    if (fb->positions.size() != fa->positions.size()) return;
+    const auto build = [&](const Wanted& w, const GeoFrameStream::Request& a, const GeoFrameStream::Request& b) {
+        const std::shared_ptr<const GeoCacheFrame> fa = stream_.frame(*cache, a);
+        const std::shared_ptr<const GeoCacheFrame> fb = stream_.frame(*cache, b);
+        return fa && fb && show(k, *cache, track, w, *fa, *fb, tangents);
+    };
+    const auto ask = [&](bool wait) {
+        Pending p{want, stream_.request(cache, track, want.a, wait), {}, false};
+        p.b = want.b == want.a ? p.a : stream_.request(cache, track, want.b, wait);
+        return p;
+    };
+    if (wait_ || !k.built) {
+        k.pending.reset();
+        const Pending p = ask(true);
+        (void)build(want, p.a, p.b);  // frames that cannot be read leave the track as it was
+        return;
+    }
+    // Read ahead, or still kept: shown at once.
+    const std::shared_ptr<const GeoCacheFrame> fa = stream_.ready(cache, track, want.a);
+    const std::shared_ptr<const GeoCacheFrame> fb = want.b == want.a ? fa : stream_.ready(cache, track, want.b);
+    if (fa && fb && show(k, *cache, track, want, *fa, *fb, tangents)) {
+        if (k.pending) k.pending->superseded = true;
+        return;
+    }
+    if (k.pending && k.pending->a.done() && k.pending->b.done()) {
+        const Pending p = *k.pending;
+        k.pending.reset();
+        const bool current = p.want.a == want.a && p.want.b == want.b;
+        if ((current || !p.superseded) && build(current ? want : p.want, p.a, p.b) && current) return;
+    }
+    if (!k.pending) {
+        Pending p = ask(false);
+        // Without a pool a job has run by the time it is asked for.
+        if (p.a.done() && p.b.done() && build(want, p.a, p.b)) return;
+        k.pending = std::move(p);
+    }
+    k.behind = true;
+}
+
+bool GeoCacheMeshes::show(Track& k, const GeoCache& cache, std::size_t track, const Wanted& want,
+                          const GeoCacheFrame& a, const GeoCacheFrame& b, bool tangents) {
+    const GeoCacheTrackInfo& t = cache.info().tracks[track];
+    const GeoCacheFrameRef& ra = cache.frame(track, want.a);
+    const GeoCacheFrameRef& rb = cache.frame(track, want.b);
+    const float alpha = want.alpha, offset = want.offset;
+    const GeoCacheFrame *fa = &a, *fb = &b;
+    if (fb->positions.size() != fa->positions.size()) return false;
 
     const Linear la(ra.transform), lb(rb.transform);
     const std::size_t n = fa->positions.size();
@@ -308,11 +366,14 @@ void GeoCacheMeshes::build_track(Track& k, const std::shared_ptr<const GeoCache>
     k.transform1 = rb.transform;
     k.mirrored = la.mirrored;
     k.tangents = tangents;
-    k.time = time;
+    k.time = want.time;
     k.positions = t.constantTopology ? std::move(positions) : nullptr;
     k.velocities = velocities->empty() ? nullptr : std::move(velocities);
     k.motionSerial = 0;  // an image already written for this game frame is of the vertices before
 
+    // A file that was reloaded may name fewer materials.
+    for (std::size_t m = t.materials.size(); m < k.slots.size(); ++m)
+        if (release_) release_(k.slots[m].get());
     k.slots.resize(t.materials.size());
     for (std::size_t m = 0; m < k.slots.size(); ++m) {
         if (!k.slots[m]) {
@@ -340,11 +401,23 @@ void GeoCacheMeshes::build_track(Track& k, const std::shared_ptr<const GeoCache>
             part.geoMotion = k.id;
         }
     }
+    return true;
 }
 
-void GeoCacheMeshes::prefetch(const std::shared_ptr<const GeoCache>& cache, std::size_t track, const GeometryCache& gc,
-                              const GeoCacheSample& sample) {
-    if (!gc.playing || gc.speed == 0.0f) return;
+// Asks the workers for the frames this track is likely to show next: those ahead in the direction of play, or, when `time`
+// is moved from outside, those further along the step it last took.
+void GeoCacheMeshes::prefetch(Track& k, const std::shared_ptr<const GeoCache>& cache, std::size_t track,
+                              const GeometryCache& gc, const GeoCacheSample& sample) {
+    const auto now = static_cast<std::ptrdiff_t>(sample.frame0);
+    const std::ptrdiff_t step = k.asked < 0 ? 0 : now - k.asked;
+    k.asked = now;
+    if (!gc.playing || gc.speed == 0.0f) {
+        const auto count = static_cast<std::ptrdiff_t>(cache->info().frame_count());
+        std::ptrdiff_t at = now + step;
+        for (int i = 0; step != 0 && i < kAhead && at >= 0 && at < count; ++i, at += step)
+            stream_.prefetch(cache, track, static_cast<std::size_t>(at));
+        return;
+    }
     const GeoCacheInfo& info = cache->info();
     const GeoCacheRange range = geometry_cache_range(gc, info.duration());
     const auto first = static_cast<std::ptrdiff_t>(cache->sample(info.times.front() + range.start).frame0);
@@ -392,25 +465,51 @@ void GeoCacheMeshes::update(const World& world, Entity e, const GeometryCache& g
                 byId_[k->id] = k.get();
             }
             k->stale = true;
+            k->pending.reset();  // its frames are of the cache before
         }
     }
     if (!in.cache) return;
     const GeoCacheInfo& info = in.cache->info();
     if (info.times.empty()) return;
-    const GeoCacheSample sample = in.cache->sample(info.times.front() + static_cast<double>(gc.time));
+    const double time = cache_time(info, gc.time);
+    const GeoCacheSample sample = in.cache->sample(time);
     const bool tangents = !gc.normalMap.empty() || !gc.material.empty() || !gc.materials.empty();
     for (std::size_t t = 0; t < info.tracks.size() && t < in.tracks.size(); ++t) {
-        if (!gc.track.empty() && info.tracks[t].name != gc.track) continue;
         Track& k = *in.tracks[t];
+        if (!gc.track.empty() && info.tracks[t].name != gc.track) {
+            k.behind = false;
+            continue;
+        }
         if (opened) {  // a file that no longer opens keeps what is built
-            build_track(k, in.cache, t, gc, sample, tangents);
-            prefetch(in.cache, t, gc, sample);
+            build_track(k, in.cache, t, gc, sample, time, tangents);
+            prefetch(k, in.cache, t, gc, sample);
         }
         if (!k.built || !k.visible) continue;
         const bool moves = info.tracks[t].constantTopology ? info.frame_count() > 1 : k.velocities != nullptr;
         for (std::size_t m = 0; m < k.slots.size() && m < info.tracks[t].materials.size(); ++m)
             if (!k.slots[m]->parts.empty()) out.push_back({k.slots[m].get(), &info.tracks[t].materials[m], moves});
     }
+}
+
+bool GeoCacheMeshes::behind() const {
+    for (const auto& [key, in] : instances_)
+        for (const std::unique_ptr<Track>& k : in.tracks)
+            if (k->behind) return true;
+    return false;
+}
+
+bool GeoCacheMeshes::bounds(const World& world, Entity e, Vec3& lo, Vec3& hi) const {
+    const auto found = instances_.find({&world, e.bits()});
+    if (found == instances_.end()) return false;
+    bool any = false;
+    for (const std::unique_ptr<Track>& k : found->second.tracks) {
+        if (!k->built || !k->visible || k->slots.empty()) continue;
+        const MeshAsset& mesh = *k->slots.front();  // every slot has the box of the whole track
+        lo = any ? min(lo, mesh.bmin) : mesh.bmin;
+        hi = any ? max(hi, mesh.bmax) : mesh.bmax;
+        any = true;
+    }
+    return any;
 }
 
 bool GeoCacheMeshes::motion(const SubMesh& part, std::uint64_t serial, bool prevHistory) {

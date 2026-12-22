@@ -1514,6 +1514,7 @@ public:
     // The meshes of the GeometryCache components, made on first use; null in a player without 3D meshes.
     GeoCacheMeshes* geo_caches();
     GeoCacheMeshes* geo_caches_if_made() const { return geo_.get(); }
+    bool geometry_cache_wait() const { return geoWait_; }
     void set_geometry_cache_wait(bool wait);  // GeoCacheMeshes::set_wait, also of one made later
     // The number of palette tables and dither matrices alive (the tests check that they are released with the effect).
     std::size_t palette_resources() const;

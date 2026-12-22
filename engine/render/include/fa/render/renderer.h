@@ -870,9 +870,12 @@ public:
     std::string shader_dialect() const;
     void clear_asset_cache();
     // GeometryCache: true (the default) makes a frame wait for the cache frame it shows, so pictures are exact (tests,
-    // screenshots, capture, the editor). False, what the runtime sets for a game in a window, never waits: a frame a worker
-    // has not read yet leaves the last one on screen.
+    // screenshots, capture, the editor). False, what the runtime sets for a game in a window, never waits: it shows the last
+    // cache frame a worker has read, and Engine waits again for the pictures that are asked for.
     void set_geometry_cache_wait(bool wait);
+    bool geometry_cache_wait() const;
+    // Something on screen shows an older cache frame than the one of its `time`: drawn again with wait, it would not.
+    bool geometry_caches_behind() const;
     Json asset_report() const;  // loaded assets + failures (missing files with hints)
     // What the material of a MeshRenderer costs the renderer: the extra passes of its features (a transmissive mesh copies the opaque
     // picture, a full-shader material draws once per pass), its phase and the features that only add fragment work; the command

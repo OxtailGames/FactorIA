@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -47,8 +48,8 @@ public:
     GeoCacheMeshes(const GeoCacheMeshes&) = delete;
     GeoCacheMeshes& operator=(const GeoCacheMeshes&) = delete;
 
-    // True (the default): a build waits for the frame it asks for, so what is drawn is exact. False (a game window): a
-    // frame a worker has not read yet leaves the last one on screen.
+    // True (the default): a build waits for the frame it asks for, so what is drawn is exact. False (a game window): it
+    // never waits and shows the last frame that is ready, which follows the one asked for as soon as a worker has read it.
     void set_wait(bool wait) { wait_ = wait; }
     bool waits() const { return wait_; }
     GeoFrameStream& stream() { return stream_; }  // the decoded frames: its limits and counts
@@ -64,12 +65,30 @@ public:
     // weight 1 in an image set on the part (and on the others of its track). False when there is nothing to blend.
     virtual bool motion(const SubMesh& part, std::uint64_t serial, bool prevHistory);
 
+    // Some track shows another frame than the one its last build asked for: only without wait.
+    virtual bool behind() const;
+    // The box, in the entity's space, of what is on screen for `e`; false when nothing is.
+    virtual bool bounds(const World& world, Entity e, Vec3& lo, Vec3& hi) const;
+
     // The file changed: opened again. What is on screen stays until the new one is read.
     virtual void reload(const std::string& path);
     virtual void clear();
     virtual GeoCacheStats stats() const;
 
 private:
+    // The frames a track shows at one moment of its cache: `a` alone, or `b` blended over it by `alpha`, or `a` moved along
+    // its velocities for `offset` seconds.
+    struct Wanted {
+        std::size_t a = 0, b = 0;
+        float alpha = 0.0f, offset = 0.0f;
+        double time = 0.0;  // of the cache
+    };
+    // Frames a worker was asked for, without wait.
+    struct Pending {
+        Wanted want;
+        GeoFrameStream::Request a, b;
+        bool superseded = false;  // something newer was shown since: these are not shown any more
+    };
     struct Track {
         gpu::Buffer vb{}, ib{}, vbStage{}, ibStage{};
         std::size_t vbCap = 0, ibCap = 0;
@@ -94,6 +113,9 @@ private:
         gpu::View motionView{};
         bool motionMoves = false;
         std::uint32_t id = 0;
+        std::optional<Pending> pending;  // one at most: what bounds the reads in flight
+        bool behind = false;             // the last build could not show the frame it asked for
+        std::ptrdiff_t asked = -1;       // the cache frame of the last build, for reading ahead
     };
     struct Instance {
         std::shared_ptr<const GeoCache> cache;
@@ -104,8 +126,13 @@ private:
     using Key = std::pair<const World*, std::uint64_t>;
 
     void build_track(Track& k, const std::shared_ptr<const GeoCache>& cache, std::size_t track, const GeometryCache& gc,
-                     const GeoCacheSample& sample, bool tangents);
-    void prefetch(const std::shared_ptr<const GeoCache>& cache, std::size_t track, const GeometryCache& gc,
+                     const GeoCacheSample& sample, double time, bool tangents);
+    // Makes the buffers of `k` from the two frames of `want`; false, with `k` as it was, when they cannot be blended.
+    bool show(Track& k, const GeoCache& cache, std::size_t track, const Wanted& want, const GeoCacheFrame& a,
+              const GeoCacheFrame& b, bool tangents);
+    // The buffers of `k` hold exactly `want`.
+    static bool shows(const Track& k, const GeoCache& cache, std::size_t track, const Wanted& want, bool tangents);
+    void prefetch(Track& k, const std::shared_ptr<const GeoCache>& cache, std::size_t track, const GeometryCache& gc,
                   const GeoCacheSample& sample);
     // `vbMost`/`ibMost`: the bytes of the largest frame of the track, what buffers are made for.
     bool upload(Track& k, bool indicesChanged, std::size_t vbMost, std::size_t ibMost);

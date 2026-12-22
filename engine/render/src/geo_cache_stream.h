@@ -21,6 +21,13 @@
 namespace fa::render {
 
 class GeoFrameStream {
+    struct State {
+        GeoCacheFrame frame;
+        std::string error;
+        std::uint64_t bytes = 0;     // of the decoded frame
+        std::atomic<int> status{0};  // 0 = not read, 1 = read, 2 = failed
+    };
+
 public:
     // The limits on decoded frames kept, per cache and over all of them.
 #if defined(__ANDROID__) || defined(__EMSCRIPTEN__) || (defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
@@ -29,6 +36,18 @@ public:
     static constexpr std::uint64_t kPerCache = 64ull << 20, kTotal = 192ull << 20;
 #endif
 
+    // A frame that was asked for. It holds the frame itself: one the limits drop before it is looked at is not lost.
+    class Request {
+    public:
+        // The read ended: frame() then answers with the frame, or null when it could not be read.
+        bool done() const { return state_ && (state_->status.load(std::memory_order_acquire) != 0 || job_.done()); }
+
+    private:
+        friend class GeoFrameStream;
+        std::shared_ptr<State> state_;
+        jobs::Handle job_;
+    };
+
     void set_limits(std::uint64_t perCache, std::uint64_t total) { perCache_ = perCache, total_ = total; }
     std::uint64_t per_cache_limit() const { return perCache_; }
     std::uint64_t total_limit() const { return total_; }
@@ -36,10 +55,13 @@ public:
     // What is asked for from here on is held until the next call, whatever the limits say.
     void begin_frame() { ++tick_; }
 
-    // Frame `frame` of track `track`. With `wait` it is read now if it has to be. Null while a worker still reads it, and
-    // when it cannot be read (logged once per cache).
-    std::shared_ptr<const GeoCacheFrame> get(const std::shared_ptr<const GeoCache>& cache, std::size_t track,
-                                             std::size_t frame, bool wait);
+    // Asks for frame `frame` of track `track`: a worker reads it, or with `wait` it is read before this returns.
+    Request request(const std::shared_ptr<const GeoCache>& cache, std::size_t track, std::size_t frame, bool wait);
+    // The frame of a request. Null while a worker still reads it, and when it cannot be read (logged once per cache).
+    std::shared_ptr<const GeoCacheFrame> frame(const GeoCache& cache, const Request& asked);
+    // The frame if it is decoded and kept already; null otherwise, and nothing is asked for.
+    std::shared_ptr<const GeoCacheFrame> ready(const std::shared_ptr<const GeoCache>& cache, std::size_t track,
+                                               std::size_t frame);
     // Asks a worker for a frame that will be needed soon, if the limits have room for it.
     void prefetch(const std::shared_ptr<const GeoCache>& cache, std::size_t track, std::size_t frame);
 
@@ -52,12 +74,6 @@ public:
     std::uint64_t reads() const { return reads_; }  // frames asked from a file
 
 private:
-    struct State {
-        GeoCacheFrame frame;
-        std::string error;
-        std::uint64_t bytes = 0;     // of the decoded frame
-        std::atomic<int> status{0};  // 0 = not read, 1 = read, 2 = failed
-    };
     struct Slot {
         std::shared_ptr<const GeoCache> cache;  // held: its address is the key and must not be another cache's
         std::shared_ptr<State> state;

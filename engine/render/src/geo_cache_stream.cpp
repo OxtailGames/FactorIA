@@ -90,8 +90,8 @@ GeoFrameStream::Slot& GeoFrameStream::add(const std::shared_ptr<const GeoCache>&
     return kept;
 }
 
-std::shared_ptr<const GeoCacheFrame> GeoFrameStream::get(const std::shared_ptr<const GeoCache>& cache,
-                                                         std::size_t track, std::size_t frame, bool wait) {
+GeoFrameStream::Request GeoFrameStream::request(const std::shared_ptr<const GeoCache>& cache, std::size_t track,
+                                                std::size_t frame, bool wait) {
     const GeoCacheFrameRef& ref = cache->frame(track, frame);
     const Key key{cache.get(), track, ref.geometryChunk, ref.topologyChunk};
     auto it = slots_.find(key);
@@ -103,19 +103,39 @@ std::shared_ptr<const GeoCacheFrame> GeoFrameStream::get(const std::shared_ptr<c
     }
     Slot& s = it->second;
     s.used = tick_;
-    if (wait && s.state->status.load(std::memory_order_acquire) == 0) {
-        (void)jobs::wait(s.job);  // a failed job is seen in the status below
+    const bool over = s.job.done();  // before the status: a job that ended has written it
+    if ((wait || over) && s.state->status.load(std::memory_order_acquire) == 0) {
+        if (wait) (void)jobs::wait(s.job);  // a failed job is seen in the status below
         // A job the pool dropped (it was stopping) never ran: read here.
         if (s.state->status.load(std::memory_order_acquire) == 0) read(*cache, track, frame, *s.state);
     }
     settle(key, s);
     peak_ = std::max(peak_, bytes_);
-    const int status = s.state->status.load(std::memory_order_acquire);
-    if (status == 2 && warned_.insert(cache.get()).second)
-        FA_ERROR("geocache", "'{}' cannot be read while it plays; what was last read stays on screen. {}",
-                 cache->path(), s.state->error);
+    Request out;
+    out.state_ = s.state;
+    out.job_ = s.job;
+    return out;
+}
+
+std::shared_ptr<const GeoCacheFrame> GeoFrameStream::frame(const GeoCache& cache, const Request& asked) {
+    if (!asked.state_) return nullptr;
+    const int status = asked.state_->status.load(std::memory_order_acquire);
+    if (status == 2 && warned_.insert(&cache).second)
+        FA_ERROR("geocache", "'{}' cannot be read while it plays; what was last read stays on screen. {}", cache.path(),
+                 asked.state_->error);
     if (status != 1) return nullptr;
-    return std::shared_ptr<const GeoCacheFrame>(s.state, &s.state->frame);
+    return std::shared_ptr<const GeoCacheFrame>(asked.state_, &asked.state_->frame);
+}
+
+std::shared_ptr<const GeoCacheFrame> GeoFrameStream::ready(const std::shared_ptr<const GeoCache>& cache,
+                                                           std::size_t track, std::size_t frame) {
+    const GeoCacheFrameRef& ref = cache->frame(track, frame);
+    const Key key{cache.get(), track, ref.geometryChunk, ref.topologyChunk};
+    const auto it = slots_.find(key);
+    if (it == slots_.end() || it->second.state->status.load(std::memory_order_acquire) != 1) return nullptr;
+    it->second.used = tick_;
+    settle(key, it->second);
+    return std::shared_ptr<const GeoCacheFrame>(it->second.state, &it->second.state->frame);
 }
 
 void GeoFrameStream::prefetch(const std::shared_ptr<const GeoCache>& cache, std::size_t track, std::size_t frame) {

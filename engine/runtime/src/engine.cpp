@@ -2250,10 +2250,19 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
         I.renderStale = true;
     }
     const bool canDraw = !I.inFrame && (guard.on || !I.windowed || I.cfg.editorMode || I.frame == 0);
+    // A game window does not wait for GeometryCache frames while it plays, a picture that is asked for does: it shows the
+    // cache frame of `time`, drawn again when what is on screen is older.
+    struct CacheWaitGuard {
+        Renderer& r;
+        bool before;
+        ~CacheWaitGuard() { r.set_geometry_cache_wait(before); }
+    } caches{*I.renderer, I.renderer->geometry_cache_wait()};
+    const bool cachesBehind = I.renderer->geometry_caches_behind();
+    I.renderer->set_geometry_cache_wait(true);
     if (I.renderStale) I.draw(I.lastRenderDt);  // OnDemand: draw the state of the current frame
     // Also show changes made since the last draw without stepping (a test or script_eval opening a panel right after an
     // earlier screenshot). A game window presents its own frames: there only the initial state is drawn here.
-    else if (canDraw)
+    else if (canDraw || cachesBehind)
         I.draw(0.0);
     // The terrain's layer pictures and the foliage's meshes are built by jobs and adopted by the next draw: a capture right after
     // a load waits for them and draws again, so the picture is the finished one (not the neutral layers). Three rounds at most:
