@@ -165,6 +165,12 @@ struct MeshItem {
     std::uint32_t prevIdx = 0;
 };
 
+// Whether the triangles of `item` wind the other way round on a camera with this view: one of the two mirrors, not both. The card of
+// an impostor is built on the axes of the camera, so it always winds as a plain mesh.
+inline bool winds_backwards(const MeshItem& item, const Mat4& view) {
+    return !item.impostor && item.mirrored != mirrors(view);
+}
+
 // The glTF base color factor of a part, or the MeshRenderer.materialColors entry for its material name.
 // `authored` is set when the colour comes from materialColors (picked by eye, sRGB) rather than from the model (glTF: linear).
 // The draw (fill_fs) and the ray tracing scene (rt_scene.cpp) both ask it.

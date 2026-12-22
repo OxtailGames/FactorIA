@@ -5371,7 +5371,7 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                                                                   pd0.mat != nullptr, skinned, morphed);
             const bool wind = windLvl > 0 && gpu.prepass_wind_ready(mi.lodFade != 0.0f) && !gpu.wind_failed();
             vu.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
-            const render::Gpu::MirroredDraw winding(gpu, mi.mirrored != render::mirrors(ctx.fr.cam.view));
+            const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
             cl.set_pipeline(gpu.prepass_pipeline(
                 pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided), skinned,
                 custom ? custom->shader : gpu::Shader{}, custom ? pd0.mat->extras() : MeshExtras{}, backFaces,
@@ -5489,7 +5489,7 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
                 custom ? 0 : wind_level(quality.vegetationQuality, mi, part, pd0.mat != nullptr, skinned, morphed);
             const bool wind = windLvl > 0 && gpu.gbuffer_wind_ready() && !gpu.wind_failed();
             vu.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
-            const render::Gpu::MirroredDraw winding(gpu, mi.mirrored != render::mirrors(ctx.fr.cam.view));
+            const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
             const gpu::Pipeline pipe =
                 gpu.prepass_pipeline(pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided), skinned,
                                      custom ? custom->shader : gpu::Shader{}, custom ? mat->extras() : MeshExtras{},
@@ -5611,7 +5611,7 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
                 const MaterialProgram* prog = &gpu.debug_view_program(skinned, morphed);
                 PartDraw bind = pd0;
                 bind.mat = nullptr;  // the engine's program has no material textures
-                const render::Gpu::MirroredDraw winding(gpu, mi.mirrored != render::mirrors(ctx.fr.cam.view));
+                const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
                 const gpu::Pipeline pipe = gpu.debug_view_pipeline(
                     pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided), skinned, additive, morphed);
                 if (!pipe.id) continue;
@@ -5747,7 +5747,7 @@ void Renderer::Impl::sss_draw_pass(DrawContext& ctx, const Target& a, const Targ
             const int morphBase = mi.lm.mesh ? -1 : ctx.morph_base(mi, part);
             const bool morphed = morphBase >= 0 && gpu.sss_morph_ready(skinned);
             const MaterialProgram& prog = gpu.sss_program(skinned, morphed);
-            const render::Gpu::MirroredDraw winding(gpu, mi.mirrored != render::mirrors(ctx.fr.cam.view));
+            const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
             const gpu::Pipeline pipe = gpu.sss_pipeline(part.doubleSided, skinned, morphed);
             if (!pipe.id) continue;
             cl.set_pipeline(pipe);
@@ -6478,7 +6478,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                 }
                 const MeshBufferUse mbu = resolve_mesh_buffers(*assets, compute, mi);  // mesh_buffer_draw.h
                 if (mbu.skip) continue;
-                const render::Gpu::MirroredDraw winding(gpu, mi.mirrored != render::mirrors(ctx.fr.cam.view));
+                const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
                 bool anyDrawn = false;  // a material with buffers that has no program for this mesh draws nothing
                 for (const SubMesh& part : drawParts) {
                     const bool skinned = mi.anim && part.skinVb.id;

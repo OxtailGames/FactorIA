@@ -21,7 +21,7 @@ using namespace fa::test;
 
 namespace {
 
-constexpr const char* kL = "assets/mirror_l.gltf";          // one-sided, opaque
+constexpr const char* kL = "assets/mirror_l.gltf";           // one-sided, opaque
 constexpr const char* kLClip = "assets/mirror_l_clip.gltf";  // the same with alphaMode "clip" (glTF MASK)
 constexpr const char* kNormal = "assets/mirror_normal.png";
 constexpr const char* kHoles = "assets/mirror_holes.png";
@@ -84,11 +84,12 @@ void prepare_assets(Gfx& g) {
 
 // How the things of a scene are turned around.
 enum class Mirror {
-    None,       // the plain scene at x
-    Object,     // each thing at -x with scale -1
-    Parent,     // each thing under one parent of scale -1
-    Twice,      // at -x with scale -1 under a parent of scale -1: the plain thing again, at x
-    Camera,     // the plain scene seen by a mirrored camera
+    None,             // the plain scene at x
+    Object,           // each thing at -x with scale -1
+    Parent,           // each thing under one parent of scale -1
+    Twice,            // at -x with scale -1 under a parent of scale -1: the plain thing again, at x
+    Camera,           // the plain scene seen by a mirrored camera
+    CameraAndObject,  // Object seen by a mirrored camera: the picture of the plain scene again
 };
 
 struct Look {
@@ -118,7 +119,7 @@ void add_things(World& w, const Look& look, Mirror mirror) {
     w.add<Camera>(cam).projection = Projection::Perspective;
     w.get<Camera>(cam)->fov = 60;
     w.get<Transform>(cam)->rotation = {-10, 0, 0};
-    if (mirror == Mirror::Camera) w.get<Transform>(cam)->scale = {-1, 1, 1};
+    if (mirror == Mirror::Camera || mirror == Mirror::CameraAndObject) w.get<Transform>(cam)->scale = {-1, 1, 1};
     Entity floor = make(w, "floor", {0, -1.0f, 0});
     w.get<Transform>(floor)->scale = {8, 1, 8};
     w.add<MeshRenderer>(floor).mesh = "plane";
@@ -134,7 +135,7 @@ void add_things(World& w, const Look& look, Mirror mirror) {
         const float x = look.xs[i];
         Entity e = make(w, "thing", {x, 0, 0});
         Transform& t = *w.get<Transform>(e);
-        if (mirror == Mirror::Object && apply) {
+        if ((mirror == Mirror::Object || mirror == Mirror::CameraAndObject) && apply) {
             t.position.x = -x;
             t.scale = {-1, 1, 1};
         } else if (mirror == Mirror::Twice) {
@@ -261,7 +262,9 @@ TEST_CASE("mirrored: a mirrored camera shows the mirror image, and a mirrored me
     REQUIRE(g.ok);
     prepare_assets(g);
     Look look;
-    check_same(draw(g, look, Mirror::Camera), flipped(draw(g, look, Mirror::None)));
+    const Image plain = draw(g, look, Mirror::None);
+    check_same(draw(g, look, Mirror::Camera), flipped(plain));
+    check_same(draw(g, look, Mirror::CameraAndObject), plain);
 }
 
 TEST_CASE("mirrored: the pipelines of the other winding are cached like any other") {
