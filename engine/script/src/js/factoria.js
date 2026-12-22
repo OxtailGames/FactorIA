@@ -3302,15 +3302,22 @@
       if (DRAG_EVENTS.includes(type)) {
         // The target filter of dragOver / drop is the drop target; of dragStart / dragCancel it is the dragged widget.
         const byTarget = type === "dragOver" || type === "drop";
-        // A dragged widget that is destroyed still gets its dragCancel "gone", so that listener is not removed with the widget.
-        const cancel = type === "dragCancel";
-        return addListener(`ui.${type}`, (data, source) => {
+        // The destruction of a dragged widget is what sends its dragCancel "gone", after its behaviour and its listeners are dropped.
+        // So this listener has no owner and no target entity, and ends here: at the first event it hears once either has ended.
+        const cancel = type === "dragCancel" && h !== null;
+        const own = cancel && ownerAmong(h) !== null ? running.of : null;
+        const off = addListener(`ui.${type}`, (data, source) => {
           if (id !== null && (!data || (byTarget ? data.target : data.id) !== id)) return;
-          if (cancel && h !== null && data.reason !== "gone" && !N.alive(h)) return;
+          if (cancel) {
+            const alive = N.alive(h), ended = own !== null && isEnded(own);
+            if (!alive || ended) off();
+            if (alive ? ended : data.reason !== "gone") return;
+          }
           const targetHandle = data.target === null || data.target === undefined ? null : N.find(data.target);
           fn({ type, id: data.id, entity: source, source, payload: data.payload, x: data.x, y: data.y,
             target: targetHandle === null ? null : entityOf(targetHandle), accepts: data.accepts, reason: data.reason });
-        }, ownerAmong(h), cancel ? null : h);
+        }, cancel ? null : ownerAmong(h), cancel ? null : h);
+        return off;
       }
       return addListener(`ui.${type}`, (data, source) => {
         if (id !== null && (!data || data.id !== id)) return;

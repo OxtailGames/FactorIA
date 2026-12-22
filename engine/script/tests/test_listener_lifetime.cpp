@@ -431,6 +431,32 @@ TEST_CASE("ui.on with an Entity target ends with that entity; with an id it hear
     h.step_frames(1);
     CHECK(ui("click", "") == "id");
     CHECK(ui("dragCancel", "cancel") == "");
+    CHECK(ui("dragCancel", "gone") == "");  // the old widget had its last one
+    CHECK(h.scripts.errors().empty());
+}
+
+TEST_CASE("ui.on dragCancel registered by the dragged widget's own behaviour") {
+    TestHost h("ui_on_own_drag_cancel");
+    load_watchers(h, true);
+    auto cancel = [&](const std::string& reason) {
+        ev(h, "globalThis.LOG = []; world.emit('ui.dragCancel', { id: 'fx', reason: '" + reason + "' }); 0");
+        h.step_frames(2);
+        return ev(h, "LOG.join(',')").get<std::string>();
+    };
+    ev(h, "B.fx.after(0, () => ui.on('dragCancel', world.find('fx'), () => LOG.push('own'))); 0");
+    h.step_frames(2);
+    CHECK(cancel("rejected") == "own");
+    SUBCASE("hears the end of the drag that the widget's destruction caused, once") {
+        ev(h, "world.find('fx').destroy(); 0");
+        h.step_frames(2);
+        CHECK(cancel("gone") == "own");
+        CHECK(cancel("gone") == "");
+    }
+    SUBCASE("ends with the behaviour while the widget lives") {
+        remove_script(h, "fx");
+        CHECK(cancel("rejected") == "");
+        CHECK(cancel("gone") == "");
+    }
     CHECK(h.scripts.errors().empty());
 }
 
