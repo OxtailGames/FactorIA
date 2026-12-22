@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "fa/scene/model_doc.h"
 #include "fa/tooling/model_retopo.h"
 
 using namespace fa;
@@ -155,6 +156,53 @@ MeshData noisy_sphere(float amount) {
         if (j == 30) return Vec3{0, 1, 0};
         const float u = 2 * kPi * float(i) / 60, v = kPi * (float(j) / 30 - 0.5f);
         const float r = radius[std::size_t(j * 60 + i)];
+        return Vec3{r * std::cos(v) * std::cos(u), r * std::sin(v), r * std::cos(v) * std::sin(u)};
+    });
+    return s.done();
+}
+
+// A distance field meshed as a model document does it: thousands of small triangles, many of them slivers whose normal
+// says nothing about the surface.
+MeshData meshed_sdf(float voxelSize, Json children) {
+    const Json doc = Json::object(
+        {{"format", "factoria.model/1"},
+         {"materials", Json::object({{"clay", Json::object({{"color", Json::array({0.8, 0.4, 0.2, 1})}})}})},
+         {"nodes", Json::array({Json::object({{"op", "sdf"},
+                                              {"voxelSize", voxelSize},
+                                              {"maxError", 0},
+                                              {"material", "clay"},
+                                              {"children", std::move(children)}})})}});
+    auto parsed = parse_model_doc(doc);
+    REQUIRE_MESSAGE(parsed, (parsed ? std::string() : parsed.error().message));
+    auto built = evaluate_model(*parsed);
+    REQUIRE_MESSAGE(built, (built ? std::string() : built.error().message));
+    return std::move(built->data);
+}
+
+Json sdf_shape(const char* op, Json fields) {
+    fields["op"] = op;
+    return fields;
+}
+
+// A dense sphere with its vertices moved along the surface (slivers) and off it by 5 % of the spacing.
+MeshData jittered_sphere() {
+    constexpr int kAround = 200, kUp = 100;
+    std::uint32_t state = 98765;
+    auto next = [&] {
+        state = state * 1664525u + 1013904223u;
+        return float(state >> 8) / float(1u << 24) - 0.5f;
+    };
+    std::vector<std::array<float, 3>> jitter(kAround * (kUp + 1));
+    for (auto& j : jitter)
+        for (float& v : j) v = next();
+    Shape s;
+    s.surface(kAround, kUp, [&](int i, int j) {
+        if (j == 0) return Vec3{0, -1, 0};
+        if (j == kUp) return Vec3{0, 1, 0};
+        const auto& n = jitter[std::size_t(j * kAround + i)];
+        const float spacing = kPi / kUp;
+        const float u = 2 * kPi * (float(i) + 0.6f * n[0]) / kAround, v = kPi * ((float(j) + 0.6f * n[1]) / kUp - 0.5f);
+        const float r = 1 + 0.1f * spacing * std::cos(v) * n[2];  // the spacing shrinks towards the poles
         return Vec3{r * std::cos(v) * std::cos(u), r * std::sin(v), r * std::cos(v) * std::sin(u)};
     });
     return s.done();
@@ -579,6 +627,98 @@ TEST_CASE("retopo: noise read as hard edges is said, and keepHard lets it go") {
     const RetopoResult soft = run(input, o);
     check_valid(soft);
     CHECK(near_count(soft, 1000));
+}
+
+TEST_CASE("retopo: the slivers of a meshed distance field are not read as hard edges") {
+    // a ball with two arms, blended: smooth everywhere, so the default keepHard finds nothing to keep
+    const MeshData input = meshed_sdf(
+        0.03f, Json::array({sdf_shape("sdf_sphere", Json::object({{"radius", 0.5}})),
+                            sdf_shape("sdf_capsule", Json::object({{"radius", 0.2},
+                                                                   {"height", 1.2},
+                                                                   {"smooth", 0.15},
+                                                                   {"position", Json::array({0.3, 0.3, 0})},
+                                                                   {"rotation", Json::array({0, 0, -50})}})),
+                            sdf_shape("sdf_capsule", Json::object({{"radius", 0.2},
+                                                                   {"height", 1.2},
+                                                                   {"smooth", 0.15},
+                                                                   {"position", Json::array({-0.3, 0.3, 0})},
+                                                                   {"rotation", Json::array({0, 0, 50})}}))}));
+    const RetopoResult r = run(input, faces_of(600));
+    MESSAGE("input triangles " << r.report.inputTriangles << ", hard " << r.report.hardEdgeLength << ", max "
+                               << r.report.maxDistance);
+    check_valid(r);
+    CHECK(near_count(r, 600));
+    CHECK(r.report.hardEdgeLength < 0.2);
+}
+
+TEST_CASE("retopo: the real creases of a meshed distance field are kept") {
+    // a box and a cylinder on it, not blended: the twelve box edges (4 * 1.8 = 7.2) stay, and of the two rims
+    // (2 * 1.57), which the mesher cuts into two steps a voxel wide, what still is a line
+    const MeshData input = meshed_sdf(
+        0.014f, Json::array({sdf_shape("sdf_box", Json::object({{"size", Json::array({1.0, 0.2, 0.6})}})),
+                             sdf_shape("sdf_cylinder", Json::object({{"radius", 0.25},
+                                                                     {"height", 0.3},
+                                                                     {"position", Json::array({0.1, 0.25, 0.02})}}))}));
+    const RetopoResult r = run(input, faces_of(800));
+    MESSAGE("input triangles " << r.report.inputTriangles << ", hard " << r.report.hardEdgeLength << ", max "
+                               << r.report.maxDistance);
+    check_valid(r);
+    CHECK(r.report.hardEdgeLength > 7.0);
+    CHECK(r.report.hardEdgeLength < 11.4);
+    CHECK(r.report.hardEdgeKept > 0.95);
+    CHECK(near_count(r, 800));
+}
+
+TEST_CASE("retopo: a dense mesh with slivers and a little noise is a smooth surface") {
+    const MeshData input = jittered_sphere();
+    const RetopoResult r = run(input, faces_of(600));
+    MESSAGE("hard " << r.report.hardEdgeLength << ", max " << r.report.maxDistance);
+    check_valid(r);
+    CHECK(near_count(r, 600));
+    CHECK(r.report.hardEdgeLength < 0.2);
+    CHECK(run(input, faces_of(600)).mesh.positions == r.mesh.positions);
+}
+
+TEST_CASE("retopo: a crease with slivers beside it or on it stays a line") {
+    // a box whose faces are full of slivers, its twelve edges exact
+    Shape b;
+    add_box(b, {0, 0, 0}, 0.5f, 24);
+    std::uint32_t state = 4321;
+    std::map<std::array<float, 3>, std::array<float, 3>> moved;
+    for (std::size_t i = 0; i + 2 < b.in.positions.size(); i += 3) {
+        float* p = &b.in.positions[i];
+        int onFaces = 0;
+        for (int k = 0; k < 3; ++k) onFaces += std::abs(p[k]) > 0.4999f;
+        if (onFaces != 1) continue;
+        for (int k = 0; k < 3; ++k) {
+            state = state * 1664525u + 1013904223u;
+            const float r = float(state >> 8) / float(1u << 24) - 0.5f;
+            p[k] += (std::abs(p[k]) > 0.4999f ? 0.1f : 0.6f) * r / 24;  // off the face by 5 % of a cell
+        }
+    }
+    const RetopoResult box24 = run(b.done(), faces_of(600));
+    check_valid(box24);
+    CHECK(box24.report.hardEdgeLength == doctest::Approx(12.0));
+    CHECK(box24.report.hardEdgeKept == doctest::Approx(1.0));
+
+    // a ridge of 60 degrees with a flat sliver on every piece of it: each step is 30, under keepHard
+    const float drop = 0.57735027f;  // tan 30 degrees
+    Shape s;
+    s.grid({0, drop, -1}, {0, 0, 2}, {1, -drop, 0}, 8, 8);  // its first 9 vertices are the ridge
+    const std::uint32_t low = std::uint32_t(s.in.positions.size() / 3);
+    s.grid({-1, 0, -1}, {0, 0, 2}, {0.875f, 0.875f * drop, 0}, 8, 7);  // its last 9 are next to the ridge
+    for (std::uint32_t i = 0; i < 8; ++i) {
+        const std::uint32_t a = i, c = low + 7 * 9 + i;
+        const std::uint32_t m = s.vertex(-0.002f, drop, -1 + 0.25f * (float(i) + 0.5f));
+        s.triangle(a, a + 1, m);  // the sliver, flat
+        s.triangle(c, c + 1, m);
+        s.triangle(c, m, a);
+        s.triangle(m, c + 1, a + 1);
+    }
+    const RetopoResult ridge = run(s.done(), faces_of(200));
+    check_valid(ridge);
+    CHECK(ridge.report.hardEdgeLength == doctest::Approx(2.0).epsilon(0.01));
+    CHECK(ridge.report.hardEdgeKept == doctest::Approx(1.0));
 }
 
 TEST_CASE("retopo: bad input is refused with the option at fault") {

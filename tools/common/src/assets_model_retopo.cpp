@@ -631,6 +631,13 @@ Json model_retopo_command(const std::string& projectDir, const Json& a) {
         }
         baked = std::move(*result);
         for (const std::string& w : baked->report.warnings) warnings.push_back("bake: " + w);
+        // a few shared texels are a warning; this many make maps that are wrong all over
+        if (baked->report.overlapped * 10 > baked->report.texels)
+            fail("failed",
+                 std::format("/bake: {} of {} texels are shared by two or more triangles of the new mesh, so the maps "
+                             "would be wrong; nothing was written.",
+                             baked->report.overlapped, baked->report.texels),
+                 "Ask for fewer `faces`, try `uv` \"unwrap\", or pass `bake`: false for the mesh alone.");
     } else {
         for (const MeshSubmesh& sm : source.mesh.submeshes)
             if (!same_mesh_maps(sm.material, MeshMaterial{}) || !sm.material.texture.empty()) {
@@ -852,7 +859,7 @@ void register_model_retopo_command(CommandRegistry& registry, const std::string&
                                           {"maximum", 180},
                                           {"default", 40},
                                           {"description", "Edges sharper than this many degrees stay edges; 180 = "
-                                                          "none."}})},
+                                                          "none. Noise of small triangles is not read as an edge."}})},
                {"out", Json::object({{"type", "string"},
                                      {"description", "The model document to write, under assets/, ending in "
                                                      ".model.json. Default <source folder>/<name>_retopo"

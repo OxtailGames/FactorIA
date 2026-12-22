@@ -279,7 +279,7 @@ document. `out` chooses the document. The source is never changed. In the editor
 |---|---|
 | `faces` | Faces wanted, about (required): 2000 suits a prop, 8000 to 20000 a character. |
 | `symmetry` | `x`, `y` or `z`: rebuilds the half on the positive side of that plane through the origin and mirrors it. |
-| `keepHard` | Edges sharper than this many degrees stay edges (default 40; 180 keeps none). Use 180 when a smooth organic mesh (a dense `sdf`, a scan) comes out with far more faces than asked: the noise of its small triangles is being read as hard edges. |
+| `keepHard` | Edges sharper than this many degrees stay edges (default 40; 180 keeps none). Beside a sliver or a very small triangle the angle is measured over the surface round the edge, a quarter of a face of the result wide, so the noise of a dense `sdf` or a scan is not read as creases. A meshed `sdf` rounds a crease that does not follow its grid over about a `voxelSize`; such a crease may come out rounded, without an edge. |
 | `uv` | `hidden` (default: seams out of sight), `unwrap` (xatlas) or `none` (no uvs, only with `bake: false`). |
 | `bake` | `true` (default), `false`, or `{size, cage, aoSamples, color}`. |
 | `overwrite` | Replaces outputs that exist. |
@@ -287,7 +287,8 @@ document. `out` chooses the document. The source is never changed. In the editor
 **Maps.** The bake writes the normal and occlusion maps and, when the original has them, colour with alpha,
 metallic-roughness and emissive. The original's own normal map is part of the baked one. `color: false` leaves only normal
 and occlusion. With `bake: false` the new mesh keeps the material factors and none of the pictures, which were made for the
-old uvs. Colours are composed for the `colorSpace` of the main scene.
+old uvs. Colours are composed for the `colorSpace` of the main scene. A bake in which more than a tenth of the
+texels would be shared by two triangles is refused, and nothing is written.
 
 **Running it again.** The same call replaces the files it wrote while nobody has changed them, so `assets.regenerate`
 works after the source changes. Any other existing output stops the call, before anything is written, unless `overwrite`
