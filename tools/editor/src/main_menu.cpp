@@ -279,6 +279,10 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         toggle("Spline tool", showSplineTool_), "menu:splinetool",
         "Draw and edit the points and handles of the selected Spline in the viewport (2D and 3D); a drag is one undo "
         "step. P turns the viewport editing on and off"));
+    view.push_back(with(toggle("Soft body tool", showSoftTool_), "menu:softbodytool",
+                        "Move, add and remove the points of the selected SoftBody2D's outline in the viewport; a drag "
+                        "is one undo step. "
+                        "P turns the viewport editing on and off"));
     view.push_back(
         with(toggle("World Map", showWorldMap_), "menu:worldmap",
              "Paint the elevation, the rainfall and a sculpt layer of a world map in a 2D view or on the terrain "

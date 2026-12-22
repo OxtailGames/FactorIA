@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "editor_internal.h"
+#include "soft_body_tool_model.h"
 #include "fa/scene/bones2d.h"
 #include "fa/scene/camera_mask.h"
 #include "fa/scene/tilemap.h"
@@ -370,6 +371,8 @@ void Editor::draw_viewport() {
     if (spline_.drag.active && !spline_tool_active())
         spline_end_drag(false);  // the tool went away mid-drag: as the release
     spline_tool_keys();
+    if (softTool_.drag.active && !soft_tool_active()) soft_tool_end_drag(false);
+    soft_tool_keys();
     voxel_tool_keys();
     level_tool_keys();
     if (play_ != PlayState::Playing) {
@@ -423,6 +426,11 @@ void Editor::draw_viewport() {
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = spline_tool_frame(*r, imgMin, sz, hovered);
+        } else if (soft_tool_active()) {  // and the soft body tool: the click drags a point, Ctrl+click adds one
+            gizmo_end_drag(false);
+            gizmoShapes_.clear();
+            gizmoHover_ = {};
+            onHandle = soft_tool_frame(*r, imgMin, sz, hovered);
         } else {
             onHandle = gizmo_frame(*r, imgMin, sz, hovered);
         }
@@ -494,6 +502,23 @@ void Editor::draw_viewport() {
                 dl->AddPolyline(p, 4, col, ImDrawFlags_Closed, 1.0f);
             }
         });
+        // Soft bodies: the outline, as physics reports it while the game runs (DebugShape::Polyline) and from the
+        // component's fields in edit mode.
+        const ImU32 softCol = IM_COL32(80, 255, 120, 150);
+        std::vector<ImVec2> line;
+        auto polyline = [&](auto&& points, float z) {
+            line.clear();
+            for (const auto& p : points) line.push_back(outline_pt(Vec2{p.x, p.y}, false, z));
+            dl->AddPolyline(line.data(), int(line.size()), softCol, ImDrawFlags_Closed, 1.0f);
+        };
+        if (play_ != PlayState::Edit) {
+            for (const Physics::DebugShape& s : engine_->physics().debug_shapes(w))
+                if (s.kind == Physics::DebugShape::Polyline) polyline(s.points, s.center.z);
+        } else {
+            w.each<SoftBody2D>([&](Entity e, SoftBody2D&) {
+                if (w.active_in_hierarchy(e)) polyline(soft_body_world_outline(w, e), w.world_position(e).z);
+            });
+        }
     }
     if (showNav_ && !primary_is_ortho()) {
         // Walkable cells of the NavMesh3D (docs/NAVIGATION.md). While the user drags something the previous cells are kept:
@@ -670,6 +695,7 @@ void Editor::draw_viewport() {
     level_guides_draw(dl, *r, imgMin, sz, hovered);
     tilemap_tool_draw(dl, *r, imgMin, sz);
     spline_tool_draw(dl, *r, imgMin, sz);
+    soft_tool_draw(dl, *r, imgMin, sz);
     gizmo_draw(dl);
     if (marquee_.active) {
         dl->AddRectFilled(marquee_.start, marquee_.now, IM_COL32(80, 160, 255, 40));

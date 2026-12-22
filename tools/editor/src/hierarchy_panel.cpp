@@ -151,8 +151,9 @@ void draw_play_banner(const Editor& ed) {
     ImGui::PopStyleColor();
 }
 
-void Editor::hierarchy_spawn(const std::string& parentId, const std::string& name) {
+void Editor::hierarchy_spawn(const std::string& parentId, const std::string& name, const Json& components) {
     Json args = Json::object({{"name", name}});
+    if (!components.empty()) args["components"] = components;
     if (!parentId.empty()) args["parent"] = parentId;
     std::string err;
     CommandResult r = edit_command("hier:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);
@@ -161,6 +162,36 @@ void Editor::hierarchy_spawn(const std::string& parentId, const std::string& nam
         return;
     }
     select_id(r.result.value("id", std::string()));
+}
+
+// A ready soft body in one step, with no asset: a SoftBody2D of one preset and the Shape2D that fills its outline.
+void Editor::hierarchy_soft_body_menu(const std::string& parentId) {
+    struct Ready {
+        const char *label, *preset, *shape, *color;
+        bool filled;
+        float radius;
+    };
+    static constexpr Ready kReady[] = {{"Jelly", "jelly", "box", "#59d98ce6", true, 32},
+                                       {"Slime", "slime", "circle", "#8ccc40f2", true, 32},
+                                       {"Balloon", "balloon", "circle", "#f25966ff", true, 36},
+                                       {"Tyre", "tyre", "circle", "#292b33ff", false, 32}};
+    const bool open = ImGui::BeginMenu("Create soft body");
+    at_track("tree:ctx:softbody");
+    if (!open) return;
+    for (const Ready& ready : kReady) {
+        if (ImGui::MenuItem(ready.label)) {
+            Json body = Json::object({{"preset", ready.preset}, {"shape", ready.shape}});
+            if (std::string_view(ready.shape) == "box")
+                body["size"] = Json::array({96, 64});
+            else
+                body["radius"] = ready.radius;
+            Json look = Json::object({{"color", ready.color}, {"filled", ready.filled}});
+            if (!ready.filled) look["thickness"] = 12;
+            hierarchy_spawn(parentId, ready.label, Json::object({{"SoftBody2D", body}, {"Shape2D", look}}));
+        }
+        at_track(std::string("tree:ctx:softbody:") + ready.preset);
+    }
+    ImGui::EndMenu();
 }
 
 void Editor::hierarchy_destroy_selection() {
@@ -307,6 +338,7 @@ void Editor::draw_hierarchy_node(Entity e, const std::string& filter) {
     if (ImGui::BeginPopupContextItem("##ctx")) {
         if (ImGui::MenuItem("Create empty child")) hierarchy_spawn(id, "New Entity");
         at_track("tree:ctx:child");
+        hierarchy_soft_body_menu(id);
         const std::string many = selection_.size() > 1 ? " (" + std::to_string(selection_.size()) + ")" : std::string();
         if (ImGui::MenuItem(("Duplicate" + many).c_str())) hierarchy_duplicate_selection();
         at_track("tree:ctx:duplicate");
@@ -402,6 +434,7 @@ void Editor::draw_hierarchy_panel() {
     if (ImGui::BeginPopupContextItem("##ctx_empty")) {
         if (ImGui::MenuItem("Create empty entity")) hierarchy_spawn("", "New Entity");
         at_track("tree:ctx:new");
+        hierarchy_soft_body_menu("");
         ImGui::EndPopup();
     }
     ImGui::EndChild();

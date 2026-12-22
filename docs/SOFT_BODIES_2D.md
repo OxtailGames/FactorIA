@@ -5,12 +5,15 @@ pushes rigid bodies and is pushed by them, rests on colliders and tilemaps, and 
 as scenery, as an enemy or as the body of a player. It runs inside the fixed step of the 2D physics, so pause, time
 scale, replays and `game.state_hash` treat it like a rigid body.
 
-This page is about the physics: the component draws nothing by itself.
+The component draws nothing by itself: give the entity a `Shape2D` or a `Sprite`, which follow the outline
+([Drawing](#drawing)). Below: the physics, then [the editor](#in-the-editor), [taking the outline from a
+picture](#an-outline-from-a-sprites-alpha) and [a playable scene](#a-playable-scene).
 
 ```json
 {"id": "blob", "components": {
     "Transform": {"position": [0, 120, 0]},
-    "SoftBody2D": {"preset": "slime", "shape": "circle", "radius": 40}
+    "SoftBody2D": {"preset": "slime", "shape": "circle", "radius": 40},
+    "Shape2D": {"color": "#8ccc40f2"}
 }}
 ```
 
@@ -111,6 +114,63 @@ export default class Blob extends Behaviour {
 }
 ```
 
+## Drawing
+
+A `Sprite` or a `Shape2D` on the same entity follows the body; nothing else is needed (no `SpriteSkin`). Drawing only
+reads the simulation: it changes no physics result, replay or state hash.
+
+- **`Sprite`.** The picture is cut into a grid (the Sprite's `meshColumns` x `meshRows` when it has them, else 16 cells
+  along the longer side, leaving out the empty ones) and each vertex follows the outline points with fixed weights (mean
+  value coordinates of the outline at rest), so the uvs never move. A body that is not deformed draws like the plain
+  sprite. Atlas regions, `flipX` / `flipY`, the pivot, animated frames and a picture larger than the outline work. The
+  outline should match the picture: [take it from the alpha](#an-outline-from-a-sprites-alpha). With a `SpriteSkin` on
+  the entity, the bones draw the sprite and the outline does not bend it.
+  - A 9-slice (`slice`, without a mesh grid) keeps its borders: the grid has a line on each one and keeps every cell,
+    and the outline command maps the picture the same way. Its `spriteAlpha` shadow, like a plain 9-slice sprite's,
+    stretches the whole picture over the sprite's size.
+  - The outer effects of a `SpriteFx` (outline, glow, drop shadow) draw around the sprite as around a plain one (every
+    cell is kept then). As with a plain sprite, a 9-slice or a mesh grid cuts them at the sprite's box.
+- **`Shape2D`.** The outline is filled with `color`, concave outlines too; `filled: false` draws a border `thickness`
+  wide inside it (a tyre). `shape`, `size`, `radius`, `gradient`, `softness` and `cornerRadius` are not used. An outline
+  that crosses itself is drawn as a fan from its centre until it untangles.
+- **Normal maps** of a lit sprite turn with each cell of the grid, so the light follows the local bend.
+- **Bounds and culling** use the points as they are.
+- **Shadows.** A `ShadowCaster2D` with `shape: "polygon"` casts from the body's outline (its own `points` are not used)
+  and `spriteAlpha` bends with the picture. `box` stays the box of its `size`.
+- **Smoothness.** On a screen that refreshes faster than the physics step (120, 144 Hz) the outline is blended between
+  the last two steps, as a `Transform` is. A teleport is not blended.
+- **Without a simulation** (edit mode, `enabled: false`) the outline of the component's fields is drawn, with its dents,
+  and follows the fields as you change them.
+- A `Sprite` or `Shape2D` with `space: "screen"` is not deformed.
+
+## In the editor
+
+- **Create.** Right-click in the Hierarchy > **Create soft body** > Jelly, Slime, Balloon or Tyre: an entity with a
+  `SoftBody2D` and a `Shape2D`, ready to Play with no asset. One Undo step.
+- **See and pick.** **Show colliders** draws the outline; a click inside the outline selects the entity.
+- **Soft body tool** (View > Soft body tool), in edit mode with a `SoftBody2D` selected. Drag a point to move it;
+  Ctrl+click (Cmd on macOS) an edge to add one; Delete, Backspace or **Delete point** removes the selected one (3 to 64
+  points). A drag is one Undo step and Esc takes it back. **P** turns viewport editing off and on, and W, E, R or Q give
+  the viewport back to the transform gizmos. Editing a `circle`, `box` or `capsule` turns it into a `polygon`. The
+  outline stays centred on its points: the tool moves the `Transform`, the Sprite's pivot and the children with it, so
+  only the dragged point changes on screen. **Outline from sprite alpha** runs the command below.
+
+## An outline from a sprite's alpha
+
+`softbody.outline_from_sprite` traces the picture of the entity's `Sprite` (its `region` or current frame) and writes a
+`polygon` outline into its `SoftBody2D`, adding the component if it is missing:
+
+```json
+{"cmd": "softbody.outline_from_sprite", "args": {"entity": "blob", "points": 24, "alpha": 128}}
+```
+
+`points` (4 to 64, default 24) is the budget of the outline and `alpha` (1 to 255, default 128) the lowest opacity that
+counts as part of the picture. Holes are filled. The points are centred on their mean: the `Transform` goes there and
+the Sprite's pivot and the children are compensated, so the picture and the children stay where they were. The dents
+are cleared. It fails, and changes nothing, without a readable Sprite picture, when nothing is opaque enough, when the
+picture is in several separate parts (give each its own entity, or choose one with `Sprite.region`), or when the entity
+has a `RigidBody2D` or `Collider2D` and no `SoftBody2D`.
+
 ## Sleeping
 
 A body that barely moves for half a second, and touches no moving dynamic body, falls asleep and costs almost nothing.
@@ -131,4 +191,92 @@ change. Sensors report it asleep or awake. `allowSleep: false` keeps it awake.
   speed.
 - The cost grows with the number of awake bodies and their points, and with how many shapes are around each. Scenes
   without soft bodies pay nothing.
+- Drawing is done on the CPU each frame. A `Sprite` costs several times more than a `Shape2D`, since every vertex of
+  its grid follows every point of the outline: with many sprites, use fewer points or a coarser `meshColumns` x
+  `meshRows`.
 - Joints to a soft body are not supported: move the other end from a script to the body's position.
+
+## A playable scene
+
+A character that walks and jumps on a jelly, a pile of slimes, balloons and a tyre that rolls in, with no asset. In a
+project made from the `2d-platformer` template (it has the actions `move_left`, `move_right` and `jump`), save the two
+files below and run `factoria run --scene scenes/soft.scene.json`.
+
+`scenes/soft.scene.json`:
+
+```json
+{
+  "format": "factoria.scene/1",
+  "settings": {"gravity2D": [0, -980]},
+  "entities": [
+    {"id": "camera", "components": {"Transform": {"position": [0, 0, 10]}, "Camera": {}}},
+    {"id": "ground", "components": {
+      "Transform": {"position": [0, -320, 0]},
+      "Collider2D": {"size": [1280, 40]},
+      "Shape2D": {"size": [1280, 40], "color": "#4a4f63ff"}}},
+    {"id": "wall_left", "components": {
+      "Transform": {"position": [-630, 0, 0]},
+      "Collider2D": {"size": [20, 720]},
+      "Shape2D": {"size": [20, 720], "color": "#4a4f63ff"}}},
+    {"id": "wall_right", "components": {
+      "Transform": {"position": [630, 0, 0]},
+      "Collider2D": {"size": [20, 720]},
+      "Shape2D": {"size": [20, 720], "color": "#4a4f63ff"}}},
+    {"id": "jelly", "components": {
+      "Transform": {"position": [40, -256, 0]},
+      "SoftBody2D": {"preset": "jelly", "shape": "box", "size": [280, 84], "pointCount": 32, "density": 3,
+        "fixedRotation": true},
+      "Shape2D": {"color": "#59d98ce6"}}},
+    {"id": "player", "components": {
+      "Transform": {"position": [0, -150, 0]},
+      "RigidBody2D": {"fixedRotation": true},
+      "Collider2D": {"size": [32, 48], "friction": 0},
+      "Shape2D": {"size": [32, 48], "color": "#f2594dff", "layer": 2},
+      "Script": {"path": "scripts/soft_player.js"}}},
+    {"id": "slime_1", "components": {
+      "Transform": {"position": [-420, -268, 0]},
+      "SoftBody2D": {"preset": "slime", "radius": 32},
+      "Shape2D": {"color": "#8ccc40f2"}}},
+    {"id": "slime_2", "components": {
+      "Transform": {"position": [-350, -268, 0]},
+      "SoftBody2D": {"preset": "slime", "radius": 32},
+      "Shape2D": {"color": "#a6d94df2"}}},
+    {"id": "slime_3", "components": {
+      "Transform": {"position": [-385, -200, 0]},
+      "SoftBody2D": {"preset": "slime", "radius": 32},
+      "Shape2D": {"color": "#73b333f2"}}},
+    {"id": "balloon_1", "components": {
+      "Transform": {"position": [260, 40, 0]},
+      "SoftBody2D": {"preset": "balloon", "radius": 36, "gravityScale": 0.15},
+      "Shape2D": {"color": "#f25966ff"}}},
+    {"id": "balloon_2", "components": {
+      "Transform": {"position": [350, 130, 0]},
+      "SoftBody2D": {"preset": "balloon", "radius": 30, "gravityScale": 0.15},
+      "Shape2D": {"color": "#4da6f2ff"}}},
+    {"id": "tyre", "components": {
+      "Transform": {"position": [470, -254, 0]},
+      "SoftBody2D": {"preset": "tyre", "radius": 44, "velocity": [-160, 0]},
+      "Shape2D": {"color": "#292b33ff", "filled": false, "thickness": 14}}}
+  ]
+}
+```
+
+`scripts/soft_player.js`:
+
+```js
+import { Behaviour, input } from "factoria";
+
+export default class SoftPlayer extends Behaviour {
+  speed = 220;
+  jumpSpeed = 620;
+
+  onStart() {
+    this.body = this.entity.get("RigidBody2D");
+  }
+
+  onUpdate() {
+    this.body.velocity.x = input.axis("move_left", "move_right") * this.speed;
+    if (input.pressed("jump") && this.entity.isGrounded()) this.body.velocity.y = this.jumpSpeed;
+  }
+}
+```
