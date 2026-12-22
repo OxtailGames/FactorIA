@@ -144,7 +144,7 @@ RecipeCheck check_recipe(const std::string& projectDir, const Json& recipe) {
             check.missing.push_back(rel);
             continue;
         }
-        auto hash = sha256_file_hex(stdfs::path(projectDir) / *norm);
+        auto hash = sha256_file_hex(fs::path_from_utf8(projectDir) / fs::path_from_utf8(*norm));
         if (!hash.ok())
             check.missing.push_back(rel);
         else if (*hash != input.value("sha256", std::string()))

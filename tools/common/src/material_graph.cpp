@@ -983,8 +983,9 @@ GeneratedGraph generate_graph_snippet(const Json& graph, const MaterialDef& mate
         for (int ni : *order) used.insert(a.nodes[ni].id);
     out.usedNodes.assign(used.begin(), used.end());
     std::set<std::string> data;
-    for (const Node& n : a.nodes)
-        if (n.type && n.type->readsData && !n.ref.empty()) data.insert(n.ref);
+    for (const auto* order : {&a.fragmentOrder, &a.vertexOrder})
+        for (int ni : *order)
+            if (const Node& n = a.nodes[ni]; n.type && n.type->readsData && !n.ref.empty()) data.insert(n.ref);
     out.dataTextures.assign(data.begin(), data.end());
     for (std::size_t p = 0; p < a.nodes[a.output].type->inputs.size(); ++p)
         if (a.nodes[a.output].type->inputs[p].name == "vertexOffset" && a.nodes[a.output].set(p)) out.hasVertex = true;

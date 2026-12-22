@@ -63,7 +63,8 @@ and in `vertex()` (see "Textures in `vertex()`" below).
 averaged on those values (a KTX2 twin too). Without it, the texture is colour: in a linear scene the GPU decodes it from
 sRGB, so a flat normal map (128, 128, 255) reads as a tilted one. It holds for the default and for the file an entity
 gives in `materialParams`. One file may be declared twice, as colour and as data; in a linear scene that keeps two images
-in memory, in a gamma scene one. A texture of `render.textureFromPNG` is made as a colour (it has no data form; the log
+in memory, in a gamma scene one. A scene load prepares the data textures a material names as `default`; one that only an
+entity's `materialParams` names is loaded as data at its first draw. A texture of `render.textureFromPNG` is made as a colour (it has no data form; the log
 says so), and a render target or compute image gives what it holds.
 
 ```json

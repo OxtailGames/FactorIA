@@ -306,6 +306,40 @@ TEST_CASE("image.to_material: assets.regenerate keeps what was changed by hand, 
     refused("assets/art/wall.material.json");
 }
 
+TEST_CASE("image.to_material: assets.regenerate keeps a map painted by hand, whichever recipe would write over it") {
+    MaterialProject p;
+    std::filesystem::create_directories(p.file("assets/art"));
+    write_png(p.file("assets/art/wall.png"), wall(64, 64));
+    p.ok("image.to_material", {{"path", "assets/art/wall.png"}});
+    CHECK_FALSE(p.ok("assets.regenerate", {{"all", true}}).contains("failed"));
+
+    // the PNG has a recipe of its own (image.bake of its document), which would write over what was painted on it
+    const std::string painted = "assets/art/wall_roughness.png";
+    write_png(p.file(painted.c_str()), make_image(64, 64, {10, 10, 10, 255}));
+    const std::string changed = read_all(p.file(painted.c_str()));
+    const Json all = p.ok("assets.regenerate", {{"all", true}});
+    CHECK(read_all(p.file(painted.c_str())) == changed);
+    REQUIRE(all.contains("failed"));
+    CHECK(all["failed"].size() == 2);  // the set and the bake of that map
+    for (const Json& f : all["failed"]) {
+        CHECK(f["error"]["code"] == "exists");
+        CHECK_MESSAGE(f["error"]["message"].get<std::string>().find(painted) != std::string::npos, f.dump());
+    }
+    const CommandResult one = p.call("assets.regenerate", {{"path", painted}});
+    REQUIRE_FALSE(one.ok);
+    CHECK(one.error["code"] == "exists");
+    CHECK_MESSAGE(one.error["hint"].get<std::string>().find("image.bake") != std::string::npos, one.error.dump());
+    CHECK(read_all(p.file(painted.c_str())) == changed);
+
+    // baked again from its document it is the bake's own file, also when the document changed since image.to_material
+    const std::string document = "assets/art/wall_roughness.image.json";
+    Json doc = Json::parse(read_all(p.file(document.c_str())));
+    doc["layers"][0]["opacity"] = 0.5;
+    write_all(p.file(document.c_str()), doc.dump(2));
+    p.ok("image.bake", {{"path", document}});
+    CHECK(p.ok("assets.regenerate", {{"path", painted}})["count"] == 1);
+}
+
 TEST_CASE("image.to_material: the maps carry what their picture says about its license and author, and no more") {
     MaterialProject p;
     std::filesystem::create_directories(p.file("assets/art"));
