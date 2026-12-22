@@ -1,0 +1,11 @@
+{
+  "format": "factoria.material/1",
+  "doc": "Test fixture: an outline 4 percent of the picture high, its mask white.",
+  "shader": "shaders/empty.surface.glsl",
+  "outline": "screen",
+  "params": {
+    "outlineWidth": { "type": "float", "default": 0.04, "min": 0.0, "max": 0.05, "doc": "Fraction of the picture height." },
+    "outlineColor": { "type": "color", "default": [1.0, 0.0, 0.0, 1.0], "doc": "Red, so the test finds it." }
+  },
+  "textures": { "outlineMask": { "default": "textures/white.png", "doc": "White: the full width." } }
+}

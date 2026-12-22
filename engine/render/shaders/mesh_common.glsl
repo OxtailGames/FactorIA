@@ -290,7 +290,8 @@ layout(binding=0) uniform fa_mesh_vs_params {
     vec4 fa_weather2;           // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s
     vec4 fa_wind_a;             // the wind of the plants (M111.2b): xyz = the scene's wind in m/s (SceneSettings.wind), w = what this draw does with it: 0 = nothing (every draw
                                 // that is not a part with the wind channel drawn by the engine's own program), 1 = the trunk level only, 2 = trunk, branches and leaves
-    vec4 fa_wind_b;             // x = the gust amount 0..1 (SceneSettings.windGust), y = the gusts per second (SceneSettings.windGustFrequency), zw not used
+    vec4 fa_wind_b;             // x = the gust amount 0..1 (SceneSettings.windGust), y = the gusts per second (SceneSettings.windGustFrequency), z = 1 for the
+                                // outline draw of a material with "outline" (FA_OUTLINE, fa_outline_hull), w not used
 };
 
 // Retro 3D (M80.4): the clip-space position of a vertex snapped to a grid of screen pixels (the grid is fa_retro.x pixels high, fa_retro.x *
@@ -571,6 +572,35 @@ out vec2 fa_uv;
 out vec4 fa_vertex_color;
 out vec3 fa_lm;                 // xy = the page uv of the lightmap, z = 1 when the entity is lightmapped (fa_lm_so.x > 0); last, as fa_lm of the fragment stage
 
+#ifdef FA_OUTLINE
+// The inverted hull of a material with "outline": the vertex pushed out along its normal, by outlineWidth metres or, with
+// FA_OUTLINE_SCREEN, by that fraction of the picture's height. Only the draw with front faces culled asks for it.
+vec4 fa_outline_hull(VertexData v, vec4 clip) {
+    float width = max(outlineWidth, 0.0);
+#ifdef FA_OUTLINE_MASK
+    width *= textureLod(sampler2D(fa_vs_outlineMask, fa_vs_outlineMask_smp), v.uv, 0.0).g;
+#endif
+    float len = length(v.world_normal);
+    if (width <= 0.0 || len < 1e-6) return clip;
+    vec3 n = v.world_normal / len;
+#ifdef FA_OUTLINE_SCREEN
+    vec4 nc = fa_view_proj * vec4(n, 0.0);
+    vec2 d = nc.xy * clip.w - clip.xy * nc.w;   // the normal's direction on the screen
+    float aspect = max(fa_retro.y, 1e-3);
+    d.x *= aspect;
+    float l = length(d);
+    if (l > 1e-8) {
+        vec2 off = d / l * width * 2.0;
+        off.x /= aspect;
+        clip.xy += off * clip.w;
+    }
+    return clip;
+#else
+    return fa_view_proj * vec4(v.world_pos + n * width, 1.0);
+#endif
+}
+#endif
+
 // Everything after the model matrix is known: shared by the instanced and the skinned vertex shader.
 void fa_shade_vertex(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec2 texcoord0, vec4 color) {
     VertexData v = fa_vertex_data(model, position, normal, tangent, texcoord0, color);
@@ -582,7 +612,14 @@ void fa_shade_vertex(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec2 
     fa_world_normal = v.world_normal;
     fa_world_tangent = v.world_tangent;
     fa_vertex_color = v.color;
-    vec4 clip = fa_retro_snap(fa_view_proj * wp);
+    vec4 clip = fa_view_proj * wp;
+#ifdef FA_OUTLINE
+    if (fa_wind_b.z > 0.5) {
+        clip = fa_outline_hull(v, clip);
+        fa_vertex_color = vec4(outlineColor.rgb, -1.0);  // the alpha tells the fragment stage that this is the hull
+    }
+#endif
+    clip = fa_retro_snap(clip);
     fa_uv = fa_retro_uv_out(v.uv, clip);
     gl_Position = clip;
 }
@@ -1682,6 +1719,10 @@ void main() {
     i.world_tangent = fa_world_tangent;
     i.uv = fa_retro_uv(fa_uv);
     i.vertex_color = fa_vertex_color;
+#ifdef FA_OUTLINE
+    bool fa_outline = fa_vertex_color.a < -0.5;  // the hull (fa_shade_vertex): flat, in the colour the varying carries
+    if (fa_outline) { i.vertex_color = vec4(1.0); }
+#endif
     i.view_dir = normalize(fa_camera_pos.xyz - fa_world_pos);
     fa_cluster_begin(fa_world_pos);
     Surface s = fa_standard_surface(i);
@@ -1713,6 +1754,11 @@ void main() {
         fa_sss_depth = dot(fa_ct_fwd.xyz, i.world_pos) + fa_ct_fwd.w;
         if (scene.a < 0.5 || abs(fa_sss_depth - scene.r) > 0.02 + 0.01 * fa_sss_depth) { fa_sss_on = 0.0; }
     }
+#endif
+#ifdef FA_OUTLINE
+    if (fa_outline) {
+        result = fa_retro.z > 0.5 ? fa_srgb_to_linear(fa_vertex_color.rgb) : fa_vertex_color.rgb;  // z: a linear scene
+    } else
 #endif
     if (fa_emissive.w > 0.5) {
 #ifdef FA_SSS
@@ -1764,6 +1810,9 @@ void main() {
         result = lit;
     }
 #ifndef FA_SSS
+#ifdef FA_OUTLINE
+    if (!fa_outline)
+#endif
     result += s.emission;
     result = fa_shadow_debug(result, i.world_pos);
 #endif

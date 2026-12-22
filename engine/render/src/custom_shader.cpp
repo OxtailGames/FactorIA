@@ -1065,6 +1065,7 @@ Result<void> Assets::build_material_checked(MaterialAsset& m) {
     m.alphaMode = alphaMode;
     m.doubleSided = doubleSided;
     m.full = full;
+    m.outline = kind == MaterialKind::Mesh && !full && twin.value("outline", false);
     m.passes = std::move(passes);
     m.shadow = shadowMode;
     m.prepass = prepassOn;

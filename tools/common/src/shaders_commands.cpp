@@ -307,6 +307,7 @@ void register_shader_commands(CommandRegistry& registry, const std::string& proj
                                      {"textures", textures},
                                      {"programs", Json(g.programs)}});
             if (!m.vertexAttributes.empty()) out["vertexAttributes"] = Json(m.vertexAttributes);
+            if (!m.outline.empty()) out["outline"] = m.outline;
             out["mode"] = m.full ? "full" : "snippet";
             if (m.full) {
                 // lighting, alphaMode and doubleSided are the engine's shader's: a full material has none of them.

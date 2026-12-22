@@ -31,6 +31,7 @@ The loop for an AI (or a person):
 | `lighting` | `"pbr"` (default): the engine's lighting, fog and sky reflection. `"unlit"`: the surface albedo is drawn as it is, plus emission and fog. `"custom"` (mesh materials only): your snippet defines `light()` (and optionally `ambient()`), which the engine's light loop calls once per light instead of its own shading, or `lighting()`, your own loop (see "Custom lighting" below); shadows, attenuation, emission and fog stay the engine's. |
 | `alphaMode` | `"opaque"` (default): alpha is ignored. `"clip"`: fragments with `alpha` below `alphaCutoff` are discarded, also in the shadow pass. `"blend"`: drawn with the blended meshes, far to near. |
 | `doubleSided` | `true` draws back faces too. Default `false`. |
+| `outline` | `"world"` or `"screen"`: draws an outline around the mesh (see [Outline](#outline) below). Default none. |
 | `params` | Typed parameters the snippet reads (below). |
 | `textures` | Textures the snippet samples (below). |
 | `vertexAttributes` | Extra mesh channels `vertex()` reads: `["uv1"]` (glTF `TEXCOORD_1`), `["color1"]` (glTF `COLOR_1`) or both (see "Per-instance params and vertex channels" below). Default none. |
@@ -259,6 +260,35 @@ leaves only the ambient term.
 - `gl_FragCoord` is available in `light()` (example 8 uses it). Where its y axis starts (top or bottom of the
   picture) is the graphics API's choice, so a pattern built from it may be mirrored from one platform to another: use
   patterns that look the same mirrored (hatching strokes at 45 degrees in both directions) when that matters.
+
+## Outline
+
+`"outline": "world"` or `"screen"` draws each mesh that uses the material a second time as an inverted hull (front faces
+culled, vertices pushed out along their normals), in one flat colour. It costs one more draw call per mesh part.
+
+```json
+{
+  "format": "factoria.material/1",
+  "shader": "shaders/plain.surface.glsl",
+  "outline": "screen",
+  "params": {
+    "outlineColor": { "type": "color", "default": [0.1, 0.05, 0.05, 1], "doc": "Colour of the line." }
+  },
+  "textures": { "outlineMask": { "doc": "Grey: how wide the line is, per texel (green channel).", "data": true } }
+}
+```
+
+- `outlineWidth` is in metres with `"world"` (default `0.005`) and a fraction of the picture's height with `"screen"`
+  (default `0.003`, about 3 pixels at 1080p), so a screen outline keeps its thickness at any distance.
+- `outlineColor` (default black) is not lit; fog applies to it.
+- Both are ordinary params: `MeshRenderer.materialParams` changes them per entity, and declaring one in `params` sets
+  its own default and range.
+- A texture declared as `outlineMask` multiplies the width by its green channel (a grey mask works): black removes the
+  line there.
+- The hull follows skinning, morph targets, wind and `vertex()`.
+- A hull splits where the mesh has hard edges (vertices split with different normals): use it on smooth meshes.
+- Only mesh materials with `alphaMode` `"opaque"` or `"clip"` have one. A `"full"` material adds its own pass with
+  `"cull": "front"` instead ([Full shaders and passes](#full-shaders-and-passes)).
 
 ## Putting a material on an entity
 

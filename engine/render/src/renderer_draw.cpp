@@ -6527,8 +6527,11 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                             mi.material->path);  // built, but this mesh lacks a declared channel
                     // A full-shader material draws the part once per pass, in order, each with its own program and
                     // state.
-                    const int passCount =
-                        pd.mat && pd.mat->full ? int(pd.mat->passes.size()) : (mbu.active && !pd.mat ? 0 : 1);
+                    // A material with "outline" draws the part once more, after it: the inverted hull (not while it fades).
+                    const bool outlined = pd.mat && pd.mat->outline && !isBlend;
+                    const int passCount = pd.mat && pd.mat->full    ? int(pd.mat->passes.size())
+                                          : mbu.active && !pd.mat ? 0
+                                                                  : (outlined ? 2 : 1);
                     if (passCount == 0) continue;  // nothing is drawn for this part: it is not in the stats either
                     anyDrawn = true;
                     // The palette block and the fragment parameters belong to the part, not to the pass: made by the first
@@ -6537,9 +6540,12 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                     mesh_fa_skin_t palette{};
                     mesh_fa_mesh_fs_params_t fragmentParams{};
                     for (int pass = 0; pass < passCount; ++pass) {
-                        const MaterialProgram* prog = matMorph ? matMorph
-                                                      : pd.mat ? &pd.mat->programs[pass_program_slot(pass, skinned)]
-                                                               : nullptr;
+                        const bool hull = outlined && pass == 1;
+                        const MaterialProgram* prog =
+                            matMorph ? matMorph
+                            : pd.mat ? &pd.mat->programs[pass_program_slot(hull ? 0 : pass, skinned)]
+                                     : nullptr;
+                        vu.fa_wind_b[2] = hull ? 1.0f : 0.0f;  // the vertex stage pushes this draw out (FA_OUTLINE)
                         if (pd.mat && pd.mat->full)
                             cl.set_pipeline(
                                 gpu.full_pipeline(pd.mat->passes[pass], skinned, prog->shader, pd.mat->extras()));
@@ -6550,7 +6556,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                                 isBlend && mesh_is_transmissive(mr, *mi.mesh, mi.material), mi.lodFade != 0.0f,
                                 // the engine's program of a fading draw: the one with the dither; a clip part: alpha to coverage on a
                                 // multisampled target
-                                pd.clip && gpu.scene_a2c(isBlend), morphed));
+                                pd.clip && gpu.scene_a2c(isBlend), morphed, hull));
                         gpu::Bindings b;
                         b.vertexBuffers[0] = part.vb;
                         b.vertexBuffers[1] = mainInst;

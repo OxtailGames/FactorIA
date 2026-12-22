@@ -1055,6 +1055,7 @@ struct MaterialAsset {
     std::string lighting = "pbr", alphaMode = "opaque";
     bool doubleSided = false;
     bool full = false;    // mode "full": the file is the whole shader; `passes` say how it is drawn
+    bool outline = false;  // mesh: "outline": the main pass draws each part again as an inverted hull (the twin's "outline")
     bool prepass = true;  // full: the engine's prepass program draws it (SSAO, fog, depth effects see it)
     bool usesSun =
         false;  // sky: the snippet reads the sun direction (the twin's "usesSun"): only then is the sun part of the environment's key
@@ -2170,14 +2171,15 @@ public:
     // when `format` has more than one sample and the draw is not blended; the draw tells the shader through fa_layers_c.w.
     // `morph` = the built-in program (no `shader`) of a draw that blends morph targets (M108.1, morph.h): mesh_morph / mesh_skin_morph and
     // their lod variants; ask morph_ready() first (a driver may reject them: the draw then keeps its base shape).
+    // `hull` = the outline draw of a material with "outline": it culls the front faces.
     gpu::Pipeline mesh_pipeline(const TargetFormat& format, bool blended, bool doubleSided, bool skinned = false,
                                 gpu::Shader shader = {}, MeshExtras extras = {}, bool glass = false, bool lod = false,
-                                bool a2c = false, bool morph = false);
+                                bool a2c = false, bool morph = false, bool hull = false);
     gpu::Pipeline mesh_pipeline(bool blended, bool doubleSided, bool skinned = false, gpu::Shader shader = {},
                                 MeshExtras extras = {}, bool glass = false, bool lod = false, bool a2c = false,
-                                bool morph = false) {
+                                bool morph = false, bool hull = false) {
         return mesh_pipeline(scene_target_format(), blended, doubleSided, skinned, shader, extras, glass, lod, a2c,
-                             morph);
+                             morph, hull);
     }
     // The built-in morph program of a draw (made on first use, kept when the driver rejects it) and whether it works.
     gpu::Shader mesh_morph_shader(bool skinned, bool lod);
