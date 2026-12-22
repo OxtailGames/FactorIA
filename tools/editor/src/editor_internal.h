@@ -80,7 +80,9 @@
 #include "dialogue_ui.h"
 #include "viewport_view.h"
 #include "editor_tools.h"
+#include "devices_model.h"
 #include "export_job.h"
+#include "fa/tooling/live_host.h"
 #include "phone_model.h"
 #include "postfx_ui.h"
 #include "auto_play_job.h"
@@ -1560,6 +1562,10 @@ public:
     void refresh_export_status();  // plan_export for every platform
     void reset_export_state();     // project switch: waits for a running export, forgets settings and report
 
+    // Devices panel (devices_panel.cpp; View > Devices): project.live and "Run on this device" (devices_model.h).
+    void draw_devices_panel();   // every frame, shown or not: takes a finished run's result
+    void reset_devices_state();  // project switch: cancels what runs and stops project.live
+
     // Play on Phone window (phone_panel.cpp; File > Play on Phone...): the web server of project.serve_web for the Wi-Fi, its address as
     // a QR code, what to check when the phone cannot open it. The server itself is web_server() (fa/tooling/serve_web.h).
     void open_phone_window();
@@ -2074,6 +2080,11 @@ public:
     std::optional<ExportOutcome> exportLast_;  // the last export's report (or error), shown under the buttons
     ProjectExportSettings exportSaved_;  // what factoria.json says now (the Android row's format), read with the rows
     std::string exportSavedError_;       // why it could not be read ("" = fine)
+
+    // Devices panel
+    bool showDevices_ = false, devicesLan_ = false;
+    DevicesModel devices_;
+    std::optional<DeployOutcome> devicesLast_;  // the last "Run on this device", shown under the lists
 
     // Play on Phone window
     bool showPhone_ = false, phoneFocus_ = false;
@@ -2632,6 +2643,7 @@ public:
     void at_section_F(AtScript& at);
     void at_section_G(AtScript& at);
     void at_section_H(AtScript& at);
+    void at_section_DV(AtScript& at);  // autotest_devices.cpp: the Devices panel
     void at_section_I(AtScript& at);
     void at_section_J(AtScript& at);
     void at_section_K(AtScript& at);

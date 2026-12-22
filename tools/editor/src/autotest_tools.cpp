@@ -578,6 +578,8 @@ void Editor::at_build_tools_script() {
     at_section_UW(at);
     section("UX");
     at_section_UX(at);
+    section("DV");
+    at_section_DV(at);
 
     // ------------------------------------------------------------------------------------------------------ done
     keep = true;

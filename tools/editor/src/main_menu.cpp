@@ -178,6 +178,9 @@ menu::MainMenu Editor::build_main_menu(bool native) {
                         "Where the time goes while the game plays: milliseconds per engine system and per script "
                         "behaviour class, GPU time, memory"));
     view.push_back(with(
+        toggle("Devices", showDevices_), "menu:devices",
+        "Run the game on a phone, an emulator or a simulator, and send it saved scripts and scenes while it runs"));
+    view.push_back(with(
         toggle("Post-processing", showPostFx_), "menu:postfx",
         "The post-processing stack of a camera: each effect in the order it runs, where every value comes from, what "
         "this renderer draws, looks to start from, and a switch to compare with the stack off"));

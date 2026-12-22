@@ -275,6 +275,8 @@ Editor::~Editor() {
     // A Review pick still moving files is given time to finish (killing it could leave a sheet half answered; it takes about a second);
     // one that hangs is killed after kReviewPickShutdownSeconds, so closing never waits minutes.
     review_end_pick_for_shutdown(false);
+    devices_.shutdown();  // the Devices panel's threads (a build of "Run on this device" is cancelled)...
+    live_host().stop();   // ...and project.live
     serve_web_shutdown();  // ...the helper thread of project.serve_web, and the server itself: no thread of it outlives the editor
     set_serve_web_blocking(
         true);  // the process-wide setting goes back to the default (a later Editor in the same process sets it again)
@@ -665,6 +667,7 @@ bool Editor::boot(const std::string& dirIn) {
     ai_stop("project_closed");
     drop_sliced_job();                // a game.step or project.test in slices belongs to the engine that goes away
     reset_export_state();             // an export of the previous project finishes first
+    reset_devices_state();            // and a run on a device and project.live stop
     reset_phone_state();              // and the phone server of the previous project stops
     reset_auto_play_state();          // a bot still playing the previous project is stopped
     reset_ai_memory_state();          // so is a Tidy of its memory
@@ -2357,7 +2360,7 @@ std::uint64_t Editor::panels_mask() const {
         showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,     showTerrainTool_, showCells_,
         showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showTilemapTool_, showDialogue_,
         showTable_,       showDressup_,   showSplineTool_,    showWorldMap_,     showVoxel_,       showLevel_,
-        showScenePaint_};
+        showScenePaint_,  showDevices_};
     std::uint64_t mask = 0;
     for (std::size_t i = 0; i < std::size(flags); ++i)
         if (flags[i]) mask |= std::uint64_t(1) << i;
@@ -2372,7 +2375,7 @@ void Editor::set_panels_mask(std::uint64_t mask) {
         &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
         &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showTilemapTool_, &showDialogue_,
         &showTable_,       &showDressup_,   &showSplineTool_,    &showWorldMap_,     &showVoxel_,       &showLevel_,
-        &showScenePaint_};
+        &showScenePaint_,  &showDevices_};
     for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = ((mask >> i) & 1) != 0;
 }
 
@@ -2549,6 +2552,7 @@ void Editor::build_ui() {
         }
         if (showAudio_) draw_audio_panel();
         if (showProfiler_) draw_profiler_panel();
+        draw_devices_panel();
         if (showPostFx_)
             draw_postfx_panel();
         else if (postFx_.bypassSet)

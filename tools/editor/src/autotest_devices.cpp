@@ -1,0 +1,95 @@
+// Editor autotest, section DV: the Devices panel. The server is the real one (this computer only); the linked device,
+// the attached ones and "Run on this device" are put in by the test, so no tool of a device is run.
+#include "autotest_common.h"
+#include "editor_internal.h"
+
+namespace fa::editor {
+
+void Editor::at_section_DV(AtScript& at) {
+    AT_SCRIPT_LOCALS(at)
+    // What the fake run was asked for; written on the model's thread, read after its result is taken.
+    static std::string askedFor;
+    step(1, [this] {
+        devices_.shutdown();
+        devices_.query_status = [] {
+            Json status = live_host().status();
+            status["devices"] = Json::array(
+                {{{"id", 1},
+                  {"name", "Test phone"},
+                  {"platform", "android"},
+                  {"state", "upToDate"},
+                  {"ref", "emulator-5554"},
+                  {"lastResult", {{"seq", 1}, {"files", {"scripts/player.js"}}, {"scene", ""}, {"reason", ""}}},
+                  {"scriptErrors", {{{"file", "scripts/player.js"}, {"line", 3}, {"message", "x is not defined"}}}}}});
+            return status;
+        };
+        devices_.query_attached = [](const CancelFlag*) {
+            return Json{
+                {"devices",
+                 {{{"id", "emulator-5554"},
+                   {"name", "Pixel"},
+                   {"platform", "android"},
+                   {"kind", "emulator"},
+                   {"state", "ready"}},
+                  {{"id", "P-1"}, {"name", "iPhone"}, {"platform", "ios"}, {"kind", "device"}, {"state", "ready"}}}},
+                {"problems", Json::array()}};
+        };
+        devices_.run_deploy = [](const DeployOptions& o) -> Result<Json> {
+            askedFor = o.platform + " " + o.device;
+            o.build.progress("deploy: a step of the test");
+            return make_error("deploy: the test's failure", "the test's hint");
+        };
+    });
+    click("menu:view");
+    step(3, [] {});
+    click("menu:devices");
+    step(4, [this] {
+        at_check(showDevices_, "View > Devices shows the Devices panel");
+        pendingFocus_ = "Devices";
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this] { return devices_.attached().contains("devices") && !devices_.status().empty(); };
+    });
+    step(3, [this] {
+        at_check(at_visible("devices:start"), "the panel offers Start live updates");
+        at_check(at_visible("devices:run:emulator-5554"), "an attached device offers Run on this device");
+    });
+    snap("editor_devices.png");
+    click("devices:start");
+    step(2, [this] {
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this] { return !devices_.changing_live() && live_host().running(); };
+    });
+    step(3, [this] {
+        at_check(live_host().running(), "Start live updates starts project.live (" + devices_.live_error() + ")");
+    });
+    click("devices:run:emulator-5554");
+    step(2, [this] {
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this] { return !devices_.deploying() && devicesLast_.has_value(); };
+    });
+    step(3, [this] {
+        at_check(devicesLast_ && !devicesLast_->ok && devicesLast_->hint == "the test's hint",
+                 "a failed run keeps its error and how to fix it");
+        at_check(askedFor == "android emulator-5554", "Run on this device asks for that device (" + askedFor + ")");
+    });
+    snap("editor_devices_failed.png");
+    click("devices:log");
+    step(3, [this] {
+        at_check(showConsole_ && consoleFilter_ == "device", "Device log shows the Console filtered to the devices");
+        consoleFilter_.clear();
+        pendingFocus_ = "Devices";
+    });
+    step(3, [] {});
+    click("devices:start");  // now "Stop live updates"
+    step(2, [this] {
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this] { return !devices_.changing_live() && !live_host().running(); };
+    });
+    step(2, [this] {
+        at_check(!live_host().running(), "Stop live updates stops project.live");
+        showDevices_ = false;
+        reset_devices_state();
+    });
+}
+
+}  // namespace fa::editor
