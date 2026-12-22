@@ -6,6 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.72](chang
 
 ## Unreleased
 
+- **How much of a model's UV seams is seen.** The UV report of `model.uv`, `model.info`, `model.create`, `model.edit` and `model.bake` has `seamInSight`: the length and share of the seams that can be seen from outside the model, so two ways of cutting it can be compared (`docs/modeling/MODELING_EDITING.md`, "UVs").
 - **Fixed: `this.on` listeners end with their behaviour.** A listener kept running after its entity was destroyed or its `Script` component was removed or changed, and a hot reload added a second copy of it.
 
 ## 0.73.0

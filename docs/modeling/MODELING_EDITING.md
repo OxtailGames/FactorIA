@@ -215,11 +215,22 @@ An `unwrap` keeps the metric; a projection stretches only where the shape depart
 
 **What the report says.** `model.uv` returns, and `model.info`/`model.create`/`model.edit` carry under `measurements.uv`:
 `layout`, `textureSize`, `texelsPerUnit` (asked) and `texelsPerUnitUsed` (reached), `triangles`, `charts`, `seams` (`edges` and
-`length` in metres), `surfaceArea`, `texelsPerMeter`, `stretch` (the ratio of the largest to the smallest scale of the map, 1 =
+`length` in metres), `seamInSight` (how much of those seams is seen, below), `surfaceArea`, `texelsPerMeter`, `stretch` (the ratio of the largest to the smallest scale of the map, 1 =
 none, 2 = twice as long one way: mean by area and worst triangle), `flippedTriangles` (mirrored against the rest of their chart:
 a texture reads backwards there), `utilization` (share of the texture covered), `overlap` (share of the covered texels that two
 triangles share; a texture painted there shows on both), `outsideTriangles`, `parts` and `warnings`. `project.validate` repeats the
 warnings of a document with a `uv` section, so a model that smears is found without asking.
+
+**Seam in sight.** A seam under a paw or inside a crevice matters less than one across a face. `seamInSight` weighs each seam
+edge by how much of it can be seen from outside the model: from just above each side of the edge, rays go towards a fixed set of
+128 directions, and the side's visibility is the share of them that leave the model (those that look straight out of the surface
+weigh more than grazing ones). `length` is the sum of each edge's length times its visibility, in metres, `share` is that divided
+by `seams.length` (0 to 1; 0 with no seams) and `directions` is how many were used: fewer, down to 16, when there are so many
+seam edges that 128 would take more than 2 million rays. Only the model itself hides a seam (not the floor it stands on or
+another model), in the shape the document gives it; a surface is seen from the side it faces (a `doubleSided` material does not
+count), so the inside of a closed room is not seen. It is ray casting on one core: on a recent laptop about 0.02 s for 5,000
+triangles with 240 seam edges, 0.1 s for 50,000 with 840 and 0.4 s for 200,000 with 1,500; more seam edges cost more, up to the
+2 million rays.
 
 **Style and staleness.** When the section gives no `texelsPerUnit` the project's `style.texelsPerUnit` is used, and the recipe
 records it: change the style and the `.glb` is stale (`assets.regenerate` builds it again). The `uv` section is part of the

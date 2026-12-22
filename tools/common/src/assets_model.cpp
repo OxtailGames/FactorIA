@@ -175,7 +175,7 @@ Json build_json(const ModelBuild& b) {
                                           {"triangles", t.triangles}}));
         out["trees"] = trees;
     }
-    if (b.uv) out["uv"] = model_uv_report_json(*b.uv);
+    if (b.uv) out["uv"] = model_build_uv_json(b);
     if (b.vertexColors) {
         const ModelVertexColorReport& v = *b.vertexColors;
         out["vertexColors"] = Json::object({{"paletteSize", v.paletteSize},
