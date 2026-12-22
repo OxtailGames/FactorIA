@@ -6,6 +6,14 @@ Older versions, one file per minor version with its patch releases: [0.73](chang
 
 ## Unreleased
 
+- **OpenEXR pictures.** `.exr` files are read and written by the engine itself. Use one as an HDRI sky
+  (`SceneSettings.environmentMap`) or as a texture of linear values, and import it with `assets.import` (`layer` picks
+  one layer): scanline and tiled files, half, float and uint, uncompressed, RLE, ZIPS, ZIP, PIZ and PXR24. Write them
+  too: `game.screenshot` and `render.pathtrace` save the scene's linear light, past white, before tone mapping and the
+  interface (`"format": "exr"` or a path ending in `.exr`), and `lightmap.bake` and `probe.bake` write `.exr` pages
+  with `format: "exr"`. B44, DWA and deep files are refused with what to save as instead. A playable ad export warns
+  about the `.hdr` and `.exr` pictures it packs, which its small player does not read.
+
 ## 0.74.0
 
 Texturing and sculpted shapes without leaving the engine: paint a model's colour, roughness, metal, height and glow in the Model panel, in the scene viewport or from `model.paint.*`, with layers, smart masks and fill layers made of node materials; turn a picture into a tileable material (`image.to_material`) or a larger texture (`image.synthesize`); draw an outline and get a solid; and remake a dense model as a light mesh of quads with the original's detail baked onto it (`model.retopo`). The editor now asks before it drops unsaved work, and the configuration of AI tools in a project is protected from every command.
