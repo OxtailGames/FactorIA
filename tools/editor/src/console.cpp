@@ -46,8 +46,22 @@ void Editor::run_console_line(const std::string& raw) {
             }
         }
         fx_preview_stop();  // a script may read or write anything
-        if (play_ == PlayState::Edit) begin_edit("console:" + std::to_string(uiFrame_));
+        const std::optional<bool> outerUnsaved = unsavedBeforeEdit_;
+        if (play_ == PlayState::Edit) {
+            if (!unsavedBeforeEdit_) {
+                unsavedBeforeEdit_ = has_unsaved_scene();
+                begin_call_state();
+            }
+            begin_edit("console:" + std::to_string(uiFrame_));
+        }
         r = engine_->commands().call("script.eval", Json::object({{argName, code}}));
+        if (!outerUnsaved) end_scripted_scene_change(r);
+        unsavedBeforeEdit_ = outerUnsaved;
+        if (!outerUnsaved) {
+            reload_imported_scene();
+            settle_clean_state();
+            callStartState_.reset();
+        }
     } else {
         size_t sp = line.find_first_of(" \t");
         std::string name = line.substr(0, sp);

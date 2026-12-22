@@ -446,7 +446,7 @@ first time.
   text cursor there. When the text changes after Play the pane says the run uses an older text; Restart plays the new one.
 
 Unsaved text is not lost silently: closing the editor asks (the "Unsaved changes" window names the dialogue and its Save and quit saves it, Discard
-and quit drops it), and so does a switch to another project or the welcome screen (Save and continue, Discard and continue, Cancel). Opening the
+and quit drops it), and so does a switch to another project or the welcome screen (the one question for all [unsaved work](../EDITOR.md#unsaved-work): Save and open, Discard and open, Cancel). Opening the
 file that is already open with edits keeps the edits. Ctrl+S (File > Save, which on a Mac is Cmd+S) saves the dialogue while the panel has the
 keyboard and the scene otherwise.
 

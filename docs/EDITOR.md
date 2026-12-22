@@ -88,6 +88,39 @@ the Open or create a project dialog). The version is the one `factoria version` 
 shows it too on Windows and Linux (`FactorIA 0.8.1`; hover it for the build fingerprint), and on macOS **FactorIA > About
 FactorIA** shows it with the build fingerprint.
 
+## Unsaved work
+
+Work that is only in memory: the scene (with terrain edits and changed streaming cells), an open dialogue, the open world
+map, a Graph material, the platform settings and the graphics settings. Closing the editor and switching to another project or to the welcome
+screen (My games, File > Recent Projects, Open, Create project) ask once, in an **Unsaved changes** window that lists each
+of them:
+
+- On closing: **Save and quit**, **Discard and quit** or **Cancel**.
+- On a switch: **Save and open**, **Discard and open** or **Cancel** (the open project and its work stay as they are).
+
+A save that fails keeps the editor on the open project with the work intact, and a message says why (a Graph material that
+changed on disk, or whose snippet was edited by hand, is saved from the Graph panel, which asks about it; graphics settings
+that factoria.json cannot take are fixed or reverted in the Graphics window). Create project
+writes the new project's folder before the question, so it is there after Cancel.
+
+In Edit mode, `scene.load` and `scene.reload` run by the AI, an MCP client or the Console are refused while the scene has
+unsaved changes: the error names the scene and says to run `scene.save` first or to pass `"discardUnsaved": true`, which
+drops them. So are `scene.import_ascii` and `scene.ascii_edit` when the file they would write is the open scene's: they
+reload it (after `discardUnsaved`, Ctrl+Z still brings back what was on screen; an import a script makes is on screen when
+the script's call ends). Changed streaming cells are written by the editor's Save (Ctrl+S), not by `scene.save`.
+
+A script's own `scene.load()` and `scene.reload()` (`script.eval`, a `>` line of the Console) are asked the same way: over
+unsaved work, also work the script itself did before the load, the scene does not change and the call fails with the same
+error; otherwise the scene changes when the call ends. An async `scene.load` switches in a later simulated frame (in Edit
+mode, a `game.step`); if the scene has changed with unsaved work meanwhile, it is dropped and the Console says so.
+
+`project.test` in Edit mode leaves the editor as it was: the scene on screen, its unsaved mark and its Undo and Redo steps.
+The tests run on the files on disk, and the result has a `note` saying so when the scene has unsaved changes.
+
+While the game runs, the edited scene waits for Stop with its path, unsaved mark and undo steps, also when the game goes to
+another scene (the status bar then shows both). `scene.reload` and `scene.save` without a path mean the scene the game is in,
+and `scene.save` refuses to write another scene of the game over the edited one.
+
 ## The menu bar
 
 On **Windows and Linux** the menus (File, Edit, View, Play, AI, Help) are a bar at the top of the editor window, with a

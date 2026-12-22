@@ -632,6 +632,14 @@ Json ascii_edit(Engine::Impl& I, const Json& a) {
 }  // namespace
 
 void register_ascii_level_commands(Engine& engine, Engine::Impl& I) {
+    // scene.place_ascii shares the runtime's schema and writes no file, so the editor's field is added here.
+    Json importSchema = import_ascii_schema();
+    importSchema["properties"]["discardUnsaved"] =
+        Json::object({{"type", "boolean"},
+                      {"default", false},
+                      {"description", "Only the editor looks at this: while the open scene has unsaved changes it "
+                                      "refuses to write that scene's file "
+                                      "(`path`) unless true, which drops them. Elsewhere it is ignored."}});
     I.commands.add(
         {"scene.import_ascii",
          "Build a Tilemap level and the objects standing on it (coins, enemies, spawn points) from ASCII rows and a "
@@ -691,7 +699,7 @@ void register_ascii_level_commands(Engine& engine, Engine::Impl& I) {
          "player.prefab.json\",\"id\":\"player\"}},\"tilemap\":{\"tileset\":\"assets/"
          "tiles.png\",\"tileSize\":[32,32],\"solidTiles\":[0]},\"anchor\":\"bottom-left\",\"position\":[0,0],\"path\":"
          "\"scenes/level1.scene.json\",\"from\":\"levels/base.scene.json\"}",
-         import_ascii_schema(), false, "scene"},
+         std::move(importSchema), false, "scene"},
         [&I](const Json& a) { return import_ascii(I, a); });
 
     I.commands.add({"scene.ascii_edit",
@@ -733,6 +741,7 @@ void register_ascii_level_commands(Engine& engine, Engine::Impl& I) {
                           "col":{"type":"integer","description":"put: column."},
                           "row":{"type":"integer","description":"put: absolute row (0 = top)."},
                           "above":{"type":"integer","description":"put: cells above the ground of `col` (1 = standing on it). Instead of `row`."}}}},
+               "discardUnsaved":{"type":"boolean","default":false,"description":"Only the editor looks at this: while the open scene has unsaved changes it refuses to rebuild that scene's file (the level file's `path`) unless true, which drops them. Elsewhere it is ignored."},
                "rebuild":{"type":"boolean","default":true,"description":"Rebuild the level with scene.import_ascii on the edited file when it has a `path`."},
                "dryRun":{"type":"boolean","default":false,"description":"Write nothing; return the edited rows (and the import's dry run). Needs no writeProject: `file` is only read."}}})json"),
                     false, "scene"},

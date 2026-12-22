@@ -179,8 +179,6 @@ bool Editor::has_unsaved_scene() { return dirty() || has_unsaved_terrain(); }
 
 bool Editor::has_unsaved_dialogue() { return dialogue_.model.is_open() && dialogue_.model.dirty(); }
 
-bool Editor::has_unsaved_work() { return has_unsaved_scene() || has_unsaved_dialogue() || has_unsaved_world_map(); }
-
 bool Editor::has_unsaved_terrain() {
     if (!engine_) return false;
     for (Entity e : world().terrain().entities()) {
