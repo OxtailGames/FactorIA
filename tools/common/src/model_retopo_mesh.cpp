@@ -473,9 +473,10 @@ void DMesh::compute_normals() {
 
 namespace {
 
-// Takes the hard flag off the edges that are noise rather than lines: short loose ends (less than 3 h long) and small
-// frayed clusters (less than 4 h across). A line that closes on itself, runs from line to line or border, or is long is
-// not touched, so a clean mesh stays as it is. Returns how many edges were smoothed.
+// Takes the hard flag off the edges that are noise rather than lines: short loose ends (less than 3 h long), small
+// frayed clusters (less than 4 h across) that enclose nothing a face of the result (h x h) fits in. A line that closes
+// on itself, runs from line to line or border, or is long is not touched, and a box or a button keeps its edges whatever
+// loose end hangs on them. Returns how many edges were smoothed.
 std::size_t drop_loose_hard_edges(DMesh& m, double h) {
     std::vector<std::vector<std::uint32_t>> hard(m.p.size());  // neighbours by edges that are only hard
     std::vector<std::uint8_t> anchored(m.p.size(), 0);         // on a border, a part border or the mirror plane
@@ -522,6 +523,34 @@ std::size_t drop_loose_hard_edges(DMesh& m, double h) {
         }
     }
 
+    // The patches the lines that are left cut the surface into, and their areas.
+    constexpr std::uint32_t kNoPatch = 0xffffffffu;
+    std::vector<std::uint32_t> patch(m.t.size(), kNoPatch), todo;
+    std::vector<double> area;
+    for (std::uint32_t first = 0; first < m.t.size(); ++first) {
+        if (patch[first] != kNoPatch) continue;
+        const std::uint32_t id = std::uint32_t(area.size());
+        area.push_back(0);
+        patch[first] = id;
+        todo.assign(1, first);
+        while (!todo.empty()) {
+            const std::uint32_t i = todo.back();
+            todo.pop_back();
+            area[id] += 0.5 * norm(m.cross_of(i));
+            for (std::size_t k = 0; k < 3; ++k) {
+                if (m.t[i].f[k]) continue;
+                std::array<std::uint32_t, 4> beside{};
+                const int count = m.edge_tris(m.t[i].v[k], m.t[i].v[(k + 1) % 3], beside);
+                for (int j = 0; j < std::min(count, 4); ++j) {
+                    const std::uint32_t o = beside[std::size_t(j)];
+                    if (patch[o] != kNoPatch) continue;
+                    patch[o] = id;
+                    todo.push_back(o);
+                }
+            }
+        }
+    }
+
     // Small clusters that hang on nothing.
     std::vector<std::uint8_t> seen(m.p.size(), 0);
     std::vector<std::uint32_t> part;
@@ -545,6 +574,22 @@ std::size_t drop_loose_hard_edges(DMesh& m, double h) {
                 }
         }
         if (held || !loose || !(norm(hi - lo) < 4.0 * h)) continue;
+        // Does it go round a patch that a face of the result fits in? The second largest patch beside it says so: the
+        // largest is the surface around it.
+        std::uint32_t outer = kNoPatch;
+        double second = 0;
+        for (std::uint32_t x : part)
+            for (std::uint32_t i : m.vt[x]) {
+                const std::uint32_t q = patch[i];
+                if (q == outer) continue;
+                if (outer == kNoPatch || area[q] > area[outer]) {
+                    if (outer != kNoPatch) second = std::max(second, area[outer]);
+                    outer = q;
+                } else {
+                    second = std::max(second, area[q]);
+                }
+            }
+        if (second >= h * h) continue;
         for (std::uint32_t x : part)
             while (!hard[x].empty()) drop(x, hard[x].back());
     }

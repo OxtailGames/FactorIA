@@ -548,6 +548,24 @@ TEST_CASE("retopo: loose sharp edges of a slightly noisy surface are smoothed ov
     CHECK(run(cylinder(), faces_of(700)).report.smoothedEdges == 0);
 }
 
+TEST_CASE("retopo: a loose crease does not take the edges it hangs on with it") {
+    // a box that is small for the faces asked for, with a dent whose creases end in the middle of its top
+    for (const float dent : {0.15f, 0.2f}) {
+        Shape s;
+        add_box(s, {0, 0, 0}, 0.5f, 4);
+        std::vector<float>& p = s.in.positions;
+        for (std::size_t i = 0; i + 2 < p.size(); i += 3)
+            if (p[i + 1] > 0.49f && std::abs(p[i] - 0.25f) < 0.01f && std::abs(p[i + 2] - 0.25f) < 0.01f)
+                p[i + 1] -= dent;
+        const MeshData input = s.done();
+        const RetopoResult r = run(input, faces_of(100));
+        CHECK(r.report.smoothedEdges > 0);                        // the creases of the dent
+        CHECK(r.report.hardEdgeLength == doctest::Approx(12.0));  // the twelve edges of the box
+        CHECK(r.report.hardEdgeKept == doctest::Approx(1.0));
+        check_valid(r);
+    }
+}
+
 TEST_CASE("retopo: noise read as hard edges is said, and keepHard lets it go") {
     const RetopoResult hard = run(noisy_sphere(0.15f), faces_of(1000));
     CHECK(hard.report.hardEdgeLength > 0);

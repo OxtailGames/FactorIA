@@ -68,7 +68,7 @@ struct RetopoReport {
     double quadShare = 0;               // quads / faces, 0..1
     std::size_t irregularVertices = 0;  // inside the surface, with another number of faces than four
     double edgeLength = 0;              // the lattice spacing used, metres (before the all-quads split halves it)
-    double hardEdgeLength = 0;          // total length of the input's hard edges, metres
+    double hardEdgeLength = 0;          // total length of the hard edges to keep (without the smoothed ones), metres
     double hardEdgeKept = 1;            // share of that length that lies on an edge of the result, 0..1
     std::size_t smoothedEdges = 0;      // hard edges too short and loose to be a line, smoothed over (warned)
     double maxDistance = 0;             // result to input: the largest and the mean distance, metres
