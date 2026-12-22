@@ -376,5 +376,8 @@ TEST_CASE("live device commands: play.auto plays the game on the device and the 
         const CommandResult here = computer.call("play.auto", Json::object({{"restart", true}}));
         REQUIRE_FALSE(here.ok);
         CHECK(here.error["message"].get<std::string>().find("/restart") != std::string::npos);
+        // Without `device` the run is the local one, with `restart` at its default (false, filled in by the schema).
+        const CommandResult local = computer.call("play.auto", Json::object({{"seconds", 1}, {"screenshots", false}}));
+        CHECK_MESSAGE(local.ok, local.error.dump());
     }
 }

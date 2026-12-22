@@ -306,22 +306,26 @@ void register_device_commands(CommandRegistry& registry, const std::string& proj
                  {"description",
                   "With `device` only: load the scene again and seed the world with `seed` before the bot starts; "
                   "without it the run starts from what the game shows now."}});
-        info.details +=
-            std::string(info.details.empty() ? "" : "\n\n") +
-            "With `device` it runs in the game on a linked device and not here: same arguments, same result "
-            "plus `device`, same errors (docs/LIVE_EDITS.md, \"Commands on a device\").";
+        // The other commands say nothing more: what `device` does is in its own description, and a longer command text
+        // would put some past the size a tool description may have over MCP.
         if (name == "play.auto")
             info.details +=
-                " The bot plays the game open there, in real time (`speed` is 1): from what it shows, or from the "
-                "start "
-                "of its scene with `restart`, until it ends, `seconds` of game time pass or the call is cancelled. The "
-                "session is written on this computer; its run is not repeatable and has no replay command.";
+                std::string(info.details.empty() ? "" : "\n\n") +
+                "With `device` the bot plays the game open on a linked device, in real time (`speed` is 1): from what "
+                "it shows, or from the start of its scene with `restart`, until it ends, `seconds` of game time pass "
+                "or "
+                "the call is cancelled. The session is written on this computer; its run is not repeatable and has no "
+                "replay command (docs/LIVE_EDITS.md, \"Commands on a device\").";
         registry.add(info, [name, local, projectDir](const Json& args) {
             if (args.is_object() && args.contains("device")) return run_on_device(name, projectDir, args);
-            if (name == "play.auto" && args.is_object() && args.contains("restart"))
+            if (name != "play.auto" || !args.is_object() || !args.contains("restart")) return local(args);
+            // The schema's default puts `restart: false` in every call: only true asks for what a local run cannot do.
+            if (args["restart"] == true)
                 throw CommandError("invalid_argument", "/restart: a run without `device` always starts afresh.",
                                    "Leave restart out, or name a device.");
-            return local(args);
+            Json rest = args;
+            rest.erase("restart");
+            return local(rest);
         });
     }
 }
