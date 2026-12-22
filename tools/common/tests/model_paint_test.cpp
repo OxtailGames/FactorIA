@@ -125,7 +125,7 @@ const char* kBall = "assets/models/ball.model.json";
 const char* kBallDoc = R"({"format": "factoria.model/1",
     "nodes": [{"op": "sphere", "id": "body", "radius": 0.5, "segments": 16, "rings": 8, "part": "body"}],
     "uv": {"method": "unwrap"}, "texturing": {"size": 256},
-    "gameReady": {"lodChain": {"enabled": true, "levels": 2}, "collider": {"shape": "decomposed", "maxHulls": 4}}})";
+    "gameReady": {"lodChain": {"enabled": true, "levels": 2}, "collider": {"shape": "decomposed", "maxHulls": 4, "resolution": 10000}}})";
 
 bool listed(const Json& list, const std::string& value) {
     for (const Json& v : list)
