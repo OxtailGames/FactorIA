@@ -1131,6 +1131,15 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false, b
     if (options.singleFile && plan.platform != "web")
         return err("export: /singleFile applies to the web platform only (this export is for " + plan.platform + ")",
                    "pass platform \"web\" with singleFile, or leave singleFile out");
+    // A live export is the development app of a phone (docs/LIVE_EDITS.md): both contradictions stop before any work.
+    if (options.live && plan.platform != "android" && plan.platform != "ios")
+        return err("export: /live applies to android and ios only (this export is for " + plan.platform + ")",
+                   "on a computer run the development player on the project: factoria_player_dev <project> --live "
+                   "<project>/.factoria/live-pairing.json (project.live writes that file; docs/LIVE_EDITS.md)");
+    if (options.live && options.release)
+        return err("export: /live with /release: a release export never carries the live link, with or without "
+                   "export.protect",
+                   "leave release out for a development app, or leave live out for the build you publish");
     auto project = load_and_validate(options, plan.platform, plan.warnings);
     if (!project.ok()) return project.error();
     plan.project = std::move(project.value());
@@ -1187,8 +1196,28 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false, b
         plan.mobile = std::move(setup.value());
         if (plan.mobile
                 .prebuilt) {  // the engine compiled from source is this checkout's; prebuilt libraries have a fingerprint
-            std::vector<stdfs::path> libs;
-            if (plan.platform == "android")
+            std::vector<stdfs::path> libs;  // the ones with a build fingerprint
+            if (options.live) {
+                std::vector<stdfs::path> needed;
+                if (plan.platform == "android")
+                    for (const char* abi : kAndroidAbis)
+                        needed.push_back(plan.mobile.libs / "jniLibs" / abi / kAndroidDevLib);
+                else
+                    for (const char* slice : kIosSlices)
+                        for (const char* lib : kIosDevLibs)
+                            needed.push_back(plan.mobile.libs / slice / kIosDevDir / lib);
+                for (const stdfs::path& lib : needed) {
+                    std::error_code missing;
+                    if (!stdfs::is_regular_file(os_path(lib), missing))
+                        return err("export: the prebuilt players in '" + generic(plan.mobile.libs) +
+                                       "' have no development player, which a live export needs (missing " +
+                                       generic(lib) + ")",
+                                   "use the mobile libraries of this FactorIA version (`factoria setup players`), or "
+                                   "--engine-root <FactorIA checkout> to build them from source");
+                    // libfa_live.a, the second iOS archive, carries no fingerprint of its own.
+                    if (lib.filename() != stdfs::path(kIosDevLibs[1])) libs.push_back(lib);
+                }
+            } else if (plan.platform == "android")
                 for (const char* abi : kAndroidAbis) {
                     libs.push_back(plan.mobile.libs / "jniLibs" / abi / "libfactoria_player.so");
                     if (p.settings.android.vulkanPlayer && android_vulkan_libs_present(plan.mobile.libs))
@@ -1529,6 +1558,8 @@ Json ExportPlan::to_json() const {
     Json j = Json::object();
     j["platform"] = platform;
     j["outputDir"] = outputDir;
+    if (live) j["live"] = true;
+    if (!appId.empty()) j["appId"] = appId;
     if (!mode.empty()) j["mode"] = mode;
     if (!format.empty()) j["format"] = format;
     if (!artifact.empty()) j["artifact"] = artifact;
@@ -1576,8 +1607,10 @@ Result<SecretScanResult> scan_project_for_secrets(const std::string& projectDir,
 static ExportPlan export_plan_of(const ExportOptions& requested, const Plan& plan) {
     const ExportOptions options = effective_options(requested);
     ExportPlan out;
+    out.live = options.live;
     out.platform = plan.playable ? "playable" : plan.platform;
     out.outputDir = generic(plan.outRoot);
+    if (options.live) out.appId = plan.project.id;  // live is android and ios only
     if (plan.platform == "android" || plan.platform == "ios")
         out.mode = plan.mobile.prebuilt ? "prebuilt" : "source";
     else if (plan.platform == "web") {
@@ -1797,6 +1830,11 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
         if (!keepOutput) remove_output(outRoot, keepGradle, ec);
         return r.error();
     }
+    if (options.live)
+        report.nextSteps.insert(
+            report.nextSteps.begin(),
+            "This is the development app, with the live link (docs/LIVE_EDITS.md): `devices.deploy` "
+            "installs it and gives it the pairing of project.live. Never publish it.");
     if (platform == "macos") {  // last: the signature seals every file of the bundle, the notices too
         const std::string app = fs_safe_name(p.name) + ".app";
         if (std::string why = sign_app_ad_hoc(outRoot / app); !why.empty()) {
@@ -1939,6 +1977,7 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         "out":{"type":"string","x-fa-path":"write","description":"Parent folder of the export, relative to the project folder and inside it (an absolute path only from the command line). Default: build/export."},
         "format":{"type":"string","enum":["apk","aab","gradle","appimage","msix","folder"],"description":"Windows: msix also writes <slug>-windows.msix next to the export folder, the Microsoft Store package (any host; identity in export.windows.msix); folder (the default unless export.windows.format says otherwise) writes only the folder. Android: apk (an installable app, the default unless export.android.format says otherwise), aab (the Google Play bundle) or gradle (only the Gradle project, nothing is built and no JDK or SDK is needed); apk and aab run Gradle and need a JDK 17+ and the Android SDK. Linux: appimage also builds <slug>-x86_64.AppImage, the whole game as one file (needs Linux x86_64 or WSL, and `setup.install` component appimage once). Other platforms ignore it."},
         "release":{"type":"boolean","description":"Android: build the release APK/AAB (signed with export.android.signing and the keystore passwords from FACTORIA_ANDROID_KEYSTORE_PASSWORD / FACTORIA_ANDROID_KEY_PASSWORD or ~/.factoria/export.json; without a keystore it is an error, see allowDebugKey). Desktop (linux, windows, macos): the game ships as ONE archive, game.pak, instead of the game/ folder, with the scripts compiled to bytecode unless export.scriptBytecode is false in factoria.json. iOS: only changes the build commands of the iOS script.","default":false},
+        "live":{"type":"boolean","description":"android and ios only, never with release: export the development app, the player with the live link to this computer (project.live), so changed scripts and scenes arrive in the running game (docs/LIVE_EDITS.md). Same app id as the normal debug export; Android draws with OpenGL and gets the INTERNET permission, iOS gets NSLocalNetworkUsageDescription. devices.deploy does the export, installs it and pairs it in one call.","default":false},
         "allowDebugKey":{"type":"boolean","description":"Android release build without a keystore (no export.android.signing in factoria.json): sign with the debug key instead of failing. Fine for trying the build on your own device; Google Play rejects such an app, so never upload it. Create a real keystore for the store (keytool -genkeypair, or the editor's Platform settings > Android).","default":false},
         "player":{"type":"string","x-fa-path":"read","description":"The player to bundle, an absolute path or one relative to the project folder; the CLI flag is --player. Desktop (linux, windows, macos): the factoria_player binary, e.g. one built for another OS. Web: the folder with factoria_player.js and factoria_player.wasm, or factoria_player.js. Default: the player next to this factoria for its own platform, or the one `factoria setup players` downloaded for another."},
         "singleFile":{"type":"boolean","description":"Web only: write ONE html file, <slug>-web/<slug>.html, with the player's JavaScript, the wasm (deflated), the icon and the game inlined (as base64), that runs offline from a double click (file://) in a browser with no server. No zip, no loose files besides FACTORIA_NOTICES.txt. Refused with an error that says how to fix it when the page would be over singleFileMaxMb, or when the web player needs a server (a threaded build with shared memory needs cross-origin isolation headers, which a file cannot have). The CLI flag is --single-file.","default":false},
@@ -1980,6 +2019,7 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
             throw CommandError("invalid_argument", "Unknown format '" + o.format + "'.",
                                did_you_mean(o.format, all_export_formats()));
         o.release = tooling_detail::arg_bool(args, "release", false);
+        o.live = tooling_detail::arg_bool(args, "live", false);
         o.singleFile = tooling_detail::arg_bool(args, "singleFile", false);
         o.network = tooling_detail::arg_string(args, "network", false);
         o.storeUrl = tooling_detail::arg_string(args, "storeUrl", false);

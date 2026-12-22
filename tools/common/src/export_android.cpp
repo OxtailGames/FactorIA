@@ -240,6 +240,7 @@ Result<AndroidPlan> plan_android(const ExportOptions& o, const Project& p, const
     AndroidPlan a;
     const AndroidExportSettings& s = p.settings.android;
     a.release = o.release;
+    a.live = o.live;
 
     // ---- format ----
     a.format = o.format.empty() ? s.format : lower(o.format);
@@ -394,8 +395,13 @@ bool android_vulkan_libs_present(const stdfs::path& libs) {
     return true;
 }
 
-AndroidPlayerLibs android_player_libs(bool vulkan) {
+AndroidPlayerLibs android_player_libs(bool vulkan, bool live) {
     AndroidPlayerLibs out;
+    if (live) {
+        out.launcher = "factoria_player_dev";
+        out.libs = {kAndroidDevLib};
+        return out;
+    }
     out.vulkan = vulkan;
     out.launcher = vulkan ? "factoria_player_vulkan" : "factoria_player";
     out.libs = {"libfactoria_player.so"};
@@ -446,13 +452,17 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
         if (perm != "android.permission.VIBRATE")  // the manifest template always has it (input.vibrate)
             permissions.push_back("<uses-permission android:name=\"" + xml_escape(perm) + "\" />");
     // A game that declares network hosts (factoria.json "network", http.fetch) needs INTERNET; without them the app asks for nothing.
+    // A live export needs it too: its sockets reach the computer, over USB as well (adb reverse).
     const std::string internet = "android.permission.INTERNET";
+    Json projectJson;
+    {
+        std::ifstream projectFile(os_path(p.dir / "factoria.json"), std::ios::binary);
+        projectJson = Json::parse(projectFile, nullptr, false);
+    }
     if (std::find(s.permissions.begin(), s.permissions.end(), internet) == s.permissions.end()) {
-        std::ifstream projectFile(p.dir / "factoria.json", std::ios::binary);
-        const Json projectJson = Json::parse(projectFile, nullptr, false);
         const NetworkParse network = parse_network(
             projectJson.is_object() && projectJson.contains(kNetworkKey) ? projectJson[kNetworkKey] : Json());
-        if (network.ok() && !network.policy.hosts.empty())
+        if (a.live || (network.ok() && !network.policy.hosts.empty()))
             permissions.push_back("<uses-permission android:name=\"" + internet + "\" />");
     }
     std::string signingProperties;
@@ -524,7 +534,11 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
 
     // The Vulkan variant (export.android.vulkanPlayer): built from source with the GL player, or taken from the prebuilt
     // players when every ABI has it (an older download has only the GL player: the export ships that, and says so).
-    bool vulkan = s.vulkanPlayer;
+    bool vulkan = s.vulkanPlayer && !a.live;
+    if (a.live && s.vulkanPlayer && projectJson.is_object() &&
+        projectJson.value(Json::json_pointer("/export/android/vulkanPlayer"), Json()) == Json(true))
+        report.warnings.push_back("export.android.vulkanPlayer is true, but the development app of a live export draws "
+                                  "with OpenGL only: what differs on Vulkan is seen in a normal export.");
     if (vulkan && setup.prebuilt && !android_vulkan_libs_present(setup.libs)) {
         vulkan = false;
         report.warnings.push_back("The prebuilt Android players in " + generic(setup.libs) + " have no " +
@@ -533,7 +547,7 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
                                   "players` for the players of this FactorIA version, or set "
                                   "export.android.vulkanPlayer to false to keep the GL player without this warning.");
     }
-    const AndroidPlayerLibs playerLibs = android_player_libs(vulkan);
+    const AndroidPlayerLibs playerLibs = android_player_libs(vulkan, a.live);
 
     const std::vector<std::pair<std::string, std::string>> vars = {
         {"APPLICATION_ID", p.id},
@@ -545,7 +559,9 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
         {"LAUNCHER_LIB", playerLibs.launcher},
         {"GL_ACTIVITY", vulkan ? gl_activity_xml(orient) : std::string()},
         // Source mode: the libraries CMake builds; a GL-only export does not configure the variant at all.
-        {"CMAKE_TARGETS", vulkan ? "'factoria_player', 'factoria_player_vulkan'" : "'factoria_player'"},
+        {"CMAKE_TARGETS", a.live   ? "'factoria_player_dev'"
+                          : vulkan ? "'factoria_player', 'factoria_player_vulkan'"
+                                   : "'factoria_player'"},
         {"CMAKE_PLAYER_VULKAN", vulkan ? "ON" : "OFF"},
         {"ENGINE_ROOT", setup.prebuilt ? std::string() : generic(setup.engine)},
         {"CMAKE_VERSION", a.cmakeVersion},

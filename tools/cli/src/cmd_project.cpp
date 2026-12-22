@@ -282,7 +282,7 @@ Command make_export_command() {
     c.summary =
         "Package the game for a platform (desktop bundle, Android APK/AAB, iOS project, web page, playable ad).";
     c.usage = "[project] [--platform P] [--format apk|aab|gradle|appimage|msix|folder] [--out DIR] [--release "
-              "[--allow-debug-key]] [--allow-player-mismatch] [--allow-missing-plugins] [--single-file "
+              "[--allow-debug-key]] [--live] [--allow-player-mismatch] [--allow-missing-plugins] [--single-file "
               "[--single-file-max-mb N]] [--platform playable [--network ID] [--store-url URL] ...]";
     c.maxPositional = 1;
     c.flags = {
@@ -313,6 +313,9 @@ Command make_export_command() {
          "(export.scriptDebugInfo: true keeps them; the export writes a .scriptmap.json beside the game for "
          "script.symbolicate). The player then runs only that "
          "pack: a game/ folder, a project argument and --scene are ignored."},
+        {"live", "",
+         "android and ios, never with --release: the development app, with the live link to this computer "
+         "(docs/LIVE_EDITS.md). `factoria call devices.deploy` exports, installs and pairs it in one go."},
         {"allow-debug-key", "",
          "Android --release without export.android.signing: sign with the debug key instead of failing. Fine for "
          "trying the build on your own device; Google Play rejects it, so never upload that build."},
@@ -408,6 +411,7 @@ Command make_export_command() {
         }
         eo.outDir = ctx.args.has("out") ? absolute_path(ctx.args.str("out")) : "";
         eo.release = ctx.args.has("release");
+        eo.live = ctx.args.has("live");
         eo.allowDebugKey = ctx.args.has("allow-debug-key");
         eo.allowPlayerMismatch = ctx.args.has("allow-player-mismatch");
         eo.allowMissingPlugins = ctx.args.has("allow-missing-plugins");

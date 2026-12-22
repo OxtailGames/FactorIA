@@ -132,21 +132,39 @@ def shipped_players(tmp, game, env):
     code, out = run([PLAYER, game, "--live", "x.json"], env)
     check(code == 2 and "unknown option '--live'" in out, "factoria_player does not know --live (exit %s)" % code, out)
 
-    for player, out_name in ((PLAYER, "release"), (DEV, "release-dev")):
-        out_dir = os.path.join(tmp, out_name)
-        code, out = run([FACTORIA, "export", game, "--out", out_dir, "--player", player, "--release"], env)
-        if not check(code == 0, "factoria export --release with %s" % os.path.basename(player), out):
-            return
-    found = marker_files(os.path.join(tmp, "release"))
+    out_dir = os.path.join(tmp, "release")
+    code, out = run([FACTORIA, "export", game, "--out", out_dir, "--player", PLAYER, "--release"], env)
+    if not check(code == 0, "factoria export --release with factoria_player", out):
+        return
+    found = marker_files(out_dir)
     check(not found, "a --release export holds nothing of the live link", "\n".join(found))
 
-    # A development player next to a release pack runs it and links to nothing. (The export names, signs and writes
-    # the game's keys into it: it is the one file of the export that holds the protocol's marker.)
-    exported = marker_files(os.path.join(tmp, "release-dev"))
+    # The export does not take the development player for a release.
+    code, out = run([FACTORIA, "export", game, "--out", os.path.join(tmp, "release-dev"), "--player", DEV,
+                     "--release"], env)
+    check(code != 0 and "never goes into a release export" in out,
+          "factoria export --release refuses factoria_player_dev (exit %s)" % code, out)
+
+    # Put there by hand, a development player next to a release pack runs it and links to nothing.
+    exported = [path for path in executables(out_dir)]
     if check(len(exported) == 1, "the exported player is found", "\n".join(exported)):
+        shutil.copy(DEV, exported[0])
         code, out = run([exported[0], "--headless", "--frames", "5"], env)
         check(code == 0 and "no live link: this is a release build" in out,
               "a release pack is never linked (exit %s)" % code, out)
+
+
+# The programs of an export: files of more than 1 MB that begin like an ELF, a PE or a Mach-O.
+def executables(folder):
+    found = []
+    for root, _, files in os.walk(folder):
+        for name in files:
+            path = os.path.join(root, name)
+            if os.path.getsize(path) > 1 << 20:
+                with open(path, "rb") as f:
+                    if f.read(4)[:2] in (b"\x7fE", b"MZ", b"\xcf\xfa", b"\xca\xfe"):
+                        found.append(path)
+    return found
 
 
 def live(tmp, game, device, env):
