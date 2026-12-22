@@ -87,7 +87,9 @@ struct Picture {
         if (png.empty() || !result.is_object())
             throw CommandError("failed", "The device answered without a picture.", "Take it again.");
         const bool temporary = given.empty() && keep.empty();
-        const std::uint64_t frame = result.value("frame", std::uint64_t(0));
+        const auto at = result.find("frame");
+        const std::uint64_t frame =
+            at != result.end() && at->is_number_unsigned() ? at->get<std::uint64_t>() : std::uint64_t(0);
         const std::string path = !keep.empty() ? kept_screenshot_path(keep)
                                  : temporary   ? ".factoria/screenshots/frame_" + std::to_string(frame) + kind + ".png"
                                                : given;
@@ -143,12 +145,6 @@ struct Bot {
         return out;
     }
 
-    static bool picture_name(const std::string& name) {
-        if (name.size() < 5 || name.size() > 64 || !name.ends_with(".png") || name.front() == '-') return false;
-        return std::all_of(name.begin(), name.end() - 4,
-                           [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'; });
-    }
-
     // Writes the session under .factoria/sessions and makes the result name it. The device is not trusted: every file
     // name is checked, and the sizes must add up to what arrived.
     static void write(Json& result, const std::vector<std::uint8_t>& blob) {
@@ -170,9 +166,9 @@ struct Bot {
                 throw broken();
             const std::uint64_t bytes = size->get<std::uint64_t>();
             if (name == "session.json")
-                session = Json::parse(blob.begin() + std::ptrdiff_t(at), blob.begin() + std::ptrdiff_t(at + bytes),
-                                      nullptr, false);
-            else if (name != "input.json" && !picture_name(name))
+                session = session_from_device(
+                    parse_json_lenient({reinterpret_cast<const char*>(blob.data()) + at, std::size_t(bytes)}));
+            else if (name != "input.json" && !device_picture_name(name))
                 throw broken();
             files.push_back({name, {at, std::size_t(bytes)}});
             at += std::size_t(bytes);
@@ -204,6 +200,7 @@ struct Bot {
 
         const std::string abs = fs::path_to_utf8(fs::resolve(relDir));
         result.erase("files");
+        result["replay"] = "";  // a device run is not repeatable
         result["session"] = name;
         result["dir"] = abs;
         result["endScreenshot"] = endPicture ? abs + "/end.png" : std::string();
@@ -277,10 +274,13 @@ Json run_on_device(const std::string& command, const std::string& projectDir, Js
                                "Ask for less at once (fewer frames), or look at devices.list.");
         }
     }
-    if (!ok)
+    if (!ok) {
+        Json data = error.is_object() && error.contains("data") ? error["data"] : Json();
+        scrub_device_answer(data);
         throw CommandError(live::string_field(error, "code"), live::string_field(error, "message"),
-                           live::string_field(error, "hint"),
-                           error.is_object() && error.contains("data") ? error["data"] : Json());
+                           live::string_field(error, "hint"), std::move(data));
+    }
+    scrub_device_answer(result);  // before this side adds its own picture
     if (picture) picture->write(result, file);
     if (command == "play.auto") Bot::write(result, file);
     if (result.is_object()) result["device"] = device.id;

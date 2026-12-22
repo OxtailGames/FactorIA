@@ -210,6 +210,10 @@ std::vector<std::string> command_touched_files(const std::string& name, const Js
                                                bool readOnly, bool editsScene, const std::string& openScene,
                                                const std::string& projectDir, const Json* inputSchema) {
     if (readOnly) return {};
+    // With `device` the command ran on a linked game: of this project it wrote at most the picture it was asked for, and
+    // what else its answer names is the device's word, never a file the run changed (and may be asked to revert).
+    const bool onDevice = args.is_object() && args.contains("device");
+    if (onDevice && name != "game.screenshot") return {};
     std::set<std::string> out;
     if (editsScene) add_path(out, Json(openScene), projectDir);
     if (command_reads_paths(name)) return std::vector<std::string>(out.begin(), out.end());
@@ -235,7 +239,8 @@ std::vector<std::string> command_touched_files(const std::string& name, const Js
     }
     if (result.is_object()) {
         for (const char* k : {"saved", "path", "file", "written", "output", "files"})
-            if (result.contains(k) && !reads(k)) add_path(out, result[k], projectDir);
+            if (result.contains(k) && !reads(k) && (!onDevice || std::string_view(k) == "path"))
+                add_path(out, result[k], projectDir);
     }
     return std::vector<std::string>(out.begin(), out.end());
 }

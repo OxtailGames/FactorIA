@@ -6,6 +6,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/core/screenshot_files.h"
+#include "fa/live/protocol.h"
 #include "fa/tooling/live_host.h"
 
 namespace fa::editor {
@@ -206,8 +207,8 @@ std::optional<DeviceShot> DevicesModel::take_shot() {
             out.error = call.started ? "The picture did not arrive in time." : "The game runs no frames.";
             out.hint = "Bring the app to the front and try again.";
         } else if (!call.ok) {
-            out.error = call.error.is_object() ? call.error.value("message", std::string()) : std::string();
-            out.hint = call.error.is_object() ? call.error.value("hint", std::string()) : std::string();
+            out.error = live::string_field(call.error, "message");  // a device's words: any type may be there
+            out.hint = live::string_field(call.error, "hint");
             if (out.error.empty()) out.error = "The device could not take the picture.";
         } else {
             png = std::move(call.file);

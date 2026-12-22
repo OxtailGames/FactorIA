@@ -197,6 +197,12 @@ TEST_CASE("command_touched_files: path arguments, the saved scene and the open s
                                 "/p") == V{"scenes/main.scene.json"});
     CHECK(command_touched_files("scene.save", Json::object({{"path", "scenes/other.scene.json"}}), Json::object(),
                                 false, false, "scenes/main.scene.json", "/p") == V{"scenes/other.scene.json"});
+    // With `device` the open scene is not edited, and only the picture asked for is a file of this project.
+    CHECK(command_touched_files("entity.set", Json::object({{"id", 3}, {"device", "any"}}),
+                                Json::object({{"path", "scripts/a.js"}}), false, true, "scenes/main.scene.json", "/p")
+              .empty());
+    CHECK(command_touched_files("game.screenshot", Json::object({{"device", "any"}, {"path", "shots/a.png"}}),
+                                Json::object(), false, false, "", "/p") == V{"shots/a.png"});
 }
 
 TEST_CASE("tool_touched_files: the CLI agent's own file tools") {
