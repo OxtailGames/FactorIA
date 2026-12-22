@@ -356,8 +356,9 @@ void measure_distances(const PolyMesh& mesh, const Soup& full, const ClosestTree
     report.maxMissing = std::sqrt(missing);
 }
 
-// How much of the input's hard edges is on an edge of the result (measured on the half that was rebuilt).
-void measure_hard_edges(const DMesh& input, const PolyMesh& mesh, double h, RetopoReport& report) {
+// How much of the input's hard edges is on an edge of the result (measured on the half that was rebuilt). `sides` is 2
+// for a mirrored mesh: an edge of the half counts twice, one on the mirror plane once.
+void measure_hard_edges(const DMesh& input, const PolyMesh& mesh, double h, double sides, RetopoReport& report) {
     std::vector<std::array<P, 2>> segments;
     for (const EdgeBits& e : mesh.features)
         segments.push_back({mesh.p[std::uint32_t(e.key >> 32)], mesh.p[std::uint32_t(e.key)]});
@@ -369,6 +370,7 @@ void measure_hard_edges(const DMesh& input, const PolyMesh& mesh, double h, Reto
         if (!(e.bits & kHardEdge)) continue;
         const P a = input.p[std::uint32_t(e.key >> 32)], b = input.p[std::uint32_t(e.key)];
         const double length = norm(b - a);
+        const double weight = (e.bits & kSeamEdge) ? length : length * sides;
         const int steps = int(std::min(std::max(std::ceil(length / near), 1.0), 64.0));
         int inside = 0;
         for (int i = 0; i < steps; ++i) {
@@ -376,8 +378,8 @@ void measure_hard_edges(const DMesh& input, const PolyMesh& mesh, double h, Reto
             const auto hit = lines.closest(at);
             if (hit.item >= 0 && hit.distSq <= near * near) ++inside;
         }
-        total += length;
-        kept += length * double(inside) / double(steps);
+        total += weight;
+        kept += weight * double(inside) / double(steps);
     }
     report.hardEdgeLength = total;
     report.hardEdgeKept = total > 0 ? kept / total : 1.0;
@@ -530,8 +532,15 @@ Result<void> write_mesh(const PolyMesh& mesh, const MeshData& input, RetopoResul
     return {};
 }
 
-void add_warnings(const MeshData& input, const RetopoOptions& options, RetopoReport& r) {
+// `asymmetry`: how far the input's mirror image stands from it, when a mirrored result was asked for (else 0).
+void add_warnings(const MeshData& input, double asymmetry, RetopoReport& r) {
     auto& w = r.warnings;
+    // Sides that differ: more faces cannot make a mirrored result follow both.
+    const std::string sides = asymmetry > 0.25 * r.edgeLength
+                                  ? "the two sides of the input differ by up to " + number(asymmetry) +
+                                        " m and the result is the positive side mirrored; run without symmetry to "
+                                        "keep both"
+                                  : std::string();
     if (r.boundaryLoopsOut > r.boundaryLoopsIn)
         w.push_back("the result has " + std::to_string(r.boundaryLoopsOut) + " open borders where the input had " +
                     std::to_string(r.boundaryLoopsIn) + ": there are new holes; ask for more faces");
@@ -541,9 +550,15 @@ void add_warnings(const MeshData& input, const RetopoOptions& options, RetopoRep
     if (r.nonManifoldEdges > 0)
         w.push_back(std::to_string(r.nonManifoldEdges) + " edges of the result are not manifold");
     if (r.flippedFaces > 0)
-        w.push_back(std::to_string(r.flippedFaces) +
-                    " faces look turned against the original surface; ask for more faces or check those places" +
-                    (r.hardEdgeLength > 0 ? ", or raise keepHard if the hard edges are only noise" : ""));
+        w.push_back(std::to_string(r.flippedFaces) + " faces look turned against the original surface; " +
+                    (!sides.empty()
+                         ? sides
+                         : std::string("ask for more faces or check those places") +
+                               (r.hardEdgeLength > 0 ? ", or raise keepHard if the hard edges are only noise" : "")));
+    if (r.smoothedEdges > 0)
+        w.push_back(std::to_string(r.smoothedEdges) +
+                    " sharp edges of the input were too short and loose to be a line (noise more than a feature) and "
+                    "were smoothed over; ask for more faces to keep them");
     if (r.hardEdgeKept < 0.999)
         w.push_back(number((1.0 - r.hardEdgeKept) * 100.0) +
                     "% of the length of the hard edges is not on an edge of the result; ask for more faces");
@@ -554,11 +569,10 @@ void add_warnings(const MeshData& input, const RetopoOptions& options, RetopoRep
             " were asked for: hard edges, borders and part borders need faces of their own, and a surface has a "
             "smallest number it can be drawn with");
     if (r.maxDistance > r.edgeLength * 0.5 || r.maxMissing > r.edgeLength)
-        w.push_back("the result is up to " + number(r.maxDistance) + " m off the original and misses it by up to " +
-                    number(r.maxMissing) + " m: " +
-                    (options.symmetry != RetopoSymmetry::None
-                         ? "the two sides of the input differ, or there are features smaller than a face"
-                         : "there are features smaller than a face; ask for more faces to keep them"));
+        w.push_back(
+            "the result is up to " + number(r.maxDistance) + " m off the original and misses it by up to " +
+            number(r.maxMissing) + " m: " +
+            (!sides.empty() ? sides : "there are features smaller than a face; ask for more faces to keep them"));
     if (r.nonManifoldCut > 0)
         w.push_back(std::to_string(r.nonManifoldCut) +
                     " edges of the input had more than two faces; they are open borders in the result");
@@ -609,7 +623,15 @@ Result<RetopoResult> model_retopo(const MeshData& input, const RetopoOptions& op
     original.build_triangles(corners_of(full));
 
     const int axis = int(options.symmetry) - 1;
+    double asymmetry = 0;  // how far the mirror image of the input stands from the input
     if (axis >= 0) {
+        for (const P& p : full.p) {
+            if (command_cancelled()) return cancelled();
+            P image = p;
+            set_axis(image, axis, 2.0 * options.symmetryAt - axis_of(p, axis));
+            asymmetry = std::max(asymmetry, original.closest(image).distSq);
+        }
+        asymmetry = std::sqrt(asymmetry);
         soup = clip_half(soup, axis, options.symmetryAt, 1e-5 * diagonalLength);
         CleanStats ignored;
         remove_bad_triangles(soup, ignored);
@@ -622,7 +644,11 @@ Result<RetopoResult> model_retopo(const MeshData& input, const RetopoOptions& op
 
     const double cosKeep =
         options.keepHard >= 180.0 ? -2.0 : det::f64::cos(options.keepHard * 3.14159265358979323846 / 180.0);
-    const DMesh base = make_dmesh(soup, cosKeep, axis, options.symmetryAt);
+    const std::size_t sides = axis >= 0 ? 2 : 1;
+    const double wanted = double(options.faces) / double(sides);
+    const double coarse = std::max(options.allQuads ? wanted / 4.0 : wanted, 1.0);
+    double h = std::sqrt(area_of(soup) / coarse);
+    const DMesh base = make_dmesh(soup, cosKeep, axis, options.symmetryAt, h);
     report.boundaryLoopsIn = input_loops(base, axis);
     Reference reference;
     reference.surface.build_triangles(corners_of(soup));
@@ -633,10 +659,6 @@ Result<RetopoResult> model_retopo(const MeshData& input, const RetopoOptions& op
         reference.lines.build_segments(segments);
     }
 
-    const std::size_t sides = axis >= 0 ? 2 : 1;
-    const double wanted = double(options.faces) / double(sides);
-    const double coarse = std::max(options.allQuads ? wanted / 4.0 : wanted, 1.0);
-    double h = std::sqrt(area_of(soup) / coarse);
     const double limit = double(kRetopoMaxWorkingTriangles);
     if (!(working_triangles(soup, h * kSpacingToEdge) <= limit))
         return make_error("/faces: " + std::to_string(options.faces) +
@@ -647,8 +669,14 @@ Result<RetopoResult> model_retopo(const MeshData& input, const RetopoOptions& op
     // One extraction at lattice spacing `h`.
     auto build = [&](double spacing, PolyMesh& mesh) -> Result<void> {
         DMesh work = base;
-        if (!subdivide(work, spacing * kSpacingToEdge, kRetopoMaxWorkingTriangles * 2))
-            return make_error("/faces: the working surface grew past its limit", "ask for fewer faces");
+        if (!subdivide(work, spacing * kSpacingToEdge, kRetopoMaxWorkingTriangles)) {
+            if (command_cancelled()) return cancelled();
+            return make_error(
+                "/faces: the working surface grew past its limit of " + std::to_string(kRetopoMaxWorkingTriangles) +
+                    " triangles",
+                "ask for fewer faces, or simplify the mesh first (long thin triangles, as around a vertex "
+                "shared by thousands, cost the most)");
+        }
         Fields fields;
         if (!solve_fields(work, spacing, fields)) return cancelled();
         if (!extract(work, fields, reference, spacing, options.allQuads, mesh)) return cancelled();
@@ -705,8 +733,8 @@ Result<RetopoResult> model_retopo(const MeshData& input, const RetopoOptions& op
 
     report.targetFaces = std::size_t(options.faces);
     report.edgeLength = h;
-    measure_hard_edges(base, best, h, report);
-    report.hardEdgeLength *= double(sides);
+    measure_hard_edges(base, best, h, double(sides), report);
+    report.smoothedEdges = base.smoothedEdges * sides;
     if (axis >= 0) {
         std::vector<std::uint32_t> regions;
         if (input.submeshes.size() > 1) regions = full.region;
@@ -725,7 +753,7 @@ Result<RetopoResult> model_retopo(const MeshData& input, const RetopoOptions& op
     measure_distances(best, full, original, report);
     if (command_cancelled()) return cancelled();
     if (auto written = write_mesh(best, input, result); !written) return written.error();
-    add_warnings(input, options, report);
+    add_warnings(input, asymmetry, report);
     return result;
 }
 
@@ -748,6 +776,7 @@ Json retopo_report_json(const RetopoReport& r) {
     out["edgeLength"] = length(r.edgeLength);
     out["hardEdgeLength"] = length(r.hardEdgeLength);
     out["hardEdgeKept"] = share(r.hardEdgeKept);
+    out["smoothedEdges"] = r.smoothedEdges;
     out["maxDistance"] = length(r.maxDistance);
     out["meanDistance"] = length(r.meanDistance);
     out["maxMissing"] = length(r.maxMissing);

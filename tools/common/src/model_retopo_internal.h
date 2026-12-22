@@ -85,6 +85,7 @@ struct DMesh {
     std::vector<Tri> t;
     std::vector<std::vector<std::uint32_t>> vt;  // the live triangles of each vertex
     int seamAxis = -1;                           // the mirror axis (0..2) when the mesh is one half, else -1
+    std::size_t smoothedEdges = 0;               // hard edges of the input taken for noise (make_dmesh)
 
     void neighbors(std::uint32_t v, std::vector<std::uint32_t>& out) const;  // sorted, each once
     // The triangles with both a and b (at most two on a manifold), written to `out`; returns how many.
@@ -98,9 +99,11 @@ struct DMesh {
 };
 
 // Builds the working mesh: constraint bits (hard: the faces differ by more than the angle with cosine `cosKeep`),
-// corners and normals. `seamAxis` >= 0: border edges lying on the plane axis = `at` are mirror seams.
-DMesh make_dmesh(const Soup& s, double cosKeep, int seamAxis, double at);
-// Splits the longest edges until none is longer than `maxEdge`; false when that would pass `maxTriangles`.
+// corners and normals. `seamAxis` >= 0: border edges lying on the plane axis = `at` are mirror seams. `h` is the size
+// of a face of the result: hard edges that are short and loose next to it are dropped.
+DMesh make_dmesh(const Soup& s, double cosKeep, int seamAxis, double at, double h);
+// Splits the longest edges until none is longer than `maxEdge`; false when that would pass `maxTriangles` or when the
+// command was cancelled.
 bool subdivide(DMesh& m, double maxEdge, std::size_t maxTriangles);
 
 // ---- closest points -------------------------------------------------------------------------------------------------
@@ -129,7 +132,8 @@ private:
     };
     void build();
     std::uint32_t build_range(std::uint32_t first, std::uint32_t count);
-    void search(const P& q, const P* facing, Hit& best) const;
+    // `any`: stop at the first item closer than best.distSq.
+    void search(const P& q, const P* facing, Hit& best, bool any) const;
     std::vector<std::array<P, 3>> items_;
     std::vector<P> normals_;
     std::vector<std::uint32_t> order_;

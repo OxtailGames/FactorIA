@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "fa/core/det_math.h"
+#include "fa/core/command.h"
 #include "model_retopo_internal.h"
 
 namespace fa::retopo {
@@ -66,6 +67,8 @@ bool is_flat(const Soup& s, const std::array<std::uint32_t, 3>& t) {
 }  // namespace
 
 void weld(Soup& s, double eps) {
+    // Only the vertices in use: a loose one far away would stretch the grid below until everything falls in one cell.
+    drop_unused_vertices(s);
     if (s.p.empty()) return;
     P lo = s.p[0];
     for (const P& v : s.p) lo = {std::min(lo.x, v.x), std::min(lo.y, v.y), std::min(lo.z, v.z)};
@@ -393,16 +396,20 @@ void DMesh::neighbors(std::uint32_t v, std::vector<std::uint32_t>& out) const {
 }
 
 int DMesh::edge_tris(std::uint32_t a, std::uint32_t b, std::array<std::uint32_t, 4>& out) const {
-    int n = 0;
+    // The shorter of the two lists is read: a vertex with tens of thousands of triangles would otherwise make every
+    // walk around it quadratic.
+    if (vt[b].size() < vt[a].size()) std::swap(a, b);
+    int count = 0;
     for (std::uint32_t i : vt[a]) {
         const Tri& tri = t[i];
-        if ((tri.v[0] == b || tri.v[1] == b || tri.v[2] == b) && n < 4) out[std::size_t(n++)] = i;
+        if ((tri.v[0] == b || tri.v[1] == b || tri.v[2] == b) && count < 4) out[std::size_t(count++)] = i;
     }
-    return n;
+    return count;
 }
 
 std::uint8_t DMesh::edge_flags(std::uint32_t a, std::uint32_t b) const {
     std::uint8_t flags = 0;
+    if (vt[b].size() < vt[a].size()) std::swap(a, b);
     for (std::uint32_t i : vt[a]) {
         const Tri& tri = t[i];
         for (std::size_t k = 0; k < 3; ++k) {
@@ -414,6 +421,7 @@ std::uint8_t DMesh::edge_flags(std::uint32_t a, std::uint32_t b) const {
 }
 
 void DMesh::set_edge_flags(std::uint32_t a, std::uint32_t b, std::uint8_t flags) {
+    if (vt[b].size() < vt[a].size()) std::swap(a, b);
     for (std::uint32_t i : vt[a]) {
         Tri& tri = t[i];
         for (std::size_t k = 0; k < 3; ++k) {
@@ -427,7 +435,7 @@ int DMesh::kind(std::uint32_t v) const {
     if (corner[v]) return 2;
     // The distinct neighbours across constraint sides: two make a line, anything else but none is a corner.
     std::array<std::uint32_t, 3> found{};
-    int n = 0;
+    int count = 0;
     for (std::uint32_t i : vt[v]) {
         const Tri& tri = t[i];
         for (std::size_t k = 0; k < 3; ++k) {
@@ -436,13 +444,13 @@ int DMesh::kind(std::uint32_t v) const {
             if (x != v && y != v) continue;
             const std::uint32_t o = x == v ? y : x;
             bool known = false;
-            for (int j = 0; j < n; ++j) known = known || found[std::size_t(j)] == o;
+            for (int j = 0; j < count; ++j) known = known || found[std::size_t(j)] == o;
             if (known) continue;
-            if (n == 3) return 2;
-            found[std::size_t(n++)] = o;
+            if (count == 3) return 2;
+            found[std::size_t(count++)] = o;
         }
     }
-    return n == 0 ? 0 : n == 2 ? 1 : 2;
+    return count == 0 ? 0 : count == 2 ? 1 : 2;
 }
 
 P DMesh::cross_of(std::uint32_t tri) const {
@@ -463,7 +471,89 @@ void DMesh::compute_normals() {
     }
 }
 
-DMesh make_dmesh(const Soup& s, double cosKeep, int seamAxis, double at) {
+namespace {
+
+// Takes the hard flag off the edges that are noise rather than lines: short loose ends (less than 3 h long) and small
+// frayed clusters (less than 4 h across). A line that closes on itself, runs from line to line or border, or is long is
+// not touched, so a clean mesh stays as it is. Returns how many edges were smoothed.
+std::size_t drop_loose_hard_edges(DMesh& m, double h) {
+    std::vector<std::vector<std::uint32_t>> hard(m.p.size());  // neighbours by edges that are only hard
+    std::vector<std::uint8_t> anchored(m.p.size(), 0);         // on a border, a part border or the mirror plane
+    for (const Tri& tri : m.t)
+        for (std::size_t k = 0; k < 3; ++k) {
+            const std::uint32_t a = tri.v[k], b = tri.v[(k + 1) % 3];
+            if (tri.f[k] == kHardEdge) {
+                if (std::find(hard[a].begin(), hard[a].end(), b) != hard[a].end()) continue;
+                hard[a].push_back(b);
+                hard[b].push_back(a);
+            } else if (tri.f[k]) {
+                anchored[a] = anchored[b] = 1;
+            }
+        }
+    std::size_t dropped = 0;
+    auto drop = [&](std::uint32_t a, std::uint32_t b) {
+        hard[a].erase(std::find(hard[a].begin(), hard[a].end(), b));
+        hard[b].erase(std::find(hard[b].begin(), hard[b].end(), a));
+        m.set_edge_flags(a, b, 0);
+        ++dropped;
+    };
+    std::vector<std::uint8_t> frayed(m.p.size(), 0);  // where a line has or had a loose end
+    for (std::size_t v = 0; v < m.p.size(); ++v) frayed[v] = hard[v].size() == 1 && !anchored[v];
+
+    // Loose ends: from the end to where the line branches or meets another one.
+    std::vector<std::uint32_t> path;
+    for (bool again = true; again;) {
+        again = false;
+        for (std::uint32_t v = 0; v < m.p.size(); ++v) {
+            if (hard[v].size() != 1 || anchored[v]) continue;
+            path.assign({v, hard[v][0]});
+            double length = norm(m.p[path[1]] - m.p[v]);
+            while (length < 3.0 * h && !anchored[path.back()] && hard[path.back()].size() == 2) {
+                const std::uint32_t at = path.back(), from = path[path.size() - 2];
+                const std::uint32_t next = hard[at][0] == from ? hard[at][1] : hard[at][0];
+                length += norm(m.p[next] - m.p[at]);
+                path.push_back(next);
+            }
+            const std::uint32_t end = path.back();
+            if (!(length < 3.0 * h) || !(anchored[end] || hard[end].size() > 2)) continue;
+            for (std::size_t i = 0; i + 1 < path.size(); ++i) drop(path[i], path[i + 1]);
+            frayed[end] = 1;
+            again = true;
+        }
+    }
+
+    // Small clusters that hang on nothing.
+    std::vector<std::uint8_t> seen(m.p.size(), 0);
+    std::vector<std::uint32_t> part;
+    for (std::uint32_t v = 0; v < m.p.size(); ++v) {
+        if (seen[v] || hard[v].empty()) continue;
+        part.assign(1, v);
+        seen[v] = 1;
+        P lo = m.p[v], hi = lo;
+        bool loose = false, held = false;
+        for (std::size_t i = 0; i < part.size(); ++i) {
+            const std::uint32_t x = part[i];
+            const P q = m.p[x];
+            lo = {std::min(lo.x, q.x), std::min(lo.y, q.y), std::min(lo.z, q.z)};
+            hi = {std::max(hi.x, q.x), std::max(hi.y, q.y), std::max(hi.z, q.z)};
+            loose = loose || frayed[x];
+            held = held || anchored[x];
+            for (std::uint32_t y : hard[x])
+                if (!seen[y]) {
+                    seen[y] = 1;
+                    part.push_back(y);
+                }
+        }
+        if (held || !loose || !(norm(hi - lo) < 4.0 * h)) continue;
+        for (std::uint32_t x : part)
+            while (!hard[x].empty()) drop(x, hard[x].back());
+    }
+    return dropped;
+}
+
+}  // namespace
+
+DMesh make_dmesh(const Soup& s, double cosKeep, int seamAxis, double at, double h) {
     DMesh m;
     m.p = s.p;
     m.seamAxis = seamAxis;
@@ -490,19 +580,29 @@ DMesh make_dmesh(const Soup& s, double cosKeep, int seamAxis, double at) {
         std::uint8_t bits = 0;
         if (j - i == 1) {
             bits = kBorderEdge;
-            if (seamAxis >= 0 && axis_of(s.p[a], seamAxis) == at && axis_of(s.p[b], seamAxis) == at) bits |= kSeamEdge;
+            if (seamAxis >= 0 && axis_of(s.p[a], seamAxis) == at && axis_of(s.p[b], seamAxis) == at) {
+                bits |= kSeamEdge;
+                // The face on the other side is the mirror image: the ridge of a roof is a hard edge too.
+                const double along = axis_of(unit(m.cross_of(uses[i].tri)), seamAxis);
+                if (1.0 - 2.0 * along * along < cosKeep) bits |= kHardEdge;
+            }
         } else {
             const std::uint32_t x = uses[i].tri, y = uses[i + 1].tri;
             if (s.region[x] != s.region[y]) bits |= kRegionEdge;
             const P nx = unit(m.cross_of(x)), ny = unit(m.cross_of(y));
             if (dot(nx, ny) < cosKeep) bits |= kHardEdge;
         }
-        if (bits) {
+        if (bits)
             for (std::size_t k = i; k < j; ++k) m.t[uses[k].tri].f[side_of(uses[k].tri, key)] = bits;
-            lines[a].push_back(b);
-            lines[b].push_back(a);
-        }
         i = j;
+    }
+    m.smoothedEdges = drop_loose_hard_edges(m, h);
+    for (std::size_t i = 0; i < uses.size(); ++i) {
+        if (i > 0 && uses[i].key == uses[i - 1].key) continue;
+        const std::uint32_t a = std::uint32_t(uses[i].key >> 32), b = std::uint32_t(uses[i].key);
+        if (!m.t[uses[i].tri].f[side_of(uses[i].tri, uses[i].key)]) continue;
+        lines[a].push_back(b);
+        lines[b].push_back(a);
     }
     // Where a line ends, branches or turns sharply the vertex is pinned.
     constexpr double kCosTurn = 0.766;  // 40 degrees
@@ -551,7 +651,9 @@ bool subdivide(DMesh& m, double maxEdge, std::size_t maxTriangles) {
         for (std::uint64_t key : edges) offer(std::uint32_t(key >> 32), std::uint32_t(key));
     }
     std::array<std::uint32_t, 4> around{};
-    while (!queue.empty()) {
+    for (std::size_t splits = 0; !queue.empty(); ++splits) {
+        // A vertex with a huge fan makes each split slow, so a cancel is seen in the middle of the work.
+        if (splits % 1024 == 1023 && command_cancelled()) return false;
         const Long e = queue.top();
         queue.pop();
         const int count = m.edge_tris(e.a, e.b, around);
@@ -702,7 +804,7 @@ std::uint32_t ClosestTree::build_range(std::uint32_t first, std::uint32_t count)
     return id;
 }
 
-void ClosestTree::search(const P& q, const P* facing, Hit& best) const {
+void ClosestTree::search(const P& q, const P* facing, Hit& best, bool any) const {
     if (nodes_.empty()) return;
     std::array<std::uint32_t, 96> stack{};  // the median split keeps the depth under 32
     std::size_t top = 0;
@@ -738,6 +840,7 @@ void ClosestTree::search(const P& q, const P* facing, Hit& best) const {
                 best.item = std::int64_t(item);
                 best.point = point;
                 best.w = w;
+                if (any) return;
             }
         }
     }
@@ -747,8 +850,8 @@ ClosestTree::Hit ClosestTree::closest(const P& q, const P* facing) const {
     Hit best;
     best.distSq = std::numeric_limits<double>::infinity();
     best.point = q;
-    search(q, segments_ ? nullptr : facing, best);
-    if (best.item < 0 && facing) search(q, nullptr, best);
+    search(q, segments_ ? nullptr : facing, best, false);
+    if (best.item < 0 && facing) search(q, nullptr, best, false);
     if (best.item < 0) best.distSq = 0;
     return best;
 }
@@ -757,7 +860,7 @@ bool ClosestTree::faces_like(const P& q, const P& facing, double radius) const {
     Hit best;
     best.distSq = radius * radius;
     best.item = -1;
-    search(q, &facing, best);
+    search(q, &facing, best, true);  // the first one will do, and boxes of thin triangles overlap a lot
     return best.item >= 0;
 }
 

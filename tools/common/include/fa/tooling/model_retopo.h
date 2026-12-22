@@ -41,8 +41,10 @@ enum class RetopoSymmetry : std::uint8_t { None, X, Y, Z };
 
 struct RetopoOptions {
     int faces = 2000;  // faces wanted in the whole result (kRetopoMinFaces..kRetopoMaxFaces)
-    double keepHard =
-        40.0;  // edges whose two faces differ by more than this many degrees stay edges (0..180; 180 = none)
+    // Edges whose two faces differ by more than this many degrees stay edges (0..180; 180 = none). Short loose runs of
+    // such edges, noise more than lines, are smoothed over (reported). On the mirror plane the other face is the mirror
+    // image.
+    double keepHard = 40.0;
     // The half of the mesh on the POSITIVE side of the plane (axis = `symmetryAt`) is rebuilt and mirrored onto the
     // other; the vertices on the plane are exactly on it.
     RetopoSymmetry symmetry = RetopoSymmetry::None;
@@ -68,6 +70,7 @@ struct RetopoReport {
     double edgeLength = 0;              // the lattice spacing used, metres (before the all-quads split halves it)
     double hardEdgeLength = 0;          // total length of the input's hard edges, metres
     double hardEdgeKept = 1;            // share of that length that lies on an edge of the result, 0..1
+    std::size_t smoothedEdges = 0;      // hard edges too short and loose to be a line, smoothed over (warned)
     double maxDistance = 0;             // result to input: the largest and the mean distance, metres
     double meanDistance = 0;
     double maxMissing = 0;              // input to result: how far the worst input point is from the result, metres
@@ -95,7 +98,9 @@ struct RetopoResult {
 // time and peak memory of the whole process): 10k triangles to 2 000 faces 0.24 s, 12 MB; to 20 000 faces 2.6 s, 36 MB;
 // 100k to 2 000 or 20 000 faces 3.5-4.2 s, about 100 MB; 500k to 2 000 faces 17 s, 430 MB; to 20 000 faces 12 s,
 // 420 MB; 1M (the limit) to 2 000 faces 20 s, 820 MB; 10k to 200 000 faces (the limit) 14 s, 190 MB; 1M to 200 000
-// faces 34 s, 810 MB.
+// faces 34 s, 810 MB. A vertex shared by thousands of thin triangles is the worst case and costs far more than its
+// triangle count says (a fan of 2 000 triangles takes 7-20 s in a Debug build with -O1; one of 50 000 is refused at
+// the working surface limit within seconds when 2 000 faces are asked for).
 Result<RetopoResult> model_retopo(const MeshData& input, const RetopoOptions& options = {});
 
 // The report as JSON with camelCase keys; lengths are rounded to micrometres and shares to four decimals.

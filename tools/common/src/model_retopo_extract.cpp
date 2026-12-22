@@ -228,6 +228,9 @@ struct Extractor {
             touched.assign(m.p.size(), 0);
             std::size_t done = 0;
             for (const Candidate& c : list) {
+                // A round may take long (around a vertex shared by thousands of thin triangles), so a cancel is seen
+                // in the middle of it, here and in the loops below.
+                if (command_cancelled()) return false;
                 if (touched[c.a] || touched[c.b] || m.vt[c.a].empty() || m.vt[c.b].empty()) continue;
                 std::uint32_t from = c.b, to = c.a;  // the freer one goes, then the lighter one
                 const int ka = m.kind(c.a), kb = m.kind(c.b);
@@ -309,6 +312,7 @@ struct Extractor {
     // Puts every vertex on its lattice point, then spreads them evenly.
     bool settle() {
         for (std::size_t i = 0; i < m.p.size(); ++i) {
+            if (command_cancelled()) return false;
             const std::uint32_t v = std::uint32_t(i);
             if (m.vt[v].empty()) continue;
             const int kind = m.kind(v);
@@ -321,6 +325,7 @@ struct Extractor {
         for (int step = 0; step < kRelaxSteps; ++step) {
             if (command_cancelled()) return false;
             for (std::size_t i = 0; i < m.p.size(); ++i) {
+                if (command_cancelled()) return false;
                 const std::uint32_t v = std::uint32_t(i);
                 if (m.vt[v].empty()) continue;
                 const int kind = m.kind(v);
@@ -521,6 +526,7 @@ void split_faces(PolyMesh& mesh, const Reference& ref, int seamAxis) {
     const std::uint32_t base = std::uint32_t(mesh.p.size());
     std::vector<EdgeBits> features;
     for (std::size_t i = 0; i < edges.size(); ++i) {
+        if (command_cancelled()) return;  // relax() sees it too and gives up
         const std::uint32_t a = std::uint32_t(edges[i] >> 32), b = std::uint32_t(edges[i]);
         const std::uint8_t bits = mesh.edge_bits(a, b);
         const P middle = (mesh.p[a] + mesh.p[b]) * 0.5;
@@ -542,6 +548,7 @@ void split_faces(PolyMesh& mesh, const Reference& ref, int seamAxis) {
     std::vector<PolyFace> faces;
     faces.reserve(mesh.faces.size() * 4);
     for (const PolyFace& f : mesh.faces) {
+        if (command_cancelled()) return;
         const P normal = unit(mesh.newell(f));
         const P flatCenter = mesh.center(f);
         const std::uint32_t center = std::uint32_t(mesh.p.size());
@@ -613,6 +620,7 @@ bool relax(PolyMesh& mesh, const Reference& ref, double h, int seamAxis) {
     for (int step = 0; step < kFinalRelaxSteps; ++step) {
         if (command_cancelled()) return false;
         for (std::size_t v = 0; v < count; ++v) {
+            if (command_cancelled()) return false;
             if (mesh.corner[v]) continue;
             P all{}, line{};
             std::size_t lines = 0;
