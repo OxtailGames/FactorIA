@@ -16,6 +16,7 @@
 #include "fa/core/json.h"
 #include "fa/core/strings.h"
 #include "fa/scene/gltf_file.h"
+#include "fa/scene/skeleton.h"
 
 namespace fa {
 
@@ -446,7 +447,7 @@ private:
 
     void check_skin_sizes() {
         for (std::size_t i = 0; i < d_->skins_count; ++i) {
-            if (d_->skins[i].joints_count > 128)
+            if (d_->skins[i].joints_count > std::size_t(kSkinMaxJoints))
                 f_.hit("skin_joints", ptr("skins", i), 1, std::format("It has {} joints.", d_->skins[i].joints_count));
             else if (d_->skins[i].joints_count > 64)
                 f_.hit("skin_joints_heavy", ptr("skins", i), 1,

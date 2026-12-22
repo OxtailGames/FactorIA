@@ -30,6 +30,7 @@
 #include "fa/scene/material_layers.h"
 #include "fa/scene/mesh_store.h"
 #include "fa/scene/rich_text.h"
+#include "fa/scene/skeleton.h"
 #include "fa/scene/sprite_cut.h"
 #include "fa/scene/voxel_doc.h"
 #include "fa/scene/screen_fx.h"
@@ -256,7 +257,7 @@ inline int prepass_prev_attr(bool skinned, bool custom, const MeshExtras& e) {
 // image must share a sampler. View 31 is the last free view slot.
 constexpr int kPrevPaletteWidth = 1024, kPrevPaletteMaxRows = 1024;
 // Skinning: a skinned part has a third vertex buffer (vertex buffer 2) of SkinVertex, and the draw reads its joint palette from the image above.
-constexpr int kMaxSkinJoints = 128;
+constexpr int kMaxSkinJoints = kSkinMaxJoints;          // fa/scene/skeleton.h
 constexpr int kPrevPaletteTexels = 3 * kMaxSkinJoints;  // the largest palette (a skin of kMaxSkinJoints joints)
 struct SkinVertex {
     std::uint8_t joints[4];

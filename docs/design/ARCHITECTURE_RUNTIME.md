@@ -102,6 +102,17 @@ Skeletal animation is GPU-free and lives in `fa_scene`, so simulation and tests 
   `TextMeasurer` is kept in step with the project settings only while there is no renderer.
 Game-maker docs: [ANIMATION.md](../ANIMATION.md).
 
+## Writing glTF scenes (`tools/common`, `fa/tooling/gltf_scene.h`)
+
+Code that turns another format into a model fills a `GltfScene` (node tree, meshes with morph targets, skins,
+materials, images, cameras, lights, `AnimClip`s) and calls `write_gltf_scene`, which checks all of it and returns the
+bytes of one `.glb`; it does not write a second vertex or material layout of its own (`MeshData`, `MeshMorphs` and
+`write_gltf_material_layers` are shared with `mesh_to_glb`). The project's import limits apply to what is written.
+`convert_gltf_scene` changes a source's up axis, front, handedness and unit without mirroring the model; call it
+before writing. What the engine does with a written file: the renderer skins up to `kSkinMaxJoints` (128) joints and
+blends the first `kMorphMaxTargets` (64) morph targets (the writer keeps the rest and warns), and nothing loads the
+file's cameras or `KHR_lights_punctual` lights.
+
 ## UI
 Menus and settings screens are components (`Panel`, `Button`, `Toggle`, `Slider`, `TextField`, `ScrollList` in
 `scene/components.h`, category "UI"), screen space only; `Interactable` is the exception (below). The work is split three ways so nobody depends on a sibling:
