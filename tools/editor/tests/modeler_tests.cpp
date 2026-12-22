@@ -17,6 +17,7 @@
 #include "model_paint_tool.h"
 #include "modeler_before_after.h"
 #include "modeler_model.h"
+#include "outline_draw.h"
 
 using namespace fa;
 using namespace fa::editor;
@@ -1081,4 +1082,58 @@ TEST_CASE("model_view samples the atlas of an item over what lies under it") {
     CHECK(at(44)[1] < 40);
     CHECK(at(84)[1] > 180);
     CHECK(at(84)[0] < 40);
+}
+
+TEST_CASE("modeler: a drawn outline is one model.edit and one undo step, and so is each change of its points") {
+    ModelerProject p;
+    p.open();
+    const std::string before = p.text();
+
+    OutlineDraw tool;
+    ModelViewOptions o;
+    o.width = o.height = 400;
+    o.yawDeg = o.pitchDeg = 0;
+    o.orthographic = true;
+    const ModelViewCamera camera = model_view_camera(o, {0, 0, 0}, 2);
+    tool.set_view(camera, OutlineView::Front, 0.25);
+    const auto click = [&](double x, double y) {
+        double sx = 0, sy = 0;
+        REQUIRE(tool.screen({x, y}, sx, sy));
+        tool.press(sx, sy);
+        return tool.release(sx, sy);
+    };
+    click(0, 0);
+    click(1, 0);
+    click(1, 1);
+    const std::optional<OutlineWrite> add = tool.close();
+    REQUIRE_MESSAGE(add.has_value(), tool.message());
+    CHECK(p.text() == before);  // nothing is written while drawing
+    const ModelerEditOutcome added = p.model->add_node("", add->node, -1, add->label);
+    REQUIRE_MESSAGE(added.ok, added.error);
+    CHECK(added.step > 0);
+    CHECK(p.model->step_count() == 1);
+    tool.committed();
+    const std::string pointer = added.result["edit"]["pointer"].get<std::string>();
+    const std::string drawn = p.text();
+
+    const Json* written = p.model->node(pointer);
+    REQUIRE(written);
+    const std::optional<OutlineTarget> target =
+        outline_target(*p.model->doc(), pointer, written, p.model->doc_revision());
+    REQUIRE(target);
+    CHECK_FALSE(target->knobPoints);
+    tool.set_target(target, p.model->doc_revision());
+    // Now in the node's own plane, around the middle of the drawing: the edge from the second point to the third is at
+    // x = 0.5, and a click in its middle adds a point there.
+    const std::optional<OutlineWrite> set = click(0.5, 0);
+    REQUIRE_MESSAGE(set.has_value(), tool.message());
+    const ModelerEditOutcome changed = p.model->set_values(set->pointer, set->values, set->label);
+    REQUIRE_MESSAGE(changed.ok, changed.error);
+    CHECK(p.model->step_count() == 2);
+    CHECK((*p.model->node(pointer))["points"].size() == 4);
+
+    REQUIRE(p.model->apply_step(changed.step, false));
+    CHECK(p.text() == drawn);
+    REQUIRE(p.model->apply_step(added.step, false));
+    CHECK(p.text() == before);
 }

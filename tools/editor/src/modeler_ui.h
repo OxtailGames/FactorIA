@@ -14,6 +14,7 @@
 #include "model_paint_tool.h"
 #include "modeler_before_after.h"
 #include "modeler_model.h"
+#include "outline_draw.h"
 
 namespace fa::editor {
 
@@ -58,6 +59,21 @@ struct ModelerUi {
     std::string paintLayerName;              // the layer whose opacity the slider holds
     float paintLayerOpacity = 1;
     bool paintLayerEditing = false;
+
+    // ---- drawing outlines (modeler_outline_panel.cpp): the left button draws, the other two pan
+    struct Outline {
+        bool on = false;
+        OutlineDraw tool;
+        OutlineView view = OutlineView::Front;
+        int step = 3;  // of the grid steps in the panel: 0 is off, 3 is 10 cm
+        float zoom = 1;
+        Vec3 center{};           // the middle of the view, which does not follow the model while drawing
+        float radius = 1.5f;     // what the view holds, in metres
+        std::string path;        // the document the drawing belongs to
+        std::string framedNode;  // the edited node ("" = a new outline) and the view the framing was made for
+        int framedView = -1;
+        bool keepFrame = false;  // the next change of node keeps the view (after drawing one, or New outline)
+    } outline;
 
     // ---- parameters
     std::string textKey, text;  // the text field being typed in (its key) and what it holds

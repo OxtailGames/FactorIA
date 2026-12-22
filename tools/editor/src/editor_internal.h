@@ -1157,6 +1157,13 @@ public:
     void model_paint_outcome(const ModelPaintOutcome& out);  // the undo entry, the toasts
     void model_paint_apply_undo(const Json& entry, bool forward);
     void model_paint_collect_steps();
+    // Drawing outlines (modeler_outline_panel.cpp; the rules are in outline_draw.h).
+    void modeler_outline_sync(ModelerModel& m);  // before any input: the picked outline node, and what a change drops
+    void draw_modeler_outline_controls(ModelerModel& m);
+    void modeler_outline_view(const ModelerModel& m, ModelViewOptions& o);  // the camera of the drawing view
+    void modeler_outline_input(ModelerModel& m, const ModelViewCamera& camera, float x0, float y0, bool hovered);
+    void modeler_outline_overlay(const ModelViewCamera& camera, float x0, float y0, float w, float h);
+    void modeler_outline_write(ModelerModel& m, const OutlineWrite& write);  // one model.edit, one undo step
     void modeler_close_document();
     void modeler_release_textures();
     void modeler_save();
@@ -2649,6 +2656,7 @@ public:
     void at_section_M3(AtScript& at);  // autotest_sound_music.cpp
     void at_section_N3(AtScript& at);
     void at_section_M6(AtScript& at);  // autotest_m81_model.cpp: the Model panel's knobs and variants
+    void at_section_M9(AtScript& at);  // autotest_m114_outline.cpp: drawing an outline in the Model panel
     void at_section_P3(AtScript& at);
     void at_section_O3(AtScript& at);  // autotest_model_particles.cpp
     void at_section_MD(AtScript& at);  // autotest_motion_debug.cpp

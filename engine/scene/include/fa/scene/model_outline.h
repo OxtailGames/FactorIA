@@ -57,6 +57,12 @@ std::vector<ModelIssue> model_outline_problems(const ModelOutlineOp& op);
 // Whether an outline whose longest side is `longest` metres, reaching `away` metres from (0, 0) along x or y, is too far out to
 // keep its shape in the 32-bit positions of a mesh (`model_outline_problems` refuses it).
 bool model_outline_too_far(double longest, double away);
+// Whether the edges a-b and c-d pass through each other, as `model_outline_problems` tests it in an outline `longest` metres
+// long and `thickness` thick (they set the smallest gap that counts). Edges that only touch or share an end do not: for a
+// drawing in progress, the whole check is `model_outline_problems`.
+bool model_outline_edges_cross(const std::array<double, 2>& a, const std::array<double, 2>& b,
+                               const std::array<double, 2>& c, const std::array<double, 2>& d, double longest,
+                               double thickness);
 // The solid. The operation must be valid (`model_outline_problems` empty); empty when the outline cannot be triangulated.
 // `slivers`, when given, gets the number of triangles that stayed too thin for a model check after every cut was tried (0 in
 // all but odd drawings); the model evaluation warns about them.

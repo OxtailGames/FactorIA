@@ -1524,6 +1524,12 @@ std::vector<ModelIssue> geometry_problems(const ModelOutlineOp& op, double gap) 
 
 }  // namespace
 
+bool model_outline_edges_cross(const std::array<double, 2>& a, const std::array<double, 2>& b,
+                               const std::array<double, 2>& c, const std::array<double, 2>& d, double longest,
+                               double thickness) {
+    return segments_cross({a[0], a[1]}, {b[0], b[1]}, {c[0], c[1]}, {d[0], d[1]}, min_gap(longest, thickness));
+}
+
 bool model_outline_too_far(double longest, double away) {
     // Mesh positions are 32-bit floats: far from the origin, the points of a small drawing round onto each other. Within 10 m
     // the step between two floats is under a micrometre; further out it stays small next to a drawing a 100th as long.
