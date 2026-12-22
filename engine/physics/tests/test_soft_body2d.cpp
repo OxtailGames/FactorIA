@@ -524,12 +524,15 @@ TEST_CASE("soft2d: a dynamic body and a soft one trade momentum and no energy ap
     struct Case {
         const char* name;
         Vec2 box;
-        float density;
-        float height;  // of the box above the centre of the blob
+        float density;  // of the box
+        float height;   // of the box above the centre of the blob
+        float blob;     // density of the blob
     };
-    const Case cases[] = {{"light", {16, 16}, 1.0f, 0.0f},      {"equal masses", {32, 32}, 4.9f, 0.0f},
-                          {"heavy", {16, 16}, 10.0f, 6.0f},     {"very heavy", {16, 16}, 50.0f, 0.0f},
-                          {"corner only", {6, 6}, 10.0f, 5.0f}, {"points only", {16, 200}, 1.0f, 0.0f}};
+    const Case cases[] = {
+        {"light", {16, 16}, 1.0f, 0.0f, 1.0f},       {"equal masses", {32, 32}, 4.9f, 0.0f, 1.0f},
+        {"heavy", {16, 16}, 10.0f, 6.0f, 1.0f},      {"very heavy", {16, 16}, 50.0f, 0.0f, 1.0f},
+        {"corner only", {6, 6}, 10.0f, 5.0f, 1.0f},  {"points only", {16, 200}, 1.0f, 0.0f, 1.0f},
+        {"heavy blob", {16, 16}, 1.0f, 0.0f, 10.0f}, {"very heavy blob", {32, 32}, 1.0f, 0.0f, 50.0f}};
     for (const Case& c : cases) {
         for (const bool boxMoves : {true, false}) {
             CAPTURE(c.name);
@@ -538,6 +541,7 @@ TEST_CASE("soft2d: a dynamic body and a soft one trade momentum and no energy ap
             s.world.settings().gravity2D = {0, 0};
             Entity soft = add_soft(s.world, "soft", {0, 0}, 40);
             s.world.get<SoftBody2D>(soft)->allowSleep = false;  // falling asleep would take its last momentum
+            s.world.get<SoftBody2D>(soft)->density = c.blob;
             Entity box = add_box(s.world, "box", {-90, c.height}, c.box, BodyType::Dynamic);
             s.world.get<Collider2D>(box)->density = c.density;
             s.run(1);
