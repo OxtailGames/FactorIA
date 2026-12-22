@@ -25,7 +25,10 @@ using namespace retopo;
 
 constexpr std::uint32_t kNone = 0xFFFFFFFFu;
 constexpr double kSpacingToEdge = 0.75;  // the working mesh has no edge longer than this share of the lattice spacing
-constexpr int kAttempts = 3;
+constexpr int kAttempts = 3;             // to come near the face count asked for
+constexpr int kRefineAttempts = 3;       // more, each with a finer lattice, while faces cut across the surface
+constexpr std::size_t kRefineFaces = 50'000;  // a result larger than this is not refined
+constexpr double kBadOff = 0.3;               // in lattice spacings: further off the surface than this is wrong
 
 Error cancelled() { return make_error("Cancelled: the retopology was stopped", "run it again"); }
 
@@ -308,6 +311,23 @@ void check_topology(const PolyMesh& mesh, const ClosestTree& original, double h,
         if (!onBorder[v] && degree[v] != 4 && degree[v] != 0) ++report.irregularVertices;
 }
 
+// Does the result fail to follow the surface somewhere: a face turned over, or a vertex, an edge or a face whose middle
+// stands further off it than kBadOff lattice spacings?
+bool strays(const PolyMesh& mesh, const ClosestTree& original, double h) {
+    RetopoReport found;
+    check_topology(mesh, original, h, found);
+    if (found.flippedFaces > 0 || found.nonManifoldEdges > 0) return true;
+    const double limit = (kBadOff * h) * (kBadOff * h);
+    auto off = [&](const P& p) { return original.closest(p).distSq > limit; };
+    if (std::any_of(mesh.p.begin(), mesh.p.end(), off)) return true;
+    for (const PolyFace& f : mesh.faces) {
+        if (off(mesh.center(f))) return true;
+        for (int k = 0; k < f.n; ++k)
+            if (off((mesh.p[f.v[std::size_t(k)]] + mesh.p[f.v[std::size_t((k + 1) % f.n)]]) * 0.5)) return true;
+    }
+    return false;
+}
+
 void measure_distances(const PolyMesh& mesh, const Soup& full, const ClosestTree& original, RetopoReport& report) {
     double sum = 0, worst = 0;
     std::size_t samples = 0;
@@ -522,7 +542,8 @@ void add_warnings(const MeshData& input, const RetopoOptions& options, RetopoRep
         w.push_back(std::to_string(r.nonManifoldEdges) + " edges of the result are not manifold");
     if (r.flippedFaces > 0)
         w.push_back(std::to_string(r.flippedFaces) +
-                    " faces look turned against the original surface; ask for more faces or check those places");
+                    " faces look turned against the original surface; ask for more faces or check those places" +
+                    (r.hardEdgeLength > 0 ? ", or raise keepHard if the hard edges are only noise" : ""));
     if (r.hardEdgeKept < 0.999)
         w.push_back(number((1.0 - r.hardEdgeKept) * 100.0) +
                     "% of the length of the hard edges is not on an edge of the result; ask for more faces");
@@ -623,33 +644,62 @@ Result<RetopoResult> model_retopo(const MeshData& input, const RetopoOptions& op
                               std::to_string(kRetopoMaxWorkingTriangles) + " triangles",
                           "ask for fewer faces, or simplify the mesh first (long thin triangles cost the most)");
 
-    PolyMesh best;
-    double bestOff = 0, bestH = h;
-    for (int attempt = 0; attempt < kAttempts; ++attempt) {
+    // One extraction at lattice spacing `h`.
+    auto build = [&](double spacing, PolyMesh& mesh) -> Result<void> {
         DMesh work = base;
-        if (!subdivide(work, h * kSpacingToEdge, kRetopoMaxWorkingTriangles * 2)) {
-            if (attempt > 0) break;
+        if (!subdivide(work, spacing * kSpacingToEdge, kRetopoMaxWorkingTriangles * 2))
             return make_error("/faces: the working surface grew past its limit", "ask for fewer faces");
-        }
         Fields fields;
-        if (!solve_fields(work, h, fields)) return cancelled();
-        PolyMesh mesh;
-        if (!extract(work, fields, reference, h, options.allQuads, mesh)) return cancelled();
+        if (!solve_fields(work, spacing, fields)) return cancelled();
+        if (!extract(work, fields, reference, spacing, options.allQuads, mesh)) return cancelled();
         if (mesh.tooLarge)
             return make_error("/keepHard: the hard edges and borders alone need more than " +
                                   std::to_string(kMaxSplitFaces) + " faces",
                               "raise keepHard, or simplify the mesh first");
+        return {};
+    };
+    auto fits = [&](double spacing) { return working_triangles(soup, spacing * kSpacingToEdge) <= limit; };
+
+    // The spacing is corrected until the count is near the one asked for; a result with faces that do not follow the
+    // surface loses against one without.
+    PolyMesh best;
+    double bestOff = 0, bestH = h;
+    bool bestBad = true;
+    for (int attempt = 0; attempt < kAttempts; ++attempt) {
+        PolyMesh mesh;
+        if (auto made = build(h, mesh); !made) {
+            if (attempt == 0 || command_cancelled()) return made.error();
+            break;
+        }
         const double ratio = std::max(double(mesh.faces.size()), 1.0) / wanted;
         const double off = std::max(ratio, 1.0 / ratio);
-        if (attempt == 0 || off < bestOff) {
+        const bool bad = strays(mesh, original, h);
+        if (attempt == 0 || (bad != bestBad ? !bad : off < bestOff)) {
             best = std::move(mesh);
             bestOff = off;
             bestH = h;
+            bestBad = bad;
         }
-        if (ratio > 0.9 && ratio < 1.1) break;
+        if (!bestBad && ratio > 0.9 && ratio < 1.1) break;
         const double next = h * std::sqrt(std::min(std::max(ratio, 0.25), 4.0));
-        if (!(working_triangles(soup, next * kSpacingToEdge) <= limit)) break;
+        if (!fits(next)) break;
         h = next;
+    }
+    // Still cutting across: the shape needs more faces than asked for.
+    h = bestH;
+    for (int attempt = 0; attempt < kRefineAttempts && bestBad && best.faces.size() <= kRefineFaces; ++attempt) {
+        h *= 0.75;
+        if (!fits(h)) break;
+        PolyMesh mesh;
+        if (auto made = build(h, mesh); !made) {
+            if (command_cancelled()) return made.error();
+            break;
+        }
+        if (!strays(mesh, original, h)) {
+            best = std::move(mesh);
+            bestH = h;
+            bestBad = false;
+        }
     }
     h = bestH;
 

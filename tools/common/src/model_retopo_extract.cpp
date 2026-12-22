@@ -23,6 +23,7 @@ constexpr std::size_t kMaxValence = 24;  // neighbours of a vertex after a colla
 constexpr int kMaxRounds = 64;           // of one collapse pass
 constexpr int kFlipPasses = 10, kRelaxSteps = 4, kFinalRelaxSteps = 6;
 constexpr std::size_t kPathSearch = 256;  // faces visited looking for one more pair
+constexpr double kOff = 0.35;  // how far, in lattice spacings, the middle of a triangle may stand from the surface
 
 // The constraint bits of the side of `tri` between x and y.
 std::uint8_t side_flags(const Tri& tri, std::uint32_t x, std::uint32_t y) {
@@ -69,6 +70,14 @@ struct Extractor {
         return target;
     }
 
+    // Does the triangle cut across the surface: no face turned the same way near its middle? (Its corners are on the
+    // surface, so a small one cannot.)
+    bool cuts(const std::array<P, 3>& c, const P& normal, double longestSq) const {
+        const double reach = kOff * h;
+        if (longestSq <= 2.25 * reach * reach) return false;
+        return !ref.surface.faces_like((c[0] + c[1] + c[2]) * (1.0 / 3.0), normal, reach);
+    }
+
     // Would triangle `t` turn over (or lose its area) with `moved` standing at `at` under the name `as`?
     bool turns(std::uint32_t t, std::uint32_t moved, std::uint32_t as, const P& at) const {
         std::array<std::uint32_t, 3> id = m.t[t].v;
@@ -87,7 +96,7 @@ struct Extractor {
         if (norm(before) > 1e-9 * longest && dot(normal, unit(before)) < kTurn) return true;
         for (std::size_t k = 0; k < 3; ++k)
             if (m.kind(id[k]) == 0 && dot(normal, m.n[id[k]]) < kTurn) return true;
-        return false;
+        return cuts(c, normal, longest);
     }
 
     // Removes u by moving it onto v. False (and nothing changed) when that would damage the surface.
@@ -268,7 +277,8 @@ struct Extractor {
                         std::max({norm_sq(m.p[y] - m.p[x]), norm_sq(m.p[z] - m.p[y]), norm_sq(m.p[x] - m.p[z])});
                     if (!(norm(c) > 1e-6 * longest)) return false;
                     const P n = unit(c);
-                    return dot(n, average) > 0.5 && dot(n, unit(c1)) > kTurn && dot(n, unit(c2)) > kTurn;
+                    return dot(n, average) > 0.5 && dot(n, unit(c1)) > kTurn && dot(n, unit(c2)) > kTurn &&
+                           !cuts({m.p[x], m.p[y], m.p[z]}, n, longest);
                 };
                 if (!fine(u, b, a) || !fine(v, a, b)) continue;
                 const std::uint8_t ub = side_flags(m.t[t2], u, b), bv = side_flags(m.t[t2], b, v),
@@ -556,8 +566,34 @@ void split_faces(PolyMesh& mesh, const Reference& ref, int seamAxis) {
     mesh.features = std::move(features);
 }
 
-// Spreads the vertices of the faces evenly over the surface and along the lines, never making a face worse than it is.
-bool relax(PolyMesh& mesh, const Reference& ref, int seamAxis) {
+// How far the middle of a face stands from the surface that is turned its way.
+double face_off(const PolyMesh& mesh, const PolyFace& f, const Reference& ref) {
+    const P normal = unit(mesh.newell(f));
+    return std::sqrt(ref.surface.closest(mesh.center(f), &normal).distSq);
+}
+
+// Did moving vertex `v` (from `old`) leave one of its faces further across the surface than the worst was before, and
+// more than `reach`?
+bool cuts_across(PolyMesh& mesh, const std::vector<std::uint32_t>& around, std::uint32_t v, const P& old,
+                 const Reference& ref, double reach) {
+    double after = 0;
+    for (std::uint32_t i : around) {
+        const PolyFace& f = mesh.faces[i];
+        if (!ref.surface.faces_like(mesh.center(f), unit(mesh.newell(f)), reach))  // the quick test
+            after = std::max(after, face_off(mesh, f, ref));
+    }
+    if (!(after > reach)) return false;
+    const P moved = mesh.p[v];
+    mesh.p[v] = old;
+    double before = 0;
+    for (std::uint32_t i : around) before = std::max(before, face_off(mesh, mesh.faces[i], ref));
+    mesh.p[v] = moved;
+    return after > before;
+}
+
+// Spreads the vertices of the faces evenly over the surface and along the lines, never making a face worse than it is
+// or letting one cut across the surface.
+bool relax(PolyMesh& mesh, const Reference& ref, double h, int seamAxis) {
     const std::size_t count = mesh.p.size();
     std::vector<std::vector<std::uint32_t>> next(count), faces(count);
     for (std::size_t i = 0; i < mesh.faces.size(); ++i) {
@@ -601,11 +637,10 @@ bool relax(PolyMesh& mesh, const Reference& ref, int seamAxis) {
             for (std::uint32_t f : faces[v]) before.push_back(face_quality(mesh, mesh.faces[f]));
             const P old = mesh.p[v];
             mesh.p[v] = target;
-            for (std::size_t k = 0; k < faces[v].size(); ++k)
-                if (face_quality(mesh, mesh.faces[faces[v][k]]) < std::min(before[k], 0.3)) {
-                    mesh.p[v] = old;
-                    break;
-                }
+            bool keep = true;
+            for (std::size_t k = 0; k < faces[v].size() && keep; ++k)
+                keep = !(face_quality(mesh, mesh.faces[faces[v][k]]) < std::min(before[k], 0.3));
+            if (!keep || cuts_across(mesh, faces[v], std::uint32_t(v), old, ref, 0.1 * h)) mesh.p[v] = old;
         }
     }
     return true;
@@ -648,7 +683,7 @@ bool extract(DMesh& m, const Fields& fields, const Reference& ref, double h, boo
         return true;
     }
     if (allQuads) split_faces(out, ref, m.seamAxis);
-    return relax(out, ref, m.seamAxis);
+    return relax(out, ref, h, m.seamAxis);
 }
 
 }  // namespace fa::retopo

@@ -1,6 +1,6 @@
 // Retopology (fa/tooling/model_retopo.h): a valid quad mesh out of boxes, cylinders, tori, spheres, open and dirty
 // meshes; hard edges, borders, parts and symmetry are kept, and the same input gives the same bytes.
-#include <doctest/doctest.h>
+#include <doctest.h>
 
 #include <algorithm>
 #include <array>
@@ -77,7 +77,7 @@ struct Shape {
         if (covered < in.indices.size()) end_part("");
         in.hasIndices = true;
         auto built = build_mesh_data(in);
-        REQUIRE_MESSAGE(built, built ? "" : built.error().message);
+        REQUIRE_MESSAGE(built, (built ? std::string() : built.error().message));
         return std::move(*built);
     }
 };
@@ -141,6 +141,25 @@ MeshData cylinder() {
     return s.done();
 }
 
+// A sphere whose radius jumps by up to half of `amount` from vertex to vertex (the same numbers every time).
+MeshData noisy_sphere(float amount) {
+    std::uint32_t state = 12345;
+    std::vector<float> radius(60 * 31);
+    for (float& r : radius) {
+        state = state * 1664525u + 1013904223u;
+        r = 1 + amount * (float(state >> 8) / float(1u << 24) - 0.5f);
+    }
+    Shape s;
+    s.surface(60, 30, [&](int i, int j) {
+        if (j == 0) return Vec3{0, -1, 0};
+        if (j == 30) return Vec3{0, 1, 0};
+        const float u = 2 * kPi * float(i) / 60, v = kPi * (float(j) / 30 - 0.5f);
+        const float r = radius[std::size_t(j * 60 + i)];
+        return Vec3{r * std::cos(v) * std::cos(u), r * std::sin(v), r * std::cos(v) * std::sin(u)};
+    });
+    return s.done();
+}
+
 // The result as faces over positions that are joined when they are the very same numbers.
 struct Topology {
     std::vector<std::array<float, 3>> points;
@@ -188,7 +207,7 @@ Topology topology(const RetopoResult& r) {
 
 RetopoResult run(const MeshData& input, const RetopoOptions& options) {
     auto result = model_retopo(input, options);
-    REQUIRE_MESSAGE(result, result ? "" : result.error().message);
+    REQUIRE_MESSAGE(result, (result ? std::string() : result.error().message));
     return std::move(*result);
 }
 
@@ -220,6 +239,8 @@ bool near_count(const RetopoResult& r, int wanted) {
 
 }  // namespace
 
+// The bounds on distance and on irregular vertices stand about half as much again above what was measured (in the
+// comments: the largest distance to the original, the share of regular vertices).
 TEST_CASE("retopo: a sphere becomes quads near the count asked for") {
     const RetopoResult r = run(sphere(), faces_of(800));
     const Topology t = check_valid(r);
@@ -228,10 +249,11 @@ TEST_CASE("retopo: a sphere becomes quads near the count asked for") {
     CHECK(r.report.triangles == 0);
     CHECK(r.report.quadShare == 1.0);
     CHECK(near_count(r, 800));
-    CHECK(r.report.degenerateRemoved > 0);  // the triangles at the poles
-    CHECK(r.report.maxDistance < 0.05);
-    CHECK(r.report.maxMissing < 0.08);
-    CHECK(r.report.irregularVertices < r.report.vertices / 4);
+    CHECK(r.report.degenerateRemoved > 0);                             // the triangles at the poles
+    CHECK(r.report.maxDistance < 0.019);                               // 0.0123
+    CHECK(r.report.meanDistance < 0.0032);                             // 0.0021
+    CHECK(r.report.maxMissing < 0.019);                                // 0.0127
+    CHECK(r.report.irregularVertices < r.report.vertices * 13 / 100);  // 0.913 regular
 }
 
 TEST_CASE("retopo: a torus keeps its hole") {
@@ -241,8 +263,9 @@ TEST_CASE("retopo: a torus keeps its hole") {
     CHECK(t.euler() == 0);
     CHECK(r.report.quadShare == 1.0);
     CHECK(near_count(r, 1000));
-    CHECK(r.report.maxDistance < 0.05);
-    CHECK(r.report.irregularVertices < r.report.vertices / 4);
+    CHECK(r.report.maxDistance < 0.023);                              // 0.0154
+    CHECK(r.report.maxMissing < 0.04);                                // 0.0267
+    CHECK(r.report.irregularVertices < r.report.vertices * 9 / 100);  // 0.941 regular
 }
 
 TEST_CASE("retopo: the edges and corners of a box stay where they are") {
@@ -255,6 +278,7 @@ TEST_CASE("retopo: the edges and corners of a box stay where they are") {
     CHECK(r.report.hardEdgeKept == 1.0);
     CHECK(r.report.maxDistance < 1e-6);
     CHECK(r.report.maxMissing < 1e-6);
+    CHECK(r.report.irregularVertices < r.report.vertices * 5 / 100);  // 0.967 regular
     int corners = 0;
     for (const auto& p : t.points)
         if (std::fabs(p[0]) == 0.5f && std::fabs(p[1]) == 0.5f && std::fabs(p[2]) == 0.5f) ++corners;
@@ -268,7 +292,8 @@ TEST_CASE("retopo: the rims of a cylinder stay edges") {
     CHECK(t.euler() == 2);
     CHECK(near_count(r, 700));
     CHECK(r.report.hardEdgeKept > 0.99);
-    CHECK(r.report.maxDistance < 0.03);
+    CHECK(r.report.maxDistance < 0.009);                              // 0.0060
+    CHECK(r.report.irregularVertices < r.report.vertices * 6 / 100);  // 0.963 regular
 }
 
 TEST_CASE("retopo: an open grid keeps its one border and its colours") {
@@ -283,6 +308,8 @@ TEST_CASE("retopo: an open grid keeps its one border and its colours") {
     CHECK(t.borderEdges > 0);
     CHECK(r.report.boundaryLoopsIn == 1);
     CHECK(t.euler() == 1);
+    CHECK(near_count(r, 400));
+    CHECK(r.report.irregularVertices == 0);
     CHECK(r.report.maxMissing < 1e-6);
     REQUIRE(r.mesh.colors.size() == r.mesh.vertex_count() * 4);
     for (std::size_t v = 0; v < r.mesh.vertex_count(); ++v)
@@ -298,6 +325,7 @@ TEST_CASE("retopo: two pieces stay two pieces, and parts keep their names and ma
     const RetopoResult r = run(two.done(), faces_of(500));
     const Topology t = check_valid(r);
     CHECK(t.euler() == 4);
+    CHECK(near_count(r, 500));
     REQUIRE(r.mesh.submeshes.size() == 2);
     CHECK(r.mesh.submeshes[0].part == "left");
     CHECK(r.mesh.submeshes[1].part == "right");
@@ -372,6 +400,7 @@ TEST_CASE("retopo: symmetry gives two halves that are each other's mirror") {
     CHECK(t.borderEdges == 0);
     CHECK(t.euler() == 0);
     CHECK(near_count(r, 900));
+    CHECK(r.report.maxDistance < 0.02);  // 0.0133
     std::set<std::array<float, 3>> points(t.points.begin(), t.points.end());
     std::size_t onPlane = 0, unmatched = 0;
     for (const auto& p : t.points) {
@@ -394,7 +423,8 @@ TEST_CASE("retopo: triangles may stay when quads only are not asked for") {
     const RetopoResult r = run(sphere(), o);
     const Topology t = check_valid(r);
     CHECK(t.euler() == 2);
-    CHECK(r.report.quadShare > 0.7);
+    CHECK(r.report.quadShare > 0.98);     // 0.994
+    CHECK(r.report.maxDistance < 0.016);  // 0.0107
     CHECK(near_count(r, 600));
 }
 
@@ -413,6 +443,39 @@ TEST_CASE("retopo: fewer faces than the constraints need is warned, not hidden")
     check_valid(r);
     CHECK(r.report.faces > 5);
     CHECK(!r.report.warnings.empty());
+}
+
+TEST_CASE("retopo: a count too small for a shape gives more faces, not faces across it") {
+    for (const int asked : {50, 100}) {
+        CAPTURE(asked);
+        const RetopoResult r = run(torus(), faces_of(asked));
+        const Topology t = check_valid(r);
+        CHECK(t.euler() == 0);
+        CHECK(r.report.faces > std::size_t(asked));  // 144 and 188: a tube of radius 0.35 needs them
+        CHECK(r.report.maxDistance < 0.14);          // 0.095 and 0.071, under half the tube's radius
+        CHECK(!r.report.warnings.empty());
+    }
+    const RetopoResult r = run(sphere(), faces_of(50));
+    check_valid(r);
+    CHECK(near_count(r, 50));
+    CHECK(r.report.maxDistance < 0.21);  // 0.142
+}
+
+TEST_CASE("retopo: noise read as hard edges is said, and keepHard lets it go") {
+    const MeshData input = noisy_sphere(0.02f);
+    const RetopoResult hard = run(input, faces_of(1000));
+    CHECK(hard.report.hardEdgeLength > 0);
+    CHECK(hard.report.flippedFaces > 0);
+    bool said = false;
+    for (const std::string& w : hard.report.warnings) said = said || w.find("keepHard") != std::string::npos;
+    CHECK(said);
+    CHECK(topology(hard).badEdges == 0);
+
+    RetopoOptions o = faces_of(1000);
+    o.keepHard = 180;
+    const RetopoResult soft = run(input, o);
+    check_valid(soft);
+    CHECK(near_count(soft, 1000));
 }
 
 TEST_CASE("retopo: bad input is refused with the option at fault") {
