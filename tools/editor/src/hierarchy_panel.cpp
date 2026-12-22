@@ -88,7 +88,9 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
     double savedTime = 0;
     UndoEntry::Kind savedKind = lastEditKind_;
     bool savedDirty = false, pushed = false;
+    const std::optional<bool> outerUnsaved = unsavedBeforeEdit_;
     if (snapshot) {
+        if (!unsavedBeforeEdit_) unsavedBeforeEdit_ = has_unsaved_scene();
         savedRedo = std::move(redo_);
         redo_.clear();
         savedKey = lastEditKey_;
@@ -97,6 +99,7 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
         pushed = begin_edit(key);
     }
     r = engine_->commands().call(name, args);
+    unsavedBeforeEdit_ = outerUnsaved;
     after_command(name, args, r);
     if (!r.ok && snapshot) {
         if (pushed && !undo_.empty()) undo_.pop_back();

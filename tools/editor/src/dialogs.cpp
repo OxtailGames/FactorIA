@@ -337,7 +337,9 @@ void Editor::draw_project_dialog() {
             }
         }
         ImGui::SameLine();
-        if (ImGui::Button("Open", ImVec2(80, 0)) || openNow) {
+        const bool openClicked = ImGui::Button("Open", ImVec2(80, 0));
+        at_track("project:open");
+        if (openClicked || openNow) {
             std::string dir = dlgOpenPath_;
             std::error_code ec;
             if (!stdfs::exists(fs::path_from_utf8(dir) / kProjectFileName, ec)) {
@@ -424,6 +426,7 @@ void Editor::draw_project_dialog() {
                 open_project(r->dir);
             }
         }
+        at_track("project:create", !templates.empty() && !dlgNewName_.empty());
         ImGui::EndDisabled();
         ImGui::EndTabItem();
     }

@@ -932,16 +932,39 @@ void Editor::install_command_overrides() {
     }
     if (const CommandInfo* ci = reg.info("scene.reload")) {
         CommandInfo info = *ci;
-        reg.add(info, [this](const Json&) -> Json {
+        reg.add(info, [this](const Json& a) -> Json {
+            const bool dropping = check_scene_replace("scene.reload", a);
             std::string err;
             const bool ok = engine_->load_scene(scenePath_, &err);
             world().set_scene_path(scenePath_);
-            undo_.clear();
-            redo_.clear();
-            dirty_ = false;
-            cells_.reload(world());
+            // A failed load over unsaved changes keeps their mark. In Play only the game's copy is reloaded: Stop brings the
+            // edited scene back, so its mark and undo steps stay.
+            if (play_ == PlayState::Edit && (ok || !dropping)) {
+                undo_.clear();
+                redo_.clear();
+                dirty_ = false;
+                cells_.reload(world());
+            }
             return Json::object(
                 {{"ok", ok}, {"scene", scenePath_}, {"messages", err.empty() ? Json::array() : Json::array({err})}});
+        });
+    }
+    if (const CommandInfo* ci = reg.info("scene.load")) {
+        CommandInfo info = *ci;
+        reg.add(info, [this, load = reg.handler("scene.load")](const Json& a) -> Json {
+            const bool dropping = check_scene_replace("scene.load", a);
+            Json out = load(a);
+            // ok is false or missing: the load failed, or it waits (async, or the end of the frame).
+            const bool loaded = out.value("ok", false) && !out.value("async", false);
+            if (play_ == PlayState::Edit) {
+                if (loaded && world().scene_path() == scenePath_) {  // the same file again: the world is what it holds
+                    dirty_ = false;
+                    cells_.reload(world());
+                } else if (!dropping) {
+                    dirty_ = false;  // nothing was unsaved: the mark begin_edit set ahead of the call goes
+                }
+            }
+            return out;
         });
     }
 
@@ -1287,9 +1310,7 @@ void Editor::on_frame(double dt) {
     poll_browser_action();
     poll_voxel_bake();
     if (dt > 0) fps_ = fps_ * 0.9 + (1.0 / dt) * 0.1;
-    if ((!pendingOpen_.empty() || pendingWelcome_) &&
-        !has_unsaved_dialogue() &&   // with dialogue edits draw_dialogue_project_ask() asks first
-        !has_unsaved_world_map()) {  // and with strokes of a world map draw_world_map_project_ask()
+    if ((!pendingOpen_.empty() || pendingWelcome_) && !has_unsaved_work()) {  // else draw_project_switch_ask() asks
         std::string dir = std::move(pendingOpen_);
         pendingOpen_.clear();
         pendingWelcome_ = false;
@@ -2357,50 +2378,8 @@ void Editor::build_ui() {
     draw_recipe_notice();
 
     // Unsaved changes dialogs.
-    if (showQuitDialog_) ImGui::OpenPopup("Unsaved changes##quit");
-    if (ImGui::BeginPopupModal("Unsaved changes##quit", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        const bool sceneUnsaved = has_unsaved_scene();
-        const bool dialogueUnsaved = has_unsaved_dialogue();
-        if (sceneUnsaved)
-            ImGui::Text("Scene '%s' has unsaved changes%s.", scenePath_.c_str(),
-                        dirty() ? "" : " (terrain edits that are not written yet)");
-        if (dialogueUnsaved) ImGui::Text("Dialogue '%s' has unsaved changes.", dialogue_.model.path().c_str());
-        const bool worldMapUnsaved = has_unsaved_world_map();
-        if (worldMapUnsaved) ImGui::Text("World map '%s' has unsaved strokes.", worldMap_.openPath.c_str());
-        if (ImGui::Button("Save and quit")) {
-            // a failed save (a toast says why) keeps the editor open: nothing is lost
-            bool saved = !sceneUnsaved || save_scene_now();
-            if (saved && dialogueUnsaved) saved = dialogue_save(dialogue_.writeIds);
-            if (saved && worldMapUnsaved) saved = worldmap_save();
-            showQuitDialog_ = false;
-            ImGui::CloseCurrentPopup();
-            if (saved) {
-                dirty_ = false;
-                sapp_request_quit();
-            }
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Discard and quit")) {
-            dirty_ = false;
-            cells_.reset();  // the loaded cells' changes are given up too, or the quit would ask again
-            forget_unsaved_terrain();
-            dialogue_ = DialogueUi{};  // the dialogue buffer too
-            worldMap_ = WorldMapUi{};  // and the world map's strokes
-            showQuitDialog_ = false;
-            ImGui::CloseCurrentPopup();
-            sapp_request_quit();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) {
-            showQuitDialog_ = false;
-            restartAfterQuit_ =
-                false;  // the update stays installed; the next start uses it (the disk notice offers Restart again)
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-    }
-    draw_dialogue_project_ask();
-    draw_world_map_project_ask();
+    draw_quit_ask();
+    draw_project_switch_ask();
     if (!pendingScene_.empty()) ImGui::OpenPopup("Unsaved changes##open");
     if (ImGui::BeginPopupModal("Unsaved changes##open", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::Text("Scene '%s' has unsaved changes.", scenePath_.c_str());

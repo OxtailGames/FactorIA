@@ -88,6 +88,24 @@ the Open or create a project dialog). The version is the one `factoria version` 
 shows it too on Windows and Linux (`FactorIA 0.8.1`; hover it for the build fingerprint), and on macOS **FactorIA > About
 FactorIA** shows it with the build fingerprint.
 
+## Unsaved work
+
+Work that is only in memory: the scene (with terrain edits and changed streaming cells), an open dialogue, the open world
+map, a Graph material and the platform settings. Closing the editor and switching to another project or to the welcome
+screen (My games, File > Recent Projects, Open, Create project) ask once, in an **Unsaved changes** window that lists each
+of them:
+
+- On closing: **Save and quit**, **Discard and quit** or **Cancel**.
+- On a switch: **Save and open**, **Discard and open** or **Cancel** (the open project and its work stay as they are).
+
+A save that fails keeps the editor on the open project with the work intact, and a message says why (a Graph material that
+changed on disk, or whose snippet was edited by hand, is saved from the Graph panel, which asks about it). Create project
+writes the new project's folder before the question, so it is there after Cancel.
+
+In Edit mode, `scene.load` and `scene.reload` run by the AI, an MCP client or the Console are refused while the scene has
+unsaved changes: the error names the scene and says to run `scene.save` first or to pass `"discardUnsaved": true`, which
+drops them. Changed streaming cells are written by the editor's Save (Ctrl+S), not by `scene.save`.
+
 ## The menu bar
 
 On **Windows and Linux** the menus (File, Edit, View, Play, AI, Help) are a bar at the top of the editor window, with a
