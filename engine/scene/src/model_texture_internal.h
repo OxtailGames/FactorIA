@@ -61,6 +61,7 @@ public:
     void build(const Geo& g);
     // Distance along `dir` (unit) to the nearest triangle closer than `tmax`, or a negative number for none. `skip` is a triangle to ignore.
     float nearest(Vec3 origin, Vec3 dir, float tmax, std::int32_t skip) const;
+    const TriBvh& tree() const { return tree_; }
 
 private:
     TriBvh tree_;

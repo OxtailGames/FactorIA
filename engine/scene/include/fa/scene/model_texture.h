@@ -29,6 +29,8 @@
 
 namespace fa {
 
+class TriBvh;
+
 struct ModelIssue;
 
 inline constexpr int kModelTextureMinSize = 16;
@@ -283,6 +285,12 @@ struct ModelMapField {
 };
 Result<ModelMapField> compute_model_map(const MeshData& mesh, int size, const ModelMapSettings& settings,
                                         const std::string& map);
+
+// Ambient occlusion at one point of a surface, as the "ao" map measures it: `samples` cosine-weighted rays over the hemisphere
+// around the unit `normal`, occluders counted by how near they are within `distance`. 1 = open. `origin` is already lifted off
+// the surface by the caller, `skip` is the triangle it lies on (-1 = none) and `seed` turns the ray pattern (the texel index).
+float model_point_occlusion(const TriBvh& tree, Vec3 origin, Vec3 normal, std::int32_t skip, std::uint64_t seed,
+                            int samples, float distance);
 
 // The uv atlas texel by texel (row 0 = top): which point of the surface each texel of a picture of `size` x `size` holds. The same
 // rasterisation as the bakes, so what is painted through it lines up with the baked layers.

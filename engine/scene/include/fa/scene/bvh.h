@@ -1,7 +1,8 @@
 // A bounding volume hierarchy over triangles for ray queries, the same on every platform: the tree depends only on the
 // triangles (a median split on the longest axis of the centroids, ties broken by triangle index) and the queries use + - * /
 // and compares only, so a ray gives the same hit with any thread count. Used by the model texture maps (ambient occlusion,
-// thickness) and by the lightmap baker (lightmap_bake.h). Both faces of a triangle are hit; a triangle with no area is left out.
+// thickness), the lightmap baker (lightmap_bake.h) and the detail bake of tools/common. Both faces of a triangle are hit (except
+// by closest_front); a triangle with no area is left out.
 #pragma once
 
 #include <atomic>
@@ -34,6 +35,9 @@ public:
 
     // The nearest hit of the ray `origin + t * dir` (dir unit) with 1e-7 < t < tmax, ignoring triangle `skip`. False for none.
     bool closest(Vec3 origin, Vec3 dir, float tmax, std::int32_t skip, RayHit& hit) const;
+    // The nearest hit whose front face the ray meets (counter-clockwise corners seen from `origin`): back faces are passed
+    // through. False for none.
+    bool closest_front(Vec3 origin, Vec3 dir, float tmax, RayHit& hit) const;
     // True when anything is hit before tmax (stops at the first one found: cheaper than closest()).
     bool occluded(Vec3 origin, Vec3 dir, float tmax, std::int32_t skip) const;
     // Distance of the nearest hit, or a negative number for none.
@@ -46,7 +50,7 @@ private:
         bool leaf = false;
     };
     std::uint32_t build_range(std::uint32_t first, std::uint32_t count, const std::atomic<bool>* cancel);
-    bool query(Vec3 origin, Vec3 dir, float tmax, std::int32_t skip, bool anyHit, RayHit& hit) const;
+    bool query(Vec3 origin, Vec3 dir, float tmax, std::int32_t skip, bool anyHit, bool frontOnly, RayHit& hit) const;
     std::vector<Vec3> corners_;
     std::vector<Node> nodes_;
     std::vector<std::uint32_t> order_;
