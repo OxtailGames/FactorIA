@@ -2,6 +2,15 @@
 
 Part of [FactorIA architecture](ARCHITECTURE.md) (the entry page lists every page).
 
+## Soft bodies (2D)
+
+`SoftBody2D` (`engine/scene/include/fa/scene/soft_body2d.h`: the component and its plain `SoftBody2DRuntime`) is solved
+by `engine/physics/src/soft2d.cpp`, a position-based solver of its own, inside the 2D physics step, right after
+`b2World_Step`. Box2D holds no body for it: the solver reads the shapes around each outline with an overlap query (sorted,
+so the order of Box2D's tree never matters), moves them back along the step for its substeps, and hands dynamic bodies an
+impulse that acts from the next step. Raycasts, shape casts, overlaps and `is_touching` of `Physics2D` merge the soft
+bodies into Box2D's answers. A renderer reads `rt.points` and `rt.previous` and blends them as it blends Transforms.
+
 ## Animation
 Skeletal animation is GPU-free and lives in `fa_scene`, so simulation and tests never need a renderer:
 - `skeleton.h` (`load_skeleton`, cached per path + modification time) reads a glTF with cgltf through `fa::fs`: the node
