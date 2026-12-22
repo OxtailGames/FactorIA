@@ -279,7 +279,7 @@ colour, the vertices of the others are white. A `vertexColors` section colours w
 A model can carry its colour in three ways, and a document may use them together:
 
 - **Vertex colours from a palette** (`vertexColors`): no texture at all, a low-poly look. Colours are written into the mesh while the document is evaluated.
-- **A baked texture** (`texturing`): the CPU paints the model's colour into the UV atlas of the `uv` section: material colours and tiling textures (projected triplanar), the vertex colours, baked ambient occlusion, wear that comes from baked curvature, thickness and occlusion, and decals. The result is a layered image document (`*.image.json`, see docs/IMAGES.md) next to the model that you can open and paint on, and its PNG is the model's texture in the `.glb` and in every LOD.
+- **A baked texture** (`texturing`): the CPU paints the model's colour into the UV atlas of the `uv` section: material colours and tiling textures (projected triplanar), the vertex colours, baked ambient occlusion, wear, dirt, dust and drips generated from masks of the model, and decals. The result is a layered image document (`*.image.json`, see docs/IMAGES.md) next to the model that you can open and paint on, and its PNG is the model's texture in the `.glb` and in every LOD.
 - **A texture through the primitives' uvs** (`material.texture` with the default `mapping: "uv"`, no `texturing` section): the `.glb` references the image and the game draws it. Nothing is baked.
 
 Everything in this section is CPU, deterministic (a fixed low-discrepancy sequence for the rays, a hash of the position for the noise; no clock, no `rand()`) and needs no program besides FactorIA. `model.texture`, `model.decal`, `model.palette` and `model.bake_maps` are the commands.
@@ -328,7 +328,9 @@ The colours multiply the colours the nodes already have and the material colour.
  "uv": {"method": "unwrap", "textureSize": 1024},
  "texturing": {"ao": true,
                "maps": {"write": ["curvature"]},
-               "wear": [{"mask": "edges", "color": "#d9d2c0"}, {"mask": "cavity", "color": "#2a2018", "amount": 0.6}],
+               "wear": [{"mask": "edges", "color": "#d9d2c0"}, {"mask": "cavity", "color": "#2a2018", "amount": 0.6},
+                        {"preset": "dust", "seed": 3}],
+               "layerMasks": [{"layer": "paint", "mask": "position", "range": [0, 0.3], "invert": true}],
                "decals": [{"name": "label", "image": "assets/textures/label.png", "position": [0, 0.2, 0.5], "normal": "front", "size": [0.4, 0.25]}]},
  "nodes": [ ... ]}
 ```
@@ -343,13 +345,39 @@ The section needs a `uv` section with layout `atlas` (`model.texture` adds `{"me
 | `background` | The colour of the texels no triangle covers (default mid grey). |
 | `document` | The image document the layers are written to (default `<model>.texture.image.json` next to the model). |
 | `ao` | `true` or `{strength, parts}`: bake ambient occlusion and multiply it in (`strength` 0 to 1, default 0.7; `parts` darkens only those). |
-| `maps` | How the maps are measured: `samples` (rays per texel, 4 to 256, default 16), `distance` (metres an occluder may be away; 0 = 15% of the model's diagonal), `thicknessDistance` (0 = 50%), `edgeAngle` (degrees, default 20), `edgeWidth` (metres of the band along an edge; 0 = 3% of the diagonal) and `write`: the maps also kept as grey PNGs next to the model (`<name>.ao.png`, `.curvature.png`, `.thickness.png`). |
-| `wear` | A list of wear entries (below). |
+| `maps` | How the maps are measured: `samples` (rays per texel, 4 to 256, default 16), `distance` (metres an occluder may be away; 0 = 15% of the model's diagonal), `thicknessDistance` (0 = 50%), `edgeAngle` (degrees, default 20), `edgeWidth` (metres of the band along an edge; 0 = 3% of the diagonal) and `write`: the maps also kept as PNGs next to the model (`<name>.ao.png`, `.curvature.png`, `.thickness.png`, `.position.png`, `.normal.png`). |
+| `wear` | A list of generators (below). |
+| `layerMasks` | A list of masks over painted layers (below). |
 | `decals` | A list of decals (below). |
 
-**The maps** are grey pictures the size of the atlas. `ao`: 1 (white) is open, lower is occluded by the rest of the model. `curvature`: 0.5 is flat, lighter is a convex edge, darker a concave corner (an edge counts when the surface turns by at least `edgeAngle`). `thickness`: the distance from the surface to the inside of the opposite surface, up to `thicknessDistance`; darker is thinner, an open surface is white. `model.bake_maps` measures them without writing anything, so you can choose thresholds first.
+**The maps** are pictures the size of the atlas. `ao`: 1 (white) is open, lower is occluded by the rest of the model. `curvature`: 0.5 is flat, lighter is a convex edge, darker a concave corner (an edge counts when the surface turns by at least `edgeAngle`). `thickness`: the distance from the surface to the inside of the opposite surface, up to `thicknessDistance`; darker is thinner, an open surface is white. `position` holds x, y and z in red, green and blue, each from 0 to 1 over the model's bounds, and `normal` the direction the surface faces as `n * 0.5 + 0.5`. `model.bake_maps` measures them without writing anything, so you can choose thresholds first (ao, curvature and thickness unless `maps` names others); its `bounds` are the metres a position reads against.
 
-**Wear** paints a colour over the base colour where a mask is high. Each entry: `mask` (`edges`: along convex sharp edges, for chipped paint; `cavity`: concave corners and occluded places, for dirt; `ao`: wherever there is occlusion; `thickness`: where the shell is thin), `color` (default light for edges and thickness, dark for cavity and ao), `amount` (opacity at the strongest, 0.8), `width` (metres of the band for `edges` and `cavity`; default `maps.edgeWidth`), `threshold` (the mask below this is nothing, 0.1), `noise` and `noiseScale` (how much noise, 0 to 1, breaks the mask up and how big its features are in metres), `seed`, `upBias` (-1 to 1: dust and snow on surfaces that look up, or the opposite), `parts` and a `name` for the report. All entries are composited in order into one transparent layer.
+**Masks** say where something goes. `mask` is one of:
+
+| `mask` | High where | Its own fields |
+|---|---|---|
+| `edges` (default) | Along convex sharp edges, for chipped paint. | `width` |
+| `cavity` | Concave corners and occluded places, for dirt. | `width` |
+| `ao` | Wherever there is occlusion. | |
+| `thickness` | The shell is thin. | |
+| `position` | A gradient along an axis of the model: 0 at one end, 1 at the other. | `axis` (`x`, `y` or `z`; default `y`), `range` (`[from, to]` in metres, where the mask is 0 and 1; default the model's bounds, low to high; `[1, 0]` is strongest at the bottom) |
+| `up` | The surface faces `direction`, the more the closer. | `direction` (`[x, y, z]`, default `[0, 1, 0]`) |
+| `drips` | Streaks that run down: seeds spread by area over the steep surfaces walk down the mesh from triangle to triangle, up to `length`, and stop sooner where the surface is flat, faces down, ends or turns up again. | `count` (1 to 128, default 24), `length` (metres of the longest, default 35% of the model's height and at least 5% of its diagonal; each is half to all of it), `width` (metres, default 2% of the diagonal, at most 10%) |
+
+Every mask also takes `threshold` (the mask below this is nothing, 0.1), `noise` and `noiseScale` (how much noise, 0 to 1, breaks the mask up and how big its features are in metres), `seed` (the noise pattern, and where the drips start), `upBias` (-1 to 1: more on surfaces that look up, or down), `amount`, `parts` and a `name` for the report. The model's y is up, for `up`, `drips` and `upBias`.
+
+**Wear** (`wear`) is a list of generators: each paints a `color` over the base colour where its mask is high (`amount` is the opacity at the strongest, 0.8; the default colour is light for `edges`, `thickness` and `up`, dark for the others). With `roughness`, `metal` or `height` (0 to 1) it paints that value on the channel too, as `model.paint` would (see "Painting"): `height` 0.5 is flat, less is a dent, more is a layer on top. A colour with alpha 0 (`"#00000000"`) leaves the colour alone and only drives the channels. Entries are composited in order.
+
+A `preset` fills in the mask and what it paints; the entry's own fields win over it:
+
+| `preset` | Mask and look | Channels |
+|---|---|---|
+| `edge_wear` | `edges`, pale chips broken by fine noise. | `roughness` 0.4, `height` 0.45 (add `"metal": 1` for bare steel) |
+| `dust` | `up`, a warm grey film on what faces up. | `roughness` 0.95, `metal` 0, `height` 0.55 |
+| `cavity_dirt` | `cavity`, dark grime in corners. | `roughness` 0.9, `metal` 0 |
+| `drips` | `drips`, brown streaks. | `roughness` 0.3, `metal` 0, `height` 0.55 |
+
+**Layer masks** (`layerMasks`) put one of these masks on a layer you painted: `{"layer": "rust", "mask": "up"}` shows the layer `rust` only on top, on the base colour and on every channel it is painted on. `invert` shows it everywhere else; `amount` is 1 by default; `parts` limits where it shows. A `preset` gives its mask settings only. The mask is measured again at every bake, so it follows a change of shape, and the pixels you painted are not touched. The bake writes `<name>.mask_1.png`, `.mask_2.png`, ... (white shows) and adds each to the layer as an image-document mask, beside any mask of your own. A layer that is not there yet is a warning, and gets its mask when it is added.
 
 **Decals** are pictures projected on the model: `image` (a project PNG or JPG, for instance the PNG of an image document), `position` (the centre, in model space), `normal` (the way the surface it sits on faces: `[x, y, z]`, or `top`, `bottom`, `front`, `back`, `left`, `right`; the picture is projected along the opposite), `size` (metres, `[w, h]` or one number), `rotation` (degrees around the normal), `opacity`, `tint`, `depth` (how far from the plane through `position` the projection reaches, each way; 0: the smaller side of the decal), `maxAngle` (surfaces turned more than this away from `normal` are left alone, 75), `parts` and `faces` (a selection query, see "Selections and edits") to limit where it lands. Transparent pixels of the image stay transparent. `model.decal` adds, replaces and removes them one at a time. The report counts the texels each decal painted: 0 means it missed the surface.
 
@@ -361,16 +389,16 @@ A bake writes the pictures next to the model and composes them in the image docu
 |---|---|
 | `model: base` | The material colours, textures and (with `vertexColors: "bake"`) the vertex colours. |
 | `model: decals` | The decals (only when there are some). |
-| `model: wear` | The wear (only when there is some). |
+| `model: wear` | The colour the generators paint (only when there are some). |
 | `model: occlusion` | The baked occlusion, blend mode `multiply` (only with `ao`). |
 | `model: uv` | The edges of the triangles, a colour per part. Hidden. Turn it on to see where to paint. |
 | `paint` | A blank layer made by the first bake, yours. |
 
 The PNG of the document (`crate.texture.png`) is what the `.glb` uses as the base colour texture (the material colour becomes white, so the texture is not tinted twice), and so do `crate.lod1.glb` and the other LODs: the uvs of an LOD are the model's, so one picture serves all of them. The document opens in the Image panel and every `image.*` command works on it: `image.info`, `image.layer.add`, `image.paint`, `image.bake`.
 
-**What a re-bake keeps and what it rewrites.** Every model bake rewrites the pictures of the layers named `model: ...` (their files, listed in the recipe as extras of the model) and nothing else. It keeps: every other layer, in its place, with its pixels; the `paint` layer and its `crate.paint.png`; and the settings you gave any layer, including the `model: ...` ones (opacity, blend mode, visibility, masks, position among the layers), because only the `source` of those is renewed. A layer named `model: ...` that this bake does not make (the wear removed from the document) is removed from the document. Anything you want to keep, paint on `paint` or on a layer of your own; do not paint on a `model: ...` layer, the next bake replaces its picture.
+**What a re-bake keeps and what it rewrites.** Every model bake rewrites the pictures of the layers named `model: ...` (their files, listed in the recipe as extras of the model) and nothing else. It keeps: every other layer, in its place, with its pixels; the `paint` layer and its `crate.paint.png`; and the settings you gave any layer, including the `model: ...` ones (opacity, blend mode, visibility, masks, position among the layers), because only the `source` of those is renewed. A layer named `model: ...` that this bake does not make (the wear removed from the document) is removed from the document. A generator's `roughness`, `metal` and `height` are a layer `model: wear` at the bottom of that channel's image document (see "Painting"), with its picture `<name>.wear_<channel>.png`; the bake makes the document when there is none. Anything you want to keep, paint on `paint` or on a layer of your own; do not paint on a `model: ...` layer, the next bake replaces its picture.
 
-The pixels you painted are stored at the atlas positions of the moment you painted them. If a later bake changes the layout (another `uv` method, a changed density or size) they keep their pixels and no longer line up with the model; the bake warns ("The uv layout changed since the last bake..." or "The texture is NxN now...") when a layer with content is there. Settle the unwrap before you paint. Changing colours, textures, wear, decals or `ao` leaves the layout alone, so what you painted stays aligned.
+The pixels you painted are stored at the atlas positions of the moment you painted them. If a later bake changes the layout (another `uv` method, a changed density or size) they keep their pixels and no longer line up with the model; the bake warns ("The uv layout changed since the last bake..." or "The texture is NxN now...") when a layer with content is there. Settle the unwrap before you paint. Changing colours, textures, wear, layer masks, decals or `ao` leaves the layout alone, so what you painted stays aligned.
 
 `model.texture {clear: true}` removes the section. The next bake deletes the layer pictures it made (`.base.png`, `.decals.png`, ... they are extras of the model, removed with it) and the `.glb` goes back to the material colours, but the image document, its PNG and `paint.png` stay in the project: they may hold your work. Delete them by hand if you do not want them.
 
@@ -402,7 +430,7 @@ The pixels you painted are stored at the atlas positions of the moment you paint
 
 **Where it is stored.** A model that has no `texturing` section gets one (and `uv` `{"method": "unwrap"}`), as `model.texture` does, and the document is rewritten. The base colour is painted on a layer of the texture's image document (the picture `paint.png`, or `layer_<name>.png`). Every other channel has its own image document, `<name>.roughness.image.json`, `.metal`, `.height` and `.emission`, made the first time you paint on it, with the same size and the same layer names; its pictures are `<name>.<channel>_<layer>.png` and it composes to `<name>.<channel>.png`. They are ordinary image documents: the `image.*` commands work on them, and `model.bake` then brings the `.glb` up to date. A transparent pixel means "the material's own value". A channel's document says `"paintChannel": "<channel>"`: a file of that name that does not is yours, and no model uses, changes or resizes it (painting that channel fails until you move it; `model.paint.info` marks it `foreign`). Only `.png` pictures are painted on: a layer whose `source` is something else is refused.
 
-**What the bake makes of it.** Roughness and metal are packed into `<name>.baked_metalrough.png` (where nothing is painted it keeps each material's `roughness` and `metallic`), the height becomes the normal map `<name>.baked_normal.png` (from black to white is 2% of the model's diagonal) and the emission, over each material's `emissive`, `<name>.baked_emissive.png`. The `.glb` and every LOD draw them. A channel with nothing painted on it adds no map, and a model that was never painted on those channels has the same `.glb` bytes as `model.texture` alone makes. One painted and then erased draws the same, but its document stays among the inputs of the recipe the `.glb` carries, so the bytes differ by that. The stroke bakes by itself; a stroke that only changes the base colour of a model that already has its layer rewrites the pictures and leaves the `.glb` as it is, since it references them.
+**What the bake makes of it.** Roughness and metal are packed into `<name>.baked_metalrough.png` (where nothing is painted it keeps each material's `roughness` and `metallic`), the height becomes the normal map `<name>.baked_normal.png` (from black to white is 2% of the model's diagonal) and the emission, over each material's `emissive`, `<name>.baked_emissive.png`. The `.glb` and every LOD draw them. What the generators of `texturing.wear` paint on a channel is in these documents too, under your layers, so what you paint goes over it. A channel with nothing painted on it adds no map, and a model that was never painted on those channels has the same `.glb` bytes as `model.texture` alone makes. One painted and then erased draws the same, but its document stays among the inputs of the recipe the `.glb` carries, so the bytes differ by that. The stroke bakes by itself; a stroke that only changes the base colour of a model that already has its layer rewrites the pictures and leaves the `.glb` as it is, since it references them.
 
 **Layers.** `model.paint.layer {path, op, layer}` with `op` `add` (`index?`, `opacity?`, `blend?`), `remove` (the layer's pictures stay on disk and are listed in `kept`), `order` (`index`, 0 is the bottom of your layers), `opacity`, `blend` (both for every channel, or with `channel` for one the model has something on) or `fill` (`paint` or `erase` over the whole model, or `parts` / `faces`). A layer is one name in every channel, at most 32 of them. `model.paint.info` lists them, the channels, their documents and whether anything is painted.
 

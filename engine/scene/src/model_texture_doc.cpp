@@ -541,15 +541,15 @@ namespace {
 
 const std::vector<std::string>& tex_keys() {
     static const std::vector<std::string> v = {"size", "bleed", "vertexColors", "background", "document",
-                                               "ao",   "maps",  "wear",         "decals"};
+                                               "ao",   "maps",  "wear",         "decals",     "layerMasks"};
     return v;
 }
 const std::vector<std::string>& map_names() {
-    static const std::vector<std::string> v = {"ao", "curvature", "thickness"};
+    static const std::vector<std::string> v = {"ao", "curvature", "thickness", "position", "normal"};
     return v;
 }
 const std::vector<std::string>& wear_masks() {
-    static const std::vector<std::string> v = {"edges", "cavity", "ao", "thickness"};
+    static const std::vector<std::string> v = {"edges", "cavity", "ao", "thickness", "position", "up", "drips"};
     return v;
 }
 const std::vector<std::string>& map_keys() {
@@ -557,10 +557,134 @@ const std::vector<std::string>& map_keys() {
                                                "edgeAngle", "edgeWidth", "write"};
     return v;
 }
-const std::vector<std::string>& wear_keys() {
-    static const std::vector<std::string> v = {"name",  "mask",       "color", "amount", "width", "threshold",
-                                               "noise", "noiseScale", "seed",  "upBias", "parts"};
+// The fields a wear entry and a layer mask share, then what each adds.
+std::vector<std::string> mask_keys(std::initializer_list<const char*> more) {
+    std::vector<std::string> v = {"name", "preset", "mask",  "amount", "width", "threshold", "noise", "noiseScale",
+                                  "seed", "upBias", "parts", "axis",   "range", "direction", "count", "length"};
+    v.insert(v.end(), more.begin(), more.end());
     return v;
+}
+const std::vector<std::string>& wear_keys() {
+    static const std::vector<std::string> v = mask_keys({"color", "roughness", "metal", "height"});
+    return v;
+}
+const std::vector<std::string>& layer_mask_keys() {
+    static const std::vector<std::string> v = mask_keys({"layer", "invert"});
+    return v;
+}
+
+// What a preset sets; the entry's own fields are read over it.
+void apply_preset(const std::string& preset, ModelWearSpec& s) {
+    const auto colour = [](const char* hex) { return model_parse_color(Json(hex)); };
+    s.preset = preset;
+    if (preset == "edge_wear") {
+        s.mask = "edges";
+        s.color = colour("#d8d0c0");
+        s.amount = 0.85f, s.threshold = 0.15f, s.noise = 0.6f, s.noiseScale = 0.08f;
+        s.roughness = 0.4f, s.height = 0.45f;
+    } else if (preset == "dust") {
+        s.mask = "up";
+        s.color = colour("#b8a888");
+        s.amount = 0.75f, s.threshold = 0.35f, s.noise = 0.5f, s.noiseScale = 0.25f;
+        s.roughness = 0.95f, s.metal = 0.0f, s.height = 0.55f;
+    } else if (preset == "cavity_dirt") {
+        s.mask = "cavity";
+        s.color = colour("#2a2018");
+        s.amount = 0.85f, s.threshold = 0.1f, s.noise = 0.4f, s.noiseScale = 0.15f;
+        s.roughness = 0.9f, s.metal = 0.0f;
+    } else {  // drips
+        s.mask = "drips";
+        s.color = colour("#3a2a1a");
+        s.amount = 0.85f, s.threshold = 0.05f, s.noise = 0.25f, s.noiseScale = 0.1f;
+        s.roughness = 0.3f, s.metal = 0.0f, s.height = 0.55f;
+    }
+}
+
+// Reads the fields of a mask (after any preset) from the entry `w`.
+void read_mask(Reader& r, const Json& w, const std::string& at, ModelMaskSpec& s) {
+    r.text(w, "name", at, s.name, "A label for the report.");
+    if (auto m = w.find("mask"); m != w.end()) {
+        if (!m->is_string() ||
+            std::find(wear_masks().begin(), wear_masks().end(), m->get<std::string>()) == wear_masks().end())
+            r.err(at + "/mask", "mask must be one of " + quoted(wear_masks()) + ", got " + describe_json_value(*m),
+                  (m->is_string() ? did_you_mean(m->get<std::string>(), wear_masks()) + " " : std::string()) +
+                      "edges: along convex edges; cavity: in concave corners and occluded places; ao: wherever "
+                      "occlusion is; thickness: where the shell is thin; position: a gradient along an axis; up: the "
+                      "surfaces that face a direction; drips: streaks that run down.");
+        else
+            s.mask = m->get<std::string>();
+    }
+    r.number(w, "amount", at, 0, 1, s.amount, "Opacity at the strongest, 0 to 1.");
+    float width = 0;
+    if (r.number(w, "width", at, 0.0001, 10000, width,
+                 "Metres of the band along an edge or in a corner (default maps.edgeWidth), or of a drip."))
+        s.width = width;
+    r.number(w, "threshold", at, 0, 0.99, s.threshold,
+             "The mask below this value is nothing; raise it to keep only the strongest places. Default 0.1.");
+    r.number(w, "noise", at, 0, 1, s.noise,
+             "How much noise breaks the mask up: 0 a clean band, 1 mostly broken. Default 0.4.");
+    r.number(w, "noiseScale", at, 0.001, 1000, s.noiseScale, "Metres per noise feature. Default 0.15.");
+    r.integer(w, "seed", at, 0, 2147483647, s.seed, "Changes the noise pattern and where the drips start.");
+    r.number(w, "upBias", at, -1, 1, s.upBias,
+             "More on surfaces that face up (positive: dust, snow, moss) or down (negative).");
+    if (auto p = r.strings(w, "parts", at, "Only these parts; leave it out for all.")) s.parts = *p;
+
+    // the fields of one kind of mask only: on another they would silently do nothing
+    const auto only = [&](const char* key, const char* mask) {
+        if (!w.contains(key) || s.mask == mask) return true;
+        r.err(at + "/" + key,
+              std::string(key) + " is for the mask \"" + mask + "\", and this one is \"" + s.mask + "\"",
+              std::string("Remove it, or set \"mask\": \"") + mask + "\".");
+        return false;
+    };
+    if (only("axis", "position"))
+        if (auto a = w.find("axis"); a != w.end()) {
+            const std::string axis = a->is_string() ? a->get<std::string>() : std::string();
+            if (axis != "x" && axis != "y" && axis != "z")
+                r.err(at + "/axis", "axis must be \"x\", \"y\" or \"z\", got " + describe_json_value(*a),
+                      "The model axis the gradient runs along; y is up.");
+            else
+                s.axis = axis[0];
+        }
+    if (only("range", "position"))
+        if (auto g = w.find("range"); g != w.end()) {
+            if (!g->is_array() || g->size() != 2 || !(*g)[0].is_number() || !(*g)[1].is_number() ||
+                (*g)[0].get<double>() == (*g)[1].get<double>() || std::fabs((*g)[0].get<double>()) > 1e6 ||
+                std::fabs((*g)[1].get<double>()) > 1e6)
+                r.err(at + "/range",
+                      "range must be [from, to], two different numbers of metres along the axis, got " +
+                          describe_json_value(*g),
+                      "The mask is 0 at `from` and 1 at `to`: [1, 0] is strongest at the bottom.");
+            else
+                s.range = std::pair<float, float>{float((*g)[0].get<double>()), float((*g)[1].get<double>())};
+        }
+    if (only("direction", "up"))
+        if (auto v = r.vec3(w, "direction", at, "[x, y, z] in model space; [0, 1, 0] (default) is up.")) {
+            if (!(length(*v) > 1e-6f && length(*v) < 1e6f))
+                r.err(at + "/direction", "direction has no length (or an enormous one)", "For example [0, 1, 0].");
+            else
+                s.direction = *v;
+        }
+    if (only("count", "drips")) r.integer(w, "count", at, 1, kModelMaxDrips, s.count, "How many drips. Default 24.");
+    if (only("length", "drips")) {
+        float len = 0;
+        if (r.number(w, "length", at, 0.001, 10000, len,
+                     "Metres of the longest drip (default 35% of the model's height)."))
+            s.length = len;
+    }
+}
+
+// The `preset` of an entry, "" when there is none or it is wrong.
+std::string read_preset(Reader& r, const Json& w, const std::string& at) {
+    const auto it = w.find("preset");
+    if (it == w.end()) return {};
+    const std::vector<std::string>& all = model_wear_presets();
+    const std::string name = it->is_string() ? it->get<std::string>() : std::string();
+    if (std::find(all.begin(), all.end(), name) != all.end()) return name;
+    r.err(at + "/preset", "preset must be one of " + quoted(all) + ", got " + describe_json_value(*it),
+          (name.empty() ? std::string() : did_you_mean(name, all) + " ") +
+              "A preset fills in the mask and what it paints; the entry's own fields win over it.");
+    return {};
 }
 const std::vector<std::string>& decal_keys() {
     static const std::vector<std::string> v = {"name", "image", "parts",    "faces",   "position", "normal",
@@ -575,6 +699,11 @@ bool is_image_path(const std::string& p) {
 }
 
 }  // namespace
+
+const std::vector<std::string>& model_wear_presets() {
+    static const std::vector<std::string> v = {"edge_wear", "dust", "cavity_dirt", "drips"};
+    return v;
+}
 
 std::optional<ModelTexturing> parse_model_texturing(const Json& json, std::vector<ModelIssue>& issues) {
     Reader r{issues};
@@ -694,42 +823,68 @@ std::optional<ModelTexturing> parse_model_texturing(const Json& json, std::vecto
                 }
                 r.unknown_keys(w, at, wear_keys(), "a wear entry");
                 ModelWearSpec s;
+                if (const std::string preset = read_preset(r, w, at); !preset.empty()) apply_preset(preset, s);
                 s.name = "wear" + std::to_string(i + 1);
-                r.text(w, "name", at, s.name, "A label for the report.");
-                if (auto m = w.find("mask"); m != w.end()) {
-                    if (!m->is_string() || std::find(wear_masks().begin(), wear_masks().end(), m->get<std::string>()) ==
-                                               wear_masks().end())
-                        r.err(
-                            at + "/mask",
-                            "mask must be one of " + quoted(wear_masks()) + ", got " + describe_json_value(*m),
-                            (m->is_string() ? did_you_mean(m->get<std::string>(), wear_masks()) + " " : std::string()) +
-                                "edges: paint along convex edges; cavity: in concave corners and occluded places; ao: "
-                                "wherever occlusion is; thickness: where the shell is thin.");
-                    else
-                        s.mask = m->get<std::string>();
-                }
-                s.color = r.color(w, "color", at);
-                r.number(w, "amount", at, 0, 1, s.amount, "Opacity at the strongest, 0 to 1. Default 0.8.");
-                float width = 0;
-                if (r.number(w, "width", at, 0.0001, 10000, width,
-                             "Metres of the band along an edge or in a corner (default maps.edgeWidth)."))
-                    s.width = width;
-                r.number(
-                    w, "threshold", at, 0, 0.99, s.threshold,
-                    "The mask below this value is nothing; raise it to keep only the strongest places. Default 0.1.");
-                r.number(w, "noise", at, 0, 1, s.noise,
-                         "How much noise breaks the wear up: 0 a clean band, 1 mostly broken. Default 0.4.");
-                r.number(w, "noiseScale", at, 0.001, 1000, s.noiseScale, "Metres per noise feature. Default 0.15.");
-                r.integer(w, "seed", at, 0, 2147483647, s.seed, "Changes the noise pattern.");
-                r.number(w, "upBias", at, -1, 1, s.upBias,
-                         "More wear on surfaces that face up (positive: dust, snow, moss) or down (negative).");
-                if (auto p = r.strings(w, "parts", at, "Only these parts get this wear; leave it out for all."))
-                    s.parts = *p;
+                read_mask(r, w, at, s);
+                if (w.contains("color")) s.color = r.color(w, "color", at);
+                const auto channel = [&](const char* key, std::optional<float>& out) {
+                    float v = 0;
+                    if (r.number(w, key, at, 0, 1, v,
+                                 "0 to 1, what model.paint paints on that channel; height 0.5 is flat."))
+                        out = v;
+                };
+                channel("roughness", s.roughness);
+                channel("metal", s.metal);
+                channel("height", s.height);
                 for (const ModelWearSpec& o : t.wear)
                     if (o.name == s.name)
                         r.err(at + "/name", "two wear entries are named \"" + s.name + "\"",
                               "Give each a different name.");
                 t.wear.push_back(std::move(s));
+            }
+    }
+    if (auto it = json.find("layerMasks"); it != json.end()) {
+        if (!it->is_array() || it->size() > kModelMaxLayerMasks)
+            r.err(at0 + "/layerMasks",
+                  std::format("layerMasks must be a list of at most {} masks, got {}", kModelMaxLayerMasks,
+                              it->is_array() ? std::to_string(it->size()) + " entries" : describe_json_value(*it)),
+                  "Example: [{\"layer\": \"paint\", \"mask\": \"up\", \"threshold\": 0.5}].");
+        else
+            for (std::size_t i = 0; i < it->size(); ++i) {
+                const Json& w = (*it)[i];
+                const std::string at = at0 + "/layerMasks/" + std::to_string(i);
+                if (!w.is_object()) {
+                    r.err(at,
+                          "a layer mask must be an object like {\"layer\": \"paint\", \"mask\": \"edges\"}, got " +
+                              describe_json_value(w),
+                          "Fields: " + quoted(layer_mask_keys()) + ".");
+                    continue;
+                }
+                r.unknown_keys(w, at, layer_mask_keys(), "a layer mask");
+                ModelLayerMaskSpec s;
+                if (const std::string preset = read_preset(r, w, at); !preset.empty()) {
+                    ModelWearSpec from;
+                    apply_preset(preset, from);
+                    static_cast<ModelMaskSpec&>(s) = from;
+                }
+                s.name = "mask" + std::to_string(i + 1);
+                s.amount = 1;
+                read_mask(r, w, at, s);
+                if (!w.contains("layer"))
+                    r.err(at + "/layer", "a layer mask needs `layer`, the name of the painted layer it hides and shows",
+                          "For example \"paint\", the layer the first bake makes (model.paint.info lists them).");
+                else if (r.text(w, "layer", at, s.layer, "The name of a painted layer.") &&
+                         (s.layer.size() > 64 || starts_with(s.layer, "model:")))
+                    r.err(at + "/layer",
+                          "a painted layer's name has 1 to 64 bytes and does not start with \"model:\" (those are the "
+                          "bake's)",
+                          "model.paint.info lists the layers.");
+                r.boolean(w, "invert", at, s.invert, "true hides the layer where the mask is instead.");
+                for (const ModelLayerMaskSpec& o : t.layerMasks)
+                    if (o.name == s.name)
+                        r.err(at + "/name", "two layer masks are named \"" + s.name + "\"",
+                              "Give each a different name.");
+                t.layerMasks.push_back(std::move(s));
             }
     }
     if (auto it = json.find("decals"); it != json.end()) {
@@ -851,23 +1006,50 @@ Json model_texturing_json(const ModelTexturing& t) {
                               {"edgeWidth", jf(t.maps.edgeWidth)}});
     if (!t.maps.write.empty()) maps["write"] = t.maps.write;
     j["maps"] = maps;
+    const auto mask_json = [](const ModelMaskSpec& w) {
+        Json o = Json::object({{"name", w.name},
+                               {"mask", w.mask},
+                               {"amount", jf(w.amount)},
+                               {"threshold", jf(w.threshold)},
+                               {"noise", jf(w.noise)},
+                               {"noiseScale", jf(w.noiseScale)},
+                               {"seed", w.seed},
+                               {"upBias", jf(w.upBias)}});
+        if (w.width) o["width"] = jf(*w.width);
+        if (!w.parts.empty()) o["parts"] = w.parts;
+        if (w.mask == "position") {
+            o["axis"] = std::string(1, w.axis);
+            if (w.range) o["range"] = Json::array({jf(w.range->first), jf(w.range->second)});
+        }
+        if (w.mask == "up") o["direction"] = vec_json(w.direction);
+        if (w.mask == "drips") {
+            o["count"] = w.count;
+            if (w.length) o["length"] = jf(*w.length);
+        }
+        return o;
+    };
     if (!t.wear.empty()) {
         Json arr = Json::array();
         for (const ModelWearSpec& w : t.wear) {
-            Json o = Json::object({{"name", w.name},
-                                   {"mask", w.mask},
-                                   {"amount", jf(w.amount)},
-                                   {"threshold", jf(w.threshold)},
-                                   {"noise", jf(w.noise)},
-                                   {"noiseScale", jf(w.noiseScale)},
-                                   {"seed", w.seed},
-                                   {"upBias", jf(w.upBias)}});
+            Json o = mask_json(w);
+            if (!w.preset.empty()) o["preset"] = w.preset;
             if (w.color) o["color"] = hex_color(*w.color);
-            if (w.width) o["width"] = jf(*w.width);
-            if (!w.parts.empty()) o["parts"] = w.parts;
+            if (w.roughness) o["roughness"] = jf(*w.roughness);
+            if (w.metal) o["metal"] = jf(*w.metal);
+            if (w.height) o["height"] = jf(*w.height);
             arr.push_back(o);
         }
         j["wear"] = arr;
+    }
+    if (!t.layerMasks.empty()) {
+        Json arr = Json::array();
+        for (const ModelLayerMaskSpec& w : t.layerMasks) {
+            Json o = mask_json(w);
+            o["layer"] = w.layer;
+            if (w.invert) o["invert"] = true;
+            arr.push_back(o);
+        }
+        j["layerMasks"] = arr;
     }
     if (!t.decals.empty()) {
         Json arr = Json::array();
@@ -904,35 +1086,75 @@ Json model_texturing_schema() {
         base["description"] = doc;
         return base;
     };
+    Json presets = Json::array();
+    for (const std::string& name : model_wear_presets()) presets.push_back(name);
+    Json masks = Json::array();
+    for (const std::string& name : wear_masks()) masks.push_back(name);
+    const Json maskProps = Json::object(
+        {{"name", num("string", "A label for the report.")},
+         {"preset",
+          Json::object(
+              {{"type", "string"},
+               {"enum", presets},
+               {"description",
+                "Fills in the mask and what it paints (the entry's own fields win). edge_wear: chipped convex "
+                "edges; dust: on what faces up; cavity_dirt: grime in corners; drips: streaks running down."}})},
+         {"mask",
+          Json::object(
+              {{"type", "string"},
+               {"enum", masks},
+               {"default", "edges"},
+               {"description",
+                "Where it goes. edges: along convex edges; cavity: concave corners and occluded places; ao: wherever "
+                "occlusion is; thickness: where the shell is thin; position: a gradient along an axis; up: surfaces "
+                "facing `direction`; drips: seeds on steep surfaces that walk down the mesh."}})},
+         {"amount", bounded("number", 0, 1, "Opacity at the strongest. Default 0.8 (wear), 1 (layer masks).")},
+         {"width", bounded("number", 0.0001, 10000,
+                           "Metres of the band (edges, cavity; default maps.edgeWidth) or of a drip (default 2% of "
+                           "the model's diagonal, at most 10%).")},
+         {"threshold", bounded("number", 0, 0.99, "The mask below this value is nothing. Default 0.1.")},
+         {"noise", bounded("number", 0, 1, "How much noise breaks the mask up. Default 0.4.")},
+         {"noiseScale", bounded("number", 0.001, 1000, "Metres per noise feature. Default 0.15.")},
+         {"seed", bounded("integer", 0, 2147483647, "Changes the noise pattern and where drips start.")},
+         {"upBias", bounded("number", -1, 1,
+                            "Positive: more on surfaces that face up. Negative: more on surfaces that face down.")},
+         {"parts", withDoc(strs, "Only these parts; leave it out for all.")},
+         {"axis", Json::object({{"type", "string"},
+                                {"enum", Json::array({"x", "y", "z"})},
+                                {"default", "y"},
+                                {"description", "position: the model axis of the gradient."}})},
+         {"range", num("array", "position: [from, to] in metres along the axis, where the mask is 0 and 1. Default the "
+                                "model's bounds, low to high.")},
+         {"direction", num("array", "up: [x, y, z], the way the surfaces face. Default [0, 1, 0].")},
+         {"count", bounded("integer", 1, kModelMaxDrips, "drips: how many. Default 24.")},
+         {"length",
+          bounded("number", 0.001, 10000, "drips: metres of the longest. Default 35% of the model's height.")}});
+    Json wearProps = maskProps;
+    wearProps["color"] = withDoc(
+        colorProp,
+        "The colour painted. Default: light for edges, thickness and up, dark for the others. Alpha 0 (\"#00000000\") "
+        "paints no colour, only the channels below.");
+    wearProps["roughness"] =
+        bounded("number", 0, 1, "Also paint this roughness where the mask is (the model's roughness map).");
+    wearProps["metal"] = bounded("number", 0, 1, "Also paint this metalness where the mask is.");
+    wearProps["height"] =
+        bounded("number", 0, 1, "Also paint this height where the mask is (the normal map): 0.5 flat, less is a dent.");
+    Json layerProps = maskProps;
+    layerProps["layer"] = num("string", "The painted layer (of model.paint, e.g. \"paint\") the mask hides and shows.");
+    layerProps["invert"] = num("boolean", "true: the layer shows where the mask is not.");
     Json wear = Json::object(
         {{"type", "object"},
          {"additionalProperties", false},
-         {"description", "One kind of wear painted over the base colour from a baked map: worn edges, dirt in "
-                         "cavities, dust on top. All entries are composited into one transparent layer."},
-         {"properties",
-          Json::object(
-              {{"name", num("string", "A label for the report.")},
-               {"mask",
-                Json::object(
-                    {{"type", "string"},
-                     {"enum", Json::array({"edges", "cavity", "ao", "thickness"})},
-                     {"default", "edges"},
-                     {"description",
-                      "Where the wear goes. edges: along convex edges (paint chipped); cavity: concave corners and "
-                      "occluded places (dirt); ao: wherever occlusion is; thickness: where the shell is thin."}})},
-               {"color",
-                withDoc(colorProp, "The wear colour. Default: light for edges and thickness, dark for cavity and ao.")},
-               {"amount", bounded("number", 0, 1, "Opacity at the strongest. Default 0.8.")},
-               {"width",
-                bounded("number", 0.0001, 10000, "edges, cavity: metres of the band. Default maps.edgeWidth.")},
-               {"threshold", bounded("number", 0, 0.99, "The mask below this value is nothing. Default 0.1.")},
-               {"noise", bounded("number", 0, 1, "How much noise breaks the wear up. Default 0.4.")},
-               {"noiseScale", bounded("number", 0.001, 1000, "Metres per noise feature. Default 0.15.")},
-               {"seed", bounded("integer", 0, 2147483647, "Changes the noise pattern.")},
-               {"upBias",
-                bounded("number", -1, 1,
-                        "Positive: more on surfaces that face up. Negative: more on surfaces that face down.")},
-               {"parts", withDoc(strs, "Only these parts get this wear; leave it out for all.")}})}});
+         {"description", "One generator: what a mask of the model (worn edges, dirt in cavities, dust on top, drips) "
+                         "paints over the base colour and, if set, on roughness, metal and height."},
+         {"properties", wearProps}});
+    Json layerMask = Json::object(
+        {{"type", "object"},
+         {"additionalProperties", false},
+         {"required", Json::array({"layer"})},
+         {"description", "A mask of the model over a painted layer, measured again at every bake; the paint under it "
+                         "is not touched."},
+         {"properties", layerProps}});
     Json decal = Json::object(
         {{"type", "object"},
          {"additionalProperties", false},
@@ -970,7 +1192,7 @@ Json model_texturing_schema() {
     Json maps = Json::object(
         {{"type", "object"},
          {"additionalProperties", false},
-         {"description", "How the occlusion, curvature and thickness maps are measured."},
+         {"description", "How the maps are measured, and which are written."},
          {"properties",
           Json::object(
               {{"samples", bounded("integer", 4, kModelTextureMaxSamples,
@@ -985,11 +1207,14 @@ Json model_texturing_schema() {
                {"edgeWidth", bounded("number", 0, 10000,
                                      "Metres wide the band along a sharp edge is. Default (0): 3% of the diagonal.")},
                {"write",
-                Json::object({{"type", "array"},
-                              {"items", Json::object({{"type", "string"},
-                                                      {"enum", Json::array({"ao", "curvature", "thickness"})}})},
-                              {"description",
-                               "Maps also written as grey pictures next to the model (<name>.ao.png ...)."}})}})}});
+                Json::object(
+                    {{"type", "array"},
+                     {"items",
+                      Json::object({{"type", "string"},
+                                    {"enum", Json::array({"ao", "curvature", "thickness", "position", "normal"})}})},
+                     {"description",
+                      "Maps also written as pictures next to the model (<name>.ao.png ...): ao, curvature and "
+                      "thickness in grey; position (in the bounds) and normal (n * 0.5 + 0.5) in colour."}})}})}});
     return Json::object(
         {{"type", "object"},
          {"additionalProperties", false},
@@ -1037,9 +1262,14 @@ Json model_texturing_schema() {
                                       {"parts",
                                        withDoc(strs, "Only these parts are darkened; default all.")}})}})})}})},
                {"maps", maps},
-               {"wear",
-                Json::object(
-                    {{"type", "array"}, {"items", wear}, {"description", "Wear painted from the baked maps."}})},
+               {"wear", Json::object({{"type", "array"},
+                                      {"items", wear},
+                                      {"description", "Generators: wear, dirt, dust and drips painted from masks."}})},
+               {"layerMasks",
+                Json::object({{"type", "array"},
+                              {"maxItems", kModelMaxLayerMasks},
+                              {"items", layerMask},
+                              {"description", "Masks over the painted layers, recomputed at every bake."}})},
                {"decals",
                 Json::object({{"type", "array"}, {"items", decal}, {"description", "Projected pictures."}})}})}});
 }

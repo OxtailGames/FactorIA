@@ -261,24 +261,29 @@ std::vector<float> compute_thickness(const Geo& g, const Bvh& bvh, const Texels&
 
 // ---- edges and curvature -----------------------------------------------------------------------------------------------------
 
-void EdgeIndex::build(const Geo& g, float edgeAngleDeg, float maxWidth) {
-    segs_.clear();
-    vertexH_.assign(g.pos.size(), 0.0f);
-    // weld by position
+std::vector<std::uint32_t> weld_vertices(const Geo& g, std::vector<Vec3>& places) {
     const float q = std::max(g.diag * 1e-5f, 1e-7f);
     std::map<std::array<std::int64_t, 3>, std::uint32_t> ids;
     std::vector<std::uint32_t> weld(g.pos.size());
-    std::vector<Vec3> wpos;
+    places.clear();
     for (std::size_t v = 0; v < g.pos.size(); ++v) {
         const std::array<std::int64_t, 3> key = {std::llround(g.pos[v].x / q), std::llround(g.pos[v].y / q),
                                                  std::llround(g.pos[v].z / q)};
         auto it = ids.find(key);
         if (it == ids.end()) {
-            it = ids.emplace(key, std::uint32_t(wpos.size())).first;
-            wpos.push_back(g.pos[v]);
+            it = ids.emplace(key, std::uint32_t(places.size())).first;
+            places.push_back(g.pos[v]);
         }
         weld[v] = it->second;
     }
+    return weld;
+}
+
+void EdgeIndex::build(const Geo& g, float edgeAngleDeg, float maxWidth) {
+    segs_.clear();
+    vertexH_.assign(g.pos.size(), 0.0f);
+    std::vector<Vec3> wpos;
+    const std::vector<std::uint32_t> weld = weld_vertices(g, wpos);
     struct E {
         std::uint32_t a, b, tri;
         int opposite;  // corner index (0..2) of the vertex that is not on the edge

@@ -562,34 +562,15 @@ ChannelDoc new_channel(const std::string& projectDir, const Model& m, PaintChann
     c.channel = channel;
     c.rel = model_paint_detail::channel_document(m.doc, m.output, channel);
     c.created = true;
-    if (bytes_of(projectDir, c.rel))
-        fail("invalid_argument",
-             "Painting the " + std::string(paint_channel_name(channel)) + " channel would write '" + c.rel +
-                 "', which already exists and was not made by model.paint.",
-             "Move or rename that file, or leave `" + std::string(paint_channel_name(channel)) + "` out of `paint`.");
-    // the picture the document bakes to must not be a file somebody else made
-    const std::string png = image_document_output(ImageDocument{}, c.rel);
-    if (bytes_of(projectDir, png)) {
+    {
         ProjectRootGuard root(projectDir);
-        const Json recipe = recipe_of(assets::entry(png));
-        const Json args = recipe.is_object() ? recipe.value("args", Json()) : Json();
-        if (text_of(recipe, "command") != "image.bake" || text_of(args, "path") != c.rel)
-            fail("invalid_argument",
-                 "Painting the " + std::string(paint_channel_name(channel)) + " channel would write '" + png +
-                     "', which already exists and was not made by it.",
-                 "Move or rename that file.");
+        const std::string name = paint_channel_name(channel);
+        c.json = model_paint_detail::new_channel_document(projectDir, c.rel, channel, m.output, size,
+                                                          "Painting the " + name + " channel would write",
+                                                          ", or leave `" + name + "` out of `paint`");
     }
-    c.json = Json::object(
-        {{"format", kImageDocFormat},
-         {"paintChannel", paint_channel_name(channel)},
-         {"width", size},
-         {"height", size},
-         {"description", "What was painted on the " + std::string(paint_channel_name(channel)) + " of the model " +
-                             m.output + " (model.paint.*). Transparent: the material's own value."},
-         {"layers", Json::array()}});
     return c;
 }
-
 // Gives a channel's document the layers of the texture's, by name and in its order.
 void sync_layers(const std::string& projectDir, Journal& journal, const Model& m, const Json& base, ChannelDoc& c,
                  int size) {

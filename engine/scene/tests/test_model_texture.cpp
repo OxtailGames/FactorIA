@@ -650,6 +650,184 @@ TEST_CASE("texturing: wear marks the edges and the cavities and is the same on e
     CHECK(hash_image(n1->wear) != hash_image(a.layers.wear));
 }
 
+namespace {
+
+// A 1 x 2 x 1 box standing on the floor with one `texturing` wear entry, and the position map to read places from.
+Baked tower(const std::string& wear) {
+    const std::string text =
+        R"({"format":"factoria.model/1","uv":{"method":"unwrap","textureSize":256,"texelsPerUnit":60},
+      "texturing":{"maps":{"write":["position","normal"]},"wear":[)" +
+        wear + R"(]},"nodes":[{"op":"box","size":[1,2,1],"position":[0,1,0]}]})";
+    return bake(text.c_str());
+}
+
+// The lowest and highest point, in each axis (0 to 1 over the model's bounds), that the wear picture paints.
+std::pair<Vec3, Vec3> painted_box(const ModelTextureLayers& L) {
+    Vec3 lo{2, 2, 2}, hi{-1, -1, -1};
+    for (long i = 0; i < long(L.size) * L.size; ++i) {
+        if (px(L.wear, i, 3) < 128) continue;
+        const Vec3 p{px(L.position, i, 0) / 255.0f, px(L.position, i, 1) / 255.0f, px(L.position, i, 2) / 255.0f};
+        lo = min(lo, p);
+        hi = max(hi, p);
+    }
+    return {lo, hi};
+}
+
+}  // namespace
+
+TEST_CASE("texturing: position and up masks follow the model and drive the channels of a wear entry") {
+    const Baked up =
+        tower(R"({"mask":"position","color":"#ff0000","amount":1,"noise":0,"threshold":0,"roughness":0.2})");
+    const Baked down = tower(R"({"mask":"position","range":[2,0],"color":"#ff0000","amount":1,"noise":0,
+                                 "threshold":0})");
+    const int size = up.layers.size;
+    const long top = locate(up.build.data, "*", Vec3{0, 2, 0}, size),
+               bottom = locate(up.build.data, "*", Vec3{0, 0, 0}, size),
+               middle = locate(up.build.data, "*", Vec3{0.5f, 1, 0}, size);
+    REQUIRE(top >= 0);
+    REQUIRE(bottom >= 0);
+    REQUIRE(middle >= 0);
+    CHECK(px(up.layers.wear, top, 3) > 250);
+    CHECK(px(up.layers.wear, bottom, 3) == 0);
+    CHECK(px(up.layers.wear, middle, 3) > 100);
+    CHECK(px(up.layers.wear, middle, 3) < 155);
+    CHECK(px(down.layers.wear, top, 3) == 0);
+    CHECK(px(down.layers.wear, bottom, 3) > 250);
+    // the channel picture has the value as grey, where the mask is
+    REQUIRE_FALSE(up.layers.wearRoughness.empty());
+    CHECK(px(up.layers.wearRoughness, top, 0) == 51);
+    CHECK(px(up.layers.wearRoughness, top, 3) > 250);
+    CHECK(px(up.layers.wearRoughness, bottom, 3) == 0);
+    CHECK(up.layers.wearMetal.empty());
+    CHECK(up.layers.wearHeight.empty());
+    CHECK(down.layers.wearRoughness.empty());
+    // the position and normal maps
+    CHECK(px(up.layers.position, top, 1) == 255);
+    CHECK(px(up.layers.position, bottom, 1) == 0);
+    CHECK(px(up.layers.normal, top, 1) == 255);
+    CHECK(px(up.layers.normal, middle, 0) == 255);
+    CHECK(px(up.layers.normal, middle, 1) == 128);
+
+    const Baked dust = tower(R"({"preset":"dust","noise":0})");
+    CHECK(px(dust.layers.wear, top, 3) > 150);  // only on top
+    CHECK(px(dust.layers.wear, middle, 3) == 0);
+    CHECK(px(dust.layers.wear, bottom, 3) == 0);
+    CHECK(px(dust.layers.wearRoughness, top, 3) > 150);
+    CHECK(px(dust.layers.wearRoughness, middle, 3) == 0);
+    CHECK(px(dust.layers.wearMetal, top, 0) == 0);
+    CHECK_FALSE(dust.layers.wearHeight.empty());
+
+    // a colour with alpha 0 paints no colour, only the channels; the entry's fields win over the preset's
+    const Baked dry = tower(R"({"preset":"dust","noise":0,"color":"#00000000","mask":"position","roughness":1})");
+    CHECK(px(dry.layers.wear, top, 3) == 0);
+    CHECK(px(dry.layers.wearRoughness, top, 0) == 255);
+    CHECK(px(dry.layers.wearRoughness, top, 3) > 150);
+}
+
+TEST_CASE("texturing: drips start on the steep sides and run down, the same on every run") {
+    const Baked shorter =
+        tower(R"({"mask":"drips","count":6,"length":0.2,"width":0.1,"noise":0,"threshold":0,"amount":1})");
+    const Baked longer =
+        tower(R"({"mask":"drips","count":6,"length":0.9,"width":0.1,"noise":0,"threshold":0,"amount":1})");
+    const Baked again =
+        tower(R"({"mask":"drips","count":6,"length":0.9,"width":0.1,"noise":0,"threshold":0,"amount":1})");
+    CHECK(hash_image(longer.layers.wear) == hash_image(again.layers.wear));
+    const int size = longer.layers.size;
+    const long top = locate(longer.build.data, "*", Vec3{0, 2, 0}, size);
+    REQUIRE(top >= 0);
+    CHECK(px(longer.layers.wear, top, 3) == 0);
+    // one drip at a time: with the same seed it starts at the same place, and what a longer one adds is below
+    int fell = 0;
+    for (int seed = 0; seed < 4; ++seed) {
+        const auto drip = [seed](const char* len) {
+            return tower(R"({"mask":"drips","count":1,"width":0.1,"noise":0,"threshold":0,"amount":1,"seed":)" +
+                         std::to_string(seed) + R"(,"length":)" + len + "}");
+        };
+        const Baked brief = drip("0.2"), lengthy = drip("0.9");
+        const auto [loShort, hiShort] = painted_box(brief.layers);
+        const auto [loLong, hiLong] = painted_box(lengthy.layers);
+        REQUIRE(loShort.y <= hiShort.y);
+        CHECK(std::fabs(hiLong.y - hiShort.y) < 0.03f);
+        CHECK(loLong.y <= loShort.y);
+        if (loShort.y < 0.15f) continue;  // it started too low to show it: the floor stops both
+        CHECK(loLong.y < loShort.y - 0.05f);
+        ++fell;
+    }
+    CHECK(fell >= 2);
+    CHECK(longer.layers.report.wear[0].coverage > shorter.layers.report.wear[0].coverage);
+    // one drip is a streak: taller than it is wide
+    const Baked one = tower(R"({"mask":"drips","count":1,"length":1,"width":0.08,"noise":0,"threshold":0,"amount":1})");
+    const auto [lo, hi] = painted_box(one.layers);
+    REQUIRE(lo.y <= hi.y);
+    const float height = (hi.y - lo.y) * 2, across = std::max(hi.x - lo.x, hi.z - lo.z);  // metres
+    CHECK(height > 0.15f);
+    CHECK(height > 1.5f * across);
+    // another seed, other drips
+    const Baked other = tower(R"({"mask":"drips","count":6,"length":0.9,"width":0.1,"noise":0,"threshold":0,"amount":1,
+                                  "seed":5})");
+    CHECK(hash_image(other.layers.wear) != hash_image(longer.layers.wear));
+}
+
+TEST_CASE("texturing: a layer mask is a picture of its own, black outside its parts") {
+    const Baked b = bake(R"({"format":"factoria.model/1","uv":{"method":"unwrap","textureSize":256,"texelsPerUnit":60},
+      "texturing":{"layerMasks":[{"layer":"rust","mask":"up","threshold":0,"noise":0,"invert":true,"parts":["lid"]}]},
+      "nodes":[{"op":"box","size":[1,1,1],"position":[0,0.5,0],"part":"body"},
+               {"op":"box","size":[1,0.2,1],"position":[0,1.5,0],"part":"lid"}]})");
+    REQUIRE(b.layers.layerMasks.size() == 1);
+    CHECK_FALSE(b.layers.hasWear);
+    const int size = b.layers.size;
+    const long lidTop = locate(b.build.data, "lid", Vec3{0, 1.6f, 0}, size),
+               lidSide = locate(b.build.data, "lid", Vec3{0.5f, 1.5f, 0}, size),
+               body = locate(b.build.data, "body", Vec3{0.5f, 0.5f, 0}, size);
+    REQUIRE(lidTop >= 0);
+    REQUIRE(lidSide >= 0);
+    REQUIRE(body >= 0);
+    CHECK(px(b.layers.layerMasks[0], lidTop, 0) == 0);
+    CHECK(px(b.layers.layerMasks[0], lidSide, 0) == 255);
+    CHECK(px(b.layers.layerMasks[0], body, 0) == 0);
+    CHECK(px(b.layers.layerMasks[0], body, 3) == 255);
+    REQUIRE(b.layers.report.masks.size() == 1);
+    CHECK(b.layers.report.masks[0].name == "mask1");
+    CHECK(b.layers.report.masks[0].coverage > 0);
+}
+
+TEST_CASE("texturing: presets, new masks and layer masks are read back, and their mistakes point at the field") {
+    const ModelDoc doc =
+        parse_ok(R"({"format":"factoria.model/1","uv":{"method":"unwrap"},"nodes":[{"op":"box","size":[1,1,1]}],
+      "texturing":{"wear":[{"preset":"drips","count":5,"length":0.3},{"mask":"position","axis":"x","range":[-1,1]},
+                           {"mask":"up","direction":[1,0,0],"height":0.25}],
+                   "layerMasks":[{"layer":"paint","preset":"edge_wear","invert":true}]}})");
+    const Json written = model_texturing_json(*doc.texturing);
+    CHECK(written["wear"][0]["mask"] == "drips");
+    CHECK(written["wear"][0]["count"] == 5);
+    CHECK(written["wear"][0]["preset"] == "drips");
+    CHECK_FALSE(written["wear"][1].contains("count"));
+    CHECK_FALSE(written["wear"][1].contains("roughness"));
+    CHECK(written["layerMasks"][0]["mask"] == "edges");
+    CHECK_FALSE(written["layerMasks"][0].contains("color"));
+    Json again = J(R"({"format":"factoria.model/1","uv":{"method":"unwrap"},"nodes":[{"op":"box","size":[1,1,1]}]})");
+    again["texturing"] = written;
+    std::vector<ModelIssue> issues;
+    auto reread = parse_model_doc(again, "test.model.json", &issues);
+    REQUIRE(reread.ok());
+    CHECK(model_texturing_json(*reread->texturing) == written);
+
+    const auto bad =
+        issues_of(R"({"format":"factoria.model/1","uv":{"method":"unwrap"},"nodes":[{"op":"box","size":[1,1,1]}],
+      "texturing":{"wear":[{"preset":"dusty"},{"mask":"edges","axis":"y"},{"mask":"position","range":[1,1]},
+                           {"mask":"drips","count":500},{"mask":"up","direction":[0,0,0]},{"roughness":2}],
+                   "layerMasks":[{"mask":"up"},{"layer":"model: base"},{"layer":"paint","color":"#fff"}]}})");
+    CHECK(has_issue(bad, "/texturing/wear/0/preset", "dust"));
+    CHECK(has_issue(bad, "/texturing/wear/1/axis", "position"));
+    CHECK(has_issue(bad, "/texturing/wear/2/range", "different"));
+    CHECK(has_issue(bad, "/texturing/wear/3/count", "128"));
+    CHECK(has_issue(bad, "/texturing/wear/4/direction", "no length"));
+    CHECK(has_issue(bad, "/texturing/wear/5/roughness", "0"));
+    CHECK(has_issue(bad, "/texturing/layerMasks/0/layer", "needs"));
+    CHECK(has_issue(bad, "/texturing/layerMasks/1/layer", "model:"));
+    CHECK(has_issue(bad, "/texturing/layerMasks/2/color", "color"));
+}
+
 TEST_CASE("texturing: a bake with a size out of range fails and says the range") {
     const ModelDoc doc = parse_ok(R"({"format":"factoria.model/1","nodes":[{"op":"box"}]})");
     const ModelBuild built = build_ok(doc);

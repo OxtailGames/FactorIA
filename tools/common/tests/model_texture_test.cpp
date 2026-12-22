@@ -466,6 +466,159 @@ TEST_CASE("model.palette: sets the vertexColors section, reports the colours and
     CHECK_FALSE(parse_json(read_all(p.file(house)), "doc").value().contains("vertexColors"));
 }
 
+TEST_CASE("model.texture: a generator paints roughness, metal and height in the channel documents, and takes them "
+          "back") {
+    Textured t({{"size", 256}, {"wear", Json::array({{{"preset", "dust"}, {"metal", 0.5}}})}});
+    const Json image = [&] {
+        return parse_json(read_all(t.p.file("assets/models/crate.texture.image.json")), "d").value();
+    }();
+    CHECK(image["layers"][1]["name"] == "model: wear");
+    for (const char* channel : {"roughness", "metal", "height"}) {
+        const std::string rel = std::string("assets/models/crate.") + channel + ".image.json";
+        REQUIRE_MESSAGE(t.p.exists(rel), rel);
+        const Json doc = parse_json(read_all(t.p.file(rel)), rel).value();
+        CHECK(doc["paintChannel"] == channel);
+        REQUIRE(doc["layers"].size() == 1);
+        CHECK(doc["layers"][0]["name"] == "model: wear");
+        CHECK(doc["layers"][0]["source"] == std::string("assets/models/crate.wear_") + channel + ".png");
+    }
+    CHECK_FALSE(t.p.exists("assets/models/crate.emission.image.json"));
+    const std::string glbFile = "assets/models/crate.glb";
+    std::string glb = read_all(t.p.file(glbFile));
+    CHECK(glb.find("\"metallicRoughnessTexture\"") != std::string::npos);
+    CHECK(glb.find("\"normalTexture\"") != std::string::npos);
+    CHECK(t.state() == ModelBakeState::Fresh);
+    const std::string rough = read_all(t.p.file("assets/models/crate.wear_roughness.png"));
+
+    // the mesh changes: the generators are measured again, and with nothing painted by hand nothing is warned about
+    Json doc = t.doc();
+    doc["nodes"][0]["size"] = Json::array({1.6, 0.5, 1});
+    write_all(t.p.file(kCrate), doc.dump());
+    CHECK(t.state() == ModelBakeState::Stale);
+    const Json again = t.p.ok("model.bake", {{"path", kCrate}});
+    CHECK(again.dump().find("you painted") == std::string::npos);
+    CHECK(again.dump().find("no longer line up") == std::string::npos);
+    CHECK(read_all(t.p.file("assets/models/crate.wear_roughness.png")) != rough);
+    CHECK(t.state() == ModelBakeState::Fresh);
+
+    // paint by hand goes over the generator, in the same document
+    t.p.ok("model.paint.layer",
+           {{"path", kCrate}, {"op", "fill"}, {"layer", "paint"}, {"paint", {{"roughness", 0.1}}}});
+    const Json both = parse_json(read_all(t.p.file("assets/models/crate.roughness.image.json")), "r").value();
+    REQUIRE(both["layers"].size() == 2);
+    CHECK(both["layers"][0]["name"] == "model: wear");
+    CHECK(both["layers"][1]["name"] == "paint");
+
+    // the entry goes: its layers go with it, what was painted stays
+    t.p.ok("model.texture",
+           {{"path", kCrate}, {"set", {{"wear", Json::array({{{"mask", "edges"}}})}}}, {"picture", false}});
+    const Json left = parse_json(read_all(t.p.file("assets/models/crate.roughness.image.json")), "r").value();
+    REQUIRE(left["layers"].size() == 1);
+    CHECK(left["layers"][0]["name"] == "paint");
+    const Json metal = parse_json(read_all(t.p.file("assets/models/crate.metal.image.json")), "m").value();
+    CHECK(metal["layers"].empty());
+    CHECK_FALSE(t.p.exists("assets/models/crate.wear_metal.png"));
+    glb = read_all(t.p.file(glbFile));
+    CHECK(glb.find("\"metallicRoughnessTexture\"") != std::string::npos);  // the hand paint
+    CHECK(glb.find("\"normalTexture\"") == std::string::npos);
+    CHECK(t.state() == ModelBakeState::Fresh);
+}
+
+TEST_CASE("model.texture: a layer mask hides and shows a painted layer without touching its pixels") {
+    Textured t({{"size", 256}});
+    const auto reddened = [&t] {
+        const Image out = read_png(t.p.file("assets/models/crate.texture.png"));
+        int n = 0;
+        for (int y = 0; y < out.height; ++y)
+            for (int x = 0; x < out.width; ++x) n += get(out, x, y) == Rgba{255, 0, 0, 255};
+        return n;
+    };
+    const auto masks = [&t](const std::string& rel, const std::string& layer) {
+        const Json doc = parse_json(read_all(t.p.file(rel)), rel).value();
+        for (const Json& l : doc["layers"])
+            if (l["name"] == layer) return l.value("masks", Json::array());
+        return Json("no such layer");
+    };
+    const std::string base = "assets/models/crate.texture.image.json";
+    t.p.ok("model.paint.layer",
+           {{"path", kCrate}, {"op", "fill"}, {"layer", "paint"}, {"paint", {{"base", "#ff0000"}}}});
+    const int all = reddened();
+    REQUIRE(all > 10000);
+    const std::string paint = read_all(t.p.file("assets/models/crate.paint.png"));
+
+    // a mask of the user's own stays beside the bake's
+    write_png(t.p.file("assets/textures/white.png"), solid_image(256, Rgba{255, 255, 255, 255}));
+    Json doc = parse_json(read_all(t.p.file(base)), "d").value();
+    for (Json& l : doc["layers"])
+        if (l["name"] == "paint")
+            l["masks"] = Json::array({{{"type", "pixels"}, {"source", "assets/textures/white.png"}}});
+    write_all(t.p.file(base), dump_json(doc));
+    const Json r =
+        t.p.ok("model.texture",
+               {{"path", kCrate},
+                {"set",
+                 {{"layerMasks", Json::array({{{"layer", "paint"}, {"mask", "up"}, {"threshold", 0.5}, {"noise", 0}},
+                                              {{"layer", "rust"}, {"mask", "edges"}}})}}},
+                {"picture", false}});
+    CHECK(r["warnings"].dump().find("has no layer \\\"rust\\\" yet") != std::string::npos);
+    CHECK(r["texture"]["report"]["layerMasks"].size() == 2);
+    REQUIRE(masks(base, "paint").size() == 2);
+    CHECK(masks(base, "paint")[1]["source"] == "assets/models/crate.mask_1.png");
+    const int top = reddened();
+    CHECK(top > 500);
+    CHECK(top < all / 3);
+    CHECK(read_all(t.p.file("assets/models/crate.paint.png")) == paint);
+    CHECK(t.state() == ModelBakeState::Fresh);
+
+    // the layer appears: its mask is on it at once
+    t.p.ok("model.paint.layer", {{"path", kCrate}, {"op", "add"}, {"layer", "rust"}});
+    REQUIRE(masks(base, "rust").size() == 1);
+    CHECK(masks(base, "rust")[0]["source"] == "assets/models/crate.mask_2.png");
+    CHECK(t.state() == ModelBakeState::Fresh);
+
+    // a channel painted on the masked layer is masked as well
+    t.p.ok("model.paint.layer",
+           {{"path", kCrate}, {"op", "fill"}, {"layer", "paint"}, {"paint", {{"roughness", 0.1}}}});
+    CHECK(masks("assets/models/crate.roughness.image.json", "paint").size() == 1);
+
+    // the masks go when the section no longer asks for them
+    t.p.ok("model.texture", {{"path", kCrate}, {"set", {{"layerMasks", nullptr}}}, {"picture", false}});
+    CHECK(masks(base, "paint").size() == 1);
+    CHECK(masks(base, "rust").empty());
+    CHECK(masks("assets/models/crate.roughness.image.json", "paint").empty());
+    CHECK(reddened() == all);
+    CHECK_FALSE(t.p.exists("assets/models/crate.mask_1.png"));
+    CHECK(t.state() == ModelBakeState::Fresh);
+}
+
+TEST_CASE("model.texture: a generator does not take over a channel document that is not the model's") {
+    Textured t({{"size", 128}});
+    const std::string rel = "assets/models/crate.roughness.image.json";
+    const std::string mine = R"({"format": "factoria.image/1", "width": 4, "height": 4, "layers": []})";
+    write_all(t.p.file(rel), mine);
+    auto r = t.p.call("model.texture",
+                      {{"path", kCrate}, {"set", {{"wear", Json::array({{{"preset", "dust"}}})}}}, {"picture", false}});
+    const std::string said = r.ok ? r.result.dump() : r.error.dump();
+    CHECK(said.find("crate.roughness.image.json") != std::string::npos);
+    CHECK(said.find("`roughness`") != std::string::npos);
+    CHECK(read_all(t.p.file(rel)) == mine);
+}
+
+TEST_CASE("model.bake_maps: position and normal are written on request, with the bounds they are read against") {
+    AssetsProject p;
+    write_all(p.file(kCrate), kCrateDoc);
+    const Json r =
+        p.ok("model.bake_maps", {{"path", kCrate}, {"size", 64}, {"maps", Json::array({"position", "normal"})}});
+    CHECK(r["report"]["maps"].empty());
+    CHECK(r["$image"]["temporary"] == true);
+    CHECK(r["bounds"]["min"][1].get<double>() == doctest::Approx(-0.5));
+    CHECK(r["bounds"]["max"][1].get<double>() == doctest::Approx(0.5));
+    p.ok("model.texture",
+         {{"path", kCrate}, {"set", {{"size", 64}, {"maps", {{"write", Json::array({"position", "normal"})}}}}}});
+    CHECK(p.exists("assets/models/crate.position.png"));
+    CHECK(p.exists("assets/models/crate.normal.png"));
+}
+
 TEST_CASE("model.bake_maps: measures ao, curvature and thickness in the atlas without writing anything") {
     AssetsProject p;
     write_all(p.file(kCrate), kCrateDoc);

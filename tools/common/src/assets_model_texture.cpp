@@ -256,8 +256,8 @@ Json model_texture_command(const std::string& projectDir, const Json& a) {
         fail("invalid_argument",
              "model.texture: `set` must be an object such as {\"size\": 1024, \"ao\": true, \"wear\": [{\"mask\": "
              "\"edges\"}]}.",
-             "Fields: size, bleed, vertexColors, background, document, ao, maps, wear, decals. A null value removes a "
-             "field.");
+             "Fields: size, bleed, vertexColors, background, document, ao, maps, wear, decals, layerMasks. A null "
+             "value removes a field.");
     if (replace && !hasSet)
         fail("invalid_argument", "model.texture: `replace` needs a `set` to put in place of the section.",
              "Example: {\"set\": {\"ao\": true}, \"replace\": true}.");
@@ -573,14 +573,14 @@ Json model_bake_maps_command(const std::string& projectDir, const Json& a) {
     if (a.contains("maps")) {
         if (!a["maps"].is_array() || a["maps"].empty())
             fail("invalid_argument", "model.bake_maps: `maps` must be a list such as [\"ao\", \"curvature\"].",
-                 "Maps: ao, curvature, thickness. Leave it out for all three.");
+                 "Maps: ao, curvature, thickness, position, normal. Leave it out for the first three.");
         maps.clear();
         for (const Json& m : a["maps"]) {
             const std::string name = m.is_string() ? m.get<std::string>() : std::string();
-            static const std::vector<std::string> all = {"ao", "curvature", "thickness"};
+            static const std::vector<std::string> all = {"ao", "curvature", "thickness", "position", "normal"};
             if (std::find(all.begin(), all.end(), name) == all.end())
                 fail("invalid_argument", "model.bake_maps: '" + (m.is_string() ? name : m.dump()) + "' is not a map.",
-                     did_you_mean(name, all) + " Maps: ao, curvature, thickness.");
+                     did_you_mean(name, all) + " Maps: ao, curvature, thickness, position, normal.");
             if (std::find(maps.begin(), maps.end(), name) == maps.end()) maps.push_back(name);
         }
     }
@@ -634,6 +634,12 @@ Json model_bake_maps_command(const std::string& projectDir, const Json& a) {
 
     Json result = Json::object({{"path", rel}, {"size", baked->size}, {"samples", settings.samples}});
     result["report"] = model_texture_detail::report_json(baked->report);
+    // metres: what a "position" mask's `range` and the colours of the position map are read against
+    const auto metres = [](Vec3 v) {
+        const auto round4 = [](float x) { return std::round(double(x) * 1e4) / 1e4; };
+        return Json::array({round4(v.x), round4(v.y), round4(v.z)});
+    };
+    result["bounds"] = Json::object({{"min", metres(baked->boundsMin)}, {"max", metres(baked->boundsMax)}});
     if (addedUv)
         result["uvAdded"] = Json::object({{"method", "unwrap"},
                                           {"note", "The document has no uv section: the maps were measured on the "
@@ -642,18 +648,26 @@ Json model_bake_maps_command(const std::string& projectDir, const Json& a) {
     if (!baked->ao.empty()) pictures.emplace_back("ao", &baked->ao);
     if (!baked->curvature.empty()) pictures.emplace_back("curvature", &baked->curvature);
     if (!baked->thickness.empty()) pictures.emplace_back("thickness", &baked->thickness);
+    if (!baked->position.empty()) pictures.emplace_back("position", &baked->position);
+    if (!baked->normal.empty()) pictures.emplace_back("normal", &baked->normal);
     if (tooling_detail::arg_bool(a, "picture", true) && !pictures.empty())
-        result["$image"] = image_member(
-            write_temporary_picture(
-                projectDir, maps_sheet(pictures, std::min(size, pictures.size() > 2 ? 320 : 480), *baked), "maps"),
-            true);
+        result["$image"] = image_member(write_temporary_picture(projectDir,
+                                                                maps_sheet(pictures,
+                                                                           std::min(size, pictures.size() > 3   ? 256
+                                                                                          : pictures.size() > 2 ? 320
+                                                                                                                : 480),
+                                                                           *baked),
+                                                                "maps"),
+                                        true);
     std::vector<std::string> steps = {
         "Nothing was written. To keep a map as a picture next to the model, list it in texturing.maps.write "
         "(model.texture {\"path\":\"" +
             rel + "\",\"set\":{\"maps\":{\"write\":[\"" + maps.front() +
-            "\"]}}}); to use one, add a wear entry (mask \"edges\", \"cavity\", \"ao\" or \"thickness\").",
+            "\"]}}}); to use one, add a wear entry or a layer mask (mask \"edges\", \"cavity\", \"ao\", "
+            "\"thickness\", \"position\", \"up\" or \"drips\").",
         "ao: 1 (white) is open, darker is occluded; curvature: 0.5 grey is flat, lighter is convex, darker concave; "
-        "thickness: darker is a thin shell."};
+        "thickness: darker is a thin shell; position: red, green and blue are x, y, z from `bounds.min` to "
+        "`bounds.max`; normal: the direction a surface faces, n * 0.5 + 0.5."};
     for (const std::string& w : baked->report.warnings) steps.push_back(w);
     result["nextSteps"] = steps;
     return result;
@@ -691,11 +705,16 @@ void register_model_texture_commands(CommandRegistry& registry, const std::strin
             "`textureOffset`, `sharpness`, `tint` on the material; the texture never goes through the "
             "model's uvs once the section exists), the vertex colours (`vertexColors` section: \"bake\" puts "
             "them in the picture, \"keep\" leaves them on the mesh), `ao` (ambient occlusion multiplied in: "
-            "true or {strength, parts}), `wear` (a list of {mask: edges | cavity | ao | thickness, color, "
-            "amount, width, threshold, noise, noiseScale, seed, upBias, parts}: worn paint on convex edges, "
-            "dirt in concave corners, dust on top faces) and `decals` (see model.decal). `maps` sets how the "
-            "occlusion, curvature and thickness are measured (samples, distance, thicknessDistance, "
-            "edgeAngle, edgeWidth) and `write` lists the maps also kept as grey pictures next to the model. "
+            "true or {strength, parts}), `wear` (a list of generators: {preset: edge_wear | dust | cavity_dirt | "
+            "drips, mask: edges | cavity | ao | thickness | position | up | drips, color, roughness, metal, "
+            "height, amount, width, threshold, noise, noiseScale, seed, upBias, parts, and axis/range "
+            "(position), direction (up), count/length (drips)}: worn paint on convex edges, dirt in concave "
+            "corners, dust on top faces, streaks running down; roughness, metal and height also go to those "
+            "channels of the material), `layerMasks` (a list of {layer, mask and the same mask fields, invert}: "
+            "a mask over a layer you painted, measured again at every bake) and `decals` (see model.decal). "
+            "`maps` sets how the maps are measured (samples, distance, thicknessDistance, edgeAngle, "
+            "edgeWidth) and `write` lists the maps (ao, curvature, thickness, position, normal) also kept as "
+            "pictures next to the model. "
             "`size` 0 uses the uv section's texture size; `bleed` spreads the colours past each piece so "
             "mipmaps do not show the background. The bake writes the layers as pictures next to the .glb "
             "(<name>.base.png, .decals.png, .wear.png, .occlusion.png, .uv.png) and composes them in the "
@@ -704,12 +723,13 @@ void register_model_texture_commands(CommandRegistry& registry, const std::strin
             "(image.info, image.* commands) and paint on the layer \"paint\" or any layer of your own: a "
             "re-bake only rewrites the layers named \"model: ...\" and never touches yours. With `set` the "
             "fields are merged into the section (a null removes one; `maps` merges field by field, `wear` "
-            "and `decals` are replaced as lists), `replace: true` puts `set` in place of the section, "
+            "`layerMasks` and `decals` are replaced as lists), `replace: true` puts `set` in place of the section, "
             "`clear: true` removes it. The document is checked as a whole and a mistake returns every issue "
             "with its JSON pointer and writes nothing. Then the model is baked (unless bake is false). With "
             "no `set` or `clear` it bakes only if something is out of date and reports. The result has the "
             "section with its defaults, `texture` (the image document, the picture, the layer pictures, the "
-            "measurements: texels covered, overlap, each map's mean/min/max, each wear and decal's coverage, "
+            "measurements: texels covered, overlap, each map's mean/min/max, each wear, layer mask and decal's "
+            "coverage, "
             "each part's mapping) and warnings, and a picture of the baked texture.";
         info.inputSchema = Json::object(
             {{"type", "object"},
@@ -720,8 +740,9 @@ void register_model_texture_commands(CommandRegistry& registry, const std::strin
                     prop("string", "The model document, project-relative, under assets/, ending in .model.json.")},
                    {"set",
                     prop("object", "Fields of the texturing section to change: size, bleed, vertexColors, background, "
-                                   "document, ao, maps, wear, decals. A null value removes a field; maps merges field "
-                                   "by field; wear and decals are replaced whole (model.decal edits single decals).")},
+                                   "document, ao, maps, wear, layerMasks, decals. A null value removes a field; maps "
+                                   "merges field by field; the lists are replaced whole (model.decal edits single "
+                                   "decals).")},
                    {"replace",
                     prop_default("boolean", "Put `set` in place of the whole section instead of merging it.", false)},
                    {"clear", prop_default("boolean",
@@ -841,25 +862,27 @@ void register_model_texture_commands(CommandRegistry& registry, const std::strin
         info.category = "assets";
         info.readOnly = true;
         info.summary =
-            "Bake a model's ambient occlusion, curvature and thickness maps in its UV atlas and measure them (nothing "
-            "is written): the masks that texturing wear is built from. Returns the maps as pictures.";
+            "Bake a model's ambient occlusion, curvature, thickness, position and normal maps in its UV atlas and "
+            "measure them (nothing is written): what texturing masks are built from. Returns the maps as pictures.";
         info.description =
             "Measures the maps that `texturing` wear and `ao` use, so you can choose thresholds before changing the "
-            "document. ao: 1 (white) is open, lower is occluded by the rest of the model (rays up to `distance`, "
-            "`samples` per texel); "
-            "curvature: 0.5 grey is flat, lighter is a convex edge, darker a concave corner (sharp edges turn the "
-            "surface by at least `edgeAngle` degrees and give a band `edgeWidth` metres wide); thickness: how far the "
-            "inside of the shell is "
-            "from the opposite surface up to `thicknessDistance`, darker is thin. All three are CPU and deterministic. "
+            "document. ao: 1 (white) is open, lower is occluded; curvature: 0.5 grey is flat, lighter a convex edge, "
+            "darker a concave corner; thickness: darker is thin; position (in the model's bounds, given in `bounds`) "
+            "and normal (n * 0.5 + 0.5) are colour pictures without statistics. All are CPU and deterministic. "
+            "Example: "
+            "{\"path\":\"assets/models/"
+            "crate.model.json\",\"maps\":[\"ao\",\"curvature\"],\"size\":512}" FA_COMMAND_DETAILS
             "The defaults are the document's texturing.maps (else samples 16, distance 15% and thicknessDistance 50% "
-            "of the model's diagonal, edgeAngle 20, edgeWidth 3% of the diagonal). "
+            "of the model's diagonal, edgeAngle 20, edgeWidth 3% of the diagonal): ao rays go up to `distance`, "
+            "`samples` per texel; sharp edges turn the surface by at least `edgeAngle` degrees and give a band "
+            "`edgeWidth` metres wide; thickness is how far the inside of the shell is from the opposite surface up to "
+            "`thicknessDistance`. "
             "The atlas is the document's `uv` section (a model with none is unwrapped for the measurement; nothing is "
             "written). `size` defaults to texturing.size, else the uv texture size. "
             "The result has each map's mean, min, max and coverage over the covered texels, the texels covered and the "
             "share claimed by two pieces, and one picture with the maps side by side. "
             "To keep the maps as pictures next to the model add them to texturing.maps.write; to paint with them add "
-            "wear entries (model.texture). "
-            "Example: {\"path\":\"assets/models/crate.model.json\",\"maps\":[\"ao\",\"curvature\"],\"size\":512}";
+            "wear entries (model.texture). See docs/modeling/MODELING_EDITING.md, \"The `texturing` section\".";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"required", Json::array({"path"})},
@@ -867,11 +890,11 @@ void register_model_texture_commands(CommandRegistry& registry, const std::strin
              {"properties",
               obj({{"path",
                     prop("string", "The model document, project-relative, under assets/, ending in .model.json.")},
-                   {"maps",
-                    Json::object({{"type", "array"},
-                                  {"items", Json::object({{"type", "string"},
-                                                          {"enum", Json::array({"ao", "curvature", "thickness"})}})},
-                                  {"description", "The maps to bake; default all three."}})},
+                   {"maps", Json::object({{"type", "array"},
+                                          {"items", Json::object({{"type", "string"},
+                                                                  {"enum", Json::array({"ao", "curvature", "thickness",
+                                                                                        "position", "normal"})}})},
+                                          {"description", "The maps to bake; default ao, curvature and thickness."}})},
                    {"size", prop("integer", "Side of the atlas in texels (16..4096); default texturing.size, else the "
                                             "uv section's texture size.")},
                    {"samples",
