@@ -38,6 +38,8 @@ struct BakeSubmesh {
 
 class BakeModel {
 public:
+    struct Data;  // opaque: what load() read
+
     // `mesh` is a MeshRenderer.mesh value: "" or a primitive name, a procedural "mesh:N" of `world`, or a .gltf/.glb path. Fails,
     // saying what to change, for a voxel volume, a missing or unreadable file and a mesh without triangles.
     static Result<BakeModel> load(const World& world, const std::string& mesh, const ImportLimits& limits = {});
@@ -55,7 +57,6 @@ public:
               std::vector<float>& normals) const;
 
 private:
-    struct Data;
     std::shared_ptr<const Data> data_;
 };
 

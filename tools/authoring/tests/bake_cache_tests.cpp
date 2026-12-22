@@ -162,7 +162,8 @@ TEST_CASE("bake_cache: a skinned walk holds what the CPU skinning of the animato
     const Json made = r.bake({{"entity", "column"}, {"duration", 1}, {"fps", 10}});
     CHECK(made["tracks"][0]["vertices"] == 12);
     Cache c("assets/column.fageo");
-    const std::vector<Vec3> bent = c.at(10);
+    // The clip lasts one second and loops: the last frame is the first pose again, the one before is bent.
+    const std::vector<Vec3> bent = c.at(9);
     const std::vector<Vec3> start = c.at(0);
     REQUIRE(start.size() == 12);
     REQUIRE(bent.size() == 12);
@@ -187,7 +188,7 @@ TEST_CASE("bake_cache: a skinned walk holds what the CPU skinning of the animato
             check_near(now[v], want, 1e-3f);
         }
     }
-    // And the clip did bend it: the top ring turns about (0, 1, 0) by about 90 degrees over the second.
+    // And the clip did bend it: by frame 9 the top ring has turned about (0, 1, 0) by about 80 degrees.
     for (std::size_t v = 8; v < 12; ++v) CHECK(std::fabs(bent[v].y - start[v].y) > 0.5f);
 }
 

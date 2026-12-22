@@ -653,7 +653,7 @@ Json replace_with_cache(Engine::Impl& I, const Json& args, const Request& req, c
     w.add<Transform>(e) = s.rootTransform;
     w.add<GeometryCache>(e) = component;
     w.set_active(old, false);
-    w.bump_revision();
+    w.bump_revision(e);
     return Json{{"entity", w.id_of(e)},
                 {"name", w.info(e).name},
                 {"deactivated", w.id_of(old)},
