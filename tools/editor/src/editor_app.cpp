@@ -1467,6 +1467,8 @@ bool Editor::command_edits_scene(const std::string& name, const Json& args) cons
         return false;  // dialogue files only (create, set_node, add_node, remove_node, rename_node, fix_ids, restore, check...): the Dialogue panel keeps its own undo steps
     if (name.rfind("image.", 0) == 0)
         return false;  // image documents are files; the Image panel keeps its own undo steps
+    if (name.rfind("model.paint.", 0) == 0)
+        return false;  // paints a model document's pictures and bakes its .glb: files only
     if (name.rfind("voxel.", 0) == 0)
         return false;  // voxel documents are files (the runtime voxel.* commands of a VoxelVolume are not registered by the editor build yet)
     if (name ==
@@ -1520,7 +1522,7 @@ void Editor::after_command(const std::string& name, const Json& args, const Comm
         ci && !ci->readOnly && name != "vfx.play" && name != "vfx.stop")
         for (const char* prefix :
              {"fs.", "assets.", "prefab.", "material.", "image.", "vector.", "sfx.", "vfx.", "audio.", "review.pick",
-              "scene.save", "scene.format", "scene.import_ascii", "scene.ascii_edit"})
+              "scene.save", "scene.format", "scene.import_ascii", "scene.ascii_edit", "model.paint."})
             if (name.rfind(prefix, 0) == 0) {
                 project_files_changed();
                 break;

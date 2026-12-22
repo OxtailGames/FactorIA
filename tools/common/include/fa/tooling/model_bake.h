@@ -55,6 +55,11 @@ struct ModelBakeOptions {
     // member of a kit stays that member. False bakes the defaults (`model.bake {path, knobs: {}}`). It only applies to the recipe of
     // this same document (recipe args.path).
     bool keepRecordedKnobs = true;
+    // The document already evaluated with `knobs`, for a caller that had to evaluate it first (model.paint.*); else null.
+    const ModelBuild* build = nullptr;
+    // With `texturing`: keep the layer pictures and maps as the last bake drew them and only compose the image documents and the
+    // painted maps again. Only for a model that was Fresh but for what was painted on it.
+    bool keepTextureLayers = false;
 };
 struct ModelBakeResult {
     std::string document;  // project-relative

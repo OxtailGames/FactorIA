@@ -18,6 +18,7 @@
 #include "fa/tooling/image_doc.h"
 #include "fa/tooling/project_fs.h"
 #include "fa/tooling/style_guide.h"
+#include "model_paint_bake.h"
 #include "model_texture_bake.h"
 #include "util.h"
 
@@ -178,10 +179,54 @@ ModelBakeStatus model_bake_status(const std::string& projectDir, const std::stri
                               "model bake writes a new one.";
             return status;
         }
+        // and the other painted channels: each one's picture is current, and the bake read it
+        std::set<std::string> read;
+        if (const auto inputs = recipe.find("inputs"); inputs != recipe.end() && inputs->is_array())
+            for (const Json& input : *inputs)
+                if (input.is_object()) read.insert(input.value("path", std::string()));
+        for (const auto& [channel, channelDoc] : model_paint_detail::painted_channels(projectDir, doc, status.output)) {
+            const ImageBakeStatus painted = image_bake_status(projectDir, channelDoc);
+            if (painted.state == ImageBakeState::Fresh && read.contains(channelDoc)) continue;
+            status.state = painted.state == ImageBakeState::Broken ? ModelBakeState::Broken : ModelBakeState::Stale;
+            status.reason = painted.state == ImageBakeState::Fresh
+                                ? "'" + channelDoc + "' is not in the .glb yet. model.bake adds it."
+                                : "the painted " + std::string(paint_channel_name(channel)) + " channel '" +
+                                      channelDoc + "' is " + image_bake_state_name(painted.state) + ": " +
+                                      painted.reason + " model.bake draws it again.";
+            if (status.state == ModelBakeState::Broken)
+                status.hint = "Fix the channel's image document, or delete it: what was painted on it is lost with it.";
+            return status;
+        }
     }
     status.state = ModelBakeState::Fresh;
     status.reason = "'" + status.output + "' matches the document and the files it reads.";
     return status;
+}
+
+ModelKnobValues model_paint_detail::recorded_knobs(const std::string& projectDir, const std::string& rel, ModelDoc& doc,
+                                                   ModelBakeStatus& status, std::string& dropped) {
+    // a document baked with knob values keeps them when it is baked again (a stale bake, an edit): the recipe has them
+    const Json recipe = assets_detail::recipe_of(manifest_entry(projectDir, status.output));
+    // (only the recipe of THIS document: another document baked with overwrite onto the same .glb has other knobs)
+    const Json* args = nullptr;
+    if (recipe.is_object() && recipe.value("command", std::string()) == kBakeCommand) {
+        const auto it = recipe.find("args");
+        if (it != recipe.end() && it->is_object()) args = &*it;
+    }
+    const auto knobsIt = args ? args->find("knobs") : Json::const_iterator();
+    if (args && knobsIt != args->end() && args->value("path", std::string()) == rel) {
+        const Json& values = *knobsIt;
+        ModelDoc withKnobs;
+        ModelBakeStatus withStatus;
+        auto recorded = model_knob_values_from_json(values);
+        if (recorded.ok() && !recorded->empty() && load_for_bake(projectDir, rel, withKnobs, withStatus, &*recorded)) {
+            doc = std::move(withKnobs);
+            status = std::move(withStatus);
+            return std::move(*recorded);
+        }
+        if (!recorded.ok() || !recorded->empty()) dropped = values.dump();
+    }
+    return {};
 }
 
 Result<std::vector<std::string>> model_bake_footprint(const std::string& projectDir, const std::string& relIn,
@@ -203,6 +248,14 @@ Result<std::vector<std::string>> model_bake_footprint(const std::string& project
         add(model_texture_detail::output_stem(status.output) + ".paint.png");
         auto loaded = load_image_document(projectDir, texDoc);
         add(image_document_output(loaded.ok() ? *loaded : ImageDocument{}, texDoc));
+        const auto channels = model_paint_detail::painted_channels(projectDir, doc, status.output);
+        for (const auto& [channel, channelDoc] : channels) {
+            add(channelDoc);
+            auto painted = load_image_document(projectDir, channelDoc);
+            add(image_document_output(painted.ok() ? *painted : ImageDocument{}, channelDoc));
+        }
+        if (!channels.empty())
+            for (const std::string& e : model_paint_detail::derived_files(status.output)) add(e);
     }
     const Json recorded = manifest_entry(projectDir, status.output);
     const Json list = recorded.is_object() && recorded.value("provenance", Json()).is_object()
@@ -226,31 +279,8 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
     std::string droppedKnobs;
     if (!load_for_bake(projectDir, rel, doc, status, knobs.empty() ? nullptr : &knobs))
         return make_error(status.reason, status.hint);
-    if (knobs.empty() && options.keepRecordedKnobs && !status.output.empty()) {
-        // a document baked with knob values keeps them when it is baked again (a stale bake, an edit): the recipe has them
-        const Json recipe = assets_detail::recipe_of(manifest_entry(projectDir, status.output));
-        // (only the recipe of THIS document: another document baked with overwrite onto the same .glb has other knobs)
-        const Json* args = nullptr;
-        if (recipe.is_object() && recipe.value("command", std::string()) == kBakeCommand) {
-            const auto it = recipe.find("args");
-            if (it != recipe.end() && it->is_object()) args = &*it;
-        }
-        const auto knobsIt = args ? args->find("knobs") : Json::const_iterator();
-        if (args && knobsIt != args->end() && args->value("path", std::string()) == rel) {
-            const Json& recordedKnobs = *knobsIt;
-            ModelDoc withKnobs;
-            ModelBakeStatus withStatus;
-            auto recorded = model_knob_values_from_json(recordedKnobs);
-            if (recorded.ok() && !recorded->empty() &&
-                load_for_bake(projectDir, rel, withKnobs, withStatus, &*recorded)) {
-                knobs = std::move(*recorded);
-                doc = std::move(withKnobs);
-                status = std::move(withStatus);
-            } else if (!recorded.ok() || !recorded->empty()) {
-                droppedKnobs = recordedKnobs.dump();
-            }
-        }
-    }
+    if (knobs.empty() && options.keepRecordedKnobs && !status.output.empty())
+        knobs = model_paint_detail::recorded_knobs(projectDir, rel, doc, status, droppedKnobs);
     ModelBakeResult result;
     result.document = rel;
     result.output = status.output;
@@ -277,10 +307,12 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
     }
 
     ProjectRootGuard root(projectDir);
-    auto build = evaluate_model(doc, model_project_eval_options(projectDir));
+    Result<ModelBuild> build = options.build ? Result<ModelBuild>(*options.build)
+                                             : evaluate_model(doc, model_project_eval_options(projectDir));
     if (!build.ok()) return make_error(rel + ": " + build.error().message, build.error().hint);
     // texturing: the layer pictures, the image document they are composed in, and the material every submesh (and LOD) shares
     std::optional<model_texture_detail::TextureBake> texture;
+    model_paint_detail::PaintedMaps painted;  // the maps of what was painted on the model
     if (doc.texturing) {
         try {
             assets_detail::require_usable_manifest(projectDir);
@@ -289,7 +321,17 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
             std::string layout;
             if (beforeProv.is_object() && beforeProv.value("texture", Json()).is_object())
                 layout = beforeProv["texture"].value("layout", std::string());
-            auto tb = model_texture_detail::bake_model_texture(projectDir, doc, *build, result.output, layout);
+            std::vector<std::string> read;
+            if (options.keepTextureLayers && before.is_object()) {
+                const Json recipe = assets_detail::recipe_of(before);
+                if (const auto inputs = recipe.is_object() ? recipe.find("inputs") : recipe.end();
+                    inputs != recipe.end() && inputs->is_array())
+                    for (const Json& input : *inputs)
+                        if (input.is_object()) read.push_back(input.value("path", std::string()));
+            }
+            auto tb = options.keepTextureLayers
+                          ? model_texture_detail::current_model_texture(projectDir, doc, *build, result.output, read)
+                          : model_texture_detail::bake_model_texture(projectDir, doc, *build, result.output, layout);
             if (!tb.ok()) return make_error(rel + ": " + tb.error().message, tb.error().hint);
             texture = std::move(*tb);
         } catch (const CommandError& e) {
@@ -298,6 +340,21 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
         for (const std::string& w : texture->warnings) result.warnings.push_back(w);
         for (std::string& w : model_texture_detail::apply_texture(build->data, doc, texture->png))
             result.warnings.push_back(std::move(w));
+        // the painted maps go in after apply_texture, which removes every map made for other uvs
+        try {
+            const Json before = manifest_entry(projectDir, result.output);
+            const Json beforeProv = before.is_object() ? before.value("provenance", Json()) : Json();
+            const Json last = beforeProv.is_object() ? beforeProv.value("texture", Json()) : Json();
+            const std::string layout = last.is_object() ? last.value("layout", std::string()) : std::string();
+            auto maps =
+                model_paint_detail::apply_paint(projectDir, doc, build->data, result.output, texture->size,
+                                                texture->report.bleed, !layout.empty() && layout != texture->layout);
+            if (!maps.ok()) return make_error(rel + ": " + maps.error().message, maps.error().hint);
+            painted = std::move(*maps);
+        } catch (const CommandError& e) {
+            return make_error(rel + ": " + e.what(), e.hint);
+        }
+        for (const std::string& w : painted.warnings) result.warnings.push_back(w);
     }
     // textureRect (foliage.pack_atlas): the uvs of a material that uses part of an atlas picture are mapped into that part
     for (const auto& [name, mt] : doc.materialTexturing) {
@@ -346,6 +403,8 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
     if (texture)
         for (const std::string& s : texture->inputs)
             if (s != rel && std::find(inputs.begin(), inputs.end(), s) == inputs.end()) inputs.push_back(s);
+    for (const std::string& s : painted.inputs)
+        if (std::find(inputs.begin(), inputs.end(), s) == inputs.end()) inputs.push_back(s);
     if (morphEval)  // the documents and glTF files the morph sources read are inputs of the recipe: a change makes the .glb stale
         for (const std::string& s : morphEval->inputs)
             if (std::find(inputs.begin(), inputs.end(), s) == inputs.end()) inputs.push_back(s);
@@ -387,6 +446,7 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
         for (const auto& f : extraFiles) now.insert(f.first);
         if (texture)
             for (const std::string& f : texture->files) now.insert(f);
+        for (const std::string& f : painted.files) now.insert(f);
         std::vector<std::string> oldExtras;
         if (previousProv.is_object() && previousProv.value("extras", Json()).is_array())
             for (const Json& e : previousProv["extras"])
@@ -402,6 +462,7 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
         }
         if (texture)
             for (const std::string& f : texture->files) result.extras.push_back(f);  // written by the texture bake
+        for (const std::string& f : painted.files) result.extras.push_back(f);
         for (const std::string& old : oldExtras) {
             if (now.count(old)) continue;
             auto path = assets_detail::project_write_path(projectDir, old);

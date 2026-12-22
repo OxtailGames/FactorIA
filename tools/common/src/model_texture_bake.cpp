@@ -122,6 +122,36 @@ std::vector<std::string> layer_files(const ModelDoc& doc, const std::string& out
     return out;
 }
 
+void atlas_size(const ModelDoc& doc, const ModelBuild& build, int& size, int& bleed) {
+    // the rule of bake_model_textures (engine/scene/src/model_texture_paint.cpp)
+    const ModelTexturing& T = *doc.texturing;
+    size = T.size > 0 ? T.size : (build.uv && build.uv->textureSize > 0 ? build.uv->textureSize : 1024);
+    bleed = T.bleed >= 0 ? T.bleed : (doc.uv ? doc.uv->padding : 2);
+}
+
+Result<TextureBake> current_model_texture(const std::string& projectDir, const ModelDoc& doc, const ModelBuild& build,
+                                          const std::string& output, const std::vector<std::string>& lastInputs) {
+    TextureBake out;
+    atlas_size(doc, build, out.size, out.report.bleed);
+    out.report.size = out.size;
+    out.layout = layout_fingerprint(build.data);
+    out.files = layer_files(doc, output);
+    out.document = document_path(doc, output);
+    auto loaded = load_image_document(projectDir, out.document);
+    if (!loaded.ok()) return make_error(loaded.error().message, loaded.error().hint);
+    out.png = image_document_output(*loaded, out.document);
+    auto baked = bake_image_document(projectDir, out.document, {true});
+    if (!baked.ok()) return make_error(out.document + ": " + baked.error().message, baked.error().hint);
+    for (const std::string& input : lastInputs) {
+        std::error_code ec;
+        if (stdfs::is_regular_file(project_file(projectDir, input), ec)) out.inputs.push_back(input);
+    }
+    out.inputs.push_back(out.document);
+    std::sort(out.inputs.begin(), out.inputs.end());
+    out.inputs.erase(std::unique(out.inputs.begin(), out.inputs.end()), out.inputs.end());
+    return out;
+}
+
 Json report_json(const ModelTextureReport& r) {
     auto stats = [](const std::vector<ModelMapStats>& list) {
         Json a = Json::array();
