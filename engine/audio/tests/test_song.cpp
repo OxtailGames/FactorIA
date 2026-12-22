@@ -255,6 +255,47 @@ TEST_CASE("song notation: errors name the token's line and column") {
     CHECK_FALSE(issues.empty());
 }
 
+TEST_CASE("song notation: repeat groups cannot write out without end") {
+    // Four groups of 256 inside each other are 4 billion notes in a few bytes.
+    std::vector<SongIssue> issues;
+    notes_of("{ { { { C4 }x256 }x256 }x256 }x256", &issues);
+    REQUIRE(issues.size() == 1);
+    CHECK(issues[0].message.find("writes out more than 2000000 characters") != std::string::npos);
+    CHECK(issues[0].line == 1);
+    CHECK_FALSE(issues[0].hint.empty());
+
+    std::string deep, close;
+    for (int i = 0; i < 2000; ++i) deep += "{ ", close += " }x1";
+    issues.clear();
+    notes_of(deep + "C4" + close, &issues);  // one stack frame per group
+    REQUIRE(issues.size() == 1);
+    CHECK(issues[0].message == "more than 16 groups inside each other");
+    CHECK(issues[0].column == 33);
+
+    issues.clear();
+    const SongPattern sixteen = notes_of(deep.substr(0, 32) + "C4" + close.substr(0, 64), &issues, 1);
+    CHECK(issues.empty());
+    CHECK(sixteen.events.size() == 1);
+
+    // Empty groups write nothing out.
+    issues.clear();
+    const SongPattern empty = notes_of("{ { }x256 }x256 r:1", &issues);
+    CHECK(issues.empty());
+    CHECK(empty.bars == 1);
+
+    // The allowance is the song's: patterns that each fit share it.
+    std::size_t left = kSongMaxNoteText;
+    issues.clear();
+    SongPattern p;
+    int parsed = 0;
+    while (parsed < 10000 && song_parse_note_text("{ { r:64 }x256 }x4", "/p", SongMeter{}, 0, p, issues, &left))
+        ++parsed;
+    CHECK(parsed > 100);
+    CHECK(parsed < 1000);
+    REQUIRE_FALSE(issues.empty());
+    CHECK(issues.back().message.find("writes out more than") != std::string::npos);
+}
+
 TEST_CASE("song notation: drum grids") {
     SongPattern p;
     std::vector<SongIssue> issues;

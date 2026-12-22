@@ -38,6 +38,9 @@ inline constexpr std::size_t kSongMaxTracks = 32;
 inline constexpr std::size_t kSongMaxSections = 64;
 inline constexpr int kSongMaxBars = 4096;             // in the whole song
 inline constexpr std::size_t kSongMaxNotes = 400000;  // in the timeline
+// Note text a song writes out: every token of every pattern, once for each time its `{ }` groups play it.
+inline constexpr std::size_t kSongMaxNoteText = 2000000;  // characters
+inline constexpr std::size_t kSongMaxGroupDepth = 16;     // `{ }` groups inside each other
 
 // One problem of a song document: where (a JSON pointer such as "/tracks/lead/patterns/a"), what is wrong and how to fix it. For
 // a problem inside note text, `line` and `column` (both 1-based, counted in the text of that one string, where a "\n" starts a new
@@ -281,9 +284,10 @@ Result<SongTimeline> expand_song(const SongDoc& song);
 // ---- the notation (song_notation.cpp) -------------------------------------------------------------------------------------------
 // Parses note text into the events of a pattern. `barTicks` is the bar of the meter (bar lines and the pattern length are checked
 // against it); `pointer` names the text in issues. `declaredBars` > 0 pads a shorter pattern with silence and rejects a longer one.
-// Returns false when it added issues.
+// Returns false when it added issues. `textLeft` is what remains of kSongMaxNoteText for the patterns of one song (this call takes
+// its share); without it the pattern has the whole allowance to itself.
 bool song_parse_note_text(std::string_view text, const std::string& pointer, const SongMeter& meter, int declaredBars,
-                          SongPattern& out, std::vector<SongIssue>& issues);
+                          SongPattern& out, std::vector<SongIssue>& issues, std::size_t* textLeft = nullptr);
 // Parses a drum grid object ({"grid": {"kick": "x...x...", ...}, "step": "16"}) the same way.
 bool song_parse_drum_grid(const Json& pattern, const std::string& pointer, const SongMeter& meter,
                           const std::map<std::string, std::string>& kit, SongPattern& out,

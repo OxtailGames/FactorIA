@@ -1,5 +1,5 @@
-// A zlib (RFC 1950) / deflate (RFC 1951) decoder that stops at an output size the caller gives, for streams whose size
-// nobody declared (fa/core/compress.h, zlib_decompress). stb_image's inflater grows its buffer for as long as the stream
+// A zlib (RFC 1950) / deflate (RFC 1951) decoder that stops at an output size the caller gives, for streams nobody can
+// trust (fa/core/compress.h, zlib_decompress and deflate_decompress). stb_image's inflater grows its buffer for as long as the stream
 // goes on (up to 2 GB), so a 1 MB stream of zeros asks for a gigabyte before anything can say no; this one never writes
 // past the cap and never reads past the input. The Adler-32 trailer is not checked (stb's reader did not either).
 #include <algorithm>
@@ -121,14 +121,8 @@ InflateStatus inflate_block(Reader& r, const Huffman& lit, const Huffman& dist, 
     }
 }
 
-}  // namespace
-
-InflateStatus inflate_zlib_capped(std::string_view stream, std::uint64_t cap, std::size_t sizeHint, std::string& out) {
-    out.clear();
-    Reader r{reinterpret_cast<const std::uint8_t*>(stream.data()), stream.size()};
-    std::uint32_t cmf = 0, flg = 0;
-    if (!r.take(8, cmf) || !r.take(8, flg)) return InflateStatus::Damaged;
-    if ((cmf & 15) != 8 || (flg & 32) || ((cmf << 8) | flg) % 31 != 0) return InflateStatus::Damaged;
+// The deflate blocks the reader stands at, up to the last one, appended to the empty `out`.
+InflateStatus inflate_blocks(Reader& r, std::uint64_t cap, std::size_t sizeHint, std::string& out) {
     out.reserve(static_cast<std::size_t>(std::min<std::uint64_t>(cap, sizeHint)));
 
     static const Huffman fixedLit = [] {
@@ -216,6 +210,23 @@ InflateStatus inflate_zlib_capped(std::string_view stream, std::uint64_t cap, st
         if (status != InflateStatus::Ok) return status;
     }
     return InflateStatus::Ok;
+}
+
+}  // namespace
+
+InflateStatus inflate_zlib_capped(std::string_view stream, std::uint64_t cap, std::size_t sizeHint, std::string& out) {
+    out.clear();
+    Reader r{reinterpret_cast<const std::uint8_t*>(stream.data()), stream.size()};
+    std::uint32_t cmf = 0, flg = 0;
+    if (!r.take(8, cmf) || !r.take(8, flg)) return InflateStatus::Damaged;
+    if ((cmf & 15) != 8 || (flg & 32) || ((cmf << 8) | flg) % 31 != 0) return InflateStatus::Damaged;
+    return inflate_blocks(r, cap, sizeHint, out);
+}
+
+InflateStatus inflate_raw_capped(std::string_view stream, std::uint64_t cap, std::size_t sizeHint, std::string& out) {
+    out.clear();
+    Reader r{reinterpret_cast<const std::uint8_t*>(stream.data()), stream.size()};
+    return inflate_blocks(r, cap, sizeHint, out);
 }
 
 }  // namespace fa::codec

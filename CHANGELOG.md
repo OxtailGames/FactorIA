@@ -6,6 +6,9 @@ Older versions, one file per minor version with its patch releases: [0.72](chang
 
 ## Unreleased
 
+- **Fixed: damaged video, zip and SoundFont files.** An MPEG video whose MP2 header gives no bitrate, a zip with a damaged deflate entry and a SoundFont with extra bytes after its samples could make the engine read or write outside its memory or leak it. Zip entries are now unpacked by the engine's own inflater, and a SoundFont is loaded from the parts that were checked, so one whose sample list ends in a padding byte (an odd `sm24` chunk) loads instead of being refused.
+- **Fixed: repeat groups in a song's note text are bounded.** A few `{ ... }x256` groups inside each other could keep the engine busy for hours or run it out of memory or stack. Groups now go at most 16 deep, and a song writes out at most 2,000,000 characters of note text, repeats included; more is an error at the token.
+
 ## 0.73.0
 
 Greybox levels: a level is now a document of brushes that add or cut solid, built live by the new `LevelGeometry` component and edited from the `level.*` commands, the editor's Level panel and Level tool. The editor draws the character's guides and plays from any point, `level.check` finds leaks, slivers and places the character cannot reach, `level.texture` dresses a level by surface role, `level.bake` writes it as `.glb` columns, `level.to_model` turns it into an editable model and `level.kit_fit` fits a modular kit to it.

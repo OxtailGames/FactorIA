@@ -42,6 +42,7 @@ std::string escape_pointer(const std::string& s) {
 
 struct Parser {
     std::vector<SongIssue> issues;
+    std::size_t noteTextLeft = kSongMaxNoteText;  // shared by every pattern of the document
 
     void err(const std::string& pointer, std::string message, std::string hint) {
         hint.erase(
@@ -587,7 +588,8 @@ struct Parser {
                      : "Write the notes as text: \"C4:4 E4 G4 r\" (docs/MUSIC.md \"Writing notes\").");
             return;
         }
-        if (song_parse_note_text(notes->get<std::string>(), notesPointer, meter, declaredBars, p, issues))
+        if (song_parse_note_text(notes->get<std::string>(), notesPointer, meter, declaredBars, p, issues,
+                                 &noteTextLeft))
             t.patterns.push_back(std::move(p));
     }
 

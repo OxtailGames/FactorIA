@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cstdlib>
 
-// miniz, as vendored by the Basis Universal encoder this library already links: raw deflate and CRC-32 for the zip.
+#include "fa/core/compress.h"
+
+// miniz, as vendored by the Basis Universal encoder this library already links: deflate compression and CRC-32 for the zip.
 #define MINIZ_HEADER_FILE_ONLY
 #define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
 #include <encoder/basisu_miniz.h>
@@ -294,20 +296,13 @@ Result<std::string> read_entry(std::ifstream& in, const stdfs::path& file, const
     if (e.method == 0) {
         data = std::move(packed);
     } else if (e.method == 8) {
-        if (maxSize != 0) {
-            // Inflate into a buffer of the size the directory declares: an entry that inflates to more fails, it never grows.
-            data.assign(e.size, '\0');
-            const std::size_t n =
-                buminiz::tinfl_decompress_mem_to_mem(data.data(), data.size(), packed.data(), packed.size(), 0);
-            if (n != e.size)
-                return err(generic(file) + ": the entry " + name + " does not inflate to its declared size");
-        } else {
-            std::size_t n = 0;
-            void* heap = buminiz::tinfl_decompress_mem_to_heap(packed.data(), packed.size(), &n, 0);
-            if (!heap) return err(generic(file) + ": the entry " + name + " does not inflate");
-            data.assign(static_cast<const char*>(heap), n);
-            std::free(heap);
-        }
+        // Never more than the size the directory declares. The engine's inflater, not miniz's: tinfl reads and writes
+        // past its buffers on a damaged stream (a reserved length symbol where the output is full).
+        auto inflated = deflate_decompress(packed, e.size);
+        if (!inflated)
+            return err(generic(file) + ": the entry " + name +
+                       " does not inflate to its declared size: " + inflated.error().message);
+        data = std::move(*inflated);
     } else {
         return err(generic(file) + ": the entry " + name + " uses compression method " + std::to_string(e.method) +
                    ", which is not read here");

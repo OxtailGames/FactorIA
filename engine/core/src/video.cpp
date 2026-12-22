@@ -33,7 +33,7 @@ static void* fa_plm_realloc(void* old, size_t size) {
 #if defined(_MSC_VER)
 #pragma warning(push, 0)
 #endif
-#include <pl_mpeg.h>
+#include <pl_mpeg_checked.h>  // pl_mpeg.h with one bound added (engine/core/CMakeLists.txt)
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif
