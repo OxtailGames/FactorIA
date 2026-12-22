@@ -618,3 +618,21 @@ TEST_CASE("fs: a path under a folder with accents is found from its UTF-8 text a
     std::error_code ec;
     stdfs::remove_all(root, ec);
 }
+
+TEST_CASE("fs: read_range answers the bytes asked for and no more than the file has") {
+    TempProject p;
+    REQUIRE(fs::write_text("data/cache.bin", "0123456789").ok());
+    const auto text = [](const Result<std::vector<std::uint8_t>>& r) {
+        return r.ok() ? std::string(r.value().begin(), r.value().end()) : "error: " + r.error().message;
+    };
+    CHECK(text(fs::read_range("data/cache.bin", 0, 4)) == "0123");
+    CHECK(text(fs::read_range("data/cache.bin", 6, 100)) == "6789");
+    CHECK(text(fs::read_range("data/cache.bin", 10, 1)) == "");
+    CHECK(text(fs::read_range("data/cache.bin", ~std::uint64_t(0), ~std::uint64_t(0))) == "");
+    CHECK_FALSE(fs::read_range("data/none.bin", 0, 1).ok());
+    CHECK_FALSE(fs::read_range("data", 0, 1).ok());
+    CHECK_FALSE(fs::read_range("../outside", 0, 1).ok());
+    // Nothing stays open between two calls: the file can be replaced.
+    REQUIRE(fs::write_text("data/cache.bin", "abc").ok());
+    CHECK(text(fs::read_range("data/cache.bin", 1, 8)) == "bc");
+}

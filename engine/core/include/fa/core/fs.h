@@ -281,6 +281,10 @@ private:
 };
 // Like read_bytes (same paths, same pack, same errors, counts in disk_reads), but answers a FileView.
 Result<FileView> read_view(std::string_view path);
+// Bytes [offset, offset + size) of a file, clamped to its end, without reading the rest (a file read in pieces, such as
+// a geometry cache): same paths, pack, errors and disk_reads as read_bytes. A pack decodes only the blocks that hold
+// them. A loose file is opened and closed by every call, so it can be replaced between two. Safe from any thread.
+Result<std::vector<std::uint8_t>> read_range(std::string_view path, std::uint64_t offset, std::uint64_t size);
 Result<void> write_text(std::string_view path, std::string_view text);  // creates parent dirs
 Result<void> write_bytes(std::string_view path, const void* data, std::size_t size);
 bool exists(std::string_view path);

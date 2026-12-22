@@ -1,0 +1,123 @@
+# Assets: Alembic files and geometry caches
+
+[Assets](../ASSETS.md) > [Assets: bringing files in](ASSETS_IMPORT.md) > Assets: Alembic files and geometry caches
+
+A simulation (cloth, fluid, destruction, soft bodies) or any animation that no skeleton describes leaves the program that
+made it as an Alembic file (`.abc`): the mesh of every frame. `assets.import` reads it, and the `.abc` itself never ships
+(it is source art: `factoria export` leaves it out).
+
+```
+assets.import {"source":"C:/sim/flag.abc","scale":0.01,"license":"CC0"}
+assets.inspect {"path":"assets/models/flag.fageo"}
+```
+
+**What the engine does with a geometry cache today:** it imports it, checks it (`factoria validate`), describes it
+(`assets.inspect`), packs it and reads it from C++ (`fa/scene/geo_cache.h`). No component draws one yet. An animation that
+only moves whole objects becomes a `.glb`, which is drawn and animated like any model.
+
+## What an import makes
+
+The result is in `assets/models/` unless `path` says otherwise, and `details.result` and `details.why` say which it is.
+
+| The file | The asset |
+|---|---|
+| No visible mesh changes shape, appears or vanishes: only the transforms are animated, or nothing is | `"model"`: a `.glb`. The object hierarchy is kept, and the animation is a clip named after the file (`details.clip`): a `MeshRenderer` with the file plus an `Animator` with that `clip` plays it. |
+| A mesh deforms or changes its faces, a mesh appears or vanishes, or a transform shears | `"geometryCache"`: a `.fageo`. |
+
+A `path` that ends in `.fageo` makes a cache of any file. A `path` that ends in `.glb` for a file that needs a cache is an
+error that names the mesh.
+
+## Options
+
+Alongside the arguments every import takes (`path`, `license`, `author`, `sourceUrl`, `ai`, `overwrite`):
+
+| Argument | Meaning |
+|---|---|
+| `scale` | Metres per unit of the file (above 0, up to 1000000). Default 1. Files are often in centimetres: `0.01`. A result more than 50 m across is a warning that says so. |
+| `upAxis` | The file's up direction: `y` (default), `z`, `x`, or with `-`. |
+| `frontAxis` | The file's direction that becomes +Z. Default `z`, or `-y` when the up axis is `z` or `-z`. It must be at a right angle to up. |
+| `fps` | Sampling rate, 0.001 to 1000. Default: the file's own rate when its samples are evenly spaced, otherwise exactly the times it has samples at. |
+| `frames` | `[first, last]`: only these frames, both included. A frame number is the file's time times the sampling rate; a file whose samples are not evenly spaced needs `fps` too. A range partly outside the animation is cut, with a warning. |
+| `precision` | The position step of a cache in metres, 1e-7 to 1000. Default 0.0001. No stored position is further than `precision` x 0.87 from the source's (`details.maxError` is what it came to); a larger step gives a smaller file. |
+
+The axes turn the model and never mirror it. The conversion is deterministic: the same file and arguments give the same
+bytes.
+
+## What is read
+
+Only Alembic files in the **Ogawa** container, which is what current programs write. A file in the older HDF5 container is
+an error that says to export it again as Ogawa; so is a file that was cut short or never finished.
+
+- **Transforms** (`Xform`): every operation (translate, rotate, scale, matrix), animated, and the flag that stops a node
+  from inheriting its parent's.
+- **Meshes** (`PolyMesh`): points, faces of any number of corners (triangulated), normals and UVs in any scope, indexed or
+  not, the first colour set, face sets (each becomes a material slot named after it; other faces take `default`) and
+  velocities (kept in a cache for meshes whose faces change). A mesh without normals gets smooth ones.
+- **Subdivision surfaces** are read as their control cage, with a warning.
+- **Visibility**, animated or not. A mesh hidden in every frame is left out, with a warning.
+
+Not imported, each with a warning: curves, points, NURBS surfaces, cameras, lights, materials (slots keep their names; set
+the materials in the engine) and every other mesh attribute.
+
+Between two of the file's samples, points (when the faces are the same) and transform values are blended; faces, normals,
+UVs, colours and visibility are those of the earlier sample.
+
+## Size limits
+
+An `.abc` is read piece by piece, never whole, so `importLimits.maxFileBytes` does not apply to it: a cache of several
+gigabytes imports. What it asks for is still limited ([Assets: import limits](ASSETS_IMPORT_LIMITS.md)):
+`importLimits.maxVertices` bounds the points and the face corners of one mesh, and 100 times that the points of all meshes
+times the frames. A cache holds at most 100000 frames, 4096 meshes, 2000000 mesh frames and 8388608 vertices in one mesh.
+The frames of a `.fageo` are written one at a time next to the destination and moved into place when the import succeeds,
+so a failed or cancelled import leaves nothing behind.
+
+## The .fageo format
+
+Version 1. Every number is little-endian; `f32` and `f64` are IEEE 754. A string is a `u16` byte length (4096 at most)
+and UTF-8. A transform is 12 `f32`, the columns x, y, z and translation of a 3x4 matrix. Positions are in metres,
+right-handed, +Y up; triangles are counter-clockwise from the front; uv (0, 0) is the top left. In a pack the file is
+stored uncompressed, so that a frame can be read from the middle of it.
+
+**Header** (64 bytes): the magic `46 41 47 45 4F 0D 0A 1A` ("FAGEO"), `u32` version, `u32` flags (0), `u64` file size,
+`u64` size of the frame table, `u64` offset of the chunk table, `u32` frame count, `u32` track count, `u32` chunk count,
+`u32` 0, `f32` precision, `u32` 0.
+
+**Frame table** (right after the header): the `f64` time of every frame in seconds, strictly increasing, the first one 0;
+then for each track (a mesh):
+
+- name, `u16` material count (1 or more) and their names;
+- `u32` flags: 1 constant topology (every frame has the same vertex count, indices and submeshes), 2 normals, 4 UVs,
+  8 colours, 16 velocities, 32 one transform for all frames, 64 one visibility for all frames;
+- `u32` most vertices and `u32` most indices of any frame;
+- the bounds over all frames (`f32` x 3 minimum, x 3 maximum), in the cache's space;
+- with flag 32 the transform; with flag 64 a `u8` visible;
+- for every frame: `u32` geometry chunk, `u32` topology chunk, the bounds of the frame, the transform unless flag 32, a
+  `u8` visible unless flag 64.
+
+**Chunk table** (at the end of the file): for every chunk `u64` offset, `u32` stored size, `u32` size once decompressed,
+`u32` codec (0 stored, 1 zstd), `u32` 0. Two frames or tracks with the same data name the same chunk, so what never
+changes is stored once. No chunk needs another one: any frame is read on its own.
+
+**Topology chunk:** `u32` vertex count, `u32` index count, `u32` submesh count, `u32` attributes (4 UVs, 8 colours); the
+submeshes as `u32` material, `u32` first index, `u32` index count; the indices, each the zigzag of its difference from
+the one before (the first from 0); then the UVs (2 `f32` per vertex) and the colours (4 `f32` per vertex, rgba).
+
+**Geometry chunk:** `u32` vertex count, `u32` streams (2 normals, 16 velocities), `f32` x 3 origin, `f32` step. Then:
+
+- positions: `q = round((p - origin) / step)` per axis (`p = origin + q * step`), each stored as the zigzag of its
+  difference from the same axis of the vertex before, all x, y, z of a vertex together;
+- normals: octahedral, two signed 16-bit values per vertex (32767 is 1), each the zigzag, in 16 bits, of its difference
+  from the same component of the vertex before;
+- velocities: 3 `f32` per vertex, in metres per second.
+
+Every array of a chunk (indices, positions, normals, UVs, colours, velocities) is stored by **byte planes**: the lowest
+byte of all its values, then the next byte of all of them, and so on. "zigzag" maps a difference d to
+`(d << 1) ^ (d >> 31)` (`>> 15` for the 16-bit ones), so that small differences of either sign are small numbers.
+
+## Reading it from C++
+
+`GeoCache::open(path)` reads the header and the tables, not the frames; `info()` has the times, the tracks and the bounds,
+and `frame(track, i)` what the table says about one frame (transform, bounds, visibility and chunk numbers: the same
+number is the same data). `read_frame(track, i, out)` decodes one frame and may be called from worker threads;
+`sample(time)` gives the two frames around a time and the blend between them. Every value of a file is checked: a damaged
+file is an error that says to import the source again.

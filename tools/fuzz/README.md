@@ -25,7 +25,7 @@ request head, cookie and access decision), `translations` (read_csv, read_xliff)
 byte picks the format: 0 .wav, 1 .ogg, 2 .mp3, 3 .qoa), `midi` (parse_midi, write_midi) and `soundfont`
 (Soundfont::from_memory, one rendered note), `video` (VideoDecoder: open, seek, play, picture and audio of an .mpg), `avi` (AviReader: headers, index, scan, frames and audio of a Motion-JPEG recording), and
 the importers of tools/common: `psd` (read_psd_layers, decode_image), `aseprite` (import_aseprite_bytes), `vox` (import_vox_bytes), `obj`
-(import_obj_text; the input is the OBJ, a NUL byte, then the .mtl), `svg` (SvgDoc::parse and write, rasterize_svg_text),
+(import_obj_text; the input is the OBJ, a NUL byte, then the .mtl), `abc` (import_abc_bytes), `geocache` (GeoCache::open_bytes, read_frame and sample), `svg` (SvgDoc::parse and write, rasterize_svg_text),
 `zip` (zip_entries, zip_entry_names, zip_each_entry on a file the target writes to its own temporary folder), plus
 `ies_lut` (parse_ies, parse_cube_lut; the first byte picks 0 .ies or 1 .cube), `terrain` (decode_terrain_heightmap;
 first byte 0 .r16, else .png) `probes` (decode_probe_set and a re-encode), `websocket` (Session::feed as client and
