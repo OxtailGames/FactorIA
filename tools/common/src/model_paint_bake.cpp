@@ -75,9 +75,9 @@ Result<Image> channel_picture(const std::string& projectDir, const std::string& 
                                            assets_detail::project_import_limits(projectDir));
     if (!image.ok()) return make_error(png + ": " + image.error().message, image.error().hint);
     if (image->width != size || image->height != size)
-        return make_error(std::format("'{}' is {}x{}, not the {}x{} of the atlas.", png, image->width, image->height,
-                                      size, size),
-                          "Run image.bake on '" + rel + "'.");
+        return make_error(
+            std::format("'{}' is {}x{}, not the {}x{} of the atlas.", png, image->width, image->height, size, size),
+            "Run image.bake on '" + rel + "'.");
     return image;
 }
 
@@ -254,6 +254,17 @@ std::string channel_document(const ModelDoc& doc, const std::string& output, Pai
     return model_texture_detail::output_stem(output) + "." + paint_channel_name(channel) + kImageDocSuffix;
 }
 
+bool is_paint_document(const std::string& projectDir, const std::string& rel, PaintChannel channel) {
+    if (!in_project(projectDir, rel)) return false;
+    const auto text = tooling_detail::read_file(assets_detail::project_file(projectDir, rel));
+    if (!text) return false;
+    const auto json = parse_json(*text, rel);
+    if (!json.ok()) return text->find("\"paintChannel\"") != std::string::npos;
+    if (!json->is_object()) return false;
+    const auto it = json->find("paintChannel");
+    return it != json->end() && it->is_string() && it->get<std::string>() == paint_channel_name(channel);
+}
+
 std::vector<std::pair<PaintChannel, std::string>> painted_channels(const std::string& projectDir, const ModelDoc& doc,
                                                                    const std::string& output) {
     std::vector<std::pair<PaintChannel, std::string>> out;
@@ -261,7 +272,7 @@ std::vector<std::pair<PaintChannel, std::string>> painted_channels(const std::st
     for (const PaintChannel c : kPaintChannels) {
         if (c == PaintChannel::Base) continue;
         std::string rel = channel_document(doc, output, c);
-        if (in_project(projectDir, rel)) out.emplace_back(c, std::move(rel));
+        if (is_paint_document(projectDir, rel, c)) out.emplace_back(c, std::move(rel));
     }
     return out;
 }
@@ -284,10 +295,11 @@ Result<PaintedMaps> apply_paint(const std::string& projectDir, const ModelDoc& d
         out.inputs.push_back(png);
         if (!anything_painted(*image)) continue;
         if (resized || layoutMoved)
-            out.warnings.push_back(std::format(
-                "The uv layout or the texture size changed since the last bake: what you painted on the {} channel ('{}') "
-                "keeps its pixels, which no longer line up with the model. Paint it again.",
-                paint_channel_name(channel), rel));
+            out.warnings.push_back(
+                std::format("The uv layout or the texture size changed since the last bake: what you painted on the {} "
+                            "channel ('{}') "
+                            "keeps its pixels, which no longer line up with the model. Paint it again.",
+                            paint_channel_name(channel), rel));
         painted[std::size_t(channel)] = std::move(*image);
     }
     const auto of = [&painted](PaintChannel c) -> const Image* {

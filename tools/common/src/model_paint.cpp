@@ -97,9 +97,7 @@ struct Segment {
     Box box;
 };
 
-Vec3 mirrored(Vec3 v, int mask) {
-    return {(mask & 1) ? -v.x : v.x, (mask & 2) ? -v.y : v.y, (mask & 4) ? -v.z : v.z};
-}
+Vec3 mirrored(Vec3 v, int mask) { return {(mask & 1) ? -v.x : v.x, (mask & 2) ? -v.y : v.y, (mask & 4) ? -v.z : v.z}; }
 
 // The stencil ready to be sampled.
 struct Projection {
@@ -293,11 +291,11 @@ struct PaintCanvas::Data {
         if (!mask.parts.empty()) {
             for (std::size_t i = 0; i < mask.parts.size(); ++i)
                 if (!std::binary_search(partNames.begin(), partNames.end(), mask.parts[i]))
-                    return make_error(std::format("parts[{}]: the model has no part named '{}'.", i, mask.parts[i]),
-                                      partNames.empty()
-                                          ? "The model has no named parts: give its nodes a `part`, or leave `parts` out."
-                                          : "Parts: " + join(partNames, ", ") + "." +
-                                                did_you_mean(mask.parts[i], partNames));
+                    return make_error(
+                        std::format("parts[{}]: the model has no part named '{}'.", i, mask.parts[i]),
+                        partNames.empty()
+                            ? "The model has no named parts: give its nodes a `part`, or leave `parts` out."
+                            : "Parts: " + join(partNames, ", ") + "." + did_you_mean(mask.parts[i], partNames));
             const std::set<std::string> wanted(mask.parts.begin(), mask.parts.end());
             for (std::size_t t = 0; t < ok.size(); ++t) ok[t] = wanted.contains(part[t]) ? 1 : 0;
         }
@@ -361,8 +359,7 @@ Result<PaintCanvas> PaintCanvas::prepare(const MeshData& mesh, int size, int ble
     {
         std::vector<std::uint32_t> next(d->first.begin(), d->first.end() - 1);
         for (std::size_t i = 0; i < d->map.triangle.size(); ++i)
-            if (const std::int32_t t = d->map.triangle[i]; t >= 0)
-                d->texels[next[std::size_t(t)]++] = std::uint32_t(i);
+            if (const std::int32_t t = d->map.triangle[i]; t >= 0) d->texels[next[std::size_t(t)]++] = std::uint32_t(i);
     }
 
     d->boxes.resize(tris);
@@ -443,14 +440,15 @@ Result<PaintCoverage> PaintCanvas::stroke(const PaintStroke& s) const {
                std::fabs(v.z) <= kPaintMaxCoordinate;  // false for NaN
     };
     if (s.points.size() > std::size_t(kPaintMaxPoints))
-        return make_error(std::format("points: {} points are more than the {} of one stroke.", s.points.size(),
-                                      kPaintMaxPoints),
-                          "Send the stroke in pieces.");
+        return make_error(
+            std::format("points: {} points are more than the {} of one stroke.", s.points.size(), kPaintMaxPoints),
+            "Send the stroke in pieces.");
     if (s.points.empty() && !s.stencil)
         return make_error("points: a stroke needs at least one point.",
                           "Give points in model space, such as [[0, 0.5, 0.5]], or a stencil.");
     if (!s.normals.empty() && s.normals.size() != s.points.size())
-        return make_error("normals: there must be one per point.", "Leave `normals` out to read them from the surface.");
+        return make_error("normals: there must be one per point.",
+                          "Leave `normals` out to read them from the surface.");
     for (std::size_t i = 0; i < s.points.size(); ++i)
         if (!finite(s.points[i]))
             return make_error(std::format("points[{}]: not a finite position near the model.", i), "Use metres.");
@@ -461,8 +459,7 @@ Result<PaintCoverage> PaintCanvas::stroke(const PaintStroke& s) const {
         return make_error("radius: it must be above 0 and at most 1000 metres.", "For example 0.05.");
     if (s.stencil) {
         const PaintStencil& st = *s.stencil;
-        if (st.image.empty() ||
-            st.image.rgba.size() < std::size_t(st.image.width) * std::size_t(st.image.height) * 4)
+        if (st.image.empty() || st.image.rgba.size() < std::size_t(st.image.width) * std::size_t(st.image.height) * 4)
             return make_error("stencil.image: the picture is empty.", "Give a PNG or JPG with pixels.");
         if (!finite(st.position) || !finite(st.normal) || !(length(st.normal) > 1e-6f) || !(st.size.x > 0) ||
             !(st.size.y > 0) || !(st.size.x <= kPaintMaxCoordinate) || !(st.size.y <= kPaintMaxCoordinate))
@@ -532,9 +529,10 @@ Result<PaintCoverage> PaintCanvas::stroke(const PaintStroke& s) const {
                              [&](std::uint32_t t) { add(t, k); });
     }
     if (over)
-        return make_error("The stroke is too much work: its radius reaches too much of the model too many times.",
-                          "Use a smaller radius, send the stroke in pieces, or paint large areas with model.paint.layer "
-                          "op \"fill\".");
+        return make_error(
+            "The stroke is too much work: its radius reaches too much of the model too many times.",
+            "Use a smaller radius, send the stroke in pieces, or paint large areas with model.paint.layer "
+            "op \"fill\".");
 
     // ---- the texels
     const float cosMax = det::cos(s.maxAngle * kDegToRad);
@@ -598,8 +596,7 @@ Result<PaintCoverage> PaintCanvas::stroke(const PaintStroke& s) const {
             if (!(best > 0.5f / 255.0f)) continue;  // too little to change a byte
             hit.push_back(std::uint32_t(i));
             amounts.push_back(std::min(best, 1.0f));
-            if (projection)
-                colors.push_back({to_byte(bestColor.x), to_byte(bestColor.y), to_byte(bestColor.z), 255});
+            if (projection) colors.push_back({to_byte(bestColor.x), to_byte(bestColor.y), to_byte(bestColor.z), 255});
         }
     }
     PaintCoverage out;

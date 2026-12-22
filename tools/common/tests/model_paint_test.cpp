@@ -2,14 +2,18 @@
 // model.paint.* commands: the channel documents, the maps of the .glb, what stays untouched and what a failure puts back.
 #include <doctest.h>
 
+#include <chrono>
 #include <cmath>
+#include <map>
 
 #include "asset_test_helpers.h"
+#include "assets_internal.h"
 #include "fa/scene/model_texture.h"
 #include "fa/tooling/image_doc.h"
 #include "fa/tooling/model_bake.h"
 #include "fa/tooling/model_paint.h"
 #include "fa_test_paths.h"
+#include "model_eval_cache.h"
 
 using namespace fa;
 using namespace fa::testing;
@@ -104,6 +108,24 @@ int opaque(const Image& image) {
     for (std::size_t i = 3; i < image.rgba.size(); i += 4) n += image.rgba[i] != 0;
     return n;
 }
+
+// Every file of the project and its bytes, without the engine's own folder.
+std::map<std::string, std::string> snapshot(const AssetsProject& p) {
+    std::map<std::string, std::string> out;
+    for (const auto& e : std::filesystem::recursive_directory_iterator(p.dir)) {
+        const std::string rel = e.path().lexically_relative(p.dir).generic_string();
+        if (e.is_regular_file() && !rel.starts_with(".factoria")) out[rel] = read_all(e.path());
+    }
+    return out;
+}
+
+Json json_of(const AssetsProject& p, const std::string& rel) { return parse_json(read_all(p.file(rel)), rel).value(); }
+
+const char* kBall = "assets/models/ball.model.json";
+const char* kBallDoc = R"({"format": "factoria.model/1",
+    "nodes": [{"op": "sphere", "id": "body", "radius": 0.5, "part": "body"}],
+    "uv": {"method": "unwrap"}, "texturing": {"size": 256},
+    "gameReady": {"lodChain": {"enabled": true, "levels": 2}, "collider": {"shape": "decomposed", "maxHulls": 4}}})";
 
 bool listed(const Json& list, const std::string& value) {
     for (const Json& v : list)
@@ -270,8 +292,8 @@ TEST_CASE("model.paint.stroke: textures the model, paints its layer, leaves the 
     CHECK(r["texels"].get<int>() > 100);
     CHECK(r["size"] == 256);
     CHECK(r["rect"]["width"].get<int>() > 0);
-    for (const char* f : {"assets/models/crate.glb", "assets/models/crate.paint.png",
-                          "assets/models/crate.texture.png", "assets/models/crate.texture.image.json", "assets.json"})
+    for (const char* f : {"assets/models/crate.glb", "assets/models/crate.paint.png", "assets/models/crate.texture.png",
+                          "assets/models/crate.texture.image.json", "assets.json"})
         CHECK_MESSAGE(listed(r["files"], f), f);
     CHECK(c.state() == ModelBakeState::Fresh);
     CHECK_FALSE(c.p.exists("assets/models/crate.roughness.image.json"));
@@ -299,9 +321,9 @@ TEST_CASE("model.paint.stroke: textures the model, paints its layer, leaves the 
     CHECK(d.glb() == glb);
 
     // a stroke in the air writes nothing
-    const Json none = c.p.ok("model.paint.stroke", {{"path", kCrate},
-                                                   {"points", Json::array({Json::array({5, 5, 5})})},
-                                                   {"paint", {{"base", "#0000ff"}}}});
+    const Json none =
+        c.p.ok("model.paint.stroke",
+               {{"path", kCrate}, {"points", Json::array({Json::array({5, 5, 5})})}, {"paint", {{"base", "#0000ff"}}}});
     CHECK(none["files"].empty());
     CHECK(none["texels"] == 0);
     CHECK(none["warnings"].size() == 1);
@@ -334,8 +356,7 @@ TEST_CASE("model.paint.stroke: each channel has its image document and the .glb 
     CHECK(c.glb() == plain);
     CHECK(plain.find("\"metallicRoughnessTexture\"") == std::string::npos);
 
-    const Json r = c.stroke(
-        {{"paint", {{"roughness", 0.2}, {"metal", 1}, {"height", 1}, {"emission", "#ff8000"}}}});
+    const Json r = c.stroke({{"paint", {{"roughness", 0.2}, {"metal", 1}, {"height", 1}, {"emission", "#ff8000"}}}});
     for (const char* channel : {"roughness", "metal", "height", "emission"}) {
         const std::string doc = std::string("assets/models/crate.") + channel + ".image.json";
         CHECK_MESSAGE(c.p.exists(doc), doc);
@@ -378,8 +399,8 @@ TEST_CASE("model.paint.stroke: each channel has its image document and the .glb 
     CHECK(slopes > 20);  // the edge of the raised stroke
 
     // erasing every painted channel takes the maps out of the .glb again
-    const Json erased = c.stroke({{"erase", Json::array({"roughness", "metal", "height", "emission"})},
-                                  {"radius", 0.4}});
+    const Json erased =
+        c.stroke({{"erase", Json::array({"roughness", "metal", "height", "emission"})}, {"radius", 0.4}});
     CHECK(c.glb().find("\"metallicRoughnessTexture\"") == std::string::npos);
     CHECK(c.glb().find("\"normalTexture\"") == std::string::npos);
     CHECK(c.glb().find("\"emissiveTexture\"") == std::string::npos);
@@ -474,4 +495,241 @@ TEST_CASE("model.paint: a mistake writes nothing, a failed bake puts everything 
     CHECK(c.p.manifest() == parse_json(manifest, "before").value());
     CHECK(c.glb() == glb);
     CHECK(c.state() == ModelBakeState::Fresh);
+}
+
+TEST_CASE("model.paint.stroke: a failure puts back the LODs, the collider pieces and the prefab; success lists them") {
+    AssetsProject p;
+    write_all(p.file(kBall), kBallDoc);
+    // the prefab cannot be written: a folder with something in it has its name
+    std::filesystem::create_directories(p.file("assets/models/ball.prefab.json"));
+    write_all(p.file("assets/models/ball.prefab.json/keep.txt"), "keep");
+    const auto before = snapshot(p);
+    const Json args = {{"path", kBall},
+                       {"points", Json::array({Json::array({0, 0, 0.5})})},
+                       {"radius", 0.2},
+                       {"paint", {{"base", "#ff0000"}}}};
+    const CommandResult r = p.call("model.paint.stroke", args);
+    CHECK_FALSE(r.ok);
+    CHECK_MESSAGE(r.error.dump().find("Nothing was changed") != std::string::npos, r.error.dump());
+    const auto after = snapshot(p);
+    for (const auto& [rel, bytes] : after) CHECK_MESSAGE(before.count(rel) == 1, rel);
+    CHECK(after == before);
+
+    std::filesystem::remove_all(p.file("assets/models/ball.prefab.json"));
+    const Json done = p.ok("model.paint.stroke", args);
+    for (const char* f : {"assets/models/ball.glb", "assets/models/ball.lod1.glb", "assets/models/ball.collider1.glb",
+                          "assets/models/ball.prefab.json", "assets.json"})
+        CHECK_MESSAGE(listed(done["files"], f), f);
+
+    // and with gameReady the painted maps are in the model and in its LODs
+    p.ok("model.paint.stroke",
+         {{"path", kBall}, {"points", args["points"]}, {"radius", 0.2}, {"paint", {{"roughness", 0.1}}}});
+    for (const char* f : {"assets/models/ball.glb", "assets/models/ball.lod1.glb"})
+        CHECK_MESSAGE(read_all(p.file(f)).find("baked_metalrough") != std::string::npos, f);
+    CHECK(model_bake_status(p.dir, kBall).state == ModelBakeState::Fresh);
+}
+
+TEST_CASE("model.paint.stroke: a smaller texturing.size keeps what was painted outside the atlas") {
+    Crate c;
+    c.p.ok("model.paint.layer",
+           {{"path", kCrate}, {"op", "fill"}, {"layer", "paint"}, {"paint", {{"base", "#ff0000"}}}});
+    const Image full = c.image("assets/models/crate.paint.png");
+    REQUIRE(full.width == 256);
+    const auto outside = [&full](const Image& image) {
+        int changed = 0, painted = 0;
+        for (int y = 0; y < 256; ++y)
+            for (int x = 0; x < 256; ++x) {
+                if (x < 128 && y < 128) continue;
+                painted += get(full, x, y).a != 0;
+                changed += !(get(image, x, y) == get(full, x, y));
+            }
+        REQUIRE(painted > 100);
+        return changed;
+    };
+    const auto resize = [&c](int size) {
+        Json doc = json_of(c.p, kCrate);
+        doc["texturing"]["size"] = size;
+        write_all(c.p.file(kCrate), doc.dump());
+    };
+    resize(128);
+    const Json small = c.stroke({{"paint", {{"base", "#00ff00"}}}});
+    CHECK(small["size"] == 128);
+    CHECK(has_warning(small, "top-left"));
+    const Image kept = c.image("assets/models/crate.paint.png");
+    REQUIRE(kept.width == 256);
+    REQUIRE(kept.height == 256);
+    CHECK(outside(kept) == 0);
+
+    resize(256);
+    c.p.ok("model.bake", {{"path", kCrate}});
+    CHECK(outside(c.image("assets/models/crate.paint.png")) == 0);
+}
+
+TEST_CASE("model.paint.stroke: a layer whose picture is not a .png is refused and the picture left alone") {
+    Crate c;
+    c.p.ok("model.texture", {{"path", kCrate}, {"picture", false}});
+    const std::string photo = "assets/models/photo.jpg";
+    write_png(c.p.file(photo), make_image(256, 256, Rgba{9, 9, 9, 255}));  // decoded by content
+    const std::string bytes = read_all(c.p.file(photo));
+    Json doc = json_of(c.p, "assets/models/crate.texture.image.json");
+    for (Json& layer : doc["layers"])
+        if (layer["name"] == "paint") layer["source"] = photo;
+    write_all(c.p.file("assets/models/crate.texture.image.json"), doc.dump());
+    const CommandResult r =
+        c.p.call("model.paint.stroke",
+                 {{"path", kCrate}, {"points", Json::array({Json::array({0, 0, 0.5})})}, {"paint", {{"base", "red"}}}});
+    CHECK_FALSE(r.ok);
+    CHECK_MESSAGE(r.error.dump().find("is not a .png") != std::string::npos, r.error.dump());
+    CHECK(read_all(c.p.file(photo)) == bytes);
+}
+
+TEST_CASE("model.paint: an image document of a channel's name that the user had stays theirs") {
+    Crate c;
+    const std::string rel = "assets/models/crate.height.image.json";
+    write_all(
+        c.p.file(rel),
+        R"({"format": "factoria.image/1", "width": 8, "height": 8, "layers": [{"kind": "fill", "color": "#ffffff"}]})");
+    const std::string bytes = read_all(c.p.file(rel));
+    c.stroke({{"paint", {{"base", "#ff0000"}}}});
+    c.p.ok("model.bake", {{"path", kCrate}});
+    c.p.ok("model.paint.layer", {{"path", kCrate}, {"op", "add"}, {"layer", "rust"}});
+    CHECK(read_all(c.p.file(rel)) == bytes);
+    CHECK(c.glb().find("\"normalTexture\"") == std::string::npos);
+    CHECK(c.state() == ModelBakeState::Fresh);
+
+    const CommandResult r =
+        c.p.call("model.paint.stroke",
+                 {{"path", kCrate}, {"points", Json::array({Json::array({0, 0, 0.5})})}, {"paint", {{"height", 1}}}});
+    CHECK_FALSE(r.ok);
+    CHECK_MESSAGE(r.error.dump().find("was not made by model.paint") != std::string::npos, r.error.dump());
+    CHECK(read_all(c.p.file(rel)) == bytes);
+    CHECK_FALSE(c.p.exists("assets/models/crate.height.png"));
+
+    const Json erased = c.stroke({{"erase", Json::array({"height"})}});
+    CHECK(has_warning(erased, "nothing was erased"));
+    const Json info = c.p.ok("model.paint.info", {{"path", kCrate}});
+    int foreign = 0;
+    for (const Json& channel : info["channels"])
+        if (channel["channel"] == "height") {
+            CHECK(channel["exists"] == false);
+            foreign += channel.value("foreign", false);
+        }
+    CHECK(foreign == 1);
+}
+
+TEST_CASE("model.paint.layer: opacity and blend of a channel nothing was painted on say which have something") {
+    Crate c;
+    c.stroke({{"paint", {{"base", "#ff0000"}, {"roughness", 0.2}}}});
+    for (const char* op : {"opacity", "blend"}) {
+        const CommandResult r = c.p.call("model.paint.layer", {{"path", kCrate},
+                                                               {"op", op},
+                                                               {"layer", "paint"},
+                                                               {"channel", "metal"},
+                                                               {"opacity", 0.5},
+                                                               {"blend", "multiply"}});
+        CHECK_FALSE(r.ok);
+        CHECK_MESSAGE(r.error.dump().find("base, roughness") != std::string::npos, r.error.dump());
+    }
+    c.p.ok("model.paint.layer",
+           {{"path", kCrate}, {"op", "opacity"}, {"layer", "paint"}, {"channel", "roughness"}, {"opacity", 0.5}});
+    CHECK(json_of(c.p, "assets/models/crate.roughness.image.json")["layers"][0]["opacity"] == 0.5);
+}
+
+TEST_CASE("model.paint.stroke: a stencil paints where its picture is opaque") {
+    const auto stamped = [](int opaqueColumns) {
+        Crate c;
+        Image stencil = make_image(32, 32, Rgba{255, 255, 255, 0});
+        fill_rect(stencil, 0, 0, opaqueColumns, 32, Rgba{255, 255, 255, 255});
+        write_png(c.p.file("assets/stencil.png"), stencil);
+        c.p.ok("model.paint.stroke",
+               {{"path", kCrate},
+                {"stencil", {{"image", "assets/stencil.png"}, {"position", {0, 0, 0.5}}, {"size", 0.5}}},
+                {"paint", {{"base", "#0000ff"}}}});
+        return opaque(c.image("assets/models/crate.paint.png"));
+    };
+    const int whole = stamped(32), half = stamped(16);
+    CHECK(whole > 500);
+    CHECK(half > whole / 4);
+    CHECK(half < whole * 3 / 4);
+}
+
+TEST_CASE("model paint: the evaluation cache gives the same bytes and forgets what changed") {
+    AssetsProject p;
+    const std::string part = "assets/models/part.model.json", kit = "assets/models/kit.model.json";
+    const std::string source = "assets/models/part.glb";
+    const auto make_part = [&](double width) {
+        write_all(p.file(part), Json({{"format", "factoria.model/1"},
+                                      {"nodes", Json::array({{{"op", "box"}, {"size", {width, 1, 1}}}})}})
+                                    .dump());
+        p.ok("model.bake", {{"path", part}});
+    };
+    const auto set_time = [&p, &source](std::chrono::seconds from_now) {
+        std::filesystem::last_write_time(p.file(source), std::filesystem::file_time_type::clock::now() + from_now);
+    };
+    make_part(1);
+    set_time(std::chrono::seconds(-3600));
+    write_all(p.file(kit), R"({"format": "factoria.model/1",
+        "knobs": {"width": {"default": 1, "min": 0.5, "max": 3, "doc": "Width."}},
+        "nodes": [{"op": "mesh", "source": "assets/models/part.glb"},
+                  {"op": "box", "id": "top", "size": [{"$knob": "width"}, 0.2, 1], "position": [0, 1, 0]}],
+        "uv": {"method": "unwrap"}})");
+    double top = 0.2;  // written into the document, to change it
+    const auto glb_of = [&](const ModelKnobValues& knobs, bool cached) {
+        assets_detail::ProjectRootGuard root(p.dir);
+        Json json = json_of(p, kit);
+        json["nodes"][1]["size"][1] = top;
+        auto doc = parse_model_doc(json, kit, nullptr, knobs.empty() ? nullptr : &knobs);
+        REQUIRE_MESSAGE(doc.ok(), doc.error().message);
+        auto built = cached ? model_eval_cache::evaluate(p.dir, kit, json, knobs, *doc)
+                            : evaluate_model(*doc, model_project_eval_options(p.dir));
+        REQUIRE_MESSAGE(built.ok(), built.error().message);
+        auto glb = mesh_to_glb(built->data, "assets/models/kit.glb");
+        REQUIRE(glb.ok());
+        return std::string(glb->begin(), glb->end());
+    };
+    // one evaluation through the cache: was it remembered, and is it what a fresh one gives?
+    const auto check = [&](const ModelKnobValues& knobs, bool hit) {
+        const auto was = model_eval_cache::stats();
+        const std::string glb = glb_of(knobs, true);
+        const auto now = model_eval_cache::stats();
+        CHECK(now.hits - was.hits == (hit ? 1u : 0u));
+        CHECK(now.misses - was.misses == (hit ? 0u : 1u));
+        CHECK(glb == glb_of(knobs, false));
+        return glb;
+    };
+    model_eval_cache::clear();
+    const std::string first = check({}, false);
+    CHECK(check({}, true) == first);
+    top = 0.4;  // the document
+    CHECK(check({}, false) != first);
+    top = 0.2;
+    CHECK(check({{"width", 2}}, false) != first);  // a knob
+    CHECK(check({{"width", 2}}, true) != first);
+    make_part(2);  // a file it reads
+    set_time(std::chrono::seconds(-1800));
+    CHECK(check({}, false) != first);
+    check({}, true);
+    CHECK(model_eval_cache::stats().entries <= model_eval_cache::kEntries);
+
+    // a file written just now is not trusted: nothing is remembered
+    model_eval_cache::clear();
+    set_time(std::chrono::seconds(3600));
+    check({}, false);
+    check({}, false);
+    CHECK(model_eval_cache::stats().entries == 0);
+}
+
+TEST_CASE("model.paint.stroke: the .glb is the same with the evaluation remembered or not") {
+    const Json paint = {{"paint", {{"roughness", 0.2}}}};
+    Crate a;
+    a.stroke(paint);
+    const auto was = model_eval_cache::stats();
+    a.stroke(paint);
+    CHECK(model_eval_cache::stats().hits > was.hits);
+    Crate b;
+    model_eval_cache::clear();
+    b.stroke(paint);
+    model_eval_cache::clear();
+    b.stroke(paint);
+    CHECK(a.glb() == b.glb());
 }

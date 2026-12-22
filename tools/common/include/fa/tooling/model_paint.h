@@ -24,9 +24,8 @@ namespace fa {
 // What a stroke paints. Base and emission are colours; roughness, metal and height are grey values from 0 to 1.
 enum class PaintChannel : std::uint8_t { Base, Roughness, Metal, Height, Emission };
 
-inline constexpr std::array<PaintChannel, 5> kPaintChannels = {PaintChannel::Base, PaintChannel::Roughness,
-                                                               PaintChannel::Metal, PaintChannel::Height,
-                                                               PaintChannel::Emission};
+inline constexpr std::array<PaintChannel, 5> kPaintChannels = {
+    PaintChannel::Base, PaintChannel::Roughness, PaintChannel::Metal, PaintChannel::Height, PaintChannel::Emission};
 
 const char* paint_channel_name(PaintChannel channel);  // "base", "roughness", "metal", "height", "emission"
 std::optional<PaintChannel> parse_paint_channel(std::string_view name);
@@ -82,9 +81,9 @@ struct PaintRect {
 // The texels of a size x size atlas a stroke or a fill reaches, bleed included.
 struct PaintCoverage {
     int size = 0;
-    PaintRect rect;                     // the smallest rectangle that holds every texel below
-    std::vector<std::uint32_t> texels;  // ascending, y * size + x
-    std::vector<float> amount;          // one per texel, above 0 and at most 1
+    PaintRect rect;                                   // the smallest rectangle that holds every texel below
+    std::vector<std::uint32_t> texels;                // ascending, y * size + x
+    std::vector<float> amount;                        // one per texel, above 0 and at most 1
     std::vector<std::array<std::uint8_t, 4>> colors;  // with a stencil: its colour at each texel (alpha is in `amount`)
     std::size_t surface = 0;                          // how many of the texels lie on the surface (not bleed)
 };

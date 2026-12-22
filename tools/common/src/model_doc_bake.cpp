@@ -18,6 +18,7 @@
 #include "fa/tooling/image_doc.h"
 #include "fa/tooling/project_fs.h"
 #include "fa/tooling/style_guide.h"
+#include "model_eval_cache.h"
 #include "model_paint_bake.h"
 #include "model_texture_bake.h"
 #include "util.h"
@@ -41,10 +42,24 @@ Json manifest_entry(const std::string& projectDir, const std::string& rel) {
     return assets::entry(rel);
 }
 
+// load_model_doc, which also answers the JSON it parsed: the same read, so both are of the same content.
+Result<ModelDoc> load_doc(const std::string& rel, const ModelKnobValues* knobs, Json* content) {
+    if (content) {
+        if (const auto text = fs::read_text(rel)) {
+            auto json = parse_json(*text, rel);
+            if (!json) return json.error();
+            auto doc = parse_model_doc(*json, rel, nullptr, knobs);
+            if (doc.ok()) *content = std::move(*json);
+            return doc;
+        }
+    }
+    return load_model_doc(rel, nullptr, knobs);  // the error of a file that cannot be read
+}
+
 bool load_for_bake(const std::string& projectDir, const std::string& rel, ModelDoc& doc, ModelBakeStatus& status,
-                   const ModelKnobValues* knobs = nullptr) {
+                   const ModelKnobValues* knobs = nullptr, Json* content = nullptr) {
     ProjectRootGuard root(projectDir);
-    auto loaded = load_model_doc(rel, nullptr, knobs);
+    auto loaded = load_doc(rel, knobs, content);
     if (!loaded.ok()) {
         status.state = ModelBakeState::Broken;
         status.reason = loaded.error().message;
@@ -204,7 +219,7 @@ ModelBakeStatus model_bake_status(const std::string& projectDir, const std::stri
 }
 
 ModelKnobValues model_paint_detail::recorded_knobs(const std::string& projectDir, const std::string& rel, ModelDoc& doc,
-                                                   ModelBakeStatus& status, std::string& dropped) {
+                                                   ModelBakeStatus& status, std::string& dropped, Json* content) {
     // a document baked with knob values keeps them when it is baked again (a stale bake, an edit): the recipe has them
     const Json recipe = assets_detail::recipe_of(manifest_entry(projectDir, status.output));
     // (only the recipe of THIS document: another document baked with overwrite onto the same .glb has other knobs)
@@ -219,7 +234,8 @@ ModelKnobValues model_paint_detail::recorded_knobs(const std::string& projectDir
         ModelDoc withKnobs;
         ModelBakeStatus withStatus;
         auto recorded = model_knob_values_from_json(values);
-        if (recorded.ok() && !recorded->empty() && load_for_bake(projectDir, rel, withKnobs, withStatus, &*recorded)) {
+        if (recorded.ok() && !recorded->empty() &&
+            load_for_bake(projectDir, rel, withKnobs, withStatus, &*recorded, content)) {
             doc = std::move(withKnobs);
             status = std::move(withStatus);
             return std::move(*recorded);
@@ -277,10 +293,11 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
     ModelBakeStatus status;
     ModelKnobValues knobs = options.knobs;
     std::string droppedKnobs;
-    if (!load_for_bake(projectDir, rel, doc, status, knobs.empty() ? nullptr : &knobs))
+    Json content;  // of the document, as `doc` was read from it
+    if (!load_for_bake(projectDir, rel, doc, status, knobs.empty() ? nullptr : &knobs, &content))
         return make_error(status.reason, status.hint);
     if (knobs.empty() && options.keepRecordedKnobs && !status.output.empty())
-        knobs = model_paint_detail::recorded_knobs(projectDir, rel, doc, status, droppedKnobs);
+        knobs = model_paint_detail::recorded_knobs(projectDir, rel, doc, status, droppedKnobs, &content);
     ModelBakeResult result;
     result.document = rel;
     result.output = status.output;
@@ -308,7 +325,7 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
 
     ProjectRootGuard root(projectDir);
     Result<ModelBuild> build = options.build ? Result<ModelBuild>(*options.build)
-                                             : evaluate_model(doc, model_project_eval_options(projectDir));
+                                             : model_eval_cache::evaluate(projectDir, rel, content, knobs, doc);
     if (!build.ok()) return make_error(rel + ": " + build.error().message, build.error().hint);
     // texturing: the layer pictures, the image document they are composed in, and the material every submesh (and LOD) shares
     std::optional<model_texture_detail::TextureBake> texture;
@@ -396,6 +413,12 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
         return make_error(rel + ": cannot write '" + result.output + "': " + bytes.error().message, bytes.error().hint);
     result.sha256 = sha256_hex(bytes->data(), bytes->size());
     result.bytes = bytes->size();
+    if (options.beforeWrite) {
+        std::vector<std::string> files = {result.output};
+        for (const auto& g : ready->glbs) files.push_back(g.first);
+        if (!ready->prefabPath.empty()) files.push_back(ready->prefabPath);
+        options.beforeWrite(files);
+    }
 
     std::vector<std::string> inputs = {rel};
     for (const std::string& s : build->inputs)  // sorted, unique

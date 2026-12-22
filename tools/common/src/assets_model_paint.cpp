@@ -18,6 +18,7 @@
 #include "fa/tooling/model_bake.h"
 #include "fa/tooling/model_paint.h"
 #include "fa/tooling/project_fs.h"
+#include "model_eval_cache.h"
 #include "model_paint_bake.h"
 #include "model_texture_bake.h"
 #include "util.h"
@@ -272,10 +273,35 @@ public:
                 if (!done.ok()) failed.push_back(assets::kManifestFile);
             }
         }
+        restore_manifest_bytes();
         return failed;
     }
 
 private:
+    // The records are back. When the manifest says what it said, its own bytes come back too: putting records back can move
+    // them, or leave an empty manifest where there was none.
+    void restore_manifest_bytes() const {
+        const auto now = bytes_of(dir_, assets::kManifestFile);
+        if (!now || now == manifest_) return;
+        const auto records = [](const std::optional<std::string>& text) {
+            // (compared without regard to the order of keys)
+            nlohmann::json j = text ? nlohmann::json::parse(*text, nullptr, false) : nlohmann::json::object();
+            if (!j.is_object()) return nlohmann::json();
+            if (!j.contains("assets")) j["assets"] = nlohmann::json::object();
+            j.erase("format");
+            return j;
+        };
+        const nlohmann::json before = records(manifest_);
+        if (before.is_null() || records(now) != before) return;
+        const auto path = resolve_project_path(dir_, assets::kManifestFile);
+        if (!path.ok()) return;
+        std::error_code ec;
+        if (manifest_)
+            tooling_detail::write_file(*path, *manifest_);
+        else
+            stdfs::remove(*path, ec);
+    }
+
     struct File {
         std::string rel;
         std::optional<std::string> before;
@@ -447,20 +473,24 @@ void add_warnings(std::vector<std::string>& to, const std::vector<std::string>& 
         if (std::find(to.begin(), to.end(), w) == to.end()) to.push_back(w);
 }
 
-void bake(const std::string& projectDir, const Model& m, const ModelBuild* build, bool keepLayers, bool overwrite,
-          std::vector<std::string>& warnings) {
+void bake(const std::string& projectDir, Journal& journal, const Model& m, const ModelBuild* build, bool keepLayers,
+          bool overwrite, std::vector<std::string>& warnings) {
     ModelBakeOptions options;
     options.overwrite = overwrite;
     options.build = build;
     options.keepTextureLayers = keepLayers;
+    // which LOD and collider files there are is only known once the model is evaluated
+    options.beforeWrite = [&journal](const std::vector<std::string>& files) {
+        for (const std::string& f : files) journal.keep(f);
+    };
     auto done = bake_model_document(projectDir, m.rel, options);
     if (!done.ok()) fail("failed", done.error().message, done.error().hint);
     add_warnings(warnings, done->warnings);
 }
 
 // Writes the document and the .glb as they must be before anything is painted: the atlas, the texture document.
-void write_model(const std::string& projectDir, const Model& m, const ModelBuild* build, bool overwrite,
-                 std::vector<std::string>& warnings) {
+void write_model(const std::string& projectDir, Journal& journal, const Model& m, const ModelBuild* build,
+                 bool overwrite, std::vector<std::string>& warnings) {
     const bool changed = m.json != m.before;
     const bool fresh = !changed && model_bake_status(projectDir, m.rel).state == ModelBakeState::Fresh;
     require_usable_manifest(projectDir);
@@ -469,7 +499,7 @@ void write_model(const std::string& projectDir, const Model& m, const ModelBuild
         if (!tooling_detail::write_file(project_write_file(projectDir, m.rel), dump_json(m.json), &err))
             fail("failed", "Cannot write '" + m.rel + "': " + err, "Check that the folder is writable.");
     }
-    if (!fresh) bake(projectDir, m, build, false, overwrite, warnings);
+    if (!fresh) bake(projectDir, journal, m, build, false, overwrite, warnings);
 }
 
 // ---- layers --------------------------------------------------------------------------------------------------------------
@@ -518,6 +548,8 @@ std::optional<ChannelDoc> open_channel(const std::string& projectDir, const Mode
     ChannelDoc c;
     c.channel = channel;
     c.rel = model_paint_detail::channel_document(m.doc, m.output, channel);
+    if (channel != PaintChannel::Base && !model_paint_detail::is_paint_document(projectDir, c.rel, channel))
+        return std::nullopt;
     auto json = read_json(projectDir, c.rel);
     if (!json) return std::nullopt;
     c.before = *json;
@@ -530,6 +562,11 @@ ChannelDoc new_channel(const std::string& projectDir, const Model& m, PaintChann
     c.channel = channel;
     c.rel = model_paint_detail::channel_document(m.doc, m.output, channel);
     c.created = true;
+    if (bytes_of(projectDir, c.rel))
+        fail("invalid_argument",
+             "Painting the " + std::string(paint_channel_name(channel)) + " channel would write '" + c.rel +
+                 "', which already exists and was not made by model.paint.",
+             "Move or rename that file, or leave `" + std::string(paint_channel_name(channel)) + "` out of `paint`.");
     // the picture the document bakes to must not be a file somebody else made
     const std::string png = image_document_output(ImageDocument{}, c.rel);
     if (bytes_of(projectDir, png)) {
@@ -544,6 +581,7 @@ ChannelDoc new_channel(const std::string& projectDir, const Model& m, PaintChann
     }
     c.json = Json::object(
         {{"format", kImageDocFormat},
+         {"paintChannel", paint_channel_name(channel)},
          {"width", size},
          {"height", size},
          {"description", "What was painted on the " + std::string(paint_channel_name(channel)) + " of the model " +
@@ -601,34 +639,72 @@ void check_paintable(const std::string& rel, const Json& layer) {
                  "' cannot be painted on: it is not a pixels "
                  "layer at the top-left corner of the picture.",
              "Paint on another layer, or make one with model.paint.layer op \"add\".");
+    const std::string source = text_of(layer, "source");
+    if (!ends_with(to_lower(source), ".png"))
+        fail("invalid_argument",
+             "The layer '" + text_of(layer, "name") + "' of '" + rel + "' cannot be painted on: its picture '" +
+                 source + "' is not a .png, and painting writes PNG.",
+             "Save a .png copy of it and set the layer's `source` to the copy, or paint on another layer "
+             "(model.paint.layer op \"add\" makes one).");
 }
 
+// The top-left `width` x `height` of `from` over the top-left of `to`.
+void copy_corner(const Image& from, Image& to, int width, int height) {
+    for (int y = 0; y < height; ++y)
+        std::copy_n(&from.rgba[std::size_t(y) * std::size_t(from.width) * 4], std::size_t(width) * 4,
+                    &to.rgba[std::size_t(y) * std::size_t(to.width) * 4]);
+}
+
+// Paints on a layer's picture. The atlas is its top-left corner: a picture of another size (texturing.size changed) keeps
+// all its pixels, and one smaller than the atlas grows to it.
 PaintRect paint_layer(const std::string& projectDir, Journal& journal, const ChannelDoc& c, const std::string& layer,
-                      const PaintCoverage& coverage, const PaintValue& value) {
+                      const PaintCoverage& coverage, const PaintValue& value, std::vector<std::string>& warnings) {
     const std::vector<Json> layers = user_layers(c.json);
     const Json& l = layers[std::size_t(layer_at(layers, layer))];
     check_paintable(c.rel, l);
     const std::string source = text_of(l, "source");
-    Image image = transparent(coverage.size);
-    bool resized = true;
+    const int size = coverage.size;
+    Image image = transparent(size);
+    bool changed = true;  // there is no file yet
     if (bytes_of(projectDir, source)) {
-        auto loaded = load_image(project_file(projectDir, source), project_import_limits(projectDir));
+        const ImportLimits limits = project_import_limits(projectDir);
+        auto loaded = load_image(project_file(projectDir, source), limits);
         if (!loaded.ok()) fail("failed", source + ": " + loaded.error().message, loaded.error().hint);
-        resized = loaded->width != coverage.size || loaded->height != coverage.size;
-        if (!resized) {
-            image = std::move(*loaded);
-        } else {
-            // the part the composed picture shows of it, where it is
-            const int w = std::min(loaded->width, coverage.size), h = std::min(loaded->height, coverage.size);
-            for (int y = 0; y < h; ++y)
-                std::copy_n(&loaded->rgba[std::size_t(y) * std::size_t(loaded->width) * 4], std::size_t(w) * 4,
-                            &image.rgba[std::size_t(y) * std::size_t(coverage.size) * 4]);
+        image = std::move(*loaded);
+        changed = false;
+        if (image.width < size || image.height < size) {
+            const int width = std::max(image.width, size), height = std::max(image.height, size);
+            if (auto ok = check_image_size(limits, width, height, source); !ok.ok())
+                fail("failed", ok.error().message, ok.error().hint);
+            Image grown;
+            grown.width = width;
+            grown.height = height;
+            grown.rgba.assign(std::size_t(width) * std::size_t(height) * 4, 0);
+            copy_corner(image, grown, image.width, image.height);
+            image = std::move(grown);
+            changed = true;
         }
     }
-    auto rect = paint_apply(image, coverage, value);
-    if (!rect.ok()) fail("failed", rect.error().message, rect.error().hint);
-    if (!rect->empty() || resized) write_picture(projectDir, journal, source, image);
-    return *rect;
+    PaintRect rect;
+    if (image.width == size && image.height == size) {
+        auto painted = paint_apply(image, coverage, value);
+        if (!painted.ok()) fail("failed", painted.error().message, painted.error().hint);
+        rect = *painted;
+    } else {
+        Image corner = transparent(size);
+        copy_corner(image, corner, size, size);
+        auto painted = paint_apply(corner, coverage, value);
+        if (!painted.ok()) fail("failed", painted.error().message, painted.error().hint);
+        rect = *painted;
+        copy_corner(corner, image, size, size);
+        add_warnings(
+            warnings,
+            {std::format("'{}' is {}x{} and the atlas {}x{}: only its top-left {}x{} is on the model. The rest "
+                         "is kept, and shows again with the larger texturing.size.",
+                         source, image.width, image.height, size, size, size, size)});
+    }
+    if (!rect.empty() || changed) write_picture(projectDir, journal, source, image);
+    return rect;
 }
 
 PaintRect join_rects(PaintRect a, PaintRect b) {
@@ -671,7 +747,7 @@ Json paint_model(const std::string& projectDir, Model& m, const std::string& lay
     int size = 0;
     {
         ProjectRootGuard root(projectDir);
-        auto built = evaluate_model(m.doc, model_project_eval_options(projectDir));
+        auto built = model_eval_cache::evaluate(projectDir, m.rel, m.json, m.knobs, m.doc);
         if (!built.ok()) fail("failed", m.rel + ": " + built.error().message, built.error().hint);
         build = std::move(*built);
     }
@@ -697,9 +773,17 @@ Json paint_model(const std::string& projectDir, Model& m, const std::string& lay
                                           "`faces`; model.info lists each part's bounds."});
         return result;
     }
+    // a layer that cannot be painted on is refused before the bake, which would fail on it in words about the document
+    for (std::size_t c = 0; c < kChannels; ++c) {
+        if (!paint.value[c]) continue;
+        const auto doc = open_channel(projectDir, m, PaintChannel(c));
+        if (!doc) continue;
+        const std::vector<Json> layers = user_layers(doc->json);
+        if (const int at = layer_at(layers, layer); at >= 0) check_paintable(doc->rel, layers[std::size_t(at)]);
+    }
     return with_journal(projectDir, m, [&](Journal& journal) {
         std::vector<std::string> warnings;
-        write_model(projectDir, m, &*build, overwrite, warnings);
+        write_model(projectDir, journal, m, &*build, overwrite, warnings);
         auto base = open_channel(projectDir, m, PaintChannel::Base);
         if (!base) fail("failed", "The bake did not make '" + m.texDoc + "'.", "Report this as an engine bug.");
         if (layer_at(user_layers(base->json), layer) < 0) {
@@ -716,21 +800,27 @@ Json paint_model(const std::string& projectDir, Model& m, const std::string& lay
             if (!paint.value[c]) continue;
             const PaintChannel channel = PaintChannel(c);
             if (channel == PaintChannel::Base) {
-                rect = join_rects(rect, paint_layer(projectDir, journal, *base, layer, coverage, *paint.value[c]));
+                rect = join_rects(rect,
+                                  paint_layer(projectDir, journal, *base, layer, coverage, *paint.value[c], warnings));
                 continue;
             }
             auto doc = open_channel(projectDir, m, channel);
             if (!doc) {
-                if (paint.value[c]->erase) continue;  // nothing was ever painted there
+                if (paint.value[c]->erase) {  // nothing was ever painted there
+                    const std::string other = model_paint_detail::channel_document(m.doc, m.output, channel);
+                    if (bytes_of(projectDir, other))
+                        warnings.push_back("'" + other + "' was not made by model.paint: nothing was erased in it.");
+                    continue;
+                }
                 doc = new_channel(projectDir, m, channel, size);
             }
             sync_layers(projectDir, journal, m, base->json, *doc, size);
-            rect = join_rects(rect, paint_layer(projectDir, journal, *doc, layer, coverage, *paint.value[c]));
+            rect = join_rects(rect, paint_layer(projectDir, journal, *doc, layer, coverage, *paint.value[c], warnings));
             others.push_back(std::move(*doc));
         }
         save_channel(projectDir, journal, *base);
         for (const ChannelDoc& doc : others) save_channel(projectDir, journal, doc);
-        if (model || !others.empty()) bake(projectDir, m, &*build, true, overwrite, warnings);
+        if (model || !others.empty()) bake(projectDir, journal, m, &*build, true, overwrite, warnings);
         result["rect"] = Json::object({{"x", rect.x}, {"y", rect.y}, {"width", rect.width}, {"height", rect.height}});
         result["warnings"] = warnings;
         return result;
@@ -838,10 +928,21 @@ Json layer_command(const std::string& projectDir, const Json& a) {
         arg_error(kLayerCommand, "/index", "it is missing.", "0 is the bottom layer.");
 
     if (op == "fill") return paint_model(projectDir, m, name, *paint, nullptr, mask, overwrite);
+    if (only && *only != PaintChannel::Base && (op == "opacity" || op == "blend") &&
+        !open_channel(projectDir, m, *only)) {
+        std::vector<std::string> with = {paint_channel_name(PaintChannel::Base)};
+        for (const PaintChannel c : kPaintChannels)
+            if (c != PaintChannel::Base && open_channel(projectDir, m, c)) with.emplace_back(paint_channel_name(c));
+        arg_error(kLayerCommand, "/channel",
+                  "the layer '" + name + "' has nothing on the " + std::string(paint_channel_name(*only)) +
+                      " channel: nothing was ever painted there.",
+                  "Channels that have it: " + join(with, ", ") +
+                      ". Paint there first with model.paint.stroke, or leave `channel` out.");
+    }
 
     return with_journal(projectDir, m, [&](Journal& journal) {
         std::vector<std::string> warnings;
-        write_model(projectDir, m, nullptr, overwrite, warnings);
+        write_model(projectDir, journal, m, nullptr, overwrite, warnings);
         auto base = open_channel(projectDir, m, PaintChannel::Base);
         if (!base) fail("failed", "The bake did not make '" + m.texDoc + "'.", "Report this as an engine bug.");
         const int size = int_of(base->json, "width");
@@ -887,7 +988,7 @@ Json layer_command(const std::string& projectDir, const Json& a) {
             changed = changed || doc->json != doc->before;
             save_channel(projectDir, journal, *doc);
         }
-        if (changed) bake(projectDir, m, nullptr, true, overwrite, warnings);
+        if (changed) bake(projectDir, journal, m, nullptr, true, overwrite, warnings);
         Json names = Json::array();
         for (const Json& l : user_layers(base->json)) names.push_back(text_of(l, "name"));
         Json result = Json::object({{"path", m.rel}, {"output", m.output}, {"op", op}, {"layer", name}});
@@ -930,7 +1031,9 @@ Json info_command(const std::string& projectDir, const Json& a) {
     }
     for (const PaintChannel c : kPaintChannels) {
         const std::string doc = model_paint_detail::channel_document(m.doc, m.output, c);
-        const auto json = c == PaintChannel::Base ? base : read_json(projectDir, doc);
+        const bool foreign = c != PaintChannel::Base && bytes_of(projectDir, doc) &&
+                             !model_paint_detail::is_paint_document(projectDir, doc, c);
+        const auto json = c == PaintChannel::Base ? base : foreign ? std::nullopt : read_json(projectDir, doc);
         bool any = false;
         if (json)
             for (const Json& l : user_layers(*json)) {
@@ -944,6 +1047,7 @@ Json info_command(const std::string& projectDir, const Json& a) {
         Json one = Json::object({{"channel", paint_channel_name(c)}, {"document", doc}});
         one["exists"] = json.has_value();
         one["painted"] = any;
+        if (foreign) one["foreign"] = true;  // the file of that name is not model.paint's, and is left alone
         channels.push_back(one);
     }
     result["layers"] = layers;

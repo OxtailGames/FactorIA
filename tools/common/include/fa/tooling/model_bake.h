@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -60,6 +61,9 @@ struct ModelBakeOptions {
     // With `texturing`: keep the layer pictures and maps as the last bake drew them and only compose the image documents and the
     // painted maps again. Only for a model that was Fresh but for what was painted on it.
     bool keepTextureLayers = false;
+    // Called once, right before the .glb and the files of the gameReady settings are written, with their project-relative paths:
+    // for a caller that puts a failed bake back (which of those files there are is only known after the evaluation).
+    std::function<void(const std::vector<std::string>& files)> beforeWrite = {};
 };
 struct ModelBakeResult {
     std::string document;  // project-relative
