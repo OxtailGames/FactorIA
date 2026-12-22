@@ -419,7 +419,9 @@ moves, the scene changes (an object moves, a light or material changes), a setti
 `maxBounces`, `timeBudgetMs` (a safety net: stops early and returns `converged: false`) and `path`. It returns `{path, samples, converged, timeMs, device,
 width, height, maxBounces}` and puts the settings and the render scale back as they were. On a device that cannot trace rays it fails with an error
 that says to choose a backend that does, with `graphics.backend`. The same camera, scene, `seed` and `samples` give the same picture on a device. The
-file is an **8-bit PNG, as the engine shows the picture (tonemapped)**: there is no EXR output yet.
+file is an **8-bit PNG, as the engine shows the picture (tonemapped)**; a `path` ending in `.exr` writes OpenEXR with the
+light before exposure and tone mapping instead (linear colour space; [ASSETS_EXR.md](assets/ASSETS_EXR.md)), and the
+result has `format`, `holds` and `peak`.
 
 **When to use which.**
 

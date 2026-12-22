@@ -12,6 +12,7 @@
 #include "fa/core/features.h"
 #include "fa/core/load_trace.h"
 #include "fa/core/fs.h"
+#include "fa/core/image_exr.h"
 #include "fa/core/image_float.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
@@ -1408,7 +1409,7 @@ const ProbeBakeAsset* Assets::probe_bake(const std::string& pathIn) {
                         "' does not match the manifest's hash " + manifest->hash,
                     "The page was changed after the bake. Bake the probe again (probe.bake).");
     }
-    auto image = decode_hdr(
+    auto image = decode_float_picture(
         bytes->data(), bytes->size(),
         image_float_bytes(probe_page_width(manifest->resolution), probe_page_height(manifest->resolution), 3));
     if (!image) {
@@ -1470,6 +1471,64 @@ void Assets::upload_rgba(TextureAsset& t, const Image& img, const std::vector<Im
     t.height = img.height;
     t.format = format;
     t.enc = format == gpu::PixelFormat::Rgba8 ? TexEncoding::Raw : TexEncoding::Srgb;
+}
+
+bool Assets::upload_linear(TextureAsset& t, const ImageF& img) {
+    const gpu::PixelFormatCaps caps = gpu_.device().pixel_format_caps(gpu::PixelFormat::Rgba16F);
+    if (!caps.sample || !caps.filter) return false;
+    gpu::ImageDesc d;
+    d.width = img.width;
+    d.height = img.height;
+    d.pixelFormat = gpu::PixelFormat::Rgba16F;
+    // The mips average linear light (the values are linear); negative values read as 0 (float_to_half_bits).
+    std::vector<std::vector<std::uint16_t>> levels;
+    std::vector<float> texels = img.data;
+    int w = img.width, h = img.height;
+    for (;;) {
+        std::vector<std::uint16_t> half(texels.size());
+        for (std::size_t i = 0; i < half.size(); ++i) half[i] = float_to_half_bits(texels[i]);
+        levels.push_back(std::move(half));
+        if ((w == 1 && h == 1) || levels.size() >= std::size_t(gpu::kMaxMipmaps)) break;
+        const int nw = std::max(1, w / 2), nh = std::max(1, h / 2);
+        std::vector<float> smaller(std::size_t(nw) * std::size_t(nh) * 4);
+        for (int y = 0; y < nh; ++y) {
+            for (int x = 0; x < nw; ++x) {
+                const int x1 = std::min(x * 2 + 1, w - 1), y1 = std::min(y * 2 + 1, h - 1);
+                const auto at = [&](int px, int py, int c) {
+                    return texels[(std::size_t(py) * std::size_t(w) + std::size_t(px)) * 4 + std::size_t(c)];
+                };
+                for (int c = 0; c < 4; ++c)
+                    smaller[(std::size_t(y) * std::size_t(nw) + std::size_t(x)) * 4 + std::size_t(c)] =
+                        0.25f * (at(x * 2, y * 2, c) + at(x1, y * 2, c) + at(x * 2, y1, c) + at(x1, y1, c));
+            }
+        }
+        texels = std::move(smaller);
+        w = nw;
+        h = nh;
+    }
+    d.numMipmaps = int(levels.size());
+    t.bytes = 0;
+    for (std::size_t i = 0; i < levels.size(); ++i) {
+        d.data.mipLevels[i] = gpu::Range{levels[i].data(), levels[i].size() * sizeof(std::uint16_t)};
+        t.bytes += levels[i].size() * sizeof(std::uint16_t);
+    }
+    d.label = t.path.c_str();
+    const gpu::Image image = gpu_.device().make_image(d);
+    if (gpu_.device().state(image) != gpu::ResourceState::Valid) {
+        gpu_.device().destroy_image(image);
+        t.bytes = 0;
+        return false;
+    }
+    t.image = image;
+    gpu::ViewDesc vd;
+    vd.texture.image = image;
+    vd.label = t.path.c_str();
+    t.view = gpu_.device().make_view(vd);
+    t.width = img.width;
+    t.height = img.height;
+    t.format = gpu::PixelFormat::Rgba16F;
+    t.enc = TexEncoding::Linear;
+    return true;
 }
 
 // Uploads transcoded KTX2 levels; false (nothing kept) when the GPU rejects them.
@@ -1930,7 +1989,7 @@ TextureAsset* Assets::load_texture(const std::string& path, bool data) {
         const bool decoded = colourLoaded
                                  ? (c->second->atlas ? c->second->atlas->enc : c->second->enc) == TexEncoding::Srgb
                                  : gpu_.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
-        if (!decoded) {
+        if (!decoded || fs::extension(path) == ".exr") {  // half floats are never decoded: one image serves both
             // A colour load that failed is tried again here (a limit that refused it may have been raised since).
             TextureAsset* colour = c != textures_.end() && c->second->placeholder ? load_texture(path) : texture(path);
             if (colour->placeholder) {
@@ -1986,6 +2045,28 @@ TextureAsset* Assets::load_texture(const std::string& path, bool data) {
     }
     if (!fs::exists(path)) {
         return failed("texture " + missing_hint(path, fs::extension(path)), "");
+    }
+    // An .exr holds linear light past 1: uploaded as half floats, never through the 8-bit decoder.
+    if (fs::extension(path) == ".exr") {
+        auto bytes = fs::read_bytes(path);
+        if (!bytes) return failed(std::format("texture '{}' could not be loaded: {}", path, bytes.error().message), "");
+        ExrReadOptions options;
+        options.channels = 4;
+        options.maxBytes = std::min(importLimits_.maxDecompressedBytes, kMaxImageFloatBytes);
+        auto header = exr_info(bytes->data(), bytes->size(), options);
+        if (header)
+            if (auto fit = check_image_size(importLimits_, header->width, header->height, path); !fit.ok())
+                return failed(std::format("texture '{}' could not be loaded: {}", path, fit.error().message),
+                              fit.error().hint, true);
+        auto pixels = decode_exr(bytes->data(), bytes->size(), options);
+        if (!pixels)
+            return failed(std::format("texture '{}' could not be loaded: {}", path, pixels.error().message),
+                          pixels.error().hint);
+        if (!upload_linear(t, *pixels))
+            return failed(std::format("texture '{}': this GPU cannot make a half-float texture (RGBA16F) of {}x{}",
+                                      path, pixels->width, pixels->height),
+                          "Use a smaller picture, or a PNG on this device.");
+        return loaded();
     }
     auto img = load_image(path, importLimits_);
     if (!img)
@@ -2368,9 +2449,18 @@ const LightmapSetAsset* Assets::lightmaps(const std::string& manifestPath) {
         // size alone is more than a scene may use) is refused without allocating its pixels.
         auto bytes = fs::read_bytes(fs::normalize(want.file));
         std::int64_t fileW = 0, fileH = 0;
-        if (bytes && hdr_header_size(*bytes, fileW, fileH) &&
-            (fileW != want.width || fileH != want.height ||
-             std::uint64_t(fileW) * std::uint64_t(fileH) * 8u > kLightmapMaxGpuBytes)) {
+        bool sized = false;
+        if (bytes && is_exr(bytes->data(), bytes->size())) {
+            if (auto info = float_picture_info(bytes->data(), bytes->size())) {
+                fileW = info->width;
+                fileH = info->height;
+                sized = true;
+            }
+        } else if (bytes) {
+            sized = hdr_header_size(*bytes, fileW, fileH);
+        }
+        if (sized && (fileW != want.width || fileH != want.height ||
+                      std::uint64_t(fileW) * std::uint64_t(fileH) * 8u > kLightmapMaxGpuBytes)) {
             note_failure(
                 "lightmap-page", want.file,
                 std::format("{}{}: the page '{}' is {}x{} texels but the manifest says {}x{} (a scene may use {} MB "
@@ -2383,7 +2473,7 @@ const LightmapSetAsset* Assets::lightmaps(const std::string& manifestPath) {
         // The size of the manifest is what this page may take (the header was checked against it above, and against what a
         // scene may use): a page up to kLightmapMaxPageSize square is legal, whatever the budget of an environment map is.
         Result<ImageF> img =
-            bytes ? decode_hdr(bytes->data(), bytes->size(), image_float_bytes(want.width, want.height, 3))
+            bytes ? decode_float_picture(bytes->data(), bytes->size(), image_float_bytes(want.width, want.height, 3))
                   : Result<ImageF>(bytes.error());
         if (!img) {
             note_failure("lightmap-page", want.file,

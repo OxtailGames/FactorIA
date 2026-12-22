@@ -200,7 +200,8 @@ std::vector<FeatureDef> build_table() {
          "look-up tables); without them the gradient sky is drawn."});
     t.push_back(
         {"environmentMap", FeatureKind::Engine, kEveryGpu, "half", nullptr,
-         "An HDR environment image (SceneSettings.environmentMap, an equirectangular .hdr file) as the background and "
+         "An HDR environment image (SceneSettings.environmentMap, an equirectangular .hdr or .exr file) as the "
+         "background and "
          "the "
          "image-based lighting of the scene, with intensity and rotation (docs/rendering/RENDERING_LIGHTING.md, "
          "\"The environment map\"). It needs RGBA16F render targets that filter (the environment bake) and RGBA16F "

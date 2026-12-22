@@ -12,6 +12,7 @@
 #include <set>
 #include <utility>
 
+#include "fa/core/image_exr.h"
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
 #include "fa/core/image_float.h"
@@ -291,10 +292,11 @@ Result<Plan> make_plan(World& world, const std::string& scene, const Options& op
     switch (choice) {
         case SkyChoice::Environment:
             if (ss.environmentMap.empty())
-                return make_error("sky \"environment\" needs SceneSettings.environmentMap, which is empty",
-                                  "Set an HDRI (scene.set_settings {\"environmentMap\": \"assets/sky.hdr\"}) or use "
-                                  "sky \"auto\", \"gradient\", "
-                                  "\"ambient\" or \"none\".");
+                return make_error(
+                    "sky \"environment\" needs SceneSettings.environmentMap, which is empty",
+                    "Set an HDRI (scene.set_settings {\"environmentMap\": \"assets/sky.hdr\"}, or a .exr) or use "
+                    "sky \"auto\", \"gradient\", "
+                    "\"ambient\" or \"none\".");
             plan.environmentMap = ss.environmentMap;
             plan.environmentScale =
                 std::isfinite(ss.environmentIntensity) ? std::max(0.0f, ss.environmentIntensity) : 1.0f;
@@ -424,13 +426,19 @@ std::string file_of(const std::string& path) {
     return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
-// The name of the manifest without ".lightmap.json": the pages are "<stem>.lightmap.<hash>.<n>.hdr".
+// The name of the manifest without ".lightmap.json": the pages are "<stem>.lightmap.<hash>.<n>.hdr" (or ".exr").
 std::string stem_of(const std::string& manifestFile) {
     const std::string tail = ".lightmap.json";
     return manifestFile.size() > tail.size() ? manifestFile.substr(0, manifestFile.size() - tail.size()) : manifestFile;
 }
 
-// True for "<hash8>.<n>.hdr" and "<hash8>.probes": what follows "<stem>.lightmap." in a file this job wrote. The strict shape keeps the
+// ".hdr" or ".exr": what a bake's page ends in.
+bool is_page_name(const std::string& name) {
+    const std::string end = name.size() >= 4 ? name.substr(name.size() - 4) : std::string();
+    return end == ".hdr" || end == ".exr";
+}
+
+// True for "<hash8>.<n>.hdr", "<hash8>.<n>.exr" and "<hash8>.probes": what follows "<stem>.lightmap." in a file this job wrote. The strict shape keeps the
 // sweep of stale files away from the files of another manifest whose stem starts with this one ("main.lightmap.v2.lightmap.json").
 bool is_bake_tail(const std::string& tail) {
     auto hex8 = [&](std::size_t at) {
@@ -442,7 +450,7 @@ bool is_bake_tail(const std::string& tail) {
     if (!hex8(0) || tail.size() < 10 || tail[8] != '.') return false;
     const std::string rest = tail.substr(9);
     if (rest == "probes") return true;
-    if (rest.size() < 5 || rest.substr(rest.size() - 4) != ".hdr") return false;
+    if (rest.size() < 5 || !is_page_name(rest)) return false;
     const std::string digits = rest.substr(0, rest.size() - 4);
     return !digits.empty() && std::all_of(digits.begin(), digits.end(), [](char ch) { return ch >= '0' && ch <= '9'; });
 }
@@ -660,13 +668,12 @@ Result<Json> execute_impl(const Plan& plan, const ReportFn& report, const std::s
     scene.lights = plan.lights;
     scene.sky = plan.sky;
     if (!plan.environmentMap.empty()) {
-        auto img = load_hdr(plan.environmentMap);
+        auto img = load_float_picture(plan.environmentMap);
         if (!img) return make_error("the environment map for the bake: " + img.error().message, img.error().hint);
         if (const std::string problem = hdri_layout_problem(img->width, img->height, plan.environmentMap);
             !problem.empty())
-            return make_error(
-                problem,
-                "Use an equirectangular .hdr (twice as wide as tall), or bake with sky \"gradient\" or \"ambient\".");
+            return make_error(problem, "Use an equirectangular .hdr or .exr (twice as wide as tall), or bake with sky "
+                                       "\"gradient\" or \"ambient\".");
         ImageF pic = std::move(img.value());
         if (pic.width > kSkyMaxWidth) {
             auto small = pic.resized(kSkyMaxWidth, std::max(1, kSkyMaxWidth * pic.height / pic.width));
@@ -835,8 +842,21 @@ Result<Json> execute_impl(const Plan& plan, const ReportFn& report, const std::s
         auto pic = ImageF::create(at.width, at.height, 3);
         if (!pic) return pic.error();
         pic->data = at.rgb;
-        const std::vector<std::uint8_t> bytes = encode_hdr(*pic);
-        const std::string name = stem + ".lightmap." + tag + "." + std::to_string(a) + ".hdr";
+        std::vector<std::uint8_t> bytes;
+        if (plan.options.exrPages) {
+            ExrWriteOptions write;
+            write.comments = "FactorIA lightmap page: baked light, linear";
+            auto encoded = encode_exr(*pic, write);
+            if (!encoded) {
+                remove_made_pages();
+                return encoded.error();
+            }
+            bytes = std::move(*encoded);
+        } else {
+            bytes = encode_hdr(*pic);
+        }
+        const std::string name =
+            stem + ".lightmap." + tag + "." + std::to_string(a) + (plan.options.exrPages ? ".exr" : ".hdr");
         const std::string abs = dirAbs + name;
         bool same = false;
         if (fs::exists(abs))
@@ -893,9 +913,7 @@ Result<Json> execute_impl(const Plan& plan, const ReportFn& report, const std::s
     for (const std::string& old : oldPages) {
         if (std::find(newPages.begin(), newPages.end(), old) != newPages.end()) continue;
         const std::string name = file_of(old);
-        if (dir_of(old) != dirProject || name.rfind(prefix, 0) != 0 || name.size() < 4 ||
-            name.substr(name.size() - 4) != ".hdr")
-            continue;
+        if (dir_of(old) != dirProject || name.rfind(prefix, 0) != 0 || !is_page_name(name)) continue;
         std::error_code ec;
         fs::remove_file(fs::path_from_utf8(dirAbs + name), ec);
     }

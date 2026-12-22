@@ -8,6 +8,7 @@
 #include <string>
 
 #include "fa/core/fs.h"
+#include "fa/core/image_exr.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/internal/engine_impl.h"
 #include "fa/runtime/project.h"
@@ -367,6 +368,22 @@ TEST_CASE("render.pathtrace: teaches where no device traces rays; where one does
     REQUIRE_MESSAGE(r.ok, r.error.dump());
     std::ifstream in(p.dir / "pt.png", std::ios::binary);
     CHECK(first == std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+    // The same render as OpenEXR: the light before tone mapping, which needs a linear colour space.
+    e.world().settings().colorSpace = ColorSpace::Linear;
+    e.step(1);
+    const std::string exr = (p.dir / "pt.exr").generic_string();
+    r = c.call("render.pathtrace", Json::parse(R"({"samples":8,"path":")" + exr + R"("})"));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["format"] == "exr");
+    CHECK(r.result["samples"] == 8);
+    auto light = load_exr(exr);
+    REQUIRE_MESSAGE(light.ok(), light.error().message);
+    CHECK(light->width == r.result["width"].get<int>());
+    CHECK(light->height == r.result["height"].get<int>());
+    double sum = 0;
+    for (float v : light->data) sum += v;
+    CHECK(sum > 0.0);
+    CHECK_FALSE(e.path_tracer().enabled);
     // A wrong call teaches before it draws.
     r = c.call("render.pathtrace", Json::parse(R"({"samples":0})"));
     REQUIRE_FALSE(r.ok);

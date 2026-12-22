@@ -1,4 +1,5 @@
 // Renderer: present() and the captures of the finished frame.
+#include "fa/core/image_float.h"
 #include "fa/core/features.h"
 #include "renderer_impl.h"
 
@@ -21,6 +22,11 @@ blit_blit_fs_params_t Renderer::Impl::present_params() const {
 }
 
 bool Renderer::Impl::read_floats(bool present, std::vector<float>& out, std::string* error) {
+    return read_view_floats(final_view(), final_w(), final_h(), present, out, error);
+}
+
+bool Renderer::Impl::read_view_floats(gpu::View view, int fw, int fh, bool present, std::vector<float>& out,
+                                      std::string* error) {
     if (!gpu.committed()) {  // see Renderer::capture(): the frame's work must be submitted before a read-back waits for it
         gpu.commit_frame();
         gpu.note_commit();
@@ -30,8 +36,6 @@ bool Renderer::Impl::read_floats(bool present, std::vector<float>& out, std::str
         if (error) *error = "this GPU cannot draw into an RGBA16F image";
         return false;
     }
-    const int fw = final_w(),
-              fh = final_h();  // the finished picture's size (the output size while the upscale stage ran)
     if (floatTarget.color.id && (floatTarget.w != fw || floatTarget.h != fh)) destroy_target(gpu.device(), floatTarget);
     if (!floatTarget.color.id) {
         TargetDesc d;
@@ -54,7 +58,7 @@ bool Renderer::Impl::read_floats(bool present, std::vector<float>& out, std::str
     list.set_pipeline(present ? gpu.blit_pipeline(p.format) : gpu.blit_keep_pipeline(p.format));
     gpu::Bindings b;
     b.vertexBuffers[0] = gpu.fullscreen_triangle();
-    b.views[VIEW_blit_tex] = final_view();
+    b.views[VIEW_blit_tex] = view;
     b.samplers[SMP_blit_smp] = gpu.sampler(SamplerKind::Nearest);
     list.set_bindings(b);
     blit_blit_vs_params_t u{};
@@ -204,6 +208,45 @@ bool Renderer::capture(Image& out, std::string* error) {
     out.width = w;
     out.height = h;
     out.rgba = std::move(px);
+    return true;
+}
+
+void Renderer::set_screen_items(bool on) {
+    if (impl_) impl_->screenItems = on;
+}
+
+bool Renderer::capture_linear(ImageF& out, std::string* error) {
+    if (!initialized()) {
+        if (error) *error = "Renderer is not initialized";
+        return false;
+    }
+    Impl& im = *impl_;
+    if (!im.gpu.linear()) {
+        if (error)
+            *error = "this scene is drawn in gamma colour space, so it has no linear light to save: set "
+                     "SceneSettings.colorSpace to \"linear\" (scene.set_component {\"component\":\"SceneSettings\","
+                     "\"fields\":{\"colorSpace\":\"linear\"}}), or save a .png";
+        return false;
+    }
+    const gpu::PixelFormat scene = im.gpu.scene_format();
+    if (scene != gpu::PixelFormat::Rgba16F && scene != gpu::PixelFormat::Rg11B10F) {
+        if (error)
+            *error = "this GPU draws the scene in 8 bits (no float render target: WebGL 2 and OpenGL ES 3 need "
+                     "EXT_color_buffer_float or EXT_color_buffer_half_float), so there are no values above 1 to save: "
+                     "save a .png";
+        return false;
+    }
+    const int w = im.physW, h = im.physH;
+    std::vector<float> rgba;
+    if (!im.read_view_floats(im.gameTarget.texView, w, h, false, rgba, error)) return false;
+    auto picture = ImageF::create(w, h, 3);
+    if (!picture) {
+        if (error) *error = picture.error().message;
+        return false;
+    }
+    for (std::size_t i = 0, n = std::size_t(w) * std::size_t(h); i < n && i * 4 + 3 < rgba.size(); ++i)
+        for (int c = 0; c < 3; ++c) picture->data[i * 3 + std::size_t(c)] = rgba[i * 4 + std::size_t(c)];
+    out = std::move(*picture);
     return true;
 }
 

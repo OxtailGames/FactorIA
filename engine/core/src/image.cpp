@@ -86,6 +86,12 @@ Result<Image> decode_image(const std::uint8_t* data, std::size_t size, const Imp
                                     : "Cannot decode image: the file is larger than 2 GB",
                           "Supported formats: PNG, JPG, TGA, BMP (also GIF/PSD first frame). "
                           "Re-export the file from your image editor.");
+    if (size >= 4 && data[0] == 0x76 && data[1] == 0x2f && data[2] == 0x31 && data[3] == 0x01)  // OpenEXR (image_exr.h)
+        return make_error(
+            "Cannot decode image: this is an OpenEXR (.exr) picture, which holds floating point values, not "
+            "an 8-bit image",
+            "Use it where an HDR picture goes (a material's texture, the scene's environmentMap; keep the "
+            "extension .exr), or save it as PNG from your image editor for an 8-bit use.");
     // The header says the size before anything is allocated: a file that claims more pixels than any GPU holds (a few
     // bytes of PNG header can claim 16384 x 16384 and more) is refused here, not after stb_image has asked for the memory.
     // A BMP header may carry a negative height (rows top-down), hence the absolute values.

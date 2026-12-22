@@ -6,6 +6,8 @@
 
 #include "engine_impl.h"
 #include "fa/audio/snapshots.h"
+#include "fa/core/image_exr.h"
+#include "fa/core/image_float.h"
 #include "fa/core/fs.h"
 #include "fa/core/player_slot.h"
 #include "fa/core/image_tools.h"
@@ -872,7 +874,7 @@ void Engine::Impl::poll_hot_reload(bool force) {
         const bool songAsset = ends_with(p, ".song.json");
         const bool renderAsset = ends_with(p, ".material.json") || ends_with(p, ".lightmap.json") ||
                                  has_ext(p, {".glsl", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".ttf", ".otf", ".obj",
-                                             ".gltf", ".glb", ".cube", ".hdr", ".ies"});
+                                             ".gltf", ".glb", ".cube", ".hdr", ".exr", ".ies"});
         if (ends_with(
                 p,
                 ".table.json")) {  // data tables are read through the commands, so the editor's assets-only mode keeps them too
@@ -2179,6 +2181,15 @@ std::string Engine::set_language(std::string_view language) {
 ScriptSystem& Engine::scripts() { return impl_->scripts; }
 
 bool Engine::capture_scaled(Image& img, double scale, std::string* error) {
+    return capture_picture(scale, &img, nullptr, error);
+}
+
+bool Engine::capture_linear(ImageF& out, double scale, std::string* error) {
+    return capture_picture(scale, nullptr, &out, error);
+}
+
+// One of `display` (the picture as shown) and `linear` (the scene's light) is filled.
+bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::string* error) {
     Impl& I = *impl_;
     auto fail = [&](const std::string& m) {
         if (error) *error = m;
@@ -2209,7 +2220,7 @@ bool Engine::capture_scaled(Image& img, double scale, std::string* error) {
                 I.renderStale = true;
             }
         }
-    } guard{I, scale != I.heldScale};
+    } guard{I, scale != I.heldScale || linear};  // linear: the scene target itself, so never an upscaled one
     if (guard
             .on) {  // new images: the picture must be drawn again. A screenshot at another scale is that many pixels, not upscaled
         I.renderer->begin_resolution_update();  // low resolution off and the new scale: the targets are made once
@@ -2219,6 +2230,18 @@ bool Engine::capture_scaled(Image& img, double scale, std::string* error) {
         I.renderer->set_upscale_stage(false);
         I.renderer->set_render_scale(float(scale));
         I.renderer->end_resolution_update();
+    }
+    if (linear && I.inFrame)
+        return fail("A scene-linear picture cannot be drawn from inside a frame: ask from a tool.");
+    struct ItemsGuard {  // the interface is left out of a linear picture, for this capture only
+        Renderer* r;
+        ~ItemsGuard() {
+            if (r) r->set_screen_items(true);
+        }
+    } items{linear ? I.renderer.get() : nullptr};
+    if (linear) {
+        I.renderer->set_screen_items(false);
+        I.renderStale = true;
     }
     const bool canDraw = !I.inFrame && (guard.on || !I.windowed || I.cfg.editorMode || I.frame == 0);
     if (I.renderStale) I.draw(I.lastRenderDt);  // OnDemand: draw the state of the current frame
@@ -2238,7 +2261,9 @@ bool Engine::capture_scaled(Image& img, double scale, std::string* error) {
         I.draw(0.0);
     }
     std::string cerr;
-    if (!I.renderer->capture(img, &cerr)) return fail("Screenshot capture failed: " + cerr);
+    if (!(linear ? I.renderer->capture_linear(*linear, &cerr) : I.renderer->capture(*display, &cerr)))
+        return fail("Screenshot capture failed: " + cerr);
+    if (linear) I.renderStale = true;  // the next picture has the interface again
     return true;
 }
 
@@ -2344,6 +2369,23 @@ bool Engine::screenshot_simulated(std::string_view path, double scale, std::stri
             return false;
         }
         mode = *parsed;
+    }
+    if (fs::extension(path) == ".exr") {  // the name asks for float: never 8 bits under it
+        if (mode != ColorSimulation::None) {
+            if (error)
+                *error =
+                    "simulate converts the display picture, and an .exr holds scene light: save a .png to simulate";
+            return false;
+        }
+        ImageF linear;
+        if (!capture_linear(linear, scale, error)) return false;
+        ExrWriteOptions write;
+        write.comments = kExrScreenshotHolds;
+        if (auto w = save_exr(linear, path, write); !w.ok()) {
+            if (error) *error = w.error().to_string();
+            return false;
+        }
+        return true;
     }
     Image img;
     if (!capture_scaled(img, scale, error)) return false;

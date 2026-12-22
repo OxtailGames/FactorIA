@@ -10,6 +10,8 @@
 
 #include "engine_impl.h"
 #include "fa/core/fs.h"
+#include "fa/core/image_exr.h"
+#include "fa/core/image_float.h"
 #include "fa/core/image_tools.h"
 #include "fa/core/profiler.h"
 #include "fa/core/screenshot_files.h"
@@ -74,6 +76,80 @@ void check_args_known(const Json& a, std::initializer_list<const char*> known, c
                                "The arguments are: " + join(names, ", ") + ".");
 }
 
+// Whether a picture command writes OpenEXR: `format` when given, else the extension of `path`. A contradiction, or an .exr that
+// no client can show and no path keeps, is an error: never 8 bits under the name of a float file, or the other way round.
+bool wants_exr(const Json& a, const std::string& path, const char* command) {
+    std::string format;
+    if (a.contains("format") && !a["format"].is_null()) {
+        format = a["format"].is_string() ? a["format"].get<std::string>() : std::string();
+        if (format != "png" && format != "exr")
+            throw CommandError("invalid_argument",
+                               "/format: \"" + format + "\" is not a picture format. " +
+                                   did_you_mean(format, std::vector<std::string>{"png", "exr"}),
+                               "One of png (the picture as shown) or exr (scene-linear light).");
+    }
+    const std::string ext = path.empty() ? std::string() : fs::extension(path);
+    if (format == "png" && ext == ".exr")
+        throw CommandError("invalid_argument", "/format is png but /path ends in .exr.",
+                           "Leave `format` out to write OpenEXR, or name the file .png.");
+    const bool exr = format == "exr" || ext == ".exr";
+    if (!exr) return false;
+    if (path.empty())
+        throw CommandError("invalid_argument",
+                           std::string(command) + ": an .exr cannot be shown inline, so it needs a file to go to.",
+                           "Add `path`, e.g. \"shots/frame.exr\".");
+    if (ext != ".exr")
+        throw CommandError("invalid_argument", "/format is exr but /path does not end in .exr.",
+                           "Name the file .exr, e.g. \"shots/frame.exr\".");
+    return true;
+}
+
+// Writes a scene-linear picture as a half-float ZIP .exr and returns what the result of a command says about it.
+Json save_exr_picture(const ImageF& picture, const std::string& path, const char* command) {
+    ExrWriteOptions write;
+    write.comments = kExrScreenshotHolds;
+    if (auto saved = save_exr(picture, path, write); !saved.ok())
+        throw CommandError("unavailable", std::string(command) + ": " + saved.error().message,
+                           saved.error().hint.empty() ? "Check the path is inside a writable folder."
+                                                      : saved.error().hint);
+    float peak = 0;
+    for (float v : picture.data)
+        if (v > peak && v < 1e30f) peak = v;
+    Json j = Json::object();
+    j["path"] = abs_path(path);
+    j["format"] = "exr";
+    j["holds"] = kExrScreenshotHolds;
+    j["width"] = picture.width;
+    j["height"] = picture.height;
+    j["peak"] = std::round(double(peak) * 100.0) / 100.0;  // the brightest component: above 1 = brighter than white
+    return j;
+}
+
+// The part of a scene-linear picture that game.screenshot's region asks for, at the size plan_region answered.
+ImageF crop_nearest(const ImageF& full, double x0, double y0, double x1, double y1, double viewW, double viewH,
+                    int width, int height) {
+    ImageF out;
+    out.width = width;
+    out.height = height;
+    out.channels = full.channels;
+    out.data.resize(std::size_t(width) * std::size_t(height) * std::size_t(full.channels));
+    const double sx = double(full.width) / viewW, sy = double(full.height) / viewH;
+    const int cx = std::clamp(int(std::lround(x0 * sx)), 0, full.width - 1),
+              cy = std::clamp(int(std::lround(y0 * sy)), 0, full.height - 1);
+    const int cw = std::clamp(int(std::lround((x1 - x0) * sx)), 1, full.width - cx),
+              ch = std::clamp(int(std::lround((y1 - y0) * sy)), 1, full.height - cy);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            const std::size_t fx = std::size_t(cx) + std::size_t(std::int64_t(x) * cw / width),
+                              fy = std::size_t(cy) + std::size_t(std::int64_t(y) * ch / height);
+            for (int c = 0; c < full.channels; ++c)
+                out.data[(std::size_t(y) * std::size_t(width) + std::size_t(x)) * std::size_t(full.channels) +
+                         std::size_t(c)] =
+                    full.data[(fy * std::size_t(full.width) + fx) * std::size_t(full.channels) + std::size_t(c)];
+        }
+    return out;
+}
+
 }  // namespace
 
 void register_shot_commands(Engine& engine, Engine::Impl& I) {
@@ -136,7 +212,8 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
              "it is set just before the picture and put back afterwards (ui.force_touch {\"enabled\":true} keeps it "
              "on).",
              parse_schema(R"({"type":"object","properties":{
-               "path":{"type":"string","x-fa-path":"write","description":"Output PNG, inside the project (needs the writeProject capability; absolute paths need writeAnywhere, and the managed folders are refused). Given: the file is kept. Omitted: a temporary picture that the client deletes after reading it."},
+               "path":{"type":"string","x-fa-path":"write","description":"Output PNG (or .exr, see format), inside the project (needs the writeProject capability; absolute paths need writeAnywhere, and the managed folders are refused). Given: the file is kept. Omitted: a temporary PNG that the client deletes after reading it."},
+               "format":{"type":"string","enum":["png","exr"],"description":"png = the picture as shown, 8 bits. exr = OpenEXR half floats of the scene's linear light before exposure, tone mapping, colour grading and the interface, so bright areas stay above 1; needs `path` ending in .exr, a linear colour space and float render targets, and returns no image to look at. Default: what the extension of `path` says, else png."},
                "keep":{"type":"string","pattern":"^[a-z0-9_-]{1,32}$","description":"Keep the picture as .factoria/screenshots/keep_<name>.png: not deleted after it is shown, needs no writeProject, the newest 16 stay. Pass the path it returns (or \"keep:<name>\") to game.screenshot_diff. Not together with path."},
                "scale":{"type":"number","minimum":0.25,"maximum":4,"description":"Render scale of the whole view (default 1): image size = design size * scale, drawn natively (sharp), same HUD and visible area. 1.5 on 1280x720 = 1920x1080. Not together with zoom."},
                "region":{"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4,"description":"[x, y, width, height] in design pixels (origin top-left): only this part of the view is captured, magnified by zoom."},
@@ -149,8 +226,8 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
              false, "game"},
             [&engine, &I](const Json& a) {
                 check_args_known(a,
-                                 {"path", "keep", "scale", "region", "zoom", "frames", "everyFrames", "columns",
-                                  "simulate", "forceTouch"},
+                                 {"path", "format", "keep", "scale", "region", "zoom", "frames", "everyFrames",
+                                  "columns", "simulate", "forceTouch"},
                                  "game.screenshot");
                 std::optional<bool> forceTouch;
                 if (a.contains("forceTouch")) {
@@ -175,6 +252,16 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                     keep = a["keep"].get<std::string>();
                 }
                 const bool temporary = given.empty() && keep.empty();
+                if (!keep.empty() && a.contains("format") && a["format"] == "exr")
+                    throw CommandError("invalid_argument", "keep holds PNG pictures (game.screenshot_diff reads them).",
+                                       "Use `path` with a name ending in .exr.");
+                const bool exr = keep.empty() && wants_exr(a, given, "game.screenshot");
+                if (exr && (a.contains("frames") || a.contains("forceTouch") ||
+                            (a.contains("simulate") && a["simulate"] != "none")))
+                    throw CommandError(
+                        "invalid_argument",
+                        "An .exr holds the scene's light of one frame: no filmstrip, interface or colour simulation.",
+                        "Leave out `frames`, `forceTouch` and `simulate`, or save a .png.");
                 // A `path` is a file the caller names: it needs writeProject and stays inside the project. Without it the picture
                 // goes under .factoria/screenshots/ (the engine's own records), which needs no more than {read, state}.
                 if (!given.empty()) given = resolve_caller_write_path(given, "game.screenshot");
@@ -226,6 +313,26 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                 Json tiles = Json::array();
                 Json extra = Json::object();
                 std::string kind;
+                if (exr) {
+                    const double zoom = a.contains("zoom") ? a.value("zoom", 1.0) : scale;
+                    const auto plan = Engine::plan_region(view, region, zoom);
+                    if (!plan.error.empty())
+                        throw CommandError("invalid_argument", plan.error,
+                                           "See the `region` and `zoom` arguments of game.screenshot.");
+                    // As capture_region: drawn natively up to 4x, nearest-neighbour above.
+                    const double native =
+                        std::clamp(std::min(zoom, 8192.0 / std::max(view.x, view.y)), double(Renderer::kMinRenderScale),
+                                   double(Renderer::kMaxRenderScale));
+                    ImageF linear;
+                    if (!engine.capture_linear(linear, native, &err))
+                        throw CommandError("unavailable", err, "A .png screenshot needs neither.");
+                    if (region.w > 0 || a.contains("zoom"))
+                        linear = crop_nearest(linear, plan.x0, plan.y0, plan.x1, plan.y1, view.x, view.y, plan.width,
+                                              plan.height);
+                    Json j = save_exr_picture(linear, given, "game.screenshot");
+                    j["frame"] = I.frame;
+                    return j;
+                }
                 if (!filmstrip) {
                     const double zoom = a.contains("zoom") ? a.value("zoom", 1.0) : scale;
                     const auto plan = Engine::plan_region(view, region, zoom);
@@ -1520,16 +1627,20 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
 
     I.commands.add(
         {"render.pathtrace",
-         "Renders the scene from the main camera with the path tracer until it converges and writes the image (PNG).",
+         "Renders the scene from the main camera with the path tracer until it converges and writes the image (PNG or "
+         "EXR).",
          "Accumulates `samples` paths per pixel (default 64) from the current camera at `scale` times the design size, "
          "then writes the "
-         "picture as the engine shows it (the post stack and the tonemap apply, so the file is an 8-bit PNG: there is "
-         "no EXR writer "
-         "yet). `maxBounces` (default: the render.path_tracer setting) is the path length. `timeBudgetMs` (default 0 = "
+         "picture as the engine shows it (the post stack and the tonemap apply, 8-bit PNG), or, with `format` \"exr\" "
+         "or a `path` ending in .exr, the accumulated scene-linear light before exposure, tone mapping, grading and "
+         "the interface as OpenEXR half floats (needs a linear colour space). `maxBounces` (default: the "
+         "render.path_tracer setting) is the path length. `timeBudgetMs` (default 0 = "
          "none) stops "
          "early and returns `converged` false with the samples reached. The path tracer setting and the render scale "
          "are put back "
-         "afterwards. Returns {path, samples, converged, timeMs, device, width, height, maxBounces}. Example: "
+         "afterwards. Returns {path, samples, converged, timeMs, device, width, height, maxBounces} (an .exr also says "
+         "`format`, "
+         "`holds` and `peak`). Example: "
          "render.pathtrace "
          "{\"samples\":256,\"path\":\"shots/ref.png\"}" FA_COMMAND_DETAILS
          "Needs a GPU that traces rays: on any other device the command fails with `unavailable` and says to choose "
@@ -1542,14 +1653,16 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
          "is not part of "
          "the picture.",
          parse_schema(R"({"type":"object","properties":{
-               "path":{"type":"string","x-fa-path":"write","description":"Output PNG, inside the project (needs the writeProject capability; absolute paths need writeAnywhere). Omitted: a temporary picture under .factoria/screenshots/."},
+               "path":{"type":"string","x-fa-path":"write","description":"Output PNG (or .exr, see format), inside the project (needs the writeProject capability; absolute paths need writeAnywhere). Omitted: a temporary PNG under .factoria/screenshots/."},
+               "format":{"type":"string","enum":["png","exr"],"description":"png = the picture as shown, 8 bits. exr = OpenEXR half floats of the path-traced light before exposure, tone mapping, grading and the interface; needs `path` ending in .exr and a linear colour space. Default: what the extension of `path` says, else png."},
                "samples":{"type":"integer","minimum":1,"maximum":16384,"default":64,"description":"Samples per pixel to accumulate."},
                "scale":{"type":"number","minimum":0.25,"maximum":4,"default":1,"description":"Image size = design size * scale, drawn natively."},
                "maxBounces":{"type":"integer","minimum":1,"maximum":32,"description":"Path length: 1 = direct light only. Default: the render.path_tracer setting."},
                "timeBudgetMs":{"type":"integer","minimum":0,"maximum":3600000,"default":0,"description":"Stop after this many milliseconds even if the samples are not reached (0 = no limit). A safety net: the result then has converged false."}}})"),
          false, "game"},
         [&engine, &I](const Json& a) {
-            check_args_known(a, {"path", "samples", "scale", "maxBounces", "timeBudgetMs"}, "render.pathtrace");
+            check_args_known(a, {"path", "format", "samples", "scale", "maxBounces", "timeBudgetMs"},
+                             "render.pathtrace");
             const auto int_arg = [&a](const char* key, long long def, long long lo, long long hi) -> long long {
                 if (!a.contains(key)) return def;
                 const Json& v = a[key];
@@ -1582,6 +1695,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
             std::string given =
                 a.contains("path") && a["path"].is_string() ? a["path"].get<std::string>() : std::string();
             const bool temporary = given.empty();
+            const bool exr = wants_exr(a, given, "render.pathtrace");
             if (!temporary) given = resolve_caller_write_path(given, "render.pathtrace");
             if (!I.renderer || !I.renderer->initialized())
                 throw CommandError(
@@ -1608,6 +1722,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                 double scale;
                 bool player;
                 ~Restore() {
+                    if (I.renderer) I.renderer->set_screen_items(true);
                     engine.set_path_tracer(render::path_tracer_to_json(settings), "render.pathtrace");
                     if (I.heldScale != scale || I.playerScale != player) {
                         I.heldScale = scale;
@@ -1635,6 +1750,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                                .count()) /
                        1000.0;
             };
+            if (exr) I.renderer->set_screen_items(false);  // put back by Restore
             I.renderStale = true;
             render::PathTracerStatus st;
             // Each frame adds samplesPerFrame samples; the cap holds the accumulation at `samples`. The number of frames is bounded by
@@ -1658,8 +1774,21 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                     "draw the lit colour (no prepass means no rays).",
                     "Load a scene with a camera and meshes, then call render.pathtrace again.");
             // The picture: what the last frame drew (no further frame, so no further sample).
-            Image img;
             std::string cerr;
+            if (exr) {
+                ImageF linear;
+                if (!I.renderer->capture_linear(linear, &cerr))
+                    throw CommandError("unavailable", "Capture failed: " + cerr, "A .png needs neither.");
+                const double ms = elapsed_ms();
+                Json j = save_exr_picture(linear, given, "render.pathtrace");
+                j["samples"] = st.samples;
+                j["converged"] = st.samples >= std::uint32_t(samples);
+                j["timeMs"] = std::round(ms);
+                j["device"] = std::string(gpu_backend_name(I.renderer->device_backend()));
+                j["maxBounces"] = bounces;
+                return j;
+            }
+            Image img;
             if (!I.renderer->capture(img, &cerr))
                 throw CommandError("unavailable", "Capture failed: " + cerr,
                                    "Check the device is running (render.supports).");

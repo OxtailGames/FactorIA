@@ -56,6 +56,8 @@
 
 namespace fa {
 
+struct ImageF;
+
 class Renderer;
 class Compute;
 struct ProbeSet;  // fa/scene/light_probes.h
@@ -715,6 +717,13 @@ public:
 
     // Read back the last finished game target (RGBA8, top row first).
     bool capture(Image& out, std::string* error = nullptr);
+    // The scene target of the last frame as floats: linear light (RGB, row 0 = top) before exposure, tone mapping, colour grading
+    // and the final pass of PostProcess, at the render size. Needs a linear colour space (SceneSettings.colorSpace) and a float
+    // scene format; false + `error` says which is missing. Without a final pass the screen-space items (UI, HUD) are drawn into
+    // this target, so draw the frame after set_screen_items(false).
+    bool capture_linear(ImageF& out, std::string* error = nullptr);
+    // false: the next frames leave out what is in screen space (UI, screen sprites and text). For captures; on again afterwards.
+    void set_screen_items(bool on);
     // capture() resampled to width x height (both >= 1): the whole frame squeezed into that aspect when `stretch`, else
     // the middle part with that aspect ratio (cover_image: nothing is distorted, the long side loses its edges). The
     // same size as the target gives exactly the pixels of capture(), so of a screenshot of the same frame.

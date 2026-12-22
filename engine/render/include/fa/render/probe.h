@@ -208,7 +208,7 @@ struct ProbeManifest {
     int version = kProbeManifestVersion;
     int resolution = 128;
     int levels = 5;
-    std::string page;    // project-relative .hdr, probe_page_width x probe_page_height of RGBE texels
+    std::string page;    // project-relative .hdr (RGBE) or .exr, probe_page_width x probe_page_height texels
     std::string entity;  // the id of the entity that was baked (for the reader; the component names the file)
     float sh[kProbeShCoefficients][3]{};
     std::string hash;  // 16 hex digits of the page's bytes: what a hot reload compares, and in the page's name

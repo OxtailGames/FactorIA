@@ -65,6 +65,7 @@ struct ImportRequest {
     bool flat = false;     // aseprite: one PNG sprite sheet and its `sheet` entry, no image document
     std::string clipName;  // gif: the name of the clip of the sheet ("" = the file's name)
     std::string timing;    // gif: "exact" (a frame that shows longer is repeated) or "average"; "" = "exact"
+    std::string layer;     // exr: the layer, part or channel to keep ("" = the file as it is)
     ImportLimits
         limits;  // the project's "importLimits" (fa/core/import_limits.h): checked before anything is allocated
 };

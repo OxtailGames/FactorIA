@@ -137,7 +137,7 @@ AssetKind kind_of(std::string_view path) {
     static const char* models[] = {".gltf", ".glb", ".obj", ".fbx"};
     static const char* fonts[] = {".ttf", ".otf"};
     static const char* video[] = {".mp4", ".webm", ".mpg", ".mpeg", ".mov", ".mkv"};
-    static const char* hdri[] = {".hdr"};
+    static const char* hdri[] = {".hdr", ".exr"};
     auto in = [&](const auto& list) { return std::find(std::begin(list), std::end(list), ext) != std::end(list); };
     if (in(textures)) return AssetKind::Texture;
     if (in(audio)) return AssetKind::Audio;

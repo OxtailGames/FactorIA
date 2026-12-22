@@ -220,6 +220,7 @@ and next steps with the component settings to use. Each written file gets an `as
 | `.ies` | Copied into `assets/lights/` after it was parsed (an IES photometric file, LM-63, type C: vertical angles ascending within 0 to 180, one horizontal plane or a 0 to 90, 0 to 180 or 0 to 360 table, candela values of 0 or more with some light in them; a file the parser refuses is an error that names the line and the fix; the lamp's `name`, the number of `verticalAngles` and `horizontalAngles`, the `peakCandela` and, when the file gives it, the `lampLumens` are in `details`). Set `Light.ies` to it (docs/rendering/RENDERING_LIGHTING.md, "IES profiles"). The file only shapes the light: the renderer divides the table by its peak, so `Light.intensity` and `color` still set how bright it is. |
 | `.cube` | Copied into `assets/luts/` after it was parsed (a 3D colour lookup table, 2 to 65 entries per side; a 1D table, a domain other than 0 to 1 or a wrong row count is an error with the line number; the size and title are in `details`). Set `PostProcess.colorGradingLut` to it (docs/rendering/RENDERING_POSTPROCESS.md, "Colour grading with a LUT"). |
 | `.hdr` | Copied into `assets/hdri/` (kind `hdri`) after it was checked with the code the renderer loads it with: a Radiance panorama that is equirectangular (twice as wide as tall), at most 8192 x 4096 pixels (4096 x 2048 on WebAssembly), not cut short. A cube cross, a strip of faces or a light probe is an error that names the layout and how to convert it. A picture wider than 4096 is shrunk for the GPU when it is loaded. The sizes are in `details`. Set `SceneSettings.environmentMap` to it (docs/rendering/RENDERING_LIGHTING.md, "The environment map"). |
+| `.exr` | Copied into `assets/hdri/` (kind `hdri`) after all of it was read. An equirectangular one is an environment map with the rules of `.hdr` (`details.environmentMap`); any other is a texture of linear values. `"layer"` writes one layer of the file alone. [Assets: OpenEXR pictures](ASSETS_EXR.md). |
 | `.mp4` `.m4v` `.mov` `.webm` `.mkv` `.avi` | An `.mpg` in `assets/video/`, converted by ffmpeg (see "Video" below). |
 
 Not supported (the error says what to do instead): `.blend` (export glTF from Blender), `.webp` `.psb`
@@ -228,9 +229,8 @@ Not supported (the error says what to do instead): `.blend` (export glTF from Bl
 ### Radiance HDR (`.hdr`)
 
 The engine has its own reader and writer of Radiance RGBE files (`fa/core/image_float.h`: `decode_hdr`, `load_hdr`,
-`encode_hdr`, `save_hdr`, on the float image `ImageF`). HDR environment pictures and baked lightmaps use it. `assets.import`
-does not bring a `.hdr` in yet (it is not in the table above): the import of HDRI environments comes with the environment
-lighting. What the reader accepts:
+`encode_hdr`, `save_hdr`, on the float image `ImageF`). HDR environment pictures and baked lightmaps use it; OpenEXR
+([ASSETS_EXR.md](ASSETS_EXR.md)) is read in the same places. What the reader accepts:
 
 - The `#?RADIANCE` / `#?RGBE` header, `FORMAT=32-bit_rle_rgbe` (or no `FORMAT`), `EXPOSURE` lines (recorded in
   `ImageF::exposure`, the pixels are not divided by it) and the size line `-Y <height> +X <width>`.

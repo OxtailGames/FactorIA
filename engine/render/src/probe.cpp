@@ -494,10 +494,10 @@ Result<ProbeManifest> probe_manifest_from_json(const Json& j, const std::string&
             from = end + 1;
         }
         if (!inside)
-            return bad(
-                "/page", "is '" + pg + "', which is not a path inside the project.",
-                "A baked page is next to its manifest (scenes/room.lobby.probe.<hash>.hdr): bake the probe again "
-                "with probe.bake.");
+            return bad("/page", "is '" + pg + "', which is not a path inside the project.",
+                       "A baked page is next to its manifest (scenes/room.lobby.probe.<hash>.hdr or .exr): bake the "
+                       "probe again "
+                       "with probe.bake.");
     }
     if (j.contains("entity") && j["entity"].is_string()) m.entity = j["entity"].get<std::string>();
     {

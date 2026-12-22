@@ -33,6 +33,7 @@ import:.otf       font
 import:.cube      ies_lut
 import:.ies       ies_lut
 import:.hdr       hdr
+import:.exr       exr
 import:.mid       midi
 import:.midi      midi
 import:.mpg       video
@@ -54,6 +55,7 @@ reader:zlib_decompress                  zlib
 reader:parse_signature_file             signature
 reader:decode_ktx2                      ktx2
 reader:decode_hdr                       hdr
+reader:decode_exr                       exr
 reader:decode_gif                       gif
 reader:parse_skeleton                   gltf
 reader:read_gltf_mesh_bytes             gltf
