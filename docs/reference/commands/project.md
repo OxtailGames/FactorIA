@@ -73,7 +73,7 @@ Writes back the files that were modified or deleted since checkpoint `id` and de
 
 ## `devices.deploy` (modifies state)
 
-Not released yet (on main after 0.75.0).
+Since 0.76.0.
 
 Run the game on a phone, an emulator or a simulator, linked to project.live: one call builds the development app, installs it and launches it.
 
@@ -81,7 +81,7 @@ Capabilities: read, writeProject, network, process
 
 Starts project.live when it is off, exports the development app (project.export with live) into build/live, builds it, installs it, gives it the pairing, launches it and waits until it connects. Android (adb): installs with `install -r`, writes the pairing into the app's private folder and sets `adb reverse`, which is set again when the device comes back after a cable is pulled. iOS: a booted simulator, or with lan an iPhone (devicectl; needs a signing team). Returns {device, deviceName, platform, lan, entry (the link, as in devices.list), steps[], warnings[]}.
 
-Only the chosen device is touched: nothing is uninstalled or cleared and no emulator or simulator is started. A first build compiles the engine when there are no prebuilt players, which takes many minutes; `factoria setup android` installs the Android tools. After this, edits reach the running game by themselves: deploy again only after a change to factoria.json, assets or native settings. Needs a process that stays alive (the editor, `factoria mcp`, `factoria session`), except with dryRun. Details: docs_read {"name":"live-edits"}.
+Only the chosen device is touched: nothing is uninstalled or cleared and no emulator or simulator is started. A first build compiles the engine when there are no prebuilt players, which takes many minutes; `factoria setup android` installs the Android tools. After this, edits reach the running game by themselves (scripts, scenes and assets): deploy again only after a change to factoria.json or native settings, and many commands then take `device` to run in that game. Needs a process that stays alive (the editor, `factoria mcp`, `factoria session`), except with dryRun. Details: docs_read {"name":"live-edits"}.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -92,13 +92,13 @@ Only the chosen device is touched: nothing is uninstalled or cleared and no emul
 
 ## `devices.list`
 
-Not released yet (on main after 0.75.0).
+Since 0.76.0.
 
 The devices linked to project.live, what each one last applied and its script errors.
 
 Capabilities: read
 
-Returns {running, devices[{id, name, platform, scene, state ("upToDate" or "sending"), lastResult {seq, files, scene ("patched", "reloaded" or ""), reason, entities {spawned, changed, destroyed}, notes[]}, scriptErrors[{file, line, column, message, seq (the last batch the game had applied when it happened)}]}], notSent[] (changed assets, which are not sent yet), restartNeeded (factoria.json changed), problems[] (files that were not sent and why)}. Without a running server it returns {running:false, devices:[]}. A device started by devices.deploy also has ref (its id there). attached[{id, name, platform, kind ("device", "emulator" or "simulator"), state ("ready", "unauthorized", "offline", "noPermissions" or "unpaired")}] lists the Android devices and emulators (adb), booted iOS simulators and iPhones (xcrun) that are attached and not linked, and attachedProblems[] a missing adb and the queries that failed; a caller without the process capability gets neither. The command does not wait for adb and xcrun: they are asked on a thread of their own and the answer is kept 5 s. The first call says attachedPending: true with an empty list, and a list older than 5 s comes with attachedAgeSeconds while a new one is asked: call again a moment later.
+Returns {running, devices[{id, name, platform, scene, state ("upToDate" or "sending"), lastResult {seq, files, scene ("patched", "reloaded" or ""), reason, entities {spawned, changed, destroyed}, notes[]}, scriptErrors[{file, line, column, message, seq (the last batch the game had applied when it happened)}]}], notSent[{path, reason}] (assets a linked device does not get: over 128 MB, or an app older than this link), restartNeeded (factoria.json changed), problems[] (files that were not sent or not taken, and why)}. Without a running server it returns {running:false, devices:[]}. A device started by devices.deploy also has ref (its id there). attached[{id, name, platform, kind ("device", "emulator" or "simulator"), state ("ready", "unauthorized", "offline", "noPermissions" or "unpaired")}] lists the Android devices and emulators (adb), booted iOS simulators and iPhones (xcrun) that are attached and not linked, and attachedProblems[] a missing adb and the queries that failed; a caller without the process capability gets neither. The command does not wait for adb and xcrun: they are asked on a thread of their own and the answer is kept 5 s. The first call says attachedPending: true with an empty list, and a list older than 5 s comes with attachedAgeSeconds while a new one is asked: call again a moment later.
 
 ## `perf.baseline` (modifies state)
 
@@ -293,7 +293,7 @@ Validates the project and writes a fresh <out>/<game-slug>-<platform>/ folder, r
 | `out` | string | no | Parent folder of the export, relative to the project folder and inside it (an absolute path only from the command line). Default: build/export. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `format` | string ["apk","aab","gradle","appimage","msix","folder"] | no | Windows: msix also writes <slug>-windows.msix next to the export folder, the Microsoft Store package (any host; identity in export.windows.msix); folder (the default unless export.windows.format says otherwise) writes only the folder. Android: apk (an installable app, the default unless export.android.format says otherwise), aab (the Google Play bundle) or gradle (only the Gradle project, nothing is built and no JDK or SDK is needed); apk and aab run Gradle and need a JDK 17+ and the Android SDK. Linux: appimage also builds <slug>-x86_64.AppImage, the whole game as one file (needs Linux x86_64 or WSL, and `setup.install` component appimage once). Other platforms ignore it. |
 | `release` | boolean | no | Android: build the release APK/AAB (signed with export.android.signing and the keystore passwords from FACTORIA_ANDROID_KEYSTORE_PASSWORD / FACTORIA_ANDROID_KEY_PASSWORD or ~/.factoria/export.json; without a keystore it is an error, see allowDebugKey). Desktop (linux, windows, macos): the game ships as ONE archive, game.pak, instead of the game/ folder, with the scripts compiled to bytecode unless export.scriptBytecode is false in factoria.json. iOS: only changes the build commands of the iOS script. Default false. |
-| `live` | boolean | no | android and ios only, never with release: export the development app, the player with the live link to this computer (project.live), so changed scripts and scenes arrive in the running game (docs/LIVE_EDITS.md). Same app id as the normal debug export; Android draws with OpenGL and gets the INTERNET permission, iOS gets NSLocalNetworkUsageDescription. devices.deploy does the export, installs it and pairs it in one call. Default false. |
+| `live` | boolean | no | android and ios only, never with release: export the development app, the player with the live link to this computer (project.live), so changed scripts, scenes and assets arrive in the running game (docs/LIVE_EDITS.md). Same app id as the normal debug export; Android draws with OpenGL and gets the INTERNET permission, iOS gets NSLocalNetworkUsageDescription. devices.deploy does the export, installs it and pairs it in one call. Default false. |
 | `allowDebugKey` | boolean | no | Android release build without a keystore (no export.android.signing in factoria.json): sign with the debug key instead of failing. Fine for trying the build on your own device; Google Play rejects such an app, so never upload it. Create a real keystore for the store (keytool -genkeypair, or the editor's Platform settings > Android). Default false. |
 | `player` | string | no | The player to bundle, an absolute path or one relative to the project folder; the CLI flag is --player. Desktop (linux, windows, macos): the factoria_player binary, e.g. one built for another OS. Web: the folder with factoria_player.js and factoria_player.wasm, or factoria_player.js. Default: the player next to this factoria for its own platform, or the one `factoria setup players` downloaded for another. Path the command reads. |
 | `singleFile` | boolean | no | Web only: write ONE html file, <slug>-web/<slug>.html, with the player's JavaScript, the wasm (deflated), the icon and the game inlined (as base64), that runs offline from a double click (file://) in a browser with no server. No zip, no loose files besides FACTORIA_NOTICES.txt. Refused with an error that says how to fix it when the page would be over singleFileMaxMb, or when the web player needs a server (a threaded build with shared memory needs cross-origin isolation headers, which a file cannot have). The CLI flag is --single-file. Default false. |
@@ -385,13 +385,13 @@ exportEnv writes outside the project, owner-only, and never overwrites a file. T
 
 ## `project.live` (modifies state)
 
-Not released yet (on main after 0.75.0).
+Since 0.76.0.
 
-Send changed scripts and scenes to a game that is running in a development player, without restarting it.
+Send changed scripts, scenes and assets to a game that is running in a development player, without restarting it.
 
 Capabilities: read, writeProject, network
 
-Starts a server inside this process that development players (factoria_player_dev) connect to, and watches the project: a changed script reloads (behaviours are made again, entities and components stay), a changed scene arrives as a patch (what the game moved and the edit did not touch keeps its value), or the scene is loaded again when a patch cannot say the change, and tables, locales and prefab files reload. Textures, models, sounds and shaders are not sent yet. Returns {running, lan, port, urls[], pairingFile, devices[], notSent[], restartNeeded, problems[]}. Start the player with `factoria_player_dev <project> --live <pairingFile>`.
+Starts a server inside this process that development players (factoria_player_dev) connect to, and watches the project: a changed script reloads (behaviours are made again, entities and components stay), a changed scene arrives as a patch (what the game moved and the edit did not touch keeps its value), or the scene is loaded again when a patch cannot say the change, and tables, locales and prefab files reload. A changed texture, model, sound, font, material or shader (compiled here for the device's graphics API) is read again by the running game; a file the device cannot read keeps the old one and says why in problems[]. Returns {running, lan, port, urls[], pairingFile, devices[], notSent[{path, reason}], restartNeeded, problems[]}. Start the player with `factoria_player_dev <project> --live <pairingFile>`.
 
 The player dials the computer (it never listens). It listens on 127.0.0.1 unless `lan` is true. Both sides prove they hold the token in the pairing file before anything else is accepted; the token stays the same for the project and is never in a result or a log: give the device the file. The traffic is not encrypted, only authenticated: use lan on a network you trust. The server lives in the process that runs it (the editor, `factoria mcp`, `factoria session`); a one-shot `factoria call` cannot run it. The device's log and script errors come back to this log with category "device". Calling it again returns the current status; it restarts the server (and drops the devices) only for a `lan` or `port` other than the running one. Details: docs_read {"name":"live-edits"}.
 
