@@ -34,9 +34,9 @@ inline const std::vector<std::string>& models() {
 }
 
 inline const std::vector<fa::ModelUvMethod>& methods() {
-    static const std::vector<fa::ModelUvMethod> list = {fa::ModelUvMethod::Unwrap, fa::ModelUvMethod::Box,
+    static const std::vector<fa::ModelUvMethod> list = {fa::ModelUvMethod::Unwrap,   fa::ModelUvMethod::Box,
                                                         fa::ModelUvMethod::Cylinder, fa::ModelUvMethod::Sphere,
-                                                        fa::ModelUvMethod::Planar};
+                                                        fa::ModelUvMethod::Planar,   fa::ModelUvMethod::Hidden};
     return list;
 }
 

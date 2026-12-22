@@ -5,6 +5,7 @@
 
 #include "fa/core/strings.h"
 #include "fa/scene/model_doc.h"
+#include "fa/scene/model_select.h"
 
 namespace fa {
 
@@ -23,8 +24,8 @@ const std::vector<std::string>& axis_names() {
     return v;
 }
 const std::vector<std::string>& top_keys() {
-    static const std::vector<std::string> v = {"layout",  "method", "axis",   "texelsPerUnit", "textureSize",
-                                               "padding", "seams",  "rotate", "parts"};
+    static const std::vector<std::string> v = {"layout", "method", "axis",  "texelsPerUnit", "textureSize", "padding",
+                                               "seams",  "rotate", "parts", "cuts",          "keep"};
     return v;
 }
 const std::vector<std::string>& part_keys() {
@@ -63,12 +64,32 @@ struct UvReader {
     }
     std::optional<ModelUvMethod> method(const Json& obj, const std::string& at) {
         auto s = choice(obj, "method", at, model_uv_method_names(),
-                        "unwrap cuts the surface into flat pieces; box, cylinder, sphere and planar project it.");
+                        "unwrap and hidden cut the surface into flat pieces (hidden where the seams are seen least); "
+                        "box, cylinder, sphere and planar project it.");
         if (!s) return std::nullopt;
-        for (ModelUvMethod m : {ModelUvMethod::Unwrap, ModelUvMethod::Box, ModelUvMethod::Cylinder,
-                                ModelUvMethod::Sphere, ModelUvMethod::Planar})
+        for (ModelUvMethod m : {ModelUvMethod::Unwrap, ModelUvMethod::Hidden, ModelUvMethod::Box,
+                                ModelUvMethod::Cylinder, ModelUvMethod::Sphere, ModelUvMethod::Planar})
             if (*s == model_uv_method_name(m)) return m;
         return std::nullopt;
+    }
+    // `cuts` and `keep`: lists of edge queries
+    std::vector<Json> edge_queries(const Json& obj, const char* key) {
+        std::vector<Json> out;
+        auto it = obj.find(key);
+        if (it == obj.end()) return out;
+        const std::string at = std::string("/uv/") + key;
+        if (!it->is_array() || it->size() > std::size_t(kModelUvMaxEdgeQueries)) {
+            err(at,
+                std::format("{} must be a list of at most {} edge queries, got {}", key, kModelUvMaxEdgeQueries,
+                            it->is_array() ? std::to_string(it->size()) + " of them" : describe_json_value(*it)),
+                "Example: [{\"by\": \"sharp\", \"angle\": 60}]; {\"by\": \"or\", \"of\": [...]} joins several.");
+            return out;
+        }
+        for (std::size_t i = 0; i < it->size(); ++i) {
+            check_model_selection((*it)[i], ModelSelectKind::Edges, at + "/" + std::to_string(i), issues);
+            out.push_back((*it)[i]);
+        }
+        return out;
     }
     std::optional<char> axis(const Json& obj, const std::string& at) {
         auto s = choice(obj, "axis", at, axis_names(),
@@ -171,17 +192,29 @@ std::optional<ModelUvSettings> parse_model_uv(const Json& json, std::vector<Mode
                 s.parts.emplace_back(p.key(), ps);
             }
     }
-    // a tile layout cannot unwrap
-    if (s.layout == "tile" && s.method && *s.method == ModelUvMethod::Unwrap)
+    s.cuts = r.edge_queries(json, "cuts");
+    s.keep = r.edge_queries(json, "keep");
+    // a tile layout cannot cut
+    auto cuts_surface = [](ModelUvMethod m) { return m == ModelUvMethod::Unwrap || m == ModelUvMethod::Hidden; };
+    if (s.layout == "tile" && s.method && cuts_surface(*s.method))
         r.err(
             "/uv/method",
-            "a \"tile\" layout cannot use \"unwrap\": a texture that repeats across the model needs a projection",
+            std::format("a \"tile\" layout cannot use \"{}\": a texture that repeats across the model needs a "
+                        "projection",
+                        model_uv_method_name(*s.method)),
             "Use \"box\" (the default for tile), \"cylinder\", \"sphere\" or \"planar\", or set layout to \"atlas\".");
     if (s.layout == "tile")
         for (const auto& [name, ps] : s.parts)
-            if (ps.method && *ps.method == ModelUvMethod::Unwrap)
-                r.err("/uv/parts/" + name + "/method", "a \"tile\" layout cannot use \"unwrap\" for a part",
+            if (ps.method && cuts_surface(*ps.method))
+                r.err("/uv/parts/" + name + "/method",
+                      std::format("a \"tile\" layout cannot use \"{}\" for a part", model_uv_method_name(*ps.method)),
                       "Use a projection for this part, or set layout to \"atlas\".");
+    const bool hidden = s.method == ModelUvMethod::Hidden ||
+                        std::any_of(s.parts.begin(), s.parts.end(),
+                                    [](const auto& part) { return part.second.method == ModelUvMethod::Hidden; });
+    if (!hidden && (!s.cuts.empty() || !s.keep.empty()))
+        r.err(s.cuts.empty() ? "/uv/keep" : "/uv/cuts", "only the method \"hidden\" takes edges to cut or to keep",
+              "Set uv.method (or a part's) to \"hidden\", or leave `cuts` and `keep` out.");
     if (issues.size() != before) return std::nullopt;
     return s;
 }
@@ -218,6 +251,12 @@ Json model_uv_schema() {
                                      "smallest power of two the pieces fit in at the density, at most {}. "
                                      "A fixed size the pieces do not fit lowers the density (a warning says so).",
                                      kModelUvMaxTextureSize)}});
+    auto edges = [](const char* doc) {
+        return Json::object({{"type", "array"},
+                             {"items", Json::object({{"$ref", "#/$defs/edge_selection"}})},
+                             {"maxItems", kModelUvMaxEdgeQueries},
+                             {"description", doc}});
+    };
     return Json::object(
         {{"type", "object"},
          {"additionalProperties", false},
@@ -235,7 +274,11 @@ Json model_uv_schema() {
                                               "\"tile\": world-scale uvs (texels per metre / textureSize) that "
                                               "continue across the model and repeat; needs a projection."}})},
                {"method", methods("How the parts get their uvs. Default \"unwrap\" for an atlas (xatlas cuts the "
-                                  "surface into pieces and flattens each), \"box\" for tile.")},
+                                  "surface into pieces and flattens each), \"box\" for tile. \"hidden\" (atlas) cuts "
+                                  "where the seams are seen least.")},
+               {"cuts", edges("hidden: edge queries of edges that must be cut.")},
+               {"keep", edges("hidden: edge queries of edges to leave whole; one is cut only when a piece cannot lie "
+                              "flat without it (a warning counts them).")},
                {"axis",
                 axis("cylinder, sphere: the axis of the shape; planar: the direction looked along. Default y.")},
                {"texelsPerUnit", density},

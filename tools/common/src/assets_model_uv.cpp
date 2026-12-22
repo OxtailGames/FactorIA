@@ -203,8 +203,8 @@ Json model_uv_command(const std::string& projectDir, const Json& a) {
     if (hasSet && !a["set"].is_object())
         fail("invalid_argument",
              "model.uv: `set` must be an object such as {\"method\": \"unwrap\", \"texelsPerUnit\": 128}.",
-             "Fields: layout, method, axis, texelsPerUnit, textureSize, padding, seams, rotate, parts. A null value "
-             "removes a field.");
+             "Fields: layout, method, axis, texelsPerUnit, textureSize, padding, seams, rotate, parts, cuts, keep. A "
+             "null value removes a field.");
     if (replace && !hasSet)
         fail("invalid_argument", "model.uv: `replace` needs a `set` to put in place of the section.",
              "Example: {\"set\": {\"method\": \"box\"}, \"replace\": true}.");
@@ -370,16 +370,18 @@ void register_model_uv_command(CommandRegistry& registry, const std::string& pro
     info.category = "assets";
     info.readOnly = false;
     info.summary =
-        "Give a model document UVs (automatic unwrap, or box, cylinder, sphere and planar projections per part, packed "
-        "into one texture at the style's texel density) and measure them; returns the UV layout picture.";
+        "Give a model document UVs (automatic unwrap, seams hidden where nobody looks, or box, cylinder, sphere and "
+        "planar projections per part, packed into one texture at the style's texel density) and measure them; returns "
+        "the UV layout picture.";
     info.description =
         "The `uv` section of a model document replaces the primitives' own uvs: `layout` \"atlas\" (default) "
         "packs every piece into one texture painted for this model, \"tile\" gives world-scale uvs that "
         "continue across the model and repeat. `method` is \"unwrap\" (xatlas cuts the surface into pieces "
-        "and flattens each with little stretch; atlas default), or a projection: \"box\" (each face on the "
+        "and flattens each with little stretch; atlas default), \"hidden\" (cuts where seams are seen least), "
+        "or a projection: \"box\" (each face on the "
         "axis plane it looks at; tile default), \"cylinder\" and \"sphere\" (around `axis`), \"planar\" "
-        "(along `axis`); `parts` overrides method, axis and texelsPerUnit per part name, so a wheel can be a "
-        "cylinder and a body unwrapped. `texelsPerUnit` is texels per metre (default the project's "
+        "(along `axis`); `parts` overrides method, axis and texelsPerUnit per part name. `texelsPerUnit` is texels per "
+        "metre (default the project's "
         "assets.json style.texelsPerUnit, else 128); `textureSize` 0 picks the smallest power of two the "
         "pieces fit in, a fixed size the pieces do not fit lowers the density (a warning says so); `padding` "
         "empties texels around each piece; `seams` few, balanced or many; `rotate` lets the packer turn "
@@ -387,6 +389,8 @@ void register_model_uv_command(CommandRegistry& registry, const std::string& pro
         "{\"path\":\"assets/models/"
         "crate.model.json\",\"set\":{\"method\":\"unwrap\",\"texelsPerUnit\":256,\"parts\":{\"wheel\":{\"method\":"
         "\"cylinder\",\"axis\":\"x\"}}}}" FA_COMMAND_DETAILS
+        "With \"hidden\", `cuts` and `keep` are lists of edge queries (as in bevel_edges) of where to cut and "
+        "which edges to leave whole, e.g. [{\"by\":\"sharp\",\"angle\":60}]; `rotate` is not used. "
         "The same spec works on sdf organic shapes, whose default box uvs it replaces. With `set` the fields "
         "are merged into the section (a null value removes a field; `parts` merges part by part), `replace: "
         "true` puts `set` in place of the section, `clear: true` removes it; the document is checked as a "
@@ -407,11 +411,11 @@ void register_model_uv_command(CommandRegistry& registry, const std::string& pro
                 Json::object(
                     {{"type", "string"},
                      {"description", "The model document, project-relative, under assets/, ending in .model.json."}})},
-               {"set", Json::object(
-                           {{"type", "object"},
-                            {"description", "Fields of the uv section to change: layout, method, axis, texelsPerUnit, "
-                                            "textureSize, padding, seams, rotate, parts. A null value removes a field; "
-                                            "parts merges part by part (a null part is removed)."}})},
+               {"set", Json::object({{"type", "object"},
+                                     {"description",
+                                      "Fields of the uv section to change: layout, method, axis, texelsPerUnit, "
+                                      "textureSize, padding, seams, rotate, parts, cuts, keep. A null value removes a "
+                                      "field; parts merges part by part (a null part is removed)."}})},
                {"replace",
                 Json::object({{"type", "boolean"},
                               {"default", false},

@@ -1,17 +1,73 @@
 // The UV maker's front door: the settings, and model_uv_apply, which projects or unwraps each part, packs or tiles the charts and measures
-// what came out. The pieces are model_uv_project.cpp (projections), model_uv_pack.cpp (xatlas) and model_uv_measure.cpp.
+// what came out. The pieces are model_uv_project.cpp (projections), model_uv_pack.cpp (xatlas), model_uv_hidden.cpp (the `hidden`
+// method) and model_uv_measure.cpp.
 #include "fa/scene/model_uv.h"
 
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <iterator>
 
+#include "fa/scene/model_select.h"
 #include "model_uv_internal.h"
 
 namespace fa {
 
+namespace {
+
+// The edges each query of `cuts` or `keep` (`field`) chooses on the mesh, as welded ids; a query that chooses none is a warning.
+Result<std::vector<std::vector<uv::EdgeKey>>> query_edges(const ModelMesh& mesh, const std::vector<Json>& queries,
+                                                          const char* field, const ModelEditContext& context,
+                                                          std::vector<std::string>& warnings) {
+    if (queries.size() > std::size_t(kModelUvMaxEdgeQueries))
+        return make_error(
+            std::format("/uv/{}: {} edge queries, at most {} are taken", field, queries.size(), kModelUvMaxEdgeQueries),
+            "Join them in fewer: {\"by\": \"or\", \"of\": [...]}.");
+    std::vector<std::vector<uv::EdgeKey>> out;
+    for (std::size_t i = 0; i < queries.size(); ++i) {
+        const std::string pointer = std::format("/uv/{}/{}", field, i);
+        std::vector<ModelIssue> issues;
+        check_model_selection(queries[i], ModelSelectKind::Edges, pointer, issues);
+        if (!issues.empty())
+            return make_error(issues.front().pointer + ": " + issues.front().message, issues.front().hint);
+        std::vector<uv::EdgeKey> edges = model_select_edges(mesh, queries[i], context).edges;
+        if (edges.empty())
+            for (const std::string& warning :
+                 model_select_report(mesh, queries[i], ModelSelectKind::Edges, context).warnings)
+                warnings.push_back(pointer + ": " + warning);
+        out.push_back(std::move(edges));
+    }
+    return out;
+}
+
+std::vector<uv::EdgeKey> all_of(const std::vector<std::vector<uv::EdgeKey>>& lists) {
+    std::vector<uv::EdgeKey> out;
+    for (const std::vector<uv::EdgeKey>& list : lists) out.insert(out.end(), list.begin(), list.end());
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
+// Per part, the length in metres a flat piece of the `hidden` method should not pass: the side of the texture the atlas
+// is expected to take (the asked one, else the first power of two that holds the whole surface at 60% use).
+std::vector<double> longest_pieces(const uv::Work& w, const std::vector<float>& density,
+                                   const ModelUvSettings& settings) {
+    double texels = 0;
+    for (std::size_t t = 0; t < w.triangle_count(); ++t)
+        texels += double(w.area(t)) * double(density[w.part[t]]) * double(density[w.part[t]]);
+    int side = settings.textureSize > 0 ? settings.textureSize : kModelUvMinTextureSize;
+    while (settings.textureSize == 0 && side < kModelUvMaxTextureSize && double(side) * side * 0.6 < texels) side *= 2;
+    const double room = std::max(1, side - 2 * settings.padding - 2);
+    std::vector<double> longest;
+    longest.reserve(density.size());
+    for (float d : density) longest.push_back(room / double(d));
+    return longest;
+}
+
+}  // namespace
+
 const std::vector<std::string>& model_uv_method_names() {
-    static const std::vector<std::string> names = {"unwrap", "box", "cylinder", "sphere", "planar"};
+    static const std::vector<std::string> names = {"unwrap", "hidden", "box", "cylinder", "sphere", "planar"};
     return names;
 }
 
@@ -90,9 +146,6 @@ Result<ModelUvResult> model_uv_apply(const ModelMesh& mesh, const std::vector<st
     if (settings.padding < 0 || settings.padding > kModelUvMaxPadding)
         return make_error(std::format("padding {} is outside 0 to {}", settings.padding, kModelUvMaxPadding),
                           "2 to 4 texels is usual.");
-    if (!settings.cuts.empty() || !settings.keep.empty())
-        return make_error("uv `cuts` and `keep` are not built yet", "Leave both empty.");
-
     ModelMesh source = mesh;
     if (source.triParts.empty()) source.triParts.assign(source.triangle_count(), 0);
     Work w = make_work(source, partNames);
@@ -107,26 +160,65 @@ Result<ModelUvResult> model_uv_apply(const ModelMesh& mesh, const std::vector<st
     for (std::size_t t = 0; t < w.triangle_count(); ++t) tris[w.part[t]].push_back(std::uint32_t(t));
     std::vector<ModelUvMethod> methods(partCount);
     std::vector<float> density(partCount);
-    bool anyProjection = false;
+    bool anyProjection = false, anyHidden = false;
     std::vector<std::vector<std::uint32_t>> unwrapTris(partCount);
+    HiddenRequest hidden;
+    hidden.partTris.resize(partCount);
     for (std::size_t p = 0; p < partCount; ++p) {
         const std::string& name = w.names[p];
         methods[p] = settings.method_of(name);
-        if (methods[p] == ModelUvMethod::Hidden)
-            return make_error("the uv method \"hidden\" is not built yet",
-                              "Use \"unwrap\", \"box\", \"cylinder\", \"sphere\" or \"planar\".");
         const ModelUvPartSettings* ps = settings.part_settings(name);
         density[p] = ps && ps->texelsPerUnit ? *ps->texelsPerUnit : baseDensity;
-        if (methods[p] == ModelUvMethod::Unwrap) {
+        if (methods[p] == ModelUvMethod::Unwrap || methods[p] == ModelUvMethod::Hidden) {
             if (tile)
-                return make_error("part \"" + name +
-                                      "\" is set to unwrap, but a tiling texture cannot be cut and packed",
+                return make_error("part \"" + name + "\" is set to " + model_uv_method_name(methods[p]) +
+                                      ", but a tiling texture cannot be cut and packed",
                                   "Give it a projection (\"box\", \"cylinder\", \"sphere\" or \"planar\") in uv.parts, "
                                   "or use layout \"atlas\".");
-            unwrapTris[p] = tris[p];
+            if (methods[p] == ModelUvMethod::Hidden) {
+                hidden.partTris[p] = tris[p];
+                anyHidden = true;
+            } else {
+                unwrapTris[p] = tris[p];
+            }
         } else {
             anyProjection = true;
         }
+    }
+    std::vector<std::string> warnings;
+    if (!settings.cuts.empty() || !settings.keep.empty()) {
+        if (!anyHidden)
+            return make_error(std::format("/uv/{}: only the method \"hidden\" takes edges to cut or to keep",
+                                          settings.cuts.empty() ? "keep" : "cuts"),
+                              "Set uv.method (or a part's) to \"hidden\", or leave `cuts` and `keep` out.");
+        const ModelEditContext context{partNames, {}, Mat4::identity(), {}};
+        auto cuts = query_edges(source, settings.cuts, "cuts", context, warnings);
+        if (!cuts) return cuts.error();
+        auto keep = query_edges(source, settings.keep, "keep", context, warnings);
+        if (!keep) return keep.error();
+        hidden.cuts = all_of(*cuts);
+        hidden.keep = all_of(*keep);
+        for (std::size_t i = 0; i < cuts->size(); ++i)
+            for (std::size_t j = 0; j < keep->size(); ++j) {
+                std::vector<EdgeKey> both;
+                std::set_intersection((*cuts)[i].begin(), (*cuts)[i].end(), (*keep)[j].begin(), (*keep)[j].end(),
+                                      std::back_inserter(both));
+                if (!both.empty())
+                    return make_error(
+                        std::format("/uv/cuts/{} and /uv/keep/{} both choose {} edge(s): an edge cannot be cut and "
+                                    "kept",
+                                    i, j, both.size()),
+                        "Take them out of one of the two, e.g. {\"by\": \"and\", \"of\": [<keep query>, {\"by\": "
+                        "\"not\", \"of\": <cuts query>}]}.");
+            }
+    }
+    if (anyHidden) hidden.longest = longest_pieces(w, density, settings);
+    HiddenResult hid = hidden_charts(w, hidden);
+    warnings.insert(warnings.end(), hid.warnings.begin(), hid.warnings.end());
+    for (std::uint32_t p : hid.fallback) {
+        unwrapTris[p] = tris[p];
+        hidden.partTris[p].clear();
+        methods[p] = ModelUvMethod::Unwrap;
     }
     auto unwrapped = unwrap_parts(w, unwrapTris, baseDensity, settings.seams);
     if (!unwrapped) return unwrapped.error();
@@ -135,7 +227,7 @@ Result<ModelUvResult> model_uv_apply(const ModelMesh& mesh, const std::vector<st
         const char axis = settings.axis_of(w.names[p]);
         switch (methods[p]) {
             case ModelUvMethod::Unwrap:
-            case ModelUvMethod::Hidden: break;  // refused above
+            case ModelUvMethod::Hidden: break;  // already laid out
             case ModelUvMethod::Box: project_box(w, tris[p]); break;
             case ModelUvMethod::Planar: project_planar(w, tris[p], axis); break;
             case ModelUvMethod::Cylinder: project_cylinder(w, tris[p], axis); break;
@@ -154,9 +246,20 @@ Result<ModelUvResult> model_uv_apply(const ModelMesh& mesh, const std::vector<st
         request.texelsPerMeter = density;
         request.textureSize = settings.textureSize;
         request.padding = settings.padding;
-        request.rotate = settings.rotate ? *settings.rotate : !anyProjection;
+        // the packer turns a piece by swapping u and v, which mirrors it: never for a model with hidden pieces
+        const bool laidOut = std::any_of(hidden.partTris.begin(), hidden.partTris.end(),
+                                         [](const std::vector<std::uint32_t>& t) { return !t.empty(); });
+        request.rotate = !laidOut && (settings.rotate ? *settings.rotate : !anyProjection);
+        if (laidOut && settings.rotate && *settings.rotate) {
+            std::string names;
+            for (std::size_t p = 0; p < partCount; ++p)
+                if (!hidden.partTris[p].empty()) names += (names.empty() ? "\"" : ", \"") + w.names[p] + "\"";
+            warnings.push_back("uv.rotate is not used in this model: part " + names +
+                               " is \"hidden\", whose pieces are already turned to lie along their longest side.");
+        }
         auto packed = pack_atlas(w, request);
         if (!packed) return packed.error();
+        hidden_degenerate_uvs(w, hidden.partTris);
         textureSize = packed->textureSize;
         shrink = packed->shrink;
     }
@@ -168,6 +271,7 @@ Result<ModelUvResult> model_uv_apply(const ModelMesh& mesh, const std::vector<st
     for (ModelUvPartReport& pr : r.parts)
         for (std::size_t p = 0; p < partCount; ++p)
             if (w.names[p] == pr.part) pr.method = model_uv_method_name(methods[p]);
+    r.warnings.insert(r.warnings.begin(), warnings.begin(), warnings.end());
     if (shrink < 0.999)
         r.warnings.insert(
             r.warnings.begin(),

@@ -27,6 +27,7 @@ inline constexpr float kModelUvDefaultTexelsPerMeter =
 inline constexpr int kModelUvMinTextureSize = 16;
 inline constexpr int kModelUvMaxTextureSize = 4096;
 inline constexpr int kModelUvMaxPadding = 32;
+inline constexpr int kModelUvMaxEdgeQueries = 64;  // in `cuts`, and in `keep`
 
 enum class ModelUvMethod {
     Unwrap,    // xatlas: cuts the surface into charts, flattens each with little stretch
@@ -34,8 +35,7 @@ enum class ModelUvMethod {
     Cylinder,  // around an axis, seam on the -e1 side; faces that look along the axis (caps) are projected flat
     Sphere,    // longitude / latitude around an axis
     Planar,    // everything projected along one axis
-    // Cuts where the seams are seen least. Not built yet: model_uv_apply refuses it, and it is in no list of names or schema.
-    Hidden,
+    Hidden,    // cuts where the seams are seen least (model_uv_hidden.cpp), flattened by the engine itself
 };
 const char* model_uv_method_name(ModelUvMethod method);
 const std::vector<std::string>& model_uv_method_names();
@@ -61,8 +61,7 @@ struct ModelUvSettings {
     std::optional<bool>
         rotate;  // atlas: let the packer turn charts; default off when a part is projected (so the texture stays upright)
     std::vector<std::pair<std::string, ModelUvPartSettings>> parts;  // by part name ("" is the nodes that name no part)
-    // Edge queries (model_select.h): where to cut, and which edges to leave whole. Not built yet: model_uv_apply refuses a
-    // list that is not empty, and the parser of the `uv` section has no such fields.
+    // hidden: edge queries (model_select.h) of where to cut, and of which edges to leave whole.
     std::vector<Json> cuts, keep;
 
     ModelUvMethod method_of(const std::string& part) const;

@@ -736,12 +736,29 @@
           "type": "string",
           "enum": [
             "unwrap",
+            "hidden",
             "box",
             "cylinder",
             "sphere",
             "planar"
           ],
-          "description": "How the parts get their uvs. Default \"unwrap\" for an atlas (xatlas cuts the surface into pieces and flattens each), \"box\" for tile."
+          "description": "How the parts get their uvs. Default \"unwrap\" for an atlas (xatlas cuts the surface into pieces and flattens each), \"box\" for tile. \"hidden\" (atlas) cuts where the seams are seen least."
+        },
+        "cuts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/edge_selection"
+          },
+          "maxItems": 64,
+          "description": "hidden: edge queries of edges that must be cut."
+        },
+        "keep": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/edge_selection"
+          },
+          "maxItems": 64,
+          "description": "hidden: edge queries of edges to leave whole; one is cut only when a piece cannot lie flat without it (a warning counts them)."
         },
         "axis": {
           "type": "string",
@@ -796,6 +813,7 @@
                 "type": "string",
                 "enum": [
                   "unwrap",
+                  "hidden",
                   "box",
                   "cylinder",
                   "sphere",

@@ -2,6 +2,7 @@
 // header: model_uv.h is the interface.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -74,6 +75,23 @@ struct PackResult {
 };
 // Writes the final normalised uvs (0..1) into w.uv for every triangle that has a chart.
 Result<PackResult> pack_atlas(Work& w, const PackRequest& request);
+
+// The `hidden` method (model_uv_hidden.cpp): cuts where the seams are seen least and flattens the pieces itself.
+inline constexpr std::size_t kHiddenMaxTriangles = 250'000;  // of the whole mesh; a bigger one is unwrapped by xatlas
+using EdgeKey = std::array<std::uint32_t, 2>;                // the two welded ids, the lower first
+struct HiddenRequest {
+    std::vector<std::vector<std::uint32_t>> partTris;  // per part: its triangles (empty: leave the part alone)
+    std::vector<EdgeKey> cuts, keep;                   // edges to cut and to leave whole; ascending, no edge in both
+    std::vector<double> longest;                       // per part: a flat piece longer than this (metres) is cut in two
+};
+struct HiddenResult {
+    std::vector<std::uint32_t> fallback;  // parts it did not lay out, for unwrap_parts
+    std::vector<std::string> warnings;
+};
+// Fills `uv` (metres) and `chart` for the parts of the request. Triangles with no area keep chart -2 and get their uvs
+// from hidden_degenerate_uvs, after packing.
+HiddenResult hidden_charts(Work& w, const HiddenRequest& request);
+void hidden_degenerate_uvs(Work& w, const std::vector<std::vector<std::uint32_t>>& partTris);
 
 // Tile layout: uv = metres * density / textureSize, no packing.
 void tile_uvs(Work& w, const std::vector<float>& texelsPerMeter, int textureSize);
