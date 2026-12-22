@@ -411,8 +411,8 @@ void ScriptSystem::dispatch_events() {
         JSContext* ctx = I.ctx;
 
         for (const CollisionEvent& ev : cols) {
-            bool is2d = W.alive(ev.a) &&
-                        (W.get<Collider2D>(ev.a) || W.get<RigidBody2D>(ev.a) || W.get<SoftBody2D>(ev.a));
+            bool is2d =
+                W.alive(ev.a) && (W.get<Collider2D>(ev.a) || W.get<RigidBody2D>(ev.a) || W.get<SoftBody2D>(ev.a));
             if (!is2d && W.alive(ev.b)) is2d = W.get<Collider2D>(ev.b) || W.get<SoftBody2D>(ev.b);
             const bool begin = ev.phase == CollisionEvent::Phase::Begin;
             const char* method = ev.trigger ? (begin ? "onTriggerEnter" : "onTriggerExit")

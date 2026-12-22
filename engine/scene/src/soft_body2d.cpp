@@ -205,10 +205,11 @@ std::vector<WorldProblem> soft_body2d_problems(const SoftBody2D& body) {
         }
         const std::vector<Vec2> outline = soft_body2d_outline(body);
         if (outline.empty()) {
-            out.push_back({true, "/points",
-                           "SoftBody2D.points does not enclose an area (or has a number that is not finite or is beyond "
-                           "1000000)",
-                           example});
+            out.push_back(
+                {true, "/points",
+                 "SoftBody2D.points does not enclose an area (or has a number that is not finite or is beyond "
+                 "1000000)",
+                 example});
         } else if (soft_body2d_self_intersects(outline)) {
             out.push_back({false, "/points", "SoftBody2D.points crosses itself, so the body will fold over",
                            "List the points in order around the outline."});
@@ -217,13 +218,14 @@ std::vector<WorldProblem> soft_body2d_problems(const SoftBody2D& body) {
     }
     if (body.shape == SoftBody2DShape::Circle) {
         if (!(body.radius > 0.0f))
-            out.push_back({true, "/radius", std::format("SoftBody2D.radius is {:g}, but it must be above 0", body.radius),
+            out.push_back({true, "/radius",
+                           std::format("SoftBody2D.radius is {:g}, but it must be above 0", body.radius),
                            "Write a radius in world units, for example \"radius\": 32."});
     } else if (!(body.size.x > 0.0f) || !(body.size.y > 0.0f)) {
-        out.push_back({true, "/size",
-                       std::format("SoftBody2D.size is [{:g}, {:g}], but both sides must be above 0", body.size.x,
-                                   body.size.y),
-                       "Write a size in world units, for example \"size\": [96, 64]."});
+        out.push_back(
+            {true, "/size",
+             std::format("SoftBody2D.size is [{:g}, {:g}], but both sides must be above 0", body.size.x, body.size.y),
+             "Write a size in world units, for example \"size\": [96, 64]."});
     }
     return out;
 }
@@ -238,10 +240,11 @@ void register_soft_body2d_components(TypeRegistry& r) {
          "Physics")
         .field("enabled", &SoftBody2D::enabled,
                "false = not simulated, not found by queries, no contacts; the component and its shape stay.")
-        .enum_field("preset", &SoftBody2D::preset, {"jelly", "slime", "balloon", "tyre"},
-                    "The material: jelly (wobbles and springs back), slime (soft, sticky, keeps dents), balloon (round, "
-                    "bouncy, holds its area) or tyre (firm, keeps its shape, grippy). A material field written with 0 "
-                    "or more wins over the preset's value.")
+        .enum_field(
+            "preset", &SoftBody2D::preset, {"jelly", "slime", "balloon", "tyre"},
+            "The material: jelly (wobbles and springs back), slime (soft, sticky, keeps dents), balloon (round, "
+            "bouncy, holds its area) or tyre (firm, keeps its shape, grippy). A material field written with 0 "
+            "or more wins over the preset's value.")
         .enum_field("shape", &SoftBody2D::shape, {"circle", "box", "capsule", "polygon"},
                     "The outline: circle (radius), box (size), capsule (size, vertical) or polygon (points).")
         .field("radius", &SoftBody2D::radius, "circle: radius in world units.")
@@ -302,9 +305,10 @@ void register_soft_body2d_components(TypeRegistry& r) {
         .range(0, 31)
         .field("mask", &SoftBody2D::mask,
                "Bitmask of layers this body collides with. -1 = all layers (bit i = layer i).")
-        .field("velocity", &SoftBody2D::velocity,
-               "Velocity of the centre [x, y] in world units per second. Read/write: a write changes the speed of every "
-               "point before the next physics step and keeps the wobble.")
+        .field(
+            "velocity", &SoftBody2D::velocity,
+            "Velocity of the centre [x, y] in world units per second. Read/write: a write changes the speed of every "
+            "point before the next physics step and keeps the wobble.")
         .field("dents", &SoftBody2D::dents,
                "Written by the simulation when plasticity bends the outline: [dx0, dy0, ...] per point, empty without "
                "dents. Saved with the scene; write [] to repair the body.");

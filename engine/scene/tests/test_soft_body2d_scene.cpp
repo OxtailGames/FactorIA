@@ -15,8 +15,9 @@ using namespace fa;
 namespace {
 
 Json soft_scene(const char* components) {
-    return Json::parse(std::string(R"({"format": "factoria.scene/1", "entities": [{"id": "blob", "name": "blob", "components": )") +
-                       components + "}]}");
+    return Json::parse(
+        std::string(R"({"format": "factoria.scene/1", "entities": [{"id": "blob", "name": "blob", "components": )") +
+        components + "}]}");
 }
 
 bool mentions(const LoadReport& report, const std::string& pointer, const std::string& text) {
@@ -75,7 +76,8 @@ TEST_CASE("SoftBody2D refuses a second body on its entity and a joint") {
 TEST_CASE("SoftBody2D outlines that cannot be used are reported with their pointer") {
     World w;
     const LoadReport report = load_scene(
-        w, soft_scene(R"({"SoftBody2D": {"shape": "polygon", "points": [-10, -10, 10, 10, 10, -10, -10, 30]}})"), "<memory>");
+        w, soft_scene(R"({"SoftBody2D": {"shape": "polygon", "points": [-10, -10, 10, 10, 10, -10, -10, 30]}})"),
+        "<memory>");
     CHECK_MESSAGE(mentions(report, "/components/SoftBody2D/points", "cross"), report.summary());
 }
 

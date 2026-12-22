@@ -31,7 +31,7 @@ inline constexpr int kSoftBody2DMaxPoints = 64;  // of any outline
 // (world units), in outline order, counter-clockwise; `previous*` hold the values of one fixed step ago, so a renderer can
 // blend both as it blends Transforms.
 struct SoftBody2DRuntime {
-    std::uint64_t owner = 0;      // Entity::bits() of the entity the state was built for (a copied state is built again)
+    std::uint64_t owner = 0;  // Entity::bits() of the entity the state was built for (a copied state is built again)
     std::uint64_t signature = 0;  // of the shape fields: another value builds the outline again
     Vec2 scale{1.0f, 1.0f};       // the world scale the outline was built with
 

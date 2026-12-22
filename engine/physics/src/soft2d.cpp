@@ -243,8 +243,8 @@ float distance_to(const Obstacle& o, Vec2 p, Vec2 off, float grow, Vec2& normal)
     float best = 1.0e30f;
     Vec2 q{};
     for (int i = 0; i < o.count; ++i) {
-        const Vec2 c = closest_on_segment(o.v[static_cast<std::size_t>(i)],
-                                          o.v[static_cast<std::size_t>((i + 1) % o.count)], p);
+        const Vec2 c =
+            closest_on_segment(o.v[static_cast<std::size_t>(i)], o.v[static_cast<std::size_t>((i + 1) % o.count)], p);
         const float d = dot2(p - c, p - c);
         if (d < best) {
             best = d;
@@ -693,8 +693,7 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
     for (Frame& f : frames) {
         const float speed = f.rt->asleep ? 0.0f : std::min(max_speed(f.rt->velocities), kMaxSpeed);
         const float fall = f.rt->asleep ? 0.0f : len2(gravity) * std::fabs(f.sb->gravityScale) * dt * dt;
-        const float margin = speed * dt + fall + 4.0f * scale +
-                             len2(f.rec->force) / f.mass * dt * dt;
+        const float margin = speed * dt + fall + 4.0f * scale + len2(f.rec->force) / f.mass * dt * dt;
         const b2AABB area{{(f.box.lo.x - margin) / ppm, (f.box.lo.y - margin) / ppm},
                           {(f.box.hi.x + margin) / ppm, (f.box.hi.y + margin) / ppm}};
         b2QueryFilter filter = b2DefaultQueryFilter();
@@ -881,7 +880,9 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
             for (std::size_t b = a + 1; b < frames.size(); ++b) {
                 Frame& first = frames[a];
                 Frame& second = frames[b];
-                if ((!first.awake && !second.awake) || !collide_pair(first, second) || !first.box.overlaps(second.box, skin)) continue;
+                if ((!first.awake && !second.awake) || !collide_pair(first, second) ||
+                    !first.box.overlaps(second.box, skin))
+                    continue;
                 const float mu = std::sqrt(first.mat.friction * second.mat.friction);
                 auto points_against = [&](Frame& one, Frame& two) {
                     std::vector<Vec2>& p = one.p();
@@ -892,10 +893,10 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
                         const EdgeHit hit = nearest_edge(poly, p[i]);
                         if (!in && hit.dist >= skin + touch) continue;
                         const float depth = in ? hit.dist + skin : skin - hit.dist;
-                        const Vec2 n = normalised(in ? hit.point - p[i] : p[i] - hit.point, edge_normal(poly, hit.edge));
+                        const Vec2 n =
+                            normalised(in ? hit.point - p[i] : p[i] - hit.point, edge_normal(poly, hit.edge));
                         const std::size_t j = hit.edge, k = (hit.edge + 1) % two.n;
-                        const float closing =
-                            std::max(0.0f, -dot2(one.rt->velocities[i] - two.rt->velocities[j], n));
+                        const float closing = std::max(0.0f, -dot2(one.rt->velocities[i] - two.rt->velocities[j], n));
                         one.add_contact(two.rec->e, n, hit.point, closing);
                         two.add_contact(one.rec->e, -n, hit.point, closing);
                         if (depth <= 0.0f) continue;
@@ -916,8 +917,7 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
                         poly[j] -= n * (lambda * wj * u);
                         poly[k] -= n * (lambda * wk * t);
                         // Friction.
-                        const Vec2 rel = (p[i] - one.x0[i]) -
-                                         ((poly[j] - two.x0[j]) * u + (poly[k] - two.x0[k]) * t);
+                        const Vec2 rel = (p[i] - one.x0[i]) - ((poly[j] - two.x0[j]) * u + (poly[k] - two.x0[k]) * t);
                         Vec2 slide = rel - n * dot2(rel, n);
                         const float l = len2(slide), limit = mu * depth;
                         if (l > limit) slide *= limit / l;
@@ -955,8 +955,7 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
                     if (o.type == 2) {
                         if (auto it = f.touching.find(bodyKey); it != f.touching.end()) count = std::max(it->second, 1);
                     }
-                    const float heavy =
-                        o.type == 2 ? std::max(f.mass, b2Body_GetMass(o.body) / kMaxMassRatio) : f.mass;
+                    const float heavy = o.type == 2 ? std::max(f.mass, b2Body_GetMass(o.body) / kMaxMassRatio) : f.mass;
                     const float contactMass = std::max(f.pointMass, heavy / static_cast<float>(count));
                     auto record = [&](Vec2 normal, Vec2 at, float closing) {
                         f.add_contact(o.entity, normal, at, closing);
@@ -976,7 +975,8 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
                         if (!reach.overlaps(path, skin + touch)) continue;
                         Vec2 n{}, entry{};
                         float depth = 0.0f;
-                        if (!(sweep_into(o, start, p[i], off, skin, entry, n) && (depth = dot2(n, entry - p[i])) > 0.0f)) {
+                        if (!(sweep_into(o, start, p[i], off, skin, entry, n) &&
+                              (depth = dot2(n, entry - p[i])) > 0.0f)) {
                             const float d = distance_to(o, p[i], off, skin, n);
                             if (d >= touch) continue;
                             depth = -d;
@@ -991,8 +991,7 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
                             const float closing = dot2((p[i] - f.x0[i]) / h - body_velocity_at(o.body, p[i], ppm), n);
                             if (b2Body_IsAwake(o.body) || -closing > 10.0f * scale) {
                                 wb = body_weight(o.body, p[i], n, ppm);
-                                const float bias =
-                                    std::min(0.2f * std::max(depth - touch, 0.0f) / h, 120.0f * scale);
+                                const float bias = std::min(0.2f * std::max(depth - touch, 0.0f) / h, 120.0f * scale);
                                 if (wb > 0.0f && closing < bias)
                                     push_body(o.body, n * (-(bias - closing) / (wp + wb)), p[i], ppm);
                             }
@@ -1036,8 +1035,7 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
                             const float closing = dot2(v - surface, n);
                             if (b2Body_IsAwake(o.body) || -closing > 10.0f * scale) {
                                 wb = body_weight(o.body, c, n, ppm);
-                                const float bias =
-                                    std::min(0.2f * std::max(depth - touch, 0.0f) / h, 120.0f * scale);
+                                const float bias = std::min(0.2f * std::max(depth - touch, 0.0f) / h, 120.0f * scale);
                                 const float weight = wa * u * u + wc * t * t + wb;
                                 if (wb > 0.0f && closing < bias && weight > 0.0f)
                                     push_body(o.body, n * (-(bias - closing) / weight), c, ppm);
@@ -1195,8 +1193,8 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
         const Entity entity = f.rec->e;
         const WorldPose now = world_pose(world, entity);
         if (Transform* t = world.get<Transform>(entity); t && !f.sb->fixedRotation)
-            t->rotation.z += degrees(rt.angle) - now.rotZ -
-                             360.0f * std::floor((degrees(rt.angle) - now.rotZ + 180.0f) / 360.0f);
+            t->rotation.z +=
+                degrees(rt.angle) - now.rotZ - 360.0f * std::floor((degrees(rt.angle) - now.rotZ + 180.0f) / 360.0f);
         world.set_world_position(entity, {rt.center.x, rt.center.y, now.position.z});
         const WorldPose after = world_pose(world, entity);
         rt.lastPos = after.position;
@@ -1209,7 +1207,8 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
         if (!f.awake) continue;
         for (const Obstacle& o : f.obstacles)
             if (o.trigger && outline_overlaps(f.p(), o))
-                seen.emplace(std::make_pair(f.key, o.entity.bits()), Seen{true, {f.rt->center.x, f.rt->center.y}, {}, 0.0f});
+                seen.emplace(std::make_pair(f.key, o.entity.bits()),
+                             Seen{true, {f.rt->center.x, f.rt->center.y}, {}, 0.0f});
         for (const Contact& c : f.rec->contacts) {
             const std::uint64_t other = c.other.bits();
             const bool soft = recs_.count(other) != 0;

@@ -1335,8 +1335,10 @@ void Physics2D::sync_joints(World& world) {
         auto itA = bodies_.find(key);
         auto itB = toWorld ? bodies_.end() : bodies_.find(j->connected.bits());
         std::string problem;
-        std::string fix = "Add a RigidBody2D to both entities, or leave `connected` empty to pin the joint to the world.";
-        if (world.has<SoftBody2D>(e) || (!toWorld && live(world, j->connected) && world.has<SoftBody2D>(j->connected))) {
+        std::string fix =
+            "Add a RigidBody2D to both entities, or leave `connected` empty to pin the joint to the world.";
+        if (world.has<SoftBody2D>(e) ||
+            (!toWorld && live(world, j->connected) && world.has<SoftBody2D>(j->connected))) {
             problem = "a Joint2D cannot join a soft body (SoftBody2D)";
             fix = "Join rigid bodies, or move what hangs from the soft body from a script.";
         } else if (itA == bodies_.end())

@@ -89,7 +89,7 @@ private:
     const SoftBody2D* queryable(const World& world, const Rec& rec, std::int32_t mask, Entity ignore) const;
 
     std::map<std::uint64_t, Rec> recs_;
-    std::vector<std::uint64_t> order_;  // creation order
+    std::vector<std::uint64_t> order_;                                  // creation order
     std::map<std::pair<std::uint64_t, std::uint64_t>, Touch> touches_;  // (soft body, what it touches)
     std::set<std::uint64_t> warned_;
     std::uint64_t stamp_ = 0;

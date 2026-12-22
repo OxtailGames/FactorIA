@@ -285,7 +285,8 @@ TEST_CASE("soft2d: a pile of five soft bodies does not interpenetrate") {
     add_box(s.world, "wallR", {70, kGround + 200}, {20, 400}, BodyType::Static, false);
     std::vector<Entity> pile;
     for (int i = 0; i < 5; ++i)
-        pile.push_back(add_soft(s.world, "j" + std::to_string(i), {i % 2 ? 8.0f : -8.0f, kGround + 40 + 80.0f * i}, 30));
+        pile.push_back(
+            add_soft(s.world, "j" + std::to_string(i), {i % 2 ? 8.0f : -8.0f, kGround + 40 + 80.0f * i}, 30));
     s.run(480);
     float worst = 0.0f;
     for (const Entity a : pile) {
@@ -656,7 +657,8 @@ std::uint64_t soft_replay() {
     const SoftBody2DPreset presets[] = {SoftBody2DPreset::Jelly, SoftBody2DPreset::Slime, SoftBody2DPreset::Balloon,
                                         SoftBody2DPreset::Tyre};
     for (int i = 0; i < 4; ++i) {
-        Entity e = add_soft(s.world, "s" + std::to_string(i), {-60.0f + 40.0f * i, kGround + 60.0f + 45.0f * i}, 24, presets[i], 16);
+        Entity e = add_soft(s.world, "s" + std::to_string(i), {-60.0f + 40.0f * i, kGround + 60.0f + 45.0f * i}, 24,
+                            presets[i], 16);
         s.world.get<SoftBody2D>(e)->velocity = {90.0f - 40.0f * i, 0};
         s.world.get<Transform>(e)->rotation.z = 17.0f * i;
     }
