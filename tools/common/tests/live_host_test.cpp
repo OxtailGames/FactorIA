@@ -305,4 +305,11 @@ TEST_CASE("live commands: project.live says where the pairing file is; lan needs
     auto stopped = reg.call("project.live", Json::object({{"stop", true}}));
     REQUIRE(stopped.ok);
     CHECK(stopped.result["stopped"] == true);
+
+    // Without the publish capability (an AI agent of the engine): refused, and nothing starts listening.
+    const CommandCapabilityScope scope(capability_sets::agent());
+    auto denied = reg.call("project.live", Json::object({{"lan", true}}));
+    CHECK_FALSE(denied.ok);
+    CHECK(denied.error.dump().find("capability_denied") != std::string::npos);
+    CHECK_FALSE(live_host().running());
 }
