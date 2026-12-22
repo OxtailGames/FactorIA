@@ -84,6 +84,9 @@ struct SessionResult {
     std::string cancelCause;  // stopReason "cancelled": why (cancel_cause_text() words it), "" when nobody said
     Usage usage;
     double costUsd = 0;
+    // "" or why part of costUsd is an estimate that may be too high: a model with no listed price was counted at the
+    // highest one of its provider (assumed_price_note), one sentence per model.
+    std::string costNote;
     // The ESTIMATED dollars the run's tool calls spent on generated assets (images, sounds, voices, models): the sum of the
     // estimatedCostUsd of their results, never an invoice. Not part of costUsd (that is the model's price) or of the cost budget.
     double assetCostUsd = 0;
@@ -231,6 +234,9 @@ private:
     bool over_budget(std::string& why) const;
     bool over_budget(const Usage& usageNow, double costNow, std::string& why) const;  // with these totals instead
     void add_usage(const Usage& u, double cost);
+    // A cost of this run used an assumed price: remembers why, and gives that note the first time for the model ("" else).
+    std::string note_assumed_price(const std::string& model, const Pricing& p, const Usage& u);
+    std::string cost_note() const;  // the notes of the run, one after another
     // savers.retrospective: after a long run, the retrospective of this run's transcripts (retrospective.h). Its model call is added to
     // the run's usage and cost; a note says what it filed. Never after a cancelled run and never inside a retrospective.
     void maybe_retrospective(const SessionResult& r);
@@ -262,6 +268,7 @@ private:
     double totalCost_ = 0;
     double totalAssetCost_ = 0;
     int delegateCount_ = 0;
+    std::map<std::string, std::string> assumedPriceNotes_;  // model -> why its cost is an assumed estimate (this run)
     // Failures in a row of one task (role + task text) and the steps it has climbed (limits.escalateAfterFailures).
     struct EscalationState {
         int failures = 0;

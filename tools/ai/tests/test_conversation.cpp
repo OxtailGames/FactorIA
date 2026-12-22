@@ -453,8 +453,8 @@ TEST_CASE("claude stream: tokens and cost update live; a message counts once; su
     CHECK(first.usage.cacheCreationTokens == 1000);
     CHECK(first.usage.cacheReadTokens == 4000);
     CHECK(first.costIsEstimate);
-    // sonnet-5: in 2.0, out 10.0, cache read 0.20, cache write 2.5 USD per 1M
-    const double c1 = (10 * 2.0 + 5 * 10.0 + 4000 * 0.20 + 1000 * 2.5) / 1e6;
+    // sonnet-5-5: in 2.0, out 10.0, cache read 0.10, cache write 2.5 USD per 1M
+    const double c1 = (10 * 2.0 + 5 * 10.0 + 4000 * 0.10 + 1000 * 2.5) / 1e6;
     CHECK(first.costUsd == doctest::Approx(c1));
     ev.clear();
     p.feed_line(
@@ -464,7 +464,7 @@ TEST_CASE("claude stream: tokens and cost update live; a message counts once; su
     CHECK(second.usage.inputTokens == 10);  // not counted twice
     CHECK(second.usage.cacheReadTokens == 4000);
     CHECK(second.usage.outputTokens == 25);  // the larger output count of the same message
-    CHECK(second.costUsd == doctest::Approx((10 * 2.0 + 25 * 10.0 + 4000 * 0.20 + 1000 * 2.5) / 1e6));
+    CHECK(second.costUsd == doctest::Approx((10 * 2.0 + 25 * 10.0 + 4000 * 0.10 + 1000 * 2.5) / 1e6));
     ev.clear();
     // the same event again changes nothing: no new Usage event
     p.feed_line(
@@ -483,7 +483,7 @@ TEST_CASE("claude stream: tokens and cost update live; a message counts once; su
     CHECK(third.usage.cacheReadTokens == 6000);
     CHECK(third.contextTokens == 5010);
     const double c2 = (100 * 0.10 + 50 * 0.50 + 2000 * 0.01) / 1e6;  // haiku-5 prices for the haiku message
-    CHECK(third.costUsd == doctest::Approx((10 * 2.0 + 25 * 10.0 + 4000 * 0.20 + 1000 * 2.5) / 1e6 + c2));
+    CHECK(third.costUsd == doctest::Approx((10 * 2.0 + 25 * 10.0 + 4000 * 0.10 + 1000 * 2.5) / 1e6 + c2));
     CHECK(p.cost_is_estimate());
     ev.clear();
 
@@ -526,14 +526,25 @@ TEST_CASE("claude stream: 1-hour cache writes are priced at twice the input, as 
           doctest::Approx((10 * 4.0 + 45 * 20.0 + 1000 * 0.20 + 1000 * 5.0 + 2000 * 8.0) / 1e6));
 }
 
-TEST_CASE("claude stream: a model with no price in the table uses the provider's price, else no cost") {
+TEST_CASE("claude stream: a model with no price in the table uses the provider's price, else the highest one") {
     CliStreamParser p(ProviderKind::ClaudeCode);
     std::vector<AgentEvent> ev;
     const char* line =
         R"({"type":"assistant","message":{"id":"m1","model":"my-model","content":[],"usage":{"input_tokens":1000000,"output_tokens":0}},"parent_tool_use_id":null})";
     p.feed_line(line, ev);
-    CHECK(last_usage(ev).costUsd == 0);
+    CHECK(last_usage(ev).costUsd == doctest::Approx(15.0));  // the highest listed input price: never counted as 0
     CHECK(last_usage(ev).usage.inputTokens == 1000000);
+    const auto notes = [](const std::vector<AgentEvent>& events) {
+        int n = 0;
+        for (const AgentEvent& e : events)
+            if (e.type == AgentEvent::Type::Info && e.text.find("estimate") != std::string::npos) ++n;
+        return n;
+    };
+    CHECK(notes(ev) == 1);
+    CHECK(p.assumed_price_notes().count("my-model") == 1);
+    ev.clear();
+    p.feed_line(line, ev);  // said once per model
+    CHECK(notes(ev) == 0);
     CliStreamParser priced(ProviderKind::ClaudeCode);
     Pricing price;
     price.input = 3.0;

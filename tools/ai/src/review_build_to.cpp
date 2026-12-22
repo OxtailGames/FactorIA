@@ -105,7 +105,7 @@ std::optional<double> role_usd(const AiConfig& cfg, const char* role, double in,
     const RoleConfig rc = cfg.effective_role(role);
     const ProviderConfig* pc = cfg.provider(rc.provider);
     if (!pc) return std::nullopt;
-    const Pricing p = pc->pricing.known ? pc->pricing : builtin_pricing(rc.model);
+    const Pricing p = pricing_for(*pc, rc.model);
     if (!p.known) return std::nullopt;
     return (in * p.input + out * p.output) / 1e6;
 }
@@ -113,6 +113,7 @@ std::optional<double> role_usd(const AiConfig& cfg, const char* role, double in,
 struct StepEstimate {
     std::optional<double> usd;  // one step; empty = a price is not known
     std::string unknown;        // which model has no price
+    std::string assumed;        // "" or the notes of the models priced at an assumed price
 };
 StepEstimate estimate_step(const AiConfig& cfg, int artistTurns) {
     StepEstimate e;
@@ -125,6 +126,13 @@ StepEstimate estimate_step(const AiConfig& cfg, int artistTurns) {
         e.unknown = "the artist model (" + cfg.effective_role(kRoleArtist).model + ")";
     else
         e.usd = *critic + 2 * *judge + *artist;
+    for (const char* role : {kRoleArtCritic, kRoleArtist}) {
+        const RoleConfig rc = cfg.effective_role(role);
+        const ProviderConfig* pc = cfg.provider(rc.provider);
+        const Pricing p = pc ? pricing_for(*pc, rc.model) : Pricing{};
+        const std::string note = p.assumed ? assumed_price_note(rc.model, p) : std::string();
+        if (e.assumed.find(note) == std::string::npos) e.assumed += " " + note;
+    }
     return e;
 }
 
@@ -317,6 +325,7 @@ void register_review_build_to(CommandRegistry& registry, std::function<Result<Ai
             basis = std::to_string(maxSteps) + " steps x about " + usd_text(*step.usd) +
                     " (the critic's wording, two judge answers and up to " + std::to_string(maxTurns) +
                     " artist turns at the models' prices), a rough ceiling";
+            if (!step.assumed.empty()) basis += "." + step.assumed;
         } else {
             basis = "the price of " + step.unknown + " is not known (add its pricing to ai.json)";
         }

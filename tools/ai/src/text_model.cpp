@@ -60,7 +60,7 @@ Result<VisionModel> make_vision_model(const AiConfig& cfg, const TextModelOption
         if (!made.ok()) return made.error();
         const std::shared_ptr<ChatProvider> chat = *made;
         const std::string model = rc.model, effort = rc.effort;
-        const Pricing pricing = pc->pricing.known ? pc->pricing : builtin_pricing(model);
+        const Pricing pricing = pricing_for(*pc, model);
         const auto onUsage = options.onUsage;
         const CancelFlag* cancel = options.cancel;
         return VisionModel([chat, model, effort, roleName, pricing, onUsage,
@@ -144,7 +144,7 @@ Result<VisionModel> make_vision_model(const AiConfig& cfg, const TextModelOption
     if (!provider.ok()) return provider.error();
     const std::shared_ptr<ChatProvider> chat = *provider;
     const std::string model = rc.model, effort = rc.effort;
-    const Pricing pricing = pc->pricing.known ? pc->pricing : builtin_pricing(model);
+    const Pricing pricing = pricing_for(*pc, model);
     const auto onUsage = options.onUsage;
     const CancelFlag* cancel = options.cancel;
     return VisionModel([chat, model, effort, roleName, pricing, onUsage,

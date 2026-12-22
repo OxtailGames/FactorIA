@@ -92,11 +92,25 @@ struct Usage {
 struct Pricing {
     double input = 0, output = 0, cacheRead = 0, cacheWrite = 0;
     bool known = false;
+    // The model is not one the table lists: the highest price of its provider stands in, so a cost is an estimate that
+    // may be well above the real one (and a spending limit still triggers).
+    bool assumed = false;
+    // A request whose prompt (input + cache read + cache write) has more tokens than this costs longPromptFactor times as
+    // much, every price alike (0 = one price for every size).
+    u64 longPromptAbove = 0;
+    double longPromptFactor = 1;
 };
-// Built-in table for Claude models (matched by substring, e.g. "claude-opus-5-5").
+// Built-in table for Claude models, by family and version ("claude-opus-5-5", "anthropic/claude-sonnet-4.5",
+// "claude-haiku-4-5-20251001"). A bare family name ("opus") gets the family's highest price, assumed. Unknown otherwise.
 Pricing builtin_pricing(std::string_view model);
-// Estimated cost in USD (0 when pricing unknown).
+// The highest price of the table, price by price: what a model of a Claude provider counts as when the table has none.
+Pricing highest_claude_pricing();
+// 1, or p.longPromptFactor when the prompt of this one request is over p.longPromptAbove.
+double prompt_price_factor(const Usage& u, const Pricing& p);
+// Estimated cost in USD of ONE request (0 when pricing unknown).
 double estimate_cost(const Usage& u, const Pricing& p);
+// The sentence that says a cost of `model` is an estimate, for a price with `assumed` set.
+std::string assumed_price_note(std::string_view model, const Pricing& p);
 
 struct ChatRequest {
     std::string model;
@@ -174,7 +188,8 @@ struct AgentEvent {
     double assetCostUsd =
         0;  // Type::Done: the estimated dollars the run's tool calls spent on generated assets (SessionResult::assetCostUsd)
     // Type::Usage from a CLI agent: costUsd is the engine's running estimate (the price table applied to the tokens seen
-    // so far), not yet the CLI's own total. The CLI's total replaces it when the run's result arrives.
+    // so far), not yet the CLI's own total. The CLI's total replaces it when the run's result arrives. From an API provider:
+    // part of costUsd was counted at an assumed price (SessionResult::costNote says which).
     bool costIsEstimate = false;
     // Set by a host that forwards the events of several runs (the editor, for ai.run sub-agents): which run this
     // event belongs to. Empty = the session itself.
