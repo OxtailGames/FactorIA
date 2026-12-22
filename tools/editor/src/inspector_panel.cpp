@@ -10,6 +10,7 @@
 
 #include "editor_internal.h"
 #include "fa/core/strings.h"
+#include "fa/tooling/material_presets.h"
 #include "imgui_internal.h"  // ImGuiItemFlags_MixedValue: a checkbox that shows "several values"
 
 namespace fa::editor {
@@ -516,8 +517,62 @@ void Editor::draw_inspector_component_multi(const std::vector<Entity>& ents, con
             }
             ImGui::EndTable();
         }
+        if (type.name == "MeshRenderer" || type.name == "Light") {
+            std::vector<std::string> ids;
+            for (Entity e : ents) ids.push_back(w.id_of(e));
+            draw_physical_picker(type.name, ids, cur);
+        }
     }
     ImGui::PopID();
+}
+
+void Editor::draw_physical_picker(const std::string& component, const std::vector<std::string>& ids,
+                                  const std::vector<Json>& current) {
+    const bool light = component == "Light";
+    const std::string errKey = component + ".physical";
+    std::string picked;
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::BeginCombo("##physical", "Physical value...", ImGuiComboFlags_HeightLarge)) {
+        std::string kind;
+        auto row = [&](const std::string& name, const std::string& group, const std::string& doc) {
+            if (group != kind) {
+                kind = group;
+                ImGui::SeparatorText(kind.c_str());
+            }
+            if (ImGui::Selectable(name.c_str())) picked = name;
+            at_track("insp:physical:" + component + ":" + name);
+            tooltip(doc);
+        };
+        if (light)
+            for (const LightPreset& p : light_presets()) row(p.name, p.kind, p.doc);
+        else
+            for (const MaterialPreset& p : material_presets()) row(p.name, p.kind, p.doc);
+        ImGui::EndCombo();
+    }
+    at_track("insp:physical:" + component);
+    tooltip(light ? "Set color (from the color temperature) and intensity (relative: noon sun = 1) to a real light's "
+                    "(material.presets). One undo step."
+                  : "Set color, metallic, roughness, ior and transmission to a real surface's (material.presets). One "
+                    "undo step. A model file keeps its own metallic and roughness: there the color only tints it.");
+    if (!light)
+        if (const std::string note = physical_preset_note(current); !note.empty())
+            ImGui::TextWrapped("%s", note.c_str());
+    if (!picked.empty()) {
+        const std::string key = "insp:physical:" + std::to_string(uiFrame_);  // one key: one undo step for all of them
+        std::string err;
+        std::size_t done = 0;
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+            const Json args = physical_preset_args(ids[i], component, picked, current[i]);
+            if (args.is_null() || !edit_command(key, "scene.set_component", args, &err).ok) break;
+            ++done;
+        }
+        if (done == ids.size())
+            inspErrors_.erase(errKey);
+        else
+            inspErrors_[errKey] =
+                err + " Changed " + std::to_string(done) + " of " + std::to_string(ids.size()) + " entities.";
+    }
+    if (auto it = inspErrors_.find(errKey); it != inspErrors_.end()) error_text(it->second);
 }
 
 // "Render cost" under the MeshRenderer fields: render.material_cost of the entity (what the renderer will do for this material: extra
@@ -734,6 +789,7 @@ void Editor::draw_inspector_component(Entity e, const TypeInfo& type) {
             }
             ImGui::EndTable();
         }
+        if (type.name == "MeshRenderer" || type.name == "Light") draw_physical_picker(type.name, {id}, {cur});
         if (type.name == "MeshRenderer") draw_render_cost(id);
         if (type.name == "UiMotion") draw_motion_preview_all(e, id);
         if (type.name == "Text") {

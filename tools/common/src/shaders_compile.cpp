@@ -311,7 +311,7 @@ std::string field_hint(const std::string& token, const std::string& source, cons
 std::string declared_by_other_material(const std::string& name, const MapContext& ctx) {
     for (const std::string& rel : find_material_files(ctx.projectDir)) {
         if (rel == ctx.material.path) continue;
-        auto text = tooling_detail::read_file(stdfs::path(ctx.projectDir) / rel);
+        auto text = tooling_detail::read_file(stdfs::path(ctx.projectDir) / fs::path_from_utf8(rel));
         if (!text) continue;
         auto j = parse_json(*text, rel);
         if (!j.ok() || !j->is_object()) continue;
@@ -1336,7 +1336,7 @@ Result<ShaderCompileResult> compile_material(const std::string& projectDir, cons
             res.dialects = std::move(kept);
         }
     }
-    auto raw = tooling_detail::read_file(stdfs::path(projectDir) / res.material.shader);
+    auto raw = tooling_detail::read_file(stdfs::path(projectDir) / fs::path_from_utf8(res.material.shader));
     if (!raw)
         return make_error("cannot read the snippet '" + res.material.shader + "' of " + materialPath,
                           "Check the \"shader\" path of the material.");

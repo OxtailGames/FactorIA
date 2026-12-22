@@ -425,11 +425,11 @@ inline constexpr const char* kPngRecipeKey = "factoria.recipe";
 // Every maker of a picture writes the chunk. assets.regenerate runs a recipe taken from a picture only for the makers whose
 // written files can be listed from the arguments alone (kPngRecipeMakers): a copied picture is not trusted to pick the command,
 // nor the files it overwrites.
-inline constexpr std::array<std::string_view, 13> kPngRecipeMakers = {
+inline constexpr std::array<std::string_view, 15> kPngRecipeMakers = {
     "assets.bake_sheet",      "assets.slice_sheet",      "assets.pack_atlas", "assets.animate_svg",
     "assets.rasterize_svg",   "assets.generate_texture", "assets.draw_icon",  "image.bake",
     "assets.bake_directions", "image.tileset.extract",   "sprite.generate",   "kit.compose",
-    "assets.bake_stack"};
+    "assets.bake_stack",      "image.make_seamless",     "image.synthesize"};
 // Writers of the chunk whose recipe is shown by assets.inspect but never run from a picture: their output names (every
 // store/capsules/** file, a rig's prefab and parts) are not fixed by the arguments of one picture.
 inline constexpr std::array<std::string_view, 2> kPngRecipeShownOnly = {"assets.draw_capsules", "vector.to_rig"};
@@ -478,6 +478,8 @@ struct ExtractPaths {
     std::string image, out, tilemap;
 };
 ExtractPaths tileset_extract_paths(const Json& args);
+// image.make_seamless (image_synth_commands.cpp): the picture it writes, `out` or else <path>-seamless.png. Throws like the command.
+std::string make_seamless_out(const std::string& path, const std::string& out);
 // The key a tilemap file written by image.tileset.extract carries (a file without it was not made by the command).
 inline constexpr const char* kTilesetExtractMarker = "extractedBy";
 // assets.draw_icon: the icon and, unless `foreground` is false, the Android foreground (the given paths, else factoria.json's, else assets/icon.png and assets/icon_fg.png).

@@ -73,6 +73,14 @@ float drag_speed_for(const FieldInfo& f, double current);
 // The arguments of `scene.set_component` that set ONE field. `merge` is for materialParams (RFC 7386, see the command).
 Json field_edit_args(const std::string& entityId, const std::string& component, const std::string& field,
                      const Json& value, bool merge = false);
+// The `scene.set_component` call of the "Physical value..." picker (material.presets) for one entity: `component` is
+// MeshRenderer (color, metallic, roughness, ior, transmission) or Light (color, intensity), `current` its JSON, whose color
+// alpha is kept. Null when the component has no presets or there is no preset of that name.
+Json physical_preset_args(const std::string& entityId, const std::string& component, const std::string& preset,
+                          const Json& current);
+// Why a material preset would not show as picked, for the MeshRenderers of the selection (their JSON): a custom material,
+// `unlit` or a texture. "" when it shows.
+std::string physical_preset_note(const std::vector<Json>& renderers);
 // The text of a Json field's box, parsed: the error names the line and column and says how to fix it.
 Result<Json> parse_json_box(const std::string& text);
 // A short message of a failed command's `error` object ("message" and, when there is one, " " + "hint").

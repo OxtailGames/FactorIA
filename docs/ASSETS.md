@@ -171,7 +171,8 @@ of them renders the group once (docs/MUSIC.md, "Rendering a song for a game").
 
 The recipe also travels inside the picture. The makers of a PNG (`assets.bake_sheet`, `assets.slice_sheet` with `out`,
 `assets.pack_atlas`, `assets.animate_svg`, `assets.rasterize_svg`, `assets.generate_texture`, `assets.draw_icon`,
-`assets.draw_capsules`, `assets.bake_directions`, `assets.bake_stack`, `image.bake`, `image.tileset.extract`, `sprite.generate`, `kit.compose` and `vector.to_rig`) write the same JSON as the `recipe` above into the file as an
+`assets.draw_capsules`, `assets.bake_directions`, `assets.bake_stack`, `image.bake`, `image.tileset.extract`,
+`image.make_seamless`, `image.synthesize`, `sprite.generate`, `kit.compose` and `vector.to_rig`) write the same JSON as the `recipe` above into the file as an
 `iTXt` text chunk with the key `factoria.recipe`, right after the PNG header, so a sheet copied to another project (or whose
 `assets.json` entry was lost) still says how it was made. The pixels do not change and every PNG reader
 ignores the chunk, but the bytes do: the chunk holds the recipe, which holds the `path` the picture was made at, so the same
@@ -192,7 +193,7 @@ before M85 has no chunk; the first run of its maker after updating rewrites it o
   JSON pointer into the recipe) unless all of this holds:
   - its command is one of `assets.bake_sheet`, `assets.slice_sheet`, `assets.rasterize_svg`, `assets.generate_texture`,
     `assets.pack_atlas`, `assets.animate_svg`, `assets.draw_icon`, `assets.bake_directions`, `assets.bake_stack`, `image.bake`,
-    `image.tileset.extract`, `sprite.generate` or `kit.compose` (`as: "sheet"`; with `as: "prefab"` it writes a prefab and
+    `image.tileset.extract`, `image.make_seamless`, `image.synthesize`, `sprite.generate` or `kit.compose` (`as: "sheet"`; with `as: "prefab"` it writes a prefab and
     pictures that one picture does not name, so use the recipe in assets.json). `assets.draw_capsules` and `vector.to_rig`
     write the chunk too and `assets.inspect` shows it, but their output names are not settled by the arguments of one
     picture (every `store/capsules/**` name, a rig's prefab and parts), so regenerate says to run them yourself with the
@@ -204,7 +205,7 @@ before M85 has no chunk; the first run of its maker after updating rewrites it o
     (`path`; `out`, which `assets.slice_sheet` must name; `out` and the `table` beside it, `.json`, for `assets.pack_atlas`;
     the picture and its `_n.png` map when `normalMap` is true for `assets.generate_texture`; the icon and its foreground, given
     or the default one, for `assets.draw_icon`; every sheet of a bake, one per variant, and the `.prefab.json` beside it, for
-    `assets.bake_directions`; the sheet, its `_n.png` map when `normals` is true and the `.prefab.json` for `assets.bake_stack`; the picture the document names for `image.bake`; the sheet `out` and the `tilemap` file for
+    `assets.bake_directions`; `out` for `image.synthesize`, and for `image.make_seamless` `out` or else `<path>-seamless.png`; the sheet, its `_n.png` map when `normals` is true and the `.prefab.json` for `assets.bake_stack`; the picture the document names for `image.bake`; the sheet `out` and the `tilemap` file for
     `image.tileset.extract`, where an existing tilemap is accepted only when it carries this command's own `extractedBy` mark,
     which stays in the file when you edit it by hand), every one of them is under `assets/` (for `image.bake`, the output its project document names), and every other file of that
     list does not exist yet;
@@ -317,7 +318,8 @@ and the direction sheets), the sound makers (`assets.synth_sound`, `assets.gener
 `sfx.render`, `music.render`, `audio.bake`), `model.bake` and `rig.bake` (the baked `.glb`; the LOD files, prefabs and texture
 layers a bake also writes are not marked) and the picture makers (`assets.generate_texture`, `assets.rasterize_svg`,
 `assets.draw_icon`, `assets.draw_capsules`, `assets.pack_atlas`, `assets.bake_sheet`, `assets.bake_directions`, `assets.bake_stack`,
-`assets.animate_svg`, `assets.slice_sheet`, `image.bake`, `image.tileset.extract`, `sprite.generate`, `kit.compose`, `vector.to_rig`). Writing the source is
+`assets.animate_svg`, `assets.slice_sheet`, `image.bake`, `image.tileset.extract`, `image.make_seamless`,
+`image.synthesize`, `sprite.generate`, `kit.compose`, `vector.to_rig`). Writing the source is
 best effort, and it says when it fails: a file the format code cannot take (an Ogg Opus file, a damaged one) stays as the
 maker wrote it, `assets.json` has the record, and the command's result has a `warnings` entry, `"<path> does not carry its
 source: <why>; assets.json has the record."`. The embedded `provenance` has no `date`, `recipe` or `extras` (the date stays in

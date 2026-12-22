@@ -68,7 +68,8 @@ ModelUvResult unwrap(const ModelMesh& mesh, bool measured = true) {
 }
 
 // The visibility of every welded edge of a mesh.
-std::vector<float> all_edges(const ModelMesh& mesh, std::size_t rayBudget = uv::kSightRayBudget, int* directions = nullptr) {
+std::vector<float> all_edges(const ModelMesh& mesh, std::size_t rayBudget = uv::kSightRayBudget,
+                             int* directions = nullptr) {
     const uv::Work w = uv::make_work(mesh, {});
     std::vector<uv::SightEdge> edges;
     for (std::size_t t = 0; t < w.triangle_count(); ++t)

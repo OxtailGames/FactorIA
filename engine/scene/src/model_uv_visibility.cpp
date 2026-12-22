@@ -13,8 +13,8 @@ namespace fa::uv {
 
 namespace {
 
-constexpr float kLift = 1e-4f;      // how far above its triangle a point is, so the triangle itself does not hide it
-constexpr double kInset = 2e-3;     // how far inside its triangle a point is from the edge
+constexpr float kLift = 1e-4f;       // how far above its triangle a point is, so the triangle itself does not hide it
+constexpr double kInset = 2e-3;      // how far inside its triangle a point is from the edge
 constexpr double kSampleStep = 0.1;  // one point per this much edge length...
 constexpr int kMaxSamples = 4;       // ... and no more than these
 constexpr float kRayLength = 4.0f;   // beyond the model's diagonal (1) from any point of it

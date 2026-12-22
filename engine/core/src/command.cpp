@@ -611,6 +611,7 @@ const std::vector<std::string>& project_content_commands() {
                                                    "i18n.state",
                                                    "image.info",
                                                    "load.status",
+                                                   "material.check",
                                                    "mesh.info",
                                                    "mesh.list",
                                                    "model.info",
