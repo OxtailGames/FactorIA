@@ -6,6 +6,11 @@ Older versions, one file per minor version with its patch releases: [0.73](chang
 
 ## Unreleased
 
+- Soft bodies in 2D: the new `SoftBody2D` component turns a closed outline (circle, box, capsule or your own points) into
+  jelly, slime, a balloon or a tyre that falls, squashes, pushes rigid bodies and is pushed by them, rests on colliders,
+  tilemaps and one-way platforms, piles up with other soft bodies and can keep dents. Raycasts, shape casts, overlaps,
+  `isGrounded`, collision and trigger events, impulses, forces, velocities and knockback work with it, and it is
+  deterministic (docs/SOFT_BODIES_2D.md).
 - The MCP server's `instructions` are under 2,000 characters, with the most important rules first, so clients that cut
   long instructions no longer lose them; the rest is in `factoria docs ai-guide`.
 - Written files are flushed to disk before they take the target's name, so a power cut right after a save does not leave

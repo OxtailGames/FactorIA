@@ -12,6 +12,7 @@
 #include "fa/scene/postprocess.h"
 #include "fa/scene/character_appearance.h"
 #include "fa/scene/puppet2d.h"
+#include "fa/scene/soft_body2d.h"
 #include "fa/scene/spring_bones.h"
 #include "fa/scene/time_of_day.h"
 #include "fa/scene/footprints.h"
@@ -5787,6 +5788,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
         register_morph_weights(r);
     }
     register_physics2d(r);
+    register_soft_body2d_components(r);  // fa/scene/soft_body2d.h (M116)
     if (feature_on(fs, Feature::Physics3D))
         register_physics3d(r);
     else

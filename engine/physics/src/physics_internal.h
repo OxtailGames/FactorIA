@@ -17,6 +17,7 @@
 #include "heightfield3d.h"
 #include "nav_grid.h"
 #include "shape3d.h"
+#include "soft2d.h"
 #include "tile_shapes2d.h"
 
 namespace fa::detail {
@@ -84,7 +85,7 @@ public:
     void set_velocity(World& world, Entity e, Vec3 velocity);
     bool is_grounded(World& world, Entity e, float tolerance) { return is_touching(world, e, {0, -1}, tolerance); }
     bool is_touching(World& world, Entity e, Vec2 dir, float tolerance);
-    bool has_body(Entity e) const { return bodies_.count(e.bits()) != 0; }
+    bool has_body(Entity e) const { return bodies_.count(e.bits()) != 0 || soft_.has(e); }
     static bool pre_solve(b2ShapeId a, b2ShapeId b, b2Manifold* m, void* ctx);
     void debug_state(const World& world, Json& out) const;
     void debug_shapes(const World& world, std::vector<Physics::DebugShape>& out) const;
@@ -262,6 +263,7 @@ private:
     std::unordered_map<std::uint64_t, ShapeInfo> shapes_;
     std::vector<std::uint64_t> deadNow_, deadPrev_;
     std::uint64_t stepCounter_ = 0;
+    Soft2D soft_;  // SoftBody2D bodies, solved after b2World_Step (soft2d.h)
     Vec2 lastGravity_{1e30f, 1e30f};
     std::vector<Entity> order_;  // entity iteration order of the last sync (for stable debug output)
 };
