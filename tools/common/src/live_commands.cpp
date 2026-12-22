@@ -43,42 +43,46 @@ void register_live_commands(CommandRegistry& registry, const std::string& projec
         "for the project and is never in a result or a log: give the device the file. The traffic is not encrypted, "
         "only authenticated: use lan on a network you trust. The server lives in the process that runs it (the "
         "editor, `factoria mcp`, `factoria session`); a one-shot `factoria call` cannot run it. The device's log and "
-        "script errors come back to this log with category \"device\". Calling it again returns the current status. "
+        "script errors come back to this log with category \"device\". Calling it again returns the current status; it "
+        "restarts the server (and drops the devices) only for a `lan` or `port` other than the running one. "
         "Details: docs_read {\"name\":\"live-edits\"}.";
     info.inputSchema = Json::parse(R"({
       "type":"object",
       "additionalProperties":false,
       "properties":{
-        "lan":{"type":"boolean","description":"Listen on every network interface so a phone or another computer on the same network can connect. Default false: only this computer (127.0.0.1, also a USB device through `adb reverse`). true needs the publish capability.","default":false},
-        "port":{"type":"integer","minimum":0,"maximum":65535,"description":"The TCP port. 0 (default): the one the pairing file had when it is free, else any free port.","default":0},
+        "lan":{"type":"boolean","description":"Listen on every network interface so a phone or another computer on the same network can connect. false: only this computer (127.0.0.1, also a USB device through `adb reverse`). Left out: what the running server has, else false. true needs the publish capability."},
+        "port":{"type":"integer","minimum":0,"maximum":65535,"description":"The TCP port. Left out or 0: the running server's; without one, the one the pairing file had when it is free, else any free port."},
         "stop":{"type":"boolean","description":"Stop the server and close its connections. Cannot be combined with the other arguments.","default":false}
       }})");
     registry.add(info, [projectDir](const Json& args) {
         require_living_process("project.live");
+        LiveHost& host = live_host();
+        // What is left out keeps what the running server of this project has.
+        const std::optional<LiveOptions> running = host.serving();
+        const bool lanGiven = args.contains("lan");
         LiveOptions o;
         o.projectDir = projectDir;
-        o.lan = tooling_detail::arg_bool(args, "lan", false);
+        o.lan = tooling_detail::arg_bool(args, "lan", running && running->projectDir == projectDir && running->lan);
         const long port = tooling_detail::arg_int(args, "port", 0);
         if (port < 0 || port > 65535)
             throw CommandError("invalid_argument", "/port must be from 0 to 65535",
                                "Leave it out to let the computer pick.");
         o.port = static_cast<int>(port);
-        LiveHost& host = live_host();
         if (tooling_detail::arg_bool(args, "stop", false)) {
-            // The registry fills in the schema defaults, so "given" means "different from the default".
-            if (o.lan || o.port != 0)
+            if ((lanGiven && o.lan) || o.port != 0)
                 throw CommandError("invalid_argument",
-                                   std::string("/stop cannot be combined with /") + (o.lan ? "lan" : "port") +
-                                       ": stopping takes no other argument.",
+                                   std::string("/stop cannot be combined with /") +
+                                       (lanGiven && o.lan ? "lan" : "port") + ": stopping takes no other argument.",
                                    "Call project.live {\"stop\":true} alone, or remove \"stop\" to start the server.");
             const bool was = host.running();
             host.stop();
             return Json::object({{"running", false}, {"stopped", was}});
         }
         // Listening on every network interface hands the project's files to whoever holds the token on the network.
-        if (o.lan)
+        const bool served = host.serves(o);
+        if (o.lan && (lanGiven || !served))
             require_capability(Capability::Publish, "project.live", "`lan: true` (serving the game to the network)");
-        if (!host.serves(o)) {
+        if (!served) {
             if (const Result<void> r = host.start(o); !r)
                 throw CommandError("failed", r.error().message, r.error().hint);
         }
@@ -93,7 +97,8 @@ void register_live_commands(CommandRegistry& registry, const std::string& projec
     list.description =
         "Returns {running, devices[{id, name, platform, scene, state (\"upToDate\" or \"sending\"), lastResult {seq, "
         "files, scene (\"patched\", \"reloaded\" or \"\"), reason, entities {spawned, changed, destroyed}, notes[]}, "
-        "scriptErrors[{file, line, column, message}]}], notSent[] (changed assets, which are not sent yet), "
+        "scriptErrors[{file, line, column, message, seq (the last batch the game had applied when it happened)}]}], "
+        "notSent[] (changed assets, which are not sent yet), "
         "restartNeeded (factoria.json changed), problems[] (files that were not sent and why)}. Without a running "
         "server it returns {running:false, devices:[]}.";
     list.inputSchema = Json::parse(R"({"type":"object","additionalProperties":false,"properties":{}})");

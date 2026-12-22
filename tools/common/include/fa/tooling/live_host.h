@@ -12,6 +12,7 @@
 
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 
 #include "fa/core/command.h"
@@ -28,6 +29,7 @@ struct LiveOptions {
     int authTimeoutMs = 10000;    // how long a connection may take to prove the token (tests make it shorter)
     int logLinesPerWindow = 200;  // device log lines taken per window; the rest are dropped and counted
     int logWindowMs = 10000;
+    int heartbeatMs = 10000;  // how often a linked device is sent a "ping", so that it notices a computer that is gone
 };
 
 class LiveHost {
@@ -43,6 +45,8 @@ public:
     bool running() const;
     // True when it runs for this project with these `lan` and `port` (0 = any).
     bool serves(const LiveOptions& options) const;
+    // What the running server was started with, `port` being the one it listens on; empty when none runs.
+    std::optional<LiveOptions> serving() const;
     // {running, lan, port, urls[], pairingFile, devices[], notSent[], restartNeeded, problems[]}
     Json status() const;
 

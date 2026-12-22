@@ -16,6 +16,7 @@
 #include "fa/live/device.h"
 #include "fa/live/pairing.h"
 #include "fa/live/protocol.h"
+#include "fa/platform/websocket.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/components.h"
 #include "fa/scene/world.h"
@@ -154,6 +155,60 @@ int applied(const LiveHost& host) {
     return r != d.end() && r->is_object() ? r->value("seq", 0) : 0;
 }
 
+// A device played by the test: it proves the token, then says and reads what the test wants.
+struct Puppet {
+    std::unique_ptr<WebSocketClient> client = make_system_websocket_client();
+    std::unique_ptr<WebSocket> socket;
+    std::optional<live::Handshake> handshake;
+    live::Channel channel;
+    std::vector<live::Message> inbox;
+    std::size_t read = 0;
+    int pings = 0;
+
+    explicit Puppet(const stdfs::path& pairingFile) {
+        const Result<live::Pairing> pairing = live::read_pairing_file(pairingFile);
+        REQUIRE(pairing.ok());
+        handshake.emplace(live::Role::Device, pairing->token, live::Nonce{7});
+        WebSocketRequest request;
+        request.url = pairing->urls.back();
+        request.subprotocols = {std::string(live::kSubprotocol)};
+        request.maxMessageBytes = live::kMaxMessageBytes;
+        auto connected = client->connect(std::move(request));
+        REQUIRE(connected.ok());
+        socket = std::move(connected.value());
+    }
+    void poll() {
+        std::vector<WebSocketEvent> events;
+        socket->poll(events);
+        for (const WebSocketEvent& event : events) {
+            if (event.type == WebSocketEvent::Type::Open) REQUIRE(socket->send_text(handshake->hello()).ok());
+            if (event.type == WebSocketEvent::Type::Text) {
+                const Result<std::string> proof = handshake->receive(event.data);
+                REQUIRE(proof.ok());
+                REQUIRE(socket->send_text(proof.value()).ok());
+                channel = handshake->channel();
+            }
+            if (event.type == WebSocketEvent::Type::Binary) {
+                auto m = channel.open({reinterpret_cast<const std::uint8_t*>(event.data.data()), event.data.size()});
+                REQUIRE(m.ok());
+                if (m->json["type"] == "ping")
+                    ++pings;
+                else
+                    inbox.push_back(std::move(m.value()));
+            }
+        }
+    }
+    void send(const Json& json, const std::string& body = {}) {
+        const auto frame = channel.seal(json, {reinterpret_cast<const std::uint8_t*>(body.data()), body.size()});
+        REQUIRE(socket->send_binary(frame.data(), frame.size()).ok());
+    }
+    // The next message that is not a ping.
+    live::Message next() {
+        REQUIRE(wait_for([&] { return read < inbox.size(); }, [&] { poll(); }));
+        return inbox[read++];
+    }
+};
+
 }  // namespace
 
 TEST_CASE("live host: what it refuses, and the token and port it keeps") {
@@ -271,6 +326,94 @@ TEST_CASE("live host: scripts, scenes and script errors, and the running game ke
     CHECK(device.link->linked());
 }
 
+TEST_CASE("live host: a scene that did not load for what another file lacked goes once that file is right") {
+    testing::TempDir tmp;
+    const stdfs::path dir = tmp.path / "proj", copy = tmp.path / "device";
+    make_project(dir);
+    make_project(copy);
+    LiveHost host;
+    REQUIRE(host.start(options_for(dir)).ok());
+    Device device(copy, fs::path_from_utf8(host.status()["pairingFile"].get<std::string>()));
+    auto tick = [&] { device.tick(); };
+    REQUIRE(wait_for([&] { return applied(host) == 0; }, tick));
+    // Both ends are in this process: the computer's side must read prefabs from its own folder, as in its own process.
+    const stdfs::path root = fs::project_root();
+    fs::set_project_root(dir);
+    struct Restore {
+        stdfs::path root;
+        ~Restore() { fs::set_project_root(root); }
+    } restore{root};
+
+    // The scene is saved before the prefab it uses.
+    testing::write_all(dir / "scenes" / "main.scene.json",
+                       scene_with(R"(, {"id": "gem", "prefab": "prefabs/gem.prefab.json"})"));
+    REQUIRE(wait_for([&] { return !host.status()["problems"].empty(); }, tick));
+    CHECK(host.status()["problems"][0].get<std::string>().find("gem.prefab.json") != std::string::npos);
+    CHECK(device.engine.world().find_by_id("gem") == kNullEntity);
+
+    testing::write_all(dir / "prefabs" / "gem.prefab.json",
+                       R"({"format": "factoria.prefab/1", "entity": {"name": "Gem"}})");
+    REQUIRE(wait_for([&] { return device.engine.world().find_by_id("gem") != kNullEntity; }, tick));
+    CHECK(wait_for([&] { return host.status()["problems"].empty(); }, tick));
+}
+
+TEST_CASE("live host: one scene asked for at a time, pings, and the errors of a replaced file are dropped") {
+    testing::TempDir tmp;
+    const stdfs::path dir = tmp.path / "proj";
+    make_project(dir);
+    testing::write_all(dir / "scenes" / "two.scene.json", scene_with(""));
+    LiveOptions options = options_for(dir);
+    options.heartbeatMs = 30;
+    LiveHost host;
+    REQUIRE(host.start(options).ok());
+    Puppet puppet(fs::path_from_utf8(host.status()["pairingFile"].get<std::string>()));
+    CHECK(puppet.next().json["type"] == "welcome");
+    const std::string stale(64, '0');
+    puppet.send(Json::object({{"type", "have"},
+                              {"name", "puppet"},
+                              {"files", Json::object({{"scenes/main.scene.json", stale},
+                                                      {"scenes/two.scene.json", stale},
+                                                      {"scripts/walk.js", stale}})}}));
+    const live::Message first = puppet.next();
+    CHECK(first.json["type"] == "want");
+    // A second "want" would have left before these pings did.
+    const int seen = puppet.pings;
+    REQUIRE(wait_for([&] { return puppet.pings >= seen + 3; }, [&] { puppet.poll(); }));
+    CHECK(puppet.inbox.size() == puppet.read);
+
+    auto content = [&](const Json& want) {
+        puppet.send(Json::object({{"type", "content"}, {"path", want["path"]}}), scene_with(""));
+    };
+    content(first.json);
+    const live::Message second = puppet.next();
+    CHECK(second.json["type"] == "want");
+    CHECK(second.json["path"] != first.json["path"]);
+    content(second.json);
+
+    // Errors of the versions the device had, then the batch, and one more error after it.
+    auto error = [&](const char* file) {
+        puppet.send(Json::object({{"type", "scriptError"}, {"file", file}, {"line", 1}, {"message", "no"}}));
+    };
+    error("scripts/walk.js");
+    error("scripts/other.js");
+    for (live::Message m = puppet.next(); m.json["type"] != "apply"; m = puppet.next())
+        puppet.send(Json::object({{"type", "ack"}, {"path", m.json["path"]}}));
+    puppet.send(Json::object({{"type", "result"}, {"seq", 1}}));
+    error("scripts/late.js");
+    Json errors;
+    REQUIRE(wait_for(
+        [&] {
+            errors = device_of(host).value("scriptErrors", Json::array());
+            return !errors.empty() && errors.back()["file"] == "scripts/late.js";
+        },
+        [&] { puppet.poll(); }));
+    REQUIRE(errors.size() == 2);
+    CHECK(errors[0]["file"] == "scripts/other.js");  // not replaced: it stays, and says it is older than the batch
+    CHECK(errors[0]["seq"] == 0);
+    CHECK(errors[1]["file"] == "scripts/late.js");
+    CHECK(errors[1]["seq"] == 1);
+}
+
 TEST_CASE("live commands: project.live says where the pairing file is; lan needs the publish capability") {
     testing::TempDir tmp;
     const stdfs::path dir = tmp.path / "proj";
@@ -305,6 +448,21 @@ TEST_CASE("live commands: project.live says where the pairing file is; lan needs
     auto stopped = reg.call("project.live", Json::object({{"stop", true}}));
     REQUIRE(stopped.ok);
     CHECK(stopped.result["stopped"] == true);
+
+    // A server on the network is kept as it is by a call that names neither `lan` nor `port`, whoever makes it.
+    auto lan = reg.call("project.live", Json::object({{"lan", true}}));
+    REQUIRE_MESSAGE(lan.ok, lan.error.dump());
+    for (const Json& args : {Json::object(), Json::object({{"port", lan.result["port"]}})}) {
+        const CommandCapabilityScope asking(capability_sets::agent());
+        auto kept = reg.call("project.live", args);
+        REQUIRE_MESSAGE(kept.ok, kept.error.dump());
+        CHECK(kept.result["lan"] == true);
+        CHECK(kept.result["port"] == lan.result["port"]);
+    }
+    auto local = reg.call("project.live", Json::object({{"lan", false}}));
+    REQUIRE(local.ok);
+    CHECK(local.result["lan"] == false);
+    REQUIRE(reg.call("project.live", Json::object({{"stop", true}})).ok);
 
     // Without the publish capability (an AI agent of the engine): refused, and nothing starts listening.
     const CommandCapabilityScope scope(capability_sets::agent());

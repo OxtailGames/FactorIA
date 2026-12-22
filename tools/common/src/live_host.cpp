@@ -113,13 +113,16 @@ struct Connection {
     live::Channel channel;
     bool proven = false, dead = false, listed = false;
     Clock::time_point opened = Clock::now(), heard = Clock::now(), pinged = Clock::now(), windowStart = Clock::now();
+    Clock::time_point beat = Clock::now();  // the last "ping" message
     std::size_t unprovenBytes = 0, windowMessages = 0;
 
     int id = 0;
     std::string name, platform, scene;
     std::map<std::string, std::string> manifest;  // path -> hash of what the device has
     std::map<std::string, Content> shadows;       // scene path -> what the device has
-    std::map<std::string, std::string> rejected;  // path -> hash of a version that does not load
+    // path -> the version that does not load, and the generation it was found in: any other change may cure it (a prefab
+    // written after the scene that uses it), so it is looked at again then.
+    std::map<std::string, std::pair<std::string, std::uint64_t>> rejected;
     std::uint64_t seenGeneration = 0;
     bool stale = false;  // look for something to send even when the files did not change
 
@@ -128,7 +131,7 @@ struct Connection {
     std::deque<Item> queue;
     std::vector<Item> batch;
     std::map<std::string, std::uint64_t> inFlight;
-    std::uint64_t unacked = 0, seq = 0;
+    std::uint64_t unacked = 0, seq = 0, applied = 0;  // applied: the last "apply" the device answered
     Json applyScenes;
     Json lastResult;
     Json errors = Json::array();
@@ -153,7 +156,7 @@ struct LiveHost::Impl {
     std::uint64_t generation = 1, keptBytes = 0;
     std::set<std::string> notSent;
     bool restartNeeded = false;
-    std::vector<std::string> problems;
+    std::vector<std::pair<std::string, std::string>> problems;  // {the file it goes away with, or "", the line}
 
     std::vector<std::unique_ptr<Connection>> connections;
     std::deque<Clock::time_point> failedProofs;
@@ -174,11 +177,17 @@ struct LiveHost::Impl {
 
     // ---- the watcher -------------------------------------------------------------------------------------------------
 
-    void problem(const std::string& line) {
-        if (std::find(problems.begin(), problems.end(), line) != problems.end()) return;
+    void problem(const std::string& line, const std::string& path = {}) {
+        for (const auto& p : problems)
+            if (p.second == line) return;
+        if (!path.empty()) solved(path);  // one line per file: what is wrong with it now
         if (problems.size() >= kKeptProblems) problems.erase(problems.begin());
-        problems.push_back(line);
+        problems.emplace_back(path, line);
         FA_WARN("live", "{}", line);
+    }
+
+    void solved(const std::string& path) {
+        std::erase_if(problems, [&](const auto& p) { return p.first == path; });
     }
 
     void publish_file(const std::string& path, FileEntry& e, std::string hash, std::string bytes, bool first) {
@@ -262,6 +271,7 @@ struct LiveHost::Impl {
             }
             if (it->second.content) keptBytes -= it->second.content->size();
             if (live::is_sent(it->second.kind)) deleted.insert(it->first);
+            solved(it->first);
             ++generation;
             it = files.erase(it);
         }
@@ -312,27 +322,33 @@ struct LiveHost::Impl {
         }
     }
 
+    // One scene at a time: each answer may be as large as a file, and a device's answers are not acknowledged.
+    void want_next(Connection& c) { send(c, Json::object({{"type", "want"}, {"path", *c.wanted.begin()}})); }
+
     // What the device lacks, sent as one batch that it applies at once.
     void sync(Connection& c) {
         if (!c.listed || c.phase != Phase::Idle) return;
         c.stale = false;
         c.seenGeneration = generation;
         std::vector<Item> changed;
-        bool asked = false;
+        c.wanted.clear();
         for (const auto& [path, e] : files) {
             if (!e.content) continue;
             const auto has = c.manifest.find(path);
-            if (has != c.manifest.end() && has->second == e.hash) continue;
-            if (const auto no = c.rejected.find(path); no != c.rejected.end() && no->second == e.hash) continue;
-            if (e.kind == live::FileKind::Scene && has != c.manifest.end() && !c.shadows.count(path)) {
-                c.wanted.insert(path);
-                send(c, Json::object({{"type", "want"}, {"path", path}}));
-                asked = true;
+            if (has != c.manifest.end() && has->second == e.hash) {
+                solved(path);  // back to what the device has
+                continue;
             }
+            if (const auto no = c.rejected.find(path);
+                no != c.rejected.end() && no->second == std::pair{e.hash, generation})
+                continue;
+            if (e.kind == live::FileKind::Scene && has != c.manifest.end() && !c.shadows.count(path))
+                c.wanted.insert(path);
             changed.push_back({path, e.content, e.hash});
         }
-        if (asked) {
+        if (!c.wanted.empty()) {
             c.phase = Phase::Wanting;
+            want_next(c);
             return;
         }
         for (const std::string& path : deleted)
@@ -347,8 +363,8 @@ struct LiveHost::Impl {
                 if (const auto shadow = c.shadows.find(item.path); shadow != c.shadows.end()) {
                     const Result<Json> after = parse_json(*item.content, item.path);
                     if (!after) {
-                        c.rejected[item.path] = item.hash;
-                        problem("not sent: " + clean(after.error().to_string()));
+                        c.rejected[item.path] = {item.hash, generation};
+                        problem("not sent: " + clean(after.error().to_string()), item.path);
                         continue;
                     }
                     const Result<Json> before = parse_json(*shadow->second, item.path);
@@ -360,10 +376,12 @@ struct LiveHost::Impl {
                         diff.reason = "what the device had does not parse";
                     }
                     if (!diff.errors.empty()) {
-                        c.rejected[item.path] = item.hash;
-                        problem("not sent, it does not load: " + clean(diff.errors.front()));
+                        c.rejected[item.path] = {item.hash, generation};
+                        problem("not sent, it does not load: " + clean(diff.errors.front()), item.path);
                         continue;
                     }
+                    c.rejected.erase(item.path);
+                    solved(item.path);
                     if (!diff.patch.is_null()) {
                         const std::size_t size = live::json_text(diff.patch).size();
                         if (patchBytes + size > live::kMaxJsonBytes - (64u << 10)) {
@@ -453,10 +471,10 @@ struct LiveHost::Impl {
                 c.manifest.erase(path);
             else
                 c.shadows[path] = std::make_shared<const std::string>(m.body.begin(), m.body.end());
-            if (c.wanted.empty() && c.phase == Phase::Wanting) {
-                c.phase = Phase::Idle;
-                sync(c);
-            }
+            if (c.phase != Phase::Wanting) return;
+            if (!c.wanted.empty()) return want_next(c);
+            c.phase = Phase::Idle;
+            sync(c);
         } else if (type == "ack") {
             const auto it = c.inFlight.find(live::string_field(m.json, "path"));
             if (it == c.inFlight.end()) return;
@@ -465,7 +483,14 @@ struct LiveHost::Impl {
             pump_queue(c);
         } else if (type == "result") {
             if (c.phase != Phase::Waiting || number_of(m.json, "seq") != static_cast<std::int64_t>(c.seq)) return;
+            c.applied = c.seq;
             for (const Item& item : c.batch) {
+                // What was said about the version this one replaces; the new one's errors come after this result.
+                for (auto e = c.errors.begin(); e != c.errors.end();)
+                    if ((*e)["file"] == item.path)
+                        e = c.errors.erase(e);
+                    else
+                        ++e;
                 if (item.content) {
                     c.manifest[item.path] = item.hash;
                     if (files.count(item.path) && files.at(item.path).kind == live::FileKind::Scene)
@@ -504,8 +529,9 @@ struct LiveHost::Impl {
             const std::string message = clean(live::string_field(m.json, "message"));
             const std::int64_t line = number_of(m.json, "line"), column = number_of(m.json, "column");
             if (c.errors.size() >= kKeptErrors) c.errors.erase(c.errors.begin());
-            c.errors.push_back(
-                Json::object({{"file", file}, {"line", line}, {"column", column}, {"message", message}}));
+            // `applied`: the batch the game had applied when it happened.
+            c.errors.push_back(Json::object(
+                {{"file", file}, {"line", line}, {"column", column}, {"message", message}, {"seq", c.applied}}));
             device_log(LogLevel::Error, c, file + ":" + std::to_string(line) + ": " + message, 0);
         } else if (type == "log") {
             const std::string level = live::string_field(m.json, "level");
@@ -675,6 +701,8 @@ struct LiveHost::Impl {
                                             {"lastResult", c->lastResult},
                                             {"scriptErrors", c->errors}}));
         }
+        Json lines = Json::array();
+        for (const auto& p : problems) lines.push_back(p.second);
         Json assets = Json::array();
         for (const std::string& path : notSent) {
             if (assets.size() >= 100) break;
@@ -684,7 +712,7 @@ struct LiveHost::Impl {
         published["devices"] = std::move(devices);
         published["notSent"] = std::move(assets);
         published["restartNeeded"] = restartNeeded;
-        published["problems"] = problems;
+        published["problems"] = std::move(lines);
     }
 
     void run() {
@@ -707,6 +735,10 @@ struct LiveHost::Impl {
                 }
                 if (!c->proven && now - c->opened > std::chrono::milliseconds(options.authTimeoutMs)) c->dead = true;
                 if (c->proven && now - c->heard > kSilentFor) c->dead = true;
+                if (c->proven && !c->dead && now - c->beat >= std::chrono::milliseconds(options.heartbeatMs)) {
+                    c->beat = now;
+                    send(*c, Json::object({{"type", "ping"}}));
+                }
                 if (c->proven && !c->dead && now - c->pinged > kPingEvery) {
                     c->pinged = now;
                     if (c->session->send_ping()) flush(*c);
@@ -840,6 +872,14 @@ bool LiveHost::serves(const LiveOptions& options) const {
     const std::shared_ptr<Impl> impl = current();
     return impl && impl->options.projectDir == options.projectDir && impl->options.lan == options.lan &&
            (options.port == 0 || options.port == impl->listener.port);
+}
+
+std::optional<LiveOptions> LiveHost::serving() const {
+    const std::shared_ptr<Impl> impl = current();
+    if (!impl) return std::nullopt;
+    LiveOptions options = impl->options;
+    options.port = impl->listener.port;
+    return options;
 }
 
 Json LiveHost::status() const {
