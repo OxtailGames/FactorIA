@@ -218,8 +218,8 @@ float gradient_noise_2d(float x, float y) {
         const std::array<float, 2> h = hash22(cx + ox, cy + oy);
         return (h[0] * 2.0f - 1.0f) * (fx - ox) + (h[1] * 2.0f - 1.0f) * (fy - oy);
     };
-    const float n = mix(mix(corner(0.0f, 0.0f), corner(1.0f, 0.0f), ux),
-                        mix(corner(0.0f, 1.0f), corner(1.0f, 1.0f), ux), uy);
+    const float n =
+        mix(mix(corner(0.0f, 0.0f), corner(1.0f, 0.0f), ux), mix(corner(0.0f, 1.0f), corner(1.0f, 1.0f), ux), uy);
     return clamp01(0.5f + 0.7071f * n);
 }
 
@@ -310,9 +310,8 @@ struct Compiler {
     int output = -1;
 
     Error fail_at(const NodeRef& n, const std::string& what, const std::string& hint) const {
-        return make_error(std::format("{} /graph/nodes/{}: node \"{}\" ({}) {}.", material, n.index, n.id,
-                                      n.type->type, what),
-                          hint);
+        return make_error(
+            std::format("{} /graph/nodes/{}: node \"{}\" ({}) {}.", material, n.index, n.id, n.type->type, what), hint);
     }
 
     void read() {
@@ -336,8 +335,8 @@ struct Compiler {
                 const std::string text = l.value(key, std::string());
                 const std::size_t dot = text.find('.');
                 const int node = byId.at(text.substr(0, dot));
-                const auto& ports = isOutput ? nodes[std::size_t(node)].type->outputs
-                                             : nodes[std::size_t(node)].type->inputs;
+                const auto& ports =
+                    isOutput ? nodes[std::size_t(node)].type->outputs : nodes[std::size_t(node)].type->inputs;
                 int port = 0;
                 while (port + 1 < int(ports.size()) && ports[std::size_t(port)].name != text.substr(dot + 1)) ++port;
                 return std::pair<int, int>{node, port};
@@ -371,8 +370,9 @@ struct Compiler {
         for (int ni : order) {
             const NodeRef& n = nodes[std::size_t(ni)];
             if (const std::string why = refusal(n.type->type); !why.empty())
-                return fail_at(n, why, "A fill cannot paint it: take the node out of the path to the output, or feed "
-                                       "what it feeds with a constant, a noise or a texture.");
+                return fail_at(n, why,
+                               "A fill cannot paint it: take the node out of the path to the output, or feed "
+                               "what it feeds with a constant, a noise or a texture.");
             if (!ops().contains(n.type->type))
                 return fail_at(n, "cannot be painted by a fill", "Use other nodes on the way to the output.");
         }
@@ -414,11 +414,11 @@ struct Compiler {
             else if (what == "$world_normal")
                 src.reg = 2, src.comps = 3;
             else
-                return fail_at(n,
-                               std::format("reads {} through its input \"{}\", which a painted texture does not have",
-                                           what == "$time" ? "the game clock" : "the camera", port.name),
-                               std::format("Set \"inputs\": {{\"{}\": ...}} to a constant, or link a value into it.",
-                                           port.name));
+                return fail_at(
+                    n,
+                    std::format("reads {} through its input \"{}\", which a painted texture does not have",
+                                what == "$time" ? "the game clock" : "the camera", port.name),
+                    std::format("Set \"inputs\": {{\"{}\": ...}} to a constant, or link a value into it.", port.name));
             return src;
         }
         return port.defaultValue.is_null() ? Source{} : constant_of(port.defaultValue);
@@ -662,9 +662,7 @@ GraphSample GraphEvaluator::sample(const GraphPoint& point) const {
                 out[0] = a;
                 out[1] = a;  // const.color: rgb
                 break;
-            case Op::Uv:
-                each([](float uv, float tiling, float offset) { return uv * tiling + offset; });
-                break;
+            case Op::Uv: each([](float uv, float tiling, float offset) { return uv * tiling + offset; }); break;
             case Op::VertexColor:
                 out[0] = r[3];
                 out[1] = r[3];
@@ -713,15 +711,11 @@ GraphSample GraphEvaluator::sample(const GraphPoint& point) const {
             case Op::Lerp: each([](float x, float y, float t) { return mix(x, y, t); }); break;
             case Op::Clamp: each([](float x, float lo, float hi) { return std::min(std::max(x, lo), hi); }); break;
             case Op::Saturate: each([](float x, float, float) { return clamp01(x); }); break;
-            case Op::Smoothstep:
-                each([](float e0, float e1, float x) { return smoothstep(e0, e1, x); });
-                break;
+            case Op::Smoothstep: each([](float e0, float e1, float x) { return smoothstep(e0, e1, x); }); break;
             case Op::Step: each([](float edge, float x, float) { return x < edge ? 0.0f : 1.0f; }); break;
             case Op::Abs: each([](float x, float, float) { return std::fabs(x); }); break;
             case Op::Fract: each([](float x, float, float) { return finite_or_zero(fract(x)); }); break;
-            case Op::Sin:
-                each([](float x, float, float) { return std::fabs(x) < 1.0e6f ? det::sin(x) : 0.0f; });
-                break;
+            case Op::Sin: each([](float x, float, float) { return std::fabs(x) < 1.0e6f ? det::sin(x) : 0.0f; }); break;
             case Op::OneMinus: each([](float x, float, float) { return 1.0f - x; }); break;
             case Op::Dot: {
                 float sum = 0.0f;
@@ -757,8 +751,7 @@ GraphSample GraphEvaluator::sample(const GraphPoint& point) const {
                 out[0][0] = gradient_noise_2d(finite_or_zero(a[0] * b[0]), finite_or_zero(a[1] * b[0]));
                 break;
             case Op::Voronoi: {
-                const std::array<float, 3> v =
-                    voronoi_2d(finite_or_zero(a[0] * b[0]), finite_or_zero(a[1] * b[0]));
+                const std::array<float, 3> v = voronoi_2d(finite_or_zero(a[0] * b[0]), finite_or_zero(a[1] * b[0]));
                 for (std::size_t k = 0; k < 3; ++k) out[k][0] = v[k];
                 break;
             }
@@ -769,9 +762,8 @@ GraphSample GraphEvaluator::sample(const GraphPoint& point) const {
                 const float noise = a[0], threshold = b[0], width = c[0];
                 const float over = noise - threshold;
                 const float kept = noise < threshold ? 0.0f : 1.0f;
-                const float edge = threshold < 0.0001f || over < 0.0f
-                                       ? 0.0f
-                                       : 1.0f - smoothstep(0.0f, std::max(width, 0.0001f), over);
+                const float edge =
+                    threshold < 0.0001f || over < 0.0f ? 0.0f : 1.0f - smoothstep(0.0f, std::max(width, 0.0001f), over);
                 out[0][0] = kept;
                 out[1][0] = edge;
                 for (std::size_t k = 0; k < 3; ++k) out[2][k] = d[k] * edge;

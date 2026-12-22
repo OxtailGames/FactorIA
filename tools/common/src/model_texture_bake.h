@@ -48,6 +48,9 @@ Result<std::vector<std::string>> check_outputs(const std::string& projectDir, co
 // Throws CommandError when one of `files` exists and assets.json does not say it is this model's. Hold a ProjectRootGuard.
 void require_own_files(const std::string& projectDir, const std::string& modelRel, const std::string& output,
                        const std::vector<std::string>& files);
+// True when require_own_files would throw.
+bool any_foreign_file(const std::string& projectDir, const std::string& modelRel, const std::string& output,
+                      const std::vector<std::string>& files);
 // True when assets.json does not give `file` to anything but the bake of this model. Hold a ProjectRootGuard.
 bool is_own_file(const std::string& modelRel, const std::set<std::string>& recorded, const std::string& file);
 

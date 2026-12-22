@@ -100,6 +100,9 @@ Result<ModelGameReadyFiles> model_game_ready_files(const ModelDoc& doc, const Mo
                                                    const std::string& output);
 // The extra files the settings are sure to make (LODs, a single convex hull, the prefab); a decomposition's pieces are only known after a bake.
 std::vector<std::string> model_expected_extras(const ModelDoc& doc, const std::string& output);
+// Every extra file the settings could make: model_expected_extras plus the levels of a lodChain and the pieces of a decomposed collider,
+// whose number is only known once they are made.
+std::vector<std::string> model_possible_extras(const ModelDoc& doc, const std::string& output);
 // Evaluates the document and writes the .glb through the mesh.save path (deterministic bytes), then records provenance + recipe {command
 // "model.bake", args {path}, inputs: the document and every file it read} in assets.json. Keeps the license and author a person recorded.
 Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const std::string& rel,

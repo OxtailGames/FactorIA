@@ -584,7 +584,8 @@ Result<ModelTextureLayers> bake_model_textures(const ModelTextureInput& in) {
             for (std::size_t i = 0; i < total; ++i)
                 if (tx.has(i) && needs(f.parts, mats[g.sub[std::size_t(tx.tri[i])]].part)) covers[i] = f.opacity;
         }
-        out.fills.push_back(grey_image(covers, size, 0.0f));
+        std::vector<std::uint8_t>& bytes = out.fills.emplace_back(total, std::uint8_t(0));
+        for (std::size_t i = 0; i < total; ++i) bytes[i] = to_byte(std::isnan(covers[i]) ? 0.0f : covers[i]);
         if (!add_stats(rep.fills, f.name, covers))
             rep.warnings.push_back(std::format("fill \"{}\" covers nothing: {}.", f.name,
                                                f.mask ? remedy(*f.mask) : "check `parts` and `opacity`"));

@@ -272,7 +272,8 @@ struct ModelTextureLayers {
     // What the wear entries paint on the other channels, grey with the strength in alpha; empty when no entry drives it.
     Image wearRoughness, wearMetal, wearHeight;
     std::vector<Image> layerMasks;  // one per settings.layerMasks, grey: white shows the layer
-    std::vector<Image> fills;       // one per settings.fills, grey: how much the fill covers (mask and opacity)
+    // One per settings.fills, a byte per texel: how much the fill covers (mask and opacity).
+    std::vector<std::vector<std::uint8_t>> fills;
     bool hasDecals = false, hasWear = false;
     ModelTextureReport report;
     std::vector<std::string> inputs;  // project images read

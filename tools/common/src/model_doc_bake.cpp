@@ -360,7 +360,19 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
     // before anything is written: what the bake would write over is the model's, and its image documents can be read
     UnfinishedBake unfinished{projectDir, rel, {}};
     try {
-        const std::vector<std::string> expected = model_expected_extras(doc, result.output);
+        std::vector<std::string> expected = model_expected_extras(doc, result.output);
+        // how many files a lodChain or a decomposed collider makes is only known once they are made: that work is done
+        // twice only when a file of somebody else's has one of the names they could take
+        if (doc.texturing && !options.overwrite) {
+            const std::vector<std::string> possible = model_possible_extras(doc, result.output);
+            if (possible.size() > expected.size() &&
+                model_texture_detail::any_foreign_file(projectDir, rel, result.output, possible)) {
+                auto made = model_game_ready_files(doc, *build, result.output);
+                if (!made.ok()) return make_error(rel + ": " + made.error().message, made.error().hint);
+                for (const auto& g : made->glbs) expected.push_back(g.first);
+                if (!made->prefabPath.empty()) expected.push_back(made->prefabPath);
+            }
+        }
         if (doc.texturing || !expected.empty()) assets_detail::require_usable_manifest(projectDir);
         auto fresh = model_texture_detail::check_outputs(projectDir, doc, rel, result.output, expected,
                                                          options.overwrite, options.keepTextureLayers);
@@ -456,7 +468,7 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
         return make_error(rel + ": cannot write '" + result.output + "': " + bytes.error().message, bytes.error().hint);
     result.sha256 = sha256_hex(bytes->data(), bytes->size());
     result.bytes = bytes->size();
-    // (a lodChain's levels are only known now)
+    // (without `texturing` nothing is written yet, and the levels of a lodChain are only known now)
     if (!options.overwrite) {
         std::vector<std::string> files;
         for (const auto& g : ready->glbs) files.push_back(g.first);

@@ -687,6 +687,33 @@ TEST_CASE("model.texture: a file of the user's with the name of a picture of the
           "baked");
 }
 
+TEST_CASE(
+    "model.texture: a user's file with the name of a lodChain or collider file stops the bake before any picture") {
+    for (const char* ready :
+         {R"({"lodChain": {"enabled": true, "levels": 2}})", R"({"collider": {"shape": "decomposed"}})"}) {
+        CAPTURE(ready);
+        for (const char* name : {"crate.prefab.json", "crate.lod1.glb", "crate.collider1.glb"}) {
+            CAPTURE(name);
+            const bool chain = std::string(ready).find("lodChain") != std::string::npos;
+            const bool clash =
+                std::string(name) == "crate.prefab.json" || (std::string(name) == "crate.lod1.glb") == chain;
+            AssetsProject p;
+            Json doc = parse_json(kCrateDoc, "crate").value();
+            doc["gameReady"] = parse_json(ready, "gameReady").value();
+            write_all(p.file(kCrate), dump_json(doc));
+            const std::string rel = std::string("assets/models/") + name;
+            write_all(p.file(rel), "not the model's");
+            auto r = p.call("model.texture", {{"path", kCrate}, {"set", {{"size", 64}}}, {"picture", false}});
+            const std::string said = r.ok ? r.result.dump() : r.error.dump();
+            INFO(said);
+            CHECK(read_all(p.file(rel)) == "not the model's");
+            CHECK((said.find("Nothing was written") != std::string::npos) == clash);
+            for (const char* made : {"crate.glb", "crate.uv.png", "crate.base.png", "crate.texture.image.json"})
+                CHECK(p.exists(std::string("assets/models/") + made) == !clash);
+        }
+    }
+}
+
 TEST_CASE("model.texture: a channel document that cannot be written stops the bake before anything is written") {
     AssetsProject p;
     write_all(p.file(kCrate), kCrateDoc);
@@ -839,6 +866,20 @@ int count_of(const Image& img, Rgba c) {
 }
 
 }  // namespace
+
+TEST_CASE("model.texture fills: a colour over 1 is cut to 1, and the bake says so") {
+    AssetsProject p;
+    write_all(p.file(kCrate), kCrateDoc);
+    write_all(p.file(kMoss), graph_material({0, 3, 0}));
+    const std::string bright =
+        p.ok("model.texture", {{"path", kCrate}, {"set", fill_set()}, {"picture", false}}).dump();
+    CHECK(bright.find("values over 1") != std::string::npos);
+    CHECK(count_of(read_png(p.file("assets/models/crate.fill_1_base.png")), {0, 255, 0, 255}) > 4000);
+    write_all(p.file(kMoss), graph_material({0, 1, 0}));
+    const std::string plain =
+        p.ok("model.texture", {{"path", kCrate}, {"set", {{"ao", true}}}, {"picture", false}}).dump();
+    CHECK(plain.find("values over 1") == std::string::npos);
+}
 
 TEST_CASE("model.texture fills: a graph material is painted into its channels, under what was painted") {
     AssetsProject p;

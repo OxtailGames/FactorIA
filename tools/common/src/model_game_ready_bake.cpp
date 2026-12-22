@@ -42,6 +42,20 @@ std::vector<std::string> model_expected_extras(const ModelDoc& doc, const std::s
     return out;
 }
 
+std::vector<std::string> model_possible_extras(const ModelDoc& doc, const std::string& output) {
+    std::vector<std::string> out = model_expected_extras(doc, output);
+    auto g = settings_of(doc);
+    if (!g.ok()) return out;
+    const std::string stem = stem_of(output);
+    if (g->lodChain.enabled) {
+        for (int i = 1; i <= g->lodChain.levels; ++i) out.push_back(stem + ".lod" + std::to_string(i) + ".glb");
+        if (g->collider.shape == "none") out.push_back(stem + ".prefab.json");
+    }
+    if (g->collider.shape == "decomposed")
+        for (int i = 1; i <= g->collider.maxHulls; ++i) out.push_back(stem + ".collider" + std::to_string(i) + ".glb");
+    return out;
+}
+
 Result<ModelGameReadyFiles> model_game_ready_files(const ModelDoc& doc, const ModelBuild& build,
                                                    const std::string& output) {
     ModelGameReadyFiles files;

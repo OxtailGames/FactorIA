@@ -3,6 +3,7 @@
 #include "model_texture_bake.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -408,17 +409,19 @@ std::uint8_t byte_of(float v) { return std::uint8_t(std::clamp(v, 0.0f, 1.0f) * 
 
 // The pictures of one fill, one per channel: the graph at every texel `coverage` reaches, with the coverage times the
 // graph's alpha as alpha. The uv is the atlas's; position and normal are the model's own.
-Result<std::vector<Image>> paint_fill(const MeshData& mesh, const ModelTexelMap& map, const Image& coverage,
-                                      const GraphEvaluator& graph, const ModelFillSpec& f) {
+Result<std::vector<Image>> paint_fill(const MeshData& mesh, const ModelTexelMap& map,
+                                      const std::vector<std::uint8_t>& coverage, const GraphEvaluator& graph,
+                                      const ModelFillSpec& f, std::vector<std::string>& warnings) {
     const std::size_t total = map.triangle.size();
     Image blank;
     blank.width = blank.height = map.size;
     blank.rgba.assign(total * 4, 0);
     std::vector<Image> out(f.channels.size(), blank);
     const bool colored = mesh.colors.size() == mesh.vertex_count() * 4;
+    std::vector<std::atomic<bool>> cut(f.channels.size());  // the channel had a value a picture cannot hold
     auto done = jobs::parallel_for("model.fill", total, 4096, [&](const jobs::Chunk& chunk) {
         for (std::size_t i = chunk.begin; i < chunk.end; ++i) {
-            const std::uint8_t covers = coverage.rgba[i * 4];
+            const std::uint8_t covers = coverage[i];
             if (!covers || !map.has(i)) continue;
             const std::size_t t = std::size_t(map.triangle[i]);
             const std::array<float, 3> w = {1.0f - map.b1[i] - map.b2[i], map.b1[i], map.b2[i]};
@@ -447,6 +450,7 @@ Result<std::vector<Image>> paint_fill(const MeshData& mesh, const ModelTexelMap&
                     value = Vec3{s.metallic, s.metallic, s.metallic};
                 else if (f.channels[c] == "emission")
                     value = s.emission;
+                if (std::max({value.x, value.y, value.z}) > 1.002f) cut[c].store(true, std::memory_order_relaxed);
                 std::uint8_t* const to = out[c].rgba.data() + i * 4;
                 to[0] = byte_of(value.x);
                 to[1] = byte_of(value.y);
@@ -456,6 +460,12 @@ Result<std::vector<Image>> paint_fill(const MeshData& mesh, const ModelTexelMap&
         }
     });
     if (!done.ok()) return done.error();
+    for (std::size_t c = 0; c < f.channels.size(); ++c)
+        if (cut[c].load(std::memory_order_relaxed))
+            warnings.push_back(
+                std::format("fill \"{}\": the graph gives {} values over 1, and a picture holds 0 to 1, so "
+                            "they were cut to 1.",
+                            f.name, f.channels[c]));
     return out;
 }
 
@@ -528,6 +538,14 @@ void require_own_files(const std::string& projectDir, const std::string& modelRe
                                     "' made it, so this bake would replace it (and a later one delete it). Nothing was "
                                     "written.",
                                 "Move or rename that file, or run model.bake with overwrite: true to replace it.");
+}
+
+bool any_foreign_file(const std::string& projectDir, const std::string& modelRel, const std::string& output,
+                      const std::vector<std::string>& files) {
+    const std::set<std::string> recorded = recorded_extras(output);
+    return std::any_of(files.begin(), files.end(), [&](const std::string& file) {
+        return anything_there(projectDir, file) && !is_own_file(modelRel, recorded, file);
+    });
 }
 
 Result<std::vector<std::string>> check_outputs(const std::string& projectDir, const ModelDoc& doc,
@@ -788,7 +806,7 @@ Result<TextureBake> bake_model_texture(const std::string& projectDir, const Mode
         auto map = model_texel_map(build.data, L.size, L.report.bleed);
         if (!map.ok()) return map.error();
         for (std::size_t i = 0; i < T.fills.size(); ++i) {  // one at a time: each holds a picture per channel
-            auto painted = paint_fill(build.data, *map, L.fills[i], (*graphs)[i], T.fills[i]);
+            auto painted = paint_fill(build.data, *map, L.fills[i], (*graphs)[i], T.fills[i], out.warnings);
             if (!painted.ok()) return painted.error();
             for (std::size_t c = 0; c < painted->size(); ++c) {
                 const std::string file = fill_file(stem, i, T.fills[i].channels[c]);
