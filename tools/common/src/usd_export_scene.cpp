@@ -18,12 +18,10 @@
 namespace fa::usdx {
 namespace {
 
-inline constexpr int kMaxDepth = 512;  // prims inside prims
+inline constexpr int kMaxDepth = 512;      // prims inside prims
 inline constexpr double kStepGap = 0.001;  // time codes before a key of a step channel, holding the value before
 
-double round_code(double code) {
-    return std::round(code * 1e4) / 1e4;
-}
+double round_code(double code) { return std::round(code * 1e4) / 1e4; }
 
 Mat4 to_matrix(const Trs& t) {
     const Quat q = normalize(t.r);
@@ -47,7 +45,8 @@ Trs decompose(const Mat4& m) {
     for (int i = 0; i < 3; ++i) {
         const float l = std::sqrt(dot(axis[i], axis[i]));
         out.s[i] = l;
-        axis[i] = l > 1e-8f ? axis[i] * (1.0f / l) : Vec3{i == 0 ? 1.0f : 0.0f, i == 1 ? 1.0f : 0.0f, i == 2 ? 1.0f : 0.0f};
+        axis[i] =
+            l > 1e-8f ? axis[i] * (1.0f / l) : Vec3{i == 0 ? 1.0f : 0.0f, i == 1 ? 1.0f : 0.0f, i == 2 ? 1.0f : 0.0f};
     }
     if (dot(cross(axis[0], axis[1]), axis[2]) < 0) {
         out.s.x = -out.s.x;
@@ -86,7 +85,8 @@ void add_times(std::set<double>& codes, const AnimChannel& c) {
     double before = 0;
     for (std::size_t i = 0; i < c.times.size(); ++i) {
         const double code = round_code(double(c.times[i]) * kTimeCodesPerSecond);
-        if (i > 0 && c.interp == AnimInterp::Step && code - kStepGap > before) codes.insert(round_code(code - kStepGap));
+        if (i > 0 && c.interp == AnimInterp::Step && code - kStepGap > before)
+            codes.insert(round_code(code - kStepGap));
         codes.insert(code);
         before = code;
     }
@@ -103,7 +103,9 @@ float weight_at(const AnimChannel& c, int target, float time) {
     const bool cubic = c.interp == AnimInterp::CubicSpline;
     const std::size_t stride = width * (cubic ? 3 : 1);
     if (keys == 0 || target < 0 || std::size_t(target) >= width || c.values.size() < keys * stride) return 0;
-    auto value = [&](std::size_t key, std::size_t part) { return c.values[key * stride + part * width + std::size_t(target)]; };
+    auto value = [&](std::size_t key, std::size_t part) {
+        return c.values[key * stride + part * width + std::size_t(target)];
+    };
     const std::size_t mid = cubic ? 1 : 0;
     if (time <= c.times.front()) return value(0, mid);
     if (time >= c.times.back()) return value(keys - 1, mid);
@@ -255,7 +257,8 @@ struct Builder {
 
         if (mr.unlit) note("MeshRenderer.unlit is not written: the material is lit.");
         if (!mr.material.empty())
-            note(std::format("The custom material '{}' (a shader) is not written: the standard values are.", mr.material));
+            note(std::format("The custom material '{}' (a shader) is not written: the standard values are.",
+                             mr.material));
         if (mr.sheenColor.r > 0 || mr.sheenColor.g > 0 || mr.sheenColor.b > 0) note("Sheen is not written.");
         if (mr.anisotropy != 0) note("Anisotropy is not written.");
         if (mr.transmission > 0) note("Transmission is not written.");
@@ -279,7 +282,7 @@ struct Builder {
 
     // The primitives of `group` as one mesh with a subset per material.
     Result<int> build_mesh(const Model& model, const ModelMesh& from, const std::vector<std::size_t>& group,
-                     const MeshRenderer& mr) {
+                           const MeshRenderer& mr) {
         Mesh out;
         bool uvs = false, uvs1 = false, colors = false;
         std::size_t shapes = 0, total = 0;
@@ -516,7 +519,7 @@ struct Builder {
     // The SkelAnimation of one clip for a rig (nullptr: blend shapes only) and its shapes; -1 when the clip moves
     // neither. `clip` = nullptr writes the default weights of the shapes.
     Result<int> add_animation(const Model& model, const SkeletonAsset& asset, const Rig* rig,
-                          const std::vector<std::string>& jointPaths, const Shapes& shapes, const AnimClip* clip) {
+                              const std::vector<std::string>& jointPaths, const Shapes& shapes, const AnimClip* clip) {
         Animation out;
         out.shapes = shapes.names;
         std::set<double> codes;
@@ -580,8 +583,8 @@ struct Builder {
 
     // Writes the SkelAnimation prims of every clip below `into`; returns the path of the one that plays ("" = none).
     Result<std::string> add_animations(const Model& model, const SkeletonAsset& asset, const Rig* rig,
-                                   const std::vector<std::string>& jointPaths, const Shapes& shapes, int bound,
-                                   std::vector<Prim>& into, Names& names, const std::string& path) {
+                                       const std::vector<std::string>& jointPaths, const Shapes& shapes, int bound,
+                                       std::vector<Prim>& into, Names& names, const std::string& path) {
         std::string playing;
         auto add = [&](int index, const std::string& name, bool plays) {
             Prim p = named(PrimKind::SkelAnimation, names, name, "Animation");
@@ -663,7 +666,8 @@ struct Builder {
             poses += allTimes.size() * model.nodes.size();
             if (poses > kMaxPoseSamples) return too_large("joint and node samples", kMaxPoseSamples);
             for (const double code : allTimes)
-                nodePoses[code] = pose_locals(asset, model.clips[std::size_t(bound)], float(code / kTimeCodesPerSecond));
+                nodePoses[code] =
+                    pose_locals(asset, model.clips[std::size_t(bound)], float(code / kTimeCodesPerSecond));
             doc.endTime = std::max(doc.endTime, *allTimes.rbegin());
         }
 
@@ -676,9 +680,8 @@ struct Builder {
         };
 
         // Unskinned nodes, as the glTF tree.
-        std::function<Result<void>(int, std::vector<Prim>&, Names&, int)> walk = [&](int n, std::vector<Prim>& into,
-                                                                                  Names& siblings,
-                                                                                  int depth) -> Result<void> {
+        std::function<Result<void>(int, std::vector<Prim>&, Names&, int)> walk =
+            [&](int n, std::vector<Prim>& into, Names& siblings, int depth) -> Result<void> {
             if (!written[std::size_t(n)]) return {};
             if (depth > kMaxDepth) return too_large("levels of nodes inside nodes", kMaxDepth);
             if (++prims > kMaxPrims) return too_large("prims", kMaxPrims);
@@ -704,16 +707,14 @@ struct Builder {
             if (mesh_) {
                 const ModelMesh& m = model.meshes[std::size_t(from.mesh)];
                 const auto parts = groups(model, m);
-                const bool alone = parts.size() == 1 && std::none_of(children[std::size_t(n)].begin(),
-                                                                     children[std::size_t(n)].end(), [&](int c) {
-                                                                         return written[std::size_t(c)] != 0;
-                                                                     });
+                const bool alone =
+                    parts.size() == 1 && std::none_of(children[std::size_t(n)].begin(), children[std::size_t(n)].end(),
+                                                      [&](int c) { return written[std::size_t(c)] != 0; });
                 for (const auto& group : parts) {
                     auto made = build_mesh(model, m, group, mr);
                     if (!made.ok()) return made.error();
                     if (!doc.meshes[std::size_t(*made)].shapes.empty()) {
-                        const auto names_ =
-                            add_shapes(loose, model, n, shape_names(doc.meshes[std::size_t(*made)]));
+                        const auto names_ = add_shapes(loose, model, n, shape_names(doc.meshes[std::size_t(*made)]));
                         looseMeshes.push_back({std::size_t(*made), names_});
                     }
                     if (alone) {
@@ -816,8 +817,8 @@ struct Builder {
         } else {
             const std::string extension = fs::extension(name);
             if (extension != ".gltf" && extension != ".glb") {
-                note(std::format("The mesh '{}' is not a built-in primitive or a .gltf/.glb file, so it is not written.",
-                                 name));
+                note(std::format(
+                    "The mesh '{}' is not a built-in primitive or a .gltf/.glb file, so it is not written.", name));
             } else {
                 auto read = read_model(name, options.limits);
                 if (!read) return read.error();
@@ -832,7 +833,8 @@ struct Builder {
 
     // ---- entities --------------------------------------------------------------------------------------------------
 
-    Result<void> add_entity(Entity e, std::vector<Prim>& into, Names& siblings, const std::string& parentPath, int depth) {
+    Result<void> add_entity(Entity e, std::vector<Prim>& into, Names& siblings, const std::string& parentPath,
+                            int depth) {
         if (depth > kMaxDepth) return too_large("levels of entities inside entities", kMaxDepth);
         if (++prims > kMaxPrims) return too_large("prims", kMaxPrims);
         ++doc.entities;

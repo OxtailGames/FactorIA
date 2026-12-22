@@ -104,9 +104,9 @@ struct MorphUse {
 struct Skeleton {
     int node = -1;  // the Skeleton prim's node
     std::vector<std::string> joints;
-    std::vector<int> nodes;    // one per joint
-    std::vector<DMat> bind;    // skeleton space
-    std::string animation;     // the SkelAnimation prim ("" = none found yet)
+    std::vector<int> nodes;  // one per joint
+    std::vector<DMat> bind;  // skeleton space
+    std::string animation;   // the SkelAnimation prim ("" = none found yet)
 };
 
 struct Importer {
@@ -163,7 +163,7 @@ struct Importer {
     std::map<std::string, int> materialBySignature;
     std::map<std::string, int> imageCache;  // a source picture or a packed pair -> GltfScene image
     std::map<std::string, std::shared_ptr<const Picture>> pictures;  // by source; null = missing or unreadable
-    std::set<std::string> fileNames;        // lower case: the sidecars written so far
+    std::set<std::string> fileNames;                                 // lower case: the sidecars written so far
     std::uint64_t textureBytes = 0;
 
     Result<MaterialRef> material(const std::string& path, bool doubleSided);

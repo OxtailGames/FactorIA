@@ -61,7 +61,8 @@ struct Builder {
                     return resolve(*prim, output, depth + 1);  // a node graph or the material's interface
                 }
             }
-            im.warn(std::format("Material '{}': '{}' is connected to <{}>, which is not there.", name, property, target));
+            im.warn(
+                std::format("Material '{}': '{}' is connected to <{}>, which is not there.", name, property, target));
         }
         const Attribute a = im.stage.attribute(node, property);
         return Source{nullptr, {}, a.rest(), a.site};
@@ -77,7 +78,8 @@ struct Builder {
     }
 
     std::shared_ptr<const Picture> picture(const std::string& asset, const Site& site) {
-        if (asset.find("<UDIM>") != std::string::npos) return missing(asset, "is a tiled (UDIM) set, which is not read");
+        if (asset.find("<UDIM>") != std::string::npos)
+            return missing(asset, "is a tiled (UDIM) set, which is not read");
         auto found = im.files.find(site.entry->anchor, asset);
         if (!found.ok()) return missing(asset, "is not read (" + found.error().message + ")");
         if (!*found) return missing(asset, "was not found next to the file (textures are read from its folder only)");
@@ -135,7 +137,7 @@ struct Builder {
         const D3 x = turn.rotate({1, 0, 0});  // (cos, sin, 0)
         // p' = turn(p * scale) + translation, after what came before.
         const double a = x.x * sx, b = -x.y * sy, c = x.y * sx, d = x.x * sy;
-        uv = UvMap{a * uv.a + b * uv.c, a * uv.b + b * uv.d, c * uv.a + d * uv.c,
+        uv = UvMap{a * uv.a + b * uv.c, a * uv.b + b * uv.d,        c * uv.a + d * uv.c,
                    c * uv.b + d * uv.d, a * uv.tx + b * uv.ty + tx, c * uv.tx + d * uv.ty + ty};
         return {};
     }
@@ -146,8 +148,8 @@ struct Builder {
         Prim& shader = *source.shader;
         const std::string id = im.token(shader, "info:id");
         if (id != "UsdUVTexture") {
-            im.warn(std::format("Material '{}' computes an input with '{}', which is not read: only UsdUVTexture.", name,
-                                id));
+            im.warn(std::format("Material '{}' computes an input with '{}', which is not read: only UsdUVTexture.",
+                                name, id));
             return none;
         }
         auto file = resolve(shader, "inputs:file");
@@ -324,8 +326,7 @@ struct Builder {
             metallic->texture.reset();
             metallic->constant = {0, 0, 0};
         }
-        if (!im.stage.targets(surface, "inputs:displacement").empty())
-            im.warn("Displacement maps are not imported.");
+        if (!im.stage.targets(surface, "inputs:displacement").empty()) im.warn("Displacement maps are not imported.");
 
         GltfSceneMaterial m;
         m.name = name;
@@ -339,8 +340,8 @@ struct Builder {
                 ref.uvSet = t.uvSet;
                 moved = true;
             } else if (!(t.uv == ref.uv) || t.uvSet != ref.uvSet) {
-                im.warn(std::format("Material '{}' moves its textures in different ways: all follow the first one.",
-                                    name));
+                im.warn(
+                    std::format("Material '{}' moves its textures in different ways: all follow the first one.", name));
             }
         };
         auto plain_bias = [&](const Texture& t) {
@@ -444,9 +445,9 @@ int Importer::add_material(GltfSceneMaterial m) {
                           m.emissive.r, m.emissive.g, m.emissive.b, m.emissiveStrength, m.alphaCutoff, m.normalScale,
                           m.layers.clearcoat, m.layers.clearcoatRoughness, m.layers.ior})
         number(v);
-    for (const int v : {int(m.alphaMode), int(m.doubleSided), m.baseColorTexture.image,
-                        m.metallicRoughnessTexture.image, m.normalTexture.image, m.occlusionTexture.image,
-                        m.emissiveTexture.image, m.clearcoatTexture.image})
+    for (const int v :
+         {int(m.alphaMode), int(m.doubleSided), m.baseColorTexture.image, m.metallicRoughnessTexture.image,
+          m.normalTexture.image, m.occlusionTexture.image, m.emissiveTexture.image, m.clearcoatTexture.image})
         signature += ' ' + std::to_string(v);
     const auto [it, added] = materialBySignature.try_emplace(signature, int(out.scene.materials.size()));
     if (added) out.scene.materials.push_back(std::move(m));

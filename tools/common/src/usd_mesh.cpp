@@ -28,10 +28,10 @@ struct Primvar {
     explicit operator bool() const { return values != nullptr; }
     // Which value a corner of a face reads.
     std::uint32_t at(std::size_t point, std::size_t face, std::size_t corner) const {
-        const std::size_t element = interp == Interp::Constant      ? 0
-                                    : interp == Interp::Uniform     ? face
-                                    : interp == Interp::Vertex      ? point
-                                                                    : corner;
+        const std::size_t element = interp == Interp::Constant  ? 0
+                                    : interp == Interp::Uniform ? face
+                                    : interp == Interp::Vertex  ? point
+                                                                : corner;
         return std::uint32_t(indices ? std::size_t(indices->numbers[element]) : element);
     }
     double number(std::uint32_t value, int component) const {
@@ -52,7 +52,7 @@ Primvar read_primvar(Importer& im, const Prim& prim, const std::string& name, in
     out.indices = im.value(prim, name + ":indices");
     std::string interp = im.stage.interpolation(prim, name);
     if (interp.empty()) interp = fallback;
-    out.interp = interp == "uniform"                        ? Interp::Uniform
+    out.interp = interp == "uniform"                         ? Interp::Uniform
                  : interp == "vertex" || interp == "varying" ? Interp::Vertex
                  : interp == "faceVarying"                   ? Interp::FaceVarying
                                                              : Interp::Constant;
@@ -82,7 +82,8 @@ std::string uv_name(Importer& im, const Prim& prim, const std::string& wanted) {
     auto holds = [&](const std::string& name) { return im.value(prim, name) != nullptr; };
     if (!wanted.empty()) {
         if (holds("primvars:" + wanted)) return "primvars:" + wanted;
-        im.warn(std::format("{}: its material reads the primvar '{}', which the mesh does not have.", prim.path, wanted));
+        im.warn(
+            std::format("{}: its material reads the primvar '{}', which the mesh does not have.", prim.path, wanted));
     }
     for (const char* name : {"primvars:st", "primvars:st0", "primvars:UVMap", "primvars:map1", "primvars:uv"})
         if (holds(name)) return name;
@@ -179,9 +180,8 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
     sizes.points = points->numbers.size() / 3;
     sizes.faces = counts->numbers.size();
     sizes.corners = indices->numbers.size();
-    if (auto fits = check_import_limit(budget.limits, ImportLimit::Vertices,
-                                       std::max(sizes.points, sizes.corners), file,
-                                       "points or face corners of " + prim.path);
+    if (auto fits = check_import_limit(budget.limits, ImportLimit::Vertices, std::max(sizes.points, sizes.corners),
+                                       file, "points or face corners of " + prim.path);
         !fits.ok())
         return fits;
     std::uint64_t sum = 0;
@@ -197,8 +197,8 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
     for (std::size_t i = 0; i < sizes.corners; ++i) {
         const double v = indices->numbers[i];
         if (!(v >= 0) || v >= double(sizes.points) || v != std::floor(v))
-            return error(prim.path, std::format("faceVertexIndices[{}] = {:g} but there are {} points.", i, v,
-                                                sizes.points));
+            return error(prim.path,
+                         std::format("faceVertexIndices[{}] = {:g} but there are {} points.", i, v, sizes.points));
     }
     const ValuePtr holes = value(prim, "holeIndices");
     const bool leftHanded = token(prim, "orientation") == "leftHanded";
@@ -232,12 +232,13 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
         const ValuePtr faces = value(*kid, "indices");
         if (!faces) continue;
         Slot slot;
-        slot.binding = job.context.material.stronger || !bound ? job.context.material.material
-                                                               : context.material.material;
+        slot.binding =
+            job.context.material.stronger || !bound ? job.context.material.material : context.material.material;
         const std::uint32_t id = std::uint32_t(slots.size());
         for (const double f : faces->numbers) {
             if (!(f >= 0) || f >= double(sizes.faces))
-                return error(kid->path, std::format("indices has face {:g} but the mesh has {} faces.", f, sizes.faces));
+                return error(kid->path,
+                             std::format("indices has face {:g} but the mesh has {} faces.", f, sizes.faces));
             if (slotOfFace[std::size_t(f)] == 0) slotOfFace[std::size_t(f)] = id;
         }
         slots.push_back(std::move(slot));
@@ -278,8 +279,8 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
     Primvar uvs;
     if (!uvAttribute.empty()) uvs = read_primvar(*this, prim, uvAttribute, 2, "constant", sizes);
 
-    const bool skinned = options.skins && !job.context.skeleton.empty() &&
-                         value(prim, "primvars:skel:jointIndices") != nullptr;
+    const bool skinned =
+        options.skins && !job.context.skeleton.empty() && value(prim, "primvars:skel:jointIndices") != nullptr;
     const ValuePtr shapeNames = value(prim, "skel:blendShapes");
     const bool shaped = options.blendShapes && shapeNames && !shapeNames->texts.empty();
 
@@ -299,8 +300,8 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
         }
     }
     totalCorners += sizes.corners;
-    if (auto fits = check_import_limit(budget.limits, ImportLimit::Vertices, totalCorners, file,
-                                       "face corners of all meshes");
+    if (auto fits =
+            check_import_limit(budget.limits, ImportLimit::Vertices, totalCorners, file, "face corners of all meshes");
         !fits.ok())
         return fits;
 
@@ -372,8 +373,7 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
                                          normals.number(corner.normal, 2)}
                                     : made[corner.normal];
                 normal = unit(normal);
-                mesh.data.normals.insert(mesh.data.normals.end(),
-                                         {float(normal.x), float(normal.y), float(normal.z)});
+                mesh.data.normals.insert(mesh.data.normals.end(), {float(normal.x), float(normal.y), float(normal.z)});
                 if (uvs) {
                     const double u = uvs.number(corner.uv, 0), v = uvs.number(corner.uv, 1);
                     mesh.data.uvs.push_back(float(uv.a * u + uv.b * v + uv.tx));
@@ -432,8 +432,8 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
                 for (std::size_t k = 0; k < std::min(count, sparse->numbers.size()); ++k) {
                     const double p = sparse->numbers[k];
                     if (!(p >= 0) || p >= double(sizes.points))
-                        return error(targets[i], std::format("pointIndices[{}] = {:g} but the mesh has {} points.", k, p,
-                                                             sizes.points));
+                        return error(targets[i], std::format("pointIndices[{}] = {:g} but the mesh has {} points.", k,
+                                                             p, sizes.points));
                     at[std::size_t(p)] = std::uint32_t(k + 1);
                 }
             } else if (count == sizes.points) {
@@ -443,8 +443,7 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
                              std::format("{} offsets without pointIndices for {} points.", count, sizes.points));
             }
             const bool turns = normalOffsets && normalOffsets->numbers.size() >= count * 3;
-            if (auto r = budget.take(pointOf.size() * sizeof(float) * (turns ? 6 : 3), targets[i]); !r.ok())
-                return r;
+            if (auto r = budget.take(pointOf.size() * sizeof(float) * (turns ? 6 : 3), targets[i]); !r.ok()) return r;
             MeshMorphTarget target;
             target.name = name;
             target.positions.assign(pointOf.size() * 3, 0.0f);
@@ -506,8 +505,8 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
                     const std::size_t at = (rigid ? 0 : std::size_t(p) * size) + k;
                     const double joint = joints->numbers[at], weight = weights->numbers[at];
                     if (!(joint >= 0) || joint >= double(range))
-                        return error(prim.path, std::format("jointIndices[{}] = {:g} but there are {} joints.", at,
-                                                            joint, range));
+                        return error(prim.path,
+                                     std::format("jointIndices[{}] = {:g} but there are {} joints.", at, joint, range));
                     const std::uint32_t j = order.empty() ? std::uint32_t(joint) : order[std::size_t(joint)];
                     held.emplace_back(weight > 0 && std::isfinite(weight) ? weight : 0.0, j);
                 }
@@ -524,8 +523,7 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
             DMat geomBind;
             if (bind && bind->numbers.size() >= 16)
                 for (std::size_t i = 0; i < 16; ++i) geomBind.m[i] = bind->numbers[i];
-            for (const double v : geomBind.m)
-                signature += ' ' + std::to_string(std::bit_cast<std::uint64_t>(v));
+            for (const double v : geomBind.m) signature += ' ' + std::to_string(std::bit_cast<std::uint64_t>(v));
             const auto [it, added] = skinCache.try_emplace(signature, int(out.scene.skins.size()));
             if (added) {
                 GltfSceneSkin skin;

@@ -16,9 +16,7 @@
 namespace fa::usdx {
 namespace {
 
-std::string text(const char* s) {
-    return s ? std::string(s) : std::string();
-}
+std::string text(const char* s) { return s ? std::string(s) : std::string(); }
 
 void add_note(std::vector<std::string>& notes, const std::string& note) {
     if (std::find(notes.begin(), notes.end(), note) == notes.end()) notes.push_back(note);
@@ -75,12 +73,13 @@ struct Reader {
     int image(const cgltf_texture_view& view) {
         if (!view.texture || !view.texture->image) {
             if (view.texture)
-                add_note(out.notes, std::format("{}: a texture with no plain picture (KTX2 or WebP only) is left out.",
-                                                path));
+                add_note(out.notes,
+                         std::format("{}: a texture with no plain picture (KTX2 or WebP only) is left out.", path));
             return -1;
         }
         if (view.texcoord != 0)
-            add_note(out.notes, std::format("{}: a texture that uses the second UV set is written over the first.", path));
+            add_note(out.notes,
+                     std::format("{}: a texture that uses the second UV set is written over the first.", path));
         if (view.has_transform)
             add_note(out.notes, std::format("{}: texture transforms (KHR_texture_transform) are not written.", path));
         const cgltf_image* img = view.texture->image;
@@ -129,7 +128,8 @@ struct Reader {
             at = int(out.images.size());
             out.images.push_back(std::move(made));
         } else {
-            add_note(out.notes, std::format("{}: the picture '{}' cannot be read, so it is left out.", path, made.stem));
+            add_note(out.notes,
+                     std::format("{}: the picture '{}' cannot be read, so it is left out.", path, made.stem));
         }
         imageAt.emplace(img, at);
         return at;
@@ -200,9 +200,9 @@ struct Reader {
         const std::size_t count = pos->count;
         vertices += count * (1 + prim.targets_count);
         if (vertices > kMaxVertices)
-            return make_error(std::format("'{}' has more than {} vertices (blend shape offsets count too)", path,
-                                          kMaxVertices),
-                              "Export less at a time: a prefab, or a scene without this model.");
+            return make_error(
+                std::format("'{}' has more than {} vertices (blend shape offsets count too)", path, kMaxVertices),
+                "Export less at a time: a prefab, or a scene without this model.");
         Primitive p;
         Geometry& g = p.geometry;
         g.positions = read_floats(*pos, count, 3, 0.0f);
@@ -388,9 +388,9 @@ std::optional<Model> primitive_model(const std::string& name) {
         const Vec3 a = at(g.positions, g.indices[i]), b = at(g.positions, g.indices[i + 1]),
                    c = at(g.positions, g.indices[i + 2]);
         const Vec3 centre = (a + b + c) * (1.0f / 3.0f);
-        const Vec3 out_ = flat ? centre
-                               : at(g.normals, g.indices[i]) + at(g.normals, g.indices[i + 1]) +
-                                     at(g.normals, g.indices[i + 2]);
+        const Vec3 out_ =
+            flat ? centre
+                 : at(g.normals, g.indices[i]) + at(g.normals, g.indices[i + 1]) + at(g.normals, g.indices[i + 2]);
         const Vec3 face = cross(b - a, c - a);
         // A plane or a quad faces up or towards +Z.
         const Vec3 want = name == "plane" ? Vec3{0, 1, 0} : name == "quad" ? Vec3{0, 0, 1} : out_;

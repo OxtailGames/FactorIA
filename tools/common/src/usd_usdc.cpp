@@ -32,12 +32,62 @@ constexpr std::uint32_t kNoIndex = 0xFFFFFFFFu;
 constexpr std::uint64_t kPayloadMask = 0x0000FFFFFFFFFFFFull;
 
 enum class Type : std::uint8_t {
-    Bool = 1, UChar, Int, UInt, Int64, UInt64, Half, Float, Double, String, Token, Asset,
-    Matrix2d, Matrix3d, Matrix4d, Quatd, Quatf, Quath, Vec2d, Vec2f, Vec2h, Vec2i, Vec3d, Vec3f, Vec3h, Vec3i,
-    Vec4d, Vec4f, Vec4h, Vec4i, Dictionary, TokenListOp, StringListOp, PathListOp, ReferenceListOp, IntListOp,
-    Int64ListOp, UIntListOp, UInt64ListOp, PathVector, TokenVector, Specifier, Permission, Variability,
-    VariantSelectionMap, TimeSamples, Payload, DoubleVector, LayerOffsetVector, StringVector, ValueBlock,
-    Value, UnregisteredValue, UnregisteredValueListOp, PayloadListOp, TimeCode,
+    Bool = 1,
+    UChar,
+    Int,
+    UInt,
+    Int64,
+    UInt64,
+    Half,
+    Float,
+    Double,
+    String,
+    Token,
+    Asset,
+    Matrix2d,
+    Matrix3d,
+    Matrix4d,
+    Quatd,
+    Quatf,
+    Quath,
+    Vec2d,
+    Vec2f,
+    Vec2h,
+    Vec2i,
+    Vec3d,
+    Vec3f,
+    Vec3h,
+    Vec3i,
+    Vec4d,
+    Vec4f,
+    Vec4h,
+    Vec4i,
+    Dictionary,
+    TokenListOp,
+    StringListOp,
+    PathListOp,
+    ReferenceListOp,
+    IntListOp,
+    Int64ListOp,
+    UIntListOp,
+    UInt64ListOp,
+    PathVector,
+    TokenVector,
+    Specifier,
+    Permission,
+    Variability,
+    VariantSelectionMap,
+    TimeSamples,
+    Payload,
+    DoubleVector,
+    LayerOffsetVector,
+    StringVector,
+    ValueBlock,
+    Value,
+    UnregisteredValue,
+    UnregisteredValueListOp,
+    PayloadListOp,
+    TimeCode,
 };
 
 // How the numbers of a numeric type are stored.
@@ -238,7 +288,8 @@ private:
         std::vector<std::int64_t> out;
         if (count == 0) return out;
         // Each integer needs at least 2 bits of the decompressed data.
-        if (count / 4 > std::uint64_t(data.size()) * 256 + 64) return damaged("an integer array claims too many values");
+        if (count / 4 > std::uint64_t(data.size()) * 256 + 64)
+            return damaged("an integer array claims too many values");
         const std::uint64_t codeBytes = (count * 2 + 7) / 8;
         auto plain = inflate(data, std::uint64_t(width) + codeBytes + count * std::uint64_t(width));
         if (!plain.ok()) return plain.error();
@@ -289,9 +340,9 @@ private:
         const std::uint64_t toc = c.u64();
         if (c.bad) return damaged("it is shorter than its header");
         if (major_ != 0 || minor_ < 4 || minor_ > 13)
-            return Error{std::format("{}: .usdc version {}.{}.{} is not read (0.4 to 0.13 are).", file_, major_, minor_,
-                                     patch),
-                         "Export it again as .usda, or with a tool that writes version 0.8."};
+            return Error{
+                std::format("{}: .usdc version {}.{}.{} is not read (0.4 to 0.13 are).", file_, major_, minor_, patch),
+                "Export it again as .usda, or with a tool that writes version 0.8."};
         c.seek(toc);
         const std::uint64_t count = c.u64();
         if (c.bad || count > 64) return damaged("its table of contents is outside the file");
@@ -321,7 +372,8 @@ private:
         if (count == 0) return {};
         auto plain = inflate(data, plainSize);
         if (!plain.ok()) return plain.error();
-        if (plain->size() != plainSize || plain->back() != 0) return damaged("the tokens do not have the size they say");
+        if (plain->size() != plainSize || plain->back() != 0)
+            return damaged("the tokens do not have the size they say");
         if (!take(count * sizeof(std::string) + plainSize)) return *error_;
         tokens_.reserve(std::size_t(count));
         const char* p = reinterpret_cast<const char*>(plain->data());
@@ -364,8 +416,7 @@ private:
         if (!take(count * sizeof(Field))) return *error_;
         Cursor r{*reps};
         fields_.resize(std::size_t(count));
-        for (std::size_t i = 0; i < fields_.size(); ++i)
-            fields_[i] = {std::uint32_t((*names)[i]), r.u64()};
+        for (std::size_t i = 0; i < fields_.size(); ++i) fields_[i] = {std::uint32_t((*names)[i]), r.u64()};
         return {};
     }
 
@@ -569,8 +620,7 @@ private:
         if (matrix) {  // the diagonal, one signed byte each
             const int side = shape.width == 4 ? 2 : shape.width == 9 ? 3 : 4;
             out.numbers.assign(shape.width, 0.0);
-            for (int i = 0; i < side; ++i)
-                out.numbers[std::size_t(i * side + i)] = double(std::int8_t(bytes[i]));
+            for (int i = 0; i < side; ++i) out.numbers[std::size_t(i * side + i)] = double(std::int8_t(bytes[i]));
             return;
         }
         const std::size_t size = scalar_size(shape.scalar);
@@ -857,8 +907,7 @@ private:
         if (!take(count * sizeof(Spec))) return *error_;
         std::vector<Spec> all(std::size_t(count), Spec{});
         for (std::size_t i = 0; i < all.size(); ++i)
-            all[i] = {std::uint64_t(std::uint32_t((*paths)[i])), std::uint32_t((*sets)[i]),
-                      std::uint32_t((*forms)[i])};
+            all[i] = {std::uint64_t(std::uint32_t((*paths)[i])), std::uint32_t((*sets)[i]), std::uint32_t((*forms)[i])};
 
         // Prims first (their "primChildren" give the order), then properties.
         std::vector<std::pair<PrimSpec*, std::vector<std::string>>> orders;

@@ -59,8 +59,7 @@ Json open_scene(const CommandRegistry& registry) {
     if (ids.empty())
         fail("invalid_argument", std::string(kCommand) + " /path: the open scene has no entities to export.",
              "Open a scene (game.load_scene) or pass `path`: a .scene.json or .prefab.json of the project.");
-    const Json copied =
-        run_command("scene.copy_entities", registry, Json::object({{"ids", std::move(ids)}}), why);
+    const Json copied = run_command("scene.copy_entities", registry, Json::object({{"ids", std::move(ids)}}), why);
     auto payload = parse_json(copied.at("text").get<std::string>(), "the open scene");
     if (!payload.ok()) fail("failed", std::string(kCommand) + ": " + payload.error().message);
     Json entities = Json::array();
@@ -89,8 +88,7 @@ Json scene_file(const std::string& projectDir, std::string& rel, const ImportLim
         if (!json->contains("entity"))
             fail("invalid_argument", std::format("{}: /entity: the prefab has no entity.", rel),
                  "A prefab is {\"format\": \"factoria.prefab/1\", \"entity\": {...}}.");
-        return Json::object(
-            {{"format", "factoria.scene/1"}, {"entities", Json::array({(*json)["entity"]})}});
+        return Json::object({{"format", "factoria.scene/1"}, {"entities", Json::array({(*json)["entity"]})}});
     }
     return std::move(*json);
 }
@@ -98,8 +96,8 @@ Json scene_file(const std::string& projectDir, std::string& rel, const ImportLim
 // True when writing `target` would write onto the project file `source`, however either is spelled.
 bool same_file(const stdfs::path& target, const std::string& projectDir, const std::string& source) {
     std::error_code ec;
-    const bool same = stdfs::equivalent(fs::os_path(target),
-                                        fs::os_path(stdfs::path(projectDir) / fs::path_from_utf8(source)), ec);
+    const bool same =
+        stdfs::equivalent(fs::os_path(target), fs::os_path(stdfs::path(projectDir) / fs::path_from_utf8(source)), ec);
     return same && !ec;
 }
 
@@ -159,10 +157,10 @@ Json export_usd(const CommandRegistry& registry, const std::string& projectDir, 
     std::vector<Output> outputs;
     if (!zipped)
         for (const Image& image : document->images)
-            outputs.push_back({shownFolder + textureFolder + "/" + image.file,
-                               target->parent_path() / fs::path_from_utf8(textureFolder) /
-                                   fs::path_from_utf8(image.file),
-                               nullptr, &image.bytes});
+            outputs.push_back(
+                {shownFolder + textureFolder + "/" + image.file,
+                 target->parent_path() / fs::path_from_utf8(textureFolder) / fs::path_from_utf8(image.file), nullptr,
+                 &image.bytes});
     outputs.push_back({shown, *target, &text, nullptr});
 
     for (const Output& o : outputs) {
@@ -211,8 +209,8 @@ Json export_usd(const CommandRegistry& registry, const std::string& projectDir, 
         written.push_back(shown);
     } else {
         for (const Output& o : outputs) {
-            const void* data = o.text ? static_cast<const void*>(o.text->data())
-                                      : static_cast<const void*>(o.bytes->data());
+            const void* data =
+                o.text ? static_cast<const void*>(o.text->data()) : static_cast<const void*>(o.bytes->data());
             const std::size_t size = o.text ? o.text->size() : o.bytes->size();
             if (auto w = fs::write_bytes(fs::path_to_utf8(o.file), data, size); !w.ok())
                 fail("failed", w.error().message, w.error().hint);
@@ -250,7 +248,8 @@ void register_usd_export_command(CommandRegistry& registry, const std::string& p
         "lights, in metres with Y up. What USD text cannot say is listed in `notExpressed`: read it. Same input, same "
         "bytes. Example: scene.export_usd {\"path\":\"scenes/main.scene.json\",\"out\":\"exports/main.usdz\"}";
     info.details =
-        "Without `path` it exports the open scene, animated fields at their rest values. A .usda writes its textures to "
+        "Without `path` it exports the open scene, animated fields at their rest values. A .usda writes its textures "
+        "to "
         "<name>_textures/ beside it; a .usdz holds them inside. Nothing is written when any of those files exists "
         "(pass overwrite: true), and never onto a file the export reads. Sprites, text, UI, particles, terrain, "
         "scripts and physics are not written (docs/assets/ASSETS_USD.md, \"Export\").";

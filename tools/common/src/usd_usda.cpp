@@ -31,8 +31,8 @@ TypeInfo type_info(std::string_view name) {
         out.width = std::uint8_t(width);
         return out;
     };
-    for (const std::string_view scalar : {"bool", "uchar", "int", "uint", "int64", "uint64", "half", "float", "double",
-                                          "timecode"})
+    for (const std::string_view scalar :
+         {"bool", "uchar", "int", "uint", "int64", "uint64", "half", "float", "double", "timecode"})
         if (name == scalar) return number(1);
     if (name == "string" || name == "token") {
         out.kind = Value::Kind::Text;
@@ -243,8 +243,8 @@ private:
         if (negative || at(pos_) == '+') ++pos_;
         if (identifier_start(at(pos_))) {
             const std::string word = identifier();
-            if (word == "inf") return negative ? -std::numeric_limits<double>::infinity()
-                                               : std::numeric_limits<double>::infinity();
+            if (word == "inf")
+                return negative ? -std::numeric_limits<double>::infinity() : std::numeric_limits<double>::infinity();
             if (word == "nan") return std::numeric_limits<double>::quiet_NaN();
             if (word == "true" || word == "True") return 1;
             if (word == "false" || word == "False") return 0;

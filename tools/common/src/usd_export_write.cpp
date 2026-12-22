@@ -17,9 +17,7 @@ std::string num(double v) {
     if (!std::isfinite(v) || v == 0) return "0";
     return std::format("{}", v);
 }
-std::string num(std::uint32_t v) {
-    return std::to_string(v);
-}
+std::string num(std::uint32_t v) { return std::to_string(v); }
 
 std::string quoted(const std::string& s) {
     std::string out = "\"";
@@ -75,9 +73,7 @@ struct Writer {
         for (int i = 0; i < width; ++i) s += (i ? ", " : "") + num(v[i]);
         return s + ")";
     }
-    static std::string vec(Vec3 v) {
-        return "(" + num(v.x) + ", " + num(v.y) + ", " + num(v.z) + ")";
-    }
+    static std::string vec(Vec3 v) { return "(" + num(v.x) + ", " + num(v.y) + ", " + num(v.z) + ")"; }
     static std::string quat(Quat q) {
         return "(" + num(q.w) + ", " + num(q.x) + ", " + num(q.y) + ", " + num(q.z) + ")";
     }
@@ -89,7 +85,8 @@ struct Writer {
 
     // `<head> = [a, b, ...]`, with an optional interpolation / elementSize block.
     template <class Item>
-    void array(const std::string& head, std::size_t count, Item item, std::initializer_list<const char*> metadata = {}) {
+    void array(const std::string& head, std::size_t count, Item item,
+               std::initializer_list<const char*> metadata = {}) {
         out.append(std::size_t(depth) * 4, ' ');
         out += head;
         out += " = [";
@@ -229,8 +226,8 @@ struct Writer {
                 texture("normalTexture", m.normal, "raw", {2 * s, 2 * s, 2, 1}, {-s, -s, -1, 0}, st, "c");
             }
             if (m.emissiveMap >= 0)
-                texture("emissiveTexture", m.emissiveMap, "sRGB", {m.emissive[0], m.emissive[1], m.emissive[2], 1}, none,
-                        st, "c");
+                texture("emissiveTexture", m.emissiveMap, "sRGB", {m.emissive[0], m.emissive[1], m.emissive[2], 1},
+                        none, st, "c");
         }
         close();
     }
@@ -271,20 +268,17 @@ struct Writer {
         floats("normal3f[] normals", g.normals, 3, {"interpolation = \"vertex\""});
         auto uvs = [&](const char* head, const std::vector<float>& v) {
             if (v.empty()) return;
-            array(
-                head, v.size() / 2,
-                [&](std::size_t i) { return "(" + num(v[i * 2]) + ", " + num(1.0f - v[i * 2 + 1]) + ")"; },
-                {"interpolation = \"vertex\""});
+            array(head, v.size() / 2,
+                  [&](std::size_t i) { return "(" + num(v[i * 2]) + ", " + num(1.0f - v[i * 2 + 1]) + ")"; },
+                  {"interpolation = \"vertex\""});
         };
         uvs("texCoord2f[] primvars:st", g.uvs);
         uvs("texCoord2f[] primvars:st1", g.uvs1);
         if (!g.colors.empty()) {
-            array(
-                "color3f[] primvars:displayColor", g.colors.size() / 4,
-                [&](std::size_t i) { return vec(g.colors.data() + i * 4, 3); }, {"interpolation = \"vertex\""});
-            array(
-                "float[] primvars:displayOpacity", g.colors.size() / 4,
-                [&](std::size_t i) { return num(g.colors[i * 4 + 3]); }, {"interpolation = \"vertex\""});
+            array("color3f[] primvars:displayColor", g.colors.size() / 4,
+                  [&](std::size_t i) { return vec(g.colors.data() + i * 4, 3); }, {"interpolation = \"vertex\""});
+            array("float[] primvars:displayOpacity", g.colors.size() / 4,
+                  [&](std::size_t i) { return num(g.colors[i * 4 + 3]); }, {"interpolation = \"vertex\""});
         }
         if (m.subsets.size() == 1 && m.subsets[0].material >= 0)
             line("rel material:binding = " + material_path(m.subsets[0].material));
@@ -293,12 +287,10 @@ struct Writer {
             line("rel skel:skeleton = <" + m.skeleton + ">");
             const char* interpolation = m.rigid ? "interpolation = \"constant\"" : "interpolation = \"vertex\"";
             const std::string element = "elementSize = " + std::to_string(m.influences);
-            array(
-                "int[] primvars:skel:jointIndices", m.joints.size(), [&](std::size_t i) { return num(m.joints[i]); },
-                {element.c_str(), interpolation});
-            array(
-                "float[] primvars:skel:jointWeights", m.weights.size(),
-                [&](std::size_t i) { return num(m.weights[i]); }, {element.c_str(), interpolation});
+            array("int[] primvars:skel:jointIndices", m.joints.size(), [&](std::size_t i) { return num(m.joints[i]); },
+                  {element.c_str(), interpolation});
+            array("float[] primvars:skel:jointWeights", m.weights.size(),
+                  [&](std::size_t i) { return num(m.weights[i]); }, {element.c_str(), interpolation});
             line("matrix4d primvars:skel:geomBindTransform = " + matrix(Mat4{}));
         }
         if (!m.animation.empty()) line("rel skel:animationSource = <" + m.animation + ">");
@@ -416,9 +408,9 @@ struct Writer {
     }
 
     void prim(const Prim& p, const std::string& parent) {
-        static const char* const kTypes[] = {"Xform",       "SkelRoot",     "Mesh",        "Skeleton",
-                                             "SkelAnimation", "Camera",     "DistantLight", "SphereLight",
-                                             "RectLight",   "DiskLight",    "CylinderLight"};
+        static const char* const kTypes[] = {"Xform",         "SkelRoot",  "Mesh",         "Skeleton",
+                                             "SkelAnimation", "Camera",    "DistantLight", "SphereLight",
+                                             "RectLight",     "DiskLight", "CylinderLight"};
         const std::string path = parent + "/" + p.name;
         std::vector<std::string> metadata, schemas;
         if (!p.displayName.empty()) metadata.push_back("displayName = " + quoted(p.displayName));

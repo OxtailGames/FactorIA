@@ -158,8 +158,8 @@ struct Mesh {
 };
 
 struct Animation {
-    std::vector<std::string> joints;  // empty: blend shape weights only
-    std::vector<double> times;        // time codes, ascending; empty = one value, not sampled
+    std::vector<std::string> joints;      // empty: blend shape weights only
+    std::vector<double> times;            // time codes, ascending; empty = one value, not sampled
     std::vector<std::vector<Trs>> poses;  // [time][joint]
     std::vector<std::string> shapes;
     std::vector<std::vector<float>> weights;  // [time][shape]
@@ -210,7 +210,7 @@ struct Prim {
 };
 
 struct Document {
-    std::string root;  // the name of the default prim
+    std::string root;         // the name of the default prim
     std::vector<Prim> prims;  // below it
     std::vector<Mesh> meshes;
     std::vector<Material> materials;

@@ -27,9 +27,7 @@ struct Package {
     std::vector<Entry> entries;  // in the order of the package; the first is its default layer
     std::map<std::string, std::size_t, std::less<>> byName;
 
-    std::span<const std::uint8_t> data(const Entry& e) const {
-        return std::span(*bytes).subspan(e.offset, e.size);
-    }
+    std::span<const std::uint8_t> data(const Entry& e) const { return std::span(*bytes).subspan(e.offset, e.size); }
 };
 
 Result<std::shared_ptr<const Package>> read_package(BytesPtr bytes, std::string_view file);

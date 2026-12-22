@@ -69,8 +69,9 @@ std::optional<std::string> join_inside(std::string_view folder, std::string_view
 Result<std::shared_ptr<const Package>> read_package(BytesPtr bytes, std::string_view file) {
     const std::span<const std::uint8_t> data(*bytes);
     auto bad = [&](const std::string& what) {
-        return Error{std::string(file) + ": not a .usdz package: " + what + ".",
-                     "A .usdz is a zip of stored (uncompressed) files whose first one is a USD layer: export it again."};
+        return Error{
+            std::string(file) + ": not a .usdz package: " + what + ".",
+            "A .usdz is a zip of stored (uncompressed) files whose first one is a USD layer: export it again."};
     };
     // The end of central directory record sits before a comment of at most 64 KiB.
     if (data.size() < 22) return bad("it is shorter than a zip");

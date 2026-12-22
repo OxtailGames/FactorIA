@@ -365,8 +365,7 @@ Bytes pair_crate() {
     Node fan = prim("Fan", "Mesh");
     fan.children = {
         attribute("faceVertexCounts", "int[]", c.int_array({3, 3, 3, 3, 3, 3})),
-        attribute("faceVertexIndices", "int[]",
-                  c.int_array({0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 1})),
+        attribute("faceVertexIndices", "int[]", c.int_array({0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 1})),
         attribute("points", "point3f[]",
                   c.vec3f_array({0, 0, 0, 2, 0, 0, 1, 2, 0, -1, 2, 0, -2, 0, 0, -1, -2, 0, 1, -2, 0}))};
     Node world = prim("World", "Xform");
@@ -606,7 +605,8 @@ float composed_x(const std::string& arcs) {
     uniform token[] xformOpOrder = ["xformOp:translate"]
 )";
     if (has('l')) text += op(1);
-    text += "    variantSet \"v\" = {\n        \"on\" {\n" + (has('v') ? op(3) : std::string()) + "        }\n    }\n}\n";
+    text +=
+        "    variantSet \"v\" = {\n        \"on\" {\n" + (has('v') ? op(3) : std::string()) + "        }\n    }\n}\n";
     return node(built(layer(text)), "Prim").translation.x;
 }
 
@@ -672,8 +672,8 @@ TEST_CASE("usd: sublayers and references to files next to the source compose, st
     TempDir tmp;
     const std::filesystem::path root = tmp.sub("usd");
     std::filesystem::create_directories(root / "parts");
-    write_all(root / "parts" / "leaf.usda", "#usda 1.0\n(\n    defaultPrim = \"Leaf\"\n)\ndef Xform \"Leaf\"\n{\n" +
-                                                triangle("Tri") + "}\n");
+    write_all(root / "parts" / "leaf.usda",
+              "#usda 1.0\n(\n    defaultPrim = \"Leaf\"\n)\ndef Xform \"Leaf\"\n{\n" + triangle("Tri") + "}\n");
     write_all(root / "weak.usda", "#usda 1.0\ndef Xform \"A\"\n{\n    double3 xformOp:translate = (9, 9, 9)\n"
                                   "    uniform token[] xformOpOrder = [\"xformOp:translate\"]\n}\n"
                                   "def Xform \"OnlyWeak\"\n{\n}\n");
@@ -959,11 +959,10 @@ TEST_CASE("usd: a text error names the line and the column") {
 }
 
 TEST_CASE("usd: values that do not fit the mesh are errors that name the prim") {
-    auto r = import_usd_bytes(
-        bytes_of(layer("def Mesh \"Bad\"\n{\n    int[] faceVertexCounts = [3]\n"
-                       "    int[] faceVertexIndices = [0, 1, 7]\n"
-                       "    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n}\n")),
-        request());
+    auto r = import_usd_bytes(bytes_of(layer("def Mesh \"Bad\"\n{\n    int[] faceVertexCounts = [3]\n"
+                                             "    int[] faceVertexIndices = [0, 1, 7]\n"
+                                             "    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n}\n")),
+                              request());
     REQUIRE_FALSE(r.ok());
     CHECK(r.error().message.find("/Bad") != std::string::npos);
 }
@@ -1004,9 +1003,9 @@ def Xform "Set" (
     }
 }
 )"));
-    const Json r = p.ok("assets.import", {{"source", (p.tmp.path / "scene.usda").string()},
-                                          {"variants", {{"size", "big"}}},
-                                          {"license", "CC0"}});
+    const Json r =
+        p.ok("assets.import",
+             {{"source", (p.tmp.path / "scene.usda").string()}, {"variants", {{"size", "big"}}}, {"license", "CC0"}});
     CHECK(r["importer"] == "usd");
     CHECK(p.exists("assets/models/scene.glb"));
     CHECK(p.exists("assets/models/scene.prefab.json"));
@@ -1015,9 +1014,8 @@ def Xform "Set" (
     CHECK(r["details"]["variants"][0]["selected"] == "big");
     CHECK(p.manifest().dump().find("CC0") != std::string::npos);
 
-    CommandResult skip = p.call("assets.import", {{"source", (p.tmp.path / "scene.usda").string()},
-                                                  {"skip", {"camera"}},
-                                                  {"overwrite", true}});
+    CommandResult skip = p.call(
+        "assets.import", {{"source", (p.tmp.path / "scene.usda").string()}, {"skip", {"camera"}}, {"overwrite", true}});
     REQUIRE_FALSE(skip.ok);
     CHECK(skip.error.dump().find("cameras") != std::string::npos);
 }

@@ -92,8 +92,7 @@ Result<Skeleton*> Importer::skeleton(const std::string& path, int parent, const 
 
     std::map<std::string_view, std::size_t> index;
     for (std::size_t j = 0; j < count; ++j)
-        if (!index.emplace(s.joints[j], j).second)
-            return error(path, "joints names '" + s.joints[j] + "' twice.");
+        if (!index.emplace(s.joints[j], j).second) return error(path, "joints names '" + s.joints[j] + "' twice.");
     std::vector<int> above(count, -1);
     std::vector<std::size_t> depth(count, 0), order(count);
     for (std::size_t j = 0; j < count; ++j) {
@@ -306,7 +305,8 @@ Result<void> Importer::build_clip() {
                 if (rv && rv->numbers.size() >= a * 4 + 4) {
                     DQuat q{rv->numbers[a * 4], rv->numbers[a * 4 + 1], rv->numbers[a * 4 + 2], rv->numbers[a * 4 + 3]};
                     const double length = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
-                    if (length > 1e-12) pose.rotation = DQuat{q.x / length, q.y / length, q.z / length, q.w / length}.quat();
+                    if (length > 1e-12)
+                        pose.rotation = DQuat{q.x / length, q.y / length, q.z / length, q.w / length}.quat();
                 }
                 if (sv && sv->numbers.size() >= a * 3 + 3)
                     pose.scale = D3{sv->numbers[a * 3], sv->numbers[a * 3 + 1], sv->numbers[a * 3 + 2]}.vec3();

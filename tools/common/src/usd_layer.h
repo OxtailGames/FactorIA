@@ -72,8 +72,8 @@ struct ListOp {
 
 // A reference or a payload.
 struct Arc {
-    std::string asset;  // empty: a prim of the same layer stack
-    std::string prim;   // empty: the default prim of the layer
+    std::string asset;                 // empty: a prim of the same layer stack
+    std::string prim;                  // empty: the default prim of the layer
     double offset = 0.0, scale = 1.0;  // stage time = offset + scale * layer time
 
     bool operator==(const Arc&) const = default;
@@ -81,14 +81,14 @@ struct Arc {
 
 struct Property {
     bool relationship = false;
-    std::string typeName;  // "float3[]"; empty for a relationship
-    ValuePtr value;        // the default; null when the layer authors none
+    std::string typeName;                              // "float3[]"; empty for a relationship
+    ValuePtr value;                                    // the default; null when the layer authors none
     std::vector<std::pair<double, ValuePtr>> samples;  // time samples, by time
-    ListOp<std::string> targets;  // of a relationship, or the connections of an attribute
+    ListOp<std::string> targets;                       // of a relationship, or the connections of an attribute
     // The metadata the importer reads.
     std::string interpolation;  // of a primvar or of normals; empty when not authored
     std::string colorSpace;
-    int elementSize = 0;  // 0 when not authored
+    int elementSize = 0;                   // 0 when not authored
     bool strongerThanDescendants = false;  // bindMaterialAs of a material binding
 };
 

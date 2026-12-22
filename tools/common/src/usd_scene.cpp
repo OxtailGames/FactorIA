@@ -162,7 +162,8 @@ struct Scene {
     void light(const Prim& prim, int node) {
         const std::string& type = prim.typeName;
         if (!one_of(type, {"DistantLight", "SphereLight", "RectLight", "DiskLight", "CylinderLight"})) {
-            im.warn(std::format("Not imported: {} prims (dome, portal and geometry lights have no counterpart).", type));
+            im.warn(
+                std::format("Not imported: {} prims (dome, portal and geometry lights have no counterpart).", type));
             return;
         }
         GltfSceneLight l;
@@ -175,7 +176,8 @@ struct Scene {
             const ValuePtr v = im.value(prim, input);
             return v ? v : im.value(prim, old);
         };
-        const ValuePtr intensity = read("inputs:intensity", "intensity"), exposure = read("inputs:exposure", "exposure");
+        const ValuePtr intensity = read("inputs:intensity", "intensity"),
+                       exposure = read("inputs:exposure", "exposure");
         const double power = det::f64::exp2(std::clamp(exposure ? exposure->number() : 0.0, -64.0, 64.0));
         l.intensity = to_float(std::clamp((intensity ? intensity->number() : 1.0) * power, 0.0, 1e6));
         const D3 color = vector3(read("inputs:color", "color"), 0, {1, 1, 1});
@@ -222,8 +224,8 @@ struct Scene {
         }
         const std::size_t count = indices->numbers.size();
         if (positions && positions->numbers.size() < count * 3)
-            return im.error(prim.path, std::format("{} instances but {} positions.", count,
-                                                   positions->numbers.size() / 3));
+            return im.error(prim.path,
+                            std::format("{} instances but {} positions.", count, positions->numbers.size() / 3));
         std::set<double> invisible;
         if (hidden) invisible.insert(hidden->numbers.begin(), hidden->numbers.end());
 
@@ -312,7 +314,8 @@ DMat Importer::local_transform(const Prim& prim, const double* time, bool& reset
         kind = kind.substr(0, kind.find(':'));
         DMat part;
         if (!op_matrix(kind, *v, part)) {
-            warn(std::format("{}: the transform op '{}' is not one the importer knows: it is left out.", prim.path, op));
+            warn(
+                std::format("{}: the transform op '{}' is not one the importer knows: it is left out.", prim.path, op));
             continue;
         }
         if (inverted) {
@@ -537,8 +540,8 @@ Result<Built> build_scene(Files& files, Budget& budget, const Loaded& root, cons
                                       {"channels", clip.channels.size()}}));
     Json variants = Json::array();
     for (const VariantReport& v : stage.variants())
-        variants.push_back(Json::object(
-            {{"prim", v.prim}, {"set", v.set}, {"selected", v.selected}, {"options", Json(v.options)}}));
+        variants.push_back(
+            Json::object({{"prim", v.prim}, {"set", v.set}, {"selected", v.selected}, {"options", Json(v.options)}}));
     constexpr const char* kAxis[] = {"x", "-x", "y", "-y", "z", "-z"};
     Json& d = im.out.details;
     d["upAxis"] = kAxis[std::size_t(axes.up)];

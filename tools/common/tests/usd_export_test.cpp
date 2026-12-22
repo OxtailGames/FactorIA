@@ -184,9 +184,8 @@ void near3(const Vec3& v, float x, float y, float z) {
 void same_turn(const Quat& a, const Quat& b) { CHECK(std::fabs(dot(a, b)) == doctest::Approx(1.0f).epsilon(1e-4)); }
 
 bool mentions(const Json& list, const std::string& needle) {
-    return std::any_of(list.begin(), list.end(), [&](const Json& s) {
-        return s.get<std::string>().find(needle) != std::string::npos;
-    });
+    return std::any_of(list.begin(), list.end(),
+                       [&](const Json& s) { return s.get<std::string>().find(needle) != std::string::npos; });
 }
 
 }  // namespace
@@ -239,9 +238,8 @@ TEST_CASE("scene.export_usd: what it writes reads back with its hierarchy, mesh,
     CHECK(m.baseColor.b == doctest::Approx(0.0f));
     CHECK(m.baseColorTexture.image >= 0);
     const std::string two = read_all(p.file("assets/tex/two.png"));
-    CHECK(std::any_of(b.textures.begin(), b.textures.end(), [&](const usd::Built::File& f) {
-        return std::string(f.bytes.begin(), f.bytes.end()) == two;
-    }));
+    CHECK(std::any_of(b.textures.begin(), b.textures.end(),
+                      [&](const usd::Built::File& f) { return std::string(f.bytes.begin(), f.bytes.end()) == two; }));
 
     const GltfSceneNode& eye = node(b, "Main Eye");
     near3(eye.translation, 0, 1, 5);
@@ -373,15 +371,17 @@ TEST_CASE("scene.export_usd: the same input gives the same bytes, and a .usdz is
 
 TEST_CASE("scene.export_usd: a prefab, and the open scene") {
     ExportProject p;
-    write_all(p.file("prefabs/ball.prefab.json"),
-              R"({"format":"factoria.prefab/1","entity":{"name":"Ball","components":{"MeshRenderer":{"mesh":"sphere"}}}})");
+    write_all(
+        p.file("prefabs/ball.prefab.json"),
+        R"({"format":"factoria.prefab/1","entity":{"name":"Ball","components":{"MeshRenderer":{"mesh":"sphere"}}}})");
     Json r = p.ok({{"path", "prefabs/ball.prefab.json"}, {"out", "exports/ball.usda"}});
     CHECK(r["entities"] == 1);
     CHECK(r["meshes"] == 1);
     CHECK(node(p.read("exports/ball.usda"), "Ball").mesh >= 0);
 
     CommandResult spawned = p.engine->commands().call(
-        "scene.spawn", Json::parse(R"({"id":"made","name":"Made here","components":{"MeshRenderer":{"mesh":"cube"}}})"));
+        "scene.spawn",
+        Json::parse(R"({"id":"made","name":"Made here","components":{"MeshRenderer":{"mesh":"cube"}}})"));
     REQUIRE_MESSAGE(spawned.ok, spawned.error.dump());
     r = p.ok({{"out", "exports/open.usda"}});
     CHECK(r["entities"] >= 1);

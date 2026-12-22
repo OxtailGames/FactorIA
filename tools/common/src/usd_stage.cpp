@@ -274,8 +274,8 @@ Result<void> Stage::add_layers(LayerStack& stack, const Loaded& loaded, double o
         auto found = files_.find(loaded.anchor, sub.asset);
         if (!found.ok()) return Error{loaded.name + ": subLayers: " + found.error().message, found.error().hint};
         if (!*found) {
-            warn(std::format("The sublayer '{}' of {} was not found: what it says is missing.", sub.asset,
-                             loaded.name));
+            warn(
+                std::format("The sublayer '{}' of {} was not found: what it says is missing.", sub.asset, loaded.name));
             continue;
         }
         auto layer = files_.layer(**found);
@@ -429,8 +429,8 @@ Result<void> Stage::expand_classes(IndexNode& node, bool specialize, Chain& chai
             if (!done.emplace(level.stack, level.cls).second) continue;
             if (auto r = check_cycle(*level.stack, level.cls, chain); !r.ok()) return r;
             auto map = std::make_shared<PathMap>(PathMap{level.cls, level.instance, true, level.map});
-            auto composed = compose_path(*level.stack, level.cls, std::move(map), level.up, level.offset, level.scale,
-                                         chain);
+            auto composed =
+                compose_path(*level.stack, level.cls, std::move(map), level.up, level.offset, level.scale, chain);
             if (!composed.ok()) return composed.error();
             if (composed->empty()) continue;
             found = true;
@@ -476,8 +476,8 @@ Result<void> Stage::expand_arcs(IndexNode& node, bool payload, Chain& chain, std
         }
         if (auto r = check_cycle(*target, prim, chain); !r.ok()) return r;
         auto map = std::make_shared<PathMap>(PathMap{prim, node.path, false, node.map});
-        auto up = std::make_shared<ArcUp>(
-            ArcUp{node.stack, node.map, node.offset, node.scale, prim, node.path, node.up});
+        auto up =
+            std::make_shared<ArcUp>(ArcUp{node.stack, node.map, node.offset, node.scale, prim, node.path, node.up});
         const double ratio = time_codes(*site->entry->layer) / target->timeCodesPerSecond;
         const double offset = site->offset + site->scale * arc.offset, scale = site->scale * arc.scale * ratio;
         auto composed = compose_path(*target, prim, std::move(map), std::move(up), offset, scale, chain);
@@ -650,8 +650,8 @@ Result<std::vector<Prim*>> Stage::children(Prim& prim) {
         instance = prim.index;
         for (const Site& s : instance->sites)
             if (!s.spec->children.empty()) {
-                warn(std::format("{} is instanceable: what is written under it beside its arcs is ignored.",
-                                 prim.path));
+                warn(
+                    std::format("{} is instanceable: what is written under it beside its arcs is ignored.", prim.path));
                 break;
             }
         instance->sites.clear();
