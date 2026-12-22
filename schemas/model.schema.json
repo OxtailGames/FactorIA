@@ -1363,7 +1363,7 @@
                 "type": "number",
                 "minimum": 0.001,
                 "maximum": 10000.0,
-                "description": "drips: metres of the longest. Default 35% of the model's height."
+                "description": "drips: metres of the longest. Default 35% of the model's height, and at least 5% of its diagonal."
               },
               "color": {
                 "description": "The colour painted. Default: light for edges, thickness and up, dark for the others. Alpha 0 (\"#00000000\") paints no colour, only the channels below.",
@@ -1514,7 +1514,7 @@
                 "type": "number",
                 "minimum": 0.001,
                 "maximum": 10000.0,
-                "description": "drips: metres of the longest. Default 35% of the model's height."
+                "description": "drips: metres of the longest. Default 35% of the model's height, and at least 5% of its diagonal."
               },
               "layer": {
                 "type": "string",

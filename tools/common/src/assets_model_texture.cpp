@@ -291,8 +291,9 @@ Json model_texture_command(const std::string& projectDir, const Json& a) {
     std::vector<std::string> steps;
     if (!doc.texturing) {
         steps.push_back(
-            clear ? "The texturing section is gone: the layer pictures were removed with the next bake; the texture's "
-                    "image document and its paint layers stay (delete them yourself if they are not wanted)."
+            clear ? "The texturing section is gone: the bake removed the layer pictures and took its own layers and "
+                    "masks off the image documents; those documents and your paint layers stay (delete them yourself "
+                    "if they are not wanted)."
                   : "The document has no texturing section: model.texture {\"path\":\"" + edit.rel +
                         "\",\"set\":{\"ao\":true}} adds one.");
     }

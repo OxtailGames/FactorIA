@@ -668,8 +668,9 @@ void read_mask(Reader& r, const Json& w, const std::string& at, ModelMaskSpec& s
     if (only("count", "drips")) r.integer(w, "count", at, 1, kModelMaxDrips, s.count, "How many drips. Default 24.");
     if (only("length", "drips")) {
         float len = 0;
-        if (r.number(w, "length", at, 0.001, 10000, len,
-                     "Metres of the longest drip (default 35% of the model's height)."))
+        if (r.number(
+                w, "length", at, 0.001, 10000, len,
+                "Metres of the longest drip (default 35% of the model's height, and at least 5% of its diagonal)."))
             s.length = len;
     }
 }
@@ -1128,7 +1129,9 @@ Json model_texturing_schema() {
          {"direction", num("array", "up: [x, y, z], the way the surfaces face. Default [0, 1, 0].")},
          {"count", bounded("integer", 1, kModelMaxDrips, "drips: how many. Default 24.")},
          {"length",
-          bounded("number", 0.001, 10000, "drips: metres of the longest. Default 35% of the model's height.")}});
+          bounded(
+              "number", 0.001, 10000,
+              "drips: metres of the longest. Default 35% of the model's height, and at least 5% of its diagonal.")}});
     Json wearProps = maskProps;
     wearProps["color"] = withDoc(
         colorProp,

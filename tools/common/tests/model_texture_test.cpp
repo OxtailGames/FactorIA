@@ -604,6 +604,104 @@ TEST_CASE("model.texture: a generator does not take over a channel document that
     CHECK(read_all(t.p.file(rel)) == mine);
 }
 
+TEST_CASE("model.texture: removing the section takes the bake's layers and masks off the documents it keeps") {
+    Textured t({{"size", 128},
+                {"wear", Json::array({{{"preset", "drips"}, {"name", "rust"}}})},
+                {"layerMasks", Json::array({{{"layer", "paint"}, {"mask", "up"}}})}});
+    const std::string base = "assets/models/crate.texture.image.json";
+    const std::string rough = "assets/models/crate.roughness.image.json";
+    // a layer of the user's in the channel document, with a mask of their own
+    write_png(t.p.file("assets/textures/white.png"), solid_image(128, Rgba{255, 255, 255, 255}));
+    Json doc = parse_json(read_all(t.p.file(rough)), "d").value();
+    doc["layers"].push_back({{"kind", "pixels"},
+                             {"name", "mine"},
+                             {"source", "assets/textures/white.png"},
+                             {"masks", Json::array({{{"type", "pixels"}, {"source", "assets/textures/white.png"}}})}});
+    write_all(t.p.file(rough), dump_json(doc));
+
+    const Json r = t.p.ok("model.texture", {{"path", kCrate}, {"clear", true}});
+    CHECK(r["bake"]["state"] == "baked");
+    for (const char* f : {"base", "wear", "wear_roughness", "mask_1"})
+        CHECK_FALSE(t.p.exists(std::string("assets/models/crate.") + f + ".png"));
+    for (const std::string& rel : {base, rough}) {
+        CAPTURE(rel);
+        const std::string text = read_all(t.p.file(rel));
+        for (const Json& l : parse_json(text, "d").value()["layers"])
+            CHECK_FALSE(l["name"].get<std::string>().starts_with("model: "));
+        CHECK(text.find("crate.mask_") == std::string::npos);
+        CHECK(image_bake_status(t.p.dir, rel).state == ImageBakeState::Fresh);
+    }
+    const Json left = parse_json(read_all(t.p.file(rough)), "d").value();
+    REQUIRE(left["layers"].size() == 1);
+    CHECK(left["layers"][0]["name"] == "mine");
+    CHECK(left["layers"][0]["masks"].size() == 1);
+}
+
+TEST_CASE("model.texture: a picture that a layer of the user's still uses is kept when the section goes") {
+    Textured t({{"size", 128}, {"maps", {{"write", Json::array({"curvature"})}}}});
+    const std::string base = "assets/models/crate.texture.image.json";
+    Json doc = parse_json(read_all(t.p.file(base)), "d").value();
+    for (Json& l : doc["layers"])
+        if (l["name"] == "paint")
+            l["masks"] = Json::array({{{"type", "pixels"}, {"source", "assets/models/crate.curvature.png"}}});
+    write_all(t.p.file(base), dump_json(doc));
+    const Json r = t.p.ok("model.texture", {{"path", kCrate}, {"clear", true}});
+    CHECK(r.dump().find("crate.curvature.png' was kept") != std::string::npos);
+    CHECK(t.p.exists("assets/models/crate.curvature.png"));
+    CHECK_FALSE(t.p.exists("assets/models/crate.base.png"));
+    CHECK(image_bake_status(t.p.dir, base).state == ImageBakeState::Fresh);
+}
+
+TEST_CASE("model.texture: a file of the user's with the name of a picture of the bake is never replaced") {
+    AssetsProject p;
+    write_all(p.file(kCrate), kCrateDoc);
+    const std::string mine = "not the model's";
+    const Json set = {
+        {"size", 64}, {"maps", {{"write", Json::array({"normal"})}}}, {"wear", Json::array({{{"preset", "dust"}}})}};
+    for (const char* name : {"crate.normal.png", "crate.base.png", "crate.wear_roughness.png", "crate.texture.png",
+                             "crate.baked_metalrough.png"}) {
+        CAPTURE(name);
+        const std::string rel = std::string("assets/models/") + name;
+        write_all(p.file(rel), mine);
+        auto r = p.call("model.texture", {{"path", kCrate}, {"set", set}, {"picture", false}});
+        const std::string said = r.ok ? r.result.dump() : r.error.dump();
+        CHECK(said.find(rel) != std::string::npos);
+        CHECK(said.find("Nothing was written") != std::string::npos);
+        CHECK(read_all(p.file(rel)) == mine);
+        for (const char* made : {"crate.glb", "crate.uv.png", "crate.texture.image.json"})
+            CHECK_FALSE(p.exists(std::string("assets/models/") + made));
+        std::filesystem::remove(p.file(rel));
+    }
+    // overwrite replaces it, and a painted picture at the paint layer's name stays
+    write_all(p.file("assets/models/crate.normal.png"), mine);
+    write_png(p.file("assets/models/crate.paint.png"), solid_image(64, Rgba{255, 0, 0, 255}));
+    const std::string painted = read_all(p.file("assets/models/crate.paint.png"));
+    const Json r = p.ok("model.texture", {{"path", kCrate}, {"set", set}, {"picture", false}, {"overwrite", true}});
+    CHECK(r["bake"]["state"] == "baked");
+    CHECK(read_all(p.file("assets/models/crate.normal.png")) != mine);
+    CHECK(read_all(p.file("assets/models/crate.paint.png")) == painted);
+    CHECK(p.exists("assets/models/crate.paint_2.png"));
+    CHECK(r["warnings"].dump().find("crate.paint_2.png") != std::string::npos);
+    // and from then on the files are the model's
+    CHECK(p.ok("model.texture", {{"path", kCrate}, {"set", {{"ao", true}}}, {"picture", false}})["bake"]["state"] ==
+          "baked");
+}
+
+TEST_CASE("model.texture: a channel document that cannot be written stops the bake before anything is written") {
+    AssetsProject p;
+    write_all(p.file(kCrate), kCrateDoc);
+    // height is the last channel: the others come before it
+    write_all(p.file("assets/models/crate.height.image.json"),
+              R"({"format": "factoria.image/1", "width": 4, "height": 4, "layers": []})");
+    auto r = p.call("model.texture", {{"path", kCrate},
+                                      {"set", {{"size", 64}, {"wear", Json::array({{{"preset", "drips"}}})}}},
+                                      {"picture", false}});
+    const std::string said = r.ok ? r.result.dump() : r.error.dump();
+    CHECK(said.find("crate.height.image.json") != std::string::npos);
+    for (const char* made : {"glb", "base.png", "wear.png", "texture.image.json", "roughness.image.json", "paint.png"})
+        CHECK_FALSE(p.exists(std::string("assets/models/crate.") + made));
+}
+
 TEST_CASE("model.bake_maps: position and normal are written on request, with the bounds they are read against") {
     AssetsProject p;
     write_all(p.file(kCrate), kCrateDoc);

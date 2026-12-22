@@ -10,10 +10,12 @@
 #include <set>
 
 #include "assets_internal.h"
+#include "fa/core/asset_manifest.h"
 #include "fa/core/hash.h"
 #include "fa/core/strings.h"
 #include "fa/scene/model_texture.h"
 #include "fa/tooling/image_doc.h"
+#include "fa/tooling/project_fs.h"
 #include "model_paint_bake.h"
 #include "util.h"
 
@@ -175,6 +177,64 @@ Result<void> save_document(const std::string& projectDir, const std::string& rel
     return {};
 }
 
+std::string text_of(const Json& object, const char* key) {
+    const auto it = object.is_object() ? object.find(key) : object.end();
+    return it != object.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
+
+bool anything_there(const std::string& projectDir, const std::string& rel) {
+    auto path = resolve_project_path(projectDir, rel);
+    std::error_code ec;
+    return path.ok() && stdfs::exists(*path, ec);
+}
+
+// the files the last bake that wrote `output` recorded with it
+std::set<std::string> recorded_extras(const std::string& output) {
+    std::set<std::string> out;
+    const Json entry = assets::entry(output);
+    const Json prov = entry.is_object() ? entry.value("provenance", Json()) : Json();
+    const Json list = prov.is_object() ? prov.value("extras", Json()) : Json();
+    if (list.is_array())
+        for (const Json& e : list)
+            if (e.is_string()) out.insert(e.get<std::string>());
+    return out;
+}
+
+// Every picture an image document names, at any depth, but those of the model's own layers and masks: the bake rewrites or
+// takes off those.
+void user_sources(const Json& value, const std::string& stem, bool top, std::set<std::string>& out) {
+    if (value.is_array()) {
+        for (const Json& v : value) user_sources(v, stem, top, out);
+        return;
+    }
+    if (!value.is_object() || (top && is_reserved_name(text_of(value, "name"))) || is_model_mask(value, stem)) return;
+    for (const auto& [key, v] : value.items()) {
+        if (key == "source" && v.is_string())
+            out.insert(v.get<std::string>());
+        else if (v.is_structured())
+            user_sources(v, stem, false, out);
+    }
+}
+
+// An image document the bake is about to change can be read, is well formed and finds the user's own pictures.
+Result<void> check_document_readable(const std::string& projectDir, const std::string& rel, const std::string& stem) {
+    auto json = read_document_json(projectDir, rel);
+    if (!json.ok()) return json.error();
+    if (!json->contains("layers") || !(*json)["layers"].is_array())
+        return make_error(rel + ": the document is not an image document with a `layers` list. Nothing was written.",
+                          "Fix it, or delete the file: what was painted in it is lost with it.");
+    if (auto parsed = parse_image_document(*json, rel, ""); !parsed.ok())
+        return make_error(rel + ": " + parsed.error().message + " Nothing was written.", parsed.error().hint);
+    std::set<std::string> sources;
+    user_sources((*json)["layers"], stem, true, sources);
+    for (const std::string& source : sources)
+        if (!starts_with(source, stem + ".") && !has_file(projectDir, source))
+            return make_error(rel + ": a layer of yours names '" + source +
+                                  "', which is not in the project. Nothing was written.",
+                              "Put the file back, or take it out of the document.");
+    return {};
+}
+
 // Brings a channel's document up to the texturing section: its "model: wear" layer (made with the document when a wear entry
 // drives the channel and there is none, taken off when none does) and the layer masks. The base colour's document only gets
 // the masks here.
@@ -273,6 +333,131 @@ std::vector<std::string> layer_files(const ModelDoc& doc, const std::string& out
         if (std::find(t.maps.write.begin(), t.maps.write.end(), map) != t.maps.write.end())
             out.push_back(stem + "." + map + ".png");
     return out;
+}
+
+bool is_own_file(const std::string& modelRel, const std::set<std::string>& recorded, const std::string& file) {
+    const Json entry = assets::entry(file);
+    const Json prov = entry.is_object() ? entry.value("provenance", Json()) : Json();
+    if (!prov.is_object()) return recorded.contains(file);
+    return text_of(prov, "provider") == "factoria model.bake" &&
+           (text_of(prov, "source") == modelRel || recorded.contains(file));
+}
+
+void require_own_files(const std::string& projectDir, const std::string& modelRel, const std::string& output,
+                       const std::vector<std::string>& files) {
+    const std::set<std::string> recorded = recorded_extras(output);
+    for (const std::string& file : files)
+        if (anything_there(projectDir, file) && !is_own_file(modelRel, recorded, file))
+            assets_detail::fail("invalid_argument",
+                                "'" + file + "' already exists and assets.json does not say a bake of '" + modelRel +
+                                    "' made it, so this bake would replace it (and a later one delete it). Nothing was "
+                                    "written.",
+                                "Move or rename that file, or run model.bake with overwrite: true to replace it.");
+}
+
+Result<std::vector<std::string>> check_outputs(const std::string& projectDir, const ModelDoc& doc,
+                                               const std::string& modelRel, const std::string& output,
+                                               const std::vector<std::string>& extras, bool overwrite,
+                                               bool keepLayers) {
+    std::vector<std::string> files = extras;
+    const std::string stem = output_stem(output);
+    if (doc.texturing) {
+        const ModelTexturing& t = *doc.texturing;
+        const std::string docPath = document_path(doc, output);
+        if (!starts_with(docPath, "assets/") || !ends_with(docPath, kImageDocSuffix))
+            return make_error("texturing.document '" + docPath + "' must be under assets/ and end in " +
+                                  kImageDocSuffix + ".",
+                              "Example: \"assets/models/door.texture.image.json\".");
+        const std::vector<std::string> layers = layer_files(doc, output);
+        files.insert(files.end(), layers.begin(), layers.end());
+        if (anything_there(projectDir, docPath)) {
+            if (auto ok = check_document_readable(projectDir, docPath, stem); !ok.ok()) return ok.error();
+        } else if (!overwrite) {
+            // the picture a new document bakes to
+            const std::string png = image_document_output(ImageDocument{}, docPath);
+            const Json recipe = assets_detail::recipe_of(assets::entry(png));
+            const Json args = recipe.is_object() ? recipe.value("args", Json()) : Json();
+            if (anything_there(projectDir, png) &&
+                (text_of(recipe, "command") != "image.bake" || text_of(args, "path") != docPath))
+                assets_detail::fail("invalid_argument",
+                                    "The texture's document '" + docPath + "' would bake to '" + png +
+                                        "', which already exists and was not made by it. Nothing was written.",
+                                    "Move or rename that file, or run model.bake with overwrite: true to replace it.");
+        }
+        const std::vector<std::string> derived = model_paint_detail::derived_files(output);
+        for (const PaintChannel c : kPaintChannels) {
+            if (c == PaintChannel::Base) continue;
+            const std::string rel = model_paint_detail::channel_document(doc, output, c);
+            const bool painted = model_paint_detail::is_paint_document(projectDir, rel, c);
+            const bool wanted = drives(t, c) && (!keepLayers || has_file(projectDir, wear_file(stem, c)));
+            if (painted) {
+                if (auto ok = check_document_readable(projectDir, rel, stem); !ok.ok()) return ok.error();
+            } else if (wanted) {
+                const std::string name = paint_channel_name(c);
+                (void)model_paint_detail::new_channel_document(
+                    projectDir, rel, c, output, 1, "texturing.wear paints " + name + ", so the bake would write",
+                    ", or take `" + name + "` out of the wear entries");
+            }
+            if (!painted && !wanted) continue;
+            // the map the bake derives from this channel
+            const std::size_t at = c == PaintChannel::Height ? 1u : c == PaintChannel::Emission ? 2u : 0u;
+            if (std::find(files.begin(), files.end(), derived[at]) == files.end()) files.push_back(derived[at]);
+        }
+    }
+    if (!overwrite) require_own_files(projectDir, modelRel, output, files);
+    std::vector<std::string> fresh;
+    for (const std::string& file : files)
+        if (!anything_there(projectDir, file)) fresh.push_back(file);
+    return fresh;
+}
+
+std::set<std::string> release_files(const std::string& projectDir, const std::vector<std::string>& documents,
+                                    const std::string& stem, const std::set<std::string>& gone,
+                                    std::vector<std::string>& warnings) {
+    std::set<std::string> used;
+    const auto goes = [&gone](const Json& object) { return gone.contains(text_of(object, "source")); };
+    for (const std::string& rel : documents) {
+        if (!has_file(projectDir, rel)) continue;
+        auto read = read_document_json(projectDir, rel);
+        if (!read.ok() || !read->contains("layers") || !(*read)["layers"].is_array()) {
+            warnings.push_back("'" + rel +
+                               "' could not be read, so it may still name pictures of the model that this "
+                               "bake removed.");
+            continue;
+        }
+        Json json = *read;
+        Json kept = Json::array();
+        for (Json layer : (*read)["layers"]) {
+            if (layer.is_object() && is_reserved_name(text_of(layer, "name")) && goes(layer)) continue;
+            if (const auto masks = layer.is_object() ? layer.find("masks") : layer.end();
+                masks != layer.end() && masks->is_array()) {
+                Json left = Json::array();
+                for (const Json& m : *masks)
+                    if (!is_model_mask(m, stem) || !goes(m)) left.push_back(m);
+                if (left.size() != masks->size()) {
+                    if (left.empty())
+                        layer.erase("masks");
+                    else
+                        layer["masks"] = left;
+                }
+            }
+            kept.push_back(std::move(layer));
+        }
+        json["layers"] = kept;
+        // whatever is left and names one of the files keeps it in the project
+        std::vector<const Json*> stack = {&json["layers"]};
+        while (!stack.empty()) {
+            const Json& value = *stack.back();
+            stack.pop_back();
+            if (value.is_object() && goes(value)) used.insert(text_of(value, "source"));
+            if (value.is_structured())
+                for (const Json& v : value) stack.push_back(&v);
+        }
+        if (json != *read)
+            if (auto saved = save_document(projectDir, rel, json); !saved.ok())
+                warnings.push_back("The model's layers could not be taken off a document: " + saved.error().message);
+    }
+    return used;
 }
 
 void atlas_size(const ModelDoc& doc, const ModelBuild& build, int& size, int& bleed) {
@@ -425,10 +610,6 @@ Result<TextureBake> bake_model_texture(const std::string& projectDir, const Mode
     // ---- the image document
     const std::string docPath = document_path(doc, output);
     out.document = docPath;
-    if (!starts_with(docPath, "assets/") || !ends_with(docPath, kImageDocSuffix))
-        return make_error("texturing.document '" + docPath + "' must be under assets/ and end in " + kImageDocSuffix +
-                              ".",
-                          "Example: \"assets/models/door.texture.image.json\".");
 
     std::vector<Reserved> reserved;
     reserved.push_back({kLayerBase, file_of("base"), "normal", true, 1.0f});
@@ -441,7 +622,6 @@ Result<TextureBake> bake_model_texture(const std::string& projectDir, const Mode
     std::optional<std::string> existing = tooling_detail::read_file(docFile);
     Json json;
     bool changed = false;
-    const std::string paintFile = stem + ".paint.png";
     if (!existing) {
         out.documentCreated = true;
         json = Json::object({{"format", kImageDocFormat}, {"width", L.size}, {"height", L.size}});
@@ -451,10 +631,23 @@ Result<TextureBake> bake_model_texture(const std::string& projectDir, const Mode
             "Paint on layers of your own above them; a bake never touches those.";
         Json layers = Json::array();
         for (const Reserved& r : reserved) layers.push_back(layer_json(r));
-        // a blank layer to paint on
+        // a blank layer to paint on. A picture of that name that is not blank is somebody's: it stays as it is
         Image blank;
         blank.width = blank.height = L.size;
         blank.rgba.assign(std::size_t(L.size) * std::size_t(L.size) * 4, 0);
+        const std::vector<std::uint8_t> empty = encode_png(blank);
+        const auto taken = [&](const std::string& rel) {
+            if (!anything_there(projectDir, rel)) return false;
+            const auto bytes = tooling_detail::read_file(project_file(projectDir, rel));
+            return !bytes || *bytes != std::string_view(reinterpret_cast<const char*>(empty.data()), empty.size());
+        };
+        std::string paintFile = stem + ".paint.png";
+        for (int n = 2; taken(paintFile) && n < 1000; ++n) paintFile = stem + ".paint_" + std::to_string(n) + ".png";
+        if (paintFile != stem + ".paint.png")
+            out.warnings.push_back(std::format(
+                "'{}.paint.png' already exists and was left as it is: the new paint layer uses '{}'. To have that "
+                "picture as the layer again, set the layer's `source` to it in '{}'.",
+                stem, paintFile, docPath));
         write_png_if_changed(projectDir, paintFile, blank);
         layers.push_back(Json::object({{"kind", "pixels"}, {"name", "paint"}, {"source", paintFile}}));
         json["layers"] = layers;

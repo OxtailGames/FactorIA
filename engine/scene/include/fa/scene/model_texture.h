@@ -126,7 +126,8 @@ struct ModelMaskSpec {
     std::optional<std::pair<float, float>> range;  // position: metres where it is 0 and 1 (default: the model's bounds)
     Vec3 direction{0, 1, 0};                       // up: the surfaces that face this way
     int count = 24;                                // drips: how many
-    std::optional<float> length;                   // drips: metres of the longest (default 35% of the model's height)
+    std::optional<float>
+        length;  // drips: metres of the longest (default: 35% of the height, at least 5% of the diagonal)
 };
 // A generator: a mask that paints its own colour and, when they are set, roughness, metal and height.
 struct ModelWearSpec : ModelMaskSpec {

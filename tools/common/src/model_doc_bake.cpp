@@ -56,6 +56,36 @@ Result<ModelDoc> load_doc(const std::string& rel, const ModelKnobValues* knobs, 
     return load_model_doc(rel, nullptr, knobs);  // the error of a file that cannot be read
 }
 
+// The pictures and files a bake makes that were not there before it. When the bake stops half way they are on disk with no
+// record, and the next one would take them for somebody else's: they get one that says whose they are.
+struct UnfinishedBake {
+    std::string projectDir, model;
+    std::vector<std::string> fresh;  // emptied once the bake has recorded its files
+    // (declared after the bake's ProjectRootGuard: the root is this project's while this runs)
+    ~UnfinishedBake() {
+        for (const std::string& file : fresh) {
+            try {
+                auto path = resolve_project_path(projectDir, file);
+                std::error_code ec;
+                if (!path.ok() || !stdfs::is_regular_file(*path, ec)) continue;
+                const char* kind = ends_with(file, ".png") ? "image" : ends_with(file, ".glb") ? "model3d" : "prefab";
+                (void)assets::update_entry(file, [&](Json& e) {
+                    e["provenance"] = Json::object({{"origin", "original"},
+                                                    {"ai", false},
+                                                    {"kind", kind},
+                                                    {"provider", "factoria model.bake"},
+                                                    {"license", "CC0-1.0"},
+                                                    {"author", "factoria"},
+                                                    {"source", model},
+                                                    {"notes", "Written by a model bake that did not finish."},
+                                                    {"date", assets::today()}});
+                });
+            } catch (const std::exception&) {  // the bake's own error is the one to report
+            }
+        }
+    }
+};
+
 bool load_for_bake(const std::string& projectDir, const std::string& rel, ModelDoc& doc, ModelBakeStatus& status,
                    const ModelKnobValues* knobs = nullptr, Json* content = nullptr) {
     ProjectRootGuard root(projectDir);
@@ -327,6 +357,19 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
     Result<ModelBuild> build = options.build ? Result<ModelBuild>(*options.build)
                                              : model_eval_cache::evaluate(projectDir, rel, content, knobs, doc);
     if (!build.ok()) return make_error(rel + ": " + build.error().message, build.error().hint);
+    // before anything is written: what the bake would write over is the model's, and its image documents can be read
+    UnfinishedBake unfinished{projectDir, rel, {}};
+    try {
+        const std::vector<std::string> expected = model_expected_extras(doc, result.output);
+        if (doc.texturing || !expected.empty()) assets_detail::require_usable_manifest(projectDir);
+        auto fresh = model_texture_detail::check_outputs(projectDir, doc, rel, result.output, expected,
+                                                         options.overwrite, options.keepTextureLayers);
+        if (!fresh.ok()) return make_error(rel + ": " + fresh.error().message, fresh.error().hint);
+        unfinished.fresh = std::move(*fresh);
+    } catch (const CommandError& e) {
+        return make_error(rel + ": " + e.what(), e.hint);
+    }
+
     // texturing: the layer pictures, the image document they are composed in, and the material every submesh (and LOD) shares
     std::optional<model_texture_detail::TextureBake> texture;
     model_paint_detail::PaintedMaps painted;  // the maps of what was painted on the model
@@ -413,6 +456,17 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
         return make_error(rel + ": cannot write '" + result.output + "': " + bytes.error().message, bytes.error().hint);
     result.sha256 = sha256_hex(bytes->data(), bytes->size());
     result.bytes = bytes->size();
+    // (a lodChain's levels are only known now)
+    if (!options.overwrite) {
+        std::vector<std::string> files;
+        for (const auto& g : ready->glbs) files.push_back(g.first);
+        if (!ready->prefabPath.empty()) files.push_back(ready->prefabPath);
+        try {
+            model_texture_detail::require_own_files(projectDir, rel, result.output, files);
+        } catch (const CommandError& e) {
+            return make_error(rel + ": " + e.what(), e.hint);
+        }
+    }
     if (options.beforeWrite) {
         std::vector<std::string> files = {result.output};
         for (const auto& g : ready->glbs) files.push_back(g.first);
@@ -486,8 +540,38 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
         if (texture)
             for (const std::string& f : texture->files) result.extras.push_back(f);  // written by the texture bake
         for (const std::string& f : painted.files) result.extras.push_back(f);
+        // the files to remove: not one that somebody else's record claims, nor one an image document still names
+        std::set<std::string> gone;
+        const std::set<std::string> recorded(oldExtras.begin(), oldExtras.end());
         for (const std::string& old : oldExtras) {
             if (now.count(old)) continue;
+            if (model_texture_detail::is_own_file(rel, recorded, old))
+                gone.insert(old);
+            else
+                result.warnings.push_back("'" + old + "' was kept: assets.json says something else made it since.");
+        }
+        if (const Json last = previousProv.is_object() ? previousProv.value("texture", Json()) : Json();
+            last.is_object() && !gone.empty()) {
+            const std::string stem = model_texture_detail::output_stem(result.output);
+            std::vector<std::string> documents = {last.value("document", std::string()),
+                                                  stem + ".texture" + kImageDocSuffix};
+            if (texture) documents.push_back(texture->document);
+            for (const PaintChannel c : kPaintChannels) {
+                if (c == PaintChannel::Base) continue;
+                const std::string channelDoc = model_paint_detail::channel_document(doc, result.output, c);
+                if (model_paint_detail::is_paint_document(projectDir, channelDoc, c)) documents.push_back(channelDoc);
+            }
+            std::sort(documents.begin(), documents.end());
+            documents.erase(std::unique(documents.begin(), documents.end()), documents.end());
+            for (const std::string& used :
+                 model_texture_detail::release_files(projectDir, documents, stem, gone, result.warnings)) {
+                gone.erase(used);
+                result.warnings.push_back("'" + used +
+                                          "' was kept: an image document of the model still uses it in something of "
+                                          "yours.");
+            }
+        }
+        for (const std::string& old : gone) {
             auto path = assets_detail::project_write_path(projectDir, old);
             if (path.ok() && starts_with(old, "assets/")) {
                 std::error_code rec;
@@ -592,6 +676,7 @@ Result<ModelBakeResult> bake_model_document(const std::string& projectDir, const
     } catch (const CommandError& e) {
         return make_error(e.what(), e.hint);
     }
+    unfinished.fresh.clear();
     result.build = std::move(*build);
     return result;
 }
