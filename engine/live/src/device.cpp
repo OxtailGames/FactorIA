@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "asset_check.h"
+#include "play_bot.h"
 #include "prefab_reapply.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/capability.h"
@@ -155,6 +156,9 @@ struct DeviceLink::Impl {
     };
     std::deque<Call> calls;
     std::deque<Reply> replies;
+    std::unique_ptr<DeviceBot> bot;  // a play.auto under way, one at a time
+    std::uint64_t botCall = 0;
+    bool botAbandoned = false;  // nobody waits for it: it stops at the next pump, which has the engine
     bool background = false;  // the app is not on screen: no frames run, so no command does
 
     ~Impl() {
@@ -255,6 +259,7 @@ struct DeviceLink::Impl {
         assetsSaid = false;
         calls.clear();
         replies.clear();
+        botAbandoned = true;
         state = State::Idle;
         retryAt = Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(retry));
         retry = std::min(retry * 2, kLongestRetry);
@@ -414,7 +419,7 @@ struct DeviceLink::Impl {
         if (name == "game.screenshot" && (args->contains("path") || args->contains("keep")))
             return refuse("not_allowed", "A device writes no picture of its own.",
                           "Leave `path` and `keep` out: the computer writes the file.");
-        if (calls.size() + replies.size() >= kMaxCalls)
+        if (calls.size() + replies.size() + (bot && !botAbandoned ? 1 : 0) >= kMaxCalls)
             return refuse("busy", "The device still has " + std::to_string(kMaxCalls) + " commands to answer.",
                           "Wait for their results before asking for more.");
         calls.push_back({id, name, *args});
@@ -423,6 +428,7 @@ struct DeviceLink::Impl {
     void cancel(std::uint64_t id) {
         std::erase_if(calls, [id](const Call& c) { return c.id == id; });
         std::erase_if(replies, [id](const Reply& r) { return r.id == id; });
+        if (bot && botCall == id) botAbandoned = true;
     }
 
     // What a command made, or the error that too much of it is.
@@ -447,6 +453,10 @@ struct DeviceLink::Impl {
             calls.pop_front();
             // Tells the computer the game runs frames, so that a long command is not taken for a stopped app.
             if (!send(Json::object({{"type", "commandStarted"}, {"id", call.id}}))) return;
+            if (call.name == "play.auto") {
+                start_bot(engine, call);
+                continue;
+            }
             std::vector<std::uint8_t> png;
             CommandResult r;
             {
@@ -456,6 +466,42 @@ struct DeviceLink::Impl {
             }
             answer(call.id, r, std::move(png));
         }
+    }
+
+    void start_bot(Engine& engine, const Call& call) {
+        if (bot && !botAbandoned) {
+            replies.push_back({call.id, {}, 0, 0,
+                               failed(call.id, "busy", "A play.auto runs on this device already.",
+                                      "Wait for its result, or cancel it.")});
+            return;
+        }
+        stop_bot(engine);
+        auto started = DeviceBot::start(engine, call.args);
+        if (!started.ok()) {
+            replies.push_back({call.id, {}, 0, 0,
+                               failed(call.id, "invalid_argument", started.error().message, started.error().hint)});
+            return;
+        }
+        bot = std::move(started).value();
+        botCall = call.id;
+        botAbandoned = false;
+    }
+
+    void stop_bot(Engine& engine) {
+        if (!bot) return;
+        bot->stop(engine);
+        bot.reset();
+    }
+
+    // The bot looks at the frame that just ran and decides for the next one.
+    void pump_bot(Engine& engine) {
+        if (bot && botAbandoned) stop_bot(engine);
+        if (!bot || !bot->pump(engine)) return;
+        CommandResult r;
+        r.ok = true;
+        r.result = std::move(bot->result);
+        answer(botCall, r, std::move(bot->files));
+        bot.reset();
     }
 
     void send_replies() {
@@ -477,6 +523,7 @@ struct DeviceLink::Impl {
     void set_background(bool now) {
         if (background == now) return;
         background = now;
+        if (now) botAbandoned = true;  // no frames run: the computer has stopped waiting
         if (state == State::Linked) send(Json::object({{"type", "state"}, {"background", background}}));
     }
 
@@ -856,6 +903,7 @@ struct DeviceLink::Impl {
         const Clock::time_point now = Clock::now();
         const double step = std::min(std::chrono::duration<double>(now - pumped).count(), options.silenceStepSeconds);
         pumped = now;
+        pump_bot(engine);
         if (since(windowStart) >= kRateWindowSeconds) {
             windowStart = Clock::now();
             received = logged = 0;

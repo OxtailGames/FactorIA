@@ -281,3 +281,104 @@ TEST_CASE("live device commands: a game that runs no frames, and no server at al
     REQUIRE_FALSE(once.ok);
     CHECK(once.error["hint"].get<std::string>().find("factoria session") != std::string::npos);
 }
+
+TEST_CASE("live device commands: play.auto plays the game on the device and the computer keeps the session") {
+    testing::TempDir tmp;
+    const stdfs::path dir = make_game(tmp);
+    // The bot wins after half a game second; until then it holds "jump".
+    testing::write_all(dir / "factoria.json", R"JSON({ "format": "factoria.project/1", "name": "Live",
+      "id": "com.example.live", "mainScene": "scenes/main.scene.json", "display": { "width": 320, "height": 180 },
+      "input": { "actions": { "jump": ["Space"] } } })JSON");
+    testing::write_all(dir / "scripts" / "autoplay.js",
+                       "import { game } from 'factoria';\n"
+                       "game.autoplay((bot) => bot.time >= 0.5 ? { end: 'won', score: 7 } : ['jump']);\n");
+    Computer computer(dir);
+    Device device(dir, pairing_file());
+    link(device);
+
+    // Twice: the second run finds the same bot.
+    for (int run = 0; run < 2; ++run) {
+        CAPTURE(run);
+        const CommandResult r = ask(computer, device, "play.auto",
+                                    Json::object({{"seconds", 5}, {"seed", 3}, {"restart", run == 1}}));
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        CHECK(r.result["ended"] == "won");
+        CHECK(r.result["score"] == 7.0);
+        CHECK(r.result["bot"] == "hook");
+        CHECK(r.result["steps"].get<int>() >= 30);
+        CHECK(r.result["replay"] == "");
+        CHECK(r.result["device"] == live_host().linked().front().id);
+        CHECK_FALSE(r.result.contains("files"));
+        const stdfs::path session = fs::path_from_utf8(r.result["dir"].get<std::string>());
+        CHECK(session.parent_path() == dir / ".factoria" / "sessions");
+        const Json kept = Json::parse(testing::read_all(session / "session.json"));
+        CHECK(kept["name"] == r.result["session"]);
+        CHECK(kept["ended"] == "won");
+        CHECK(testing::read_all(session / "input.json").find("jump") != std::string::npos);
+        if (!r.result["endScreenshot"].get<std::string>().empty())
+            CHECK(testing::read_all(session / "end.png").substr(1, 3) == "PNG");
+        else
+            MESSAGE("no picture: " << r.result["notes"].dump());
+        // The bot gave the input back, and the computer's own game did not run.
+        CHECK_FALSE(device.engine.input().action_down("jump"));
+        const CommandResult report =
+            computer.call("play.report", Json::object({{"session", r.result["session"]}}));
+        CHECK_MESSAGE(report.ok, report.error.dump());
+    }
+    CHECK(computer.engine.frame_index() == 0);
+
+    SUBCASE("cancel stops the bot and writes nothing") {
+        testing::write_all(dir / "scripts" / "autoplay.js",
+                           "import { game } from 'factoria';\ngame.autoplay(() => ['jump']);\n");
+        std::atomic<bool> cancelled{false};
+        std::future<CommandResult> answer = std::async(std::launch::async, [&] {
+            const CommandCancelScope scope(&cancelled);
+            return computer.call("play.auto", Json::object({{"seconds", 60}, {"restart", true}, {"device", "any"}}));
+        });
+        REQUIRE(wait_for([&] { return device.engine.input().action_down("jump"); }, [&] { device.tick(); }));
+        // One run at a time.
+        const CommandResult second = ask(computer, device, "play.auto", Json::object({{"seconds", 1}}));
+        REQUIRE_FALSE(second.ok);
+        CHECK(second.error["code"] == "busy");
+        const auto sessions = [&] {
+            return std::distance(stdfs::directory_iterator(dir / ".factoria" / "sessions"), {});
+        };
+        const auto before = sessions();
+        cancelled = true;
+        const CommandResult r = answer.get();
+        REQUIRE_FALSE(r.ok);
+        CHECK(r.error["code"] == "cancelled");
+        REQUIRE(wait_for([&] { return !device.engine.input().action_down("jump"); }, [&] { device.tick(); }));
+        CHECK(sessions() == before);
+    }
+
+    SUBCASE("a lost link stops the bot on the device") {
+        testing::write_all(dir / "scripts" / "autoplay.js",
+                           "import { game } from 'factoria';\ngame.autoplay(() => ['jump']);\n");
+        std::future<CommandResult> answer = std::async(std::launch::async, [&] {
+            return computer.call("play.auto", Json::object({{"seconds", 60}, {"restart", true}, {"device", "any"}}));
+        });
+        REQUIRE(wait_for([&] { return device.engine.input().action_down("jump"); }, [&] { device.tick(); }));
+        live_host().stop();
+        const CommandResult r = answer.get();
+        REQUIRE_FALSE(r.ok);
+        REQUIRE(wait_for([&] { return !device.engine.input().action_down("jump"); }, [&] { device.tick(); }));
+    }
+
+    SUBCASE("what a device cannot do is refused on the computer") {
+        const auto refused = [&](Json args, const char* code, const char* pointer) {
+            args["device"] = "any";
+            const CommandResult r = computer.call("play.auto", args);
+            REQUIRE_FALSE(r.ok);
+            CHECK(r.error["code"] == code);
+            CHECK(r.error.dump().find(pointer) != std::string::npos);
+        };
+        refused(Json::object({{"speed", 4}}), "invalid_argument", "/speed");
+        refused(Json::object({{"scene", "../x.scene.json"}}), "invalid_argument", "/scene");
+        refused(Json::object({{"restart", "yes"}}), "invalid_arguments", "restart");  // the schema's check
+        refused(Json::object({{"seconds", 0}}), "invalid_arguments", "seconds");
+        const CommandResult here = computer.call("play.auto", Json::object({{"restart", true}}));
+        REQUIRE_FALSE(here.ok);
+        CHECK(here.error["message"].get<std::string>().find("/restart") != std::string::npos);
+    }
+}

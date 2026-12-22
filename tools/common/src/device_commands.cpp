@@ -3,11 +3,14 @@
 // is sent) and result; its handler here is not reached.
 #include <algorithm>
 #include <chrono>
+#include <ctime>
+#include <filesystem>
 
 #include "fa/core/fs.h"
 #include "fa/core/screenshot_files.h"
 #include "fa/core/strings.h"
 #include "fa/live/protocol.h"
+#include "fa/runtime/play_session.h"
 #include "fa/tooling/live_host.h"
 #include "live_internal.h"
 
@@ -105,14 +108,124 @@ struct Picture {
     }
 };
 
-double answer_seconds(const Json& args) {
+// What the computer does with play.auto: checks as the local command's, and the session the device sent back.
+struct Bot {
+    std::string projectDir;
+
+    // The arguments as the device takes them.
+    static Json sent(const Json& args, const std::string& projectDir) {
+        const PlayAutoCall call = play_auto_arguments(args, projectDir);
+        const PlayAutoOptions& opt = call.options;
+        if (opt.speed != 1)
+            throw CommandError("invalid_argument", "/speed: the game on a device plays at its own speed.",
+                               "Leave speed out (or 1) with `device`.");
+        bool restart = false;
+        if (const auto it = args.find("restart"); it != args.end()) {
+            if (!it->is_boolean())
+                throw CommandError("invalid_argument", "/restart: must be true or false.", "Leave it out for false.");
+            restart = it->get<bool>();
+        }
+        std::string scene = call.scene;
+        std::replace(scene.begin(), scene.end(), '\\', '/');
+        if (fs::is_absolute(scene) || scene.find("..") != std::string::npos)
+            throw CommandError("invalid_argument", "/scene: with `device` it is a path inside the project.",
+                               "Like scenes/main.scene.json.");
+        Json out = Json::object({{"seconds", opt.seconds},
+                                 {"stuckSeconds", opt.stuckSeconds},
+                                 {"seed", opt.seed},
+                                 {"bot", call.bot},
+                                 {"screenshots", opt.screenshots},
+                                 {"closeUps", opt.closeUps},
+                                 {"restart", restart}});
+        if (!scene.empty()) out["scene"] = scene;
+        return out;
+    }
+
+    static bool picture_name(const std::string& name) {
+        if (name.size() < 5 || name.size() > 64 || !name.ends_with(".png") || name.front() == '-') return false;
+        return std::all_of(name.begin(), name.end() - 4, [](char c) {
+            return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
+        });
+    }
+
+    // Writes the session under .factoria/sessions and makes the result name it. The device is not trusted: every file
+    // name is checked, and the sizes must add up to what arrived.
+    static void write(Json& result, const std::vector<std::uint8_t>& blob) {
+        const auto broken = [] {
+            return CommandError("failed", "The device answered with a session that is not one.", "Run it again.");
+        };
+        if (!result.is_object()) throw broken();
+        const auto list = result.find("files");
+        constexpr std::size_t kMostFiles = 2 + kPlayAutoMaxPictures + 1 + kPlayAutoMaxCloseUps;
+        if (list == result.end() || !list->is_array() || list->size() > kMostFiles) throw broken();
+        std::vector<std::pair<std::string, std::pair<std::size_t, std::size_t>>> files;  // name, offset, size
+        std::size_t at = 0;
+        Json session;
+        for (const Json& f : *list) {
+            if (!f.is_object()) throw broken();
+            const std::string name = live::string_field(f, "name");
+            const auto size = f.find("bytes");
+            if (size == f.end() || !size->is_number_unsigned() || size->get<std::uint64_t>() > blob.size() - at)
+                throw broken();
+            const std::uint64_t bytes = size->get<std::uint64_t>();
+            if (name == "session.json")
+                session = Json::parse(blob.begin() + std::ptrdiff_t(at), blob.begin() + std::ptrdiff_t(at + bytes),
+                                      nullptr, false);
+            else if (name != "input.json" && !picture_name(name))
+                throw broken();
+            files.push_back({name, {at, std::size_t(bytes)}});
+            at += std::size_t(bytes);
+        }
+        if (at != blob.size() || !session.is_object()) throw broken();
+
+        const std::string base = play_session_name(std::time(nullptr)) + "-auto";
+        std::string name = base;
+        for (int n = 2; n < 1000; ++n) {
+            std::error_code ec;
+            if (!std::filesystem::exists(fs::os_path(fs::resolve(std::string(kPlaySessionsDir) + "/" + name)), ec))
+                break;
+            name = base + "-" + std::to_string(n);
+        }
+        const std::string relDir = std::string(kPlaySessionsDir) + "/" + name;
+        session["name"] = name;
+        bool endPicture = false;
+        for (const auto& [file, span] : files) {
+            const std::string text = file == "session.json" ? dump_json(session) : std::string();
+            const Result<void> saved =
+                file == "session.json"
+                    ? fs::write_text(relDir + "/" + file, text)
+                    : fs::write_bytes(relDir + "/" + file, blob.data() + span.first, span.second);
+            if (!saved.ok())
+                throw CommandError("failed", "The session could not be written: " + saved.error().message,
+                                   saved.error().hint);
+            endPicture = endPicture || file == "end.png";
+        }
+        prune_auto_play_sessions(std::size_t(kPlayAutoKeepSessions), name);
+
+        const std::string abs = fs::path_to_utf8(fs::resolve(relDir));
+        result.erase("files");
+        result["session"] = name;
+        result["dir"] = abs;
+        result["endScreenshot"] = endPicture ? abs + "/end.png" : std::string();
+        if (endPicture) result["$image"] = Json::object({{"path", abs + "/end.png"}, {"mimeType", "image/png"}});
+        result["next"] =
+            "play.report {\"session\":\"" + name + "\"} has the numbers, the logs and every picture.";
+    }
+};
+
+double answer_seconds(const std::string& command, const Json& args) {
+    if (command == "play.auto") {
+        // It plays in real time, and a slow device takes longer than its game seconds.
+        const auto it = args.find("seconds");
+        return kAnswerSeconds * 2 + 4.0 * (it != args.end() && it->is_number() ? it->get<double>() : 60.0);
+    }
     double frames = 0;
     if (const auto it = args.find("frames"); it != args.end() && it->is_number())
         frames = std::clamp(it->get<double>(), 0.0, 100000.0);
     return kAnswerSeconds + frames * kSecondsPerFrame;
 }
 
-Json run_on_device(const std::string& command, Json args) {
+Json run_on_device(const std::string& command, const std::string& projectDir, Json args) {
     const Json asked = args.at("device");
     args.erase("device");
     require_living_process(command);
@@ -125,7 +238,8 @@ Json run_on_device(const std::string& command, Json args) {
     const LinkedDevice device = device_named(asked, host.linked());
     std::optional<Picture> picture;
     if (command == "game.screenshot") picture.emplace(args);
-    const double limit = answer_seconds(args);
+    if (command == "play.auto") args = Bot::sent(args, projectDir);
+    const double limit = answer_seconds(command, args);
     const std::shared_ptr<DeviceCall> call = host.call(device.id, command, std::move(args));
 
     const Clock::time_point begun = Clock::now();
@@ -148,7 +262,8 @@ Json run_on_device(const std::string& command, Json args) {
         if (command_cancelled()) {
             call->cancelled = true;
             throw CommandError("cancelled", command + " on " + device.name + " was cancelled.",
-                               "What the device had already started has happened.");
+                               command == "play.auto" ? "The device stops its bot; no session is written."
+                                                      : "What the device had already started has happened.");
         }
         if (!started && waited * 1000.0 > serving->commandStartMs) {
             call->cancelled = true;
@@ -168,13 +283,14 @@ Json run_on_device(const std::string& command, Json args) {
                            live::string_field(error, "hint"),
                            error.is_object() && error.contains("data") ? error["data"] : Json());
     if (picture) picture->write(result, file);
+    if (command == "play.auto") Bot::write(result, file);
     if (result.is_object()) result["device"] = device.id;
     return result;
 }
 
 }  // namespace
 
-void register_device_commands(CommandRegistry& registry) {
+void register_device_commands(CommandRegistry& registry, const std::string& projectDir) {
     for (const std::string_view listed : live::device_commands()) {
         const std::string name(listed);
         const CommandInfo* found = registry.info(name);
@@ -184,11 +300,27 @@ void register_device_commands(CommandRegistry& registry) {
         if (info.inputSchema.contains("properties") && info.inputSchema["properties"].contains("device")) continue;
         info.inputSchema["properties"]["device"] = Json::object(
             {{"description", "Run it on a game linked to project.live: a devices.list id or ref, or \"any\"."}});
+        if (name == "play.auto")
+            info.inputSchema["properties"]["restart"] = Json::object(
+                {{"type", "boolean"},
+                 {"default", false},
+                 {"description",
+                  "With `device` only: load the scene again and seed the world with `seed` before the bot starts; "
+                  "without it the run starts from what the game shows now."}});
         info.details += std::string(info.details.empty() ? "" : "\n\n") +
                         "With `device` it runs in the game on a linked device and not here: same arguments, same result "
                         "plus `device`, same errors (docs/LIVE_EDITS.md, \"Commands on a device\").";
-        registry.add(info, [name, local](const Json& args) {
-            return args.is_object() && args.contains("device") ? run_on_device(name, args) : local(args);
+        if (name == "play.auto")
+            info.details +=
+                " The bot plays the game open there, in real time (`speed` is 1): from what it shows, or from the start "
+                "of its scene with `restart`, until it ends, `seconds` of game time pass or the call is cancelled. The "
+                "session is written on this computer; its run is not repeatable and has no replay command.";
+        registry.add(info, [name, local, projectDir](const Json& args) {
+            if (args.is_object() && args.contains("device")) return run_on_device(name, projectDir, args);
+            if (name == "play.auto" && args.is_object() && args.contains("restart"))
+                throw CommandError("invalid_argument", "/restart: a run without `device` always starts afresh.",
+                                   "Leave restart out, or name a device.");
+            return local(args);
         });
     }
 }

@@ -14,6 +14,7 @@
 #include "fa/tooling/load_order.h"
 #include "fa/tooling/self_update.h"
 #include "headless_run.h"
+#include "live_internal.h"
 #include "util.h"
 
 namespace fa {
@@ -53,9 +54,12 @@ double number_arg(const Json& a, const char* key, double def, double lo, double 
     return it->get<double>();
 }
 
-Json run_play_auto(const Json& a, const std::string& projectDir) {
+}  // namespace
+
+PlayAutoCall play_auto_arguments(const Json& a, const std::string& projectDir) {
     tooling_detail::require_project_dir(projectDir, "play.auto");
-    PlayAutoOptions opt;
+    PlayAutoCall call;
+    PlayAutoOptions& opt = call.options;
     opt.seconds = number_arg(a, "seconds", 60.0, 0.1, kPlayAutoMaxSeconds,
                              "A minute of play is 60; the longest run is an hour of game time.");
     // Not given: 10 game seconds, or half of a shorter run (a short run could never call a game stuck otherwise); never more than the run.
@@ -86,6 +90,7 @@ Json run_play_auto(const Json& a, const std::string& projectDir) {
                         opt.stuckSeconds, opt.seconds),
             "Ask for more seconds, or lower stuckSeconds below seconds.");
     const std::string botKind = tooling_detail::arg_string(a, "bot", false, "auto");
+    call.bot = botKind;
     if (botKind != "auto" && botKind != "hook" && botKind != "explorer")
         bad("/bot",
             "must be \"auto\", \"hook\" or \"explorer\", got \"" + botKind + "\". " +
@@ -114,6 +119,16 @@ Json run_play_auto(const Json& a, const std::string& projectDir) {
             "Pass a project-relative path such as scenes/level1.scene.json, or leave scene out for the project's "
             "mainScene.");
     }
+    call.scene = scene;
+    return call;
+}
+
+namespace {
+
+Json run_play_auto(const Json& a, const std::string& projectDir) {
+    const PlayAutoCall call = play_auto_arguments(a, projectDir);
+    const PlayAutoOptions& opt = call.options;
+    const std::string& scene = call.scene;
 
     // A process has one graphics device: when this one has it (the editor, a window) the pictures need a child process.
     if (opt.screenshots && gfx_device_active())

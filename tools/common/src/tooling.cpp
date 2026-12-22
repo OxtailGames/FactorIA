@@ -235,7 +235,7 @@ void register_project_commands(Engine& engine, const std::string& projectDir, bo
     // `factoria mcp` without a project calls it with an absolute folder), so it is declared writeProject, not writeAnywhere.
     declare_command_capabilities(registry, {{"project.templates", capability_sets::reads()},
                                             {"project.create", capability_sets::writes_project()}});
-    if (!projectDir.empty()) register_device_commands(registry);  // after the commands it wraps
+    if (!projectDir.empty()) register_device_commands(registry, projectDir);  // after the commands it wraps
 }
 
 }  // namespace fa
