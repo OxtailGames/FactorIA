@@ -125,7 +125,8 @@ std::vector<Heading> labels_of(const std::string& text) {
     return out;
 }
 
-// Files that can hold a citation: the sources of the engine, the tools, the scripts and the workflows.
+// Files that can hold a citation: the sources of the engine, the tools, the scripts, the workflows and the instructions
+// of the AI agents (CLAUDE.md, .claude/agents, .claude/skills).
 bool is_citing_file(const stdfs::path& p) {
     static const std::set<std::string> kinds = {".h",   ".hpp", ".cpp",  ".cc",   ".c",  ".mm",   ".m",      ".js",
                                                 ".mjs", ".ts",  ".sh",   ".ps1",  ".py", ".yml",  ".yaml",   ".cmake",
@@ -147,7 +148,8 @@ const std::vector<Source>& citing_sources() {
         const stdfs::path repo = FA_REPO_ROOT;
         static const std::set<std::string> skipDirs = {"build",  "external", "node_modules", ".git",
                                                        "corpus", ".cache",   "i18n",         "reference"};
-        for (const char* top : {"engine", "tools", "scripts", ".github", "schemas", "templates", "docs", "platforms"}) {
+        for (const char* top : {"engine", "tools", "scripts", ".github", "schemas", "templates", "docs", "platforms",
+                                ".claude/agents", ".claude/skills"}) {
             if (!stdfs::exists(repo / top)) continue;
             stdfs::recursive_directory_iterator it(repo / top), end;
             for (; it != end; ++it) {
