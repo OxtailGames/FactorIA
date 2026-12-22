@@ -2536,8 +2536,18 @@ MeshAsset* Assets::procedural_mesh(const std::string& id) {
         pm.version = e->version;
     }
     // Textures are looked up on every use: a run-time texture can be destroyed and a file can be reloaded under the part.
-    for (std::size_t i = 0; i < pm.asset->parts.size() && i < pm.partTextures.size(); ++i)
-        pm.asset->parts[i].texture = pm.partTextures[i].empty() ? nullptr : texture(pm.partTextures[i]);
+    for (std::size_t i = 0; i < pm.asset->parts.size() && i < pm.partTextures.size(); ++i) {
+        const auto look = [&](MeshMap map) {
+            const std::string& path = pm.partTextures[i][std::size_t(map)];
+            return path.empty() ? nullptr : texture(path);
+        };
+        SubMesh& part = pm.asset->parts[i];
+        part.texture = look(MeshMap::BaseColor);
+        part.mrTex = look(MeshMap::MetalRough);
+        part.normalTex = look(MeshMap::Normal);
+        part.occlusionTex = look(MeshMap::Occlusion);
+        part.emissiveTex = look(MeshMap::Emissive);
+    }
     return pm.asset.get();
 }
 
@@ -2658,10 +2668,13 @@ void Assets::upload_procedural(ProceduralMesh& pm, const MeshData& d) {
         const MeshMaterial& m = s.material;
         sm.materialName = m.name;
         sm.baseColor = m.color;
-        sm.hasPbr = m.metallic.has_value() || m.roughness.has_value();
+        const bool hasMetalRough = !m.metalRoughTexture.empty();  // then a factor that is not set is 1, as in the .glb
+        sm.hasPbr = m.metallic.has_value() || m.roughness.has_value() || hasMetalRough;
         sm.layers = m.layers;
-        sm.metallic = m.metallic.value_or(0.0f);
-        sm.roughness = m.roughness.value_or(0.6f);
+        sm.metallic = m.metallic.value_or(hasMetalRough ? 1.0f : 0.0f);
+        sm.roughness = m.roughness.value_or(hasMetalRough ? 1.0f : 0.6f);
+        sm.normalScale = m.normalScale;
+        sm.occlusionStrength = m.occlusionStrength;
         sm.emissiveFactor = Color{m.emissive.r, m.emissive.g, m.emissive.b, 1.0f};
         sm.doubleSided = m.doubleSided;
         sm.blended = m.blend;
@@ -2669,7 +2682,8 @@ void Assets::upload_procedural(ProceduralMesh& pm, const MeshData& d) {
         sm.alphaCutoff = m.alphaCutoff;
         if (sm.alphaClip && clipPartHook_) clipPartHook_();
         a.parts.push_back(sm);
-        pm.partTextures.push_back(m.texture);
+        auto& maps = pm.partTextures.emplace_back();
+        for (MeshMap map : kMeshMaps) maps[std::size_t(map)] = mesh_map_path(m, map);
     }
 }
 

@@ -655,3 +655,20 @@ TEST_CASE("unwrap: a heavy mesh (tens of thousands of triangles) unwraps in boun
     CHECK(r.report.outsideTriangles == 0);
     CHECK(r.report.flippedTriangles == 0);
 }
+
+TEST_CASE("uv: the hidden method and cuts are declared and refused until they are built") {
+    const ModelMesh box = model_box({});
+    CHECK(std::string(model_uv_method_name(ModelUvMethod::Hidden)) == "hidden");
+    const auto& names = model_uv_method_names();
+    CHECK(std::find(names.begin(), names.end(), "hidden") == names.end());
+    auto hidden = model_uv_apply(box, {"a"}, with_method(ModelUvMethod::Hidden));
+    REQUIRE_FALSE(hidden.ok());
+    CHECK(hidden.error().message.find("hidden") != std::string::npos);
+    ModelUvSettings cuts;
+    cuts.cuts.push_back(J(R"({"by":"sharp"})"));
+    CHECK_FALSE(model_uv_apply(box, {"a"}, cuts).ok());
+    ModelUvSettings keep;
+    keep.keep.push_back(J(R"({"by":"sharp"})"));
+    CHECK_FALSE(model_uv_apply(box, {"a"}, keep).ok());
+    CHECK_FALSE(apply_ok(box, ModelUvSettings{}).report.seamInSight.has_value());
+}

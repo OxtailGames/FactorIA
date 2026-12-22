@@ -47,8 +47,10 @@ Result<TextureBake> bake_model_texture(const std::string& projectDir, const Mode
                                        const std::string& output, const std::string& previousLayout);
 
 // Makes the mesh use the composed picture: every submesh gets `png` as its base colour texture (the material colour becomes white: it is
-// in the picture), and the vertex colours are dropped when the picture holds them (texturing.vertexColors "bake").
-void apply_texture(MeshData& mesh, const ModelDoc& doc, const std::string& png);
+// in the picture), and the vertex colours are dropped when the picture holds them (texturing.vertexColors "bake"). The materials' other maps
+// (normal, metal/roughness, occlusion, emissive) were made for the uvs the atlas replaces, so they are removed; returns a warning for each
+// material that loses one.
+std::vector<std::string> apply_texture(MeshData& mesh, const ModelDoc& doc, const std::string& png);
 
 Json report_json(const ModelTextureReport& report);
 

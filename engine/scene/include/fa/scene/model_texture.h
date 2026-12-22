@@ -12,6 +12,8 @@
 //     layers it owns and keeps every layer that was painted.
 #pragma once
 
+#include <array>
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -250,5 +252,26 @@ struct ModelMapField {
 };
 Result<ModelMapField> compute_model_map(const MeshData& mesh, int size, const ModelMapSettings& settings,
                                         const std::string& map);
+
+// The uv atlas texel by texel (row 0 = top): which point of the surface each texel of a picture of `size` x `size` holds. The same
+// rasterisation as the bakes, so what is painted through it lines up with the baked layers.
+struct ModelTexelMap {
+    int size = 0;
+    // size * size: the triangle of the mesh (indices[3t .. 3t + 2]) under the centre of the texel, -1 where there is none
+    std::vector<std::int32_t> triangle;
+    std::vector<float> b1, b2;       // barycentric weights of its corners 1 and 2
+    std::vector<std::uint8_t> bled;  // 1: outside every triangle, filled from a neighbour by the bleed
+    std::size_t covered = 0;         // texels inside a triangle (bled ones not counted)
+    std::size_t overlapped = 0;      // of those, claimed by two or more triangles (`triangle` holds the last one)
+    // per mesh triangle: the positions and vertex normals of its corners, which point() and normal() interpolate
+    std::vector<std::array<Vec3, 3>> positions, normals;
+
+    bool has(std::size_t i) const { return triangle[i] >= 0; }
+    // Only for a texel that has(). A bled texel repeats the point of the neighbour it was filled from.
+    Vec3 point(std::size_t i) const;
+    Vec3 normal(std::size_t i) const;  // unit, interpolated from the vertex normals
+};
+// Fails like bake_model_maps: no uvs, a size or bleed out of range, or no texel covered.
+Result<ModelTexelMap> model_texel_map(const MeshData& mesh, int size, int bleed);
 
 }  // namespace fa

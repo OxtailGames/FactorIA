@@ -171,6 +171,7 @@ void load_side(const std::string& projectDir, const char* key, Side& s) {
         s.mesh = std::move(read->data);
         // A picture inside the file has no project path: name it "embedded:<material>" so the density view can size it.
         for (const GltfEmbeddedImage& e : read->embedded) {
+            if (!e.is(MeshMap::BaseColor)) continue;  // the density is measured on the base colour picture
             auto dims = image_size(e.bytes.data(), e.bytes.size());
             if (!dims.ok() || dims->width <= 0 || dims->height <= 0) continue;
             const std::string name = "embedded:" + std::to_string(e.material);

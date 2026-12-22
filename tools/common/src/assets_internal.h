@@ -325,6 +325,15 @@ void register_audio_commands(CommandRegistry& registry,
 void register_subset_font_command(CommandRegistry& registry, const std::string& projectDir);
 void register_image_commands(CommandRegistry& registry,
                              const std::string& projectDir);  // image.bake, image.save (image_doc_commands.cpp)
+// M114: each registers nothing until its package adds its commands.
+void register_model_paint_commands(CommandRegistry& registry,
+                                   const std::string& projectDir);  // model.paint.* (assets_model_paint.cpp)
+void register_material_check_commands(
+    CommandRegistry& registry, const std::string& projectDir);  // material.check, presets (material_check_commands.cpp)
+void register_model_retopo_command(CommandRegistry& registry,
+                                   const std::string& projectDir);  // model.retopo (assets_model_retopo.cpp)
+void register_image_material_command(CommandRegistry& registry,
+                                     const std::string& projectDir);  // image.to_material (image_material_commands.cpp)
 void register_vector_commands(CommandRegistry& registry,
                               const std::string& projectDir);  // vector.* (vector_commands.cpp, docs/VECTOR.md)
 void register_vector_rig_command(CommandRegistry& registry,

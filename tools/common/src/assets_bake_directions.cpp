@@ -352,6 +352,12 @@ std::string mesh_hash(const MeshData& m) {
         const MeshMaterial& mat = sub.material;
         text(mat.name);
         text(mat.texture);
+        if (!mat.metalRoughTexture.empty() || !mat.normalTexture.empty() || !mat.occlusionTexture.empty() ||
+            !mat.emissiveTexture.empty()) {  // only then, so a mesh without them keeps its hash
+            for (MeshMap map : kMeshMaps) text(mesh_map_path(mat, map));
+            const float strengths[2] = {mat.normalScale, mat.occlusionStrength};
+            bytes(strengths, sizeof strengths);
+        }
         text(sub.part);
         const float colour[8] = {mat.color.r,    mat.color.g,    mat.color.b,    mat.color.a,
                                  mat.emissive.r, mat.emissive.g, mat.emissive.b, mat.alphaCutoff};

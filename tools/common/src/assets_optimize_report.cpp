@@ -436,7 +436,8 @@ Json scene_report(const std::string& projectDir, const std::string& scene, const
             auto dims = image_size(e.bytes.data(), e.bytes.size());
             if (dims.ok()) use.embeddedRgbaBytes += texture_memory_bytes(dims->width, dims->height, "rgba8");
         }
-        for (const MeshMaterial& mat : g->materials) add_texture(use, mat.texture);
+        for (const MeshMaterial& mat : g->materials)
+            for (MeshMap map : kMeshMaps) add_texture(use, mesh_map_path(mat, map));
     }
     const std::uint64_t targetBytes = std::uint64_t(double(use.displayW) * use.displayH * kRenderTargetBytesPerPixel);
 

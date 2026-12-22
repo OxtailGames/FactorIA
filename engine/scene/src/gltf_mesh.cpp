@@ -158,74 +158,104 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
         for (int n = 2; !usedNames.insert(name).second; ++n) name = base + "_" + std::to_string(n);
         mm.name = name;
         const cgltf_pbr_metallic_roughness& pbr = m->pbr_metallic_roughness;
+        // The pictures of the material: a file beside the model is named by its project path, one inside the model is returned as
+        // bytes (one GltfEmbeddedImage per picture, however many maps use it). True when the map got one of the two.
+        std::vector<std::pair<const cgltf_image*, std::size_t>> taken;  // picture, index into out.embedded
+        auto take = [&](const cgltf_texture_view& view, MeshMap map) {
+            const cgltf_image* image = view.texture ? view.texture->image : nullptr;
+            if (!image) return false;
+            const bool base = map == MeshMap::BaseColor;
+            const std::string what = base ? "texture" : mesh_map_key(map);
+            if (!base && view.texcoord != 0) {
+                out.warnings.push_back(std::format("{}: material '{}': its {} uses the uv set {}, and an editable mesh "
+                                                   "draws its textures with the first one, so it is left out",
+                                                   path, name, what, view.texcoord));
+                return false;
+            }
+            for (const auto& [seen, index] : taken)
+                if (seen == image) {
+                    out.embedded[index].maps.push_back(map);
+                    return true;
+                }
+            if (image->uri && std::strncmp(image->uri, "data:", 5) != 0) {
+                std::string uri = image->uri;
+                std::vector<char> decoded(uri.begin(), uri.end());
+                decoded.push_back('\0');
+                cgltf_decode_uri(decoded.data());
+                // an absolute path would leave the project when the .glb is in its root (`dir` empty)
+                const std::string joined =
+                    fs::is_absolute(decoded.data()) ? std::string() : fs::normalize(dir + decoded.data());
+                if (joined.empty()) {
+                    out.warnings.push_back(std::format("material '{}': its {} '{}' is outside the project, so {}", name,
+                                                       what, uri,
+                                                       base ? "the material keeps its colour only" : "it is left out"));
+                    return false;
+                }
+                mesh_map_path(mm, map) = joined;
+                return true;
+            }
+            if (!image->buffer_view && !image->uri) return false;
+            GltfEmbeddedImage emb;
+            emb.material = out.materials.size();
+            emb.maps = {map};
+            const std::string mime = image->mime_type ? image->mime_type : "";
+            emb.extension =
+                mime.find("jpeg") != std::string::npos || mime.find("jpg") != std::string::npos ? "jpg" : "png";
+            if (image->buffer_view) {
+                // cgltf_buffer_view_data: the decoded bytes of a compressed view, or NULL when its buffer has no data
+                // (the fallback buffer of a compressed file) - never a read through a null buffer.
+                const auto* src = static_cast<const std::uint8_t*>(cgltf_buffer_view_data(image->buffer_view));
+                if (src)
+                    emb.bytes.assign(src, src + image->buffer_view->size);
+                else
+                    out.warnings.push_back(std::format(
+                        "{}: material '{}': its {} is stored in a buffer view that has no data, so {} (a view "
+                        "compressed with EXT_meshopt_compression holds picture bytes that are not a vertex or index "
+                        "stream; store pictures in an uncompressed view)",
+                        path, name, what, base ? "the material keeps its colour only" : "it is left out"));
+            } else {
+                const char* comma = std::strchr(image->uri, ',');
+                if (comma) {
+                    const std::string b64 = comma + 1;
+                    void* decodedData = nullptr;
+                    cgltf_options o{};
+                    // base64: size = 3/4 of the text minus padding
+                    const cgltf_size padding =
+                        b64.size() >= 2 ? (b64[b64.size() - 1] == '=') + (b64[b64.size() - 2] == '=') : 0;
+                    const cgltf_size size = (b64.size() * 3) / 4 - padding;
+                    if (cgltf_load_buffer_base64(&o, size, b64.c_str(), &decodedData) == cgltf_result_success &&
+                        decodedData) {
+                        emb.bytes.assign(static_cast<std::uint8_t*>(decodedData),
+                                         static_cast<std::uint8_t*>(decodedData) + size);
+                        std::free(decodedData);
+                    }
+                }
+            }
+            if (emb.bytes.empty()) return false;
+            taken.emplace_back(image, out.embedded.size());
+            out.embedded.push_back(std::move(emb));
+            return true;
+        };
         if (m->has_pbr_metallic_roughness) {
             mm.color = Color{pbr.base_color_factor[0], pbr.base_color_factor[1], pbr.base_color_factor[2],
                              pbr.base_color_factor[3]};
             mm.metallic = pbr.metallic_factor;
             mm.roughness = pbr.roughness_factor;
-            const cgltf_image* image = pbr.base_color_texture.texture ? pbr.base_color_texture.texture->image : nullptr;
-            if (image) {
-                if (image->uri && std::strncmp(image->uri, "data:", 5) != 0) {
-                    std::string uri = image->uri;
-                    std::vector<char> decoded(uri.begin(), uri.end());
-                    decoded.push_back('\0');
-                    cgltf_decode_uri(decoded.data());
-                    const std::string joined = fs::normalize(dir + decoded.data());
-                    if (joined.empty())
-                        out.warnings.push_back(std::format("material '{}': its texture '{}' is outside the project, so "
-                                                           "the material keeps its colour only",
-                                                           name, uri));
-                    else
-                        mm.texture = joined;
-                } else if (image->buffer_view || (image->uri && std::strncmp(image->uri, "data:", 5) == 0)) {
-                    GltfEmbeddedImage emb;
-                    emb.material = out.materials.size();
-                    const std::string mime = image->mime_type ? image->mime_type : "";
-                    emb.extension =
-                        mime.find("jpeg") != std::string::npos || mime.find("jpg") != std::string::npos ? "jpg" : "png";
-                    if (image->buffer_view) {
-                        // cgltf_buffer_view_data: the decoded bytes of a compressed view, or NULL when its buffer has no data
-                        // (the fallback buffer of a compressed file) - never a read through a null buffer.
-                        const auto* src = static_cast<const std::uint8_t*>(cgltf_buffer_view_data(image->buffer_view));
-                        if (src)
-                            emb.bytes.assign(src, src + image->buffer_view->size);
-                        else
-                            out.warnings.push_back(std::format(
-                                "{}: material '{}': its texture is stored in a buffer view that has no data, so the "
-                                "material "
-                                "keeps its colour only (a view compressed with EXT_meshopt_compression holds picture "
-                                "bytes "
-                                "that are not a vertex or index stream; store pictures in an uncompressed view)",
-                                path, name));
-                    } else {
-                        const char* comma = std::strchr(image->uri, ',');
-                        if (comma) {
-                            const std::string b64 = comma + 1;
-                            void* decodedData = nullptr;
-                            cgltf_options o{};
-                            // base64: size = 3/4 of the text minus padding
-                            const cgltf_size padding =
-                                b64.size() >= 2 ? (b64[b64.size() - 1] == '=') + (b64[b64.size() - 2] == '=') : 0;
-                            const cgltf_size size = (b64.size() * 3) / 4 - padding;
-                            if (cgltf_load_buffer_base64(&o, size, b64.c_str(), &decodedData) == cgltf_result_success &&
-                                decodedData) {
-                                emb.bytes.assign(static_cast<std::uint8_t*>(decodedData),
-                                                 static_cast<std::uint8_t*>(decodedData) + size);
-                                std::free(decodedData);
-                            }
-                        }
-                    }
-                    if (!emb.bytes.empty()) out.embedded.push_back(std::move(emb));
-                }
-            }
+            take(pbr.base_color_texture, MeshMap::BaseColor);
+            take(pbr.metallic_roughness_texture, MeshMap::MetalRough);
         }
+        if (take(m->normal_texture, MeshMap::Normal) && std::isfinite(m->normal_texture.scale))
+            mm.normalScale = m->normal_texture.scale;
+        if (take(m->occlusion_texture, MeshMap::Occlusion) && std::isfinite(m->occlusion_texture.scale))
+            mm.occlusionStrength = std::clamp(m->occlusion_texture.scale, 0.0f, 1.0f);
+        take(m->emissive_texture, MeshMap::Emissive);
         mm.emissive = Color{m->emissive_factor[0], m->emissive_factor[1], m->emissive_factor[2], 1};
         mm.doubleSided = m->double_sided;
         mm.blend = m->alpha_mode == cgltf_alpha_mode_blend;
         mm.clip = m->alpha_mode == cgltf_alpha_mode_mask;
         if (mm.clip) mm.alphaCutoff = std::isfinite(m->alpha_cutoff) ? std::clamp(m->alpha_cutoff, 0.0f, 1.0f) : 0.5f;
-        // The layer extensions (M73.6): the factors are kept. An editable mesh has one texture per material (the base colour), so
-        // the textures of the layers are not carried: the factors alone are used, and the report names each texture.
+        // The layer extensions (M73.6): the factors are kept. A MeshMaterial has no maps for the layers, so their textures are not
+        // carried: the factors alone are used, and the report names each texture.
         const std::string what = std::format("{}: material '{}'", path, name);
         read_material_layers(*m, what, mm.layers, out.warnings, data);
         auto lost = [&](const cgltf_texture_view& v, const char* texture) {
@@ -579,6 +609,17 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
         if (!mt.tangents.empty()) mt.tangents.resize(n3, 0.0f);
     }
     return out;
+}
+
+bool GltfEmbeddedImage::is(MeshMap map) const { return std::find(maps.begin(), maps.end(), map) != maps.end(); }
+
+void set_gltf_image_path(GltfMesh& mesh, const GltfEmbeddedImage& image, const std::string& path) {
+    if (image.material >= mesh.materials.size()) return;
+    for (MeshMap map : image.maps) {
+        mesh_map_path(mesh.materials[image.material], map) = path;
+        for (std::size_t s = 0; s < mesh.data.submeshes.size() && s < mesh.submeshMaterial.size(); ++s)
+            if (mesh.submeshMaterial[s] == image.material) mesh_map_path(mesh.data.submeshes[s].material, map) = path;
+    }
 }
 
 }  // namespace fa

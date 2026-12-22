@@ -22,6 +22,7 @@ const char* model_uv_method_name(ModelUvMethod method) {
         case ModelUvMethod::Cylinder: return "cylinder";
         case ModelUvMethod::Sphere: return "sphere";
         case ModelUvMethod::Planar: return "planar";
+        case ModelUvMethod::Hidden: return "hidden";
     }
     return "unwrap";
 }
@@ -53,6 +54,8 @@ Json model_uv_settings_json(const ModelUvSettings& s) {
     j["padding"] = s.padding;
     j["seams"] = s.seams;
     if (s.rotate) j["rotate"] = *s.rotate;
+    if (!s.cuts.empty()) j["cuts"] = s.cuts;
+    if (!s.keep.empty()) j["keep"] = s.keep;
     if (!s.parts.empty()) {
         Json parts = Json::object();
         for (const auto& [name, p] : s.parts) {
@@ -87,6 +90,8 @@ Result<ModelUvResult> model_uv_apply(const ModelMesh& mesh, const std::vector<st
     if (settings.padding < 0 || settings.padding > kModelUvMaxPadding)
         return make_error(std::format("padding {} is outside 0 to {}", settings.padding, kModelUvMaxPadding),
                           "2 to 4 texels is usual.");
+    if (!settings.cuts.empty() || !settings.keep.empty())
+        return make_error("uv `cuts` and `keep` are not built yet", "Leave both empty.");
 
     ModelMesh source = mesh;
     if (source.triParts.empty()) source.triParts.assign(source.triangle_count(), 0);
@@ -107,6 +112,9 @@ Result<ModelUvResult> model_uv_apply(const ModelMesh& mesh, const std::vector<st
     for (std::size_t p = 0; p < partCount; ++p) {
         const std::string& name = w.names[p];
         methods[p] = settings.method_of(name);
+        if (methods[p] == ModelUvMethod::Hidden)
+            return make_error("the uv method \"hidden\" is not built yet",
+                              "Use \"unwrap\", \"box\", \"cylinder\", \"sphere\" or \"planar\".");
         const ModelUvPartSettings* ps = settings.part_settings(name);
         density[p] = ps && ps->texelsPerUnit ? *ps->texelsPerUnit : baseDensity;
         if (methods[p] == ModelUvMethod::Unwrap) {
@@ -126,7 +134,8 @@ Result<ModelUvResult> model_uv_apply(const ModelMesh& mesh, const std::vector<st
         if (tris[p].empty()) continue;
         const char axis = settings.axis_of(w.names[p]);
         switch (methods[p]) {
-            case ModelUvMethod::Unwrap: break;
+            case ModelUvMethod::Unwrap:
+            case ModelUvMethod::Hidden: break;  // refused above
             case ModelUvMethod::Box: project_box(w, tris[p]); break;
             case ModelUvMethod::Planar: project_planar(w, tris[p], axis); break;
             case ModelUvMethod::Cylinder: project_cylinder(w, tris[p], axis); break;

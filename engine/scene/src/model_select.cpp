@@ -974,4 +974,15 @@ std::vector<char> model_select_triangles(const ModelMesh& mesh, const Json& quer
     return out;
 }
 
+ModelEdgeSelection model_select_edges(const ModelMesh& mesh, const Json& query, const ModelEditContext& context) {
+    ModelEdgeSelection out;
+    const mm::Soup soup = mm::to_soup(mesh, mm::kWeldTolerance, &out.welded);
+    const mm::Edges edges = mm::build_edges(soup);
+    sel::Selector selector(soup, edges, context);
+    const std::vector<char> mask = selector.edges(query);
+    for (std::size_t e = 0; e < mask.size() && e < edges.edges.size(); ++e)
+        if (mask[e]) out.edges.push_back({edges.edges[e].lo, edges.edges[e].hi});
+    return out;
+}
+
 }  // namespace fa

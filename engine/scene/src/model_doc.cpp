@@ -2189,8 +2189,9 @@ Result<ModelDoc> parse_model_doc(const Json& input, std::string_view file, std::
                 if (!m->is_object()) {
                     r.err(at,
                           "a material must be an object like {\"color\": [r, g, b, a]}, got " + describe_json_value(*m),
-                          "Fields: color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, "
-                          "alphaCutoff, hair, leaf.");
+                          "Fields: color, texture, metalRoughTexture, normalTexture, normalScale, occlusionTexture, "
+                          "occlusionStrength, emissiveTexture, metallic, roughness, emissive, doubleSided, blend, "
+                          "alphaMode, alphaCutoff, hair, leaf.");
                     continue;
                 }
                 if (m->contains("name")) {
@@ -2213,6 +2214,13 @@ Result<ModelDoc> parse_model_doc(const Json& input, std::string_view file, std::
                         r.err(at + "/" + k,
                               std::string(k) + " must be from 0 to 1, got " + describe_json_value((*m)[k]),
                               "0 is none, 1 is full.");
+                if (texturing.rect)
+                    for (MeshMap map : kMeshMaps)
+                        if (map != MeshMap::BaseColor && !mesh_map_path(*mat, map).empty())
+                            r.err(at + "/" + mesh_map_key(map),
+                                  std::string("`textureRect` moves the uvs into a part of an atlas picture, which `") +
+                                      mesh_map_key(map) + "` was not made for",
+                                  "Remove the map, or remove `textureRect` and use a base color picture of its own.");
                 mat->name = m.key();
                 r.materialNames.push_back(m.key());
                 doc.materialTexturing.emplace_back(m.key(), texturing);
@@ -2572,6 +2580,30 @@ Json model_doc_schema() {
                      {"description",
                       "A project image used as the base colour texture, e.g. \"assets/textures/wood.png\". The model's "
                       "uvs are the primitives' own unless the document has a `uv` section (docs/MODELING.md)."}})},
+               {"metalRoughTexture",
+                Json::object(
+                    {{"type", "string"},
+                     {"description",
+                      "A project image in linear values: roughness in green, metalness in blue, each times its factor "
+                      "(with this map, a `metallic` or `roughness` that is not set is 1)."}})},
+               {"normalTexture",
+                Json::object({{"type", "string"}, {"description", "A project image: a tangent-space normal map."}})},
+               {"normalScale",
+                Json::object({{"type", "number"},
+                              {"description", "With `normalTexture`: its strength, as glTF `scale`. Default 1."}})},
+               {"occlusionTexture",
+                Json::object({{"type", "string"},
+                              {"description", "A project image with ambient occlusion in red, linear. It may be the "
+                                              "picture of `metalRoughTexture`."}})},
+               {"occlusionStrength",
+                Json::object({{"type", "number"},
+                              {"minimum", 0},
+                              {"maximum", 1},
+                              {"description", "With `occlusionTexture`: how much it applies, 0..1. Default 1."}})},
+               {"emissiveTexture",
+                Json::object({{"type", "string"},
+                              {"description", "A project image of the light the surface gives off, times `emissive` "
+                                              "(which is white when you give this map and not `emissive`)."}})},
                {"metallic",
                 Json::object(
                     {{"type", "number"}, {"minimum", 0}, {"maximum", 1}, {"description", "0..1. Default 0."}})},

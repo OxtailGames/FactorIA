@@ -1106,7 +1106,8 @@ Result<ModelBuild> evaluate_model(const ModelDoc& doc, const ModelEvalOptions& o
             for (const auto& [name, mat] : doc.materials)
                 if (name == eval.groups[g].material) {
                     sm.material = mat;
-                    if (!mat.texture.empty()) eval.inputs.insert(mat.texture);
+                    for (MeshMap map : kMeshMaps)
+                        if (const std::string& path = mesh_map_path(mat, map); !path.empty()) eval.inputs.insert(path);
                 }
         }
         in.submeshes.push_back(sm);

@@ -657,7 +657,7 @@ Json bake_impostor_command(const CommandRegistry& registry, const std::string& p
     std::vector<Image> embedded(gltf->materials.size());
     std::vector<bool> hasEmbedded(gltf->materials.size(), false);
     for (const GltfEmbeddedImage& e : gltf->embedded) {
-        if (e.material >= embedded.size()) continue;
+        if (e.material >= embedded.size() || !e.is(MeshMap::BaseColor)) continue;
         auto img = decode_image(e.bytes.data(), e.bytes.size(), limits, meshPath);
         if (img.ok()) {
             embedded[e.material] = std::move(*img);

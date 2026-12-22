@@ -313,3 +313,26 @@ TEST_CASE("model select: building twice is byte-identical") {
         R"({"op":"loop_cut","count":3,"children":[)" + kBox4 + "]}");
     CHECK(same_build(build_of(text), build_of(text)));
 }
+
+TEST_CASE("model select: the edges a query chose, between welded vertices, in order") {
+    const ModelMesh box = model_box({});
+    const ModelEdgeSelection sharp = model_select_edges(box, J(R"({"by":"sharp","angle":30})"), ModelEditContext{});
+    REQUIRE(sharp.welded.size() == box.positions.size());
+    CHECK(sharp.edges.size() == 12);
+    CHECK(std::is_sorted(sharp.edges.begin(), sharp.edges.end()));
+    CHECK(std::adjacent_find(sharp.edges.begin(), sharp.edges.end()) == sharp.edges.end());
+    // vertices at the same place have one id
+    for (std::size_t i = 0; i < box.positions.size(); ++i)
+        for (std::size_t k = i + 1; k < box.positions.size(); ++k)
+            CHECK((sharp.welded[i] == sharp.welded[k]) == (length(box.positions[i] - box.positions[k]) < 1e-4f));
+    for (const auto& [lo, hi] : sharp.edges) {
+        CHECK(lo < hi);
+        Vec3 a{}, b{};
+        for (std::size_t i = 0; i < sharp.welded.size(); ++i) {
+            if (sharp.welded[i] == lo) a = box.positions[i];
+            if (sharp.welded[i] == hi) b = box.positions[i];
+        }
+        CHECK(length(b - a) == doctest::Approx(1.0f));  // a side of the box, never a diagonal of a face
+    }
+    CHECK(model_select_edges(box, J(R"({"by":"sharp","angle":120})"), ModelEditContext{}).edges.empty());
+}
