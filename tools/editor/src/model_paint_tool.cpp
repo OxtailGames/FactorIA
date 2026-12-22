@@ -303,14 +303,26 @@ void ModelPaintTool::merge(const PaintCoverage& coverage) {
         message_ = error_text(applied.error());
         return;
     }
-    const auto composed = session_->compose(strokeLayer_, &work_, {x0, y0, x1 - x0 + 1, y1 - y0 + 1}, picture_);
-    if (!composed.ok()) message_ = error_text(composed.error());
+    if (!uncomposed_.empty()) {
+        x0 = std::min(x0, uncomposed_.x);
+        y0 = std::min(y0, uncomposed_.y);
+        x1 = std::max(x1, uncomposed_.x + uncomposed_.width - 1);
+        y1 = std::max(y1, uncomposed_.y + uncomposed_.height - 1);
+    }
+    uncomposed_ = {x0, y0, x1 - x0 + 1, y1 - y0 + 1};
     ++revision_;
+}
+
+void ModelPaintTool::compose_stroke() {
+    if (uncomposed_.empty() || !session_ || work_.empty()) return;
+    const auto composed = session_->compose(strokeLayer_, &work_, std::exchange(uncomposed_, {}), picture_);
+    if (!composed.ok()) message_ = error_text(composed.error());
 }
 
 void ModelPaintTool::end_stroke() {
     stroking_ = false;
     pending_ = false;
+    uncomposed_ = {};
     points_.clear();
     original_ = Image{};
     work_ = Image{};
@@ -345,6 +357,7 @@ void ModelPaintTool::write_stroke() {
     const bool current = sessionKey_ == wanted() && session_ && session_->textured() && !session_->stale();
     ModelPaintOutcome out = run(kStrokeCommand, args);
     std::shared_ptr<const ModelPaintSession> next;
+    compose_stroke();
     if (out.ok && current) next = session_->with_layer(strokeLayer_, std::move(work_));
     end_stroke();
     if (next) {  // the preview is what was written: the next stroke starts at once

@@ -995,6 +995,51 @@ TEST_CASE("the paint tool: a cancelled stroke writes nothing, a refusal says why
     CHECK_FALSE(p.tool->has_step(painted.step));
 }
 
+TEST_CASE("the paint tool opens on a worker thread, and leaving it halfway is safe") {
+    PaintProject p;
+    struct RootBack {
+        stdfs::path root = fs::project_root();
+        ~RootBack() { fs::set_project_root(root); }
+    } back;
+    fs::set_project_root(p.dir);  // off the UI thread only while the VFS is on this project
+    p.tool->set_async(true);
+    const auto wait_open = [&p] {
+        for (int i = 0; i < 24000 && !p.tool->ready(); ++i) {
+            p.tick();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        REQUIRE_MESSAGE(p.tool->ready(), p.tool->error());
+    };
+    p.tick();
+    CHECK(p.tool->loading());
+    CHECK_FALSE(p.tool->begin({0, 0, 0.5f}));  // not yet, and it says so
+    CHECK_FALSE(p.tool->message().empty());
+    wait_open();
+    REQUIRE_MESSAGE(p.drag(-0.2f, 0.2f, 0), p.tool->message());
+    CHECK(painted_texels(p.tool->picture()) > 100);
+    const ModelPaintOutcome painted = p.let_go();
+    REQUIRE_MESSAGE(painted.ok, painted.error);
+    wait_open();
+    CHECK(differing(p.tool->picture(), p.png("assets/models/crate.texture.png")) == 0);
+
+    // another model while it opens: what the worker read is dropped
+    p.tool->invalidate();
+    p.tick();
+    REQUIRE(p.tool->loading());
+    for (int i = 0; i < 24000 && p.tool->loading(); ++i) {
+        p.tool->tick("", 1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    p.tool->tick("", 1);
+    CHECK(p.tool->session() == nullptr);
+    CHECK_FALSE(p.tool->ready());
+
+    // gone while it opens: the tool waits for its worker
+    p.tick();
+    CHECK(p.tool->loading());
+    p.tool.reset();
+}
+
 TEST_CASE("model_view samples the atlas of an item over what lies under it") {
     MeshData mesh;
     for (const Vec3 v : {Vec3{-1, -1, 0}, Vec3{1, -1, 0}, Vec3{1, 1, 0}, Vec3{-1, 1, 0}}) {

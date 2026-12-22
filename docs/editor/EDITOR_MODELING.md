@@ -189,13 +189,14 @@ model in turns.
   and a click put it on the surface; strokes then reveal it there and **Stamp** paints all of it.
 - **Layers.** The top layer first; the picked one is painted. **Add layer**, **Up**, **Down**, **Fill** (the ticked channels on the whole layer), **Remove...**
   (asks first), and the layer's opacity and blend mode.
-- **Replace a hand-edited .glb** lets the commands overwrite a baked file that was changed by hand.
+- **Replace foreign file** lets the commands bake over a `.glb` that the engine did not make (it has no recipe in `assets.json`), the same switch as in the Modeler's
+  toolbar. A `.glb` the engine baked is baked again either way, so edits made to it in another program are lost: keep those in a file of their own.
 
 Opening paint mode evaluates and unwraps the model on a worker thread ("Preparing..."), which takes seconds on a dense one. While the button is down the picture
 shows the stroke and nothing is written; letting go runs ONE `model.paint.stroke` ("Painting..." while it runs and bakes), which writes what the picture showed. The
 first stroke of a model also gives it its texture. A stroke holds at most what one command takes: the panel says so when it is full. Nothing is painted while the
-game plays. When something outside the editor writes the model or its painted files (the CLI, an AI's own process), the panel reads them again; a stroke begun
-before it did is refused with a message.
+game plays. When something outside the editor writes the model or its painted files (the CLI, an AI's own process), the panel reads them again; a stroke that would
+start on the old files is refused with a message. One already in progress is painted on the new files, so what is written may differ from what the picture showed.
 
 **Undo.** A stroke, a stamp, a fill and every change to the layers are one step of the editor's Undo each, which puts back every file the command wrote. When a
 painted layer, an image document or the model was changed since by something else, the step is refused and nothing is written; a baked file (`.glb`, a flattened

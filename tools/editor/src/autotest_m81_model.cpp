@@ -596,7 +596,7 @@ void Editor::at_section_M6(AtScript& at) {
     // one undo step, Escape drops the stroke in progress, Undo and Redo take the files back and forth.
     struct Paint {
         std::size_t undo = 0;
-        std::string layer;
+        std::string layer, added;  // the pictures of the two layers, as files
         Vec2 centre{};
         bool figure = false;
     };
@@ -670,6 +670,27 @@ void Editor::at_section_M6(AtScript& at) {
                  "Redo writes it again, byte for byte");
     });
     wait_until(paint_ready, 2);
+    // a layer added in the panel is the one the next stroke paints, and not the one that was on top before
+    step(2, [this] { modeler_.paintNewLayer = "scratches"; });
+    click_widget("mod:paint:add_layer");
+    wait_until(paint_ready, 2);
+    const std::string scratches = dir + "/crate.layer_scratches.png";
+    step(3, [this, pt, scratches] {
+        pt->added = read_file(projectDir_ + "/" + scratches);
+        at_check(!pt->added.empty() && modeler_.paint->settings.layer == "scratches" &&
+                     modeler_.paint->session()->layers().size() == 2,
+                 "Add layer adds the layer and picks it");
+    });
+    step(2, [this, pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, pt->centre); });
+    step(2, [this, pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, pt->centre); });
+    step(3, [this, pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{pt->centre.x, pt->centre.y + 30.0f}); });
+    step(2, [this, pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, Vec2{pt->centre.x, pt->centre.y + 30.0f}); });
+    wait_until(paint_ready, 2);
+    step(3, [this, pt, layer, scratches] {
+        at_check(read_file(projectDir_ + "/" + scratches) != pt->added &&
+                     read_file(projectDir_ + "/" + layer) == pt->layer,
+                 "...and the next stroke goes there, not to the layer below");
+    });
     click_widget("mod:paint");
     step(3, [this, pt] {
         at_check(!modeler_.painting && at_visible("mod:reset_view"), "Paint again leaves paint mode");

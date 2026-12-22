@@ -79,7 +79,11 @@ public:
     const std::string& message() const { return message_; }              // why the last action was refused
     void say(std::string message) { message_ = std::move(message); }
     // The channel of the session as the image document composes it, the stroke in progress included.
-    const Image& picture() const { return picture_; }
+    // What the stroke changed since the last call is composed here, so once per frame however far the mouse went.
+    const Image& picture() {
+        compose_stroke();
+        return picture_;
+    }
     std::uint64_t revision() const { return revision_; }  // changes with picture() and session()
     // What shows where picture() is transparent, per submesh of the session's mesh (encoded values).
     std::vector<Color> under_colors() const;
@@ -133,6 +137,7 @@ private:
     void start_job();
     void collect();
     void merge(const PaintCoverage& coverage);
+    void compose_stroke();
     void end_stroke();  // frees the buffers of the stroke
     void write_stroke();
     ModelPaintOutcome run(const std::string& name, const Json& args);
@@ -160,6 +165,7 @@ private:
     std::string strokeLayer_;
     std::vector<Vec3> points_;
     Image original_, work_;                            // the painted layer before the stroke and with it
+    PaintRect uncomposed_;                             // what of work_ picture_ does not show yet
     std::vector<float> amount_;                        // the whole drag's coverage, one per texel of the atlas
     std::vector<std::array<std::uint8_t, 4>> colors_;  // ...and the stencil's colour there
     std::int64_t work_done_ = 0;                       // what the command will count for the segments so far

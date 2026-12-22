@@ -157,6 +157,7 @@ void Editor::draw_model_paint_params(ModelerModel& m) {
         ImGui::TextWrapped("%s", t.error().c_str());
         ImGui::PopStyleColor();
         if (ImGui::SmallButton("Try again")) t.invalidate();
+        tip("Reads the model and its painted files again.");
     } else if (t.pending()) {
         ImGui::TextColored(kWarn, "Painting...");
     } else if (!here || t.loading()) {
@@ -267,6 +268,7 @@ void Editor::draw_model_paint_params(ModelerModel& m) {
                            ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
         tip("The side of the square the picture is projected to, in metres.");
         ImGui::SliderFloat("Rotation", &s.stencilRotation, -180.0f, 180.0f, "%.0f deg", ImGuiSliderFlags_AlwaysClamp);
+        tip("Turns the picture around the direction it is projected in, in degrees.");
         ImGui::PopItemWidth();
         ImGui::Checkbox("Tint with the colour", &s.stencilTint);
         tip("Off: the picture's own colours. On: they are multiplied by the channel's colour.");
@@ -288,8 +290,9 @@ void Editor::draw_model_paint_params(ModelerModel& m) {
         const std::vector<PaintSessionLayer>& layers = t.session()->layers();
         const auto found =
             std::find_if(layers.begin(), layers.end(), [&](const PaintSessionLayer& l) { return l.name == s.layer; });
-        if (found == layers.end() && !layers.empty()) s.layer = layers.back().name;
         const bool idle = canEdit && t.ready();
+        // (while the session is read again its list is the old one: a layer just added is not in it yet)
+        if (t.ready() && found == layers.end() && !layers.empty()) s.layer = layers.back().name;
         for (std::size_t i = layers.size(); i-- > 0;) {  // the top layer first
             const PaintSessionLayer& l = layers[i];
             ImGui::PushID(int(i));
@@ -316,6 +319,7 @@ void Editor::draw_model_paint_params(ModelerModel& m) {
             model_paint_outcome(out);
         }
         at_track("mod:paint:add_layer", idle);
+        tip("Adds an empty layer above the others and picks it: the next stroke goes there.");
         if (picked != layers.end()) {
             const int index = int(picked - layers.begin());
             const std::string name = picked->name;
@@ -324,12 +328,14 @@ void Editor::draw_model_paint_params(ModelerModel& m) {
                 model_paint_outcome(
                     t.layer_edit(Json::object({{"op", "order"}, {"layer", name}, {"index", index + 1}})));
             ImGui::EndDisabled();
+            tip("Moves the layer up, over the one above it.");
             fit_same_line("Down");
             ImGui::BeginDisabled(index == 0);
             if (ImGui::Button("Down"))
                 model_paint_outcome(
                     t.layer_edit(Json::object({{"op", "order"}, {"layer", name}, {"index", index - 1}})));
             ImGui::EndDisabled();
+            tip("Moves the layer down, under the one below it.");
             fit_same_line("Fill");
             if (ImGui::Button("Fill")) {
                 const Json brush = s.brush_args();
@@ -343,6 +349,7 @@ void Editor::draw_model_paint_params(ModelerModel& m) {
             fit_same_line("Remove...");
             if (ImGui::Button("Remove...")) u.paintRemove = name;
             at_track("mod:paint:remove", idle);
+            tip("Removes the layer and what is painted on it, after asking. Undo brings it back.");
             if (u.paintRemove == name) {
                 ImGui::TextWrapped("Remove the layer '%s' and what is painted on it?", name.c_str());
                 if (ImGui::Button("Yes, remove it")) {
@@ -382,8 +389,9 @@ void Editor::draw_model_paint_params(ModelerModel& m) {
         ImGui::TextDisabled("...");
     }
     ImGui::Spacing();
-    ImGui::Checkbox("Replace a hand-edited .glb", &u.overwriteBaked);
-    tip("A baked file changed by hand is kept unless this is on.");
+    ImGui::Checkbox("Replace foreign file", &u.overwriteBaked);
+    tip("Bake over a .glb that nothing of ours made (no recipe in assets.json). Off: the stroke stops with a message "
+        "instead.");
     ImGui::EndDisabled();
 }
 
