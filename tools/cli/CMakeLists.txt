@@ -98,6 +98,13 @@ if(FA_BUILD_TESTS)
                         $<TARGET_FILE:factoria_player> $<TARGET_FILE:factoria_player_dev>
                 WORKING_DIRECTORY ${FA_ROOT})
             set_tests_properties(cli_player_live PROPERTIES TIMEOUT 600)
+            # The same player in a window: a changed script reaches the game it draws.
+            add_test(NAME cli_player_dev_window
+                COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/player_dev_window_test.py
+                        $<TARGET_FILE:factoria> $<TARGET_FILE:factoria_player_dev>
+                WORKING_DIRECTORY ${FA_ROOT})
+            set_tests_properties(cli_player_dev_window PROPERTIES TIMEOUT 600 LABELS "gpu;window" SKIP_RETURN_CODE 77)
+            set_property(TEST cli_player_dev_window APPEND PROPERTY ENVIRONMENT "FA_TEST_DISPLAY_WATCHDOG=1")
         endif()
 
         # factoria_player --input / --dump-state / --screenshot: an exported build plays a replay headless and its state and

@@ -1409,8 +1409,8 @@ jobs:
                 -DFA_GAME_PLUGIN_DIR="$RUNNER_TEMP/plugins" -DFA_GAME_PLUGIN_FRAMEWORKS="$frameworks" -DFA_GAME_PLUGIN_SWIFT=ON \
                 -DFA_GAME_BUNDLE_ID=dev.factoria.ci -DFA_GAME_NAME="CI Game"
 
-      - name: Build factoria_player (ios-simulator)
-        run: cmake --build --preset ios-simulator --target factoria_player -- -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO
+      - name: Build factoria_player and factoria_player_dev (ios-simulator)
+        run: cmake --build --preset ios-simulator --target factoria_player factoria_player_dev -- -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO
 
       # Packed with tar, which keeps the executable bit that artifacts drop.
       - name: Check the app bundle contains the game and a valid Info.plist, pack it
@@ -1904,11 +1904,11 @@ jobs:
           test -f "$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake"
           echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
 
-      - name: Configure and build factoria_player and factoria_player_vulkan (android-arm64)
+      - name: Configure and build factoria_player, factoria_player_vulkan and factoria_player_dev (android-arm64)
         id: build
         run: |
           cmake --preset android-arm64 -DCMAKE_BUILD_TYPE=Release -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON -DFA_WARNINGS_AS_ERRORS=ON -DFA_PLAYER_LINK_MAP=ON
-          cmake --build --preset android-arm64 --target factoria_player factoria_player_vulkan -- -k 0
+          cmake --build --preset android-arm64 --target factoria_player factoria_player_vulkan factoria_player_dev -- -k 0
 
       # Trim, save and prune: see the linux job.
       - name: Trim ccache to what this build used
@@ -1930,13 +1930,18 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: ./scripts/ci-prune-caches.sh ccache-${{ runner.os }}-android-release-
 
-      # Both players must export ANativeActivity_onCreate (sokol_app) or NativeActivity cannot start them.
-      - name: Check the entry points of libfactoria_player.so and libfactoria_player_vulkan.so
+      # Every player must export ANativeActivity_onCreate (sokol_app) or NativeActivity cannot start them. Only the
+      # development player holds the live link's protocol name (docs/LIVE_EDITS.md).
+      - name: Check the entry points of the Android players and where the live link is
         run: |
           nm="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
-          for lib in libfactoria_player libfactoria_player_vulkan; do
+          for lib in libfactoria_player libfactoria_player_vulkan libfactoria_player_dev; do
             "$nm" -D --defined-only "build/android-arm64/player/$lib.so" | tee "/tmp/symbols-$lib.txt"
             grep -q ANativeActivity_onCreate "/tmp/symbols-$lib.txt"
+          done
+          grep -aq 'fa-live/1' build/android-arm64/player/libfactoria_player_dev.so
+          for lib in libfactoria_player libfactoria_player_vulkan; do
+            if grep -aq 'fa-live/1' "build/android-arm64/player/$lib.so"; then echo "::error::$lib.so holds the live link"; exit 1; fi
           done
 
       # Size of the Release player against tools/size/player_size_budget.json: fails above maxBytes, always writes the report

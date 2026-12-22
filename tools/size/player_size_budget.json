@@ -287,7 +287,9 @@
         "**/Release-iphoneos/*.a"
       ],
       "exclude": [
-        "*.build/*"
+        "*.build/*",
+        "*/libfa_live.a",
+        "*/libfactoria_player_main_dev.a"
       ],
       "maxBytes": 140411771,
       "baselineBytes": 127647064,

@@ -118,26 +118,32 @@ jobs:
 
       # libfactoria_player_vulkan.so: the Vulkan player (FA_PLAYER_VULKAN), which an export launches first and which hands
       # over to libfactoria_player.so where Vulkan cannot start (docs/EXPORTING.md, "Android").
-      - name: Build libfactoria_player.so and libfactoria_player_vulkan.so (${{ matrix.preset }}, Release)
+      # libfactoria_player_dev.so: the development player of `factoria export --platform android --live` (docs/LIVE_EDITS.md).
+      - name: Build libfactoria_player.so, libfactoria_player_vulkan.so and libfactoria_player_dev.so (${{ matrix.preset }}, Release)
         run: |
           cmake --preset ${{ matrix.preset }} -DCMAKE_BUILD_TYPE=Release -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON -DFA_PLAYER_LINK_MAP=ON
-          cmake --build --preset ${{ matrix.preset }} --target factoria_player factoria_player_vulkan
+          cmake --build --preset ${{ matrix.preset }} --target factoria_player factoria_player_vulkan factoria_player_dev
 
-      # The layout of the packages: FactorIA/mobile/android/jniLibs/<abi>/libfactoria_player.so and
-      # libfactoria_player_vulkan.so. Stripped here, so Gradle needs no NDK later. Each player must export
-      # ANativeActivity_onCreate or NativeActivity cannot start it.
+      # The layout of the packages: FactorIA/mobile/android/jniLibs/<abi>/libfactoria_player.so,
+      # libfactoria_player_vulkan.so and libfactoria_player_dev.so. Stripped here, so Gradle needs no NDK later. Each
+      # player must export ANativeActivity_onCreate or NativeActivity cannot start it. Only the development player
+      # holds the live link's protocol name (fa-live/1).
       - name: Strip and stage the libraries
         run: |
           llvm="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           out="mobile/android/jniLibs/${{ matrix.abi }}"
           mkdir -p "$out"
-          for lib in libfactoria_player.so libfactoria_player_vulkan.so; do
+          for lib in libfactoria_player.so libfactoria_player_vulkan.so libfactoria_player_dev.so; do
             cp "build/${{ matrix.preset }}/player/$lib" "$out/"
             "$llvm/llvm-strip" --strip-unneeded "$out/$lib"
             # grep reads all of nm's output: `grep -q` stops early, nm then fails writing and pipefail fails the step.
             "$llvm/llvm-nm" -D --defined-only "$out/$lib" | grep ANativeActivity_onCreate >/dev/null
             # The build fingerprint that `factoria export --platform android` compares with its own (player/main.cpp).
             grep -aq "FA-BUILD-FINGERPRINT:$(git rev-parse --short=12 HEAD);" "$out/$lib"
+          done
+          grep -aq 'fa-live/1' "$out/libfactoria_player_dev.so"
+          for lib in libfactoria_player.so libfactoria_player_vulkan.so; do
+            if grep -aq 'fa-live/1' "$out/$lib"; then echo "::error::$lib holds the live link of the development player"; exit 1; fi
           done
           ls -l "$out"
 
@@ -175,8 +181,9 @@ jobs:
           if-no-files-found: ignore
 
   # The iOS player as static libraries: the player's own archive (target factoria_player_main) and every engine archive it
-  # links, for the device (arm64) and the simulator (arm64 + x86_64). Only the macOS package carries them
-  # (FactorIA/mobile/ios/<sdk>/*.a). Xcode generator, so no ccache (see ci.yml).
+  # links, for the device (arm64) and the simulator (arm64 + x86_64), and under dev/ the development player's two archives
+  # (factoria_player_main_dev and fa_live, `factoria export --platform ios --live`). Only the macOS package carries them
+  # (FactorIA/mobile/ios/<sdk>/). Xcode generator, so no ccache (see ci.yml).
   mobile-ios:
     name: iOS player (${{ matrix.sdk }})
     runs-on: macos-latest
@@ -217,6 +224,27 @@ jobs:
             done
           done
           du -sh "$out"
+
+      - name: Add the development player's archives (dev/)
+        run: |
+          cmake --build --preset ${{ matrix.preset }} --config Release --target factoria_player_main_dev -- -sdk ${{ matrix.sdk }} CODE_SIGNING_ALLOWED=NO
+          out="mobile/ios/${{ matrix.sdk }}"
+          mkdir -p "$out/dev"
+          find "build/${{ matrix.preset }}" -path "*Release-${{ matrix.sdk }}/*" -not -path '*.build/*' \
+            \( -name libfactoria_player_main_dev.a -o -name libfa_live.a \) -exec cp {} "$out/dev/" \;
+          for lib in "$out/dev/libfactoria_player_main_dev.a" "$out/dev/libfa_live.a"; do
+            test -f "$lib"
+            for arch in $(tr ';' ' ' <<< "${{ matrix.archs }}"); do
+              lipo "$lib" -verify_arch "$arch" || { echo "::error::$lib lacks the $arch slice"; exit 1; }
+            done
+          done
+          grep -aq "FA-BUILD-FINGERPRINT:$(git rev-parse --short=12 HEAD);" "$out/dev/libfactoria_player_main_dev.a"
+          grep -aq 'fa-live/1' "$out/dev/libfa_live.a"
+          # The archives that ship in every game hold nothing of the live link.
+          for lib in "$out"/*.a; do
+            if grep -aq 'fa-live/1' "$lib"; then echo "::error::$lib holds the live link of the development player"; exit 1; fi
+          done
+          du -sh "$out/dev"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
@@ -429,7 +457,8 @@ jobs:
       - name: Check the universal binaries (macOS)
         if: runner.os == 'macOS'
         run: |
-          for f in "build/${{ matrix.preset }}/tools/cli/factoria" "build/${{ matrix.preset }}/player/factoria_player"; do
+          for f in "build/${{ matrix.preset }}/tools/cli/factoria" "build/${{ matrix.preset }}/player/factoria_player" \
+              "build/${{ matrix.preset }}/player/factoria_player_dev"; do
             archs="$(lipo -archs "$f")"
             echo "$f: $archs"
             [[ " $archs " == *" arm64 "* && " $archs " == *" x86_64 "* ]] || { echo "::error::$f is not universal ($archs)"; exit 1; }
@@ -484,7 +513,8 @@ jobs:
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
           bin="build/${{ matrix.preset }}/tools/cli${{ matrix.cfg }}"
-          ./scripts/sign-windows.sh "$bin/factoria.exe" "$bin/FactorIA-Editor.exe" "build/${{ matrix.preset }}/player${{ matrix.cfg }}/factoria_player.exe"
+          player="build/${{ matrix.preset }}/player${{ matrix.cfg }}"
+          ./scripts/sign-windows.sh "$bin/factoria.exe" "$bin/FactorIA-Editor.exe" "$player/factoria_player.exe" "$player/factoria_player_dev.exe"
 
       - name: Sign and notarize executables (macOS)
         if: runner.os == 'macOS'
@@ -494,7 +524,7 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-        run: ./scripts/sign-macos.sh "build/${{ matrix.preset }}/tools/cli/factoria" "build/${{ matrix.preset }}/player/factoria_player" build/sokol-shdc/sokol-shdc
+        run: ./scripts/sign-macos.sh "build/${{ matrix.preset }}/tools/cli/factoria" "build/${{ matrix.preset }}/player/factoria_player" "build/${{ matrix.preset }}/player/factoria_player_dev" build/sokol-shdc/sokol-shdc
 
       # FactorIA/mobile/: the Android players in every package, the iOS ones as well in the macOS package.
       - name: Add the prebuilt mobile players
@@ -525,6 +555,8 @@ jobs:
           mkdir -p dist/FactorIA
           cp "$bin/factoria${{ matrix.exe }}" "build/${{ matrix.preset }}/player${{ matrix.cfg }}/factoria_player${{ matrix.exe }}" README.md LICENSE dist/FactorIA/
           cp "build/sokol-shdc/sokol-shdc${{ matrix.exe }}" dist/FactorIA/
+          # The development player (docs/LIVE_EDITS.md): the game run on this computer with saved edits sent to it.
+          cp "build/${{ matrix.preset }}/player${{ matrix.cfg }}/factoria_player_dev${{ matrix.exe }}" dist/FactorIA/
           # Linux: the Vulkan player next to the OpenGL one, where `factoria export --platform linux` finds it.
           if [[ "$RUNNER_OS" == Linux ]]; then cp "build/${{ matrix.preset }}/player/factoria_player_vulkan" dist/FactorIA/; fi
           # FactorIA's MIT license plus every third-party license inside the binaries (fa/tooling/notices.h).
@@ -651,7 +683,7 @@ jobs:
           for pass in 1 2; do
             "$setup" /VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART "/LOG=$(cygpath -w "$log")" || { cat "$log"; fail "the installer failed (pass $pass)"; }
           done
-          for f in factoria.exe factoria_player.exe FactorIA-Editor.exe sokol-shdc.exe unins000.exe; do
+          for f in factoria.exe factoria_player.exe factoria_player_dev.exe FactorIA-Editor.exe sokol-shdc.exe unins000.exe; do
             [[ -f "$dir/$f" ]] || { ls -la "$dir"; fail "$f is not in $dir_win"; }
           done
           [[ -f "$lnk" ]] || fail "no Start menu entry: $lnk"
@@ -714,10 +746,20 @@ jobs:
           for abi in arm64-v8a x86_64; do
             test -s "$tmp/FactorIA/mobile/android/jniLibs/$abi/libfactoria_player.so"
             test -s "$tmp/FactorIA/mobile/android/jniLibs/$abi/libfactoria_player_vulkan.so"
+            test -s "$tmp/FactorIA/mobile/android/jniLibs/$abi/libfactoria_player_dev.so"
           done
+          # The development player of this computer: in the package, the only player with the live link's protocol name.
+          exe="${{ matrix.exe }}"
+          test -s "$tmp/FactorIA/factoria_player_dev$exe"
+          grep -aq 'fa-live/1' "$tmp/FactorIA/factoria_player_dev$exe"
+          if grep -aq 'fa-live/1' "$tmp/FactorIA/factoria_player$exe"; then echo "::error::factoria_player holds the live link"; exit 1; fi
           if [[ "$RUNNER_OS" == Linux ]]; then test -x "$tmp/FactorIA/factoria_player_vulkan"; fi
           if [[ "$RUNNER_OS" == macOS ]]; then
-            for sdk in iphoneos iphonesimulator; do test -s "$tmp/FactorIA/mobile/ios/$sdk/libfactoria_player_main.a"; done
+            for sdk in iphoneos iphonesimulator; do
+              for lib in libfactoria_player_main.a dev/libfactoria_player_main_dev.a dev/libfa_live.a; do
+                test -s "$tmp/FactorIA/mobile/ios/$sdk/$lib"
+              done
+            done
           fi
           du -sh "$tmp/FactorIA/mobile"
 
