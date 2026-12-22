@@ -13,6 +13,7 @@
 #include "editor_internal.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/model_view.h"
+#include "model_paint_tool.h"
 #include "imgui_internal.h"
 #include "imgui_stdlib.h"
 #include "ui_backend.h"
@@ -178,6 +179,7 @@ void Editor::draw_modeler_panel() {
     ModelerModel& m = modeler_ensure_model();
     // One tick per frame: collects a finished evaluation and starts the next one.
     if (m.is_open()) m.tick();
+    model_paint_tick(m);
     modeler_sweep_graveyard();
 
     first_floating_window(ImVec2(240, 110), ImVec2(1100, 700));
@@ -229,7 +231,10 @@ void Editor::draw_modeler_panel() {
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginChild("##mod_params", ImVec2(0, h), ImGuiChildFlags_Borders);
-    draw_modeler_params(m);
+    if (u.painting)
+        draw_model_paint_params(m);
+    else
+        draw_modeler_params(m);
     ImGui::EndChild();
     ImGui::End();
 }
@@ -621,20 +626,40 @@ void Editor::draw_modeler_viewport(ModelerModel& m) {
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("Stands a 1.8 m figure beside the model, to judge its scale (shaded view only).");
-    ImGui::SameLine();
+    fit_same_line("Reset view");
     if (ImGui::Button("Reset view")) {
         u.yaw = 30;
         u.pitch = 20;
         u.zoom = 1;
     }
     at_track("mod:reset_view");
+    fit_same_line("[x] Paint");
+    if (ImGui::Checkbox("Paint", &u.painting)) u.paintPicking = u.paintPlacing = false;
+    at_track("mod:paint");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Paint on the model: the left button paints, the right and middle buttons orbit.");
     // What the picture paints, and the two ways into the Model compare window.
-    ModelViewMode mode = m.view_mode();
-    if (draw_model_view_modes(mode, "mod")) m.set_view_mode(mode);
-    draw_modeler_compare_buttons(m);
-    draw_model_view_legend(m.view_mode());
+    if (u.painting) {
+        ModelPaintTool& t = model_paint_tool();
+        constexpr const char* kViews[] = {"Base colour", "Roughness", "Metal", "Height", "Emission"};
+        int view = int(t.settings.view);
+        ImGui::SetNextItemWidth(ImGui::CalcTextSize("Base colour").x + ImGui::GetFrameHeight() * 2);
+        if (ImGui::Combo("Channel in view", &view, kViews, 5) && !t.stroking()) t.settings.view = PaintChannel(view);
+        at_track("mod:paint:view");
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextDisabled("Left drag paints. Right or middle drag orbits, wheel zooms. Alt+click picks, Escape "
+                            "cancels the stroke.");
+        ImGui::PopTextWrapPos();
+        if (!t.settings.on[std::size_t(t.settings.view)])
+            ImGui::TextColored(kWarn, "The brush does not paint the channel in view.");
+    } else {
+        ModelViewMode mode = m.view_mode();
+        if (draw_model_view_modes(mode, "mod")) m.set_view_mode(mode);
+        draw_modeler_compare_buttons(m);
+        draw_model_view_legend(m.view_mode());
+    }
     if (!m.eval_error().empty()) ImGui::TextColored(kBad, "The model cannot be evaluated: %s", m.eval_error().c_str());
-    draw_modeler_compare(m);
+    if (!u.painting) draw_modeler_compare(m);  // (the brush needs the room)
 
     const ModelerBuildPtr build = m.build();
     if (!build) {
@@ -653,10 +678,14 @@ void Editor::draw_modeler_viewport(ModelerModel& m) {
     const int w = std::clamp(int(avail.x), 64, 900), h = std::clamp(int(avail.y), 64, 900);
     ImVec2 p0 = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##mod_canvas", ImVec2(float(w), float(h)),
-                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight |
+                               ImGuiButtonFlags_MouseButtonMiddle);
     at_track("mod:view");
     const bool hovered = ImGui::IsItemHovered();
-    u.dragging = ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f);
+    // In paint mode the left button paints (model_paint_input below) and the other two orbit.
+    u.dragging = ImGui::IsItemActive() && (u.painting ? ImGui::IsMouseDragging(ImGuiMouseButton_Right, 0.0f) ||
+                                                            ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0.0f)
+                                                      : ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f));
     if (u.dragging) {
         const ImVec2 d = ImGui::GetIO().MouseDelta;
         u.yaw -= d.x * 0.5f;
@@ -666,6 +695,45 @@ void Editor::draw_modeler_viewport(ModelerModel& m) {
         u.zoom = std::clamp(u.zoom * std::pow(1.1f, ImGui::GetIO().MouseWheel), 0.2f, 8.0f);
     if (u.yaw > 180.0f) u.yaw -= 360.0f;
     if (u.yaw < -180.0f) u.yaw += 360.0f;
+
+    // What the picture shows: the evaluated mesh, or in paint mode the textured mesh of the paint session with the channel
+    // in view on it.
+    ModelPaintTool* const paint = u.painting ? &model_paint_tool() : nullptr;
+    const ModelPaintSession* const session =
+        paint && paint->session() && paint->session()->path() == m.path() ? paint->session() : nullptr;
+    const MeshData& fig = model_reference_figure();
+    ModelViewItem item;
+    item.mesh = session ? &session->mesh() : &build->data;
+    item.highlightPart = u.highlight;
+    std::vector<ModelViewItem> items = {item};
+    if (u.figure && (paint || !analysis) && !fig.positions.empty()) {
+        ModelViewItem f;
+        f.mesh = &fig;
+        f.flat = true;
+        f.wire = false;
+        f.offset = reference_figure_offset(build->stats.bmin, build->stats.bmax);
+        items.push_back(f);
+    }
+    ModelViewOptions o;
+    o.width = w;
+    o.height = h;
+    o.yawDeg = double(u.yaw);
+    o.pitchDeg = double(u.pitch);
+    o.orthographic = u.orthographic;
+    o.shaded = u.shaded || paint;
+    o.wireframe = u.wireframe;
+    o.ground = u.ground;
+    o.zoom = double(u.zoom);
+    o.mode = paint ? ModelViewMode::Shaded : m.view_mode();
+    ModelViewCamera camera;
+    if (paint) {
+        const ModelViewFrame frame = frame_model_items(items);
+        o.center = frame.center;
+        o.radius = frame.radius;
+        camera = model_view_camera(o, frame.center, frame.radius);
+        model_paint_input(camera, p0.x, p0.y, hovered);
+    }
+    const bool stroking = paint && paint->stroking();
 
     // The picture is made again when anything it shows changed.
     std::uint64_t key = 1469598103934665603ULL;
@@ -678,36 +746,22 @@ void Editor::draw_modeler_viewport(ModelerModel& m) {
     mix(std::uint64_t(std::llround(double(u.zoom) * 100)));
     mix(std::uint64_t(w) * 4096 + std::uint64_t(h));
     mix(std::uint64_t(u.shaded) | std::uint64_t(u.wireframe) << 1 | std::uint64_t(u.orthographic) << 2 |
-        std::uint64_t(u.ground) << 3 | std::uint64_t(u.figure) << 4 | std::uint64_t(u.dragging) << 5);
+        std::uint64_t(u.ground) << 3 | std::uint64_t(u.figure) << 4 | std::uint64_t(u.dragging) << 5 |
+        std::uint64_t(stroking) << 6 | std::uint64_t(session != nullptr) << 7 | std::uint64_t(u.painting) << 8);
+    if (session) mix(paint->revision());
     mix(std::hash<std::string>{}(u.highlight));
     mix(std::uint64_t(m.view_mode()) + 1);
     if (key != u.picture.key) {
         const auto t0 = std::chrono::steady_clock::now();  // UI timing only
-        const MeshData& fig = model_reference_figure();
-        ModelViewItem item;
-        item.mesh = &build->data;
-        item.highlightPart = u.highlight;
-        std::vector<ModelViewItem> items = {item};
-        if (u.figure && !analysis && !fig.positions.empty()) {
-            ModelViewItem f;
-            f.mesh = &fig;
-            f.flat = true;
-            f.wire = false;
-            f.offset = reference_figure_offset(build->stats.bmin, build->stats.bmax);
-            items.push_back(f);
+        ModelViewAtlas atlas;
+        if (session && !paint->picture().empty()) {
+            atlas.picture = &paint->picture();
+            atlas.under = paint->under_colors();
+            atlas.grey = paint_channel_is_grey(session->channel());
+            atlas.lit = session->channel() == PaintChannel::Base;
+            items[0].atlas = &atlas;
         }
-        ModelViewOptions o;
-        o.width = w;
-        o.height = h;
-        o.yawDeg = double(u.yaw);
-        o.pitchDeg = double(u.pitch);
-        o.orthographic = u.orthographic;
-        o.shaded = u.shaded;
-        o.wireframe = u.wireframe;
-        o.ground = u.ground;
-        o.zoom = double(u.zoom);
-        o.supersample = (u.dragging || build->stats.triangles > 60000) ? 1 : 2;
-        o.mode = m.view_mode();
+        o.supersample = (u.dragging || stroking || build->stats.triangles > 60000) ? 1 : 2;
         if (o.mode == ModelViewMode::UvDensity) o.textureSizes = m.view_texture_sizes();
         const Image pic = render_model_view(items, o);
         ModelerUi::Texture t;
@@ -728,7 +782,9 @@ void Editor::draw_modeler_viewport(ModelerModel& m) {
     if (u.picture.view)
         ImGui::GetWindowDrawList()->AddImage(ImTextureRef(ImTextureID(ui::texture_from_view(u.picture.view, true))), p0,
                                              ImVec2(p0.x + float(w), p0.y + float(h)));
-    if (hovered)
+    if (paint)
+        model_paint_overlay(camera, p0.x, p0.y);
+    else if (hovered)
         ImGui::SetTooltip("Drag to orbit, wheel to zoom. Back faces are dark red: a model that shows red from outside "
                           "has flipped triangles.");
 }

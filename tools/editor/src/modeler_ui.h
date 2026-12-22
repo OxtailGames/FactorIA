@@ -6,10 +6,12 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "fa/core/json.h"
+#include "model_paint_tool.h"
 #include "modeler_before_after.h"
 #include "modeler_model.h"
 
@@ -44,6 +46,18 @@ struct ModelerUi {
     std::vector<Dead> graveyard;
     std::uint64_t renderCount = 0;  // pictures made so far (the autotest waits for it to change)
     double renderMs = 0;
+
+    // ---- paint mode (model_paint_panel.cpp): the left button paints, the other two orbit
+    std::unique_ptr<ModelPaintTool> paint;  // made on first use
+    bool painting = false;
+    bool paintPicking = false, paintPlacing = false;  // the next click picks a value, or places the stencil
+    bool paintArmed = false;                 // the left button is down and the stroke has not met the model yet
+    float paintLastX = 0, paintLastY = 0;    // where the mouse was on the last frame of a stroke
+    std::optional<PaintHit> paintHit;        // where the brush touches the model
+    std::string paintNewLayer, paintRemove;  // the name typed for a new layer; the layer asked to be removed
+    std::string paintLayerName;              // the layer whose opacity the slider holds
+    float paintLayerOpacity = 1;
+    bool paintLayerEditing = false;
 
     // ---- parameters
     std::string textKey, text;  // the text field being typed in (its key) and what it holds

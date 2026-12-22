@@ -21,7 +21,6 @@ namespace {
 
 constexpr float kFacingBand = 0.15f;  // of the cosine: how soft the edge of the facing test is
 constexpr std::size_t kLeafSize = 4;
-constexpr std::size_t kMaxPairs = std::size_t(1) << 23;  // (triangle, part of the stroke) pairs held at once
 
 float saturate01(float v) { return v > 0.0f ? (v < 1.0f ? v : 1.0f) : 0.0f; }  // NaN gives 0
 
@@ -513,7 +512,7 @@ Result<PaintCoverage> PaintCanvas::stroke(const PaintStroke& s) const {
         const std::int64_t count = std::int64_t(d_->first[t + 1] - d_->first[t]);
         if (count == 0) return;
         work += count;
-        if (work > kPaintMaxWork || ++pairs > kMaxPairs) {
+        if (work > kPaintMaxWork || ++pairs > kPaintMaxPairs) {
             over = true;
             return;
         }
@@ -601,6 +600,8 @@ Result<PaintCoverage> PaintCanvas::stroke(const PaintStroke& s) const {
     }
     PaintCoverage out;
     d_->finish(out, std::move(hit), std::move(amounts), std::move(colors));
+    out.work = work;
+    out.pairs = pairs;
     return out;
 }
 

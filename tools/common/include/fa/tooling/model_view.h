@@ -16,13 +16,24 @@
 
 namespace fa {
 
+// A picture drawn on a mesh through its uvs (the Modeler's paint view): uv (u, v) is the picture's point (u * width, v * height),
+// read bilinearly. Only in the Shaded mode with `shaded` on; the item's colours are not used then.
+struct ModelViewAtlas {
+    const Image* picture = nullptr;  // straight alpha
+    std::vector<Color>
+        under;  // what shows where the picture is transparent, per submesh, as encoded values; missing: its colour
+    bool grey = false;  // the picture's red is a value, drawn as a grey
+    bool lit = true;    // shaded like a surface colour; false: the values themselves, with a light shading for the form
+};
+
 struct ModelViewItem {
     const MeshData* mesh = nullptr;
     Vec3 offset{};      // added to every position
     bool flat = false;  // ignore the materials and colors: one colour, shaded
     Color flatColor{0.6f, 0.65f, 0.75f, 1};
-    bool wire = true;           // take part in the wireframe overlay (the reference figure does not)
-    std::string highlightPart;  // submeshes of this part are drawn in the accent colour ("" = none)
+    bool wire = true;                       // take part in the wireframe overlay (the reference figure does not)
+    std::string highlightPart;              // submeshes of this part are drawn in the accent colour ("" = none)
+    const ModelViewAtlas* atlas = nullptr;  // ignored when the mesh has no uvs
 };
 
 // What a view paints (M88). The three analysis modes read like the GPU views of render.debug_view (docs/rendering/RENDERING_PASSES.md,

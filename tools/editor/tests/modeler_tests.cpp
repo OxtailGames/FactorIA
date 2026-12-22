@@ -2,8 +2,10 @@
 // changes the copy the viewport evaluates, the mesh follows the edits, and Save bakes the .glb. No window: the model calls the real commands of
 // a temporary project.
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <thread>
 
 #include "doctest.h"
@@ -11,6 +13,8 @@
 #include "fa/core/fs.h"
 #include "fa/tooling/asset_import.h"
 #include "fa/tooling/model_before_after.h"
+#include "fa/tooling/model_view.h"
+#include "model_paint_tool.h"
 #include "modeler_before_after.h"
 #include "modeler_model.h"
 
@@ -782,4 +786,299 @@ TEST_CASE(
     const ModelerEditOutcome out = p.model->set_knob("seed", Json::object({{"default", 12}}));
     CHECK_MESSAGE(out.ok, out.error);
     CHECK(out.step > 0);
+}
+
+// ---- paint mode (model_paint_tool.h) ------------------------------------------------------------------------------------
+
+namespace {
+
+constexpr const char* kPaintedModel = "assets/models/crate.model.json";
+
+struct PaintProject {
+    stdfs::path dir;
+    CommandRegistry registry;
+    std::unique_ptr<ModelPaintTool> tool;
+    PaintProject() {
+        dir = fs::make_temp_dir("fa_modeler_paint").value();
+        register_asset_commands(registry, dir.string());
+        stdfs::create_directories(dir / "assets/models");
+        std::ofstream(dir / kPaintedModel, std::ios::binary) << R"({"format": "factoria.model/1",
+            "materials": {"wood": {"color": [0.55, 0.35, 0.2, 1]}},
+            "nodes": [{"op": "rounded_box", "id": "body", "size": [1, 1, 1], "radius": 0.08, "material": "wood"}],
+            "uv": {"method": "unwrap"}, "texturing": {"size": 256}})";
+        tool = std::make_unique<ModelPaintTool>(
+            dir.string(), [this](const std::string& name, const Json& args) { return registry.call(name, args); });
+        tool->set_async(false);
+    }
+    ~PaintProject() {
+        tool.reset();
+        std::error_code ec;
+        stdfs::remove_all(dir, ec);
+    }
+    void tick() { tool->tick(kPaintedModel, 1); }
+    void wait_ready() {
+        for (int i = 0; i < 4 && !tool->ready(); ++i) tick();
+        REQUIRE_MESSAGE(tool->ready(), tool->error());
+    }
+    Vec3 surface(float x, float y) const {
+        const auto hit = tool->raycast({x, y, 3}, {0, 0, -1});
+        REQUIRE(hit);
+        return hit->point;
+    }
+    // a drag along a line of the front face; false when it did not start
+    bool drag(float x0, float x1, float y) {
+        if (!tool->begin(surface(x0, y))) return false;
+        for (int i = 1; i <= 8; ++i) tool->add(surface(x0 + (x1 - x0) * float(i) / 8, y));
+        return true;
+    }
+    ModelPaintOutcome let_go() {
+        tool->release();
+        for (int i = 0; i < 3; ++i) tick();
+        auto out = tool->take_outcome();
+        REQUIRE(out);
+        return *out;
+    }
+    // every file under assets/, by its path
+    std::map<std::string, std::string> files() const {
+        std::map<std::string, std::string> out;
+        for (const auto& entry : stdfs::recursive_directory_iterator(dir / "assets")) {
+            if (!entry.is_regular_file()) continue;
+            std::ifstream in(entry.path(), std::ios::binary);
+            out[entry.path().lexically_relative(dir).generic_string()] =
+                std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        }
+        return out;
+    }
+    Image png(const std::string& rel) const {
+        std::ifstream in(dir / rel, std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        auto image = decode_image(reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size());
+        REQUIRE_MESSAGE(image.ok(), rel);
+        return std::move(*image);
+    }
+};
+
+// Texels that differ by more than a rounding step (a texel nobody sees has no colour to compare).
+int differing(const Image& a, const Image& b) {
+    REQUIRE(a.width == b.width);
+    REQUIRE(a.height == b.height);
+    int n = 0;
+    for (std::size_t i = 0; i + 3 < a.rgba.size(); i += 4) {
+        if (a.rgba[i + 3] == 0 && b.rgba[i + 3] == 0) continue;
+        for (std::size_t c = 0; c < 4; ++c)
+            if (std::abs(int(a.rgba[i + c]) - int(b.rgba[i + c])) > 1) {
+                ++n;
+                break;
+            }
+    }
+    return n;
+}
+
+int painted_texels(const Image& a) {
+    int n = 0;
+    for (std::size_t i = 3; i < a.rgba.size(); i += 4) n += a.rgba[i] != 0;
+    return n;
+}
+
+}  // namespace
+
+TEST_CASE("the paint tool: the preview is what the one stroke command writes, and a step restores every file") {
+    PaintProject p;
+    p.wait_ready();
+    ModelPaintSettings& set = p.tool->settings;
+    set.radius = 0.12f;
+    set.hardness = 0.4f;
+    set.opacity = 0.6f;
+    set.mirrorX = true;
+    set.on[std::size_t(PaintChannel::Roughness)] = true;
+    const auto before = p.files();
+    CHECK(painted_texels(p.tool->picture()) == 0);
+
+    REQUIRE_MESSAGE(p.drag(0.05f, 0.3f, 0.1f), p.tool->message());
+    const Image preview = p.tool->picture();
+    CHECK(painted_texels(preview) > 100);
+    CHECK(p.files() == before);  // nothing is written while the button is down
+    const ModelPaintOutcome first = p.let_go();
+    REQUIRE_MESSAGE(first.ok, first.error);
+    CHECK(first.step > 0);
+    CHECK(p.tool->step_count() == 1);
+    // (an untextured model has no picture under the layer yet: the preview is the layer itself)
+    CHECK(differing(preview, p.png("assets/models/crate.paint.png")) == 0);
+    const auto once = p.files();
+
+    // textured now, the picture is the whole document: the paint over the model's own base
+    p.wait_ready();
+    CHECK(differing(p.tool->picture(), p.png("assets/models/crate.texture.png")) == 0);
+    REQUIRE_MESSAGE(p.drag(0.2f, -0.1f, 0.05f), p.tool->message());
+    const Image second_preview = p.tool->picture();
+    const ModelPaintOutcome second = p.let_go();
+    REQUIRE_MESSAGE(second.ok, second.error);
+    CHECK(differing(second_preview, p.png("assets/models/crate.texture.png")) == 0);
+    const auto twice = p.files();
+
+    // the next stroke starts at once, without reading the model again, and its preview is exact too
+    CHECK(p.tool->ready());
+    CHECK_FALSE(p.tool->loading());
+    set.stencil = false;
+    REQUIRE_MESSAGE(p.drag(-0.3f, 0.25f, -0.15f), p.tool->message());
+    const Image third_preview = p.tool->picture();
+    const ModelPaintOutcome third = p.let_go();
+    REQUIRE_MESSAGE(third.ok, third.error);
+    CHECK(differing(third_preview, p.png("assets/models/crate.texture.png")) == 0);
+    const auto thrice = p.files();
+
+    for (const auto& [step, left] : {std::pair{third.step, &twice}, {second.step, &once}, {first.step, &before}}) {
+        const ModelPaintOutcome undone = p.tool->apply_step(step, false);
+        REQUIRE_MESSAGE(undone.ok, undone.error);
+        CHECK(p.files() == *left);
+    }
+    for (const int step : {first.step, second.step, third.step}) {
+        const ModelPaintOutcome redone = p.tool->apply_step(step, true);
+        REQUIRE_MESSAGE(redone.ok, redone.error);
+    }
+    CHECK(p.files() == thrice);
+    p.wait_ready();  // read again after the files changed
+    CHECK(differing(third_preview, p.tool->picture()) == 0);
+
+    // the pipette reads the viewed channel where it is pointed
+    set.baseColor = {0, 0, 0};
+    set.erase = true;
+    const auto hit = p.tool->raycast({0.45f, -0.45f, 3}, {0, 0, -1});
+    REQUIRE(hit);
+    REQUIRE(p.tool->pick(*hit));
+    CHECK(set.baseColor[0] == doctest::Approx(0.55f).epsilon(0.05).scale(1));  // the material's colour, encoded
+    CHECK_FALSE(set.erase);
+}
+
+TEST_CASE("the paint tool: a cancelled stroke writes nothing, a refusal says why, a changed source is kept") {
+    PaintProject p;
+    p.wait_ready();
+    const auto before = p.files();
+    p.tool->settings.on = {};
+    CHECK_FALSE(p.tool->begin(p.surface(0, 0)));
+    CHECK(p.tool->message().find("Tick a channel") != std::string::npos);
+    p.tool->settings.on[0] = true;
+    p.tool->settings.stencil = true;
+    CHECK_FALSE(p.tool->begin(p.surface(0, 0)));
+    CHECK(p.tool->message().find("stencil") != std::string::npos);
+    p.tool->settings.stencil = false;
+
+    REQUIRE_MESSAGE(p.drag(-0.2f, 0.2f, 0), p.tool->message());
+    p.tool->cancel();
+    for (int i = 0; i < 3; ++i) p.tick();
+    CHECK_FALSE(p.tool->take_outcome());
+    CHECK(p.files() == before);
+    CHECK(painted_texels(p.tool->picture()) == 0);
+
+    REQUIRE_MESSAGE(p.drag(-0.2f, 0.2f, 0), p.tool->message());
+    const ModelPaintOutcome painted = p.let_go();
+    REQUIRE_MESSAGE(painted.ok, painted.error);
+    // a layer somebody else wrote since: the step is refused whole
+    REQUIRE(p.files().count("assets/models/crate.paint.png") == 1);
+    p.wait_ready();
+    std::ofstream(p.dir / "assets/models/crate.paint.png", std::ios::binary | std::ios::app) << "edited";
+    const auto changed = p.files();
+    // the preview is never made over files something else wrote: the stroke is refused and the session read again
+    CHECK_FALSE(p.tool->begin(p.surface(0, 0)));
+    CHECK(p.tool->message().find("changed on disk") != std::string::npos);
+    const ModelPaintOutcome refused = p.tool->apply_step(painted.step, false);
+    CHECK_FALSE(refused.ok);
+    CHECK(refused.error.find("changed since this step") != std::string::npos);
+    CHECK(p.files() == changed);
+
+    // the oldest steps go when their contents pass the cap; the newest stays
+    p.wait_ready();
+    REQUIRE_MESSAGE(p.drag(-0.2f, 0.2f, 0.2f), p.tool->message());
+    p.tool->set_history_cap(1);
+    REQUIRE(p.let_go().ok);
+    CHECK(p.tool->step_count() == 1);
+    CHECK_FALSE(p.tool->has_step(painted.step));
+}
+
+TEST_CASE("the paint tool opens on a worker thread, and leaving it halfway is safe") {
+    PaintProject p;
+    struct RootBack {
+        stdfs::path root = fs::project_root();
+        ~RootBack() { fs::set_project_root(root); }
+    } back;
+    fs::set_project_root(p.dir);  // off the UI thread only while the VFS is on this project
+    p.tool->set_async(true);
+    const auto wait_open = [&p] {
+        for (int i = 0; i < 24000 && !p.tool->ready(); ++i) {
+            p.tick();
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        REQUIRE_MESSAGE(p.tool->ready(), p.tool->error());
+    };
+    p.tick();
+    CHECK(p.tool->loading());
+    CHECK_FALSE(p.tool->begin({0, 0, 0.5f}));  // not yet, and it says so
+    CHECK_FALSE(p.tool->message().empty());
+    wait_open();
+    REQUIRE_MESSAGE(p.drag(-0.2f, 0.2f, 0), p.tool->message());
+    CHECK(painted_texels(p.tool->picture()) > 100);
+    const ModelPaintOutcome painted = p.let_go();
+    REQUIRE_MESSAGE(painted.ok, painted.error);
+    wait_open();
+    CHECK(differing(p.tool->picture(), p.png("assets/models/crate.texture.png")) == 0);
+
+    // another model while it opens: what the worker read is dropped
+    p.tool->invalidate();
+    p.tick();
+    REQUIRE(p.tool->loading());
+    for (int i = 0; i < 24000 && p.tool->loading(); ++i) {
+        p.tool->tick("", 1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    p.tool->tick("", 1);
+    CHECK(p.tool->session() == nullptr);
+    CHECK_FALSE(p.tool->ready());
+
+    // gone while it opens: the tool waits for its worker
+    p.tick();
+    CHECK(p.tool->loading());
+    p.tool.reset();
+}
+
+TEST_CASE("model_view samples the atlas of an item over what lies under it") {
+    MeshData mesh;
+    for (const Vec3 v : {Vec3{-1, -1, 0}, Vec3{1, -1, 0}, Vec3{1, 1, 0}, Vec3{-1, 1, 0}}) {
+        mesh.positions.insert(mesh.positions.end(), {v.x, v.y, v.z});
+        mesh.normals.insert(mesh.normals.end(), {0, 0, 1});
+        mesh.uvs.insert(mesh.uvs.end(), {(v.x + 1) / 2, (1 - v.y) / 2});
+    }
+    mesh.indices = {0, 1, 2, 0, 2, 3};
+    mesh.hasUvs = true;
+    MeshSubmesh all;
+    all.count = 6;
+    mesh.submeshes.push_back(all);
+    // red on the left half of the atlas, nothing on the right
+    Image picture;
+    picture.width = picture.height = 16;
+    picture.rgba.assign(16 * 16 * 4, 0);
+    for (int y = 0; y < 16; ++y)
+        for (int x = 0; x < 8; ++x) {
+            std::uint8_t* px = &picture.rgba[std::size_t(y * 16 + x) * 4];
+            px[0] = 255;
+            px[3] = 255;
+        }
+    ModelViewAtlas atlas;
+    atlas.picture = &picture;
+    atlas.under = {Color{0, 1, 0, 1}};
+    atlas.lit = false;
+    ModelViewItem item;
+    item.mesh = &mesh;
+    item.atlas = &atlas;
+    ModelViewOptions o;
+    o.width = o.height = 128;
+    o.yawDeg = o.pitchDeg = 0;
+    o.orthographic = true;
+    o.wireframe = false;
+    o.ground = false;
+    const Image view = render_model_view({item}, o);
+    const auto at = [&](int x) { return &view.rgba[std::size_t(64 * view.width + x) * 4]; };
+    CHECK(at(44)[0] > 180);
+    CHECK(at(44)[1] < 40);
+    CHECK(at(84)[1] > 180);
+    CHECK(at(84)[0] < 40);
 }

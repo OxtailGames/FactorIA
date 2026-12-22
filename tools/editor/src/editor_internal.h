@@ -1147,6 +1147,16 @@ public:
     void modeler_edited(const ModelerEditOutcome& out);  // after an edit: the undo entry, a toast for an error
     void modeler_apply_undo(const Json& entry, bool forward);
     void modeler_collect_steps();  // drops the undo steps no stack entry points to
+    // Paint mode (model_paint_panel.cpp; the rules are in model_paint_tool.h): the brush's controls take the right column, and
+    // on the picture the left button paints. A stroke is one model.paint.stroke and one undo step.
+    ModelPaintTool& model_paint_tool();      // makes it on first use
+    void model_paint_tick(ModelerModel& m);  // every frame: the session's worker, and the stroke waiting to be written
+    void draw_model_paint_params(ModelerModel& m);
+    void model_paint_input(const ModelViewCamera& camera, float x0, float y0, bool hovered);  // after the canvas button
+    void model_paint_overlay(const ModelViewCamera& camera, float x0, float y0);              // after the picture
+    void model_paint_outcome(const ModelPaintOutcome& out);  // the undo entry, the toasts
+    void model_paint_apply_undo(const Json& entry, bool forward);
+    void model_paint_collect_steps();
     void modeler_close_document();
     void modeler_release_textures();
     void modeler_save();

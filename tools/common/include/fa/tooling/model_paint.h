@@ -38,6 +38,8 @@ inline constexpr float kPaintMaxCoordinate = 1.0e6f;
 // Texel tests (texels of a triangle times the parts of the stroke that reach it) one stroke may cost. A deterministic count: a
 // stroke over it is refused, on every machine alike.
 inline constexpr std::int64_t kPaintMaxWork = 2'000'000'000;
+// (triangle, part of the stroke) pairs one stroke may hold at once; a stroke over it is refused too.
+inline constexpr std::size_t kPaintMaxPairs = std::size_t(1) << 23;
 
 // A picture projected on a plane, with the frame of a decal (ModelDecalSpec): `normal` is the way the surface it sits on faces,
 // `size` is in metres, `rotation` in degrees around the normal, `depth` how far from the plane it reaches each way (0: the
@@ -86,6 +88,10 @@ struct PaintCoverage {
     std::vector<float> amount;                        // one per texel, above 0 and at most 1
     std::vector<std::array<std::uint8_t, 4>> colors;  // with a stencil: its colour at each texel (alpha is in `amount`)
     std::size_t surface = 0;                          // how many of the texels lie on the surface (not bleed)
+    // What a stroke cost, against kPaintMaxWork and kPaintMaxPairs (0 for a fill). Both add up over the segments of a
+    // polyline, so a tool that sends it segment by segment knows when to stop taking points.
+    std::int64_t work = 0;
+    std::size_t pairs = 0;
 };
 
 struct PaintHit {

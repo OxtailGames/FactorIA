@@ -1,11 +1,14 @@
 // model.paint.stroke, model.paint.layer and model.paint.info: painting on a model (docs/modeling/MODELING_EDITING.md,
 // "Painting"). The kernel is model_paint.cpp, the maps the bake derives model_paint_bake.cpp. A command checks everything it
-// was asked before writing, and puts back every file it changed when a later step fails.
+// was asked before writing, and puts back every file it changed when a later step fails. The end of the file is what a
+// live paint tool uses (fa/tooling/model_paint_session.h): it shares the readers above, so a preview and a command agree.
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <map>
+#include <memory>
 #include <optional>
 #include <set>
 
@@ -17,6 +20,7 @@
 #include "fa/tooling/image_doc.h"
 #include "fa/tooling/model_bake.h"
 #include "fa/tooling/model_paint.h"
+#include "fa/tooling/model_paint_session.h"
 #include "fa/tooling/project_fs.h"
 #include "model_eval_cache.h"
 #include "model_paint_bake.h"
@@ -34,6 +38,9 @@ constexpr const char* kLayerCommand = "model.paint.layer";
 constexpr const char* kInfo = "model.paint.info";
 constexpr std::size_t kChannels = std::size(kPaintChannels);
 constexpr std::size_t kMaxLayerName = 64;
+
+// The recorder of the thread (PaintRecorder), which a command that succeeds tells what it changed.
+thread_local PaintRecorder* tlsRecorder = nullptr;
 
 // ---- arguments -----------------------------------------------------------------------------------------------------------
 
@@ -240,10 +247,43 @@ public:
     explicit Journal(std::string projectDir) : dir_(std::move(projectDir)) {
         manifest_ = bytes_of(dir_, assets::kManifestFile);
     }
-    void keep(const std::string& rel) {
-        if (rel.empty() || !seen_.insert(rel).second) return;
+    // `source`: somebody's work (a document, a layer's picture), which the undo of a paint tool must not overwrite.
+    void keep(const std::string& rel, bool source = false) {
+        if (rel.empty()) return;
+        const auto [at, added] = seen_.try_emplace(rel, files_.size());
+        if (!added) {
+            files_[at->second].source = files_[at->second].source || source;
+            return;
+        }
         ProjectRootGuard root(dir_);
-        files_.push_back({rel, bytes_of(dir_, rel), assets::entry(rel)});
+        files_.push_back({rel, bytes_of(dir_, rel), assets::entry(rel), source});
+    }
+    // What changed, added to what earlier commands under the same recorder did.
+    void record(std::vector<PaintFileChange>& out) const {
+        ProjectRootGuard root(dir_);
+        for (const File& f : files_) {
+            std::optional<std::string> now = bytes_of(dir_, f.rel);
+            Json entry = assets::entry(f.rel);
+            if (now == f.before && entry == f.entry) continue;
+            std::shared_ptr<const std::string> after;
+            if (now) after = std::make_shared<const std::string>(std::move(*now));
+            const auto known =
+                std::find_if(out.begin(), out.end(), [&f](const PaintFileChange& c) { return c.path == f.rel; });
+            if (known != out.end()) {
+                known->source = known->source || f.source;
+                known->after = std::move(after);
+                known->entryAfter = std::move(entry);
+                continue;
+            }
+            PaintFileChange change;
+            change.path = f.rel;
+            change.source = f.source;
+            if (f.before) change.before = std::make_shared<const std::string>(*f.before);
+            change.after = std::move(after);
+            change.entryBefore = f.entry;
+            change.entryAfter = std::move(entry);
+            out.push_back(std::move(change));
+        }
     }
     std::vector<std::string> changed() const {
         std::vector<std::string> out;
@@ -306,9 +346,10 @@ private:
         std::string rel;
         std::optional<std::string> before;
         Json entry;
+        bool source = false;
     };
     std::string dir_;
-    std::set<std::string> seen_;
+    std::map<std::string, std::size_t> seen_;  // rel -> its place in files_
     std::vector<File> files_;
     std::optional<std::string> manifest_;
 };
@@ -440,7 +481,7 @@ std::string no_layer_hint(const Model& m, const std::string& name) {
 
 // Every file a bake of the model or a change of its painted layers may write.
 void keep_files(Journal& journal, const std::string& projectDir, const Model& m) {
-    journal.keep(m.rel);
+    journal.keep(m.rel, true);
     journal.keep(m.output);
     for (const std::string& f : model_expected_extras(m.doc, m.output)) journal.keep(f);
     for (const std::string& f : model_texture_detail::layer_files(m.doc, m.output)) journal.keep(f);
@@ -454,17 +495,17 @@ void keep_files(Journal& journal, const std::string& projectDir, const Model& m)
             for (const Json& e : extras)
                 if (e.is_string()) journal.keep(e.get<std::string>());
     }
-    journal.keep(model_texture_detail::output_stem(m.output) + ".paint.png");
+    journal.keep(model_texture_detail::output_stem(m.output) + ".paint.png", true);
     for (const PaintChannel c : kPaintChannels) {
         const std::string rel = model_paint_detail::channel_document(m.doc, m.output, c);
-        journal.keep(rel);
+        journal.keep(rel, true);
         auto loaded = load_image_document(projectDir, rel);
         journal.keep(image_document_output(loaded.ok() ? *loaded : ImageDocument{}, rel));
         const auto text = bytes_of(projectDir, rel);
         if (!text) continue;
         const auto json = parse_json(*text, rel);
         if (!json.ok() || !json->is_object()) continue;
-        for (const Json& l : user_layers(*json)) journal.keep(text_of(l, "source"));
+        for (const Json& l : user_layers(*json)) journal.keep(text_of(l, "source"), true);
     }
 }
 
@@ -505,7 +546,7 @@ void write_model(const std::string& projectDir, Journal& journal, const Model& m
 // ---- layers --------------------------------------------------------------------------------------------------------------
 
 void write_picture(const std::string& projectDir, Journal& journal, const std::string& rel, const Image& image) {
-    journal.keep(rel);
+    journal.keep(rel, true);
     const std::vector<std::uint8_t> png = encode_png(image);
     std::string err;
     if (!tooling_detail::write_file(project_write_file(projectDir, rel),
@@ -598,7 +639,7 @@ void sync_layers(const std::string& projectDir, Journal& journal, const Model& m
 }
 
 void save_channel(const std::string& projectDir, Journal& journal, const ChannelDoc& c) {
-    journal.keep(c.rel);
+    journal.keep(c.rel, true);
     if (c.created || c.json != c.before) {
         auto saved = save_image_document(projectDir, c.rel, c.json, true);
         if (!saved.ok()) fail("failed", c.rel + ": " + saved.error().message, saved.error().hint);
@@ -708,6 +749,7 @@ Json with_journal(const std::string& projectDir, const Model& m, F&& change) {
     try {
         Json result = change(journal);
         result["files"] = journal.changed();
+        if (tlsRecorder) journal.record(tlsRecorder->files());
         return result;
     } catch (const CommandError& e) {
         const std::string undone = undo();
@@ -808,17 +850,9 @@ Json paint_model(const std::string& projectDir, Model& m, const std::string& lay
     });
 }
 
-Json stroke_command(const std::string& projectDir, const Json& a) {
-    check_arg_keys(kStroke, a, "",
-                   {"path", "layer", "paint", "erase", "points", "normals", "radius", "hardness", "opacity", "mirror",
-                    "stencil", "parts", "faces", "maxAngle", "overwrite"});
-    const std::string rel = model_path_arg(kStroke, a);
+// The brush of a stroke: everything but its path.
+PaintStroke brush_args(const std::string& projectDir, const Json& a) {
     PaintStroke stroke;
-    stroke.points = points_arg(kStroke, a, "points");
-    stroke.normals = points_arg(kStroke, a, "normals");
-    if (!stroke.normals.empty() && stroke.normals.size() != stroke.points.size())
-        arg_error(kStroke, "/normals", "there must be one per point.",
-                  "Leave `normals` out to read them from the surface.");
     stroke.radius = number_or(kStroke, a, "radius", 0.05f, 1e-5, kPaintMaxRadius);
     stroke.hardness = number_or(kStroke, a, "hardness", 0.5f, 0, 1);
     stroke.maxAngle = number_or(kStroke, a, "maxAngle", 100, 0, 180);
@@ -839,6 +873,22 @@ Json stroke_command(const std::string& projectDir, const Json& a) {
     if (const auto it = a.find("stencil"); it != a.end() && !it->is_null())
         stroke.stencil = stencil_args(projectDir, *it);
     stroke.mask = mask_args(kStroke, a);
+    return stroke;
+}
+
+Json stroke_command(const std::string& projectDir, const Json& a) {
+    check_arg_keys(kStroke, a, "",
+                   {"path", "layer", "paint", "erase", "points", "normals", "radius", "hardness", "opacity", "mirror",
+                    "stencil", "parts", "faces", "maxAngle", "overwrite"});
+    const std::string rel = model_path_arg(kStroke, a);
+    std::vector<Vec3> points = points_arg(kStroke, a, "points");
+    std::vector<Vec3> normals = points_arg(kStroke, a, "normals");
+    if (!normals.empty() && normals.size() != points.size())
+        arg_error(kStroke, "/normals", "there must be one per point.",
+                  "Leave `normals` out to read them from the surface.");
+    PaintStroke stroke = brush_args(projectDir, a);
+    stroke.points = std::move(points);
+    stroke.normals = std::move(normals);
     if (stroke.points.empty() && !stroke.stencil)
         arg_error(kStroke, "/points", "a stroke needs at least one point.",
                   "Points in model space, such as [[0, 0.5, 0.5]], or a `stencil` alone.");
@@ -1176,3 +1226,366 @@ void register_model_paint_commands(CommandRegistry& registry, const std::string&
 }
 
 }  // namespace fa::assets_detail
+
+// ---- fa/tooling/model_paint_session.h ------------------------------------------------------------------------------------
+
+namespace fa {
+
+using namespace assets_detail;
+
+namespace {
+
+// the pictures of one channel that a session holds
+constexpr std::uint64_t kSessionPictureBytes = std::uint64_t(768) << 20;
+
+bool same_geometry(const MeshData& a, const MeshData& b) {
+    if (a.positions != b.positions || a.normals != b.normals || a.uvs != b.uvs || a.indices != b.indices ||
+        a.submeshes.size() != b.submeshes.size())
+        return false;
+    for (std::size_t i = 0; i < a.submeshes.size(); ++i) {
+        const MeshSubmesh &l = a.submeshes[i], &r = b.submeshes[i];
+        if (l.start != r.start || l.count != r.count || l.part != r.part) return false;
+    }
+    return true;
+}
+
+// The rectangle `r` of a picture that holds it.
+Image cut(const Image& from, const PaintRect& r) {
+    Image out;
+    out.width = r.width;
+    out.height = r.height;
+    out.rgba.resize(std::size_t(r.width) * std::size_t(r.height) * 4);
+    for (int y = 0; y < r.height; ++y)
+        std::copy_n(&from.rgba[(std::size_t(r.y + y) * std::size_t(from.width) + std::size_t(r.x)) * 4],
+                    std::size_t(r.width) * 4, &out.rgba[std::size_t(y) * std::size_t(r.width) * 4]);
+    return out;
+}
+
+// A layer the compositor can draw any rectangle of on its own: pixels at the corner with nothing that looks around them.
+bool cuttable(const ImageLayer& l) {
+    return l.kind == ImageLayerKind::Pixels && l.x == 0 && l.y == 0 && l.masks.empty() && l.adjustments.empty() &&
+           l.effects.empty() && !l.hasCels && l.children.empty();
+}
+
+}  // namespace
+
+Result<PaintBrush> read_paint_brush(const std::string& projectDir, const Json& args) {
+    try {
+        ProjectRootGuard root(projectDir);
+        PaintBrush out;
+        out.stroke = brush_args(projectDir, args);
+        out.values = paint_args(kStroke, args, out.stroke.stencil.has_value()).value;
+        out.layer = tooling_detail::arg_string(args, "layer", false, model_paint_detail::kPaintLayer);
+        return out;
+    } catch (const CommandError& e) {
+        return Error{e.what(), e.hint};
+    }
+}
+
+struct ModelPaintSession::Data {
+    std::string projectDir, rel;
+    PaintChannel channel = PaintChannel::Base;
+    int size = 0, bleed = 0;
+    bool textured = false;
+    std::shared_ptr<const MeshData> mesh;
+    std::shared_ptr<const PaintCanvas> canvas;
+    std::vector<PaintSessionLayer> layers;
+    ImageDocument doc;   // of the channel, with the texture's layers
+    bool byRect = true;  // every layer of `doc` can be composed a rectangle at a time
+    std::map<std::string, std::shared_ptr<const Image>> pictures;  // by the layer's source; size x size when `byRect`
+    std::map<std::string, std::string> sources;                    // the user's layer -> its source
+    std::map<std::string, Error> blocked;                          // the user's layer -> why it cannot be painted on
+    std::vector<std::pair<std::string, std::uint64_t>> files;      // what was read, and each one's stamp then
+};
+
+namespace {
+
+// Size and time of a project file; 0 when there is none.
+std::uint64_t stamp_of(const std::string& projectDir, const std::string& rel) {
+    const auto path = resolve_project_path(projectDir, rel);
+    std::error_code ec;
+    if (!path.ok() || !stdfs::is_regular_file(*path, ec)) return 0;
+    const std::uint64_t size = std::uint64_t(stdfs::file_size(*path, ec));
+    const std::uint64_t time = std::uint64_t(stdfs::last_write_time(*path, ec).time_since_epoch().count());
+    return ((time * 1099511628211ULL) ^ size) | 1;
+}
+
+}  // namespace
+
+ModelPaintSession::ModelPaintSession(std::unique_ptr<Data> data) : d_(std::move(data)) {}
+ModelPaintSession::~ModelPaintSession() = default;
+
+const std::string& ModelPaintSession::path() const { return d_->rel; }
+PaintChannel ModelPaintSession::channel() const { return d_->channel; }
+int ModelPaintSession::size() const { return d_->size; }
+bool ModelPaintSession::textured() const { return d_->textured; }
+const MeshData& ModelPaintSession::mesh() const { return *d_->mesh; }
+const PaintCanvas& ModelPaintSession::canvas() const { return *d_->canvas; }
+const std::vector<PaintSessionLayer>& ModelPaintSession::layers() const { return d_->layers; }
+
+Result<std::shared_ptr<const ModelPaintSession>>
+ModelPaintSession::open(const std::string& projectDir, const std::string& rel, PaintChannel channel,
+                        const std::shared_ptr<const ModelPaintSession>& previous) {
+    try {
+        auto d = std::make_unique<Data>();
+        d->projectDir = projectDir;
+        d->rel = rel;
+        d->channel = channel;
+        ProjectRootGuard root(projectDir);
+        // (stamped before they are read: a write in between shows as stale, never as read)
+        const auto watch = [&](const std::string& file) { d->files.emplace_back(file, stamp_of(projectDir, file)); };
+        watch(rel);
+        const Model m = open_model(projectDir, rel);
+        watch(m.texDoc);
+        watch(model_paint_detail::channel_document(m.doc, m.output, channel));
+        auto built = model_eval_cache::evaluate(projectDir, m.rel, m.json, m.knobs, m.doc);
+        if (!built.ok()) return Error{m.rel + ": " + built.error().message, built.error().hint};
+        model_texture_detail::atlas_size(m.doc, *built, d->size, d->bleed);
+        if (previous && previous->d_->size == d->size && previous->d_->bleed == d->bleed &&
+            same_geometry(*previous->d_->mesh, built->data)) {
+            d->mesh = previous->d_->mesh;
+            d->canvas = previous->d_->canvas;
+        } else {
+            auto canvas = PaintCanvas::prepare(built->data, d->size, d->bleed);
+            if (!canvas.ok()) return Error{m.rel + ": " + canvas.error().message, canvas.error().hint};
+            d->canvas = std::make_shared<const PaintCanvas>(std::move(*canvas));
+            d->mesh = std::make_shared<const MeshData>(std::move(built->data));
+        }
+
+        const auto base = read_json(projectDir, m.texDoc);
+        d->textured = base.has_value();
+        const Json texture =
+            base ? *base
+                 : Json::object({{"layers", Json::array({Json::object(
+                                                {{"kind", "pixels"}, {"name", model_paint_detail::kPaintLayer}})})}});
+
+        // the channel's document, with the layers the command would give it (sync_layers), written nowhere
+        const std::string docRel = model_paint_detail::channel_document(m.doc, m.output, channel);
+        std::optional<Json> json;
+        std::string foreign;
+        if (channel == PaintChannel::Base || model_paint_detail::is_paint_document(projectDir, docRel, channel))
+            json = read_json(projectDir, docRel);
+        else if (bytes_of(projectDir, docRel))
+            foreign = "'" + docRel + "' was not made by model.paint: the " + paint_channel_name(channel) +
+                      " channel cannot be painted while it is there.";
+        Json preview = json ? *json : Json::object({{"format", kImageDocFormat}, {"layers", Json::array()}});
+        const std::vector<Json> mine = user_layers(preview);
+        std::vector<Json> synced;
+        std::set<std::string> names;
+        for (const Json& l : user_layers(texture)) {
+            const std::string name = text_of(l, "name");
+            PaintSessionLayer out;
+            out.name = name;
+            if (const Json v = field(l, "blend", "normal"); v.is_string()) out.blend = v.get<std::string>();
+            if (const Json v = field(l, "opacity", 1.0); v.is_number())
+                out.opacity = float(std::clamp(v.get<double>(), 0.0, 1.0));
+            if (const Json v = field(l, "visible", true); v.is_boolean()) out.visible = v.get<bool>();
+            d->layers.push_back(out);
+            names.insert(name);
+            if (const int at = layer_at(mine, name); at >= 0) {
+                synced.push_back(mine[std::size_t(at)]);
+                continue;
+            }
+            Json layer = Json::object({{"kind", "pixels"}, {"name", name}});
+            layer["source"] = "assets/__paint_preview_" + std::to_string(synced.size()) + ".png";  // of no file
+            for (const char* key : {"opacity", "blend", "visible"})
+                if (l.contains(key)) layer[key] = l[key];
+            synced.push_back(layer);
+        }
+        for (const Json& l : mine)
+            if (!names.contains(text_of(l, "name"))) synced.push_back(l);
+        set_user_layers(preview, synced);
+        preview["width"] = d->size;
+        preview["height"] = d->size;
+        for (const Json& l : synced) {
+            const std::string name = text_of(l, "name");
+            d->sources[name] = text_of(l, "source");
+            try {
+                if (!foreign.empty()) fail("invalid_argument", foreign, "Move or rename that file.");
+                check_paintable(docRel, l);
+            } catch (const CommandError& e) {
+                d->blocked.emplace(name, Error{e.what(), e.hint});
+            }
+        }
+        // "": a layer not painted yet names no file, so sources are not asked to exist (they are read below)
+        auto parsed = parse_image_document(preview, docRel, "");
+        if (!parsed.ok()) return parsed.error();
+        d->doc = std::move(*parsed);
+
+        std::uint64_t count = 0;
+        for (const ImageLayer& l : d->doc.layers) {
+            d->byRect = d->byRect && cuttable(l);
+            if (l.kind == ImageLayerKind::Pixels && !l.source.empty()) ++count;
+        }
+        const std::uint64_t each = std::uint64_t(d->size) * std::uint64_t(d->size) * 4;
+        if (each != 0 && count > kSessionPictureBytes / each)
+            return Error{std::format("{}: {} layers of {} x {} are more than the live preview holds.", docRel, count,
+                                     d->size, d->size),
+                         "Merge layers (image.* on that document), lower texturing.size, or paint with "
+                         "model.paint.stroke."};
+        const ImportLimits limits = project_import_limits(projectDir);
+        for (const ImageLayer& l : d->doc.layers) {
+            if (l.kind != ImageLayerKind::Pixels || l.source.empty()) continue;
+            const auto file = resolve_project_path(projectDir, l.source);
+            std::error_code ec;
+            Image image = transparent(d->size);
+            watch(l.source);
+            if (file.ok() && stdfs::is_regular_file(*file, ec)) {
+                auto loaded = load_image(*file, limits);
+                if (!loaded.ok()) return Error{l.source + ": " + loaded.error().message, loaded.error().hint};
+                if (d->byRect)
+                    copy_corner(*loaded, image, std::min(loaded->width, d->size), std::min(loaded->height, d->size));
+                else
+                    image = std::move(*loaded);
+            }
+            d->pictures[l.source] = std::make_shared<const Image>(std::move(image));
+        }
+        return std::shared_ptr<const ModelPaintSession>(new ModelPaintSession(std::move(d)));
+    } catch (const CommandError& e) {
+        return Error{e.what(), e.hint};
+    }
+}
+
+Result<Image> ModelPaintSession::layer_picture(const std::string& layer) const {
+    if (const auto it = d_->blocked.find(layer); it != d_->blocked.end()) return it->second;
+    const auto source = d_->sources.find(layer);
+    if (source == d_->sources.end())
+        return Error{"there is no layer '" + layer + "'.", "Pick a layer of the list, or add one."};
+    Image out = transparent(d_->size);
+    if (const auto it = d_->pictures.find(source->second); it != d_->pictures.end())
+        copy_corner(*it->second, out, std::min(it->second->width, d_->size), std::min(it->second->height, d_->size));
+    return out;
+}
+
+std::shared_ptr<const ModelPaintSession> ModelPaintSession::with_layer(const std::string& layer, Image picture) const {
+    const auto source = d_->sources.find(layer);
+    if (source == d_->sources.end() || picture.width != d_->size || picture.height != d_->size) return nullptr;
+    auto d = std::make_unique<Data>(*d_);
+    d->pictures[source->second] = std::make_shared<const Image>(std::move(picture));
+    for (auto& [file, stamp] : d->files) stamp = stamp_of(d->projectDir, file);  // the stroke wrote them
+    return std::shared_ptr<const ModelPaintSession>(new ModelPaintSession(std::move(d)));
+}
+
+bool ModelPaintSession::stale() const {
+    return std::any_of(d_->files.begin(), d_->files.end(), [this](const auto& watched) {
+        return stamp_of(d_->projectDir, watched.first) != watched.second;
+    });
+}
+
+Result<void> ModelPaintSession::compose(const std::string& layer, const Image* painted, PaintRect rect,
+                                        Image& into) const {
+    const int size = d_->size;
+    const std::size_t bytes = std::size_t(size) * std::size_t(size) * 4;
+    std::string replaced;
+    if (painted) {
+        const auto source = d_->sources.find(layer);
+        if (source == d_->sources.end() || painted->width != size || painted->height != size)
+            return Error{"the painted picture does not fit the layer '" + layer + "'.", "Take it from layer_picture."};
+        replaced = source->second;
+    }
+    if (into.width != size || into.height != size || into.rgba.size() != bytes) {
+        into = transparent(size);
+        rect = {};
+    }
+    if (rect.empty()) rect = {0, 0, size, size};
+    const int x0 = std::clamp(rect.x, 0, size), y0 = std::clamp(rect.y, 0, size);
+    rect = {x0, y0, std::clamp(rect.x + rect.width, x0, size) - x0, std::clamp(rect.y + rect.height, y0, size) - y0};
+    if (rect.empty()) return {};
+
+    ImageDocument doc = d_->doc;
+    std::map<std::string, Image> pictures;
+    if (d_->byRect) {
+        doc.width = rect.width;
+        doc.height = rect.height;
+        for (const auto& [source, image] : d_->pictures)
+            pictures.emplace(source, cut(painted && source == replaced ? *painted : *image, rect));
+    } else {
+        for (const auto& [source, image] : d_->pictures) pictures.emplace(source, *image);
+        if (painted) pictures[replaced] = *painted;
+    }
+    ImageRenderOptions options;
+    options.projectDir = d_->projectDir;
+    options.pictures = &pictures;
+    auto made = composite_image_document(doc, options);
+    if (!made.ok()) return made.error();
+    const Image& picture = made->image;
+    if (d_->byRect) {
+        for (int y = 0; y < rect.height; ++y)
+            std::copy_n(&picture.rgba[std::size_t(y) * std::size_t(rect.width) * 4], std::size_t(rect.width) * 4,
+                        &into.rgba[(std::size_t(rect.y + y) * std::size_t(size) + std::size_t(rect.x)) * 4]);
+    } else {
+        for (int y = rect.y; y < rect.y + rect.height; ++y) {
+            const std::size_t at = (std::size_t(y) * std::size_t(size) + std::size_t(rect.x)) * 4;
+            std::copy_n(&picture.rgba[at], std::size_t(rect.width) * 4, &into.rgba[at]);
+        }
+    }
+    return {};
+}
+
+PaintRecorder::PaintRecorder() : outer_(tlsRecorder) { tlsRecorder = this; }
+PaintRecorder::~PaintRecorder() { tlsRecorder = outer_; }
+
+Result<std::vector<std::string>> apply_paint_step(const std::string& projectDir, const std::string& rel,
+                                                  const std::vector<PaintFileChange>& files, bool forward) {
+    const char* what = forward ? "redone" : "undone";
+    ProjectRootGuard root(projectDir);
+    const auto same = [](const std::optional<std::string>& now, const std::shared_ptr<const std::string>& want) {
+        return now ? want && *now == *want : !want;
+    };
+    // nothing is written until every file somebody may have worked on is known to be as the step left it
+    std::vector<bool> stale(files.size(), false);
+    for (std::size_t i = 0; i < files.size(); ++i) {
+        const PaintFileChange& f = files[i];
+        if (same(bytes_of(projectDir, f.path), forward ? f.before : f.after)) continue;
+        if (f.source)
+            return Error{"'" + f.path + "' changed since this step, so it was not " + what + ": nothing was written.",
+                         "Something else wrote it (another tool, or an edit outside the undo stack). Paint over it, or "
+                         "put the file back yourself."};
+        stale[i] = true;  // a bake made it again: bake once more rather than overwrite it
+    }
+    Journal journal(projectDir);
+    for (const PaintFileChange& f : files) journal.keep(f.path);
+    const auto give_up = [&journal, what](const std::string& file, const std::string& why) {
+        const std::vector<std::string> failed = journal.restore();
+        return Error{"'" + file + "' could not be written (" + why + "), so the step was not " + what + "." +
+                         (failed.empty() ? std::string(" Nothing was changed.")
+                                         : " These files could not be put back: " + join(failed, ", ") + "."),
+                     "Close the program that holds the file, check the folder is writable, and try again."};
+    };
+    for (std::size_t i = 0; i < files.size(); ++i) {
+        const PaintFileChange& f = files[i];
+        if (stale[i]) continue;
+        const auto& target = forward ? f.after : f.before;
+        const Json &from = forward ? f.entryBefore : f.entryAfter, &to = forward ? f.entryAfter : f.entryBefore;
+        const auto path = resolve_project_path(projectDir, f.path);
+        if (!path.ok()) return give_up(f.path, path.error().message);
+        if (!same(bytes_of(projectDir, f.path), target)) {
+            std::string err;
+            std::error_code ec;
+            if (target) {
+                if (!tooling_detail::write_file(*path, *target, &err)) return give_up(f.path, err);
+            } else if (stdfs::remove(*path, ec); ec) {
+                return give_up(f.path, ec.message());
+            }
+        }
+        if (from != to && assets::entry(f.path) == from) {
+            const auto done = assets::update_entry(f.path, [&to](Json& e) { e = to; });
+            if (!done.ok()) return give_up(assets::kManifestFile, done.error().message);
+        }
+    }
+    std::vector<std::string> warnings;
+    if (std::find(stale.begin(), stale.end(), true) != stale.end()) {
+        for (const PaintFileChange& f : files) {
+            if (!ends_with(f.path, ".image.json") || !bytes_of(projectDir, f.path)) continue;
+            auto baked = bake_image_document(projectDir, f.path);
+            if (!baked.ok()) warnings.push_back(f.path + ": " + baked.error().message);
+        }
+        if (bytes_of(projectDir, rel)) {
+            auto baked = bake_model_document(projectDir, rel, {});
+            if (!baked.ok()) warnings.push_back(rel + ": " + baked.error().message);
+        }
+    }
+    return warnings;
+}
+
+}  // namespace fa

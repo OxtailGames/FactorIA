@@ -700,6 +700,8 @@ bool Editor::boot(const std::string& dirIn) {
         modeler_.pickBefore.clear();  // the two paths named files of the old project
         modeler_.pickAfter.clear();
         modeler_.compareButtonsFor.clear();
+        modeler_.paint.reset();  // (the paint tool's worker is joined here)
+        modeler_.painting = false;
         modeler_.model.reset();    // (its evaluation worker is joined here)
         graph_release_textures();  // the Graph panel: its picture belongs to this context
         graph_ = GraphUi{};        // (its preview waits at most two seconds for a compile in flight)
@@ -1673,6 +1675,9 @@ void Editor::after_command(const std::string& name, const Json& args, const Comm
     if (name.rfind("anim.", 0) == 0 && command_edits_scene(name, args) == false && name != "anim.check" &&
         name != "anim.filmstrip" && name != "anim.exposure")
         anim_.dirtyPose = true;
+    // A model or a picture changed (the Console, the AI, a panel): the paint tool reads it again.
+    if (modeler_.paint && (name.rfind("model.", 0) == 0 || name.rfind("image.", 0) == 0))
+        if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly) modeler_.paint->invalidate();
     // Commands that write or delete project files: the Project panel reads the folder again (it never walks the disk per frame).
     // vfx.play and vfx.stop change the running game only (they write no file), and a game plays many of them: no rescan for those.
     if (const CommandInfo* ci = engine_->commands().info(name);
@@ -2245,23 +2250,24 @@ void Editor::step_history(bool forward) {
         Apply apply;
     };
     static const Special kSpecials[] = {
-        {"$clip", &Editor::anim_apply_clip_undo},     // anim_panel.cpp
-        {"$clip3d", &Editor::anim3d_apply_undo},      // anim3d_panel.cpp
-        {"$rig2d", &Editor::rig2d_apply_undo},        // bone_autorig.cpp
-        {"$kit", &Editor::kit_apply_undo},            // dressup_panel.cpp
-        {"$image", &Editor::image_apply_undo},        // image_panel.cpp
-        {"$vector", &Editor::vector_apply_undo},      // vector_panel.cpp
-        {"$sound", &Editor::sound_apply_undo},        // sound_panel.cpp
-        {"$particle", &Editor::particle_apply_undo},  // particle_panel.cpp
-        {"$graph", &Editor::graph_apply_undo},        // graph_panel.cpp
-        {"$music", &Editor::music_apply_undo},        // music_panel.cpp
-        {"$modeler", &Editor::modeler_apply_undo},    // modeler_panel.cpp
-        {"$timeline", &Editor::timeline_apply_undo},  // timeline_panel.cpp
-        {"$table", &Editor::table_apply_undo},        // table_panel.cpp
-        {"$dialogue", &Editor::dialogue_apply_undo},  // dialogue_panel.cpp
-        {"$worldmap", &Editor::worldmap_apply_undo},  // world_map_panel.cpp
-        {"$voxel", &Editor::voxel_apply_undo},        // voxel_panel.cpp
-        {"$level", &Editor::level_apply_undo},        // level_panel.cpp
+        {"$clip", &Editor::anim_apply_clip_undo},          // anim_panel.cpp
+        {"$clip3d", &Editor::anim3d_apply_undo},           // anim3d_panel.cpp
+        {"$rig2d", &Editor::rig2d_apply_undo},             // bone_autorig.cpp
+        {"$kit", &Editor::kit_apply_undo},                 // dressup_panel.cpp
+        {"$image", &Editor::image_apply_undo},             // image_panel.cpp
+        {"$vector", &Editor::vector_apply_undo},           // vector_panel.cpp
+        {"$sound", &Editor::sound_apply_undo},             // sound_panel.cpp
+        {"$particle", &Editor::particle_apply_undo},       // particle_panel.cpp
+        {"$graph", &Editor::graph_apply_undo},             // graph_panel.cpp
+        {"$music", &Editor::music_apply_undo},             // music_panel.cpp
+        {"$modeler", &Editor::modeler_apply_undo},         // modeler_panel.cpp
+        {"$modelpaint", &Editor::model_paint_apply_undo},  // model_paint_panel.cpp
+        {"$timeline", &Editor::timeline_apply_undo},       // timeline_panel.cpp
+        {"$table", &Editor::table_apply_undo},             // table_panel.cpp
+        {"$dialogue", &Editor::dialogue_apply_undo},       // dialogue_panel.cpp
+        {"$worldmap", &Editor::worldmap_apply_undo},       // world_map_panel.cpp
+        {"$voxel", &Editor::voxel_apply_undo},             // voxel_panel.cpp
+        {"$level", &Editor::level_apply_undo},             // level_panel.cpp
     };
     if (from.back().kind == UndoEntry::Kind::Special) {
         for (const Special& sp : kSpecials) {
