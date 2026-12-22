@@ -517,7 +517,7 @@ void prepare_material(const cgltf_material* mat, const cgltf_data* data, const s
 }
 
 // Gives a part of a skinned glTF node its joints and weights (vertex buffer 2). Each part is drawn with the palette of its
-// own skin; a skin with more than kMaxSkinJoints (128) joints is not drawn skinned, so the part stays in bind pose.
+// own skin; a skin with more than kMaxSkinJoints (kSkinMaxJoints) joints is not drawn skinned, so the part stays in bind pose.
 void prepare_skin(const std::string& path, std::shared_ptr<const SkeletonAsset>& skeleton, int node, int primitive,
                   PreparedPart& part, std::vector<std::string>& warnings, const ImportLimits& limits) {
     if (!skeleton) {
@@ -538,18 +538,17 @@ void prepare_skin(const std::string& path, std::shared_ptr<const SkeletonAsset>&
         }
         part.skin.resize(vertexCount);
         for (std::size_t i = 0; i < vertexCount; ++i)
-            for (std::size_t k = 0; k < 4; ++k) {
-                part.skin[i].joints[k] = std::uint8_t(sv.joints[i][k]);
-                part.skin[i].weights[k] = sv.weights[i][k];
-            }
+            for (int k = 0; k < 4; ++k)
+                set_skin_influence(part.skin[i], k, sv.joints[i][std::size_t(k)], sv.weights[i][std::size_t(k)]);
         part.skinIndex = sv.skin;
+        part.skinJoints = int(joints);
         return;
     }
 }
 
 // The morph targets of one primitive (M108.1): the POSITION, NORMAL and TANGENT deltas of every target, put through the same
 // transforms as the vertices (positions and tangents by the linear part of `world`, normals by `normalMat`; no translation).
-// `unpack_floats` applies sparse accessors. `targets` is the mesh's count (at most kMorphMaxTargetsHard); a target without an
+// `unpack_floats` applies sparse accessors. `targets` is the mesh's count (at most kMorphMaxTargets); a target without an
 // attribute has zero deltas. Null when the primitive has no usable targets.
 std::shared_ptr<const MorphData> read_morphs(const cgltf_primitive& prim, std::size_t vertexCount, int targets,
                                              const std::vector<std::string>& names, const std::vector<float>& defaults,
@@ -703,11 +702,11 @@ bool decode_gltf(const std::string& path, const std::uint8_t* bytes, std::size_t
                                     what, pi, prim.targets_count, meshTargets));
                 } else {
                     int targets = int(meshTargets);
-                    if (targets > kMorphMaxTargetsHard) {
-                        out.warnings.push_back(std::format("{} has {} morph targets; the first {} are kept. Remove the "
-                                                           "rest or split the mesh.",
-                                                           what, targets, kMorphMaxTargetsHard));
-                        targets = kMorphMaxTargetsHard;
+                    if (targets > kMorphMaxTargets) {
+                        out.warnings.push_back(std::format("{} has {} morph targets; the renderer keeps at most {}, so "
+                                                           "the first {} are kept. Remove the rest or split the mesh.",
+                                                           what, targets, kMorphMaxTargets, kMorphMaxTargets));
+                        targets = kMorphMaxTargets;
                     }
                     std::vector<std::string> names(std::size_t(std::max(targets, 0)));
                     std::vector<float> defaults(names.size(), 0.0f);
@@ -813,6 +812,7 @@ public:
                 sm.skinVb = make_data_buffer(assets_.gpu_.device(), part.skin.data(),
                                              part.skin.size() * sizeof(SkinVertex), "skin", false, false, skinStorage);
                 sm.skin = part.skinIndex;
+                sm.skinJoints = part.skinJoints;
                 bytes += part.skin.size() * sizeof(SkinVertex);
             }
             if (!part.uv1.empty()) {
@@ -1040,11 +1040,19 @@ std::uint64_t Assets::upload_morph(SubMesh& sm, const char* what) {
         return 0;
     }
     const render::MorphImage img = render::morph_pack_image(d, dev.limits().maxImageSize2d);
-    if (img.dropped)
+    if (img.dropped) {
+        // The reason that applied: the renderer's own limit, or the largest image of this GPU (a dense mesh on a small one).
+        const int side = dev.limits().maxImageSize2d > 0 ? dev.limits().maxImageSize2d : 4096;
+        const std::string why =
+            img.targets >= kMorphMaxTargets
+                ? std::format("the renderer keeps at most {} per part", kMorphMaxTargets)
+                : std::format("no more fit the largest image this GPU makes ({}x{} texels, {} texels a target)", side,
+                              side, std::uint64_t(d.vertices) * std::uint64_t(img.stride));
         FA_WARN("render",
-                "'{}': a part has {} morph targets of {} vertices; the renderer keeps the first {} (at most {}, and as "
-                "many as fit one image the GPU can make). Hint: split the mesh or remove unused targets.",
-                what, d.targets, d.vertices, img.targets, kMorphMaxTargetsHard);
+                "'{}': a part has {} morph targets of {} vertices; the first {} are kept: {}. Hint: split the mesh or "
+                "remove unused targets.",
+                what, d.targets, d.vertices, img.targets, why);
+    }
     if (img.targets <= 0) return 0;
     gpu::ImageDesc desc;
     desc.width = img.width;

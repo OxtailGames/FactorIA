@@ -246,18 +246,21 @@ TEST_CASE("gltf validate: skins, weights, joints and UVs") {
     CHECK(weight->count >= 1);
     CHECK(weight->severity == "warning");
 
-    SUBCASE("a skin with 129 joints") {
-        Model plain;
-        const auto big = plain.bytes([](Json& j) {
-            j["nodes"][0]["skin"] = 0;
-            Json joints = Json::array();
-            for (int i = 0; i < 129; ++i) {
-                j["nodes"].push_back(Json::object({{"name", "j"}}));
-                joints.push_back(i + 1);
-            }
-            j["skins"] = Json::array({Json::object({{"joints", joints}})});
-        });
-        CHECK(find(validate(big), "skin_joints"));
+    SUBCASE("a skin with 513 joints (129 and 512 draw)") {
+        for (const int count : {129, 512, 513}) {
+            CAPTURE(count);
+            Model plain;
+            const auto big = plain.bytes([count](Json& j) {
+                j["nodes"][0]["skin"] = 0;
+                Json joints = Json::array();
+                for (int i = 0; i < count; ++i) {
+                    j["nodes"].push_back(Json::object({{"name", "j"}}));
+                    joints.push_back(i + 1);
+                }
+                j["skins"] = Json::array({Json::object({{"joints", joints}})});
+            });
+            CHECK((find(validate(big), "skin_joints") != nullptr) == (count > 512));
+        }
     }
 }
 

@@ -98,7 +98,7 @@ without splitting its batch: the tint is a value of each character, not part of 
 What is not shared: an entity that blends morph targets, one with a baked lightmap, one drawn from a material's `buffers`, and models
 whose skins have different joint counts. Each LOD level (and each cross-fade) is its own batch. Every character costs its joints each
 frame, 3 texels (48 bytes) a joint per camera, in an image of 1024 x 1024 texels (fewer rows on a GPU with a smaller texture limit,
-128 joints a skin at most): when the characters of a camera do not fit, the ones past the image are drawn in their bind pose and the
+512 joints a skin at most): when the characters of a camera do not fit, the ones past the image are drawn in their bind pose and the
 log warns once, each character whole, never half of its skins.
 
 #### Baked clips for a crowd

@@ -361,9 +361,11 @@ the first fixed step there is no palette yet and the model shows in its bind pos
 
 - **Several skins:** each mesh is drawn with the palette of its own skin (a file with two skins over the same joints, one
   per hand, draws both right). The skins of a file are numbered as in the glTF; the importer's rigid skins come after.
-- **At most 128 joints per skin** (3x4 matrices in an RGBA32F image the vertex stage reads with `texelFetch`, 384 texels per
-  skin, so no vertex uniform limit of WebGL2/GLES3 applies). Over the limit the model is drawn in bind pose and a warning says
-  so; so is a GPU that cannot sample RGBA32F in the vertex stage.
+- **At most 512 joints per skin** (3x4 matrices in an RGBA32F image the vertex stage reads with `texelFetch`, 3 texels a
+  joint, so no vertex uniform limit of WebGL2/GLES3 applies). A vertex holds its joint indices in 9 bits (the low 8 in the
+  joint byte, the ninth in the sign of the weight), so it is as large as it was: 20 bytes. Over the limit the model is drawn
+  in bind pose and a warning says so; so is a GPU that cannot sample RGBA32F in the vertex stage. Rigs that FactorIA
+  generates (`rig.fit`, `rig.skin`) keep their own limit of 128 bones.
 - Shadows follow the animation (the shadow pass uses the same palette).
 - Each animated model is its own draw (a palette per entity): skinned entities never join an instanced batch, even with
   the same model. Many static copies of a model (no Animator) still instance.

@@ -444,7 +444,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     stats_.skinnedInstances = stats_.morphedInstances = 0;
     stats_.cap = cap_;
     if (!device_) return;
-    paletteCount_ = 0;
+    paletteRows_.clear();
     morphLists_.clear();
     morph_evict_names(morphNames_, frameCounter_, kMorphNameCacheMax);
     items_.reserve(opaque.size() + blended.size());

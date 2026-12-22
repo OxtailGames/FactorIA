@@ -209,7 +209,8 @@ std::vector<RigIssue> rig_check_doc(const RigDoc& doc) {
     if (bones.size() + chainBones > kRigMaxBones) {
         if (doc.chains.empty())
             issues.push_back(
-                {"", std::format("the rig has {} bones; a skin may have at most {}", bones.size(), kRigMaxBones),
+                {"",
+                 std::format("the rig has {} bones; a generated rig may have at most {}", bones.size(), kRigMaxBones),
                  "Lower the spine, neck or tail options, or list fewer bones."});
         else {
             std::string used;
@@ -220,8 +221,8 @@ std::vector<RigIssue> rig_check_doc(const RigDoc& doc) {
             issues.push_back(
                 {"/chains",
                  std::format(
-                     "the {} template has {} bones and the chains add {} ({}): {} in all, but a skin may have at "
-                     "most {} bones",
+                     "the {} template has {} bones and the chains add {} ({}): {} in all, but a generated rig may have "
+                     "at most {} bones",
                      doc.templateName, bones.size(), chainBones, used, bones.size() + chainBones, kRigMaxBones),
                  std::format(
                      "Lower `segments` or `count` of a chain, drop `mirror`, remove a chain (rig.remove_chain), or "
@@ -384,8 +385,9 @@ Result<RigFit> fit_rig(const RigDoc& doc, const MeshData& mesh) {
     std::vector<std::string> warnings;
     std::vector<TBone> tbones = build_template(doc, armsOut, wingsSpread);
     if (tbones.size() > kRigMaxBones)
-        return make_error(std::format("the rig has {} bones; a skin may have at most {}", tbones.size(), kRigMaxBones),
-                          "Lower the spine, neck or tail options.");
+        return make_error(
+            std::format("the rig has {} bones; a generated rig may have at most {}", tbones.size(), kRigMaxBones),
+            "Lower the spine, neck or tail options.");
 
     std::vector<Work> W(tbones.size());
     std::map<std::string, int> indexOf;

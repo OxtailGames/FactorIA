@@ -7,8 +7,11 @@ Ring 0 is weighted to Root, ring 1 half and half, ring 2 to Tip. Clips (buffer e
   Spline  CUBICSPLINE translation of Tip from (0,1,0) to (0,2,0) over 1 s, out tangent of key 0 = (1,0,0).
 Run: python make_skinned_two_bone.py  (the scene tests check the numbers against hand-computed values). Also writes skinned_forty_joints.gltf and
 skinned_sixty_four_joints.gltf (M76-P1b, P1c) and skinned_hundred_joints.gltf, skinned_max_joints.gltf (M82): the same column with a skin of
-40, 64, 100 and 128 joints, the most the loader takes. The joints in between carry no vertex and "Tip" is the LAST joint of the skin (index
+40, 64, 100 and 128 joints. The joints in between carry no vertex and "Tip" is the LAST joint of the skin (index
 39, 63, 99 and 127), so the vertices of the upper rings read a joint far past the first 32 (and the first 64) of the palette.
+skinned_129_joints.gltf, skinned_256_joints.gltf, skinned_257_joints.gltf and skinned_512_joints.gltf (M119) are the same column past 128
+joints, up to 512, the most the loader takes (skinned_513_joints.gltf is one more: it is drawn in its bind pose). From 257 joints the index of
+"Tip" does not fit a byte, so JOINTS_0 is unsigned short. They are written without indentation to stay small.
 """
 import base64, json, math, struct, pathlib
 
@@ -58,7 +61,8 @@ def build(extra, uv=False):
         na = acc(add(b"".join(struct.pack("<3f", p[0] * 4, 0, p[2] * 4) for p in pos), 34962), 5126, 12, "VEC3")
         ta = acc(add(b"".join(struct.pack("<2f", .5 * (p[0] + p[2]) + .5, p[1] / 2) for p in pos), 34962), 5126, 12, "VEC2")
         attrs.update({"NORMAL": na, "TEXCOORD_0": ta})
-    ja = acc(add(b"".join(struct.pack("<4B", *j) for j in jnt), 34962), 5121, 12, "VEC4")
+    jfmt, jtype = ("<4B", 5121) if tip < 256 else ("<4H", 5123)
+    ja = acc(add(b"".join(struct.pack(jfmt, *j) for j in jnt), 34962), jtype, 12, "VEC4")
     wa = acc(add(b"".join(struct.pack("<4f", *w) for w in wgt), 34962), 5126, 12, "VEC4")
     attrs.update({"JOINTS_0": ja, "WEIGHTS_0": wa})
     ia = acc(add(b"".join(struct.pack("<H", i) for i in idx), 34963), 5123, len(idx), "SCALAR")
@@ -103,4 +107,9 @@ for name, extra, uv in (("skinned_two_bone.gltf", 0, False), ("skinned_two_bone_
                         ("skinned_hundred_joints.gltf", 98, False), ("skinned_max_joints.gltf", 126, False)):
     out = here / name
     out.write_text(json.dumps(build(extra, uv), indent=1))
+    print("wrote", out)
+# Past 128 joints (M119).
+for joints in (129, 256, 257, 512, 513):
+    out = here / ("skinned_%d_joints.gltf" % joints)
+    out.write_text(json.dumps(build(joints - 2), separators=(",", ":")))
     print("wrote", out)

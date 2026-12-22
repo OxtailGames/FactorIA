@@ -127,7 +127,6 @@ void RtScene::release_skin() {
     if (paletteBuffer_.id) device_->destroy_buffer(paletteBuffer_);
     skinned_.clear();
     paletteRows_.clear();
-    paletteCount_ = 0;
     paletteCapacity_ = 0;
     paletteView_ = {};
     paletteBuffer_ = {};
@@ -321,24 +320,26 @@ void RtScene::prepare_skinned(const Vec3&) {
         }
     }
     // The BLASes, the palettes and the bone extent of the instances that stay.
-    std::unordered_map<const void*, std::uint32_t> palettes;  // only looked up
+    std::unordered_map<const void*, std::pair<std::uint32_t, std::uint32_t>>
+        palettes;  // palette -> (its first row, its joints); only looked up
     static const std::vector<Mat4>
         noJoints;  // a part with no joints reads the identity palette (the kernel's flag skips it anyway)
     paletteRows_.clear();
-    paletteCount_ = 0;
     for (Item& it : items_) {
         if (!it.skinned) continue;
         MeshEntry& e = meshes_.at(it.mesh);
         it.blasId = skinned_blas(e, *it.mesh, it.part, it.entity);
         it.record.blasId = it.blasId;
-        auto [at, fresh] = palettes.emplace(static_cast<const void*>(it.palette), paletteCount_);
+        const std::vector<Mat4>& pose = it.palette ? *it.palette : noJoints;
+        const std::size_t end = paletteRows_.size();  // each palette takes the rows of its own joints (M119)
+        auto [at, fresh] = palettes.try_emplace(static_cast<const void*>(it.palette), std::uint32_t(end / 4),
+                                                rt_skin_palette_joints(pose.size()));
         if (fresh) {
-            paletteRows_.resize(std::size_t(paletteCount_ + 1) * kRtSkinPaletteFloats);
-            rt_skin_pack_palette(it.palette ? *it.palette : noJoints,
-                                 paletteRows_.data() + std::size_t(paletteCount_) * kRtSkinPaletteFloats);
-            ++paletteCount_;
+            paletteRows_.resize(end + std::size_t(at->second.second) * 12);
+            rt_skin_pack_palette(pose, paletteRows_.data() + end);
         }
-        it.paletteIndex = at->second;
+        it.paletteRow = at->second.first;
+        it.paletteJoints = at->second.second;
         const SubMesh& part = it.mesh->parts[it.part];
         // The box the BLAS is judged by: the part's, grown by what its morph targets may move a vertex (as the culling box is), then the
         // bones' (a part with no joints is the grown box itself).
@@ -461,16 +462,17 @@ bool RtScene::morph_source(MeshEntry& entry, const MeshAsset& mesh, std::uint32_
 }
 
 bool RtScene::ensure_palette_buffer() {
-    if (paletteCount_ == 0) return false;
-    if (paletteBuffer_.id && paletteView_.id && paletteCount_ <= paletteCapacity_) return true;
+    const std::uint32_t rows = std::uint32_t(paletteRows_.size() / 4);
+    if (rows == 0) return false;
+    if (paletteBuffer_.id && paletteView_.id && rows <= paletteCapacity_) return true;
     if (paletteView_.id) device_->destroy_view(paletteView_);
     if (paletteBuffer_.id) device_->destroy_buffer(paletteBuffer_);
     paletteView_ = {};
     paletteBuffer_ = {};
     paletteCapacity_ = 0;
-    const std::uint32_t capacity = std::max<std::uint32_t>(16, next_pow2_u32(paletteCount_));
+    const std::uint32_t capacity = next_pow2_u32(std::max<std::uint32_t>(1024, rows));
     gpu::BufferDesc bd;
-    bd.size = std::size_t(capacity) * kRtSkinPaletteFloats * sizeof(float);
+    bd.size = std::size_t(capacity) * 4 * sizeof(float);
     bd.usage.storageBuffer = true;
     bd.usage.writeTransient = true;
     bd.label = "rt skin palettes";
@@ -540,7 +542,8 @@ void RtScene::plan_skin(std::vector<SkinWork>& work, std::uint32_t buildBudget, 
         e.w.id = b.id;
         e.w.boneMin = it->boneMin;
         e.w.boneMax = it->boneMax;
-        e.w.paletteIndex = it->paletteIndex;
+        e.w.paletteRow = it->paletteRow;
+        e.w.paletteJoints = it->paletteJoints;
         e.w.joints = it->joints;
         e.w.morphMaxDelta = it->morphMaxDelta;
         if (it->morph >= 0 && morph_source(me->second, *b.mesh, b.part)) {
@@ -602,7 +605,7 @@ void RtScene::plan_skin(std::vector<SkinWork>& work, std::uint32_t buildBudget, 
 void RtScene::record_skin_dispatches(gpu::CommandList& list, const std::vector<SkinWork>& work) {
     if (work.empty()) return;
     gpu::BufferWrite wr;
-    const std::size_t bytes = std::size_t(paletteCount_) * kRtSkinPaletteFloats * sizeof(float);
+    const std::size_t bytes = paletteRows_.size() * sizeof(float);
     wr.data = gpu::Range{paletteRows_.data(), bytes};
     wr.buffer = paletteBuffer_;
     wr.dstOffset = 0;
@@ -623,8 +626,8 @@ void RtScene::record_skin_dispatches(gpu::CommandList& list, const std::vector<S
         list.set_bindings(bind);
         RtSkinParams params;
         params.dims[0] = std::int32_t(b.vertexCount);
-        params.dims[1] = std::int32_t(w.paletteIndex * kRtSkinPaletteRows);
-        params.dims[3] = w.joints ? kRtSkinFlagJoints : 0;
+        params.dims[1] = std::int32_t(w.paletteRow);
+        params.dims[3] = (w.joints ? kRtSkinFlagJoints : 0) | std::int32_t(w.paletteJoints << kRtSkinJointsShift);
         if (w.morph >= 0) rt_skin_pack_morph(morphLists_[std::size_t(w.morph)], params);
         list.set_uniforms(kRtSkinUniformParams, gpu::Range{&params, sizeof(params)});
         list.dispatch(int((b.vertexCount + kRtSkinGroupSize - 1) / kRtSkinGroupSize), 1, 1);

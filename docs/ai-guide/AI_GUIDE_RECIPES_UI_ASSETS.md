@@ -361,7 +361,7 @@ hero.animator.on("footstep", () => audio.play("assets/sounds/step.wav"));
 Animation runs in the fixed step, so headless tests and replays match (`game.step(60)` then check
 `hero.animator.state` / `.time`). `import { tween, ease } from "factoria"` moves any number, vector or color over time
 (2D and 3D): `tween(panel.position, { x: 0 }, { duration: 0.4, ease: "backOut" })`, `await tween(...).finished`.
-The model is drawn deformed on the GPU (up to 128 joints per skin; more joints = bind pose plus a warning), shadows included.
+The model is drawn deformed on the GPU (up to 512 joints per skin; more joints = bind pose plus a warning), shadows included.
 Animated entities that show the same model (the same mesh file and LOD level, material and `MeshRenderer.color`) are drawn
 together, whatever their Animator or pose (`MeshRenderer.tint` varies the color of each without splitting them): one draw call per part and pass for all of them, shadows and the depth prepass included, each in its own pose
 (its joints are read from a buffer on every backend). A crowd of one model costs about what one character costs on the

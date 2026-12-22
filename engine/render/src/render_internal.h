@@ -237,11 +237,12 @@ inline int prepass_prev_attr(bool skinned, bool custom, const MeshExtras& e) {
     return first + 3 <= 16 ? first : -1;
 }
 // Joint palettes are read from RGBA32F images by the vertex stage with texelFetch (shaders/mesh_common.glsl), so no vertex uniform limits
-// the joint count: a skin has up to kMaxSkinJoints joints (128; a model with more is drawn in bind pose). Each image is a stream of texels in rows
+// the joint count: a skin has up to kMaxSkinJoints joints (kSkinMaxJoints; a model with more is drawn in bind pose). Each image is a stream of texels in rows
 // of kPrevPaletteWidth: a joint is 3 texels (the three rows of its 3x4 matrix) and a palette is 3 texels per joint of its skin (M115.1: a 2-joint
-// skin takes 6 texels, not the 384 of kMaxSkinJoints; skin_palette_texels in mesh_batch.h; the image ends with up to kPrevPaletteTexels texels of
-// zeros (none when it is full to its row cap), so that a joint index the weights ignore past the last palette reads zeros; past an
-// earlier palette's end it reads the first texels of the next one, which 0 times a finite value makes harmless). There are two images per camera job and frame, each at most
+// skin takes 6 texels, not 3 * kMaxSkinJoints; skin_palette_texels in mesh_batch.h; the image ends with up to 3 texels per joint of the
+// largest skin it holds, at least kMinPalettePadTexels, of zeros (none when it is full to its row cap), so that a joint index the weights
+// ignore past the last palette reads zeros; past an earlier palette's end it reads the first texels of the next one, which 0 times a finite
+// value makes harmless). There are two images per camera job and frame, each at most
 // kPrevPaletteMaxRows rows (16 MiB: 1M texels, never more rows than the device's largest 2D texture, palette_row_cap):
 //  - the CURRENT palettes (block fa_skin_common: view 30, sampler 11), one per skin of every skinned animator the job draws, shared by the
 //    colour, shadow, prepass, G-buffer and subsurface passes of the job (Impl::upload_skin_palettes, DrawContext::skinPalBase), the skins of an
@@ -259,11 +260,24 @@ constexpr int kPrevPaletteWidth = 1024, kPrevPaletteMaxRows = 1024;
 // Skinning: a skinned part has a third vertex buffer (vertex buffer 2) of SkinVertex, and the draw reads its joint palette from the image above.
 constexpr int kMaxSkinJoints = kSkinMaxJoints;          // fa/scene/skeleton.h
 constexpr int kPrevPaletteTexels = 3 * kMaxSkinJoints;  // the largest palette (a skin of kMaxSkinJoints joints)
+constexpr int kMinPalettePadTexels = 3 * 128;           // the zeros after the last palette of an image of small skins
+// A joint index is 9 bits: the low 8 in the byte of the influence (UBYTE4N) and the ninth in the sign of its weight (negative = the joint
+// is 256 more; the weight is the magnitude). So the vertex stays 20 bytes and a skin of 256 joints or fewer is the bytes it always was.
+// Write an influence with set_skin_influence and read it with skin_joint / skin_weight (the shaders: fa_skin_matrix, rt_skin.glsl).
 struct SkinVertex {
     std::uint8_t joints[4];
     float weights[4];
 };
 static_assert(sizeof(SkinVertex) == 20, "SkinVertex must be 20 bytes");
+static_assert(kMaxSkinJoints <= 512, "a joint index is 8 bits and the sign of its weight");
+// A weight that is not above 0 is stored as 0 (a negative one would read as a joint past 255).
+inline void set_skin_influence(SkinVertex& v, int k, int joint, float weight) {
+    const float w = weight > 0.0f ? weight : 0.0f;
+    v.joints[k] = std::uint8_t(joint & 255);
+    v.weights[k] = joint >= 256 ? -w : w;
+}
+inline int skin_joint(const SkinVertex& v, int k) { return int(v.joints[k]) + (v.weights[k] < 0.0f ? 256 : 0); }
+inline float skin_weight(const SkinVertex& v, int k) { return std::fabs(v.weights[k]); }
 
 // Light2D budget of one frame (docs/PERFORMANCE.md): the point lights are added up in a light buffer, one quad each, so the
 // count is bounded by what the vertex stream and the fill rate can take, not by uniforms.
@@ -462,6 +476,7 @@ struct SubMesh {
     // programs (kUv1Buffer); a part without COLOR_1, or lightmapped, is drawn without it. id 0 = none.
     gpu::Buffer windVb{};
     int skin = -1;                           // index of the glTF skin that deforms it (-1 = not skinned)
+    int skinJoints = 0;                      // the joints of that skin (0 = not skinned)
     std::shared_ptr<const MorphData> morph;  // the morph targets of the primitive (null = none)
     // The GPU copy of `morph` (Assets::upload_morph; layout in morph.h): the delta image and its view (id 0 = none: the part is drawn in its
     // base shape), its width in texels, the targets it holds (the first ones of `morph`), its flags (kMorphFlagNormals / Tangents) and the
@@ -617,6 +632,7 @@ struct PreparedPart {
     std::vector<float> uv1;             // TEXCOORD_1, two floats per vertex; empty: the primitive has none
     std::vector<std::uint32_t> color1;  // COLOR_1 packed as MeshVertex::color; empty: the primitive has none
     int skinIndex = -1;
+    int skinJoints = 0;                      // the joints of that skin (SubMesh::skinJoints)
     std::shared_ptr<const MorphData> morph;  // null: the primitive has no morph targets
 };
 struct PreparedMesh {

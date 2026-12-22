@@ -32,8 +32,8 @@ MorphImage morph_pack_image(const MorphData& d, int maxSide) {
     const bool tangents = d.hasTangents && d.tangents.size() >= std::size_t(std::max(0, d.targets)) * verts * 3;
     img.flags = (normals ? kMorphFlagNormals : 0) | (tangents ? kMorphFlagTangents : 0);
     img.stride = 1 + (normals ? 1 : 0) + (tangents ? 1 : 0);
-    // The targets whose positions are there, at most kMorphMaxTargetsHard, and as many of those as fit side * side texels.
-    int targets = std::min(d.targets, kMorphMaxTargetsHard);
+    // The targets whose positions are there, at most kMorphMaxTargets, and as many of those as fit side * side texels.
+    int targets = std::min(d.targets, kMorphMaxTargets);
     if (verts == 0) targets = 0;
     while (targets > 0 && d.positions.size() < std::size_t(targets) * verts * 3) --targets;
     const std::uint64_t perTarget = std::uint64_t(verts) * std::uint64_t(img.stride);
@@ -116,10 +116,10 @@ void morph_resolve_weights(const MorphWeights* w, const MorphNameMap* map, const
 }
 
 void morph_pick(const std::vector<float>& weights, int maxActive, MorphActive& out) {
-    const int cap = std::clamp(maxActive, 1, kMorphMaxTargetsHard);
-    std::array<int, kMorphMaxTargetsHard> cand{};
+    const int cap = std::clamp(maxActive, 1, kMorphMaxActive);
+    std::array<int, kMorphMaxTargets> cand{};  // every kept target may have a weight
     int n = 0;
-    for (std::size_t t = 0; t < weights.size() && t < std::size_t(kMorphMaxTargetsHard); ++t)
+    for (std::size_t t = 0; t < weights.size() && t < std::size_t(kMorphMaxTargets); ++t)
         if (weights[t] != 0.0f && std::isfinite(weights[t])) cand[std::size_t(n++)] = int(t);
     if (n > cap) {
         // The largest |weight| first, the lower index on a tie: a strict order, so the pick is the same on every machine.

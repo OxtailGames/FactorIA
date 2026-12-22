@@ -260,12 +260,12 @@ TEST_CASE("morph import: a skinned mesh's deltas use the identity (the vertices 
     CHECK(m.parts[0].verts[0].px == doctest::Approx(1.0f));
 }
 
-TEST_CASE("morph import: more than 64 targets keep the first 64 and warn with the mesh name") {
+TEST_CASE("morph import: more than 256 targets keep the first 256 and warn with the mesh name") {
     Glb g;
     const int pos = g.floats(kTri);
     const int d = g.floats({1, 0, 0, 1, 0, 0, 1, 0, 0});
     std::vector<Json> ts;
-    for (int i = 0; i < 70; ++i) ts.push_back(Json{{"POSITION", d}});
+    for (int i = 0; i < 257; ++i) ts.push_back(Json{{"POSITION", d}});
     Json prim = {{"attributes", {{"POSITION", pos}}}, {"targets", targets_json(ts)}};
     Json doc = {{"scene", 0},
                 {"scenes", Json::array({Json{{"nodes", Json::array({0})}}})},
@@ -275,12 +275,13 @@ TEST_CASE("morph import: more than 64 targets keep the first 64 and warn with th
     std::string error;
     REQUIRE_MESSAGE(decode(g.build(doc), m, error), error);
     REQUIRE(m.parts[0].morph);
-    CHECK(m.parts[0].morph->targets == kMorphMaxTargetsHard);
-    CHECK(m.parts[0].morph->positions.size() == std::size_t(64 * 9));
-    CHECK(m.parts[0].morph->names.size() == 64);
-    CHECK(m.parts[0].morph->names[63] == "target63");
+    CHECK(m.parts[0].morph->targets == 256);
+    CHECK(m.parts[0].morph->positions.size() == std::size_t(256 * 9));
+    CHECK(m.parts[0].morph->names.size() == 256);
+    CHECK(m.parts[0].morph->names[255] == "target255");
     CHECK(has_warning(m, "mesh 'Face'"));
-    CHECK(has_warning(m, "70 morph targets"));
+    CHECK(has_warning(m, "257 morph targets"));
+    CHECK(has_warning(m, "keeps at most 256"));
 }
 
 TEST_CASE("morph import: primitives that disagree on their target count are refused as an inconsistent file") {

@@ -23,8 +23,8 @@ inline constexpr int kBakeMaxFps = 120;
 // The rate a crowd bakes its clips at (the renderer's baked tier and crowd.budget count with it): 30 samples a second is a walk or a run without visible steps.
 inline constexpr int kBakeDefaultFps = 30;
 inline constexpr int kBakeMaxFrames = 4096;
-// Joints of one skin that are baked (the renderer's kMaxSkinJoints: a skin with more is drawn in bind pose).
-inline constexpr int kBakeMaxJoints = 128;
+// Joints of one skin that are baked (kSkinMaxJoints, fa/scene/skeleton.h: a skin with more is drawn in bind pose).
+inline constexpr int kBakeMaxJoints = kSkinMaxJoints;
 
 // The layout of a palette in the skinning image of the renderer (render_internal.h): 3 RGBA32F texels per joint, the three rows of the 3x4 matrix
 // (component c of texel r = m.at(c, r)); a skin has at least one joint (an empty one is the identity) and at most kBakeMaxJoints.

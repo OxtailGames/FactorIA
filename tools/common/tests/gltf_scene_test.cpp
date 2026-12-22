@@ -470,28 +470,28 @@ TEST_CASE("gltf scene: non-indexed geometry, large indices and more than four jo
 
 TEST_CASE("gltf scene: over what the renderer draws is written and warned about") {
     GltfScene s = rig_scene();
-    for (int i = 0; i < 300; ++i) {
+    for (int i = 0; i < 520; ++i) {
         GltfSceneNode bone;
         bone.parent = 1;
         s.skins[0].joints.push_back(int(s.nodes.size()));
         s.skins[0].inverseBind.push_back(Mat4{});
         s.nodes.push_back(bone);
     }
-    s.meshes[0].joints[0] = 299;
-    for (int i = 0; i < 70; ++i)
+    s.meshes[0].joints[0] = 519;
+    for (int i = 0; i < 300; ++i)
         s.meshes[0].morphs.targets.push_back({"t" + std::to_string(i), std::vector<float>(18, 0.0f), {}, {}, 0.0f});
     s.clips[0].channels.pop_back();
     const GltfSceneFile file = write(s);
     REQUIRE(file.warnings.size() == 2);
-    CHECK(file.warnings[0].find("64") != std::string::npos);
-    CHECK(file.warnings[1].find("128") != std::string::npos);
+    CHECK(file.warnings[0].find("256") != std::string::npos);
+    CHECK(file.warnings[1].find("512") != std::string::npos);
     const Cgltf data = parse(file.bytes);
-    CHECK(data->skins[0].joints_count == 302);
-    CHECK(data->meshes[0].primitives[0].targets_count == 72);
+    CHECK(data->skins[0].joints_count == 522);
+    CHECK(data->meshes[0].primitives[0].targets_count == 302);
     const cgltf_accessor* joints = attribute(data->meshes[0].primitives[0], "JOINTS_0");
     REQUIRE(joints != nullptr);
     CHECK(joints->component_type == cgltf_component_type_r_16u);
-    CHECK(unpack(joints)[0] == 299);
+    CHECK(unpack(joints)[0] == 519);
 }
 
 TEST_CASE("gltf scene: each kind of bad input is named") {

@@ -38,7 +38,7 @@ inline int skin_slot(const Animator& a, int skin) {
     return skin > 0 && std::size_t(skin) < a.skinPalettes.size() ? skin : 0;
 }
 // The palettes of an animator are placed one after the other in the palette image, each 3 texels per joint (a joint is the three rows of its 3x4
-// matrix; at least one joint, at most kMaxSkinJoints): a 2-joint skin takes 6 texels, not the 384 of 128 joints.
+// matrix; at least one joint, at most kMaxSkinJoints): a 2-joint skin takes 6 texels, not the 3 * kMaxSkinJoints of the largest one.
 inline int skin_palette_texels(std::size_t paletteSize) {
     return 3 * int(std::clamp<std::size_t>(paletteSize, 1, std::size_t(kMaxSkinJoints)));
 }

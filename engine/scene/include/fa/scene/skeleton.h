@@ -50,8 +50,9 @@ struct SkelSkin {
     std::string rigTemplate;  // the template of a rig.bake skin (extras.factoriaRig.template), "" for any other skin
 };
 
-// The most joints of a skin the renderer skins; a skin with more is drawn in its bind pose.
-inline constexpr int kSkinMaxJoints = 128;
+// The most joints of a skin the renderer skins; a skin with more is drawn in its bind pose. The one source of the number: the renderer
+// (kMaxSkinJoints) and the baked crowd palettes (kBakeMaxJoints) are made from it. The renderer's vertex holds a joint index in 9 bits.
+inline constexpr int kSkinMaxJoints = 512;
 
 // `Weights` animates the morph target weights of a mesh (M108): the channel's `node` is the node that has the mesh.
 enum class AnimPath : std::uint8_t { Translation, Rotation, Scale, Weights };

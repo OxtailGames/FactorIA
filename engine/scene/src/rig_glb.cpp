@@ -5,7 +5,11 @@
 #include <cstring>
 #include <format>
 
+#include "fa/scene/skeleton.h"
+
 namespace fa {
+
+static_assert(kRigMaxBones <= std::size_t(kSkinMaxJoints), "a generated rig must fit one skin of the renderer");
 
 namespace {
 
@@ -18,8 +22,9 @@ std::uint32_t read32(const std::uint8_t* p) {
 Result<std::vector<std::uint8_t>> rig_to_glb(const MeshData& model, const RigFit& fit, const std::string& glbPath,
                                              const RigWeights* given, const MeshMorphs* morphs) {
     if (fit.bones.empty() || fit.bones.size() > kRigMaxBones)
-        return make_error(std::format("a skin needs 1 to {} joints, the rig has {}", kRigMaxBones, fit.bones.size()),
-                          "Lower the spine, neck or tail options.");
+        return make_error(
+            std::format("a generated rig's skin needs 1 to {} joints, the rig has {}", kRigMaxBones, fit.bones.size()),
+            "Lower the spine, neck or tail options.");
     auto base = mesh_to_glb(model, glbPath, morphs);
     if (!base.ok()) return base.error();
     const std::vector<std::uint8_t>& in = *base;

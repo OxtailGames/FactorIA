@@ -217,14 +217,14 @@ struct Renderer::Impl::DrawContext {
     bool doQuadVel = false, doQuadReact = false, ownVelocity = false, quadDepthTest = false;
     gpu::Buffer vmotion{};
     // upload_prev_palettes (M76-P1c): the previous joint palettes of the skinned draws of the prepass in one RGBA32F image (`prevPalView`, empty = none);
-    // `prevPalBase` has the first texel of the palettes of the item at that index of `opaque` (its skin 0's; the others follow, one palette of
-    // kPrevPaletteTexels each, so skin s is `s * kPrevPaletteTexels` later), key `prev_palette_key`. The CPU copy is Impl::prevPalTexels (a
+    // `prevPalBase` has the first texel of the palettes of the item at that index of `opaque` (its skin 0's; the others follow, each as long as
+    // its skin needs: skin_texel_offset), key `prev_palette_key`. The CPU copy is Impl::prevPalTexels (a
     // DrawContext is made again every frame, so a vector here would not keep its capacity).
     gpu::View prevPalView{};
     std::unordered_map<std::uint64_t, int> prevPalBase;
     // upload_skin_palettes: the CURRENT joint palettes of the skinned items of the job in one RGBA32F image (`skinPalView`, empty = none) that every
     // pass of the job reads; `skinPalBase` has the first texel of the palette of (animator, skin), key `skin_palette_key`. The palettes of all the
-    // skins of an animator are one after the other (skin s is `s * kPrevPaletteTexels` after skin 0), or none of them is there.
+    // skins of an animator are one after the other (skin s is skin_texel_offset after skin 0), or none of them is there.
     gpu::View skinPalView{};
     // upload_water_ripples (M109 W2d): the height field of the ripples (water_ripples.h) as an RGBA32F image the water's shader reads at the third
     // material texture (empty = none: the white texture is bound and the draws' fa_w14.w is 0).
@@ -563,12 +563,12 @@ int palette_row_cap(int capSet, int maxSide) {
     return rows;
 }
 
-// The rows of a palette image that holds `texels` RGBA32F texels: whole rows, kMaxSkinJoints * 3 texels more than the last palette ends (a joint
-// index the weights ignore may point past its palette: it reads zeros after the last palette, the next palette's first texels before it;
-// weight 0 either way), rounded up to 16 rows so that the pooled image is not made again for every skinned draw that comes or goes, at
+// The rows of a palette image that holds `texels` RGBA32F texels: whole rows, `padTexels` more than the last palette ends (3 per joint of the
+// largest skin drawn, at least kMinPalettePadTexels: a joint index past its palette, of an animator that lags behind its model, reads zeros
+// after the last palette and the next palette's first texels before it), rounded up to 16 rows so that the pooled image is not made again for every skinned draw that comes or goes, at
 // most `rowCap` (an image full to its cap has less pad: only the last palette is affected).
-int palette_rows(std::size_t texels, int rowCap) {
-    const std::size_t padded = texels + std::size_t(kPrevPaletteTexels);
+int palette_rows(std::size_t texels, int rowCap, int padTexels = kMinPalettePadTexels) {
+    const std::size_t padded = texels + std::size_t(std::clamp(padTexels, kMinPalettePadTexels, kPrevPaletteTexels));
     return std::min(
         rowCap, int(((padded + std::size_t(kPrevPaletteWidth) - 1) / std::size_t(kPrevPaletteWidth) + 15) / 16 * 16));
 }
@@ -2879,11 +2879,15 @@ void Renderer::Impl::upload_prev_palettes(DrawContext& ctx) {
         int lastSlot;
     };
     std::unordered_map<const Animator*, BakedRun> runOfBaked;
+    int padJoints = 0;  // the joints of the largest skin drawn (palette_rows)
     for (std::size_t i = 0; i < ctx.opaque.size(); ++i) {
         const MeshItem& mi = ctx.opaque[i];
         if (!mi.visible || !mi.anim) continue;
         bool skinned = false;
-        for (const SubMesh& part : mi.mesh->parts) skinned = skinned || part.skinVb.id;
+        for (const SubMesh& part : mi.mesh->parts) {
+            skinned = skinned || part.skinVb.id;
+            padJoints = std::max(padJoints, part.skinJoints);
+        }
         if (!skinned) continue;
         if (mi.shell) {
             const auto shared = runOfEntity.find(std::uint64_t(mi.entity.bits()));
@@ -2945,7 +2949,7 @@ void Renderer::Impl::upload_prev_palettes(DrawContext& ctx) {
                     "project; update the graphics driver.");
     }
     if (texels.empty()) return;
-    const int rows = palette_rows(texels.size() / 4, rowCap);
+    const int rows = palette_rows(texels.size() / 4, rowCap, 3 * padJoints);
     texels.resize(std::size_t(rows) * std::size_t(kPrevPaletteWidth) * 4, 0.0f);
     ctx.prevPalView = gpu.write_palette_image(rows, texels.data()).view;
 }
@@ -3001,17 +3005,23 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
     std::vector<float>& texels = skinPalTexels;
     texels.clear();
     bool clipped = false, any = false;
+    int padJoints = 0;  // the joints of the largest skin drawn (palette_rows)
     for (const std::vector<MeshItem>* items : {&ctx.opaque, &ctx.blended}) {
         for (const MeshItem& mi : *items) {
             if (!mi.anim) continue;
             bool skinned = false;
-            for (const SubMesh& part : mi.mesh->parts) skinned = skinned || part.skinVb.id;
-            if (mi.lm.mesh)
-                for (const SubMesh& part : mi.lm.mesh->parts) skinned = skinned || part.skinVb.id;
+            auto look = [&](const std::vector<SubMesh>& parts) {
+                for (const SubMesh& part : parts) {
+                    skinned = skinned || part.skinVb.id;
+                    padJoints = std::max(padJoints, part.skinJoints);
+                }
+            };
+            look(mi.mesh->parts);
+            if (mi.lm.mesh) look(mi.lm.mesh->parts);
             if (!skinned) continue;
             any = true;
             // All the skins of the animator one after the other (the instance carries the first texel of skin 0's palette, the part adds
-            // `skin * kPrevPaletteTexels`), all of them or none: an animator that does not fit is drawn in bind pose, whatever its skin.
+            // skin_texel_offset), all of them or none: an animator that does not fit is drawn in bind pose, whatever its skin.
             const int skins = int(std::max<std::size_t>(1, mi.anim->skinPalettes.size()));
             if (ctx.skinPalBase.count(skin_palette_key(*mi.anim, 0))) continue;
             const std::size_t first = texels.size() / 4, total = std::size_t(animator_palette_texels(*mi.anim));
@@ -3031,7 +3041,7 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
     // The morph headers, by (entity, part): the weights by the component's names (or the mesh's defaults), the largest ones kept.
     bool morphClipped = false, morphPrevClipped = false;
     render::morph_evict_names(morphNames, frameSerial, kMorphNameCacheMax);
-    const int maxActive = std::clamp(quality.maxActiveMorphTargets, 1, kMorphMaxTargetsHard);
+    const int maxActive = std::clamp(quality.maxActiveMorphTargets, 1, kMorphMaxActive);
     const bool keepMorphs = ctx.collectPrev && framePost;
     // prevModels' rules: new, or not drawn in the frame before: the same weights before (no motion of their own); the first time this
     // frame: last frame's are the previous ones; again this frame (another camera or item): as it is.
@@ -3154,7 +3164,7 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
                     "are drawn in their bind pose. Hint: nothing to fix in the project; update the graphics driver.");
     }
     if (!any || texels.empty()) return;
-    const int rows = palette_rows(texels.size() / 4, rowCap);
+    const int rows = palette_rows(texels.size() / 4, rowCap, 3 * padJoints);
     texels.resize(std::size_t(rows) * std::size_t(kPrevPaletteWidth) * 4, 0.0f);
     ctx.skinPalView = gpu.write_palette_image(rows, texels.data()).view;
 }

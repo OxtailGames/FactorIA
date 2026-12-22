@@ -464,7 +464,9 @@ vec4 fa_pal_texel(int t) {
     return texelFetch(sampler2D(fa_pal_tex, fa_pal_smp), ivec2(t & 1023, t >> 10), 0);
 }
 
-// The blend of up to four joint matrices (joint indices are bytes, normalized: x255, clamped to 127. A joint index past the end of the skin's own palette has weight 0 but still reads a texel: the first texels of the NEXT palette in the image, or the zero padding after the last one; 0 times a finite value adds nothing).
+// The blend of up to four joint matrices. A joint index is 9 bits (up to 512 joints a skin): the low 8 in the vertex byte, normalized (x255),
+// and the ninth in the sign of its weight (negative = 256 more; the weight is the magnitude; SkinVertex in render_internal.h). An influence
+// of weight 0 still reads three texels, and 0 times a finite value adds nothing.
 // `base` is the first texel of the instance's palette of skin 0 (FA_INST_SKIN_BASE: its own, per instance; -1 = none), and the draw's part
 // adds fa_skin_info.x, the offset of the palette of its skin from that one (0 for skin 0).
 mat4 fa_skin_matrix(vec4 joints, vec4 weights, int base) {
@@ -472,8 +474,8 @@ mat4 fa_skin_matrix(vec4 joints, vec4 weights, int base) {
     base += int(fa_skin_info.x);
     vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
     for (int i = 0; i < 4; ++i) {
-        int t = base + min(int(joints[i] * 255.0 + 0.5), 127) * 3;
-        float w = weights[i];
+        int t = base + (int(joints[i] * 255.0 + 0.5) + (weights[i] < 0.0 ? 256 : 0)) * 3;
+        float w = abs(weights[i]);
         r0 += fa_pal_texel(t) * w;
         r1 += fa_pal_texel(t + 1) * w;
         r2 += fa_pal_texel(t + 2) * w;
@@ -498,8 +500,8 @@ mat4 fa_prev_skin_matrix(vec4 joints, vec4 weights, int base) {
     base += int(fa_skin_info.x);
     vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
     for (int i = 0; i < 4; ++i) {
-        int t = base + min(int(joints[i] * 255.0 + 0.5), 127) * 3;
-        float w = weights[i];
+        int t = base + (int(joints[i] * 255.0 + 0.5) + (weights[i] < 0.0 ? 256 : 0)) * 3;
+        float w = abs(weights[i]);
         r0 += fa_prev_pal_texel(t) * w;
         r1 += fa_prev_pal_texel(t + 1) * w;
         r2 += fa_prev_pal_texel(t + 2) * w;
