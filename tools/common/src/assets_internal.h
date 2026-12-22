@@ -8,7 +8,7 @@
 //   assets_vox.cpp       MagicaVoxel .vox -> a voxel document
 //   assets_sheet.cpp     the command assets.slice_sheet                   assets_fbx.cpp  FBX -> glb (fbx_*.cpp)
 //   assets_video.cpp     mp4/mov/webm... -> MPEG-1 .mpg through ffmpeg
-//   assets_abc.cpp       Alembic -> glb or a .fageo geometry cache (abc_archive, abc_scene, geo_cache_write)
+//   assets_abc.cpp       Alembic -> glb or a .fageo geometry cache (abc_archive, abc_scene, GeoCacheWriter of fa_authoring)
 #pragma once
 
 #include <array>

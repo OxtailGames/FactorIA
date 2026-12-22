@@ -31,7 +31,7 @@
 #include "fa/scene/world.h"
 #include "fa/tooling/validate.h"
 #include "geo_cache_stream.h"
-#include "geo_cache_write.h"
+#include "fa/authoring/geo_cache_write.h"
 #include "renderer_test_access.h"
 
 using namespace fa;
