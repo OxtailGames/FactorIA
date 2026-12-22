@@ -6,6 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.72](chang
 
 ## Unreleased
 
+- **Morph targets on unwrapped models.** With `uv.method` `unwrap` or `hidden`, the `knobs`, `ops` and `doc` sources of `morphs` now take the model's unwrap instead of making their own. Before, a source that only moved vertices could fail with another vertex count, with a hint that blamed the operation. The vertex count of a source is now compared before the unwrap.
 - **Painting on a model.** `model.paint.stroke` paints the surface of a model from 3D points and a radius in metres, so a stroke crosses UV seams without a gap: base colour, roughness, metal, height and emission, with mirror, erase, masks by part or face and a picture projected as a stencil. `model.paint.layer` adds, removes, reorders, blends and fills layers, `model.paint.info` lists them, and the bake puts the painted channels into the `.glb` as metallic-roughness, normal and emissive maps (`docs/modeling/MODELING_EDITING.md`, "Painting").
 - **Textures from an example picture**: `image.make_seamless` turns a picture into one of the same size that repeats
   without a seam (checked, with a 3 x 3 view of the repeat), and `image.synthesize` makes a larger texture, up to

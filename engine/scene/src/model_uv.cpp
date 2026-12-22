@@ -283,4 +283,31 @@ Result<ModelUvResult> model_uv_apply(const ModelMesh& mesh, const std::vector<st
     return result;
 }
 
+ModelUvSplit model_uv_split(const ModelMesh& before, const ModelMesh& after) {
+    return {before.vertex_count(), before.indices, before.triParts, after.indices, after.uvs};
+}
+
+std::optional<ModelMesh> model_uv_apply_split(const ModelMesh& mesh, const ModelUvSplit& split) {
+    if (mesh.vertex_count() != split.vertices || mesh.indices != split.indices || mesh.triParts != split.triParts)
+        return std::nullopt;
+    const std::size_t n = split.uvs.size();
+    std::vector<std::uint32_t> from(n, 0);  // per vertex after the cut: the vertex of `mesh` it copies
+    for (std::size_t c = 0; c < split.cut.size(); ++c) from[split.cut[c]] = mesh.indices[c];
+    ModelMesh out;
+    out.triParts = mesh.triParts;
+    out.indices = split.cut;
+    out.uvs = split.uvs;
+    const bool normals = mesh.normals.size() == mesh.positions.size();
+    const bool colors = mesh.colors.size() == mesh.positions.size();
+    const bool wind = mesh.windData.size() == mesh.positions.size();
+    out.positions.reserve(n);
+    for (const std::uint32_t v : from) {
+        out.positions.push_back(mesh.positions[v]);
+        if (normals) out.normals.push_back(mesh.normals[v]);
+        if (colors) out.colors.push_back(mesh.colors[v]);
+        if (wind) out.windData.push_back(mesh.windData[v]);
+    }
+    return out;
+}
+
 }  // namespace fa

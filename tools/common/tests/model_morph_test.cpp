@@ -48,6 +48,56 @@ float max_abs(const std::vector<float>& v) {
 
 std::string error_text(const CommandResult& r) { return r.error.dump(); }
 
+// A smooth body that is unwrapped. Where an unwrap cuts depends on the shape, so a source unwrapped on its own ends with
+// other vertices than the model.
+const char* kBody = R"({"format":"factoria.model/1",
+  "knobs":{"height":{"default":1.4,"min":0.6,"max":4,"doc":"Height in metres."}},
+  "uv":{"method":"unwrap"},
+  "nodes":[{"op":"capsule","radius":0.3,"height":{"$knob":"height"},"segments":32,"part":"body"}]})";
+
+// The mesh of a document before its `uv` section cuts it (and before its vertex colours, which may split vertices too).
+MeshData uncut(Json doc, const ModelKnobValues& knobs = {}) {
+    doc.erase("uv");
+    doc.erase("vertexColors");
+    doc.erase("morphs");
+    auto parsed = parse_model_doc(doc, kDoc, nullptr, knobs.empty() ? nullptr : &knobs);
+    REQUIRE(parsed.ok());
+    auto built = evaluate_model(*parsed);
+    REQUIRE(built.ok());
+    return built->data;
+}
+
+float distance3(const std::vector<float>& a, std::size_t i, const std::vector<float>& b, std::size_t j) {
+    float d = 0;
+    for (std::size_t k = 0; k < 3; ++k) d = std::max(d, std::fabs(a[i * 3 + k] - b[j * 3 + k]));
+    return d;
+}
+
+// Every vertex of the baked .glb, with its morph target at full weight, is where (and faces where) the source puts the
+// vertex of the uncut mesh that it copies.
+void check_follows(const GltfMesh& g, std::size_t target, const MeshData& base, const MeshData& source) {
+    REQUIRE(base.vertex_count() == source.vertex_count());
+    REQUIRE(target < g.targets.targets.size());
+    const MeshMorphTarget& t = g.targets.targets[target];
+    REQUIRE(t.positions.size() == g.data.positions.size());
+    std::vector<float> positions = g.data.positions, normals = g.data.normals;
+    for (std::size_t i = 0; i < positions.size(); ++i) {
+        positions[i] += t.positions[i];
+        if (!t.normals.empty()) normals[i] += t.normals[i];
+    }
+    std::size_t astray = 0;
+    for (std::size_t j = 0; j < g.data.vertex_count(); ++j) {
+        bool found = false;
+        for (std::size_t v = 0; v < base.vertex_count() && !found; ++v)
+            found = distance3(g.data.positions, j, base.positions, v) < 1e-5f &&
+                    distance3(g.data.normals, j, base.normals, v) < 1e-3f &&
+                    distance3(positions, j, source.positions, v) < 1e-4f &&
+                    distance3(normals, j, source.normals, v) < 2e-3f;
+        if (!found) ++astray;
+    }
+    CHECK(astray == 0);
+}
+
 }  // namespace
 
 TEST_CASE("model.morph.add: a knobs source becomes a target of the baked .glb") {
@@ -351,4 +401,76 @@ TEST_CASE(
                                        {"bake", false}});
     REQUIRE(r.contains("warnings"));
     CHECK(r["warnings"][0].get<std::string>().find("morph") != std::string::npos);
+}
+
+TEST_CASE("model.morph: the sources of a morph take the unwrap of the model, whatever its engine and the source") {
+    for (const char* method : {"unwrap", "hidden"}) {
+        CAPTURE(method);
+        AssetsProject p;
+        Json body = parse_json(kBody, kDoc).value();
+        body["uv"]["method"] = method;
+        if (std::string(method) == "hidden") body["vertexColors"] = {{"color", {1, 0, 0, 1}}, {"flat", true}};
+        write_all(p.file(kDoc), body.dump());
+        // other documents as sources: one with its own uv section (baked by itself first) and one without
+        const char* kTall = "assets/models/tall.model.json";
+        const char* kPlain = "assets/models/plain.model.json";
+        Json tall = body;
+        tall["knobs"]["height"]["default"] = 2.6;
+        write_all(p.file(kTall), tall.dump());
+        p.ok("model.bake", {{"path", kTall}});
+        const std::string tallGlb = read_all(p.file("assets/models/tall.glb"));
+        Json plain = tall;
+        plain.erase("uv");
+        write_all(p.file(kPlain), plain.dump());
+
+        auto add = [&p](const char* name, const Json& from) {
+            const CommandResult r = p.call("model.morph.add", {{"path", kDoc}, {"name", name}, {"from", from}});
+            REQUIRE_MESSAGE(r.ok, error_text(r));
+        };
+        add("bent", {{"ops", Json::array({{{"op", "bend"}, {"angle", 60}}})}});
+        add("tall", {{"knobs", {{"height", 2.6}}}});
+        add("copy", {{"doc", kTall}});
+        add("plain", {{"doc", kPlain}});
+        p.ok("model.bake", {{"path", kDoc}});
+
+        const GltfMesh g = read_glb(p, kGlb);
+        REQUIRE(g.targets.targets.size() == 4);
+        const MeshData base = uncut(body);
+        CHECK(g.data.vertex_count() > base.vertex_count());  // the model is cut
+        Json bent = body;
+        bent["nodes"] = Json::array({{{"op", "bend"}, {"angle", 60}, {"children", body["nodes"]}}});
+        check_follows(g, 0, base, uncut(bent));
+        const MeshData grown = uncut(body, {{"height", 2.6}});
+        for (std::size_t target = 1; target < 4; ++target) check_follows(g, target, base, grown);
+        CHECK_FALSE(g.targets.targets[0].normals.empty());  // a source whose normals differ keeps its own
+
+        // what was evaluated as a source of a morph is not what the document alone evaluates to
+        p.ok("model.bake", {{"path", kTall}});
+        CHECK(without_source(read_all(p.file("assets/models/tall.glb")), "tall.glb") ==
+              without_source(tallGlb, "tall.glb"));
+    }
+}
+
+TEST_CASE("model.morph: with an unwrap, a source that changes the vertex count still fails and names the op") {
+    AssetsProject p;
+    put(p, kDoc, kBody);
+    const Json bend = {{"op", "bend"}, {"angle", 60}};
+    const std::string before = read_all(p.file(kDoc));
+    const CommandResult bad =
+        p.call("model.morph.add",
+               {{"path", kDoc}, {"name", "smooth"}, {"from", {{"ops", Json::array({bend, {{"op", "subdivide"}}})}}}});
+    REQUIRE_FALSE(bad.ok);
+    const std::string text = error_text(bad);
+    // the two counts are of the meshes before the unwrap
+    const Json body = parse_json(kBody, kDoc).value();
+    Json smooth = body;
+    smooth["nodes"] =
+        Json::array({{{"op", "subdivide"},
+                      {"children", Json::array({{{"op", "bend"}, {"angle", 60}, {"children", body["nodes"]}}})}}});
+    const std::string counts = "the source has " + std::to_string(uncut(smooth).vertex_count()) +
+                               " vertices and the model " + std::to_string(uncut(body).vertex_count());
+    CHECK_MESSAGE(text.find(counts) != std::string::npos, text);
+    CHECK(text.find("Operation 1 (subdivide)") != std::string::npos);
+    CHECK(text.find("/morphs/0/from/ops") != std::string::npos);
+    CHECK(read_all(p.file(kDoc)) == before);  // nothing was written
 }

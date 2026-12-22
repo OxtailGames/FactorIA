@@ -56,6 +56,11 @@ std::string key_of(const std::string& projectDir, const std::string& rel, const 
     for (const Vec4& c : options.stylePalette) key += std::format("{},{},{},{};", c.x, c.y, c.z, c.w);
     for (const ImportLimitInfo& info : import_limit_table())
         key += std::format("{};", options.importLimits.*info.field);
+    if (const ModelUvSplit* split = options.uvSplit.get()) {
+        const auto hash = [](const auto& v) { return sha256_hex(v.data(), v.size() * sizeof(*v.data())); };
+        key += std::format("\nsplit {} {} {} {} {}", split->vertices, hash(split->indices), hash(split->triParts),
+                           hash(split->cut), hash(split->uvs));
+    }
     return key;
 }
 
@@ -113,14 +118,20 @@ std::size_t size_of(const ModelBuild& build) {
     const MeshData& d = build.data;
     const std::size_t floats = d.positions.size() + d.normals.size() + d.uvs.size() + d.uvs1.size() +
                                d.tangents.size() + d.colors.size() + d.windData.size();
-    return floats * sizeof(float) + d.indices.size() * sizeof(std::uint32_t);
+    std::size_t bytes = floats * sizeof(float) + d.indices.size() * sizeof(std::uint32_t);
+    if (const ModelUvSplit* s = build.uvSplit.get())
+        bytes += (s->indices.size() + s->triParts.size() + s->cut.size()) * sizeof(std::uint32_t) +
+                 s->uvs.size() * sizeof(Vec2);
+    return bytes;
 }
 
 }  // namespace
 
 Result<ModelBuild> evaluate(const std::string& projectDir, const std::string& rel, const Json& json,
-                            const ModelKnobValues& knobs, const ModelDoc& doc) {
-    const ModelEvalOptions options = model_project_eval_options(projectDir);
+                            const ModelKnobValues& knobs, const ModelDoc& doc,
+                            std::shared_ptr<const ModelUvSplit> uvSplit) {
+    ModelEvalOptions options = model_project_eval_options(projectDir);
+    options.uvSplit = std::move(uvSplit);
     if (!json.is_object()) return evaluate_model(doc, options);  // no content to know the document by
     const std::string key = key_of(projectDir, rel, json, knobs, options);
     State& s = state();

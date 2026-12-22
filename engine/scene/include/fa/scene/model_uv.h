@@ -11,6 +11,8 @@
 // texture upright and not mirrored when the surface is seen from outside. "Texel density" is texels per metre.
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <utility>
@@ -149,5 +151,25 @@ struct ModelUvResult {
 // unnamed part). Fails with a message that says what to change when a part cannot be unwrapped or the charts cannot fit the texture.
 Result<ModelUvResult> model_uv_apply(const ModelMesh& mesh, const std::vector<std::string>& partNames,
                                      const ModelUvSettings& settings, const ModelUvOptions& options = {});
+
+// ---- the same cut for a moved copy -----------------------------------------------------------------------------------
+
+// Where model_uv_apply cut a mesh, to cut a copy of that mesh with moved vertices (the source of a morph target) the same way. A
+// new unwrap cannot do it: where it cuts depends on the shape, so it would end with other vertices.
+struct ModelUvSplit {
+    std::size_t vertices = 0;             // of the mesh before the cut
+    std::vector<std::uint32_t> indices;   // its triangles
+    std::vector<std::uint32_t> triParts;  // and their parts
+    std::vector<std::uint32_t> cut;       // the triangles after the cut: the same corners in the same order
+    std::vector<Vec2> uvs;                // per vertex after the cut
+};
+
+// The cut that turned `before` into `after`, a model_uv_apply result of it.
+ModelUvSplit model_uv_split(const ModelMesh& before, const ModelMesh& after);
+
+// `mesh` cut as `split` says: each vertex with the position, normal, colour and wind data of the vertex of `mesh` it copies,
+// and the uvs of the split. None when `mesh` does not have the vertex count, the triangles and the parts of the mesh the split
+// was made from.
+std::optional<ModelMesh> model_uv_apply_split(const ModelMesh& mesh, const ModelUvSplit& split);
 
 }  // namespace fa

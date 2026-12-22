@@ -57,11 +57,6 @@ Json wrapped_json(const Json& docJson, const Json& ops, std::size_t count) {
     return out;
 }
 
-struct Source {
-    MeshData mesh;
-    std::vector<std::string> inputs;
-};
-
 struct Context {
     const std::string& projectDir;
     const std::string& rel;
@@ -72,27 +67,36 @@ struct Context {
     ModelEvalOptions options;
 };
 
-Result<MeshData> evaluate_json(const Context& c, const Json& json, const ModelKnobValues& knobs,
-                               std::vector<std::string>* inputs, std::vector<ModelIssue>* issuesOut) {
+// A source made by evaluating a document takes the unwrap of the model (ModelBuild::uvSplit), when it has one.
+Result<ModelBuild> evaluate_json(const Context& c, const Json& json, const ModelKnobValues& knobs,
+                                 std::vector<std::string>* inputs, std::vector<ModelIssue>* issuesOut) {
     std::vector<ModelIssue> issues;
     auto d = parse_model_doc(json, c.rel, &issues, knobs.empty() ? nullptr : &knobs);
     if (!d.ok()) {
         if (issuesOut) *issuesOut = issues;
         return d.error();
     }
-    // remembered: the sources of a morph are as dear to evaluate as the model (an unwrap each), and every bake asks again
-    auto built = model_eval_cache::evaluate(c.projectDir, c.rel, json, knobs, *d);
+    // remembered: every bake asks again, and a source can be as dear as the model (an sdf, a boolean)
+    auto built = model_eval_cache::evaluate(c.projectDir, c.rel, json, knobs, *d, c.base.uvSplit);
     if (!built.ok()) return built.error();
     if (inputs)
         for (const std::string& s : built->inputs) inputs->push_back(s);
-    return std::move(built->data);
+    return built;
+}
+
+// The vertex count a source must have. With an unwrap the meshes are compared before it: the counts after it are the model's.
+std::size_t model_count(const Context& c) {
+    return c.base.uvSplit ? c.base.uvSplit->vertices : c.base.data.vertex_count();
+}
+std::size_t source_count(const Context& c, const ModelBuild& source) {
+    return c.base.uvSplit ? source.verticesBeforeUv : source.data.vertex_count();
 }
 
 // Which op of `ops` first changes the vertex count: the 0-based index, or SIZE_MAX when none does alone.
 std::size_t first_op_changing_count(const Context& c, const Json& ops) {
     for (std::size_t k = 1; k <= ops.size(); ++k) {
         auto m = evaluate_json(c, wrapped_json(c.docJson, ops, k), c.knobs, nullptr, nullptr);
-        if (m.ok() && m->vertex_count() != c.base.data.vertex_count()) return k - 1;
+        if (m.ok() && source_count(c, *m) != model_count(c)) return k - 1;
     }
     return SIZE_MAX;
 }
@@ -109,7 +113,9 @@ std::size_t op_of_pointer(const std::string& pointer, std::size_t ops) {
     return ops - 1 - depth;
 }
 
-Result<MeshData> source_mesh(const Context& c, std::size_t i, const ModelMorph& m, std::vector<std::string>& inputs) {
+// The source of morph `i`; of a `mesh` source only `data` is filled.
+Result<ModelBuild> source_build(const Context& c, std::size_t i, const ModelMorph& m,
+                                std::vector<std::string>& inputs) {
     const Json& v = m.from[m.kind];
     if (m.kind == "knobs") {
         ModelKnobValues k = c.knobs;
@@ -175,13 +181,14 @@ Result<MeshData> source_mesh(const Context& c, std::size_t i, const ModelMorph& 
                                    ? did_you_mean(path, all) + " Model documents: " + join(all, ", ") + "."
                                    : other.error().hint);
         }
-        auto built = model_eval_cache::evaluate(c.projectDir, path, content ? *content : Json(), {}, *other);
+        auto built =
+            model_eval_cache::evaluate(c.projectDir, path, content ? *content : Json(), {}, *other, c.base.uvSplit);
         if (!built.ok())
             return morph_error(c.rel, i, m, "'" + path + "' does not build: " + built.error().message,
                                built.error().hint);
         inputs.push_back(path);
         for (const std::string& s : built->inputs) inputs.push_back(s);
-        return std::move(built->data);
+        return built;
     }
     if (m.kind == "mesh") {
         const std::string path = norm(v.get<std::string>());
@@ -191,7 +198,9 @@ Result<MeshData> source_mesh(const Context& c, std::size_t i, const ModelMorph& 
         auto g = read_gltf_mesh(path, c.options.importLimits);
         if (!g.ok()) return morph_error(c.rel, i, m, g.error().message, g.error().hint);
         inputs.push_back(path);
-        return std::move(g->data);
+        ModelBuild read;
+        read.data = std::move(g->data);
+        return read;
     }
     return make_error("internal: unknown morph source kind '" + m.kind + "'");
 }
@@ -305,15 +314,28 @@ Result<ModelMorphEvaluation> evaluate_model_morphs(const std::string& projectDir
             if (!made.ok()) return morph_error(rel, i, m, made.error().message, made.error().hint);
             target = std::move(*made);
         } else {
-            auto mesh = source_mesh(c, i, m, inputs);
-            if (!mesh.ok()) return mesh.error();
-            if (mesh->vertex_count() != n)
+            auto source = source_build(c, i, m, inputs);
+            if (!source.ok()) return source.error();
+            // a `mesh` source is a finished file: its count is the one after the unwrap
+            const bool cut = m.kind != "mesh";
+            const std::size_t has = cut ? source_count(c, *source) : source->data.vertex_count();
+            const std::size_t wants = cut ? model_count(c) : n;
+            const Json* ops = m.kind == "ops" ? &m.from["ops"] : nullptr;
+            if (has != wants || (!source->uvSplitRefused && source->data.vertex_count() != n)) {
+                // the second case: what follows the unwrap (flat vertex colours) made another count
+                const bool after = has == wants;
                 return morph_error(rel, i, m,
-                                   "the source has " + std::to_string(mesh->vertex_count()) +
-                                       " vertices and the model " + std::to_string(n) +
+                                   "the source has " + std::to_string(after ? source->data.vertex_count() : has) +
+                                       " vertices and the model " + std::to_string(after ? n : wants) +
                                        ": a morph target moves vertices, it cannot add or remove them",
-                                   topology_hint(c, m, m.kind == "ops" ? &m.from["ops"] : nullptr));
-            auto delta = compute_morph_delta(base.data, *mesh);
+                                   topology_hint(c, m, ops));
+            }
+            if (source->uvSplitRefused)
+                return morph_error(rel, i, m,
+                                   "the source has the model's vertex count but its triangles are connected "
+                                   "differently, or belong to other parts",
+                                   topology_hint(c, m, ops));
+            auto delta = compute_morph_delta(base.data, source->data);
             if (!delta.ok())
                 return morph_error(rel, i, m, delta.error().message,
                                    (delta.error().hint.empty() ? std::string() : delta.error().hint + " ") +
