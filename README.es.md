@@ -176,6 +176,7 @@ Temas, una página cada uno (en inglés):
 - Sonido: [docs/SOUND.md](docs/SOUND.md), [docs/MUSIC.md](docs/MUSIC.md).
 - Texto y menús: [docs/TEXT.md](docs/TEXT.md), [docs/LOCALIZATION.md](docs/LOCALIZATION.md) (varios idiomas: tablas de textos, campos `key`, la API `i18n`), [docs/MENUS.md](docs/MENUS.md), [docs/UI.md](docs/UI.md) (movimiento declarado de la UI).
 - Flotar en el agua: [docs/WATER_PHYSICS.md](docs/WATER_PHYSICS.md) (un RigidBody3D con Buoyancy flota en Water: puntos, empuje, resistencia, la corriente).
+- Cuerpos blandos en 2D: [docs/SOFT_BODIES_2D.md](docs/SOFT_BODIES_2D.md) (`SoftBody2D`: gelatina, baba, globos y neumáticos que se aplastan, empujan y son empujados).
 - Exteriores: [docs/OUTDOORS.md](docs/OUTDOORS.md) (la hora del día: sol, luna y estrellas desde un reloj, curvas `*.daycycle.json` por horas, eventos de hora; un viento de escena para follaje, sprites, partículas, pelo y nubes; estados de clima que se mezclan con el día: lluvia, tormenta, nieve, niebla).
 - Diálogos y datos: [docs/DIALOGUE.md](docs/DIALOGUE.md) (conversaciones escritas como un guion, ids de línea, localización, voz y el lenguaje de expresiones), [docs/DATA_TABLES.md](docs/DATA_TABLES.md) (tablas de datos tipadas en `*.table.json`).
 - Splines: [docs/SPLINES.md](docs/SPLINES.md) (curvas por puntos, `SplineFollower` para trenes, plataformas móviles, patrullas y cámaras sobre raíl, `spline.info`, `spline.sample` y `spline.nearest`).
