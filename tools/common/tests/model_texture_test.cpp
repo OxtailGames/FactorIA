@@ -97,6 +97,27 @@ TEST_CASE("model.texture: adds the atlas, writes the layer pictures and the imag
     CHECK(any);
 }
 
+TEST_CASE("model.texture: the maps made for the old uvs do not reach the .glb, and the bake says so") {
+    Textured t;
+    write_png(t.p.file("assets/textures/n.png"), solid_image(4, Rgba{128, 128, 255, 255}));
+    write_png(t.p.file("assets/textures/orm.png"), solid_image(4, Rgba{255, 128, 0, 255}));
+    Json doc = t.doc();
+    doc["materials"]["wood"]["normalTexture"] = "assets/textures/n.png";
+    doc["materials"]["wood"]["metalRoughTexture"] = "assets/textures/orm.png";
+    write_all(t.p.file(kCrate), doc.dump());
+    const Json r = t.p.ok("model.bake", {{"path", kCrate}});
+    const std::string glb = read_all(t.p.file("assets/models/crate.glb"));
+    // the pictures it draws (its provenance still lists the files the document names)
+    CHECK(glb_uris(glb).find("crate.texture.png") != std::string::npos);
+    CHECK(glb_uris(glb).find("n.png") == std::string::npos);
+    CHECK(glb_uris(glb).find("orm.png") == std::string::npos);
+    CHECK(glb.find("\"normalTexture\"") == std::string::npos);
+    CHECK(glb.find("\"metallicRoughnessTexture\"") == std::string::npos);
+    const std::string all = r.dump();
+    CHECK(all.find("material 'wood': its metalRoughTexture, normalTexture") != std::string::npos);
+    CHECK(all.find("`roughness` hold for the whole material") != std::string::npos);
+}
+
 TEST_CASE("model.texture: the same document gives the same bytes, and a second call with no change writes nothing") {
     Textured t;
     const std::string png = read_all(t.p.file("assets/models/crate.texture.png"));

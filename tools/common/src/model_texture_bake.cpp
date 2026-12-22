@@ -156,12 +156,29 @@ Json report_json(const ModelTextureReport& r) {
     return out;
 }
 
-void apply_texture(MeshData& mesh, const ModelDoc& doc, const std::string& png) {
+std::vector<std::string> apply_texture(MeshData& mesh, const ModelDoc& doc, const std::string& png) {
+    std::vector<std::string> warnings;
     for (MeshSubmesh& sm : mesh.submeshes) {
+        std::string lost;
+        for (const MeshMap map : kMeshMaps)
+            if (map != MeshMap::BaseColor && !mesh_map_path(sm.material, map).empty())
+                lost += (lost.empty() ? "" : ", ") + std::string(mesh_map_key(map));
+        if (!lost.empty()) {
+            std::string text = std::format("material '{}': its {} was made for the uvs that the texturing atlas "
+                                           "replaces, so the .glb leaves it out",
+                                           sm.material.name, lost);
+            if (!sm.material.metalRoughTexture.empty())
+                text += "; `metallic` and `roughness` hold for the whole material now: set them (they are often 1 next "
+                        "to a map)";
+            if (std::find(warnings.begin(), warnings.end(), text) == warnings.end())
+                warnings.push_back(std::move(text));
+        }
+        clear_mesh_textures(sm.material);
         sm.material.texture = png;
         sm.material.color = Color{1, 1, 1, 1};
     }
     if (doc.texturing && doc.texturing->vertexColors == "bake") mesh.colors.clear();
+    return warnings;
 }
 
 Result<TextureBake> bake_model_texture(const std::string& projectDir, const ModelDoc& doc, const ModelBuild& build,

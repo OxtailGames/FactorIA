@@ -811,6 +811,27 @@ TEST_CASE("mesh glb: pictures inside the file are returned once each, with every
     }
 }
 
+TEST_CASE("mesh glb: an absolute picture path is outside the project, also for a .glb in the project's root") {
+    MeshInput in = quad();
+    in.submeshes = {{mapped_material(), 0, 6}};
+    auto data = build_mesh_data(in);
+    REQUIRE(data.ok());
+    auto glb = mesh_to_glb(*data, "maps.glb");
+    REQUIRE(glb.ok());
+    const std::string uri = "\"assets/textures/normal.png\"";
+    for (const char* bad : {"\"/home/me/normal.png\"", "\"C:/me/normal.png\"", "\"%2Fhome/normal.png\""}) {
+        CAPTURE(bad);
+        std::string json = glb_json(*glb);
+        REQUIRE(has(json, uri.c_str()));
+        json.replace(json.find(uri), uri.size(), bad);
+        auto back = read_gltf_mesh_bytes(with_json(*glb, json), "maps.glb");
+        REQUIRE(back.ok());
+        CHECK(back->data.submeshes[0].material.normalTexture.empty());
+        REQUIRE(back->warnings.size() == 1);
+        CHECK(has(back->warnings[0], "outside the project"));
+    }
+}
+
 TEST_CASE("mesh materials: the other maps are read from a document material and refused in a procedural mesh") {
     auto ok = mesh_material_from_json(
         Json::parse(R"({"emissiveTexture":"a.png","normalTexture":"n.png","normalScale":2})"), "material 'm'");

@@ -182,7 +182,9 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
                 std::vector<char> decoded(uri.begin(), uri.end());
                 decoded.push_back('\0');
                 cgltf_decode_uri(decoded.data());
-                const std::string joined = fs::normalize(dir + decoded.data());
+                // an absolute path would leave the project when the .glb is in its root (`dir` empty)
+                const std::string joined =
+                    fs::is_absolute(decoded.data()) ? std::string() : fs::normalize(dir + decoded.data());
                 if (joined.empty()) {
                     out.warnings.push_back(std::format("material '{}': its {} '{}' is outside the project, so {}", name,
                                                        what, uri,

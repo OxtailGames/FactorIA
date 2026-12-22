@@ -33,8 +33,8 @@ struct ImageSeamlessOptions {
 
 struct ImageSynthesizeOptions {
     int width = 0, height = 0;
-    int patch = 0;    // side of the pieces copied from the example; 0 = chosen from its size
-    int overlap = 0;  // 0 = chosen from the patch
+    int patch = 0;      // side of the pieces copied from the example; 0 = chosen from its size
+    int overlap = 0;    // 0 = chosen from the patch
     bool tile = false;  // the result also tiles
     std::uint64_t seed = 0;
 };
