@@ -1,0 +1,45 @@
+// The device's side of the live link: dials the computer, proves and checks the token, sends what it has, and applies
+// what arrives between two frames. It never listens. Only development players link it (factoria_player_dev).
+#pragma once
+
+#include <functional>
+#include <memory>
+#include <string>
+
+#include "fa/core/types.h"
+#include "fa/live/pairing.h"
+
+namespace fa {
+class Engine;
+class WebSocketClient;
+}
+
+namespace fa::live {
+
+struct DeviceOptions {
+    // Asked before every connection, so that a pairing file written again (another port) is picked up. Required.
+    std::function<Result<Pairing>()> pairing;
+    std::string name;      // how devices.list names this device
+    std::string platform;  // "macos", "android"...
+    // The connections are opened with this; empty = the platform's client (tests pass a memory one).
+    std::shared_ptr<WebSocketClient> client;
+};
+
+class DeviceLink {
+public:
+    explicit DeviceLink(DeviceOptions options);
+    ~DeviceLink();
+    DeviceLink(const DeviceLink&) = delete;
+    DeviceLink& operator=(const DeviceLink&) = delete;
+
+    // Once per frame, on the game thread, outside Engine::frame: connects (again, with a growing wait), reads, applies,
+    // and sends the log and the script errors.
+    void pump(Engine& engine);
+    bool linked() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace fa::live

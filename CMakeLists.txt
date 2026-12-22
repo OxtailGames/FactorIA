@@ -177,6 +177,7 @@ add_subdirectory(engine/ui)         # fa_ui        game UI: layout, focus and na
 add_subdirectory(engine/services)   # fa_services  platform services: achievements, purchases, cloud saves; the fake backend
 add_subdirectory(engine/script)     # fa_script    QuickJS gameplay scripting + test runner
 add_subdirectory(engine/runtime)    # fa_runtime   Engine: ties everything, game loop, commands
+add_subdirectory(engine/live)       # fa_live      the live link of development players (the shipped ones never link it)
 add_subdirectory(player)            # factoria_player: minimal shipping runtime for games
 
 # The Steam backend plugin (platforms/plugins/steam/) is built and run against a mock of the Steamworks library.
