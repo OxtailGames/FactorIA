@@ -426,7 +426,10 @@ public:
     DeployLock& operator=(const DeployLock&) = delete;
     ~DeployLock() {
 #if defined(_WIN32)
-        if (handle_ != INVALID_HANDLE_VALUE) CloseHandle(handle_);  // unlocks
+        if (handle_ == INVALID_HANDLE_VALUE) return;
+        OVERLAPPED at{};
+        UnlockFileEx(handle_, 0, 1, 0, &at);  // at once: after a plain CloseHandle Windows unlocks when it gets to it
+        CloseHandle(handle_);
 #else
         if (fd_ >= 0) ::close(fd_);  // unlocks
 #endif

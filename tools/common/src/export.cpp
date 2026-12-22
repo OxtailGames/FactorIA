@@ -852,12 +852,17 @@ bool held_while_running(const std::string& rel) {
 // the files it no longer copies). The object files stay, and Xcode puts the app together again.
 void remove_stale_xcode_output(const stdfs::path& build, std::error_code& ec) {
     std::vector<stdfs::path> stale = {build / "CMakeCache.txt", build / "FactorIA.xcodeproj"};
+    // build/<config>/*.app with the downloaded engine; build/player/<config>/*.app when it is built from source.
     std::error_code lec;
-    for (stdfs::directory_iterator config(os_path(build), lec), end; !lec && config != end; config.increment(lec)) {
-        std::error_code aec;
-        for (stdfs::directory_iterator it(config->path(), aec); !aec && it != end; it.increment(aec))
-            if (it->path().extension() == ".app")
-                stale.push_back(build / config->path().filename() / it->path().filename());
+    for (stdfs::recursive_directory_iterator it(os_path(build), lec), end; !lec && it != end; it.increment(lec)) {
+        std::error_code tec;
+        if (!it->is_directory(tec) || tec) continue;
+        if (it->path().extension() == ".app") {
+            stale.push_back(it->path());
+            it.disable_recursion_pending();
+        } else if (it.depth() >= 3) {
+            it.disable_recursion_pending();
+        }
     }
     for (const stdfs::path& path : stale) {
         std::error_code rec;

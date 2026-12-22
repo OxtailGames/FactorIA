@@ -192,7 +192,7 @@ TEST_CASE("export live: the iOS development app keeps Xcode's build/, without wh
     // What a build leaves, and a file of an earlier export outside it.
     testing::write_all(build / "CMakeCache.txt", "FA_GAME_PLUGINS:STRING=a-plugin-since-removed\n");
     testing::write_all(build / "FactorIA.xcodeproj" / "project.pbxproj", "old");
-    for (const char* config : {"Debug-iphonesimulator", "Debug-iphoneos"})
+    for (const char* config : {"Debug-iphonesimulator", "Debug-iphoneos", "player/Debug-iphoneos"})
         testing::write_all(build / config / "factoria_player.app" / "game" / "removed-asset.png", "old");
     testing::write_all(build / "build" / "player.o", "object");
     testing::write_all(out / "game" / "removed-asset.png", "old");
@@ -204,6 +204,7 @@ TEST_CASE("export live: the iOS development app keeps Xcode's build/, without wh
     CHECK_FALSE(stdfs::exists(build / "FactorIA.xcodeproj"));
     CHECK_FALSE(stdfs::exists(build / "Debug-iphonesimulator" / "factoria_player.app"));
     CHECK_FALSE(stdfs::exists(build / "Debug-iphoneos" / "factoria_player.app"));
+    CHECK_FALSE(stdfs::exists(build / "player" / "Debug-iphoneos" / "factoria_player.app"));  // built from source
     CHECK_FALSE(stdfs::exists(out / "game" / "removed-asset.png"));
     CHECK(second->files == first->files);  // the report does not list what the build made
 
