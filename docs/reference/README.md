@@ -43,6 +43,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [Crowd](components/3d.md#crowd): A crowd of up to 100000 agents that walk to a goal and steer around each other, drawn as instances of one skinned model (docs/NAVIGATION.md, "Crowds"). _Since 0.70.0._
 - [Decal](components/3d.md#decal): A texture projected onto the 3D meshes that stand inside the box of this entity: bullet holes, blood, graffiti, dirt, road markings, the cracks of a wall. _Since 0.33.0._
 - [Foliage](components/3d.md#foliage): Thousands of copies of a few meshes (grass, flowers, rocks) drawn with GPU instancing from a data file of positions, rotations, scales and mesh indices, with wind, a fade-out and LODs. _Since 0.35.0._
+- [GeometryCache](components/3d.md#geometrycache): Plays a deforming mesh animation imported as a geometry cache (.fageo: cloth, fluids, simulations, anything a skeleton cannot describe; docs/assets/ASSETS_GEOMETRY_CACHE.md). _Not released yet._
 - [IK3D](components/3d.md#ik3d): 3D inverse kinematics on the skinned model of the Animator on the same entity (docs/ANIMATION.md, "3D IK"). _Since 0.16.0._
 - [LevelGeometry](components/3d.md#levelgeometry): A level made of brushes (a greybox: boxes, wedges, cylinders, stairs, arches and extruded polygons that add solid or cut it away) drawn in 3D. _Since 0.73.0._
 - [Light](components/3d.md#light): A light source for 3D meshes.

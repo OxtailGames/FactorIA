@@ -21,10 +21,18 @@ Older versions, one file per minor version with its patch releases: [0.73](chang
 - **Alembic files and geometry caches.** `assets.import` reads Alembic files (`.abc`, Ogawa). A file whose meshes never
   deform becomes an animated `.glb` model; a deforming one (vertex animation or changing topology) becomes a geometry
   cache, `.fageo`: frames that are read one by one, positions quantised to a stated maximum error, the same bytes on
-  every platform. `scale`, `upAxis`, `frontAxis`, `fps`, `frames` and `precision` adjust it, and engine code reads a
-  cache with `fa::GeoCache`. A cache can be imported, inspected and validated, but no component draws it yet
-  (docs/assets/ASSETS_GEOMETRY_CACHE.md). Instanced objects are imported as copies of their source, which share its
-  mesh in a `.glb`. No export carries an `.abc` file, or the temporary file a killed write left.
+  every platform. New options `scale`, `upAxis`, `frontAxis`, `fps`, `frames` and `precision`; engine code reads a cache
+  with `fa::GeoCache`. Instanced objects are imported as copies of their source (in a `.glb` they share its mesh). No
+  export carries an `.abc` file, or the temporary file a killed write left (docs/assets/ASSETS_GEOMETRY_CACHE.md).
+- **Geometry caches are drawn.** The new `GeometryCache` component plays a `.fageo` with `once`, `loop` or `pingpong`,
+  `speed`, a `startTime`/`endTime` range, interpolation between frames (or velocities when the faces change), materials
+  by slot name, shadows, picking, selection outline and motion vectors; `geocache.finished` is sent when a `once` cache
+  stops. Frames are read ahead on worker threads and share a memory limit per cache and in total; screenshots,
+  headless runs and the editor wait for the exact frame, a game window shows the last one that is ready. Ray tracing
+  leaves the caches out (one warning). In the editor a `.fageo` dragged onto the Viewport, or Create geometry cache in
+  the Hierarchy, makes the entity.
+  `assets.inspect` reports what a cache takes in memory, `game.render_stats` and the profiler what the caches on screen
+  take, and `factoria validate` checks the component and warns about caches too heavy for phones.
 - **Larger skins and more morph targets.** A skin may have up to 512 joints (it was 128; past the limit the mesh is
   still drawn in its bind pose, with a warning), and a mesh keeps up to 256 morph targets (it was 64). One draw blends
   at most 64 targets, those with the largest weights (`maxActiveMorphTargets` of the quality preset, ties by index).

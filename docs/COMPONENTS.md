@@ -975,6 +975,34 @@ The weights of the morph targets (blend shapes) of the 3D model on this entity: 
 | `names` | json | `[]` | The morph targets the weights belong to, by name (an unnamed glTF target is "target<i>"). Empty: the weights follow the model's own order, the union of the targets of all its meshes by name, first seen first. The engine never fills it from the model, so a script reads the same with and without a renderer; a game may set it to choose its own order. |
 | `weights` | arrayF32 | `[]` | One number per name, in the same order: 0 = the base shape, 1 = the full target. Values outside 0..1 are allowed (an exaggerated expression). A missing entry counts as 0 and extra entries are ignored. The Animator overwrites it every step while its clip has weight tracks. |
 
+### GeometryCache
+
+Not released yet (on main after 0.74.0).
+
+Plays a deforming mesh animation imported as a geometry cache (.fageo: cloth, fluids, simulations, anything a skeleton cannot describe; docs/assets/ASSETS_GEOMETRY_CACHE.md). The entity needs no MeshRenderer: this component draws the cache, with shadows, picking and motion vectors, placed by the entity's Transform. The clock runs in the fixed step (game.paused and time.scale apply); frames are read from the file as they are needed. A non-looping one sends the `geocache.finished` event when it stops.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `cache` | asset (geometryCache) | `""` | Project-relative path of the .fageo (assets.import makes one from an Alembic file). |
+| `track` | string | `""` | Name of the one track (mesh) of the cache to draw. Empty = all of them. assets.inspect lists them. |
+| `material` | asset (material) | `""` | A *.material.json used by every material slot `materials` does not name. Empty = the standard material with `color`, `texture`, `metallic`, `roughness` and `normalMap`. |
+| `materials` | json | `{}` | Materials by slot name of the cache: {"cloth": "materials/cloth.material.json"}. assets.inspect lists the slot names of each track. |
+| `texture` | asset (texture) | `""` | Base color texture. Empty = none. |
+| `normalMap` | asset (texture) | `""` | Tangent-space normal map (glTF convention, +Y up). Needs a cache with UVs. |
+| `color` | color | `[1.0,1.0,1.0,1.0]` | Base color, multiplied with the texture and the cache's vertex colors. |
+| `metallic` | float | `0.0` | 0 = dielectric, 1 = metal. Range 0.0..1.0. |
+| `roughness` | float | `0.6` | 0 = mirror, 1 = matte. Range 0.0..1.0. |
+| `time` | float | `0.0` | Seconds from the first frame of the cache: what is shown. Advances while `playing`; assignable to seek or scrub (a timeline or an animation clip can drive it, with `playing` false). |
+| `speed` | float | `1.0` | Playback speed multiplier: 1 = as authored, 0 = frozen, negative = backwards. Range -100.0..100.0. |
+| `playing` | bool | `true` | false = `time` stays where it is. |
+| `loop` | enum: once \| loop \| pingpong | `"loop"` | At the end of the range: once = stop there, set `playing` false and send `geocache.finished` (set `time` back to play it again); loop = start over; pingpong = play back and forth. |
+| `backwards` | bool | `false` | Set by the clock: a pingpong is on its returning half. Leave it alone. |
+| `startTime` | float | `0.0` | First second of the range that plays. Range 0.0..1000000.0. |
+| `endTime` | float | `0.0` | Last second of the range that plays. 0 = the last frame. Range 0.0..1000000.0. |
+| `interpolate` | bool | `true` | Blend between frames (tracks whose topology changes move by their velocities instead). false = hold each frame until the next. |
+| `castShadows` | bool | `true` | Cast shadows from shadow-casting lights. |
+| `receiveShadows` | bool | `true` | Receive shadows from shadow-casting lights. |
+
 ## Physics
 
 ### RigidBody2D
@@ -4537,7 +4565,7 @@ Example: {"source":"C:/art/hero.aseprite","license":"CC0","author":"Ana"}.
 - .psd: the layers become an image document (<name>.image.json, one PNG per layer in <name>.layers/; names, opacity, visibility, blend modes, clipping, groups and layer masks are kept) and the PNG is baked from it; a file whose layers cannot be read imports its merged image as a PNG with a warning.
 - .obj (with its .mtl and textures): becomes a .gltf with an embedded buffer and the textures next to it; polygons are triangulated, objects/groups/materials become separate meshes, missing normals give flat shading, and the result has the bounds so you can scale it.
 - .fbx (binary or ASCII 7.x): read by FactorIA itself into one .glb (meshes, materials and textures, skeletons, blend shapes, animation), its textures next to it and, when it has cameras or lights, a <name>.prefab.json that places them. `scale`, `upAxis`, `frontAxis` and `skip` adjust it; the result's `details` count what came in and `warnings` say what did not.
-- .abc: an Alembic file in its Ogawa container (HDF5 files are refused), read by the engine's own reader. When no mesh deforms it becomes a .glb (meshes, hierarchy and a clip of the animated transforms); when a mesh deforms, changes its faces, appears or vanishes it becomes a .fageo geometry cache, which assets.inspect describes and the engine does not draw yet. Transforms, polygon and subdivision meshes (the cage), normals, uvs, one vertex colour set, velocities, face sets (material slots) and visibility are read; curves, points, NURBS, cameras and lights are left out with a warning. Options: `scale`, `upAxis`, `frontAxis`, `frames`, `fps`, `precision` (docs/assets/ASSETS_GEOMETRY_CACHE.md).
+- .abc: an Alembic file in its Ogawa container (HDF5 files are refused), read by the engine's own reader. When no mesh deforms it becomes a .glb (meshes, hierarchy and a clip of the animated transforms); when a mesh deforms, changes its faces, appears or vanishes it becomes a .fageo geometry cache, which a GeometryCache component plays and assets.inspect describes. Transforms, polygon and subdivision meshes (the cage), normals, uvs, one vertex colour set, velocities, face sets (material slots) and visibility are read; curves, points, NURBS, cameras and lights are left out with a warning. Options: `scale`, `upAxis`, `frontAxis`, `frames`, `fps`, `precision` (docs/assets/ASSETS_GEOMETRY_CACHE.md).
 - .cube: a 3D colour lookup table for PostProcess.colorGradingLut, checked and copied to assets/luts/ (LUT_3D_SIZE 2 to 65, the 0 to 1 domain; a malformed file is an error that names the line; a 1D table is refused).
 - .ies: an IES photometric file (LM-63, type C) for Light.ies on a point or spot light, checked and copied to assets/lights/ (a malformed or unsupported file is an error that names the line; the result has the name, the angle counts and the peak candela).
 - .hdr: a Radiance HDR panorama for SceneSettings.environmentMap, checked and copied to assets/hdri/. Only an equirectangular picture (twice as wide as it is tall) is read: a cube cross, a strip of six faces or a mirror-ball light probe is refused with the layout named and how to convert it. A picture wider than 4096 is shrunk for the GPU when it is loaded; one over 8192 x 4096 is refused from its header. A file that is cut short is an error.
@@ -4602,7 +4630,7 @@ Capabilities: read
 
 A PNG made by a FactorIA bake, synthesis or sprite command carries its recipe (the `provenance.recipe` of assets.json: {command, args, inputs}) in a PNG text chunk, so it says how it was made even when copied to another project. Returns `recipe`, `command`, `args` and `matchesAssetsJson`, and writes nothing. A PNG with no chunk is not an error. For a .fageo geometry cache it returns `geometryCache` (frames, bounds, tracks). Example: {"path":"assets/fx/boom.png"}
 
-The commands that write the chunk ("factoria.recipe"): assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, assets.bake_stack, image.bake, image.tileset.extract, image.make_seamless, image.synthesize, sprite.generate, kit.compose and vector.to_rig. `matchesAssetsJson` is true when assets.json records the same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came from: "png" (the chunk), "assets.json" (the picture has no chunk, so the entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the grid (`sheet`), `frames` and the clip names. assets.regenerate uses the chunk when assets.json has no recipe for a file. For a .fageo geometry cache `geometryCache` holds frames, durationSeconds, precision, bounds and one entry per mesh in `tracks` (name, material slots, constantTopology, vertex and triangle counts, attributes).
+The commands that write the chunk ("factoria.recipe"): assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, assets.bake_stack, image.bake, image.tileset.extract, image.make_seamless, image.synthesize, sprite.generate, kit.compose and vector.to_rig. `matchesAssetsJson` is true when assets.json records the same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came from: "png" (the chunk), "assets.json" (the picture has no chunk, so the entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the grid (`sheet`), `frames` and the clip names. assets.regenerate uses the chunk when assets.json has no recipe for a file. For a .fageo geometry cache `geometryCache` holds frames, durationSeconds, precision, bounds and one entry per mesh in `tracks` (name, material slots, constantTopology, vertex and triangle counts, attributes), and `memory` what a GeometryCache that plays it takes: gpuBytesPerEntity (its vertex and index buffers with their staging copies) and decodedBytesPerFrame (a frame waiting in memory, shared by the entities that show it).
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -7285,9 +7313,9 @@ What the renderer drew in the picture now: draw calls, triangles, lights, shadow
 
 Capabilities: read
 
-Draws a frame first when none was drawn since the last change (a headless run or an on-demand render may not have drawn one yet), then returns {drawCalls, sprites, stacks, stackSlices, shapes, textGlyphs, particles, meshes, meshesCulled, meshBatches, triangles, views, shadowCasters, lights, lightsDropped, lightsCulled, lightClusters, lightClusterEntries, lightClusterClipped, lightMaxPerCluster, decals, decalsDropped, decalClusterClipped, volumetricCameras, volumetricLights, volumetricLightsDropped, contactShadowLights, subsurfaceCameras, subsurfaceDraws, lights2d, lights2dDropped, lights2dShadowed, sceneCopies, materials, materialResolves, materialFallbacks, sortKeyFallbacks, textureMB, width, height, renderScale}. materialResolves is the 2D material lookups (one per material and params). sortKeyFallbacks counts, since the renderer started, the times the 3D scene of a frame (or of a capture of one entity) had more distinct meshes, textures or materials than a sort key holds, so its opaque meshes were sorted by the slower comparator (the picture is the same; 0 is normal; it is not reset each frame, it only grows). For the time of each pass see render.frame_graph.
+Draws a frame first when none was drawn since the last change (a headless run or an on-demand render may not have drawn one yet), then returns {drawCalls, sprites, stacks, stackSlices, shapes, textGlyphs, particles, meshes, meshesCulled, meshBatches, triangles, views, shadowCasters, lights, lightsDropped, lightsCulled, lightClusters, lightClusterEntries, lightClusterClipped, lightMaxPerCluster, decals, decalsDropped, decalClusterClipped, volumetricCameras, volumetricLights, volumetricLightsDropped, contactShadowLights, subsurfaceCameras, subsurfaceDraws, lights2d, lights2dDropped, lights2dShadowed, sceneCopies, geometryCaches, geometryCacheVertices, geometryCacheBytes, materials, materialResolves, materialFallbacks, sortKeyFallbacks, textureMB, width, height, renderScale}. materialResolves is the 2D material lookups (one per material and params). sortKeyFallbacks counts, since the renderer started, the times the 3D scene of a frame (or of a capture of one entity) had more distinct meshes, textures or materials than a sort key holds, so its opaque meshes were sorted by the slower comparator (the picture is the same; 0 is normal; it is not reset each frame, it only grows). For the time of each pass see render.frame_graph.
 
-sprites counts each Sprite and each SpriteStack drawn (a stack once); stacks counts the SpriteStack entities drawn and stackSlices their slices (quads), all summed over the cameras. lights and lightsDropped count the 3D lights of the main pass (at most 1024, 32 of them directional; lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view, lightClusters the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list and lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out (over 256 per view, or a texture that is unreadable or does not fit the atlas) and decalClusterClipped the decal-list entries lost to the 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out; contactShadowLights the lights whose contact-shadow ray (Light.contactShadowLength, SceneSettings.contactShadows) the meshes marched, counted once for each camera that drew them: 0 when no camera could make the depth prepass; subsurfaceCameras the cameras that scattered the light of MeshRenderer.subsurface and subsurfaceDraws the draw calls of the scattering meshes: 0 when no mesh scatters or the GPU cannot, see render.supports); lights2d and lights2dDropped count the Light2D lights (at most 256: the ones that reach the camera view are kept first), lights2dShadowed those with a shadow (castShadows, at most 256); sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made (at most 8 per camera; 0 when nothing reads it). terrainTiles counts the Terrain tiles drawn in the main pass (after the level of detail and the culling) and terrainTriangles their triangles (also in triangles; tiles are not counted in meshes). lodCrossFades counts the meshes drawn in the main view as one level of a dithered LOD cross-fade, summed over the cameras (a fading entity counts two; probe and GI captures do not count; MeshRenderer.lodCrossFade, LodGroup.crossFade). hlodProxies counts the HLOD proxy meshes drawn in the main view, summed over the cameras (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; one fading out counts too; and the proxy of a streamed cell that is not loaded, StreamedWorld.hlodDistance). occluders (the Occluders rasterised), occlusionTests (the meshes tested against them) and meshesOccluded (the ones hidden behind them and left out of the main pass, also in meshesCulled) count the CPU occlusion culling of docs/BIG_WORLDS_LOD.md: 0 when no enabled Occluder is in the scene. impostors counts the cards (MeshRenderer.impostor beyond impostorDistance, docs/BIG_WORLDS_LOD.md) drawn in the main pass, 0 when none is. portalsVisited (the distinct open OcclusionPortals the camera's walk went through, summed over the cameras) and meshesCulledByArea (the meshes left out of the main pass because no chain of open portals leads from the camera's area to theirs, also in meshesCulled) count the area and portal culling: 0 when no enabled OcclusionArea is in the scene. foliageInstances counts the instances of Foliage drawn in the main pass (not in meshes) and foliageInstancesCulled the ones left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too): both 0 with no Foliage (docs/BIG_WORLDS_TERRAIN.md). crowdFull, crowdBaked and crowdImpostors count the agents of every Crowd the main camera handed to the frame in each tier (a Full agent beyond the 256 nearest in view, or one with no clip to pose, counts as baked; an Impostor agent of a Crowd with no usable impostor atlas counts as baked), summed over the cameras and before the frustum culling: the first two are also in meshes, the cards also in impostors. crowdDropped counts the agents left out (past QualityLimits.maxCrowdAgents, where the nearest stay, or of a Crowd whose model or clips cannot be drawn) and crowdDrawCalls the draw calls of batches that start with a crowd agent (also in drawCalls): all 0 with no Crowd (docs/animation/ANIMATION_3D.md, "Many characters of one model"). views counts the CameraViews drawn. width and height are the size in pixels the game is drawn at (design size * window.renderScale * the upscaler quality's scale; the HUD and a screenshot are at the design size). Same as game.renderStats() in tests. Needs graphics. Example: game.render_stats {}
+sprites counts each Sprite and each SpriteStack drawn (a stack once); stacks counts the SpriteStack entities drawn and stackSlices their slices (quads), all summed over the cameras. lights and lightsDropped count the 3D lights of the main pass (at most 1024, 32 of them directional; lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view, lightClusters the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list and lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out (over 256 per view, or a texture that is unreadable or does not fit the atlas) and decalClusterClipped the decal-list entries lost to the 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out; contactShadowLights the lights whose contact-shadow ray (Light.contactShadowLength, SceneSettings.contactShadows) the meshes marched, counted once for each camera that drew them: 0 when no camera could make the depth prepass; subsurfaceCameras the cameras that scattered the light of MeshRenderer.subsurface and subsurfaceDraws the draw calls of the scattering meshes: 0 when no mesh scatters or the GPU cannot, see render.supports); lights2d and lights2dDropped count the Light2D lights (at most 256: the ones that reach the camera view are kept first), lights2dShadowed those with a shadow (castShadows, at most 256); sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made (at most 8 per camera; 0 when nothing reads it). terrainTiles counts the Terrain tiles drawn in the main pass (after the level of detail and the culling) and terrainTriangles their triangles (also in triangles; tiles are not counted in meshes). lodCrossFades counts the meshes drawn in the main view as one level of a dithered LOD cross-fade, summed over the cameras (a fading entity counts two; probe and GI captures do not count; MeshRenderer.lodCrossFade, LodGroup.crossFade). hlodProxies counts the HLOD proxy meshes drawn in the main view, summed over the cameras (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; one fading out counts too; and the proxy of a streamed cell that is not loaded, StreamedWorld.hlodDistance). occluders (the Occluders rasterised), occlusionTests (the meshes tested against them) and meshesOccluded (the ones hidden behind them and left out of the main pass, also in meshesCulled) count the CPU occlusion culling of docs/BIG_WORLDS_LOD.md: 0 when no enabled Occluder is in the scene. impostors counts the cards (MeshRenderer.impostor beyond impostorDistance, docs/BIG_WORLDS_LOD.md) drawn in the main pass, 0 when none is. portalsVisited (the distinct open OcclusionPortals the camera's walk went through, summed over the cameras) and meshesCulledByArea (the meshes left out of the main pass because no chain of open portals leads from the camera's area to theirs, also in meshesCulled) count the area and portal culling: 0 when no enabled OcclusionArea is in the scene. foliageInstances counts the instances of Foliage drawn in the main pass (not in meshes) and foliageInstancesCulled the ones left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too): both 0 with no Foliage (docs/BIG_WORLDS_TERRAIN.md). crowdFull, crowdBaked and crowdImpostors count the agents of every Crowd the main camera handed to the frame in each tier (a Full agent beyond the 256 nearest in view, or one with no clip to pose, counts as baked; an Impostor agent of a Crowd with no usable impostor atlas counts as baked), summed over the cameras and before the frustum culling: the first two are also in meshes, the cards also in impostors. crowdDropped counts the agents left out (past QualityLimits.maxCrowdAgents, where the nearest stay, or of a Crowd whose model or clips cannot be drawn) and crowdDrawCalls the draw calls of batches that start with a crowd agent (also in drawCalls): all 0 with no Crowd (docs/animation/ANIMATION_3D.md, "Many characters of one model"). geometryCaches counts the entities that play a GeometryCache, geometryCacheVertices the vertices of the frames they hold and geometryCacheBytes their GPU buffers plus the decoded frames waiting in memory. views counts the CameraViews drawn. width and height are the size in pixels the game is drawn at (design size * window.renderScale * the upscaler quality's scale; the HUD and a screenshot are at the design size). Same as game.renderStats() in tests. Needs graphics. Example: game.render_stats {}
 
 ### `game.resume` (modifies state)
 
@@ -11217,7 +11245,7 @@ Run the game headless with the profiler on and report where the time goes: per e
 
 Capabilities: read
 
-Use it when the game is slow and you need to know WHY (perf.measure only says how slow). Runs the project like perf.measure (drawing every frame with the GPU renderer when there is one) with the profiler on and returns {runner, graphics, profile}. profile = {frames, clock:"wall", frameMs:{avg,p95,max} (engine time of a frame), systems: {platform, physics, scriptsFixedUpdate, animation, scriptsEvents, ui, scriptsUpdate, audio, scriptsLateUpdate, localization, render, endOfFrame: {avgMs, p95Ms, maxMs}}, behaviours: [{class, path, avgMs (per frame, counting the frames it did not run), maxMs, callsPerFrame}] slowest first (every per-behaviour callback counts: onStart, onUpdate, onFixedUpdate, onLateUpdate, collision/trigger handlers, onEvent; timers, world.on handlers and promise jobs are the bucket "(timers, events and promises)"), gpu: {avgMs, p95Ms, maxMs, samples, reason} (milliseconds the GPU took to draw the world; null with a `reason` where the graphics backend has no timer queries: Metal, GLES3, WebGL2, or no GPU), memory: {start, end, peak: {processMB, jsHeapMB, textureMB, audioDecodedMB, musicMB, entities}}}. Example: {"frames":300,"input":"replays/play.json"}.
+Use it when the game is slow and you need to know WHY (perf.measure only says how slow). Runs the project like perf.measure (drawing every frame with the GPU renderer when there is one) with the profiler on and returns {runner, graphics, profile}. profile = {frames, clock:"wall", frameMs:{avg,p95,max} (engine time of a frame), systems: {platform, physics, scriptsFixedUpdate, animation, scriptsEvents, ui, scriptsUpdate, audio, scriptsLateUpdate, localization, render, endOfFrame: {avgMs, p95Ms, maxMs}}, behaviours: [{class, path, avgMs (per frame, counting the frames it did not run), maxMs, callsPerFrame}] slowest first (every per-behaviour callback counts: onStart, onUpdate, onFixedUpdate, onLateUpdate, collision/trigger handlers, onEvent; timers, world.on handlers and promise jobs are the bucket "(timers, events and promises)"), gpu: {avgMs, p95Ms, maxMs, samples, reason} (milliseconds the GPU took to draw the world; null with a `reason` where the graphics backend has no timer queries: Metal, GLES3, WebGL2, or no GPU), memory: {start, end, peak: {processMB, jsHeapMB, textureMB, geometryCacheMB, audioDecodedMB, musicMB, entities}}}. Example: {"frames":300,"input":"replays/play.json"}.
 
 profile also has zones: [{name, avgMs, maxMs, callsPerFrame}], the 30 slowest named stretches inside a system: each pass of the renderer's frame graph, named `<job>/<pass>` like `camera:0/bloom-bright` (its CPU time; render.frame_graph shows every pass with its GPU time too). Times are wall-clock milliseconds and vary a little from run to run: compare the ORDER and the big gaps, not the decimals. A system's time includes the behaviours it runs (scriptsUpdate holds every onUpdate). `warmup` frames (default 30) run first and are not counted, because the first frames load assets. Use `input` (an input replay) to reach the heavy part of the game. The profiler only measures: game.state, replays and saves are identical with it on. The editor's play sessions record the same section in play.report, and View > Profiler shows it live. profile also has overBudget: [{name:"scripts", limitMs, frames, maxMs}], the frames of the run whose script time went over runtime.scriptFrameBudgetMs (default 8 ms, set per platform in factoria.json; frames that load a scene are not counted; [] when none). With the profiler off the same frames only log one warning in the category `script.budget` (at most every 5 s of game time), which game.logs and play.report list but game.state leaves out.
 
@@ -28631,6 +28659,110 @@ declare module "factoria" {
     set weights(value: Float32Array | readonly number[]);
   }
   /**
+   * Plays a deforming mesh animation imported as a geometry cache (.fageo: cloth, fluids, simulations, anything a skeleton cannot describe; docs/assets/ASSETS_GEOMETRY_CACHE.md). The entity needs no MeshRenderer: this component draws the cache, with shadows, picking and motion vectors, placed by the entity's Transform. The clock runs in the fixed step (game.paused and time.scale apply); frames are read from the file as they are needed. A non-looping one sends the `geocache.finished` event when it stops.
+   * 
+   * Category: 3D
+   * @since unreleased
+   */
+  export interface GeometryCacheComponent {
+    /**
+     * Project-relative path of the .fageo (assets.import makes one from an Alembic file). (asset path: geometryCache)
+     * @since unreleased
+     */
+    cache: string;
+    /**
+     * Name of the one track (mesh) of the cache to draw. Empty = all of them. assets.inspect lists them.
+     * @since unreleased
+     */
+    track: string;
+    /**
+     * A *.material.json used by every material slot `materials` does not name. Empty = the standard material with `color`, `texture`, `metallic`, `roughness` and `normalMap`. (asset path: material)
+     * @since unreleased
+     */
+    material: string;
+    /**
+     * Materials by slot name of the cache: {"cloth": "materials/cloth.material.json"}. assets.inspect lists the slot names of each track. Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    materials: any;
+    /**
+     * Base color texture. Empty = none. (asset path: texture)
+     * @since unreleased
+     */
+    texture: string;
+    /**
+     * Tangent-space normal map (glTF convention, +Y up). Needs a cache with UVs. (asset path: texture)
+     * @since unreleased
+     */
+    normalMap: string;
+    /**
+     * Base color, multiplied with the texture and the cache's vertex colors.
+     * @since unreleased
+     */
+    get color(): Color;
+    set color(value: ColorLike);
+    /**
+     * 0 = dielectric, 1 = metal.
+     * @since unreleased
+     */
+    metallic: number;
+    /**
+     * 0 = mirror, 1 = matte.
+     * @since unreleased
+     */
+    roughness: number;
+    /**
+     * Seconds from the first frame of the cache: what is shown. Advances while `playing`; assignable to seek or scrub (a timeline or an animation clip can drive it, with `playing` false).
+     * @since unreleased
+     */
+    time: number;
+    /**
+     * Playback speed multiplier: 1 = as authored, 0 = frozen, negative = backwards.
+     * @since unreleased
+     */
+    speed: number;
+    /**
+     * false = `time` stays where it is.
+     * @since unreleased
+     */
+    playing: boolean;
+    /**
+     * At the end of the range: once = stop there, set `playing` false and send `geocache.finished` (set `time` back to play it again); loop = start over; pingpong = play back and forth.
+     * @since unreleased
+     */
+    loop: "once" | "loop" | "pingpong";
+    /**
+     * Set by the clock: a pingpong is on its returning half. Leave it alone.
+     * @since unreleased
+     */
+    backwards: boolean;
+    /**
+     * First second of the range that plays.
+     * @since unreleased
+     */
+    startTime: number;
+    /**
+     * Last second of the range that plays. 0 = the last frame.
+     * @since unreleased
+     */
+    endTime: number;
+    /**
+     * Blend between frames (tracks whose topology changes move by their velocities instead). false = hold each frame until the next.
+     * @since unreleased
+     */
+    interpolate: boolean;
+    /**
+     * Cast shadows from shadow-casting lights.
+     * @since unreleased
+     */
+    castShadows: boolean;
+    /**
+     * Receive shadows from shadow-casting lights.
+     * @since unreleased
+     */
+    receiveShadows: boolean;
+  }
+  /**
    * Puts the entity under 2D physics (Box2D). Pair it with a Collider2D. Positions are simulated in world units; gravity comes from the scene settings (gravity2D).
    * 
    * Category: Physics
@@ -34792,6 +34924,7 @@ declare module "factoria" {
     Crowd: CrowdComponent;
     MotionMatcher: MotionMatcherComponent;
     MorphWeights: MorphWeightsComponent;
+    GeometryCache: GeometryCacheComponent;
     RigidBody2D: RigidBody2DComponent;
     Collider2D: Collider2DComponent;
     Joint2D: Joint2DComponent;
@@ -34895,6 +35028,7 @@ declare module "factoria" {
     Crowd: { model?: string; clips?: any; impostor?: string; count?: number; spawnArea?: any; goal?: Vec3Like; goals?: any; bounds?: any; cellSize?: number; speed?: number; maxSpeed?: number; radius?: number; avoidance?: number; neighbourRadius?: number; maxNeighbours?: number; seed?: number; tint?: number };
     MotionMatcher: { database?: string; weights?: any; searchInterval?: number; blendTime?: number; footLock?: boolean; followController?: boolean; desiredVelocity?: Vec3Like; desiredFacing?: number; mirror?: boolean };
     MorphWeights: { names?: any; weights?: Float32Array };
+    GeometryCache: { cache?: string; track?: string; material?: string; materials?: any; texture?: string; normalMap?: string; color?: ColorLike; metallic?: number; roughness?: number; time?: number; speed?: number; playing?: boolean; loop?: "once" | "loop" | "pingpong"; backwards?: boolean; startTime?: number; endTime?: number; interpolate?: boolean; castShadows?: boolean; receiveShadows?: boolean };
     RigidBody2D: { type?: "static" | "dynamic" | "kinematic"; gravityScale?: number; linearDamping?: number; angularDamping?: number; fixedRotation?: boolean; bullet?: boolean; velocity?: Vec2Like; angularVelocity?: number };
     Collider2D: { shape?: "box" | "circle" | "capsule"; size?: Vec2Like; radius?: number; offset?: Vec2Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; density?: number; layer?: number; mask?: number; oneWay?: boolean };
     Joint2D: { type?: "revolute" | "distance" | "prismatic" | "weld"; connected?: EntityLike; anchor?: Vec2Like; connectedAnchor?: Vec2Like; axis?: Vec2Like; collideConnected?: boolean; length?: number; enableLimit?: boolean; lowerLimit?: number; upperLimit?: number; enableMotor?: boolean; motorSpeed?: number; maxMotorTorque?: number; enableSpring?: boolean; springHertz?: number; dampingRatio?: number };
@@ -35581,7 +35715,7 @@ declare module "factoria:test" {
      * What the renderer drew in the picture now, drawing a frame first when none has been drawn since the last change (a headless test may not have drawn one; game.state().renderStats stays zero until a frame is drawn). sprites counts each Sprite and each SpriteStack drawn (a stack once); stacks counts the SpriteStack entities drawn and stackSlices their slices (quads), all summed over the cameras. triangles and lights (the 3D lights, up to 1024 of the most relevant, 32 of them directional) count the main pass (lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view; lightClusters is the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list, lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out: over 256 per view, or a texture that is unreadable or does not fit the atlas; decalClusterClipped the decal-list entries lost to 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out), lights2d the Light2D lights shading 2D visuals (at most 256: directional first, then the point lights that reach the camera view; lights2dDropped are the ones left out; lights2dShadowed the ones given a shadow, castShadows, at most 32; sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made, at most 8 per camera: 0 when nothing reads it; terrainTiles the Terrain tiles drawn in the main pass and terrainTriangles their triangles, also counted in triangles but not in meshes; occluders, occlusionTests and meshesOccluded count the CPU occlusion culling of M75.2 (the Occluders rasterised, the meshes tested, the ones hidden; 0 with no enabled Occluder); portalsVisited (the distinct open OcclusionPortals the camera's walk went through) and meshesCulledByArea (the meshes left out because no chain of open portals leads to their area) count the area and portal culling (0 with no enabled OcclusionArea); lodCrossFades counts the meshes drawn as one level of a dithered LOD cross-fade, over every camera (an entity fading from one level to another counts two); hlodProxies the HLOD proxy meshes drawn (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; and the proxy of a streamed cell that is not loaded); impostors the cards of MeshRenderer.impostor drawn in the main pass, counted in impostors and not in meshes; foliageInstances the instances of Foliage drawn in the main pass (they are counted here and not in meshes) and foliageInstancesCulled the instances left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too; both 0 with no Foliage; crowdFull, crowdBaked and crowdImpostors the agents of every Crowd the main camera handed to the frame in each tier (Full and Baked ones are also in meshes, the cards also in impostors), crowdDropped the agents left out (past QualityLimits.maxCrowdAgents, where the nearest stay, or of a Crowd whose model or clips cannot be drawn) and crowdDrawCalls the draw calls of batches that start with a crowd agent, also in drawCalls; all 0 with no Crowd)), shadowCasters the meshes drawn into the shadow map, sortKeyFallbacks how many times since the renderer started the 3D scene (a frame, or a capture of one entity) had more distinct meshes, textures or materials than a sort key holds, so its opaque meshes were sorted by the slower comparator (same picture; 0 is normal; it only grows), textureMB the texture memory (GPU, plus the CPU copies kept for decals), width and height the size the game is drawn at (design size * window.renderScale * the upscaler quality's scale * the dynamic resolution's factor; the HUD and the screenshot are at the design size), dynamicScale that factor (1 while window.dynamicResolution is off) and frameMs the frame time it measures in ms (0 while off or headless; a measurement, not simulation state). The numbers perf.measure records and perf.check budgets. Throws without graphics. Example: expect(game.renderStats().triangles).toBeLessThan(200000).
      * @since 0.3.0
      */
-    renderStats(): { drawCalls: number; sprites: number; stacks: number; stackSlices: number; shapes: number; textGlyphs: number; particles: number; meshes: number; meshesCulled: number; meshBatches: number; triangles: number; views: number; shadowCasters: number; lights: number; lightsDropped: number; lightsCulled: number; lightClusters: number; lightClusterEntries: number; lightClusterClipped: number; lightMaxPerCluster: number; decals: number; decalsDropped: number; decalClusterClipped: number; volumetricCameras: number; volumetricLights: number; volumetricLightsDropped: number; lights2d: number; lights2dDropped: number; lights2dShadowed: number; sceneCopies: number; occluders: number; occlusionTests: number; meshesOccluded: number; portalsVisited: number; meshesCulledByArea: number; lodCrossFades: number; hlodProxies: number; impostors: number; terrainTiles: number; terrainTriangles: number; foliageInstances: number; foliageInstancesCulled: number; crowdFull: number; crowdBaked: number; crowdImpostors: number; crowdDropped: number; crowdDrawCalls: number; materials: number; materialFallbacks: string[]; sortKeyFallbacks: number; textureMB: number; width: number; height: number; renderScale: number; dynamicScale: number; frameMs: number };
+    renderStats(): { drawCalls: number; sprites: number; stacks: number; stackSlices: number; shapes: number; textGlyphs: number; particles: number; meshes: number; meshesCulled: number; meshBatches: number; triangles: number; views: number; shadowCasters: number; lights: number; lightsDropped: number; lightsCulled: number; lightClusters: number; lightClusterEntries: number; lightClusterClipped: number; lightMaxPerCluster: number; decals: number; decalsDropped: number; decalClusterClipped: number; volumetricCameras: number; volumetricLights: number; volumetricLightsDropped: number; lights2d: number; lights2dDropped: number; lights2dShadowed: number; sceneCopies: number; occluders: number; occlusionTests: number; meshesOccluded: number; portalsVisited: number; meshesCulledByArea: number; lodCrossFades: number; hlodProxies: number; impostors: number; terrainTiles: number; terrainTriangles: number; foliageInstances: number; foliageInstancesCulled: number; crowdFull: number; crowdBaked: number; crowdImpostors: number; crowdDropped: number; crowdDrawCalls: number; geometryCaches: number; geometryCacheVertices: number; geometryCacheBytes: number; materials: number; materialFallbacks: string[]; sortKeyFallbacks: number; textureMB: number; width: number; height: number; renderScale: number; dynamicScale: number; frameMs: number };
     /**
      * Pretends the player's system has these accessibility settings: game.accessibility follows at once. Keys left out are the defaults (textScale 1, the others false); textScale is clamped to 0.5 - 4. An unknown key (with a suggestion), a non-boolean or a textScale that is not a number above 0 throws. Reset to the defaults before every test. Example: game.setAccessibility({ textScale: 1.5, reduceMotion: true }).
      * @since 0.2.0
