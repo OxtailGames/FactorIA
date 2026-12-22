@@ -177,6 +177,8 @@ TEST_CASE("every recipe command writes an assets.json that passes schemas/assets
          {"tileSize", {4, 4}},
          {"out", "assets/art/a_tiles.png"},
          {"tilemap", "assets/art/a.tilemap.json"}});
+    run(p, "image.make_seamless", {{"path", "art/a.png"}, {"out", "assets/art/a_seamless.png"}});
+    run(p, "image.synthesize", {{"example", "art/a.png"}, {"size", 16}, {"out", "assets/art/a_large.png"}});
     run(p, "assets.animate_svg",
         {{"path", "assets/art/coin.png"},
          {"source", "art/coin.anim.js"},
