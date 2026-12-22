@@ -47,6 +47,9 @@ public:
     // Once per frame, on the game thread, outside Engine::frame: connects (again, with a growing wait), reads, applies,
     // and sends the log and the script errors.
     void pump(Engine& engine);
+    // The app left the screen (or came back): the computer is told, since no command can run without frames. On the
+    // game thread, from the app's events.
+    void set_background(bool background);
     bool linked() const;
 
 private:

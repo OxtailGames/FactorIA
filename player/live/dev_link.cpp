@@ -115,6 +115,11 @@ void AppLink::attach(fa::AppDesc& desc) const {
         if (*engine && (*engine)->frame_index() > 0) link->pump(**engine);
         frame(dt);
     };
+    desc.event = [link = link_, event = desc.event](const fa::AppEvent& e) {
+        if (e.type == fa::AppEvent::Type::Suspended) link->set_background(true);
+        if (e.type == fa::AppEvent::Type::Resumed) link->set_background(false);
+        if (event) event(e);
+    };
 }
 
 int run(const fa::EngineConfig& cfg, bool fullscreen, const Options& options) {

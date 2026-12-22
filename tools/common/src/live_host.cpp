@@ -47,6 +47,7 @@ constexpr std::size_t kMaxFailedProofs = 20;          // in kFailedWindow, then 
 constexpr auto kFailedWindow = std::chrono::seconds(60);
 constexpr auto kPingEvery = std::chrono::seconds(15);
 constexpr auto kSilentFor = std::chrono::seconds(60);  // a device that says nothing for this long is gone
+constexpr auto kSilentWithCommands = std::chrono::minutes(10);  // ... unless it is running a command
 constexpr std::uint64_t kInFlightBytes = 16u << 20;    // file bytes sent and not yet acknowledged
 constexpr std::size_t kLineBytes = 2000;
 constexpr std::size_t kKeptErrors = 20;
@@ -197,6 +198,45 @@ struct Connection {
     std::map<std::string, std::string> skipped;   // path -> why it is not sent
     std::optional<Big> big;
     bool compiling = false;  // waits for a shader
+
+    bool background = false;                                    // its app is off the screen
+    std::map<std::uint64_t, std::shared_ptr<DeviceCall>> calls;  // sent, not answered
+};
+
+void finish(DeviceCall& call, bool ok, Json result, Json error, std::vector<std::uint8_t> file = {}) {
+    {
+        const std::lock_guard<std::mutex> lock(call.mutex);
+        if (call.done) return;
+        call.done = true;
+        call.ok = ok;
+        call.result = std::move(result);
+        call.error = std::move(error);
+        if (!file.empty()) call.file = std::move(file);
+    }
+    call.wake.notify_all();
+}
+
+void fail(DeviceCall& call, const std::string& code, const std::string& message, const std::string& hint) {
+    finish(call, false, {}, Json::object({{"code", code}, {"message", message}, {"hint", hint}}));
+}
+
+void link_lost(DeviceCall& call, const std::string& name) {
+    fail(call, "unavailable", "The link to " + name + " was lost before it answered.",
+         "devices.list says whether it is linked again; a command it had already started has happened.");
+}
+
+void in_background(DeviceCall& call, const std::string& name) {
+    fail(call, "unavailable", "The app on " + name + " is in the background, so it runs no frames.",
+         "Bring it to the front of the device's screen and try again.");
+}
+
+// A command on its way to the server's thread.
+struct Request {
+    int device = 0;
+    std::uint64_t id = 0;
+    std::string name;
+    Json args;
+    std::shared_ptr<DeviceCall> call;
 };
 
 }  // namespace
@@ -229,6 +269,12 @@ struct LiveHost::Impl {
 
     std::mutex publishedMutex;
     Json published;
+    std::vector<LinkedDevice> linkedNow;  // under publishedMutex
+
+    std::mutex requestMutex;
+    std::vector<Request> requests;  // under requestMutex
+    std::uint64_t nextCall = 1;     // under requestMutex
+    bool closed = false;            // under requestMutex: the thread takes no more
 
     // Shaders are compiled on a thread of their own, so that scripts and scenes do not wait for them.
     std::thread compiler;
@@ -761,6 +807,19 @@ struct LiveHost::Impl {
             if (!on_have(c, m.json)) c.dead = true;
         } else if (type == "haveAssets") {
             if (!c.listed || !on_have_assets(c, m.json)) c.dead = true;
+        } else if (type == "commandStarted" || type == "commandData" || type == "commandResult") {
+            on_call(c, type, m);
+        } else if (type == "state") {
+            const auto background = m.json.find("background");
+            if (background == m.json.end() || !background->is_boolean()) return;
+            c.background = background->get<bool>();
+            if (!c.background) return;
+            // Nothing runs there now, and what waits must not run when the app comes back.
+            for (auto& [id, call] : c.calls) {
+                send(c, Json::object({{"type", "cancel"}, {"id", id}}));
+                in_background(*call, c.name);
+            }
+            c.calls.clear();
         } else if (type == "chunkAck") {
             if (!c.big || c.big->path != live::string_field(m.json, "path")) return;
             c.big->unacked = std::max(0, c.big->unacked - 1);
@@ -1032,8 +1091,110 @@ struct LiveHost::Impl {
         }
     }
 
+    // ---- commands ----------------------------------------------------------------------------------------------------
+
+    void on_call(Connection& c, const std::string& type, const live::Message& m) {
+        const auto idField = m.json.find("id");
+        if (idField == m.json.end() || !idField->is_number_unsigned()) return;
+        const auto it = c.calls.find(idField->get<std::uint64_t>());
+        if (it == c.calls.end()) return;  // cancelled, or given up on
+        DeviceCall& call = *it->second;
+        if (type == "commandStarted") {
+            {
+                const std::lock_guard<std::mutex> lock(call.mutex);
+                call.started = true;
+            }
+            call.wake.notify_all();
+            return;
+        }
+        if (type == "commandData") {
+            const auto offset = m.json.find("offset"), total = m.json.find("total");
+            {
+                const std::lock_guard<std::mutex> lock(call.mutex);
+                if (offset == m.json.end() || total == m.json.end() || !offset->is_number_unsigned() ||
+                    !total->is_number_unsigned() || offset->get<std::uint64_t>() != call.file.size() ||
+                    total->get<std::uint64_t>() > live::kMaxReplyFileBytes ||
+                    call.file.size() + m.body.size() > total->get<std::uint64_t>()) {
+                    c.dead = true;  // not a picture any more: the link is not to be trusted with the next piece
+                    return;
+                }
+                call.file.insert(call.file.end(), m.body.begin(), m.body.end());
+            }
+            send(c, Json::object({{"type", "commandAck"}, {"id", it->first}}));
+            return;
+        }
+        const auto ok = m.json.find("ok");
+        const bool succeeded = ok != m.json.end() && ok->is_boolean() && ok->get<bool>();
+        const auto value = m.json.find(succeeded ? "result" : "error");
+        Json body = value != m.json.end() ? *value : Json();
+        if (live::json_text(body).size() > live::kMaxReplyBytes)
+            fail(call, "too_large", "The device's answer is larger than the link carries.", "Ask for less.");
+        else if (succeeded)
+            finish(call, true, std::move(body), {});
+        else
+            finish(call, false, {}, std::move(body));
+        c.calls.erase(it);
+    }
+
+    Connection* linked_to(int id) {
+        for (auto& c : connections)
+            if (c->id == id && c->listed && !c->dead) return c.get();
+        return nullptr;
+    }
+
+    void send_calls() {
+        std::vector<Request> taken;
+        {
+            const std::lock_guard<std::mutex> lock(requestMutex);
+            taken.swap(requests);
+        }
+        for (Request& r : taken) {
+            Connection* c = linked_to(r.device);
+            if (!c) {
+                fail(*r.call, "unavailable", "That device is not linked any more.", "devices.list names the ones that are.");
+            } else if (c->background) {
+                in_background(*r.call, c->name);
+            } else if (c->calls.size() >= live::kMaxCalls) {
+                fail(*r.call, "busy", c->name + " has not answered " + std::to_string(live::kMaxCalls) + " commands yet.",
+                     "Wait for their results before asking for more.");
+            } else {
+                Json message = Json::object(
+                    {{"type", "command"}, {"id", r.id}, {"name", r.name}, {"args", std::move(r.args)}});
+                if (live::json_text(message).size() > live::kMaxReplyBytes) {
+                    fail(*r.call, "too_large", "The arguments are larger than the link carries.",
+                         "Send less at once, e.g. several smaller calls.");
+                    continue;
+                }
+                c->calls[r.id] = r.call;
+                send(*c, message);
+            }
+        }
+        for (auto& c : connections)
+            for (auto it = c->calls.begin(); it != c->calls.end();) {
+                if (!it->second->cancelled.load()) {
+                    ++it;
+                    continue;
+                }
+                send(*c, Json::object({{"type", "cancel"}, {"id", it->first}}));
+                it = c->calls.erase(it);
+            }
+    }
+
+    // After the thread ended: whoever waits is told.
+    void abandon_calls() {
+        const std::lock_guard<std::mutex> lock(requestMutex);
+        closed = true;
+        for (Request& r : requests) fail(*r.call, "unavailable", "project.live was stopped.", "Start it again.");
+        requests.clear();
+        for (auto& c : connections) {
+            for (auto& [id, call] : c->calls) fail(*call, "unavailable", "project.live was stopped.", "Start it again.");
+            c->calls.clear();
+        }
+    }
+
     void publish_status() {
         Json devices = Json::array();
+        std::vector<LinkedDevice> listed;
         std::map<std::string, std::string> skipped;
         for (const auto& c : connections) {
             if (!c->listed || c->dead) continue;
@@ -1049,6 +1210,7 @@ struct LiveHost::Impl {
                                         {"scriptErrors", c->errors}});
             if (!c->ref.empty()) device["ref"] = c->ref;
             devices.push_back(std::move(device));
+            listed.push_back({c->id, c->ref, c->name, c->platform, c->background});
         }
         Json lines = Json::array();
         for (const auto& p : problems) lines.push_back(p.second);
@@ -1059,6 +1221,7 @@ struct LiveHost::Impl {
         }
         std::lock_guard<std::mutex> lock(publishedMutex);
         published["devices"] = std::move(devices);
+        linkedNow = std::move(listed);
         published["notSent"] = std::move(notSent);
         published["restartNeeded"] = restartNeeded;
         published["problems"] = std::move(lines);
@@ -1083,7 +1246,8 @@ struct LiveHost::Impl {
                     c->windowMessages = 0;
                 }
                 if (!c->proven && now - c->opened > std::chrono::milliseconds(options.authTimeoutMs)) c->dead = true;
-                if (c->proven && now - c->heard > kSilentFor) c->dead = true;
+                // A device in the middle of a command answers nothing: it gets longer before it counts as gone.
+                if (c->proven && now - c->heard > (c->calls.empty() ? kSilentFor : kSilentWithCommands)) c->dead = true;
                 if (c->proven && !c->dead && now - c->beat >= std::chrono::milliseconds(options.heartbeatMs)) {
                     c->beat = now;
                     send(*c, Json::object({{"type", "ping"}}));
@@ -1103,12 +1267,14 @@ struct LiveHost::Impl {
             }
             for (auto& c : connections)
                 if (!c->dead && (c->stale || c->seenGeneration != generation)) sync(*c);
+            send_calls();
             for (auto it = connections.begin(); it != connections.end();) {
                 if (!(*it)->dead) {
                     ++it;
                     continue;
                 }
                 if ((*it)->listed) FA_INFO("live", "{} is no longer linked", (*it)->name);
+                for (auto& [id, call] : (*it)->calls) link_lost(*call, (*it)->name);
                 net::close_socket((*it)->socket);
                 it = connections.erase(it);
             }
@@ -1219,7 +1385,34 @@ void LiveHost::stop_running() {
         impl_.reset();
     }
     // Joined here, not in whatever thread drops the last reference.
-    if (old) old->stop_threads();
+    if (old) {
+        old->stop_threads();
+        old->abandon_calls();
+    }
+}
+
+std::vector<LinkedDevice> LiveHost::linked() const {
+    const std::shared_ptr<Impl> impl = current();
+    if (!impl) return {};
+    const std::lock_guard<std::mutex> lock(impl->publishedMutex);
+    return impl->linkedNow;
+}
+
+std::shared_ptr<DeviceCall> LiveHost::call(int device, const std::string& name, Json args) {
+    auto call = std::make_shared<DeviceCall>();
+    const std::shared_ptr<Impl> impl = current();
+    bool taken = false;
+    if (impl) {
+        const std::lock_guard<std::mutex> lock(impl->requestMutex);
+        if (!impl->closed) {
+            impl->requests.push_back({device, impl->nextCall++, name, std::move(args), call});
+            taken = true;
+        }
+    }
+    if (!taken)
+        fail(*call, "unavailable", "project.live is not running in this process.",
+             "Call project.live first, in a process that stays alive (factoria session, factoria mcp or the editor).");
+    return call;
 }
 
 bool LiveHost::running() const { return current() != nullptr; }

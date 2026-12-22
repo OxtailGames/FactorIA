@@ -12,10 +12,14 @@
 //     what the first last published.
 #pragma once
 
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "fa/core/command.h"
 #include "fa/core/json.h"
@@ -32,6 +36,28 @@ struct LiveOptions {
     int logLinesPerWindow = 200;  // device log lines taken per window; the rest are dropped and counted
     int logWindowMs = 10000;
     int heartbeatMs = 10000;  // how often a linked device is sent a "ping", so that it notices a computer that is gone
+    int commandStartMs = 15000;  // how long a command waits for a device to run a frame and take it
+};
+
+struct LinkedDevice {
+    int id = 0;
+    std::string ref, name, platform;  // ref: its id in devices.deploy, "" when it was not started that way
+    bool background = false;          // the app is off the screen: it runs no frames
+};
+
+// One command sent to a linked device, shared by whoever asked and the server's thread.
+struct DeviceCall {
+    // Set by whoever asked, at any time: the device is told and the call is forgotten.
+    std::atomic<bool> cancelled{false};
+
+    // The server's thread writes what follows: hold `mutex`, and `wake` says it changed.
+    mutable std::mutex mutex;
+    std::condition_variable wake;
+    bool started = false;  // the device took it, so its game runs frames
+    bool done = false;
+    bool ok = false;
+    Json result, error;              // error: {code, message, hint, data?}, as of a local command
+    std::vector<std::uint8_t> file;  // what came with the result (a picture)
 };
 
 class LiveHost {
@@ -52,6 +78,10 @@ public:
     std::optional<LiveOptions> serving() const;
     // {running, lan, port, urls[], pairingFile, devices[], notSent[{path, reason}], restartNeeded, problems[]}
     Json status() const;
+    // The devices linked now (as of the server thread's last turn).
+    std::vector<LinkedDevice> linked() const;
+    // Sends the command to the device with that id. A call that cannot be made is done at once, with its error.
+    std::shared_ptr<DeviceCall> call(int device, const std::string& name, Json args);
 
 private:
     struct Impl;

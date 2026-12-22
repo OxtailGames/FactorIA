@@ -40,6 +40,10 @@ inline constexpr std::size_t kChunkBytes = 4u << 20;          // an asset larger
 inline constexpr std::uint64_t kMaxAssetBytes = 128u << 20;   // one asset
 inline constexpr std::size_t kMaxMessagesPerWindow = 20000;  // messages a peer may send in ...
 inline constexpr double kRateWindowSeconds = 10.0;           // ... this long, before the link is closed
+// Commands the computer runs on the device ("command", answered by "commandData" pieces and one "commandResult").
+inline constexpr std::size_t kMaxReplyBytes = 4u << 20;         // the JSON of one answer
+inline constexpr std::uint64_t kMaxReplyFileBytes = 64u << 20;  // the files (pictures) that come with it
+inline constexpr std::size_t kMaxCalls = 16;                    // commands one device has not answered yet
 
 using Token = std::array<std::uint8_t, 32>;
 using Nonce = std::array<std::uint8_t, 32>;
@@ -98,5 +102,10 @@ std::string string_field(const Json& object, const char* key);
 bool hex_decode(std::string_view hex, std::uint8_t* bytes, std::size_t size);
 // Compact JSON text that never throws (invalid UTF-8 is replaced).
 std::string json_text(const Json& j);
+
+// The commands the computer may run on a linked device: they read the running game or change what is running, and none
+// writes a project file. The computer forwards only these, and the device runs only these, whatever it is asked.
+std::span<const std::string_view> device_commands();
+bool is_device_command(std::string_view name);
 
 }  // namespace fa::live

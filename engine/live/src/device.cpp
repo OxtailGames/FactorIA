@@ -14,6 +14,8 @@
 #include "asset_check.h"
 #include "prefab_reapply.h"
 #include "fa/core/asset_manifest.h"
+#include "fa/core/capability.h"
+#include "fa/core/command.h"
 #include "fa/core/fs.h"
 #include "fa/core/fs_overlay.h"
 #include "fa/core/hash.h"
@@ -26,6 +28,7 @@
 #include "fa/render/renderer.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/internal/engine_impl.h"
+#include "fa/runtime/screenshot_sink.h"
 #include "fa/script/script.h"
 
 namespace fa::live {
@@ -136,6 +139,24 @@ struct DeviceLink::Impl {
     std::thread hasher;
     bool assetsSaid = false;  // "haveAssets" went on this connection
 
+    // The computer's commands: run between two frames in the order they came. An answer with a picture goes out in
+    // pieces, so that it never fills the socket.
+    struct Call {
+        std::uint64_t id = 0;
+        std::string name;
+        Json args;
+    };
+    struct Reply {
+        std::uint64_t id = 0;
+        std::vector<std::uint8_t> file;
+        std::size_t sent = 0;
+        int unacked = 0;
+        Json message;  // "commandResult", sent after the file
+    };
+    std::deque<Call> calls;
+    std::deque<Reply> replies;
+    bool background = false;  // the app is not on screen: no frames run, so no command does
+
     ~Impl() {
         if (hashing) hashing->stop = true;
         if (hasher.joinable()) hasher.join();
@@ -232,6 +253,8 @@ struct DeviceLink::Impl {
         incoming.reset();
         refusedIncoming.clear();
         assetsSaid = false;
+        calls.clear();
+        replies.clear();
         state = State::Idle;
         retryAt = Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(retry));
         retry = std::min(retry * 2, kLongestRetry);
@@ -310,7 +333,8 @@ struct DeviceLink::Impl {
                                   {"platform", options.platform},
                                   {"name", options.name}});
         if (!ref.empty()) have["ref"] = ref;
-        send(have);
+        if (!send(have)) return;
+        if (background) send(Json::object({{"type", "state"}, {"background", true}}));
         send_assets(engine);
     }
 
@@ -357,7 +381,103 @@ struct DeviceLink::Impl {
         if (type == "file" || type == "delete") return on_file(m, type == "delete");
         if (type == "chunk") return on_chunk(engine, m);
         if (type == "apply") return apply(engine, m.json);
+        if (type == "command") return on_command(m.json);
+        if (type == "cancel") return cancel(unsigned_field(m.json, "id"));
+        if (type == "commandAck") {
+            if (!replies.empty() && replies.front().id == unsigned_field(m.json, "id") && replies.front().unacked > 0)
+                --replies.front().unacked;
+            return;
+        }
         // "ping" (and any type a newer computer adds) is nothing to do: that it arrived is what counts.
+    }
+
+    static Json failed(std::uint64_t id, const std::string& code, const std::string& message, const std::string& hint) {
+        return Json::object(
+            {{"type", "commandResult"},
+             {"id", id},
+             {"ok", false},
+             {"error", Json::object({{"code", code}, {"message", message}, {"hint", hint}})}});
+    }
+
+    void on_command(const Json& m) {
+        const std::uint64_t id = unsigned_field(m, "id");
+        const std::string name = string_field(m, "name");
+        const auto args = m.find("args");
+        auto refuse = [&](const std::string& code, const std::string& why, const std::string& hint) {
+            if (replies.size() > 4 * kMaxCalls) return drop("too many commands from the computer");
+            replies.push_back({id, {}, 0, 0, failed(id, code, why, hint)});
+        };
+        // This device's own list, whatever the computer checked.
+        if (!is_device_command(name) || args == m.end() || !args->is_object())
+            return refuse("not_allowed", "'" + clipped(name) + "' is not a command a computer may run on a device.",
+                          "docs/LIVE_EDITS.md, \"Commands on a device\", lists them.");
+        if (name == "game.screenshot" && (args->contains("path") || args->contains("keep")))
+            return refuse("not_allowed", "A device writes no picture of its own.",
+                          "Leave `path` and `keep` out: the computer writes the file.");
+        if (calls.size() + replies.size() >= kMaxCalls)
+            return refuse("busy", "The device still has " + std::to_string(kMaxCalls) + " commands to answer.",
+                          "Wait for their results before asking for more.");
+        calls.push_back({id, name, *args});
+    }
+
+    void cancel(std::uint64_t id) {
+        std::erase_if(calls, [id](const Call& c) { return c.id == id; });
+        std::erase_if(replies, [id](const Reply& r) { return r.id == id; });
+    }
+
+    // What a command made, or the error that too much of it is.
+    void answer(std::uint64_t id, const CommandResult& r, std::vector<std::uint8_t> file) {
+        Json message = Json::object({{"type", "commandResult"}, {"id", id}, {"ok", r.ok}});
+        message[r.ok ? "result" : "error"] = r.ok ? r.result : r.error;
+        const std::size_t size = json_text(message).size();
+        if (size > kMaxReplyBytes || file.size() > kMaxReplyFileBytes) {
+            message = failed(id, "too_large",
+                             "The answer is " + std::to_string((std::max(size, file.size()) >> 20) + 1) +
+                                 " MB, more than the link carries.",
+                             "Ask for less: a filter (`name`, `component`, `limit`), fewer components, or a smaller "
+                             "`region` or `zoom` of a picture.");
+            file.clear();
+        }
+        replies.push_back({id, std::move(file), 0, 0, std::move(message)});
+    }
+
+    void run_calls(Engine& engine) {
+        while (state == State::Linked && !calls.empty()) {
+            const Call call = std::move(calls.front());
+            calls.pop_front();
+            // Tells the computer the game runs frames, so that a long command is not taken for a stopped app.
+            if (!send(Json::object({{"type", "commandStarted"}, {"id", call.id}}))) return;
+            std::vector<std::uint8_t> png;
+            CommandResult r;
+            {
+                const CommandCapabilityScope scope(capability_sets::changes_state());
+                const ScreenshotSink sink(png);
+                r = engine.commands().call(call.name, call.args);
+            }
+            answer(call.id, r, std::move(png));
+        }
+    }
+
+    void send_replies() {
+        while (state == State::Linked && !replies.empty()) {
+            Reply& r = replies.front();
+            while (r.sent < r.file.size() && r.unacked < 2) {
+                const std::size_t n = std::min(kChunkBytes, r.file.size() - r.sent);
+                const Json head = Json::object(
+                    {{"type", "commandData"}, {"id", r.id}, {"offset", r.sent}, {"total", r.file.size()}});
+                if (!send(head, {r.file.data() + r.sent, n})) return;  // drop() took `r` away
+                r.sent += n;
+                ++r.unacked;
+            }
+            if (r.sent < r.file.size() || !send(r.message)) return;
+            replies.pop_front();
+        }
+    }
+
+    void set_background(bool now) {
+        if (background == now) return;
+        background = now;
+        if (state == State::Linked) send(Json::object({{"type", "state"}, {"background", background}}));
     }
 
     void on_want(const Json& m) {
@@ -757,7 +877,9 @@ struct DeviceLink::Impl {
             drop("the computer did not answer in time");
         if (state == State::Linked && (silent += step) > options.silenceSeconds) drop("the computer stopped answering");
         if (state == State::Linked) send_assets(engine);
+        if (state == State::Linked) run_calls(engine);
         if (state == State::Linked) send_reports(engine);
+        if (state == State::Linked) send_replies();
     }
 };
 
@@ -780,6 +902,8 @@ DeviceLink::~DeviceLink() { remove_log_sink(impl_->sink); }
 void DeviceLink::hold_files() { impl_->hold_files(); }
 
 void DeviceLink::pump(Engine& engine) { impl_->pump(engine); }
+
+void DeviceLink::set_background(bool background) { impl_->set_background(background); }
 
 bool DeviceLink::linked() const { return impl_->state == Impl::State::Linked; }
 

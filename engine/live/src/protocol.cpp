@@ -50,6 +50,21 @@ bool hex_decode(std::string_view hex, std::uint8_t* bytes, std::size_t size) {
 
 std::string json_text(const Json& j) { return j.dump(-1, ' ', false, Json::error_handler_t::replace); }
 
+std::span<const std::string_view> device_commands() {
+    static constexpr std::string_view kCommands[] = {
+        "audio.log",        "game.click",          "game.input",        "game.logs",       "game.pause",
+        "game.render_stats", "game.resume",        "game.screenshot",   "game.state",      "game.state_hash",
+        "game.step",        "play.auto",           "render.frame_graph", "render.output",  "render.supports",
+        "scene.destroy",    "scene.get_entity",    "scene.list_entities", "scene.set_component",
+        "scene.spawn",      "script.errors",       "script.eval",       "ui.state",        "world.stream_status"};
+    return kCommands;
+}
+
+bool is_device_command(std::string_view name) {
+    const auto all = device_commands();
+    return std::find(all.begin(), all.end(), name) != all.end();
+}
+
 std::vector<std::uint8_t> Channel::seal(const Json& json, std::span<const std::uint8_t> body) {
     const std::string text = json_text(json);
     std::vector<std::uint8_t> out;

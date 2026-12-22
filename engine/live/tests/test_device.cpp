@@ -308,3 +308,33 @@ TEST_CASE("live device: a computer that stops talking is dropped and dialled aga
     CHECK(g.net->peer_count() == 2);
     CHECK_FALSE(g.link->linked());
 }
+
+TEST_CASE("live device: it runs only the commands of its own list, whatever the computer asks") {
+    Game g;
+    g.connect(g.pairing.token);
+    g.welcome();
+    int id = 0;
+    const auto refused = [&](const std::string& name, const Json& args) {
+        g.send(Json::object({{"type", "command"}, {"id", ++id}, {"name", name}, {"args", args}}));
+        g.frames(1);
+        const Message r = g.next("commandResult");
+        CHECK(r.json["id"] == id);
+        CHECK(r.json["ok"] == false);
+        return r.json["error"].value("code", std::string());
+    };
+    CHECK(refused("fs.write", Json::object({{"path", "scripts/walk.js"}, {"content", ""}})) == "not_allowed");
+    CHECK(refused("project.live", Json::object()) == "not_allowed");
+    CHECK(refused("scene.save", Json::object()) == "not_allowed");
+    CHECK(refused("game.screenshot", Json::object({{"path", "a.png"}})) == "not_allowed");
+    CHECK(refused("game.screenshot", Json::object({{"keep", "a"}})) == "not_allowed");
+    CHECK(refused("game.state", Json::array()) == "not_allowed");
+    CHECK(fs::read_text("scripts/walk.js").value() == walk(1));
+
+    g.send(Json::object(
+        {{"type", "command"}, {"id", 99}, {"name", "script.eval"}, {"args", Json::object({{"code", "40 + 2"}})}}));
+    g.frames(1);
+    CHECK(g.next("commandStarted").json["id"] == 99);
+    const Message answer = g.next("commandResult");
+    CHECK(answer.json["ok"] == true);
+    CHECK(answer.json.dump().find("42") != std::string::npos);
+}

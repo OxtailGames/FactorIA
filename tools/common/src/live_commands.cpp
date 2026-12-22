@@ -5,6 +5,7 @@
 #include "fa/core/capability.h"
 #include "fa/tooling/device_deploy.h"
 #include "fa/tooling/live_host.h"
+#include "live_internal.h"
 #include "util.h"
 
 namespace fa {
@@ -12,16 +13,16 @@ namespace {
 
 std::atomic<bool> g_oneShot{false};
 
-void require_living_process(const char* command) {
+}  // namespace
+
+void require_living_process(const std::string& command) {
     if (!g_oneShot.load()) return;
     throw CommandError("failed",
-                       std::string(command) + " needs a process that stays alive: `factoria call` ends as soon as the "
-                                              "command returns, and the server with it.",
-                       "Run `factoria session --project <game>` and send {\"command\":\"" + std::string(command) +
+                       command + " needs a process that stays alive: `factoria call` ends as soon as the command "
+                                 "returns, and the server with it.",
+                       "Run `factoria session --project <game>` and send {\"command\":\"" + command +
                            "\"}, or call it from `factoria mcp` or the editor (View > Devices).");
 }
-
-}  // namespace
 
 void set_live_one_shot(bool oneShot) { g_oneShot = oneShot; }
 

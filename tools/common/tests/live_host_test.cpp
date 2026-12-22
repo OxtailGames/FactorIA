@@ -460,3 +460,56 @@ TEST_CASE("live commands: project.live says where the pairing file is; lan needs
     CHECK(denied.error.dump().find("capability_denied") != std::string::npos);
     CHECK_FALSE(live_host().running());
 }
+
+TEST_CASE("live host: a link cut in the middle of a picture ends the call and keeps nothing") {
+    testing::TempDir tmp;
+    const stdfs::path dir = tmp.path / "proj";
+    make_project(dir);
+    LiveHost host;
+    REQUIRE(host.start(options_for(dir)).ok());
+    const stdfs::path pairing = fs::path_from_utf8(host.status()["pairingFile"].get<std::string>());
+
+    // `broken`: instead of closing, the device sends a piece that does not follow the one before.
+    for (const bool broken : {false, true}) {
+        CAPTURE(broken);
+        auto puppet = std::make_unique<Puppet>(pairing);
+        CHECK(puppet->next().json["type"] == "welcome");
+        puppet->send(Json::object({{"type", "have"}, {"name", "puppet"}, {"files", Json::object()}}));
+        REQUIRE(wait_for([&] { return !host.linked().empty(); }, [&] { puppet->poll(); }));
+        const std::shared_ptr<DeviceCall> call =
+            host.call(host.linked().front().id, "game.screenshot", Json::object());
+        live::Message command = puppet->next();
+        while (command.json["type"] != "command") command = puppet->next();
+        CHECK(command.json["name"] == "game.screenshot");
+        const Json id = command.json["id"];
+        puppet->send(Json::object({{"type", "commandStarted"}, {"id", id}}));
+        puppet->send(Json::object({{"type", "commandData"}, {"id", id}, {"offset", 0}, {"total", 100}}), "0123456789");
+        live::Message ack = puppet->next();
+        while (ack.json["type"] != "commandAck") ack = puppet->next();
+        if (broken)
+            puppet->send(Json::object({{"type", "commandData"}, {"id", id}, {"offset", 50}, {"total", 100}}), "x");
+        else
+            puppet.reset();
+        REQUIRE(wait_for([&] {
+            const std::lock_guard<std::mutex> lock(call->mutex);
+            return call->done;
+        }));
+        const std::lock_guard<std::mutex> lock(call->mutex);
+        CHECK_FALSE(call->ok);
+        CHECK(call->error["code"] == "unavailable");
+        CHECK(call->error["message"].get<std::string>().find("lost") != std::string::npos);
+        REQUIRE(wait_for([&] { return host.linked().empty(); }));
+    }
+
+    // A call still waiting when the server stops is told.
+    Puppet puppet(pairing);
+    CHECK(puppet.next().json["type"] == "welcome");
+    puppet.send(Json::object({{"type", "have"}, {"name", "puppet"}, {"files", Json::object()}}));
+    REQUIRE(wait_for([&] { return !host.linked().empty(); }, [&] { puppet.poll(); }));
+    const std::shared_ptr<DeviceCall> call = host.call(host.linked().front().id, "game.state", Json::object());
+    host.stop();
+    const std::lock_guard<std::mutex> lock(call->mutex);
+    CHECK(call->done);
+    CHECK_FALSE(call->ok);
+    CHECK_FALSE(host.call(1, "game.state", Json::object())->ok);
+}
