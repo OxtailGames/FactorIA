@@ -902,8 +902,10 @@ bool remove_file(const stdfs::path& file, std::error_code& ec) {
         retry_pause(i);
         attempt();
     }
-    if (const std::string name = removed ? overlay_name(file) : std::string(); !name.empty())
-        if (detail::Overlay* o = detail::g_overlay.load(std::memory_order_acquire)) o->removed(name);
+    // Also when the disk has no such file: one the overlay alone holds is deleted there.
+    if (const std::string name = ec ? std::string() : overlay_name(file); !name.empty())
+        if (detail::Overlay* o = detail::g_overlay.load(std::memory_order_acquire); o && o->removed(name))
+            removed = true;
     return removed;
 }
 

@@ -311,6 +311,12 @@ def main():
             scene = json.load(f)
         scene["entities"].append({"id": "walker", "components": {"Script": {"path": "scripts/walk.js"}}})
         write(scene_file, json.dumps(scene, indent=2))
+        project_file = os.path.join(game, "factoria.json")
+        with open(project_file, encoding="utf-8") as f:
+            project = json.load(f)
+        # One program in the export: a Linux build has a Vulkan player beside the plain one.
+        project.setdefault("export", {}).setdefault("linux", {})["vulkanPlayer"] = False
+        write(project_file, json.dumps(project, indent=2))
         shipped_players(tmp, game, env)
         device = os.path.join(tmp, "device")  # the device's own copy: only the link changes what it runs
         shutil.copytree(game, device)

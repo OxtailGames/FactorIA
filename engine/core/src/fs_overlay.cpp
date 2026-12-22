@@ -66,9 +66,12 @@ public:
         if (files.count(path)) set_locked(path, std::make_shared<const std::vector<std::uint8_t>>(begin, begin + size));
     }
 
-    void removed(const std::string& path) override {
+    bool removed(const std::string& path) override {
         std::lock_guard<std::mutex> lock(mutex);
-        if (files.count(path)) set_locked(path, nullptr);
+        const auto it = files.find(path);
+        if (it == files.end() || !it->second.bytes) return false;
+        set_locked(path, nullptr);
+        return true;
     }
 
     void removed_below(const std::string& dir) override {

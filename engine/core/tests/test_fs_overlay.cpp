@@ -134,6 +134,13 @@ TEST_CASE("fs overlay: what the game writes and deletes is not read back from th
     CHECK(!fs::exists("scripts/player.js"));
     CHECK(!fs::read_text("scripts/player.js").ok());
 
+    // A file only the overlay holds is deleted too, once.
+    REQUIRE(fs::overlay_put("scripts/sent.js", bytes_of("sent")).ok());
+    CHECK(fs::remove_file(s.dir / "game" / "scripts" / "sent.js", ec));
+    CHECK(!fs::exists("scripts/sent.js"));
+    CHECK(!fs::remove_file(s.dir / "game" / "scripts" / "sent.js", ec));
+    CHECK(!ec);
+
     fs::remove_tree(s.dir / "game" / "scripts", ec);
     CHECK(!ec);
     CHECK(!fs::exists("scripts/enemy.js"));

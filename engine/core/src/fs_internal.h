@@ -27,7 +27,8 @@ public:
     // fa::fs wrote or deleted the file below: what the overlay holds for it follows, so it is not read back old. A path
     // the overlay does not hold stays out of it.
     virtual void wrote(const std::string& path, const void* data, std::size_t size) = 0;
-    virtual void removed(const std::string& path) = 0;
+    // True when the overlay held bytes for the file: one that lives only there is deleted by this alone.
+    virtual bool removed(const std::string& path) = 0;
     virtual void removed_below(const std::string& dir) = 0;
 
 protected:
