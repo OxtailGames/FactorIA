@@ -46,6 +46,14 @@ struct TextureBake {
 Result<TextureBake> bake_model_texture(const std::string& projectDir, const ModelDoc& doc, const ModelBuild& build,
                                        const std::string& output, const std::string& previousLayout);
 
+// The texture as the last bake left it, for a change that only touched what was painted: the layer pictures and maps stay, the
+// image document's picture is brought up to date. `lastInputs`: what that bake read. Hold a ProjectRootGuard.
+Result<TextureBake> current_model_texture(const std::string& projectDir, const ModelDoc& doc, const ModelBuild& build,
+                                          const std::string& output, const std::vector<std::string>& lastInputs);
+
+// The side of the atlas of a textured model and the texels its islands bleed by.
+void atlas_size(const ModelDoc& doc, const ModelBuild& build, int& size, int& bleed);
+
 // Makes the mesh use the composed picture: every submesh gets `png` as its base colour texture (the material colour becomes white: it is
 // in the picture), and the vertex colours are dropped when the picture holds them (texturing.vertexColors "bake"). The materials' other maps
 // (normal, metal/roughness, occlusion, emissive) were made for the uvs the atlas replaces, so they are removed; returns a warning for each

@@ -14,6 +14,7 @@
 #include "fa/tooling/model_bake.h"
 #include "fa/tooling/model_morph_face.h"
 #include "fa/tooling/project_fs.h"
+#include "model_eval_cache.h"
 #include "util.h"
 
 namespace fa {
@@ -79,7 +80,8 @@ Result<MeshData> evaluate_json(const Context& c, const Json& json, const ModelKn
         if (issuesOut) *issuesOut = issues;
         return d.error();
     }
-    auto built = evaluate_model(*d, c.options);
+    // remembered: the sources of a morph are as dear to evaluate as the model (an unwrap each), and every bake asks again
+    auto built = model_eval_cache::evaluate(c.projectDir, c.rel, json, knobs, *d);
     if (!built.ok()) return built.error();
     if (inputs)
         for (const std::string& s : built->inputs) inputs->push_back(s);
@@ -163,7 +165,9 @@ Result<MeshData> source_mesh(const Context& c, std::size_t i, const ModelMorph& 
                 c.rel, i, m, "the source is this same document: a morph cannot copy its own document",
                 "Use `knobs` or `ops` to change this document, or point `doc` at another model document.");
         std::vector<ModelIssue> issues;
-        auto other = load_model_doc(path, &issues);
+        const auto text = fs::read_text(path);
+        const auto content = text ? parse_json(*text, path) : Result<Json>(text.error());
+        auto other = content ? parse_model_doc(*content, path, &issues) : load_model_doc(path, &issues);
         if (!other.ok()) {
             const std::vector<std::string> all = list_model_documents(c.projectDir);
             return morph_error(c.rel, i, m, "cannot read '" + path + "': " + other.error().message,
@@ -171,7 +175,7 @@ Result<MeshData> source_mesh(const Context& c, std::size_t i, const ModelMorph& 
                                    ? did_you_mean(path, all) + " Model documents: " + join(all, ", ") + "."
                                    : other.error().hint);
         }
-        auto built = evaluate_model(*other, c.options);
+        auto built = model_eval_cache::evaluate(c.projectDir, path, content ? *content : Json(), {}, *other);
         if (!built.ok())
             return morph_error(c.rel, i, m, "'" + path + "' does not build: " + built.error().message,
                                built.error().hint);

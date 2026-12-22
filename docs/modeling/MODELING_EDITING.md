@@ -378,6 +378,36 @@ The pixels you painted are stored at the atlas positions of the moment you paint
 
 **Cost and limits.** The occlusion and thickness maps trace `samples` rays per texel of the atlas, so the time grows with `size` squared times `samples`. Use `model.bake_maps` with a small `size` to try values, and bake at the final size once (a model is baked again whenever anything it depends on changes). The atlas holds the whole model in one picture: a model with several textures per part, or a texture per instance, is not possible. Texels that two triangles share (the `overlap` of the report, from projected parts such as `planar`) show what is painted on both. Rays see the model as built: nothing else of the scene occludes it.
 
+## Painting
+
+`model.paint.stroke` paints on the surface of a model: you give points in model space (metres, the space of the document and of `model.info`'s bounds; a `gameReady` origin moves only the `.glb`) and a radius, and every texel whose own point on the surface is that close to the path through them is painted. A stroke therefore crosses the seams of the unwrap without a gap, whatever way the atlas is cut.
+
+```jsonc
+{"path": "assets/models/crate.model.json",
+ "points": [[-0.3, 0.2, 0.5], [0.3, 0.2, 0.5]], "radius": 0.05, "hardness": 0.8,
+ "paint": {"base": "#c03020", "roughness": 0.3, "metal": 1, "height": 0.8, "emission": "#000000"}}
+```
+
+| Field | Meaning |
+|---|---|
+| `paint` | What goes on each channel: `base` and `emission` take a colour, `roughness`, `metal` and `height` a number from 0 to 1 (`height` 0.5 is flat). Name only the channels you want touched. |
+| `erase` | Channels to erase on the layer instead: `["base", "height"]`. |
+| `points`, `radius` | The path (up to 4096 points) and the brush radius in metres (default 0.05). One point is a dab. |
+| `hardness`, `opacity` | The part of the radius at full strength (0 to 1, default 0.5; the edge is always smoothed over a texel) and the strength of the stroke. Each stroke paints over what is there, so two at 0.5 add up. |
+| `maxAngle`, `normals` | Faces turned more than `maxAngle` degrees (default 100) from the surface under the path are left alone, so a stroke does not go through a thin wall. `normals`, one per point, replaces the surface read under the path. |
+| `mirror` | `"x"`, `"y"`, `"z"` or a list: the reflections through the model's origin are painted too. |
+| `stencil` | `{image, position, normal, size, rotation, depth, maxAngle}`: a picture of the project projected like a decal (`normal` defaults to `front`, `depth` to the smaller side of `size`, `maxAngle` to 75). With `points` it shows where the brush passes; with none, all of it is stamped. The colours in `paint` tint it (on the grey channels its brightness is used); with no `paint`, the picture itself goes on `base`. Its transparent pixels paint nothing. |
+| `parts`, `faces` | Limit the paint to parts, or to a face query (see "Selections and edits"). |
+| `layer` | The layer painted on (default `paint`). |
+
+**Where it is stored.** A model that has no `texturing` section gets one (and `uv` `{"method": "unwrap"}`), as `model.texture` does, and the document is rewritten. The base colour is painted on a layer of the texture's image document (the picture `paint.png`, or `layer_<name>.png`). Every other channel has its own image document, `<name>.roughness.image.json`, `.metal`, `.height` and `.emission`, made the first time you paint on it, with the same size and the same layer names; its pictures are `<name>.<channel>_<layer>.png` and it composes to `<name>.<channel>.png`. They are ordinary image documents: the `image.*` commands work on them, and `model.bake` then brings the `.glb` up to date. A transparent pixel means "the material's own value". A channel's document says `"paintChannel": "<channel>"`: a file of that name that does not is yours, and no model uses, changes or resizes it (painting that channel fails until you move it; `model.paint.info` marks it `foreign`). Only `.png` pictures are painted on: a layer whose `source` is something else is refused.
+
+**What the bake makes of it.** Roughness and metal are packed into `<name>.baked_metalrough.png` (where nothing is painted it keeps each material's `roughness` and `metallic`), the height becomes the normal map `<name>.baked_normal.png` (from black to white is 2% of the model's diagonal) and the emission, over each material's `emissive`, `<name>.baked_emissive.png`. The `.glb` and every LOD draw them. A channel with nothing painted on it adds no map, and a model that was never painted on those channels has the same `.glb` bytes as `model.texture` alone makes. One painted and then erased draws the same, but its document stays among the inputs of the recipe the `.glb` carries, so the bytes differ by that. The stroke bakes by itself; a stroke that only changes the base colour of a model that already has its layer rewrites the pictures and leaves the `.glb` as it is, since it references them.
+
+**Layers.** `model.paint.layer {path, op, layer}` with `op` `add` (`index?`, `opacity?`, `blend?`), `remove` (the layer's pictures stay on disk and are listed in `kept`), `order` (`index`, 0 is the bottom of your layers), `opacity`, `blend` (both for every channel, or with `channel` for one the model has something on) or `fill` (`paint` or `erase` over the whole model, or `parts` / `faces`). A layer is one name in every channel, at most 32 of them. `model.paint.info` lists them, the channels, their documents and whether anything is painted.
+
+**What to know.** The answer of a command lists every file it wrote (`files`), and a command that fails puts back what it had changed. Strokes are not stored: what you painted is the pixels. Painted pixels keep their place in the atlas, so settle `uv` and `texturing.size` before painting; a later change of either leaves them out of line with the model, and the bake warns for each channel. No pixel is lost by it: the atlas is the top-left corner of each picture, so a picture larger than the atlas keeps the rest when you paint on it (the command says so) and shows it again with the larger size. A stroke that reaches too much of the model too many times is refused (2,000,000,000 texel visits): use a smaller radius, send it in pieces or use `fill`. A command evaluates the model, and with `uv.method` `unwrap` that unwraps it: on a model with many triangles this is most of the time a first stroke takes. The process (the editor, the MCP server) keeps the last meshes it evaluated (up to 256 MB of them, each source of a model's `morphs` one of them), so the next stroke does not do it again while the document, its knob values, the project's settings and every file the evaluation reads are the same. `factoria call` starts a process per command; a model that reads a `.gltf` or a `.glb` with external buffers is evaluated every time.
+
 ## Hair cards
 
 `hair_cards` wraps the scalp (or the fur skin) like the other edits: its `children` are kept as they are and the cards are

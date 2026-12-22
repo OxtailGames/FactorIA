@@ -615,6 +615,7 @@ const std::vector<std::string>& project_content_commands() {
                                                    "mesh.info",
                                                    "mesh.list",
                                                    "model.info",
+                                                   "model.paint.info",
                                                    "platform.state",
                                                    "play.auto",
                                                    "play.report",
