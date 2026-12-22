@@ -4590,7 +4590,7 @@ Say how a picture was made: the recipe inside a baked PNG, compared with assets.
 
 Capabilities: read
 
-A PNG made by assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, assets.bake_stack, image.bake, image.tileset.extract, sprite.generate, kit.compose or vector.to_rig carries its recipe (the same JSON as `provenance.recipe` in assets.json: {command, args, inputs}) in a PNG text chunk ("factoria.recipe"), so the picture says how it was made even when it was copied to another project. This reads that chunk and returns `recipe`, `command` and `args`, plus `matchesAssetsJson`: true when assets.json records the same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came from: "png" (the chunk), "assets.json" (the picture has no chunk, so the entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the grid (`sheet`), `frames` and the clip names. A PNG with no chunk is not an error: the result says so and what to do. Nothing is written. assets.regenerate uses the chunk when assets.json has no recipe for a file. Example: {"path":"assets/fx/boom.png"}
+A PNG made by assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, assets.bake_stack, image.bake, image.tileset.extract, image.make_seamless, image.synthesize, sprite.generate, kit.compose or vector.to_rig carries its recipe (the same JSON as `provenance.recipe` in assets.json: {command, args, inputs}) in a PNG text chunk ("factoria.recipe"), so the picture says how it was made even when it was copied to another project. This reads that chunk and returns `recipe`, `command` and `args`, plus `matchesAssetsJson`: true when assets.json records the same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came from: "png" (the chunk), "assets.json" (the picture has no chunk, so the entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the grid (`sheet`), `frames` and the clip names. A PNG with no chunk is not an error: the result says so and what to do. Nothing is written. assets.regenerate uses the chunk when assets.json has no recipe for a file. Example: {"path":"assets/fx/boom.png"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -4784,7 +4784,7 @@ Capabilities: read, writeProject
 
 The offline makers (assets.rasterize_svg, assets.draw_icon, assets.draw_capsules, assets.generate_texture, assets.synth_sound, assets.generate_loop, assets.pack_atlas, assets.slice_sheet) record in assets.json `provenance.recipe`: {command, args, inputs: [{path, sha256}]}, the command that made the asset, the arguments that make the same bytes again and the project files it read with their hashes. This command runs that recipe through the command registry (any assets.* command that writes a recipe works, there is no list) with `overwrite: true`, and reports per file what changed: "pixels changed", "bytes changed (same pixels)", "unchanged" or "created", the size and the `sheet` layout before and after. Give `path` for one asset, `all` for every asset with a recipe, or `stale` for those whose `inputs` no longer match the files (an SVG or other source file you edited). Assets that read the output of another (a sheet sliced from a picture made from an SVG) are made after it, and `stale` looks again at their inputs when their turn comes. `dryRun` lists what would run and which inputs changed, and changes nothing. Example: {"stale":true} or {"path":"assets/art/coin.png"}.
 
-What a person recorded in the provenance (license, author, notes) is kept; the recipe and the date are new. Several files made by one call (an icon and its foreground, a texture and its normal map, the capsules of a store) are made once. Provider-made assets (assets.generate_image...) have no recipe: they would cost money and give a different picture, so asking for one is an error that says so. `factoria validate` warns about a stale asset with this command in its hint. A PNG made by one of the makers also carries its recipe inside the file (assets.inspect reads it): with `path`, when assets.json has no entry for the file, or an entry with no provenance record (a picture copied from another project), the recipe in the picture is run instead, with a warning; its inputs must exist in this project. That recipe is trusted less than one in assets.json, so it is refused with `unsafe_recipe` (naming the JSON pointer) unless its command is assets.bake_sheet, slice_sheet, rasterize_svg, generate_texture, pack_atlas, animate_svg (no `prefab` or `layers`), draw_icon, bake_directions, bake_stack, image.bake, image.tileset.extract, sprite.generate or kit.compose (`as: "sheet"`), it has only that command's arguments (`ai`, `author` and `license` among them are dropped with a warning: set the provenance with assets.set_provenance), the files the maker would write (worked out from the arguments, defaults included) are the file you asked for and others that do not exist yet, and every path in it is inside the project. assets.draw_capsules and vector.to_rig are never run from a picture: the error prints their arguments to run by hand. An entry that says the file was imported, made by a provider or by hand keeps its own answer (`not_regenerable`, `no_recipe`). `all` and `stale` look at assets.json only.
+What a person recorded in the provenance (license, author, notes) is kept; the recipe and the date are new. Several files made by one call (an icon and its foreground, a texture and its normal map, the capsules of a store) are made once. Provider-made assets (assets.generate_image...) have no recipe: they would cost money and give a different picture, so asking for one is an error that says so. `factoria validate` warns about a stale asset with this command in its hint. A PNG made by one of the makers also carries its recipe inside the file (assets.inspect reads it): with `path`, when assets.json has no entry for the file, or an entry with no provenance record (a picture copied from another project), the recipe in the picture is run instead, with a warning; its inputs must exist in this project. That recipe is trusted less than one in assets.json, so it is refused with `unsafe_recipe` (naming the JSON pointer) unless its command is assets.bake_sheet, slice_sheet, rasterize_svg, generate_texture, pack_atlas, animate_svg (no `prefab` or `layers`), draw_icon, bake_directions, bake_stack, image.bake, image.tileset.extract, image.make_seamless, image.synthesize, sprite.generate or kit.compose (`as: "sheet"`), it has only that command's arguments (`ai`, `author` and `license` among them are dropped with a warning: set the provenance with assets.set_provenance), the files the maker would write (worked out from the arguments, defaults included) are the file you asked for and others that do not exist yet, and every path in it is inside the project. assets.draw_capsules and vector.to_rig are never run from a picture: the error prints their arguments to run by hand. An entry that says the file was imported, made by a provider or by hand keeps its own answer (`not_regenerable`, `no_recipe`). `all` and `stale` look at assets.json only.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -5411,7 +5411,7 @@ Put the project's files back as they were at a checkpoint (the user's Revert); a
 
 Capabilities: read, writeProject
 
-Writes back the files that were modified or deleted since checkpoint `id` and deletes the files added since (anything the user edited by hand in those files is lost). First it saves an automatic checkpoint "Before restoring <label>" and returns its id as safetyCheckpointId: restoring that one takes this restore back. Files are written through a temp file and a rename, so a crash never leaves half a file. This does NOT reload the scene open in the editor (the editor's Revert button does). With `paths` only those files are put back as the checkpoint had them (a file the checkpoint holds is written back, a file the checkpoint does not hold is deleted) and every other file of the project stays untouched; the same safety checkpoint is made first. A path that is neither in the checkpoint nor in the project fails with a "did you mean" before anything changes; a listed file that already equals the checkpoint is left alone. Returns {modified, added, deleted (what was done), safetyCheckpointId}. Examples: {"id":"20261022-153012-7"}, {"id":"20261022-153012-7","paths":["scripts/player.js"]}.
+Writes back the files that were modified or deleted since checkpoint `id` and deletes the files added since (anything the user edited by hand in those files is lost). First it saves an automatic checkpoint "Before restoring <label>" and returns its id as safetyCheckpointId: restoring that one takes this restore back. Files are written through a temp file and a rename, so a crash never leaves half a file. This does NOT reload the scene open in the editor (the editor's Revert button does). With `paths` only those files are put back as the checkpoint had them (a file the checkpoint holds is written back, a file the checkpoint does not hold is deleted) and every other file of the project stays untouched; the same safety checkpoint is made first. A path that is neither in the checkpoint nor in the project fails with a "did you mean" before anything changes; a listed file that already equals the checkpoint is left alone. The configuration of AI tools (.claude/, .codex/, .cursor/, .gemini/, .vscode/, .mcp.json) is neither written back nor deleted: such files that differ are listed in `kept`, and naming one in `paths` fails (managed_path_denied). Returns {modified, added, deleted (what was done), safetyCheckpointId, kept (only when there are)}. Examples: {"id":"20261022-153012-7"}, {"id":"20261022-153012-7","paths":["scripts/player.js"]}.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -7111,7 +7111,7 @@ Delete a file or folder from the project.
 
 Capabilities: read, writeProject
 
-Folders need recursive=true. factoria.json and ENGINE_FEEDBACK.json cannot be deleted. Not undoable unless the project is under version control. Inside .factoria/ (screenshots, saves, AI transcripts) only the scratch folder .factoria/tmp/ can be deleted, the same folder fs.write and scene.save may write to. With expectedRevision (the `revision` of fs.read) a file that changed since is not deleted: stale_revision; it applies to a file, not to a folder. Example: {"path":"scripts/old.js"} or {"path":".factoria/tmp","recursive":true}
+Folders need recursive=true. factoria.json and ENGINE_FEEDBACK.json cannot be deleted. Not undoable unless the project is under version control. Inside .factoria/ (screenshots, saves, AI transcripts) only the scratch folder .factoria/tmp/ can be deleted, the same folder fs.write and scene.save may write to. An AI tool's configuration (.claude/, .mcp.json and the others fs.write names) cannot be deleted either. With expectedRevision (the `revision` of fs.read) a file that changed since is not deleted: stale_revision; it applies to a file, not to a folder. Example: {"path":"scripts/old.js"} or {"path":".factoria/tmp","recursive":true}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -7188,7 +7188,7 @@ Create or overwrite a file (text, or binary via base64; parent folders are creat
 
 Capabilities: read, writeProject
 
-Example: {"path":"scripts/enemy.js","content":"export default class ..."}. For binary files such as PNG sprites pass encoding="base64" and the base64 of the bytes as content (e.g. {"path":"sprites/hero.png","encoding":"base64","content":"iVBORw0KGgo..."}). For small changes to an existing file prefer fs.edit. .json files are checked for syntax and a warning is returned if invalid; run project.validate afterwards. The file is replaced atomically (a temporary file is renamed over it), so hot reload never reads a half-written file. Writing into .factoria/ is refused except .factoria/tmp/, the scratch folder for throw-away files (the same rule as scene.save). Every write returns the file's new `revision`. With expectedRevision (a revision from fs.read, or null for "the file must not exist yet") a file that changed since is not overwritten: stale_revision. The check and the write use the same bytes read once, under one lock that fs.edit and fs.delete share, so two calls of this process cannot both pass the check; another process (a git checkout, an editor) can still change the file between the check and the rename.
+Example: {"path":"scripts/enemy.js","content":"export default class ..."}. For binary files such as PNG sprites pass encoding="base64" and the base64 of the bytes as content (e.g. {"path":"sprites/hero.png","encoding":"base64","content":"iVBORw0KGgo..."}). For small changes to an existing file prefer fs.edit. .json files are checked for syntax and a warning is returned if invalid; run project.validate afterwards. The file is replaced atomically (a temporary file is renamed over it), so hot reload never reads a half-written file. Writing into .factoria/ is refused except .factoria/tmp/, the scratch folder for throw-away files (the same rule as scene.save). So is writing an AI tool's configuration (.claude/, .codex/, .cursor/, .gemini/, .vscode/, .mcp.json): it decides what those tools may run, so the user edits it (managed_path_denied). Every write returns the file's new `revision`. With expectedRevision (a revision from fs.read, or null for "the file must not exist yet") a file that changed since is not overwritten: stale_revision. The check and the write use the same bytes read once, under one lock that fs.edit and fs.delete share, so two calls of this process cannot both pass the check; another process (a git checkout, an editor) can still change the file between the check and the rename.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -8020,6 +8020,27 @@ Merges `set` into the layer: a field you give replaces the old one (objects such
 | `set` | object | yes | The fields to change, e.g. {"opacity":0.5,"visible":false}. null removes a field. |
 | `bake` | boolean | no | Also draw the PNG (default true). False only writes the document. Default true. |
 
+### `image.make_seamless` (modifies state)
+
+Since 0.74.0.
+
+Make a picture tile: a new PNG of the same size whose opposite edges join, cut from the picture's own pixels and verified with the seam check.
+
+Capabilities: read, writeProject
+
+Reads a picture (PNG, JPG, TGA or BMP, sides 8 to 4096) and writes one of the same size that repeats without a seam: it is shifted by half, pieces of the original are laid over where the old edges meet and each is cut along the path where it differs least. The result says `seamCheck` (and `before`), and `$image` shows it repeated 3 x 3. A picture that already passes is copied unchanged. Example: {"path":"assets/textures/stone.png"}.
+
+Pixels are copied, not blended. If some facing edge pixels still differ by more than the check's tolerance, the right column or bottom row is mixed towards the facing pixel, only as far as needed (`edgeAdjusted` counts them). With exact colours (pixel art: `exact`, else the style guide's pixelArt, else a picture of at most 64 colours) nothing is mixed: those pixels are copies, so the result only has colours of the original. Cuts hide edges, not a change of light across the picture: `warnings` says so when the sides differ. The same picture, arguments and seed give the same bytes on every platform. The recipe is recorded in assets.json and in the PNG, so assets.regenerate makes it again after the original changes. `out` must be under assets/ and is replaced only if this command made it or `overwrite` is true.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The picture to make tile, project-relative: PNG, JPG, TGA or BMP, each side 8 to 4096 pixels. Path the command reads. |
+| `out` | string | no | The PNG to write, under assets/. Default: the name of `path` with -seamless.png. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overlap` | integer | no | How far, in pixels, a cut may wander from the edge of a piece. Default: chosen from the size; a bigger one hides more and makes bigger pieces. |
+| `seed` | integer | no | Chooses among pieces that fit about equally well: another seed gives another result. Default 0. |
+| `exact` | boolean | no | Exact colours (pixel art): never mix pixels, and the seam check demands equal facing pixels. Default: true with style.pixelArt or a picture of at most 64 colours. |
+| `overwrite` | boolean | no | Replace an `out` that this command did not make. Default false. |
+
 ### `image.normal.generate` (modifies state)
 
 Since 0.34.0.
@@ -8509,6 +8530,30 @@ Decodes an imported video (the .mpg that assets.import makes; no ffmpeg here) wi
 | `clip` | string | no | The name of the clip in the sheet entry. Default: the video's file name without extension. |
 | `dryRun` | boolean | no | Work out the sheet and return it as $image (a temporary file) without writing the PNG or assets.json. Default false. |
 
+### `image.synthesize` (modifies state)
+
+Since 0.74.0.
+
+Make a larger texture that looks like a small example, without visible repetition, optionally tileable.
+
+Capabilities: read, writeProject
+
+Writes a picture of any size (8 to 4096 a side) that looks like `example`: square pieces of the example are laid side by side, each chosen to agree with its neighbours and cut along the path where they differ least. Pixels are copied from the example, so the palette and the transparency are kept. With `tile` the result also repeats without a seam and reports `seamCheck` (a few edge pixels may then be mixed). Example: {"example":"assets/textures/stone.png","size":1024,"out":"assets/textures/stone-large.png"}.
+
+`patch` is the side of the pieces: it should hold the largest shape of the example (a brick, a stone); the default is a quarter of its shorter side, 8 to 96. `overlap` is how much neighbouring pieces share, a quarter of the patch by default. With `tile`, facing edge pixels that still differ too much are mixed (or, with exact colours, copied) as in image.make_seamless and counted in `edgeAdjusted`. The same example, arguments and seed give the same bytes on every platform. The recipe is recorded in assets.json and in the PNG (assets.regenerate). `out` must be under assets/ and is replaced only if this command made it or `overwrite` is true.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `example` | string | yes | The picture to learn from, project-relative: PNG, JPG, TGA or BMP, each side 8 to 4096 pixels. Path the command reads. |
+| `size` | any | yes | Size of the result: a side (1024 is 1024 x 1024) or [width, height], each 8 to 4096. |
+| `out` | string | yes | The PNG to write, under assets/. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `seed` | integer | no | The same seed gives the same picture; another seed another arrangement. Default 0. |
+| `patch` | integer | no | Side in pixels of the pieces copied from the example. Default: a quarter of its shorter side, 8 to 96; more when a large result would take over 100,000 pieces. |
+| `overlap` | integer | no | Pixels neighbouring pieces share, where the cut runs; at most half the patch. Default: a quarter of the patch. |
+| `tile` | boolean | no | The result also repeats without a seam. Default false. |
+| `exact` | boolean | no | Exact colours (pixel art): with `tile`, never mix pixels at the edges. Default: true with style.pixelArt or an example of at most 64 colours. |
+| `overwrite` | boolean | no | Replace an `out` that this command did not make. Default false. |
+
 ### `image.tag.remove` (modifies state)
 
 Since 0.16.0.
@@ -8689,6 +8734,28 @@ Writes the rules file of the tileset layer: {"format":"factoria.terrains/1","ter
 | `layer` | string | no | The tileset layer. Default: the only one. |
 | `rules` | string | no | The rules file. Default: <document>.terrains.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `overwrite` | boolean | no | Replace a file that is not this layer's rules. Default false. |
+
+### `image.to_material` (modifies state)
+
+Since 0.74.0.
+
+Turn a picture of a surface into a tileable material: albedo, height, normal, roughness and occlusion maps and the .material.json that uses them.
+
+Capabilities: read, writeProject
+
+Reads a picture of a flat surface (PNG, JPG, TGA or BMP) and writes, next to `out`, one image document and PNG per map (_albedo, _height, _normal, _roughness, _occlusion), the material with its shader and a _sheet.png of it under three lights (`$image`). Every map says its `confidence` (0..1) and why. Example: {"path":"assets/photos/bricks.png","surface":"red_brick"}.
+
+These are estimates from brightness, not measurements. albedo: the tilt of the light and its large soft patches are divided out; a hard shadow stays. height: darker is deeper (`invertHeight` for light joints). normal and occlusion come from that height. roughness: local contrast, kept inside the range of `surface` (material.presets; 0.5..0.9 without one), which also gives metallic. With `tile` (the default) the albedo is cut to repeat (image.make_seamless), the other maps are computed from it, and `seamCheck` says how each map joins. The material reads albedo, normal, roughness and occlusion; height is for you (parallax, terrain). The normal, roughness and occlusion maps are data textures (`"data": true`), so one material serves gamma and linear scenes. The same picture and arguments give the same maps. All of it is written or nothing; a file this command did not write, or one changed since, is replaced only with `overwrite`.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The picture of the surface, project-relative: PNG, JPG, TGA or BMP, at most 4096 pixels a side. Path the command reads. |
+| `out` | string | no | The material to write, a .material.json under assets/. The maps, their documents and the sheet go next to it. Default: the name of `path` with .material.json (under assets/materials/ for a picture outside assets/). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `surface` | string | no | What the surface is, a material preset (material.presets: red_brick, granite, oak, iron...). Gives the range of the roughness map and metallic. Default: none, roughness 0.5..0.9, not a metal. |
+| `tile` | boolean | no | The maps repeat without a seam. A picture under 8 pixels a side is left as it is. Default true. |
+| `size` | integer | no | The longest side of the maps. Default: the picture's, at most 2048. |
+| `invertHeight` | boolean | no | Take light as deep and dark as high: for light joints between darker bricks or stones. Default false. |
+| `overwrite` | boolean | no | Replace files of the set that this command did not write or that were changed since. Default false. |
 
 ### `image.to_pixel_art` (modifies state)
 
@@ -9554,6 +9621,25 @@ With `id`: that load (from scene.preload, assets.preload, scene.load {async:true
 
 ## material
 
+### `material.check`
+
+Since 0.74.0.
+
+Warn about values no real surface has, in a material, an entity or a scene, naming the nearest preset.
+
+Capabilities: read
+
+Give one of material (.material.json, .model.json, .glb, .gltf), entity (an id of the open scene) or scene (a scene file). Returns {count, warnings: [{code, material|entity, field, value, range, why, preset}], skipped?, note}; a scene groups equal ones: entities, entityIds. Warnings, never errors; `ignore` hides codes a stylised game keeps. Example: {"scene": "scenes/main.scene.json"}
+
+Codes: too_dark (darker than charcoal), too_bright (brighter than fresh snow), metal_too_dark, A brightness warning adds luminanceLinear and its range is {minLuminanceLinear, maxLuminanceLinear}. partial_metalness (between 0 and 1 over a whole surface), value_out_of_range, ior_out_of_range (under 1.3 or over 2.5), ior_on_metal, coloured_reflectance (a tinted specularColor on a non-metal). A color that a texture multiplies, an exactly white color, unlit and custom-lit materials and see-through surfaces (blend, color alpha, transmission) are not judged for brightness. A model file's materials are checked, not the MeshRenderer color that tints them; a materialColors entry is judged in place of the file's color. In a .material.json the params named color, baseColor, albedo, metallic, roughness and ior are read; what an entity's material has no param for is checked on its MeshRenderer, though surface() may override it. Lights are not checked. At most 200 warnings are listed (notListed counts the rest).
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `material` | string | no | Project-relative .material.json, .model.json, .glb or .gltf to check. Path the command reads. |
+| `entity` | string | no | Id of an entity of the open scene; its MeshRenderer is checked. |
+| `scene` | string | no | Project-relative scene file; every MeshRenderer in it is checked. Path the command reads. |
+| `ignore` | array | no | Warning codes to leave out, for values you keep on purpose. |
+
 ### `material.graph.generate` (modifies state)
 
 Since 0.32.0.
@@ -9562,7 +9648,7 @@ Generate the GLSL snippet of a material from its node graph and record its hash 
 
 Capabilities: read, writeProject
 
-Checks the "graph" of the material (as material.graph.validate), generates the snippet (readable GLSL, one line per node with a comment naming the node id; the same graph gives the same bytes) into the file named by "shader" and writes "graphHash" (SHA-256 of the snippet) into the material file. With `graph` the command checks, stores and generates that graph instead of the one in the file (the node editor saves through it, so the snippet and the hash have one writer). A snippet that does not match the recorded hash was edited by hand (or was written without a graph): the command refuses and changes nothing, because the edit would be lost. Then either pass force true to overwrite it, or delete "graph" from the material to keep the hand-written code. With dryRun true nothing is written. The material file is rewritten (2-space JSON, same key order; hand formatting is lost). Returns {material, shader, state, written, hash, usedNodes, warnings}; state is the one material.graph.validate reports before the write. Run shader.compile afterwards. Example: {"material":"materials/dissolve.material.json"}
+Checks the "graph" of the material (as material.graph.validate), generates the snippet (readable GLSL, one line per node with a comment naming the node id; the same graph gives the same bytes) into the file named by "shader" and writes "graphHash" (SHA-256 of the snippet) into the material file. With `graph` the command checks, stores and generates that graph instead of the one in the file (the node editor saves through it, so the snippet and the hash have one writer). A snippet that does not match the recorded hash was edited by hand (or was written without a graph): the command refuses and changes nothing, because the edit would be lost. Then either pass force true to overwrite it, or delete "graph" from the material to keep the hand-written code. A texture that a texture.normal or parallax node reads gets "data": true when it says nothing about it (`markedData` names them). With dryRun true nothing is written. The material file is rewritten (2-space JSON, same key order; hand formatting is lost). Returns {material, shader, state, written, hash, usedNodes, markedData, warnings}; state is the one material.graph.validate reports before the write. Run shader.compile afterwards. Example: {"material":"materials/dissolve.material.json"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -9610,7 +9696,7 @@ Describe a custom material: lighting, alpha mode, params with types, defaults, r
 
 Capabilities: read
 
-Reads a *.material.json (schemas/material.schema.json) and returns {material, doc, kind, mode, shader, lighting, alphaMode, doubleSided, params: [{name, type, default, min?, max?, doc, implicit?, instanced?}], textures: [{name, default, sampler, doc}], vertexAttributes?, instanceLayout?, programs, compile: {state, dialect, toolFound, hint?}}. `kind` is "mesh" (default), "sprite", "sky", "post" or "compute". params are listed in the order of the uniform block (alphabetical); `implicit` marks alphaCutoff, which alphaMode "clip" adds by itself. compile.state is "compiled" when the cache holds this exact material for this machine's dialect, else "not_compiled" (run shader.compile); nothing is compiled by this command. A material file with errors returns them (JSON pointer, message, fix). Example: {"material": "materials/water.material.json"}
+Reads a *.material.json (schemas/material.schema.json) and returns {material, doc, kind, mode, shader, lighting, alphaMode, doubleSided, params: [{name, type, default, min?, max?, doc, implicit?, instanced?}], textures: [{name, default, sampler, doc, data?}], vertexAttributes?, instanceLayout?, programs, compile: {state, dialect, toolFound, hint?}}. `kind` is "mesh" (default), "sprite", "sky", "post" or "compute". params are listed in the order of the uniform block (alphabetical); `implicit` marks alphaCutoff, which alphaMode "clip" adds by itself. compile.state is "compiled" when the cache holds this exact material for this machine's dialect, else "not_compiled" (run shader.compile); nothing is compiled by this command. A material file with errors returns them (JSON pointer, message, fix). Example: {"material": "materials/water.material.json"}
 
 `lighting` is "pbr", "unlit" or "custom" (the snippet defines light(), the engine's light loop calls it once per light, or lighting(), your own loop). `programs` are the shader programs the material makes: mesh, mesh_skin, prepass and prepass_skin, plus shadow and shadow_skin when the snippet defines vertex() or the alpha mode is clip, then the variants that blend morph targets (mesh_morph, mesh_skin_morph, [shadow_morph, shadow_skin_morph,] prepass_morph, prepass_skin_morph); a sprite material makes quad and quad_plain, a sky material one program, sky, a post material one, post. `mode` is "snippet" or "full". A full-shader material (the file holds your own vertex and fragment stages, docs/shaders/SHADERS_FULL.md) has no lighting, alphaMode or doubleSided; it returns shadow ("depth", "custom" or "none"), prepass and passes [{name, cull, depthTest, depthWrite, blend, program, programSkin}], and its `programs` list one program and one skinned program per pass (mesh, mesh_skin, pass1, pass1_skin, ...), then shadow and shadow_skin for "custom", then prepass and prepass_skin. A compute material also returns workgroupSize [x, y, z] and buffers [{name, binding, access, stride, doc, fields: [{name, type, offset, doc}]}] (std430 layout) and images [{name, binding, format, access, width, height, doc}]; `runsOn` and `notOn` list the platforms the kind has shaders for (compute: not android or web). `instanced` marks a mesh or sprite param whose value every entity (sprite: every quad) gives itself inside ONE draw (it travels in the instance data instead of the uniform block); `instanceLayout` {vec4, slots: [{name, vec4, offset, components}]} says where; `vertexAttributes` lists the extra mesh channels (uv1, color1) vertex() reads as vertex_uv1 and vertex_color1 (docs/SHADERS.md, "The material file").
 
@@ -9694,6 +9780,23 @@ Writes `value` as the "default" of the param `param` in the material file and ch
 | `value` | any | yes | The new default: a number for a float param, an array of 2 to 4 numbers for the others. |
 | `dryRun` | boolean | no | Check and report what would be written, and write nothing. Default false. |
 
+### `material.presets`
+
+Since 0.74.0.
+
+Physical values of real surfaces and lights by name: base color, roughness, metalness, ior; color temperature and relative intensity.
+
+Capabilities: read
+
+Returns {materials: [{name, kind, doc, color: {srgb, linear}, colorRange, roughness: [min, max], metallic, ior?, transmission?}], lights: [{name, kind, doc, temperature, color, intensity}], note}. Example: {"kind": "metal"}
+
+Metals have measured reflectances and no ior. `color` is the middle of colorRange. Light `intensity` is relative (noon_sun = 1, the default Light.intensity), not a photometric unit, and `color` comes from the temperature (black body). docs/SHADERS.md, "Physical values".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `kind` | string | no | A family such as metal, wood, stone, plastic, sun or screen, or 'material' or 'light' for one whole table. |
+| `query` | string | no | Words that must all appear in the name, kind or description. |
+
 ### `material.texture.create` (modifies state)
 
 Since 0.32.0.
@@ -9710,6 +9813,7 @@ Adds the texture `name` to "textures" of the material file and changes nothing e
 | `name` | string | yes | The new texture's name: a GLSL identifier (it is a variable of the snippet), unique among the params and textures, without the prefix gn_ or fa_. |
 | `default` | string | no | Project-relative texture used when an entity gives none. |
 | `index` | integer | no | Position in "textures" to insert at (0 = first; past the end = last): the order decides the texture slots. Default: the end. material.texture.delete returns it: pass it to put a deleted texture back in its slot. |
+| `data` | boolean | no | true for a texture that is not colour (a normal map, roughness, a mask, a height): read as the file holds it in every scene. |
 | `sampler` | string | no | linear (default), linearRepeat, nearest or nearestRepeat: filtering and wrapping of the sampler. |
 | `doc` | string | no | What it holds or does, with its unit. Default: a placeholder to replace. |
 | `dryRun` | boolean | no | Check and report what would be written, and write nothing. Default false. |
@@ -9895,16 +9999,18 @@ Frames cover a sphere around the model, so one frame size fits every direction. 
 
 Since 0.16.0.
 
-Bake a model's ambient occlusion, curvature and thickness maps in its UV atlas and measure them (nothing is written): the masks that texturing wear is built from. Returns the maps as pictures.
+Bake a model's ambient occlusion, curvature, thickness, position and normal maps in its UV atlas and measure them (nothing is written): what texturing masks are built from. Returns the maps as pictures.
 
 Capabilities: read, state
 
-Measures the maps that `texturing` wear and `ao` use, so you can choose thresholds before changing the document. ao: 1 (white) is open, lower is occluded by the rest of the model (rays up to `distance`, `samples` per texel); curvature: 0.5 grey is flat, lighter is a convex edge, darker a concave corner (sharp edges turn the surface by at least `edgeAngle` degrees and give a band `edgeWidth` metres wide); thickness: how far the inside of the shell is from the opposite surface up to `thicknessDistance`, darker is thin. All three are CPU and deterministic. The defaults are the document's texturing.maps (else samples 16, distance 15% and thicknessDistance 50% of the model's diagonal, edgeAngle 20, edgeWidth 3% of the diagonal). The atlas is the document's `uv` section (a model with none is unwrapped for the measurement; nothing is written). `size` defaults to texturing.size, else the uv texture size. The result has each map's mean, min, max and coverage over the covered texels, the texels covered and the share claimed by two pieces, and one picture with the maps side by side. To keep the maps as pictures next to the model add them to texturing.maps.write; to paint with them add wear entries (model.texture). Example: {"path":"assets/models/crate.model.json","maps":["ao","curvature"],"size":512}
+Measures the maps that `texturing` wear and `ao` use, so you can choose thresholds before changing the document. ao: 1 (white) is open, lower is occluded; curvature: 0.5 grey is flat, lighter a convex edge, darker a concave corner; thickness: darker is thin; position (in the model's bounds, given in `bounds`) and normal (n * 0.5 + 0.5) are colour pictures without statistics. All are CPU and deterministic. Example: {"path":"assets/models/crate.model.json","maps":["ao","curvature"],"size":512}
+
+The defaults are the document's texturing.maps (else samples 16, distance 15% and thicknessDistance 50% of the model's diagonal, edgeAngle 20, edgeWidth 3% of the diagonal): ao rays go up to `distance`, `samples` per texel; sharp edges turn the surface by at least `edgeAngle` degrees and give a band `edgeWidth` metres wide; thickness is how far the inside of the shell is from the opposite surface up to `thicknessDistance`. The atlas is the document's `uv` section (a model with none is unwrapped for the measurement; nothing is written). `size` defaults to texturing.size, else the uv texture size. The result has each map's mean, min, max and coverage over the covered texels, the texels covered and the share claimed by two pieces, and one picture with the maps side by side. To keep the maps as pictures next to the model add them to texturing.maps.write; to paint with them add wear entries (model.texture). See docs/modeling/MODELING_EDITING.md, "The `texturing` section".
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command reads. |
-| `maps` | array | no | The maps to bake; default all three. |
+| `maps` | array | no | The maps to bake; default ao, curvature and thickness. |
 | `size` | integer | no | Side of the atlas in texels (16..4096); default texturing.size, else the uv section's texture size. |
 | `samples` | integer | no | Rays per texel for ao and thickness (4..256); default texturing.maps.samples or 16. |
 | `distance` | number | no | Metres an occluder may be away; 0 = 15% of the model's diagonal. |
@@ -10060,6 +10166,37 @@ Detection reads: from the parts named like what they are (eye, eyes, eyeball, pu
 | `set` | object | no | Landmarks to change: {eyeL: {at, radius, part}, ..., forward, up}. Fields merge; a null value removes a field or the landmark. |
 | `bake` | boolean | no | Bake an existing .glb again after a change (the document's hash is part of its recipe). Default true. |
 | `remove` | array | no | Landmark names to remove: eyeL, eyeR, mouth, jaw, browL, browR, nose. |
+
+### `model.from_outline` (modifies state)
+
+Since 0.74.0.
+
+Make a solid from a drawn outline (points, or the shape of a picture): write a model document with an `outline` node and bake it.
+
+Capabilities: read, writeProject
+
+Writes `path` (a *.model.json under assets/) with an `outline` node and bakes it: a closed solid whose front rises from the border following `profile` ("round" turns a disc into an ellipsoid). Give the outline as `points` ([x, y] metres, with optional `holes`) or as `image`, a project picture whose shape is traced once. Example: {"path":"assets/models/star.model.json","image":"assets/art/star.png","size":2,"thickness":0.5}
+
+`profile`: "round" (default), "cone", "smooth", "flat" or a curve [[t, h], ...]. `back`: "mirror" (default), "flat" (a plane at z = 0) or a profile. `thickness` (0.2 m), `width` (bevel distance), `resolution` (4 to 384 cells along the longest side, default 64). The shape of a picture is its opaque pixels, or, with no transparency, the pixels that differ from the corner colour. `size` (default 1, at most 1000): metres of its longest side; it is centred in x and stands on y = 0. `tolerance` (default 1): pixels the stored points may lie from the traced edge. `alphaThreshold` (default 128). `shapes`: "largest" (default) or "all" (one node each, at most 64); the result's `trace` says how many were left out. `dryRun` returns the nodes and writes nothing. `overwrite` replaces the document; `bake`: false only writes it. Change it later with model.edit. Guide: docs/modeling/MODELING_SHAPES.md, "Outlines".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document to write, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `points` | array | no | The outline: [x, y] points in metres. Give this or `image`. |
+| `holes` | array | no | Holes, each a list of [x, y] points inside the outline (with `points`). |
+| `image` | string | no | A project picture whose shape is traced. Give this or `points`. Path the command reads. |
+| `profile` | any | no | "round" (default), "cone", "smooth", "flat" or a curve [[t, h], ...]. |
+| `back` | any | no | "mirror" (default), "flat", "round", "cone", "smooth" or a curve. |
+| `thickness` | number | no | Front to back at the highest point, metres (default 0.2). |
+| `width` | number | no | Distance from the border at which the profile ends (a bevel), metres. |
+| `resolution` | integer | no | Cells along the longest side, 4 to 384 (default 64). |
+| `size` | number | no | With `image`: metres of the shape's longest side, 0.01 to 1000 (default 1). |
+| `tolerance` | number | no | With `image`: pixels the stored outline may lie from the traced one (default 1). |
+| `alphaThreshold` | integer | no | With `image`: alpha from which a pixel is part of the shape (128). |
+| `shapes` | string ["largest","all"] | no | With `image`: the largest shape (default) or one node each. |
+| `overwrite` | boolean | no | Replace the document when it exists (and the .glb when nothing baked it). |
+| `bake` | boolean | no | Bake the .glb (default true). |
+| `dryRun` | boolean | no | Return the nodes; write nothing. |
 
 ### `model.game_ready` (modifies state)
 
@@ -10279,6 +10416,77 @@ Removes the named entries of the document's `morphs` section (all of the section
 | `names` | array | yes | The names of the morphs to remove (model.morph.list shows them). |
 | `bake` | boolean | no | Bake an existing .glb again after the change (the morph targets are in the .glb; without it the .glb is stale until model.bake). Default true. |
 
+### `model.paint.info`
+
+Since 0.74.0.
+
+What is painted on a model: its layers, the channels with their image documents and pictures.
+
+Capabilities: read
+
+`textured` says whether the model has its texture document yet; `layers` are yours, bottom first, each with the picture of every channel it has and whether anything is painted on it; `channels` lists base, roughness, metal, height and emission with their image documents.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command reads. |
+
+### `model.paint.layer` (modifies state)
+
+Since 0.74.0.
+
+The painted layers of a model: add, remove, reorder, set opacity or blend mode, or fill (all of it, some parts or some faces) with a colour, roughness, metal, height or emission. Bakes the .glb.
+
+Capabilities: read, writeProject
+
+Example: {"path":"assets/models/crate.model.json","op":"fill","layer":"paint","paint":{"metal":1,"roughness":0.2},"parts":["band"]}
+
+A layer is one name in every channel: add, remove and order apply to the texture's image document and to each channel's. opacity and blend apply to all of them, or to one with `channel`. `index` counts your layers from the bottom (0); the model's own "model: ..." layers stay below. remove keeps the layer pictures on disk and lists them in `kept`. fill takes `paint` or `erase`, `opacity`, `parts` and `faces` like model.paint.stroke. Layers can also be edited with the image.* commands on those documents; model.bake then brings the .glb up to date.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `op` | string | yes | add, remove, order, opacity, blend or fill. |
+| `layer` | string | yes | The layer's name. |
+| `index` | integer | no | add and order: the place among your layers, 0 at the bottom. |
+| `opacity` | number | no | 0..1: the layer's (add, opacity), or the fill's. |
+| `blend` | string | no | add, blend: a blend mode of image documents (normal, multiply, ...). |
+| `channel` | string | no | opacity, blend: only this channel's. |
+| `paint` | object | no | What to put on each channel: {base: colour, roughness: 0..1, metal: 0..1, height: 0..1 (0.5 is flat), emission: colour}. |
+| `erase` | array | no | Channels to erase on the layer instead: ["base", "roughness"]. |
+| `parts` | array | no | Only the faces of these parts (part names). |
+| `faces` | object | no | Only these faces: a face query like the one of the mesh edits. |
+| `overwrite` | boolean | no | Replace a .glb that no model document baked (default false). |
+
+### `model.paint.stroke` (modifies state)
+
+Since 0.74.0.
+
+Paint a stroke on a model: 3D points in model space and a radius in metres paint the surface they pass over (colour, roughness, metal, height, emission) across uv seams, with mirror and stencil; bakes the .glb.
+
+Capabilities: read, writeProject
+
+Example: {"path":"assets/models/crate.model.json","paint":{"base":"#c03020","roughness":0.3},"points":[[-0.3,0.2,0.5],[0.3,0.2,0.5]],"radius":0.05}
+
+A texel is painted by how close its point on the surface is to the path through `points` (metres, model space, as in model.info's bounds), so a stroke crosses uv seams without a gap. `hardness` 1 is a sharp edge, 0 fades from the centre. Faces turned more than `maxAngle` degrees from the surface under the path are left alone, so a stroke does not go through a thin wall. `normals` (one per point) replaces the surface under the path. `mirror` "x" (or ["x","z"]) paints the reflections through the origin too. `stencil` {image, position, normal, size, rotation, depth, maxAngle} projects a picture like a decal: with points it paints the picture where the brush passes, without points all of it; `paint` colours tint it (default: the picture itself on base). A model with no `texturing` gets one (and `uv` unwrap), as model.texture does. The base colour goes to a layer of the texture's image document; each other channel has its own image document <name>.<channel>.image.json with the same layers, made when first painted. The bake puts them in the .glb: roughness and metal packed in a metallic-roughness map, height as a normal map, emission as an emissive map. Painted pixels stay where they are in the atlas: change the model's uvs or texture size before painting, not after (the bake warns). The answer lists every file written; a failure writes none. Strokes themselves are not stored.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `layer` | string | no | The layer to paint on (default "paint"; model.paint.layer makes more). |
+| `paint` | object | no | What to put on each channel: {base: colour, roughness: 0..1, metal: 0..1, height: 0..1 (0.5 is flat), emission: colour}. |
+| `erase` | array | no | Channels to erase on the layer instead: ["base", "roughness"]. |
+| `points` | array | no | The path: [[x, y, z], ...] in metres, model space; up to 4096. |
+| `normals` | array | no | The surface normal at each point (default: read from the model). |
+| `radius` | number | no | Brush radius in metres (default 0.05). |
+| `hardness` | number | no | 0..1: the part of the radius at full strength (default 0.5). |
+| `opacity` | number | no | 0..1 (default 1). |
+| `mirror` | any | no | "x", "y", "z" or a list: also paint the reflections through the origin. |
+| `stencil` | object | no | A picture to project: {image, position, normal ("front" or [x, y, z]), size (metres, or [w, h]), rotation, depth, maxAngle}. |
+| `parts` | array | no | Only the faces of these parts (part names). |
+| `faces` | object | no | Only these faces: a face query like the one of the mesh edits. |
+| `maxAngle` | number | no | Degrees from the surface under the path beyond which faces are left (default 100). |
+| `overwrite` | boolean | no | Replace a .glb that no model document baked (default false). |
+
 ### `model.palette` (modifies state)
 
 Since 0.16.0.
@@ -10329,6 +10537,29 @@ The way to SEE a model. It builds the document in memory and draws it with a sof
 | `overwrite` | boolean | no | Replace the file at `out` if it exists. Default false. |
 | `knobs` | object | no | Values for the document's knobs, {name: value}, replacing their defaults for this picture. Nothing is written. |
 
+### `model.retopo` (modifies state)
+
+Since 0.74.0.
+
+Remake a dense mesh (.glb or model document) as a light quad mesh with uvs, and bake the original's detail and colour onto it.
+
+Capabilities: read, writeProject
+
+New topology for a dense mesh: `faces` quads that follow the surface and its hard edges, uvs with seams out of sight, and the original's maps baked onto them (normal, occlusion, colour, and metal-rough and emissive when it has them). The source is never changed: the result is `<name>_retopo.model.json` (or `out`) reading `<name>_retopo.mesh.glb`, baked to `<name>_retopo.glb`. A skinned, animated or morphed source is refused. Example: {"path":"assets/models/statue.glb","faces":4000}
+
+`path` is a .glb, .gltf or .model.json of the project (a textured document must be baked first). `symmetry` x, y or z rebuilds the half on the positive side of that plane through the origin and mirrors it. `keepHard`: edges sharper than this many degrees stay edges. `uv`: hidden (default), unwrap (xatlas) or none (no uvs, only with bake false). `bake`: true, false (the pictures are then left out: they were made for the old uvs) or {size, cage, aoSamples, color}; maps are composed for the colour space of the main scene. An existing output is refused without `overwrite`, except that the same call replaces the files it wrote while nobody changed them (so assets.regenerate works when the source changes). The report gives the counts before and after, the quad share, the largest and mean distance to the original, the uv charts and how much seam is in sight, the bake's coverage and warnings in words. Quads are kept in the .glb (two triangles each, marked in the primitive's extras). Then rig.fit fits a skeleton to the result.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The dense mesh: a project-relative .glb, .gltf or .model.json. Path the command reads. |
+| `faces` | integer | yes | Faces wanted: about 2000 for a prop, 8000 to 20000 for a character. |
+| `symmetry` | string ["none","x","y","z"] | no | Mirror the result across this axis' plane through the origin. Default "none". |
+| `keepHard` | number | no | Edges sharper than this many degrees stay edges; 180 = none. Noise of small triangles is not read as an edge. Default 40. |
+| `out` | string | no | The model document to write, under assets/, ending in .model.json. Default <source folder>/<name>_retopo.model.json; needed for a source outside assets/. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `bake` | any | no | Bake the original's maps onto the new mesh: true, false, or an object with its settings. Default true. |
+| `uv` | string ["hidden","unwrap","none"] | no | How the uvs are cut: hidden seams, xatlas unwrap, or none. Default "hidden". |
+| `overwrite` | boolean | no | Replace outputs that already exist. Default false. |
+
 ### `model.select`
 
 Since 0.16.0.
@@ -10357,12 +10588,12 @@ Capabilities: read, writeProject
 
 The `texturing` section of a model document (docs/MODELING.md, "Texturing") makes the CPU bake the model's colour into its UV atlas (it needs a `uv` section with layout "atlas"; with none, {"method":"unwrap"} is added). Example: {"path":"assets/models/crate.model.json","set":{"size":1024,"ao":true,"wear":[{"mask":"edges","color":"#d9d2c0"},{"mask":"cavity","color":"#2a2018","amount":0.6}]}}
 
-What goes into the picture: the colour of each material (a material with a `texture` is projected along the three axes and blended by the normal, `textureScale` metres per repeat, `textureOffset`, `sharpness`, `tint` on the material; the texture never goes through the model's uvs once the section exists), the vertex colours (`vertexColors` section: "bake" puts them in the picture, "keep" leaves them on the mesh), `ao` (ambient occlusion multiplied in: true or {strength, parts}), `wear` (a list of {mask: edges | cavity | ao | thickness, color, amount, width, threshold, noise, noiseScale, seed, upBias, parts}: worn paint on convex edges, dirt in concave corners, dust on top faces) and `decals` (see model.decal). `maps` sets how the occlusion, curvature and thickness are measured (samples, distance, thicknessDistance, edgeAngle, edgeWidth) and `write` lists the maps also kept as grey pictures next to the model. `size` 0 uses the uv section's texture size; `bleed` spreads the colours past each piece so mipmaps do not show the background. The bake writes the layers as pictures next to the .glb (<name>.base.png, .decals.png, .wear.png, .occlusion.png, .uv.png) and composes them in the image document <name>.texture.image.json (M52) whose baked picture is the .glb's base colour texture; the LOD .glbs of `gameReady` use the same picture. Open that document like any image (image.info, image.* commands) and paint on the layer "paint" or any layer of your own: a re-bake only rewrites the layers named "model: ..." and never touches yours. With `set` the fields are merged into the section (a null removes one; `maps` merges field by field, `wear` and `decals` are replaced as lists), `replace: true` puts `set` in place of the section, `clear: true` removes it. The document is checked as a whole and a mistake returns every issue with its JSON pointer and writes nothing. Then the model is baked (unless bake is false). With no `set` or `clear` it bakes only if something is out of date and reports. The result has the section with its defaults, `texture` (the image document, the picture, the layer pictures, the measurements: texels covered, overlap, each map's mean/min/max, each wear and decal's coverage, each part's mapping) and warnings, and a picture of the baked texture.
+What goes into the picture: the colour of each material (a material with a `texture` is projected along the three axes and blended by the normal, `textureScale` metres per repeat, `textureOffset`, `sharpness`, `tint` on the material; the texture never goes through the model's uvs once the section exists), the vertex colours (`vertexColors` section: "bake" puts them in the picture, "keep" leaves them on the mesh), `ao` (ambient occlusion multiplied in: true or {strength, parts}), `wear` (a list of generators: {preset: edge_wear | dust | cavity_dirt | drips, mask: edges | cavity | ao | thickness | position | up | drips, color, roughness, metal, height, amount, width, threshold, noise, noiseScale, seed, upBias, parts, and axis/range (position), direction (up), count/length (drips)}: worn paint on convex edges, dirt in concave corners, dust on top faces, streaks running down; roughness, metal and height also go to those channels of the material), `layerMasks` (a list of {layer, mask and the same mask fields, invert}: a mask over a layer you painted, measured again at every bake), `fills` (a list of {name, material, params, channels, parts, mask, opacity}: a node graph material evaluated for every texel at each bake, under the wear and the decals; channels base, roughness, metal, emission) and `decals` (see model.decal). `maps` sets how the maps are measured (samples, distance, thicknessDistance, edgeAngle, edgeWidth) and `write` lists the maps (ao, curvature, thickness, position, normal) also kept as pictures next to the model. `size` 0 uses the uv section's texture size; `bleed` spreads the colours past each piece so mipmaps do not show the background. The bake writes the layers as pictures next to the .glb (<name>.base.png, .decals.png, .wear.png, .occlusion.png, .uv.png) and composes them in the image document <name>.texture.image.json (M52) whose baked picture is the .glb's base colour texture; the LOD .glbs of `gameReady` use the same picture. Open that document like any image (image.info, image.* commands) and paint on the layer "paint" or any layer of your own: a re-bake only rewrites the layers named "model: ..." and never touches yours. With `set` the fields are merged into the section (a null removes one; `maps` merges field by field, `wear`, `layerMasks`, `fills` and `decals` are replaced as lists), `replace: true` puts `set` in place of the section, `clear: true` removes it. The document is checked as a whole and a mistake returns every issue with its JSON pointer and writes nothing. Then the model is baked (unless bake is false). With no `set` or `clear` it bakes only if something is out of date and reports. The result has the section with its defaults, `texture` (the image document, the picture, the layer pictures, the measurements: texels covered, overlap, each map's mean/min/max, each wear, layer mask and decal's coverage, each part's mapping) and warnings, and a picture of the baked texture.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `set` | object | no | Fields of the texturing section to change: size, bleed, vertexColors, background, document, ao, maps, wear, decals. A null value removes a field; maps merges field by field; wear and decals are replaced whole (model.decal edits single decals). |
+| `set` | object | no | Fields of the texturing section to change: size, bleed, vertexColors, background, document, ao, maps, wear, layerMasks, fills, decals. A null value removes a field; maps merges field by field; the lists are replaced whole (model.decal edits single decals). |
 | `replace` | boolean | no | Put `set` in place of the whole section instead of merging it. Default false. |
 | `clear` | boolean | no | Remove the texturing section. The layer pictures go with the next bake; the texture's image document and what you painted stay. Default false. |
 | `bake` | boolean | no | Bake the model and its texture again after a change. Default true. |
@@ -10373,18 +10604,18 @@ What goes into the picture: the colour of each material (a material with a `text
 
 Since 0.16.0.
 
-Give a model document UVs (automatic unwrap, or box, cylinder, sphere and planar projections per part, packed into one texture at the style's texel density) and measure them; returns the UV layout picture.
+Give a model document UVs (automatic unwrap, seams hidden where nobody looks, or box, cylinder, sphere and planar projections per part, packed into one texture at the style's texel density) and measure them; returns the UV layout picture.
 
 Capabilities: read, writeProject
 
-The `uv` section of a model document replaces the primitives' own uvs: `layout` "atlas" (default) packs every piece into one texture painted for this model, "tile" gives world-scale uvs that continue across the model and repeat. `method` is "unwrap" (xatlas cuts the surface into pieces and flattens each with little stretch; atlas default), or a projection: "box" (each face on the axis plane it looks at; tile default), "cylinder" and "sphere" (around `axis`), "planar" (along `axis`); `parts` overrides method, axis and texelsPerUnit per part name, so a wheel can be a cylinder and a body unwrapped. `texelsPerUnit` is texels per metre (default the project's assets.json style.texelsPerUnit, else 128); `textureSize` 0 picks the smallest power of two the pieces fit in, a fixed size the pieces do not fit lowers the density (a warning says so); `padding` empties texels around each piece; `seams` few, balanced or many; `rotate` lets the packer turn pieces. Example: {"path":"assets/models/crate.model.json","set":{"method":"unwrap","texelsPerUnit":256,"parts":{"wheel":{"method":"cylinder","axis":"x"}}}}
+The `uv` section of a model document replaces the primitives' own uvs: `layout` "atlas" (default) packs every piece into one texture painted for this model, "tile" gives world-scale uvs that continue across the model and repeat. `method` is "unwrap" (xatlas cuts the surface into pieces and flattens each with little stretch; atlas default), "hidden" (cuts where seams are seen least), or a projection: "box" (each face on the axis plane it looks at; tile default), "cylinder" and "sphere" (around `axis`), "planar" (along `axis`); `parts` overrides method, axis and texelsPerUnit per part name. `texelsPerUnit` is texels per metre (default the project's assets.json style.texelsPerUnit, else 128); `textureSize` 0 picks the smallest power of two the pieces fit in, a fixed size the pieces do not fit lowers the density (a warning says so); `padding` empties texels around each piece; `seams` few, balanced or many; `rotate` lets the packer turn pieces. Example: {"path":"assets/models/crate.model.json","set":{"method":"unwrap","texelsPerUnit":256,"parts":{"wheel":{"method":"cylinder","axis":"x"}}}}
 
-The same spec works on sdf organic shapes, whose default box uvs it replaces. With `set` the fields are merged into the section (a null value removes a field; `parts` merges part by part), `replace: true` puts `set` in place of the section, `clear: true` removes it; the document is checked as a whole and a mistake returns every issue with its JSON pointer and writes nothing. Then the .glb is baked again (unless bake is false). The result measures the uvs: texels per metre (mean, min, max, per part), stretch (1 = none, 2 = a texture drawn twice as long one way as the other), seams, mirrored triangles, how full the texture is, overlap and uvs outside 0..1, with warnings that say what to change; with no `set` or `clear` it only measures (a document with no uv section is measured on its primitives' own uvs). Unless picture is false it returns the layout (`$image`): the texture square with every triangle at its uvs, a colour per part, mirrored triangles red.
+With "hidden", `cuts` and `keep` are lists of edge queries (as in bevel_edges) of where to cut and which edges to leave whole, e.g. [{"by":"sharp","angle":60}]; `rotate` is not used. The same spec works on sdf organic shapes, whose default box uvs it replaces. With `set` the fields are merged into the section (a null value removes a field; `parts` merges part by part), `replace: true` puts `set` in place of the section, `clear: true` removes it; the document is checked as a whole and a mistake returns every issue with its JSON pointer and writes nothing. Then the .glb is baked again (unless bake is false). The result measures the uvs: texels per metre (mean, min, max, per part), stretch (1 = none, 2 = a texture drawn twice as long one way as the other), seams and how much of them is seen from outside (seamInSight), mirrored triangles, how full the texture is, overlap and uvs outside 0..1, with warnings that say what to change; with no `set` or `clear` it only measures (a document with no uv section is measured on its primitives' own uvs). Unless picture is false it returns the layout (`$image`): the texture square with every triangle at its uvs, a colour per part, mirrored triangles red.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `set` | object | no | Fields of the uv section to change: layout, method, axis, texelsPerUnit, textureSize, padding, seams, rotate, parts. A null value removes a field; parts merges part by part (a null part is removed). |
+| `set` | object | no | Fields of the uv section to change: layout, method, axis, texelsPerUnit, textureSize, padding, seams, rotate, parts, cuts, keep. A null value removes a field; parts merges part by part (a null part is removed). |
 | `replace` | boolean | no | Put `set` in place of the whole section instead of merging it. Default false. |
 | `clear` | boolean | no | Remove the uv section: the model keeps its primitives' own uvs. Default false. |
 | `bake` | boolean | no | Bake the .glb again after a change. Default true. |
@@ -12831,6 +13062,7 @@ The edited `rows` are written back to `file` (one row per line, every other key 
 |---|---|---|---|
 | `file` | string | yes | Project-relative JSON file with scene.import_ascii arguments (rows, legend/legendFrom, tilemap, path...); the edited rows are written back to it, so it stays inside the project (absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `ops` | array | yes | Operations applied in order, all-or-nothing. fill {rect:[col,row,w,h], glyph}; replace {from, to, rect?}; insertColumns {at, count, glyph?}; deleteColumns {at, count}; put {col, glyph, row \| above}. 0-based, row 0 = top. |
+| `discardUnsaved` | boolean | no | Only the editor looks at this: while the open scene has unsaved changes it refuses to rebuild that scene's file (the level file's `path`) unless true, which drops them. Elsewhere it is ignored. Default false. |
 | `rebuild` | boolean | no | Rebuild the level with scene.import_ascii on the edited file when it has a `path`. Default true. |
 | `dryRun` | boolean | no | Write nothing; return the edited rows (and the import's dry run). Needs no writeProject: `file` is only read. Default false. |
 
@@ -12941,6 +13173,7 @@ Its position is the map's TOP-LEFT corner (+Y up, like Tilemap everywhere; an is
 | `save` | boolean | no | Running-world mode: also write the current scene file (like scene.save). Refused when the running scene is only the default mainScene (no --scene, no scene.load): pass `path` instead. Ignored when `path` is given. Default false. |
 | `position` | array | no | [x, y] (or [x, y, z]) world position of the map's anchor point. Default: a new tilemap sits at [0,0] (its top-left corner); an existing one stays where it is. |
 | `anchor` | string ["top-left","bottom-left","center"] | no | Which point of the map is placed at `position` (assumes an unrotated map). Default top-left, the Tilemap entity's own origin. |
+| `discardUnsaved` | boolean | no | Only the editor looks at this: while the open scene has unsaved changes it refuses to write that scene's file (`path`) unless true, which drops them. Elsewhere it is ignored. Default false. |
 
 ### `scene.import_map` (modifies state)
 
@@ -12993,6 +13226,7 @@ Loads immediately (outside a frame) or at the end of the current frame. Like sce
 | `path` | string | yes | Project-relative scene path. |
 | `props` | object | no | Plain JSON the new scene's scripts read with game.sceneProps() (default: none, {}). |
 | `async` | boolean | no | Read the scene's files in the background and switch once they are ready (answers {async, loadId} at once). Default false: load now (or at the end of the frame). Default false. |
+| `discardUnsaved` | boolean | no | Only the editor looks at this: while the scene has unsaved changes it refuses this command unless true, which drops them. Elsewhere there is nothing to drop and it is ignored. Default false. |
 
 ### `scene.paste_entities` (modifies state)
 
@@ -13055,6 +13289,10 @@ Reload the current scene from disk (discards runtime changes).
 Capabilities: read, state
 
 Resets the world to the saved scene file. Also re-reads what changed on disk: script modules (and the modules importing them), factoria.json input actions, fixedHz, deadzone and ui.scale; script errors are cleared. Example: scene.reload {}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `discardUnsaved` | boolean | no | Only the editor looks at this: while the scene has unsaved changes it refuses this command unless true, which drops them. Elsewhere there is nothing to drop and it is ignored. Default false. |
 
 ### `scene.remove_component` (modifies state)
 
@@ -17681,7 +17919,7 @@ declare module "factoria" {
      */
     readonly behaviour: (Behaviour & Record<string, any>) | null;
     /**
-     * Calls behaviour[method](...args) if it exists.
+     * Calls behaviour[method](...args) if it exists and returns its result. The method runs as the receiving behaviour: what it registers on its own entity ends with that behaviour, not with the caller.
      */
     send(method: string, ...args: any[]): any;
     /**
@@ -17785,25 +18023,25 @@ declare module "factoria" {
      */
     runWhilePaused: boolean;
     /**
-     * One-shot timer (scaled game time); cancelled automatically on destroy.
+     * One-shot timer (scaled game time). It ends with the behaviour: entity destroyed, Script removed or changed, hot reload or scene load. Called by a behaviour that already ended (code after an await), it does nothing.
      */
     after(seconds: number, fn: () => void): TimerHandle;
     /**
-     * Repeating timer.
+     * Repeating timer; it ends with the behaviour, like after().
      */
     every(seconds: number, fn: () => void): TimerHandle;
     /**
-     * Like tween(), but owned by this behaviour: when its entity is destroyed (or the scene unloads) the tween is dropped and `await this.tween(...).finished` never resumes, so the code after it does not run and needs no alive check. Example: await this.tween(this.entity.position, { y: 3 }, { duration: 0.5 }).finished; this.entity.color = ...
+     * Like tween(), but owned by this behaviour: when the behaviour ends (entity destroyed, Script removed or changed, hot reload, scene load) the tween is dropped and `await this.tween(...).finished` never resumes, so the code after it does not run and needs no alive check. Example: await this.tween(this.entity.position, { y: 3 }, { duration: 0.5 }).finished; this.entity.color = ...
      * @since 0.4.0
      */
     tween(target: object, props: { [property: string]: number | string | readonly number[] | { [channel: string]: number } }, options?: TweenOptions): Tween;
     /**
-     * Resolves after `seconds` of scaled game time (like after()); never resolves if this entity is destroyed first or the scene unloads, so `await this.wait(1); this.entity.x = 0` needs no alive check. Example: await this.wait(0.5).
+     * Resolves after `seconds` of scaled game time (like after()); never resolves if this behaviour ends first (see after()), so `await this.wait(1); this.entity.x = 0` needs no alive check. Example: await this.wait(0.5).
      * @since 0.4.0
      */
     wait(seconds: number): Promise<void>;
     /**
-     * Subscribe to world events for this behaviour; returns unsubscribe.
+     * Subscribe to world events for this behaviour; returns unsubscribe. It also ends with the behaviour: entity destroyed, Script removed or changed, hot reload or scene load.
      */
     on(name: string, fn: (data: any, source: Entity | null) => void): () => void;
     /**
@@ -22309,7 +22547,7 @@ declare module "factoria" {
      */
     on(type: "chartHover", fn: (e: UiChartEvent) => void): () => void;
     /**
-     * Like on("chartHover", fn) for one Chart, e.g. ui.on("chartHover", "sales_chart", (e) => showDay(e.index)).
+     * Like on("chartHover", fn) for one Chart, e.g. ui.on("chartHover", "sales_chart", (e) => showDay(e.index)). With an Entity as the target the listener ends with that entity; with an id it hears whoever has the id.
      * @since 0.1.6
      */
     on(type: "chartHover", target: Entity | string, fn: (e: UiChartEvent) => void): () => void;
@@ -22319,7 +22557,7 @@ declare module "factoria" {
      */
     on(type: "viewPointer", fn: (e: UiViewPointerEvent) => void): () => void;
     /**
-     * Like on("viewPointer", fn) for one CameraView, e.g. ui.on("viewPointer", "item_view", (e) => turn(e)).
+     * Like on("viewPointer", fn) for one CameraView, e.g. ui.on("viewPointer", "item_view", (e) => turn(e)). With an Entity as the target the listener ends with that entity; with an id it hears whoever has the id.
      * @since 0.1.6
      */
     on(type: "viewPointer", target: Entity | string, fn: (e: UiViewPointerEvent) => void): () => void;
@@ -22329,7 +22567,7 @@ declare module "factoria" {
      */
     on(type: "dragStart" | "dragOver" | "drop" | "dragCancel", fn: (e: UiDragEvent) => void): () => void;
     /**
-     * Like on(type, fn) for one widget: for dragStart and dragCancel `target` is the dragged widget, for dragOver and drop it is the drop target, e.g. ui.on("drop", "slot_1", (e) => assign(e.payload)).
+     * Like on(type, fn) for one widget: for dragStart and dragCancel `target` is the dragged widget, for dragOver and drop it is the drop target, e.g. ui.on("drop", "slot_1", (e) => assign(e.payload)). With an Entity as the target the listener ends with that entity (a dragCancel listener still gets the one its destruction sends); with an id it hears whoever has the id.
      * @since 0.1.6
      */
     on(type: "dragStart" | "dragOver" | "drop" | "dragCancel", target: Entity | string, fn: (e: UiDragEvent) => void): () => void;
@@ -22339,7 +22577,7 @@ declare module "factoria" {
      */
     on(type: "click" | "change" | "submit" | "focus" | "blur" | "hover" | "press" | "release" | "cancel", fn: (e: UiEvent) => void | boolean): () => void;
     /**
-     * Listens to a widget event from one widget only (a "cancel" handler that returns true consumes ui_cancel, see above); `target` is the widget Entity or its entity id, e.g. ui.on("click", "play_button", () => scene.load("scenes/level1.scene.json")).
+     * Listens to a widget event from one widget only (a "cancel" handler that returns true consumes ui_cancel, see above); `target` is the widget Entity or its entity id, e.g. ui.on("click", "play_button", () => scene.load("scenes/level1.scene.json")). With an Entity as the target the listener ends with that entity; with an id it hears whoever has the id.
      * @since 0.1.6
      */
     on(type: "click" | "change" | "submit" | "focus" | "blur" | "hover" | "press" | "release" | "cancel", target: Entity | string, fn: (e: UiEvent) => void | boolean): () => void;
@@ -24006,7 +24244,7 @@ declare module "factoria" {
      */
     playLayer(layer: string, clip: string, fadeSeconds?: number): void;
     /**
-     * Listens to a game event of THIS entity's animator: a clip event from the Animator's `events`, a state's `onEnter` name, or "anim.finished". Returns the unsubscribe function. world.on(name, fn) hears every entity.
+     * Listens to a game event of THIS entity's animator: a clip event from the Animator's `events`, a state's `onEnter` name, or "anim.finished". Returns the unsubscribe function. world.on(name, fn) hears every entity. It ends with this entity; registered by this entity's own behaviour, with that behaviour too.
      * @since 0.2.0
      */
     on(event: string, fn: (data: { id: string; clip?: string; time?: number; state?: string }, source: Entity | null) => void): () => void;
@@ -24088,7 +24326,7 @@ declare module "factoria" {
      */
     clipInfo(clip: string): { name: string; firstFrame: number; lastFrame: number; frames: number; fps: number; loop: boolean; pivot?: [number, number] };
     /**
-     * Listens to the game event of THIS entity's animator: "clipEnded", sent once when a clip that does not loop (loop false in the sheet or the component) reaches its end. Returns the unsubscribe function. world.on("clipEnded", fn) hears every entity.
+     * Listens to the game event of THIS entity's animator: "clipEnded", sent once when a clip that does not loop (loop false in the sheet or the component) reaches its end. Returns the unsubscribe function. world.on("clipEnded", fn) hears every entity. It ends with this entity; registered by this entity's own behaviour, with that behaviour too.
      * @since 0.6.0
      */
     on(event: "clipEnded", fn: (data: { id: string; clip: string }, source: Entity | null) => void): () => void;
@@ -24180,12 +24418,12 @@ declare module "factoria" {
      */
     readonly duration: number;
     /**
-     * Listens to "textRevealed" of THIS entity's Text: sent once when the last character is at rest or after skip(). Returns the unsubscribe function. world.on("textRevealed", fn) hears every Text.
+     * Listens to "textRevealed" of THIS entity's Text: sent once when the last character is at rest or after skip(). Returns the unsubscribe function. world.on("textRevealed", fn) hears every Text. It ends with this entity; registered by this entity's own behaviour, with that behaviour too.
      * @since 0.60.0
      */
     onEnded(fn: (data: { id: string }, source: Entity | null) => void): () => void;
     /**
-     * Listens to "textRevealChar" of THIS entity's Text, sent in each simulation step that reveals characters when Text.revealCharEvents is true: `index` is the number of the last character that appeared, `count` how many appeared in the step, `char` the last one (spaces included: skip them for a blip). Returns the unsubscribe function.
+     * Listens to "textRevealChar" of THIS entity's Text, sent in each simulation step that reveals characters when Text.revealCharEvents is true: `index` is the number of the last character that appeared, `count` how many appeared in the step, `char` the last one (spaces included: skip them for a blip). Returns the unsubscribe function. It ends with this entity; registered by this entity's own behaviour, with that behaviour too.
      * @since 0.60.0
      */
     onChar(fn: (data: { id: string; index: number; count: number; char: string }, source: Entity | null) => void): () => void;
@@ -24319,7 +24557,7 @@ declare module "factoria" {
      */
     seek(seconds: number): void;
     /**
-     * Listens to the "ended" event of THIS entity's video: a video that does not loop reached its end (once per play). Returns the unsubscribe function. world.on("video.ended", fn) hears every Video.
+     * Listens to the "ended" event of THIS entity's video: a video that does not loop reached its end (once per play). Returns the unsubscribe function. world.on("video.ended", fn) hears every Video. It ends with this entity; registered by this entity's own behaviour, with that behaviour too.
      * @since 0.3.0
      */
     on(event: "ended", fn: (data: { id: string; path: string }, source: Entity | null) => void): () => void;
@@ -24418,7 +24656,7 @@ declare module "factoria" {
      */
     crossfadeTo(song: string, options?: { section?: string; quantize?: "none" | "beat" | "bar" | "section"; bars?: number }): MusicChange;
     /**
-     * Listens to an event of THIS entity's player; returns the unsubscribe function. world.on("music.beat", fn) hears every player. Besides id, song, frame (the audio frame) and time (seconds): ready has mode; beat has bar, beat, section, index (beats since play); bar has bar, section, count; section has section, pass, bar; loop has count; ended has stopped; stinger has kind ("clip" or "section") and section.
+     * Listens to an event of THIS entity's player; returns the unsubscribe function. world.on("music.beat", fn) hears every player. It ends with this entity; registered by this entity's own behaviour, with that behaviour too. Besides id, song, frame (the audio frame) and time (seconds): ready has mode; beat has bar, beat, section, index (beats since play); bar has bar, section, count; section has section, pass, bar; loop has count; ended has stopped; stinger has kind ("clip" or "section") and section.
      * @since 0.16.0
      */
     on(event: "ready" | "beat" | "bar" | "section" | "loop" | "ended" | "stinger" | "crossfade", fn: (data: { id: string; song: string; frame: number; time: number; [key: string]: any }, source: Entity | null) => void): () => void;

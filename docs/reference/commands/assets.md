@@ -750,7 +750,7 @@ Say how a picture was made: the recipe inside a baked PNG, compared with assets.
 
 Capabilities: read
 
-A PNG made by assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, assets.bake_stack, image.bake, image.tileset.extract, sprite.generate, kit.compose or vector.to_rig carries its recipe (the same JSON as `provenance.recipe` in assets.json: {command, args, inputs}) in a PNG text chunk ("factoria.recipe"), so the picture says how it was made even when it was copied to another project. This reads that chunk and returns `recipe`, `command` and `args`, plus `matchesAssetsJson`: true when assets.json records the same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came from: "png" (the chunk), "assets.json" (the picture has no chunk, so the entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the grid (`sheet`), `frames` and the clip names. A PNG with no chunk is not an error: the result says so and what to do. Nothing is written. assets.regenerate uses the chunk when assets.json has no recipe for a file. Example: {"path":"assets/fx/boom.png"}
+A PNG made by assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, assets.bake_stack, image.bake, image.tileset.extract, image.make_seamless, image.synthesize, sprite.generate, kit.compose or vector.to_rig carries its recipe (the same JSON as `provenance.recipe` in assets.json: {command, args, inputs}) in a PNG text chunk ("factoria.recipe"), so the picture says how it was made even when it was copied to another project. This reads that chunk and returns `recipe`, `command` and `args`, plus `matchesAssetsJson`: true when assets.json records the same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came from: "png" (the chunk), "assets.json" (the picture has no chunk, so the entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the grid (`sheet`), `frames` and the clip names. A PNG with no chunk is not an error: the result says so and what to do. Nothing is written. assets.regenerate uses the chunk when assets.json has no recipe for a file. Example: {"path":"assets/fx/boom.png"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -944,7 +944,7 @@ Capabilities: read, writeProject
 
 The offline makers (assets.rasterize_svg, assets.draw_icon, assets.draw_capsules, assets.generate_texture, assets.synth_sound, assets.generate_loop, assets.pack_atlas, assets.slice_sheet) record in assets.json `provenance.recipe`: {command, args, inputs: [{path, sha256}]}, the command that made the asset, the arguments that make the same bytes again and the project files it read with their hashes. This command runs that recipe through the command registry (any assets.* command that writes a recipe works, there is no list) with `overwrite: true`, and reports per file what changed: "pixels changed", "bytes changed (same pixels)", "unchanged" or "created", the size and the `sheet` layout before and after. Give `path` for one asset, `all` for every asset with a recipe, or `stale` for those whose `inputs` no longer match the files (an SVG or other source file you edited). Assets that read the output of another (a sheet sliced from a picture made from an SVG) are made after it, and `stale` looks again at their inputs when their turn comes. `dryRun` lists what would run and which inputs changed, and changes nothing. Example: {"stale":true} or {"path":"assets/art/coin.png"}.
 
-What a person recorded in the provenance (license, author, notes) is kept; the recipe and the date are new. Several files made by one call (an icon and its foreground, a texture and its normal map, the capsules of a store) are made once. Provider-made assets (assets.generate_image...) have no recipe: they would cost money and give a different picture, so asking for one is an error that says so. `factoria validate` warns about a stale asset with this command in its hint. A PNG made by one of the makers also carries its recipe inside the file (assets.inspect reads it): with `path`, when assets.json has no entry for the file, or an entry with no provenance record (a picture copied from another project), the recipe in the picture is run instead, with a warning; its inputs must exist in this project. That recipe is trusted less than one in assets.json, so it is refused with `unsafe_recipe` (naming the JSON pointer) unless its command is assets.bake_sheet, slice_sheet, rasterize_svg, generate_texture, pack_atlas, animate_svg (no `prefab` or `layers`), draw_icon, bake_directions, bake_stack, image.bake, image.tileset.extract, sprite.generate or kit.compose (`as: "sheet"`), it has only that command's arguments (`ai`, `author` and `license` among them are dropped with a warning: set the provenance with assets.set_provenance), the files the maker would write (worked out from the arguments, defaults included) are the file you asked for and others that do not exist yet, and every path in it is inside the project. assets.draw_capsules and vector.to_rig are never run from a picture: the error prints their arguments to run by hand. An entry that says the file was imported, made by a provider or by hand keeps its own answer (`not_regenerable`, `no_recipe`). `all` and `stale` look at assets.json only.
+What a person recorded in the provenance (license, author, notes) is kept; the recipe and the date are new. Several files made by one call (an icon and its foreground, a texture and its normal map, the capsules of a store) are made once. Provider-made assets (assets.generate_image...) have no recipe: they would cost money and give a different picture, so asking for one is an error that says so. `factoria validate` warns about a stale asset with this command in its hint. A PNG made by one of the makers also carries its recipe inside the file (assets.inspect reads it): with `path`, when assets.json has no entry for the file, or an entry with no provenance record (a picture copied from another project), the recipe in the picture is run instead, with a warning; its inputs must exist in this project. That recipe is trusted less than one in assets.json, so it is refused with `unsafe_recipe` (naming the JSON pointer) unless its command is assets.bake_sheet, slice_sheet, rasterize_svg, generate_texture, pack_atlas, animate_svg (no `prefab` or `layers`), draw_icon, bake_directions, bake_stack, image.bake, image.tileset.extract, image.make_seamless, image.synthesize, sprite.generate or kit.compose (`as: "sheet"`), it has only that command's arguments (`ai`, `author` and `license` among them are dropped with a warning: set the provenance with assets.set_provenance), the files the maker would write (worked out from the arguments, defaults included) are the file you asked for and others that do not exist yet, and every path in it is inside the project. assets.draw_capsules and vector.to_rig are never run from a picture: the error prints their arguments to run by hand. An entry that says the file was imported, made by a provider or by hand keeps its own answer (`not_regenerable`, `no_recipe`). `all` and `stale` look at assets.json only.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -1935,6 +1935,27 @@ Merges `set` into the layer: a field you give replaces the old one (objects such
 | `set` | object | yes | The fields to change, e.g. {"opacity":0.5,"visible":false}. null removes a field. |
 | `bake` | boolean | no | Also draw the PNG (default true). False only writes the document. Default true. |
 
+## `image.make_seamless` (modifies state)
+
+Since 0.74.0.
+
+Make a picture tile: a new PNG of the same size whose opposite edges join, cut from the picture's own pixels and verified with the seam check.
+
+Capabilities: read, writeProject
+
+Reads a picture (PNG, JPG, TGA or BMP, sides 8 to 4096) and writes one of the same size that repeats without a seam: it is shifted by half, pieces of the original are laid over where the old edges meet and each is cut along the path where it differs least. The result says `seamCheck` (and `before`), and `$image` shows it repeated 3 x 3. A picture that already passes is copied unchanged. Example: {"path":"assets/textures/stone.png"}.
+
+Pixels are copied, not blended. If some facing edge pixels still differ by more than the check's tolerance, the right column or bottom row is mixed towards the facing pixel, only as far as needed (`edgeAdjusted` counts them). With exact colours (pixel art: `exact`, else the style guide's pixelArt, else a picture of at most 64 colours) nothing is mixed: those pixels are copies, so the result only has colours of the original. Cuts hide edges, not a change of light across the picture: `warnings` says so when the sides differ. The same picture, arguments and seed give the same bytes on every platform. The recipe is recorded in assets.json and in the PNG, so assets.regenerate makes it again after the original changes. `out` must be under assets/ and is replaced only if this command made it or `overwrite` is true.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The picture to make tile, project-relative: PNG, JPG, TGA or BMP, each side 8 to 4096 pixels. Path the command reads. |
+| `out` | string | no | The PNG to write, under assets/. Default: the name of `path` with -seamless.png. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overlap` | integer | no | How far, in pixels, a cut may wander from the edge of a piece. Default: chosen from the size; a bigger one hides more and makes bigger pieces. |
+| `seed` | integer | no | Chooses among pieces that fit about equally well: another seed gives another result. Default 0. |
+| `exact` | boolean | no | Exact colours (pixel art): never mix pixels, and the seam check demands equal facing pixels. Default: true with style.pixelArt or a picture of at most 64 colours. |
+| `overwrite` | boolean | no | Replace an `out` that this command did not make. Default false. |
+
 ## `image.normal.generate` (modifies state)
 
 Since 0.34.0.
@@ -2424,6 +2445,30 @@ Decodes an imported video (the .mpg that assets.import makes; no ffmpeg here) wi
 | `clip` | string | no | The name of the clip in the sheet entry. Default: the video's file name without extension. |
 | `dryRun` | boolean | no | Work out the sheet and return it as $image (a temporary file) without writing the PNG or assets.json. Default false. |
 
+## `image.synthesize` (modifies state)
+
+Since 0.74.0.
+
+Make a larger texture that looks like a small example, without visible repetition, optionally tileable.
+
+Capabilities: read, writeProject
+
+Writes a picture of any size (8 to 4096 a side) that looks like `example`: square pieces of the example are laid side by side, each chosen to agree with its neighbours and cut along the path where they differ least. Pixels are copied from the example, so the palette and the transparency are kept. With `tile` the result also repeats without a seam and reports `seamCheck` (a few edge pixels may then be mixed). Example: {"example":"assets/textures/stone.png","size":1024,"out":"assets/textures/stone-large.png"}.
+
+`patch` is the side of the pieces: it should hold the largest shape of the example (a brick, a stone); the default is a quarter of its shorter side, 8 to 96. `overlap` is how much neighbouring pieces share, a quarter of the patch by default. With `tile`, facing edge pixels that still differ too much are mixed (or, with exact colours, copied) as in image.make_seamless and counted in `edgeAdjusted`. The same example, arguments and seed give the same bytes on every platform. The recipe is recorded in assets.json and in the PNG (assets.regenerate). `out` must be under assets/ and is replaced only if this command made it or `overwrite` is true.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `example` | string | yes | The picture to learn from, project-relative: PNG, JPG, TGA or BMP, each side 8 to 4096 pixels. Path the command reads. |
+| `size` | any | yes | Size of the result: a side (1024 is 1024 x 1024) or [width, height], each 8 to 4096. |
+| `out` | string | yes | The PNG to write, under assets/. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `seed` | integer | no | The same seed gives the same picture; another seed another arrangement. Default 0. |
+| `patch` | integer | no | Side in pixels of the pieces copied from the example. Default: a quarter of its shorter side, 8 to 96; more when a large result would take over 100,000 pieces. |
+| `overlap` | integer | no | Pixels neighbouring pieces share, where the cut runs; at most half the patch. Default: a quarter of the patch. |
+| `tile` | boolean | no | The result also repeats without a seam. Default false. |
+| `exact` | boolean | no | Exact colours (pixel art): with `tile`, never mix pixels at the edges. Default: true with style.pixelArt or an example of at most 64 colours. |
+| `overwrite` | boolean | no | Replace an `out` that this command did not make. Default false. |
+
 ## `image.tag.remove` (modifies state)
 
 Since 0.16.0.
@@ -2604,6 +2649,28 @@ Writes the rules file of the tileset layer: {"format":"factoria.terrains/1","ter
 | `layer` | string | no | The tileset layer. Default: the only one. |
 | `rules` | string | no | The rules file. Default: <document>.terrains.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `overwrite` | boolean | no | Replace a file that is not this layer's rules. Default false. |
+
+## `image.to_material` (modifies state)
+
+Since 0.74.0.
+
+Turn a picture of a surface into a tileable material: albedo, height, normal, roughness and occlusion maps and the .material.json that uses them.
+
+Capabilities: read, writeProject
+
+Reads a picture of a flat surface (PNG, JPG, TGA or BMP) and writes, next to `out`, one image document and PNG per map (_albedo, _height, _normal, _roughness, _occlusion), the material with its shader and a _sheet.png of it under three lights (`$image`). Every map says its `confidence` (0..1) and why. Example: {"path":"assets/photos/bricks.png","surface":"red_brick"}.
+
+These are estimates from brightness, not measurements. albedo: the tilt of the light and its large soft patches are divided out; a hard shadow stays. height: darker is deeper (`invertHeight` for light joints). normal and occlusion come from that height. roughness: local contrast, kept inside the range of `surface` (material.presets; 0.5..0.9 without one), which also gives metallic. With `tile` (the default) the albedo is cut to repeat (image.make_seamless), the other maps are computed from it, and `seamCheck` says how each map joins. The material reads albedo, normal, roughness and occlusion; height is for you (parallax, terrain). The normal, roughness and occlusion maps are data textures (`"data": true`), so one material serves gamma and linear scenes. The same picture and arguments give the same maps. All of it is written or nothing; a file this command did not write, or one changed since, is replaced only with `overwrite`.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The picture of the surface, project-relative: PNG, JPG, TGA or BMP, at most 4096 pixels a side. Path the command reads. |
+| `out` | string | no | The material to write, a .material.json under assets/. The maps, their documents and the sheet go next to it. Default: the name of `path` with .material.json (under assets/materials/ for a picture outside assets/). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `surface` | string | no | What the surface is, a material preset (material.presets: red_brick, granite, oak, iron...). Gives the range of the roughness map and metallic. Default: none, roughness 0.5..0.9, not a metal. |
+| `tile` | boolean | no | The maps repeat without a seam. A picture under 8 pixels a side is left as it is. Default true. |
+| `size` | integer | no | The longest side of the maps. Default: the picture's, at most 2048. |
+| `invertHeight` | boolean | no | Take light as deep and dark as high: for light joints between darker bricks or stones. Default false. |
+| `overwrite` | boolean | no | Replace files of the set that this command did not write or that were changed since. Default false. |
 
 ## `image.to_pixel_art` (modifies state)
 
@@ -2905,16 +2972,18 @@ Frames cover a sphere around the model, so one frame size fits every direction. 
 
 Since 0.16.0.
 
-Bake a model's ambient occlusion, curvature and thickness maps in its UV atlas and measure them (nothing is written): the masks that texturing wear is built from. Returns the maps as pictures.
+Bake a model's ambient occlusion, curvature, thickness, position and normal maps in its UV atlas and measure them (nothing is written): what texturing masks are built from. Returns the maps as pictures.
 
 Capabilities: read, state
 
-Measures the maps that `texturing` wear and `ao` use, so you can choose thresholds before changing the document. ao: 1 (white) is open, lower is occluded by the rest of the model (rays up to `distance`, `samples` per texel); curvature: 0.5 grey is flat, lighter is a convex edge, darker a concave corner (sharp edges turn the surface by at least `edgeAngle` degrees and give a band `edgeWidth` metres wide); thickness: how far the inside of the shell is from the opposite surface up to `thicknessDistance`, darker is thin. All three are CPU and deterministic. The defaults are the document's texturing.maps (else samples 16, distance 15% and thicknessDistance 50% of the model's diagonal, edgeAngle 20, edgeWidth 3% of the diagonal). The atlas is the document's `uv` section (a model with none is unwrapped for the measurement; nothing is written). `size` defaults to texturing.size, else the uv texture size. The result has each map's mean, min, max and coverage over the covered texels, the texels covered and the share claimed by two pieces, and one picture with the maps side by side. To keep the maps as pictures next to the model add them to texturing.maps.write; to paint with them add wear entries (model.texture). Example: {"path":"assets/models/crate.model.json","maps":["ao","curvature"],"size":512}
+Measures the maps that `texturing` wear and `ao` use, so you can choose thresholds before changing the document. ao: 1 (white) is open, lower is occluded; curvature: 0.5 grey is flat, lighter a convex edge, darker a concave corner; thickness: darker is thin; position (in the model's bounds, given in `bounds`) and normal (n * 0.5 + 0.5) are colour pictures without statistics. All are CPU and deterministic. Example: {"path":"assets/models/crate.model.json","maps":["ao","curvature"],"size":512}
+
+The defaults are the document's texturing.maps (else samples 16, distance 15% and thicknessDistance 50% of the model's diagonal, edgeAngle 20, edgeWidth 3% of the diagonal): ao rays go up to `distance`, `samples` per texel; sharp edges turn the surface by at least `edgeAngle` degrees and give a band `edgeWidth` metres wide; thickness is how far the inside of the shell is from the opposite surface up to `thicknessDistance`. The atlas is the document's `uv` section (a model with none is unwrapped for the measurement; nothing is written). `size` defaults to texturing.size, else the uv texture size. The result has each map's mean, min, max and coverage over the covered texels, the texels covered and the share claimed by two pieces, and one picture with the maps side by side. To keep the maps as pictures next to the model add them to texturing.maps.write; to paint with them add wear entries (model.texture). See docs/modeling/MODELING_EDITING.md, "The `texturing` section".
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command reads. |
-| `maps` | array | no | The maps to bake; default all three. |
+| `maps` | array | no | The maps to bake; default ao, curvature and thickness. |
 | `size` | integer | no | Side of the atlas in texels (16..4096); default texturing.size, else the uv section's texture size. |
 | `samples` | integer | no | Rays per texel for ao and thickness (4..256); default texturing.maps.samples or 16. |
 | `distance` | number | no | Metres an occluder may be away; 0 = 15% of the model's diagonal. |
@@ -3070,6 +3139,37 @@ Detection reads: from the parts named like what they are (eye, eyes, eyeball, pu
 | `set` | object | no | Landmarks to change: {eyeL: {at, radius, part}, ..., forward, up}. Fields merge; a null value removes a field or the landmark. |
 | `bake` | boolean | no | Bake an existing .glb again after a change (the document's hash is part of its recipe). Default true. |
 | `remove` | array | no | Landmark names to remove: eyeL, eyeR, mouth, jaw, browL, browR, nose. |
+
+## `model.from_outline` (modifies state)
+
+Since 0.74.0.
+
+Make a solid from a drawn outline (points, or the shape of a picture): write a model document with an `outline` node and bake it.
+
+Capabilities: read, writeProject
+
+Writes `path` (a *.model.json under assets/) with an `outline` node and bakes it: a closed solid whose front rises from the border following `profile` ("round" turns a disc into an ellipsoid). Give the outline as `points` ([x, y] metres, with optional `holes`) or as `image`, a project picture whose shape is traced once. Example: {"path":"assets/models/star.model.json","image":"assets/art/star.png","size":2,"thickness":0.5}
+
+`profile`: "round" (default), "cone", "smooth", "flat" or a curve [[t, h], ...]. `back`: "mirror" (default), "flat" (a plane at z = 0) or a profile. `thickness` (0.2 m), `width` (bevel distance), `resolution` (4 to 384 cells along the longest side, default 64). The shape of a picture is its opaque pixels, or, with no transparency, the pixels that differ from the corner colour. `size` (default 1, at most 1000): metres of its longest side; it is centred in x and stands on y = 0. `tolerance` (default 1): pixels the stored points may lie from the traced edge. `alphaThreshold` (default 128). `shapes`: "largest" (default) or "all" (one node each, at most 64); the result's `trace` says how many were left out. `dryRun` returns the nodes and writes nothing. `overwrite` replaces the document; `bake`: false only writes it. Change it later with model.edit. Guide: docs/modeling/MODELING_SHAPES.md, "Outlines".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document to write, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `points` | array | no | The outline: [x, y] points in metres. Give this or `image`. |
+| `holes` | array | no | Holes, each a list of [x, y] points inside the outline (with `points`). |
+| `image` | string | no | A project picture whose shape is traced. Give this or `points`. Path the command reads. |
+| `profile` | any | no | "round" (default), "cone", "smooth", "flat" or a curve [[t, h], ...]. |
+| `back` | any | no | "mirror" (default), "flat", "round", "cone", "smooth" or a curve. |
+| `thickness` | number | no | Front to back at the highest point, metres (default 0.2). |
+| `width` | number | no | Distance from the border at which the profile ends (a bevel), metres. |
+| `resolution` | integer | no | Cells along the longest side, 4 to 384 (default 64). |
+| `size` | number | no | With `image`: metres of the shape's longest side, 0.01 to 1000 (default 1). |
+| `tolerance` | number | no | With `image`: pixels the stored outline may lie from the traced one (default 1). |
+| `alphaThreshold` | integer | no | With `image`: alpha from which a pixel is part of the shape (128). |
+| `shapes` | string ["largest","all"] | no | With `image`: the largest shape (default) or one node each. |
+| `overwrite` | boolean | no | Replace the document when it exists (and the .glb when nothing baked it). |
+| `bake` | boolean | no | Bake the .glb (default true). |
+| `dryRun` | boolean | no | Return the nodes; write nothing. |
 
 ## `model.game_ready` (modifies state)
 
@@ -3289,6 +3389,77 @@ Removes the named entries of the document's `morphs` section (all of the section
 | `names` | array | yes | The names of the morphs to remove (model.morph.list shows them). |
 | `bake` | boolean | no | Bake an existing .glb again after the change (the morph targets are in the .glb; without it the .glb is stale until model.bake). Default true. |
 
+## `model.paint.info`
+
+Since 0.74.0.
+
+What is painted on a model: its layers, the channels with their image documents and pictures.
+
+Capabilities: read
+
+`textured` says whether the model has its texture document yet; `layers` are yours, bottom first, each with the picture of every channel it has and whether anything is painted on it; `channels` lists base, roughness, metal, height and emission with their image documents.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command reads. |
+
+## `model.paint.layer` (modifies state)
+
+Since 0.74.0.
+
+The painted layers of a model: add, remove, reorder, set opacity or blend mode, or fill (all of it, some parts or some faces) with a colour, roughness, metal, height or emission. Bakes the .glb.
+
+Capabilities: read, writeProject
+
+Example: {"path":"assets/models/crate.model.json","op":"fill","layer":"paint","paint":{"metal":1,"roughness":0.2},"parts":["band"]}
+
+A layer is one name in every channel: add, remove and order apply to the texture's image document and to each channel's. opacity and blend apply to all of them, or to one with `channel`. `index` counts your layers from the bottom (0); the model's own "model: ..." layers stay below. remove keeps the layer pictures on disk and lists them in `kept`. fill takes `paint` or `erase`, `opacity`, `parts` and `faces` like model.paint.stroke. Layers can also be edited with the image.* commands on those documents; model.bake then brings the .glb up to date.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `op` | string | yes | add, remove, order, opacity, blend or fill. |
+| `layer` | string | yes | The layer's name. |
+| `index` | integer | no | add and order: the place among your layers, 0 at the bottom. |
+| `opacity` | number | no | 0..1: the layer's (add, opacity), or the fill's. |
+| `blend` | string | no | add, blend: a blend mode of image documents (normal, multiply, ...). |
+| `channel` | string | no | opacity, blend: only this channel's. |
+| `paint` | object | no | What to put on each channel: {base: colour, roughness: 0..1, metal: 0..1, height: 0..1 (0.5 is flat), emission: colour}. |
+| `erase` | array | no | Channels to erase on the layer instead: ["base", "roughness"]. |
+| `parts` | array | no | Only the faces of these parts (part names). |
+| `faces` | object | no | Only these faces: a face query like the one of the mesh edits. |
+| `overwrite` | boolean | no | Replace a .glb that no model document baked (default false). |
+
+## `model.paint.stroke` (modifies state)
+
+Since 0.74.0.
+
+Paint a stroke on a model: 3D points in model space and a radius in metres paint the surface they pass over (colour, roughness, metal, height, emission) across uv seams, with mirror and stencil; bakes the .glb.
+
+Capabilities: read, writeProject
+
+Example: {"path":"assets/models/crate.model.json","paint":{"base":"#c03020","roughness":0.3},"points":[[-0.3,0.2,0.5],[0.3,0.2,0.5]],"radius":0.05}
+
+A texel is painted by how close its point on the surface is to the path through `points` (metres, model space, as in model.info's bounds), so a stroke crosses uv seams without a gap. `hardness` 1 is a sharp edge, 0 fades from the centre. Faces turned more than `maxAngle` degrees from the surface under the path are left alone, so a stroke does not go through a thin wall. `normals` (one per point) replaces the surface under the path. `mirror` "x" (or ["x","z"]) paints the reflections through the origin too. `stencil` {image, position, normal, size, rotation, depth, maxAngle} projects a picture like a decal: with points it paints the picture where the brush passes, without points all of it; `paint` colours tint it (default: the picture itself on base). A model with no `texturing` gets one (and `uv` unwrap), as model.texture does. The base colour goes to a layer of the texture's image document; each other channel has its own image document <name>.<channel>.image.json with the same layers, made when first painted. The bake puts them in the .glb: roughness and metal packed in a metallic-roughness map, height as a normal map, emission as an emissive map. Painted pixels stay where they are in the atlas: change the model's uvs or texture size before painting, not after (the bake warns). The answer lists every file written; a failure writes none. Strokes themselves are not stored.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `layer` | string | no | The layer to paint on (default "paint"; model.paint.layer makes more). |
+| `paint` | object | no | What to put on each channel: {base: colour, roughness: 0..1, metal: 0..1, height: 0..1 (0.5 is flat), emission: colour}. |
+| `erase` | array | no | Channels to erase on the layer instead: ["base", "roughness"]. |
+| `points` | array | no | The path: [[x, y, z], ...] in metres, model space; up to 4096. |
+| `normals` | array | no | The surface normal at each point (default: read from the model). |
+| `radius` | number | no | Brush radius in metres (default 0.05). |
+| `hardness` | number | no | 0..1: the part of the radius at full strength (default 0.5). |
+| `opacity` | number | no | 0..1 (default 1). |
+| `mirror` | any | no | "x", "y", "z" or a list: also paint the reflections through the origin. |
+| `stencil` | object | no | A picture to project: {image, position, normal ("front" or [x, y, z]), size (metres, or [w, h]), rotation, depth, maxAngle}. |
+| `parts` | array | no | Only the faces of these parts (part names). |
+| `faces` | object | no | Only these faces: a face query like the one of the mesh edits. |
+| `maxAngle` | number | no | Degrees from the surface under the path beyond which faces are left (default 100). |
+| `overwrite` | boolean | no | Replace a .glb that no model document baked (default false). |
+
 ## `model.palette` (modifies state)
 
 Since 0.16.0.
@@ -3339,6 +3510,29 @@ The way to SEE a model. It builds the document in memory and draws it with a sof
 | `overwrite` | boolean | no | Replace the file at `out` if it exists. Default false. |
 | `knobs` | object | no | Values for the document's knobs, {name: value}, replacing their defaults for this picture. Nothing is written. |
 
+## `model.retopo` (modifies state)
+
+Since 0.74.0.
+
+Remake a dense mesh (.glb or model document) as a light quad mesh with uvs, and bake the original's detail and colour onto it.
+
+Capabilities: read, writeProject
+
+New topology for a dense mesh: `faces` quads that follow the surface and its hard edges, uvs with seams out of sight, and the original's maps baked onto them (normal, occlusion, colour, and metal-rough and emissive when it has them). The source is never changed: the result is `<name>_retopo.model.json` (or `out`) reading `<name>_retopo.mesh.glb`, baked to `<name>_retopo.glb`. A skinned, animated or morphed source is refused. Example: {"path":"assets/models/statue.glb","faces":4000}
+
+`path` is a .glb, .gltf or .model.json of the project (a textured document must be baked first). `symmetry` x, y or z rebuilds the half on the positive side of that plane through the origin and mirrors it. `keepHard`: edges sharper than this many degrees stay edges. `uv`: hidden (default), unwrap (xatlas) or none (no uvs, only with bake false). `bake`: true, false (the pictures are then left out: they were made for the old uvs) or {size, cage, aoSamples, color}; maps are composed for the colour space of the main scene. An existing output is refused without `overwrite`, except that the same call replaces the files it wrote while nobody changed them (so assets.regenerate works when the source changes). The report gives the counts before and after, the quad share, the largest and mean distance to the original, the uv charts and how much seam is in sight, the bake's coverage and warnings in words. Quads are kept in the .glb (two triangles each, marked in the primitive's extras). Then rig.fit fits a skeleton to the result.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The dense mesh: a project-relative .glb, .gltf or .model.json. Path the command reads. |
+| `faces` | integer | yes | Faces wanted: about 2000 for a prop, 8000 to 20000 for a character. |
+| `symmetry` | string ["none","x","y","z"] | no | Mirror the result across this axis' plane through the origin. Default "none". |
+| `keepHard` | number | no | Edges sharper than this many degrees stay edges; 180 = none. Noise of small triangles is not read as an edge. Default 40. |
+| `out` | string | no | The model document to write, under assets/, ending in .model.json. Default <source folder>/<name>_retopo.model.json; needed for a source outside assets/. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `bake` | any | no | Bake the original's maps onto the new mesh: true, false, or an object with its settings. Default true. |
+| `uv` | string ["hidden","unwrap","none"] | no | How the uvs are cut: hidden seams, xatlas unwrap, or none. Default "hidden". |
+| `overwrite` | boolean | no | Replace outputs that already exist. Default false. |
+
 ## `model.select`
 
 Since 0.16.0.
@@ -3367,12 +3561,12 @@ Capabilities: read, writeProject
 
 The `texturing` section of a model document (docs/MODELING.md, "Texturing") makes the CPU bake the model's colour into its UV atlas (it needs a `uv` section with layout "atlas"; with none, {"method":"unwrap"} is added). Example: {"path":"assets/models/crate.model.json","set":{"size":1024,"ao":true,"wear":[{"mask":"edges","color":"#d9d2c0"},{"mask":"cavity","color":"#2a2018","amount":0.6}]}}
 
-What goes into the picture: the colour of each material (a material with a `texture` is projected along the three axes and blended by the normal, `textureScale` metres per repeat, `textureOffset`, `sharpness`, `tint` on the material; the texture never goes through the model's uvs once the section exists), the vertex colours (`vertexColors` section: "bake" puts them in the picture, "keep" leaves them on the mesh), `ao` (ambient occlusion multiplied in: true or {strength, parts}), `wear` (a list of {mask: edges | cavity | ao | thickness, color, amount, width, threshold, noise, noiseScale, seed, upBias, parts}: worn paint on convex edges, dirt in concave corners, dust on top faces) and `decals` (see model.decal). `maps` sets how the occlusion, curvature and thickness are measured (samples, distance, thicknessDistance, edgeAngle, edgeWidth) and `write` lists the maps also kept as grey pictures next to the model. `size` 0 uses the uv section's texture size; `bleed` spreads the colours past each piece so mipmaps do not show the background. The bake writes the layers as pictures next to the .glb (<name>.base.png, .decals.png, .wear.png, .occlusion.png, .uv.png) and composes them in the image document <name>.texture.image.json (M52) whose baked picture is the .glb's base colour texture; the LOD .glbs of `gameReady` use the same picture. Open that document like any image (image.info, image.* commands) and paint on the layer "paint" or any layer of your own: a re-bake only rewrites the layers named "model: ..." and never touches yours. With `set` the fields are merged into the section (a null removes one; `maps` merges field by field, `wear` and `decals` are replaced as lists), `replace: true` puts `set` in place of the section, `clear: true` removes it. The document is checked as a whole and a mistake returns every issue with its JSON pointer and writes nothing. Then the model is baked (unless bake is false). With no `set` or `clear` it bakes only if something is out of date and reports. The result has the section with its defaults, `texture` (the image document, the picture, the layer pictures, the measurements: texels covered, overlap, each map's mean/min/max, each wear and decal's coverage, each part's mapping) and warnings, and a picture of the baked texture.
+What goes into the picture: the colour of each material (a material with a `texture` is projected along the three axes and blended by the normal, `textureScale` metres per repeat, `textureOffset`, `sharpness`, `tint` on the material; the texture never goes through the model's uvs once the section exists), the vertex colours (`vertexColors` section: "bake" puts them in the picture, "keep" leaves them on the mesh), `ao` (ambient occlusion multiplied in: true or {strength, parts}), `wear` (a list of generators: {preset: edge_wear | dust | cavity_dirt | drips, mask: edges | cavity | ao | thickness | position | up | drips, color, roughness, metal, height, amount, width, threshold, noise, noiseScale, seed, upBias, parts, and axis/range (position), direction (up), count/length (drips)}: worn paint on convex edges, dirt in concave corners, dust on top faces, streaks running down; roughness, metal and height also go to those channels of the material), `layerMasks` (a list of {layer, mask and the same mask fields, invert}: a mask over a layer you painted, measured again at every bake), `fills` (a list of {name, material, params, channels, parts, mask, opacity}: a node graph material evaluated for every texel at each bake, under the wear and the decals; channels base, roughness, metal, emission) and `decals` (see model.decal). `maps` sets how the maps are measured (samples, distance, thicknessDistance, edgeAngle, edgeWidth) and `write` lists the maps (ao, curvature, thickness, position, normal) also kept as pictures next to the model. `size` 0 uses the uv section's texture size; `bleed` spreads the colours past each piece so mipmaps do not show the background. The bake writes the layers as pictures next to the .glb (<name>.base.png, .decals.png, .wear.png, .occlusion.png, .uv.png) and composes them in the image document <name>.texture.image.json (M52) whose baked picture is the .glb's base colour texture; the LOD .glbs of `gameReady` use the same picture. Open that document like any image (image.info, image.* commands) and paint on the layer "paint" or any layer of your own: a re-bake only rewrites the layers named "model: ..." and never touches yours. With `set` the fields are merged into the section (a null removes one; `maps` merges field by field, `wear`, `layerMasks`, `fills` and `decals` are replaced as lists), `replace: true` puts `set` in place of the section, `clear: true` removes it. The document is checked as a whole and a mistake returns every issue with its JSON pointer and writes nothing. Then the model is baked (unless bake is false). With no `set` or `clear` it bakes only if something is out of date and reports. The result has the section with its defaults, `texture` (the image document, the picture, the layer pictures, the measurements: texels covered, overlap, each map's mean/min/max, each wear, layer mask and decal's coverage, each part's mapping) and warnings, and a picture of the baked texture.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `set` | object | no | Fields of the texturing section to change: size, bleed, vertexColors, background, document, ao, maps, wear, decals. A null value removes a field; maps merges field by field; wear and decals are replaced whole (model.decal edits single decals). |
+| `set` | object | no | Fields of the texturing section to change: size, bleed, vertexColors, background, document, ao, maps, wear, layerMasks, fills, decals. A null value removes a field; maps merges field by field; the lists are replaced whole (model.decal edits single decals). |
 | `replace` | boolean | no | Put `set` in place of the whole section instead of merging it. Default false. |
 | `clear` | boolean | no | Remove the texturing section. The layer pictures go with the next bake; the texture's image document and what you painted stay. Default false. |
 | `bake` | boolean | no | Bake the model and its texture again after a change. Default true. |
@@ -3383,18 +3577,18 @@ What goes into the picture: the colour of each material (a material with a `text
 
 Since 0.16.0.
 
-Give a model document UVs (automatic unwrap, or box, cylinder, sphere and planar projections per part, packed into one texture at the style's texel density) and measure them; returns the UV layout picture.
+Give a model document UVs (automatic unwrap, seams hidden where nobody looks, or box, cylinder, sphere and planar projections per part, packed into one texture at the style's texel density) and measure them; returns the UV layout picture.
 
 Capabilities: read, writeProject
 
-The `uv` section of a model document replaces the primitives' own uvs: `layout` "atlas" (default) packs every piece into one texture painted for this model, "tile" gives world-scale uvs that continue across the model and repeat. `method` is "unwrap" (xatlas cuts the surface into pieces and flattens each with little stretch; atlas default), or a projection: "box" (each face on the axis plane it looks at; tile default), "cylinder" and "sphere" (around `axis`), "planar" (along `axis`); `parts` overrides method, axis and texelsPerUnit per part name, so a wheel can be a cylinder and a body unwrapped. `texelsPerUnit` is texels per metre (default the project's assets.json style.texelsPerUnit, else 128); `textureSize` 0 picks the smallest power of two the pieces fit in, a fixed size the pieces do not fit lowers the density (a warning says so); `padding` empties texels around each piece; `seams` few, balanced or many; `rotate` lets the packer turn pieces. Example: {"path":"assets/models/crate.model.json","set":{"method":"unwrap","texelsPerUnit":256,"parts":{"wheel":{"method":"cylinder","axis":"x"}}}}
+The `uv` section of a model document replaces the primitives' own uvs: `layout` "atlas" (default) packs every piece into one texture painted for this model, "tile" gives world-scale uvs that continue across the model and repeat. `method` is "unwrap" (xatlas cuts the surface into pieces and flattens each with little stretch; atlas default), "hidden" (cuts where seams are seen least), or a projection: "box" (each face on the axis plane it looks at; tile default), "cylinder" and "sphere" (around `axis`), "planar" (along `axis`); `parts` overrides method, axis and texelsPerUnit per part name. `texelsPerUnit` is texels per metre (default the project's assets.json style.texelsPerUnit, else 128); `textureSize` 0 picks the smallest power of two the pieces fit in, a fixed size the pieces do not fit lowers the density (a warning says so); `padding` empties texels around each piece; `seams` few, balanced or many; `rotate` lets the packer turn pieces. Example: {"path":"assets/models/crate.model.json","set":{"method":"unwrap","texelsPerUnit":256,"parts":{"wheel":{"method":"cylinder","axis":"x"}}}}
 
-The same spec works on sdf organic shapes, whose default box uvs it replaces. With `set` the fields are merged into the section (a null value removes a field; `parts` merges part by part), `replace: true` puts `set` in place of the section, `clear: true` removes it; the document is checked as a whole and a mistake returns every issue with its JSON pointer and writes nothing. Then the .glb is baked again (unless bake is false). The result measures the uvs: texels per metre (mean, min, max, per part), stretch (1 = none, 2 = a texture drawn twice as long one way as the other), seams, mirrored triangles, how full the texture is, overlap and uvs outside 0..1, with warnings that say what to change; with no `set` or `clear` it only measures (a document with no uv section is measured on its primitives' own uvs). Unless picture is false it returns the layout (`$image`): the texture square with every triangle at its uvs, a colour per part, mirrored triangles red.
+With "hidden", `cuts` and `keep` are lists of edge queries (as in bevel_edges) of where to cut and which edges to leave whole, e.g. [{"by":"sharp","angle":60}]; `rotate` is not used. The same spec works on sdf organic shapes, whose default box uvs it replaces. With `set` the fields are merged into the section (a null value removes a field; `parts` merges part by part), `replace: true` puts `set` in place of the section, `clear: true` removes it; the document is checked as a whole and a mistake returns every issue with its JSON pointer and writes nothing. Then the .glb is baked again (unless bake is false). The result measures the uvs: texels per metre (mean, min, max, per part), stretch (1 = none, 2 = a texture drawn twice as long one way as the other), seams and how much of them is seen from outside (seamInSight), mirrored triangles, how full the texture is, overlap and uvs outside 0..1, with warnings that say what to change; with no `set` or `clear` it only measures (a document with no uv section is measured on its primitives' own uvs). Unless picture is false it returns the layout (`$image`): the texture square with every triangle at its uvs, a colour per part, mirrored triangles red.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `path` | string | yes | The model document, project-relative, under assets/, ending in .model.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `set` | object | no | Fields of the uv section to change: layout, method, axis, texelsPerUnit, textureSize, padding, seams, rotate, parts. A null value removes a field; parts merges part by part (a null part is removed). |
+| `set` | object | no | Fields of the uv section to change: layout, method, axis, texelsPerUnit, textureSize, padding, seams, rotate, parts, cuts, keep. A null value removes a field; parts merges part by part (a null part is removed). |
 | `replace` | boolean | no | Put `set` in place of the whole section instead of merging it. Default false. |
 | `clear` | boolean | no | Remove the uv section: the model keeps its primitives' own uvs. Default false. |
 | `bake` | boolean | no | Bake the .glb again after a change. Default true. |
