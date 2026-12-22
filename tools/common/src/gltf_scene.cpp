@@ -236,11 +236,15 @@ Result<void> check_mesh(const GltfScene& s, std::size_t mi, const ImportLimits& 
         return fail(std::format("{}: {} joints and {} weights for {} vertices with {} influences", at, m.joints.size(),
                                 m.weights.size(), n, m.influences),
                     std::format("Both hold {} numbers.", slots));
-    for (std::size_t i = 0; i < m.weights.size(); ++i)
+    for (std::size_t i = 0; i < m.weights.size(); ++i) {
         if (!finite(m.weights[i]) || m.weights[i] < 0.0f)
             return fail(std::format("{}: weight {} of vertex {} is negative, NaN or infinite", at,
                                     i % std::size_t(m.influences), i / std::size_t(m.influences)),
                         "Weights are 0 or more; they are renormalised when written.");
+        if (m.weights[i] > 0.0f && m.joints[i] > 0xFFFFu)
+            return fail(std::format("{}: vertex {} names joint {}", at, i / std::size_t(m.influences), m.joints[i]),
+                        "glTF holds joint indices up to 65535: split the skin and the mesh.");
+    }
     return {};
 }
 
@@ -265,6 +269,9 @@ Result<void> check_skins(const GltfScene& s) {
         const std::string at = label("skin", si, skin.name);
         FA_GLTF_TRY(check_text(at, skin.name, skin.extras));
         if (skin.joints.empty()) return fail(at + ": it has no joints", "List the node indices of its bones.");
+        if (skin.joints.size() > 0x10000u)
+            return fail(std::format("{}: it has {} joints", at, skin.joints.size()),
+                        "glTF holds joint indices up to 65535: a skin has at most 65536 joints. Split it.");
         std::set<int> seen;
         for (std::size_t j = 0; j < skin.joints.size(); ++j) {
             const int node = skin.joints[j];
@@ -803,6 +810,21 @@ Result<Json> Writer::mesh_json(std::size_t mi) {
 
     const MeshData& d = source.data;
     const std::size_t n = d.vertex_count();
+    // glTF's numbered sets start at 0 with no gap, and a texture needs the set it names: what is missing is filled, uv
+    // with zeros and COLOR_0 (under the wind data in COLOR_1) with white.
+    bool need0 = !d.uvs.empty() || !d.uvs1.empty(), need1 = !d.uvs1.empty();
+    for (int material : source.materials) {
+        if (material < 0) continue;
+        for (const TextureSlot& slot : kSlots) {
+            const GltfSceneTexture& t = s_.materials[std::size_t(material)].*(slot.field);
+            if (t.image < 0) continue;
+            need0 = true;
+            need1 = need1 || t.texCoord == 1;
+        }
+    }
+    if (need0 && d.uvs.empty()) m.data.uvs.assign(n * 2, 0.0f);
+    if (need1 && d.uvs1.empty()) m.data.uvs1.assign(n * 2, 0.0f);
+    if (!d.windData.empty() && d.colors.empty()) m.data.colors.assign(n * 4, 1.0f);
     std::vector<std::uint32_t> local(n, 0);  // source vertex -> 1 + its place in the primitive, 0 = not in it
     std::vector<std::uint32_t> used, indices;
     std::vector<std::uint16_t> indices16;
@@ -823,6 +845,9 @@ Result<Json> Writer::mesh_json(std::size_t mi) {
                 used.push_back(v);
             }
         }
+        // Asked while `indices` still counts the source's vertices.
+        const bool flagged = !d.submeshes.empty() && d.submeshes[p].quads;
+        const bool quads = flagged && triangles_are_quad_pairs(d.positions, indices, 0, std::uint32_t(count));
         std::sort(used.begin(), used.end());
         for (std::size_t i = 0; i < used.size(); ++i) local[used[i]] = std::uint32_t(i + 1);
         for (std::uint32_t& v : indices) v = local[v] - 1;
@@ -859,20 +884,28 @@ Result<Json> Writer::mesh_json(std::size_t mi) {
         if (material >= 0) {
             prim["material"] = material;
             const GltfSceneMaterial& mat = s_.materials[std::size_t(material)];
+            bool no0 = false, no1 = false;
             for (const TextureSlot& slot : kSlots) {
                 const GltfSceneTexture& t = mat.*(slot.field);
-                if (t.image >= 0 && (t.texCoord == 0 ? d.uvs : d.uvs1).empty()) {
-                    warn(std::format("{}: primitive {} has a textured material and no uv set {}", current_, p,
-                                     t.texCoord));
-                    break;
-                }
+                if (t.image < 0) continue;
+                if (t.texCoord == 0 && d.uvs.empty()) no0 = true;
+                if (t.texCoord == 1 && d.uvs1.empty()) no1 = true;
             }
+            if (no0 || no1)
+                warn(std::format("{}: primitive {} has a textured material and no uv set {}; zeros were written",
+                                 current_, p, no0 && no1 ? "0 nor 1" : (no0 ? "0" : "1")));
         }
         prim["mode"] = 4;
         if (!d.submeshes.empty() && !d.submeshes[p].part.empty()) {
             FA_GLTF_TRY(check_text(current_, d.submeshes[p].part, Json()));
             prim["extras"] = {{"part", d.submeshes[p].part}};
         }
+        if (quads)
+            prim["extras"]["quads"] = true;
+        else if (flagged)
+            warn(std::format("{}: primitive {} is marked as quads and its triangles are not quads split in two; written "
+                             "as triangles",
+                             current_, p));
         if (!targets.empty()) prim["targets"] = std::move(targets);
         primitives.push_back(std::move(prim));
         FA_GLTF_TRY(room());
@@ -1245,6 +1278,31 @@ Quat view_rotation(Vec3 forward, Vec3 up) {
     return q;
 }
 
+// Turns every triangle round. A quad (a, b, c)(a, c, d) becomes (a, c, b)(a, d, c), so its two triangles also change
+// places to stay the (x, y, z)(x, z, w) a submesh marked as quads holds.
+void reverse_triangles(MeshData& d) {
+    std::set<std::size_t> quads;  // where each quad's six indices start
+    for (const MeshSubmesh& sm : d.submeshes) {
+        if (!sm.quads || sm.start > d.indices.size()) continue;
+        const std::size_t count = sm.count == kSubmeshToEnd ? d.indices.size() - sm.start : std::size_t(sm.count);
+        if (count > d.indices.size() - sm.start ||
+            !triangles_are_quad_pairs(d.positions, d.indices, sm.start, std::uint32_t(count)))
+            continue;
+        for (std::size_t k = sm.start; k < sm.start + count; k += 6) quads.insert(k);
+    }
+    // A quad that another submesh holds only half of stays where it is: moving it would change what that one draws.
+    for (const MeshSubmesh& sm : d.submeshes) {
+        const std::size_t end = sm.count == kSubmeshToEnd ? d.indices.size() : std::size_t(sm.start) + sm.count;
+        for (std::size_t edge : {std::size_t(sm.start), end})
+            if (edge >= 3) quads.erase(edge - 3);
+    }
+    for (std::size_t i = 0; i + 2 < d.indices.size(); i += 3) std::swap(d.indices[i + 1], d.indices[i + 2]);
+    for (std::size_t k : quads) {
+        const auto first = d.indices.begin() + std::ptrdiff_t(k);
+        std::swap_ranges(first, first + 3, first + 3);
+    }
+}
+
 }  // namespace
 
 Result<GltfSceneFile> write_gltf_scene(const GltfScene& scene, const GltfSceneOptions& options) {
@@ -1298,7 +1356,7 @@ Result<void> convert_gltf_scene(GltfScene& scene, const GltfSceneAxes& source) {
         if (!reverse) continue;
         if (d.indices.empty())
             for (std::size_t i = 0; i < d.vertex_count(); ++i) d.indices.push_back(std::uint32_t(i));
-        for (std::size_t i = 0; i + 2 < d.indices.size(); i += 3) std::swap(d.indices[i + 1], d.indices[i + 2]);
+        reverse_triangles(d);
     }
     for (GltfSceneSkin& skin : scene.skins)
         for (Mat4& b : skin.inverseBind) {

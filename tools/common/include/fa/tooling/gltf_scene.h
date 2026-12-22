@@ -39,7 +39,10 @@ struct GltfSceneMesh {
     // The vertices and triangles. positions is required; normals, uvs, uvs1, tangents, colors and windData (COLOR_1) are
     // left out of the file when empty. No indices = every three vertices are a triangle. Each submesh becomes one
     // primitive that keeps only the vertices its triangles use; no submeshes = one primitive over everything. The
-    // MeshMaterial of a submesh is NOT read (nor hasUvs, bmin, bmax): the materials are `materials` below.
+    // MeshMaterial of a submesh is NOT read (nor hasUvs, bmin, bmax): the materials are `materials` below. glTF has no
+    // second set without the first, so uvs1 without uvs also writes zeros for TEXCOORD_0, windData without colors writes a
+    // white COLOR_0, and a textured material gets zeros for a uv set the mesh lacks (with a warning). A submesh marked
+    // `quads` keeps the mark (extras {"quads"}) while its triangles are quads split in two, as in mesh_to_glb.
     MeshData data;
     std::vector<int> materials;  // one per submesh (one for a mesh without submeshes), -1 = none; empty = all none
     MeshMorphs morphs;           // one delta per vertex of `data`; names unique and not empty
