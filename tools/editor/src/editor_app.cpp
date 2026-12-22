@@ -1746,7 +1746,7 @@ void Editor::begin_call_state() {
 bool Editor::scene_drop_loses_work() {
     if (!unsavedBeforeEdit_) return has_unsaved_scene();
     if (has_unsaved_terrain() || cells_.any_dirty()) return true;
-    if (simulating_ && !cleanState_) return *unsavedBeforeEdit_;
+    if (simulating_) return !cleanState_ && *unsavedBeforeEdit_;  // cleanState_: these frames already changed scene
     const std::optional<Json>& clean = cleanState_ ? cleanState_ : callStartState_;
     return !clean || snapshot_state() != *clean;
 }
@@ -1754,6 +1754,7 @@ bool Editor::scene_drop_loses_work() {
 void Editor::follow_scene_change() {
     if (play_ != PlayState::Edit || testsRunning_) return;
     ++sceneSwaps_;
+    importReloadPending_ = false;  // the scene now open was read after any import of this call
     if (world().scene_path() != scenePath_) {
         sync_scene_path();
     } else {  // the same file again

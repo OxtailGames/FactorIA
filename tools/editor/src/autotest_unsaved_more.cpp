@@ -39,6 +39,7 @@ constexpr const char* kWorldMap = "assets/maps/at-ux.worldmap.json";
 constexpr const char* kMark = "Ux Mark";
 constexpr const char* kScene = "scenes/main.scene.json";  // the one both projects boot (section UW leaves another open)
 constexpr const char* kSceneB = "scenes/ux-b.scene.json";  // the one the game or a script goes to
+constexpr const char* kSceneC = "scenes/ux-c.scene.json";  // where scene B goes to
 constexpr const char* kImported = "scenes/ux-import.scene.json";
 constexpr const char* kLevel = "levels/ux.json";
 constexpr const char* kMarkB = "Ux B Marker";
@@ -770,9 +771,22 @@ void Editor::at_section_UX(AtScript& at) {
         at_check(r && r->ok, "an entity whose script moves it" + (r && !r->ok ? ": " + r->error.dump() : ""));
         run_queued("scene.save", Json::object());
         at_check(!has_unsaved_work(), "precondition: everything is saved");
-        const std::optional<CommandResult> moved = run_queued("game.step", Json::object({{"frames", 10}}));
-        at_check(moved && moved->ok && scene_path() == kSceneB,
-                 "a load the game asks for in a short game.step runs: " + scene_path() +
+        // Scene B moves something of its own too, and goes on to scene C in the same call.
+        write_file(w->a + "/scripts/ux-mover-b.js", "import { Behaviour, scene } from \"factoria\";\n"
+                                                    "export default class UxMoverB extends Behaviour {\n"
+                                                    "  onStart() { this.frames = 0; }\n"
+                                                    "  onUpdate() {\n"
+                                                    "    this.entity.position.x += 1;\n"
+                                                    "    if (++this.frames === 3) scene.load(\"" +
+                                                        std::string(kSceneC) + "\");\n  }\n}\n");
+        std::string json = read_file(w->a + "/" + kSceneB);
+        write_file(w->a + "/" + kSceneC, json);
+        const std::size_t list = json.find('[', json.find("\"entities\""));
+        json.insert(list + 1, R"({"id":"ux_mover_b","components":{"Script":{"path":"scripts/ux-mover-b.js"}}},)");
+        write_file(w->a + "/" + kSceneB, json);
+        const std::optional<CommandResult> moved = run_queued("game.step", Json::object({{"frames", 20}}));
+        at_check(moved && moved->ok && scene_path() == kSceneC,
+                 "the loads the game asks for in a short game.step run, one after another: " + scene_path() +
                      (moved && !moved->ok ? " " + moved->error.dump() : std::string()));
     });
 
@@ -817,8 +831,8 @@ void Editor::at_section_UX(AtScript& at) {
     step(3, [this, w] {
         std::error_code ec;
         for (const char* file :
-             {kSceneB, kImported, kLevel, "tests/ux.test.js", "tests/ux-quit.test.js", "tests/ux-bad.test.js",
-              "scripts/ux-mover.js", "tests/ux-one.test.js", "tests/ux-two.test.js"})
+             {kSceneB, kSceneC, kImported, kLevel, "tests/ux.test.js", "tests/ux-quit.test.js", "tests/ux-bad.test.js",
+              "scripts/ux-mover.js", "scripts/ux-mover-b.js", "tests/ux-one.test.js", "tests/ux-two.test.js"})
             stdfs::remove(w->a + "/" + file, ec);
         graphicsDir_.clear();
         project_files_changed();
