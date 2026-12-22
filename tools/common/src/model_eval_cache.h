@@ -9,7 +9,8 @@
 
 namespace fa::model_eval_cache {
 
-inline constexpr std::size_t kEntries = 3;
+// a model and each source of its morphs is an entry
+inline constexpr std::size_t kEntries = 16;
 inline constexpr std::size_t kMaxBytes = std::size_t(256) << 20;  // of the meshes held
 
 // evaluate_model(doc, model_project_eval_options(projectDir)), remembered. `rel` and `json` are the file `doc` was read from

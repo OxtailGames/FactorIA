@@ -48,8 +48,8 @@ State& state() {
     return s;
 }
 
-std::string key_of(const std::string& projectDir, const std::string& rel, const Json& json, const ModelKnobValues& knobs,
-                   const ModelEvalOptions& options) {
+std::string key_of(const std::string& projectDir, const std::string& rel, const Json& json,
+                   const ModelKnobValues& knobs, const ModelEvalOptions& options) {
     std::string key = projectDir + '\n' + rel + '\n' + json.dump() + '\n';
     for (const auto& [name, value] : knobs) key += name + '=' + value.dump() + ';';
     key += std::format("\n{};", options.defaultTexelsPerMeter);
@@ -111,8 +111,8 @@ bool files_of(const std::string& projectDir, const ModelBuild& build, stdfs::fil
 
 std::size_t size_of(const ModelBuild& build) {
     const MeshData& d = build.data;
-    const std::size_t floats = d.positions.size() + d.normals.size() + d.uvs.size() + d.uvs1.size() + d.tangents.size() +
-                               d.colors.size() + d.windData.size();
+    const std::size_t floats = d.positions.size() + d.normals.size() + d.uvs.size() + d.uvs1.size() +
+                               d.tangents.size() + d.colors.size() + d.windData.size();
     return floats * sizeof(float) + d.indices.size() * sizeof(std::uint32_t);
 }
 

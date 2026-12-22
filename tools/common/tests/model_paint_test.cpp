@@ -719,6 +719,31 @@ TEST_CASE("model paint: the evaluation cache gives the same bytes and forgets wh
     CHECK(model_eval_cache::stats().entries == 0);
 }
 
+TEST_CASE("model paint: a bake finds the sources of the morphs in the evaluation cache") {
+    AssetsProject p;
+    const std::string rel = "assets/models/face.model.json", other = "assets/models/wide.model.json";
+    write_all(p.file(other), R"({"format": "factoria.model/1",
+        "nodes": [{"op": "sphere", "id": "body", "radius": 0.6, "part": "body"}], "uv": {"method": "unwrap"}})");
+    write_all(p.file(rel), R"({"format": "factoria.model/1",
+        "knobs": {"radius": {"default": 0.5, "min": 0.1, "max": 2, "doc": "Radius."}},
+        "nodes": [{"op": "sphere", "id": "body", "radius": {"$knob": "radius"}, "part": "body"}],
+        "uv": {"method": "unwrap"},
+        "morphs": [{"name": "big", "from": {"knobs": {"radius": 0.55}}},
+                   {"name": "wide", "from": {"doc": "assets/models/wide.model.json"}},
+                   {"name": "small", "from": {"knobs": {"radius": 0.45}}}]})");
+    const auto glb = [&p] { return read_all(p.file("assets/models/face.glb")); };
+    model_eval_cache::clear();
+    p.ok("model.bake", {{"path", rel}});
+    const std::string fresh = glb();
+    const auto was = model_eval_cache::stats();
+    CHECK(was.entries == 4);  // the model and its three sources
+    p.ok("model.bake", {{"path", rel}});
+    const auto now = model_eval_cache::stats();
+    CHECK(now.hits - was.hits == 4u);
+    CHECK(now.misses == was.misses);
+    CHECK(glb() == fresh);
+}
+
 TEST_CASE("model.paint.stroke: the .glb is the same with the evaluation remembered or not") {
     const Json paint = {{"paint", {{"roughness", 0.2}}}};
     Crate a;
