@@ -7,6 +7,7 @@ Older versions, one file per minor version with its patch releases: [0.72](chang
 ## Unreleased
 
 - **Painting on a model.** `model.paint.stroke` paints the surface of a model from 3D points and a radius in metres, so a stroke crosses UV seams without a gap: base colour, roughness, metal, height and emission, with mirror, erase, masks by part or face and a picture projected as a stencil. `model.paint.layer` adds, removes, reorders, blends and fills layers, `model.paint.info` lists them, and the bake puts the painted channels into the `.glb` as metallic-roughness, normal and emissive maps (`docs/modeling/MODELING_EDITING.md`, "Painting").
+- **Painting in the Model panel.** **Paint** turns the left button into a brush on the model itself: size, hardness, opacity, eraser and picker, several channels at once, mirror symmetry, a stencil and layers. The picture shows the stroke while you drag, letting go writes it as one `model.paint.stroke`, and each stroke is one Undo step that puts its files back (`docs/editor/EDITOR_MODELING.md`, "Painting on a model").
 - **Textures from an example picture**: `image.make_seamless` turns a picture into one of the same size that repeats
   without a seam (checked, with a 3 x 3 view of the repeat), and `image.synthesize` makes a larger texture, up to
   4096 x 4096, that looks like a small example, optionally tileable. Pixel art keeps its exact colours; the same seed

@@ -592,6 +592,90 @@ void Editor::at_section_M6(AtScript& at) {
                  "...and without replacing the document that was open");
     });
 
+    // ---- paint mode (docs/editor/EDITOR_MODELING.md, "Painting on a model"): a drag on the view is one model.paint.stroke and
+    // one undo step, Escape drops the stroke in progress, Undo and Redo take the files back and forth.
+    struct Paint {
+        std::size_t undo = 0;
+        std::string layer;
+        Vec2 centre{};
+        bool figure = false;
+    };
+    auto pt = std::make_shared<Paint>();
+    const std::string crate = dir + "/crate.model.json";
+    const std::string layer = dir + "/crate.paint.png";
+    auto paint_ready = [this] {
+        return modeler_.paint && modeler_.paint->ready() && modeler_.model &&
+               modeler_.paint->session()->path() == modeler_.model->path() && modeler_.picture.view != 0 &&
+               !modeler_.paint->pending();
+    };
+    step(2, [this, pt, crate] {
+        write_file(projectDir_ + "/" + crate, R"({
+  "format": "factoria.model/1",
+  "nodes": [{"op": "rounded_box", "id": "body", "size": [1, 1, 1], "radius": 0.08, "part": "body"}],
+  "uv": {"method": "unwrap"},
+  "texturing": {"size": 256}
+}
+)");
+        pt->figure = modeler_.figure;
+        modeler_.figure = false;  // the model alone is framed: the middle of the view is on it
+        showModeler_ = true;
+        open_model_document(crate);
+    });
+    wait_until([this, settled] { return at_visible("mod:paint") && settled(); });
+    click_widget("mod:paint");
+    wait_until(paint_ready);
+    step(3, [this, pt] {
+        at_check(modeler_.painting && at_visible("mod:paint:radius") && at_visible("mod:paint:view"),
+                 "Paint turns the right column into the brush and shows the channel in view");
+        pt->undo = undo_depth();
+        pt->centre = at_widget("mod:view");
+    });
+    step(2, [this, pt] {
+        modeler_.paint->settings.radius = 0.12f;
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, pt->centre);
+    });
+    step(2, [this, pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, pt->centre); });
+    step(3, [this, pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{pt->centre.x + 40.0f, pt->centre.y}); });
+    step(1, [this, pt, layer] {
+        at_check(modeler_.paint->stroking() && modeler_.paint->point_count() > 1, "a left drag paints a stroke");
+        at_check(undo_depth() == pt->undo && !stdfs::exists(projectDir_ + "/" + layer),
+                 "...that writes nothing while the button is down");
+    });
+    step(2, [this, pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, Vec2{pt->centre.x + 40.0f, pt->centre.y}); });
+    wait_until(paint_ready, 2);
+    step(3, [this, pt, layer] {
+        pt->layer = read_file(projectDir_ + "/" + layer);
+        at_check(!pt->layer.empty(), "letting go wrote the layer of the stroke");
+        at_check(undo_depth() == pt->undo + 1, "...as one undo step");
+    });
+    snap("editor_model_paint.png");
+    step(2, [this, pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, pt->centre); });
+    step(2, [this, pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, Vec2{pt->centre.x, pt->centre.y + 30.0f}); });
+    step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_ESCAPE); });
+    step(2, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_ESCAPE); });
+    step(3, [this, pt] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, Vec2{pt->centre.x, pt->centre.y + 30.0f}); });
+    step(3, [this, pt, layer] {
+        at_check(!modeler_.paint->stroking() && !modeler_.paint->pending(), "Escape drops the stroke in progress");
+        at_check(undo_depth() == pt->undo + 1 && read_file(projectDir_ + "/" + layer) == pt->layer,
+                 "...and nothing was written");
+    });
+    step(2, [this] { undo(); });
+    step(3, [this, pt, layer] {
+        at_check(undo_depth() == pt->undo && !stdfs::exists(projectDir_ + "/" + layer),
+                 "Undo takes away what the stroke wrote");
+    });
+    step(2, [this] { redo(); });
+    step(3, [this, pt, layer] {
+        at_check(undo_depth() == pt->undo + 1 && read_file(projectDir_ + "/" + layer) == pt->layer,
+                 "Redo writes it again, byte for byte");
+    });
+    wait_until(paint_ready, 2);
+    click_widget("mod:paint");
+    step(3, [this, pt] {
+        at_check(!modeler_.painting && at_visible("mod:reset_view"), "Paint again leaves paint mode");
+        modeler_.figure = pt->figure;
+    });
+
     // ---- clean up
     step(2, [this, dir, drop_tree_files] {
         modeler_cancel_compare();

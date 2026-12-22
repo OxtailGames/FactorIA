@@ -171,3 +171,31 @@ start.
 
 Autotest section L5 drives the body, the capsule cast, Check, Focus, the stale mark and Play from here in the real editor; the maths is
 `tools/editor/src/level_guides.h` and `surface_pick.h`, unit tested without a window.
+
+## Painting on a model
+
+**Paint**, a checkbox over the picture of the Model panel (View > Model, [Model panel](EDITOR_ANIMATION.md#model-panel)), turns the panel into a brush for the open
+model. It paints through the `model.paint.*` commands ([MODELING_EDITING.md](../modeling/MODELING_EDITING.md), "Painting"), so an AI and a person can paint the same
+model in turns.
+
+- **The mouse.** A **left drag** paints, a **right** or **middle drag** orbits and the wheel zooms. **Alt+click** (or **Pick value** and a click) takes the colour
+  or value the view shows there. **Escape** drops the stroke in progress. A drag that starts beside the model begins where it reaches it.
+- **The view.** **Channel in view** picks what the model shows: base colour, roughness, metal, height or emission (the last four unlit). A ring follows the
+  surface with the brush's size, with one more for every mirrored copy.
+- **Brush.** **Radius** (metres on the surface), **Hardness**, **Opacity** and **Eraser**. Going over a spot again within one stroke adds nothing.
+- **Channels.** Every ticked channel is painted at once, each with its own colour or value.
+- **Symmetry.** **X**, **Y**, **Z** mirror every stroke across that plane of the model.
+- **Stencil.** A picture of the project (typed, dropped from the Project panel or picked), with **Size**, **Rotation** and **Tint with the colour**. **Place**
+  and a click put it on the surface; strokes then reveal it there and **Stamp** paints all of it.
+- **Layers.** The top layer first; the picked one is painted. **Add layer**, **Up**, **Down**, **Fill** (the ticked channels on the whole layer), **Remove...**
+  (asks first), and the layer's opacity and blend mode.
+- **Replace a hand-edited .glb** lets the commands overwrite a baked file that was changed by hand.
+
+Opening paint mode evaluates and unwraps the model on a worker thread ("Preparing..."), which takes seconds on a dense one. While the button is down the picture
+shows the stroke and nothing is written; letting go runs ONE `model.paint.stroke` ("Painting..." while it runs and bakes), which writes what the picture showed. The
+first stroke of a model also gives it its texture. A stroke holds at most what one command takes: the panel says so when it is full. Nothing is painted while the
+game plays.
+
+**Undo.** A stroke, a stamp, a fill and every change to the layers are one step of the editor's Undo each, which puts back every file the command wrote. When a
+painted layer, an image document or the model was changed since by something else, the step is refused and nothing is written; a baked file (`.glb`, a flattened
+`.png`) that changed since is baked again. The steps keep the file contents in memory, up to 256 MiB: past that the oldest are forgotten.
