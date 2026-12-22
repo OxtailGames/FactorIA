@@ -21,6 +21,7 @@ struct MaterialPreset {
     float roughnessMin = 0, roughnessMax = 1;
     float metallic = 0;        // 0 or 1
     std::optional<float> ior;  // index of refraction; unset for metals
+    float transmission = 0;    // the share of light that passes through (glass, water); 0 = opaque
 };
 
 struct LightPreset {
@@ -39,5 +40,18 @@ const std::vector<LightPreset>& light_presets();
 // The preset with that name; the error of an unknown one says "did you mean" and lists the names.
 Result<const MaterialPreset*> find_material_preset(std::string_view name);
 Result<const LightPreset*> find_light_preset(std::string_view name);
+
+// The one value a preset stands for: the middle of its ranges. The base colour is sRGB, rounded to 3 decimals.
+Vec3 preset_base_color(const MaterialPreset& preset);
+float preset_roughness(const MaterialPreset& preset);
+
+// The colour (sRGB, largest channel 1, 3 decimals) of a black body at `kelvin`, clamped to 1667..25000: the published cubic
+// approximation of the Planckian locus. A light's `color` is picked in sRGB, so this is the value to write.
+Vec3 temperature_color(float kelvin);
+Vec3 light_preset_color(const LightPreset& preset);
+
+// sRGB <-> linear for one channel in 0..1, with deterministic math.
+float preset_srgb_to_linear(float srgb);
+float preset_linear_to_srgb(float linear);
 
 }  // namespace fa

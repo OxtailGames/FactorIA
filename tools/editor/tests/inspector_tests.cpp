@@ -11,6 +11,7 @@
 #include "fa/scene/serialize.h"
 #include "fa/scene/tilemap.h"
 #include "fa/scene/world.h"
+#include "fa/tooling/material_presets.h"
 #include "inspector_model.h"
 
 using namespace fa;
@@ -469,4 +470,45 @@ TEST_CASE(
     // other types are the plain file list
     CHECK(list_asset_choices(dir.string(), "texture").empty());
     stdfs::remove_all(dir, ec);
+}
+
+TEST_CASE("inspector: a physical value picker is one scene.set_component call the world takes") {
+    World world;
+    const Json mesh = physical_preset_args("a", "MeshRenderer", "gold", Json::parse(R"({"color":[1,1,1,0.5]})"));
+    CHECK(mesh["id"] == "a");
+    CHECK(mesh["component"] == "MeshRenderer");
+    CHECK(mesh["fields"]["metallic"] == 1);
+    CHECK(mesh["fields"]["color"][3] == 0.5);  // the alpha the entity had is kept
+    CHECK(mesh["fields"]["transmission"] == 0.0);
+    CHECK(physical_preset_args("a", "MeshRenderer", "water", Json::object())["fields"]["transmission"] == 1.0);
+    const Json light = physical_preset_args("a", "Light", "candle", Json::object());
+    CHECK(light["fields"]["intensity"] == 0.25);
+    CHECK(light["fields"]["color"][3] == 1.0);
+    CHECK(physical_preset_args("a", "Light", "gold", Json::object()).is_null());
+    CHECK(physical_preset_args("a", "Sprite", "gold", Json::object()).is_null());
+
+    // Every preset is accepted by the components' own setters.
+    const Entity e = world.create("a");
+    for (const char* component : {"MeshRenderer", "Light"}) {
+        const TypeInfo* type = TypeRegistry::global().find(component);
+        REQUIRE(type != nullptr);
+        std::vector<std::string> names;
+        if (std::string(component) == "Light")
+            for (const LightPreset& p : light_presets()) names.push_back(p.name);
+        else
+            for (const MaterialPreset& p : material_presets()) names.push_back(p.name);
+        for (const std::string& name : names) {
+            CAPTURE(name);
+            CHECK(patch_component(world, e, *type, physical_preset_args("a", component, name, Json())["fields"]).ok());
+        }
+    }
+}
+
+TEST_CASE("inspector: the picker says when a material preset will not show") {
+    CHECK(physical_preset_note({Json::parse(R"({"material":"","texture":"","unlit":false})")}).empty());
+    CHECK(physical_preset_note({Json::parse(R"({"material":"materials/a.material.json"})")}).find("surface()") !=
+          std::string::npos);
+    CHECK(physical_preset_note({Json::parse(R"({"unlit":true})")}).find("Unlit") != std::string::npos);
+    CHECK(physical_preset_note({Json::object(), Json::parse(R"({"texture":"a.png"})")}).find("texture") !=
+          std::string::npos);
 }

@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <set>
 
+#include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/material_graph.h"
 #include "fa/tooling/shaders.h"
@@ -65,14 +66,16 @@ const std::vector<std::string> kShadows = {"depth", "custom", "none"};
 // "Did you mean 'folder/x.png'?" for a project-relative file that is missing: the closest name in its folder, else `fallback`.
 std::string sibling_hint(const std::string& projectDir, const std::string& rel, const std::string& fallback) {
     std::error_code ec;
-    const stdfs::path parent = (stdfs::path(projectDir) / rel).parent_path();
+    const stdfs::path parent = (fs::path_from_utf8(projectDir) / fs::path_from_utf8(rel)).parent_path();
     if (!stdfs::is_directory(parent, ec)) return fallback;
     std::vector<std::string> names;
     for (const auto& e : stdfs::directory_iterator(parent, ec))
-        if (e.is_regular_file(ec)) names.push_back(e.path().filename().string());
-    const std::string match = closest_match(stdfs::path(rel).filename().string(), names);
-    return match.empty() ? fallback
-                         : "Did you mean '" + (stdfs::path(rel).parent_path() / match).generic_string() + "'?";
+        if (e.is_regular_file(ec)) names.push_back(fs::path_to_utf8(e.path().filename()));
+    const std::string match = closest_match(fs::path_to_utf8(fs::path_from_utf8(rel).filename()), names);
+    return match.empty()
+               ? fallback
+               : "Did you mean '" +
+                     fs::path_to_utf8(fs::path_from_utf8(rel).parent_path() / fs::path_from_utf8(match)) + "'?";
 }
 
 std::string shorten(std::string s) {
@@ -350,7 +353,7 @@ struct Checker {
             } else {
                 tex.defaultPath = d->get<std::string>();
                 if (!tex.defaultPath.empty() && !projectDir.empty() &&
-                    !stdfs::exists(stdfs::path(projectDir) / tex.defaultPath)) {
+                    !stdfs::exists(fs::path_from_utf8(projectDir) / fs::path_from_utf8(tex.defaultPath))) {
                     error(base + "/default", "texture '" + tex.defaultPath + "' does not exist",
                           sibling_hint(projectDir, tex.defaultPath,
                                        "Create the file or fix the path (project-relative, forward slashes)."));
@@ -521,7 +524,7 @@ struct Checker {
             return;
         }
         m.shader = it->get<std::string>();
-        const stdfs::path rel(m.shader);
+        const stdfs::path rel = fs::path_from_utf8(m.shader);
         if (rel.is_absolute() || m.shader[0] == '/' || m.shader.find('\\') != std::string::npos ||
             m.shader.rfind("../", 0) == 0 || m.shader.find("/../") != std::string::npos ||
             m.shader.rfind("./", 0) == 0) {
@@ -532,7 +535,7 @@ struct Checker {
         // A material with a node graph has its snippet generated (material.graph.generate): it may not exist yet.
         if (projectDir.empty() || doc.contains("graph")) return;
         std::error_code ec;
-        if (!stdfs::is_regular_file(stdfs::path(projectDir) / m.shader, ec)) {
+        if (!stdfs::is_regular_file(fs::path_from_utf8(projectDir) / rel, ec)) {
             error("/shader", "snippet '" + m.shader + "' does not exist",
                   sibling_hint(
                       projectDir, m.shader,
@@ -806,7 +809,7 @@ MaterialParse parse_material(const Json& doc, const std::string& projectDir, con
 }
 
 MaterialParse read_material(const std::string& projectDir, const std::string& path) {
-    const stdfs::path full = stdfs::path(projectDir) / path;
+    const stdfs::path full = fs::path_from_utf8(projectDir) / fs::path_from_utf8(path);
     auto text = tooling_detail::read_file(full);
     if (!text) {
         MaterialParse out;
@@ -830,10 +833,10 @@ MaterialParse read_material(const std::string& projectDir, const std::string& pa
 std::vector<std::string> find_material_files(const std::string& projectDir) {
     std::vector<std::string> out;
     std::error_code ec;
-    const stdfs::path root(projectDir);
+    const stdfs::path root = fs::path_from_utf8(projectDir);
     if (!stdfs::is_directory(root, ec)) return out;
     for (stdfs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-        const std::string name = it->path().filename().string();
+        const std::string name = fs::path_to_utf8(it->path().filename());
         if (it->is_directory(ec)) {
             if ((!name.empty() && name[0] == '.') || name == "node_modules" ||
                 (name == "build" && it->path().parent_path() == root))
@@ -841,7 +844,7 @@ std::vector<std::string> find_material_files(const std::string& projectDir) {
             continue;
         }
         if (it->is_regular_file(ec) && ends_with(name, ".material.json"))
-            out.push_back(stdfs::relative(it->path(), root, ec).generic_string());
+            out.push_back(fs::path_to_utf8(stdfs::relative(it->path(), root, ec)));
     }
     std::sort(out.begin(), out.end());
     return out;

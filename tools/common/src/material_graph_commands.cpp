@@ -4,6 +4,7 @@
 #include <optional>
 
 #include "assets_internal.h"
+#include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/material_graph.h"
 #include "shaders_internal.h"
@@ -38,7 +39,7 @@ LoadedMaterial load_material(const std::string& projectDir, const Json& args, bo
                              const Json* graphOverride = nullptr, bool tolerateGraphErrors = false) {
     LoadedMaterial m;
     m.path = shaders_detail::resolve_material(projectDir, tooling_detail::arg_string(args, "material", true));
-    auto text = tooling_detail::read_file(stdfs::path(projectDir) / m.path);
+    auto text = tooling_detail::read_file(stdfs::path(projectDir) / fs::path_from_utf8(m.path));
     if (!text) throw CommandError("not_found", "cannot read " + m.path, "Check that the file is not open elsewhere.");
     auto parsed = parse_json(*text, m.path);
     if (!parsed.ok()) throw CommandError("invalid_material", parsed.error().message, "Fix the JSON syntax.");
@@ -86,7 +87,7 @@ struct SnippetState {
 
 SnippetState snippet_state(const std::string& projectDir, const MaterialDef& def, const std::string& hash) {
     SnippetState s;
-    const stdfs::path file = stdfs::path(projectDir) / def.shader;
+    const stdfs::path file = stdfs::path(projectDir) / fs::path_from_utf8(def.shader);
     std::error_code ec;
     const bool there = stdfs::exists(file, ec) ||
                        ec;  // an error other than "not found" (a folder in the way, no permission) is not "missing"
@@ -399,7 +400,7 @@ void write_patched(const CommandRegistry& registry, const std::string& projectDi
     }
     Json warnings = Json::array();
     if (syncSnippet && !oldName.empty() && state != "in_sync" && !m.def.shader.empty()) {
-        if (auto raw = tooling_detail::read_file(stdfs::path(projectDir) / m.def.shader);
+        if (auto raw = tooling_detail::read_file(stdfs::path(projectDir) / fs::path_from_utf8(m.def.shader));
             raw && names_identifier(shaders_detail::blank_comments(*raw), oldName))
             warnings.push_back(Json::object(
                 {{"message", m.def.shader +
@@ -877,7 +878,7 @@ void register_material_graph_commands(CommandRegistry& registry, const std::stri
         registry.add(info, [projectDir](const Json& args) {
             const std::string path =
                 shaders_detail::resolve_material(projectDir, tooling_detail::arg_string(args, "material", true));
-            auto text = tooling_detail::read_file(stdfs::path(projectDir) / path);
+            auto text = tooling_detail::read_file(stdfs::path(projectDir) / fs::path_from_utf8(path));
             if (!text)
                 throw CommandError("not_found", "cannot read " + path, "Check that the file is not open elsewhere.");
             auto parsed = parse_json(*text, path);
