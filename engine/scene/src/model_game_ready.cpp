@@ -91,7 +91,7 @@ bool same_material(const MeshMaterial& a, const MeshMaterial& b) {
            a.color.a == b.color.a && a.texture == b.texture && a.metallic == b.metallic && a.roughness == b.roughness &&
            a.emissive.r == b.emissive.r && a.emissive.g == b.emissive.g && a.emissive.b == b.emissive.b &&
            a.doubleSided == b.doubleSided && a.blend == b.blend && a.clip == b.clip &&
-           (!a.clip || a.alphaCutoff == b.alphaCutoff) && a.layers == b.layers;
+           (!a.clip || a.alphaCutoff == b.alphaCutoff) && a.layers == b.layers && same_mesh_maps(a, b);
 }
 
 // The triangles of a mesh that are drawn, with the submesh each belongs to.

@@ -630,6 +630,45 @@ static std::optional<Error> leaf_from_json(const Json& h, const std::string& whe
     return std::nullopt;
 }
 
+std::string& mesh_map_path(MeshMaterial& m, MeshMap map) {
+    switch (map) {
+        case MeshMap::MetalRough: return m.metalRoughTexture;
+        case MeshMap::Normal: return m.normalTexture;
+        case MeshMap::Occlusion: return m.occlusionTexture;
+        case MeshMap::Emissive: return m.emissiveTexture;
+        case MeshMap::BaseColor: break;
+    }
+    return m.texture;
+}
+
+const std::string& mesh_map_path(const MeshMaterial& m, MeshMap map) {
+    return mesh_map_path(const_cast<MeshMaterial&>(m), map);
+}
+
+const char* mesh_map_key(MeshMap map) {
+    switch (map) {
+        case MeshMap::MetalRough: return "metalRoughTexture";
+        case MeshMap::Normal: return "normalTexture";
+        case MeshMap::Occlusion: return "occlusionTexture";
+        case MeshMap::Emissive: return "emissiveTexture";
+        case MeshMap::BaseColor: break;
+    }
+    return "texture";
+}
+
+bool same_mesh_maps(const MeshMaterial& a, const MeshMaterial& b) {
+    return a.metalRoughTexture == b.metalRoughTexture && a.normalTexture == b.normalTexture &&
+           a.occlusionTexture == b.occlusionTexture && a.emissiveTexture == b.emissiveTexture &&
+           a.normalScale == b.normalScale && a.occlusionStrength == b.occlusionStrength;
+}
+
+void clear_mesh_textures(MeshMaterial& m) {
+    if (!m.emissiveTexture.empty()) m.emissive = Color{0, 0, 0, 1};
+    for (MeshMap map : kMeshMaps) mesh_map_path(m, map).clear();
+    m.normalScale = 1.0f;
+    m.occlusionStrength = 1.0f;
+}
+
 Result<MeshMaterial> mesh_material_from_json(const Json& j, const std::string& where) {
     MeshMaterial m;
     if (j.is_null()) return m;
@@ -644,9 +683,24 @@ Result<MeshMaterial> mesh_material_from_json(const Json& j, const std::string& w
                 "roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff, hair, leaf }, but got " +
                 describe_json_value(j),
             "Example: { name: \"skin\", color: [0.9, 0.7, 0.5, 1], roughness: 0.8 }.");
-    static const std::vector<std::string> known = {"name",      "color",       "texture",     "metallic",
-                                                   "roughness", "emissive",    "doubleSided", "blend",
-                                                   "alphaMode", "alphaCutoff", "hair",        "leaf"};
+    static const std::vector<std::string> known = {"name",
+                                                   "color",
+                                                   "texture",
+                                                   "metallic",
+                                                   "roughness",
+                                                   "emissive",
+                                                   "doubleSided",
+                                                   "blend",
+                                                   "alphaMode",
+                                                   "alphaCutoff",
+                                                   "hair",
+                                                   "leaf",
+                                                   "metalRoughTexture",
+                                                   "normalTexture",
+                                                   "occlusionTexture",
+                                                   "emissiveTexture",
+                                                   "normalScale",
+                                                   "occlusionStrength"};
     for (auto it = j.begin(); it != j.end(); ++it)
         if (std::find(known.begin(), known.end(), it.key()) == known.end())
             return make_error(std::format("{}: unknown material field '{}'", where, it.key()),
@@ -708,6 +762,30 @@ Result<MeshMaterial> mesh_material_from_json(const Json& j, const std::string& w
             return make_error(std::format("{}: material has `alphaCutoff` but its alphaMode is not \"clip\"", where),
                               "Add `alphaMode: \"clip\"`, or remove `alphaCutoff` (only a clip material has one).");
         m.alphaCutoff = cutoff;
+    }
+    for (MeshMap map : kMeshMaps)
+        if (map != MeshMap::BaseColor)
+            if (auto e = get(mesh_map_key(map), mesh_map_path(m, map))) return *e;
+    if (!m.emissiveTexture.empty() && (!j.contains("emissive") || j["emissive"].is_null()))
+        m.emissive = Color{1, 1, 1, 1};
+    if (j.contains("normalScale") && !j["normalScale"].is_null()) {
+        if (auto e = get("normalScale", m.normalScale)) return *e;
+        if (!std::isfinite(m.normalScale))
+            return make_error(std::format("{}: material `normalScale` must be a finite number", where),
+                              "1 is the normal map as it is; 0.5 is half as strong.");
+        if (m.normalTexture.empty())
+            return make_error(std::format("{}: material has `normalScale` but no `normalTexture`", where),
+                              "Add the `normalTexture` it scales, or remove `normalScale`.");
+    }
+    if (j.contains("occlusionStrength") && !j["occlusionStrength"].is_null()) {
+        if (auto e = get("occlusionStrength", m.occlusionStrength)) return *e;
+        if (!(m.occlusionStrength >= 0.0f && m.occlusionStrength <= 1.0f))
+            return make_error(std::format("{}: material `occlusionStrength` must be from 0 to 1, got {}", where,
+                                          j["occlusionStrength"].dump()),
+                              "0 ignores the occlusion map, 1 applies it fully.");
+        if (m.occlusionTexture.empty())
+            return make_error(std::format("{}: material has `occlusionStrength` but no `occlusionTexture`", where),
+                              "Add the `occlusionTexture` it weights, or remove `occlusionStrength`.");
     }
     if (j.contains("hair") && !j["hair"].is_null()) {
         if (auto e = hair_from_json(j["hair"], where, m.layers)) return *e;
@@ -779,6 +857,12 @@ Result<MeshInput> mesh_input_from_json(const Json& args) {
             MeshSubmesh sm;
             auto mat = mesh_material_from_json(s.value("material", Json()), "mesh " + at);
             if (!mat) return mat.error();
+            for (MeshMap map : kMeshMaps)
+                if (map != MeshMap::BaseColor && !mesh_map_path(*mat, map).empty())
+                    return field_error(at.c_str(),
+                                       std::format("a procedural mesh material takes no `{}`", mesh_map_key(map)),
+                                       "Give only the base color `texture` here; a model document's material "
+                                       "(model.create) takes the other maps.");
             sm.material = std::move(*mat);
             auto count_of = [&](const char* key, std::uint64_t fallback) -> Result<std::uint64_t> {
                 auto k = s.find(key);
@@ -810,7 +894,12 @@ Json mesh_info_json(const MeshStore::Entry& e) {
         Json m = Json::object();
         m["name"] = s.material.name;
         m["color"] = to_json(s.material.color);
-        if (!s.material.texture.empty()) m["texture"] = s.material.texture;
+        for (MeshMap map : kMeshMaps)
+            if (const std::string& path = mesh_map_path(s.material, map); !path.empty()) m[mesh_map_key(map)] = path;
+        if (!s.material.normalTexture.empty() && s.material.normalScale != 1.0f)
+            m["normalScale"] = s.material.normalScale;
+        if (!s.material.occlusionTexture.empty() && s.material.occlusionStrength != 1.0f)
+            m["occlusionStrength"] = s.material.occlusionStrength;
         if (s.material.metallic) m["metallic"] = *s.material.metallic;
         if (s.material.roughness) m["roughness"] = *s.material.roughness;
         if (s.material.emissive.r + s.material.emissive.g + s.material.emissive.b > 0)
@@ -872,7 +961,8 @@ std::string relative_uri(const std::string& fromDir, const std::string& target) 
 bool same_material(const MeshMaterial& a, const MeshMaterial& b) {
     return a.name == b.name && a.color == b.color && a.texture == b.texture && a.metallic == b.metallic &&
            a.roughness == b.roughness && a.emissive == b.emissive && a.doubleSided == b.doubleSided &&
-           a.blend == b.blend && a.clip == b.clip && a.alphaCutoff == b.alphaCutoff && a.layers == b.layers;
+           a.blend == b.blend && a.clip == b.clip && a.alphaCutoff == b.alphaCutoff && a.layers == b.layers &&
+           same_mesh_maps(a, b);
 }
 
 }  // namespace
@@ -999,22 +1089,29 @@ Result<std::vector<std::uint8_t>> mesh_to_glb(const MeshData& d, const std::stri
             if (same_material(*seen[i], sm.material)) mat = seenIndex[i];
         if (mat < 0) {
             const MeshMaterial& m = sm.material;
+            // A factor that is not set leaves the metal-rough map as it is (glTF multiplies the two).
+            const bool hasMetalRough = !m.metalRoughTexture.empty();
             Json pbr = {{"baseColorFactor", Json::array({m.color.r, m.color.g, m.color.b, m.color.a})},
-                        {"metallicFactor", m.metallic.value_or(0.0f)},
-                        {"roughnessFactor", m.roughness.value_or(0.6f)}};
-            if (!m.texture.empty()) {
-                if (m.texture.rfind("runtime:", 0) == 0)
+                        {"metallicFactor", m.metallic.value_or(hasMetalRough ? 1.0f : 0.0f)},
+                        {"roughnessFactor", m.roughness.value_or(hasMetalRough ? 1.0f : 0.6f)}};
+            // The index of each map's glTF texture, -1 = none; a picture used by several maps or materials is written once.
+            std::array<int, kMeshMaps.size()> maps{};
+            maps.fill(-1);
+            for (std::size_t k = 0; k < kMeshMaps.size(); ++k) {
+                const std::string& texture = mesh_map_path(m, kMeshMaps[k]);
+                if (texture.empty()) continue;
+                if (texture.rfind("runtime:", 0) == 0)
                     return make_error(std::format("submesh material '{}' uses the run-time texture '{}', which lives "
                                                   "in memory and has no file",
-                                                  m.name, m.texture),
+                                                  m.name, texture),
                                       "A saved model can only refer to image files: use a project-relative image path "
                                       "(a PNG in assets/) as the material's texture, or save the mesh without "
                                       "texturing that submesh and texture it again at run time.");
-                const std::string path = fs::normalize(m.texture);
+                const std::string path = fs::normalize(texture);
                 if (path.empty())
                     return make_error(
                         std::format("submesh material '{}' has the texture path '{}', which is outside the project",
-                                    m.name, m.texture),
+                                    m.name, texture),
                         "Use a project-relative image path such as \"assets/textures/wood.png\".");
                 auto it = std::find(imagePaths.begin(), imagePaths.end(), path);
                 if (it == imagePaths.end()) {
@@ -1023,10 +1120,23 @@ Result<std::vector<std::uint8_t>> mesh_to_glb(const MeshData& d, const std::stri
                     textures.push_back({{"source", int(images.size() - 1)}});
                     it = imagePaths.end() - 1;
                 }
-                pbr["baseColorTexture"] = {{"index", int(it - imagePaths.begin())}};
+                maps[k] = int(it - imagePaths.begin());
             }
+            const auto map_of = [&](MeshMap map) { return maps[std::size_t(map)]; };
+            if (map_of(MeshMap::BaseColor) >= 0) pbr["baseColorTexture"] = {{"index", map_of(MeshMap::BaseColor)}};
+            if (map_of(MeshMap::MetalRough) >= 0)
+                pbr["metallicRoughnessTexture"] = {{"index", map_of(MeshMap::MetalRough)}};
             Json jm = {{"pbrMetallicRoughness", pbr}};
             if (!m.name.empty()) jm["name"] = m.name;
+            if (map_of(MeshMap::Normal) >= 0) {
+                jm["normalTexture"] = {{"index", map_of(MeshMap::Normal)}};
+                if (m.normalScale != 1.0f) jm["normalTexture"]["scale"] = m.normalScale;
+            }
+            if (map_of(MeshMap::Occlusion) >= 0) {
+                jm["occlusionTexture"] = {{"index", map_of(MeshMap::Occlusion)}};
+                if (m.occlusionStrength != 1.0f) jm["occlusionTexture"]["strength"] = m.occlusionStrength;
+            }
+            if (map_of(MeshMap::Emissive) >= 0) jm["emissiveTexture"] = {{"index", map_of(MeshMap::Emissive)}};
             if (m.emissive.r != 0 || m.emissive.g != 0 || m.emissive.b != 0)
                 jm["emissiveFactor"] = Json::array({m.emissive.r, m.emissive.g, m.emissive.b});
             if (m.blend) jm["alphaMode"] = "BLEND";

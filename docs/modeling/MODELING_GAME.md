@@ -228,7 +228,8 @@ factoria call model.import_clean '{"source":"assets/models/robot.glb","height":1
 It writes `<name>_clean.mesh.glb` (the cleaned mesh), `<name>_clean.model.json` (a `mesh` node reading it, a `materials`
 section from the source and, when it unwraps, a `uv` section) and bakes `<name>_clean.glb` like any model, so the document
 can be edited afterwards (`model.edit`, `model.uv`, `model.game_ready`). Embedded textures are written next to the document
-as `<name>_clean.texN.<ext>`. `out` chooses the document; an existing one needs `overwrite`.
+as `<name>_clean.texN.<ext>` (base colour), with `_mr`, `_normal`, `_occlusion` or `_emissive` before the extension for the
+other maps (a picture that several maps use is written once). `out` chooses the document; an existing one needs `overwrite`.
 
 The steps, in this order, all deterministic:
 
@@ -254,8 +255,8 @@ degenerate counts), `weld`, `pieces` (found, removed, the list), `trianglesReori
 (factor and reason), `origin.offset`, `remesh` and `decimate` when they ran, and `warnings` that say what to change, and `budget`
 (the triangles and draw calls against every platform). The answer also carries `summary`, the `bake` result and `nextSteps`.
 
-**Limits.** Remeshing loses texture coordinates: base colour textures are sampled into vertex colours and the surface is
-unwrapped again; thin sheets (a leaf, a flag) become thin solids; the grid is bounded by the SDF sample limit, so a very
+**Limits.** Remeshing loses texture coordinates: base colour textures are sampled into vertex colours, the other maps are
+left out and the surface is unwrapped again; thin sheets (a leaf, a flag) become thin solids; the grid is bounded by the SDF sample limit, so a very
 fine `remeshCells` is an error. The decimator will not open non-manifold edges, so a thin shell or an open mesh may stay above
 the budget; the report says so and `remesh` helps. Skins and animations of the source are not read. `gameReady` (LODs, collider)
 is not written for you: add it with `model.game_ready` when the model is final.

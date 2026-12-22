@@ -34,6 +34,8 @@ enum class ModelUvMethod {
     Cylinder,  // around an axis, seam on the -e1 side; faces that look along the axis (caps) are projected flat
     Sphere,    // longitude / latitude around an axis
     Planar,    // everything projected along one axis
+    // Cuts where the seams are seen least. Not built yet: model_uv_apply refuses it, and it is in no list of names or schema.
+    Hidden,
 };
 const char* model_uv_method_name(ModelUvMethod method);
 const std::vector<std::string>& model_uv_method_names();
@@ -59,6 +61,9 @@ struct ModelUvSettings {
     std::optional<bool>
         rotate;  // atlas: let the packer turn charts; default off when a part is projected (so the texture stays upright)
     std::vector<std::pair<std::string, ModelUvPartSettings>> parts;  // by part name ("" is the nodes that name no part)
+    // Edge queries (model_select.h): where to cut, and which edges to leave whole. Not built yet: model_uv_apply refuses a
+    // list that is not empty, and the parser of the `uv` section has no such fields.
+    std::vector<Json> cuts, keep;
 
     ModelUvMethod method_of(const std::string& part) const;
     char axis_of(const std::string& part) const;
@@ -80,6 +85,12 @@ struct ModelUvPartReport {
     double stretchMax = 0;
 };
 
+// How much of the seams can be seen from outside the model.
+struct ModelUvSeamInSight {
+    double length = 0;  // metres of seam in sight
+    double share = 0;   // of the whole seam length, 0..1
+};
+
 struct ModelUvReport {
     std::string layout;            // "atlas" or "tile"
     int textureSize = 0;           // the square texture the uvs were made for (0 when measured without one)
@@ -88,8 +99,9 @@ struct ModelUvReport {
     std::size_t triangles = 0, charts = 0;
     std::size_t seamEdges = 0;  // inner edges whose two triangles do not share their uvs (the surface is cut there)
     double seamLength = 0;      // metres
-    double surfaceArea = 0;     // m^2
-    double texelsPerMeter = 0;  // area-weighted mean; minimum and maximum over the triangles
+    std::optional<ModelUvSeamInSight> seamInSight;  // unset: not measured (nothing measures it yet)
+    double surfaceArea = 0;                         // m^2
+    double texelsPerMeter = 0;                      // area-weighted mean; minimum and maximum over the triangles
     double texelsPerMeterMin = 0, texelsPerMeterMax = 0;
     // Anisotropy of the map from the surface to the texture: the ratio of its largest to its smallest scale, 1 = a perfect
     // (conformal) map, 2 = a texture is drawn twice as long one way as the other. Mean weighted by area, and the worst triangle.

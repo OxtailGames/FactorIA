@@ -217,6 +217,9 @@ void register_pixel_helper_commands(CommandRegistry& registry,
                                     const std::string& projectDir);                         // image_pixel_helpers.cpp
 void register_provider_commands(CommandRegistry& registry, const std::string& projectDir);  // image_provider.cpp
 void register_tile_commands(CommandRegistry& registry, const std::string& projectDir);      // image_tile_commands.cpp
+void register_synth_commands(
+    CommandRegistry& registry,
+    const std::string& projectDir);  // image.make_seamless, synthesize (image_synth_commands.cpp)
 void register_normal_command(CommandRegistry& registry,
                              const std::string& projectDir);  // image_normal_command.cpp (image.normal.generate)
 void register_resize_command(CommandRegistry& registry,

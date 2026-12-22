@@ -3,7 +3,8 @@
 // start from. GPU-free; the file and its buffers are read through fa::fs, so a project path works.
 //
 // What is read: POSITION, NORMAL, TEXCOORD_0, COLOR_0 and the indices of triangle primitives (other primitive types are skipped with a warning),
-// and per material its name, base colour, base colour texture, metallic, roughness, emissive, double-sided and alpha blend. Tangents are made
+// and per material its name, base colour, metallic, roughness, emissive, double-sided, alpha mode and its textures (base colour,
+// metallic-roughness, normal and its scale, occlusion and its strength, emissive; all but the base colour one only on the first uv set). Tangents are made
 // again; skins, morph targets (their deltas are returned in GltfMesh::targets, and the mesh itself is the base shape), animations and texture transforms are ignored (the mesh is in its bind pose). The part of a submesh is the
 // primitive's `extras.part` (what mesh.save and model.bake write), else "".
 #pragma once
@@ -18,12 +19,15 @@
 
 namespace fa {
 
-// An image that is inside the file (a .glb buffer view or a data: URI) used as the base colour texture of material `material` (an index into the
-// submeshes' materials by order of first use: GltfMesh::materials). The caller writes it to a project file and sets MeshMaterial::texture.
+// An image that is inside the file (a .glb buffer view or a data: URI) used by material `material` (an index into the submeshes'
+// materials by order of first use: GltfMesh::materials). The caller writes it to a project file and names it with
+// set_gltf_image_path. A material has one entry per picture, with every map that uses it.
 struct GltfEmbeddedImage {
     std::size_t material = 0;
     std::string extension;  // "png" or "jpg"
     std::vector<std::uint8_t> bytes;
+    std::vector<MeshMap> maps;  // in the order of MeshMap; never empty
+    bool is(MeshMap map) const;
 };
 
 struct GltfMesh {
@@ -40,6 +44,9 @@ struct GltfMesh {
         targets;  // the same targets with their deltas, one per vertex of `data` (the first mesh's target set; a primitive that
     // has another number of targets, or no targets, contributes zero deltas); empty when the file has none
 };
+
+// Sets `path` as every map of `image` in its material, in `mesh.materials` and in the submeshes that use it.
+void set_gltf_image_path(GltfMesh& mesh, const GltfEmbeddedImage& image, const std::string& path);
 
 // `path` is project-relative (or absolute) and ends in .glb or .gltf. Errors name the file and say what is wrong. A file over `limits` (the
 // project's importLimits, fa/core/import_limits.h) is refused with the teaching message of check_import_limit.

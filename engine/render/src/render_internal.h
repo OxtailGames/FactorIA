@@ -28,6 +28,7 @@
 #include "fa/scene/lightmap_manifest.h"
 #include "fa/scene/camera_geometry.h"
 #include "fa/scene/material_layers.h"
+#include "fa/scene/mesh_store.h"
 #include "fa/scene/rich_text.h"
 #include "fa/scene/sprite_cut.h"
 #include "fa/scene/voxel_doc.h"
@@ -1793,8 +1794,8 @@ private:
             ibStage{};  // write-transient staging buffers of an updatable pair (id 0 = immutable buffers)
         std::size_t vbCap = 0, ibCap = 0;  // bytes the buffers hold
         std::uint64_t stagedFrame = 0;     // Gpu::frame() + 1 of the last write into the staging buffers, 0 = never
-        std::vector<std::string>
-            partTextures;  // base color texture of each part ("" = none), resolved again on every use
+        // the pictures of each part by MeshMap ("" = none), resolved again on every use
+        std::vector<std::array<std::string, kMeshMaps.size()>> partTextures;
     };
     MeshAsset* procedural_mesh(const std::string& id);
     void upload_procedural(ProceduralMesh& pm, const MeshData& d);

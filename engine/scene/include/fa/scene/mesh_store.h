@@ -9,6 +9,7 @@
 // image (v grows downwards), tangents are xyz + a handedness w of +1 or -1.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -41,7 +42,29 @@ struct MeshMaterial {
         false;  // alphaMode "clip" (glTF MASK): pixels with alpha below `alphaCutoff` are not drawn; drawn with the opaque meshes
     float alphaCutoff = 0.5f;  // 0..1: the alpha a clip material keeps (glTF alphaCutoff); meaningful when `clip`
     MaterialLayers layers;     // clear coat, sheen, anisotropy, specular, ior factors (KHR_materials_*; M73.6)
+    // The other maps of a glTF material, project-relative image paths ("" = none). New members go after these: initialisation is positional.
+    std::string
+        metalRoughTexture;  // G = roughness, B = metalness, times the factors (a factor that is not set counts as 1)
+    std::string normalTexture;       // tangent-space normal map
+    std::string occlusionTexture;    // R = occlusion; may be the same picture as metalRoughTexture
+    std::string emissiveTexture;     // times `emissive` (a black factor shows nothing)
+    float normalScale = 1.0f;        // glTF normalTexture.scale
+    float occlusionStrength = 1.0f;  // glTF occlusionTexture.strength, 0..1
 };
+
+// The picture slots of a MeshMaterial, in the order they are read and written.
+enum class MeshMap : std::uint8_t { BaseColor, MetalRough, Normal, Occlusion, Emissive };
+inline constexpr std::array<MeshMap, 5> kMeshMaps = {MeshMap::BaseColor, MeshMap::MetalRough, MeshMap::Normal,
+                                                     MeshMap::Occlusion, MeshMap::Emissive};
+std::string& mesh_map_path(MeshMaterial& material, MeshMap map);
+const std::string& mesh_map_path(const MeshMaterial& material, MeshMap map);
+// The material field that names the map: "texture", "metalRoughTexture", "normalTexture"...
+const char* mesh_map_key(MeshMap map);
+// Whether two materials have the same maps besides the base color one, with the same scale and strength.
+bool same_mesh_maps(const MeshMaterial& a, const MeshMaterial& b);
+// Removes every picture of a material, for a mesh whose uvs are gone. An emissive map takes the emissive factor with it (the factor
+// alone would make the whole surface glow).
+void clear_mesh_textures(MeshMaterial& material);
 
 // A run of the index list drawn with one material.
 struct MeshSubmesh {
@@ -225,17 +248,20 @@ bool ray_hits_mesh(const MeshGeometry& g, Vec3 origin, Vec3 dir, float& t);
 // `tangents`, `colors` each a flat list of numbers or a list of [x, y, z] (or {x, y, z}) entries; `indices` a flat list or
 // a list of [a, b, c] triangles; `submeshes` a list of { material, start?, count? } (material: a name or an object
 // { name, color, texture, metallic, roughness, emissive, doubleSided, blend, alphaMode, alphaCutoff }; start defaults to where the previous submesh
-// ends, count to the rest of the index list). Errors name the field and the entry.
+// ends, count to the rest of the index list). Errors name the field and the entry. The other maps of MeshMaterial are not an argument of
+// these commands: a material that names one is an error.
 Result<MeshInput> mesh_input_from_json(const Json& args);
-// A material from its JSON form (a name, or the object above); `where` names it in errors.
+// A material from its JSON form (a name, or the object above); `where` names it in errors. It also reads `metalRoughTexture`,
+// `normalTexture`, `occlusionTexture`, `emissiveTexture`, `normalScale` and `occlusionStrength` (model documents); an emissiveTexture
+// with no `emissive` gets a white factor.
 Result<MeshMaterial> mesh_material_from_json(const Json& j, const std::string& where);
 // { id, version, vertices, triangles, hasColors, bounds: {min, max}, submeshes: [{ material: {...}, start, count }] }
 Json mesh_info_json(const MeshStore::Entry& e);
 
 // The .glb bytes of a mesh: one node and one mesh, one primitive per submesh (POSITION, NORMAL, TEXCOORD_0, TANGENT, and
 // COLOR_0 when the mesh has colors) with its material. `glbPath` (project-relative) is where the file will be written:
-// base color textures are referenced by a uri relative to its folder. A material texture that is not a project file (a
-// "runtime:N" id) is an error.
+// textures are referenced by a uri relative to its folder, each picture once (so one picture used for occlusion and metal-rough
+// is one image). A material texture that is not a project file (a "runtime:N" id) is an error.
 // `morphs`, when given and not empty, is written as glTF morph targets (validate_morphs first): per primitive the same targets
 // with POSITION (and NORMAL, TANGENT where a target has them; accessor min/max for POSITION), sparse accessors for a target that
 // moves fewer than a third of the vertices, `mesh.weights` (the default weights) and `mesh.extras.targetNames`. Null: the bytes

@@ -1,5 +1,6 @@
 // Texturing, the measuring half: the mesh as triangles, the uv atlas rasterised into texels, a BVH, and the baked maps (ambient occlusion,
 // thickness, curvature). CPU only, serial, deterministic.
+#include <format>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -43,6 +44,7 @@ Geo make_geo(const MeshData& mesh) {
         for (std::size_t k = sm.start; k + 3 <= end; k += 3) {
             g.tri.push_back({mesh.indices[k], mesh.indices[k + 1], mesh.indices[k + 2]});
             g.sub.push_back(std::uint32_t(s));
+            g.src.push_back(std::uint32_t(k / 3));
         }
     }
     g.faceN.resize(g.tri.size());
@@ -399,3 +401,57 @@ float value_noise(Vec3 p, int seed) {
 }
 
 }  // namespace fa::mt
+
+namespace fa {
+
+Result<ModelTexelMap> model_texel_map(const MeshData& mesh, int size, int bleed) {
+    if (!mesh.hasUvs) return make_error("the model has no uvs", "Add a `uv` section with layout \"atlas\" (model.uv).");
+    if (size < kModelTextureMinSize || size > kModelTextureMaxSize)
+        return make_error(
+            std::format("the map size {} is outside {} to {}", size, kModelTextureMinSize, kModelTextureMaxSize),
+            "Use a power of two such as 1024.");
+    if (bleed < 0 || bleed > kModelTextureMaxBleed)
+        return make_error(std::format("the bleed {} is outside 0 to {}", bleed, kModelTextureMaxBleed),
+                          "4 texels is enough for mipmapped drawing at usual sizes.");
+    const mt::Geo g = mt::make_geo(mesh);
+    mt::Texels tx = mt::rasterize(g, size, bleed);
+    if (tx.covered == 0)
+        return make_error("no triangle covers a texel of the atlas: the uvs are empty or outside 0..1",
+                          "Check the `uv` section (model.uv check:true measures it).");
+    ModelTexelMap out;
+    out.size = size;
+    out.covered = tx.covered;
+    out.overlapped = tx.overlapped;
+    out.positions.resize(mesh.indices.size() / 3);
+    out.normals.resize(mesh.indices.size() / 3);
+    for (std::size_t t = 0; t < g.tri.size(); ++t)
+        for (int k = 0; k < 3; ++k) {
+            out.positions[g.src[t]][std::size_t(k)] = g.corner(t, k);
+            out.normals[g.src[t]][std::size_t(k)] = g.nrm[g.tri[t][std::size_t(k)]];
+        }
+    for (std::int32_t& t : tx.tri)
+        if (t >= 0) t = std::int32_t(g.src[std::size_t(t)]);
+    out.triangle = std::move(tx.tri);
+    out.b1 = std::move(tx.b1);
+    out.b2 = std::move(tx.b2);
+    out.bled = std::move(tx.bled);
+    return out;
+}
+
+Vec3 ModelTexelMap::point(std::size_t i) const {
+    const auto& p = positions[std::size_t(triangle[i])];
+    return p[0] + (p[1] - p[0]) * b1[i] + (p[2] - p[0]) * b2[i];
+}
+
+Vec3 ModelTexelMap::normal(std::size_t i) const {
+    const auto& v = normals[std::size_t(triangle[i])];
+    const Vec3 n = v[0] * (1 - b1[i] - b2[i]) + v[1] * b1[i] + v[2] * b2[i];
+    const float l = length(n);
+    if (l > 1e-6f) return n / l;
+    const auto& p = positions[std::size_t(triangle[i])];
+    const Vec3 face = cross(p[1] - p[0], p[2] - p[0]);
+    const float area = length(face);
+    return area > 1e-12f ? face / area : Vec3{};
+}
+
+}  // namespace fa

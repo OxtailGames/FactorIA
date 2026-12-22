@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <string>
 
@@ -668,4 +669,166 @@ TEST_CASE("mesh data: a second uv set (lightmap uvs) is checked, kept by an upda
     auto r = build_mesh_data(bad);
     REQUIRE_FALSE(r.ok());
     CHECK(has(error_text(r.error()), "uvs1"));
+}
+
+TEST_CASE("mesh glb: a material without the other maps writes the same file as before they existed") {
+    MeshInput in = quad();
+    MeshMaterial wood;
+    wood.name = "wood";
+    wood.texture = "assets/textures/wood plank.png";
+    wood.color = Color{0.5f, 0.25f, 0.125f, 1};
+    wood.metallic = 0.5f;
+    wood.emissive = Color{0.25f, 0.0f, 0.0f, 1};
+    wood.doubleSided = true;
+    MeshMaterial plain;
+    plain.name = "plain";
+    in.submeshes = {{wood, 0, 3}, {plain, 3, 3}};
+    auto data = build_mesh_data(in);
+    REQUIRE(data.ok());
+    auto glb = mesh_to_glb(*data, "assets/models/same.glb");
+    REQUIRE(glb.ok());
+    std::uint32_t length = 0;
+    std::memcpy(&length, glb->data() + 12, sizeof length);
+    std::string json(glb->begin() + 20, glb->begin() + 20 + std::ptrdiff_t(length));
+    while (!json.empty() && json.back() == ' ') json.pop_back();
+    // the JSON chunk the writer made before MeshMaterial had more maps than the base color one
+    CHECK(json ==
+          R"({"asset":{"version":"2.0","generator":"FactorIA mesh.save"},"scene":0,"scenes":[{"nodes":[0]}],"node)"
+          R"(s":[{"mesh":0,"name":"mesh"}],"meshes":[{"name":"mesh","primitives":[{"attributes":{"POSITION":0,"NO)"
+          R"(RMAL":1,"TEXCOORD_0":2,"TANGENT":3},"indices":4,"material":0,"mode":4},{"attributes":{"POSITION":0,")"
+          R"(NORMAL":1,"TEXCOORD_0":2,"TANGENT":3},"indices":5,"material":1,"mode":4}]}],"materials":[{"pbrMetall)"
+          R"(icRoughness":{"baseColorFactor":[0.5,0.25,0.125,1.0],"metallicFactor":0.5,"roughnessFactor":0.600000)"
+          R"(0238418579,"baseColorTexture":{"index":0}},"name":"wood","emissiveFactor":[0.25,0.0,0.0],"doubleSide)"
+          R"(d":true},{"pbrMetallicRoughness":{"baseColorFactor":[1.0,1.0,1.0,1.0],"metallicFactor":0.0,"roughnes)"
+          R"(sFactor":0.6000000238418579},"name":"plain"}],"buffers":[{"byteLength":216}],"bufferViews":[{"buffer)"
+          R"(":0,"byteOffset":0,"byteLength":48,"target":34962},{"buffer":0,"byteOffset":48,"byteLength":48,"targ)"
+          R"(et":34962},{"buffer":0,"byteOffset":96,"byteLength":32,"target":34962},{"buffer":0,"byteOffset":128,)"
+          R"("byteLength":64,"target":34962},{"buffer":0,"byteOffset":192,"byteLength":24,"target":34963}],"acces)"
+          R"(sors":[{"bufferView":0,"byteOffset":0,"componentType":5126,"count":4,"type":"VEC3","min":[0.0,0.0,0.)"
+          R"(0],"max":[1.0,1.0,0.0]},{"bufferView":1,"byteOffset":0,"componentType":5126,"count":4,"type":"VEC3"})"
+          R"(,{"bufferView":2,"byteOffset":0,"componentType":5126,"count":4,"type":"VEC2"},{"bufferView":3,"byteO)"
+          R"(ffset":0,"componentType":5126,"count":4,"type":"VEC4"},{"bufferView":4,"byteOffset":0,"componentType)"
+          R"(":5125,"count":3,"type":"SCALAR"},{"bufferView":4,"byteOffset":12,"componentType":5125,"count":3,"ty)"
+          R"(pe":"SCALAR"}],"images":[{"uri":"../textures/wood%20plank.png"}],"textures":[{"source":0}]})");
+}
+
+namespace {
+
+std::string glb_json(const std::vector<std::uint8_t>& glb) {
+    std::uint32_t length = 0;
+    std::memcpy(&length, glb.data() + 12, sizeof length);
+    return std::string(glb.begin() + 20, glb.begin() + 20 + std::ptrdiff_t(length));
+}
+
+// The same .glb with another JSON chunk.
+std::vector<std::uint8_t> with_json(const std::vector<std::uint8_t>& glb, std::string json) {
+    std::uint32_t old = 0;
+    std::memcpy(&old, glb.data() + 12, sizeof old);
+    while (json.size() % 4) json += ' ';
+    std::vector<std::uint8_t> out(glb.begin(), glb.begin() + 20);
+    out.insert(out.end(), json.begin(), json.end());
+    out.insert(out.end(), glb.begin() + 20 + std::ptrdiff_t(old), glb.end());
+    const std::uint32_t length = std::uint32_t(json.size()), total = std::uint32_t(out.size());
+    std::memcpy(out.data() + 8, &total, sizeof total);
+    std::memcpy(out.data() + 12, &length, sizeof length);
+    return out;
+}
+
+MeshMaterial mapped_material() {
+    MeshMaterial m;
+    m.name = "metal";
+    m.texture = "assets/textures/color.png";
+    m.metalRoughTexture = "assets/textures/orm.png";
+    m.normalTexture = "assets/textures/normal.png";
+    m.normalScale = 0.5f;
+    m.occlusionTexture = "assets/textures/orm.png";
+    m.occlusionStrength = 0.75f;
+    m.emissiveTexture = "assets/textures/glow.png";
+    m.emissive = Color{1, 0.5f, 0.25f, 1};
+    return m;
+}
+
+}  // namespace
+
+TEST_CASE("mesh glb: the other maps of a material come back, a picture shared by two of them written once") {
+    MeshInput in = quad();
+    in.submeshes = {{mapped_material(), 0, 6}};
+    auto data = build_mesh_data(in);
+    REQUIRE(data.ok());
+    auto glb = mesh_to_glb(*data, "assets/models/maps.glb");
+    REQUIRE(glb.ok());
+    const Json json = Json::parse(glb_json(*glb));
+    CHECK(json.at("images").size() == 4);  // color, orm (occlusion and metal-rough), normal, glow
+    CHECK(json.at("textures").size() == 4);
+    const Json& m = json.at("materials").at(0);
+    CHECK(m.at("occlusionTexture").at("index") ==
+          m.at("pbrMetallicRoughness").at("metallicRoughnessTexture").at("index"));
+    CHECK(m.at("pbrMetallicRoughness").at("metallicFactor") == 1.0);
+    CHECK(m.at("pbrMetallicRoughness").at("roughnessFactor") == 1.0);
+
+    auto back = read_gltf_mesh_bytes(*glb, "assets/models/maps.glb");
+    REQUIRE(back.ok());
+    CHECK(back->warnings.empty());
+    REQUIRE(back->data.submeshes.size() == 1);
+    const MeshMaterial& got = back->data.submeshes[0].material;
+    for (MeshMap map : kMeshMaps) CHECK(mesh_map_path(got, map) == mesh_map_path(mapped_material(), map));
+    CHECK(got.normalScale == 0.5f);
+    CHECK(got.occlusionStrength == 0.75f);
+    CHECK(got.emissive == mapped_material().emissive);
+    CHECK(same_mesh_maps(got, mapped_material()));
+    MeshMaterial other = got;
+    other.occlusionStrength = 1.0f;
+    CHECK_FALSE(same_mesh_maps(got, other));
+    clear_mesh_textures(other);
+    for (MeshMap map : kMeshMaps) CHECK(mesh_map_path(other, map).empty());
+    CHECK(other.emissive == Color{0, 0, 0, 1});  // it came with the emissive map
+}
+
+TEST_CASE("mesh glb: pictures inside the file are returned once each, with every map that uses them") {
+    MeshInput in = quad();
+    in.submeshes = {{mapped_material(), 0, 6}};
+    auto data = build_mesh_data(in);
+    REQUIRE(data.ok());
+    auto glb = mesh_to_glb(*data, "assets/models/maps.glb");
+    REQUIRE(glb.ok());
+    std::string json = glb_json(*glb);
+    const std::string uri = "../textures/orm.png";
+    REQUIRE(has(json, uri.c_str()));
+    json.replace(json.find(uri), uri.size(), "data:image/png;base64,AAECAw==");
+    auto back = read_gltf_mesh_bytes(with_json(*glb, json), "assets/models/maps.glb");
+    REQUIRE(back.ok());
+    REQUIRE(back->embedded.size() == 1);
+    const GltfEmbeddedImage& image = back->embedded[0];
+    CHECK(image.maps == std::vector<MeshMap>{MeshMap::MetalRough, MeshMap::Occlusion});
+    CHECK_FALSE(image.is(MeshMap::BaseColor));
+    CHECK(image.extension == "png");
+    CHECK(image.bytes == std::vector<std::uint8_t>{0, 1, 2, 3});
+    set_gltf_image_path(*back, image, "assets/models/maps.tex1_mr.png");
+    for (const MeshMaterial* m : {&back->materials[0], &back->data.submeshes[0].material}) {
+        CHECK(m->metalRoughTexture == "assets/models/maps.tex1_mr.png");
+        CHECK(m->occlusionTexture == "assets/models/maps.tex1_mr.png");
+        CHECK(m->texture == "assets/textures/color.png");
+    }
+}
+
+TEST_CASE("mesh materials: the other maps are read from a document material and refused in a procedural mesh") {
+    auto ok = mesh_material_from_json(
+        Json::parse(R"({"emissiveTexture":"a.png","normalTexture":"n.png","normalScale":2})"), "material 'm'");
+    REQUIRE(ok.ok());
+    CHECK(ok->emissive == Color{1, 1, 1, 1});  // no `emissive`: the map shows as it is
+    CHECK(ok->normalScale == 2.0f);
+    auto black = mesh_material_from_json(Json::parse(R"({"emissiveTexture":"a.png","emissive":[0,0,0]})"), "m");
+    REQUIRE(black.ok());
+    CHECK(black->emissive == Color{0, 0, 0, 1});
+    for (const char* bad : {R"({"normalScale":1})", R"({"occlusionStrength":0.5})",
+                            R"({"occlusionTexture":"o.png","occlusionStrength":1.5})"}) {
+        CAPTURE(bad);
+        CHECK_FALSE(mesh_material_from_json(Json::parse(bad), "material 'm'").ok());
+    }
+
+    Json args = Json::parse(R"({"positions":[0,0,0,1,0,0,0,1,0],"indices":[0,1,2],
+                                "submeshes":[{"material":{"normalTexture":"n.png"}}]})");
+    auto refused = mesh_input_from_json(args);
+    REQUIRE_FALSE(refused.ok());
+    CHECK(has(refused.error().message, "normalTexture"));
 }

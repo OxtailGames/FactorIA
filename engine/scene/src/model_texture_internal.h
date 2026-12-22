@@ -31,6 +31,7 @@ struct Geo {
     std::vector<Vec4> col;  // empty when the mesh has no colours
     std::vector<std::array<std::uint32_t, 3>> tri;
     std::vector<std::uint32_t> sub;  // submesh of each triangle
+    std::vector<std::uint32_t> src;  // triangle of the mesh (first index / 3) each one is
     std::vector<Vec3> faceN;         // unit; zero for a triangle with no area
     std::vector<float> area;
     Vec3 bmin{}, bmax{};
