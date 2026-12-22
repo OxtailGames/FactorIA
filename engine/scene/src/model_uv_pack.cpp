@@ -45,17 +45,20 @@ Result<bool> unwrap_parts(Work& w, const std::vector<std::vector<std::uint32_t>>
     struct Local {
         std::uint32_t part = 0;
         std::vector<Vec3> pos, nrm;
-        std::vector<std::uint32_t> idx;
+        std::vector<std::uint32_t> idx, tris;
     };
     std::vector<Local> locals;
+    std::vector<std::uint32_t> placedTris;
     AtlasGuard guard;
     std::vector<std::int32_t> toLocal(mesh.vertex_count(), -1);
     for (std::size_t p = 0; p < partTris.size(); ++p) {
         if (partTris[p].empty()) continue;
         Local L;
         L.part = std::uint32_t(p);
+        L.tris = flatten_smooth(w, partTris[p], placedTris);
+        if (L.tris.empty()) continue;
         std::vector<std::uint32_t> used;
-        for (std::uint32_t t : partTris[p])
+        for (std::uint32_t t : L.tris)
             for (int k = 0; k < 3; ++k) {
                 const std::uint32_t v = w.corner_vertex(t, k);
                 if (toLocal[v] < 0) {
@@ -89,13 +92,12 @@ Result<bool> unwrap_parts(Work& w, const std::vector<std::vector<std::uint32_t>>
                 "Check the part's geometry with model.info; use a projection (box, cylinder, sphere, planar) for it in "
                 "`uv`.");
     }
-    if (locals.empty()) return true;
     xatlas::ChartOptions chart;
     if (seams == "few")
         chart.maxCost = 4.0f;
     else if (seams == "many")
         chart.maxCost = 1.0f;
-    xatlas::ComputeCharts(guard.atlas, chart);
+    if (!locals.empty()) xatlas::ComputeCharts(guard.atlas, chart);
     xatlas::PackOptions pack;
     pack.texelsPerUnit = texelsPerMeter;
     pack.resolution = 0;
@@ -103,7 +105,7 @@ Result<bool> unwrap_parts(Work& w, const std::vector<std::vector<std::uint32_t>>
     pack.bilinear = false;
     pack.rotateCharts = false;
     pack.rotateChartsToAxis = true;
-    xatlas::PackCharts(guard.atlas, pack);
+    if (!locals.empty()) xatlas::PackCharts(guard.atlas, pack);
     if (guard.atlas->meshCount != locals.size())
         return make_error("the unwrap returned " + std::to_string(guard.atlas->meshCount) + " meshes for " +
                               std::to_string(locals.size()) + " parts",
@@ -111,11 +113,10 @@ Result<bool> unwrap_parts(Work& w, const std::vector<std::vector<std::uint32_t>>
 
     const float inv = 1.0f / texelsPerMeter;
     std::map<std::int32_t, std::int32_t> chartIds;  // xatlas chart index -> chart id of the Work
-    std::vector<std::uint32_t> placedTris;
     for (std::size_t m = 0; m < locals.size(); ++m) {
         const Local& L = locals[m];
         const xatlas::Mesh& out = guard.atlas->meshes[m];
-        const std::vector<std::uint32_t>& tris = partTris[L.part];
+        const std::vector<std::uint32_t>& tris = L.tris;
         if (out.indexCount != L.idx.size())
             return make_error("the unwrap of part \"" + w.names[L.part] + "\" returned " +
                                   std::to_string(out.indexCount / 3) + " triangles for " + std::to_string(tris.size()),

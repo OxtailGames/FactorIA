@@ -6488,6 +6488,11 @@ NATIVE(testScreenshot) {
             why += " " + resolved.error().message;
         }
         if (!ok) return JS_NewString(ctx, (refused->first + " " + why + " " + refused->second).c_str());
+    } else if (auto w = fs::resolve_for_write(path, fs::WriteRoot::Project, true,
+                                              fs::ManagedFolders::AllowExceptAiConfig);
+               !w && w.error().message.find("(code: managed_path_denied)") !=
+                         std::string::npos) {  // no code writes what decides what an AI tool may run
+        return JS_NewString(ctx, ("game.screenshot(): " + w.error().message + ". " + w.error().hint).c_str());
     }
     const double cpu0 = ScriptSystem::Impl::thread_cpu_seconds();
     const bool shot =

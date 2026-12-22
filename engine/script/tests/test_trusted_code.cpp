@@ -860,8 +860,15 @@ test("a way out of the scratch folder", () => {
         "import { test, expect, game } from 'factoria:test';\n"
         "test('outside', () => { let m = ''; try { game.screenshot('assets/shot.png'); } catch (e) { m = e.message; } "
         "expect(m.includes('no renderer')).toBe(true); });\n");
+    h.file("tests/tools.test.js",
+           "import { test, expect, game } from 'factoria:test';\n"
+           "const said = (p) => { try { game.screenshot(p); } catch (e) { return e.message; } return ''; };\n"
+           "test('the configuration of an AI tool is never a picture', () => { "
+           "expect(said('.mcp.json').includes('AI tool')).toBe(true); "
+           "expect(said('.claude/settings.json').includes('AI tool')).toBe(true); });\n");
     REQUIRE(h.start());
     CHECK(h.scripts.run_tests({"tests/shot.test.js"}).passed == 1);
+    CHECK(h.scripts.run_tests({"tests/tools.test.js"}).passed == 1);
 }
 
 TEST_CASE("project trust: a command that a test's code calls runs with script_code_running, a direct call without") {

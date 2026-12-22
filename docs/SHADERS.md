@@ -289,6 +289,46 @@ returns (`albedo`, `emission`) is taken as linear light, so a number you type in
 in the snippet when the scene may be linear (`pow(c, vec3(2.2))` is close enough). A texture you sample yourself gives what the GPU
 holds: linear light when it was first loaded in a linear scene, the file's own numbers otherwise. In a gamma scene nothing changes.
 
+## Physical values
+
+`material.presets {kind?, query?}` lists real surfaces (metals, wood, stone, brick, concrete, soil, sand, snow, ice,
+water, glass, plastics, rubber, fabrics, skin, paper, paint, asphalt, foliage...) with their base color (the middle of a
+range, in sRGB and in linear light), roughness range, metalness and, for non-metals, ior; and lights (candle, fire,
+bulbs, tubes, street lamp, the sun at several heights, sky, shade, moon, screens) with a color temperature, the color a
+black body of that temperature has, and an intensity. The numbers are typical ones, to start from.
+
+A `Light` has no unit: its `intensity` is relative. The presets use `noon_sun` = 1, the default `Light.intensity`, and
+the range between them is compressed (a candle is 0.25, the full moon 0.08), so that a scene reads without changing its
+exposure. They are not lux or lumen.
+
+`material.check` takes one of `{material}` (`.material.json`, `.model.json`, `.glb`, `.gltf`), `{entity}` (of the open
+scene) or `{scene}` and warns, per value, what no real surface has, with the value, the plausible range, why and the
+nearest preset. The three brightness warnings give the `luminanceLinear` they measured and a `range` of
+`minLuminanceLinear` and `maxLuminanceLinear`. A `{scene}` check gives one warning per distinct finding, with the number of
+`entities` and the first `entityIds`.
+
+| Code | When |
+|---|---|
+| `too_dark`, `too_bright` | a non-metal's base color under 1.5% or over 92% of linear luminance (exactly white, the untouched default, is left alone) |
+| `metal_too_dark` | a metal reflecting under 15% |
+| `partial_metalness` | `metallic` between 0.05 and 0.95 over a whole surface, with no metal map |
+| `value_out_of_range` | `metallic` or `roughness` outside 0..1 |
+| `ior_out_of_range`, `ior_on_metal` | an `ior` under 1.3 or over 2.5; any `ior` but the default 1.5 on a metal |
+| `coloured_reflectance` | a tinted `specularColor` on a non-metal |
+
+They are warnings only, and nothing acts on them. A stylised game keeps the values it chose and passes the codes it does
+not want to see: `{"scene": "scenes/main.scene.json", "ignore": ["too_bright", "too_dark"]}`. Brightness is not judged
+where a texture multiplies the color, on unlit, custom-lit or see-through surfaces (a blend material, a
+`MeshRenderer.color` alpha under 1 where there is no material, `transmission`), and an emissive one is never `too_dark`.
+For a model file the file's own materials are checked, not the `MeshRenderer.color` that tints them; a color that
+`MeshRenderer.materialColors` puts in place of one is judged instead of the file's. A glTF color factor is linear light,
+as the format defines it, and is judged as such. In a `.material.json` the params named `color`, `baseColor`, `albedo`,
+`metallic`, `roughness` and `ior` are read; what an entity's material has no param for is checked on its `MeshRenderer`,
+although `surface()` may override it. Lights are not checked.
+
+In the editor, **Physical value...** under a `MeshRenderer` or a `Light` in the Inspector writes a preset's values
+([EDITOR.md](EDITOR.md)).
+
 ## The retro 3D look
 
 A mesh material is drawn with the retro look of its `MeshRenderer` and scene (vertex snapping, affine texture mapping, nearest filtering, colour depth

@@ -115,6 +115,24 @@ TEST_CASE("fs: the AI tools' configuration files are refused in any letter case 
     }
 }
 
+TEST_CASE("fs: a protected name with invisible characters in it is refused") {
+    // a Mac disk of the older format leaves these characters out when it compares names
+    AiProject p;
+    for (const char* bad : {".mcp.js\xE2\x80\x8Con", "\xEF\xBB\xBF.claude/settings.json",
+                            ".vs\xE2\x80\x8D"
+                            "code/tasks.json",
+                            ".cur\xE2\x81\xAAsor/mcp.json"}) {
+        CAPTURE(std::string(bad));
+        CHECK_FALSE(fs::check_writable(bad).ok());
+        CHECK_FALSE(fs::resolve_for_write(bad, fs::WriteRoot::Project, false).ok());
+    }
+    for (const char* bad : {".gi\xE2\x80\x8Ct/config", ".facto\xE2\x80\x8Dria/project.json"}) {
+        CAPTURE(std::string(bad));
+        CHECK_FALSE(fs::resolve_for_write(bad, fs::WriteRoot::Project, false).ok());
+    }
+    CHECK(fs::check_writable("notes\xE2\x80\x8C.md").ok());
+}
+
 TEST_CASE("fs: the refusal of an AI configuration file says why, and that the user edits it") {
     AiProject p;
     for (const char* bad : {".mcp.json", ".claude/settings.json"}) {

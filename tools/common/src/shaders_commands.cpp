@@ -3,6 +3,7 @@
 #include <cctype>
 #include <filesystem>
 
+#include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/tooling/material_graph.h"
 #include "fa/tooling/shaders.h"
@@ -107,14 +108,15 @@ std::string resolve_material(const std::string& projectDir, const std::string& a
         throw CommandError(
             "invalid_argument", "material '" + arg + "' " + shape,
             "Pass a path relative to the project root with forward slashes, e.g. \"materials/water.material.json\".");
-    const stdfs::path p = stdfs::path(arg).lexically_normal();
+    const stdfs::path p = fs::path_from_utf8(arg).lexically_normal();
     // Whole path components: a file called "..x" is inside the project, "../x" is not.
     if (p.is_absolute() || p.has_root_name() || p.has_root_directory() || (!p.empty() && *p.begin() == ".."))
         throw CommandError("invalid_argument", "material '" + arg + "' is not inside the project",
                            "Pass a path relative to the project root, e.g. \"materials/water.material.json\".");
     std::error_code ec;
-    for (const std::string& candidate : {p.generic_string(), p.generic_string() + ".material.json"})
-        if (stdfs::is_regular_file(stdfs::path(projectDir) / candidate, ec)) return candidate;
+    const std::string rel = fs::path_to_utf8(p);
+    for (const std::string& candidate : {rel, rel + ".material.json"})
+        if (stdfs::is_regular_file(stdfs::path(projectDir) / fs::path_from_utf8(candidate), ec)) return candidate;
     const std::vector<std::string> all = find_material_files(projectDir);
     throw CommandError("not_found", "no material '" + arg + "' in the project",
                        all.empty()
@@ -284,7 +286,7 @@ void register_shader_commands(CommandRegistry& registry, const std::string& proj
                 textures.push_back(Json::object(
                     {{"name", t.name}, {"default", t.defaultPath}, {"sampler", t.sampler}, {"doc", t.doc}}));
             std::string snippet;
-            if (auto raw = tooling_detail::read_file(stdfs::path(dir) / m.shader))
+            if (auto raw = tooling_detail::read_file(stdfs::path(dir) / fs::path_from_utf8(m.shader)))
                 snippet = shaders_detail::normalize_snippet(*raw);
             const GeneratedShader g = generate_material_shader(m, snippet);
             const std::string dialect = host_shader_dialect(context);
@@ -398,7 +400,7 @@ void validate_materials(const std::string& projectDir, const SetupContext& conte
         const MaterialParse parsed = read_material(projectDir, path);
         const MaterialDef& material = parsed.material;
         if (parsed.ok() && material.kind == "sprite" && material.buffers.empty() && !material.shader.empty()) {
-            if (auto text = tooling_detail::read_file(stdfs::path(projectDir) / material.shader)) {
+            if (auto text = tooling_detail::read_file(stdfs::path(projectDir) / fs::path_from_utf8(material.shader))) {
                 // The snippet without its comments (a note that names the value is no use of it) and without string
                 // literals (`#include "a//b.glsl"` holds no comment). A material snippet has no #include of its own:
                 // the compiler does not resolve one, so only this file is read.

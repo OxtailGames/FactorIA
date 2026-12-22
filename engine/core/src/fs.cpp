@@ -875,13 +875,24 @@ bool is_same_or_below(std::string_view path, std::string_view folder) {
 
 namespace {
 std::u32string name_key(const std::string& utf8);  // defined with resolve_for_write, below
+
+// name_key for the names no command may write: without the invisible characters a Mac disk of the older format (HFS+) leaves out
+// when it compares names, so ".mcp.js" + U+200C + "on" opens .mcp.json there.
+std::u32string guarded_key(const std::string& utf8) {
+    std::u32string key = name_key(utf8);
+    std::erase_if(key, [](char32_t c) {
+        return (c >= 0x200C && c <= 0x200F) || (c >= 0x202A && c <= 0x202E) || (c >= 0x206A && c <= 0x206F) ||
+               c == 0xFEFF;
+    });
+    return key;
 }
+}  // namespace
 
 bool is_scratch_path(std::string_view relativePath) { return is_same_or_below(relativePath, kScratchDir); }
 
 bool is_ai_config_path(std::string_view relativePath) {
     // The full case fold, not to_lower: a disk that ignores case also opens ".mcp.json" for a long s (U+017F).
-    const std::u32string first = name_key(std::string(relativePath.substr(0, relativePath.find('/'))));
+    const std::u32string first = guarded_key(std::string(relativePath.substr(0, relativePath.find('/'))));
     for (const std::u32string_view name : {U".claude", U".codex", U".cursor", U".gemini", U".vscode", U".mcp.json"})
         if (first == name) return true;
     return false;
@@ -1109,7 +1120,7 @@ std::optional<Error> managed_denial(const stdfs::path& projectCanon, const stdfs
     // Judged with case folded on every platform: a Linux folder can sit on a volume that ignores case (WSL's /mnt/c, ext4
     // casefold, SMB), where ".GIT" is the version-control folder too.
     std::string folded;
-    for (char32_t c : name_key(rel)) utf8_append(folded, c);
+    for (char32_t c : guarded_key(rel)) utf8_append(folded, c);
     if (managed == ManagedFolders::AllowExceptAiConfig && !is_ai_config_path(folded)) return std::nullopt;
     if (auto w = check_writable(folded); !w.ok())
         return write_error("managed_path_denied",

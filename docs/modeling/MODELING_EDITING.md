@@ -190,19 +190,39 @@ pointer and writes nothing.
 
 | Field | Meaning |
 |---|---|
-| `layout` | `"atlas"` (default): every piece is packed into one 0..1 square, a texture painted for this model. `"tile"`: world-scale UVs that continue across the whole model and repeat (a seamless texture); nothing is cut or packed, the default method is `box`, and `unwrap` is an error. |
-| `method` | `"unwrap"` (atlas default), `"box"` (tile default), `"cylinder"`, `"sphere"` or `"planar"`. See below. |
+| `layout` | `"atlas"` (default): every piece is packed into one 0..1 square, a texture painted for this model. `"tile"`: world-scale UVs that continue across the whole model and repeat (a seamless texture); nothing is cut or packed, the default method is `box`, and `unwrap` and `hidden` are errors. |
+| `method` | `"unwrap"` (atlas default), `"hidden"` (seams where they are seen least), `"box"` (tile default), `"cylinder"`, `"sphere"` or `"planar"`. See below. |
 | `axis` | `"x"`, `"y"` (default) or `"z"`: the axis of a cylinder or sphere, the direction a `planar` projection looks along. |
 | `texelsPerUnit` | Texels per metre of surface. Left out: the project's `assets.json` `style.texelsPerUnit`, else 128. 1 to 16384. |
 | `textureSize` | Side of the square texture in texels, 16 to 4096. 0 (default): the smallest power of two the pieces fit in. A fixed size they do not fit at the density lowers the density for the whole model, and the report says so. For `tile` it is the size of the texture that repeats (0: 1024); one repeat is `textureSize / texelsPerUnit` metres. |
 | `padding` | Empty texels kept around each piece of an atlas, 0 to 32 (default 2), so filtering and mipmaps do not bleed one piece into the next. |
 | `seams` | `unwrap` only: `"few"` cuts the surface into fewer, bigger pieces (fewer seams, more risk of stretch), `"many"` into more, smaller ones; `"balanced"` (default) is in between. It does not promise less stretch: read `stretch` in the report. |
-| `rotate` | Atlas: the packer may turn pieces by 90 degrees to fill the texture. Default: true when every part is unwrapped, false when a part is projected, so a texture drawn on a projected part stays upright. |
+| `rotate` | Atlas: the packer may turn pieces by 90 degrees to fill the texture. Default: true when every part is unwrapped, false when a part is projected, so a texture drawn on a projected part stays upright. A turned piece also reads mirrored in the picture: bakes and layers are not affected, but lettering drawn there by hand in an image editor reads backwards. Set `false` to keep every piece readable. Not used when a part is `hidden`: nothing is turned by the packer then (if it is set to true, a warning names those parts). |
 | `parts` | `{part name: {method, axis, texelsPerUnit}}`: override those three for one part. The part `""` is the nodes that name no part. A name that is not a part of the model is a warning with "did you mean". |
+| `cuts` | `hidden` only: a list of edge queries (see "Selections") that must be cut, e.g. `[{"by": "sharp", "angle": 60}]`. At most 64. |
+| `keep` | `hidden` only: a list of edge queries to leave whole. The method avoids them, but where a piece has to be split to lie flat the split may still take some, and a warning says how many. An edge chosen by both `cuts` and `keep` is an error. |
 
 **Methods.** `unwrap` is xatlas (vendored, MIT): it cuts the surface into charts that flatten with little stretch and packs
-them. A part is unwrapped on its own, so a seam never crosses from one part to another. The projections give a texture that reads
-upright and not mirrored when the surface is seen from outside:
+them. A part is unwrapped on its own, so a seam never crosses from one part to another.
+
+`hidden` is the engine's own, for a model whose seams matter. It prefers to cut along the edges that are seen least (the
+visibility of "Seam in sight" below) and along folds and inner corners, and it prefers cuts on faces that look down. It
+flattens each piece itself and cuts again where a piece stretches too much. A piece that unfolds (the faces of a box, the
+side of a cylinder) comes out without stretch. Triangles that make a quad are not cut across their diagonal unless `cuts`
+asks for it, and a piece that is a regular grid of quads is laid out straight. It leaves no mirrored triangle and no piece
+lying over itself or another. A cut that does not separate anything in a piece that already lies flat leaves both sides
+together, so it is not a seam.
+
+A flat piece longer than the side of the texture the model is expected to take is cut in two when it is a thin strip or
+leaves much of its box empty (never across an edge of `keep`), so one long piece does not double the texture: a box of one
+metre at 128 texels per metre comes out as two pieces in a 512 texture, not as its 4 m net in a 1024 one.
+
+`hidden` takes meshes of up to 250,000 triangles; a bigger one, or a part that takes too many tries to flatten, is unwrapped
+with `unwrap` instead and a warning says so. The command that runs it waits for it: in a release build on a laptop about half
+a second for 5,000 triangles, up to 2 s for 50,000 and 3 s for 200,000 on clean surfaces; rough, folded ones take longer, and a debug build several times that. It does not
+change `unwrap`, which is still the default, or the lightmap UVs.
+
+The projections give a texture that reads upright and not mirrored when the surface is seen from outside:
 
 - `box`: each face goes on the axis plane it looks at most. One piece per run of connected faces on the same plane. Faces that look up or down put -Z at the top of the image.
 - `cylinder`: around `axis`, `u` is the distance along the circle at the part's mean radius (the radius of the sides, not of the caps), `v` the height. The seam is on the -e1 side (-Z for `y`, -Y for `x`, -X for `z`). Faces that look along the axis (the caps) are projected flat.
@@ -357,6 +377,36 @@ The pixels you painted are stored at the atlas positions of the moment you paint
 **Staleness.** The recipe of the model records the image document (its hash and the layers it reads), the decal images and the textures of the materials, and the style palette for `vertexColors.palette: "style"`. A change to any of them, or an image document whose picture is not current, makes the model stale for `model.info`, `project.validate` and `assets.regenerate`; the bake then renews the texture and the `.glb`.
 
 **Cost and limits.** The occlusion and thickness maps trace `samples` rays per texel of the atlas, so the time grows with `size` squared times `samples`. Use `model.bake_maps` with a small `size` to try values, and bake at the final size once (a model is baked again whenever anything it depends on changes). The atlas holds the whole model in one picture: a model with several textures per part, or a texture per instance, is not possible. Texels that two triangles share (the `overlap` of the report, from projected parts such as `planar`) show what is painted on both. Rays see the model as built: nothing else of the scene occludes it.
+
+## Painting
+
+`model.paint.stroke` paints on the surface of a model: you give points in model space (metres, the space of the document and of `model.info`'s bounds; a `gameReady` origin moves only the `.glb`) and a radius, and every texel whose own point on the surface is that close to the path through them is painted. A stroke therefore crosses the seams of the unwrap without a gap, whatever way the atlas is cut.
+
+```jsonc
+{"path": "assets/models/crate.model.json",
+ "points": [[-0.3, 0.2, 0.5], [0.3, 0.2, 0.5]], "radius": 0.05, "hardness": 0.8,
+ "paint": {"base": "#c03020", "roughness": 0.3, "metal": 1, "height": 0.8, "emission": "#000000"}}
+```
+
+| Field | Meaning |
+|---|---|
+| `paint` | What goes on each channel: `base` and `emission` take a colour, `roughness`, `metal` and `height` a number from 0 to 1 (`height` 0.5 is flat). Name only the channels you want touched. |
+| `erase` | Channels to erase on the layer instead: `["base", "height"]`. |
+| `points`, `radius` | The path (up to 4096 points) and the brush radius in metres (default 0.05). One point is a dab. |
+| `hardness`, `opacity` | The part of the radius at full strength (0 to 1, default 0.5; the edge is always smoothed over a texel) and the strength of the stroke. Each stroke paints over what is there, so two at 0.5 add up. |
+| `maxAngle`, `normals` | Faces turned more than `maxAngle` degrees (default 100) from the surface under the path are left alone, so a stroke does not go through a thin wall. `normals`, one per point, replaces the surface read under the path. |
+| `mirror` | `"x"`, `"y"`, `"z"` or a list: the reflections through the model's origin are painted too. |
+| `stencil` | `{image, position, normal, size, rotation, depth, maxAngle}`: a picture of the project projected like a decal (`normal` defaults to `front`, `depth` to the smaller side of `size`, `maxAngle` to 75). With `points` it shows where the brush passes; with none, all of it is stamped. The colours in `paint` tint it (on the grey channels its brightness is used); with no `paint`, the picture itself goes on `base`. Its transparent pixels paint nothing. |
+| `parts`, `faces` | Limit the paint to parts, or to a face query (see "Selections and edits"). |
+| `layer` | The layer painted on (default `paint`). |
+
+**Where it is stored.** A model that has no `texturing` section gets one (and `uv` `{"method": "unwrap"}`), as `model.texture` does, and the document is rewritten. The base colour is painted on a layer of the texture's image document (the picture `paint.png`, or `layer_<name>.png`). Every other channel has its own image document, `<name>.roughness.image.json`, `.metal`, `.height` and `.emission`, made the first time you paint on it, with the same size and the same layer names; its pictures are `<name>.<channel>_<layer>.png` and it composes to `<name>.<channel>.png`. They are ordinary image documents: the `image.*` commands work on them, and `model.bake` then brings the `.glb` up to date. A transparent pixel means "the material's own value". A channel's document says `"paintChannel": "<channel>"`: a file of that name that does not is yours, and no model uses, changes or resizes it (painting that channel fails until you move it; `model.paint.info` marks it `foreign`). Only `.png` pictures are painted on: a layer whose `source` is something else is refused.
+
+**What the bake makes of it.** Roughness and metal are packed into `<name>.baked_metalrough.png` (where nothing is painted it keeps each material's `roughness` and `metallic`), the height becomes the normal map `<name>.baked_normal.png` (from black to white is 2% of the model's diagonal) and the emission, over each material's `emissive`, `<name>.baked_emissive.png`. The `.glb` and every LOD draw them. A channel with nothing painted on it adds no map, and a model that was never painted on those channels has the same `.glb` bytes as `model.texture` alone makes. One painted and then erased draws the same, but its document stays among the inputs of the recipe the `.glb` carries, so the bytes differ by that. The stroke bakes by itself; a stroke that only changes the base colour of a model that already has its layer rewrites the pictures and leaves the `.glb` as it is, since it references them.
+
+**Layers.** `model.paint.layer {path, op, layer}` with `op` `add` (`index?`, `opacity?`, `blend?`), `remove` (the layer's pictures stay on disk and are listed in `kept`), `order` (`index`, 0 is the bottom of your layers), `opacity`, `blend` (both for every channel, or with `channel` for one the model has something on) or `fill` (`paint` or `erase` over the whole model, or `parts` / `faces`). A layer is one name in every channel, at most 32 of them. `model.paint.info` lists them, the channels, their documents and whether anything is painted.
+
+**What to know.** The answer of a command lists every file it wrote (`files`), and a command that fails puts back what it had changed. Strokes are not stored: what you painted is the pixels. Painted pixels keep their place in the atlas, so settle `uv` and `texturing.size` before painting; a later change of either leaves them out of line with the model, and the bake warns for each channel. No pixel is lost by it: the atlas is the top-left corner of each picture, so a picture larger than the atlas keeps the rest when you paint on it (the command says so) and shows it again with the larger size. A stroke that reaches too much of the model too many times is refused (2,000,000,000 texel visits): use a smaller radius, send it in pieces or use `fill`. A command evaluates the model, and with `uv.method` `unwrap` that unwraps it: on a model with many triangles this is most of the time a first stroke takes. The process (the editor, the MCP server) keeps the last meshes it evaluated (up to 256 MB of them, each source of a model's `morphs` one of them), so the next stroke does not do it again while the document, its knob values, the project's settings and every file the evaluation reads are the same. `factoria call` starts a process per command; a model that reads a `.gltf` or a `.glb` with external buffers is evaluated every time.
 
 ## Hair cards
 
