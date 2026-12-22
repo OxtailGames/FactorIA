@@ -977,8 +977,7 @@ static void register_core_and_2d(TypeRegistry& r) {
                "flashColor); the alpha "
                "of the picture is kept. Separate from the `flash` of the game-feel helpers, and the two stack.")
         .range(0, 1)
-        .field("flashColor", &SpriteFx::flashColor,
-               "Colour of the hit flash (its alpha is ignored; values above 1 give a bright HDR flash).")
+        .field("flashColor", &SpriteFx::flashColor, "Colour of the hit flash (its alpha is ignored).")
         .field("shineProgress", &SpriteFx::shineProgress,
                "Shine: where the bright band is on its sweep across the picture, 0 (just before the first edge) to 1 "
                "(just past "
@@ -3469,8 +3468,8 @@ static void register_lighting3d(TypeRegistry& r) {
                     "What the capture shows where no mesh is drawn: sky (default, the scene's sky) or color "
                     "(clearColor).")
         .field("clearColor", &ReflectionProbe::clearColor,
-               "The colour of the empty space with clear color (alpha is ignored; values above 1 are allowed, an "
-               "HDR colour). Default black.")
+               "The colour of the empty space with clear color (alpha is ignored). "
+               "Default black.")
         .field("showTags", &ReflectionProbe::showTags,
                "Culling mask, the allow list: an array of tag names, default [] = capture everything. When it is not "
                "empty the capture draws only the entities that have one of these tags or a parent that does (as "

@@ -3,9 +3,9 @@
 // - Budget: every Markdown file of docs/ is at most 60 KB (61440 bytes), so an AI reads a page with one docs.read and a
 //   doc grows by a new page, not by a longer one. Only the generated references are outside it (docs/COMPONENTS.md,
 //   docs/reference/) and the translations (docs/i18n/).
-// - Links: every relative Markdown link of docs/**/*.md, README*.md, CLAUDE.md and the agents' files (.claude/agents,
-//   .claude/skills) names a file that exists and, with a #anchor, a heading that exists (GitHub's slug rules). A split of
-//   a doc cannot break a link silently.
+// - Links: every relative Markdown link of docs/**/*.md, README*.md, CLAUDE.md, CHANGELOG.md, the older versions
+//   (changelog/) and the agents' files (.claude/agents, .claude/skills) names a file that exists and, with a #anchor, a
+//   heading that exists (GitHub's slug rules). A split of a doc cannot break a link silently.
 // - Embedded docs: docs/design/ (and the generated references) are not in the binary, so a page that is embedded and
 //   links one says so in the same paragraph ("repository only, not in the binary").
 #include <doctest.h>
@@ -39,8 +39,8 @@ TEST_CASE("docs: every doc stays within the size budget (60 KB), references and 
 TEST_CASE("docs: every relative Markdown link names a file and a heading that exist") {
     const stdfs::path repo = FA_REPO_ROOT;
     std::vector<stdfs::path> files = markdown_files_under(repo / "docs");
-    for (const char* top : {"README.md", "README.es.md", "CLAUDE.md"}) files.push_back(repo / top);
-    for (const char* dir : {".claude/agents", ".claude/skills"}) {
+    for (const char* top : {"README.md", "README.es.md", "CLAUDE.md", "CHANGELOG.md"}) files.push_back(repo / top);
+    for (const char* dir : {"changelog", ".claude/agents", ".claude/skills"}) {
         std::error_code ec;
         if (!stdfs::is_directory(repo / dir, ec)) continue;
         for (const stdfs::path& p : markdown_files_under(repo / dir)) files.push_back(p);
