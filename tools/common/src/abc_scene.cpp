@@ -81,6 +81,7 @@ struct Reader {
         }
         if (p->extent != 3) return archive.error("the points of '" + object.name + "' are not 3D");
         Mesh out;
+        out.source = object.group.value;
         out.node = node;
         out.positions = *p;
         out.faceIndices = *indices;

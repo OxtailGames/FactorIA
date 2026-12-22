@@ -781,6 +781,27 @@ TEST_CASE("alembic: an instance is a copy of its source under the instance's own
     }
 }
 
+TEST_CASE("alembic: the instances of a mesh that never deforms share one mesh of the model") {
+    std::vector<Obj> objects{triangle("tri")};
+    for (int i = 1; i <= 4; ++i)
+        objects.push_back(
+            xform("at" + std::to_string(i), {kTranslate}, {{i * 10.0, 0, 0}}, {instance("copy", "/tri")}));
+    objects.push_back(triangle("other"));  // its own data: a mesh of its own
+    auto out = convert(archive(objects), "assets/t.glb");
+    REQUIRE_MESSAGE(out.ok(), out.error().message);
+    const auto& bytes = out->files.front().bytes;
+    cgltf_options options{};
+    cgltf_data* data = nullptr;
+    REQUIRE(cgltf_parse(&options, bytes.data(), bytes.size(), &data) == cgltf_result_success);
+    CHECK(data->meshes_count == 2);
+    std::size_t placed = 0;
+    for (std::size_t i = 0; i < data->nodes_count; ++i) placed += data->nodes[i].mesh == &data->meshes[0] ? 1 : 0;
+    CHECK(placed == 5);
+    cgltf_free(data);
+    CHECK(out->details["vertices"] == 18);  // what is drawn: six triangles
+    CHECK(out->details["triangles"] == 6);
+}
+
 TEST_CASE("alembic: an instance with no source is left out, a cycle and a runaway expansion are errors") {
     const auto missing = convert(archive({triangle("tri"), instance("ghost", "/nowhere/tri")}));
     REQUIRE_MESSAGE(missing.ok(), missing.error().message);
@@ -908,4 +929,10 @@ TEST_CASE("alembic: an import sweeps the old leftovers of its own destination, a
     }
     CHECK(p.exists("assets/models/anim.fageo.fa-tmp9_9"));
     CHECK(p.exists("assets/models/anim.fageo"));
+
+    // A destination written in capitals: its temporary file has the extension in lower case all the same.
+    write_all(models / "Loud.fageo.fa-tmp5_0", "left");
+    std::filesystem::last_write_time(models / "Loud.fageo.fa-tmp5_0", old);
+    p.ok("assets.import", {{"source", source.string()}, {"path", "assets/models/Loud.FAGEO"}, {"license", "CC0"}});
+    CHECK_FALSE(p.exists("assets/models/Loud.fageo.fa-tmp5_0"));
 }

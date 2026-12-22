@@ -1032,6 +1032,8 @@ struct Converter {
         std::uint64_t vertices = 0, triangles = 0;
         Vec3 low, high;
         bool any = false;
+        // abc::Mesh::source -> the mesh of the .glb: instances share one (-1: it has no faces).
+        std::map<std::uint64_t, int> written;
         for (std::size_t m = 0; m < meshes.size(); ++m) {
             MeshPlan& plan = meshes[m];
             if (!plan.everVisible) {
@@ -1039,38 +1041,43 @@ struct Converter {
                 continue;
             }
             progress(static_cast<int>(m), static_cast<int>(meshes.size()));
-            auto layout = plan.source.layout({timeline.times.front()});
-            if (!layout.ok()) return layout.error();
-            if (layout->indices.empty()) continue;
-            auto frame = plan.source.frame(*layout, basis, timeline.times.front(), false);
-            if (!frame.ok()) return frame.error();
-            GltfSceneMesh mesh;
-            mesh.name = scene.nodes[plan.node].name;
-            mesh.data.positions = std::move(frame->positions);
-            mesh.data.normals = std::move(frame->normals);
-            mesh.data.uvs = std::move(frame->uvs);
-            mesh.data.colors = std::move(frame->colors);
-            mesh.data.indices = std::move(frame->indices);
-            for (const GeoCacheSubmesh& s : frame->submeshes) {
-                MeshSubmesh sub;
-                sub.start = s.start;
-                sub.count = s.count;
-                mesh.data.submeshes.push_back(std::move(sub));
-                mesh.materials.push_back(material(plan.source.materials[s.material]));
+            const auto [known, first] = written.try_emplace(plan.source.mesh.source, -1);
+            if (first) {
+                auto layout = plan.source.layout({timeline.times.front()});
+                if (!layout.ok()) return layout.error();
+                if (layout->indices.empty()) continue;
+                auto frame = plan.source.frame(*layout, basis, timeline.times.front(), false);
+                if (!frame.ok()) return frame.error();
+                GltfSceneMesh mesh;
+                mesh.name = scene.nodes[plan.node].name;
+                mesh.data.positions = std::move(frame->positions);
+                mesh.data.normals = std::move(frame->normals);
+                mesh.data.uvs = std::move(frame->uvs);
+                mesh.data.colors = std::move(frame->colors);
+                mesh.data.indices = std::move(frame->indices);
+                for (const GeoCacheSubmesh& s : frame->submeshes) {
+                    MeshSubmesh sub;
+                    sub.start = s.start;
+                    sub.count = s.count;
+                    mesh.data.submeshes.push_back(std::move(sub));
+                    mesh.materials.push_back(material(plan.source.materials[s.material]));
+                }
+                known->second = static_cast<int>(glb.meshes.size());
+                glb.meshes.push_back(std::move(mesh));
             }
-            vertices += mesh.data.positions.size() / 3;
-            triangles += mesh.data.indices.size() / 3;
+            if (known->second < 0) continue;
+            const MeshData& data = glb.meshes[static_cast<std::size_t>(known->second)].data;
+            vertices += data.positions.size() / 3;
+            triangles += data.indices.size() / 3;
             Mat4 world;
             for (std::size_t i = 0; i < 16; ++i) world.m[i] = static_cast<float>(worlds[m].front()[i]);
-            for (std::size_t i = 0; i + 2 < mesh.data.positions.size(); i += 3) {
-                const Vec3 p = world.transform_point(
-                    {mesh.data.positions[i], mesh.data.positions[i + 1], mesh.data.positions[i + 2]});
+            for (std::size_t i = 0; i + 2 < data.positions.size(); i += 3) {
+                const Vec3 p = world.transform_point({data.positions[i], data.positions[i + 1], data.positions[i + 2]});
                 low = any ? min(low, p) : p;
                 high = any ? max(high, p) : p;
                 any = true;
             }
-            glb.nodes[plan.node].mesh = static_cast<int>(glb.meshes.size());
-            glb.meshes.push_back(std::move(mesh));
+            glb.nodes[plan.node].mesh = known->second;
         }
         if (glb.meshes.empty())
             return make_error("'" + archive.file() + "' has no visible mesh with faces",
@@ -1385,7 +1392,8 @@ Result<ImportOutput> convert(std::unique_ptr<abc::Source> source, const ImportRe
 void sweep_leftovers(const ImportRequest& request) {
     if (request.destFile.empty()) return;
     std::vector<std::string> targets{fs::path_to_utf8(request.destFile.filename())};
-    if (!request.explicitDest)
+    // The temporary file of a cache ends in ".fageo" in lower case, however the path was written.
+    if (!request.explicitDest || to_lower(fs::path_to_utf8(request.destFile.extension())) == ".fageo")
         for (const char* extension : {".glb", ".fageo"}) {
             stdfs::path other = request.destFile.filename();
             targets.push_back(fs::path_to_utf8(other.replace_extension(extension)));

@@ -59,8 +59,9 @@ an error that says to export it again as Ogawa; so is a file that was cut short 
 - **Subdivision surfaces** are read as their control cage, with a warning.
 - **Visibility**, animated or not. A mesh hidden in every frame is left out, with a warning.
 - **Instances**: an instance is imported as a copy of its source object and of everything under it, at the instance's own
-  place in the hierarchy. Each copy counts against the limits below like any other object. An instance whose source is not
-  in the file is left out, with a warning that names it; instances that contain themselves are an error.
+  place in the hierarchy. Each copy counts against the limits below like any other object. In a `.glb` the copies share
+  one mesh; a `.fageo` stores each of them. An instance whose source is not in the file is left out, with a warning that
+  names it; instances that contain themselves are an error.
 
 Not imported, each with a warning: curves, points, NURBS surfaces, cameras, lights, materials (slots keep their names; set
 the materials in the engine) and every other mesh attribute.

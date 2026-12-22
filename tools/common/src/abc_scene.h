@@ -27,6 +27,7 @@ struct FaceSet {
 
 struct Mesh {
     int node = -1;
+    std::uint64_t source = 0;  // of the object that holds the data: instances of one mesh have the same number
     Property positions, faceIndices, faceCounts;
     std::optional<Property> velocities;
     std::optional<GeomParam> normals, uvs, colors;
