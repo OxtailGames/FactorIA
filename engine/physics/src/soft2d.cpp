@@ -1168,8 +1168,16 @@ void Soft2D::step(World& world, b2WorldId physicsWorld, const Soft2DShapeLookup&
         if (!(depth > 0.0f)) return;
         // The correction moves a body outside the rigid step, so only where Box2D's contacts say nothing holds it.
         const float invMass = 1.0f / b2Body_GetMass(o.body);
-        const Vec2 way = hold.jointed ? Vec2{} : give_way(hold.supports, -n);
+        const Vec2 way = give_way(hold.supports, -n);
         const float wl = std::max(dot2(way, -n), 0.0f) * invMass;
+        if (hold.jointed && wl > 0.0f) {
+            // Free, but its joints forbid moving it by hand: the points give all the way. That adds no speed to them;
+            // the impulses below trade it, so the body loses what the points gain.
+            if (!(points > 0.0f)) return;
+            f.move(a, n * (depth / points * wa * u));
+            f.move(b, n * (depth / points * wc * t));
+            return;
+        }
         if (!(points + wl > 0.0f)) return;  // held on both sides
         const float lambda = depth / (points + wl);
         if (!(wl > 0.0f)) {

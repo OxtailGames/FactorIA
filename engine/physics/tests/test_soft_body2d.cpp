@@ -566,6 +566,80 @@ TEST_CASE("soft2d: a dynamic body and a soft one trade momentum and no energy ap
     }
 }
 
+TEST_CASE("soft2d: a body with a joint trades momentum with a soft one like any other") {
+    struct Case {
+        const char* name;
+        Vec2 box;
+        float density;      // of the box
+        Vec2 tail;          // the body joined behind it
+        float tailDensity;  // next to nothing, or a second body as heavy as the first
+        JointType2D type;
+    };
+    const Case cases[] = {{"rope to a trifle", {30, 30}, 4.0f, {4, 4}, 0.01f, JointType2D::Distance},
+                          {"rope to its equal", {30, 30}, 4.0f, {30, 30}, 4.0f, JointType2D::Distance},
+                          {"hinge to its equal", {30, 30}, 4.0f, {30, 30}, 4.0f, JointType2D::Revolute},
+                          {"heavy", {30, 30}, 40.0f, {4, 4}, 0.01f, JointType2D::Weld},
+                          {"light", {30, 30}, 0.5f, {30, 30}, 0.5f, JointType2D::Weld}};
+    for (const Case& c : cases) {
+        for (const bool boxMoves : {true, false}) {
+            CAPTURE(c.name);
+            CAPTURE(boxMoves);
+            Sim s;
+            s.world.settings().gravity2D = {0, 0};
+            Entity soft = add_soft(s.world, "soft", {0, 0}, 48);
+            s.world.get<SoftBody2D>(soft)->allowSleep = false;
+            Entity box = add_box(s.world, "box", {-110, 0}, c.box, BodyType::Dynamic);
+            s.world.get<Collider2D>(box)->density = c.density;
+            Entity tail = add_box(s.world, "tail", {-150, 0}, c.tail, BodyType::Dynamic);
+            s.world.get<Collider2D>(tail)->density = c.tailDensity;
+            Joint2D& joint = s.world.add<Joint2D>(box);
+            joint.type = c.type;
+            joint.connected = tail;
+            if (c.type != JointType2D::Distance) {
+                joint.anchor = {-20, 0};
+                joint.connectedAnchor = {20, 0};
+            }
+            s.run(1);
+            if (boxMoves) {
+                s.world.get<RigidBody2D>(box)->velocity = {300, 0};
+                s.world.get<RigidBody2D>(tail)->velocity = {300, 0};
+            } else {
+                s.world.get<SoftBody2D>(soft)->velocity = {-300, 0};
+            }
+            s.run(1);
+            // The soft body and the box, plus the box's tail.
+            auto all = [&] {
+                Motion m = motion(s, soft, box);
+                const Motion withTail = motion(s, soft, tail);
+                const SoftBody2D& sb = *s.world.get<SoftBody2D>(soft);
+                const float point =
+                    soft_body2d_area(sb.rt.rest) / 10000.0f / static_cast<float>(sb.rt.points.size());  // density 1
+                for (const Vec2& v : sb.rt.velocities) {
+                    m.px -= point * v.x;
+                    m.py -= point * v.y;
+                    m.energy -= 0.5f * point * (v.x * v.x + v.y * v.y);
+                }
+                m.px += withTail.px;
+                m.py += withTail.py;
+                m.energy += withTail.energy;
+                return m;
+            };
+            const Motion before = all();
+            REQUIRE(std::fabs(before.px) > 0.1f);
+            float drift = 0.0f, energy = 0.0f;
+            for (int i = 0; i < 90; ++i) {
+                s.run(1);
+                const Motion now = all();
+                drift = std::max(drift, std::hypot(now.px - before.px, now.py - before.py));
+                energy = std::max(energy, now.energy);
+            }
+            CHECK(drift < 0.02f * std::fabs(before.px));
+            CHECK(energy < 1.02f * before.energy);
+            CHECK(s.count(CollisionEvent::Phase::Begin, false, soft, box) >= 1);
+        }
+    }
+}
+
 TEST_CASE("soft2d: a character that keeps its speed pushes a jelly and is never thrown back") {
     for (const bool gravity : {true, false}) {
         CAPTURE(gravity);

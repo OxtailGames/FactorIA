@@ -82,6 +82,8 @@ The world comes first:
   the other, so a much heavier one does not pass through it. The ground takes the difference.
 - A soft body never pushes a rigid body into static or kinematic geometry. It moves it out of its own outline by at
   most a few units a step (4 at 100 units per metre), and a rigid body with a joint only through its velocity.
+  The `velocity` read on such a body while it carries a soft one includes that push, which its joints cancel in the
+  next step: a bridge plank under a resting jelly shows a speed and stays where it is.
 
 A kinematic body goes where its script puts it, and the soft body gets out of its way.
 
