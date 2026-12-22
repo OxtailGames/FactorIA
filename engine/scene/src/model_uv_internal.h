@@ -61,6 +61,11 @@ std::vector<std::int32_t> components(const std::vector<CornerKey>& keys, std::si
 Result<bool> unwrap_parts(Work& w, const std::vector<std::vector<std::uint32_t>>& partTris, float texelsPerMeter,
                           const std::string& seams);
 
+// The very smooth curved regions of `tris` (model_uv_smooth.cpp), which xatlas would take for flat: cuts them into patches and fills their
+// `uv` and `chart` like unwrap_parts does, adds them to `placed` and returns the other triangles, in their order.
+std::vector<std::uint32_t> flatten_smooth(Work& w, const std::vector<std::uint32_t>& tris,
+                                          std::vector<std::uint32_t>& placed);
+
 // Packing: one atlas for all the charts (`scales` is the texel density of each part, texels per metre, times `shrink`).
 struct PackRequest {
     std::vector<float> texelsPerMeter;  // per part index
