@@ -71,7 +71,7 @@ struct GltfSceneImage {
 };
 
 struct GltfSceneTexture {
-    int image = -1;  // -1 = no map
+    int image = -1;    // -1 = no map
     int texCoord = 0;  // 0 or 1: which uv set of the mesh
 };
 

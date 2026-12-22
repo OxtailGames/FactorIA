@@ -309,13 +309,19 @@ GltfScene rig_scene() {
     const Quat a = Quat::axis_angle_deg({0, 0, 1}, 30), b = Quat::axis_angle_deg({1, 1, 0}, 100);
     AnimClip walk;
     walk.name = "walk";
-    walk.channels = {{0, AnimPath::Rotation, AnimInterp::Linear, {0, 1}, quat_values({a, {-b.x, -b.y, -b.z, -b.w}}), 1, {}},
-                     {1, AnimPath::Translation, AnimInterp::Step, {0, 1}, {0, 0.5f, 0.1f, 0.3f, 0.6f, -0.2f}, 1, {}},
-                     {2, AnimPath::Weights, AnimInterp::Linear, {0, 1}, {0, 0, 1, 0.5f}, 2, {}}};
+    walk.channels = {
+        {0, AnimPath::Rotation, AnimInterp::Linear, {0, 1}, quat_values({a, {-b.x, -b.y, -b.z, -b.w}}), 1, {}},
+        {1, AnimPath::Translation, AnimInterp::Step, {0, 1}, {0, 0.5f, 0.1f, 0.3f, 0.6f, -0.2f}, 1, {}},
+        {2, AnimPath::Weights, AnimInterp::Linear, {0, 1}, {0, 0, 1, 0.5f}, 2, {}}};
     AnimClip wave;
     wave.name = "wave";
-    wave.channels = {{1, AnimPath::Scale, AnimInterp::CubicSpline, {0, 0.5f}, {0, 0, 0, 1, 1, 1, 0, 0, 0,
-                                                                             0, 0, 0, 2, 1, 1, 0, 0, 0}, 1, {}},
+    wave.channels = {{1,
+                      AnimPath::Scale,
+                      AnimInterp::CubicSpline,
+                      {0, 0.5f},
+                      {0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 2, 1, 1, 0, 0, 0},
+                      1,
+                      {}},
                      {3, AnimPath::Translation, AnimInterp::Linear, {0, 0.5f}, {2, 0, 0, 3, 1, -1}, 1, {}}};
     s.clips = {walk, wave};
     return s;
@@ -472,8 +478,7 @@ TEST_CASE("gltf scene: over what the renderer draws is written and warned about"
     }
     s.meshes[0].joints[0] = 299;
     for (int i = 0; i < 70; ++i)
-        s.meshes[0].morphs.targets.push_back(
-            {"t" + std::to_string(i), std::vector<float>(18, 0.0f), {}, {}, 0.0f});
+        s.meshes[0].morphs.targets.push_back({"t" + std::to_string(i), std::vector<float>(18, 0.0f), {}, {}, 0.0f});
     s.clips[0].channels.pop_back();
     const GltfSceneFile file = write(s);
     REQUIRE(file.warnings.size() == 2);
@@ -606,7 +611,8 @@ TEST_CASE("gltf scene: a change of axes and units does not mirror the model") {
                 for (Vec3& p : expected) p = source.expected(p);
                 // the corners of a turned triangle come in another order
                 if (source.axes.leftHanded)
-                    for (std::size_t i = 0; i + 2 < expected.size(); i += 3) std::swap(expected[i + 1], expected[i + 2]);
+                    for (std::size_t i = 0; i + 2 < expected.size(); i += 3)
+                        std::swap(expected[i + 1], expected[i + 2]);
                 check_same(posed_file(s, file.bytes, clip, key), expected, 1e-4f);
             }
         // Fronts stay fronts: every triangle's winding still agrees with its normals, and so do the tangent frames.
@@ -616,7 +622,8 @@ TEST_CASE("gltf scene: a change of axes and units does not mirror the model") {
                 return Vec3{d.positions[v * 3], d.positions[v * 3 + 1], d.positions[v * 3 + 2]};
             };
             for (std::size_t i = 0; i < d.indices.size(); i += 3) {
-                const Vec3 face = cross(at(d.indices[i + 1]) - at(d.indices[i]), at(d.indices[i + 2]) - at(d.indices[i]));
+                const Vec3 face =
+                    cross(at(d.indices[i + 1]) - at(d.indices[i]), at(d.indices[i + 2]) - at(d.indices[i]));
                 const std::size_t v = d.indices[i];
                 CHECK(dot(face, {d.normals[v * 3], d.normals[v * 3 + 1], d.normals[v * 3 + 2]}) > 0.0f);
             }

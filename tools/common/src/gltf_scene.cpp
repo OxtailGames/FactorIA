@@ -19,9 +19,9 @@ namespace {
 constexpr int kFloat = 5126, kUByte = 5121, kUShort = 5123, kUInt = 5125;
 constexpr int kArrayBuffer = 34962, kElementBuffer = 34963;
 
-#define FA_GLTF_TRY(expr)                        \
-    do {                                         \
-        if (auto r_ = (expr); !r_) return r_.error(); \
+#define FA_GLTF_TRY(expr)                                                                                              \
+    do {                                                                                                               \
+        if (auto r_ = (expr); !r_) return r_.error();                                                                  \
     } while (false)
 
 std::string label(const char* kind, std::size_t index, const std::string& name) {
@@ -114,11 +114,10 @@ Result<void> check_nodes(const GltfScene& s) {
         if (!(len > 1e-12f) || !finite(len))
             return fail(std::format("{}: its rotation quaternion has no usable length", at),
                         "Use (0, 0, 0, 1) for no rotation.");
-        const std::pair<int, std::pair<std::size_t, const char*>> refs[] = {
-            {node.mesh, {s.meshes.size(), "mesh"}},
-            {node.skin, {s.skins.size(), "skin"}},
-            {node.camera, {s.cameras.size(), "camera"}},
-            {node.light, {s.lights.size(), "light"}}};
+        const std::pair<int, std::pair<std::size_t, const char*>> refs[] = {{node.mesh, {s.meshes.size(), "mesh"}},
+                                                                            {node.skin, {s.skins.size(), "skin"}},
+                                                                            {node.camera, {s.cameras.size(), "camera"}},
+                                                                            {node.light, {s.lights.size(), "light"}}};
         for (const auto& [index, of] : refs)
             if (!in_range(index, of.first))
                 return fail(std::format("{}: {} {} is out of range ({} in the scene)", at, of.second, index, of.first),
@@ -161,7 +160,7 @@ Result<void> check_mesh(const GltfScene& s, std::size_t mi, const ImportLimits& 
     FA_GLTF_TRY(check_count(limits, ImportLimit::Vertices, n, at.c_str()));
     FA_GLTF_TRY(check_count(limits, ImportLimit::Vertices, index_count(d), at.c_str()));
     const std::pair<const std::vector<float>*, std::pair<std::size_t, const char*>> arrays[] = {
-        {&d.positions, {3, "positions"}}, {&d.normals, {3, "normals"}}, {&d.uvs, {2, "uvs"}},
+        {&d.positions, {3, "positions"}}, {&d.normals, {3, "normals"}},   {&d.uvs, {2, "uvs"}},
         {&d.uvs1, {2, "uvs1"}},           {&d.tangents, {4, "tangents"}}, {&d.colors, {4, "colors"}},
         {&d.windData, {4, "windData"}}};
     for (const auto& [array, of] : arrays) {
@@ -190,9 +189,10 @@ Result<void> check_mesh(const GltfScene& s, std::size_t mi, const ImportLimits& 
         const std::uint64_t count =
             sm.count == kSubmeshToEnd ? (sm.start < total ? total - sm.start : 0) : std::uint64_t(sm.count);
         if (sm.start % 3 != 0 || count % 3 != 0 || count == 0 || std::uint64_t(sm.start) + count > total)
-            return fail(std::format("{}: submesh {} (start {}, count {}) is not a run of triangles inside {} indices",
-                                    at, i, sm.start, sm.count, total),
-                        "start and count are multiples of 3 and count is not 0; leave out a submesh with no triangles.");
+            return fail(
+                std::format("{}: submesh {} (start {}, count {}) is not a run of triangles inside {} indices", at, i,
+                            sm.start, sm.count, total),
+                "start and count are multiples of 3 and count is not 0; leave out a submesh with no triangles.");
     }
     std::uint64_t drawn = 0;  // submeshes may overlap: what they hold together is bounded too
     for (const MeshSubmesh& sm : d.submeshes) drawn += sm.count == kSubmeshToEnd ? index_count(d) - sm.start : sm.count;
@@ -203,9 +203,9 @@ Result<void> check_mesh(const GltfScene& s, std::size_t mi, const ImportLimits& 
                     "Give one material index per submesh (-1 = none), or leave materials empty.");
     for (int material : m.materials)
         if (!in_range(material, s.materials.size()))
-            return fail(std::format("{}: material {} is out of range ({} in the scene)", at, material,
-                                    s.materials.size()),
-                        "Use -1 for none or the index of one the scene has.");
+            return fail(
+                std::format("{}: material {} is out of range ({} in the scene)", at, material, s.materials.size()),
+                "Use -1 for none or the index of one the scene has.");
     std::set<std::string_view> names;
     for (std::size_t t = 0; t < m.morphs.targets.size(); ++t) {
         const MeshMorphTarget& target = m.morphs.targets[t];
@@ -315,8 +315,9 @@ Result<void> check_skins(const GltfScene& s) {
                     return fail(at + ": checking its skeleton root takes too long", "Set skeleton to -1.");
             }
             if (node < 0)
-                return fail(std::format("{}: joint node {} is not under the skeleton node {}", at, joint, skin.skeleton),
-                            "Use a common ancestor of every joint, or -1.");
+                return fail(
+                    std::format("{}: joint node {} is not under the skeleton node {}", at, joint, skin.skeleton),
+                    "Use a common ancestor of every joint, or -1.");
             under.insert(path.begin(), path.end());
         }
     }
@@ -351,7 +352,8 @@ Result<void> check_materials(const GltfScene& s) {
         if (image.bytes.empty() == image.uri.empty())
             return fail(at + ": it needs bytes or a uri, one of the two", "Embed the file's bytes or name the file.");
         if (!image.bytes.empty() && !image_mime(image.bytes))
-            return fail(at + ": its bytes are not a PNG or a JPEG file", "Convert the picture to PNG before adding it.");
+            return fail(at + ": its bytes are not a PNG or a JPEG file",
+                        "Convert the picture to PNG before adding it.");
         if (!image.uri.empty() && (!relative_path(image.uri) || !is_valid_utf8(image.uri)))
             return fail(std::format("{}: the uri is not a relative path", at),
                         "Use a UTF-8 path relative to the .glb's folder, with '/', such as \"textures/wood.png\".");
@@ -409,24 +411,24 @@ Result<void> check_cameras_and_lights(const GltfScene& s) {
         const GltfSceneCamera& c = s.cameras[i];
         const std::string at = label("camera", i, c.name);
         FA_GLTF_TRY(check_text(at, c.name, c.extras));
-        const bool ok = c.orthographic
-                            ? finite(c.xmag) && finite(c.ymag) && c.xmag != 0.0f && c.ymag != 0.0f &&
-                                  finite(c.znear) && c.znear >= 0.0f && finite(c.zfar) && c.zfar > c.znear
-                            : finite(c.yfov) && c.yfov > 0.0f && c.yfov < kPi && finite(c.aspectRatio) &&
-                                  c.aspectRatio >= 0.0f && finite(c.znear) && c.znear > 0.0f && finite(c.zfar) &&
-                                  (c.zfar == 0.0f || c.zfar > c.znear);
+        const bool ok = c.orthographic ? finite(c.xmag) && finite(c.ymag) && c.xmag != 0.0f && c.ymag != 0.0f &&
+                                             finite(c.znear) && c.znear >= 0.0f && finite(c.zfar) && c.zfar > c.znear
+                                       : finite(c.yfov) && c.yfov > 0.0f && c.yfov < kPi && finite(c.aspectRatio) &&
+                                             c.aspectRatio >= 0.0f && finite(c.znear) && c.znear > 0.0f &&
+                                             finite(c.zfar) && (c.zfar == 0.0f || c.zfar > c.znear);
         if (!ok)
-            return fail(at + ": its sizes do not make a view",
-                        "Perspective: 0 < yfov < pi, znear > 0, zfar 0 or beyond znear. Orthographic: xmag and ymag not "
-                        "0, znear >= 0, zfar beyond znear.");
+            return fail(
+                at + ": its sizes do not make a view",
+                "Perspective: 0 < yfov < pi, znear > 0, zfar 0 or beyond znear. Orthographic: xmag and ymag not "
+                "0, znear >= 0, zfar beyond znear.");
     }
     for (std::size_t i = 0; i < s.lights.size(); ++i) {
         const GltfSceneLight& l = s.lights[i];
         const std::string at = label("light", i, l.name);
         FA_GLTF_TRY(check_text(at, l.name, l.extras));
-        const bool cone = l.type != GltfLightType::Spot ||
-                          (within(l.innerCone, 0, l.outerCone) && l.innerCone < l.outerCone &&
-                           within(l.outerCone, 0, kPi * 0.5f + 1e-6f));
+        const bool cone =
+            l.type != GltfLightType::Spot || (within(l.innerCone, 0, l.outerCone) && l.innerCone < l.outerCone &&
+                                              within(l.outerCone, 0, kPi * 0.5f + 1e-6f));
         if (!within(l.color.r, 0, 1) || !within(l.color.g, 0, 1) || !within(l.color.b, 0, 1) ||
             !within(l.intensity, 0, 1e30f) || !within(l.range, 0, 1e30f) || !cone)
             return fail(at + ": a value is out of range",
@@ -454,9 +456,8 @@ Result<void> check_clips(const GltfScene& s, const ImportLimits& limits) {
             if (c.node < 0 || std::size_t(c.node) >= s.nodes.size())
                 return fail(std::format("{}: channel {} names node {}", at, i, c.node),
                             std::format("The scene has {} nodes.", s.nodes.size()));
-            const std::string where =
-                std::format("{}: channel {} ({})", at, i,
-                            label("node", std::size_t(c.node), s.nodes[std::size_t(c.node)].name));
+            const std::string where = std::format(
+                "{}: channel {} ({})", at, i, label("node", std::size_t(c.node), s.nodes[std::size_t(c.node)].name));
             if (!targets.insert({c.node, c.path}).second)
                 return fail(where + " animates what an earlier channel of the clip already does",
                             "Merge the two channels' keys into one.");
@@ -467,8 +468,7 @@ Result<void> check_clips(const GltfScene& s, const ImportLimits& limits) {
             const bool cubic = c.interp == AnimInterp::CubicSpline;
             const std::size_t keys = c.times.size();
             if (keys == 0 || (cubic && keys < 2))
-                return fail(std::format("{} has {} keys", where, keys),
-                            "Give at least one key, two for CubicSpline.");
+                return fail(std::format("{} has {} keys", where, keys), "Give at least one key, two for CubicSpline.");
             FA_GLTF_TRY(check_count(limits, ImportLimit::Vertices, keys, where.c_str()));
             for (std::size_t k = 0; k < keys; ++k)
                 if (!finite(c.times[k]) || c.times[k] < 0.0f || (k > 0 && !(c.times[k] > c.times[k - 1])))
@@ -495,9 +495,9 @@ Result<void> check_clips(const GltfScene& s, const ImportLimits& limits) {
 
 Result<void> check_scene(const GltfScene& s, const ImportLimits& limits) {
     const std::pair<std::size_t, const char*> counts[] = {
-        {s.nodes.size(), "nodes"},   {s.meshes.size(), "meshes"},   {s.skins.size(), "skins"},
+        {s.nodes.size(), "nodes"},         {s.meshes.size(), "meshes"}, {s.skins.size(), "skins"},
         {s.materials.size(), "materials"}, {s.images.size(), "images"}, {s.cameras.size(), "cameras"},
-        {s.lights.size(), "lights"}, {s.clips.size(), "clips"}};
+        {s.lights.size(), "lights"},       {s.clips.size(), "clips"}};
     for (const auto& [count, what] : counts) FA_GLTF_TRY(check_count(limits, ImportLimit::Nodes, count, what));
     FA_GLTF_TRY(check_nodes(s));
     for (std::size_t i = 0; i < s.meshes.size(); ++i) FA_GLTF_TRY(check_mesh(s, i, limits));
@@ -541,8 +541,7 @@ Result<void> check_scene(const GltfScene& s, const ImportLimits& limits) {
 class Writer {
 public:
     Writer(const GltfScene& scene, const ImportLimits& limits)
-        : s_(scene),
-          limits_(limits),
+        : s_(scene), limits_(limits),
           // a .glb's lengths are 32-bit
           cap_(std::min({limits.maxFileBytes, limits.maxDecompressedBytes, std::uint64_t(0xFFFFFFF0u)})) {}
 
@@ -801,8 +800,8 @@ Result<Json> Writer::mesh_json(std::size_t mi) {
     const std::size_t noNormal = unit_directions(m.data.normals, 3, 1);
     const std::size_t noTangent = unit_directions(m.data.tangents, 4, 0);
     if (noNormal > 0 || noTangent > 0)
-        warn(std::format("{}: {} normals and {} tangents had no direction and were set to +Y and +X", current_, noNormal,
-                         noTangent));
+        warn(std::format("{}: {} normals and {} tangents had no direction and were set to +Y and +X", current_,
+                         noNormal, noTangent));
     prepare_skinning(source, current_);
     if (m.morphs.targets.size() > std::size_t(kMorphMaxTargets))
         warn(std::format("{}: {} morph targets; the renderer draws the first {}", current_, m.morphs.targets.size(),
@@ -854,7 +853,8 @@ Result<Json> Writer::mesh_json(std::size_t mi) {
         for (std::uint32_t v : used) local[v] = 0;
 
         Json attributes, targets;
-        if (used.size() == n && !wholeAttributes.is_null()) {  // a second primitive over every vertex shares the first's
+        if (used.size() == n &&
+            !wholeAttributes.is_null()) {  // a second primitive over every vertex shares the first's
             attributes = wholeAttributes;
             targets = wholeTargets;
         } else {
@@ -871,8 +871,8 @@ Result<Json> Writer::mesh_json(std::size_t mi) {
                 indices16.resize(indices.size());
                 std::transform(indices.begin(), indices.end(), indices16.begin(),
                                [](std::uint32_t v) { return std::uint16_t(v); });
-                indexAccessor = accessor(indices16.data(), indices16.size() * 2, kElementBuffer, kUShort,
-                                         indices.size(), "SCALAR");
+                indexAccessor =
+                    accessor(indices16.data(), indices16.size() * 2, kElementBuffer, kUShort, indices.size(), "SCALAR");
             } else {
                 indexAccessor =
                     accessor(indices.data(), indices.size() * 4, kElementBuffer, kUInt, indices.size(), "SCALAR");
@@ -903,9 +903,10 @@ Result<Json> Writer::mesh_json(std::size_t mi) {
         if (quads)
             prim["extras"]["quads"] = true;
         else if (flagged)
-            warn(std::format("{}: primitive {} is marked as quads and its triangles are not quads split in two; written "
-                             "as triangles",
-                             current_, p));
+            warn(
+                std::format("{}: primitive {} is marked as quads and its triangles are not quads split in two; written "
+                            "as triangles",
+                            current_, p));
         if (!targets.empty()) prim["targets"] = std::move(targets);
         primitives.push_back(std::move(prim));
         FA_GLTF_TRY(room());
@@ -988,8 +989,7 @@ Json Writer::clip_json(const AnimClip& clip) {
         std::string key(c.times.size() * 4, '\0');
         std::memcpy(key.data(), c.times.data(), key.size());
         auto found = times_.find(key);
-        if (found == times_.end())
-            found = times_.emplace(std::move(key), floats(c.times, 1, "SCALAR", 0, true)).first;
+        if (found == times_.end()) found = times_.emplace(std::move(key), floats(c.times, 1, "SCALAR", 0, true)).first;
         const bool cubic = c.interp == AnimInterp::CubicSpline;
         const std::size_t width = path_width(s_, c);
         int output = -1;
@@ -999,7 +999,8 @@ Json Writer::clip_json(const AnimClip& clip) {
             const float* previous = nullptr;
             for (std::size_t at = cubic ? 4 : 0; at + 4 <= values.size(); at += stride) {
                 float* q = &values[at];
-                const double len = double(q[0]) * q[0] + double(q[1]) * q[1] + double(q[2]) * q[2] + double(q[3]) * q[3];
+                const double len =
+                    double(q[0]) * q[0] + double(q[1]) * q[1] + double(q[2]) * q[2] + double(q[3]) * q[3];
                 double scale = std::fabs(len - 1.0) > 1e-6 ? 1.0 / std::sqrt(len) : 1.0;
                 // LINEAR takes the short way round: each key in the same hemisphere as the one before.
                 if (c.interp == AnimInterp::Linear && previous &&
@@ -1148,8 +1149,7 @@ Result<GltfSceneFile> Writer::write() {
             q = {static_cast<float>(q.x / l), static_cast<float>(q.y / l), static_cast<float>(q.z / l),
                  static_cast<float>(q.w / l)};
         }
-        if (q.x != 0.0f || q.y != 0.0f || q.z != 0.0f || q.w != 1.0f)
-            j["rotation"] = Json::array({q.x, q.y, q.z, q.w});
+        if (q.x != 0.0f || q.y != 0.0f || q.z != 0.0f || q.w != 1.0f) j["rotation"] = Json::array({q.x, q.y, q.z, q.w});
         if (sc != Vec3{1, 1, 1}) j["scale"] = Json::array({sc.x, sc.y, sc.z});
         if (node.mesh >= 0) j["mesh"] = node.mesh;
         if (node.skin >= 0) j["skin"] = node.skin;
