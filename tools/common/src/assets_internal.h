@@ -6,7 +6,7 @@
 //                        the engine reads as they are
 //   assets_aseprite.cpp  Aseprite -> sprite sheet PNG with clips          assets_obj.cpp  OBJ (+ MTL) -> glTF
 //   assets_vox.cpp       MagicaVoxel .vox -> a voxel document
-//   assets_sheet.cpp     the command assets.slice_sheet                   assets_fbx.cpp  FBX -> glb through a converter
+//   assets_sheet.cpp     the command assets.slice_sheet                   assets_fbx.cpp  FBX -> glb (fbx_*.cpp)
 //   assets_video.cpp     mp4/mov/webm... -> MPEG-1 .mpg through ffmpeg
 #pragma once
 
@@ -59,13 +59,16 @@ struct ImportOutput {
 };
 
 struct ImportRequest {
-    stdfs::path source;    // absolute path of the file to import
-    std::string dest;      // project-relative path of files[0] (the folder of the sidecars)
-    int columns = 0;       // aseprite: columns of the sheet (0 = ceil(sqrt(frames)))
-    bool flat = false;     // aseprite: one PNG sprite sheet and its `sheet` entry, no image document
-    std::string clipName;  // gif: the name of the clip of the sheet ("" = the file's name)
-    std::string timing;    // gif: "exact" (a frame that shows longer is repeated) or "average"; "" = "exact"
-    std::string layer;     // exr: the layer, part or channel to keep ("" = the file as it is)
+    stdfs::path source;             // absolute path of the file to import
+    std::string dest;               // project-relative path of files[0] (the folder of the sidecars)
+    int columns = 0;                // aseprite: columns of the sheet (0 = ceil(sqrt(frames)))
+    bool flat = false;              // aseprite: one PNG sprite sheet and its `sheet` entry, no image document
+    std::string clipName;           // gif: the name of the clip of the sheet ("" = the file's name)
+    std::string timing;             // gif: "exact" (a frame that shows longer is repeated) or "average"; "" = "exact"
+    std::string layer;              // exr: the layer, part or channel to keep ("" = the file as it is)
+    double scale = 1.0;             // fbx: multiplies the file's unit
+    std::string upAxis, frontAxis;  // fbx: "x", "-x", "y"... override the file's ("" = the file's)
+    std::vector<std::string> skip;  // fbx: parts to leave out (assets_fbx.cpp)
     ImportLimits
         limits;  // the project's "importLimits" (fa/core/import_limits.h): checked before anything is allocated
 };
@@ -86,7 +89,14 @@ Result<ImportOutput> import_obj(const ImportRequest& request);
 // when it is not null, otherwise the .mtl next to request.source. What import_obj runs; the fuzz target `obj` calls it.
 Result<ImportOutput> import_obj_text(const std::string& objText, const ImportRequest& request,
                                      const std::string* mtlText);
+// An FBX (binary or ASCII 7.x) -> a .glb, its textures and a prefab for its cameras and lights (assets_fbx.cpp,
+// docs/assets/ASSETS_IMPORT.md, "FBX"). Textures are looked up next to request.source.
 Result<ImportOutput> import_fbx(const ImportRequest& request);
+// import_fbx on the bytes of the file (request.source only names it in errors, and its folder is where textures are
+// looked for: a bare name reads no file): what the fuzz target `fbx` calls.
+Result<ImportOutput> import_fbx_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
+// The "Show it / Play it" line of a file of that kind (assets_import.cpp).
+std::vector<std::string> default_next_steps(const std::string& path);
 Result<ImportOutput> import_video(const ImportRequest& request);
 // Converts the video `source` (mp4, mov, webm, ... anything ffmpeg reads) to the MPEG-1 video + MP2 audio program stream the engine
 // plays, written to `dest` (assets_video.cpp; the same call import_video makes). Needs ffmpeg (`set_video_ffmpeg` overrides the

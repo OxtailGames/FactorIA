@@ -24,7 +24,7 @@ request head, cookie and access decision), `translations` (read_csv, read_xliff)
 (parse_skeleton, read_gltf_mesh_bytes), `font` (rasterize_text with a font in memory), `audio` (decode_audio; the first
 byte picks the format: 0 .wav, 1 .ogg, 2 .mp3, 3 .qoa), `midi` (parse_midi, write_midi) and `soundfont`
 (Soundfont::from_memory, one rendered note), `video` (VideoDecoder: open, seek, play, picture and audio of an .mpg), `avi` (AviReader: headers, index, scan, frames and audio of a Motion-JPEG recording), and
-the importers of tools/common: `psd` (read_psd_layers, decode_image), `aseprite` (import_aseprite_bytes), `vox` (import_vox_bytes), `obj`
+the importers of tools/common: `psd` (read_psd_layers, decode_image), `aseprite` (import_aseprite_bytes), `vox` (import_vox_bytes), `fbx` (import_fbx_bytes), `obj`
 (import_obj_text; the input is the OBJ, a NUL byte, then the .mtl), `svg` (SvgDoc::parse and write, rasterize_svg_text),
 `zip` (zip_entries, zip_entry_names, zip_each_entry on a file the target writes to its own temporary folder), plus
 `ies_lut` (parse_ies, parse_cube_lut; the first byte picks 0 .ies or 1 .cube), `terrain` (decode_terrain_heightmap;
@@ -63,4 +63,4 @@ Alembic; a network parser; a save format) is not finished until it has a target 
 The test "fuzz coverage: every reader of the engine has a fuzz target" (`tools/common/tests/fuzz_coverage_test.cpp`, ctest
 `tooling`) fails and says which of these is missing: an importer extension with no line, a line whose target file or CMake
 line does not exist, a target file no line names. `none` instead of a target is for a format that an outside program
-converts (FBX2glTF, Blender, ffmpeg); it needs a reason after it.
+converts (ffmpeg); it needs a reason after it.

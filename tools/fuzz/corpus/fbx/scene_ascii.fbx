@@ -1,0 +1,253 @@
+; FBX 7.4.0 project file
+FBXHeaderExtension:  {
+	FBXVersion: 7400
+}
+GlobalSettings:  {
+	Properties70:  {
+		P: "UpAxis", "", "", "A", 2.0
+		P: "FrontAxis", "", "", "A", 1.0
+		P: "FrontAxisSign", "", "", "A", -1.0
+		P: "UnitScaleFactor", "", "", "A", 1.0
+	}
+}
+Objects:  {
+	Model: 1, "Model::body", "Mesh" {
+		Properties70:  {
+			P: "Lcl Rotation", "", "", "A", 0.0, 10.0, 0.0
+			P: "RotationActive", "", "", "A", 1.0
+		}
+	}
+	Geometry: 2, "Geometry::body", "Mesh" {
+		Vertices: *15 {
+ a: 0.0,0,0,100,0,0,100,100,0,50,50,0,0,100,0
+ }
+		PolygonVertexIndex: *5 {
+ a: 0,1,2,3,-5
+ }
+		LayerElementNormal: 0 {
+			MappingInformationType: "AllSame"
+			ReferenceInformationType: "Direct"
+			Normals: *3 {
+ a: 0.0,0,1
+ }
+		}
+		LayerElementUV: 0 {
+			MappingInformationType: "ByPolygonVertex"
+			ReferenceInformationType: "IndexToDirect"
+			UV: *4 {
+ a: 0.0,0,1,1
+ }
+			UVIndex: *5 {
+ a: 0,1,1,0,0
+ }
+		}
+	}
+	Material: 3, "Material::skin", "" {
+		Properties70:  {
+			P: "DiffuseColor", "", "", "A", 1.0, 0.5, 0.25
+			P: "Shininess", "", "", "A", 20.0
+		}
+	}
+	Texture: 4, "Texture::t", "" {
+		RelativeFilename: "tex\missing.png"
+	}
+	Video: 5, "Video::v", "Clip" {
+		Content: , "iVBORw0KGgogbm90IHJlYWxseQ=="
+	}
+	Model: 6, "Model::root", "LimbNode" {
+		Properties70:  {
+		}
+	}
+	Model: 7, "Model::tip", "LimbNode" {
+		Properties70:  {
+			P: "Lcl Translation", "", "", "A", 0.0, 100.0, 0.0
+		}
+	}
+	Deformer: 8, "Deformer::skin", "Skin"
+	Deformer: 9, "Deformer::c", "Cluster" {
+		Indexes: *3 {
+ a: 0,1,2
+ }
+		Weights: *3 {
+ a: 1.0,0.5,0.25
+ }
+		Transform: *16 {
+ a: 1.0,0,0,0,0,1.0,0,0,0,0,1.0,0,0,0,0,1.0
+ }
+		TransformLink: *16 {
+ a: 1.0,0,0,0,0,1.0,0,0,0,0,1.0,0,0,0,0,1.0
+ }
+	}
+	Deformer: 10, "Deformer::c", "Cluster" {
+		Indexes: *3 {
+ a: 0,1,2
+ }
+		Weights: *3 {
+ a: 1.0,0.5,0.25
+ }
+		Transform: *16 {
+ a: 1.0,0,0,0,0,1.0,0,0,0,0,1.0,0,0,0,0,1.0
+ }
+		TransformLink: *16 {
+ a: 1.0,0,0,0,0,1.0,0,0,0,0,1.0,0,0,0,0,1.0
+ }
+	}
+	Deformer: 11, "Deformer::b", "BlendShape"
+	Deformer: 12, "Deformer::smile", "BlendShapeChannel" {
+		DeformPercent: 10.0
+		FullWeights: *2 {
+ a: 50.0,100.0
+ }
+	}
+	Geometry: 13, "Geometry::s", "Shape" {
+		Indexes: *1 {
+ a: 1
+ }
+		Vertices: *3 {
+ a: 0.0,0,10.0
+ }
+	}
+	Geometry: 14, "Geometry::s", "Shape" {
+		Indexes: *1 {
+ a: 1
+ }
+		Vertices: *3 {
+ a: 0.0,0,30.0
+ }
+	}
+	AnimationStack: 15, "AnimationStack::Take 001", "" {
+		Properties70:  {
+			P: "LocalStop", "", "", "A", 46186158000.0
+		}
+	}
+	AnimationLayer: 16, "AnimationLayer::Base", ""
+	AnimationCurveNode: 20, "AnimationCurveNode::n", ""
+	AnimationCurve: 21, "AnimationCurve::", "" {
+		KeyTime: *3 {
+ a: 0,23093079000,46186158000
+ }
+		KeyValueFloat: *3 {
+ a: 0.0,45.0,90.0
+ }
+		KeyAttrFlags: *1 {
+ a: 8
+ }
+		KeyAttrDataFloat: *4 {
+ a: 1.0,1.0,0.25,0.0
+ }
+		KeyAttrRefCount: *1 {
+ a: 3
+ }
+	}
+	AnimationCurveNode: 22, "AnimationCurveNode::n", ""
+	AnimationCurve: 23, "AnimationCurve::", "" {
+		KeyTime: *3 {
+ a: 0,23093079000,46186158000
+ }
+		KeyValueFloat: *3 {
+ a: 0.0,45.0,90.0
+ }
+		KeyAttrFlags: *1 {
+ a: 50331656
+ }
+		KeyAttrDataFloat: *4 {
+ a: 1.0,1.0,0.25,0.0
+ }
+		KeyAttrRefCount: *1 {
+ a: 3
+ }
+	}
+	AnimationCurveNode: 24, "AnimationCurveNode::n", ""
+	AnimationCurve: 25, "AnimationCurve::", "" {
+		KeyTime: *3 {
+ a: 0,23093079000,46186158000
+ }
+		KeyValueFloat: *3 {
+ a: 0.0,45.0,90.0
+ }
+		KeyAttrFlags: *1 {
+ a: 4
+ }
+		KeyAttrDataFloat: *4 {
+ a: 1.0,1.0,0.25,0.0
+ }
+		KeyAttrRefCount: *1 {
+ a: 3
+ }
+	}
+	AnimationCurveNode: 26, "AnimationCurveNode::n", ""
+	AnimationCurve: 27, "AnimationCurve::", "" {
+		KeyTime: *3 {
+ a: 0,23093079000,46186158000
+ }
+		KeyValueFloat: *3 {
+ a: 0.0,45.0,90.0
+ }
+		KeyAttrFlags: *1 {
+ a: 2
+ }
+		KeyAttrDataFloat: *4 {
+ a: 1.0,1.0,0.25,0.0
+ }
+		KeyAttrRefCount: *1 {
+ a: 3
+ }
+	}
+	Model: 40, "Model::eye", "Camera" {
+		Properties70:  {
+			P: "Lcl Translation", "", "", "A", 0.0, 100.0, 500.0
+		}
+	}
+	Model: 41, "Model::lamp", "Light" {
+		Properties70:  {
+		}
+	}
+	NodeAttribute: 42, "NodeAttribute::lamp", "Light" {
+		Properties70:  {
+			P: "LightType", "", "", "A", 2.0
+			P: "OuterAngle", "", "", "A", 50.0
+		}
+	}
+	Pose: 43, "Pose::bind", "BindPose" {
+		PoseNode:  {
+			Node: 1
+			Matrix: *16 {
+ a: 1.0,0,0,0,0,1.0,0,0,0,0,1.0,0,0,0,0,1.0
+ }
+		}
+	}
+}
+Connections:  {
+	C: "OO", 1, 0
+	C: "OO", 2, 1
+	C: "OO", 3, 1
+	C: "OP", 4, 3, "DiffuseColor"
+	C: "OO", 5, 4
+	C: "OO", 6, 0
+	C: "OO", 7, 6
+	C: "OO", 8, 2
+	C: "OO", 9, 8
+	C: "OO", 6, 9
+	C: "OO", 10, 8
+	C: "OO", 7, 10
+	C: "OO", 11, 2
+	C: "OO", 12, 11
+	C: "OO", 13, 12
+	C: "OO", 14, 12
+	C: "OO", 16, 15
+	C: "OO", 20, 16
+	C: "OP", 20, 7, "Lcl Rotation"
+	C: "OP", 21, 20, "d|X"
+	C: "OO", 22, 16
+	C: "OP", 22, 7, "Lcl Translation"
+	C: "OP", 23, 22, "d|Y"
+	C: "OO", 24, 16
+	C: "OP", 24, 12, "DeformPercent"
+	C: "OP", 25, 24, "d|DeformPercent"
+	C: "OO", 26, 16
+	C: "OP", 26, 1, "Visibility"
+	C: "OP", 27, 26, "d|Visibility"
+	C: "OO", 40, 0
+	C: "OO", 41, 0
+	C: "OO", 42, 41
+}

@@ -258,7 +258,11 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
         if (take(m->occlusion_texture, MeshMap::Occlusion) && std::isfinite(m->occlusion_texture.scale))
             mm.occlusionStrength = std::clamp(m->occlusion_texture.scale, 0.0f, 1.0f);
         take(m->emissive_texture, MeshMap::Emissive);
-        mm.emissive = Color{m->emissive_factor[0], m->emissive_factor[1], m->emissive_factor[2], 1};
+        // KHR_materials_emissive_strength goes into the factor, which a mesh material keeps above 1.
+        float glow = m->has_emissive_strength ? m->emissive_strength.emissive_strength : 1.0f;
+        if (!std::isfinite(glow) || glow < 0.0f) glow = 1.0f;
+        mm.emissive =
+            Color{m->emissive_factor[0] * glow, m->emissive_factor[1] * glow, m->emissive_factor[2] * glow, 1};
         mm.doubleSided = m->double_sided;
         mm.blend = m->alpha_mode == cgltf_alpha_mode_blend;
         mm.clip = m->alpha_mode == cgltf_alpha_mode_mask;

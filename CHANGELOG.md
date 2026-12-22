@@ -13,6 +13,14 @@ Older versions, one file per minor version with its patch releases: [0.73](chang
   interface (`"format": "exr"` or a path ending in `.exr`), and `lightmap.bake` and `probe.bake` write `.exr` pages
   with `format: "exr"`. B44, DWA and deep files are refused with what to save as instead. A playable ad export warns
   about the `.hdr` and `.exr` pictures it packs, which its small player does not read.
+- **FBX without another program.** `.fbx` files (binary and ASCII 7.x) are read by the engine itself: `assets.import`
+  no longer needs FBX2glTF or Blender. It writes a `.glb` with meshes, materials, skeletons, blend shapes and every
+  animation stack as a clip, the textures next to it, and a prefab for the file's cameras and lights. New arguments:
+  `scale`, `upAxis`, `frontAxis` and `skip`. What cannot be carried (constraints, NURBS, external caches, more than 4
+  bones per vertex, missing textures) is reported.
+- `.fbx` files are left out of an export with the other source art.
+- A model with `KHR_materials_emissive_strength` keeps its brightness when it becomes an editable mesh, and a saved mesh
+  whose emissive is above 1 writes it.
 
 ## 0.74.0
 

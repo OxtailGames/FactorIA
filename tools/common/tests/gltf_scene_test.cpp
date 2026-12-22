@@ -407,7 +407,8 @@ TEST_CASE("gltf scene: hierarchy, shared meshes, materials, images, cameras and 
     CHECK(cloth->normalScale == 0.5f);
     CHECK(cloth->layers.clearcoat == 0.5f);
     CHECK(cloth->layers.hair == 0.5f);
-    CHECK(cloth->emissive.r == 1.0f);  // the factor; the renderer multiplies it by the strength (this reader does not)
+    CHECK(cloth->emissive.r == 4.0f);  // the factor times KHR_materials_emissive_strength
+    CHECK(cloth->emissive.g == 2.0f);
     CHECK(data->materials[0].emissive_strength.emissive_strength == 4.0f);
     CHECK(data->materials[0].sheen.sheen_color_texture.texture != nullptr);
     CHECK(std::string(data->materials[0].extras.data).find("factoriaHair") != std::string::npos);

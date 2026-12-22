@@ -16,7 +16,7 @@ import:.psd       psd
 import:.gif       gif
 import:.vox       vox
 import:.obj       obj
-import:.fbx       none      FBX2glTF or Blender converts it; the engine reads the glb they write (target gltf)
+import:.fbx       fbx
 import:.gltf      gltf
 import:.glb       gltf
 import:.png       image
