@@ -89,6 +89,7 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
     UndoEntry::Kind savedKind = lastEditKind_;
     bool savedDirty = false, pushed = false;
     const std::optional<bool> outerUnsaved = unsavedBeforeEdit_;
+    const std::uint64_t swaps = sceneSwaps_;
     if (snapshot) {
         if (!unsavedBeforeEdit_) unsavedBeforeEdit_ = has_unsaved_scene();
         savedRedo = std::move(redo_);
@@ -101,7 +102,9 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
     r = engine_->commands().call(name, args);
     unsavedBeforeEdit_ = outerUnsaved;
     after_command(name, args, r);
-    if (!r.ok && snapshot) {
+    // A refused call changes nothing, and a scene.load that waits (async, or the end of the frame) has not yet. A call that
+    // replaced the scene keeps nothing of the old one's undo steps.
+    if ((!r.ok || name == "scene.load") && snapshot && sceneSwaps_ == swaps) {
         if (pushed && !undo_.empty()) undo_.pop_back();
         redo_ = std::move(savedRedo);
         lastEditKey_ = savedKey;
@@ -109,6 +112,7 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
         lastEditKind_ = savedKind;
         dirty_ = savedDirty;
     }
+    if (!outerUnsaved) settle_clean_state();
     if (!r.ok && error) *error = command_error_text(r.error);
     return r;
 }

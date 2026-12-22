@@ -91,7 +91,7 @@ FactorIA** shows it with the build fingerprint.
 ## Unsaved work
 
 Work that is only in memory: the scene (with terrain edits and changed streaming cells), an open dialogue, the open world
-map, a Graph material and the platform settings. Closing the editor and switching to another project or to the welcome
+map, a Graph material, the platform settings and the graphics settings. Closing the editor and switching to another project or to the welcome
 screen (My games, File > Recent Projects, Open, Create project) ask once, in an **Unsaved changes** window that lists each
 of them:
 
@@ -99,12 +99,18 @@ of them:
 - On a switch: **Save and open**, **Discard and open** or **Cancel** (the open project and its work stay as they are).
 
 A save that fails keeps the editor on the open project with the work intact, and a message says why (a Graph material that
-changed on disk, or whose snippet was edited by hand, is saved from the Graph panel, which asks about it). Create project
+changed on disk, or whose snippet was edited by hand, is saved from the Graph panel, which asks about it; graphics settings
+that factoria.json cannot take are fixed or reverted in the Graphics window). Create project
 writes the new project's folder before the question, so it is there after Cancel.
 
 In Edit mode, `scene.load` and `scene.reload` run by the AI, an MCP client or the Console are refused while the scene has
 unsaved changes: the error names the scene and says to run `scene.save` first or to pass `"discardUnsaved": true`, which
-drops them. Changed streaming cells are written by the editor's Save (Ctrl+S), not by `scene.save`.
+drops them. So are `scene.import_ascii` and `scene.ascii_edit` when the file they would write is the open scene's: they
+reload it (after `discardUnsaved`, Ctrl+Z still brings back what was on screen). Changed streaming cells are written by the editor's Save (Ctrl+S), not by `scene.save`.
+
+While the game runs, the edited scene waits for Stop with its path, unsaved mark and undo steps, also when the game goes to
+another scene (the status bar then shows both). `scene.reload` and `scene.save` without a path mean the scene the game is in,
+and `scene.save` refuses to write another scene of the game over the edited one.
 
 ## The menu bar
 

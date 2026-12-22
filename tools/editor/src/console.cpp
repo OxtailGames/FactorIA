@@ -53,6 +53,7 @@ void Editor::run_console_line(const std::string& raw) {
         }
         r = engine_->commands().call("script.eval", Json::object({{argName, code}}));
         unsavedBeforeEdit_ = outerUnsaved;
+        if (!outerUnsaved) settle_clean_state();
     } else {
         size_t sp = line.find_first_of(" \t");
         std::string name = line.substr(0, sp);

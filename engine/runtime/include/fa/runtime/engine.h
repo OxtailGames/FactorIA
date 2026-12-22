@@ -255,6 +255,9 @@ public:
     // load_scene it does NOT change the current scene path (engine.info / game.state / scene.save / scene.reload keep
     // pointing at the file being edited), so editors can restore snapshots without temp files.
     bool load_scene_json(const Json& scene, std::string_view sourceName, std::string* error);
+    // Names the current scene without loading anything (what engine.info / scene.save / scene.reload mean). An editor puts its
+    // own back after a play session in which the game changed scene.
+    void set_scene_path(std::string_view path);
     void reload_scene();  // keeps the scene's props
 
     // Input recording (docs/DEBUGGING.md, the `input.record` command): from now on every key, mouse, touch, gamepad and Back

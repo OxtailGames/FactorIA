@@ -192,9 +192,12 @@ void Editor::at_section_B(AtScript& at) {
                                        {"fields", Json::object({{"position", Json::array({-305, -250, 0})}})}})
                              .dump());
         at_check(dirty(), "an unsaved edit before a console import");
-        run_console_line(
+        const std::string import =
             "scene.import_ascii {\"rows\":[\"...\",\"###\"],\"legend\":{\"#\":0},\"entity\":\"map3\",\"path\":\"" +
-            scenePath_ + "\"}");
+            scenePath_ + "\"";
+        run_console_line(import + "}");  // refused: the reload would take the unsaved edit off the screen
+        at_check(dirty() && world().find_by_id("map3").is_null(), "...which the import is refused over");
+        run_console_line(import + ",\"discardUnsaved\":true}");
     });
     step(3, [this] {
         at_check(!world().find_by_id("map3").is_null(), "a console import into the open scene reloads it");

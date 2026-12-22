@@ -2121,6 +2121,11 @@ void Engine::redraw(int frames) {
 }
 bool Engine::render_pending() const { return impl_->renderStale; }
 
+void Engine::set_scene_path(std::string_view path) {
+    impl_->currentScene = std::string(path);
+    impl_->world.set_scene_path(impl_->currentScene);
+}
+
 void Engine::reload_scene() {
     const LoadTrace::ReadingFor reading(impl_->traceOwner);
     Impl& I = *impl_;

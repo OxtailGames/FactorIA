@@ -269,6 +269,12 @@ public:
     const std::string& scene_path() const { return scenePath_; }
     bool open_scene(const std::string& path);
     void sync_scene_path();
+    std::string command_scene_path();  // what a command without a path means: the open scene, or the running game's
+    bool is_open_scene_file(const std::string& path) const;  // however it is spelled
+    // Whether a scene.import_ascii or scene.ascii_edit call would write the open scene's file.
+    bool writes_open_scene(const std::string& command, const Json& args) const;
+    void note_clean_scene();    // the world is what the scene's file holds: after a load or a save
+    void settle_clean_state();  // after the outermost edit: what a script changed since then is marked unsaved
     void install_command_overrides();
     bool save_scene_now();
     void reload_scene_from_disk(bool keepUndo = false);  // keepUndo: Ctrl+Z brings back what was on screen before
@@ -355,9 +361,10 @@ public:
     void forget_unsaved_terrain();  // "Discard and quit": the terrains count as written, so closing does not ask again
     bool save_unsaved_graph();
     bool save_unsaved_platform_settings();
+    bool save_unsaved_graphics_settings();
     void draw_quit_ask();
     void draw_project_switch_ask();
-    // Throws unsaved_changes when scene.load / scene.reload would drop unsaved changes without discardUnsaved.
+    // Throws unsaved_changes when a command that replaces the scene would drop unsaved changes without discardUnsaved.
     bool check_scene_replace(const char* command, const Json& args);
     void undo();
     void redo();
@@ -1893,6 +1900,8 @@ public:
     // What was unsaved before the edit that is running a command (begin_edit marks the scene dirty ahead of the call):
     // the guard of scene.load / scene.reload reads it. Empty outside such a call.
     std::optional<bool> unsavedBeforeEdit_;
+    std::optional<Json> cleanState_;  // the world as the last load or save inside the running edit left it
+    std::uint64_t sceneSwaps_ = 0;    // scene loads that replaced the world
     // Engine update (fa/editor/update.h): checked once when the editor opens. While a newer release is offered the
     // modal popup blocks the editor until Update or Not now; Update installs it, then the editor quits and reopens.
     enum class UpdateStage { Idle, Offer, Installing, Failed, Installed };

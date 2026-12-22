@@ -35,6 +35,9 @@ std::vector<UnsavedThing> Editor::unsaved_things() {
     if (platformSettings_.loaded() && platformSettings_.dirty())
         out.push_back({"Platform settings have unsaved changes.", [this] { return save_unsaved_platform_settings(); },
                        [this] { platformSettings_.clear(); }});
+    if (!projectDir_.empty() && graphicsDir_ == projectDir_ && !(graphicsWork_ == graphicsSaved_))
+        out.push_back({"Graphics settings have unsaved changes.", [this] { return save_unsaved_graphics_settings(); },
+                       [this] { graphics_settings_reload(); }});
     return out;
 }
 
@@ -70,6 +73,14 @@ bool Editor::save_unsaved_platform_settings() {
     exportChecked_ = -100;  // the Export window's rows read what was just saved
     notify("Platform settings saved.", 0);
     return true;
+}
+
+bool Editor::save_unsaved_graphics_settings() {
+    // A factoria.json the window could not read gave the working copy its defaults: writing them would drop what it says.
+    std::string why = graphicsLoadError_;
+    if (why.empty() && graphics_settings_save(&why)) return true;
+    notify("Cannot save the graphics settings: " + why, 2);
+    return false;
 }
 
 bool Editor::save_all_unsaved(std::string* failed) {

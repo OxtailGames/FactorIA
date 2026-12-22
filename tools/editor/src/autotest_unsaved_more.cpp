@@ -1,6 +1,7 @@
-// Autotest section UX: more of the unsaved work questions than section UW presses: all five kinds of unsaved work in one question
-// (and what that list says), the quit dialog's two halves without quitting, a switch while the game runs, the New project and Open
-// buttons of the start window, and a call that arrives through the MCP proxy or from a script.
+// Autotest section UX: more of the unsaved work questions than section UW presses: five kinds of unsaved work in one question
+// (and what that list says), the quit dialog's two halves without quitting, a switch while the game runs, a game that changes
+// scene, the New project and Open buttons of the start window, a call that arrives through the MCP proxy or from a script, a
+// script that loads a scene and goes on, the graphics settings, and a file import over the open scene.
 // Editor::at_section_UX(AtScript&) adds its steps to the script (autotest_sections.h).
 #include <filesystem>
 #include <memory>
@@ -37,6 +38,10 @@ constexpr const char* kDialogue = "dialogue/at-ux.dialogue";
 constexpr const char* kWorldMap = "assets/maps/at-ux.worldmap.json";
 constexpr const char* kMark = "Ux Mark";
 constexpr const char* kScene = "scenes/main.scene.json";  // the one both projects boot (section UW leaves another open)
+constexpr const char* kSceneB = "scenes/ux-b.scene.json";  // the one the game or a script goes to
+constexpr const char* kImported = "scenes/ux-import.scene.json";
+constexpr const char* kLevel = "levels/ux.json";
+constexpr const char* kMarkB = "Ux B Marker";
 
 constexpr const char* kMaterialJson = R"({
   "format": "factoria.material/1",
@@ -341,7 +346,198 @@ void Editor::at_section_UX(AtScript& at) {
         run_console_line("scene.load " + Json::object({{"path", w->scene}}).dump());
     });
     step(4, [this] { at_check(!has_unsaved_work(), "a scene.load of the clean open scene leaves it clean"); });
+
+    // ---- the game changes scene while the edited one is unsaved: Stop returns to it, with its path, mark, steps and content
+    struct OnDisk {
+        std::string a, b;
+        std::size_t steps = 0;
+    };
+    auto disk = std::make_shared<OnDisk>();
+    auto write_b = [this, w, disk] {  // scene B: the fixture with one more entity
+        std::string json = w->sceneJson;
+        const std::size_t list = json.find('[', json.find("\"entities\""));
+        if (list == std::string::npos) return at_check(false, "the fixture scene has an entity list");
+        json.insert(list + 1, std::string(R"({"id":"ux_b","name":")") + kMarkB + R"(","components":{}},)");
+        write_file(w->a + "/" + kSceneB, json);
+        disk->a = read_file(w->a + "/" + w->scene);
+        disk->b = read_file(w->a + "/" + kSceneB);
+    };
+    const std::string loadB = "scene.load " + Json::object({{"path", kSceneB}}).dump();
     back_to_first();
+    step(4, [this, disk, write_b, mark] {
+        write_b();
+        mark();
+        disk->steps = undo_.size();
+    });
+    step(3, [this] { play(); });
+    step(6, [this, loadB] { run_console_line(loadB); });
+    step(6, [this, has_entity] {
+        at_check(world().scene_path() == kSceneB && has_entity(kMarkB), "the game is in the other scene");
+        at_check(scene_path() == kScene && dirty(),
+                 "...while the editor keeps its own scene and mark: " + scene_path());
+        stop();
+    });
+    step(6, [this, w, disk, has_entity] {
+        const CommandResult info = engine_->commands().call("project.info", Json::object());
+        at_check(scene_path() == kScene && world().scene_path() == kScene &&
+                     json_at(info.result, "/currentScene") == kScene,
+                 "after Stop the edited scene is the current one again: " + scene_path() + " " + info.result.dump());
+        at_check(has_entity(kMark) && !has_entity(kMarkB) && dirty() && undo_.size() == disk->steps,
+                 "...with its content, mark and undo steps");
+        at_check(read_file(w->a + "/" + w->scene) == disk->a, "...and nothing was written");
+        undo();
+        at_check(!has_entity(kMark), "Undo after Play takes the edit back");
+        redo();
+        at_check(save_scene_now(), "the scene saves");
+        const std::string a = read_file(w->a + "/" + w->scene);
+        at_check(a.find(kMark) != std::string::npos && a.find(kMarkB) == std::string::npos,
+                 "the save goes to the edited scene's file");
+        at_check(read_file(w->a + "/" + kSceneB) == disk->b, "...and the other scene's file is untouched");
+    });
+
+    // ---- scene.reload and scene.save in Play mean the scene the game is in
+    back_to_first();
+    step(4, [write_b, mark] {
+        write_b();
+        mark();
+    });
+    step(3, [this] { play(); });
+    step(6, [this, loadB] { run_console_line(loadB); });
+    step(3, [this] { run_console_line(R"(> fa.call("scene.reload"))"); });
+    step(3, [this, w, disk, has_entity] {
+        at_check(world().scene_path() == kSceneB && has_entity(kMarkB), "scene.reload reloads the game's scene");
+        const std::optional<CommandResult> over = run_queued("scene.save", Json::object({{"path", kScene}}));
+        at_check(over && !over->ok, "scene.save does not write the game's scene over the edited one");
+        const std::optional<CommandResult> own = run_queued("scene.save", Json::object());
+        at_check(own && own->ok && json_at(own->result, "/path") == kSceneB,
+                 "scene.save without a path writes the game's scene" +
+                     (own && !own->ok ? ": " + own->error.dump() : ""));
+        at_check(read_file(w->a + "/" + w->scene) == disk->a, "...and the edited scene's file is untouched");
+        stop();
+    });
+    step(3, [this, has_entity] {
+        at_check(scene_path() == kScene && has_entity(kMark) && dirty(), "Stop brings the edited scene back");
+    });
+
+    // ---- a script that loads a scene and goes on in the same call
+    back_to_first();
+    step(4, [this, w, disk, write_b, has_entity] {
+        write_b();
+        run_console_line(std::string(R"(> fa.call("scene.load", {path: ")") + kSceneB +
+                         R"("}); fa.call("scene.save"))");
+        at_check(scene_path() == kSceneB && !has_unsaved_work(), "load and save in one script leave a clean scene B");
+        at_check(read_file(w->a + "/" + w->scene) == disk->a, "...without writing the world over scene A");
+        at_check(read_file(w->a + "/" + kSceneB).find(kMarkB) != std::string::npos && has_entity(kMarkB),
+                 "...which holds scene B");
+        run_console_line(std::string(R"(> fa.call("scene.save"); fa.call("scene.spawn", {name: ")") + kMark + R"("}))");
+        at_check(has_entity(kMark) && dirty(), "what a script spawns after a save is unsaved");
+    });
+    back_to_first();
+    step(4, [this, write_b, has_entity] {
+        write_b();
+        const std::optional<CommandResult> r = run_queued(
+            "script.eval", Json::object({{"code", std::string(R"(fa.call("scene.load", {path: ")") + kSceneB +
+                                                      R"("}); fa.call("scene.spawn", {name: ")" + kMark + R"("}))"}}));
+        at_check(r && r->ok, "the script runs" + (r && !r->ok ? ": " + r->error.dump() : ""));
+        at_check(scene_path() == kSceneB && has_entity(kMark) && dirty(),
+                 "what a script spawns after its load is unsaved at once: " + scene_path());
+    });
+    step(4, [this, has_entity] {
+        at_check(has_entity(kMark) && dirty(), "...and still is a few frames later");
+        undo();
+        at_check(!has_entity(kMark) && has_entity(kMarkB), "Undo takes it back and leaves the loaded scene");
+    });
+
+    // ---- the graphics settings window's working copy
+    back_to_first();
+    step(4, [this, w] {
+        graphics_settings_reload();
+        graphicsWork_.preset = "low";
+        const std::vector<UnsavedThing> things = unsaved_things();
+        at_check(things.size() == 1 && things[0].what.find("Graphics settings") != std::string::npos,
+                 "edited graphics settings are unsaved work");
+        open_project(w->b);
+    });
+    step(4, [press] { press(kSwitchModal, "Save and open"); });
+    step(8, [this, w, in_project] {
+        at_check(in_project(w->b), "Save and open saves the graphics settings and opens the project");
+        const Json project = Json::parse(read_file(w->a + "/factoria.json"), nullptr, false);
+        at_check(json_at(project, "/render/graphicsPreset") == "low", "...which factoria.json now says");
+    });
+    back_to_first();
+    step(4, [this, w] {
+        graphics_settings_reload();
+        graphicsWork_.preset = "no-such-preset";  // the check of a save refuses it
+        open_project(w->b);
+    });
+    step(4, [press] { press(kSwitchModal, "Save and open"); });
+    step(4, [this, w, in_project, press] {
+        at_check(in_project(w->a) && open_modal(kSwitchModal) != nullptr &&
+                     switchSaveFailed_.find("Graphics") != std::string::npos,
+                 "settings that cannot be saved keep the project open: " + switchSaveFailed_);
+        at_check(!graphicsMessage_.empty(), "...with the reason");
+        press(kSwitchModal, "Cancel");
+    });
+    step(3, [this, w] {
+        forget_all_unsaved();
+        at_check(!has_unsaved_work() && graphicsWork_.preset == "custom", "Discard reads factoria.json again");
+        at_check(read_file(w->a + "/factoria.json") == w->factoriaJson, "...and writes nothing");
+    });
+
+    // ---- a file import over the open scene is refused before it writes
+    back_to_first();
+    step(4, [mark] { mark(); });
+    step(3, [this, w, has_entity] {
+        const std::string before = read_file(w->a + "/" + w->scene);
+        const Json import =
+            Json::object({{"rows", Json::array({"#"})}, {"legend", Json::object({{"#", 0}})}, {"path", w->scene}});
+        auto call = [this](const char* command, const Json& args, bool refused) {
+            const std::optional<CommandResult> r = run_queued(command, args);
+            const std::string name = std::string(command) + " " + args.dump();
+            at_check(r && r->ok != refused && (!refused || json_at(r->error, "/code") == "unsaved_changes"),
+                     name + (refused ? " is refused" : " runs") + (r && !r->ok ? ": " + r->error.dump() : ""));
+        };
+        call("scene.import_ascii", import, true);
+        Json spelled = import;
+        spelled["path"] = "./" + w->scene;
+        call("scene.import_ascii", spelled, true);
+        Json dry = import;
+        dry["dryRun"] = true;
+        call("scene.import_ascii", dry, false);
+        Json elsewhere = import;
+        elsewhere["path"] = kImported;
+        call("scene.import_ascii", elsewhere, false);
+        write_file(w->a + "/" + kLevel, import.dump());
+        const std::string level = read_file(w->a + "/" + kLevel);
+        Json edit = Json::object(
+            {{"file", kLevel},
+             {"ops",
+              Json::array({Json::object({{"op", "fill"}, {"rect", Json::array({0, 0, 1, 1})}, {"glyph", "#"}})})}});
+        call("scene.ascii_edit", edit, true);
+        at_check(read_file(w->a + "/" + w->scene) == before && read_file(w->a + "/" + kLevel) == level,
+                 "a refused import writes neither the scene nor the level file");
+        at_check(has_entity(kMark) && dirty(), "...and the work is still there");
+        edit["discardUnsaved"] = true;
+        call("scene.ascii_edit", edit, false);
+        at_check(read_file(w->a + "/" + w->scene) != before && !has_entity(kMark) && !has_unsaved_work(),
+                 "with discardUnsaved the scene is rebuilt and reloaded");
+    });
+    step(3, [mark] { mark(); });
+    step(3, [this, w, has_entity] {
+        const std::optional<CommandResult> r =
+            run_queued("scene.import_ascii", Json::object({{"rows", Json::array({"#"})},
+                                                           {"legend", Json::object({{"#", 0}})},
+                                                           {"path", w->scene},
+                                                           {"discardUnsaved", true}}));
+        at_check(r && r->ok && !has_entity(kMark) && !has_unsaved_work(), "and so does scene.import_ascii");
+    });
+    back_to_first();
+    step(3, [this, w] {
+        std::error_code ec;
+        for (const char* file : {kSceneB, kImported, kLevel}) stdfs::remove(w->a + "/" + file, ec);
+        graphicsDir_.clear();
+        project_files_changed();
+    });
 }
 
 }  // namespace fa::editor
