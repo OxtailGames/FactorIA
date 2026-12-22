@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <set>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -1220,6 +1221,130 @@ def PointInstancer "Crowd"
     REQUIRE(skins[0] >= 0);
     REQUIRE(skins[1] >= 0);
     CHECK(b.scene.skins[std::size_t(skins[0])].joints != b.scene.skins[std::size_t(skins[1])].joints);
+}
+
+TEST_CASE("usd: a skeleton of an outer prototype moves the meshes an instancer inside it copies") {
+    const usd::Built b = built(layer(R"(
+def PointInstancer "Crowd"
+{
+    rel prototypes = </Crowd/Char>
+    int[] protoIndices = [0, 0]
+    point3f[] positions = [(0, 0, 0), (5, 0, 0)]
+    def Xform "Char"
+    {
+        def Skeleton "Skel"
+        {
+            uniform token[] joints = ["root"]
+            uniform matrix4d[] bindTransforms = [((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,0,0,1))]
+            uniform matrix4d[] restTransforms = [((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,0,0,1))]
+        }
+        def PointInstancer "Scales"
+        {
+            rel prototypes = </Crowd/Char/Scales/Scale>
+            int[] protoIndices = [0, 0]
+            point3f[] positions = [(0, 0, 0), (0, 1, 0)]
+            def Mesh "Scale"
+            {
+                int[] faceVertexCounts = [3]
+                int[] faceVertexIndices = [0, 1, 2]
+                point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+                rel skel:skeleton = </Crowd/Char/Skel>
+                int[] primvars:skel:jointIndices = [0] (elementSize = 1 interpolation = "constant")
+                float[] primvars:skel:jointWeights = [1] (elementSize = 1 interpolation = "constant")
+            }
+        }
+    }
+}
+)"));
+    std::set<int> joints;
+    int meshes = 0;
+    for (const GltfSceneNode& n : b.scene.nodes) {
+        if (n.name != "Scale" || n.mesh < 0) continue;
+        ++meshes;
+        REQUIRE(n.skin >= 0);
+        joints.insert(b.scene.skins[std::size_t(n.skin)].joints.at(0));
+    }
+    CHECK(meshes == 4);
+    CHECK(joints.size() == 2);  // one skeleton per copy of Char
+    CHECK_FALSE(warns(b, "outside the prototype"));
+}
+
+TEST_CASE("usd: the joints of the copies count before the first copy is made") {
+    std::string joints, matrices;
+    for (int i = 0; i < 50; ++i) {
+        joints += std::format("{}\"j{}\"", i ? ", " : "", i);
+        matrices += std::format("{}((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,0,0,1))", i ? ", " : "");
+    }
+    ImportLimits limits;
+    limits.maxNodes = 300;
+    auto crowd = build(layer(std::format(R"(
+def PointInstancer "Crowd"
+{{
+    rel prototypes = </Crowd/Skel>
+    int[] protoIndices = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    def Skeleton "Skel"
+    {{
+        uniform token[] joints = [{0}]
+        uniform matrix4d[] bindTransforms = [{1}]
+        uniform matrix4d[] restTransforms = [{1}]
+    }}
+}}
+)",
+                                         joints, matrices)),
+                       {}, limits);
+    REQUIRE_FALSE(crowd.ok());
+    CHECK(crowd.error().message.find("the instances of /Crowd") != std::string::npos);
+}
+
+TEST_CASE("usd: short targets under a long path count against the memory limit") {
+    // 16 prims with names of 1000 characters, and a list of 60,000 targets relative to the last one: 1 GB of paths.
+    std::string text, targets;
+    for (int i = 0; i < 16; ++i) text += "def Xform \"" + std::string(1000, char('a' + i)) + "\"\n{\n";
+    for (int i = 0; i < 60000; ++i) targets += std::format("{}<x{}>", i ? ", " : "", i);
+    text += "    rel material:binding = [" + targets + "]\n    def Mesh \"M\"\n    {\n    }\n";
+    for (int i = 0; i < 16; ++i) text += "}\n";
+    ImportLimits limits;
+    limits.maxDecompressedBytes = 32u << 20;
+    auto big = build(layer(text), {}, limits);
+    REQUIRE_FALSE(big.ok());
+    CHECK(big.error().message.find("bytes of USD data") != std::string::npos);
+}
+
+TEST_CASE("usd: a list of references that are not there counts for every prim that inherits it") {
+    std::string arcs, text;
+    for (int i = 0; i < 400; ++i) arcs += std::format("{}@none{}.usda@", i ? ", " : "", i);
+    text = "class \"_C\" (references = [" + arcs + "])\n{\n}\n";
+    for (int i = 0; i < 100; ++i) text += std::format("def Xform \"P{}\" (inherits = </_C>)\n{{\n}}\n", i);
+    ImportLimits limits;
+    limits.maxNodes = 1000;  // 101 prims, but 40,000 entries
+    auto list = build(layer(text), {}, limits);
+    REQUIRE_FALSE(list.ok());
+    CHECK(to_lower(list.error().message).find("node") != std::string::npos);
+}
+
+TEST_CASE("usd: prims that share a prototype but not the indices of its opacity are two meshes") {
+    const usd::Built b = built(layer(R"(
+def Mesh "A" (references = </Glass>)
+{
+    int[] primvars:displayOpacity:indices = [0, 0, 0]
+}
+def Mesh "B" (references = </Glass>)
+{
+    int[] primvars:displayOpacity:indices = [1, 1, 1]
+}
+class Mesh "Glass"
+{
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    float[] primvars:displayOpacity = [0.25, 0.75] (interpolation = "vertex")
+}
+)"));
+    const GltfSceneNode &first = node(b, "A"), &second = node(b, "B");
+    REQUIRE(first.mesh >= 0);
+    REQUIRE(second.mesh >= 0);
+    CHECK(b.scene.meshes[std::size_t(first.mesh)].data.colors.at(3) == doctest::Approx(0.25f));
+    CHECK(b.scene.meshes[std::size_t(second.mesh)].data.colors.at(3) == doctest::Approx(0.75f));
 }
 
 TEST_CASE("usd: a light's color temperature is applied to its color") {

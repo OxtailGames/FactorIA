@@ -62,14 +62,27 @@ struct Binding {
     bool stronger = false;
 };
 
+// One copy a PointInstancer makes of a prototype, and the copy that one is inside of.
+struct CopyScope {
+    std::string prototype;   // its path
+    std::uint32_t copy = 0;  // the number of the copy
+    std::shared_ptr<const CopyScope> outer;
+};
+
 // What a prim inherits from the prims above it.
 struct Context {
     Binding material;
-    std::string skeleton, animation;  // skel:skeleton, skel:animationSource: stage paths
-    std::string purpose;              // the nearest one a prim or one above it declares
-    std::string prototype;            // inside a copy a PointInstancer makes: the prototype's path
-    std::uint32_t copy = 0;           // and the number of that copy (0 = not a copy)
+    std::string skeleton, animation;        // skel:skeleton, skel:animationSource: stage paths
+    std::string purpose;                    // the nearest one a prim or one above it declares
+    std::shared_ptr<const CopyScope> copy;  // the innermost copy it is in (null = none)
 };
+
+// The copy that brings its own `path`: the innermost whose prototype holds it. Null when it is outside all of them.
+inline const CopyScope* copy_of(const std::string& path, const Context& context) {
+    const CopyScope* scope = context.copy.get();
+    while (scope && !path_within(path, scope->prototype)) scope = scope->outer.get();
+    return scope;
+}
 
 // How a material moves the texture coordinates: u' = a u + b v + tx, v' = c u + d v + ty (before v is flipped).
 struct UvMap {
@@ -112,6 +125,8 @@ struct Skeleton {
     std::string animation;   // the SkelAnimation prim ("" = none found yet)
 };
 
+inline constexpr std::size_t kMaxWarnings = 400;
+
 struct Importer {
     Stage& stage;
     Files& files;
@@ -127,7 +142,9 @@ struct Importer {
 
     std::set<std::string> warned, missingTextures;
     void warn(const std::string& text) {
-        if (warned.insert(text).second) out.warnings.push_back(text);
+        // Capped: a file can make one per prim.
+        if (warned.size() > kMaxWarnings || !warned.insert(text).second) return;
+        out.warnings.push_back(warned.size() <= kMaxWarnings ? text : "Further warnings are left out.");
     }
     Error error(const std::string& where, const std::string& what,
                 const std::string& hint = "Fix it in the program that wrote the file and export it again.") const {

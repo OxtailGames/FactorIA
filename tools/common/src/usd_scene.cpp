@@ -137,6 +137,10 @@ struct Scene {
     Result<std::uint64_t> subtree(Prim& prim, std::uint64_t cap) {
         std::uint64_t count = 1;
         if (prim.typeName == "PointInstancer") return count;
+        if (prim.typeName == "Skeleton") {  // every copy has its own joints
+            const ValuePtr joints = im.value(prim, "joints");
+            return count + (joints ? joints->texts.size() : 0);
+        }
         auto kids = im.stage.children(prim);
         if (!kids.ok()) return kids.error();
         for (Prim* kid : *kids) {
@@ -301,8 +305,7 @@ struct Scene {
             if (turns) n.rotation = unit_quat(turns->numbers, i).quat();
             n.scale = vector3(scales, i, {1, 1, 1}).vec3();
             Context inside = context;  // a skeleton of the prototype is one per copy
-            inside.prototype = prototypes[p]->path;
-            inside.copy = ++im.copies;
+            inside.copy = std::make_shared<CopyScope>(CopyScope{prototypes[p]->path, ++im.copies, context.copy});
             if (auto r = im.visit(*prototypes[p], *copy, inside, depth + 1); !r.ok()) return r;
             ++im.instances;
         }
@@ -483,6 +486,7 @@ Result<void> Importer::visit(Prim& prim, int parent, Context context, int instan
         }
     nodeOfPath[prim.path] = *node;
     bind_context(prim, context);
+    if (auto r = budget.take(0, file); !r.ok()) return r;  // its targets may have spent it
 
     if (!helper && type == "Mesh" && options.meshes) meshJobs.push_back({&prim, *node, context});
     if (!helper && type == "Camera" && options.cameras) Scene{*this}.camera(prim, *node);
@@ -570,7 +574,9 @@ Result<Built> build_scene(Files& files, Budget& budget, const Loaded& root, cons
     if (auto r = convert_gltf_scene(im.out.scene, axes); !r.ok())
         return im.error("/", r.error().message + " (from the upAxis / frontAxis options)", r.error().hint);
 
-    for (const std::string& what : stage.warnings()) im.warn(what);
+    if (auto r = budget.take(0, name); !r.ok()) return r.error();
+    for (const std::string& what : stage.warnings())  // capped by the stage
+        if (im.warned.insert(what).second) im.out.warnings.push_back(what);
 
     const GltfScene& s = im.out.scene;
     std::size_t vertices = 0, triangles = 0, joints = 0, targets = 0;

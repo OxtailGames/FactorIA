@@ -178,7 +178,8 @@ public:
     Attribute attribute(const Prim& prim, std::string_view name) const;
     // The names of the prim's properties that start with `prefix`, each once.
     std::vector<std::string> property_names(const Prim& prim, std::string_view prefix) const;
-    // The targets of a relationship or the connections of an attribute, as stage paths.
+    // The targets of a relationship or the connections of an attribute, as stage paths. Each path counts against the
+    // budget; once it is spent the list is empty and Budget::take refuses from then on.
     std::vector<std::string> targets(const Prim& prim, std::string_view name) const;
     // The metadata of an attribute, from the strongest spec that authors it.
     std::string interpolation(const Prim& prim, std::string_view name) const;
@@ -199,7 +200,7 @@ private:
     Result<const LayerStack*> stack_for(const Loaded& loaded);
     Result<void> add_layers(LayerStack& stack, const Loaded& loaded, double offset, double scale,
                             std::vector<const Layer*>& chain, std::vector<std::string>& names);
-    Result<bool> count_node();
+    Result<bool> count_node(std::uint64_t count = 1);
     IndexNode stack_root(const LayerStack& stack) const;
     // The index of `path` in a layer stack, with the arcs of its ancestors.
     Result<IndexNode> compose_path(const LayerStack& stack, const std::string& path, PathMapPtr map,

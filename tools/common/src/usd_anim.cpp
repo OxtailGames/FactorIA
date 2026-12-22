@@ -53,8 +53,8 @@ struct XformClip {
 
 Result<Skeleton*> Importer::skeleton(const std::string& path, int parent, const Context& context) {
     // A skeleton inside a prototype is a new one in every copy of it.
-    const bool copied = context.copy != 0 && path_within(path, context.prototype);
-    const std::string key = copied ? path + '#' + std::to_string(context.copy) : path;
+    const CopyScope* const copy = copy_of(path, context);
+    const std::string key = copy ? path + '#' + std::to_string(copy->copy) : path;
     if (const auto it = skeletons.find(key); it != skeletons.end()) {
         if (it->second.animation.empty()) it->second.animation = context.animation;
         return &it->second;

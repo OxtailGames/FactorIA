@@ -296,10 +296,11 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
     std::vector<std::uintptr_t> key;
     if (!skinned && !shaped) {
         for (const ValuePtr& v : {points, counts, indices, holes, normals.values, normals.indices, uvs.values,
-                                  uvs.indices, colors.values, colors.indices, opacity.values})
+                                  uvs.indices, colors.values, colors.indices, opacity.values, opacity.indices})
             key.push_back(reinterpret_cast<std::uintptr_t>(v.get()));
         key.push_back(std::uintptr_t(leftHanded) | std::uintptr_t(subdivision) << 1 | std::uintptr_t(doubleSided) << 2 |
-                      std::uintptr_t(normals.interp) << 3 | std::uintptr_t(uvs.interp) << 5);
+                      std::uintptr_t(normals.interp) << 3 | std::uintptr_t(uvs.interp) << 6 |
+                      std::uintptr_t(colors.interp) << 9 | std::uintptr_t(opacity.interp) << 12);
         for (const Slot& slot : slots) {
             key.push_back(std::uintptr_t(slot.material.index + 1));
             // The material's move of the texture coordinates is baked into the mesh.
@@ -498,7 +499,7 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
         const std::size_t size = std::size_t(std::max(1, stage.element_size(from, "primvars:skel:jointIndices")));
         const std::string interpolation = stage.interpolation(from, "primvars:skel:jointIndices");
         const bool rigid = interpolation == "constant" || (&from != &prim && interpolation.empty());
-        if (job.context.copy && !path_within(job.context.skeleton, job.context.prototype))
+        if (job.context.copy && !copy_of(job.context.skeleton, job.context))
             warn(std::format("{}: its skeleton <{}> is outside the prototype that is copied, so every copy is skinned "
                              "where that one skeleton stands.",
                              prim.path, job.context.skeleton));

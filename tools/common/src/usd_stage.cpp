@@ -28,7 +28,7 @@ namespace {
 
 constexpr std::size_t kMaxArcs = 64;
 constexpr std::size_t kMaxSublayers = 256;
-constexpr std::size_t kMaxWarnings = 200;
+constexpr std::size_t kMaxStageWarnings = 200;
 
 double time_codes(const Layer& layer) {
     const double v = layer.timeCodesPerSecond.value_or(layer.framesPerSecond.value_or(24.0));
@@ -112,6 +112,18 @@ std::vector<std::pair<T, const Site*>> compose_list(const std::vector<Site>& sit
         for (const T& item : op.appended) out.append(item, &sites[i]);
     }
     return out.take();
+}
+
+// How many entries compose_list goes through.
+template <class T>
+std::uint64_t list_items(const std::vector<Site>& sites, ListOp<T> PrimSpec::* member) {
+    std::uint64_t count = 0;
+    for (const Site& s : sites) {
+        const ListOp<T>& op = s.spec->*member;
+        count +=
+            op.explicitItems.size() + op.deleted.size() + op.prepended.size() + op.added.size() + op.appended.size();
+    }
+    return count;
 }
 
 // A path a layer authored, in the namespace of the stage. False when it points outside what an arc brought in.
@@ -234,12 +246,13 @@ std::vector<std::string> Stage::targets(const Prim& prim, std::string_view name)
         auto mapped = [&](const std::vector<std::string>& items) {
             std::vector<std::string> paths;
             for (const std::string& item : items) {
-                if (!item.empty() && item.front() != '/') {
-                    paths.push_back(absolute_target(item, prim.path));
-                    continue;
-                }
-                std::string path = item;
-                if (translate(s.map, path)) paths.push_back(std::move(path));
+                const bool relative = !item.empty() && item.front() != '/';
+                std::string path = relative ? absolute_target(item, prim.path) : item;
+                if (!relative && !translate(s.map, path)) path.clear();
+                // A short target can become a long path, once per prim that inherits the list: the text and its copy
+                // in the ordered list count, and so does an entry that is left out.
+                if (!budget_.take(2 * (path.size() + sizeof(std::string)), file_).ok()) return paths;
+                if (!path.empty()) paths.push_back(std::move(path));
             }
             return paths;
         };
@@ -256,6 +269,7 @@ std::vector<std::string> Stage::targets(const Prim& prim, std::string_view name)
         for (const std::string& path : mapped(op.appended)) out.append(path, &s);
     }
     std::vector<std::string> paths;
+    if (!budget_.take(0, file_).ok()) return paths;  // spent: a part of the list would mislead
     for (auto& [path, site] : out.take()) paths.push_back(std::move(path));
     return paths;
 }
@@ -288,8 +302,8 @@ bool Stage::stronger_than_descendants(const Prim& prim, std::string_view name) c
 
 void Stage::warn(const std::string& what) {
     // Capped: a file can make one per prim.
-    if (warnings_.size() > kMaxWarnings) return;
-    if (warnings_.size() == kMaxWarnings)
+    if (warnings_.size() > kMaxStageWarnings) return;
+    if (warnings_.size() == kMaxStageWarnings)
         warnings_.push_back("Further warnings about the composition are left out.");
     else if (warned_.insert(what).second)
         warnings_.push_back(what);
@@ -353,9 +367,10 @@ Result<void> Stage::add_layers(LayerStack& stack, const Loaded& loaded, double o
 
 // ---- prim indices -----------------------------------------------------------------------------------------------
 
-Result<bool> Stage::count_node() {
+Result<bool> Stage::count_node(std::uint64_t count) {
     // Indices hold several nodes per prim.
-    if (++nodes_ / 8 > budget_.limits.maxNodes)
+    nodes_ += count;
+    if (nodes_ / 8 > budget_.limits.maxNodes)
         return check_import_limit(budget_.limits, ImportLimit::Nodes, nodes_ / 8, file_,
                                   "prims, counting what their arcs bring in")
             .error();
@@ -463,7 +478,10 @@ Result<void> Stage::check_cycle(const LayerStack& stack, const std::string& path
 // Inherits and specializes. A class a referenced layer inherits is also looked up in every layer stack above the
 // reference, stronger first, so the referencing scene can override it.
 Result<void> Stage::expand_classes(IndexNode& node, bool specialize, Chain& chain, std::vector<IndexNode>& out) {
-    const auto list = compose_list(node.sites, specialize ? &PrimSpec::specializes : &PrimSpec::inherits);
+    const auto member = specialize ? &PrimSpec::specializes : &PrimSpec::inherits;
+    // The entries count even when they bring nothing: every prim that inherits the list goes through it again.
+    if (auto r = count_node(list_items(node.sites, member)); !r.ok()) return r.error();
+    const auto list = compose_list(node.sites, member);
     for (const auto& [target, site] : list) {
         if (!prim_path(target)) {
             warn(std::format("{}: <{}> is not a prim path: it is ignored.", node.path, target));
@@ -509,7 +527,9 @@ Result<void> Stage::expand_classes(IndexNode& node, bool specialize, Chain& chai
 
 // References and payloads.
 Result<void> Stage::expand_arcs(IndexNode& node, bool payload, Chain& chain, std::vector<IndexNode>& out) {
-    const auto list = compose_list(node.sites, payload ? &PrimSpec::payloads : &PrimSpec::references);
+    const auto member = payload ? &PrimSpec::payloads : &PrimSpec::references;
+    if (auto r = count_node(list_items(node.sites, member)); !r.ok()) return r.error();
+    const auto list = compose_list(node.sites, member);
     const char* const kind = payload ? "payload" : "reference";
     for (const auto& [arc, site] : list) {
         const LayerStack* target = node.stack;
