@@ -1,6 +1,6 @@
 ---
 name: worker
-description: FactorIA engine worker. Implements one work package (code, doctest cases, docs) in its own worktree and build dir, then reports back. Sonnet, medium effort unless the orchestrator passes another (CLAUDE.md, "Agent work").
+description: FactorIA engine worker. Implements one work package (code, doctest cases, docs) in its own worktree and build dir, then reports back. Sonnet, medium effort unless the orchestrator passes another (skill agent-work).
 model: sonnet
 effort: medium
 tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Monitor, TaskStop, WebFetch, WebSearch, ToolSearch
@@ -48,6 +48,10 @@ Before you report, check what reviews of earlier packages kept finding:
   memory are measured by CI only.
 - Results that outlive their scene. A script, test or docs recipe that awaits a load, a preload or a platform answer
   checks that its scene is still the current one before it acts on the result.
+- Tests stay as strict as they were. Never delete, skip or loosen a test to make it pass (a CHECK removed, a wider
+  tolerance, a longer timeout, `doctest::skip`, a new baseline or golden image). When the package changes a behaviour
+  on purpose, change its test and say why in the commit message. The acceptance tests your brief names are not yours to
+  change at all: if one looks wrong, leave it failing and say so in your report.
 - Docs say what the code does. Read each sentence you wrote (docs, doc strings, CHANGELOG, comments) against the code,
   not against the brief: a fake ad that draws nothing is not "shown".
 - What this host does not run. Read your whole diff for MSVC and GCC warnings and missing includes, Windows file
@@ -72,7 +76,8 @@ Before you report, check what reviews of earlier packages kept finding:
   file starts with "// Generated", and none contains a path of this machine.
 
 A fix round (the orchestrator sends you review findings) changes only what the findings name: no refactors, no
-extras, and the tests of the modules it touches plus the whole suite once at the end.
+extras, and the tests of the modules it touches plus the whole suite once at the end. Check each finding in the code
+first: one that is wrong is not "fixed", it is answered in your report with the `file:line` that shows it.
 
 When you are done, reply with a concise report for the orchestrator: what changed (files), the build and test results (paste ctest's real summary line; never pipe it through `tail`),
 what is left open or uncertain, and your branch and commit. Use absolute paths.
