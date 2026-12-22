@@ -526,3 +526,5 @@ file: world_streaming_tests.cpp
 file: buoyancy_tests.cpp
 # voxel_runtime_tests.cpp: the voxel.* game commands and script API edit a VoxelVolume, a 3D component (Feature::Mesh3D)
 file: voxel_runtime_tests.cpp
+# geo_cache_play_test.cpp: draws GeometryCache, a 3D component (Feature::Mesh3D)
+file: geo_cache_play_test.cpp
