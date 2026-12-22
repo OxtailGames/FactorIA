@@ -104,7 +104,8 @@ register the components of 3D, terrain and 3D physics, nor `Video`: MeshRenderer
 LodGroup, the occlusion components, ReflectionProbe, LightProbeGroup, RealtimeGI, Terrain, Foliage, ScatterRule, StreamedWorld,
 StreamingAnchor, RigidBody3D, Collider3D, Heightfield3D, Joint3D, CharacterController3D, NavMesh3D, NavLink3D and Video. A scene
 that has one fails to load that component with "<name> is not in this player" and the hint to export with the full web player.
-2D, UI, audio, cameras, post effects and scripts are all there.
+2D, UI, audio, cameras, post effects and scripts are all there. It reads and writes no `.exr` picture either
+([OpenEXR](../assets/ASSETS_EXR.md) belongs to the 3D part).
 
 The `Animator` is there too, for what a 2D game uses it for: the keyframed clips of `clips` (`*.anim.json`), their `layers` and
 state machine, the events and `entity.animator`. Only its glTF skeleton is left out: an Animator with a `model` plays nothing and logs once per Animator "An Animator with the glTF model '...' is not in this
@@ -125,6 +126,7 @@ reads text only: no scene is loaded and no engine is started, so the check is qu
 | A command of a cut feature, called with a literal name: `fa.call("world.origin")` | every script that ships (`tools/` and `tests/` do not ship, so they are not read), up to 1 MiB each | `scripts/a.js:12:5: world.origin is not in this player: ...` (line and column of the name) |
 | A script native of a cut feature: `physics.raycast3d(`, `physics.raycast3dAll(`, `physics.overlapSphere(`, `physics.moveCharacter(`, `nav.findPath(`, `nav.findPaths(`, `nav.bake(`, `mesh.create(`, `mesh.update(`, `mesh.destroy(`, `mesh.info(`, `mesh.list(`, `mesh.save(` | the same scripts; a call inside a comment or a string is not found, and neither is one written with another name (`a.nav.bake(`, an `import { nav as n }`) | `scripts/a.js:4:15: physics.raycast3d() is not in this player: ...` |
 | `world.floatingOrigin.enabled: true` in factoria.json | the project file | a warning (`factoria.json#/world/floatingOrigin/enabled: ...`), not an error: the setting does nothing in the small player, which then lists it among the player's startup problems |
+| An `.exr` or `.hdr` picture that ships | the names of the files in the package | a warning, not an error: the small player reads neither, so the file only makes the page larger. Remove it with `export.exclude`; a sprite or UI picture that needs it takes a PNG instead |
 
 The three tables the check reads are the ones the player is built from (`component_features()`, `command_features()` and
 `script_native_features()`; docs/design/ARCHITECTURE_CORE.md, "Feature profiles", repository only), so it cannot say something the

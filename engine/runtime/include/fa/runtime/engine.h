@@ -49,6 +49,8 @@
 
 namespace fa {
 
+struct ImageF;
+
 // When Engine::step/frame draws the world.
 //   Always:   every frame is drawn (windowed play, the editor).
 //   OnDemand: every frame is SIMULATED (scripts, physics, audio, sprite animators and particles in the fixed step) but the
@@ -59,6 +61,10 @@ namespace fa {
 //             (Renderer::world_to_screen) need a drawn frame, so Engine::renderer() (what scripts reach them through)
 //             draws the current state first when frames were simulated since the last draw.
 enum class RenderMode { Always, OnDemand };
+
+// The `comments` attribute of an .exr screenshot (Engine::capture_linear): what the file holds.
+inline constexpr const char* kExrScreenshotHolds =
+    "FactorIA screenshot: scene-linear light (Rec.709) before exposure, tone mapping, colour grading and the interface";
 
 struct EngineConfig {
     std::string projectDir = ".";  // folder containing factoria.json
@@ -341,6 +347,10 @@ public:
     // that scale (sharp, never upscaled). A scale equal to the held one is the picture as the player sees it: with the player's render
     // scale below 1 that is the design-size image the upscale stage made (capture_frame is this call), not a smaller native image.
     bool capture_scaled(Image& out, double scale, std::string* error);
+    // The frame now in scene-linear light (Renderer::capture_linear): drawn again natively at `scale` without the screen-space
+    // items, before exposure, tone mapping and grading, so values go above 1. What an .exr screenshot holds. False + message in
+    // gamma colour space, on a GPU without float render targets, and from inside a frame.
+    bool capture_linear(ImageF& out, double scale, std::string* error);
     // The picture now, or the part of it inside `region` ({x, y, w, h} in design pixels; w or h <= 0 = the whole view),
     // magnified `zoom` times (0.25 .. 32, the result at most 8192 px per side). Up to 4x the frame is drawn again at that
     // render scale and cropped, so lines, text and shapes stay sharp (HUD and visible area as in a normal screenshot).
@@ -557,6 +567,7 @@ private:
     // hold_render_scale (player false) and set_render_scale (player true): validate, set the held scale and the player flag, and apply once;
     // nothing happens when both are as they were.
     bool hold(double scale, bool player, std::string* error);
+    bool capture_picture(double scale, Image* display, ImageF* linear, std::string* error);
     std::unique_ptr<Impl> impl_;
 };
 

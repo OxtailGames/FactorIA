@@ -726,7 +726,11 @@ struct Renderer::Impl {
     // Tests (renderer_final_floats / renderer_present_floats): the finished picture as floats, copied as it is (`present`
     // false) or through present()'s encode, read back from an RGBA16F image of physW x physH.
     bool read_floats(bool present, std::vector<float>& out, std::string* error);
-    Target floatTarget;               // the RGBA16F image read_floats draws into (tests only; freed with the targets)
+    // `view` (w x h) copied into floatTarget and read back: RGBA, row 0 = top.
+    bool read_view_floats(gpu::View view, int w, int h, bool present, std::vector<float>& out, std::string* error);
+    bool screenItems = true;  // Renderer::set_screen_items
+    Target
+        floatTarget;  // the RGBA16F image read_view_floats draws into (tests, capture_linear; freed with the targets)
     bool shadowTargetFailed = false;  // the shadow map could not be made: no shadows until a resize
     // The shadow atlas (shadow_cascades.h): R32F colour + depth (shadowTarget.texView is what the mesh programs sample). It grows to the
     // part of the atlas a frame uses and never shrinks while the renderer lives. A target a later job of the frame outgrew is kept in

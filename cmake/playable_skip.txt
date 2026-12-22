@@ -15,6 +15,8 @@
 # ---- engine core (engine/core/tests)
 # test_video.cpp: the playable profile has no MPEG video playback
 file: test_video.cpp
+# test_image_exr.cpp: the playable profile reads and writes no .exr (Feature::Mesh3D)
+file: test_image_exr.cpp
 
 # ---- engine scene (engine/scene/tests)
 # billboard_component_tests.cpp: the Billboard is a 3D component (Feature::Mesh3D)

@@ -3485,10 +3485,11 @@ static void register_lighting3d(TypeRegistry& r) {
                     "probes of the other kinds (use it for one or two probes). timeSliced (default): the probes take "
                     "turns, the more important and the longest ago captured first. onDemand: captured when the probe "
                     "appears and then only when the command render.probe_refresh asks for it.")
-        .asset_field("bakedMap", &ReflectionProbe::bakedMap, "any",
-                     "Project-relative path of the .probe.json that probe.bake wrote for this probe (it lists the .hdr "
-                     "pages next to it). Empty = not baked. A baked probe whose file is missing or older than its "
-                     "format logs one warning and stays empty; the file is watched and reloaded when it changes.")
+        .asset_field(
+            "bakedMap", &ReflectionProbe::bakedMap, "any",
+            "Project-relative path of the .probe.json that probe.bake wrote for this probe (it lists the .hdr or .exr "
+            "pages next to it). Empty = not baked. A baked probe whose file is missing or older than its "
+            "format logs one warning and stays empty; the file is watched and reloaded when it changes.")
         .field("intensity", &ReflectionProbe::intensity,
                "0..100: multiplies what the probe reflects and the diffuse light it gives. Default 1.")
         .range(0, 100)
@@ -6529,7 +6530,8 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                "(docs/rendering/RENDERING_LIGHTING.md, \"Contact shadows\").")
         .asset_field(
             "environmentMap", &SceneSettings::environmentMap, "hdri",
-            "An HDR image (.hdr, equirectangular: twice as wide as it is tall) of the surroundings. It lights and "
+            "An HDR image (.hdr or .exr, equirectangular: twice as wide as it is tall) of the surroundings. It lights "
+            "and "
             "reflects in every mesh (image-based lighting, baked on the GPU into the same cubes a sky uses), and "
             "it is drawn as the background too unless a skyMaterial is set or environmentBackground is off. It "
             "wins over the sky's own lighting (a skyMaterial or the physical sky) but not over a skyMaterial's "
@@ -6701,14 +6703,15 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
             "Perspective cameras only (an orthographic one keeps the cpu culling); a camera that draws into "
             "a CameraView, a render target or a capture is not culled by the pyramid (the Occluders cull it), "
             "and a reflection probe's or realtime GI capture never is. Shadows are never culled by it.")
-        .asset_field("lightmaps", &SceneSettings::lightmaps, "any",
-                     "The scene's baked lightmap: a *.lightmap.json manifest (written by the lightmap.bake command, "
-                     "next to its .hdr pages) that says, per entity, which rectangle of which page lights it. The "
-                     "renderer loads it with the scene and reloads it when a file changes; an entity listed in it "
-                     "(and with MeshRenderer.receiveGI) is lit by the baked irradiance instead of the ambient "
-                     "light, and lights with mode baked stop lighting it. \"\" (default) = no lightmap. A missing "
-                     "or invalid manifest is reported (render.assets) and the scene is drawn without it. "
-                     "docs/rendering/RENDERING_LIGHTMAPS.md.")
+        .asset_field(
+            "lightmaps", &SceneSettings::lightmaps, "any",
+            "The scene's baked lightmap: a *.lightmap.json manifest (written by the lightmap.bake command, "
+            "next to its .hdr or .exr pages) that says, per entity, which rectangle of which page lights it. The "
+            "renderer loads it with the scene and reloads it when a file changes; an entity listed in it "
+            "(and with MeshRenderer.receiveGI) is lit by the baked irradiance instead of the ambient "
+            "light, and lights with mode baked stop lighting it. \"\" (default) = no lightmap. A missing "
+            "or invalid manifest is reported (render.assets) and the scene is drawn without it. "
+            "docs/rendering/RENDERING_LIGHTMAPS.md.")
         .field("wind", &SceneSettings::wind,
                "The scene's wind: the world direction it blows towards times its speed, [x, y, z] in metres per "
                "second (each component is clamped to 1000). [0, 0, 0] (default) = no wind: nothing that reads it "

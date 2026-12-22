@@ -7,6 +7,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/core/image_exr.h"
 #include "fa/core/profiler.h"
 #include "fa/core/screenshot_files.h"
 #include "fa/render/renderer.h"
@@ -742,4 +743,88 @@ TEST_CASE("render.pick: lists what draws a pixel, topmost first") {
     CHECK(cut.result["truncated"] == true);
     CHECK_FALSE(c.call("render.pick", Json::object()).ok);
     CHECK_FALSE(c.call("render.pick", Json::parse(R"({"position":[1,2],"maks":3})")).ok);
+}
+
+TEST_CASE("game.screenshot: .exr holds the scene's linear light past white, without the interface") {
+    const char* scene = R"({
+  "format": "factoria.scene/1",
+  "settings": { "colorSpace": "linear", "skyColor": "#000000", "horizonColor": "#000000" },
+  "entities": [
+    { "id": "cam", "name": "Camera", "components": { "Transform": { "position": [0, 0, 4] },
+                                                    "Camera": { "projection": "perspective", "clearColor": "#000000" } } },
+    { "id": "lamp", "components": { "Transform": { "scale": [1.5, 1.5, 1.5] },
+                                    "MeshRenderer": { "mesh": "cube", "color": "#000000", "emissive": "#ffffff",
+                                                      "emissiveStrength": 4, "unlit": true } } },
+    { "id": "bar", "components": { "Panel": { "size": [60, 30], "anchor": [0, 0], "pivot": [0.5, 0.5],
+                                              "color": "#00ff00" } } }
+  ]
+})";
+    TempProject p("exr", scene);
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(headless_cfg(p), nullptr, &err), err);
+    auto& c = e.commands();
+    e.step(1);
+    const std::string png = (p.dir / "a.png").generic_string();
+    auto shown = c.call("game.screenshot", Json{{"path", png}});
+    if (!shown.ok) {
+        MESSAGE("no graphics on this machine: not run");
+        return;
+    }
+    const std::string file = (p.dir / "a.exr").generic_string();
+    auto r = c.call("game.screenshot", Json{{"path", file}});
+    if (!r.ok && r.error.dump().find("render target") != std::string::npos) {
+        MESSAGE("this GPU has no float render targets: not run");
+        return;
+    }
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    CHECK(r.result["format"] == "exr");
+    CHECK(r.result["peak"].get<double>() == doctest::Approx(4.0).epsilon(0.05));
+    CHECK(r.result["holds"].get<std::string>().find("tone mapping") != std::string::npos);
+    auto picture = load_image(png);
+    REQUIRE(picture.ok());
+    CHECK(rgb(*picture, 4, 4)[1] > 200);  // the panel is in the picture as shown
+    auto light = load_exr(file);
+    REQUIRE_MESSAGE(light.ok(), light.error().message);
+    CHECK(light->width == picture->width);
+    CHECK(light->height == picture->height);
+    const float* centre = light->at(light->width / 2, light->height / 2);
+    CHECK(centre[0] == doctest::Approx(4.0f).epsilon(0.05));
+    const float* corner = light->at(4, 4);
+    CHECK(corner[1] < 0.01f);  // and not in the light of the scene
+    // The interface is back in the next picture.
+    REQUIRE(c.call("game.screenshot", Json{{"path", png}}).ok);
+    picture = load_image(png);
+    REQUIRE(picture.ok());
+    CHECK(rgb(*picture, 4, 4)[1] > 200);
+
+    // A region, zoomed: the middle of the lamp.
+    auto part =
+        c.call("game.screenshot", Json{{"path", file}, {"region", Json::array({150, 80, 20, 20})}, {"zoom", 2}});
+    REQUIRE_MESSAGE(part.ok, part.error.dump());
+    CHECK(part.result["width"] == 40);
+    CHECK(part.result["height"] == 40);
+    light = load_exr(file);
+    REQUIRE(light.ok());
+    CHECK(light->at(20, 20)[0] == doctest::Approx(4.0f).epsilon(0.05));
+
+    // What cannot be done is refused, and writes nothing.
+    const std::string other = (p.dir / "b.exr").generic_string();
+    auto refused = [&](Json args, const char* needle) {
+        auto bad = c.call("game.screenshot", args);
+        CHECK_FALSE(bad.ok);
+        CHECK_MESSAGE(bad.error.dump().find(needle) != std::string::npos, bad.error.dump());
+        CHECK_FALSE(stdfs::exists(p.dir / "b.exr"));
+    };
+    refused(Json{{"format", "exr"}}, "path");
+    refused(Json{{"format", "png"}, {"path", other}}, "/format");
+    refused(Json{{"format", "exr"}, {"path", (p.dir / "b.png").generic_string()}}, ".exr");
+    refused(Json{{"format", "xr"}, {"path", other}}, "exr");
+    refused(Json{{"path", other}, {"frames", 3}}, "filmstrip");
+    refused(Json{{"path", other}, {"simulate", "greyscale"}}, "simulation");
+
+    // A gamma scene has no linear light to give.
+    e.world().settings().colorSpace = ColorSpace::Gamma;
+    e.step(1);
+    refused(Json{{"path", other}}, "linear");
 }

@@ -338,7 +338,9 @@ enum class SamplerKind : std::uint8_t { Nearest, Linear, LinearRepeat, NearestRe
 //            linear light for free, and filters them in linear light. Made so only while the scene is linear.
 //   Scene  : holds what the scene target holds (a CameraView or render-target image): linear in a linear scene, gamma in a gamma
 //            scene, and never converted.
-enum class TexEncoding : std::uint8_t { Raw, Srgb, Scene };
+//   Linear : half floats of linear light (an .exr file): read as they are in a linear scene, encoded to sRGB for a colour use
+//            in a gamma scene, as they are for data.
+enum class TexEncoding : std::uint8_t { Raw, Srgb, Scene, Linear };
 
 struct TextureAsset {
     std::string path;
@@ -370,6 +372,7 @@ struct TextureAsset {
     int tex_fix(bool linearScene, bool colour, bool displayOverLinear = false) const {
         const TexEncoding e = (atlas ? atlas->enc : enc);
         if (e == TexEncoding::Scene) return displayOverLinear && colour ? 2 : 0;
+        if (e == TexEncoding::Linear) return (!linearScene || displayOverLinear) && colour ? 2 : 0;
         const bool decoded = e == TexEncoding::Srgb;
         return linearScene && colour ? (decoded ? 0 : 1) : (decoded ? 2 : 0);
     }
@@ -1782,6 +1785,8 @@ private:
     // `data`: the pixels are not colour, so the image is never made as sRGB (data_texture).
     void upload_texture(TextureAsset& t, const Image& img, bool mips, bool data = false);
     void upload_rgba(TextureAsset& t, const Image& img, const std::vector<Image>& chain, bool data = false);
+    // An .exr as an RGBA16F texture with mips; false when the GPU cannot make or filter one.
+    bool upload_linear(TextureAsset& t, const ImageF& img);
     bool upload_ktx2(TextureAsset& t, const std::vector<std::uint8_t>& file, std::string_view name, std::string& error,
                      std::string& hint, bool& limitRefusal, bool data = false);
     bool upload_transcoded(TextureAsset& t, const TranscodedTexture& tex, bool data = false);
@@ -2404,6 +2409,8 @@ public:
     bool scene_has_alpha() const;
     // The scene holds values above 1 (RGBA16F, R11G11B10).
     bool scene_is_float() const;
+    // scene_is_float() of a linear scene, also while a gamma one is drawn.
+    bool linear_scene_is_float() const;
     // The format a COLOUR texture of this format is made in now: in a linear scene the sRGB variant (SRGB8A8, BC7/ASTC/ETC2 sRGB)
     // where the GPU samples and filters it, so the GPU decodes the texels to linear light before filtering; the format itself in
     // a gamma scene or where there is no sRGB variant (the shader then decodes: TextureAsset::enc, tex_fix).

@@ -336,14 +336,16 @@ void check_asset_value(Ctx& c, const std::string& file, const std::string& point
         auto seen = c.hdriProblems.find(path);
         if (seen == c.hdriProblems.end()) {
             std::string problem;
-            if (to_lower(stdfs::path(path).extension().generic_string()) != ".hdr") {
+            const std::string extension = to_lower(stdfs::path(path).extension().generic_string());
+            if (extension != ".hdr" && extension != ".exr") {
                 problem = "'" + path +
-                          "' is not a .hdr file: only Radiance .hdr panoramas are read. Hint: Convert it to an "
-                          "equirectangular .hdr and import it with assets.import.";
+                          "' is not a .hdr or .exr file: only Radiance .hdr and OpenEXR panoramas are read. Hint: "
+                          "Convert it to an equirectangular .hdr or .exr and import it with assets.import.";
             } else {
                 // The header is all hdri_check reads: not the whole panorama, which can be hundreds of megabytes.
                 std::ifstream in(stdfs::path(c.dir) / stdfs::path(path), std::ios::binary);
-                std::vector<char> head(16384);  // hdr_info's own header limit
+                // hdr_info's own header limit; an .exr header may be larger (comments, many channels or parts).
+                std::vector<char> head(extension == ".exr" ? std::size_t(1) << 20 : 16384);
                 in.read(head.data(), std::streamsize(head.size()));
                 auto check =
                     hdri_check(reinterpret_cast<const std::uint8_t*>(head.data()), std::size_t(in.gcount()), path);
@@ -354,8 +356,9 @@ void check_asset_value(Ctx& c, const std::string& file, const std::string& point
             seen = c.hdriProblems.emplace(path, problem).first;
         }
         if (!seen->second.empty())
-            c.error(file, pointer, "The environment map cannot be used: " + seen->second,
-                    "Import an equirectangular .hdr with assets.import (a panorama twice as wide as it is tall).");
+            c.error(
+                file, pointer, "The environment map cannot be used: " + seen->second,
+                "Import an equirectangular .hdr or .exr with assets.import (a panorama twice as wide as it is tall).");
     }
     if (f.assetType == "video") {  // it exists: can the engine play it? (a renamed .mp4 is the usual mistake)
         auto seen = c.videoProblems.find(path);

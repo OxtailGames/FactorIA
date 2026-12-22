@@ -2370,7 +2370,7 @@ void Renderer::Impl::render(World& world, float dt) {
             Frame& fr = frames[i];
             fr.cam = specs[i].cam;
             fr.wantWorld = specs[i].world;
-            fr.wantScreen = specs[i].screen;
+            fr.wantScreen = specs[i].screen && screenItems;
             setup(fr);
             // Once per rendered frame: it writes what each animator's `frame` says into Sprite.region, the same for every camera.
             if (attempt == 0 && i == 0) apply_sprite_frames(world, fr);

@@ -1,4 +1,4 @@
-// An HDRI (SceneSettings.environmentMap): the equirectangular Radiance .hdr that is the sky and the image-based lighting of a
+// An HDRI (SceneSettings.environmentMap): the equirectangular .hdr or .exr that is the sky and the image-based lighting of a
 // scene (M73-P3a-2). CPU only: this is what the importer (assets.import), `validate` and the renderer's asset cache all use, so
 // a file the importer accepts is a file the renderer loads, with the same limits and the same words when it does not.
 //
@@ -44,14 +44,14 @@ std::uint64_t hdri_decode_pixel_budget();
 // layout it looks like (a cube cross, a strip, a light probe) named. `name` begins the sentence ("sky.hdr").
 std::string hdri_layout_problem(int width, int height, std::string_view name);
 
-// What a .hdr says about itself, checked (the header is read, the pixels are not).
+// What a .hdr or .exr says about itself, checked (the header is read, the pixels are not).
 struct HdriCheck {
     int width = 0, height = 0;        // as in the file
     int gpuWidth = 0, gpuHeight = 0;  // what the GPU gets (the file shrunk to kHdriMaxWidth when wider)
     bool shrunk() const { return gpuWidth != width; }
     std::uint64_t gpuBytes = 0;  // RGBA16F with the mip chain
 };
-// Reads the header of a .hdr and applies every rule above: an error that names the file, what is wrong and the fix, for a
+// Reads the header of a .hdr or .exr and applies every rule above: an error that names the file, what is wrong and the fix, for a
 // header that is not Radiance's, a picture that is not equirectangular, one over the decode budget, or too small.
 Result<HdriCheck> hdri_check(const std::uint8_t* data, std::size_t size, std::string_view name);
 

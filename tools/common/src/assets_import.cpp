@@ -14,6 +14,7 @@
 #include "music_internal.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/strings.h"
+#include "fa/core/image_exr.h"
 #include "fa/core/image_float.h"
 #include "fa/core/import_limits_json.h"
 #include "fa/render/cube_lut.h"
@@ -302,6 +303,60 @@ Result<ImportOutput> import_hdri(const ImportRequest& request) {
                                 {"gpuHeight", check->gpuHeight},
                                 {"shrunkForTheGpu", check->shrunk()},
                                 {"gpuMegabytes", double(check->gpuBytes >> 20)}});
+    out.files.push_back({request.dest, std::move(*bytes)});
+    return out;
+}
+
+// An .exr: a panorama the renderer takes as an environment map is described as one (as import_hdri does), any other picture is
+// a texture of linear values. The file is decoded once, to prove that it reads, and copied as it is; with `layer`, what
+// lands in the project is that layer alone, written again as a scanline ZIP file.
+Result<ImportOutput> import_exr(const ImportRequest& request) {
+    auto bytes = read_bytes(request.source);
+    if (!bytes.ok()) return bytes.error();
+    const std::string name = fs::path_to_utf8(request.source.filename());
+    ExrReadOptions options;
+    options.layer = request.layer;
+    options.maxBytes = std::min(request.limits.maxDecompressedBytes, kMaxImageFloatBytes);
+    auto header = exr_info(bytes->data(), bytes->size(), options);
+    if (header.ok())
+        if (auto fit = check_image_size(request.limits, header->width, header->height, name); !fit.ok())
+            return fit.error();
+    ExrInfo info;
+    auto pixels = decode_exr(bytes->data(), bytes->size(), options, &info);
+    if (!pixels.ok()) return make_error(name + ": " + pixels.error().message, pixels.error().hint);
+    ImportOutput out;
+    out.warnings = info.notes;
+    if (!info.otherParts.empty())
+        out.warnings.push_back("The file holds " + std::to_string(info.otherParts.size() + 1) +
+                               " parts; the engine reads one of them (`layer` picks another).");
+    out.details = Json::object({{"width", info.width},
+                                {"height", info.height},
+                                {"channels", pixels->channels},
+                                {"pixelType", info.pixelType},
+                                {"compression", std::string(exr_compression_name(info.compression))}});
+    if (info.layers.size() > 1) {
+        Json layers = Json::array();
+        for (const std::string& layer : info.layers) layers.push_back(layer);
+        out.details["layers"] = std::move(layers);
+    }
+    if (!request.layer.empty()) {
+        ExrWriteOptions write;
+        write.type = info.pixelType == "half" ? ExrPixelType::Half : ExrPixelType::Float;
+        auto file = encode_exr(*pixels, write);
+        if (!file.ok()) return make_error(name + ": " + file.error().message, file.error().hint);
+        *bytes = std::move(*file);
+    }
+    auto environment = hdri_check(bytes->data(), bytes->size(), name);
+    out.details["environmentMap"] = environment.ok();
+    if (environment.ok()) {
+        out.details["gpuWidth"] = environment->gpuWidth;
+        out.details["gpuHeight"] = environment->gpuHeight;
+        out.details["shrunkForTheGpu"] = environment->shrunk();
+        out.details["gpuMegabytes"] = double(environment->gpuBytes >> 20);
+    } else {
+        out.nextSteps = {"Use it as a texture of linear values: a MeshRenderer or material \"texture\": \"" +
+                         request.dest + "\". It is not an environment map: " + environment.error().message};
+    }
     out.files.push_back({request.dest, std::move(*bytes)});
     return out;
 }
@@ -741,6 +796,7 @@ const std::map<std::string, Route>& routes() {
                                                    {".cube", {"lut", ".cube", import_lut}},
                                                    {".ies", {"ies", ".ies", import_ies}},
                                                    {".hdr", {"hdri", ".hdr", import_hdri}},
+                                                   {".exr", {"hdri", ".exr", import_exr}},
                                                    {".mpg", {"video", ".mpg", import_video}},
                                                    {".mpeg", {"video", ".mpeg", import_video}},
                                                    {".mp4", {"video", ".mpg", import_video}},
@@ -837,6 +893,10 @@ Json import_asset(const std::string& projectDir, const Json& a) {
     request.flat = arg_bool(a, "flat", false);
     request.clipName = arg_string(a, "name", false);
     request.timing = arg_string(a, "timing", false);
+    request.layer = arg_string(a, "layer", false);
+    if (!request.layer.empty() && ext != ".exr")
+        fail("invalid_argument", "/layer: only an .exr file holds layers; '" + ext + "' files do not.",
+             "Leave `layer` out.");
     const bool overwrite = arg_bool(a, "overwrite", false);
     auto exists = [&](const std::string& rel) {
         std::error_code ec;
@@ -1084,6 +1144,9 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "faces or a mirror-ball light probe is refused with the layout named and how to convert it. A picture "
         "wider than 4096 is shrunk for the GPU when it is loaded; one over 8192 x 4096 is refused from its "
         "header. A file that is cut short is an error.\n"
+        "- .exr: OpenEXR (scanline or tiled, half, float or uint; none, RLE, ZIPS, ZIP, PIZ or PXR24; B44 and DWA are "
+        "refused), checked and copied to assets/hdri/. An equirectangular one is an environment map like a .hdr; any "
+        "picture is a texture of linear values. `layer` takes one layer of a file with several.\n"
         "- .mid .midi: becomes a song document (assets/music/<name>.song.json, or `path`): tracks, patterns, "
         "sections from markers, drums as grids (music.import_midi has the options `quantize` and "
         "`soundfont`; docs/MUSIC.md, \"MIDI\").\n"
@@ -1117,6 +1180,7 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "columns":{"type":"integer","minimum":1,"description":"Aseprite only: frames per row of the baked sprite sheet (default ceil(sqrt(frames))); recorded as `sheet.columns` of the document."},
         "flat":{"type":"boolean","default":false,"description":"Aseprite only: skip the image document and write ONE PNG sprite sheet with its `sheet` entry (the layers are flattened, a ping-pong or reverse tag becomes a forward clip)."},
         "name":{"type":"string","description":".gif only: the name of the clip in the sheet entry. Default: the file's name."},
+        "layer":{"type":"string","description":".exr only: the layer (\"diffuse\"), part or channel to take from a file that holds several; the file written then holds that picture alone (scanlines, ZIP). Without it the file is copied as it is and the engine reads its own R, G, B or Y."},
         "timing":{"type":"string","enum":["exact","average"],"default":"exact","description":".gif only: exact repeats a frame that shows longer so one fps plays the delays as they were; average keeps every frame once at the average speed."},
         "overwrite":{"type":"boolean","default":false,"description":"Replace files that already exist."}
       }})");
