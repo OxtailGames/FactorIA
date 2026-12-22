@@ -1,6 +1,7 @@
 // Private: the soft bodies of the 2D physics (SoftBody2D, fa/scene/soft_body2d.h). Physics2D owns one Soft2D and runs it
 // inside its fixed step, after b2World_Step: a position based solver of the points of every body (sides, area, shape
-// matching) against the Box2D shapes around it and against each other. Rigid bodies are pushed back with impulses.
+// matching) against the Box2D shapes around it and against each other. A dynamic body and the points that touch it get
+// equal and opposite impulses.
 //
 // Determinism: bodies in creation order, points by index, what a Box2D query returns sorted by entity and position before
 // it is solved, ordered maps only, fa::det for every angle.
@@ -41,7 +42,7 @@ public:
     void origin_shifted();
 
     void apply_impulse(World& world, Entity e, Vec3 impulse, float ppm);
-    void apply_force(World& world, Entity e, Vec3 force);
+    void apply_force(World& world, Entity e, Vec3 force, float ppm);
     void set_velocity(World& world, Entity e, Vec3 velocity);
 
     // The soft body `e` touches something in direction `dir` (a unit vector).
@@ -83,15 +84,18 @@ private:
         int missing = 0;
     };
     struct Frame;  // one body during a step (soft2d.cpp)
+    struct RigidContact;
 
     void remove(World& world, std::uint64_t key);
+    void wake_partners(World& world, std::uint64_t key) const;
+    void warn_clamped(const World& world, Entity e);
     void wake_bodies(const Rec& rec) const;
     const SoftBody2D* queryable(const World& world, const Rec& rec, std::int32_t mask, Entity ignore) const;
 
     std::map<std::uint64_t, Rec> recs_;
     std::vector<std::uint64_t> order_;                                  // creation order
     std::map<std::pair<std::uint64_t, std::uint64_t>, Touch> touches_;  // (soft body, what it touches)
-    std::set<std::uint64_t> warned_;
+    std::set<std::uint64_t> warned_, clamped_;
     std::uint64_t stamp_ = 0;
 };
 

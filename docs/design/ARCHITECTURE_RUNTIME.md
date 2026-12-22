@@ -7,8 +7,9 @@ Part of [FactorIA architecture](ARCHITECTURE.md) (the entry page lists every pag
 `SoftBody2D` (`engine/scene/include/fa/scene/soft_body2d.h`: the component and its plain `SoftBody2DRuntime`) is solved
 by `engine/physics/src/soft2d.cpp`, a position-based solver of its own, inside the 2D physics step, right after
 `b2World_Step`. Box2D holds no body for it: the solver reads the shapes around each outline with an overlap query (sorted,
-so the order of Box2D's tree never matters), moves them back along the step for its substeps, and hands dynamic bodies an
-impulse that acts from the next step. Raycasts, shape casts, overlaps and `is_touching` of `Physics2D` merge the soft
+so the order of Box2D's tree never matters) and moves them back along the step for its substeps. A contact with a
+dynamic body is solved on the velocities as equal and opposite impulses on the body and the points, with their true
+masses; depth is taken out of both positions (the body is moved when the step is done), which adds no speed. Raycasts, shape casts, overlaps and `is_touching` of `Physics2D` merge the soft
 bodies into Box2D's answers. A renderer reads `rt.points` and `rt.previous` and blends them as it blends Transforms.
 
 ## Animation

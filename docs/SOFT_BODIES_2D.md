@@ -55,7 +55,11 @@ resistance), `fixedRotation` (the body deforms but does not roll: a player chara
 **Dents.** With `plasticity` above 0, a deformation deeper than a tolerance stays. `dentLimit` (share of the body's mean
 radius, default 0.35) bounds how far a point moves from the authored outline. The dents are in the field `dents`
 `[dx0, dy0, ...]`, which scenes and saves keep; write `[]` to repair the body. With `plasticity` 0 the shape always
-comes back.
+comes back. Dents move points around the body's centre, never the body: what they add up to is taken out (one point
+pushed in moves every other point a little the other way).
+
+**Mirroring.** A negative scale (its own or a parent's) mirrors the outline and its dents. Turning it over while the
+game runs keeps the body's velocity and drops the wobble of that moment.
 
 ## What it collides with
 
@@ -65,9 +69,9 @@ comes back.
 - Other soft bodies.
 - `layer` and `mask` filter in both directions, as between colliders.
 
-Contacts with dynamic rigid bodies push both sides according to their masses. So that a heavy crate on a light jelly
-stays stable, a soft body resists a rigid body more than 4 times heavier as if it weighed a quarter of that body. Give
-the soft body more `density` when it has to carry heavy things.
+A dynamic rigid body and a soft body trade momentum: what one gains the other loses, according to their masses. A soft
+body is light (a circle of radius 32 with `density` 1 weighs about 0.3 kg), so give it more `density` when it has to
+carry or stop heavy things: a much heavier body squashes it.
 
 A kinematic body goes where its script puts it, and the soft body gets out of its way.
 
@@ -76,7 +80,9 @@ A kinematic body goes where its script puts it, and the soft body gets out of it
 - The `Transform` follows the body: position = the centre of the points, rotation = how far the outline has turned
   (unless `fixedRotation`). Setting the position or rotation teleports the body with its current deformation.
 - `applyImpulse`, `applyForce`, `setVelocity` and writing `velocity` move the whole body and keep the wobble. A force at
-  a point acts at the centre; a torque does nothing, as on other 2D bodies. `feel` knockback works too.
+  a point acts at the centre; a torque does nothing, as on other 2D bodies. `feel` knockback works too. A velocity
+  above 20000 units per second, or a force that accelerates the body by more than a million units per second squared,
+  is cut to that limit (one warning).
 - `isGrounded()` works on the soft body, and on a rigid body that rests on one.
 - `raycast`, `raycastAll`, shape casts and overlaps find soft bodies by their outline (a cast that starts inside one
   skips it, as with a collider).
@@ -96,8 +102,10 @@ export default class Blob extends Behaviour {
 ## Sleeping
 
 A body that barely moves for half a second, and touches no moving dynamic body, falls asleep and costs almost nothing. It
-wakes when something moves into it, when a force, an impulse, a velocity or a teleport reaches it, when what is around
-it changes (its support goes away) or when gravity or its material change. `allowSleep: false` keeps it awake.
+wakes when something moves into it or an awake dynamic body presses on it however slowly, when a force, an impulse, a
+velocity or a teleport reaches it, when what is around it changes (its support goes away, a soft one too), when it is
+switched on again, or when gravity or its material change. Sensors report it asleep or awake. `allowSleep: false` keeps
+it awake.
 
 ## Limits and cost
 

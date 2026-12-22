@@ -1895,7 +1895,7 @@ void Physics2D::apply_impulse(World& world, Entity e, Vec3 impulse) {
 }
 
 void Physics2D::apply_force(World& world, Entity e, Vec3 force) {
-    if (soft_.has(e)) return soft_.apply_force(world, e, force);
+    if (soft_.has(e)) return soft_.apply_force(world, e, force, settings_.pixelsPerMeter);
     auto it = bodies_.find(e.bits());
     if (it == bodies_.end() || it->second.type != BodyType::Dynamic) return;
     const float inv = 1.0f / settings_.pixelsPerMeter;
