@@ -11,9 +11,8 @@ assets.import {"source":"C:/sim/flag.abc","scale":0.01,"license":"CC0"}
 assets.inspect {"path":"assets/models/flag.fageo"}
 ```
 
-**What the engine does with a geometry cache today:** it imports it, checks it (`factoria validate`), describes it
-(`assets.inspect`), packs it and reads it from C++ (`fa/scene/geo_cache.h`). No component draws one yet. An animation that
-only moves whole objects becomes a `.glb`, which is drawn and animated like any model.
+A deforming mesh becomes a geometry cache (`.fageo`), which a [`GeometryCache` component plays](#playing-a-cache). An
+animation that only moves whole objects becomes a `.glb`, which is drawn and animated like any model.
 
 ## What an import makes
 
@@ -80,6 +79,58 @@ mesh at most 4095 face sets.
 The frames of a `.fageo` are written one at a time next to the destination and moved into place when the import succeeds,
 so a failed or cancelled import leaves nothing behind. A killed one leaves a `<name>.fageo.fa-tmp<pid>_<n>` file: exports
 leave it out, and the next import of the same file removes it once it is ten minutes old.
+
+## Playing a cache
+
+A `GeometryCache` component draws a `.fageo`; the entity needs no `MeshRenderer`. In the editor, drag the file from the
+asset browser onto the Viewport, or right-click the empty space of the Hierarchy, **Create geometry cache**, and set
+`cache`. In a scene:
+
+```json
+{"id": "flag", "components": {
+  "Transform": {"position": [0, 2, 0]},
+  "GeometryCache": {"cache": "assets/models/flag.fageo",
+                    "materials": {"cloth": "materials/cloth.material.json"}}}}
+```
+
+**The clock.** `time` is the number of seconds from the first frame: what is shown. While `playing` it advances in the
+fixed step (a paused game stops it and `time.scale` applies) at `speed` seconds per second, backwards when negative.
+
+- `loop`: `loop` (the default) wraps, `pingpong` turns around at both ends, `once` stops at the end (at the start when it
+  plays backwards), sets `playing` to false and sends `geocache.finished` with `{id, cache}`
+  (`world.on('geocache.finished', ...)` in a script).
+- `startTime` and `endTime` limit what is played (0 = the whole file).
+- `interpolate` (default true): a track whose faces never change blends positions and normals between two frames. A track
+  whose faces change shows the nearest frame and, when the file has velocities, moves its vertices along them; without
+  velocities it steps.
+- To drive it yourself, set `playing` to false and write `time`: from a script, or with a property track of a
+  [timeline](../animation/ANIMATION_TIMELINE.md) on `GeometryCache.time`. In the editor, dragging `time` in the
+  Inspector shows that frame.
+
+**How it looks.** `color`, `texture`, `metallic`, `roughness` and `normalMap` work as on a `MeshRenderer`, and the
+vertex colours of the cache multiply them. `materials` gives a `*.material.json` to a slot by its name, `material` to
+every other slot. `track` draws one track only. `castShadows` and `receiveShadows` are those of a mesh.
+
+**Where it is drawn.** It goes through the passes of a mesh (colour, depth, shadows, reflection captures), is picked and
+outlined in the editor and is culled by the bounds of its frame. A track's transform may mirror or shear. TAA and motion
+blur get motion vectors from the vertices, or from the velocities when the faces change (none without them). Two limits:
+it has no levels of detail, and ray tracing leaves it out (one warning), so it casts no ray-traced shadow and appears in
+no ray-traced reflection; shadow maps and screen-space effects do see it.
+
+**Reading and memory.** Frames are read from the file and decoded as they are needed, up to 4 ahead in the playing
+direction on worker threads, and entities that play the same cache share them. At most 64 MiB of decoded frames are kept
+per cache and 192 MiB in all (24 and 64 MiB on Android, iOS and the web); the frames on screen are kept even past those
+limits. Each entity also has vertex and index buffers of its own, sized for the largest frame of its tracks.
+
+- A game window does not wait for a frame: one that is not ready leaves the last one on screen, and a screenshot shows
+  what the window showed. Headless runs (their screenshots and tests with them), the editor and the first frame of an
+  entity do wait, so their pictures are exactly the frame of `time`.
+- A file that is removed or damaged while it plays logs one error and the last geometry stays.
+- `assets.inspect` gives what a cache takes (`geometryCache.memory`), `game.render_stats` the totals (`geometryCaches`,
+  `geometryCacheVertices`, `geometryCacheBytes`) and the profiler `geometryCacheMB`.
+- `factoria validate` reports a missing file, a slot or track the cache does not have and an `endTime` that is not after
+  `startTime`. In a project for Android or iOS it warns about a cache whose frames are too large to read ahead (over
+  4.8 MiB each).
 
 ## The .fageo format
 
