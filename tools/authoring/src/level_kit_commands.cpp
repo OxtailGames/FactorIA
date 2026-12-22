@@ -458,8 +458,12 @@ Json cmd_kit_fit(Engine::Impl& I, const Json& a) {
         } else if (!I.commands.has("review.sheet")) {
             rv["reason"] = "review.sheet is not available in this process (the findings above carry the places as "
                            "`from` and `to`).";
+        } else if (const std::string base = path.substr(0, path.size() - std::string(".level.json").size()) + ".kitfit";
+                   fs::is_ai_config_path(base)) {
+            rv["reason"] =
+                "The level is in the configuration folder of an AI tool, where no command writes: copy it to a "
+                "folder of the project such as levels/ to get the pictures.";
         } else {
-            const std::string base = path.substr(0, path.size() - std::string(".level.json").size()) + ".kitfit";
             // pictures of an earlier run with more findings: only gap<N>.png files of this folder
             for (const std::string& old : fs::list(base, false, ".png")) {
                 const std::string name = fs::filename(old);

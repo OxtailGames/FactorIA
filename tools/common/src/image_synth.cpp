@@ -44,7 +44,8 @@ long long squared_difference(const std::uint8_t* a, const std::uint8_t* b, std::
 void mix_pixel(const std::uint8_t* a, const std::uint8_t* b, int m, std::uint8_t* out) {
     const int wa = a[3] * (255 - m), wb = b[3] * m, sum = wa + wb;
     for (int c = 0; c < 3; ++c)
-        out[c] = std::uint8_t(sum ? (a[c] * wa + b[c] * wb + sum / 2) / sum : (a[c] * (255 - m) + b[c] * m + 127) / 255);
+        out[c] =
+            std::uint8_t(sum ? (a[c] * wa + b[c] * wb + sum / 2) / sum : (a[c] * (255 - m) + b[c] * m + 127) / 255);
     out[3] = std::uint8_t((sum + 127) / 255);
 }
 
@@ -86,15 +87,9 @@ struct Quilt {
     Rng rng;
 
     Quilt(const Image& img, int w, int h, std::uint64_t seed)
-        : sw(img.width),
-          sh(img.height),
-          width(w),
-          height(h),
-          source(premultiplied(img)),
-          canvas(std::size_t(w) * std::size_t(h) * 4, 0),
-          from(std::size_t(w) * std::size_t(h), 0),
-          filled(std::size_t(w) * std::size_t(h), 0),
-          rng(seed) {}
+        : sw(img.width), sh(img.height), width(w), height(h), source(premultiplied(img)),
+          canvas(std::size_t(w) * std::size_t(h) * 4, 0), from(std::size_t(w) * std::size_t(h), 0),
+          filled(std::size_t(w) * std::size_t(h), 0), rng(seed) {}
 
     void set(std::size_t at, std::uint32_t src) {
         from[at] = src;
@@ -117,7 +112,8 @@ struct Quilt {
         std::vector<Run> runs;
         for (int v = 0; v < P; ++v)
             for (int u = 0; u < P; ++u) {
-                const std::size_t i = std::size_t((y0 + v) % height) * std::size_t(width) + std::size_t((x0 + u) % width);
+                const std::size_t i =
+                    std::size_t((y0 + v) % height) * std::size_t(width) + std::size_t((x0 + u) % width);
                 at[std::size_t(v) * P + u] = i;
                 if (!filled[i]) continue;
                 if (runs.empty() || runs.back().v != v || runs.back().u + runs.back().length != u)
@@ -153,7 +149,8 @@ struct Quilt {
     }
 
     // A source position among those that agree best (within a tenth of the best) with the pixels under the piece.
-    void choose(const std::vector<Run>& runs, const std::vector<std::uint8_t>& target, int nx, int ny, int& sx, int& sy) {
+    void choose(const std::vector<Run>& runs, const std::vector<std::uint8_t>& target, int nx, int ny, int& sx,
+                int& sy) {
         struct Found {
             long long error;
             int x, y;
@@ -205,16 +202,14 @@ struct Piece {
     int x, y, left, right, top, bottom;
 };
 
-Error cancelled_error() {
-    return make_error("Cancelled: no picture was made.", "Run the command again to make it.");
-}
+Error cancelled_error() { return make_error("Cancelled: no picture was made.", "Run the command again to make it."); }
 
 // Lays the pieces in order; false when the command was cancelled.
 bool lay(Quilt& q, const std::vector<Piece>& pieces, const char* what) {
     const long long count = static_cast<long long>(pieces.size());
     const long long area = std::max<long long>(1, 2LL * q.patch * std::max(1, q.patch / 4));
-    q.candidates = int(std::clamp<long long>(kSearchBudget / std::max<long long>(1, count * area), kMinCandidates,
-                                             kMaxCandidates));
+    q.candidates = int(
+        std::clamp<long long>(kSearchBudget / std::max<long long>(1, count * area), kMinCandidates, kMaxCandidates));
     const std::size_t every = std::max<std::size_t>(1, pieces.size() / 10);
     for (std::size_t i = 0; i < pieces.size(); ++i) {
         if (command_cancelled()) return false;
@@ -230,7 +225,8 @@ Image picture_of(const Image& source, const std::vector<std::uint32_t>& from, in
     out.width = width;
     out.height = height;
     out.rgba.resize(from.size() * 4);
-    for (std::size_t i = 0; i < from.size(); ++i) std::copy_n(&source.rgba[std::size_t(from[i]) * 4], 4, &out.rgba[i * 4]);
+    for (std::size_t i = 0; i < from.size(); ++i)
+        std::copy_n(&source.rgba[std::size_t(from[i]) * 4], 4, &out.rgba[i * 4]);
     return out;
 }
 
@@ -334,8 +330,8 @@ Result<ImageSynthResult> finish_tile(const Image& source, const Quilt& q, int pr
 
 Result<void> check_sides(const char* pointer, const char* what, int width, int height) {
     if (width < kMinSide || height < kMinSide || width > kImageSynthMaxSize || height > kImageSynthMaxSize)
-        return make_error(std::format("{}: {} is {} x {} pixels; a side must be {} to {}.", pointer, what, width, height,
-                                      kMinSide, kImageSynthMaxSize),
+        return make_error(std::format("{}: {} is {} x {} pixels; a side must be {} to {}.", pointer, what, width,
+                                      height, kMinSide, kImageSynthMaxSize),
                           width < kMinSide || height < kMinSide
                               ? "Use a bigger picture (image.resize or image.edit can make one)."
                               : "Use a smaller size, or make it in parts.");
@@ -349,9 +345,7 @@ Result<void> check_source(const char* pointer, const Image& source) {
     return {};
 }
 
-int default_patch(int side) {
-    return std::min(std::clamp(side / 4, 8, 96), std::max(kMinPatch, side * 2 / 3));
-}
+int default_patch(int side) { return std::min(std::clamp(side / 4, 8, 96), std::max(kMinPatch, side * 2 / 3)); }
 
 // The mean luma of the opaque pixels of a box, 0..255 (-1 with none).
 int mean_luma(const Image& img, int x0, int y0, int x1, int y1) {
@@ -372,7 +366,8 @@ void warn_lighting(const Image& img, std::vector<std::string>& warnings) {
     auto compare = [&](int a, int b, const char* first, const char* second) {
         if (a < 0 || b < 0 || std::abs(a - b) <= 24) return;
         warnings.push_back(std::format(
-            "The {} quarter of the picture is on average {} levels (of 255) from the {} quarter. Cuts hide edges, not a "
+            "The {} quarter of the picture is on average {} levels (of 255) from the {} quarter. Cuts hide edges, not "
+            "a "
             "change of light or colour across the picture, so the repeat may still show: even out the lighting first "
             "(image.edit), or crop to a more uniform area.",
             first, std::abs(a - b), second));
@@ -389,8 +384,9 @@ void warn_edges(ImageSynthResult& r, bool exact) {
         r.edgeAdjusted, pairs - 1,
         exact ? "copied (exact colours: facing pixels must be equal) from" : "mixed towards");
     if (r.edgeAdjusted > pairs / 4)
-        text += " That is much of the edge, so a line may show when it repeats: try another `seed`, or a picture with a "
-                "more regular pattern.";
+        text +=
+            " That is much of the edge, so a line may show when it repeats: try another `seed`, or a picture with a "
+            "more regular pattern.";
     r.warnings.push_back(std::move(text));
 }
 
@@ -483,36 +479,77 @@ Result<ImageSynthResult> make_seamless(const Image& source, const ImageSeamlessO
     return result;
 }
 
+namespace {
+
+int auto_overlap(int patch) { return std::max(1, patch / 4); }
+
+// The largest piece: it fits in the example and in the result; in one that tiles, two thirds of it at most, so that no piece
+// meets itself.
+int largest_patch(int side, const ImageSynthesizeOptions& o) {
+    return std::min({side, o.tile ? std::min(o.width, o.height) * 2 / 3 : std::min(o.width, o.height), kMaxPatch});
+}
+
+// How many pieces of `patch` lie along `length` pixels.
+int pieces_along(int length, int patch, int overlap, bool tile) {
+    const int step = patch - overlap;
+    return tile ? (length + step - 1) / step : (length - patch + step - 1) / step + 1;
+}
+
+long long piece_count(int patch, int overlap, const ImageSynthesizeOptions& o) {
+    return static_cast<long long>(pieces_along(o.width, patch, overlap, o.tile)) *
+           pieces_along(o.height, patch, overlap, o.tile);
+}
+
+}  // namespace
+
+int synthesize_patch(int exampleWidth, int exampleHeight, const ImageSynthesizeOptions& options) {
+    if (options.patch) return options.patch;
+    const int side = std::min(exampleWidth, exampleHeight), fits = largest_patch(side, options);
+    int patch = std::max(kMinPatch, std::min(default_patch(side), fits));
+    // A small example and a large result: bigger pieces, so that there are not too many of them.
+    while (patch < fits &&
+           piece_count(patch, options.overlap ? std::min(options.overlap, patch / 2) : auto_overlap(patch), options) >
+               kMaxPatches)
+        ++patch;
+    return patch;
+}
+
 Result<ImageSynthResult> synthesize_image(const Image& example, const ImageSynthesizeOptions& options) {
     if (auto ok = check_source("/example", example); !ok.ok()) return ok.error();
     const int W = options.width, H = options.height;
     if (auto ok = check_sides("/size", "the result", W, H); !ok.ok()) return ok.error();
     const int side = std::min(example.width, example.height);
-    // A piece fits in the example and in the result; in one that tiles, two thirds of it at most, so that no piece meets itself.
-    const int fits = std::min({side, options.tile ? std::min(W, H) * 2 / 3 : std::min(W, H), kMaxPatch});
+    const int fits = largest_patch(side, options);
     if (options.patch && (options.patch < kMinPatch || options.patch > fits))
-        return make_error(std::format("/patch: {} is out of range: with an example of {} x {} and a result of {} x {}{} "
-                                      "a patch is {} to {} pixels.",
-                                      options.patch, example.width, example.height, W, H,
-                                      options.tile ? " that tiles" : "", kMinPatch, fits),
-                          "Leave `patch` out to have it chosen from the example.");
-    const int patch = options.patch ? options.patch : std::max(kMinPatch, std::min(default_patch(side), fits));
+        return make_error(
+            std::format("/patch: {} is out of range: with an example of {} x {} and a result of {} x {}{} "
+                        "a patch is {} to {} pixels.",
+                        options.patch, example.width, example.height, W, H, options.tile ? " that tiles" : "",
+                        kMinPatch, fits),
+            "Leave `patch` out to have it chosen from the example.");
+    const int patch = synthesize_patch(example.width, example.height, options);
     if (options.overlap < 0 || options.overlap > patch / 2)
         return make_error(std::format("/overlap: {} is out of range: with a patch of {} an overlap is 1 to {}.",
                                       options.overlap, patch, patch / 2),
                           "Leave `overlap` out, or use a bigger `patch`.");
-    const int overlap = options.overlap ? options.overlap : std::max(1, patch / 4);
-    const int step = patch - overlap;
+    const int overlap = options.overlap ? options.overlap : auto_overlap(patch);
 
-    auto count = [&](int length) {
-        return options.tile ? (length + step - 1) / step : (length - patch + step - 1) / step + 1;
-    };
-    const int nx = count(W), ny = count(H);
-    if (static_cast<long long>(nx) * ny > kMaxPatches)
-        return make_error(std::format("/patch: {} x {} pixels from pieces of {} with an overlap of {} takes {} pieces, "
+    const int nx = pieces_along(W, patch, overlap, options.tile), ny = pieces_along(H, patch, overlap, options.tile);
+    if (const long long pieces = piece_count(patch, overlap, options); pieces > kMaxPatches) {
+        const bool biggerWorks = piece_count(fits, auto_overlap(fits), options) <= kMaxPatches;
+        return make_error(std::format("{}: {} x {} pixels from pieces of {} with an overlap of {} takes {} pieces, "
                                       "more than {}.",
-                                      W, H, patch, overlap, static_cast<long long>(nx) * ny, kMaxPatches),
-                          "Use a bigger `patch`, a smaller `overlap` or a smaller size.");
+                                      options.patch     ? "/patch"
+                                      : options.overlap ? "/overlap"
+                                                        : "/size",
+                                      W, H, patch, overlap, pieces, kMaxPatches),
+                          biggerWorks
+                              ? std::format("Leave `patch` and `overlap` out, or use a bigger `patch` (up to {} "
+                                            "here) or a smaller `overlap`.",
+                                            fits)
+                              : "The example is too small for a result of this size: use a smaller `size` or a "
+                                "larger example.");
+    }
     auto pos = [&](int i, int n, int length) {
         if (options.tile) return int(static_cast<long long>(i) * length / n);
         return n > 1 ? int(static_cast<long long>(i) * (length - patch) / (n - 1)) : 0;

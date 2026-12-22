@@ -320,6 +320,8 @@ void register_model_impostor_command(CommandRegistry& registry,
 Json model_uv_report_json(
     const ModelUvReport&
         report);  // the measurements of a uv section as JSON (model.uv, and `uv` in the model.* measurements)
+// The same for the `uv` of a build (which must have one), with `seamInSight` measured on its mesh.
+Json model_build_uv_json(const ModelBuild& build);
 void register_audio_commands(CommandRegistry& registry,
                              const std::string& projectDir);  // assets.generate_loop, assets.convert_audio
 void register_subset_font_command(CommandRegistry& registry, const std::string& projectDir);

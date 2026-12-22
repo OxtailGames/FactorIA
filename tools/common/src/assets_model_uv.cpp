@@ -267,7 +267,8 @@ Json model_uv_command(const std::string& projectDir, const Json& a) {
     std::vector<std::string> names;
     const ModelMesh mesh = mesh_of(build.data, names);
     const bool made = build.uv.has_value();
-    const ModelUvReport report = made ? *build.uv : model_uv_measure(mesh, names);
+    ModelUvReport report = made ? *build.uv : model_uv_measure(mesh, names);
+    if (made) model_uv_measure_sight(mesh, report);  // the evaluator leaves it out
 
     Json result = Json::object({{"path", rel}, {"changed", changed}});
     result["uv"] = doc->uv ? model_uv_settings_json(*doc->uv) : Json();
@@ -346,8 +347,21 @@ Json model_uv_report_json(const ModelUvReport& r) {
          {"overlap", round_to(r.overlap, 4)},
          {"outsideTriangles", r.outsideTriangles},
          {"parts", parts}});
+    if (r.seamInSight)
+        out["seamInSight"] = obj({{"length", round_to(r.seamInSight->length, 3)},
+                                  {"share", round_to(r.seamInSight->share, 3)},
+                                  {"directions", r.seamInSight->directions}});
     if (!r.warnings.empty()) out["warnings"] = r.warnings;
     return out;
+}
+
+Json model_build_uv_json(const ModelBuild& build) {
+    ModelUvReport report = *build.uv;
+    if (!report.seamInSight) {
+        std::vector<std::string> names;
+        model_uv_measure_sight(mesh_of(build.data, names), report);
+    }
+    return model_uv_report_json(report);
 }
 
 void register_model_uv_command(CommandRegistry& registry, const std::string& projectDir) {
@@ -378,8 +392,9 @@ void register_model_uv_command(CommandRegistry& registry, const std::string& pro
         "true` puts `set` in place of the section, `clear: true` removes it; the document is checked as a "
         "whole and a mistake returns every issue with its JSON pointer and writes nothing. Then the .glb is "
         "baked again (unless bake is false). The result measures the uvs: texels per metre (mean, min, max, "
-        "per part), stretch (1 = none, 2 = a texture drawn twice as long one way as the other), seams, "
-        "mirrored triangles, how full the texture is, overlap and uvs outside 0..1, with warnings that say "
+        "per part), stretch (1 = none, 2 = a texture drawn twice as long one way as the other), seams and how "
+        "much of them is seen from outside (seamInSight), mirrored triangles, how full the texture is, overlap and uvs "
+        "outside 0..1, with warnings that say "
         "what to change; with no `set` or `clear` it only measures (a document with no uv section is "
         "measured on its primitives' own uvs). Unless picture is false it returns the layout (`$image`): the "
         "texture square with every triangle at its uvs, a colour per part, mirrored triangles red.";

@@ -307,14 +307,15 @@ the same command made it or with `overwrite: true`.
   join. It is shifted by half, which makes the outer edges join, and pieces of the original are laid over the cross where
   the old edges now meet. The picture stays where it was, unless moving it round (it repeats, so nothing is lost) halves
   the edge pixels that would have to be changed. `out` defaults to `<path>-seamless.png`. The result has `seamCheck` and `before` (`{seamless,
-  tolerance, interior, pixelPairs, mismatched, worst}`: the seam check of [Tiles](IMAGES_FRAMES_TILES.md#the-seam-check)
+  tolerance, interior, pixelPairs, mismatched, worst}`: the seam check of [Tiles](IMAGES_FRAMES_TILES.md#the-seam-check-imagetilecheck)
   on the whole picture, before and after), `edgeAdjusted`, `warnings`, and `$image` with the result repeated 3 x 3 (also
   written to `.factoria/previews/`, the `preview` field). A picture that already passes is copied unchanged.
 - `image.synthesize {example, size, out, seed?, patch?, overlap?, tile?, exact?, overwrite?}`: a picture of `size` (a
   side, or `[width, height]`, each 8 to 4096) that looks like `example`. `patch` is the side of the pieces (default a
-  quarter of the example's shorter side, 8 to 96): make it big enough to hold the largest shape, a whole brick or stone.
+  quarter of the example's shorter side, 8 to 96; more when a large result would take over 100,000 pieces): make it big enough to hold the largest shape, a whole brick or stone.
   `overlap` (default a quarter of the patch, at most half) is how much neighbouring pieces share. With `tile` the result
-  also repeats without a seam and reports `seamCheck` and `edgeAdjusted`.
+  also repeats without a seam and reports `seamCheck` and `edgeAdjusted`. `$image` is the picture, reduced to 1024 pixels
+  (the `preview` field) when it is larger.
 
 **Exact colours.** With `exact` true (by default when the style guide says `pixelArt`, or the picture has at most 64
 colours) no pixel is ever mixed: the result only has colours of the original, and the seam check demands equal facing

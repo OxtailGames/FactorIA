@@ -254,9 +254,15 @@ Result<stdfs::path> resolve_project_path(const std::string& projectDir, std::str
     // above the project, no symlink out. `projectDir` is this registration's folder, which need not be fs::project_root().
     // The managed folders stay open here (ManagedFolders::Allow): the callers are the tools' own files (selections, previews,
     // review files under `.factoria/`) and every read. A command that writes what its caller names uses resolve_write_path or
-    // project_write_file (which refuse them, judged on the canonical path); fs.write, fs.edit and fs.delete do the same.
+    // project_write_file (which refuse them, judged on the canonical path); fs.write, fs.edit and fs.delete do the same. A
+    // write or a delete at a path a command derived from project data uses resolve_tool_output_path.
     return fs::resolve_for_write_in(stdfs::path(projectDir), fs::WriteRoot::Project, relPath, /*allowAnywhere=*/false,
                                     fs::ManagedFolders::Allow);
+}
+
+Result<stdfs::path> resolve_tool_output_path(const std::string& projectDir, std::string_view relPath) {
+    return fs::resolve_for_write_in(stdfs::path(projectDir), fs::WriteRoot::Project, relPath, /*allowAnywhere=*/false,
+                                    fs::ManagedFolders::AllowExceptAiConfig);
 }
 
 Result<stdfs::path> resolve_write_path(const std::string& projectDir, std::string_view path, fs::WriteRoot root,
@@ -399,7 +405,9 @@ void register_fs_commands(CommandRegistry& registry, const std::string& projectD
             "and a warning is returned if invalid; run project.validate afterwards. The file is replaced atomically (a "
             "temporary file is renamed over it), so hot reload never reads a half-written file. Writing into "
             ".factoria/ is refused except "
-            ".factoria/tmp/, the scratch folder for throw-away files (the same rule as scene.save). Every write "
+            ".factoria/tmp/, the scratch folder for throw-away files (the same rule as scene.save). So is writing an "
+            "AI tool's configuration (.claude/, .codex/, .cursor/, .gemini/, .vscode/, .mcp.json): it decides what "
+            "those tools may run, so the user edits it (managed_path_denied). Every write "
             "returns the "
             "file's new `revision`. With expectedRevision (a revision from fs.read, or null for \"the file must not "
             "exist yet\") a file that changed since is not overwritten: stale_revision. The check and the write use "
@@ -688,7 +696,9 @@ void register_fs_commands(CommandRegistry& registry, const std::string& projectD
             "Folders need recursive=true. factoria.json and ENGINE_FEEDBACK.json cannot be deleted. Not undoable "
             "unless the project is under version control. Inside .factoria/ (screenshots, saves, AI transcripts) "
             "only the scratch folder .factoria/tmp/ can be deleted, the same folder fs.write and scene.save may "
-            "write to. With expectedRevision (the `revision` of fs.read) a file that changed since is not deleted: "
+            "write to. An AI tool's configuration (.claude/, .mcp.json and the others fs.write names) cannot be "
+            "deleted either. With expectedRevision (the `revision` of fs.read) a file that changed since is not "
+            "deleted: "
             "stale_revision; it applies to a file, not to a folder. Example: {\"path\":\"scripts/old.js\"} or "
             "{\"path\":\".factoria/tmp\",\"recursive\":true}";
         info.inputSchema = Json::object(

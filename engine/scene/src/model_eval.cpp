@@ -1034,6 +1034,7 @@ Result<ModelBuild> evaluate_model(const ModelDoc& doc, const ModelEvalOptions& o
         for (const auto& g : eval.groups) partNames.push_back(g.part);
         ModelUvOptions uvOptions;
         uvOptions.defaultTexelsPerMeter = options.defaultTexelsPerMeter;
+        uvOptions.seamInSight = false;  // rays: whoever shows the report asks for it (model_uv_measure_sight)
         auto made = model_uv_apply(mesh, partNames, *doc.uv, uvOptions);
         if (!made) return make_error("uv: " + made.error().message, made.error().hint);
         mesh = std::move(made->mesh);

@@ -85,10 +85,16 @@ struct ModelUvPartReport {
     double stretchMax = 0;
 };
 
-// How much of the seams can be seen from outside the model.
+// How much of the seams can be seen from outside the model. Each side of a seam edge is looked at from a fixed set of directions
+// on the side its triangle faces (by its winding), past the whole model; the edge's visibility is the cosine-weighted share of
+// them that reach it, the mean of its sides. An open surface is seen from the side it faces; the inside of a closed room is not
+// seen from outside.
 struct ModelUvSeamInSight {
-    double length = 0;  // metres of seam in sight
-    double share = 0;   // of the whole seam length, 0..1
+    double length = 0;  // metres of seam in sight: each seam edge's length times its visibility, summed
+    double share = 0;   // of the whole seam length, 0..1 (0 without seams)
+    // How many directions over the whole sphere were used: 128, fewer (down to 16) when the model has so many seam edges that
+    // the ray budget is reached; 0 without seams.
+    int directions = 0;
 };
 
 struct ModelUvReport {
@@ -99,7 +105,7 @@ struct ModelUvReport {
     std::size_t triangles = 0, charts = 0;
     std::size_t seamEdges = 0;  // inner edges whose two triangles do not share their uvs (the surface is cut there)
     double seamLength = 0;      // metres
-    std::optional<ModelUvSeamInSight> seamInSight;  // unset: not measured (nothing measures it yet)
+    std::optional<ModelUvSeamInSight> seamInSight;  // unset: not measured (not asked for, or a mesh without uvs)
     double surfaceArea = 0;                         // m^2
     double texelsPerMeter = 0;                      // area-weighted mean; minimum and maximum over the triangles
     double texelsPerMeterMin = 0, texelsPerMeterMax = 0;
@@ -117,15 +123,22 @@ struct ModelUvReport {
 
 // Measures the uvs a mesh has. `partNames[mesh.triParts[t]]` is the part of triangle t (empty list: one unnamed part). `layout` is "atlas"
 // (overlap, utilization and range are measured at `textureSize`, 0 = 1024) or "tile". Needs one uv per vertex; a mesh without uvs gets an
-// empty report with a warning.
+// empty report with a warning. `seamInSight` false leaves that field unset and saves its rays (model_uv_measure_sight fills it later).
 ModelUvReport model_uv_measure(const ModelMesh& mesh, const std::vector<std::string>& partNames,
-                               const std::string& layout = "atlas", int textureSize = 0);
+                               const std::string& layout = "atlas", int textureSize = 0, bool seamInSight = true);
+
+// Fills `report.seamInSight` from the uvs `mesh` has, for a report that was made without it (ModelUvOptions::seamInSight false, an
+// evaluate_model build). A mesh without uvs leaves it unset. The cost is rays against the whole model: about
+// 2 million at most, more only past some 125,000 seam edges (16 rays per edge then).
+void model_uv_measure_sight(const ModelMesh& mesh, ModelUvReport& report);
 
 // ---- making ------------------------------------------------------------------------------------------------------------------
 
 struct ModelUvOptions {
     // The texel density when the settings give none (the project's style guide). 0: kModelUvDefaultTexelsPerMeter.
     float defaultTexelsPerMeter = 0;
+    // Whether the report measures `seamInSight`. It casts rays: a caller that does not show the report turns it off.
+    bool seamInSight = true;
 };
 
 struct ModelUvResult {

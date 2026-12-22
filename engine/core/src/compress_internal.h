@@ -120,5 +120,7 @@ enum class InflateStatus { Ok, Damaged, OverCap };
 // `out` then holds a part and the caller drops it). `sizeHint` only sizes the first allocation, which is also capped.
 // Damaged: a bad header, code or distance, or an input that ends before the last block. The Adler-32 is not checked.
 InflateStatus inflate_zlib_capped(std::string_view stream, std::uint64_t cap, std::size_t sizeHint, std::string& out);
+// The same for a raw deflate stream (no zlib header), behind fa::deflate_decompress.
+InflateStatus inflate_raw_capped(std::string_view stream, std::uint64_t cap, std::size_t sizeHint, std::string& out);
 
 }  // namespace fa::codec

@@ -26,6 +26,7 @@ namespace {
 constexpr const char* kSeamless = "image.make_seamless";
 constexpr const char* kSynthesize = "image.synthesize";
 constexpr std::size_t kExactColours = 64;  // a picture of this many colours or fewer is taken for pixel art
+constexpr int kPreviewSide = 1024;         // the longest side of a picture sent back whole
 constexpr int kPreviewTile = 512;          // the longest side of one copy in the 3 x 3 preview
 
 std::uint64_t seed_arg(const Json& a, const char* cmd) {
@@ -149,6 +150,7 @@ void write_result(const std::string& projectDir, const char* cmd, const std::str
     const Json source = assets::entry(inputRel);
     auto updated = assets::update_entry(outRel, [&](Json& e) {
         e.erase("analysis");
+        e.erase("sheet");  // the frames of the picture this one replaces
         Json prov = Json::object({{"origin", "generated"},
                                   {"ai", false},
                                   {"provider", std::string("factoria ") + cmd},
@@ -178,6 +180,17 @@ Json check_json(const TileSeamReport& r) {
                          {"worst", worst}});
 }
 
+// Writes a picture to look at; returns its path, empty when it cannot be written.
+std::string write_preview(const std::string& projectDir, const std::string& rel, const Image& img) {
+    auto path = resolve_project_path(projectDir, rel);
+    if (!path.ok()) return {};
+    const auto png = encode_png(img);
+    if (!tooling_detail::write_file(*path, std::string_view(reinterpret_cast<const char*>(png.data()), png.size()),
+                                    nullptr))
+        return {};
+    return rel;
+}
+
 // The result 3 x 3 times in .factoria/previews/, so the repeat can be looked at; small pictures are magnified.
 std::string write_repeat_preview(const std::string& projectDir, const std::string& outRel, const Image& img,
                                  const TileSeamReport& report) {
@@ -188,14 +201,16 @@ std::string write_repeat_preview(const std::string& projectDir, const std::strin
                            std::max(1, img.height * kPreviewTile / side));
     const int scale = std::clamp(768 / (3 * std::max(one.width, one.height)), 1, 8);
     const Image preview = tile_check_preview(one, one.width, one.height, 0, report, scale);
-    const std::string rel = ".factoria/previews/" + outRel + ".repeat.png";
-    auto path = resolve_project_path(projectDir, rel);
-    if (!path.ok()) return {};
-    const auto png = encode_png(preview);
-    if (!tooling_detail::write_file(*path, std::string_view(reinterpret_cast<const char*>(png.data()), png.size()),
-                                    nullptr))
-        return {};
-    return rel;
+    return write_preview(projectDir, ".factoria/previews/" + outRel + ".repeat.png", preview);
+}
+
+// A reduced copy of a picture too large to send back whole; empty when it is small enough.
+std::string write_small_preview(const std::string& projectDir, const std::string& outRel, const Image& img) {
+    const int side = std::max(img.width, img.height);
+    if (side <= kPreviewSide) return {};
+    return write_preview(
+        projectDir, ".factoria/previews/" + outRel + ".small.png",
+        resize_image(img, std::max(1, img.width * kPreviewSide / side), std::max(1, img.height * kPreviewSide / side)));
 }
 
 void add_picture(Json& out, const std::string& projectDir, const std::string& rel) {
@@ -299,7 +314,9 @@ Json image_synthesize(const std::string& projectDir, const Json& a) {
         out["edgeAdjusted"] = made->edgeAdjusted;
         add_check_and_picture(out, projectDir, outRel, made->image, options.exact);
     } else {
-        add_picture(out, projectDir, outRel);
+        const std::string preview = write_small_preview(projectDir, outRel, made->image);
+        if (!preview.empty()) out["preview"] = preview;
+        add_picture(out, projectDir, preview.empty() ? outRel : preview);
     }
     if (!made->warnings.empty()) out["warnings"] = made->warnings;
     out["nextSteps"] = Json::array(
@@ -381,7 +398,7 @@ void register_synth_commands(CommandRegistry& registry, const std::string& proje
       "size":{"description":"Size of the result: a side (1024 is 1024 x 1024) or [width, height], each 8 to 4096."},
       "out":{"type":"string","description":"The PNG to write, under assets/."},
       "seed":{"type":"integer","minimum":0,"default":0,"description":"The same seed gives the same picture; another seed another arrangement."},
-      "patch":{"type":"integer","minimum":4,"maximum":512,"description":"Side in pixels of the pieces copied from the example. Default: a quarter of its shorter side, 8 to 96."},
+      "patch":{"type":"integer","minimum":4,"maximum":512,"description":"Side in pixels of the pieces copied from the example. Default: a quarter of its shorter side, 8 to 96; more when a large result would take over 100,000 pieces."},
       "overlap":{"type":"integer","minimum":1,"description":"Pixels neighbouring pieces share, where the cut runs; at most half the patch. Default: a quarter of the patch."},
       "tile":{"type":"boolean","default":false,"description":"The result also repeats without a seam."},
       "exact":{"type":"boolean","description":"Exact colours (pixel art): with `tile`, never mix pixels at the edges. Default: true with style.pixelArt or an example of at most 64 colours."},

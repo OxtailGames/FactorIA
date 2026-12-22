@@ -976,4 +976,28 @@ Result<std::string> zlib_decompress(std::string_view stream, std::size_t expecte
     return Error{"the compressed data is damaged or cut short", "Write the value again with storage.set."};
 }
 
+Result<std::string> deflate_decompress(std::string_view stream, std::uint64_t maxSize) {
+    // maxSize may be what a file claims: the first allocation follows the input's length, and the buffer grows from there.
+    const std::uint64_t first = std::min<std::uint64_t>(maxSize, std::uint64_t(stream.size()) * 8 + 65536);
+    std::string out;
+    codec::InflateStatus status = codec::InflateStatus::Damaged;
+    try {
+        status = codec::inflate_raw_capped(stream, maxSize, codec::sat_size(first), out);
+    } catch (const std::bad_alloc&) {
+        return Error{"there is no memory left for the bytes this deflate data unpacks to",
+                     "Close other programs, or unpack it on a machine with more memory."};
+    } catch (const std::length_error&) {
+        return Error{"this deflate data unpacks to more bytes than one buffer of this build can hold",
+                     "Unpack it with a 64-bit build."};
+    }
+    switch (status) {
+        case codec::InflateStatus::Ok: return out;
+        case codec::InflateStatus::OverCap:
+            return Error{std::format("the deflate data unpacks to more than {} bytes", maxSize),
+                         "The size the file declares is wrong: make or download the file again."};
+        case codec::InflateStatus::Damaged: break;
+    }
+    return Error{"the deflate data is damaged or cut short", "Make or download the file again."};
+}
+
 }  // namespace fa

@@ -10,8 +10,12 @@ Older versions, one file per minor version with its patch releases: [0.72](chang
   without a seam (checked, with a 3 x 3 view of the repeat), and `image.synthesize` makes a larger texture, up to
   4096 x 4096, that looks like a small example, optionally tileable. Pixel art keeps its exact colours; the same seed
   gives the same bytes, and `assets.regenerate` makes them again.
-
+- **How much of a model's UV seams is seen.** The UV report of `model.uv`, `model.info`, `model.create`, `model.edit` and `model.bake` has `seamInSight`: the length and share of the seams that can be seen from outside the model, so two ways of cutting it can be compared (`docs/modeling/MODELING_EDITING.md`, "UVs").
 - **Fixed: `this.on` listeners end with their behaviour.** A listener kept running after its entity was destroyed or its `Script` component was removed or changed, and a hot reload added a second copy of it.
+- **AI tool configuration is protected.** No command writes, edits or deletes `.claude/`, `.codex/`, `.cursor/`, `.gemini/`, `.vscode/` or `.mcp.json` of a project (in any letter case and through links): those files decide which programs an AI tool may start, so you edit them. Reading them works, and `factoria new`, `factoria ai` and the editor's setup buttons still write them. `checkpoint.restore` leaves them as they are and lists those that differ in `kept`; the editor's Revert still puts them back.
+- **The project trust record tidies itself.** Entries of projects whose folder no longer exists are dropped when the record is written (and once when a read finds many); a folder that may only be out of reach (an unmounted volume, a network path, no permission) keeps its entry. The engine's own test suite no longer reads or writes the record in your `~/.factoria`.
+- **Fixed: damaged video, zip and SoundFont files.** An MPEG video whose MP2 header gives no bitrate, a zip with a damaged deflate entry and a SoundFont with extra bytes after its samples could make the engine read or write outside its memory or leak it. Zip entries are now unpacked by the engine's own inflater, and a SoundFont is loaded from the parts that were checked, so one whose sample list ends in a padding byte (an odd `sm24` chunk) loads instead of being refused.
+- **Fixed: repeat groups in a song's note text are bounded.** A few `{ ... }x256` groups inside each other could keep the engine busy for hours or run it out of memory or stack. Groups now go at most 16 deep, and a song writes out at most 2,000,000 characters of note text, repeats included; more is an error at the token.
 
 ## 0.73.0
 

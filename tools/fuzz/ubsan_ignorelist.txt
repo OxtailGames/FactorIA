@@ -7,3 +7,5 @@
 # compiled and checked as usual. The list matches the file that declares a function, so header-only libraries are covered too.
 [undefined]
 src:*/external/*
+# The copy of external/pl_mpeg with one more bound that engine/core/CMakeLists.txt writes into the build folder.
+src:*/pl_mpeg_checked.h

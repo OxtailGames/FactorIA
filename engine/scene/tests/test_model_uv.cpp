@@ -670,5 +670,5 @@ TEST_CASE("uv: the hidden method and cuts are declared and refused until they ar
     ModelUvSettings keep;
     keep.keep.push_back(J(R"({"by":"sharp"})"));
     CHECK_FALSE(model_uv_apply(box, {"a"}, keep).ok());
-    CHECK_FALSE(apply_ok(box, ModelUvSettings{}).report.seamInSight.has_value());
+    CHECK(apply_ok(box, ModelUvSettings{}).report.seamInSight.has_value());
 }

@@ -1,6 +1,23 @@
 fa_add_module(core
     DEPS fa_ext_json
     PRIVATE_DEPS fa_ext_stb fa_ext_plmpeg)
+# pl_mpeg indexes its bitrate table with -1 for an MP2 header whose bitrate field is 0 ("free format"): a read outside the
+# table. external/ stays untouched: configure writes a copy of the header that refuses the field, which video.cpp includes.
+set(_fa_plm_src "${CMAKE_CURRENT_SOURCE_DIR}/../../external/pl_mpeg/pl_mpeg.h")
+set(_fa_plm_out "${CMAKE_CURRENT_BINARY_DIR}/plmpeg/pl_mpeg_checked.h")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_fa_plm_src}")
+file(READ "${_fa_plm_src}" _fa_plm)
+set(_fa_plm_from "if (bitrate_index > 13) {")
+string(FIND "${_fa_plm}" "${_fa_plm_from}" _fa_plm_at)
+if(_fa_plm_at EQUAL -1)
+    message(FATAL_ERROR "engine/core/CMakeLists.txt: pl_mpeg.h no longer contains \"${_fa_plm_from}\". external/pl_mpeg "
+                        "was updated: check that an MP2 header with bitrate field 0 is refused and adapt this patch.")
+endif()
+string(REPLACE "${_fa_plm_from}" "if (bitrate_index < 0 || bitrate_index > 13) {" _fa_plm "${_fa_plm}")
+file(WRITE "${_fa_plm_out}.tmp" "${_fa_plm}")
+configure_file("${_fa_plm_out}.tmp" "${_fa_plm_out}" COPYONLY)  # rewritten only when it changes: no rebuild per configure
+target_include_directories(fa_core SYSTEM PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/plmpeg")
+
 # The MPEG decoder (pl_mpeg, in video.cpp) must run in real time: at -O0 a 640x360 video takes ~90 ms a frame, which makes a
 # debug build and its tests unusable for a game with a video. (MSVC has no per-file way around /RTC1, and Xcode refuses
 # per-config options on one source file, so both stay as they are.)

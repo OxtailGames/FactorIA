@@ -54,6 +54,8 @@ struct ImageSynthResult {
 // when there is one ("/overlap: ..."). A side is 8 to kImageSynthMaxSize pixels.
 // A picture the size of `source` whose opposite edges join: check_tile_opposites (tolerance automatic, `exact`) passes on it.
 Result<ImageSynthResult> make_seamless(const Image& source, const ImageSeamlessOptions& options = {});
+// The piece size synthesize_image uses with an example of this size: `options.patch`, or the one it chooses.
+int synthesize_patch(int exampleWidth, int exampleHeight, const ImageSynthesizeOptions& options);
 // A width x height picture that looks like `example`.
 Result<ImageSynthResult> synthesize_image(const Image& example, const ImageSynthesizeOptions& options);
 

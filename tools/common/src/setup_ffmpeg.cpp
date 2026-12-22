@@ -14,6 +14,7 @@
 #define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
 #include <encoder/basisu_miniz.h>
 
+#include "fa/core/compress.h"
 #include "fa/core/fs.h"
 #include "setup_internal.h"
 
@@ -74,11 +75,10 @@ Result<std::string> gunzip(const std::string& gz) {
         return std::uint32_t(d[at]) | (std::uint32_t(d[at + 1]) << 8) | (std::uint32_t(d[at + 2]) << 16) |
                (std::uint32_t(d[at + 3]) << 24);
     };
-    std::size_t outSize = 0;
-    void* heap = buminiz::tinfl_decompress_mem_to_heap(d + pos, packedSize, &outSize, 0);
-    if (!heap) return bad("the data does not inflate");
-    std::string out(static_cast<const char*>(heap), outSize);
-    std::free(heap);
+    // The trailer's size is the unpacked size modulo 2^32, and an ffmpeg program is far under that.
+    auto inflated = deflate_decompress(std::string_view(gz).substr(pos, packedSize), read32(n - 4));
+    if (!inflated) return bad("the data does not inflate: " + inflated.error().message);
+    std::string out = std::move(*inflated);
     const std::uint32_t crc = static_cast<std::uint32_t>(buminiz::mz_crc32(
         buminiz::mz_crc32(0, nullptr, 0), reinterpret_cast<const unsigned char*>(out.data()), out.size()));
     if (crc != read32(n - 8) || std::uint32_t(out.size()) != read32(n - 4)) return bad("it does not match its CRC-32");

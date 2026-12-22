@@ -292,9 +292,34 @@ TEST_CASE("sizes and options that cannot work are refused with their place") {
     options.patch = 4;
     options.overlap = 2;
     CHECK(message(synthesize_image(source, options)).find("pieces") != std::string::npos);
+    options.patch = options.overlap = 0;  // no piece of an 8 x 8 example is big enough
+    const auto tooSmall = synthesize_image(stone(8, 8, 1), options);
+    CHECK(message(tooSmall).starts_with("/size: "));
+    CHECK(tooSmall.error().hint.find("larger example") != std::string::npos);
 }
 
-TEST_CASE("image.make_seamless and image.synthesize: the PNG, its record, and assets.regenerate giving the same bytes") {
+TEST_CASE("synthesize: the patch chosen for a small example grows until a large result has few enough pieces") {
+    ImageSynthesizeOptions options;
+    options.width = options.height = 512;
+    CHECK(synthesize_patch(64, 64, options) == 16);
+    options.width = options.height = 4096;
+    for (const bool tile : {false, true})
+        for (const int side : {32, 64}) {
+            options.tile = tile;
+            const int patch = synthesize_patch(side, side, options);
+            CAPTURE(side);
+            CAPTURE(patch);
+            CHECK(patch > std::max(8, side / 4));
+            CHECK(patch <= side);
+            const long long along = 4096 / (patch - patch / 4) + 1;
+            CHECK(along * along <= 100000);
+        }
+    options.patch = 20;
+    CHECK(synthesize_patch(64, 64, options) == 20);
+}
+
+TEST_CASE(
+    "image.make_seamless and image.synthesize: the PNG, its record, and assets.regenerate giving the same bytes") {
     AssetsProject p;
     std::filesystem::create_directories(p.file("assets/art"));
     write_png(p.file("assets/art/stone.png"), stone(64, 64, 13));
