@@ -703,6 +703,7 @@ bool Editor::boot(const std::string& dirIn) {
         modeler_.paint.reset();  // (the paint tool's worker is joined here)
         modeler_.painting = false;
         scenePaint_ = ScenePaintUi{};
+        modeler_.outline = {};
         modeler_.model.reset();    // (its evaluation worker is joined here)
         graph_release_textures();  // the Graph panel: its picture belongs to this context
         graph_ = GraphUi{};        // (its preview waits at most two seconds for a compile in flight)

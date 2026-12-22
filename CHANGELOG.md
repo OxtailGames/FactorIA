@@ -18,6 +18,7 @@ Older versions, one file per minor version with its patch releases: [0.72](chang
   (`crate.normal.png`) is no longer replaced, nor deleted later: the bake stops before writing anything and says which
   file is in the way (`overwrite: true` replaces it). Removing `texturing` also takes the bake's layers and masks off
   the image documents it keeps.
+- **Drawing an outline in the Model panel.** **Draw** turns a front, side or top view of the model into a drawing board: click or drag a shape, close it and it is an inflated solid, written as one `model.edit` and one Undo step. The points and holes of an `outline` node are moved, added and removed the same way, and a shape that crosses itself is shown in red and cannot be closed (`docs/editor/EDITOR_MODELING.md`, "Drawing an outline").
 - **Painting on a model.** `model.paint.stroke` paints the surface of a model from 3D points and a radius in metres, so a stroke crosses UV seams without a gap: base colour, roughness, metal, height and emission, with mirror, erase, masks by part or face and a picture projected as a stencil. `model.paint.layer` adds, removes, reorders, blends and fills layers, `model.paint.info` lists them, and the bake puts the painted channels into the `.glb` as metallic-roughness, normal and emissive maps (`docs/modeling/MODELING_EDITING.md`, "Painting").
 - **A picture becomes a material.** `image.to_material` turns a picture of a flat surface into a tileable material:
   albedo with the light removed, height, normal, roughness (inside the range of the chosen surface) and occlusion maps

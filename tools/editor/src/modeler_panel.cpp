@@ -527,16 +527,21 @@ void Editor::draw_modeler_tree(ModelerModel& m) {
         std::string parent;
         for (const ModelerRow& r : rows)
             if (r.pointer == u.selected && r.container) parent = r.id.empty() ? r.pointer : r.id;
-        const Json node = Json::object({{"op", u.newOp}});
-        const ModelerEditOutcome out = m.add_node(parent, node);
-        modeler_edited(out);
-        if (out.ok && out.result.contains("edit") && out.result["edit"].contains("pointer"))
-            u.selected = out.result["edit"]["pointer"].get<std::string>();
+        if (u.newOp == "outline") {  // an outline has no default points: it is drawn
+            u.outline.on = true;
+            u.painting = false;
+            u.selected.clear();
+        } else {
+            const ModelerEditOutcome out = m.add_node(parent, Json::object({{"op", u.newOp}}));
+            modeler_edited(out);
+            if (out.ok && out.result.contains("edit") && out.result["edit"].contains("pointer"))
+                u.selected = out.result["edit"]["pointer"].get<std::string>();
+        }
     }
     at_track("mod:add", canEdit);
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("Adds a node of that operation (model.edit add): into the picked group or modifier, else at "
-                          "the end of the top level.");
+                          "the end of the top level. An outline is drawn instead (Draw), at the top level.");
     ImGui::EndDisabled();
     ImGui::SameLine();
     ImGui::BeginDisabled(!canEdit || u.selected.empty());
@@ -614,9 +619,11 @@ void Editor::draw_modeler_viewport(ModelerModel& m) {
     at_track("mod:wire", !analysis);
     ImGui::EndDisabled();
     ImGui::SameLine();
+    ImGui::BeginDisabled(u.outline.on);  // Draw is always orthographic, over its own grid
     ImGui::Checkbox("Ortho", &u.orthographic);
+    ImGui::EndDisabled();
     ImGui::SameLine();
-    ImGui::BeginDisabled(analysis);
+    ImGui::BeginDisabled(analysis || u.outline.on);
     ImGui::Checkbox("Ground", &u.ground);
     ImGui::EndDisabled();
     ImGui::SameLine();
@@ -627,17 +634,29 @@ void Editor::draw_modeler_viewport(ModelerModel& m) {
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("Stands a 1.8 m figure beside the model, to judge its scale (shaded view only).");
     fit_same_line("Reset view");
+    ImGui::BeginDisabled(u.outline.on);  // (Draw has Frame)
     if (ImGui::Button("Reset view")) {
         u.yaw = 30;
         u.pitch = 20;
         u.zoom = 1;
     }
+    ImGui::EndDisabled();
     at_track("mod:reset_view");
     fit_same_line("[x] Paint");
-    if (ImGui::Checkbox("Paint", &u.painting)) u.paintPicking = u.paintPlacing = false;
+    if (ImGui::Checkbox("Paint", &u.painting)) {
+        u.paintPicking = u.paintPlacing = false;
+        if (u.painting) u.outline.on = false;
+    }
     at_track("mod:paint");
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Paint on the model: the left button paints, the right and middle buttons orbit.");
+    fit_same_line("[x] Draw");
+    if (ImGui::Checkbox("Draw", &u.outline.on) && u.outline.on) u.painting = false;
+    at_track("mod:draw");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Draw an outline on a front, side or top view and get an inflated shape (an `outline` node), "
+                          "or edit the points of the picked one.");
+    modeler_outline_sync(m);
     // What the picture paints, and the two ways into the Model compare window.
     if (u.painting) {
         ModelPaintTool& t = model_paint_tool();
@@ -652,6 +671,8 @@ void Editor::draw_modeler_viewport(ModelerModel& m) {
         ImGui::PopTextWrapPos();
         if (!t.settings.on[std::size_t(t.settings.view)])
             ImGui::TextColored(kWarn, "The brush does not paint the channel in view.");
+    } else if (u.outline.on) {
+        draw_modeler_outline_controls(m);
     } else {
         ModelViewMode mode = m.view_mode();
         if (draw_model_view_modes(mode, "mod")) m.set_view_mode(mode);
@@ -659,7 +680,7 @@ void Editor::draw_modeler_viewport(ModelerModel& m) {
         draw_model_view_legend(m.view_mode());
     }
     if (!m.eval_error().empty()) ImGui::TextColored(kBad, "The model cannot be evaluated: %s", m.eval_error().c_str());
-    if (!u.painting) draw_modeler_compare(m);  // (the brush needs the room)
+    if (!u.painting && !u.outline.on) draw_modeler_compare(m);  // (the brush and the drawing need the room)
 
     const ModelerBuildPtr build = m.build();
     if (!build) {
@@ -682,16 +703,18 @@ void Editor::draw_modeler_viewport(ModelerModel& m) {
                                ImGuiButtonFlags_MouseButtonMiddle);
     at_track("mod:view");
     const bool hovered = ImGui::IsItemHovered();
-    // In paint mode the left button paints (model_paint_input below) and the other two orbit.
-    u.dragging = ImGui::IsItemActive() && (u.painting ? ImGui::IsMouseDragging(ImGuiMouseButton_Right, 0.0f) ||
-                                                            ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0.0f)
-                                                      : ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f));
-    if (u.dragging) {
+    // In paint mode the left button paints (model_paint_input below) and the other two orbit; in draw mode it draws
+    // (modeler_outline_input) and the other two pan.
+    u.dragging =
+        ImGui::IsItemActive() && (u.painting || u.outline.on ? ImGui::IsMouseDragging(ImGuiMouseButton_Right, 0.0f) ||
+                                                                   ImGui::IsMouseDragging(ImGuiMouseButton_Middle, 0.0f)
+                                                             : ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f));
+    if (u.dragging && !u.outline.on) {
         const ImVec2 d = ImGui::GetIO().MouseDelta;
         u.yaw -= d.x * 0.5f;
         u.pitch = std::clamp(u.pitch + d.y * 0.5f, -89.0f, 89.0f);
     }
-    if (hovered && ImGui::GetIO().MouseWheel != 0.0f)
+    if (hovered && !u.outline.on && ImGui::GetIO().MouseWheel != 0.0f)
         u.zoom = std::clamp(u.zoom * std::pow(1.1f, ImGui::GetIO().MouseWheel), 0.2f, 8.0f);
     if (u.yaw > 180.0f) u.yaw -= 360.0f;
     if (u.yaw < -180.0f) u.yaw += 360.0f;
@@ -724,9 +747,13 @@ void Editor::draw_modeler_viewport(ModelerModel& m) {
     o.wireframe = u.wireframe;
     o.ground = u.ground;
     o.zoom = double(u.zoom);
-    o.mode = paint ? ModelViewMode::Shaded : m.view_mode();
+    o.mode = paint || u.outline.on ? ModelViewMode::Shaded : m.view_mode();
     ModelViewCamera camera;
-    if (paint) {
+    if (u.outline.on) {
+        modeler_outline_view(m, o);
+        camera = model_view_camera(o, o.center, o.radius);
+        modeler_outline_input(m, camera, p0.x, p0.y, hovered);
+    } else if (paint) {
         const ModelViewFrame frame = frame_model_items(items);
         o.center = frame.center;
         o.radius = frame.radius;
@@ -741,12 +768,15 @@ void Editor::draw_modeler_viewport(ModelerModel& m) {
         key = (key ^ (v + 0x9e3779b97f4a7c15ULL + (key << 6) + (key >> 2))) * 0x100000001b3ULL;
     };
     mix(m.build_revision());
-    mix(std::uint64_t(std::llround(double(u.yaw) * 10)));
-    mix(std::uint64_t(std::llround(double(u.pitch) * 10)));
-    mix(std::uint64_t(std::llround(double(u.zoom) * 100)));
+    mix(std::uint64_t(std::llround(o.yawDeg * 10)));
+    mix(std::uint64_t(std::llround(o.pitchDeg * 10)));
+    mix(std::uint64_t(std::llround(o.zoom * 100)));
+    if (u.outline.on)
+        for (const float v : {o.center.x, o.center.y, o.center.z, static_cast<float>(o.radius)})
+            mix(std::hash<float>{}(v));
     mix(std::uint64_t(w) * 4096 + std::uint64_t(h));
-    mix(std::uint64_t(u.shaded) | std::uint64_t(u.wireframe) << 1 | std::uint64_t(u.orthographic) << 2 |
-        std::uint64_t(u.ground) << 3 | std::uint64_t(u.figure) << 4 | std::uint64_t(u.dragging) << 5 |
+    mix(std::uint64_t(u.shaded) | std::uint64_t(u.wireframe) << 1 | std::uint64_t(o.orthographic) << 2 |
+        std::uint64_t(o.ground) << 3 | std::uint64_t(u.figure) << 4 | std::uint64_t(u.dragging) << 5 |
         std::uint64_t(stroking) << 6 | std::uint64_t(session != nullptr) << 7 | std::uint64_t(u.painting) << 8);
     if (session) mix(paint->revision());
     mix(std::hash<std::string>{}(u.highlight));
@@ -782,7 +812,9 @@ void Editor::draw_modeler_viewport(ModelerModel& m) {
     if (u.picture.view)
         ImGui::GetWindowDrawList()->AddImage(ImTextureRef(ImTextureID(ui::texture_from_view(u.picture.view, true))), p0,
                                              ImVec2(p0.x + float(w), p0.y + float(h)));
-    if (paint)
+    if (u.outline.on)
+        modeler_outline_overlay(camera, p0.x, p0.y, float(w), float(h));
+    else if (paint)
         model_paint_overlay(camera, p0.x, p0.y);
     else if (hovered)
         ImGui::SetTooltip("Drag to orbit, wheel to zoom. Back faces are dark red: a model that shows red from outside "
@@ -928,6 +960,15 @@ void Editor::draw_modeler_params(ModelerModel& m) {
             }
         } else {
             // points, rings, faces queries, colours, children: edited with model.edit (Console), shown here as the JSON that is in the document.
+            if (shown.value("op", std::string()) == "outline" && (key == "points" || key == "holes")) {
+                if (ImGui::SmallButton("Edit in the view")) {
+                    u.outline.on = true;
+                    u.painting = false;
+                }
+                at_track("mod:outline:edit:" + key, canEdit);
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Turns Draw on: drag, add and remove the points there.");
+                ImGui::SameLine();
+            }
             ImGui::TextDisabled("%s", present ? value.dump().substr(0, 120).c_str() : "(not set)");
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("This field is a %s: change it with model.edit "

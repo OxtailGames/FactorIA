@@ -98,6 +98,9 @@ emblems, coins, leaves, blades, cookies and signs.
 - No point may be further from (0, 0) than 10 m or 100 times the longest side, whichever is more: draw around the origin and
   place the node with `position`.
 
+A person draws and edits the same node by hand with **Draw** in the editor's Model panel
+([Drawing an outline](../editor/EDITOR_MODELING.md#drawing-an-outline)).
+
 `model.from_outline` writes a document with this operation and bakes it. It takes `path`, the node's fields (`profile`, `back`,
 `thickness`, `width`, `resolution`), and the outline as `points` (and `holes`) or as `image`, a project picture:
 

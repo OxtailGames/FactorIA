@@ -223,3 +223,40 @@ Undo steps. There is one brush: opening the window turns **Paint** off in the Mo
 - **Play.** The brush is off while the game runs; a stroke already let go is written after **Stop**.
 
 While the button is down the model shows no paint yet in the viewport, only the brush; letting go writes the stroke and the renderer reads the `.glb` again.
+
+## Drawing an outline
+
+**Draw**, a checkbox next to Paint in the Model panel (View > Model, [Model panel](EDITOR_ANIMATION.md#model-panel)), makes and edits `outline` nodes by hand: a closed
+shape, with holes, that becomes a solid whose surface rises from the border ([Outlines](../modeling/MODELING_SHAPES.md#outlines-outline-and-modelfrom_outline)).
+Picking `outline` next to **Add** and pressing Add turns Draw on too, and so does **Edit in the view** next to the `points` or `holes` of a picked node. Draw and
+Paint are never on together.
+
+**The view.** **Front**, **Side** or **Top**, without perspective, over a grid. **Grid** sets the step points land on (1 cm to 1 m, or Off), in metres of the plane
+drawn on. The right and middle buttons move the view, the wheel zooms and **Frame** centres it again. The cursor's position in metres is shown in the corner.
+
+**A new outline** (no outline node picked):
+
+- Click to add points one by one, or hold the button and drag to leave a point every few pixels (a straight drag keeps its two ends).
+- A click on the first point, **Enter** or **Close** closes the shape. **Backspace** takes the last point back, **Escape** or **Cancel** drops the drawing.
+- Closing writes one `model.edit` that adds an `outline` node at the top level of the model, turned to face the view, with its points around the middle of the
+  drawing and `position` where you drew it: one Undo step. Nothing is written before that. The new node is picked, so its points can be edited at once and its
+  `thickness`, `profile` and the rest set in the right column.
+
+**An existing outline** (its node picked, in the operations list or because it was just drawn):
+
+- Drag a point to move it. Click an edge to add a point there (drag on from the same press to place it). Pick a point and press **Backspace** or **Delete** to
+  remove it; an outline and a hole keep at least 3.
+- **Add hole** draws a loop inside the shape, closed like the outline. **Remove hole** drops the hole of the picked point. Holes are kept when points move.
+- **New outline** lets go of the node, so the next clicks draw another one.
+- Every gesture is one `model.edit` and one Undo step. Points are edited in the node's own plane, wherever its groups, `position`, `rotation`, `scale` and `align`
+  put it; modifiers over it (mirror, array, bend...) change the mesh but not the lines. The view turns to face the node when you pick it; one seen edge-on says so.
+- Points written with a knob (`$knob`) are shown and not edited.
+
+**Keys.** Enter, Escape, Backspace and Delete act on the drawing while the Model panel has the focus (a click in its view gives it).
+
+**Crossings.** Edges that cross are drawn red while you draw or drag. A shape the operation would refuse (edges that cross or touch, a repeated point, a hole that
+leaves the outline) is not written: the panel shows the message `model.edit` would give, and the drawing stays to be corrected. A drag that would leave such a
+shape is put back.
+
+While a drawing is open, the editor's Undo still walks the document's steps and keeps the drawing: use Backspace to take back points. Opening another document
+or turning Draw off drops it. A change to the model from outside (an AI, the CLI) drops a drag in progress.
