@@ -1551,16 +1551,16 @@ ModelOpInfo model_outline_op_info() {
            "side, whichever is more.");
     points.required = true;
     points.minItems = 3;
-    points.maxItems = double(kModelOutlineMaxPoints);
+    points.maxItems = int(kModelOutlineMaxPoints);
     points.min = -10000;
     points.max = 10000;
     ModelFieldInfo holes =
         mk("holes", "loops",
            "Holes through the shape, each a list of [x, y] points inside the outline, not touching it or each "
            "other. At most 4096 points in the outline and the holes together.");
-    holes.maxItems = double(kModelOutlineMaxHoles);
+    holes.maxItems = int(kModelOutlineMaxHoles);
     holes.innerMinItems = 3;
-    holes.innerMaxItems = double(kModelOutlineMaxPoints);
+    holes.innerMaxItems = int(kModelOutlineMaxPoints);
     holes.min = -10000;
     holes.max = 10000;
     ModelFieldInfo thickness =
