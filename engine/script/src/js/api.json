@@ -699,23 +699,23 @@
       },
       {
        "sig": "after(seconds: number, fn: () => void): TimerHandle",
-       "doc": "One-shot timer (scaled game time); cancelled automatically on destroy."
+       "doc": "One-shot timer (scaled game time). It ends with the behaviour: entity destroyed, Script removed or changed, hot reload or scene load. Called by a behaviour that already ended (code after an await), it does nothing."
       },
       {
        "sig": "every(seconds: number, fn: () => void): TimerHandle",
-       "doc": "Repeating timer."
+       "doc": "Repeating timer; it ends with the behaviour, like after()."
       },
       {
        "sig": "tween(target: object, props: { [property: string]: number | string | readonly number[] | { [channel: string]: number } }, options?: TweenOptions): Tween",
-       "doc": "Like tween(), but owned by this behaviour: when its entity is destroyed (or the scene unloads) the tween is dropped and `await this.tween(...).finished` never resumes, so the code after it does not run and needs no alive check. Example: await this.tween(this.entity.position, { y: 3 }, { duration: 0.5 }).finished; this.entity.color = ..."
+       "doc": "Like tween(), but owned by this behaviour: when the behaviour ends (entity destroyed, Script removed or changed, hot reload, scene load) the tween is dropped and `await this.tween(...).finished` never resumes, so the code after it does not run and needs no alive check. Example: await this.tween(this.entity.position, { y: 3 }, { duration: 0.5 }).finished; this.entity.color = ..."
       },
       {
        "sig": "wait(seconds: number): Promise<void>",
-       "doc": "Resolves after `seconds` of scaled game time (like after()); never resolves if this entity is destroyed first or the scene unloads, so `await this.wait(1); this.entity.x = 0` needs no alive check. Example: await this.wait(0.5)."
+       "doc": "Resolves after `seconds` of scaled game time (like after()); never resolves if this behaviour ends first (see after()), so `await this.wait(1); this.entity.x = 0` needs no alive check. Example: await this.wait(0.5)."
       },
       {
        "sig": "on(name: string, fn: (data: any, source: Entity | null) => void): () => void",
-       "doc": "Subscribe to world events for this behaviour; returns unsubscribe."
+       "doc": "Subscribe to world events for this behaviour; returns unsubscribe. It also ends with the behaviour: entity destroyed, Script removed or changed, hot reload or scene load."
       },
       {
        "sig": "onStart?(): void",

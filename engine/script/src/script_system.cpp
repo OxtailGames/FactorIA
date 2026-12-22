@@ -367,6 +367,23 @@ bool ScriptSystem::Impl::check_interrupt() {
     return false;
 }
 
+ScriptSystem::Impl::RunningScope::RunningScope(const Impl& impl) {
+    if (!impl.running.valid()) return;
+    ctx_ = impl.ctx;
+    holder_ = JS_DupValue(ctx_, impl.running.get());
+    previous_ = JS_GetPropertyStr(ctx_, holder_, "of");
+}
+
+ScriptSystem::Impl::RunningScope::~RunningScope() {
+    if (!ctx_) return;
+    JS_SetPropertyStr(ctx_, holder_, "of", previous_);  // takes the reference
+    JS_FreeValue(ctx_, holder_);
+}
+
+void ScriptSystem::Impl::RunningScope::set(JSValueConst behaviour) {
+    if (ctx_) JS_SetPropertyStr(ctx_, holder_, "of", JS_DupValue(ctx_, behaviour));
+}
+
 void ScriptSystem::Impl::run_jobs() {
     if (!rt) return;
     ProfBehaviourScope prof(kProfOtherName,
@@ -376,7 +393,12 @@ void ScriptSystem::Impl::run_jobs() {
         auto entry = debug_entry(*this);
         const size_t depth = guards.size();
         timedOut = false;
-        int r = JS_ExecutePendingJob(rt, &jctx);
+        int r = 0;
+        {
+            RunningScope context(*this);
+            context.set(JS_NULL);  // a promise job does not say which behaviour it continues
+            r = JS_ExecutePendingJob(rt, &jctx);
+        }
         pop_guard(depth);  // a job the watchdog stopped inside a JS guard (an async world.on listener) left its frame
         if (r == 0) break;
         if (r < 0) {
@@ -709,7 +731,11 @@ JSValue ScriptSystem::Impl::call(const std::string& label, const std::string& en
 #else
     const double t0 = guards[depth].cpuStart;  // budget_clock() is the thread's CPU time: push_guard just read it
 #endif
-    JSValue r = JS_Call(ctx, fn, thisVal, static_cast<int>(av.size()), av.data());
+    JSValue r = JS_UNDEFINED;
+    {
+        RunningScope context(*this);
+        r = JS_Call(ctx, fn, thisVal, static_cast<int>(av.size()), av.data());
+    }
     if (timed) {
         const double took = budget_clock() - t0;
         if (took >= kMinLabelSeconds) {
@@ -776,6 +802,8 @@ JSValue ScriptSystem::Impl::call_method(const std::string& label, const std::str
     }
     std::optional<ProfBehaviourScope> prof;
     if (profile) prof.emplace(profile->className, profile->path);
+    RunningScope context(*this);
+    if (profile) context.set(profile->ending ? JS_NULL : profile->instance.get());
     JSValue r = call(label, entityId, fn, obj, args, failed);
     JS_FreeValue(ctx, fn);
     return r;
@@ -1324,6 +1352,7 @@ bool ScriptSystem::Impl::init(ScriptHost& h, std::string* error) {
     hooks = JsVal(ctx, hv);
     factoria = JsVal(ctx, JS_GetPropertyStr(ctx, hooks.get(), "factoria"));
     testApi = JsVal(ctx, JS_GetPropertyStr(ctx, hooks.get(), "test"));
+    running = JsVal(ctx, JS_GetPropertyStr(ctx, hooks.get(), "running"));
 
     // Deprecated script API: the prelude wraps what the table lists (nothing in a run without the tooling's table).
     if (!Deprecations::global().keys(kDeprecatedScript).empty()) {
@@ -1441,6 +1470,7 @@ void ScriptSystem::Impl::shutdown() {
     }
     pendingRejections.clear();
     guards.clear();
+    running.reset();
     hooks.reset();
     factoria.reset();
     testApi.reset();

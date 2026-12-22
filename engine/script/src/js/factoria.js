@@ -689,6 +689,58 @@
       "An entity has no field of your own until you assign one (entity.hp = 3); keep game state in the Behaviour (this.hp) or in a component's fields, and read a component with entity.get(\"Name\")."));
   }
 
+  // ============================================================================================ behaviour context
+  // What a behaviour registers (timers, tweens, listeners) ends with it. `running.of` is the Behaviour whose code runs: the engine
+  // sets it around every lifecycle hook (Impl::call_method), and timers, tweens and listeners run their callbacks as the one that
+  // registered them. Promise jobs carry no context: in the code after an `await` it is null.
+  const running = { of: null };
+  const born = new WeakMap();  // instance -> { scene, path }
+  const endedBehaviours = new WeakSet();  // destroyed, removed or replaced by a hot reload
+  let sceneNumber = 0;  // bumped by resetScene: the instances of an earlier scene ended with it
+  const isEnded = (b) => endedBehaviours.has(b) || born.get(b)?.scene !== sceneNumber;
+  const liveBehaviour = (b) => (b !== null && !isEnded(b) ? b : null);
+  const warnedEnded = new WeakSet();  // classes
+  // True when `b` already ended, so that this.after and friends do nothing: they can only be reached then from code after an
+  // `await` (or a callback that outlived the behaviour). Said once per class.
+  function refuseEnded(b, call) {
+    if (!isEnded(b)) return false;
+    if (!warnedEnded.has(b.constructor)) {
+      warnedEnded.add(b.constructor);
+      N.log(3, `${born.get(b)?.path || b.constructor.name}: this.${call}() was called by a ${b.constructor.name} that had already ended ` +
+        "(its entity was destroyed, its Script removed or changed, a hot reload or a scene load), usually by code after an `await`: it does nothing.");
+    }
+    return true;
+  }
+  // Map key -> Set: what an owner (or a target entity) holds, so dropping it never scans the others.
+  function indexAdd(map, key, item) {
+    if (key === null) return;
+    let set = map.get(key);
+    if (!set) map.set(key, (set = new Set()));
+    set.add(item);
+  }
+  function indexDelete(map, key, item) {
+    const set = map.get(key);
+    if (set && set.delete(item) && set.size === 0) map.delete(key);
+  }
+
+  // The events of one entity (the .on of entity.animator, spriteAnimator, textReveal, video and music). The listener ends with
+  // that entity (the whole handle, not the id, which a new entity may take) and, registered by a behaviour, with it too.
+  function addEntityListener(name, fn, h) {
+    if (!N.alive(h)) return () => {};
+    const id = N.idOf(h);
+    const b = liveBehaviour(running.of) ?? behaviourOnStack(h);
+    return addListener(name, (data, source) => { if (data && data.id === id) fn(data, source); }, b ? b.entity.$h : null, h, b);
+  }
+  // After an `await` nothing says which behaviour is running. A listener for an entity whose own behaviour's file is on the call
+  // stack is that behaviour's (`this.entity.animator.on` after an await).
+  function behaviourOnStack(h) {
+    const b = N.behaviour(h);
+    const path = b && born.get(b)?.path;
+    if (!path) return null;
+    const stack = String(new Error().stack);
+    return stack.includes(`${path}:`) || stack.includes(`${path}?v=`) ? b : null;
+  }
+
   // ===================================================================================================== animator
   // entity.animator: skeletal animation of a skinned glTF or keyframed 2D clips (*.anim.json). The Animator component (scene JSON) holds the state; the
   // engine advances it in the fixed step. Everything here is a thin wrapper over that component.
@@ -715,10 +767,7 @@
       if (!c) throw new Error(`no animation clip '${clip}'; the model has: ${this.clips.join(", ") || "(none)"}${closest(clip, this.clips) ? `. Did you mean '${closest(clip, this.clips)}'?` : ""}`);
       return c.duration;
     }
-    on(name, fn) {
-      const id = N.idOf(this.$h);
-      return addListener(name, (data, source) => { if (data && data.id === id) fn(data, source); }, null);
-    }
+    on(name, fn) { return addEntityListener(name, fn, this.$h); }
     get state() { return this.component.state; }
     get clip() { return this.component.clip; }
     set clip(v) { this.component.clip = v; }
@@ -751,10 +800,7 @@
       if (!c) { const names = all.map((x) => x.name); throw new Error(`no sprite clip '${name}'; the sheet has: ${names.join(", ") || "(none)"}${closest(name, names) ? `. Did you mean '${closest(name, names)}'?` : ""}`); }
       return c;
     }
-    on(name, fn) {
-      const id = N.idOf(this.$h);
-      return addListener(name, (data, source) => { if (data && data.id === id) fn(data, source); }, null);
-    }
+    on(name, fn) { return addEntityListener(name, fn, this.$h); }
     get clip() { return this.component.clip; }
     set clip(v) { this.component.clip = v; }
     get mode() { return this.component.mode; }
@@ -783,14 +829,8 @@
     get total() { return N.textRevealCall(this.$h, "info").total; }
     get elapsed() { return N.textRevealCall(this.$h, "info").elapsed; }
     get duration() { return N.textRevealCall(this.$h, "info").duration; }
-    onEnded(fn) {
-      const id = N.idOf(this.$h);
-      return addListener("textRevealed", (data, source) => { if (data && data.id === id) fn(data, source); }, null);
-    }
-    onChar(fn) {
-      const id = N.idOf(this.$h);
-      return addListener("textRevealChar", (data, source) => { if (data && data.id === id) fn(data, source); }, null);
-    }
+    onEnded(fn) { return addEntityListener("textRevealed", fn, this.$h); }
+    onChar(fn) { return addEntityListener("textRevealChar", fn, this.$h); }
   }
 
   // ======================================================================================================== tilemap
@@ -916,8 +956,7 @@
     on(name, fn) {
       if (name !== "ended")
         throw new Error(`video.on: unknown event '${name}'${closest(name, ["ended"]) ? `; did you mean 'ended'?` : ""}; the only event is "ended" (a video that does not loop reached its end)`);
-      const id = N.idOf(this.$h);
-      return addListener("video.ended", (data, source) => { if (data && data.id === id) fn(data, source); }, null);
+      return addEntityListener("video.ended", fn, this.$h);
     }
     get time() { return this.component.time; }
     get duration() { return this.component.duration; }
@@ -986,8 +1025,7 @@
         const c = closest(name, MUSIC_EVENTS);
         throw new Error(`music.on: unknown event '${name}'${c ? `; did you mean '${c}'?` : ""}; the events are ${MUSIC_EVENTS.join(", ")}`);
       }
-      const id = N.idOf(this.$h);
-      return addListener("music." + name, (data, source) => { if (data && data.id === id) fn(data, source); }, null);
+      return addEntityListener("music." + name, fn, this.$h);
     }
     get status() { return N.musicCall(this.$h, "status"); }
     get ready() { return this.status.ready; }
@@ -1033,11 +1071,15 @@
   }
   const CHANNELS = ["x", "y", "z", "w", "r", "g", "b", "a"];
 
-  // list: the running tweens. allPaused / timeScale: tween.pauseAll() and tween.timeScale. A tween that is DROPPED (its target
-  // or its owning Behaviour was destroyed, or the scene was reloaded) leaves `finished` pending forever, so the code that awaits
-  // it never resumes; the promise and everything it holds become garbage as soon as nothing else refers to them.
+  // list: the running tweens, in the order they were added. allPaused / timeScale: tween.pauseAll() and tween.timeScale. A tween
+  // that is DROPPED (its target or its owning Behaviour ended, or the scene was reloaded) leaves `finished` pending forever, so
+  // the code that awaits it never resumes; the promise and everything it holds become garbage as soon as nothing else refers to
+  // them.
   const tweens = {
-    list: [], allPaused: false, timeScale: 1,
+    list: new Set(), allPaused: false, timeScale: 1,
+    owned: new Map(),  // owner handle -> Set of its tweens (this.tween and its next()), running or still waiting
+    remove(t) { this.list.delete(t); indexDelete(this.owned, t.owner, t); },
+    dropOwner(owner) { for (const t of [...(this.owned.get(owner) ?? [])]) t.$drop(); },
     // The world's origin when the tweens last looked: a rebase (an automatic one, `world.rebase`, a script's command) moves it, and
     // tickTweens shifts the running tweens by the difference BEFORE any of them writes, so none ever writes the old position.
     origin: [0, 0, 0],
@@ -1066,7 +1108,7 @@
         }
       }
     },
-    dropAll() { for (const t of this.list.slice()) t.$drop(); this.list = []; },
+    dropAll() { for (const t of [...this.list]) t.$drop(); this.list.clear(); this.owned.clear(); },
     reset() { this.dropAll(); this.allPaused = false; this.timeScale = 1; this.origin = N.worldOrigin(); },
   };
 
@@ -1075,6 +1117,7 @@
       this.target = target; this.props = props; this.o = o;
       this.elapsed = 0; this.started = false; this.paused = false; this.done = false; this.cancelled = false;
       this.dropped = false; this.owner = null;
+      this.behaviour = running.of;  // whose code its callbacks are
       this.parts = []; this.nexts = [];
       this.finished = new Promise((res) => { this.$resolve = res; });
     }
@@ -1086,7 +1129,7 @@
     $drop() {
       if (this.done || this.cancelled) return this;
       this.cancelled = true; this.dropped = true;
-      const i = tweens.list.indexOf(this); if (i >= 0) tweens.list.splice(i, 1);
+      tweens.remove(this);
       for (const n of this.nexts) n.$drop();
       return this;
     }
@@ -1101,7 +1144,7 @@
     cancel() {
       if (this.done || this.cancelled) return this;
       this.cancelled = true;
-      const i = tweens.list.indexOf(this); if (i >= 0) tweens.list.splice(i, 1);
+      tweens.remove(this);
       this.$resolve(false);
       for (const n of this.nexts) n.cancel();
       return this;
@@ -1110,8 +1153,13 @@
     next(target, props, options) {
       const t = makeTween(target, props, options);
       if (this.cancelled) { t.cancelled = true; if (this.dropped) t.dropped = true; else t.$resolve(false); return t; }
-      t.owner = this.owner;
-      if (this.done) tweens.list.push(t); else this.nexts.push(t);
+      if (this.owner !== null) {
+        // Chained after an `await` of a behaviour that has ended since: dropped, like this.tween() then.
+        if (isEnded(this.behaviour)) { t.cancelled = t.dropped = true; return t; }
+        t.owner = this.owner; t.behaviour = this.behaviour;
+        indexAdd(tweens.owned, t.owner, t);
+      }
+      if (this.done) tweens.list.add(t); else this.nexts.push(t);
       return t;
     }
     $begin() {
@@ -1152,6 +1200,11 @@
       if (this.o.onUpdate) this.o.onUpdate(f, this);
     }
     $tick(dt, force) {
+      const previous = running.of;
+      running.of = liveBehaviour(this.behaviour) ?? previous;
+      try { this.$advance(dt, force); } finally { running.of = previous; }
+    }
+    $advance(dt, force) {
       if (this.paused && !force) return;
       this.elapsed += dt;
       const o = this.o;
@@ -1166,10 +1219,10 @@
       this.$apply(p <= 0 ? 0 : p >= 1 ? 1 : o.ease(p));
       if (end) {
         this.done = true;
-        const i = tweens.list.indexOf(this); if (i >= 0) tweens.list.splice(i, 1);
+        tweens.remove(this);
         if (o.onComplete) o.onComplete(this);
         this.$resolve(true);
-        for (const n of this.nexts) tweens.list.push(n);
+        for (const n of this.nexts) if (n.active) tweens.list.add(n);
       }
     }
   }
@@ -1194,16 +1247,16 @@
 
   function tween(target, props, options) {
     const t = makeTween(target, props, options);
-    tweens.list.push(t);
+    tweens.list.add(t);
     return t;
   }
   function tickTweens(dt) {
-    if (tweens.list.length === 0) return;
+    if (tweens.list.size === 0) return;
     tweens.syncOrigin();
     if (tweens.allPaused) return;
     dt *= tweens.timeScale;
     if (!(dt > 0)) return;
-    for (const t of tweens.list.slice()) {
+    for (const t of [...tweens.list]) {
       if (!t.active) continue;
       N.guardBegin("tween", 2.0);
       try { t.$tick(dt); } catch (e) {
@@ -1213,7 +1266,6 @@
       N.guardEnd();
     }
   }
-  function dropOwnedTweens(owner) { for (const t of tweens.list.slice()) if (t.owner === owner) t.$drop(); }
   Object.defineProperties(tween, {
     pauseAll: { value() { tweens.allPaused = true; } },
     resumeAll: { value() { tweens.allPaused = false; } },
@@ -1227,7 +1279,7 @@
     },
   });
   function cancelTweens(target) {
-    for (const t of tweens.list.slice()) if (target === undefined || t.target === target) t.cancel();
+    for (const t of [...tweens.list]) if (target === undefined || t.target === target) t.cancel();
   }
 
   // ======================================================================================================== untrusted callbacks
@@ -1249,11 +1301,15 @@
   // ======================================================================================================== timers
   const timers = {
     list: [], nextId: 1, now: 0,
-    add(owner, seconds, fn, repeat) {
+    owned: new Map(),  // owner handle -> Set of its timers: dropping an owner never scans the others
+    add(behaviour, seconds, fn, repeat, call) {
       if (typeof fn !== "function") throw new Error("after/every expect a function as second argument");
       if (!(seconds >= 0)) throw new Error("after/every expect a duration in seconds >= 0");
-      const t = { id: this.nextId++, owner, due: this.now + seconds, interval: seconds, repeat, fn: bindUntrusted(fn), cancelled: false };
+      if (refuseEnded(behaviour, call)) return { cancel() {}, get active() { return false; } };
+      const owner = behaviour.entity.$h;
+      const t = { id: this.nextId++, owner, behaviour, due: this.now + seconds, interval: seconds, repeat, fn: bindUntrusted(fn), cancelled: false };
       this.list.push(t);
+      indexAdd(this.owned, owner, t);
       return { cancel() { t.cancelled = true; }, get active() { return !t.cancelled; } };
     },
     tick(dt) {
@@ -1265,15 +1321,24 @@
         let guard = 0;
         do {
           if (t.repeat) t.due += Math.max(t.interval, 1e-4); else t.cancelled = true;
+          const previous = running.of;
+          running.of = liveBehaviour(t.behaviour);
           N.guardBegin("timer callback", 2.0);
-          try { t.fn(); } catch (e) { N.reportError(e, t.owner === null ? "" : N.idOf(t.owner), "timer"); }
+          try { t.fn(); } catch (e) { N.reportError(e, N.idOf(t.owner), "timer"); }
           N.guardEnd();
+          running.of = previous;
         } while (t.repeat && !t.cancelled && t.due <= this.now && ++guard < 100);
       }
-      this.list = this.list.filter((t) => !t.cancelled);
+      this.list = this.list.filter((t) => {
+        if (t.cancelled) indexDelete(this.owned, t.owner, t);
+        return !t.cancelled;
+      });
     },
-    dropOwner(owner) { for (const t of this.list) if (t.owner === owner) t.cancelled = true; },
-    reset() { this.list = []; },
+    dropOwner(owner) {
+      for (const t of this.owned.get(owner) ?? []) t.cancelled = true;
+      this.owned.delete(owner);
+    },
+    reset() { this.list = []; this.owned.clear(); },
   };
 
   // ======================================================================================================== events
@@ -1283,53 +1348,60 @@
     for (const handler of backHandlers.slice().reverse()) {
       if (!backHandlers.includes(handler)) continue;  // removed by a handler that ran before
       let result;
+      const previous = running.of;
+      running.of = liveBehaviour(handler.behaviour);
       N.guardBegin("input.onBack handler", 2.0);
       try { result = handler.fn(); } catch (e) { N.reportError(e, "", "input.onBack"); result = true; }  // reported; not a reason to quit
       N.guardEnd();
+      running.of = previous;
       if (result !== false) return true;
     }
     return false;
   }
   const listeners = new Map();  // event name -> Set of listeners, in the order they were added
-  const ownedListeners = new Map();  // owner handle -> Set of its listeners (this.on): dropping an owner never scans the others
-  const endedBehaviours = new WeakSet();  // destroyed, removed or replaced by a hot reload: their this.on adds nothing
+  // Two ways a listener ends before the scene does: its owner (the entity of the behaviour that registered it: this.on, and the
+  // entity listeners above) or its target (the entity whose events it hears).
+  const ownedListeners = new Map();  // owner handle -> Set of its listeners
+  const targetedListeners = new Map();  // target handle -> Set of its listeners
   function emitToListeners(name, data, source) {
     const set = listeners.get(name);
     if (!set) return;
     for (const l of [...set]) {
       // entity.destroy() takes effect at the end of the frame: its listeners stop at once all the same.
-      if (l.dead || (l.owner !== null && N.pendingDestroy(l.owner))) continue;
+      if (l.dead || (l.owner !== null && N.pendingDestroy(l.owner)) || (l.target !== null && N.pendingDestroy(l.target))) continue;
+      const previous = running.of;
+      running.of = liveBehaviour(l.behaviour);
       N.guardBegin(`world.on('${name}') listener`, 2.0);
       try { l.fn(data, source); } catch (e) { N.reportError(e, l.owner ? N.idOf(l.owner) : "", `world.on('${name}')`); }
       N.guardEnd();
+      running.of = previous;
     }
   }
-  function addListener(name, fn, owner) {
+  function addListener(name, fn, owner, target = null, behaviour = running.of) {
     if (typeof name !== "string" || typeof fn !== "function") throw new Error("world.on(name, fn) expects an event name and a function");
     let set = listeners.get(name);
     if (!set) { set = new Set(); listeners.set(name, set); }
-    const l = { name, fn: bindUntrusted(fn), owner: owner ?? null, dead: false };
+    const l = { name, fn: bindUntrusted(fn), owner: owner ?? null, target, behaviour, dead: false };
     set.add(l);
-    if (l.owner !== null) {
-      let mine = ownedListeners.get(l.owner);
-      if (!mine) { mine = new Set(); ownedListeners.set(l.owner, mine); }
-      mine.add(l);
-    }
+    indexAdd(ownedListeners, l.owner, l);
+    indexAdd(targetedListeners, l.target, l);
     return () => removeListener(l);
   }
   function removeListener(l) {
     l.dead = true;
     listeners.get(l.name)?.delete(l);
-    const mine = ownedListeners.get(l.owner);
-    if (mine && mine.delete(l) && mine.size === 0) ownedListeners.delete(l.owner);
+    indexDelete(ownedListeners, l.owner, l);
+    indexDelete(targetedListeners, l.target, l);
   }
   // What a behaviour owns and the engine drops with it (entity destroyed, Script removed or changed, hot reload).
   function dropOwner(owner, behaviour) {
     timers.dropOwner(owner);
-    const mine = ownedListeners.get(owner);
-    if (mine) for (const l of [...mine]) removeListener(l);
+    tweens.dropOwner(owner);
+    for (const l of [...(ownedListeners.get(owner) ?? [])]) removeListener(l);
     if (behaviour) endedBehaviours.add(behaviour);
   }
+  // What hears the events of a destroyed entity, whoever registered it.
+  function dropTarget(h) { for (const l of [...(targetedListeners.get(h) ?? [])]) removeListener(l); }
 
   // ===================================================================================================== Behaviour
   let binding = null;
@@ -1339,18 +1411,27 @@
       Object.defineProperty(this, "entity", { value: binding, writable: false, enumerable: false, configurable: true });
       this.enabled = true;
       this.runWhilePaused = false;  // true: onUpdate/onLateUpdate keep running (with the real dt) while time.scale is 0
+      born.set(this, { scene: sceneNumber, path: null });
+      running.of = this;  // for the field initializers, which run next; whoever constructs puts it back
     }
     get world() { return world; }
-    after(seconds, fn) { return timers.add(this.entity.$h, seconds, fn, false); }
-    every(seconds, fn) { return timers.add(this.entity.$h, seconds, fn, true); }
-    on(name, fn) { return endedBehaviours.has(this) ? () => {} : addListener(name, fn, this.entity.$h); }
-    // Like tween(), but owned by this behaviour: when the entity is destroyed (or the scene unloads) the tween is dropped and
-    // `await this.tween(...).finished` never resumes, so the code after it needs no alive check.
-    tween(target, props, options) { const t = tween(target, props, options); t.owner = this.entity.$h; return t; }
-    // Resolves after `seconds` of scaled game time; never resolves if this entity is destroyed first (or the scene unloads).
+    after(seconds, fn) { return timers.add(this, seconds, fn, false, "after"); }
+    every(seconds, fn) { return timers.add(this, seconds, fn, true, "every"); }
+    on(name, fn) { return refuseEnded(this, "on") ? () => {} : addListener(name, fn, this.entity.$h, null, this); }
+    // Like tween(), but owned by this behaviour: when the behaviour ends the tween is dropped and `await this.tween(...).finished`
+    // never resumes, so the code after it needs no alive check.
+    tween(target, props, options) {
+      const t = makeTween(target, props, options);
+      if (refuseEnded(this, "tween")) { t.cancelled = t.dropped = true; return t; }
+      t.owner = this.entity.$h; t.behaviour = this;
+      indexAdd(tweens.owned, t.owner, t);
+      tweens.list.add(t);
+      return t;
+    }
+    // Resolves after `seconds` of scaled game time; never resolves if this behaviour ends first (or the scene unloads).
     wait(seconds) {
       if (!(seconds >= 0)) throw new Error(`this.wait(seconds) expects a number of seconds >= 0 but got ${inspect(seconds)}`);
-      return new Promise((res) => { timers.add(this.entity.$h, seconds, () => res(), false); });
+      return new Promise((res) => { timers.add(this, seconds, () => res(), false, "wait"); });
     }
   }
 
@@ -1369,8 +1450,9 @@
     const out = [];
     const dummy = new Entity(-2);
     binding = dummy;
+    const previous = running.of;
     try { out.push(...checkShadowed(Cls, new Cls())); } catch (e) { /* checkProps reports a constructor that throws */ }
-    finally { binding = null; dropOwner(-2); }
+    finally { binding = null; running.of = previous; dropOwner(-2); }
     return out.concat(hookTypos(Cls));
   }
   function hookTypos(Cls) {
@@ -1423,7 +1505,9 @@
     }
     binding = entityOf(h);
     let inst;
-    try { inst = new Cls(); } finally { binding = null; }
+    const previous = running.of;
+    try { inst = new Cls(); } finally { binding = null; running.of = previous; }
+    born.get(inst).path = path;
     if (!checkedShadowClasses.has(Cls)) {  // once per class, from the first instance
       checkedShadowClasses.add(Cls);
       for (const t of checkShadowed(Cls, inst)) N.log(3, `${path}: ${t}`);
@@ -1454,8 +1538,9 @@
     const dummy = new Entity(-2);
     binding = dummy;
     let inst;
+    const previous = running.of;
     try { inst = new Cls(); } catch (e) { return [`${path}: the constructor threw while checking props: ${e && e.message}`]; }
-    finally { binding = null; dropOwner(-2); }
+    finally { binding = null; running.of = previous; dropOwner(-2); }
     return unknownProps(inst, props).map((b) => `${path}: ${b.text}`);
   }
 
@@ -1582,7 +1667,7 @@
     onBack(fn) {
       if (typeof fn !== "function")
         throw new Error(`input.onBack(fn) expects a function, e.g. input.onBack(() => { if (menu.open) { menu.close(); return true; } return false; }), but got ${inspect(fn)}`);
-      const handler = { fn: bindUntrusted(fn) };
+      const handler = { fn: bindUntrusted(fn), behaviour: running.of };
       backHandlers.push(handler);
       return () => { const i = backHandlers.indexOf(handler); if (i >= 0) backHandlers.splice(i, 1); };
     },
@@ -6595,7 +6680,7 @@
   function resetScene() {
     generateReset();
     wsReset(false);  // the connections end with the scene: no event is delivered
-    voiceEnded.clear(); timers.reset(); tweens.reset(); listeners.clear(); ownedListeners.clear(); entityCache.clear(); backHandlers.length = 0; N.inCursor(4, false); pausedScale = null; // a scene load ends the pause bookkeeping: time.scale = v applies at once again
+    voiceEnded.clear(); timers.reset(); tweens.reset(); listeners.clear(); ownedListeners.clear(); targetedListeners.clear(); sceneNumber++; entityCache.clear(); backHandlers.length = 0; N.inCursor(4, false); pausedScale = null; // a scene load ends the pause bookkeeping: time.scale = v applies at once again
     timers.now = 0;
     tooltipFns.clear(); worldTooltipFn = null; dropFns.clear(); worldDropFn = null;
   }
@@ -6652,8 +6737,8 @@
     tick: (dt) => { timers.tick(dt); tickTweens(dt); tickVoices(); },
     serviceTick, serviceSuspend, serviceQuit, servicePending,
     resetScene, autoplayStep, autoplayHas,
-    dropOwner,
-    entityDestroyed: (h) => { dropOwner(h); dropOwnedTweens(h); entityCache.delete(h); tooltipFns.delete(h); dropFns.delete(h); },
+    dropOwner, running,
+    entityDestroyed: (h) => { dropOwner(h); dropTarget(h); entityCache.delete(h); tooltipFns.delete(h); dropFns.delete(h); },
     entity: (h) => entityOf(h),
     emit: emitToListeners,
     testBegin, testRun, testCurrent,
