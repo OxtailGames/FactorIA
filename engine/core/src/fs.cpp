@@ -873,11 +873,16 @@ bool is_same_or_below(std::string_view path, std::string_view folder) {
 }
 }  // namespace
 
+namespace {
+std::u32string name_key(const std::string& utf8);  // defined with resolve_for_write, below
+}
+
 bool is_scratch_path(std::string_view relativePath) { return is_same_or_below(relativePath, kScratchDir); }
 
 bool is_ai_config_path(std::string_view relativePath) {
-    const std::string first = to_lower(std::string(relativePath.substr(0, relativePath.find('/'))));
-    for (const std::string_view name : {".claude", ".codex", ".cursor", ".gemini", ".vscode", ".mcp.json"})
+    // The full case fold, not to_lower: a disk that ignores case also opens ".mcp.json" for a long s (U+017F).
+    const std::u32string first = name_key(std::string(relativePath.substr(0, relativePath.find('/'))));
+    for (const std::u32string_view name : {U".claude", U".codex", U".cursor", U".gemini", U".vscode", U".mcp.json"})
         if (first == name) return true;
     return false;
 }
@@ -924,13 +929,15 @@ constexpr bool kCaseInsensitiveVolumes = true;  // the default volumes of Window
 constexpr bool kCaseInsensitiveVolumes = false;
 #endif
 
-// A simple case fold: ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic, which covers the names of game folders.
+// A simple case fold: ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic, which covers the names of game folders. The long
+// s and the Kelvin sign fold to ASCII letters, as they do on a disk that ignores case.
 char32_t fold_code_point(char32_t c) {
     if (c >= 'A' && c <= 'Z') return c + 32;
     if (c < 0xC0) return c;
     if (c <= 0xDE) return c == 0xD7 ? c : c + 32;
     if (c >= 0x100 && c <= 0x17F) {
-        if (c == 0x130 || c == 0x131 || c == 0x138 || c == 0x149 || c == 0x178 || c == 0x17F) return c;
+        if (c == 0x130 || c == 0x131 || c == 0x138 || c == 0x149 || c == 0x178) return c;
+        if (c == 0x17F) return 's';
         const bool evenUpper = (c >= 0x100 && c <= 0x137) || (c >= 0x14A && c <= 0x177);
         const bool oddUpper = (c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E);
         if (evenUpper && (c & 1) == 0) return c + 1;
@@ -940,6 +947,7 @@ char32_t fold_code_point(char32_t c) {
     if (c >= 0x391 && c <= 0x3A9 && c != 0x3A2) return c + 32;
     if (c >= 0x410 && c <= 0x42F) return c + 32;
     if (c >= 0x400 && c <= 0x40F) return c + 80;
+    if (c == 0x212A) return 'k';
     return c;
 }
 

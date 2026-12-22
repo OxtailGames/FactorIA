@@ -95,6 +95,7 @@ struct Fixture {
     CancelFlag cancel{false};
     int sheets = 0;
     bool cancelOnEdit = false;
+    bool aiConfigOnEdit = false;  // `.mcp.json` changes while the artist works (the user, or another program)
     int failCompareFrom =
         0;  // the review.compare call (1-based) from which the capture fails (complete:false); 0 = never
     int compareCalls = 0;
@@ -174,6 +175,7 @@ struct Fixture {
         edit.inputSchema = Json::parse(R"({"type":"object","properties":{"level":{"type":"integer"}}})");
         registry.add(edit, [this](const Json& args) {
             set_state(int(args.value("level", 0)));
+            if (aiConfigOnEdit) std::ofstream(dir.path / ".mcp.json") << "{}";
             if (cancelOnEdit) cancel.store(true);
             return Json::object({{"ok", true}});
         });
@@ -276,6 +278,24 @@ TEST_CASE("review.fix_step: a position-biased judge is a tie, and a tie restores
     CHECK(r.result["safetyCheckpoint"].is_string());
     // the pictures are still saved
     CHECK(stdfs::exists(f.dir.path / r.result["dir"].get<std::string>() / "after.png"));
+}
+
+TEST_CASE("review.fix_step: a restore that leaves an AI tool's configuration as it is says which file") {
+    for (const bool cancelled : {false, true}) {
+        CAPTURE(cancelled);
+        Fixture f;
+        f.provider->mode = "before";
+        f.aiConfigOnEdit = true;
+        f.cancelOnEdit = cancelled;
+        f.script_step();
+        const auto r = f.registry.call("review.fix_step", Json::object({{"reference", "look"}}));
+        REQUIRE(r.ok == !cancelled);
+        const std::string text = cancelled ? r.error["hint"].dump() : r.result["warnings"].dump();
+        CAPTURE(text);
+        CHECK(text.find(".mcp.json") != std::string::npos);
+        CHECK(f.state() == 60);
+        CHECK(stdfs::exists(f.dir.path / ".mcp.json"));
+    }
 }
 
 TEST_CASE("review.fix_step: a worse picture, and a judge that says same, restore") {
