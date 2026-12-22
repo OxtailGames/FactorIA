@@ -98,6 +98,7 @@
 #include "graph_ui.h"
 #include "particle_ui.h"
 #include "modeler_ui.h"
+#include "scene_paint.h"
 #include "music_ui.h"
 #include "imgui.h"
 #include "imgui_stdlib.h"
@@ -1152,8 +1153,20 @@ public:
     ModelPaintTool& model_paint_tool();      // makes it on first use
     void model_paint_tick(ModelerModel& m);  // every frame: the session's worker, and the stroke waiting to be written
     void draw_model_paint_params(ModelerModel& m);
+    void draw_model_paint_controls(const std::string& doc);  // ...of the Model panel and of the Model paint window
     void model_paint_input(const ModelViewCamera& camera, float x0, float y0, bool hovered);  // after the canvas button
     void model_paint_overlay(const ModelViewCamera& camera, float x0, float y0);              // after the picture
+    // The button, the drag and Esc over a picture of the model: `pressed` = the left button went down on it this frame,
+    // `watching` = the cursor is over it (or a drag that began there goes on).
+    void model_paint_stroke_input(const PaintHitAt& hitAt, bool pressed, bool watching);
+    void model_paint_draw_brush(const PaintToScreen& project, float x0, float y0);  // ring, stencil; the note at x0, y0
+    void model_paint_reload(const std::vector<std::string>& files);                 // what the renderer reads again
+    // Painting in the scene viewport (scene_paint_tool.cpp; View > Model paint): the same brush on the selected entity.
+    void scene_paint_tick();  // every frame: the target, the brush's owner, the tool
+    void draw_scene_paint_panel();
+    bool scene_paint_active();  // the window is open and the selected entity can be painted (edit mode)
+    bool scene_paint_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
+    void scene_paint_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     void model_paint_outcome(const ModelPaintOutcome& out);  // the undo entry, the toasts
     void model_paint_apply_undo(const Json& entry, bool forward);
     void model_paint_collect_steps();
@@ -1163,6 +1176,7 @@ public:
     Vec2 modeler_screen_pos(float fx,
                             float fy) const;  // the autotest drives the viewport: a point as fractions of the picture
     ModelerUi modeler_;
+    ScenePaintUi scenePaint_;
     ChildCommandJob modelerVariantsJob_;  // model.variants, then review.sheet (ModelerUi::variantsStage says which)
     ChildCommandJob modelerTreeJob_;      // tree.create (ModelerUi::treeRunning)
     ChildCommandJob modelerCompareJob_;   // model.compare_reference (ModelerUi::compareRunning)
@@ -1893,9 +1907,9 @@ public:
     bool showTimeline_ = false;
     bool showTable_ = false;
     bool showDialogue_ = false;
-    bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showFoliageTool_ = false,
-         showTilemapTool_ = false, showSplineTool_ = false, showWorldMap_ = false, showVoxel_ = false,
-         showLevel_ = false;
+    bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showScenePaint_ = false,
+         showFoliageTool_ = false, showTilemapTool_ = false, showSplineTool_ = false, showWorldMap_ = false,
+         showVoxel_ = false, showLevel_ = false;
     bool showLevelGen_ = false;
     bool showDressup_ = false;
     DressupUi dressup_;

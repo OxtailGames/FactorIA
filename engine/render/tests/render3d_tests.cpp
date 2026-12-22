@@ -174,6 +174,39 @@ TEST_CASE("glTF loading builds meshes from a GLB") {
     CHECK(c.g > c.r);
 }
 
+TEST_CASE("a model read again gives back the pictures embedded in it") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    // one triangle with a base colour picture inside the file (a 1x1 PNG as a data URI)
+    const char* gltf = R"({
+      "asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+      "meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0}]}],
+      "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}},"doubleSided":true}],
+      "textures":[{"source":0}],
+      "images":[{"uri":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="}],
+      "buffers":[{"byteLength":36,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAA"}],
+      "bufferViews":[{"buffer":0,"byteLength":36}],
+      "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}]
+    })";
+    REQUIRE(fs::write_text("assets/embedded_tri.gltf", gltf).ok());
+    World w;
+    add_camera(w, {0.5f, 0.5f, 4}, {0.5f, 0.5f, 0});
+    Entity e = make(w, "model", {0, 0, 0});
+    w.add<MeshRenderer>(e).mesh = "assets/embedded_tri.gltf";
+    add_light(w, LightType::Directional, {0, 5, 0}, {-30, 0, 0}, 1.0f);
+    clear_recent_logs();
+    const std::size_t before = g.renderer.embedded_texture_count();
+    g.render(w);
+    REQUIRE(g.renderer.embedded_texture_count() == before + 1);
+    for (int i = 0; i < 4; ++i) {
+        g.renderer.reload_asset("assets/embedded_tri.gltf");
+        g.render(w);
+        CHECK(g.renderer.embedded_texture_count() == before + 1);
+    }
+    CHECK(error_count() == 0);
+    CHECK(g.renderer.stats().triangles == 1);
+}
+
 // ---------------------------------------------------------------------------
 // M18: production 3D rendering (culling, instancing, lights, tangents, PBR + IBL)
 // ---------------------------------------------------------------------------

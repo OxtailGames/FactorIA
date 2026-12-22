@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -32,6 +33,13 @@ struct PaintSessionLayer {
     bool visible = true;
 };
 
+// The model document whose bake wrote `mesh` (a MeshRenderer.mesh): what painting on an entity paints. An error that says
+// what to do when there is none (a built-in shape, a mesh made at run time, an imported file). Reads assets.json.
+Result<std::string> paint_model_of_mesh(const std::string& projectDir, const std::string& mesh);
+
+// For the tests: how many strokes took the canvas an open session holds instead of preparing it again.
+std::uint64_t paint_canvases_reused();
+
 // A model ready to be painted on: its mesh as painting sees it (textured, unwrapped), the canvas and the pictures of one
 // channel. Immutable once open.
 //
@@ -47,6 +55,8 @@ public:
 
     const std::string& path() const;
     PaintChannel channel() const;
+    Vec3
+    origin_offset() const;  // what the bake moves the mesh by (gameReady.origin): where the .glb has a point of mesh()
     int size() const;       // of the atlas
     bool textured() const;  // the texture's image document exists
     const MeshData& mesh() const;

@@ -20,17 +20,23 @@ struct MeshSurface {
     std::vector<Vec3> positions;
     std::vector<Vec2> uvs;               // one per position (texcoord 0; (0, 0) for a model without any)
     std::vector<std::uint32_t> indices;  // three per triangle, indexing `positions`
+    // The box of `positions`, filled for a primitive and a model file (a procedural mesh has it in MeshStore::Entry::data).
+    Vec3 bmin{}, bmax{};
 };
 
 // The surface of `mesh`: a primitive name ("cube", "sphere", "plane", "cylinder", "capsule", "cone", "quad") or a
 // project-relative .gltf/.glb path (every mesh node, node transforms applied, triangle primitives only).
 // Cached by name for the rest of the process, together with the limits the model was read under: asked again under other
 // limits it is read again (so a model refused under low limits loads once they are raised, and one over the lowered limits is
-// refused, also when it loaded before); under the same limits it stays cached even if the file changes. A failed or refused
-// load is not cached, so the next call reads it again. The cache has no lock: call from the main thread.
+// refused, also when it loaded before); under the same limits it stays cached even if the file changes, until
+// forget_mesh_surface (the engine calls it when hot reload sees the file change, and Engine::reload_assets). A failed or
+// refused load is not cached, so the next call reads it again. The cache has no lock: call from the main thread.
 // Errors name the mesh and say what to use instead. A model over `limits` (the project's importLimits) is refused with
 // the teaching message of check_import_limit.
 Result<std::shared_ptr<const MeshSurface>> load_mesh_surface(const std::string& mesh, const ImportLimits& limits = {});
+
+// Drops what load_mesh_surface remembers under this name (the file was written again), so the next call reads it.
+void forget_mesh_surface(const std::string& mesh);
 
 class MeshStore;
 // The same for a mesh of a World: a procedural id ("mesh:N") is read from `store` (MeshStore::surface: the current triangles and uvs,

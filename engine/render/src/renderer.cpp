@@ -1115,6 +1115,10 @@ std::uint64_t Renderer::texture_bytes() const {
                                   : 0;
 }
 
+std::size_t Renderer::embedded_texture_count() const {
+    return impl_ && impl_->assets ? impl_->assets->embedded_textures() : 0;
+}
+
 bool Renderer::gpu_timing_supported(std::string* reason) const {
     if (!impl_) {
         if (reason) *reason = "the renderer is not initialized";

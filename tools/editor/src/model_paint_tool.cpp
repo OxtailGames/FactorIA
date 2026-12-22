@@ -386,6 +386,7 @@ ModelPaintOutcome ModelPaintTool::run(const std::string& name, const Json& args)
     if (r.result.is_object() && r.result.contains("warnings") && r.result["warnings"].is_array())
         for (const Json& w : r.result["warnings"])
             if (w.is_string()) out.warnings.push_back(w.get<std::string>());
+    for (const PaintFileChange& file : recorder.files()) out.files.push_back(file.path);
     if (!recorder.files().empty()) record({args.value("path", std::string()), std::move(recorder.files())}, out);
     return out;
 }
@@ -474,6 +475,7 @@ ModelPaintOutcome ModelPaintTool::apply_step(int id, bool forward) {
     }
     out.ok = true;
     out.step = id;
+    for (const PaintFileChange& file : it->second.files) out.files.push_back(file.path);
     out.warnings = std::move(*applied);
     return out;
 }
