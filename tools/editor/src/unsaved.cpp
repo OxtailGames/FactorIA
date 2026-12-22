@@ -191,7 +191,7 @@ void Editor::draw_project_switch_ask() {
 // scene.load and scene.reload replace the world. An AI, MCP and the Console come through here; the editor's own buttons ask first
 // and call open_scene / reload_scene_from_disk, never the command. Returns whether something unsaved is being dropped.
 bool Editor::check_scene_replace(const char* command, const Json& args) {
-    const bool unsaved = unsavedBeforeEdit_.value_or(has_unsaved_scene());
+    const bool unsaved = scene_drop_loses_work();
     if (play_ != PlayState::Edit || !unsaved || (args.is_object() && args.value("discardUnsaved", false)))
         return unsaved;
     std::string hint =

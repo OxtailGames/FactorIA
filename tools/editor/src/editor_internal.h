@@ -275,6 +275,14 @@ public:
     bool writes_open_scene(const std::string& command, const Json& args) const;
     void note_clean_scene();    // the world is what the scene's file holds: after a load or a save
     void settle_clean_state();  // after the outermost edit: what a script changed since then is marked unsaved
+    // Replacing the scene now would lose something no file holds (inside a call: unsaved before it, or changed by it).
+    bool scene_drop_loses_work();
+    void follow_scene_change();  // a scene change a script or an async load asked for was just made
+    // What a script asked to load is made when its call ends, or dropped and answered with `unsaved_changes`.
+    void end_scripted_scene_change(CommandResult& r);
+    void begin_call_state();  // the outermost edit starts: remembers the scene if nothing of it is unsaved
+    void
+    reload_imported_scene();  // an import a script made over the open scene: the viewport reads the file when the call ends
     void install_command_overrides();
     bool save_scene_now();
     void reload_scene_from_disk(bool keepUndo = false);  // keepUndo: Ctrl+Z brings back what was on screen before
@@ -1900,8 +1908,13 @@ public:
     // What was unsaved before the edit that is running a command (begin_edit marks the scene dirty ahead of the call):
     // the guard of scene.load / scene.reload reads it. Empty outside such a call.
     std::optional<bool> unsavedBeforeEdit_;
-    std::optional<Json> cleanState_;  // the world as the last load or save inside the running edit left it
-    std::uint64_t sceneSwaps_ = 0;    // scene loads that replaced the world
+    std::optional<Json> cleanState_;      // the world as the last load or save inside the running edit left it
+    std::optional<Json> callStartState_;  // the world as the running edit found it, when it had nothing unsaved
+    // An async scene.load the caller let drop the unsaved changes: the path and the state it was allowed to drop.
+    std::optional<std::pair<std::string, Json>> dropAccepted_;
+    bool testsRunning_ = false;         // project.test is using the live world: the editor's guards stay out
+    bool importReloadPending_ = false;  // a script imported over the open scene
+    std::uint64_t sceneSwaps_ = 0;      // scene loads that replaced the world
     // Engine update (fa/editor/update.h): checked once when the editor opens. While a newer release is offered the
     // modal popup blocks the editor until Update or Not now; Update installs it, then the editor quits and reopens.
     enum class UpdateStage { Idle, Offer, Installing, Failed, Installed };

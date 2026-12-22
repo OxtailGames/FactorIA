@@ -897,7 +897,10 @@ void Editor::install_command_overrides() {
     CommandRegistry& reg = engine_->commands();
     if (const CommandInfo* ci = reg.info("scene.save")) {
         CommandInfo info = *ci;
-        reg.add(info, [this](const Json& a) -> Json {
+        reg.add(info, [this, save = reg.handler("scene.save")](const Json& a) -> Json {
+            // A test's own save is the engine's: the world is the test's.
+            if (testsRunning_) return save(a);
+            sync_scene_path();  // a scene loaded since the last frame is the one a save without `path` means
             // While the game runs the world is the game's, and so is the default file: the scene the game is in.
             const std::string current = command_scene_path();
             const std::string requested = a.value("path", current);
@@ -944,7 +947,8 @@ void Editor::install_command_overrides() {
         CommandInfo info = *ci;
         reg.add(info, [this, reload = reg.handler("scene.reload")](const Json& a) -> Json {
             // While the game runs it reloads the scene the game is in; the edited scene, its mark and undo steps wait for Stop.
-            if (play_ != PlayState::Edit) return reload(a);
+            if (play_ != PlayState::Edit || testsRunning_) return reload(a);
+            sync_scene_path();
             const bool dropping = check_scene_replace("scene.reload", a);
             std::string err;
             const bool ok = engine_->load_scene(scenePath_, &err);
@@ -965,8 +969,14 @@ void Editor::install_command_overrides() {
     if (const CommandInfo* ci = reg.info("scene.load")) {
         CommandInfo info = *ci;
         reg.add(info, [this, load = reg.handler("scene.load")](const Json& a) -> Json {
+            if (testsRunning_) return load(a);
+            sync_scene_path();
             const bool dropping = check_scene_replace("scene.load", a);
+            dropAccepted_.reset();
             Json out = load(a);
+            // An async load switches in a later simulated frame: it may, if the world is still what it was when asked.
+            if (play_ == PlayState::Edit && out.value("async", false))
+                dropAccepted_ = std::make_pair(out.value("path", std::string()), snapshot_state());
             // A load that finished (it has `ok`; not async, nor waiting for the end of a frame) replaced the world now: the editor
             // follows at once, so that what comes next in the same script is about the new scene.
             if (play_ == PlayState::Edit && out.contains("ok") && !out.value("async", false)) {
@@ -989,8 +999,69 @@ void Editor::install_command_overrides() {
         if (!ci) continue;
         CommandInfo info = *ci;
         reg.add(info, [this, command, call = reg.handler(command)](const Json& a) -> Json {
-            if (play_ == PlayState::Edit && writes_open_scene(command, a)) check_scene_replace(command, a);
-            return call(a);
+            sync_scene_path();
+            const bool overOpen = play_ == PlayState::Edit && !testsRunning_ && writes_open_scene(command, a);
+            if (overOpen) check_scene_replace(command, a);
+            Json out = call(a);
+            // Called by a script, nothing else reads the rebuilt file: reload_imported_scene() when the outer call ends.
+            if (overOpen && unsavedBeforeEdit_ && out.contains("saved")) importReloadPending_ = true;
+            return out;
+        });
+    }
+    // A scene change that waits for the end of a frame (an async load; a script's load in a frame of game.step) is asked about
+    // when it is made, and followed once it is.
+    engine_->set_scene_change_guard(
+        [this](const std::string& path) {
+            if (play_ != PlayState::Edit || testsRunning_) return true;
+            const bool accepted = dropAccepted_ && fs::normalize(dropAccepted_->first) == fs::normalize(path) &&
+                                  snapshot_state() == dropAccepted_->second;
+            if (accepted || !scene_drop_loses_work()) return true;
+            notify("Did not load " + path + ": " + scenePath_ + " has unsaved changes. Save it and load again.", 1);
+            FA_WARN("editor", "scene change to '{}' dropped: '{}' has unsaved changes (scene.save first)", path,
+                    scenePath_);
+            return false;
+        },
+        [this]() { follow_scene_change(); });
+
+    // The tests load their scenes into the live world: in Edit mode the edited one is kept aside and put back.
+    if (const CommandInfo* ci = reg.info("project.test")) {
+        CommandInfo info = *ci;
+        reg.add(info, [this, run = reg.handler("project.test")](const Json& a) -> Json {
+            if (play_ != PlayState::Edit || testsRunning_) return run(a);
+            sync_scene_path();
+            const bool unsaved = unsavedBeforeEdit_.value_or(has_unsaved_scene());
+            if (anim_.posed) {  // the state kept aside holds rest values, not a pose
+                anim_unpose();
+                anim_.dirtyPose = true;
+            }
+            cells_.update(world(), false);
+            const std::string scene = scenePath_;
+            const Json state = snapshot_state();
+            restore_scene(state, false);  // as Play does: unsaved terrains and the loaded cells stay aside
+            testsRunning_ = true;
+            struct Restore {
+                Editor* ed;
+                const std::string& scene;
+                const Json& state;
+                ~Restore() {
+                    ed->testsRunning_ = false;
+                    ed->engine_->cancel_scene_change();  // a load a test left waiting is not the editor's
+                    ed->engine_->set_paused(true);
+                    ed->engine_->input().release_all();
+                    ed->engine_->set_scene_path(scene);
+                    ed->restore_scene(state);
+                    ed->reset_feel_choices();
+                }
+            };
+            Json out;
+            {
+                const Restore restore{this, scene, state};
+                out = run(a);
+            }
+            if (unsaved && out.is_object())
+                out["note"] =
+                    "The tests ran on the files on disk: the unsaved edits of " + scene + " were not in them.";
+            return out;
         });
     }
 
@@ -1255,6 +1326,7 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
                 const Json& j = r.result;
                 m["passed"] = m["passed"].get<int>() + j.value("passed", 0);
                 m["failed"] = m["failed"].get<int>() + j.value("failed", 0);
+                if (j.contains("note")) m["note"] = j["note"];
                 for (const char* k : {"cases", "loadErrors", "logs"})
                     if (j.contains(k) && j[k].is_array())
                         for (const Json& e : j[k]) m[k].push_back(e);
@@ -1385,6 +1457,7 @@ void Editor::on_frame(double dt) {
         if (stepPending_ > 0) {
             --stepPending_;
             engine_->step(1);
+            sync_scene_path();
         } else if (slicing) {
             // a sliced game.step/project.test owns the simulation: extra frames would change its result
         } else {
@@ -1395,6 +1468,7 @@ void Editor::on_frame(double dt) {
             const TilemapHideScope hideScope(engine_->renderer(),
                                              tilemap_hidden_bits(world(), tilemap_.hidden, play_ == PlayState::Edit));
             engine_->frame(dt);
+            sync_scene_path();  // a command of the next frame must not see the scene from before a change this one made
             if (play_ == PlayState::Playing) session_frame(dt, frameBefore);
         }
         profile_tick(frameBefore);
@@ -1501,7 +1575,8 @@ void Editor::reset_feel_choices() {
 
 bool Editor::command_edits_scene(const std::string& name, const Json& args) const {
     if (name == "prefab.save" || name == "scene.format" || name == "scene.ascii_edit" || name == "fs.delete")
-        return false;  // files only
+        return false;                          // files only
+    if (name == "project.test") return false;  // puts the edited scene back (install_command_overrides)
     if (name.rfind("anim.", 0) == 0 && name != "anim.pose" && name != "anim.check" && name != "anim.filmstrip" &&
         name != "anim.exposure")
         return false;  // clip files only
@@ -1579,7 +1654,8 @@ void Editor::after_command(const std::string& name, const Json& args, const Comm
                             res.contains("path") && res.contains("saved") && res["saved"].is_string();
     if (!fileImport) return;
     // The scene file that is open was rebuilt on disk (hot reload is off in the editor): load it so the viewport shows it.
-    if (fs::normalize(res["saved"].get<std::string>()) != fs::normalize(scenePath_)) return;
+    if (!is_open_scene_file(res["saved"].get<std::string>())) return;
+    importReloadPending_ = false;
     if (play_ != PlayState::Edit) {
         notify(scenePath_ + " was rebuilt on disk while the game runs. Stop, then Reload the scene to see it.", 1);
         return;
@@ -1621,7 +1697,71 @@ bool Editor::writes_open_scene(const std::string& command, const Json& args) con
 }
 
 void Editor::note_clean_scene() {
+    dropAccepted_.reset();
     if (unsavedBeforeEdit_) cleanState_ = snapshot_state();  // inside an edit: settle_clean_state compares when it ends
+}
+
+void Editor::begin_call_state() {
+    cleanState_.reset();
+    callStartState_.reset();
+    importReloadPending_ = false;
+    if (play_ == PlayState::Edit && !*unsavedBeforeEdit_) callStartState_ = snapshot_state();
+}
+
+bool Editor::scene_drop_loses_work() {
+    if (!unsavedBeforeEdit_) return has_unsaved_scene();
+    if (has_unsaved_terrain() || cells_.any_dirty()) return true;
+    const std::optional<Json>& clean = cleanState_ ? cleanState_ : callStartState_;
+    return !clean || snapshot_state() != *clean;
+}
+
+void Editor::follow_scene_change() {
+    if (play_ != PlayState::Edit || testsRunning_) return;
+    ++sceneSwaps_;
+    if (world().scene_path() != scenePath_) {
+        sync_scene_path();
+    } else {  // the same file again
+        undo_.clear();
+        redo_.clear();
+        dirty_ = false;
+        cells_.reload(world());
+    }
+    note_clean_scene();
+}
+
+void Editor::end_scripted_scene_change(CommandResult& r) {
+    if (play_ != PlayState::Edit || !engine_) return;
+    const std::optional<std::string> next = engine_->pending_scene_change();
+    if (!next) return;
+    if (!scene_drop_loses_work()) {
+        engine_->apply_scene_change_now();
+        return;
+    }
+    engine_->cancel_scene_change();
+    const bool reload = is_open_scene_file(*next);
+    const std::string message = "The scene '" + scenePath_ + "' has unsaved changes: " +
+                                (reload ? std::string("reloading it") : "loading '" + *next + "'") +
+                                " from a script would drop them.";
+    std::string hint = "Save first (fa.call(\"scene.save\") before the load, or Ctrl+S), or drop them with ";
+    hint += reload ? std::string("fa.call(\"scene.reload\", {discardUnsaved: true}).")
+                   : "fa.call(\"scene.load\", {path: \"" + *next + "\", discardUnsaved: true}).";
+    if (cells_.any_dirty()) hint += " Changed cells are written by the editor's Save, not by scene.save.";
+    if (r.ok) {
+        r.ok = false;
+        r.result = Json();
+        r.error = Json::object({{"code", "unsaved_changes"}, {"message", message}, {"hint", hint}});
+    }
+    FA_WARN("editor", "{} {}", message, hint);
+}
+
+void Editor::reload_imported_scene() {
+    if (!importReloadPending_) return;
+    importReloadPending_ = false;
+    if (play_ != PlayState::Edit) return;
+    ++sceneSwaps_;
+    cleanState_.reset();           // the file is newer than any load or save the call made before
+    reload_scene_from_disk(true);  // keepUndo: nothing the user had on screen is lost
+    select_id("");
 }
 
 void Editor::settle_clean_state() {

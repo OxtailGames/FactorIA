@@ -91,7 +91,10 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
     const std::optional<bool> outerUnsaved = unsavedBeforeEdit_;
     const std::uint64_t swaps = sceneSwaps_;
     if (snapshot) {
-        if (!unsavedBeforeEdit_) unsavedBeforeEdit_ = has_unsaved_scene();
+        if (!unsavedBeforeEdit_) {
+            unsavedBeforeEdit_ = has_unsaved_scene();
+            begin_call_state();
+        }
         savedRedo = std::move(redo_);
         redo_.clear();
         savedKey = lastEditKey_;
@@ -100,11 +103,16 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
         pushed = begin_edit(key);
     }
     r = engine_->commands().call(name, args);
+    if (snapshot && !outerUnsaved) end_scripted_scene_change(r);
     unsavedBeforeEdit_ = outerUnsaved;
     after_command(name, args, r);
+    if (!outerUnsaved) reload_imported_scene();
     // A refused call changes nothing, and a scene.load that waits (async, or the end of the frame) has not yet. A call that
-    // replaced the scene keeps nothing of the old one's undo steps.
-    if ((!r.ok || name == "scene.load") && snapshot && sceneSwaps_ == swaps) {
+    // replaced the scene keeps nothing of the old one's undo steps, and a script that changed the world before it failed
+    // keeps its step.
+    const bool partial =
+        !r.ok && pushed && sceneSwaps_ == swaps && !undo_.empty() && snapshot_state() != undo_.back().data;
+    if ((!r.ok || name == "scene.load") && snapshot && sceneSwaps_ == swaps && !partial) {
         if (pushed && !undo_.empty()) undo_.pop_back();
         redo_ = std::move(savedRedo);
         lastEditKey_ = savedKey;
@@ -112,7 +120,10 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
         lastEditKind_ = savedKind;
         dirty_ = savedDirty;
     }
-    if (!outerUnsaved) settle_clean_state();
+    if (!outerUnsaved) {
+        settle_clean_state();
+        callStartState_.reset();
+    }
     if (!r.ok && error) *error = command_error_text(r.error);
     return r;
 }

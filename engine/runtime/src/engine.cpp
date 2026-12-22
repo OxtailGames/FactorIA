@@ -651,13 +651,17 @@ bool Engine::Impl::load_scene_json_impl(const Json& scene, std::string_view sour
 
 void Engine::Impl::apply_scene_change() {
     if (!hasPendingScene) return;
+    if (sceneChangeAllow && !sceneChangeAllow(pendingScene)) {
+        drop_pending_async_switch();
+        return;
+    }
     std::string path = pendingScene;
     hasPendingScene = false;
     const bool keep = std::exchange(pendingKeepProps, false);
     const std::uint64_t tag = std::exchange(pendingTraceTag, 0);  // an async scene load's switch
     pendingLoadId = 0;
     std::string err;
-    load_scene_impl(path, &err, keep, tag);
+    if (load_scene_impl(path, &err, keep, tag) && sceneChangeDone) sceneChangeDone();
 }
 
 BackgroundLoader::Budget Engine::Impl::load_budget() {
@@ -3100,6 +3104,19 @@ void Engine::request_scene_change_with_props(std::string_view scenePath, const J
 void Engine::request_scene_reload(std::string_view scenePath) {
     request_scene_change(scenePath);
     impl_->pendingKeepProps = true;
+}
+std::optional<std::string> Engine::pending_scene_change() const {
+    if (!impl_->hasPendingScene) return std::nullopt;
+    return impl_->pendingScene;
+}
+void Engine::cancel_scene_change() { impl_->drop_pending_async_switch(); }
+void Engine::apply_scene_change_now() {
+    const LoadTrace::ReadingFor reading(impl_->traceOwner);
+    impl_->apply_scene_change();
+}
+void Engine::set_scene_change_guard(std::function<bool(const std::string&)> allow, std::function<void()> done) {
+    impl_->sceneChangeAllow = std::move(allow);
+    impl_->sceneChangeDone = std::move(done);
 }
 const Json& Engine::scene_props() const { return impl_->sceneProps; }
 void Engine::request_quit() { impl_->quit = true; }

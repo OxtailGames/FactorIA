@@ -260,6 +260,15 @@ public:
     void set_scene_path(std::string_view path);
     void reload_scene();  // keeps the scene's props
 
+    // A scene change a script asked for (scene.load, scene.reload, an async load whose files are ready) waits for the end of a
+    // frame. A host whose frames do not always run the game (the editor) reads it, drops it or makes it now.
+    std::optional<std::string> pending_scene_change() const;
+    void cancel_scene_change();
+    void apply_scene_change_now();
+    // `allow` is asked with the path before a waiting change is made (false drops it); `done` is told after one that loaded.
+    // Either may be empty.
+    void set_scene_change_guard(std::function<bool(const std::string&)> allow, std::function<void()> done);
+
     // Input recording (docs/DEBUGGING.md, the `input.record` command): from now on every key, mouse, touch, gamepad and Back
     // event the game receives, the frame times, the clipboard reads and the answers of http.fetch are written in the input
     // replay format. Starting again drops what was recorded. Start and stop BETWEEN frames: the frame that is running is not

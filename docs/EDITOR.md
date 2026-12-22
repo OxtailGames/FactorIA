@@ -106,7 +106,16 @@ writes the new project's folder before the question, so it is there after Cancel
 In Edit mode, `scene.load` and `scene.reload` run by the AI, an MCP client or the Console are refused while the scene has
 unsaved changes: the error names the scene and says to run `scene.save` first or to pass `"discardUnsaved": true`, which
 drops them. So are `scene.import_ascii` and `scene.ascii_edit` when the file they would write is the open scene's: they
-reload it (after `discardUnsaved`, Ctrl+Z still brings back what was on screen). Changed streaming cells are written by the editor's Save (Ctrl+S), not by `scene.save`.
+reload it (after `discardUnsaved`, Ctrl+Z still brings back what was on screen; an import a script makes is on screen when
+the script's call ends). Changed streaming cells are written by the editor's Save (Ctrl+S), not by `scene.save`.
+
+A script's own `scene.load()` and `scene.reload()` (`script.eval`, a `>` line of the Console) are asked the same way: over
+unsaved work, also work the script itself did before the load, the scene does not change and the call fails with the same
+error; otherwise the scene changes when the call ends. An async `scene.load` switches in a later simulated frame (in Edit
+mode, a `game.step`); if the scene has changed with unsaved work meanwhile, it is dropped and the Console says so.
+
+`project.test` in Edit mode leaves the editor as it was: the scene on screen, its unsaved mark and its Undo and Redo steps.
+The tests run on the files on disk, and the result has a `note` saying so when the scene has unsaved changes.
 
 While the game runs, the edited scene waits for Stop with its path, unsaved mark and undo steps, also when the game goes to
 another scene (the status bar then shows both). `scene.reload` and `scene.save` without a path mean the scene the game is in,

@@ -106,7 +106,10 @@ void Editor::at_section_UX(AtScript& at) {
         step(3, [this, w] {
             write_file(w->a + "/factoria.json", w->factoriaJson);
             write_file(w->a + "/" + w->scene, w->sceneJson);
-            reload_scene_from_disk();
+            if (scene_path() == w->scene)
+                reload_scene_from_disk();
+            else
+                open_scene(w->scene);  // a check before this one left another scene open
             showProjectDialog_ = false;
             at_check(!has_unsaved_work(), "precondition: nothing is unsaved");
         });
@@ -531,10 +534,196 @@ void Editor::at_section_UX(AtScript& at) {
                                                            {"discardUnsaved", true}}));
         at_check(r && r->ok && !has_entity(kMark) && !has_unsaved_work(), "and so does scene.import_ascii");
     });
+    // ---- a scene a script's load has made current is what the next command without a path means
+    back_to_first();
+    step(4, [this, w, disk, write_b] {
+        write_b();
+        run_console_line(std::string(R"(> scene.load(")") + kSceneB + R"("))");
+        at_check(scene_path() == kSceneB,
+                 "a script's load of a clean scene is made when its call ends: " + scene_path());
+        const std::optional<CommandResult> saved = run_queued("scene.save", Json::object());
+        at_check(saved && saved->ok && json_at(saved->result, "/path") == kSceneB &&
+                     read_file(w->a + "/" + w->scene) == disk->a,
+                 "...so scene.save without a path writes it, not the scene before");
+    });
+    // An async load switches in a later simulated frame (in edit mode: a game.step), and the save after it means the new
+    // scene too. `finished` also covers a load that was dropped.
+    auto loadId = std::make_shared<int>(0);
+    auto step_until_loaded = [this, &step, loadId](const char* what) {
+        step(1, [this, loadId, what] {
+            atWaitCount_ = 0;
+            atWaitUntil_ = [this, loadId] {
+                run_queued("game.step", Json::object({{"frames", 1}}));
+                const CommandResult r = engine_->commands().call("load.status", Json::object({{"id", *loadId}}));
+                return !r.ok || json_at(r.result, "/state") != "loading";
+            };
+            atWaitWhat_ = what;
+        });
+    };
+    const Json asyncB = Json::object({{"path", kSceneB}, {"async", true}});
+    back_to_first();
+    step(4, [this, write_b, asyncB, loadId] {
+        write_b();
+        const std::optional<CommandResult> r = run_queued("scene.load", asyncB);
+        at_check(r && r->ok, "the async load starts");
+        *loadId = r && r->ok ? r->result.value("loadId", 0) : 0;
+    });
+    step_until_loaded("the async load of a clean scene");
+    step(1, [this, w, disk] {
+        const std::optional<CommandResult> saved = run_queued("scene.save", Json::object());
+        at_check(saved && saved->ok && json_at(saved->result, "/path") == kSceneB &&
+                     read_file(w->a + "/" + w->scene) == disk->a,
+                 "after an async load scene.save writes the loaded scene");
+    });
+    back_to_first();
+    step(4, [this, write_b, asyncB, mark, loadId] {
+        write_b();
+        const std::optional<CommandResult> r = run_queued("scene.load", asyncB);
+        at_check(r && r->ok, "the async load starts over a clean scene");
+        *loadId = r && r->ok ? r->result.value("loadId", 0) : 0;
+        mark();  // before its files are ready
+    });
+    step_until_loaded("the async load over an edit");
+    step(3, [this, has_entity] {
+        at_check(world().scene_path() == kScene && scene_path() == kScene && has_entity(kMark) && dirty(),
+                 "an async load does not switch over an edit made while it was loading: " + world().scene_path());
+    });
+    step(3, [this, asyncB, loadId] {
+        Json discard = asyncB;
+        discard["discardUnsaved"] = true;
+        const std::optional<CommandResult> r = run_queued("scene.load", discard);
+        at_check(r && r->ok, "the async load with discardUnsaved starts");
+        *loadId = r && r->ok ? r->result.value("loadId", 0) : 0;
+    });
+    step_until_loaded("the async load with discardUnsaved");
+    step(3, [this, has_entity] {
+        at_check(scene_path() == kSceneB && !has_entity(kMark) && !has_unsaved_work() && undo_.size() == 0,
+                 "...and switches, as it was told");
+    });
+
+    // ---- a script's own scene.load and scene.reload ask like the command
+    const std::string quotedB = std::string("\"") + kSceneB + "\"";
+    back_to_first();
+    step(4, [this, write_b, mark, has_entity, quotedB] {
+        write_b();
+        mark();
+        for (const std::string& code : {"scene.load(" + quotedB + ")", "scene.load(" + quotedB + ", {level: 2})",
+                                        std::string("scene.reload()")}) {
+            const std::size_t steps = undo_.size();
+            const std::optional<CommandResult> r = run_queued("script.eval", Json::object({{"code", code}}));
+            at_check(r && !r->ok && json_at(r->error, "/code") == "unsaved_changes",
+                     code + " is refused over unsaved changes" + (r && !r->ok ? ": " + r->error.dump() : ""));
+            at_check(undo_.size() == steps, code + " refused leaves no undo step");
+            run_console_line("> " + code);
+            at_check(scene_path() == kScene && has_entity(kMark) && dirty() && !engine_->pending_scene_change(),
+                     code + " in the console leaves the scene and its mark");
+        }
+    });
+    step(4, [this, has_entity] {
+        at_check(world().scene_path() == kScene && has_entity(kMark), "...and nothing switches frames later");
+        forget_all_unsaved();
+    });
+    back_to_first();
+    step(4, [this, write_b, has_entity, quotedB] {
+        write_b();
+        const std::string spawnThenLoad =
+            std::string(R"(fa.call("scene.spawn", {name: ")") + kMark + R"("}); scene.load()" + quotedB + ")";
+        const std::optional<CommandResult> r = run_queued("script.eval", Json::object({{"code", spawnThenLoad}}));
+        at_check(r && !r->ok && json_at(r->error, "/code") == "unsaved_changes" && has_entity(kMark) && dirty(),
+                 "a load is refused when the same script changed the scene before it");
+        undo();
+        at_check(!has_entity(kMark), "...and what the script did is one Undo step");
+        const std::optional<CommandResult> saved = run_queued(
+            "script.eval",
+            Json::object(
+                {{"code", std::string(R"(fa.call("scene.spawn", {name: "Ux Kept"}); fa.call("scene.save"); )") +
+                              "scene.load(" + quotedB + ")"}}));
+        at_check(saved && saved->ok && scene_path() == kSceneB && !has_unsaved_work(),
+                 "after a save in the same script the load runs: " + scene_path() +
+                     (saved && !saved->ok ? " " + saved->error.dump() : ""));
+    });
+
+    // ---- project.test leaves the editor as it was
+    auto steps = std::make_shared<std::size_t>(0);
+    auto entities = std::make_shared<std::size_t>(0);
+    back_to_first();
+    step(4, [this, w, write_b, mark, steps, entities] {
+        write_b();
+        write_file(w->a + "/tests/ux.test.js",
+                   std::string(
+                       "import { test, game } from \"factoria:test\";\ntest(\"goes elsewhere\", () => { game.load(\"") +
+                       kSceneB + "\"); game.step(2); });\n");
+        write_file(w->a + "/tests/ux-quit.test.js", "import { test, game } from \"factoria:test\";\ntest(\"quits\", () "
+                                                    "=> { game.closeWindow(); game.step(1); });\n");
+        write_file(w->a + "/tests/ux-bad.test.js", "test(\"broken\", () => {\n");
+        mark();
+        *steps = undo_.size();
+        *entities = world().entity_count();
+    });
+    auto same_editor = [this, has_entity, steps, entities](const std::string& after) {
+        at_check(scene_path() == kScene && world().scene_path() == kScene && has_entity(kMark) && !has_entity(kMarkB) &&
+                     world().entity_count() == *entities && dirty() && undo_.size() == *steps,
+                 after + ": the scene, its mark and its undo steps are as before (" + world().scene_path() + ", " +
+                     std::to_string(world().entity_count()) + " of " + std::to_string(*entities) + ", " +
+                     std::to_string(undo_.size()) + " of " + std::to_string(*steps) + " steps)");
+    };
+    step(3, [this, same_editor] {
+        const std::optional<CommandResult> r =
+            run_queued("project.test", Json::object({{"files", Json::array({"tests/ux.test.js"})}}));
+        at_check(r && r->ok && json_at(r->result, "/passed") == 1, "one test file runs");
+        at_check(r && r->ok && json_at(r->result, "/note").is_string(), "...and says it ran on the files on disk");
+        same_editor("one test file");
+    });
+    // Several files run one per frame: the call comes through MCP, as an AI's does.
+    step(1, [this, reply] {
+        atMarshalDone_ = false;
+        atMarshalRun_ = std::make_unique<AiRun>("autotest");
+        auto proxy = make_proxy_registry(*atMarshalRun_);
+        atThread_ = std::thread([this, proxy, reply] {
+            *reply = proxy->call("project.test",
+                                 Json::object({{"files", Json::array({"tests/ux.test.js", "tests/ux-quit.test.js",
+                                                                      "tests/ux-bad.test.js"})}}));
+            atMarshalDone_ = true;
+        });
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this] { return atMarshalDone_.load(); };
+        atWaitWhat_ = "the tests to come back";
+    });
+    step(2, [this, reply, same_editor] {
+        if (atMarshalDone_ && atThread_.joinable()) atThread_.join();
+        atMarshalRun_.reset();
+        at_check(reply->ok && json_at(reply->result, "/loadErrors").size() == 1 &&
+                     json_at(reply->result, "/note").is_string(),
+                 "three test files run, one of which does not load: " + reply->result.dump() + reply->error.dump());
+        same_editor("several test files");
+        undo();
+        at_check(!world().find(kMark), "Undo after the tests takes back the edit from before them");
+        forget_all_unsaved();
+    });
+
+    // ---- an import a script makes over the open scene is on screen when the call ends
+    back_to_first();
+    step(4, [this, w] {
+        const std::string before = read_file(w->a + "/" + w->scene);
+        const std::optional<CommandResult> r = run_queued(
+            "script.eval", Json::object({{"code", std::string(R"(fa.call("scene.import_ascii", {rows: ["#"], )") +
+                                                      R"(legend: {"#": 0}, path: ")" + w->scene + R"("}))"}}));
+        at_check(r && r->ok, "the script imports" + (r && !r->ok ? ": " + r->error.dump() : ""));
+        const std::string imported = read_file(w->a + "/" + w->scene);
+        at_check(before.find("Tilemap") == std::string::npos && imported.find("Tilemap") != std::string::npos,
+                 "precondition: the import adds a tilemap to the open scene's file");
+        at_check(snapshot_state().dump().find("Tilemap") != std::string::npos && !has_unsaved_work(),
+                 "the viewport holds the imported scene");
+        at_check(save_scene_now() && read_file(w->a + "/" + w->scene).find("Tilemap") != std::string::npos,
+                 "...and Ctrl+S does not put the old world over it");
+    });
+
     back_to_first();
     step(3, [this, w] {
         std::error_code ec;
-        for (const char* file : {kSceneB, kImported, kLevel}) stdfs::remove(w->a + "/" + file, ec);
+        for (const char* file :
+             {kSceneB, kImported, kLevel, "tests/ux.test.js", "tests/ux-quit.test.js", "tests/ux-bad.test.js"})
+            stdfs::remove(w->a + "/" + file, ec);
         graphicsDir_.clear();
         project_files_changed();
     });
