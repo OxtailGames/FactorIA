@@ -3,16 +3,23 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <map>
+#include <optional>
+#include <utility>
 
 #include "fa/core/det_math.h"
 #include "fa/core/strings.h"
+#include "fa/scene/geo_cache.h"
 
 namespace fa::abc {
 
 namespace {
 
-constexpr double kTimeEpsilon = 1e-5;  // seconds
+constexpr double kTimeEpsilon = 1e-5;                   // seconds
+constexpr std::uint64_t kMaxSourcePathBytes = 1 << 13;  // the path an instance names its source with
+// A mesh has a slot per face set and one for the faces in none.
+constexpr std::size_t kMaxFaceSets = geo_cache_format::kMaxMaterials - 1;
 
 const Property* find(const std::vector<Property>& properties, std::string_view name) {
     for (const Property& p : properties)
@@ -20,12 +27,22 @@ const Property* find(const std::vector<Property>& properties, std::string_view n
     return nullptr;
 }
 
+// What an instance stands for: the object whose content it takes, with that object's properties.
+struct Content {
+    Object object;
+    std::vector<Property> properties;
+};
+
 struct Reader {
     Archive& archive;
     Scene scene;
     std::map<std::string, std::pair<std::string, int>> unsupported;  // kind -> first object, how many
     std::vector<std::string> ignoredAttributes;
     int subdivisions = 0;
+    std::vector<std::uint64_t> open;  // the groups of the objects being walked, outermost first
+    // The children of the objects a source path has gone through, by name (keyed by the object's group).
+    std::map<std::uint64_t, std::map<std::string, Object, std::less<>>> listings;
+    std::pair<std::string, int> missing;  // the first instance without a source, how many
 
     Result<std::optional<GeomParam>> geom_param(const Property& p) {
         GeomParam out;
@@ -101,11 +118,20 @@ struct Reader {
                     ignoredAttributes.push_back(q.name);
             }
         }
-        // Face sets are objects under the mesh.
+        // Face sets are objects under the mesh. Counted before any is read: each costs a pass over its faces.
         auto children = archive.children(object);
         if (!children.ok()) return children.error();
+        const auto is_face_set = [](const Object& child) {
+            return meta_value(child.metadata, "schema").starts_with("AbcGeom_FaceSet");
+        };
+        const auto sets =
+            static_cast<std::size_t>(std::count_if(children.value().begin(), children.value().end(), is_face_set));
+        if (sets > kMaxFaceSets)
+            return make_error(archive.file() + ": mesh '" + object.name + "' has " + std::to_string(sets) +
+                                  " face sets; the most is " + std::to_string(kMaxFaceSets),
+                              "Merge face sets in the program that made it.");
         for (const Object& child : children.value()) {
-            if (!meta_value(child.metadata, "schema").starts_with("AbcGeom_FaceSet")) continue;
+            if (!is_face_set(child)) continue;
             auto own = archive.properties(child);
             if (!own.ok()) return own.error();
             const Property* set = find(own.value(), ".faceset");
@@ -148,31 +174,126 @@ struct Reader {
         return {};
     }
 
+    // The object at `path` ("/a/b", from the top), nothing when the file has no such object. A path may go through an
+    // instance, whose children are its source's.
+    Result<std::optional<Object>> object_at(std::string_view path, int hops) {
+        Object current = archive.top();
+        int depth = 0;
+        for (std::size_t from = 0; from < path.size();) {
+            std::size_t to = path.find('/', from);
+            if (to == std::string_view::npos) to = path.size();
+            const std::string_view name = path.substr(from, to - from);
+            from = to + 1;
+            if (name.empty()) continue;
+            if (++depth > Archive::kMaxDepth) return std::optional<Object>();
+            if (meta_value(current.metadata, "isInstance") == "1") {
+                auto properties = archive.properties(current);
+                if (!properties.ok()) return properties.error();
+                auto content = content_of(current, std::move(properties.value()), hops);
+                if (!content.ok()) return content.error();
+                if (!content.value()) return std::optional<Object>();
+                current = std::move(content.value()->object);
+            }
+            auto [listing, added] = listings.try_emplace(current.group.value);
+            if (added) {
+                auto children = archive.children(current);
+                if (!children.ok()) return children.error();
+                for (Object& child : children.value()) {
+                    std::string key = child.name;
+                    listing->second.emplace(std::move(key), std::move(child));
+                }
+            }
+            const auto found = listing->second.find(name);
+            if (found == listing->second.end()) return std::optional<Object>();
+            current = found->second;
+        }
+        if (depth == 0) return std::optional<Object>();
+        return std::optional<Object>(std::move(current));
+    }
+
+    // Follows the ".instanceSource" of an object (and of the instances that leads to) to the object that has the content.
+    // Nothing when a source is not in the file. `hops`: how many instances have been followed to get here.
+    Result<std::optional<Content>> content_of(Object object, std::vector<Property> properties, int hops) {
+        while (const Property* link = find(properties, ".instanceSource")) {
+            if (++hops > Archive::kMaxDepth)
+                return archive.error("the source of the instance '" + object.name +
+                                     "' is an instance that leads back to it (a cycle)");
+            if (link->kind == Property::Kind::Compound || link->pod != Pod::String || link->samples == 0)
+                return std::optional<Content>();
+            auto path = archive.text(*link, 0, kMaxSourcePathBytes);
+            if (!path.ok()) return path.error();
+            auto found = object_at(path.value(), hops);
+            if (!found.ok()) return found.error();
+            if (!found.value()) return std::optional<Content>();
+            object = std::move(*found.value());
+            auto next = archive.properties(object);
+            if (!next.ok()) return next.error();
+            properties = std::move(next.value());
+        }
+        return std::optional<Content>(Content{std::move(object), std::move(properties)});
+    }
+
+    std::string path_of(int node, const std::string& name) const {
+        std::string out = name;
+        for (int p = node; p >= 0 && out.size() <= 1024; p = scene.nodes[static_cast<std::size_t>(p)].parent)
+            out = scene.nodes[static_cast<std::size_t>(p)].name + "/" + out;
+        return out;
+    }
+
+    // The source path an instance names, for a message.
+    std::string source_of(const std::vector<Property>& properties) {
+        const Property* link = find(properties, ".instanceSource");
+        if (!link || link->pod != Pod::String || link->samples == 0) return {};
+        auto path = archive.text(*link, 0, kMaxSourcePathBytes);
+        return path.ok() ? path.value().substr(0, 256) : std::string();
+    }
+
     Result<void> walk(const Object& parent, int parentNode, int depth) {
         if (depth > Archive::kMaxDepth)
             return archive.error("objects nested more than " + std::to_string(Archive::kMaxDepth) +
                                  " deep (does the file repeat itself?)");
         auto children = archive.children(parent);
         if (!children.ok()) return children.error();
-        for (const Object& object : children.value()) {
+        open.push_back(parent.group.value);
+        for (const Object& child : children.value()) {
+            if (meta_value(child.metadata, "schema").starts_with("AbcGeom_FaceSet")) continue;  // read with its mesh
+            auto own = archive.properties(child);
+            if (!own.ok()) return own.error();
+            Object object = child;  // whose content the node takes
+            std::vector<Property> properties = std::move(own.value());
+            if (find(properties, ".instanceSource")) {
+                // An instance: its source's content, again, under this object's name and parent. Every object and
+                // property of it is read (and counted against the node limit) once more.
+                auto content = content_of(child, properties, 0);
+                if (!content.ok()) return content.error();
+                if (!content.value()) {
+                    if (missing.second++ == 0)
+                        missing.first =
+                            "'" + path_of(parentNode, child.name) + "', an instance of '" + source_of(properties) + "'";
+                    continue;
+                }
+                object = std::move(content.value()->object);
+                properties = std::move(content.value()->properties);
+                if (std::find(open.begin(), open.end(), object.group.value) != open.end())
+                    return archive.error("'" + path_of(parentNode, child.name) +
+                                         "' is an instance of an object that contains it (a cycle)");
+            }
             const std::string schema = meta_value(object.metadata, "schema");
-            if (schema.starts_with("AbcGeom_FaceSet")) continue;  // read with its mesh
+            if (schema.starts_with("AbcGeom_FaceSet")) continue;
             Node node;
-            node.name = object.name;
+            node.name = child.name;
             node.parent = parentNode;
-            auto properties = archive.properties(object);
-            if (!properties.ok()) return properties.error();
-            if (const Property* visible = find(properties.value(), "visible");
+            if (const Property* visible = find(properties, "visible");
                 visible && visible->kind == Property::Kind::Scalar && visible->samples > 0)
                 node.visibility = *visible;
             const auto index = static_cast<int>(scene.nodes.size());
             scene.nodes.push_back(std::move(node));
 
             if (schema.starts_with("AbcGeom_Xform")) {
-                if (auto ok = xform(object, properties.value(), index); !ok.ok()) return ok.error();
+                if (auto ok = xform(object, properties, index); !ok.ok()) return ok.error();
             } else if (schema.starts_with("AbcGeom_PolyMesh") || schema.starts_with("AbcGeom_SubD")) {
                 const bool subd = schema.starts_with("AbcGeom_SubD");
-                if (auto ok = mesh(object, properties.value(), index, subd); !ok.ok()) return ok.error();
+                if (auto ok = mesh(object, properties, index, subd); !ok.ok()) return ok.error();
             } else if (!schema.empty()) {
                 std::string kind = schema;
                 if (schema.starts_with("AbcGeom_Curve"))
@@ -188,10 +309,11 @@ struct Reader {
                 else if (schema.starts_with("AbcMaterial"))
                     kind = "materials";
                 auto& entry = unsupported[kind];
-                if (entry.second++ == 0) entry.first = object.name;
+                if (entry.second++ == 0) entry.first = child.name;
             }
             if (auto ok = walk(object, index, depth + 1); !ok.ok()) return ok.error();
         }
+        open.pop_back();
         return {};
     }
 };
@@ -221,7 +343,7 @@ Matrix rotation(double x, double y, double z, double degrees) {
 }  // namespace
 
 Result<Scene> read_scene(Archive& archive) {
-    Reader reader{archive, {}, {}, {}, 0};
+    Reader reader{archive, {}, {}, {}, 0, {}, {}, {}};
     if (auto ok = reader.walk(archive.top(), -1, 1); !ok.ok()) return ok.error();
     Scene& scene = reader.scene;
     if (reader.subdivisions > 0)
@@ -230,6 +352,10 @@ Result<Scene> read_scene(Archive& archive) {
     for (const auto& [kind, what] : reader.unsupported)
         scene.warnings.push_back("Not imported: " + std::to_string(what.second) + " object(s) of " + kind +
                                  " (the first is '" + what.first + "').");
+    if (reader.missing.second > 0)
+        scene.warnings.push_back(std::to_string(reader.missing.second) +
+                                 " instance(s) whose source is not in the file were left out (the first is " +
+                                 reader.missing.first + ").");
     if (!reader.ignoredAttributes.empty()) {
         std::string names;
         for (const std::string& n : reader.ignoredAttributes) names += (names.empty() ? "'" : ", '") + n + "'";

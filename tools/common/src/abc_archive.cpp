@@ -517,4 +517,18 @@ Result<std::vector<std::int64_t>> Archive::ints(const Property& property, std::u
     return values<std::int64_t>(property, i, maxValues);
 }
 
+Result<std::string> Archive::text(const Property& property, std::uint64_t i, std::uint64_t maxBytes) {
+    if (property.pod != Pod::String) return error("property '" + property.name + "' should hold text");
+    auto at = sample(property, i);
+    if (!at.ok()) return at.error();
+    const std::uint64_t size = at.value().second == 0 ? 0 : at.value().second - kKeyBytes;
+    if (size > maxBytes) return error("property '" + property.name + "' is longer than it may be");
+    if (size == 0) return std::string();
+    auto bytes = block(at.value().first + kKeyBytes, size);
+    if (!bytes.ok()) return bytes.error();
+    // Each string of a sample ends in a zero byte.
+    const auto end = std::find(bytes.value().begin(), bytes.value().end(), std::uint8_t(0));
+    return std::string(bytes.value().begin(), end);
+}
+
 }  // namespace fa::abc

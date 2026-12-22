@@ -877,7 +877,8 @@ Json import_asset(const std::string& projectDir, const Json& a) {
         std::error_code ec;
         return stdfs::exists(project_file(projectDir, rel), ec);
     };
-    // (Which of the two files an .abc becomes is known only once it is read; the check after the importer covers it.)
+    if (ext == ".abc" && !overwrite) request.taken = exists;
+    // (Which of the two files an .abc becomes is known only once it is read: its importer asks `taken` then.)
     if (!overwrite && (ext != ".abc" || request.explicitDest) && exists(request.dest))
         fail("exists", "'" + request.dest + "' already exists.",
              "Pass overwrite: true to replace it, or choose another `path`.");

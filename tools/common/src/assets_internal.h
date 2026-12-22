@@ -14,6 +14,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -85,6 +86,8 @@ struct ImportRequest {
     double precision = 1e-4;                         // metres: the position step of a geometry cache
     bool explicitDest = false;                       // the caller named `path`
     stdfs::path destFile;                            // absolute path of `dest`; empty: large outputs stay in memory
+    // Without overwrite: whether a project-relative file is already there, asked as soon as the result is known.
+    std::function<bool(const std::string&)> taken;
 };
 
 Result<ImportOutput> import_aseprite(const ImportRequest& request);

@@ -28,6 +28,20 @@ bool dev_only_path(std::string_view rel) {
     return first == "tools" || first == "tests" || lower == "scripts/autoplay.js";
 }
 
+std::string_view temp_write_target(std::string_view name) {
+    constexpr std::string_view kMark = ".fa-tmp";
+    const std::size_t at = name.rfind(kMark);
+    if (at == std::string_view::npos || at == 0) return {};
+    const std::string_view tail = name.substr(at + kMark.size());
+    const std::size_t underscore = tail.find('_');
+    if (underscore == std::string_view::npos) return {};
+    const auto digits = [](std::string_view s) {
+        return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; });
+    };
+    if (!digits(tail.substr(0, underscore)) || !digits(tail.substr(underscore + 1))) return {};
+    return name.substr(0, at);
+}
+
 std::string today_utc() {
     std::time_t t = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
     std::tm tm{};

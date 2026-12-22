@@ -1666,7 +1666,14 @@ Result<std::vector<std::uint8_t>> read_range(std::string_view path, std::uint64_
             }
             return report_tamper(pack->read_range(n.value(), offset, size));
         }
-        // An APK asset: the view is the asset's own buffer (mapped when the APK stores it uncompressed).
+#ifdef __ANDROID__
+        // An APK asset: only the range is read (the Android template stores .fageo uncompressed, so seeking costs nothing).
+        if (std::vector<std::uint8_t> range; detail::android_read_range(n.value(), offset, size, range)) {
+            std::lock_guard<std::mutex> lock(state().mutex);
+            state().diskReads++;
+            return range;
+        }
+#endif
         auto view = read_view(path);
         if (!view) return view.error();
         const std::uint64_t total = view.value().size();

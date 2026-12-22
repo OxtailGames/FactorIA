@@ -600,6 +600,13 @@ static bool left_out_by_name(const Project& p, const stdfs::path& rel, const std
     return tooling_detail::dev_only_path(relText);
 }
 
+// true for a file no export carries, wherever it is in the project: an Alembic source (.abc, any capitalization; what it
+// imports to is what a game loads) and the temporary file of a write that was killed before it finished.
+static bool never_shipped_file(const stdfs::path& file) {
+    return to_lower(fs::path_to_utf8(file.extension())) == ".abc" ||
+           !tooling_detail::temp_write_target(fs::path_to_utf8(file.filename())).empty();
+}
+
 // Project-relative paths (forward slashes, sorted) of every file that ships.
 std::vector<std::string> collect_game_files(const Project& p, const stdfs::path& outDirAbs,
                                             std::vector<std::string>* earlierExports = nullptr) {
@@ -626,7 +633,7 @@ std::vector<std::string> collect_game_files(const Project& p, const stdfs::path&
             if (it->is_directory(ec)) it.disable_recursion_pending();
             continue;
         }
-        if (it->is_regular_file(ec)) out.push_back(generic(rel));
+        if (it->is_regular_file(ec) && !never_shipped_file(full)) out.push_back(generic(rel));
     }
     std::sort(out.begin(), out.end());
     return out;

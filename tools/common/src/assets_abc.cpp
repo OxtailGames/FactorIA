@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -31,6 +32,7 @@
 #include "fa/scene/model_kernel.h"
 #include "fa/tooling/gltf_scene.h"
 #include "geo_cache_write.h"
+#include "util.h"
 
 namespace fa::assets_detail {
 
@@ -575,6 +577,7 @@ struct MeshSource {
         std::vector<std::uint32_t> slot(t.faces(), static_cast<std::uint32_t>(mesh.faceSets.size()));
         std::vector<char> taken(t.faces(), 0);
         for (std::size_t s = 0; s < mesh.faceSets.size(); ++s) {
+            if (command_cancelled()) fail("cancelled", "assets.import was cancelled; nothing was written.");
             const abc::Property& faces = mesh.faceSets[s].faces;
             const abc::SampleAt at = abc::sample_at(archive, faces, time);
             auto read = archive.ints(faces, at.first, max_corners());
@@ -906,27 +909,49 @@ struct Converter {
         tracks.assign(nodes, {});
         worlds.assign(meshes.size(), {});
         visible.assign(meshes.size(), {});
-        std::vector<std::vector<Matrix>> locals(nodes), world(nodes);
+        // Which nodes leave their parent at some frame decides what their tracks hold: known before the frames.
+        for (std::size_t n = 0; n < nodes; ++n) {
+            if (auto ok = find_own_root(n); !ok.ok()) return ok.error();
+            tracks[n].resize(frames);
+        }
+        for (std::size_t m = 0; m < meshes.size(); ++m) {
+            worlds[m].reserve(frames);
+            visible[m].reserve(frames);
+        }
+        // A frame at a time: only the tracks and the world matrices of the meshes are kept for every frame.
+        std::size_t shearing = nodes;  // the first node, in the file's order, with a transform that shears
         for (std::size_t f = 0; f < frames; ++f) {
             if (command_cancelled()) fail("cancelled", "assets.import was cancelled; nothing was written.");
             auto pose = pose_at(archive, scene, timeline.times[f]);
             if (!pose.ok()) return pose.error();
-            for (std::size_t n = 0; n < nodes; ++n) {
-                locals[n].push_back(basis.convert(pose->local[n]));
-                world[n].push_back(basis.convert(pose->world[n]));
-                if (!pose->inherits[n]) ownRoot[n] = 1;
-            }
+            for (std::size_t n = 0; n < nodes; ++n)
+                if (!decompose(basis.convert(ownRoot[n] ? pose->world[n] : pose->local[n]), tracks[n][f]))
+                    shearing = std::min(shearing, n);
             for (std::size_t m = 0; m < meshes.size(); ++m) {
                 const std::size_t n = meshes[m].node;
-                worlds[m].push_back(world[n].back());
+                worlds[m].push_back(basis.convert(pose->world[n]));
                 visible[m].push_back(pose->visible[n]);
             }
         }
-        for (std::size_t n = 0; n < nodes; ++n) {
-            const std::vector<Matrix>& source = ownRoot[n] ? world[n] : locals[n];
-            tracks[n].resize(frames);
-            for (std::size_t f = 0; f < frames; ++f)
-                if (!decompose(source[f], tracks[n][f]) && shears.empty()) shears = scene.nodes[n].name;
+        if (shearing < nodes) shears = scene.nodes[shearing].name;
+        return {};
+    }
+
+    Result<void> find_own_root(std::size_t n) {
+        const int xform = scene.nodes[n].xform;
+        if (xform < 0 || !scene.xforms[std::size_t(xform)].inherits) return {};
+        const abc::Property& inherits = *scene.xforms[std::size_t(xform)].inherits;
+        std::uint64_t read = ~std::uint64_t(0);
+        for (double time : timeline.times) {
+            const std::uint64_t sample = abc::sample_at(archive, inherits, time).first;
+            if (sample == read) continue;
+            read = sample;
+            auto value = archive.ints(inherits, sample, 1);
+            if (!value.ok()) return value.error();
+            if (!value.value().empty() && value.value().front() == 0) {
+                ownRoot[n] = 1;
+                break;
+            }
         }
         return {};
     }
@@ -1055,7 +1080,9 @@ struct Converter {
         AnimClip clip;
         clip.name = fs::path_to_utf8(request.source.stem());
         const std::vector<double> times = frame_times();
-        std::vector<float> keys(times.begin(), times.end());
+        std::vector<float> keys;
+        keys.reserve(times.size());
+        for (double t : times) keys.push_back(static_cast<float>(t));
         for (std::size_t n = 0; n < scene.nodes.size() && frames > 1; ++n) {
             std::vector<Trs>& track = tracks[n];
             for (std::size_t f = 1; f < frames; ++f) {  // the short way round
@@ -1089,8 +1116,7 @@ struct Converter {
         auto file = write_gltf_scene(glb, options);
         if (!file.ok()) return file.error();
         for (const std::string& w : file->warnings) out.warnings.push_back(w);
-        std::string path = request.dest;
-        if (ends_with(to_lower(path), ".fageo")) path = path.substr(0, path.size() - 6) + ".glb";
+        const std::string path = target_path(false);
         out.files.push_back({path, std::move(file->bytes), nullptr});
         out.details = Json::object({{"result", "model"},
                                     {"why", animated ? "no mesh deforms, so only the transforms are animated"
@@ -1148,6 +1174,7 @@ struct Converter {
                 desc.transforms.push_back(t);
                 desc.visible.push_back(visible[m][f] != 0);
             }
+            std::vector<Matrix>().swap(worlds[m]);  // the description has them now
             std::optional<Layout> layout;
             if (plan.constantTopology) {
                 auto built = plan.source.layout(timeline.times);
@@ -1214,7 +1241,17 @@ struct Converter {
         return {};
     }
 
+    // The file the import makes: `dest`, with the extension of the result.
+    std::string target_path(bool cache) const {
+        const std::string_view from = cache ? ".glb" : ".fageo";
+        std::string path = request.dest;
+        if (ends_with(to_lower(path), from))
+            path = path.substr(0, path.size() - from.size()) + (cache ? ".fageo" : ".glb");
+        return path;
+    }
+
     Result<void> make_cache() {
+        std::vector<std::vector<Trs>>().swap(tracks);  // a cache is made from the world matrices
         std::vector<std::size_t> chosen;
         std::size_t hidden = 0;
         for (std::size_t m = 0; m < meshes.size(); ++m) {
@@ -1228,8 +1265,7 @@ struct Converter {
         if (chosen.empty())
             return make_error("'" + archive.file() + "' has no mesh that is ever visible",
                               "Check the export: every object is hidden.");
-        std::string path = request.dest;
-        if (ends_with(to_lower(path), ".glb")) path = path.substr(0, path.size() - 4) + ".fageo";
+        const std::string path = target_path(true);
         if (request.destFile.empty()) {
             std::stringstream stream(std::ios::in | std::ios::out | std::ios::binary);
             if (auto ok = write_cache(stream, chosen); !ok.ok()) return ok.error();
@@ -1246,6 +1282,7 @@ struct Converter {
 #endif
         auto staged = std::make_shared<StagedFile>();
         staged->path = request.destFile;
+        staged->path.replace_extension(".fageo");  // named after the file it becomes, which the next import sweeps
         staged->path += ".fa-tmp" + std::to_string(pid) + "_" + std::to_string(counter++);
         std::error_code ec;
         stdfs::create_directories(fs::os_path(staged->path.parent_path()), ec);
@@ -1296,7 +1333,12 @@ struct Converter {
         if (wantsModel && !reason.empty())
             return make_error("'" + request.dest + "' cannot hold this animation: " + reason + ".",
                               "Give `path` the extension .fageo, or leave it out.");
-        if (reason.empty() && !wantsCache) {
+        const bool model = reason.empty() && !wantsCache;
+        // Which file this becomes is known now: a taken name is said before the meshes are converted.
+        if (const std::string target = target_path(!model); request.taken && request.taken(target))
+            fail("exists", "'" + target + "' already exists.",
+                 "Pass overwrite: true to replace it, or choose another `path`.");
+        if (model) {
             if (auto ok = write_glb(); !ok.ok()) return ok.error();
         } else {
             if (auto ok = make_cache(); !ok.ok()) return ok.error();
@@ -1338,9 +1380,34 @@ Result<ImportOutput> convert(std::unique_ptr<abc::Source> source, const ImportRe
     return converter.run();
 }
 
+// Removes what a killed import of the same file left next to it: files named exactly "<target>.fa-tmp<pid>_<n>" and
+// not written for ten minutes, so an import that is running keeps its own.
+void sweep_leftovers(const ImportRequest& request) {
+    if (request.destFile.empty()) return;
+    std::vector<std::string> targets{fs::path_to_utf8(request.destFile.filename())};
+    if (!request.explicitDest)
+        for (const char* extension : {".glb", ".fageo"}) {
+            stdfs::path other = request.destFile.filename();
+            targets.push_back(fs::path_to_utf8(other.replace_extension(extension)));
+        }
+    std::error_code ec;
+    const auto old = stdfs::file_time_type::clock::now() - std::chrono::minutes(10);
+    std::vector<stdfs::path> leftovers;
+    for (stdfs::directory_iterator it(fs::os_path(request.destFile.parent_path()), ec), end; !ec && it != end;
+         it.increment(ec)) {
+        const std::string name = fs::path_to_utf8(it->path().filename());
+        const std::string_view target = tooling_detail::temp_write_target(name);
+        std::error_code own;
+        if (target.empty() || std::find(targets.begin(), targets.end(), target) == targets.end()) continue;
+        if (it->is_regular_file(own) && it->last_write_time(own) < old && !own) leftovers.push_back(it->path());
+    }
+    for (const stdfs::path& leftover : leftovers) stdfs::remove(leftover, ec);
+}
+
 }  // namespace
 
 Result<ImportOutput> import_abc(const ImportRequest& request) {
+    sweep_leftovers(request);
     auto source = abc::file_source(request.source);
     if (!source.ok()) return source.error();
     return convert(std::move(*source), request);

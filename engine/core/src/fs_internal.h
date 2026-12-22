@@ -17,6 +17,10 @@ bool android_read(const std::string& path, std::vector<std::uint8_t>& out);
 // when the asset does not exist or its buffer cannot be had (then android_read copies it).
 bool android_view(const std::string& path, std::shared_ptr<const void>& owner, const std::uint8_t*& data,
                   std::size_t& size);
+// Reads at most `size` bytes of an APK asset from `offset`, and nothing else of it (none past its end). False when the
+// asset does not exist or cannot be read.
+bool android_read_range(const std::string& path, std::uint64_t offset, std::uint64_t size,
+                        std::vector<std::uint8_t>& out);
 bool android_exists(const std::string& path);
 bool android_is_directory(const std::string& path);
 // Lists file paths (relative to the APK assets root) under `dir`.

@@ -3,8 +3,8 @@
 [Assets](../ASSETS.md) > [Assets: bringing files in](ASSETS_IMPORT.md) > Assets: Alembic files and geometry caches
 
 A simulation (cloth, fluid, destruction, soft bodies) or any animation that no skeleton describes leaves the program that
-made it as an Alembic file (`.abc`): the mesh of every frame. `assets.import` reads it, and the `.abc` itself never ships
-(it is source art: `factoria export` leaves it out).
+made it as an Alembic file (`.abc`): the mesh of every frame. `assets.import` reads it, and the `.abc` itself never ships:
+every export leaves `.abc` files out, wherever they are in the project.
 
 ```
 assets.import {"source":"C:/sim/flag.abc","scale":0.01,"license":"CC0"}
@@ -26,6 +26,9 @@ The result is in `assets/models/` unless `path` says otherwise, and `details.res
 
 A `path` that ends in `.fageo` makes a cache of any file. A `path` that ends in `.glb` for a file that needs a cache is an
 error that names the mesh.
+
+Without `overwrite`, a destination that is already there is an `exists` error: at once when `path` names the file, and
+otherwise as soon as it is known whether the result is a `.glb` or a `.fageo`, before any mesh is converted.
 
 ## Options
 
@@ -55,6 +58,9 @@ an error that says to export it again as Ogawa; so is a file that was cut short 
   velocities (kept in a cache for meshes whose faces change). A mesh without normals gets smooth ones.
 - **Subdivision surfaces** are read as their control cage, with a warning.
 - **Visibility**, animated or not. A mesh hidden in every frame is left out, with a warning.
+- **Instances**: an instance is imported as a copy of its source object and of everything under it, at the instance's own
+  place in the hierarchy. Each copy counts against the limits below like any other object. An instance whose source is not
+  in the file is left out, with a warning that names it; instances that contain themselves are an error.
 
 Not imported, each with a warning: curves, points, NURBS surfaces, cameras, lights, materials (slots keep their names; set
 the materials in the engine) and every other mesh attribute.
@@ -67,9 +73,12 @@ UVs, colours and visibility are those of the earlier sample.
 An `.abc` is read piece by piece, never whole, so `importLimits.maxFileBytes` does not apply to it: a cache of several
 gigabytes imports. What it asks for is still limited ([Assets: import limits](ASSETS_IMPORT_LIMITS.md)):
 `importLimits.maxVertices` bounds the points and the face corners of one mesh, and 100 times that the points of all meshes
-times the frames. A cache holds at most 100000 frames, 4096 meshes, 2000000 mesh frames and 8388608 vertices in one mesh.
+times the frames. A file may hold at most `importLimits.maxNodes` objects and properties, every copy of an instance
+included. A cache holds at most 100000 frames, 4096 meshes, 2000000 mesh frames and 8388608 vertices in one mesh, and a
+mesh at most 4095 face sets.
 The frames of a `.fageo` are written one at a time next to the destination and moved into place when the import succeeds,
-so a failed or cancelled import leaves nothing behind.
+so a failed or cancelled import leaves nothing behind. A killed one leaves a `<name>.fageo.fa-tmp<pid>_<n>` file: exports
+leave it out, and the next import of the same file removes it once it is ten minutes old.
 
 ## The .fageo format
 

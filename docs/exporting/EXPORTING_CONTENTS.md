@@ -10,7 +10,9 @@ Everything in the project except: `.factoria/`, every dot-file or dot-folder
 `scripts/autoplay.js` (the bot `play.auto` runs, [SCRIPTING](../scripting/SCRIPTING_TESTS_TOOLS.md#the-bot-gameautoplay); `tools/`, `tests/` and `scripts/autoplay.js` are matched in any capitalization), `AGENTS.md`, `CLAUDE.md`, `REVIEW.md` (the note the AI reviewers read first), `DESIGN.md` (the look of the game, read by `ui.lint`), `jsconfig.json`, the project's own top-level `README.md` (documentation for whoever works on the
 game; any capitalization), a top-level `steam_appid.txt` (the development app id of the
 [Steam backend](../platform/PLATFORM_BACKENDS.md#steam-steamworks): a game started by Steam gets its app id from Steam), the folder of a native
-plugin that lives inside the project (its build is shipped instead, below), and the output folder itself. Your project is never modified; the feedback file stays in the
+plugin that lives inside the project (its build is shipped instead, below), and the output folder itself. In any folder, two more: `.abc`
+files (Alembic sources, any capitalization; a game loads what they import to,
+[geometry caches](../assets/ASSETS_GEOMETRY_CACHE.md)) and the `<file>.fa-tmp<pid>_<n>` leftovers of a write that was killed. Your project is never modified; the feedback file stays in the
 repository. Those are the files no game reads, on every platform and with or without `--release`; the list is also the comment of
 `fa/tooling/export.h`. Only the TOP-LEVEL `README.md` is left out: a `README.md`, `CREDITS.md` or `LICENSE` deeper in the project, or a data
 file of any kind, ships, because a game may load it. That includes the files a glob import

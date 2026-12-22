@@ -4,7 +4,9 @@
 
 #include <cgltf.h>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -43,8 +45,20 @@ void put_f64(Bytes& out, double v) {
     put(out, bits, 8);
 }
 
+// How the headers are encoded. The default is one way among several a file may use; `usual` is what programs write: the
+// narrowest size that holds the numbers, a flag for a property that never changes and no first/last indices when every
+// sample differs.
+struct Style {
+    int sizeHint = 2;      // 0, 1, 2: property headers use 1, 2 or 4 bytes per number
+    bool indexed = false;  // metadata strings in the archive's table, not inline
+    bool usual = false;    // 0x800 (constant), or no flag (every sample stored), instead of always 0x200
+};
+
 struct Ogawa {
     static constexpr std::uint64_t kData = std::uint64_t(1) << 63;
+    Style style;
+    std::vector<std::string> table;           // indexed metadata; index 0 is the empty string, so table[0] is index 1
+    int constant = 0, plain = 0, ranged = 0;  // how many properties were written each way
     Bytes bytes = Bytes(16, 0);
     std::map<Bytes, std::uint64_t> known;
 
@@ -65,7 +79,7 @@ struct Ogawa {
     }
 };
 
-enum PodCode { kBool = 0, kU8 = 1, kI8 = 2, kU32 = 5, kI32 = 6, kF32 = 10, kF64 = 11 };
+enum PodCode { kBool = 0, kU8 = 1, kI8 = 2, kU32 = 5, kI32 = 6, kF32 = 10, kF64 = 11, kString = 12 };
 enum Kind { kCompound = 0, kScalar = 1, kArray = 2 };
 
 struct Prop {
@@ -136,19 +150,48 @@ std::uint64_t write_compound(Ogawa& f, const std::vector<Prop>& props) {
                 for (std::size_t i = first; i <= last; ++i) add(p.samples[i]);
             refs.push_back(f.group(stored));
         }
-        std::uint32_t info = static_cast<std::uint32_t>(p.kind) | (2u << 2) | (0xffu << 20);
-        if (p.kind != kCompound)
-            info |= (static_cast<std::uint32_t>(p.pod) << 4) | (static_cast<std::uint32_t>(p.extent) << 12) | 0x200u |
+        std::uint32_t meta = 0xff;
+        if (f.style.indexed) {
+            meta = 0;
+            if (!p.meta.empty()) {
+                auto found = std::find(f.table.begin(), f.table.end(), p.meta);
+                if (found == f.table.end()) found = f.table.insert(f.table.end(), p.meta);
+                meta = static_cast<std::uint32_t>(found - f.table.begin()) + 1;
+            }
+        }
+        const int width = 1 << f.style.sizeHint;
+        std::uint32_t info =
+            static_cast<std::uint32_t>(p.kind) | (static_cast<std::uint32_t>(f.style.sizeHint) << 2) | (meta << 20);
+        bool range = false;  // whether first and last changed are written
+        if (p.kind != kCompound) {
+            info |= (static_cast<std::uint32_t>(p.pod) << 4) | (static_cast<std::uint32_t>(p.extent) << 12) |
                     (p.sampling ? 0x100u : 0u);
+            if (f.style.usual && !first) {
+                info |= 0x800u;
+                ++f.constant;
+            } else if (f.style.usual && first == 1 && last + 1 == p.samples.size()) {
+                ++f.plain;
+            } else {
+                info |= 0x200u;
+                range = true;
+                ++f.ranged;
+            }
+        }
         put(headers, info, 4);
         if (p.kind != kCompound) {
-            put(headers, p.samples.size(), 4);
-            put(headers, first, 4);
-            put(headers, last, 4);
-            if (p.sampling) put(headers, static_cast<std::uint64_t>(p.sampling), 4);
+            put(headers, p.samples.size(), width);
+            if (range) {
+                put(headers, first, width);
+                put(headers, last, width);
+            }
+            if (p.sampling) put(headers, static_cast<std::uint64_t>(p.sampling), width);
         }
-        put_text(headers, p.name);
-        put_text(headers, p.meta);
+        put(headers, p.name.size(), width);
+        headers.insert(headers.end(), p.name.begin(), p.name.end());
+        if (meta == 0xff) {
+            put(headers, p.meta.size(), width);
+            headers.insert(headers.end(), p.meta.begin(), p.meta.end());
+        }
     }
     refs.push_back(f.data(headers));
     return f.group(refs);
@@ -158,7 +201,18 @@ struct Obj {
     std::string name, schema;
     std::vector<Prop> props;
     std::vector<Obj> children;
+    std::string source{};  // set: an instance of the object at this path
 };
+
+Obj instance(const std::string& name, const std::string& source) {
+    Prop path;
+    path.name = ".instanceSource";
+    path.kind = kScalar;
+    path.pod = kString;
+    path.samples.push_back(Bytes(source.begin(), source.end()));
+    path.samples.back().push_back(0);
+    return {name, "", {path}, {}, source};
+}
 
 std::uint64_t write_object(Ogawa& f, const Obj& o) {
     std::vector<std::uint64_t> refs{write_compound(f, o.props)};
@@ -166,8 +220,19 @@ std::uint64_t write_object(Ogawa& f, const Obj& o) {
     for (const Obj& child : o.children) {
         refs.push_back(write_object(f, child));
         put_text(headers, child.name);
-        headers.push_back(0xff);
-        put_text(headers, child.schema.empty() ? std::string() : "schema=" + child.schema);
+        const std::string meta = !child.source.empty()  ? std::string("isInstance=1")
+                                 : child.schema.empty() ? std::string()
+                                                        : "schema=" + child.schema;
+        if (f.style.indexed && !meta.empty()) {
+            auto found = std::find(f.table.begin(), f.table.end(), meta);
+            if (found == f.table.end()) found = f.table.insert(f.table.end(), meta);
+            headers.push_back(static_cast<std::uint8_t>(found - f.table.begin() + 1));
+        } else if (f.style.indexed) {
+            headers.push_back(0);
+        } else {
+            headers.push_back(0xff);
+            put_text(headers, meta);
+        }
     }
     headers.insert(headers.end(), 32, 0);
     refs.push_back(f.data(headers));
@@ -181,8 +246,7 @@ struct Sampling {
 const double kAcyclic = 1.7976931348623157e308 / 32.0;
 const Sampling k24{1.0 / 24.0, {0.0}};  // sampling 1 of the files below unless they say otherwise
 
-Bytes archive(const std::vector<Obj>& objects, const std::vector<Sampling>& samplings = {k24}) {
-    Ogawa f;
+Bytes archive(const std::vector<Obj>& objects, const std::vector<Sampling>& samplings = {k24}, Ogawa f = {}) {
     Obj top;
     top.children = objects;
     Bytes version, library, times;
@@ -196,8 +260,14 @@ Bytes archive(const std::vector<Obj>& objects, const std::vector<Sampling>& samp
         put(times, s.times.size(), 4);
         for (double t : s.times) put_f64(times, t);
     }
-    const std::uint64_t root =
-        f.group({f.data(version), f.data(library), write_object(f, top), f.data({}), f.data(times), f.data({})});
+    const std::uint64_t versionRef = f.data(version), libraryRef = f.data(library), topRef = write_object(f, top);
+    const std::uint64_t metadataRef = f.data({}), timesRef = f.data(times);
+    Bytes table;
+    for (const std::string& s : f.table) {
+        table.push_back(static_cast<std::uint8_t>(s.size()));
+        table.insert(table.end(), s.begin(), s.end());
+    }
+    const std::uint64_t root = f.group({versionRef, libraryRef, topRef, metadataRef, timesRef, f.data(table)});
     std::memcpy(f.bytes.data(), "Ogawa", 5);
     f.bytes[5] = 0xff;
     f.bytes[7] = 1;
@@ -654,4 +724,188 @@ TEST_CASE("alembic and fageo: files cut short or damaged are errors, never a cra
     REQUIRE(good.ok());
     CHECK_FALSE((*good)->read_frame(1, 0, frame).ok());
     CHECK_FALSE((*good)->read_frame(0, 2, frame).ok());
+}
+
+TEST_CASE("alembic: every way of encoding the headers reads the same") {
+    // A property that never changes (the faces), one where every sample differs (the points) and one that changes once,
+    // in the middle (the transform); a face set and uvs for the metadata.
+    Obj quad = rising_quad("cloth", 4, 0.25f);
+    quad.props[0].children.push_back(
+        compound("uv", {numbers(".vals", kArray, kF32, 2, Floats{{0, 0, 1, 0, 1, 1, 0, 1}})}, "geoScope=vtx"));
+    quad.children.push_back(
+        {"front", "AbcGeom_FaceSet_v1", {compound(".faceset", {numbers(".faces", kArray, kI32, 1, Ints{{0}})})}, {}});
+    const std::vector<Obj> scene{xform("move", {kTranslate}, {{0, 0, 0}, {0, 0, 0}, {1, 0, 0}, {1, 0, 0}}, {quad})};
+    const auto baseline = convert(archive(scene));
+    REQUIRE_MESSAGE(baseline.ok(), baseline.error().message);
+    for (int hint = 0; hint < 3; ++hint)
+        for (const bool indexed : {false, true})
+            for (const bool usual : {false, true}) {
+                CAPTURE(hint);
+                CAPTURE(indexed);
+                CAPTURE(usual);
+                Ogawa writer;
+                writer.style = {hint, indexed, usual};
+                const auto out = convert(archive(scene, {k24}, writer));
+                REQUIRE_MESSAGE(out.ok(), out.error().message);
+                CHECK(out->files.front().bytes == baseline->files.front().bytes);
+                CHECK(out->warnings == baseline->warnings);
+            }
+    // The `usual` encoding has all three kinds of property in this scene.
+    Ogawa writer;
+    writer.style.usual = true;
+    Obj top;
+    top.children = scene;
+    write_object(writer, top);
+    CHECK(writer.constant > 0);
+    CHECK(writer.plain > 0);
+    CHECK(writer.ranged > 0);
+}
+
+TEST_CASE("alembic: an instance is a copy of its source under the instance's own place") {
+    const auto move = [](const std::string& name, double x, double y, double z, std::vector<Obj> children) {
+        return xform(name, {kTranslate}, {{x, y, z}}, std::move(children));
+    };
+    const auto cache = cache_of(archive({
+        move("a", 1, 0, 0, {triangle("tri")}),
+        move("b", 10, 0, 0, {instance("tri", "/a/tri")}),     // a mesh
+        move("c", 0, 5, 0, {instance("group", "/a")}),        // a parent with its children and its transform
+        move("d", 0, 0, 3, {instance("x", "/c/group/tri")}),  // through an instance
+    }));
+    REQUIRE(cache->info().tracks.size() == 4);
+    const std::array<std::pair<const char*, Vec3>, 4> expected{
+        {{"a/tri", {2, 0, 0}}, {"b/tri", {11, 0, 0}}, {"c/group/tri", {2, 5, 0}}, {"d/x", {1, 0, 3}}}};
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        CAPTURE(i);
+        CHECK(cache->info().tracks[i].name == expected[i].first);
+        CHECK(has_point(read(*cache, i, 0), expected[i].second));
+    }
+}
+
+TEST_CASE("alembic: an instance with no source is left out, a cycle and a runaway expansion are errors") {
+    const auto missing = convert(archive({triangle("tri"), instance("ghost", "/nowhere/tri")}));
+    REQUIRE_MESSAGE(missing.ok(), missing.error().message);
+    CHECK(has_text(Json(missing->warnings), "ghost"));
+    CHECK(has_text(Json(missing->warnings), "/nowhere/tri"));
+
+    const auto holder = [](const std::string& name, std::vector<Obj> children) {
+        return xform(name, {kTranslate}, {{0, 0, 0}}, std::move(children));
+    };
+    const std::vector<std::vector<Obj>> cycles{
+        {triangle("tri"), holder("a", {instance("again", "/a")})},
+        {triangle("tri"), holder("a", {instance("toB", "/b")}), holder("b", {instance("toA", "/a")})},
+        {triangle("tri"), instance("s", "/s")},
+        {triangle("tri"), instance("s", "/t"), instance("t", "/s")},
+    };
+    for (std::size_t i = 0; i < cycles.size(); ++i) {
+        CAPTURE(i);
+        const auto out = convert(archive(cycles[i]));
+        REQUIRE_FALSE(out.ok());
+        CHECK(out.error().message.find("cycle") != std::string::npos);
+    }
+
+    // Each level holds two instances of the one before: 2^30 objects from a file of a few kilobytes.
+    std::vector<Obj> doubling{holder("l0", {triangle("tri")})};
+    for (int level = 1; level <= 30; ++level) {
+        const std::string below = "/l" + std::to_string(level - 1);
+        doubling.push_back(holder("l" + std::to_string(level), {instance("one", below), instance("two", below)}));
+    }
+    const Bytes bomb = archive(doubling);
+    CHECK(bomb.size() < 64 * 1024);
+    assets_detail::ImportRequest request;
+    request.source = "t.abc";
+    request.dest = "assets/t.fageo";
+    request.limits.maxNodes = 5000;
+    const auto out = assets_detail::import_abc_bytes(bomb, request);
+    REQUIRE_FALSE(out.ok());
+    CHECK(out.error().hint.find("maxNodes") != std::string::npos);
+}
+
+TEST_CASE("alembic: more face sets than a mesh can have are refused") {
+    const auto with_sets = [](int count) {
+        Obj quad = rising_quad("cloth", 1, 0.0f);
+        for (int i = 0; i < count; ++i)
+            quad.children.push_back({"s" + std::to_string(i),
+                                     "AbcGeom_FaceSet_v1",
+                                     {compound(".faceset", {numbers(".faces", kArray, kI32, 1, Ints{{0}})})},
+                                     {}});
+        return archive({quad});
+    };
+    const auto most = convert(with_sets(4095));
+    CHECK_MESSAGE(most.ok(), (most.ok() ? "" : most.error().message));
+    const auto over = convert(with_sets(4096));
+    REQUIRE_FALSE(over.ok());
+    CHECK(over.error().message.find("4096 face sets") != std::string::npos);
+}
+
+TEST_CASE("alembic: a node that leaves its parent part way has its own place at every frame") {
+    Obj child = xform("child", {kTranslate}, {{0, 2, 0}, {0, 2, 0}}, {triangle("tri")});
+    child.props[0].children[0] = numbers<int>(".inherits", kScalar, kBool, 1, {{1}, {0}}, 1);
+    const Bytes abc = archive({xform("parent", {kTranslate}, {{5, 0, 0}, {5, 0, 0}}, {child})});
+    const auto cache = cache_of(abc);
+    CHECK(has_point(read(*cache, 0, 0), {5, 2, 0}));
+    CHECK(has_point(read(*cache, 0, 1), {0, 2, 0}));
+
+    const auto model = convert(abc, "assets/t.glb");
+    REQUIRE_MESSAGE(model.ok(), model.error().message);
+    const std::vector<std::uint8_t>& glb = model->files.front().bytes;
+    cgltf_options options{};
+    cgltf_data* data = nullptr;
+    REQUIRE(cgltf_parse(&options, glb.data(), glb.size(), &data) == cgltf_result_success);
+    bool found = false;
+    for (cgltf_size i = 0; i < data->nodes_count; ++i) {
+        const cgltf_node& node = data->nodes[i];
+        if (std::string(node.name) != "child") continue;
+        found = true;
+        CHECK(node.parent == nullptr);
+        CHECK(node.translation[0] == doctest::Approx(5.0f));  // its place in the world at the first frame
+        CHECK(node.translation[1] == doctest::Approx(2.0f));
+    }
+    CHECK(found);
+    cgltf_free(data);
+}
+
+TEST_CASE("alembic: an existing destination is said before the meshes are converted") {
+    // A deforming mesh whose face names a point that is not there: found only when the mesh is converted.
+    const Floats points{{0, 0, 0, 1, 0, 0, 0, 1, 0}, {0, 0, 0, 1, 0, 0, 0, 2, 0}};
+    const Bytes abc = archive({mesh("bad", points, {{0, 2, 9}}, {{3}})});
+    AssetsProject p;
+    const auto source = write_abc(p, "bad.abc", abc);
+    const Json args{{"source", source.string()}, {"license", "CC0"}};
+    const CommandResult fresh = p.call("assets.import", args);
+    REQUIRE_FALSE(fresh.ok);
+    CHECK(fresh.error["code"] == "failed");
+
+    write_all(p.file("assets/models/bad.fageo"), "taken");
+    const CommandResult taken = p.call("assets.import", args);
+    REQUIRE_FALSE(taken.ok);
+    CHECK(taken.error["code"] == "exists");
+    CHECK(taken.error["message"].get<std::string>().find("bad.fageo") != std::string::npos);
+    CHECK(read_all(p.file("assets/models/bad.fageo")) == "taken");
+}
+
+TEST_CASE("alembic: an import sweeps the old leftovers of its own destination, and nothing else") {
+    AssetsProject p;
+    const auto source = write_abc(p, "anim.abc", archive({rising_quad("cloth", 3, 0.25f)}));
+    const auto models = p.file("assets/models");
+    const std::vector<std::string> swept{"anim.fageo.fa-tmp1_0", "anim.glb.fa-tmp23_4"};
+    const std::vector<std::string> kept{"other.fageo.fa-tmp1_0", "anim.fageo.fa-tmp1_x", "anim.fageo.fa-tmp1",
+                                        "anim.fageo.fa-tmp1_0.bak", "anim.png.fa-tmp1_0"};
+    const auto old = std::filesystem::file_time_type::clock::now() - std::chrono::hours(1);
+    for (const auto* names : {&swept, &kept})
+        for (const std::string& name : *names) {
+            write_all(models / name, "left");
+            std::filesystem::last_write_time(models / name, old);
+        }
+    write_all(models / "anim.fageo.fa-tmp9_9", "being written");  // just now: an import that is running
+    p.ok("assets.import", {{"source", source.string()}, {"license", "CC0"}});
+    for (const std::string& name : swept) {
+        CAPTURE(name);
+        CHECK_FALSE(p.exists("assets/models/" + name));
+    }
+    for (const std::string& name : kept) {
+        CAPTURE(name);
+        CHECK(p.exists("assets/models/" + name));
+    }
+    CHECK(p.exists("assets/models/anim.fageo.fa-tmp9_9"));
+    CHECK(p.exists("assets/models/anim.fageo"));
 }

@@ -113,6 +113,8 @@ public:
     Result<std::vector<float>> floats(const Property& property, std::uint64_t i, std::uint64_t maxValues);
     Result<std::vector<double>> doubles(const Property& property, std::uint64_t i, std::uint64_t maxValues);
     Result<std::vector<std::int64_t>> ints(const Property& property, std::uint64_t i, std::uint64_t maxValues);
+    // Sample `i` of a property holding one string of at most `maxBytes` bytes.
+    Result<std::string> text(const Property& property, std::uint64_t i, std::uint64_t maxBytes);
 
     Error error(const std::string& what) const;
 
