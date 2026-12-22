@@ -35,11 +35,10 @@ namespace render {
 struct MorphData;
 }
 
-// The most morph targets one mesh may have in the renderer, whatever the quality preset says (QualityLimits::maxActiveMorphTargets
-// caps how many are blended per frame; a mesh with more targets than this keeps its first ones and says so).
-inline constexpr int kMorphMaxTargetsHard = 64;
-static_assert(kMorphMaxTargetsHard == fa::kMorphMaxTargets,
-              "model.check (fa/scene/mesh_store.h) and the renderer agree");
+// The most morph targets one draw blends, whatever the quality preset says (QualityLimits::maxActiveMorphTargets lowers it). A mesh
+// keeps more, up to fa::kMorphMaxTargets (fa/scene/mesh_store.h): its first ones, and it says so when it drops any.
+inline constexpr int kMorphMaxActive = 64;
+static_assert(kMorphMaxActive <= fa::kMorphMaxTargets, "a draw cannot blend more targets than a mesh keeps");
 // The vertex view of the delta image (fa_morph_tex) and the narrowest delta image.
 inline constexpr int kMorphView = 31;
 inline constexpr int kMorphMinWidth = 1024;
@@ -50,15 +49,15 @@ inline constexpr int kMorphFlagNormals = 1, kMorphFlagTangents = 2;
 
 namespace render {
 
-// The targets one draw blends: at most kMorphMaxTargetsHard, ordered by target index.
+// The targets one draw blends: at most kMorphMaxActive, ordered by target index.
 struct MorphActive {
     int count = 0;
-    std::array<int, kMorphMaxTargetsHard> target{};
-    std::array<float, kMorphMaxTargetsHard> weight{};
+    std::array<int, kMorphMaxActive> target{};
+    std::array<float, kMorphMaxActive> weight{};
 };
 
 // The delta image of a mesh part on the CPU: `texels` (RGBA32F, `width` x `rows`); `targets` = the targets it holds (the mesh's first ones:
-// fewer when they would not fit `maxSide` x `maxSide` texels, or past kMorphMaxTargetsHard; `dropped` says so); `maxDelta` = the longest
+// fewer when they would not fit `maxSide` x `maxSide` texels, or past fa::kMorphMaxTargets; `dropped` says so); `maxDelta` = the longest
 // position delta of any of them, what the culling box grows by per unit of weight. Empty (`targets` 0) when nothing fits.
 struct MorphImage {
     std::vector<float> texels;
@@ -85,7 +84,7 @@ void morph_map_names(const Json& names, const std::vector<std::string>& targets,
 // is not finite counts as 0 (a script may write NaN or infinity into MorphWeights.weights).
 void morph_resolve_weights(const MorphWeights* w, const MorphNameMap* map, const std::vector<float>& defaults,
                            int targets, std::vector<float>& out);
-// The targets a draw blends: the ones with a weight other than 0, at most `maxActive` of them (clamped to 1..kMorphMaxTargetsHard), the
+// The targets a draw blends: the ones with a weight other than 0, at most `maxActive` of them (clamped to 1..kMorphMaxActive), the
 // largest |weight| kept (ties: the lower index), ordered by index.
 void morph_pick(const std::vector<float>& weights, int maxActive, MorphActive& out);
 // The whole choice for one part of an entity (what the renderer's palette upload does and the ray tracing scene repeats): `w` = the entity's

@@ -471,8 +471,8 @@ TEST_CASE("rig glb: the skeleton is a glTF skin that loads back and rests in the
     }
 }
 
-TEST_CASE(
-    "rig: no template reaches the renderer's 128 joints, and a generic rig over the limit is refused with the fix") {
+TEST_CASE("rig: no template reaches the 128 bones of a generated rig, and a generic rig over the limit is refused with "
+          "the fix") {
     CHECK(
         rig_template_bones(
             rig(R"({"format":"factoria.rig/1","model":"a.model.json","template":"humanoid","options":{"spine":5,"neck":3,"tail":12}})"))

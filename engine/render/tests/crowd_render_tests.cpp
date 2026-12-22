@@ -292,6 +292,36 @@ TEST_CASE("crowd render: the tiers count in RenderStats, a Full agent has the po
     CHECK(log.count("Crowd") == 0);
 }
 
+TEST_CASE("crowd render: crowds of skins of 257 and 512 joints draw the picture of the two-joint rig, baked and full "
+          "(M119)") {
+    if (!crowd_available()) return;
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Scope scope(g.renderer);
+    install_rig("skinned_two_bone.gltf", "assets/rig.gltf");
+    install_rig("skinned_257_joints.gltf", "assets/rig257.gltf");
+    install_rig("skinned_512_joints.gltf", "assets/rig512.gltf");
+    // one baked agent and one posed by its own animator, side by side
+    auto picture = [&](const char* model, float phase) {
+        World w;
+        add_set(w);
+        Crowd& c = add_crowd(w, "crowd", model);
+        add_agent(c, {-1, 0, 0}, CrowdTier::Baked, phase);
+        add_agent(c, {1, 0, 0}, CrowdTier::Full, phase);
+        Image img = g.render(w);
+        CHECK(g.renderer.stats().crowdBaked == 1);
+        CHECK(g.renderer.stats().crowdFull == 1);
+        return img;
+    };
+    ProblemLog log;
+    const Image two = picture("assets/rig.gltf", 0.2f);
+    CHECK(diff_images(two, picture("assets/rig.gltf", 0.5f), 3.0f / 255.0f).meanError >
+          5e-4);  // the clip moves the bones
+    CHECK(diff_images(two, picture("assets/rig257.gltf", 0.2f), 3.0f / 255.0f).meanError < 2e-4);
+    CHECK(diff_images(two, picture("assets/rig512.gltf", 0.2f), 3.0f / 255.0f).meanError < 2e-4);
+    CHECK(log.count("Crowd") == 0);
+}
+
 TEST_CASE("crowd render: a card shows the frame floor(phase * frames) of an animated atlas, never a blend") {
     if (!crowd_available()) return;
     Gfx& g = gfx();

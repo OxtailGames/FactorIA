@@ -863,12 +863,13 @@ TEST_CASE("3D GPU skinning: a model of two skins with two Animators keeps each s
     CHECK(error_count() == 0);  // a warning is not an error
 }
 
-TEST_CASE("3D GPU skinning: a skin of 100 and of 128 joints draws the picture of the two-joint rig (M82: the palette "
-          "is an image)") {
+TEST_CASE("3D GPU skinning: skins of 100 to 512 joints draw the picture of the two-joint rig (M82: the palette is an "
+          "image; M119: a joint index of 9 bits)") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
-    // The same column with 98 and 126 joints that carry no vertex, "Tip" the last joint of the skin: the upper rings read a joint past 64
-    // and past 100 of the palette. The pose is the same, so the picture is the same as the two-joint rig's, pixel for pixel.
+    // The same column with joints that carry no vertex, "Tip" the last joint of the skin: the upper rings read a joint past 64, past 100,
+    // past 128, at 255 (the last of a byte), at 256 (the first that needs the sign of its weight) and at 511. The pose is the same, so the
+    // picture, its shadow included, is the same as the two-joint rig's, pixel for pixel.
     struct Skin {
         const char* file;
         const char* asset;
@@ -876,15 +877,18 @@ TEST_CASE("3D GPU skinning: a skin of 100 and of 128 joints draws the picture of
     };
     const Skin skins[] = {{"skinned_two_bone.gltf", "assets/rig.gltf", 2},
                           {"skinned_hundred_joints.gltf", "assets/rig100.gltf", 100},
-                          {"skinned_max_joints.gltf", "assets/rig128.gltf", 128}};
+                          {"skinned_max_joints.gltf", "assets/rig128.gltf", 128},
+                          {"skinned_129_joints.gltf", "assets/rig129.gltf", 129},
+                          {"skinned_256_joints.gltf", "assets/rig256.gltf", 256},
+                          {"skinned_257_joints.gltf", "assets/rig257.gltf", 257},
+                          {"skinned_512_joints.gltf", "assets/rig512.gltf", 512}};
     Image first;
     for (const Skin& skin : skins) {
         CAPTURE(skin.joints);
         World w;
-        setup_rig_scene(w);
-        std::ifstream in(std::string(FA_REPO_ROOT) + "/engine/render/tests/data/" + skin.file, std::ios::binary);
-        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        REQUIRE(fs::write_text(skin.asset, text).ok());
+        const Entity sun = setup_rig_scene(w);
+        w.get<Light>(sun)->castShadows = true;
+        install_data_file(skin.file, skin.asset);
         Entity rig = make(w, "rig", {0, 0, 0});
         w.add<MeshRenderer>(rig).mesh = skin.asset;
         w.add<Animator>(rig).clip = "Bend";
@@ -901,6 +905,78 @@ TEST_CASE("3D GPU skinning: a skin of 100 and of 128 joints draws the picture of
             CHECK(diff_images(first, bend, 1.0f / 255.0f).meanError < 1e-4);
         }
     }
+}
+
+TEST_CASE("3D GPU skinning: a skin of 513 joints is drawn in its bind pose and says so (M119)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    install_data_file("skinned_513_joints.gltf", "assets/rig513.gltf");
+    World w;
+    setup_rig_scene(w);
+    const Entity rig = make(w, "rig", {0, 0, 0});
+    w.add<MeshRenderer>(rig).mesh = "assets/rig513.gltf";
+    w.add<Animator>(rig).clip = "Bend";
+    clear_recent_logs();
+    const Image bind = g.render(w);  // before the first step: the bind pose
+    update_animators(w, 0.0f);
+    update_animators(w, 0.5f);
+    REQUIRE(w.get<Animator>(rig)->palette.size() == 513);
+    const Image bend = g.render(w);
+    CHECK(error_count() == 0);
+    REQUIRE(bend.rgba.size() == bind.rgba.size());
+    CHECK(diff_images(bind, bend, 1.0f / 255.0f).meanError < 1e-4);
+    int warnings = 0;
+    for (const LogEntry& e : recent_logs(200, LogLevel::Warn))
+        warnings += e.message.find("the skin has 513 joints - drawn in bind pose") != std::string::npos &&
+                            e.message.find("at most 512 joints") != std::string::npos
+                        ? 1
+                        : 0;
+    CHECK(warnings == 1);
+}
+
+// Skins of 2, 257 and 512 joints share one palette image: the large ones take more than a row of 1024 texels, so a small skin's palette
+// starts in the middle of a row and a large one's wraps into the next. Each character is drawn as it is drawn alone.
+TEST_CASE("3D GPU skinning: small and large skins share the palette image, and its rows wrap (M119)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    install_data_file("skinned_two_bone.gltf", "assets/rig2.gltf");
+    install_data_file("skinned_257_joints.gltf", "assets/rig257.gltf");
+    install_data_file("skinned_512_joints.gltf", "assets/rig512.gltf");
+    const char* models[5] = {"assets/rig2.gltf", "assets/rig512.gltf", "assets/rig2.gltf", "assets/rig257.gltf",
+                             "assets/rig512.gltf"};
+    auto draw = [&](const std::vector<int>& which) {
+        World w;
+        add_camera(w, {0, 1.5f, 12}, {0, 1, 0});
+        add_light(w, LightType::Directional, {0, 5, 0}, {-55, 25, 0}, 1.0f);
+        add_mesh(w, "plane", {0, -0.01f, 0}, Color::hex(0x909090), {30, 1, 30});
+        std::vector<Entity> rigs;
+        for (int k : which) {
+            const Entity rig = make(w, "rig", {-8.0f + 4.0f * float(k), 0, 0});
+            w.add<MeshRenderer>(rig).mesh = models[k];
+            w.add<Animator>(rig).clip = "Bend";
+            rigs.push_back(rig);
+        }
+        update_animators(w, 0.0f);
+        for (std::size_t i = 0; i < rigs.size(); ++i) {
+            Animator& a = *w.get<Animator>(rigs[i]);
+            a.speed = 0.0f;
+            a.time = 0.2f + 0.2f * float(which[i]);
+        }
+        update_animators(w, 0.0f);
+        return g.render(w);
+    };
+    clear_recent_logs();
+    const Image empty = draw({});
+    const Image all = draw({0, 1, 2, 3, 4});
+    for (int k = 0; k < 5; ++k) {
+        CAPTURE(k);
+        const Image alone = draw({k});
+        int covered = 0;
+        const int wrong = pixels_unlike_solo(all, alone, empty, covered);
+        CHECK(covered > 40);
+        CHECK(wrong == 0);
+    }
+    CHECK(error_count() == 0);
 }
 
 TEST_CASE("instance data: the 4th row of the instance matrix round-trips the palette bases and the tint exactly") {

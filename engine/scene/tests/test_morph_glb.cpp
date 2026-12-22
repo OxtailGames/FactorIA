@@ -173,7 +173,7 @@ TEST_CASE("morph glb: validation errors name the target and say how to fix it") 
     fails(normalsShort, "/targets/0/normals");
     MeshMorphs many;
     for (int i = 0; i < kMorphMaxTargets + 1; ++i) many.targets.push_back(target(m, std::to_string(i).c_str(), {0}, 1));
-    fails(many, "at most 64");
+    fails(many, "at most 256");
     MeshMorphs fine;
     fine.targets.push_back(target(m, "a", {0}, 1));
     CHECK(validate_morphs(m, fine).ok());

@@ -104,9 +104,9 @@ struct MeshInput {
 
 // What a glTF file's morph targets look like, for model.check: the editable mesh keeps only the base shape, so the targets are
 // summarised here (read_gltf_mesh fills it; it is not part of MeshData and never saved).
-// The most morph targets of one mesh the renderer keeps (it drops the rest). The renderer's own limit (render/src/morph.h,
-// kMorphMaxTargetsHard) must equal it: scene cannot include render, so model.check reads this one.
-inline constexpr int kMorphMaxTargets = 64;
+// The most morph targets of one mesh the renderer keeps (it drops the rest): the renderer, model.check and model documents read this
+// one. How many of them one draw blends is smaller: render/src/morph.h, kMorphMaxActive.
+inline constexpr int kMorphMaxTargets = 256;
 struct MorphMeshInfo {
     std::string name;  // the glTF mesh's name ("mesh N" when it has none, N its index in the file)
     int targets = 0;   // morph targets in the file (the first primitive's count: the mesh's)

@@ -98,7 +98,7 @@ without splitting its batch: the tint is a value of each character, not part of 
 What is not shared: an entity that blends morph targets, one with a baked lightmap, one drawn from a material's `buffers`, and models
 whose skins have different joint counts. Each LOD level (and each cross-fade) is its own batch. Every character costs its joints each
 frame, 3 texels (48 bytes) a joint per camera, in an image of 1024 x 1024 texels (fewer rows on a GPU with a smaller texture limit,
-128 joints a skin at most): when the characters of a camera do not fit, the ones past the image are drawn in their bind pose and the
+512 joints a skin at most): when the characters of a camera do not fit, the ones past the image are drawn in their bind pose and the
 log warns once, each character whole, never half of its skins.
 
 #### Baked clips for a crowd
@@ -232,7 +232,7 @@ A `Face` on the same entity adds the blink, the brows, the mood and the look on 
 
 A model made in the engine can carry targets too: `mesh_to_glb` and `rig_to_glb` (with a `MeshMorphs`) write them as glTF `targets`
 (POSITION, and NORMAL and TANGENT where a target has them), `mesh.weights` for the default weights (0) and `mesh.extras.targetNames`
-for the names; a target that moves fewer than a third of the vertices is a sparse accessor. At most 64 targets are written, as many as the
+for the names; a target that moves fewer than a third of the vertices is a sparse accessor. At most 256 targets are written, as many as the
 renderer keeps.
 In a model document the targets come from its `morphs` section (`model.morph.add`, docs/MODELING.md, "Morph targets").
 

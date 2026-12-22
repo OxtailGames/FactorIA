@@ -1073,7 +1073,7 @@
     },
     "morphs": {
       "type": "array",
-      "maxItems": 64,
+      "maxItems": 256,
       "description": "The morph targets (blend shapes) the baked .glb carries; model.morph.add writes them. The game blends them by name with the MorphWeights component.",
       "items": {
         "type": "object",

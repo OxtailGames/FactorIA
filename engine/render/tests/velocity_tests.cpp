@@ -233,7 +233,7 @@ TEST_CASE("velocity: the layout of the previous model's attributes follows the s
     CHECK(prepass_prev_attr(true, true, e) == -1);
     buf.bufferInst = true;
     CHECK(prepass_prev_attr(true, true, buf) == -1);
-    // The previous palette is an image of 3 texels a joint (at most 384 a skin: the 128 joints of the loader), in rows of the same width as
+    // The previous palette is an image of 3 texels a joint (at most 1536 a skin: the 512 joints of the loader), in rows of the same width as
     // the light data image whose pool writes it, and the shader reads texel t at (t & 1023, t >> 10).
     CHECK(kPrevPaletteTexels == 3 * kMaxSkinJoints);
     CHECK(kPrevPaletteWidth == 1024);
@@ -901,9 +901,62 @@ TEST_CASE("velocity: a skin of 100 joints has real vectors (a palette of 300 tex
     check_big_skin("engine/render/tests/data/skinned_hundred_joints.gltf", 100);
 }
 
-TEST_CASE("velocity: a skin of 128 joints, the most the loader takes, has real vectors, with the joint of the upper "
-          "rings at index 127") {
+TEST_CASE("velocity: a skin of 128 joints has real vectors, with the joint of the upper rings at index 127") {
     check_big_skin("engine/render/tests/data/skinned_max_joints.gltf", 128);
+}
+
+namespace {
+// The velocity image of a rig between two times of "Bend": it turns the "Tip" joint alone, so the vertices of the upper rings move only if
+// the draw reads that joint's matrices, of both frames, and no other's.
+Vel bend_velocity(const char* file) {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    install_file_from_repo(file, "assets/rig.gltf");
+    Own o(g);
+    REQUIRE_MESSAGE(o.ok, o.error);
+    World w;
+    add_camera(w, {0, 1, 5});
+    add_rig(w, "Bend");
+    update_animators(w, 0.0f);
+    update_animators(w, 0.2f);
+    o.frame(w);
+    update_animators(w, 0.1f);
+    o.frame(w);
+    return read_vel(o);
+}
+}  // namespace
+
+TEST_CASE("velocity: skins of 129, 256, 257 and 512 joints have the vectors of the two-joint rig (M119)") {
+    const Vel two = bend_velocity("engine/render/tests/data/skinned_two_bone.gltf");
+    int moving = 0;
+    for (int y = 0; y < two.h; ++y)
+        for (int x = 0; x < two.w; ++x)
+            if (!two.none(x, y)) moving += std::fabs(two.at(x, y).x) > 0.01f ? 1 : 0;
+    REQUIRE(moving > 40);  // the bend is a motion the image holds
+    struct Skin {
+        const char* file;
+        std::size_t joints;
+    };
+    for (const Skin& skin : {Skin{"engine/render/tests/data/skinned_129_joints.gltf", 129},
+                             Skin{"engine/render/tests/data/skinned_256_joints.gltf", 256},
+                             Skin{"engine/render/tests/data/skinned_257_joints.gltf", 257},
+                             Skin{"engine/render/tests/data/skinned_512_joints.gltf", 512}}) {
+        CAPTURE(skin.joints);
+        const Vel v = bend_velocity(skin.file);
+        REQUIRE(v.px.size() == two.px.size());
+        int differ = 0;
+        for (int y = 0; y < two.h; ++y)
+            for (int x = 0; x < two.w; ++x) {
+                if (v.none(x, y) != two.none(x, y))
+                    ++differ;
+                else if (!v.none(x, y))
+                    differ += std::fabs(v.at(x, y).x - two.at(x, y).x) > 5.0e-4f ||
+                                      std::fabs(v.at(x, y).y - two.at(x, y).y) > 5.0e-4f
+                                  ? 1
+                                  : 0;
+            }
+        CHECK(differ == 0);
+    }
 }
 
 namespace {

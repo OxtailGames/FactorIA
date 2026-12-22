@@ -325,7 +325,7 @@ TEST_CASE("model.check: with no document it lists the checks and the platform bu
 TEST_CASE(
     "model.check: a document whose `mesh` node reads a .glb with morph targets says the editable mesh drops them") {
     AssetsProject p;
-    write_morph_glb(p, "assets/face.glb", 70);
+    write_morph_glb(p, "assets/face.glb", 260);
     // Two `mesh` nodes read the same file: its mesh is summarised once, so the finding lists it once.
     write_doc(p, "assets/models/face.model.json",
               R"({"format":"factoria.model/1","nodes":[{"op":"mesh","source":"assets/face.glb"},
@@ -342,7 +342,7 @@ TEST_CASE(
     CHECK(msg.find("'face' in assets/face.glb") != std::string::npos);
     CHECK(msg.find("'face' in assets/face.glb, 'face'") == std::string::npos);  // once, not once per `mesh` node
     REQUIRE(many != nullptr);
-    CHECK((*many)["message"].get<std::string>().find("has 70") != std::string::npos);
+    CHECK((*many)["message"].get<std::string>().find("has 260") != std::string::npos);
     CHECK((*many)["message"].get<std::string>().find("if you use this .glb directly as a model") != std::string::npos);
     bool noNormals = false;
     for (const Json& f : r["findings"]) noNormals = noNormals || f["code"] == "morph_no_normals";

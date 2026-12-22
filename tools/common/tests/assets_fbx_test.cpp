@@ -690,7 +690,7 @@ TEST_CASE("fbx: a skinned, animated leg bends where hand-computed points say") {
     }
 }
 
-TEST_CASE("fbx: more than 4 influences and more than 128 joints are reported, never pruned in silence") {
+TEST_CASE("fbx: more than 4 influences and more than 512 joints are reported, never pruned in silence") {
     auto scene = [](int bones) {
         Fbx f;
         const std::int64_t m = f.model("M");
@@ -708,9 +708,10 @@ TEST_CASE("fbx: more than 4 influences and more than 128 joints are reported, ne
     const ImportOutput five = scene(5);
     CHECK(warned(five, "more than 4 joints"));
     CHECK_FALSE(warned(five, "draws a skin"));
-    const ImportOutput many = scene(130);
-    CHECK(many.details["joints"] == 130);
-    CHECK(warned(many, "130 joints; the renderer draws a skin of more than 128"));
+    const ImportOutput many = scene(520);
+    CHECK(many.details["joints"] == 520);
+    CHECK(warned(many, "520 joints; the renderer draws a skin of more than 512"));
+    CHECK_FALSE(warned(scene(130), "draws a skin"));
 }
 
 TEST_CASE("fbx: blend shapes keep their names, in-betweens and animated weights") {
@@ -744,19 +745,19 @@ TEST_CASE("fbx: blend shapes keep their names, in-betweens and animated weights"
     CHECK(std::fabs(corners(out, 0, 1.0f)[1].z - 4.0f) < 1e-4f);
 
     Fbx many;
-    const std::int64_t shape65 = triangle(many, many.model("M"));
+    const std::int64_t base = triangle(many, many.model("M"));
     const std::int64_t all = many.add("Deformer", "shapes", "BlendShape");
-    many.link(all, shape65);
-    for (int i = 0; i < 65; ++i) {
+    many.link(all, base);
+    for (int i = 0; i < 257; ++i) {
         const std::int64_t c = many.add("Deformer", std::format("s{}", i), "BlendShapeChannel");
         many.link(c, all);
         many.link(many.add("Geometry", "", "Shape",
                            {one("Indexes", std::vector<int>{0}), one("Vertices", std::vector<double>{0, 0, 1})}),
                   c);
     }
-    const ImportOutput out65 = convert(many.binary());
-    CHECK(out65.details["morphTargets"] == 65);
-    CHECK(warned(out65, "65 morph targets"));
+    const ImportOutput out257 = convert(many.binary());
+    CHECK(out257.details["morphTargets"] == 257);
+    CHECK(warned(out257, "257 morph targets"));
 }
 
 TEST_CASE("fbx: cubic, linear and constant keys, layers and several stacks") {

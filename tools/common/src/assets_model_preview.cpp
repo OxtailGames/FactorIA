@@ -645,7 +645,7 @@ void register_model_eyes_commands(CommandRegistry& registry, const std::string& 
             "door.model.json\",\"expectedHeight\":2.1,\"platforms\":[\"mobile\"]}. Details and the morph "
             "findings: docs/modeling/MODELING_GAME.md, \"Looking at a model\"." FA_COMMAND_DETAILS
             "For a `mesh` node whose glTF has morph targets (the editable mesh drops them) it also reports "
-            "`morph_too_many` (over 64 targets on a mesh), `morph_over_budget` (more targets or morphed vertices "
+            "`morph_too_many` (over 256 targets on a mesh), `morph_over_budget` (more targets or morphed vertices "
             "than a platform's `morphTargets` / `morphVertices`), `morph_no_normals` and `morph_editable_dropped` "
             "(information); they matter when you use that .glb directly as a model. A document with `morphs` also gets "
             "`morph_invalid` (they do not evaluate, or `gameReady.merge` is on) and `morph_budget` (a warning: "

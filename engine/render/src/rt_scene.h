@@ -85,7 +85,7 @@ public:
     // The skinned meshes (docs/design/ARCHITECTURE_RT_SCENE.md, "Skinned meshes"): the vertices skinned in one frame, a deterministic work count (the
     // nearest instances to the main camera stay; the rest are not traced, with one warning).
     static constexpr std::uint64_t kMaxSkinnedVertices = 1ull << 22;
-    static constexpr std::uint32_t kMaxSkinnedInstances = 4096;  // and the instances (a palette each: 3 KB)
+    static constexpr std::uint32_t kMaxSkinnedInstances = 4096;  // and the instances (a palette each: 48 bytes a joint)
     // A skinned BLAS is refitted every frame and built from scratch again every this many frames (a refit keeps the tree of the first pose, which
     // gets worse the more the mesh moves from it), and when the extent of its bones jumps by more than kSkinExtentJump of the largest side of
     // the box it was built for (a teleport of a bone, a new animation: the refit alone would trace a wrong tree).
@@ -151,7 +151,7 @@ public:
     // record() (their transforms, masks, BLAS ids and records; a frame with a skinned instance never repeats). It is only computed while
     // `set_track_changes(true)` (the cost is one pass over the frame's instances, so the scene is free of it otherwise); 0 without instances.
     // QualityLimits::maxActiveMorphTargets: the targets one part blends in the BLAS, like the main pass (the renderer sets it every frame).
-    void set_max_morph_targets(int n) { maxMorphTargets_ = std::clamp(n, 1, kMorphMaxTargetsHard); }
+    void set_max_morph_targets(int n) { maxMorphTargets_ = std::clamp(n, 1, kMorphMaxActive); }
     // Tests: a smaller budget for the morph delta buffers (kMaxMorphBytes by default).
     void set_morph_budget_for_test(std::uint64_t bytes) { morphBudget_ = bytes; }
     // Tests: the frames an idle delta buffer lives (kMorphIdleFrames by default), and a storage buffer range limit instead of the device's.
@@ -275,7 +275,8 @@ private:
         const std::vector<Mat4>* palette =
             nullptr;  // skinned: the Animator's palette of the part's skin (valid during collect() only)
         std::uint32_t vertexCount = 0;
-        std::uint32_t paletteIndex = 0;           // skinned: the palette's slot in paletteRows_
+        std::uint32_t paletteRow = 0;             // skinned: the first vec4 row of its palette in paletteRows_
+        std::uint32_t paletteJoints = 0;          // skinned: the joints of that palette
         Vec3 boneMin{0, 0, 0}, boneMax{0, 0, 0};  // skinned: the extent of the bones' boxes of the part
         gpu::AccelInstance instance;
         RtInstanceRecord record;
@@ -299,9 +300,10 @@ private:
         bool full = false;  // build from scratch (first build, periodic or extent rebuild); false = refit in place
         Vec3 boneMin{0, 0, 0}, boneMax{0, 0, 0};
         std::size_t scratchOffset = 0;
-        std::uint32_t paletteIndex = 0;  // the slot of its palette in paletteRows_
-        bool joints = false;             // the Animator's palette deforms it (false: a morph-only part)
-        std::int32_t morph = -1;         // the targets it blends (an index of morphLists_; -1 = none)
+        std::uint32_t paletteRow = 0;     // the first vec4 row of its palette in paletteRows_
+        std::uint32_t paletteJoints = 0;  // the joints of that palette
+        bool joints = false;              // the Animator's palette deforms it (false: a morph-only part)
+        std::int32_t morph = -1;          // the targets it blends (an index of morphLists_; -1 = none)
         float morphMaxDelta = 0.0f;
     };
     void plan_skin(std::vector<SkinWork>& work, std::uint32_t buildBudget, std::uint64_t& scratchNeed);
@@ -340,7 +342,7 @@ private:
     std::uint64_t frameCounter_ = 0;
     std::uint32_t buildsPerFrame_ = kMaxBuildsPerFrame;  // set_builds_per_frame
     // The skinned instances: BLAS id by (entity, mesh, part) (only looked up, never walked in order), the palettes of the frame (collect() copies
-    // each distinct one, kRtSkinPaletteFloats floats), and the buffer record() writes them to.
+    // each distinct one, 12 floats a joint, one after the other), and the buffer record() writes them to.
     std::map<SkinKey, std::uint32_t> skinned_;
     std::vector<float> paletteRows_;
     // Morph targets: the lists of the frame's morphed items (collect() fills them), the cached name mappings by (entity, part data), the
@@ -348,15 +350,14 @@ private:
     std::vector<MorphActive> morphLists_;
     std::map<std::pair<std::uint64_t, const MorphData*>, MorphNameMap> morphNames_;
     std::vector<float> morphScratch_;
-    int maxMorphTargets_ = kMorphMaxTargetsHard;
+    int maxMorphTargets_ = kMorphMaxActive;
     std::uint64_t morphBytes_ = 0;
     std::uint64_t morphBudget_ = kMaxMorphBytes;
     std::uint64_t morphIdleFrames_ = kMorphIdleFrames;
     std::uint64_t storageRangeTest_ = 0;
-    std::uint32_t paletteCount_ = 0;
     gpu::Buffer paletteBuffer_{};
     gpu::View paletteView_{};
-    std::uint32_t paletteCapacity_ = 0;  // palettes the buffer holds
+    std::uint32_t paletteCapacity_ = 0;  // vec4 rows the buffer holds
     // The compacted-size answers.
     gpu::Buffer sizeBuffer_{};
     std::vector<std::int32_t> freeSlots_;

@@ -26,6 +26,8 @@ struct KindInfo {
     const char *code, *severity, *doc, *message, *hint;
 };
 
+static_assert(kSkinMaxJoints == 512, "the skin_joints rule below says the number");
+
 constexpr KindInfo kKinds[] = {
     {"unreadable", "error",
      "The file does not parse as glTF, exceeds a limit of the project, or a base64 buffer is shorter than it says.",
@@ -95,8 +97,8 @@ constexpr KindInfo kKinds[] = {
      "Scale it to metres: model.import_clean {\"source\":\"{path}\",\"height\":1.8} (or \"scale\": 0.01 for "
      "centimetres), or export "
      "with metres as the unit."},
-    {"skin_joints", "warning", "A skin with more than 128 joints.",
-     "Skins with more than 128 joints: the renderer cannot skin them and draws the mesh in bind pose.",
+    {"skin_joints", "warning", "A skin with more than 512 joints.",
+     "Skins with more than 512 joints: the renderer cannot skin them and draws the mesh in bind pose.",
      "Split the mesh into parts with fewer joints, or remove joints that carry no weight, and export again."},
     {"tangents_missing", "info", "A normal-mapped material on a primitive without TANGENT.",
      "Normal-mapped primitives with no TANGENT attribute. The loader computes them from the UVs.",

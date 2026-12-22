@@ -401,7 +401,7 @@ What lands:
   triangulated, concave ones too; past 2048 corners, or past what one file may cost together, a polygon is filled as a
   fan and a warning says so.
 - **Skins** from clusters and the bind pose. A vertex keeps its 4 strongest bones (the warning says how many had more);
-  a skin over 128 joints or over 64 morph targets is imported whole and reported, because the renderer draws no more.
+  a skin over 512 joints or a mesh over 256 morph targets is imported whole and reported, because the renderer draws no more.
 - **Blend shapes** become morph targets with their names; an in-between shape is a target of its own
   (`smile@50`), driven by the clip.
 - **Animation**: each stack is a clip with its name (`Take`, `Take_2` when names repeat). Automatic tangents are worked

@@ -362,20 +362,20 @@ TEST_CASE("check: the morph summary counts the vertices of every primitive and n
 
 TEST_CASE("check: morph findings (too many, over budget, no normals, dropped by the editable mesh)") {
     ModelCheckOptions o;
-    o.morphs.meshes.push_back({"face", 70, 100000, false, false, "assets/face.glb"});
+    o.morphs.meshes.push_back({"face", 300, 100000, false, false, "assets/face.glb"});
     auto r = check_model_mesh(cube(), o);
     const ModelFinding* many = find(r, "morph_too_many");
     REQUIRE(many);
     CHECK(many->severity == "warning");
-    CHECK(many->message.find("'face' in assets/face.glb has 70") != std::string::npos);
-    CHECK(many->message.find("64") != std::string::npos);
+    CHECK(many->message.find("'face' in assets/face.glb has 300") != std::string::npos);
+    CHECK(many->message.find("256") != std::string::npos);
     CHECK(many->message.find("if you use this .glb directly as a model") != std::string::npos);
     REQUIRE(find(r, "morph_no_normals"));
     CHECK(find(r, "morph_no_normals")->message.find("if you use this .glb directly as a model") != std::string::npos);
     CHECK(find(r, "morph_no_normals")->message.find("assets/face.glb") != std::string::npos);
     CHECK(find(r, "morph_no_normals"));
     CHECK(find(r, "morph_editable_dropped"));
-    // 64 x 100000 = 6.4 M vertices: over every platform's morphVertices; targets over web and mobile only
+    // 256 x 100000 = 25.6 M vertices: over the morphTargets and morphVertices of every platform
     int overBudget = 0;
     for (const ModelFinding& f : r.findings)
         if (f.code == "morph_over_budget") {

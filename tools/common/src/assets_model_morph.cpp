@@ -300,9 +300,11 @@ void register_model_morph_commands(CommandRegistry& registry, const std::string&
             "\"from\":{\"knobs\":{\"belly\":0.4}}}." FA_COMMAND_DETAILS
             "A model with several parts is morphed as one mesh: the delta is computed on the evaluated model, not on a "
             "re-read .glb. "
-            "`defaultWeight` (0 to 1) is the weight the model shows with no MorphWeights component. At most 64 targets "
+            "`defaultWeight` (0 to 1) is the weight the model shows with no MorphWeights component. At most 256 "
+            "targets "
             "per model "
-            "(the renderer keeps that many). `budgets` lists, per graphics preset, whether all the targets can be "
+            "(the renderer keeps that many; one draw blends at most 64 of them, those with the largest weights). "
+            "`budgets` lists, per graphics preset, whether all the targets can be "
             "active at once under "
             "QualityLimits.maxActiveMorphTargets. A model with gameReady `merge` welds vertices: morphs need it off. "
             "The morphs of a "

@@ -21,8 +21,8 @@ namespace fa {
 
 namespace {
 
-constexpr int kRigidSkinJoints =
-    64;  // joints of one rigid skin (the renderer takes up to 128 per skin: kMaxSkinJoints)
+constexpr int kRigidSkinJoints = 64;  // joints of one rigid skin
+static_assert(kRigidSkinJoints <= kSkinMaxJoints, "the renderer must skin a rigid skin");
 
 cgltf_result file_read(const cgltf_memory_options*, const cgltf_file_options*, const char* path, cgltf_size* size,
                        void** data) {
@@ -477,6 +477,7 @@ Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std
                         w[k] = 0;
                     }  // a bad index must not read outside the palette
                     sv.joints[v][k] = std::uint16_t(j[k]);
+                    if (!(w[k] > 0.0f)) w[k] = 0;  // a weight that is negative (not valid glTF) or not a number: none
                 }
                 const float sum = w[0] + w[1] + w[2] + w[3];
                 for (int k = 0; k < 4; ++k) sv.weights[v][k] = sum > 1e-8f ? w[k] / sum : (k == 0 ? 1.0f : 0.0f);

@@ -53,7 +53,7 @@ int rig_add_face_bones(RigFit& fit, const ModelFace& face, std::vector<std::stri
     if (fit.bones.size() + std::size_t(want) > kRigMaxBones) {
         warnings.push_back(
             std::format("The face bones were not added: the rig has {} bones and the face needs {} more, "
-                        "the most a skin may have is {}. Lower the spine, neck or tail options.",
+                        "the most a generated rig may have is {}. Lower the spine, neck or tail options.",
                         fit.bones.size(), want, kRigMaxBones));
         return 0;
     }
