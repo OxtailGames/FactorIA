@@ -25,6 +25,13 @@ Older versions, one file per minor version with its patch releases: [0.73](chang
   cache with `fa::GeoCache`. A cache can be imported, inspected and validated, but no component draws it yet
   (docs/assets/ASSETS_GEOMETRY_CACHE.md). Instanced objects are imported as copies of their source, which share its
   mesh in a `.glb`. No export carries an `.abc` file, or the temporary file a killed write left.
+- **Larger skins and more morph targets.** A skin may have up to 512 joints (it was 128; past the limit the mesh is
+  still drawn in its bind pose, with a warning), and a mesh keeps up to 256 morph targets (it was 64). One draw blends
+  at most 64 targets, those with the largest weights (`maxActiveMorphTargets` of the quality preset, ties by index).
+  This works in every pass, the baked crowd tier and ray traced skinning included; models with smaller skins use the
+  same vertex data as before and draw the same pictures. On a GPU whose images are 2048 texels wide a dense mesh keeps
+  fewer targets, and the warning says how many. Rigs made by the engine (`rig.*`) still have at most 128 bones.
+  A custom material compiled before this version has to be compiled again (as with any new engine version).
 - `.fbx` files are left out of an export with the other source art.
 - A model with `KHR_materials_emissive_strength` keeps its brightness when it becomes an editable mesh, and a saved mesh
   whose emissive is above 1 writes it.
