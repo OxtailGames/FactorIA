@@ -5,7 +5,8 @@
 //    "spawn":  [{"parent": "<id>" | null, "index": n, "entity": {entity JSON without children}}],   parents first
 //    "change": [{"id", "name"?, "tags"?, "active"?, "parent"?: "<id>" | null, "index"?,
 //                "set": {"Component": {changed fields}}, "remove": ["Component"]}],
-//    "destroy": ["<id>"]}                                                                           subtree roots
+//    "destroy": ["<id>"],                                                                           subtree roots
+//    "origin": [x, y, z]?}       the scene file's "origin": positions are relative to it, and the world may have rebased
 #pragma once
 
 #include <string>

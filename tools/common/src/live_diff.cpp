@@ -102,6 +102,13 @@ SceneDiff diff_scenes(const Json& before, const Json& after, std::string_view so
     ta.add(a, a.roots(), "", "");
     tb.add(b, b.roots(), "", "");
 
+    // An entity that "a" holds under the same names and places but with no "id" of its own.
+    auto unnamed_at = [&](const std::string& path) {
+        for (const auto& [id, node] : ta.byId)
+            if (node.path == path && !declaredA.count(id)) return true;
+        return false;
+    };
+
     // The ids must name the same entities on both sides.
     std::set<std::string> added;
     for (const std::string& id : tb.order) {
@@ -110,6 +117,12 @@ SceneDiff diff_scenes(const Json& before, const Json& after, std::string_view so
         if (found == ta.byId.end()) {
             // A new entity can be patched in when the device will give it the same id: one the file (or a prefab) writes.
             const bool fromPrefab = !is_auto_id(id) && added.count(nb.parent) > 0;
+            if (!declaredB.count(id) && !fromPrefab && unnamed_at(nb.path))
+                return reload_because(diff,
+                                      "entities without an \"id\" are numbered as they are read, and one added or "
+                                      "removed before '" +
+                                          b.info(nb.entity).name +
+                                          "' gives it another number: give it an \"id\" to patch the scene");
             if (!declaredB.count(id) && !fromPrefab)
                 return reload_because(diff, b.info(nb.entity).fromPrefab
                                                 ? "a prefab instance was added whose children have no id in the "
@@ -126,6 +139,20 @@ SceneDiff diff_scenes(const Json& before, const Json& after, std::string_view so
         if (a.info(na.entity).prefab != b.info(nb.entity).prefab)
             return reload_because(diff, "'" + id + "' is an instance of another prefab now");
     }
+
+    // A running game keeps the top-level entities in the order it created them (it is the order it draws them in), and a
+    // patch can only add at the end.
+    std::vector<std::string> kept, wanted;
+    for (Entity e : a.roots()) {
+        const std::string& id = a.info(e).id;
+        if (const auto it = tb.byId.find(id); it != tb.byId.end() && it->second.parent.empty()) kept.push_back(id);
+    }
+    for (const std::string& id : tb.order)
+        if (tb.byId.at(id).parent.empty() && added.count(id)) kept.push_back(id);
+    for (Entity e : b.roots()) wanted.push_back(b.info(e).id);
+    if (kept != wanted)
+        return reload_because(diff, "the order of the top-level entities changed: a running game keeps the order it "
+                                    "created them in, and can only add at the end");
 
     Json spawn = Json::array(), change = Json::array(), destroy = Json::array();
     for (const std::string& id : tb.order) {
@@ -214,6 +241,7 @@ SceneDiff diff_scenes(const Json& before, const Json& after, std::string_view so
     if (!change.empty()) patch["change"] = std::move(change);
     if (!destroy.empty()) patch["destroy"] = std::move(destroy);
     if (!patch.empty()) {
+        if (const Json origin = top(after, "origin"); !origin.is_null()) patch["origin"] = origin;
         if (live::json_text(patch).size() > live::kMaxJsonBytes - 65536)
             return reload_because(diff, "the change is larger than a patch may be");
         diff.patch = std::move(patch);

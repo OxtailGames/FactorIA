@@ -1,10 +1,12 @@
 #include "fa/live/scene_patch.h"
 
+#include <cmath>
 #include <cstdint>
 
 #include "fa/core/reflect.h"
 #include "fa/live/protocol.h"
 #include "fa/scene/components.h"
+#include "fa/scene/floating_origin.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/world.h"
 
@@ -40,6 +42,34 @@ void apply_fields(const Json& fields, const std::string& where, PatchOutcome& ou
     }
 }
 
+// The patch writes positions as the scene file does, relative to the file's "origin" (0 without one); the running world
+// may have rebased since. The result is what place_loaded_entities takes: the file's origin minus the world's.
+Vec3 file_to_world(const World& world, const Json& patch) {
+    DVec3 file{};
+    if (const Json* o = member(patch, "origin");
+        o && o->is_array() && o->size() == 3 && (*o)[0].is_number() && (*o)[1].is_number() && (*o)[2].is_number()) {
+        const DVec3 v{(*o)[0].get<double>(), (*o)[1].get<double>(), (*o)[2].get<double>()};
+        if (std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z)) file = v;
+    }
+    const DVec3 d = file - world.origin();
+    return {float(d.x), float(d.y), float(d.z)};
+}
+
+// Whether an entry of "change" writes something a rebase shifts: a new parent, or a component that holds a position.
+bool writes_positions(const Json& change) {
+    if (member(change, "parent")) return true;
+    constexpr const char* kShifted[] = {"Transform", "Parallax", "Joint2D", "Joint3D", "NavLink3D", "LightProbeGroup"};
+    const Json* set = member(change, "set");
+    const Json* remove = member(change, "remove");
+    for (const char* name : kShifted) {
+        if (set && member(*set, name)) return true;
+        if (remove && remove->is_array())
+            for (const Json& r : *remove)
+                if (r.is_string() && r.get_ref<const std::string&>() == name) return true;
+    }
+    return false;
+}
+
 }  // namespace
 
 void PatchOutcome::note(std::string line) {
@@ -57,6 +87,9 @@ PatchOutcome apply_scene_patch(World& world, const Json& patch) {
     auto find = [&](const Json* id) {
         return id && id->is_string() ? world.find_by_id(id->get_ref<const std::string&>()) : kNullEntity;
     };
+
+    const Vec3 toWorld = file_to_world(world, patch);
+    const bool shifted = toWorld.x != 0.0f || toWorld.y != 0.0f || toWorld.z != 0.0f;
 
     // 1. New entities, parents first. References between them resolve once all exist.
     LoadReport report;
@@ -86,6 +119,8 @@ PatchOutcome apply_scene_patch(World& world, const Json& patch) {
     }
     for (const LoadMessage& m : report.messages)
         if (m.severity == LoadMessage::Severity::Error) out.note(m.to_string());
+    // With "connected" known by now: the world-space fields, placed as a scene added to this world is.
+    place_loaded_entities(world, report.created, toWorld, false);
 
     // 2. Changed entities.
     for (const Json& c : list("change")) {
@@ -96,6 +131,10 @@ PatchOutcome apply_scene_patch(World& world, const Json& patch) {
             continue;
         }
         ++out.changed;
+        // What the entity holds in world space goes back to the file's origin, takes the change and comes to the world's
+        // again: a position, a reparent to or from the root and a joint's "connected" then mean what they do in the file.
+        const bool moves = shifted && writes_positions(c);
+        if (moves) place_loaded_entities(world, {e}, -toWorld, false);
         if (const Json* v = member(c, "name"); v && v->is_string()) {
             world.info(e).name = v->get<std::string>();
             world.bump_revision(e);
@@ -144,6 +183,7 @@ PatchOutcome apply_scene_patch(World& world, const Json& patch) {
                 }
             }
         }
+        if (moves) place_loaded_entities(world, {e}, toWorld, false);
     }
 
     // 3. Removed subtrees, after whatever moved out of them.

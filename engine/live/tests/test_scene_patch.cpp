@@ -90,3 +90,48 @@ TEST_CASE("live patch: what the game destroyed or took is a note, and the rest a
     CHECK(junk.changed == 0);
     CHECK(junk.destroyed == 0);
 }
+
+TEST_CASE("live patch: after the world's origin moved, the file's positions land where the file says") {
+    World world;
+    REQUIRE(load_scene(world, Json::parse(R"JSON({ "format": "factoria.scene/1", "entities": [
+      { "id": "hero", "components": { "Transform": { "position": [10, 0, 0] } } },
+      { "id": "pole", "components": { "Transform": { "position": [20, 0, 0] } },
+        "children": [ { "id": "flag", "components": { "Transform": { "position": [1, 2, 0] } } } ] },
+      { "id": "rope", "components": { "Joint2D": { "connectedAnchor": [30, 0] } } } ] })JSON"),
+                       "<test>")
+                .ok());
+    world.rebase({5000, 0, 0});
+    const Entity hero = world.find_by_id("hero");
+    REQUIRE(world.get<Transform>(hero)->position.x == doctest::Approx(-4990));
+    world.get<Transform>(hero)->position.y = 7;  // the game moved it
+
+    const PatchOutcome o = apply_scene_patch(world, Json::parse(R"JSON({
+      "spawn": [
+        { "entity": { "id": "door", "components": { "Transform": { "position": [40, 0, 0] } } } },
+        { "parent": "door", "entity": { "id": "knob", "components": { "Transform": { "position": [3, 0, 0] } } } },
+        { "entity": { "id": "swing", "components": { "Joint2D": { "connectedAnchor": [50, 0] } } } } ],
+      "change": [
+        { "id": "hero", "set": { "Sprite": {} } },
+        { "id": "pole", "set": { "Transform": { "position": [25, 0, 0] } } },
+        { "id": "flag", "parent": null },
+        { "id": "rope", "set": { "Joint2D": { "connectedAnchor": [35, 0] } } },
+        { "id": "door", "set": { "NavLink3D": { "end": [60, 0, 0] } } } ]
+    })JSON"));
+    CHECK_MESSAGE(o.notes.empty(), (o.notes.empty() ? "" : o.notes[0]));
+    // The file's x = 0 is the world's x = -5000.
+    auto x = [&](const char* id) { return world.get<Transform>(world.find_by_id(id))->position.x; };
+    CHECK(x("hero") == doctest::Approx(-4990));
+    CHECK(world.get<Transform>(hero)->position.y == doctest::Approx(7));
+    CHECK(x("door") == doctest::Approx(-4960));
+    CHECK(x("knob") == doctest::Approx(3));  // local to its parent: not shifted
+    CHECK(x("pole") == doctest::Approx(-4975));
+    CHECK(x("flag") == doctest::Approx(-4999));  // a root now, at the [1, 2, 0] it says
+    CHECK(world.get<Joint2D>(world.find_by_id("rope"))->connectedAnchor.x == doctest::Approx(-4965));
+    CHECK(world.get<Joint2D>(world.find_by_id("swing"))->connectedAnchor.x == doctest::Approx(-4950));
+    CHECK(world.get<NavLink3D>(world.find_by_id("door"))->end.x == doctest::Approx(-4940));
+
+    // And the file's own "origin" counts: positions are relative to it.
+    apply_scene_patch(world, Json::parse(R"JSON({ "origin": [5000, 0, 0],
+      "change": [ { "id": "hero", "set": { "Transform": { "position": [1, 0, 0] } } } ] })JSON"));
+    CHECK(x("hero") == doctest::Approx(1));
+}

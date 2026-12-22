@@ -2,12 +2,14 @@
 // to be loaded again. The patches are applied to a world whose game has moved on.
 #include <doctest.h>
 
+#include "fa/core/fs.h"
 #include "fa/core/json.h"
 #include "fa/live/scene_patch.h"
 #include "fa/scene/components.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/world.h"
 #include "fa/tooling/live_diff.h"
+#include "test_helpers.h"
 
 using namespace fa;
 
@@ -111,4 +113,75 @@ TEST_CASE("live diff: a scene that does not load says where") {
     REQUIRE_FALSE(diff.errors.empty());
     CHECK(diff.errors.front().find("test.scene.json") != std::string::npos);
     CHECK(diff.errors.front().find("Sprite") != std::string::npos);
+}
+
+TEST_CASE("live diff: the top-level entities keep the order of the file, or the scene loads again") {
+    const Json before = scene(R"([{"id": "a"}, {"id": "b"}, {"id": "group", "children": [{"id": "inside"}]}])");
+    for (const char* entities :
+         {R"([{"id": "b"}, {"id": "a"}, {"id": "group", "children": [{"id": "inside"}]}])",
+          R"([{"id": "a"}, {"id": "new"}, {"id": "b"}, {"id": "group", "children": [{"id": "inside"}]}])",
+          R"([{"id": "a"}, {"id": "inside"}, {"id": "b"}, {"id": "group"}])"}) {
+        CAPTURE(entities);
+        const SceneDiff diff = diff_scenes(before, scene(entities), "test.scene.json");
+        CHECK(diff.reload);
+        CHECK(diff.reason.find("order of the top-level entities") != std::string::npos);
+    }
+    // At the end, after what was removed, is where the game puts a new one.
+    const SceneDiff diff = diff_scenes(before, scene(R"([{"id": "b"}, {"id": "new"}])"), "test.scene.json");
+    REQUIRE_FALSE(diff.reload);
+    World running;
+    REQUIRE(load_scene(running, before, "test.scene.json").ok());
+    CHECK(live::apply_scene_patch(running, diff.patch).notes.empty());
+    std::vector<std::string> roots;
+    for (Entity e : running.roots()) roots.push_back(running.id_of(e));
+    CHECK(roots == std::vector<std::string>{"b", "new"});
+}
+
+TEST_CASE("live diff: an entity added before one without an id says that the numbering is the cause") {
+    const SceneDiff diff = diff_scenes(scene(R"([{"id": "a"}, {"name": "anon"}])"),
+                                       scene(R"([{"id": "a"}, {"id": "new"}, {"name": "anon"}])"), "test.scene.json");
+    CHECK(diff.reload);
+    CHECK(diff.reason.find("numbered") != std::string::npos);
+    CHECK(diff.reason.find("'anon'") != std::string::npos);
+}
+
+TEST_CASE("live diff: a prefab instance added, overridden and removed is a patch") {
+    testing::TempDir tmp;
+    testing::write_all(tmp.path / "prefabs" / "gem.prefab.json",
+                       R"({"format": "factoria.prefab/1", "entity": {"name": "Gem", "components": {"Sprite": {}},
+                           "children": [{"id": "shine", "components": {"Sprite": {}}}]}})");
+    const std::filesystem::path root = fs::project_root();
+    fs::set_project_root(tmp.path);
+    struct Restore {
+        std::filesystem::path root;
+        ~Restore() { fs::set_project_root(root); }
+    } restore{root};
+
+    const Json none = scene(R"([{"id": "a"}])");
+    const Json plain = scene(R"([{"id": "a"}, {"id": "gem", "prefab": "prefabs/gem.prefab.json"}])");
+    const Json moved = scene(R"([{"id": "a"}, {"id": "gem", "prefab": "prefabs/gem.prefab.json",
+                                  "components": {"Transform": {"position": [9, 0, 0]}}}])");
+    World running;
+    REQUIRE(load_scene(running, none, "test.scene.json").ok());
+    auto apply = [&](const Json& before, const Json& after) {
+        const SceneDiff diff = diff_scenes(before, after, "test.scene.json");
+        REQUIRE_MESSAGE(!diff.reload, diff.reason);
+        const live::PatchOutcome o = live::apply_scene_patch(running, diff.patch);
+        CHECK_MESSAGE(o.notes.empty(), (o.notes.empty() ? "" : o.notes[0]));
+    };
+    apply(none, plain);
+    const Entity gem = running.find_by_id("gem");
+    REQUIRE(gem != kNullEntity);
+    CHECK(running.info(gem).prefab == "prefabs/gem.prefab.json");
+    CHECK(running.get<Sprite>(gem) != nullptr);
+    CHECK(running.children(gem).size() == 1);
+    CHECK(running.parent(running.find_by_id("shine")) == gem);
+
+    apply(plain, moved);
+    CHECK(running.find_by_id("gem") == gem);
+    CHECK(x_of(running, "gem") == doctest::Approx(9));
+
+    apply(moved, none);
+    CHECK(running.find_by_id("gem") == kNullEntity);
+    CHECK(running.find_by_id("shine") == kNullEntity);
 }
