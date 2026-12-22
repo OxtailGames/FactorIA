@@ -82,33 +82,56 @@ elseif(FA_PLATFORM STREQUAL "ios")
     include(${FA_ROOT}/platforms/ios/plist.cmake)  # fa_ios_configure_plist(): orientations + XML-escaped name -> Info.plist.in
     fa_ios_configure_plist(${FA_PLIST_OUT})
 
-    add_executable(factoria_player MACOSX_BUNDLE ${player_srcs} ${CMAKE_CURRENT_SOURCE_DIR}/ios_bundle.mm)
     set_source_files_properties(ios_bundle.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-    set_target_properties(factoria_player PROPERTIES
-        MACOSX_BUNDLE_INFO_PLIST ${FA_PLIST_OUT}
-        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${FA_GAME_BUNDLE_ID}"
-        XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
-        XCODE_ATTRIBUTE_ENABLE_BITCODE "NO"
-        XCODE_ATTRIBUTE_CODE_SIGN_STYLE "Automatic")
-    if(FA_IOS_DEVELOPMENT_TEAM)
-        set_target_properties(factoria_player PROPERTIES XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "${FA_IOS_DEVELOPMENT_TEAM}")
-    endif()
-    if(FA_GAME_ASSET_CATALOG)
-        # `factoria export --platform ios` writes <export>/Assets.xcassets (AppIcon set) and build_ios.sh passes it here.
-        # Xcode compiles it into Assets.car and adds CFBundleIcons / CFBundleIconName to the app's Info.plist.
-        if(NOT IS_DIRECTORY "${FA_GAME_ASSET_CATALOG}")
-            message(FATAL_ERROR "FA_GAME_ASSET_CATALOG='${FA_GAME_ASSET_CATALOG}' is not a folder. "
-                "Point it at the Assets.xcassets folder that `factoria export --platform ios` writes next to build_ios.sh.")
-        endif()
-        target_sources(factoria_player PRIVATE "${FA_GAME_ASSET_CATALOG}")
-        set_source_files_properties("${FA_GAME_ASSET_CATALOG}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-        set_target_properties(factoria_player PROPERTIES XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME "AppIcon")
-    endif()
-    fa_ios_add_privacy_manifest(factoria_player)
-    target_link_libraries(factoria_player PRIVATE "-framework UIKit" "-framework CoreGraphics" "-framework Metal" "-framework MetalKit"
-        "-framework QuartzCore" "-framework Foundation" "-framework AudioToolbox" "-framework AVFoundation")
     include(${FA_ROOT}/platforms/ios/plugins.cmake)
-    fa_ios_link_plugins(factoria_player)
+    include(${FA_ROOT}/platforms/ios/game_pack.cmake)
+
+    # What makes an executable the app of the game: bundle properties, icon, privacy manifest, frameworks and plugins.
+    function(fa_ios_player_app app)
+        set_target_properties(${app} PROPERTIES
+            MACOSX_BUNDLE_INFO_PLIST ${FA_PLIST_OUT}
+            XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${FA_GAME_BUNDLE_ID}"
+            XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
+            XCODE_ATTRIBUTE_ENABLE_BITCODE "NO"
+            XCODE_ATTRIBUTE_CODE_SIGN_STYLE "Automatic")
+        if(FA_IOS_DEVELOPMENT_TEAM)
+            set_target_properties(${app} PROPERTIES XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "${FA_IOS_DEVELOPMENT_TEAM}")
+        endif()
+        if(FA_GAME_ASSET_CATALOG)
+            # `factoria export --platform ios` writes <export>/Assets.xcassets (AppIcon set) and build_ios.sh passes it
+            # here. Xcode compiles it into Assets.car and adds CFBundleIcons / CFBundleIconName to the app's Info.plist.
+            if(NOT IS_DIRECTORY "${FA_GAME_ASSET_CATALOG}")
+                message(FATAL_ERROR "FA_GAME_ASSET_CATALOG='${FA_GAME_ASSET_CATALOG}' is not a folder. "
+                    "Point it at the Assets.xcassets folder that `factoria export --platform ios` writes next to build_ios.sh.")
+            endif()
+            target_sources(${app} PRIVATE "${FA_GAME_ASSET_CATALOG}")
+            set_source_files_properties("${FA_GAME_ASSET_CATALOG}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+            set_target_properties(${app} PROPERTIES XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME "AppIcon")
+        endif()
+        fa_ios_add_privacy_manifest(${app})
+        target_link_libraries(${app} PRIVATE "-framework UIKit" "-framework CoreGraphics" "-framework Metal" "-framework MetalKit"
+            "-framework QuartzCore" "-framework Foundation" "-framework AudioToolbox" "-framework AVFoundation")
+        fa_ios_link_plugins(${app})
+    endfunction()
+
+    # The game folder, copied into the bundle of the app after its link.
+    function(fa_ios_bundle_game app)
+        if(NOT EXISTS "${FA_GAME_PROJECT_DIR}/factoria.json")
+            message(FATAL_ERROR "FA_GAME_PROJECT_DIR='${FA_GAME_PROJECT_DIR}' has no factoria.json. "
+                "Point it at the game folder, e.g. -DFA_GAME_PROJECT_DIR=/path/to/mygame")
+        endif()
+        # The app's own folder (an Archive builds it elsewhere than build/<Config>-<sdk>), see fa_ios_bundle_paths.
+        fa_ios_bundle_paths(${app} bundleDir exeFile)
+        add_custom_command(TARGET ${app} POST_BUILD
+            # Not VERBATIM on purpose: with the Xcode generator the build-phase shell must expand the variables of the
+            # path (VERBATIM escapes them, and the game ends up in a literal folder).
+            COMMAND ${CMAKE_COMMAND} "-DSRC=${FA_GAME_PROJECT_DIR}" "-DDST=${bundleDir}/game"
+                -P ${FA_ROOT}/platforms/common/copy_game.cmake
+            COMMENT "Copying game into the app bundle")
+    endfunction()
+
+    add_executable(factoria_player MACOSX_BUNDLE ${player_srcs} ${CMAKE_CURRENT_SOURCE_DIR}/ios_bundle.mm)
+    fa_ios_player_app(factoria_player)
 
     # The player's own code as a static library. The release workflow builds it with the engine archives it links
     # (every fa_* module, quickjs, box2d) for the device and the simulator, and the macOS download carries them in
@@ -119,26 +142,37 @@ elseif(FA_PLATFORM STREQUAL "ios")
     target_include_directories(factoria_player_main PRIVATE ${CMAKE_BINARY_DIR}/generated)  # fa_build_fingerprint.h
     add_dependencies(factoria_player_main fa_build_fingerprint)
 
-    include(${FA_ROOT}/platforms/ios/game_pack.cmake)
     if(FA_GAME_PACK)
         # A release export with export.protect: game.pak (and the keys of the game in the player), no game folder.
         fa_ios_add_game_pack(factoria_player)
     elseif(FA_GAME_PROJECT_DIR)
-        if(NOT EXISTS "${FA_GAME_PROJECT_DIR}/factoria.json")
-            message(FATAL_ERROR "FA_GAME_PROJECT_DIR='${FA_GAME_PROJECT_DIR}' has no factoria.json. "
-                "Point it at the game folder, e.g. -DFA_GAME_PROJECT_DIR=/path/to/mygame")
-        endif()
-        # The app's own folder (an Archive builds it elsewhere than build/<Config>-<sdk>), see fa_ios_bundle_paths.
-        fa_ios_bundle_paths(factoria_player bundleDir exeFile)
-        add_custom_command(TARGET factoria_player POST_BUILD
-            # Not VERBATIM on purpose: with the Xcode generator the build-phase shell must expand the variables of the
-            # path (VERBATIM escapes them, and the game ends up in a literal folder).
-            COMMAND ${CMAKE_COMMAND} "-DSRC=${FA_GAME_PROJECT_DIR}" "-DDST=${bundleDir}/game"
-                -P ${FA_ROOT}/platforms/common/copy_game.cmake
-            COMMENT "Copying game into the app bundle")
+        fa_ios_bundle_game(factoria_player)
     else()
         message(STATUS "factoria_player (iOS): FA_GAME_PROJECT_DIR not set; the app will show an error screen. "
             "Use -DFA_GAME_PROJECT_DIR=<game folder> or `factoria export --platform ios`.")
+    endif()
+
+    # The development app (docs/LIVE_EDITS.md): the same app with the live link, built from the source by
+    # `factoria export --platform ios --live` (target factoria_player_dev), and as a static library for the download
+    # (mobile/ios/<sdk>/dev/). It never carries a game.pak. Neither is part of ALL.
+    if(NOT FA_PLAYER_PROFILE STREQUAL "playable")
+        add_library(factoria_player_main_dev STATIC EXCLUDE_FROM_ALL ${player_srcs} ${CMAKE_CURRENT_SOURCE_DIR}/ios_bundle.mm
+            ${CMAKE_CURRENT_SOURCE_DIR}/live/dev_link.cpp)
+        target_compile_definitions(factoria_player_main_dev PRIVATE FA_PLAYER_LIVE=1)
+        target_link_libraries(factoria_player_main_dev PUBLIC fa_runtime fa_live PRIVATE fa_warnings)
+        target_include_directories(factoria_player_main_dev PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_BINARY_DIR}/generated)
+        add_dependencies(factoria_player_main_dev fa_build_fingerprint)
+        if(NOT FA_GAME_PACK)
+            add_executable(factoria_player_dev MACOSX_BUNDLE EXCLUDE_FROM_ALL ${player_srcs}
+                ${CMAKE_CURRENT_SOURCE_DIR}/ios_bundle.mm ${CMAKE_CURRENT_SOURCE_DIR}/live/dev_link.cpp)
+            target_compile_definitions(factoria_player_dev PRIVATE FA_PLAYER_LIVE=1)
+            target_link_libraries(factoria_player_dev PRIVATE fa_live)
+            target_include_directories(factoria_player_dev PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+            fa_ios_player_app(factoria_player_dev)
+            if(FA_GAME_PROJECT_DIR)
+                fa_ios_bundle_game(factoria_player_dev)
+            endif()
+        endif()
     endif()
 else()
     add_executable(factoria_player ${player_srcs})
@@ -196,12 +230,21 @@ endif()
 
 # The development player (docs/LIVE_EDITS.md): the same player with the live link to the computer (engine/live,
 # live/dev_link.cpp). The players that ship never link fa_live (fa_check_not_linked in the top-level CMakeLists.txt).
-# Desktop only; a playable build has no use for it.
-if(FA_PLATFORM MATCHES "^(linux|macos|windows)$" AND NOT FA_PLAYER_PROFILE STREQUAL "playable")
-    add_executable(factoria_player_dev ${player_srcs} ${CMAKE_CURRENT_SOURCE_DIR}/live/dev_link.cpp)
-    target_compile_definitions(factoria_player_dev PRIVATE FA_PLAYER_LIVE=1)
-    target_link_libraries(factoria_player_dev PRIVATE fa_live)
-    target_include_directories(factoria_player_dev PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# Desktop and Android here (iOS above); a playable build has no use for it, and the web player cannot be linked.
+if(NOT FA_PLAYER_PROFILE STREQUAL "playable")
+    if(FA_PLATFORM MATCHES "^(linux|macos|windows)$")
+        add_executable(factoria_player_dev ${player_srcs} ${CMAKE_CURRENT_SOURCE_DIR}/live/dev_link.cpp)
+    elseif(FA_PLATFORM STREQUAL "android")
+        # libfactoria_player_dev.so: OpenGL only (no Vulkan variant), linked like libfactoria_player.so.
+        add_library(factoria_player_dev SHARED ${player_srcs} ${CMAKE_CURRENT_SOURCE_DIR}/live/dev_link.cpp)
+        target_link_options(factoria_player_dev PRIVATE -u ANativeActivity_onCreate -Wl,-z,max-page-size=16384)
+        target_link_libraries(factoria_player_dev PRIVATE android log EGL GLESv3)
+    endif()
+    if(TARGET factoria_player_dev AND NOT FA_PLATFORM STREQUAL "ios")
+        target_compile_definitions(factoria_player_dev PRIVATE FA_PLAYER_LIVE=1)
+        target_link_libraries(factoria_player_dev PRIVATE fa_live)
+        target_include_directories(factoria_player_dev PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    endif()
 endif()
 
 foreach(t factoria_player factoria_player_vulkan factoria_player_dev)

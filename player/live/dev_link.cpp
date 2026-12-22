@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <thread>
 
@@ -12,17 +13,44 @@
 #include "fa/runtime/command_extension.h"
 #include "fa/script/script.h"
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#include <sys/utsname.h>
+#elif defined(__ANDROID__)
+#include <sys/system_properties.h>
+#endif
+
 namespace player_live {
 namespace {
 
 constexpr const char* kPlatformName =
 #if defined(_WIN32)
     "windows";
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+    "ios";
 #elif defined(__APPLE__)
     "macos";
+#elif defined(__ANDROID__)
+    "android";
 #else
     "linux";
 #endif
+
+// How devices.list names this device.
+std::string device_name(bool headless) {
+#if defined(__ANDROID__)
+    (void)headless;
+    char model[PROP_VALUE_MAX] = {};
+    return __system_property_get("ro.product.model", model) > 0 ? model : "Android device";
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+    (void)headless;
+    if (const char* simulator = std::getenv("SIMULATOR_DEVICE_NAME")) return simulator;
+    utsname machine{};
+    return uname(&machine) == 0 ? machine.machine : "iOS device";
+#else
+    return headless ? "desktop player (headless)" : "desktop player";
+#endif
+}
 
 // Before Engine::init: what the game loads from here on is what the link holds (DeviceLink::hold_files).
 std::shared_ptr<fa::live::DeviceLink> make_link(const Options& options, const std::string& projectDir) {
@@ -32,7 +60,7 @@ std::shared_ptr<fa::live::DeviceLink> make_link(const Options& options, const st
     }
     fa::live::DeviceOptions device;
     device.pairing = [file = options.pairingFile] { return fa::live::read_pairing_file(file); };
-    device.name = options.headless ? "desktop player (headless)" : "desktop player";
+    device.name = device_name(options.headless);
     device.platform = kPlatformName;
     auto link = std::make_shared<fa::live::DeviceLink>(std::move(device));
     fa::fs::set_project_root(fa::fs::path_from_utf8(projectDir));  // as Engine::init reads it
@@ -74,21 +102,27 @@ int run_without_window(fa::EngineConfig cfg, const Options& options) {
 
 }  // namespace
 
+AppLink::AppLink(const Options& options, const std::string& projectDir)
+    : link_(make_link(options, projectDir)), engine_(std::make_shared<fa::Engine*>(nullptr)) {
+    // make_app_desc owns its Engine; an extension is how a program reaches the one that Engine::init is building.
+    if (link_) fa::register_command_extension("live", [engine = engine_](fa::Engine& e) { *engine = &e; });
+}
+
+void AppLink::attach(fa::AppDesc& desc) const {
+    if (!link_) return;
+    desc.frame = [link = link_, engine = engine_, frame = desc.frame](double dt) {
+        // Only once the game has run a frame: a start that failed has no game to change.
+        if (*engine && (*engine)->frame_index() > 0) link->pump(**engine);
+        frame(dt);
+    };
+}
+
 int run(const fa::EngineConfig& cfg, bool fullscreen, const Options& options) {
     if (options.headless) return run_without_window(cfg, options);
-    std::shared_ptr<fa::live::DeviceLink> link = make_link(options, cfg.projectDir);
-    // make_app_desc owns its Engine; an extension is how a program reaches the one that Engine::init is building.
-    auto engine = std::make_shared<fa::Engine*>(nullptr);
-    if (link) fa::register_command_extension("live", [engine](fa::Engine& e) { *engine = &e; });
+    const AppLink link(options, cfg.projectDir);
     fa::AppDesc desc = fa::make_app_desc(cfg);
     if (fullscreen) desc.fullscreen = true;
-    if (link) {
-        desc.frame = [link, engine, frame = desc.frame](double dt) {
-            // Only once the game has run a frame: a start that failed has no game to change.
-            if (*engine && (*engine)->frame_index() > 0) link->pump(**engine);
-            frame(dt);
-        };
-    }
+    link.attach(desc);
     return fa::run_app(desc);
 }
 

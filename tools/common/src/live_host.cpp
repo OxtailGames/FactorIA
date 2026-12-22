@@ -117,7 +117,7 @@ struct Connection {
     std::size_t unprovenBytes = 0, windowMessages = 0;
 
     int id = 0;
-    std::string name, platform, scene;
+    std::string name, platform, scene, ref;       // ref: the pairing file's "device"
     std::map<std::string, std::string> manifest;  // path -> hash of what the device has
     std::map<std::string, Content> shadows;       // scene path -> what the device has
     // path -> the version that does not load, and the generation it was found in: any other change may cure it (a prefab
@@ -457,6 +457,7 @@ struct LiveHost::Impl {
         c.name = clean(live::string_field(m, "name"), 64);
         if (c.name.empty()) c.name = "device " + std::to_string(c.id);
         c.platform = clean(live::string_field(m, "platform"), 32);
+        c.ref = clean(live::string_field(m, "ref"), 128);
         c.scene = clean(live::string_field(m, "scene"), 512);
         c.phase = Phase::Idle;
         c.listed = true;
@@ -702,13 +703,15 @@ struct LiveHost::Impl {
         for (const auto& c : connections) {
             if (!c->listed || c->dead) continue;
             const bool synced = c->phase == Phase::Idle && !c->stale && c->seenGeneration == generation;
-            devices.push_back(Json::object({{"id", c->id},
-                                            {"name", c->name},
-                                            {"platform", c->platform},
-                                            {"scene", c->scene},
-                                            {"state", synced ? "upToDate" : "sending"},
-                                            {"lastResult", c->lastResult},
-                                            {"scriptErrors", c->errors}}));
+            Json device = Json::object({{"id", c->id},
+                                        {"name", c->name},
+                                        {"platform", c->platform},
+                                        {"scene", c->scene},
+                                        {"state", synced ? "upToDate" : "sending"},
+                                        {"lastResult", c->lastResult},
+                                        {"scriptErrors", c->errors}});
+            if (!c->ref.empty()) device["ref"] = c->ref;
+            devices.push_back(std::move(device));
         }
         Json lines = Json::array();
         for (const auto& p : problems) lines.push_back(p.second);

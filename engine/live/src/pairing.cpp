@@ -29,6 +29,11 @@ Result<Pairing> parse_pairing(std::string_view text) {
             return wrong("/urls/" + std::to_string(i), "expected a \"ws://host:port/live\" address");
         p.urls.push_back(u.get<std::string>());
     }
+    if (const auto device = j.find("device"); device != j.end()) {
+        if (!device->is_string() || device->get_ref<const std::string&>().size() > 128)
+            return wrong("/device", "expected a short text");
+        p.device = device->get<std::string>();
+    }
     return p;
 }
 
@@ -46,10 +51,12 @@ Result<Pairing> read_pairing_file(const std::filesystem::path& file) {
 Json pairing_json(const Pairing& pairing) {
     Json urls = Json::array();
     for (const std::string& u : pairing.urls) urls.push_back(u);
-    return Json::object({{"format", std::string(kPairingFormat)},
-                         {"project", pairing.project},
-                         {"urls", std::move(urls)},
-                         {"token", crypto::hex_encode(pairing.token)}});
+    Json j = Json::object({{"format", std::string(kPairingFormat)},
+                           {"project", pairing.project},
+                           {"urls", std::move(urls)},
+                           {"token", crypto::hex_encode(pairing.token)}});
+    if (!pairing.device.empty()) j["device"] = pairing.device;
+    return j;
 }
 
 }  // namespace fa::live

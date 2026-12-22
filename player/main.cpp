@@ -1329,6 +1329,7 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
 #endif
     fa::fs::set_android_asset_manager(activity->assetManager);
     bool guarded = false;
+    [[maybe_unused]] bool packMounted = false;  // the game is in a game.pak (a release export)
     {
         // A release export carries ONE game.pak (stored uncompressed in the APK). A player whose slot holds keys (a
         // protected export) runs only that pack and never loose assets; without keys, a game.pak opens as far as it
@@ -1338,6 +1339,7 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
         ApkPack apk = open_apk_pack(activity->assetManager, packOptions);
         wipe_pack_options(packOptions);
         if (apk.present) {
+            packMounted = true;
             fa::Result<void> mounted =
                 apk.reader.ok() ? fa::fs::mount_pack(apk.reader.value()) : fa::Result<void>(apk.reader.error());
             if (!mounted.ok()) {
@@ -1421,8 +1423,24 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
     if (const char* orientation = std::getenv("FA_ORIENTATION"); orientation && *orientation)
         fa_player_ios_request_orientation(orientation);
 #endif
+#if defined(FA_PLAYER_LIVE)
+    // The development app (`factoria export --live`, docs/LIVE_EDITS.md). The computer puts the pairing file in the
+    // app's private folder; a game.pak is a release export, which is never linked.
+    player_live::Options liveOptions;
+#if defined(__ANDROID__)
+    if (activity->internalDataPath)
+        liveOptions.pairingFile = stdfs::path(activity->internalDataPath) / fa::live::kDevicePairingFile;
+#else
+    liveOptions.pairingFile = stdfs::path(fa_player_ios_documents_dir()) / fa::live::kDevicePairingFile;
+#endif
+    if (packMounted) liveOptions.refused = "this app carries a game.pak (a release export)";
+    const player_live::AppLink live(liveOptions, cfg.projectDir);  // before make_app_desc: it holds the game's files
+#endif
     static fa::AppDesc desc;  // to_sapp_desc copies it, keep alive anyway
     desc = fa::make_app_desc(cfg);
+#if defined(FA_PLAYER_LIVE)
+    live.attach(desc);
+#endif
 #if defined(__ANDROID__)
     // A block is checked when it is read: a changed one that something loads later ends the game here (with a dialog,
     // which needs the UI thread free: the game runs on its own thread from here on; sokol_main itself runs on the UI

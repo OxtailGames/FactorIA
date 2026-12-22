@@ -64,6 +64,7 @@ struct DeviceLink::Impl {
     Clock::time_point dialled{}, retryAt{};
     double retry = kFirstRetry;
     std::size_t url = 0;
+    std::string ref;          // Pairing::device of the last try
     std::string lastProblem;  // said once, not on every retry
 
     // What has arrived and waits for "apply". An absent value = a deletion.
@@ -146,6 +147,7 @@ struct DeviceLink::Impl {
 #endif
         }
         handshake.emplace(Role::Device, pairing->token, nonce);
+        ref = pairing->device;
         auto connection = options.client->connect(request);
         if (!connection) return drop(connection.error().to_string());
         socket = std::move(connection.value());
@@ -182,11 +184,13 @@ struct DeviceLink::Impl {
             auto read = fs::read_bytes(path);
             if (read) files[path] = sha256_hex(read->data(), read->size());
         }
-        send(Json::object({{"type", "have"},
-                           {"files", std::move(files)},
-                           {"scene", engine.runtime_impl().currentScene},
-                           {"platform", options.platform},
-                           {"name", options.name}}));
+        Json have = Json::object({{"type", "have"},
+                                  {"files", std::move(files)},
+                                  {"scene", engine.runtime_impl().currentScene},
+                                  {"platform", options.platform},
+                                  {"name", options.name}});
+        if (!ref.empty()) have["ref"] = ref;
+        send(have);
     }
 
     void on_message(Engine& engine, const Message& m) {
