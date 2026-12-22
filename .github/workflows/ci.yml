@@ -1562,7 +1562,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 110  # a cold-ccache build passes the hour: cancelled at 60 on main after M114
     permissions:
       contents: read
       actions: write  # "Delete this ref's older ccaches"
@@ -2624,6 +2624,23 @@ jobs:
       - name: Fail if a job failed or was cancelled
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
+
+      # `needs` does not see every cancelled job: one that GitHub never found a runner for (macOS, when it is short of
+      # them) ended as cancelled, the step above passed and the pull request merged itself. The list of jobs has it.
+      # Coverage is not part of this check.
+      - name: Fail if the run's job list has one that did not pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for wait in 5 20 60; do
+            jobs=$(gh api --paginate "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" \
+                --jq '.jobs[] | [.name, (.conclusion // "")] | @tsv') && break
+            jobs=; sleep "$wait"
+          done
+          if [ -z "$jobs" ]; then echo "::error::The jobs of this run could not be listed: run this job again."; exit 1; fi
+          bad=$(awk -F'\t' '$1 !~ /^Coverage/ && $2 != "" && $2 != "success" && $2 != "skipped" && $2 != "neutral"' <<<"$jobs")
+          if [ -n "$bad" ]; then echo "::error::Not passed: $(tr '\t\n' ' ;' <<<"$bad") run the failed jobs again."; exit 1; fi
 
       # Every run saves one ccache per job (the key ends in the run id). Keep only the newest of each on this branch or
       # pull request, so the repository's 10 GB do not push out main's, which every pull request starts from. A pull
