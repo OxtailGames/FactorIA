@@ -814,10 +814,19 @@ static Result<void> check_playable_features_of(const Project& p, const stdfs::pa
     return result;
 }
 
-// Gradle's working folders in an Android export (relative, forward slashes): the Gradle daemon, alive for 15 minutes after
-// a build (platforms/android/gradle.properties), keeps files in them open, which on Windows stops a delete; they also
-// make the next build incremental. An export over an Android export keeps them, and the report does not list them.
-bool gradle_working_dir(const std::string& rel) {
+// The folders of an export that the build of the app works in (relative, forward slashes). An export over such an export
+// keeps them, and the report does not list them.
+//   Gradle (Android): the Gradle daemon, alive for 15 minutes after a build (platforms/android/gradle.properties), keeps
+//     files in them open, which on Windows stops a delete; they also make the next build incremental.
+//   Xcode (the iOS development app only, `live`): ./build_ios.sh builds in build/, and keeping it spares "Run again" a
+//     build of the whole engine. Any other iOS export starts clean.
+enum class BuildFolders { None, Gradle, Xcode };
+BuildFolders build_folders(const std::string& platform, bool live) {
+    if (platform == "android") return BuildFolders::Gradle;
+    return platform == "ios" && live ? BuildFolders::Xcode : BuildFolders::None;
+}
+bool build_working_dir(BuildFolders kept, const std::string& rel) {
+    if (kept != BuildFolders::Gradle) return kept == BuildFolders::Xcode && rel == "build";
     if (rel == ".gradle" || rel == ".kotlin" || rel == "build" || rel == "app/build") return true;
     if (rel.rfind("plugins/", 0) != 0) return false;
     const std::size_t slash = rel.find('/', 8);  // plugins/<name>/build
@@ -838,10 +847,29 @@ bool held_while_running(const std::string& rel) {
     return rel.find('/') == std::string::npos && ext.empty();                // a Linux player at the top
 }
 
-// Deletes the previous export in `outRoot`; an Android one keeps Gradle's working folders (and the folders around them).
-void remove_output(const stdfs::path& outRoot, bool keepGradle, std::error_code& ec) {
+// What a kept Xcode build folder must not carry over: the CMake cache (an option this export no longer passes, such as
+// a removed plugin, would stay set), the project made from it, and the apps already assembled (Xcode leaves in a bundle
+// the files it no longer copies). The object files stay, and Xcode puts the app together again.
+void remove_stale_xcode_output(const stdfs::path& build, std::error_code& ec) {
+    std::vector<stdfs::path> stale = {build / "CMakeCache.txt", build / "FactorIA.xcodeproj"};
+    std::error_code lec;
+    for (stdfs::directory_iterator config(os_path(build), lec), end; !lec && config != end; config.increment(lec)) {
+        std::error_code aec;
+        for (stdfs::directory_iterator it(config->path(), aec); !aec && it != end; it.increment(aec))
+            if (it->path().extension() == ".app")
+                stale.push_back(build / config->path().filename() / it->path().filename());
+    }
+    for (const stdfs::path& path : stale) {
+        std::error_code rec;
+        fs::remove_tree(path, rec);
+        if (rec && !ec) ec = rec;
+    }
+}
+
+// Deletes the previous export in `outRoot`, keeping the build's working folders (and the folders around them).
+void remove_output(const stdfs::path& outRoot, BuildFolders kept, std::error_code& ec) {
     ec.clear();
-    if (!keepGradle) {
+    if (kept == BuildFolders::None) {
         fs::remove_tree(outRoot, ec);
         return;
     }
@@ -862,8 +890,11 @@ void remove_output(const stdfs::path& outRoot, bool keepGradle, std::error_code&
             const stdfs::path path = dir / name;
             std::error_code tec;
             const bool folder = stdfs::is_directory(stdfs::symlink_status(os_path(path), tec));
-            if (folder && gradle_working_dir(rel)) continue;
-            if (folder && holds_gradle_working_dir(rel)) {
+            if (folder && build_working_dir(kept, rel)) continue;
+            // The marker stays beside a kept build/, so that an export that fails now does not leave a folder the next
+            // one refuses to replace.
+            if (kept == BuildFolders::Xcode && rel == kExportMarkerFile) continue;
+            if (folder && kept == BuildFolders::Gradle && holds_gradle_working_dir(rel)) {
                 clear(path, rel);  // the folder itself stays
                 continue;
             }
@@ -873,17 +904,18 @@ void remove_output(const stdfs::path& outRoot, bool keepGradle, std::error_code&
         }
     };
     clear(outRoot, "");
+    if (kept == BuildFolders::Xcode) remove_stale_xcode_output(outRoot / "build", ec);
 }
 
-// The files of an export, relative to its root. An Android export that ran Gradle holds thousands of build products too
-// (.gradle/, build/, app/build/, plugins/<name>/build/): they are not part of the export and are left out.
-std::vector<std::string> list_files(const stdfs::path& root, bool skipGradleOutput) {
+// The files of an export, relative to its root. A build that ran in it (Gradle: .gradle/, build/, app/build/,
+// plugins/<name>/build/; Xcode: build/) left thousands of products: they are not part of the export and are left out.
+std::vector<std::string> list_files(const stdfs::path& root, BuildFolders kept) {
     std::vector<std::string> out;
     std::error_code ec;
     const stdfs::path osRoot = os_path(root);
     for (stdfs::recursive_directory_iterator it(osRoot, ec), end; !ec && it != end; it.increment(ec)) {
         const std::string rel = generic(it->path().lexically_relative(osRoot));
-        if (skipGradleOutput && it->is_directory(ec) && gradle_working_dir(rel)) {
+        if (kept != BuildFolders::None && it->is_directory(ec) && build_working_dir(kept, rel)) {
             it.disable_recursion_pending();
             continue;
         }
@@ -1705,11 +1737,11 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
     if (ec) return err("export: cannot create output directory '" + generic(plan.outParent) + "': " + ec.message());
     // Always a fresh <slug>-<platform> folder; the plan checked that an export wrote it. On Windows a game running from it
     // holds its exe, its libraries and its pack open, and a delete would stop half-way: look first, and delete nothing
-    // then. An Android export keeps Gradle's working folders (the daemon holds files in them; gradle_working_dir).
-    const bool keepGradle = platform == "android";
-    const auto probed = [keepGradle](const stdfs::path& rel, bool folder) {
+    // then. An Android export and an iOS development app keep their build's working folders (build_folders).
+    const BuildFolders kept = build_folders(platform, options.live);
+    const auto probed = [kept](const stdfs::path& rel, bool folder) {
         const std::string r = fs::path_to_utf8(rel);
-        return folder ? !(keepGradle && gradle_working_dir(r)) : held_while_running(r);
+        return folder ? !build_working_dir(kept, r) : held_while_running(r);
     };
     bool markLost = false;
     const stdfs::path busy = fs::find_file_in_use(outRoot, probed, 100000, &markLost);
@@ -1724,7 +1756,7 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
                    "Windows does not let a program delete or replace a file that is open, and the export replaces that "
                    "folder. "
                    "Nothing was deleted: the previous export is as it was.");
-    remove_output(outRoot, keepGradle, ec);
+    remove_output(outRoot, kept, ec);
     if (ec) {
         const bool held = fs::is_sharing_violation(ec) && ec != std::errc::permission_denied;
         return err(
@@ -1763,21 +1795,21 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
     if (auto assetsReady = prepare_game_assets(p, platform, files, report, options.setup ? *options.setup : thisMachine,
                                                options.vulkan);
         !assetsReady.ok()) {
-        remove_output(outRoot, keepGradle, ec);
+        remove_output(outRoot, kept, ec);
         return assetsReady.error();
     }
 
     // The storage secret goes into the player slot of a protected release export, so the factoria.json that ships has none.
     if (storage_secret_leaves_pack(options, p)) {
         if (auto stripped = stage_storage_secret_strip(p, platform); !stripped.ok()) {
-            remove_output(outRoot, keepGradle, ec);
+            remove_output(outRoot, kept, ec);
             return stripped.error();
         }
     }
 
     // export.steam as the export resolved it goes into the pack's factoria.json (after the strip above: it adds to that copy).
     if (auto steam = stage_steam_settings(p, platform); !steam.ok()) {
-        remove_output(outRoot, keepGradle, ec);
+        remove_output(outRoot, kept, ec);
         return steam.error();
     }
 
@@ -1792,7 +1824,7 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
         if (platform == "android") {
             auto prepared = prepare_protection(options, p, report);
             if (!prepared.ok()) {
-                remove_output(outRoot, keepGradle, ec);
+                remove_output(outRoot, kept, ec);
                 return prepared.error();
             }
             androidProtection = std::move(prepared.value());
@@ -1827,7 +1859,7 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
     if (r.ok() && platform == "android")
         r = build_android(options, p, plan.mobile, plan.android, outRoot, report, keepOutput);
     if (!r.ok()) {
-        if (!keepOutput) remove_output(outRoot, keepGradle, ec);
+        if (!keepOutput) remove_output(outRoot, kept, ec);
         return r.error();
     }
     if (options.live)
@@ -1855,7 +1887,7 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
     for (std::string& w : embedScope.warnings) report.warnings.push_back(std::move(w));
     embedScope.warnings.clear();
     report.outputDir = generic(outRoot);
-    report.files = list_files(outRoot, platform == "android");
+    report.files = list_files(outRoot, kept);
     if (plan.playable)
         if (auto strict = playable_strict_error(options, report))
             return *strict;  // the files stay: the message says so

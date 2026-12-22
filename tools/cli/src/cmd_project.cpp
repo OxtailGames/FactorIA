@@ -315,7 +315,8 @@ Command make_export_command() {
          "pack: a game/ folder, a project argument and --scene are ignored."},
         {"live", "",
          "android and ios, never with --release: the development app, with the live link to this computer "
-         "(docs/LIVE_EDITS.md). `factoria call devices.deploy` exports, installs and pairs it in one go."},
+         "(docs/LIVE_EDITS.md). devices.deploy (the editor's View > Devices, `factoria mcp`, `factoria session`) "
+         "exports, installs and pairs it in one go."},
         {"allow-debug-key", "",
          "Android --release without export.android.signing: sign with the debug key instead of failing. Fine for "
          "trying the build on your own device; Google Play rejects it, so never upload that build."},

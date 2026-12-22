@@ -5,9 +5,16 @@
 //   - The pairing token travels as file content (standard input, a file in the app's private folder), never as an
 //     argument of a program.
 //   - Every program runs with an argv list, a time limit and the caller's cancel flag.
+//   - One deploy per project at a time, in this process or across processes (an OS lock on .factoria/deploy.lock, which
+//     the system drops when its holder ends).
 #pragma once
 
+#include <chrono>
+#include <functional>
+#include <mutex>
+#include <optional>
 #include <string>
+#include <thread>
 
 #include "fa/core/json.h"
 #include "fa/core/types.h"
@@ -33,11 +40,40 @@ struct DeployOptions {
 Result<Json> deploy_to_device(const DeployOptions& options);
 
 // {devices[{id, name, platform, kind ("device" | "emulator" | "simulator"), state ("ready" | "unauthorized" | "offline" |
-// "unpaired")}], problems[]}: Android devices and emulators, booted iOS simulators and paired iPhones. A tool that is
-// not installed lists nothing; one that fails says so in problems[]. Each query has a time limit.
-Json attached_devices(const std::string& adb = {}, const std::string& xcrun = {}, const CancelFlag* cancel = nullptr);
+// "noPermissions" | "unpaired")}], problems[]}: Android devices and emulators, booted iOS simulators and paired iPhones.
+// Without adb, problems[] says how to get it; without Xcode no iOS device is listed; a tool that fails says so in
+// problems[]. Each query has a time limit, and the call waits for all of them.
+Json attached_devices(const std::string& adb = {}, const std::string& xcrun = {}, const CancelFlag* cancel = nullptr,
+                      const AndroidToolchainSearch* androidSearch = nullptr);
 
-// Stops putting `adb reverse` back for the deployed devices (the server's own stop does it too).
+// What is attached, for a caller that must not wait for adb and xcrun (devices.list may run on the thread that draws
+// the editor's frames): get() answers at once with the last answer of the query, and starts the query again on a thread
+// of its own when that answer is older than `fresh`.
+class AttachedCache {
+public:
+    using Query = std::function<Json(const CancelFlag*)>;  // attached_devices
+    explicit AttachedCache(Query query, std::chrono::milliseconds fresh = std::chrono::seconds(5));
+    ~AttachedCache();  // cancels the query that runs and waits for it
+    AttachedCache(const AttachedCache&) = delete;
+    AttachedCache& operator=(const AttachedCache&) = delete;
+
+    // {devices[], problems[]} of the last answer, plus ageSeconds when it is older than `fresh`; before the first answer
+    // both lists are empty and pending is true.
+    Json get();
+
+private:
+    const Query query_;
+    const std::chrono::milliseconds fresh_;
+    std::mutex mutex_;
+    std::optional<Json> answer_;
+    std::chrono::steady_clock::time_point at_;
+    bool running_ = false;
+    CancelFlag cancel_{false};
+    std::thread thread_;
+};
+
+// Stops putting `adb reverse` back for the deployed devices. Whoever stops the server for good calls it (project.live
+// stop, the Devices panel, a project switch); a restart for another `lan` keeps them.
 void forget_deployed_devices();
 
 }  // namespace fa

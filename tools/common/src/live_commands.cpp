@@ -1,5 +1,6 @@
 // project.live and devices.list (fa/tooling/live_host.h).
 #include <atomic>
+#include <memory>
 
 #include "fa/core/capability.h"
 #include "fa/tooling/device_deploy.h"
@@ -16,8 +17,8 @@ void require_living_process(const char* command) {
     throw CommandError("failed",
                        std::string(command) + " needs a process that stays alive: `factoria call` ends as soon as the "
                                               "command returns, and the server with it.",
-                       "Run `factoria session --project <game>` and send {\"command\":\"project.live\"}, or call it "
-                       "from `factoria mcp` or the editor.");
+                       "Run `factoria session --project <game>` and send {\"command\":\"" + std::string(command) +
+                           "\"}, or call it from `factoria mcp` or the editor (View > Devices).");
 }
 
 }  // namespace
@@ -76,6 +77,7 @@ void register_live_commands(CommandRegistry& registry, const std::string& projec
                                        (lanGiven && o.lan ? "lan" : "port") + ": stopping takes no other argument.",
                                    "Call project.live {\"stop\":true} alone, or remove \"stop\" to start the server.");
             const bool was = host.running();
+            forget_deployed_devices();
             host.stop();
             return Json::object({{"running", false}, {"stopped", was}});
         }
@@ -104,16 +106,23 @@ void register_live_commands(CommandRegistry& registry, const std::string& projec
         "server it returns {running:false, devices:[]}. A device started by devices.deploy also has ref (its id "
         "there). "
         "attached[{id, name, platform, kind (\"device\", \"emulator\" or \"simulator\"), state (\"ready\", "
-        "\"unauthorized\", \"offline\" or \"unpaired\")}] lists the Android devices and emulators (adb), booted iOS "
-        "simulators and iPhones (xcrun) that are attached and not linked, and attachedProblems[] the tools that "
-        "failed; "
-        "a caller without the process capability gets neither.";
+        "\"unauthorized\", \"offline\", \"noPermissions\" or \"unpaired\")}] lists the Android devices and emulators "
+        "(adb), booted iOS simulators and iPhones (xcrun) that are attached and not linked, and attachedProblems[] a "
+        "missing adb and the queries that failed; a caller without the process capability gets neither. The command "
+        "does not wait for adb and xcrun: they are asked on a thread of their own and the answer is kept 5 s. The "
+        "first call says attachedPending: true with an empty list, and a list older than 5 s comes with "
+        "attachedAgeSeconds while a new one is asked: call again a moment later.";
     list.inputSchema = Json::parse(R"({"type":"object","additionalProperties":false,"properties":{}})");
-    registry.add(list, [](const Json&) {
+    // Held by the command, so it ends (and its query with it) when the registry does, before the program's statics do.
+    const auto cache =
+        std::make_shared<AttachedCache>([](const CancelFlag* cancel) { return attached_devices({}, {}, cancel); });
+    registry.add(list, [cache](const Json&) {
         require_living_process("devices.list");
         Json out = live_host().status();
         if (!caller_capabilities().has(Capability::Process)) return out;
-        const Json attached = attached_devices();
+        const Json attached = cache->get();  // never waits for adb or xcrun
+        if (attached.contains("pending")) out["attachedPending"] = true;
+        if (attached.contains("ageSeconds")) out["attachedAgeSeconds"] = attached["ageSeconds"];
         Json unlinked = Json::array();
         for (const Json& a : attached["devices"]) {
             bool linked = false;

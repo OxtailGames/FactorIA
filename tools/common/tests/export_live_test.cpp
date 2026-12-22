@@ -180,6 +180,40 @@ TEST_CASE("export live: the iOS development app links the development libraries 
     CHECK(asks);
 }
 
+TEST_CASE("export live: the iOS development app keeps Xcode's build/, without what could stay in the app") {
+    testing::TempDir tmp;
+    const std::string game = live_game(tmp);
+    ExportOptions o = options(game, tmp, "ios", download(tmp, "mobile", true));
+    o.live = true;
+    auto first = export_project(o);
+    REQUIRE_MESSAGE(first.ok(), (first.ok() ? "" : first.error().to_string()));
+    const stdfs::path out = first->outputDir;
+    const stdfs::path build = out / "build";
+    // What a build leaves, and a file of an earlier export outside it.
+    testing::write_all(build / "CMakeCache.txt", "FA_GAME_PLUGINS:STRING=a-plugin-since-removed\n");
+    testing::write_all(build / "FactorIA.xcodeproj" / "project.pbxproj", "old");
+    for (const char* config : {"Debug-iphonesimulator", "Debug-iphoneos"})
+        testing::write_all(build / config / "factoria_player.app" / "game" / "removed-asset.png", "old");
+    testing::write_all(build / "build" / "player.o", "object");
+    testing::write_all(out / "game" / "removed-asset.png", "old");
+
+    auto second = export_project(o);
+    REQUIRE_MESSAGE(second.ok(), (second.ok() ? "" : second.error().to_string()));
+    CHECK(testing::read_all(build / "build" / "player.o") == "object");
+    CHECK_FALSE(stdfs::exists(build / "CMakeCache.txt"));
+    CHECK_FALSE(stdfs::exists(build / "FactorIA.xcodeproj"));
+    CHECK_FALSE(stdfs::exists(build / "Debug-iphonesimulator" / "factoria_player.app"));
+    CHECK_FALSE(stdfs::exists(build / "Debug-iphoneos" / "factoria_player.app"));
+    CHECK_FALSE(stdfs::exists(out / "game" / "removed-asset.png"));
+    CHECK(second->files == first->files);  // the report does not list what the build made
+
+    o.live = false;  // any other iOS export starts clean
+    auto normal = export_project(o);
+    REQUIRE_MESSAGE(normal.ok(), (normal.ok() ? "" : normal.error().to_string()));
+    CHECK(normal->outputDir == first->outputDir);
+    CHECK_FALSE(stdfs::exists(build));
+}
+
 TEST_CASE("export live: built from source, the targets are the development player's") {
     testing::TempDir tmp;
     const std::string game = live_game(tmp);

@@ -2,6 +2,7 @@
 #include "fa/tooling/device_deploy.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <chrono>
 #include <condition_variable>
@@ -12,6 +13,24 @@
 #include <thread>
 #include <vector>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstring>
+#endif
+
+#include "fa/core/crypto.h"
 #include "fa/core/fs.h"
 #include "fa/core/private_file.h"
 #include "fa/core/process.h"
@@ -146,9 +165,48 @@ std::string find_xcrun(const std::string& given, [[maybe_unused]] const CancelFl
     return found;
 }
 
+const char* const kNoAdb =
+    "adb not found, so Android devices are not listed: run `factoria setup android` (or install Android Studio)";
+const char* const kUdevHint =
+    "add the udev rules for Android devices (Ubuntu: `sudo apt install android-sdk-platform-tools-common`, and be in "
+    "the plugdev group), then unplug the phone and plug it in again";
+
+// A word `adb devices -l` names a state with. What stands before it is the serial, which may hold spaces
+// ("adb-XXXX (2)._adb-tls-connect._tcp").
+bool adb_state_word(std::string_view word) {
+    static constexpr std::string_view kStates[] = {"device",   "offline",    "unauthorized", "authorizing",
+                                                   "host",     "connecting", "bootloader",   "recovery",
+                                                   "sideload", "rescue",     "detached",     "unknown"};
+    return std::find(std::begin(kStates), std::end(kStates), word) != std::end(kStates);
+}
+
+// One line of the list: the serial and the state ("no permissions" is two words). False for a line without a state.
+bool split_adb_line(std::string_view line, std::string& serial, std::string& state) {
+    constexpr std::string_view kSpaces = " \t\r";
+    std::size_t end = line.find_first_of(kSpaces, line.find_first_not_of(kSpaces));
+    while (end != std::string_view::npos) {
+        const std::size_t begin = line.find_first_not_of(kSpaces, end);
+        if (begin == std::string_view::npos) break;
+        end = line.find_first_of(kSpaces, begin);
+        const std::string_view word = line.substr(begin, end == std::string_view::npos ? end : end - begin);
+        if (line.substr(begin).rfind("no permissions", 0) == 0)
+            state = "no permissions";
+        else if (adb_state_word(word))
+            state = word;
+        else
+            continue;
+        serial = trim(line.substr(0, begin));
+        return true;
+    }
+    return false;
+}
+
 void list_android(const std::string& adb, const CancelFlag* cancel, std::vector<Attached>& out,
                   std::vector<std::string>& problems) {
-    if (adb.empty()) return;
+    if (adb.empty()) {
+        problems.push_back(kNoAdb);
+        return;
+    }
     auto r = adb_run(adb, {"devices", "-l"}, 30, cancel);
     if (!r.ok() || r->exitCode != 0) {
         problems.push_back("adb devices: " + (r.ok() ? said(*r) : r.error().message));
@@ -160,20 +218,20 @@ void list_android(const std::string& adb, const CancelFlag* cancel, std::vector<
             listing = true;
             continue;
         }
-        std::string spaced = line;
-        std::replace(spaced.begin(), spaced.end(), '\t', ' ');
-        std::vector<std::string> words;
-        for (const std::string& w : split(spaced, ' '))
-            if (!trim(w).empty()) words.emplace_back(trim(w));
-        if (!listing || words.size() < 2) continue;
+        std::string serial, state;
+        if (!listing || !split_adb_line(line, serial, state)) continue;
         Attached a;
-        a.id = words[0];
+        a.id = serial;
         a.name = a.id;
         a.platform = "android";
         a.kind = a.id.rfind("emulator-", 0) == 0 ? "emulator" : "device";
-        a.state = words[1] == "device" ? "ready" : words[1] == "unauthorized" ? "unauthorized" : "offline";
-        for (const std::string& w : words)
-            if (w.rfind("model:", 0) == 0) a.name = w.substr(6);
+        a.state = state == "device"           ? "ready"
+                  : state == "unauthorized"   ? "unauthorized"
+                  : state == "no permissions" ? "noPermissions"
+                                              : "offline";
+        if (a.state == "noPermissions") problems.push_back(a.id + ": adb has no permissions for it: " + kUdevHint);
+        if (const std::size_t model = line.find(" model:"); model != std::string::npos)
+            a.name = line.substr(model + 7, line.find_first_of(" \t\r", model + 7) - (model + 7));
         out.push_back(std::move(a));
     }
 }
@@ -247,7 +305,8 @@ std::string names_of(const std::vector<Attached>& list) {
     return join(names, ", ");
 }
 
-Result<Attached> choose(const std::vector<Attached>& all, const DeployOptions& o, const std::string& adb) {
+Result<Attached> choose(const std::vector<Attached>& all, const DeployOptions& o, const std::string& adb,
+                        std::vector<std::string> problems) {
     std::vector<Attached> here;
     for (const Attached& a : all)
         if (o.platform.empty() || a.platform == o.platform) here.push_back(a);
@@ -262,18 +321,24 @@ Result<Attached> choose(const std::vector<Attached>& all, const DeployOptions& o
                 if (a.platform == "ios" && to_lower(a.name) == to_lower(o.device)) picked.push_back(a);
     }
     if (picked.empty()) {
-        if (o.platform == "android" && adb.empty())
-            return make_error("deploy: adb was not found, so no Android device can be reached",
+        const bool noAdb = o.platform != "ios" && adb.empty();  // said here in the sentence, not twice
+        problems.erase(std::remove(problems.begin(), problems.end(), std::string(kNoAdb)), problems.end());
+        const std::string also = problems.empty() ? std::string() : " (" + join(problems, "; ") + ")";
+        if (o.platform == "android" && noAdb)
+            return make_error("deploy: adb was not found, so no Android device can be reached" + also,
                               "run `factoria setup android` (or install Android Studio), then try again");
         const std::string wanted = o.device.empty()
                                        ? std::string(o.platform.empty()    ? "device"
                                                      : o.platform == "ios" ? "booted iOS simulator or iPhone"
                                                                            : "Android device or emulator")
                                        : "device '" + o.device + "'";
-        return make_error("deploy: no " + wanted + " is attached" +
-                              (all.empty() ? std::string() : "; attached: " + names_of(all)),
-                          "connect a phone with USB debugging on (Android) or trust this computer (iPhone), or start "
-                          "an emulator or a simulator yourself (`open -a Simulator`); devices.list shows what is seen");
+        return make_error(
+            "deploy: no " + wanted + " is attached" + (all.empty() ? std::string() : "; attached: " + names_of(all)) +
+                (noAdb ? "; adb was not found, so Android devices are not seen" : "") + also,
+            std::string(noAdb ? "for an Android device run `factoria setup android` (or install Android Studio); else "
+                              : "") +
+                "connect a phone with USB debugging on (Android) or trust this computer (iPhone), or start an emulator "
+                "or a simulator yourself (`open -a Simulator`); devices.list shows what is seen");
     }
     if (picked.size() > 1)
         return make_error("deploy: several devices are attached: " + names_of(picked),
@@ -282,6 +347,7 @@ Result<Attached> choose(const std::vector<Attached>& all, const DeployOptions& o
     if (a.state == "unauthorized")
         return make_error("deploy: " + a.id + " has not allowed this computer",
                           "unlock the phone and accept the \"Allow USB debugging\" dialog, then try again");
+    if (a.state == "noPermissions") return make_error("deploy: adb has no permissions for " + a.id, kUdevHint);
     if (a.state == "offline")
         return make_error("deploy: " + a.id + " is offline", "reconnect the cable, or restart the device");
     if (a.state == "unpaired")
@@ -350,6 +416,75 @@ ReverseKeeper& keeper() {
     return k;
 }
 
+// One deploy per project at a time: two would share build/live and the pairing. An OS lock (flock, LockFileEx) on a file
+// of <project>/.factoria: it holds between threads and between processes, and the system drops it when its holder ends,
+// crash or not.
+class DeployLock {
+public:
+    DeployLock() = default;
+    DeployLock(const DeployLock&) = delete;
+    DeployLock& operator=(const DeployLock&) = delete;
+    ~DeployLock() {
+#if defined(_WIN32)
+        if (handle_ != INVALID_HANDLE_VALUE) CloseHandle(handle_);  // unlocks
+#else
+        if (fd_ >= 0) ::close(fd_);  // unlocks
+#endif
+    }
+    Result<void> take(const stdfs::path& folder) {
+        const stdfs::path file = folder / "deploy.lock";
+        std::error_code ec;
+        stdfs::create_directories(fs::os_path(folder), ec);
+        const std::string name = fs::path_to_utf8(file);
+        const Error busy = make_error("deploy: another deploy of this project is running",
+                                      "wait for it to end, or cancel it where it was started (the editor's Devices "
+                                      "panel, an AI's devices.deploy, another factoria)");
+#if defined(_WIN32)
+        handle_ = CreateFileW(fs::os_path(file).c_str(), GENERIC_READ | GENERIC_WRITE,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle_ == INVALID_HANDLE_VALUE)
+            return make_error("deploy: cannot open " + name + " (Windows error " + std::to_string(GetLastError()) + ")",
+                              "check that the project folder can be written");
+        OVERLAPPED at{};
+        if (!LockFileEx(handle_, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &at)) {
+            const DWORD error = GetLastError();
+            if (error == ERROR_LOCK_VIOLATION || error == ERROR_IO_PENDING) return busy;
+            return make_error("deploy: cannot lock " + name + " (Windows error " + std::to_string(error) + ")",
+                              "the project must be on a disk that takes file locks");
+        }
+#else
+        fd_ = ::open(file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);  // no program we start inherits the lock
+        if (fd_ < 0)
+            return make_error("deploy: cannot open " + name + ": " + std::strerror(errno),
+                              "check that the project folder can be written");
+        while (::flock(fd_, LOCK_EX | LOCK_NB) != 0) {
+            if (errno == EINTR) continue;
+            if (errno == EWOULDBLOCK) return busy;
+            return make_error("deploy: cannot lock " + name + ": " + std::strerror(errno),
+                              "the project must be on a disk that takes file locks");
+        }
+#endif
+        return {};
+    }
+
+private:
+#if defined(_WIN32)
+    HANDLE handle_ = INVALID_HANDLE_VALUE;
+#else
+    int fd_ = -1;
+#endif
+};
+
+// The pairing files a deploy that was killed left in <project>/.factoria (they hold the token). Only under the lock.
+void remove_left_pairings(const stdfs::path& folder) {
+    std::error_code ec;
+    std::vector<stdfs::path> left;
+    for (stdfs::directory_iterator it(fs::os_path(folder), ec), end; !ec && it != end; it.increment(ec))
+        if (fs::path_to_utf8(it->path().filename()).rfind("live-pairing-device", 0) == 0) left.push_back(it->path());
+    for (const stdfs::path& file : left) stdfs::remove(file, ec);
+}
+
 struct Deploy {
     const DeployOptions& o;
     Json steps = Json::array();
@@ -380,6 +515,15 @@ std::string install_hint(const std::string& output, const std::string& appId) {
     if (output.find("INSTALL_FAILED_USER_RESTRICTED") != std::string::npos)
         return "allow \"Install via USB\" in the developer options of the phone, and accept its dialog";
     return "unlock the device, accept what it asks, and try again";
+}
+
+// `am start` puts its refusal on a line of its own ("Error: ..." or "Error type 3"); the app id it echoes may well hold
+// the word.
+bool am_refused(const ProcessResult& r) {
+    for (const std::string* printed : {&r.stdoutText, &r.stderrText})
+        for (const std::string& line : split(*printed, '\n'))
+            if (line.rfind("Error:", 0) == 0 || line.rfind("Error type", 0) == 0) return true;
+    return false;
 }
 
 Result<void> run_android(Deploy& d, const std::string& adb, const Attached& dev, const std::string& appId,
@@ -425,7 +569,7 @@ Result<void> run_android(Deploy& d, const std::string& adb, const Attached& dev,
     d.step("launch " + appId + "/" + kActivity);
     auto launched = adb_run(adb, {"-s", dev.id, "shell", "am start -n " + appId + "/" + kActivity}, 30, d.cancel());
     if (!launched.ok()) return launched.error();
-    if (launched->exitCode != 0 || said(*launched).find("Error") != std::string::npos)
+    if (launched->exitCode != 0 || am_refused(*launched))
         return make_error("deploy: the app did not start: " + said(*launched), "unlock the device and try again");
     return {};
 }
@@ -506,8 +650,10 @@ Result<void> run_iphone(Deploy& d, const std::string& xcrun, const Attached& dev
 
     d.step("give the app its pairing (devicectl device copy to, its Documents folder)");
     // devicectl copies a file: this one stays in the project's own private folder, and only during the copy.
-    const stdfs::path held =
-        fs::path_from_utf8(utf8_of(d.o.build.projectDir)) / ".factoria" / "live-pairing-device.json";
+    std::array<std::uint8_t, 8> unique{};
+    if (auto random = crypto::random_bytes(unique); !random.ok()) return random.error();
+    const stdfs::path held = fs::path_from_utf8(utf8_of(d.o.build.projectDir)) / ".factoria" /
+                             ("live-pairing-device-" + crypto::hex_encode(unique) + ".json");
     if (auto wrote = fs::write_private(fs::path_to_utf8(held), pairing); !wrote.ok())
         return make_error("deploy: cannot write " + fs::path_to_utf8(held) + ": " + wrote.error().message);
     auto copied = must(xcrun_run(xcrun,
@@ -566,16 +712,45 @@ Result<Json> wait_for_link(Deploy& d, const Attached& dev, const std::vector<Jso
 
 }  // namespace
 
-Json attached_devices(const std::string& adb, const std::string& xcrun, const CancelFlag* cancel) {
+Json attached_devices(const std::string& adb, const std::string& xcrun, const CancelFlag* cancel,
+                      const AndroidToolchainSearch* androidSearch) {
     std::vector<Attached> found;
     std::vector<std::string> problems;
-    list_android(find_adb(adb, nullptr), cancel, found, problems);
+    list_android(find_adb(adb, androidSearch), cancel, found, problems);
     list_ios(find_xcrun(xcrun, cancel), cancel, found, problems);
     Json devices = Json::array();
     for (const Attached& a : found)
         devices.push_back(
             {{"id", a.id}, {"name", a.name}, {"platform", a.platform}, {"kind", a.kind}, {"state", a.state}});
     return {{"devices", std::move(devices)}, {"problems", problems}};
+}
+
+AttachedCache::AttachedCache(Query query, std::chrono::milliseconds fresh) : query_(std::move(query)), fresh_(fresh) {}
+
+AttachedCache::~AttachedCache() {
+    cancel_ = true;
+    if (thread_.joinable()) thread_.join();
+}
+
+Json AttachedCache::get() {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto now = std::chrono::steady_clock::now();
+    const bool stale = !answer_ || now - at_ >= fresh_;
+    if (stale && !running_) {
+        if (thread_.joinable()) thread_.join();  // it has ended: it cleared running_ and takes the mutex no more
+        running_ = true;
+        thread_ = std::thread([this] {
+            Json answer = query_(&cancel_);
+            const std::lock_guard<std::mutex> done(mutex_);
+            answer_ = std::move(answer);
+            at_ = std::chrono::steady_clock::now();
+            running_ = false;
+        });
+    }
+    if (!answer_) return {{"devices", Json::array()}, {"problems", Json::array()}, {"pending", true}};
+    Json out = *answer_;
+    if (stale) out["ageSeconds"] = std::chrono::duration_cast<std::chrono::seconds>(now - at_).count();
+    return out;
 }
 
 void forget_deployed_devices() { keeper().clear(); }
@@ -606,12 +781,8 @@ Result<Json> deploy_to_device(const DeployOptions& o) {
             list_ios(xcrun, d.cancel(), found, problems);
         }
         if (is_cancelled(d.cancel())) return make_error("deploy: cancelled");
-        auto chosen = choose(found, o, adb);
-        if (!chosen.ok()) {
-            Error e = chosen.error();
-            if (!problems.empty()) e.message += " (" + join(problems, "; ") + ")";
-            return e;
-        }
+        auto chosen = choose(found, o, adb, problems);
+        if (!chosen.ok()) return chosen.error();
         dev = *chosen;
     }
     want.platform = dev.platform;
@@ -648,6 +819,11 @@ Result<Json> deploy_to_device(const DeployOptions& o) {
         d.step("wait for the game to connect");
         return Json{{"dryRun", true}, {"platform", dev.platform}, {"appId", appId}, {"steps", d.steps}};
     }
+
+    const stdfs::path ownFolder = fs::path_from_utf8(utf8_of(o.build.projectDir)) / ".factoria";
+    DeployLock one;  // held until this deploy ends
+    if (auto taken = one.take(ownFolder); !taken.ok()) return taken.error();
+    remove_left_pairings(ownFolder);
 
     LiveHost& host = live_host();
     LiveOptions live;

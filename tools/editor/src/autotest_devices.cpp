@@ -1,5 +1,9 @@
 // Editor autotest, section DV: the Devices panel. The server is the real one (this computer only); the linked device,
 // the attached ones and "Run on this device" are put in by the test, so no tool of a device is run.
+#include <atomic>
+#include <chrono>
+#include <thread>
+
 #include "autotest_common.h"
 #include "editor_internal.h"
 
@@ -9,7 +13,10 @@ void Editor::at_section_DV(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
     // What the fake run was asked for; written on the model's thread, read after its result is taken.
     static std::string askedFor;
+    // Keeps the fake run going until the test lets it end (or the panel cancels it).
+    static std::atomic<bool> hold{false};
     step(1, [this] {
+        hold = false;
         devices_.shutdown();
         devices_.query_status = [] {
             Json status = live_host().status();
@@ -37,6 +44,8 @@ void Editor::at_section_DV(AtScript& at) {
         devices_.run_deploy = [](const DeployOptions& o) -> Result<Json> {
             askedFor = o.platform + " " + o.device;
             o.build.progress("deploy: a step of the test");
+            while (hold && !(o.build.cancel && o.build.cancel->load()))
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
             return make_error("deploy: the test's failure", "the test's hint");
         };
     });
@@ -78,6 +87,21 @@ void Editor::at_section_DV(AtScript& at) {
         at_check(showConsole_ && consoleFilter_ == "device", "Device log shows the Console filtered to the devices");
         consoleFilter_.clear();
         pendingFocus_ = "Devices";
+    });
+    step(3, [] { hold = true; });
+    click("devices:run:emulator-5554");
+    step(2, [this] {
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this] { return devices_.deploying(); };
+    });
+    step(3, [] {});
+    click("devices:start");  // disabled while the run goes on
+    step(3, [this] {
+        at_check(devices_.deploying() && !devices_.changing_live() && live_host().running(),
+                 "Stop live updates waits while a run is going on");
+        hold = false;
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this] { return !devices_.deploying(); };
     });
     step(3, [] {});
     click("devices:start");  // now "Stop live updates"

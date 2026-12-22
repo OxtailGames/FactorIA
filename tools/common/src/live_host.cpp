@@ -809,7 +809,8 @@ std::shared_ptr<LiveHost::Impl> LiveHost::current() const {
 }
 
 Result<void> LiveHost::start(const LiveOptions& options) {
-    stop();
+    const std::lock_guard<std::mutex> one(control_);
+    stop_running();
     auto impl = std::make_shared<Impl>();
     impl->options = options;
     impl->dir = stdfs::path(options.projectDir);
@@ -865,6 +866,11 @@ Result<void> LiveHost::start(const LiveOptions& options) {
 }
 
 void LiveHost::stop() {
+    const std::lock_guard<std::mutex> one(control_);
+    stop_running();
+}
+
+void LiveHost::stop_running() {
     std::shared_ptr<Impl> old;
     {
         std::lock_guard<std::mutex> lock(mutex_);

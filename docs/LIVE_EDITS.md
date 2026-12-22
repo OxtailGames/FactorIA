@@ -25,6 +25,7 @@ simulator yourself. Then either:
 app's private folder, launches the app and waits until it has connected. It returns the device's `devices.list` entry and
 the `steps` it took. From then on, save a script or a scene and the game on the device changes. The next run of the same
 command builds and installs again; you only need it for what is not sent live (assets, `factoria.json`, a new engine).
+One deploy of a project runs at a time: a second one, from the same or another process, is refused while it does.
 
 | Argument | |
 |---|---|
@@ -149,7 +150,10 @@ changed and destroyed, and notes) and `scriptErrors` with file and line. Each er
 game had applied when it happened (compare it with `lastResult.seq`), and the errors of a file are dropped when a new
 version of it is applied. A player that `devices.deploy` paired also has `ref`, the id of its device. When the caller has
 the process capability, `attached` lists the phones, emulators and simulators that are attached and not connected, with
-their `state` (`ready`, `unauthorized`, `offline`, `unpaired`), and `attachedProblems` what a query could not answer.
+their `state` (`ready`, `unauthorized`, `offline`, `noPermissions`, `unpaired`), and `attachedProblems` a missing `adb`
+and what a query could not answer. The command does not wait for `adb` and `xcrun`, which can take seconds: they are
+asked aside and the answer is kept 5 s. The first call says `attachedPending: true` with an empty list, and an older list
+comes with `attachedAgeSeconds` while a new one is asked: call again a moment later.
 
 A script error on the player does not stop the game: fix the file and save. The player's log and errors also arrive in
 the log of the process that serves, with the category `device`.

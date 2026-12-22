@@ -74,7 +74,8 @@ void Editor::draw_devices_panel() {
     const bool changing = devices_.changing_live();
 
     // ---- live updates
-    ImGui::BeginDisabled(changing);
+    // The run that goes on reaches this server: it is not stopped or moved under it.
+    ImGui::BeginDisabled(changing || devices_.deploying());
     if (ImGui::Button(running ? "Stop live updates" : "Start live updates")) {
         if (running)
             devices_.stop_live();
@@ -86,7 +87,7 @@ void Editor::draw_devices_panel() {
     ImGui::SetItemTooltip("project.live: scripts and scenes you save reach the games that are connected");
     ImGui::SameLine();
     if (running) devicesLan_ = flag_of(status, "lan");
-    ImGui::BeginDisabled(changing);
+    ImGui::BeginDisabled(changing || devices_.deploying());
     if (ImGui::Checkbox("Network (LAN)", &devicesLan_) && running) devices_.start_live(projectDir_, devicesLan_);
     ImGui::EndDisabled();
     at_track("devices:lan");
@@ -205,8 +206,9 @@ void Editor::draw_devices_panel() {
             ImGui::SetItemTooltip("Builds the development app of this project, installs it on %s and launches it",
                                   name.c_str());
         ImGui::SameLine();
+        const char* said = state == "ready" ? "" : state == "noPermissions" ? "no permissions" : state.c_str();
         ImGui::Text("%s (%s %s)%s%s", name.c_str(), text_of(a, "platform").c_str(), kind.c_str(),
-                    state == "ready" ? "" : ": ", state == "ready" ? "" : state.c_str());
+                    state == "ready" ? "" : ": ", said);
         ImGui::PopID();
     }
     for (const Json& p : list_of(attached, "problems"))
@@ -238,7 +240,8 @@ void Editor::draw_devices_panel() {
     }
     if (const std::vector<std::string> lines = devices_.lines(); !lines.empty() && ImGui::TreeNode("Output")) {
         const float h = ImGui::GetTextLineHeightWithSpacing() * 8.0f;
-        if (ImGui::BeginChild("##deploylog", ImVec2(0, h), ImGuiChildFlags_Borders)) {
+        if (ImGui::BeginChild("##deploylog", ImVec2(0, h), ImGuiChildFlags_Borders,
+                              ImGuiWindowFlags_HorizontalScrollbar)) {
             const bool atBottom = ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4.0f;
             for (const std::string& l : lines) ImGui::TextUnformatted(l.c_str());
             if (atBottom) ImGui::SetScrollHereY(1.0f);

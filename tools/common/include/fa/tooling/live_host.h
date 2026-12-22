@@ -39,7 +39,8 @@ public:
     LiveHost(const LiveHost&) = delete;
     LiveHost& operator=(const LiveHost&) = delete;
 
-    // Writes the pairing file, listens and starts the thread. A running server is stopped first.
+    // Writes the pairing file, listens and starts the thread. A running server is stopped first. start and stop may be
+    // called from several threads: one at a time runs, so the pairing file names the server that stays.
     Result<void> start(const LiveOptions& options);
     void stop();
     bool running() const;
@@ -53,6 +54,8 @@ public:
 private:
     struct Impl;
     std::shared_ptr<Impl> current() const;
+    void stop_running();  // stop(), with control_ held
+    std::mutex control_;  // start and stop, whole
     mutable std::mutex mutex_;
     std::shared_ptr<Impl> impl_;
 };

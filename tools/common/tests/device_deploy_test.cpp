@@ -9,12 +9,14 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <thread>
 
+#include "fa/core/command.h"
 #include "fa/core/crypto.h"
 #include "fa/core/fs.h"
 #include "fa/core/fs_overlay.h"
@@ -108,7 +110,8 @@ case "$*" in
       echo "$(wc -c < "$D/pairing.json" | tr -d ' ') files/factoria-live-pairing.json"; fi ;;
   *"reverse --list"*) ;;
   *" reverse "*) ;;
-  *"am start"*) if [ -f "$D/start-fails" ]; then echo "Error: Activity class does not exist."; else echo "Starting"; fi ;;
+  *"am start"*) if [ -f "$D/start-fails" ]; then echo "Error type 3" >&2; echo "Error: Activity class does not exist." >&2
+      else echo "Starting: Intent { $* }"; fi ;;
   *) echo "unexpected: $*" >&2; exit 2 ;;
 esac
 )SH");
@@ -119,6 +122,7 @@ case "$*" in
   "simctl install "*) ;;
   "simctl get_app_container "*) mkdir -p "$D/container"; echo "$D/container" ;;
   "simctl launch "*) echo "com.example.deploy: 123" ;;
+  "devicectl device "*) ;;
   *) echo "unexpected: $*" >&2; exit 2 ;;
 esac
 )SH");
@@ -205,6 +209,22 @@ bool in_order(const std::string& text, const std::vector<std::string>& parts) {
         at = text.find(p, at);
         if (at == std::string::npos) return false;
         at += p.size();
+    }
+    return true;
+}
+
+std::size_t times(const std::string& text, const std::string& part) {
+    std::size_t n = 0;
+    for (std::size_t at = text.find(part); at != std::string::npos; at = text.find(part, at + 1)) ++n;
+    return n;
+}
+
+// Waits on a state, with a limit far above what a loaded machine takes.
+bool eventually(const std::function<bool()>& what) {
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    while (!what()) {
+        if (std::chrono::steady_clock::now() > end) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     return true;
 }
@@ -380,6 +400,169 @@ fi
     const std::string failed = b.error_of(o);
     CHECK(failed.find("renderer.cpp:12:3: error: no member named 'boom'") != std::string::npos);
     CHECK(failed.find("number 39") == std::string::npos);
+}
+
+TEST_CASE("devices.deploy: an app id with \"Error\" in it is not an app that did not start") {
+    Bench b;
+    std::string project = kProject;
+    project.replace(project.find("com.example.deploy"), std::string("com.example.deploy").size(),
+                    "com.example.TrialAndError");
+    testing::write_all(b.game / "factoria.json", project);
+    DeployOptions o = b.options();
+    o.linkTimeoutMs = 100;  // no app here: what comes after the launch is the wait for it
+    const std::string e = b.error_of(o);
+    CHECK(b.log("adb.log").find("am start -n com.example.TrialAndError/") != std::string::npos);
+    CHECK(e.find("did not connect") != std::string::npos);
+    CHECK(e.find("did not start") == std::string::npos);
+}
+
+TEST_CASE("devices.deploy: one deploy of a project at a time") {
+    Bench b;
+    CancelFlag cancel{false};
+    DeployOptions o = b.options();
+    o.build.cancel = &cancel;
+    std::optional<Result<Json>> first;
+    std::thread running([&] { first.emplace(deploy_to_device(o)); });
+    const bool launched = eventually([&] { return b.log("adb.log").find("am start") != std::string::npos; });
+    DeployOptions second = b.options();
+    second.build.progress = {};  // the first one writes b.progress on its thread
+    const auto refused = deploy_to_device(second);
+    cancel = true;
+    running.join();
+    REQUIRE(launched);
+    REQUIRE_FALSE(refused.ok());
+    CHECK(refused.error().message.find("another deploy of this project is running") != std::string::npos);
+    CHECK(times(b.log("adb.log"), " install -r ") == 1);  // the second one built and installed nothing
+
+    o = b.options();  // the lock went with its holder
+    o.linkTimeoutMs = 100;
+    CHECK(b.error_of(o).find("did not connect") != std::string::npos);
+}
+
+TEST_CASE("devices.deploy: an iPhone gets its pairing from a file of this deploy, which does not stay") {
+    Bench b;
+    testing::write_all(b.state / "phones",
+                       R"({"result":{"devices":[{"hardwareProperties":{"udid":"P-1","reality":"physical",
+        "platform":"iOS"},"connectionProperties":{"pairingState":"paired","tunnelState":"connected"},
+        "deviceProperties":{"name":"Phone"}}]}})");
+    // build_ios.sh for a device configures with CMake and builds with xcodebuild.
+    const std::string cmake = script(b.tmp.path / "cmake", "exit 0\n");
+    const stdfs::path bin = b.tmp.path / "bin";
+    stdfs::create_directories(bin);
+    script(bin / "xcodebuild", R"SH(while [ $# -gt 0 ]; do
+  [ "$1" = -project ] && P="$2"; [ "$1" = -scheme ] && S="$2"; shift
+done
+mkdir -p "$(dirname "$P")/Debug-iphoneos/$S.app"
+)SH");
+    ScopedEnv useCmake("FACTORIA_CMAKE", cmake);
+    ScopedEnv path("PATH", bin.string() + ":" + std::getenv("PATH"));
+    const stdfs::path left = b.game / ".factoria" / "live-pairing-device-left.json";  // of a deploy that was killed
+    testing::write_all(left, "{}");
+    DeployOptions o = b.options();
+    o.platform = "ios";
+    o.lan = true;
+    o.linkTimeoutMs = 100;
+    CHECK(b.error_of(o).find("did not connect") != std::string::npos);
+    const std::string xcrun = b.log("xcrun.log");
+    const std::size_t source = xcrun.find("--source ");
+    REQUIRE(source != std::string::npos);
+    const std::string file = xcrun.substr(source + 9, xcrun.find(" --destination", source) - source - 9);
+    const std::string name = stdfs::path(file).filename().string();
+    CHECK(name.rfind("live-pairing-device-", 0) == 0);
+    CHECK(name.size() == std::string("live-pairing-device-.json").size() + 16);
+    CHECK_FALSE(stdfs::exists(file));
+    CHECK_FALSE(stdfs::exists(left));
+    CHECK(xcrun.find(b.token()) == std::string::npos);
+}
+
+TEST_CASE("devices.deploy: without adb, it says so and how to get it") {
+    Bench b;
+    ScopedEnv noAdb("FACTORIA_ADB", "");
+    const stdfs::path empty = b.tmp.path / "empty";
+    stdfs::create_directories(empty);
+    // A tool that needs nothing from PATH.
+    const std::string xcrun = script(
+        b.tmp.path / "xcrun-bare", "case \"$1\" in simctl) echo '{\"devices\":{}}' ;; *) echo '{}' > \"$5\" ;; esac\n");
+    ScopedEnv path("PATH", empty.string());
+    DeployOptions o = b.options();
+    o.adb.clear();
+    o.xcrun = xcrun;
+    const std::string any = b.error_of(o);  // no platform named
+    CHECK(any.find("adb was not found") != std::string::npos);
+    CHECK(any.find("factoria setup android") != std::string::npos);
+    CHECK(times(any, "not found") == 1);
+    o.platform = "android";
+    CHECK(b.error_of(o).find("factoria setup android") != std::string::npos);
+    const Json listed = attached_devices({}, xcrun, nullptr, &b.search);
+    CHECK(listed["devices"].empty());
+    REQUIRE(listed["problems"].size() == 1);
+    CHECK(listed["problems"][0].get<std::string>().find("adb not found") != std::string::npos);
+    CHECK(listed["problems"][0].get<std::string>().find("factoria setup android") != std::string::npos);
+}
+
+TEST_CASE("devices.list: serials with spaces, and a device adb has no permissions for") {
+    Bench b;
+    b.devices("adb-R5CT (2)._adb-tls-connect._tcp device product:x model:Galaxy_S24 transport_id:4\n"
+              "0123456789ABCDEF\tno permissions (user in plugdev group; are your udev rules wrong?); see "
+              "[http://developer.android.com/tools/device.html] usb:1-1 transport_id:2\n");
+    const Json r = attached_devices(b.adb, b.xcrun);
+    REQUIRE(r["devices"].size() == 2);
+    CHECK(r["devices"][0]["id"] == "adb-R5CT (2)._adb-tls-connect._tcp");
+    CHECK(r["devices"][0]["name"] == "Galaxy_S24");
+    CHECK(r["devices"][0]["state"] == "ready");
+    CHECK(r["devices"][1]["id"] == "0123456789ABCDEF");
+    CHECK(r["devices"][1]["state"] == "noPermissions");
+    REQUIRE(r["problems"].size() == 1);
+    CHECK(r["problems"][0].get<std::string>().find("udev") != std::string::npos);
+    DeployOptions o = b.options();
+    o.platform = "android";
+    o.device = "0123456789ABCDEF";
+    const std::string e = b.error_of(o);
+    CHECK(e.find("no permissions") != std::string::npos);
+    CHECK(e.find("udev") != std::string::npos);
+    CHECK(e.find("reconnect the cable") == std::string::npos);
+}
+
+TEST_CASE("devices.list: what is attached is asked aside, and an old answer says its age") {
+    std::atomic<int> asked{0};
+    std::atomic<bool> answer{false};
+    AttachedCache cache(
+        [&](const CancelFlag* cancel) {
+            const int n = ++asked;
+            while (!answer && !cancel->load()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            return Json{{"devices", Json::array({n})}, {"problems", Json::array()}};
+        },
+        std::chrono::milliseconds(0));  // every answer is old at once
+    const Json first = cache.get();     // returns while the query waits
+    CHECK(first["pending"] == true);
+    CHECK(first["devices"].empty());
+    CHECK(cache.get()["pending"] == true);
+    answer = true;
+    Json got;
+    REQUIRE(eventually([&] { return !(got = cache.get()).contains("pending"); }));
+    CHECK(got["devices"].size() == 1);
+    CHECK(got.contains("ageSeconds"));
+    CHECK(eventually([&] { return cache.get()["devices"][0].get<int>() >= 2; }));  // asked again
+}
+
+TEST_CASE("devices.deploy: stopping project.live ends the deploy's adb reverse") {
+    Bench b;
+    auto r = deploy_with_app(b.options(), b.game, b.state / "pairing.json");
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const auto ticks = [&] { return times(b.log("adb.log"), "reverse --list"); };
+    REQUIRE(eventually([&] { return ticks() > 0; }));
+    CommandRegistry reg;
+    register_live_commands(reg, b.game.string());
+    REQUIRE(live_host().serving());
+    const int port = live_host().serving()->port;
+    REQUIRE(reg.call("project.live", Json{{"stop", true}}).ok);
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));  // one that was running
+    const std::size_t before = ticks();
+    REQUIRE(reg.call("project.live", Json::object()).ok);
+    REQUIRE(live_host().serving());
+    REQUIRE(live_host().serving()->port == port);                  // the one the deploy set adb reverse for
+    std::this_thread::sleep_for(std::chrono::milliseconds(3000));  // the keeper looks every 2 s
+    CHECK(ticks() == before);
 }
 
 #endif

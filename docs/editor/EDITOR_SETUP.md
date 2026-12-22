@@ -97,7 +97,7 @@ explained).
   the background; **Cancel** stops it, **Output** shows the build's lines, and a failure says what went wrong and how to
   fix it. The panel does not start emulators or simulators: start one and it appears.
 - **Start / Stop live updates** runs `project.live`. **Run on this device** starts it by itself. **Network (LAN)** lets
-  devices connect over Wi-Fi (an iPhone needs it); the panel warns what that opens.
+  devices connect over Wi-Fi (an iPhone needs it); the panel warns what that opens. Both wait while a run is going on.
 - **Connected** shows each linked game: up to date or sending, what the last change applied, and its script errors with
   file and line. Clicking one shows the script in the file manager and copies `file:line`.
 - **Device log** shows the Console filtered to the category `device`: the log and errors of the connected games.

@@ -298,7 +298,9 @@ def main():
     tmp = tempfile.mkdtemp(prefix="fa_player_live_")
     try:
         home = os.path.join(tmp, "home")  # logs, saves and settings stay here
-        env = dict(os.environ, APPDATA=home, HOME=home, XDG_DATA_HOME=home)
+        # devices.list asks adb and xcrun what is attached: a program that is not there, so no adb server is started.
+        env = dict(os.environ, APPDATA=home, HOME=home, XDG_DATA_HOME=home,
+                   FACTORIA_ADB=os.path.join(tmp, "no-adb"), FACTORIA_XCRUN=os.path.join(tmp, "no-xcrun"))
         game = os.path.join(tmp, "game")
         code, out = run([FACTORIA, "new", game, "--template", "2d-empty", "--name", "Live Game"], env)
         if not check(code == 0, "factoria new", out):

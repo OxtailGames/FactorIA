@@ -812,7 +812,7 @@ Result<void> build_android(const ExportOptions& o, const Project& p, const Mobil
     }
 
     // ---- run the project's own Gradle wrapper ----
-    // An export over an Android export keeps app/build (export.cpp, gradle_working_dir): the APK or bundle of the last
+    // An export over an Android export keeps app/build (export.cpp, build_working_dir): the APK or bundle of the last
     // build would pass the check below after a build that wrote nothing. Gradle writes them again on every build.
     for (const char* stale : {"app/build/outputs/apk", "app/build/outputs/bundle"}) {
         std::error_code sec;

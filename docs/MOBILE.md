@@ -105,9 +105,10 @@ the smoke tests also check the screenshot.
 
 ## Working on the game on a phone
 
-`factoria call devices.deploy '{"platform":"android"}' --project <game>` (or the editor's View > Devices) builds a
+The editor's View > Devices, or `devices.deploy` from an AI (`factoria mcp`) or a `factoria session`, builds a
 development app, installs it and links it to this computer: from then on a saved script or scene changes the game on the
-phone, with no new build ([LIVE_EDITS.md](LIVE_EDITS.md)).
+phone, with no new build ([LIVE_EDITS.md](LIVE_EDITS.md)). `factoria call` cannot do it (it ends with the command, and
+the link with it).
 
 ## Pages
 

@@ -8,6 +8,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
@@ -434,6 +435,26 @@ TEST_CASE("live host: one scene asked for at a time, pings, and the errors of a 
     CHECK(errors[1]["seq"] == 1);
 }
 
+TEST_CASE("live host: starts from several threads leave the pairing file naming the server that stays") {
+    testing::TempDir tmp;
+    const stdfs::path dir = tmp.path / "proj";
+    make_project(dir);
+    LiveHost host;
+    for (int round = 0; round < 5; ++round) {
+        std::vector<std::thread> starting;
+        for (int t = 0; t < 3; ++t)
+            starting.emplace_back([&] {
+                for (int i = 0; i < 4; ++i) (void)host.start(options_for(dir));
+            });
+        for (std::thread& t : starting) t.join();
+        const Json status = host.status();
+        REQUIRE(status["running"] == true);
+        const auto pairing = live::read_pairing_file(fs::path_from_utf8(status["pairingFile"].get<std::string>()));
+        REQUIRE(pairing.ok());
+        CHECK(pairing->urls.back() == "ws://127.0.0.1:" + std::to_string(status["port"].get<int>()) + "/live");
+    }
+}
+
 TEST_CASE("live commands: project.live says where the pairing file is; lan needs the publish capability") {
     testing::TempDir tmp;
     const stdfs::path dir = tmp.path / "proj";
@@ -451,6 +472,10 @@ TEST_CASE("live commands: project.live says where the pairing file is; lan needs
     auto one = reg.call("project.live", Json::object());
     REQUIRE_FALSE(one.ok);
     CHECK(one.error.dump().find("factoria session") != std::string::npos);
+    auto deploy = reg.call("devices.deploy", Json::object());
+    REQUIRE_FALSE(deploy.ok);
+    // The way out names the command that was called.
+    CHECK(deploy.error["hint"].get<std::string>().find(R"({"command":"devices.deploy"})") != std::string::npos);
     set_live_one_shot(false);
 
     auto started = reg.call("project.live", Json::object());
