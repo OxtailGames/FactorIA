@@ -237,6 +237,10 @@ endif()
 fa_check_not_linked(factoria_player fa_authoring)
 fa_check_not_linked(factoria_player_main fa_authoring)
 fa_check_not_linked(factoria_player_vulkan fa_authoring)  # when FA_PLAYER_VULKAN builds it
+# Nor the live link: only factoria_player_dev connects to a computer (docs/LIVE_EDITS.md).
+fa_check_not_linked(factoria_player fa_live)
+fa_check_not_linked(factoria_player_main fa_live)
+fa_check_not_linked(factoria_player_vulkan fa_live)
 
 # fa_check_not_linked itself: a configure-only project where a target reaches the forbidden library directly, through a
 # chain and inside generator expressions must fail with the message (cmake/tests/check_not_linked_test.cmake).

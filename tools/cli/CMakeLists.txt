@@ -90,6 +90,16 @@ if(FA_BUILD_TESTS)
         # The player ends with 77 on a Mac whose displays all sleep (engine/platform/src/display_watchdog.h); the test passes it on.
         set_property(TEST cli_player_frames APPEND PROPERTY ENVIRONMENT "FA_TEST_DISPLAY_WATCHDOG=1")
 
+        # The live link end to end (docs/LIVE_EDITS.md): factoria session and factoria_player_dev without a window on
+        # 127.0.0.1; also that the players that ship hold nothing of it. No window and no GPU.
+        if(TARGET factoria_player_dev)
+            add_test(NAME cli_player_live
+                COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/player_live_test.py $<TARGET_FILE:factoria>
+                        $<TARGET_FILE:factoria_player> $<TARGET_FILE:factoria_player_dev>
+                WORKING_DIRECTORY ${FA_ROOT})
+            set_tests_properties(cli_player_live PROPERTIES TIMEOUT 600)
+        endif()
+
         # factoria_player --input / --dump-state / --screenshot: an exported build plays a replay headless and its state and
         # screenshot equal `factoria run`'s (offscreen GPU: label gpu).
         add_test(NAME cli_player_replay

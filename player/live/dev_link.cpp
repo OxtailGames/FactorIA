@@ -1,0 +1,90 @@
+#include "dev_link.h"
+
+#include <chrono>
+#include <cstdio>
+#include <memory>
+#include <thread>
+
+#include "fa/live/device.h"
+#include "fa/live/pairing.h"
+#include "fa/platform/app.h"
+#include "fa/runtime/command_extension.h"
+#include "fa/script/script.h"
+
+namespace player_live {
+namespace {
+
+constexpr const char* kPlatformName =
+#if defined(_WIN32)
+    "windows";
+#elif defined(__APPLE__)
+    "macos";
+#else
+    "linux";
+#endif
+
+std::shared_ptr<fa::live::DeviceLink> make_link(const Options& options) {
+    if (!options.refused.empty()) {
+        std::fprintf(stderr, "warning: no live link: %s\n", options.refused.c_str());
+        return nullptr;
+    }
+    fa::live::DeviceOptions device;
+    device.pairing = [file = options.pairingFile] { return fa::live::read_pairing_file(file); };
+    device.name = options.headless ? "desktop player (headless)" : "desktop player";
+    device.platform = kPlatformName;
+    return std::make_shared<fa::live::DeviceLink>(std::move(device));
+}
+
+// No window: the frames are paced by the clock, so the game plays at its own speed while it is edited.
+int run_without_window(fa::EngineConfig cfg, const Options& options) {
+    using Clock = std::chrono::steady_clock;
+    cfg.headless = true;
+    cfg.graphics = false;
+    cfg.audioDevice = false;
+    cfg.memoryStorage = true;
+    cfg.platformBackend = "fake";
+    cfg.maxFrames = 0;
+    std::shared_ptr<fa::live::DeviceLink> link = make_link(options);
+    fa::Engine engine;
+    std::string error;
+    if (!engine.init(cfg, nullptr, &error)) {
+        std::fprintf(stderr, "error: %s\n", error.c_str());
+        return 1;
+    }
+    constexpr auto kFrame = std::chrono::microseconds(16667);
+    Clock::time_point next = Clock::now();
+    for (int frame = 0; (options.frames <= 0 || frame < options.frames) && !engine.quit_requested(); ++frame) {
+        if (link) link->pump(engine);
+        engine.frame(1.0 / 60.0);
+        next += kFrame;
+        // A machine that could not keep up (or slept) does not run the missed frames in a burst.
+        if (const Clock::time_point now = Clock::now(); now - next > std::chrono::milliseconds(250)) next = now;
+        std::this_thread::sleep_until(next);
+    }
+    const int code = engine.scripts().errors().empty() ? 0 : 1;
+    link.reset();
+    engine.shutdown();
+    return code;
+}
+
+}  // namespace
+
+int run(const fa::EngineConfig& cfg, bool fullscreen, const Options& options) {
+    if (options.headless) return run_without_window(cfg, options);
+    std::shared_ptr<fa::live::DeviceLink> link = make_link(options);
+    // make_app_desc owns its Engine; an extension is how a program reaches the one that Engine::init is building.
+    auto engine = std::make_shared<fa::Engine*>(nullptr);
+    if (link) fa::register_command_extension("live", [engine](fa::Engine& e) { *engine = &e; });
+    fa::AppDesc desc = fa::make_app_desc(cfg);
+    if (fullscreen) desc.fullscreen = true;
+    if (link) {
+        desc.frame = [link, engine, frame = desc.frame](double dt) {
+            // Only once the game has run a frame: a start that failed has no game to change.
+            if (*engine && (*engine)->frame_index() > 0) link->pump(**engine);
+            frame(dt);
+        };
+    }
+    return fa::run_app(desc);
+}
+
+}  // namespace player_live

@@ -194,7 +194,17 @@ if(TARGET fa_render_vulkan)
     add_dependencies(factoria_player_vulkan factoria_player)
 endif()
 
-foreach(t factoria_player factoria_player_vulkan)
+# The development player (docs/LIVE_EDITS.md): the same player with the live link to the computer (engine/live,
+# live/dev_link.cpp). The players that ship never link fa_live (fa_check_not_linked in the top-level CMakeLists.txt).
+# Desktop only; a playable build has no use for it.
+if(FA_PLATFORM MATCHES "^(linux|macos|windows)$" AND NOT FA_PLAYER_PROFILE STREQUAL "playable")
+    add_executable(factoria_player_dev ${player_srcs} ${CMAKE_CURRENT_SOURCE_DIR}/live/dev_link.cpp)
+    target_compile_definitions(factoria_player_dev PRIVATE FA_PLAYER_LIVE=1)
+    target_link_libraries(factoria_player_dev PRIVATE fa_live)
+    target_include_directories(factoria_player_dev PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+endif()
+
+foreach(t factoria_player factoria_player_vulkan factoria_player_dev)
     if(NOT TARGET ${t})
         continue()
     endif()
