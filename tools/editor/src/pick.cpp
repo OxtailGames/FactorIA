@@ -9,6 +9,7 @@
 #include <cmath>
 
 #include "editor_internal.h"
+#include "soft_body_tool_model.h"
 #include "fa/scene/sprite_animator.h"
 #include "fa/scene/ui_rect.h"
 
@@ -124,6 +125,18 @@ PickBounds pick_bounds(const World& w, Entity e, const VisualMeasure& measure) {
         for (const VisualFootprint& v : b.parts) b.layer = std::max(b.layer, int(v.layer));
         return b;
     }
+    if (const SoftBody2D* body = w.get<SoftBody2D>(e)) {
+        if (const std::vector<Vec2> outline = soft_body2d_outline(*body); !outline.empty()) {
+            Vec2 lo = outline.front(), hi = lo;
+            for (const Vec2& p : outline) {
+                lo = {std::min(lo.x, p.x), std::min(lo.y, p.y)};
+                hi = {std::max(hi.x, p.x), std::max(hi.y, p.y)};
+            }
+            b.parts.push_back(marker("SoftBody2D", -1000, (lo + hi) * 0.5f, (hi - lo) * 0.5f));
+            b.layer = -1000;
+            return b;
+        }
+    }
     if (const Collider2D* c = w.get<Collider2D>(e)) {
         const Vec2 half = c->shape == ColliderShape::Circle ? Vec2{c->radius, c->radius} : c->size * 0.5f;
         b.parts.push_back(marker("Collider2D", -1000, c->offset, half));
@@ -166,6 +179,14 @@ Vec2 pick_origin(const World& w, Entity e, const PickBounds& b, Vec2 designSize)
 bool pick_hit(const World& w, Entity e, const PickBounds& b, Vec2 point, Vec2 designSize, int* layerOut) {
     bool hit = false;
     int layer = 0;
+    // A soft body is picked inside its outline, not inside the box around it.
+    if (!b.screenSpace && w.has<SoftBody2D>(e)) {
+        if (const std::vector<Vec2> outline = soft_body_world_outline(w, e); !outline.empty()) {
+            if (!soft_tool_contains(outline, point)) return false;
+            if (layerOut) *layerOut = b.layer;
+            return true;
+        }
+    }
     for (const VisualFootprint& part : b.parts) {
         if (!footprint_hit(w, e, part, designSize, point)) continue;
         if (!hit || part.layer > layer) layer = part.layer;

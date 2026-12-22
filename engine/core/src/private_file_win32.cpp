@@ -81,6 +81,8 @@ std::string create_private_file(const std::filesystem::path& file, std::string_v
         }
         done += written;
     }
+    FlushFileBuffers(
+        h);  // on the disk before it takes the target's name; a file system that cannot flush does not fail
     if (!CloseHandle(h)) return win_error("cannot close the file", GetLastError());
     return {};
 }

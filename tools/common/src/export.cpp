@@ -1695,6 +1695,7 @@ Result<ExportPlan> plan_export_with_scan(const ExportOptions& options, SecretSca
 }
 
 Result<ExportReport> export_project(const ExportOptions& requested) {
+    const fs::UnflushedWrites remade;  // the output and its caches are made again by the next export
     const ExportOptions options = effective_options(requested);
     auto planned = make_plan(requested, true);  // every check first: a failed one leaves the previous export in place
     if (!planned.ok()) return planned.error();

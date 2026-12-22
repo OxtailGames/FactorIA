@@ -1316,7 +1316,7 @@ bool read_field(Reader& r, const ModelFieldInfo& f, const Json& v, const std::st
         }
         ModelFieldInfo curve = f;
         curve.minItems = 2;
-        curve.maxItems = double(kModelOutlineMaxProfilePoints);
+        curve.maxItems = int(kModelOutlineMaxProfilePoints);
         curve.min = 0;
         curve.max = 1;
         return read_points(r, curve, v, pointer, 2, out);

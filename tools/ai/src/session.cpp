@@ -137,6 +137,7 @@ Json SessionResult::to_json() const {
                            {"transcript", transcriptPath}});
     if (!conversation.cliSessionId.empty()) j["sessionId"] = conversation.cliSessionId;
     if (!escalations.empty()) j["escalations"] = Json(escalations);
+    if (!costNote.empty()) j["costNote"] = costNote;
     return j;
 }
 
@@ -302,6 +303,17 @@ void AgentSession::add_usage(const Usage& u, double cost) {
     totalCost_ += cost;
 }
 
+std::string AgentSession::note_assumed_price(const std::string& model, const Pricing& p, const Usage& u) {
+    if (!p.assumed || u.total() == 0 || assumedPriceNotes_.count(model)) return {};
+    return assumedPriceNotes_[model] = assumed_price_note(model, p);
+}
+
+std::string AgentSession::cost_note() const {
+    std::string out;
+    for (const auto& [model, note] : assumedPriceNotes_) out += (out.empty() ? "" : " ") + note;
+    return out;
+}
+
 bool AgentSession::over_budget(std::string& why) const { return over_budget(totalUsage_, totalCost_, why); }
 
 bool AgentSession::over_budget(const Usage& usageNow, double costNow, std::string& why) const {
@@ -309,6 +321,7 @@ bool AgentSession::over_budget(const Usage& usageNow, double costNow, std::strin
     u64 maxTokens = opt_.maxTotalTokens > 0 ? opt_.maxTotalTokens : config_.limits.maxTotalTokens;
     if (maxCost > 0 && costNow >= maxCost) {
         why = "Cost budget reached ($" + std::to_string(costNow) + " >= $" + std::to_string(maxCost) + ")";
+        if (const std::string note = cost_note(); !note.empty()) why += ". " + note;
         return true;
     }
     if (maxTokens > 0 && usageNow.total() >= maxTokens) {
@@ -322,6 +335,7 @@ SessionResult AgentSession::run(const std::string& task, const std::vector<std::
     totalUsage_ = {};
     totalCost_ = 0;
     totalAssetCost_ = 0;
+    assumedPriceNotes_.clear();
     delegateCount_ = 0;
     stamp_ = make_stamp();
     images_.clear();
@@ -362,6 +376,7 @@ SessionResult AgentSession::run(const std::string& task, const std::vector<std::
     maybe_consolidate_memory(r);
     r.usage = totalUsage_;
     r.costUsd = totalCost_;
+    r.costNote = cost_note();
     return r;
 }
 
@@ -376,6 +391,7 @@ void AgentSession::maybe_retrospective(const SessionResult& r) {
     if (opt_.env) ro.runtime.env = opt_.env;
     ro.cancel = cancel_;
     ro.onUsage = [this](const Usage& u, double cost) { add_usage(u, cost); };
+    ro.onAssumedPrice = [this](const std::string& m, const Pricing& p, const Usage& u) { note_assumed_price(m, p, u); };
     auto result = run_retrospective(config_, ro, opt_.projectDir);
     AgentEvent info;
     info.type = AgentEvent::Type::Info;
@@ -449,6 +465,9 @@ void AgentSession::maybe_consolidate_memory(const SessionResult& r) {
     if (opt_.env) co.text.runtime.env = opt_.env;
     co.text.cancel = cancel_;
     co.text.onUsage = [this](const Usage& u, double cost) { add_usage(u, cost); };
+    co.text.onAssumedPrice = [this](const std::string& m, const Pricing& p, const Usage& u) {
+        note_assumed_price(m, p, u);
+    };
     auto result = memory_consolidate(opt_.projectDir, config_, registry_, co);
     AgentEvent info;
     info.type = AgentEvent::Type::Info;
@@ -805,6 +824,7 @@ SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& r
             res.conversation.cliCostUsd = run->costIsEstimate ? costBase + run->costUsd : run->costUsd;
         }
     }
+    assumedPriceNotes_.insert(run->assumedPriceNotes.begin(), run->assumedPriceNotes.end());
     add_usage(run->usage, cost);
     res.finalText = run->finalText;
     res.turns = run->turns;
@@ -819,6 +839,8 @@ SessionResult AgentSession::run_cli(const std::string& role, const RoleConfig& r
     if (!budgetWhy.empty() && run->cancelled && !is_cancelled(cancel_)) {
         res.stopReason = "budget";
         res.error = budgetWhy;
+        // The CLI was stopped on the engine's estimate: say so when an assumed price is in it.
+        for (const auto& [model, note] : run->assumedPriceNotes) res.error += ". " + note;
         res.hint = "Raise limits in ~/.factoria/ai.json or ai.run options.";
     }
     Json endEvent = Json::object({{"kind", "end"}, {"ok", res.ok}, {"text", res.finalText}, {"error", res.error}});
@@ -1091,8 +1113,9 @@ std::string AgentSession::loop_judge(const LoopRedirect& redirect, const std::st
             "The judge's call failed (" + resp.error().message + "), so the fixed redirect was used.";
         return {};
     }
-    const Pricing pricing = pc->pricing.known ? pc->pricing : builtin_pricing(rc.model);
+    const Pricing pricing = pricing_for(*pc, rc.model);
     const double cost = estimate_cost(resp->usage, pricing);
+    note_assumed_price(rc.model, pricing, resp->usage);  // goes out in the result's costNote
     add_usage(resp->usage, cost);
     info["judgeModel"] = rc.model;
     info["judgeUsage"] = resp->usage.to_json();
@@ -1287,7 +1310,7 @@ SessionResult AgentSession::run_chat(const std::string& role, const RoleConfig& 
     };
 
     const int maxTurns = opt_.maxTurns > 0 ? opt_.maxTurns : config_.limits.maxTurns;
-    const Pricing pricing = pc.pricing.known ? pc.pricing : builtin_pricing(rc.model);
+    const Pricing pricing = pricing_for(pc, rc.model);
     // Append-only. A follow-up message continues the history of the same provider+model (the assistant payloads in it are
     // provider-native, so another model never gets them).
     const std::string convKey = pc.name + "/" + rc.model;
@@ -1391,11 +1414,14 @@ SessionResult AgentSession::run_chat(const std::string& role, const RoleConfig& 
         }
         const double cost = estimate_cost(resp->usage, pricing);
         add_usage(resp->usage, cost);
+        if (const std::string note = note_assumed_price(rc.model, pricing, resp->usage); !note.empty())
+            info_event(note);
         {
             AgentEvent u;
             u.type = AgentEvent::Type::Usage;
             u.usage = totalUsage_;
             u.costUsd = totalCost_;
+            u.costIsEstimate = !assumedPriceNotes_.empty();
             u.contextTokens = resp->contextTokens ? resp->contextTokens
                                                   : resp->usage.inputTokens + resp->usage.cacheCreationTokens +
                                                         resp->usage.cacheReadTokens;

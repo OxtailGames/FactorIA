@@ -8,6 +8,10 @@
 #include "fa/scene/character_appearance.h"
 #include "fa/scene/bounds.h"
 #include "fa/scene/camera_geometry.h"
+#include "fa/scene/model_kernel.h"
+#include "fa/scene/nine_slice.h"
+#include "fa/scene/soft_body2d.h"
+#include "fa/scene/soft_body2d_draw.h"
 #include "fa/scene/sprite_cut.h"
 #include "fa/scene/sprite_stack.h"
 #include "fa/scene/text_fit.h"
@@ -17,7 +21,6 @@
 #include "color_space.h"
 #include "fa/render/text_reveal.h"
 #include "frame.h"
-#include "nine_slice.h"
 #include "render_jobs.h"
 #include "render_scene.h"
 #include "scene2d.h"
@@ -184,6 +187,53 @@ void polygon_shape(const QuadEmitter& em, const Vec2* p, int n, Vec2 centre, boo
     }
     for (int i = 0; i < n; ++i) {
         const int j = (i + 1) % n;
+        em.list.quad(v(p[i]), v(p[j]), v(inner[j]), v(inner[i]));
+    }
+}
+
+// The outline of a soft body, concave too: filled by ear clipping, or an outline growing inward by `t` with mitred
+// corners. An outline that crosses itself is filled as a fan from its centre until it untangles (no hole).
+void soft_shape(const QuadEmitter& em, std::vector<Vec2>& p, bool filled, float t) {
+    const std::size_t n = p.size();
+    auto v = [&](Vec2 q) {
+        const Vec3 w = em.xf(q.x, q.y);
+        return Vertex2D{w.x, w.y, w.z, 0, 0, em.color, kModeTextured, 0};
+    };
+    if (soft_body2d_area(p) < 0.0f) std::reverse(p.begin(), p.end());
+    if (filled) {
+        if (!soft_body2d_self_intersects(p)) {
+            const std::vector<std::uint32_t> tris = triangulate_polygon(p, {});
+            if (tris.size() == (n - 2) * 3) {
+                for (std::size_t i = 0; i + 2 < tris.size(); i += 3) {
+                    const Vertex2D c = v(p[tris[i + 2]]);
+                    em.list.quad(v(p[tris[i]]), v(p[tris[i + 1]]), c, c);
+                }
+                return;
+            }
+        }
+        Vec2 centre{0, 0};
+        for (const Vec2& q : p) centre += q;
+        centre = centre / float(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            const Vertex2D b = v(p[(i + 1) % n]);
+            em.list.quad(v(centre), v(p[i]), b, b);
+        }
+        return;
+    }
+    std::vector<Vec2> inward(n), inner(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const Vec2 edge = p[(i + 1) % n] - p[i];
+        const float len = length(edge);
+        inward[i] = len > 1e-6f ? perp(edge) / len : Vec2{0, 0};
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        const Vec2 a = inward[(i + n - 1) % n], b = inward[i];
+        Vec2 miter = (a + b) * (1.0f / std::max(1.0f + dot(a, b), 1e-3f));
+        if (const float m = length(miter); m > 4.0f) miter = miter * (4.0f / m);  // a needle corner
+        inner[i] = p[i] + miter * t;
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::size_t j = (i + 1) % n;
         em.list.quad(v(p[i]), v(p[j]), v(inner[j]), v(inner[i]));
     }
 }
@@ -537,7 +587,8 @@ void emit_sprite(const World& world, const Frame& f, const SpritePrep& prep, boo
     if (buffered) list.set_buffer_draw(prep.instances);
     if (const auto flash = inherited_flash(world, f, e)) list.set_flash(pack_color(*flash));
     // SpriteFx (M105): the row of the active effects, over the frame of the picture the sprite shows. A plain rectangle grows by the
-    // reach of the outer effects (outline, glow, shadow); the other shapes (9-slice, mesh, skin, buffers) keep their quad and clip them.
+    // reach of the outer effects (outline, glow, shadow), a soft body's sprite too; the other shapes (9-slice, mesh, skin, buffers)
+    // keep their quad and clip them.
     float fxPadX = 0.0f, fxPadY = 0.0f;  // world units around the plain rectangle
     if (const SpriteFx* own = world.get<SpriteFx>(e)) {
         SpriteFx windyFx;  // the SpriteFx with the scene's wind added, when there is one
@@ -588,13 +639,20 @@ void emit_sprite(const World& world, const Frame& f, const SpritePrep& prep, boo
     } else if (s.meshColumns > 0 && s.meshRows > 0 && warnMesh) {
         notes.meshTooBig = true;
     }
-    // A skinned sprite (SpriteSkin): the mesh is built from the bones on the CPU into the same vertex stream, so it batches like
-    // a mesh sprite. World space only; a screen-space sprite with a SpriteSkin draws as the plain mesh/quad.
+    // A skinned sprite (SpriteSkin) or a soft body's: the mesh is built on the CPU from the bones or the outline into the same
+    // vertex stream, so it batches like a mesh sprite. World space only; a screen-space sprite draws as the plain mesh/quad.
     SkinMesh skinMesh;
-    bool skinned = false;
-    if (!buffered && !screen && world.has<SpriteSkin>(e)) {
-        skinned = build_skin_mesh(world, e, s, SkinBox{bx0, by0, bx1, by1}, skinMesh, &notes.skinProblem);
-        if (skinned) meshCols = 0;  // the skin replaces the plain mesh
+    bool skinned = false, soft = false;
+    const int gridCols = meshCols, gridRows = meshRows;
+    if (!buffered && !screen) {
+        const bool hasSkin = world.has<SpriteSkin>(e);
+        if (hasSkin || world.has<SoftBody2D>(e)) {
+            const bool textured = !s.texture.empty();
+            const SkinBox box{bx0, by0, bx1, by1, textured ? r.w : 0.0f, textured ? r.h : 0.0f, fxPadX, fxPadY};
+            skinned = build_skin_mesh(world, e, s, box, skinMesh, &notes.skinProblem, world.interp().blend(e));
+            soft = skinned && !hasSkin;
+            if (skinned) meshCols = 0;  // the skin replaces the plain mesh
+        }
     }
     const bool skewed = s.skew.x != 0.0f || s.skew.y != 0.0f;
     const Mat4 shear = skewed ? sprite_shear_matrix(s.skew) : Mat4::identity();
@@ -617,9 +675,27 @@ void emit_sprite(const World& world, const Frame& f, const SpritePrep& prep, boo
             auto vert = [&](std::uint32_t i) {
                 const Vec2 pos = skinMesh.position[i], fr = skinMesh.uv[i];
                 const Vec3 p = em.xf(pos.x, pos.y);
-                return Vertex2D{p.x, p.y, p.z, u0 + (u1 - u0) * fr.x, v0 + (v1 - v0) * fr.y, em.color, em.mode, em.aux};
+                std::uint32_t col = em.color;
+                if (soft && !meshColors.empty()) {  // the Sprite's own grid: the mesh was cut from it
+                    const std::size_t k =
+                        (std::size_t(std::lround(fr.y * float(gridRows))) * std::size_t(gridCols + 1) +
+                         std::size_t(std::lround(fr.x * float(gridCols)))) *
+                        4;
+                    col = pack_color(spriteColor *
+                                     Color{meshColors[k], meshColors[k + 1], meshColors[k + 2], meshColors[k + 3]});
+                }
+                return Vertex2D{p.x, p.y, p.z, u0 + (u1 - u0) * fr.x, v0 + (v1 - v0) * fr.y, col, em.mode, em.aux};
             };
-            for (const auto& q : skinMesh.quads) list.quad(vert(q[0]), vert(q[1]), vert(q[2]), vert(q[3]));
+            for (const auto& q : skinMesh.quads) {
+                if (soft && lit) {
+                    // The normal map turns with each cell: its right and top edges are what the light reads.
+                    const Vec2 tl = skinMesh.position[q[0]], bl = skinMesh.position[q[1]];
+                    const Vec2 br = skinMesh.position[q[2]], tr = skinMesh.position[q[3]];
+                    const Vec2 right = (tr - tl) + (br - bl), up = (tl - bl) + (tr - br);
+                    set_light_frame(em, mm, right * (s.flipX ? -1.0f : 1.0f), up * (s.flipY ? -1.0f : 1.0f));
+                }
+                list.quad(vert(q[0]), vert(q[1]), vert(q[2]), vert(q[3]));
+            }
             return;
         }
         if (meshCols > 0) {
@@ -764,8 +840,12 @@ bool emit_shape(World& world, Frame& f, Entity e, Shape2D& s, QuadList& list, Ve
     Assets& assets = *f.assets;
     // Invisible only when every colour the shape draws with is transparent: a gradient fill also uses color2 (the
     // documented vignette starts at alpha 0 and ends opaque).
-    const bool usesColor2 = s.filled && s.gradient != ShapeGradient::None;
+    // A soft body's shape is its outline as it is now: one colour, without the rectangle's and circle's extras.
+    const SoftBody2D* soft = s.space == RenderSpace::World ? world.get<SoftBody2D>(e) : nullptr;
+    SoftBody2DPose softPose;
     if (!entity_active(world, f, e)) return false;
+    if (soft && !soft_body2d_pose(world, e, *soft, world.interp().blend(e), softPose)) soft = nullptr;
+    const bool usesColor2 = !soft && s.filled && s.gradient != ShapeGradient::None;
     const Color tint = inherited_tint(world, f, e, s.space != RenderSpace::Screen);
     Color color1 = s.color * tint, color2 = s.color2 * tint;
     // A flash (feel.h) is mixed into the colours here: the SDF shape mode has no room for it in the shader.
@@ -831,6 +911,12 @@ bool emit_shape(World& world, Frame& f, Entity e, Shape2D& s, QuadList& list, Ve
     float t = std::max(0.0f, s.thickness);
     // Rounded corners, a soft edge or a gradient go through the SDF shader; plain shapes keep the batched fast path.
     const bool fx = s.softness > 0.0f || (s.filled && s.gradient != ShapeGradient::None);
+    if (soft) {
+        soft_shape(em, softPose.now, s.filled, t);
+        list.end_item();
+        ++f.stats->shapes;
+        return true;
+    }
     switch (s.shape) {
         case ShapeType::Rectangle:
             if (fx || s.cornerRadius > 0.0f) {

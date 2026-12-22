@@ -112,6 +112,7 @@
 #include "selection.h"
 #include "setup_job.h"
 #include "undo_stack.h"
+#include "soft_body_ui.h"
 #include "spline_ui.h"
 #include "voxel_ui.h"
 #include "level_ui.h"
@@ -1395,6 +1396,20 @@ public:
     bool spline_write(const std::string& id, const std::string& key, const Json& points, std::string* err);
     std::string spline_edit_key(const std::string& id, const char* what);
     SplineUi spline_;
+    // Soft body tool (soft_body_tool.cpp; View > Soft body tool): move, add and remove the points of the selected SoftBody2D's
+    // outline in the viewport. Every change is a scene.set_component through edit_command (one gesture, one undo step).
+    void draw_soft_tool_panel();
+    bool
+    soft_tool_active();  // the panel is open, "Edit points" is on, play is stopped and the selection has a SoftBody2D
+    bool soft_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
+    void soft_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    void soft_tool_keys();  // P toggles the tool, W / E / R / Q hand the viewport back to the gizmos
+    void soft_tool_end_drag(bool cancel);
+    SoftToolStart soft_tool_state(Entity e);
+    bool soft_tool_write(const SoftToolStart& start, const std::vector<Vec2>& points, const std::string& key);
+    bool soft_tool_step(Entity e, const std::optional<std::vector<Vec2>>& points, const char* what);
+    void soft_tool_delete_point(Entity e);
+    SoftBodyUi softTool_;
     // Project panel (project_browser_panel.cpp): the project's files; drag them onto Inspector asset fields and the Viewport.
     void draw_project_panel();
     void draw_project_tile(const BrowserFile& f, ImVec2 size, const MeaningHit* hit = nullptr);
@@ -1430,7 +1445,9 @@ public:
     void draw_hierarchy_panel();
     void draw_inspector_panel();
     void draw_hierarchy_node(Entity e, const std::string& filter);
-    void hierarchy_spawn(const std::string& parentId, const std::string& name);
+    void hierarchy_spawn(const std::string& parentId, const std::string& name, const Json& components = Json::object());
+    void hierarchy_soft_body_menu(
+        const std::string& parentId);      // "Create soft body": jelly, slime, balloon and tyre with no asset
     void hierarchy_duplicate_selection();  // one copy of every selected entity (and its children), one undo step
     // Copy, Cut and Paste of entities (entity_clipboard.cpp). Copy puts the selected entities and their children on the system
     // clipboard as scene.copy_entities text and returns whether it did; Cut is a Copy and a delete (one undo step); Paste
@@ -1922,7 +1939,7 @@ public:
     bool showDialogue_ = false;
     bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showScenePaint_ = false,
          showFoliageTool_ = false, showTilemapTool_ = false, showSplineTool_ = false, showWorldMap_ = false,
-         showVoxel_ = false, showLevel_ = false;
+         showVoxel_ = false, showLevel_ = false, showSoftTool_ = false;
     bool showLevelGen_ = false;
     bool showDressup_ = false;
     DressupUi dressup_;
@@ -2708,6 +2725,7 @@ public:
     void at_section_D3(AtScript& at);  // autotest_dialogue.cpp
     void at_section_U3(AtScript& at);  // autotest_fx_preview.cpp: the Inspector's UiMotion and Text reveal previews
     void at_section_SP(AtScript& at);  // autotest_spline.cpp: the spline tool
+    void at_section_SB(AtScript& at);  // autotest_softbody.cpp: soft bodies (the outline tool, Create soft body)
     void at_section_WM(AtScript& at);  // autotest_world_map.cpp: the World Map panel
     void at_section_L1(AtScript& at);  // autotest_level.cpp: the Level panel and its undo
     void at_section_L2(AtScript& at);  // autotest_level.cpp: the Level tool (draw, drag, clip, hollow, hidden groups)

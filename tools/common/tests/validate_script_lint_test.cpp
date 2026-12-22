@@ -2,7 +2,10 @@
 // project.* calls that an export breaks, a top level that throws, and colour arrays that mix scales.
 #include <doctest.h>
 
+#include <algorithm>
 #include <filesystem>
+#include <string>
+#include <vector>
 
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
@@ -176,7 +179,7 @@ TEST_CASE("validate scripts: a colour that mixes 0..1 and 0..255 warns with the 
             CHECK(w.message.find("0.004") != std::string::npos);  // 1/255, the 0..255 reading of the alpha
             CHECK(w.message.find("[255, 255, 255, 1]") != std::string::npos);
         }
-    CHECK(mixed == 1);  // [255, 128, 0, 255] and [1, 0.5, 0, 1] are fine
+    CHECK(mixed == 1);  // [255, 128, 0, 255] and [1, 0.5, 0, 1] mix nothing
     Color c;
     std::string err;
     CHECK_FALSE(json_to(Json::parse("[1, 2]"), c, &err));
@@ -217,6 +220,42 @@ TEST_CASE(
     }
     CHECK(emissiveWarnings == 2);  // [1.5, 1, 0.4, 1] and [2, 2, 2]; the colour with a strength and the bytes are fine
     CHECK(shapeWarnings == 1);
+}
+
+TEST_CASE("validate scripts: a colour written 0..255 warns with the 0..1 value, except where it may exceed white") {
+    testing::TempDir tmp;
+    const std::string dir = make_game(tmp);
+    auto scene = load_json_file(dir + "/scenes/main.scene.json");
+    REQUIRE(scene.ok());
+    for (const char* entity : {
+             R"({"id": "bytes", "components": {"Shape2D": {"size": [1, 1], "color": [255, 128, 0]}}})",
+             R"({"id": "black", "components": {"Shape2D": {"size": [1, 1], "color": [0, 0, 0, 255]}}})",
+             R"({"id": "unit", "components": {"Shape2D": {"size": [1, 1], "color": [1, 1, 1, 1]}}})",
+             R"({"id": "hex", "components": {"Shape2D": {"size": [1, 1], "color": "#ff8000"}}})",
+             R"({"id": "sun", "components": {"Light": {"color": [255, 244, 214]}}})",
+             R"({"id": "lamp", "components": {"Light2D": {"color": [255, 180, 90]}}})",
+             R"({"id": "glow", "components": {"MeshRenderer": {"emissive": [255, 200, 100]}}})",
+             R"({"id": "view", "components": {"Camera": {"clearColor": [255, 255, 255]}}})",
+         })
+        (*scene)["entities"].push_back(Json::parse(entity));
+    (*scene)["settings"]["ambientLight"] = Json::array({64, 64, 80});
+    REQUIRE(save_scene_json_file(dir + "/scenes/main.scene.json", *scene).ok());
+    const ValidationReport r = validate_project(dir);
+    std::vector<std::string> warned;
+    for (const ValidationIssue& w : r.warnings)
+        if (w.message.find("is written 0..255") != std::string::npos) {
+            warned.push_back(w.pointer);
+            CHECK(w.hint.find("Write [") == 0);
+            if (w.pointer.find("/Camera/clearColor") != std::string::npos)
+                CHECK(w.hint.find("[1, 1, 1]") != std::string::npos);
+        }
+    REQUIRE(warned.size() == 3);
+    std::sort(warned.begin(), warned.end(), [](const std::string& a, const std::string& b) {
+        return a.substr(a.find("/components/")) < b.substr(b.find("/components/"));
+    });
+    CHECK(warned[0].find("/components/Camera/clearColor") != std::string::npos);
+    CHECK(warned[1].find("/components/Shape2D/color") != std::string::npos);
+    CHECK(warned[2].find("/components/Shape2D/color") != std::string::npos);
 }
 
 TEST_CASE("validate scripts: a default import of factoria is the whole module and its members are checked") {

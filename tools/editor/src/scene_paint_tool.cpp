@@ -26,8 +26,9 @@ namespace {
 float diagonal(const MeshData& mesh) { return length(mesh.bmax - mesh.bmin); }
 
 // Whether the renderer draws this triangle for a ray going `direction` (in the model's space): it culls the side that
-// faces away, unless the material is double sided. A mirrored entity turns every winding around.
-bool drawn(const MeshData& mesh, int triangle, Vec3 direction, bool mirrored) {
+// faces away, unless the material is double sided. A mirrored entity is drawn from outside like any other, and in the
+// model's space the side that faces the ray is the same.
+bool drawn(const MeshData& mesh, int triangle, Vec3 direction) {
     if (triangle < 0 || std::size_t(triangle) * 3 + 2 >= mesh.indices.size()) return true;
     const std::uint32_t first = std::uint32_t(triangle) * 3;
     for (const MeshSubmesh& sub : mesh.submeshes)
@@ -38,8 +39,7 @@ bool drawn(const MeshData& mesh, int triangle, Vec3 direction, bool mirrored) {
         if (v + 2 >= mesh.positions.size()) return true;
         p[k] = {mesh.positions[v], mesh.positions[v + 1], mesh.positions[v + 2]};
     }
-    const float facing = dot(cross(p[1] - p[0], p[2] - p[0]), direction);
-    return mirrored ? facing > 0 : facing < 0;
+    return dot(cross(p[1] - p[0], p[2] - p[0]), direction) < 0;
 }
 
 std::string entity_label(World& w, Entity e) {
@@ -63,7 +63,6 @@ PaintPlacement PaintPlacement::of(const Mat4& world, Vec3 offset) {
     const float det = dot(cross(x, y), z);
     const float size = length(x) * length(y) * length(z);
     out.flat = !(size > 1e-18f && std::abs(det) > 1e-6f * size);
-    out.mirrored = det < 0;
     if (!out.flat) out.inverse = world.inverse();
     return out;
 }
@@ -82,7 +81,7 @@ std::optional<ScenePaintHit> raycast_painted(const PaintCanvas& canvas, const Me
         std::optional<PaintHit> hit = canvas.raycast(from + unit * travelled, unit);
         if (!hit) return std::nullopt;
         const float at = travelled + hit->distance;
-        if (drawn(mesh, hit->triangle, unit, placement.mirrored)) {
+        if (drawn(mesh, hit->triangle, unit)) {
             hit->distance = at;
             return ScenePaintHit{*hit, at / scale};
         }
@@ -332,10 +331,6 @@ void Editor::draw_scene_paint_panel() {
         if (const std::string scaled = paint_radius_note(place.world, model_paint_tool().settings.radius);
             !scaled.empty() && !place.flat)
             note(scaled, false);
-        if (place.mirrored && !place.flat)
-            note("This entity is mirrored (a negative scale): the renderer shows the inside of one-sided surfaces, and "
-                 "the brush paints what is shown.",
-                 true);
         if (w.has<Animator>(e)) note("The brush follows the model's rest pose, not an animated one.", false);
         if (!s.ready) note("Preparing: reading the meshes of the scene...", false);
         if (!s.behind.empty()) note("Under the mouse the model is behind '" + s.behind + "'.", false);

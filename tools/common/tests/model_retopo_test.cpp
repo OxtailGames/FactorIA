@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include "fa/core/det_math.h"
+#include "fa/core/hash.h"
 #include "fa/scene/model_doc.h"
 #include "fa/tooling/model_retopo.h"
 
@@ -20,7 +22,7 @@ using namespace fa;
 
 namespace {
 
-constexpr float kPi = 3.14159265358979f;
+constexpr float kPi = 3.14159265358979f;  // the shapes use fa::det: the C library's sin differs between platforms
 
 // A mesh being put together: triangles of the open submesh.
 struct Shape {
@@ -103,8 +105,8 @@ MeshData torus(float cx = 0) {
     Shape s;
     s.surface(48, 24, [&](int i, int j) {
         const float u = 2 * kPi * float(i) / 48, v = 2 * kPi * float(j % 24) / 24;
-        const float r = 1.0f + 0.35f * std::cos(v);
-        return Vec3{cx + r * std::cos(u), 0.35f * std::sin(v), r * std::sin(u)};
+        const float r = 1.0f + 0.35f * det::cos(v);
+        return Vec3{cx + r * det::cos(u), 0.35f * det::sin(v), r * det::sin(u)};
     });
     return s.done();
 }
@@ -115,7 +117,7 @@ MeshData sphere() {
         if (j == 0) return Vec3{0, -1, 0};
         if (j == 20) return Vec3{0, 1, 0};
         const float u = 2 * kPi * float(i) / 40, v = kPi * (float(j) / 20 - 0.5f);
-        return Vec3{std::cos(v) * std::cos(u), std::sin(v), std::cos(v) * std::sin(u)};
+        return Vec3{det::cos(v) * det::cos(u), det::sin(v), det::cos(v) * det::sin(u)};
     });
     return s.done();
 }
@@ -125,7 +127,7 @@ MeshData cylinder() {
     static constexpr int around = 32;
     auto ring = [](int i, float y) {
         const float a = 2 * kPi * float(i % around) / around;
-        return Vec3{0.5f * std::cos(a), y, 0.5f * std::sin(a)};
+        return Vec3{0.5f * det::cos(a), y, 0.5f * det::sin(a)};
     };
     s.surface(around, 8, [&](int i, int j) { return ring(i, float(j) / 8 * 2.0f - 1.0f); });
     for (const float y : {1.0f, -1.0f}) {
@@ -156,7 +158,7 @@ MeshData noisy_sphere(float amount) {
         if (j == 30) return Vec3{0, 1, 0};
         const float u = 2 * kPi * float(i) / 60, v = kPi * (float(j) / 30 - 0.5f);
         const float r = radius[std::size_t(j * 60 + i)];
-        return Vec3{r * std::cos(v) * std::cos(u), r * std::sin(v), r * std::cos(v) * std::sin(u)};
+        return Vec3{r * det::cos(v) * det::cos(u), r * det::sin(v), r * det::cos(v) * det::sin(u)};
     });
     return s.done();
 }
@@ -186,24 +188,25 @@ Json sdf_shape(const char* op, Json fields) {
 
 // A dense sphere with its vertices moved along the surface (slivers) and off it by 5 % of the spacing.
 MeshData jittered_sphere() {
-    constexpr int kAround = 200, kUp = 100;
+    constexpr int kAround = 200, kRings = 100;
     std::uint32_t state = 98765;
     auto next = [&] {
         state = state * 1664525u + 1013904223u;
         return float(state >> 8) / float(1u << 24) - 0.5f;
     };
-    std::vector<std::array<float, 3>> jitter(kAround * (kUp + 1));
+    std::vector<std::array<float, 3>> jitter(kAround * (kRings + 1));
     for (auto& j : jitter)
         for (float& v : j) v = next();
     Shape s;
-    s.surface(kAround, kUp, [&](int i, int j) {
+    s.surface(kAround, kRings, [&](int i, int j) {
         if (j == 0) return Vec3{0, -1, 0};
-        if (j == kUp) return Vec3{0, 1, 0};
+        if (j == kRings) return Vec3{0, 1, 0};
         const auto& n = jitter[std::size_t(j * kAround + i)];
-        const float spacing = kPi / kUp;
-        const float u = 2 * kPi * (float(i) + 0.6f * n[0]) / kAround, v = kPi * ((float(j) + 0.6f * n[1]) / kUp - 0.5f);
-        const float r = 1 + 0.1f * spacing * std::cos(v) * n[2];  // the spacing shrinks towards the poles
-        return Vec3{r * std::cos(v) * std::cos(u), r * std::sin(v), r * std::cos(v) * std::sin(u)};
+        const float spacing = kPi / kRings;
+        const float u = 2 * kPi * (float(i) + 0.6f * n[0]) / kAround,
+                    v = kPi * ((float(j) + 0.6f * n[1]) / kRings - 0.5f);
+        const float r = 1 + 0.1f * spacing * det::cos(v) * n[2];  // the spacing shrinks towards the poles
+        return Vec3{r * det::cos(v) * det::cos(u), r * det::sin(v), r * det::cos(v) * det::sin(u)};
     });
     return s.done();
 }
@@ -355,7 +358,19 @@ TEST_CASE("retopo: the rims of a cylinder stay edges") {
     CHECK(near_count(r, 700));
     CHECK(r.report.hardEdgeKept > 0.99);
     CHECK(r.report.maxDistance < 0.009);                              // 0.0060
-    CHECK(r.report.irregularVertices < r.report.vertices * 6 / 100);  // 0.963 regular
+    CHECK(r.report.irregularVertices < r.report.vertices * 8 / 100);  // 0.939 regular
+}
+
+TEST_CASE("retopo: the same bytes on every platform") {
+    auto hash = [](const RetopoResult& r) {
+        std::string bytes;  // little-endian on every platform the engine runs on
+        bytes.append(reinterpret_cast<const char*>(r.mesh.positions.data()), r.mesh.positions.size() * sizeof(float));
+        bytes.append(reinterpret_cast<const char*>(r.mesh.indices.data()),
+                     r.mesh.indices.size() * sizeof(r.mesh.indices[0]));
+        return sha256_hex(bytes);
+    };
+    CHECK(hash(run(cylinder(), faces_of(700))) == "360d47d05e728d4ebe339c0ba5f146f474949b0c28fdb5190105006a1b637fdc");
+    CHECK(hash(run(torus(), faces_of(1000))) == "88777bd82f896797d51efe101411a8714ec283cf4751c652c4392440c8e8090a");
 }
 
 TEST_CASE("retopo: an open grid keeps its one border and its colours") {

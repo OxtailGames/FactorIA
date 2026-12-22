@@ -48,6 +48,8 @@ void register_data_authoring_commands(
     Engine::Impl&
         impl);  // data_commands.cpp: data.create, data.set, data.add, data.remove, data.rename_row, data.import_csv, ...
 void register_bones_commands(Engine& engine, Engine::Impl& impl);  // bones_commands.cpp: bones.create, skin.*
+void register_soft_body_commands(Engine& engine,
+                                 Engine::Impl& impl);  // soft_body_commands.cpp: softbody.outline_from_sprite
 void register_vfx_review_commands(Engine& engine,
                                   Engine::Impl& impl);  // vfx_review_commands.cpp: vfx.check, vfx.budget, vfx.filmstrip
 void register_crowd_budget_commands(Engine& engine, Engine::Impl& impl);  // crowd_budget_commands.cpp: crowd.budget

@@ -2360,7 +2360,7 @@ std::uint64_t Editor::panels_mask() const {
         showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,     showTerrainTool_, showCells_,
         showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showTilemapTool_, showDialogue_,
         showTable_,       showDressup_,   showSplineTool_,    showWorldMap_,     showVoxel_,       showLevel_,
-        showScenePaint_,  showDevices_};
+        showScenePaint_,  showSoftTool_,  showDevices_};
     std::uint64_t mask = 0;
     for (std::size_t i = 0; i < std::size(flags); ++i)
         if (flags[i]) mask |= std::uint64_t(1) << i;
@@ -2375,7 +2375,7 @@ void Editor::set_panels_mask(std::uint64_t mask) {
         &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
         &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showTilemapTool_, &showDialogue_,
         &showTable_,       &showDressup_,   &showSplineTool_,    &showWorldMap_,     &showVoxel_,       &showLevel_,
-        &showScenePaint_,  &showDevices_};
+        &showScenePaint_,  &showSoftTool_,  &showDevices_};
     for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = ((mask >> i) & 1) != 0;
 }
 
@@ -2624,6 +2624,10 @@ void Editor::build_ui() {
             draw_spline_tool_panel();
         else
             spline_end_drag(false);
+        if (showSoftTool_)
+            draw_soft_tool_panel();
+        else
+            soft_tool_end_drag(false);
         worldmap_update();  // also while the panel is closed: a stroke in flight and the workers' results are taken
         if (showWorldMap_) draw_world_map_panel();
         if (showVoxel_) draw_voxel_panel();

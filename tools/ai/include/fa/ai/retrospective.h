@@ -131,6 +131,7 @@ struct RetrospectiveOptions {
     std::uint64_t maxTotalBytes = kEfficiencyMaxTotalBytes;
     // Told what the model call used and cost (US dollars), once per call.
     std::function<void(const Usage&, double costUsd)> onUsage;
+    std::function<void(const std::string& model, const Pricing&, const Usage&)> onAssumedPrice;  // see TextModelOptions
 };
 
 struct RetrospectiveResult {

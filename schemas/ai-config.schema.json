@@ -325,7 +325,7 @@
         },
         "pricing": {
           "type": "object",
-          "description": "USD per 1M tokens, for cost estimates of non-Claude models.",
+          "description": "USD per 1M tokens of every model of this provider, for cost estimates; replaces the built-in Claude table.",
           "properties": {
             "inputPerMTok": { "type": "number", "minimum": 0 },
             "outputPerMTok": { "type": "number", "minimum": 0 },

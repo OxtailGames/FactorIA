@@ -387,9 +387,10 @@ std::string color_text(const std::array<double, 4>& v, std::size_t n) {
 // a channel of 0 is the same in both. A colour whose channels are over 1 but none over 8 ([2, 2, 2], [1.5, 3, 0]) has no channel
 // in 0..1 to make it a mix, and reads as under 4% bright: nobody writes bytes that dark on purpose, so it is warned too (the
 // try at "brighter than white"). `strengthField` is the HDR multiplier of an emissive colour (MeshRenderer.emissiveStrength),
-// named in the hint, or empty.
+// named in the hint, or empty. A colour written 0..255 in every channel is read as meant; it is warned too (colours are
+// written 0..1) unless the field may be brighter than white (`mayExceedWhite`: emissive and light colours).
 void check_color_array(Ctx& c, const std::string& file, const std::string& pointer, const Json& v,
-                       const std::string& strengthField = {}) {
+                       const std::string& strengthField = {}, bool mayExceedWhite = false) {
     if (!v.is_array() || v.size() < 3 || v.size() > 4) return;
     std::array<double, 4> ch{0, 0, 0, 1};
     bool over = false, small = false;
@@ -415,6 +416,17 @@ void check_color_array(Ctx& c, const std::string& file, const std::string& point
                    " (0..1), almost black. A colour in 0..1 cannot be brighter than white." + glow,
                "Write every channel in 0..1 ([1, 1, 1, 1]) or every channel in 0..255 ([255, 255, 255, 255]), or use "
                "\"#rrggbbaa\".");
+        return;
+    }
+    if (over && !small && !mayExceedWhite) {  // [255, 128, 0]
+        std::array<double, 4> read = ch;
+        for (std::size_t i = 0; i < v.size(); ++i) read[i] = ch[i] / 255.0;
+        c.warn(file, pointer,
+               "The colour " + color_text(ch, v.size()) +
+                   " is written 0..255: the engine reads it that way (every channel divided by 255), but colours are "
+                   "written 0..1, as " +
+                   color_text(read, v.size()) + ".",
+               "Write " + color_text(read, v.size()) + ", or use \"#rrggbb\".");
         return;
     }
     if (!over || !small) return;
@@ -538,7 +550,9 @@ void check_component_assets(Ctx& c, const std::string& file, const std::string& 
         if (f.kind == FieldKind::Color && fields.contains(f.name))
             check_color_array(c, file, pointer + "/" + f.name, fields[f.name],
                               f.name == "emissive" && has_field(*t, "emissiveStrength") ? typeName + ".emissiveStrength"
-                                                                                        : std::string());
+                                                                                        : std::string(),
+                              f.name == "emissive" || f.name == "ambientLight" ||
+                                  (f.name == "color" && (typeName == "Light" || typeName == "Light2D")));
     tooling_detail::for_each_component_asset(typeName, fields, pointer,
                                              [&](const std::string& ptr, const FieldInfo& f, const Json& value) {
                                                  check_asset_value(c, file, ptr, f, value, typeName);

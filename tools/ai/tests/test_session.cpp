@@ -967,3 +967,35 @@ TEST_CASE("escalation: maxEscalations bounds the climb") {
     CHECK(h.provider->requests[9].model == "claude-sonnet-5-5");  // one step only
     CHECK(r.escalations.size() == 1);
 }
+
+TEST_CASE("limits: a model with no listed price counts at the highest one, stops at the budget and says it estimates") {
+    Harness h;
+    h.cfg.roles["orchestrator"].model = "claude-unlisted-9";
+    for (int i = 0; i < 4; ++i) {
+        auto t = tool_response({call("t" + std::to_string(i), "scene_list_entities")});
+        t.usage.inputTokens = 200'000;  // $3 per call at the highest listed input price
+        h.provider->script.push_back(t);
+    }
+    SessionOptions so;
+    so.maxCostUsd = 5;
+    const auto r = h.run("expensive", so);
+    CHECK_FALSE(r.ok);
+    CHECK(r.stopReason == "budget");
+    CHECK(h.provider->calls == 2);
+    CHECK(r.costUsd == doctest::Approx(6.0).epsilon(0.01));
+    CHECK(r.costNote.find("claude-unlisted-9") != std::string::npos);
+    CHECK(r.error.find("estimate") != std::string::npos);
+    CHECK(r.to_json()["costNote"] == r.costNote);
+    int notes = 0;
+    for (const AgentEvent& e : h.events)
+        if (e.type == AgentEvent::Type::Info && e.text == r.costNote) ++notes;
+    CHECK(notes == 1);  // once per model, not once per call
+
+    // A listed model says nothing
+    Harness listed;
+    listed.provider->script = {text_response("done")};
+    const auto plain = listed.run("cheap");
+    REQUIRE(plain.ok);
+    CHECK(plain.costNote.empty());
+    CHECK_FALSE(plain.to_json().contains("costNote"));
+}
