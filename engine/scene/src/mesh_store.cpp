@@ -662,6 +662,21 @@ bool same_mesh_maps(const MeshMaterial& a, const MeshMaterial& b) {
            a.normalScale == b.normalScale && a.occlusionStrength == b.occlusionStrength;
 }
 
+bool triangles_are_quad_pairs(std::span<const float> positions, std::span<const std::uint32_t> indices,
+                              std::uint32_t start, std::uint32_t count) {
+    if (count == 0 || count % 6 != 0 || std::size_t(start) + count > indices.size()) return false;
+    const std::size_t verts = positions.size() / 3;
+    auto same = [&](std::uint32_t a, std::uint32_t b) {
+        if (a >= verts || b >= verts) return false;
+        const std::size_t i = std::size_t(a) * 3, j = std::size_t(b) * 3;
+        return positions[i] == positions[j] && positions[i + 1] == positions[j + 1] &&
+               positions[i + 2] == positions[j + 2];
+    };
+    for (std::size_t k = start; k < std::size_t(start) + count; k += 6)
+        if (!same(indices[k + 3], indices[k]) || !same(indices[k + 4], indices[k + 2])) return false;
+    return true;
+}
+
 void clear_mesh_textures(MeshMaterial& m) {
     if (!m.emissiveTexture.empty()) m.emissive = Color{0, 0, 0, 1};
     for (MeshMap map : kMeshMaps) mesh_map_path(m, map).clear();
@@ -1203,6 +1218,9 @@ Result<std::vector<std::uint8_t>> mesh_to_glb(const MeshData& d, const std::stri
         const int acc = add_accessor(indexView, std::size_t(sm.start) * 4, 5125, sm.count, "SCALAR");
         Json prim = {{"attributes", attributes}, {"indices", acc}, {"material", mat}, {"mode", 4}};
         if (!sm.part.empty()) prim["extras"] = {{"part", sm.part}};
+        // whatever reordered or decimated the triangles since the flag was set, a file never claims quads it does not hold
+        if (sm.quads && triangles_are_quad_pairs(d.positions, d.indices, sm.start, sm.count))
+            prim["extras"]["quads"] = true;
         if (!targetsJson.empty()) prim["targets"] = targetsJson;
         primitives.push_back(prim);
     }

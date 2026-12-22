@@ -156,6 +156,22 @@ TEST_CASE("rig.create: writes the document, fits and bakes a skinned .glb that l
     CHECK(read_all(p.file(kGlb)) == first);
 }
 
+TEST_CASE("rig.create and rig.fit: a retopologised model keeps its parts, so the skeleton fits it") {
+    AssetsProject p;
+    write_all(p.file(kModel), kPerson);
+    const Json made = p.ok("model.retopo", {{"path", kModel}, {"faces", 600}, {"bake", false}});
+    CHECK(made["output"] == "assets/models/person_retopo.glb");
+    Json args = create_args();
+    args["model"] = made["output"];
+    const Json r = p.ok("rig.create", args);
+    CHECK(r["fit"]["state"] == "fitted");
+    CHECK(r["fit"]["landmarks"]["estimated"] == 0);
+    CHECK(r["fit"]["matched"].contains("arm_upper_l"));
+    CHECK(r["bake"]["state"] == "baked");
+    const Json fit = p.ok("rig.fit", {{"path", kRig}, {"strict", true}});
+    CHECK(fit["fit"]["state"] == "fitted");
+}
+
 TEST_CASE("rig.create: a model that does not exist, a template typo, an existing document and a bad option teach") {
     AssetsProject p;
     write_all(p.file(kModel), kPerson);
