@@ -225,9 +225,9 @@ MeshData joined(const MeshData& a, const MeshData& b) {
 }
 
 std::function<Result<Image>(std::string_view)> textures(std::map<std::string, Image> images) {
-    return [images = std::move(images)](std::string_view path) -> Result<Image> {
-        const auto it = images.find(std::string(path));
-        if (it == images.end()) return make_error("no such file", "");
+    return [held = std::move(images)](std::string_view path) -> Result<Image> {
+        const auto it = held.find(std::string(path));
+        if (it == held.end()) return make_error("no such file", "");
         return it->second;
     };
 }

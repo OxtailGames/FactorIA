@@ -47,7 +47,12 @@ badge (`WAV`, `JS`, `SCN`, `PFB`, `MAT`...) for the rest. Hover a file for its p
     `<name>_fixed.png` and keeps the original. Saving over the picture itself needs the **Replace the original** box);
   - a `.png`, `.jpg`, `.jpeg`, `.bmp` or `.tga`: **Trace to vector...** (`vector.trace`: colours, the smallest area kept, a **Pixel
     art** button; it writes the SVG next to the picture and opens it in the Vector panel. A second trace of the same picture
-    stops with the command's own "already exists" message until **Replace it if it exists** is ticked).
+    stops with the command's own "already exists" message until **Replace it if it exists** is ticked);
+  - a `.glb`, `.gltf` or `.model.json`: **Retopologise...** (`model.retopo`: faces, mirror, the angle of hard edges, the UVs,
+    whether to bake the original's maps and their size, where to save; see
+    [Modeling](../modeling/MODELING_GAME.md#new-topology-with-the-originals-detail-modelretopo)). It has no **Preview**, as the
+    command has no `dryRun`, and the popup stays open with the report (distances, seam in sight, maps and warnings) until you
+    close it.
 
   The command runs in a child `factoria` process (the same way as the Level generator's seed sheet), so the editor stays
   responsive; the popup shows the time it has taken and a **Cancel**. When it finishes a notice says what was written and

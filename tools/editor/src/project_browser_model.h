@@ -78,12 +78,13 @@ Vec3 drop_point_3d(Vec3 rayOrigin, Vec3 rayDir, float fallbackDistance = 10.0f, 
 
 // ------------------------------------------------------------------------------------------------ file actions (right-click menu)
 // The art commands the right-click menu runs on one file: a video becomes a sprite sheet, a picture's sheet is fixed, a picture is
-// traced to a vector. Which of them a file gets, the arguments each popup builds and the lines its result shows are decided here (no
+// traced to a vector, a dense mesh is retopologised. Which of them a file gets, the arguments each popup builds and the lines its result shows are decided here (no
 // ImGui, no engine), so tools/editor/tests/project_browser_tests.cpp covers them; project_browser_actions.cpp draws the popup and
 // runs the command in a child process.
-enum class BrowserAction { SheetFromVideo, FixSheet, TraceToVector };
+enum class BrowserAction { SheetFromVideo, FixSheet, TraceToVector, Retopologise };
 // The actions of a file, by its extension (any case): .mpg/.mpeg -> SheetFromVideo; .png -> FixSheet and TraceToVector; the other
-// pictures vector.trace reads (.jpg, .jpeg, .bmp, .tga) -> TraceToVector. Empty for every other file.
+// pictures vector.trace reads (.jpg, .jpeg, .bmp, .tga) -> TraceToVector; .glb, .gltf and .model.json -> Retopologise. Empty
+// for every other file.
 std::vector<BrowserAction> browser_actions(std::string_view path);
 const char* browser_action_label(BrowserAction a);    // "Make sprite sheet...", "Fix sheet...", "Trace to vector..."
 const char* browser_action_command(BrowserAction a);  // "image.sheet_from_video", "image.sheet_fix", "vector.trace"
@@ -112,12 +113,23 @@ struct TraceForm {
     std::string out;  // "" = the picture's path with .svg
     bool overwrite = false;
 };
+struct RetopoForm {
+    int faces = 2000;
+    std::string symmetry = "none";  // "none", "x", "y" or "z"
+    double keepHard = 40;           // degrees
+    bool bake = true;               // bake the original's maps onto the new mesh
+    int size = 1024;                // pixels of each side of the maps
+    std::string uv = "hidden";      // "hidden" or "unwrap"
+    std::string out;                // "" = <name>_retopo.model.json next to the source
+    bool overwrite = false;
+};
 
 // The arguments of the command for one file. dryRun true adds "dryRun" (the Preview button); every number is clamped to what the
 // command accepts, so the popup never sends a value it would refuse by range.
 Json video_sheet_args(std::string_view path, const VideoSheetForm& f, bool dryRun);
 Json sheet_fix_args(std::string_view path, const SheetFixForm& f, bool dryRun);
 Json trace_args(std::string_view path, const TraceForm& f, bool dryRun);
+Json retopo_args(std::string_view path, const RetopoForm& f);  // model.retopo has no dryRun: its popup has no Preview
 // True when two project-relative paths name one file the way the disk does (case-insensitive, either slash).
 bool browser_same_file(std::string_view a, std::string_view b);
 // What is wrong with a form before the command runs (empty when nothing is): a contradiction the command would refuse after reading
@@ -125,6 +137,7 @@ bool browser_same_file(std::string_view a, std::string_view b);
 std::string video_sheet_problem(std::string_view path, const VideoSheetForm& f);
 std::string sheet_fix_problem(std::string_view path, const SheetFixForm& f);
 std::string trace_problem(std::string_view path, const TraceForm& f);
+std::string retopo_problem(std::string_view path, const RetopoForm& f);
 
 // The lines a command's result shows in the popup (Preview) and the one-line summary after a real run. Read without trusting the
 // shape: a missing or mistyped key is skipped.
@@ -142,6 +155,7 @@ struct BrowserActionUi {
     VideoSheetForm video;
     SheetFixForm fix;
     TraceForm trace;
+    RetopoForm retopo;
     // The command in flight (a child process, child_command_job.h): what it was started for, so a result that arrives after the
     // project, the file or the popup changed is judged against this and not against what is on screen now.
     bool running = false;

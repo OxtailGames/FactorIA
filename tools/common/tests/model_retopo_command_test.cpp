@@ -26,8 +26,7 @@ void write_ball(const AssetsProject& p, const std::string& rel, float red = 200)
         const float v = float(j) / kDown, polar = v * 3.14159265f;
         for (int i = 0; i <= kAround; ++i) {
             const float u = float(i % kAround) / kAround, turn = u * 6.2831853f;
-            const float x = std::sin(polar) * std::cos(turn), y = std::cos(polar),
-                        z = std::sin(polar) * std::sin(turn);
+            const float x = std::sin(polar) * std::cos(turn), y = std::cos(polar), z = std::sin(polar) * std::sin(turn);
             in.positions.insert(in.positions.end(), {0.5f * x, 0.5f * y, 0.5f * z});
             in.normals.insert(in.normals.end(), {x, y, z});
             in.uvs.insert(in.uvs.end(), {float(i) / kAround, v});

@@ -514,13 +514,13 @@ bool main_scene_is_linear(const std::string& projectDir) {
         auto json = parse_json(*text, "project");
         return json.ok() && json->is_object() ? *json : Json::object();
     };
-    const Json project = parsed(fs::path_from_utf8(projectDir) / "factoria.json");
+    const Json project = parsed(project_file(projectDir, "factoria.json"));
     const auto main = project.find("mainScene");
     const std::string rel =
         main != project.end() && main->is_string() ? main->get<std::string>() : std::string("scenes/main.scene.json");
     auto norm = fs::normalize_checked(rel);
     if (!norm.ok() || norm->empty()) return false;
-    const Json scene = parsed(fs::path_from_utf8(projectDir) / fs::path_from_utf8(*norm));
+    const Json scene = parsed(project_file(projectDir, *norm));
     const auto settings = scene.find("settings");
     if (settings == scene.end() || !settings->is_object()) return false;
     const auto space = settings->find("colorSpace");
@@ -714,16 +714,8 @@ Json model_retopo_command(const std::string& projectDir, const Json& a) {
     embed_recorded_source(projectDir, args.meshRel);
     write_project(projectDir, args.docRel, dump_json(doc));
 
-    Json result = Json::object(
-        {{"path", args.docRel}, {"mesh", args.meshRel}, {"output", args.outputRel}, {"source", args.source}});
-    auto bake = bake_model_document(projectDir, args.docRel, {false, args.overwrite});
-    if (!bake.ok()) {
-        warnings.push_back("the document was written but not baked: " + bake.error().message + " " + bake.error().hint);
-        result.erase("output");
-    } else {
-        result["output"] = bake->output;
-    }
-    // the hashes of what was written: the same call again may replace these files while they are still these
+    // the hashes of what was written: the same call again may replace these files while they are still these. Kept
+    // before the document bake, so a call cancelled there can be made again.
     Json written = Json::object();
     std::vector<std::string> own = {args.docRel, args.meshRel};
     for (const auto& file : files) own.push_back(file.first);
@@ -734,6 +726,15 @@ Json model_retopo_command(const std::string& projectDir, const Json& a) {
         if (!done.ok()) warnings.push_back("assets.json was not updated: " + done.error().message);
     }
 
+    Json result = Json::object(
+        {{"path", args.docRel}, {"mesh", args.meshRel}, {"output", args.outputRel}, {"source", args.source}});
+    auto bake = bake_model_document(projectDir, args.docRel, {false, args.overwrite});
+    if (!bake.ok()) {
+        warnings.push_back("the document was written but not baked: " + bake.error().message + " " + bake.error().hint);
+        result.erase("output");
+    } else {
+        result["output"] = bake->output;
+    }
     // ---- the report ----
     Json report = retopo_report_json(r);
     report["sourceTriangles"] = source.mesh.triangle_count();

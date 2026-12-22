@@ -261,6 +261,48 @@ fine `remeshCells` is an error. The decimator will not open non-manifold edges, 
 the budget; the report says so and `remesh` helps. Skins and animations of the source are not read. `gameReady` (LODs, collider)
 is not written for you: add it with `model.game_ready` when the model is final.
 
+## New topology with the original's detail: `model.retopo`
+
+A sculpt, a scan or a generated mesh has its shape in hundreds of thousands of small triangles. `model.retopo` remakes it
+as a light mesh of quads with its own uvs and bakes the detail of the original onto it:
+
+```
+factoria call model.retopo '{"path":"assets/models/statue.glb","faces":4000}'
+```
+
+`path` is a `.glb`, a `.gltf` or a model document. It writes `<name>_retopo.model.json` (a `mesh` node and the materials),
+`<name>_retopo.mesh.glb` (the new mesh), the maps as `<name>_retopo_*.png`, and bakes `<name>_retopo.glb` like any
+document. `out` chooses the document. The source is never changed. In the editor: right-click a `.glb`, `.gltf` or
+`.model.json` in the Project panel, **Retopologise...**.
+
+| Argument | What it does |
+|---|---|
+| `faces` | Faces wanted, about (required): 2000 suits a prop, 8000 to 20000 a character. |
+| `symmetry` | `x`, `y` or `z`: rebuilds the half on the positive side of that plane through the origin and mirrors it. |
+| `keepHard` | Edges sharper than this many degrees stay edges (default 40; 180 keeps none). |
+| `uv` | `hidden` (default: seams out of sight), `unwrap` (xatlas) or `none` (no uvs, only with `bake: false`). |
+| `bake` | `true` (default), `false`, or `{size, cage, aoSamples, color}`. |
+| `overwrite` | Replaces outputs that exist. |
+
+**Maps.** The bake writes the normal and occlusion maps and, when the original has them, colour with alpha,
+metallic-roughness and emissive. The original's own normal map is part of the baked one. `color: false` leaves only normal
+and occlusion. With `bake: false` the new mesh keeps the material factors and none of the pictures, which were made for the
+old uvs. Colours are composed for the `colorSpace` of the main scene.
+
+**Running it again.** The same call replaces the files it wrote while nobody has changed them, so `assets.regenerate`
+works after the source changes. Any other existing output stops the call, before anything is written, unless `overwrite`
+is true. A model document with textures must be baked (`model.bake`) before it can be the source.
+
+**The report** has the faces, triangles and vertices before and after, the share of quads, the largest and mean distance
+to the original, the uv charts and how much of the seam is in sight, the bake's coverage (`texels`, `missed`, `cage`) and
+`warnings` in words. The quads are stored as pairs of triangles, marked with `"quads": true` in the primitive's extras,
+and a document that is a single `mesh` node keeps the mark when it is baked. Part names are kept, so `rig.fit` fits a
+skeleton to the result.
+
+**Limits.** Skinned, animated and morphed sources are refused: retopologise the mesh first, then rig it. The new mesh is
+not an artist's edge flow: joints that must bend well may want loops placed by hand. Thin sheets and features smaller than
+a face are rounded off; ask for more `faces`.
+
 ## Foliage cards cut to the picture: `foliage.cut_cards`
 
 A leaf or grass card is a quad whose texture is mostly transparent: the GPU shades the whole quad before the alpha test drops the
