@@ -125,10 +125,10 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
         lastEditTime_ = savedTime;
         lastEditKind_ = savedKind;
         dirty_ = savedDirty;
-    }
-    // A script that only read, or put back what it changed, leaves no step either. (One that saved leaves the scene clean.)
-    if (r.ok && name == "script.eval" && pushed && sceneSwaps_ == swaps && !undo_.empty() &&
-        undo_.back().kind == UndoEntry::Kind::Snapshot && snapshot_state() == undo_.back().data) {
+    } else if (r.ok && name == "script.eval" && pushed && sceneSwaps_ == swaps && !undo_.empty() &&
+               undo_.back().kind == UndoEntry::Kind::Snapshot && snapshot_state() == undo_.back().data) {
+        // A script that only read, or put back what it changed, leaves no step either. (One that saved leaves the scene
+        // clean.)
         undo_.pop_back();
         redo_ = std::move(savedRedo);
         lastEditKey_ = savedKey;
