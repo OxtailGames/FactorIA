@@ -123,7 +123,7 @@ Json json_of(const AssetsProject& p, const std::string& rel) { return parse_json
 
 const char* kBall = "assets/models/ball.model.json";
 const char* kBallDoc = R"({"format": "factoria.model/1",
-    "nodes": [{"op": "sphere", "id": "body", "radius": 0.5, "part": "body"}],
+    "nodes": [{"op": "sphere", "id": "body", "radius": 0.5, "segments": 16, "rings": 8, "part": "body"}],
     "uv": {"method": "unwrap"}, "texturing": {"size": 256},
     "gameReady": {"lodChain": {"enabled": true, "levels": 2}, "collider": {"shape": "decomposed", "maxHulls": 4}}})";
 
