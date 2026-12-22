@@ -130,6 +130,31 @@ Json physical_preset_args(const std::string& entityId, const std::string& compon
     return Json::object({{"id", entityId}, {"component", component}, {"fields", std::move(fields)}});
 }
 
+std::string physical_preset_note(const std::vector<Json>& renderers) {
+    bool material = false, unlit = false, texture = false;
+    for (const Json& mr : renderers) {
+        if (!mr.is_object()) continue;
+        auto text = [&](const char* key) {
+            auto it = mr.find(key);
+            return it != mr.end() && it->is_string() && !it->get<std::string>().empty();
+        };
+        auto it = mr.find("unlit");
+        material = material || text("material");
+        texture = texture || text("texture");
+        unlit = unlit || (it != mr.end() && it->is_boolean() && it->get<bool>());
+    }
+    std::string note;
+    auto say = [&](bool when, const char* what) {
+        if (when) note += (note.empty() ? "" : " ") + std::string(what);
+    };
+    say(material,
+        "The material's surface() may override these values; an unlit or full-shader material ignores metallic, "
+        "roughness, ior and transmission.");
+    say(unlit, "Unlit: metallic, roughness, ior and transmission do nothing.");
+    say(texture, "The texture is multiplied by the color.");
+    return note;
+}
+
 SharedComponents shared_components(const std::vector<std::vector<std::string>>& perEntity) {
     SharedComponents out;
     if (perEntity.empty()) return out;

@@ -69,13 +69,12 @@ TEST_CASE("material presets: at least 40 surfaces, each passing its own check, a
         CHECK(m.roughnessMin <= m.roughnessMax);
         CHECK(m.ior.has_value() == (m.metallic == 0.0f));
         for (const Vec3 c : {m.baseColorMin, preset_base_color(m), m.baseColorMax}) {
-            p.entity = Json::object(
-                {{"MeshRenderer", Json::object({{"mesh", "cube"},
-                                                {"color", Json::array({c.x, c.y, c.z, 1})},
-                                                {"metallic", m.metallic},
-                                                {"roughness", preset_roughness(m)},
-                                                {"ior", m.ior.value_or(1.5f)},
-                                                {"transmission", m.transmission}})}});
+            p.entity = Json::object({{"MeshRenderer", Json::object({{"mesh", "cube"},
+                                                                    {"color", Json::array({c.x, c.y, c.z, 1})},
+                                                                    {"metallic", m.metallic},
+                                                                    {"roughness", preset_roughness(m)},
+                                                                    {"ior", m.ior.value_or(1.5f)},
+                                                                    {"transmission", m.transmission}})}});
             CHECK(p.call(R"({"entity":"a"})")["count"] == 0);
         }
     }
@@ -209,15 +208,112 @@ TEST_CASE("material.check: a whole scene, each model file once") {
     Project p;
     p.write("assets/a.gltf",
             R"({"asset":{"version":"2.0"},"materials":[{"pbrMetallicRoughness":{"metallicFactor":0.5}}]})");
-    p.write("scenes/main.scene.json",
-            R"({"format":"factoria.scene/1","name":"main","entities":[)" + mesh_entity("dark", R"("color":[0,0,0,1])") +
-                "," + mesh_entity("fine", R"("color":[0.5,0.5,0.5,1])") +
-                R"(,{"id":"m1","components":{"MeshRenderer":{"mesh":"assets/a.gltf"}}})"
-                R"(,{"id":"m2","components":{"MeshRenderer":{"mesh":"assets/a.gltf"}}}]})");
+    p.write("scenes/main.scene.json", R"({"format":"factoria.scene/1","name":"main","entities":[)" +
+                                          mesh_entity("dark", R"("color":[0,0,0,1])") + "," +
+                                          mesh_entity("fine", R"("color":[0.5,0.5,0.5,1])") +
+                                          R"(,{"id":"m1","components":{"MeshRenderer":{"mesh":"assets/a.gltf"}}})"
+                                          R"(,{"id":"m2","components":{"MeshRenderer":{"mesh":"assets/a.gltf"}}}]})");
     const Json r = p.call(R"({"scene":"scenes/main.scene.json"})");
     CHECK(r["meshRenderers"] == 4);
     CHECK(codes(r) == std::multiset<std::string>{"partial_metalness", "too_dark"});
     CHECK(r["count"] == 2);
+}
+
+TEST_CASE("material.check: see-through and emissive surfaces are not judged as their opaque selves") {
+    Project p;
+    p.write("shaders/a.surface.glsl", "void surface(inout Surface s) {}\n");
+    const std::string params = R"("params":{"color":{"type":"color","default":[0.02,0.02,0.02,1],"doc":"c"}}})";
+    p.write("materials/solid.material.json",
+            R"({"format":"factoria.material/1","shader":"shaders/a.surface.glsl",)" + params);
+    p.write("materials/blend.material.json",
+            R"({"format":"factoria.material/1","shader":"shaders/a.surface.glsl","alphaMode":"blend",)" + params);
+    auto of = [&](const std::string& fields) {
+        p.entity = Json::parse(R"({"MeshRenderer":{"mesh":"cube",)" + fields + "}}");
+        return codes(p.call(R"({"entity":"a"})"));
+    };
+    const std::multiset<std::string> dark = {"too_dark"};
+    CHECK(of(R"("color":[0.02,0.02,0.02,1])") == dark);
+    CHECK(of(R"("color":[0.02,0.02,0.02,0.5])").empty());
+    CHECK(of(R"("material":"materials/solid.material.json")") == dark);
+    CHECK(of(R"("material":"materials/solid.material.json","color":[1,1,1,0.5])") == dark);  // the material decides
+    CHECK(of(R"("material":"materials/blend.material.json")").empty());
+    CHECK(of(R"("material":"materials/solid.material.json","emissive":[1,0,0,1])").empty());
+    CHECK(of(R"("material":"materials/solid.material.json","transmission":1)").empty());
+    CHECK(codes(p.call(R"({"material":"materials/solid.material.json"})")) == dark);
+    CHECK(p.call(R"({"material":"materials/blend.material.json"})")["count"] == 0);
+
+    const auto model = [](const std::string& extra) {
+        return R"({"format":"factoria.model/1","materials":{"tar":{"color":[0.005,0.005,0.005,1])" + extra +
+               R"(}},"nodes":[{"op":"box","material":"tar"}]})";
+    };
+    p.write("assets/solid.model.json", model(""));
+    p.write("assets/blend.model.json", model(R"(,"blend":true)"));
+    CHECK(codes(p.call(R"({"material":"assets/solid.model.json"})")) == dark);
+    CHECK(p.call(R"({"material":"assets/blend.model.json"})")["count"] == 0);
+
+    const auto gltf = [](const std::string& extra) {
+        return R"({"materials":[{"name":"tar","pbrMetallicRoughness":{"baseColorFactor":[0.005,0.005,0.005,1],)"
+               R"("metallicFactor":0})" +
+               extra + "}]}";
+    };
+    p.write("assets/solid.gltf", gltf(""));
+    p.write("assets/blend.gltf", gltf(R"(,"alphaMode":"BLEND")"));
+    CHECK(codes(p.call(R"({"material":"assets/solid.gltf"})")) == dark);
+    CHECK(p.call(R"({"material":"assets/blend.gltf"})")["count"] == 0);
+}
+
+TEST_CASE("material.check: what an entity's material has no param for is checked on the MeshRenderer") {
+    Project p;
+    p.write("shaders/a.surface.glsl", "void surface(inout Surface s) {}\n");
+    p.write("materials/m\u00e1rmol.material.json",
+            R"({"format":"factoria.material/1","shader":"shaders/a.surface.glsl",)"
+            R"("params":{"glow":{"type":"float","default":0,"doc":"g"}}})");
+    p.entity = Json::parse(R"({"MeshRenderer":{"mesh":"cube","material":"materials/m\u00e1rmol.material.json",)"
+                           R"("color":[0.02,0.02,0.02,1],"metallic":0.5,"ior":3}})");
+    const Json r = p.call(R"({"entity":"a"})");
+    CHECK(codes(r) == std::multiset<std::string>{"ior_out_of_range", "partial_metalness"});
+    for (const Json& w : r["warnings"]) {
+        CHECK(w["field"].get<std::string>().starts_with("MeshRenderer."));
+        CHECK(w["why"].get<std::string>().find("surface()") != std::string::npos);
+    }
+}
+
+TEST_CASE("material.check: a replaced materialColors entry is judged instead of the file's color") {
+    Project p;
+    p.write("assets/a.gltf",
+            R"({"materials":[{"name":"tar","pbrMetallicRoughness":{"baseColorFactor":[0.005,0.005,0.005,1],)"
+            R"("metallicFactor":0}},{"name":"chalk","pbrMetallicRoughness":{"metallicFactor":0}}]})");
+    p.entity = Json::parse(
+        R"({"MeshRenderer":{"mesh":"assets/a.gltf","materialColors":{"tar":[0.5,0.5,0.5],"chalk":[0.99,0.99,0.99,1]}}})");
+    Json r = p.call(R"({"entity":"a"})");
+    REQUIRE(codes(r) == std::multiset<std::string>{"too_bright"});
+    const Json& w = r["warnings"][0];
+    CHECK(w["field"] == "MeshRenderer.materialColors.chalk");
+    CHECK(w["luminanceLinear"].get<double>() > 0.92);
+    CHECK(w["range"]["minLuminanceLinear"] == 0.015);
+    CHECK(w["range"]["maxLuminanceLinear"] == 0.92);
+    // One user that keeps the file's color is enough for the file to be judged.
+    p.write(
+        "scenes/main.scene.json",
+        R"({"format":"factoria.scene/1","name":"main","entities":[)"
+        R"({"id":"a","components":{"MeshRenderer":{"mesh":"assets/a.gltf","materialColors":{"tar":[0.5,0.5,0.5,1]}}}},)"
+        R"({"id":"b","components":{"MeshRenderer":{"mesh":"assets/a.gltf"}}}]})");
+    r = p.call(R"({"scene":"scenes/main.scene.json"})");
+    CHECK(codes(r) == std::multiset<std::string>{"too_dark"});
+}
+
+TEST_CASE("material.check: a scene gives one warning per finding, however many entities share it") {
+    Project p;
+    std::string entities;
+    for (int i = 0; i < 250; ++i)
+        entities += (i ? "," : "") + mesh_entity("e" + std::to_string(i), R"("color":[0.01,0.01,0.01,1])");
+    p.write("scenes/main.scene.json", R"({"format":"factoria.scene/1","name":"main","entities":[)" + entities + "]}");
+    const Json r = p.call(R"({"scene":"scenes/main.scene.json"})");
+    CHECK(r["count"] == 1);
+    CHECK_FALSE(r.contains("notListed"));
+    CHECK(r["warnings"][0]["entities"] == 250);
+    CHECK(r["warnings"][0]["entityIds"].size() == 5);
+    CHECK_FALSE(r["warnings"][0].contains("entity"));
 }
 
 TEST_CASE("material.check: arguments that cannot be meant") {

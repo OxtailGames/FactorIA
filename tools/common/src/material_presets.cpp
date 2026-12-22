@@ -15,16 +15,12 @@ namespace {
 
 float round3(double v) { return float(std::floor(v * 1000.0 + 0.5) / 1000.0); }
 
-double to_linear(double v) {
-    return v <= 0.04045 ? v / 12.92 : det::f64::pow((v + 0.055) / 1.055, 2.4);
-}
-double to_srgb(double v) {
-    return v <= 0.0031308 ? v * 12.92 : 1.055 * det::f64::pow(v, 1.0 / 2.4) - 0.055;
-}
+double to_linear(double v) { return v <= 0.04045 ? v / 12.92 : det::f64::pow((v + 0.055) / 1.055, 2.4); }
+double to_srgb(double v) { return v <= 0.0031308 ? v * 12.92 : 1.055 * det::f64::pow(v, 1.0 / 2.4) - 0.055; }
 
 // A dielectric, its base colour range written as sRGB bytes.
-MaterialPreset solid(const char* name, const char* kind, const char* doc, int r0, int g0, int b0, int r1, int g1, int b1,
-                     float rough0, float rough1, float ior) {
+MaterialPreset solid(const char* name, const char* kind, const char* doc, int r0, int g0, int b0, int r1, int g1,
+                     int b1, float rough0, float rough1, float ior) {
     MaterialPreset p;
     p.name = name;
     p.kind = kind;
@@ -61,10 +57,11 @@ std::vector<MaterialPreset> make_materials() {
     return {
         metal("gold", "Pure gold.", 1.00, 0.77, 0.34, 0.1f, 0.5f),
         metal("silver", "Pure silver, the most reflective metal.", 0.95, 0.93, 0.88, 0.05f, 0.45f),
-        metal("copper", "Clean copper (tarnished copper is darker and not a metal where the patina is).", 0.93, 0.62, 0.52,
-              0.15f, 0.55f),
+        metal("copper", "Clean copper (tarnished copper is darker and not a metal where the patina is).", 0.93, 0.62,
+              0.52, 0.15f, 0.55f),
         metal("aluminium", "Bare aluminium, brushed or cast.", 0.91, 0.92, 0.92, 0.15f, 0.6f),
-        metal("iron", "Clean iron (rust is not a metal: metallic 0 where it has rusted).", 0.56, 0.57, 0.58, 0.3f, 0.7f),
+        metal("iron", "Clean iron (rust is not a metal: metallic 0 where it has rusted).", 0.56, 0.57, 0.58, 0.3f,
+              0.7f),
         metal("stainless_steel", "Stainless steel, from polished to brushed.", 0.67, 0.64, 0.60, 0.1f, 0.6f),
         metal("chromium", "Chrome plating, usually polished.", 0.55, 0.56, 0.55, 0.02f, 0.3f),
         metal("titanium", "Bare titanium, a dull warm grey.", 0.54, 0.50, 0.45, 0.2f, 0.6f),
@@ -80,7 +77,8 @@ std::vector<MaterialPreset> make_materials() {
         solid("oak", "wood", "Oak, planed or oiled.", 140, 100, 62, 190, 145, 100, 0.5f, 0.8f, 1.5f),
         solid("pine", "wood", "Pale softwood such as pine.", 185, 145, 95, 228, 188, 140, 0.5f, 0.8f, 1.5f),
         solid("walnut", "wood", "Dark hardwood such as walnut.", 72, 48, 32, 115, 80, 56, 0.4f, 0.7f, 1.5f),
-        solid("birch", "wood", "Very pale wood such as birch or maple.", 195, 170, 132, 232, 208, 172, 0.45f, 0.75f, 1.5f),
+        solid("birch", "wood", "Very pale wood such as birch or maple.", 195, 170, 132, 232, 208, 172, 0.45f, 0.75f,
+              1.5f),
         solid("bark", "wood", "Tree bark.", 62, 48, 36, 115, 92, 72, 0.85f, 1.0f, 1.5f),
         solid("granite", "stone", "Granite, speckled grey or pink.", 100, 95, 92, 175, 160, 155, 0.4f, 0.85f, 1.5f),
         solid("marble", "stone", "Polished white marble.", 195, 192, 188, 235, 232, 226, 0.08f, 0.35f, 1.55f),
@@ -93,12 +91,13 @@ std::vector<MaterialPreset> make_materials() {
         solid("concrete", "concrete", "Plain concrete.", 125, 122, 118, 185, 182, 176, 0.7f, 0.95f, 1.5f),
         solid("plaster", "concrete", "White plaster or stucco.", 200, 196, 188, 238, 236, 230, 0.8f, 1.0f, 1.5f),
         solid("dry_soil", "soil", "Dry earth.", 115, 90, 62, 170, 140, 108, 0.85f, 1.0f, 1.5f),
-        solid("wet_soil", "soil", "Wet earth: darker and shinier than dry.", 52, 40, 28, 92, 72, 52, 0.35f, 0.7f, 1.45f),
+        solid("wet_soil", "soil", "Wet earth: darker and shinier than dry.", 52, 40, 28, 92, 72, 52, 0.35f, 0.7f,
+              1.45f),
         solid("clay", "soil", "Raw clay.", 145, 105, 75, 195, 150, 118, 0.6f, 0.9f, 1.5f),
         solid("sand", "sand", "Dry beach or desert sand.", 180, 152, 110, 230, 205, 160, 0.8f, 1.0f, 1.5f),
         solid("gravel", "sand", "Loose grey gravel.", 100, 95, 88, 165, 158, 148, 0.8f, 1.0f, 1.5f),
-        solid("fresh_snow", "snow", "New snow, the brightest natural surface.", 232, 236, 240, 244, 246, 248, 0.4f, 0.8f,
-              1.31f),
+        solid("fresh_snow", "snow", "New snow, the brightest natural surface.", 232, 236, 240, 244, 246, 248, 0.4f,
+              0.8f, 1.31f),
         solid("old_snow", "snow", "Settled, dirty or melting snow.", 190, 196, 202, 228, 232, 236, 0.5f, 0.9f, 1.31f),
         clear(solid("ice", "ice", "Clear ice. The base colour is the tint of what passes through.", 205, 228, 236, 240,
                     246, 250, 0.05f, 0.3f, 1.31f),
@@ -111,13 +110,13 @@ std::vector<MaterialPreset> make_materials() {
         clear(solid("frosted_glass", "glass", "Frosted or sandblasted glass.", 225, 230, 232, 242, 245, 246, 0.3f, 0.6f,
                     1.52f),
               1.0f),
-        clear(solid("diamond", "gem", "Diamond: its high ior gives the fire.", 236, 238, 240, 245, 246, 248, 0.0f, 0.05f,
-                    2.42f),
+        clear(solid("diamond", "gem", "Diamond: its high ior gives the fire.", 236, 238, 240, 245, 246, 248, 0.0f,
+                    0.05f, 2.42f),
               1.0f),
         solid("white_plastic", "plastic", "White moulded plastic.", 210, 210, 208, 236, 236, 234, 0.2f, 0.6f, 1.5f),
         solid("black_plastic", "plastic", "Black moulded plastic.", 36, 36, 36, 64, 64, 66, 0.2f, 0.6f, 1.5f),
-        solid("red_plastic", "plastic", "Red moulded plastic; take the hue you want at this lightness.", 160, 28, 28, 215,
-              62, 55, 0.2f, 0.6f, 1.5f),
+        solid("red_plastic", "plastic", "Red moulded plastic; take the hue you want at this lightness.", 160, 28, 28,
+              215, 62, 55, 0.2f, 0.6f, 1.5f),
         solid("black_rubber", "rubber", "Tyre rubber.", 34, 34, 34, 62, 62, 62, 0.7f, 0.95f, 1.52f),
         solid("grey_rubber", "rubber", "Grey or coloured rubber.", 80, 80, 80, 135, 135, 135, 0.6f, 0.9f, 1.52f),
         solid("cotton", "fabric", "White or undyed cotton.", 200, 198, 190, 236, 234, 228, 0.85f, 1.0f, 1.5f),
@@ -135,8 +134,8 @@ std::vector<MaterialPreset> make_materials() {
         solid("worn_asphalt", "asphalt", "Old, sun bleached asphalt.", 80, 80, 80, 125, 124, 120, 0.7f, 0.95f, 1.5f),
         solid("leaf", "foliage", "A broad leaf.", 55, 85, 30, 115, 150, 75, 0.4f, 0.7f, 1.45f),
         solid("grass", "foliage", "Grass.", 72, 105, 35, 140, 172, 82, 0.6f, 0.9f, 1.45f),
-        solid("charcoal", "carbon", "Charcoal, about the darkest everyday surface.", 40, 40, 40, 62, 62, 62, 0.85f, 1.0f,
-              1.5f),
+        solid("charcoal", "carbon", "Charcoal, about the darkest everyday surface.", 40, 40, 40, 62, 62, 62, 0.85f,
+              1.0f, 1.5f),
         solid("porcelain", "ceramic", "Glazed white porcelain.", 215, 216, 214, 242, 242, 240, 0.05f, 0.2f, 1.5f),
         solid("wax", "wax", "Candle wax.", 215, 198, 165, 244, 232, 208, 0.3f, 0.55f, 1.45f),
         solid("bone", "bone", "Dry bone or ivory.", 200, 188, 155, 238, 228, 202, 0.4f, 0.7f, 1.54f),
@@ -166,8 +165,8 @@ std::vector<LightPreset> make_lights() {
         lamp("golden_hour_sun", "sun", "The sun a few degrees up, long warm shadows.", 3500, 0.65f),
         lamp("morning_sun", "sun", "The sun mid morning or mid afternoon.", 4800, 0.85f),
         lamp("noon_sun", "sun", "The sun high in a clear sky: the reference, intensity 1.", 5600, 1.0f),
-        lamp("overcast_sky", "sky", "A cloudy day: soft, slightly blue (a weak directional or the ambient light).", 6800,
-             0.35f),
+        lamp("overcast_sky", "sky", "A cloudy day: soft, slightly blue (a weak directional or the ambient light).",
+             6800, 0.35f),
         lamp("clear_blue_sky", "sky", "The blue of the open sky, what fills a shadow.", 12000, 0.2f),
         lamp("open_shade", "sky", "Daylight in the shade.", 8000, 0.25f),
         lamp("full_moon", "moon", "Moonlight: far weaker in reality, kept visible here.", 4100, 0.08f),
@@ -206,7 +205,9 @@ Result<const MaterialPreset*> find_material_preset(std::string_view name) {
     return find_named(material_presets(), name, "material");
 }
 
-Result<const LightPreset*> find_light_preset(std::string_view name) { return find_named(light_presets(), name, "light"); }
+Result<const LightPreset*> find_light_preset(std::string_view name) {
+    return find_named(light_presets(), name, "light");
+}
 
 float preset_srgb_to_linear(float srgb) { return float(to_linear(double(srgb))); }
 float preset_linear_to_srgb(float linear) { return float(to_srgb(double(linear))); }

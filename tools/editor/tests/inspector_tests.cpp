@@ -503,3 +503,12 @@ TEST_CASE("inspector: a physical value picker is one scene.set_component call th
         }
     }
 }
+
+TEST_CASE("inspector: the picker says when a material preset will not show") {
+    CHECK(physical_preset_note({Json::parse(R"({"material":"","texture":"","unlit":false})")}).empty());
+    CHECK(physical_preset_note({Json::parse(R"({"material":"materials/a.material.json"})")}).find("surface()") !=
+          std::string::npos);
+    CHECK(physical_preset_note({Json::parse(R"({"unlit":true})")}).find("Unlit") != std::string::npos);
+    CHECK(physical_preset_note({Json::object(), Json::parse(R"({"texture":"a.png"})")}).find("texture") !=
+          std::string::npos);
+}

@@ -554,6 +554,9 @@ void Editor::draw_physical_picker(const std::string& component, const std::vecto
                     "(material.presets). One undo step."
                   : "Set color, metallic, roughness, ior and transmission to a real surface's (material.presets). One "
                     "undo step. A model file keeps its own metallic and roughness: there the color only tints it.");
+    if (!light)
+        if (const std::string note = physical_preset_note(current); !note.empty())
+            ImGui::TextWrapped("%s", note.c_str());
     if (!picked.empty()) {
         const std::string key = "insp:physical:" + std::to_string(uiFrame_);  // one key: one undo step for all of them
         std::string err;

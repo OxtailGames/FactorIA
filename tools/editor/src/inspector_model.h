@@ -78,6 +78,9 @@ Json field_edit_args(const std::string& entityId, const std::string& component, 
 // alpha is kept. Null when the component has no presets or there is no preset of that name.
 Json physical_preset_args(const std::string& entityId, const std::string& component, const std::string& preset,
                           const Json& current);
+// Why a material preset would not show as picked, for the MeshRenderers of the selection (their JSON): a custom material,
+// `unlit` or a texture. "" when it shows.
+std::string physical_preset_note(const std::vector<Json>& renderers);
 // The text of a Json field's box, parsed: the error names the line and column and says how to fix it.
 Result<Json> parse_json_box(const std::string& text);
 // A short message of a failed command's `error` object ("message" and, when there is one, " " + "hint").

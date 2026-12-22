@@ -303,7 +303,9 @@ exposure. They are not lux or lumen.
 
 `material.check` takes one of `{material}` (`.material.json`, `.model.json`, `.glb`, `.gltf`), `{entity}` (of the open
 scene) or `{scene}` and warns, per value, what no real surface has, with the value, the plausible range, why and the
-nearest preset:
+nearest preset. The three brightness warnings give the `luminanceLinear` they measured and a `range` of
+`minLuminanceLinear` and `maxLuminanceLinear`. A `{scene}` check gives one warning per distinct finding, with the number of
+`entities` and the first `entityIds`.
 
 | Code | When |
 |---|---|
@@ -316,10 +318,13 @@ nearest preset:
 
 They are warnings only, and nothing acts on them. A stylised game keeps the values it chose and passes the codes it does
 not want to see: `{"scene": "scenes/main.scene.json", "ignore": ["too_bright", "too_dark"]}`. Brightness is not judged
-where a texture multiplies the color, on unlit, custom-lit or see-through surfaces, and an emissive one is never
-`too_dark`. For a model file the file's own materials are checked, not the `MeshRenderer.color` that tints them; in a
-`.material.json` the params named `color`, `baseColor`, `albedo`, `metallic`, `roughness` and `ior` are read. Lights are
-not checked.
+where a texture multiplies the color, on unlit, custom-lit or see-through surfaces (a blend material, a
+`MeshRenderer.color` alpha under 1 where there is no material, `transmission`), and an emissive one is never `too_dark`.
+For a model file the file's own materials are checked, not the `MeshRenderer.color` that tints them; a color that
+`MeshRenderer.materialColors` puts in place of one is judged instead of the file's. A glTF color factor is linear light,
+as the format defines it, and is judged as such. In a `.material.json` the params named `color`, `baseColor`, `albedo`,
+`metallic`, `roughness` and `ior` are read; what an entity's material has no param for is checked on its `MeshRenderer`,
+although `surface()` may override it. Lights are not checked.
 
 In the editor, **Physical value...** under a `MeshRenderer` or a `Light` in the Inspector writes a preset's values
 ([EDITOR.md](EDITOR.md)).

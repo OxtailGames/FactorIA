@@ -6,6 +6,7 @@ Older versions, one file per minor version with its patch releases: [0.72](chang
 
 ## Unreleased
 
+- **Fixed: materials with accented names on Windows.** A `.material.json` (or its shader or textures) whose path has a letter outside the ANSI code page or an accent was looked up under a mangled name and did not load.
 - **Physical values for materials and lights.** `material.presets` lists real surfaces (base color, roughness, metalness, ior) and lights (color temperature, relative intensity), the Inspector has a **Physical value...** picker under MeshRenderer and Light, and `material.check` warns about values no real surface has in a material, an entity or a scene.
 - **Fixed: `this.on` listeners end with their behaviour.** A listener kept running after its entity was destroyed or its `Script` component was removed or changed, and a hot reload added a second copy of it.
 - **AI tool configuration is protected.** No command writes, edits or deletes `.claude/`, `.codex/`, `.cursor/`, `.gemini/`, `.vscode/` or `.mcp.json` of a project (in any letter case and through links): those files decide which programs an AI tool may start, so you edit them. Reading them works, and `factoria new`, `factoria ai` and the editor's setup buttons still write them. `checkpoint.restore` leaves them as they are and lists those that differ in `kept`; the editor's Revert still puts them back.
