@@ -14,6 +14,13 @@ Older versions, one file per minor version with its patch releases: [0.72](chang
 - **UV seams where nobody looks.** `uv.method: "hidden"` cuts a model along the edges that are seen least and flattens the pieces with the engine's own solver, with no mirrored or overlapping pieces; `uv.cuts` and `uv.keep` take edge queries for the edges to cut or to leave whole. `unwrap` is still the default and lightmaps do not change (`docs/modeling/MODELING_EDITING.md`, "UVs").
 - **Fixed: `unwrap` crashed on very smooth surfaces.** A sphere or a tube with more than about 450 segments was taken for one
   flat piece, which folded it over itself or closed the program. Such surfaces are now cut into patches.
+- **Editor fixes.** Closing or changing the project while `project.test` or a long `game.step` runs answers its caller
+  instead of going on over the next project; Play waits for the project's tests; a `scene.save` after an import over the open
+  scene in the same script is refused instead of writing the old scene back; a scene change the game asks for in a short
+  `game.step` is no longer taken for unsaved work; a console line that changes nothing leaves no Undo step. A long shader
+  error in the Graph panel scrolls in its own box, so the buttons under it stay within reach.
+- **Protected files.** `game.screenshot()` of a script cannot write over the configuration of an AI tool (`.mcp.json`,
+  `.claude/`...), and a protected name written with invisible characters, which some Mac disks ignore, is refused too.
 - **How much of a model's UV seams is seen.** The UV report of `model.uv`, `model.info`, `model.create`, `model.edit` and `model.bake` has `seamInSight`: the length and share of the seams that can be seen from outside the model, so two ways of cutting it can be compared (`docs/modeling/MODELING_EDITING.md`, "UVs").
 - **Fixed: materials with accented names on Windows.** A `.material.json` (or its shader or textures) whose path has a letter outside the ANSI code page or an accent was looked up under a mangled name and did not load.
 - **Physical values for materials and lights.** `material.presets` lists real surfaces (base color, roughness, metalness, ior) and lights (color temperature, relative intensity), the Inspector has a **Physical value...** picker under MeshRenderer and Light, and `material.check` warns about values no real surface has in a material, an entity or a scene.

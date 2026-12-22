@@ -10,6 +10,7 @@
 #include <set>
 #include <system_error>
 #include <thread>
+#include <utility>
 #include <filesystem>
 #include <format>
 
@@ -592,6 +593,7 @@ void Editor::on_cleanup() {
     if (atWatchdog_.joinable()) atWatchdog_.join();
     set_update_status_extra("editor", nullptr);
     ai_stop(restartAfterQuit_ ? "editor_restart" : "editor_closing");
+    drop_sliced_job();
     queue_.close();
     wall_release_textures();
     if (uiUp_) {
@@ -661,6 +663,7 @@ bool Editor::boot(const std::string& dirIn) {
     coverWrittenAt_ = -1e9;   // the next project's first save may write its own
     wall_release_textures();  // the wall's pictures belong to the UI that is about to be torn down
     ai_stop("project_closed");
+    drop_sliced_job();                // a game.step or project.test in slices belongs to the engine that goes away
     reset_export_state();             // an export of the previous project finishes first
     reset_phone_state();              // and the phone server of the previous project stops
     reset_auto_play_state();          // a bot still playing the previous project is stopped
@@ -912,6 +915,14 @@ void Editor::install_command_overrides() {
             // fs::resolve_for_write. `path` is the project-relative spelling.
             const std::string path = resolve_caller_project_path(requested, "scene.save");
             const bool overOpen = is_open_scene_file(path);
+            if (overOpen && importReloadPending_)
+                throw CommandError(
+                    "scene_file_newer",
+                    "'" + scenePath_ +
+                        "' was rebuilt on disk by an import earlier in this script: scene.save would write the "
+                        "scene from before the import over it.",
+                    "Run fa.call(\"scene.reload\", {discardUnsaved: true}) first to work on the imported scene, or "
+                    "end the script: the editor then loads it.");
             if (play_ != PlayState::Edit && overOpen && !is_open_scene_file(current))
                 throw CommandError("invalid_argument",
                                    "The game is in '" + current + "': scene.save would write it over '" + scenePath_ +
@@ -960,6 +971,7 @@ void Editor::install_command_overrides() {
                 dirty_ = false;
                 cells_.reload(world());
                 ++sceneSwaps_;
+                importReloadPending_ = false;  // what an import wrote is on screen now
                 note_clean_scene();
             }
             return Json::object(
@@ -981,6 +993,7 @@ void Editor::install_command_overrides() {
             // follows at once, so that what comes next in the same script is about the new scene.
             if (play_ == PlayState::Edit && out.contains("ok") && !out.value("async", false)) {
                 ++sceneSwaps_;
+                if (out.value("ok", false)) importReloadPending_ = false;
                 if (world().scene_path() != scenePath_) {
                     sync_scene_path();
                 } else if (out.value("ok", false) || !dropping) {  // the same file again: the world is what it holds
@@ -1014,7 +1027,7 @@ void Editor::install_command_overrides() {
         [this](const std::string& path) {
             if (play_ != PlayState::Edit || testsRunning_) return true;
             const bool accepted = dropAccepted_ && fs::normalize(dropAccepted_->first) == fs::normalize(path) &&
-                                  snapshot_state() == dropAccepted_->second;
+                                  (simulating_ ? simulatingAccepted_ : snapshot_state() == dropAccepted_->second);
             if (accepted || !scene_drop_loses_work()) return true;
             notify("Did not load " + path + ": " + scenePath_ + " has unsaved changes. Save it and load again.", 1);
             FA_WARN("editor", "scene change to '{}' dropped: '{}' has unsaved changes (scene.save first)", path,
@@ -1208,6 +1221,12 @@ void Editor::on_event(const sapp_event* e) {
     }
 }
 
+void Editor::drop_sliced_job() {
+    slicedJob_ = nullptr;
+    slicedTests_ = false;
+    if (const std::function<void()> abort = std::exchange(slicedAbort_, nullptr)) abort();
+}
+
 // ------------------------------------------------------------------------------------------
 std::optional<CommandResult> Editor::run_queued(const std::string& name, const Json& args) {
     const auto t0 = std::chrono::steady_clock::now();
@@ -1217,6 +1236,15 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
     auto finishNote = [this, name, args](const std::shared_ptr<std::promise<CommandResult>>& promise, CommandResult r) {
         after_command(name, args, r);
         promise->set_value(std::move(r));
+    };
+    // The answer of a command in slices whose project closes before its last slice.
+    auto abort_note = [this, name](std::promise<CommandResult>& promise, const AiLockRecord& locks) {
+        CommandResult gone;
+        gone.error = Json::object({{"code", "project_closed"},
+                                   {"message", name + " did not finish: the editor closed the project it ran on."},
+                                   {"hint", "Open the project again and repeat the call."}});
+        ai_give_back_locks(locks, gone);
+        promise.set_value(std::move(gone));
     };
 
     // limits.folderLocks: a command of an AI run (the queue tags it with the chat) that writes where another live run holds the folder
@@ -1251,6 +1279,7 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
         const std::size_t errs0 = error_count();
         const std::uint64_t seq0 = log_last_seq();
         const int total = *left;
+        slicedAbort_ = [abort_note, promise, locks] { abort_note(*promise, *locks); };
         slicedJob_ = [this, promise, left, total, inputFrames, errs0, seq0, finish]() {
             const auto s0 = std::chrono::steady_clock::now();
             while (*left > 0) {
@@ -1313,6 +1342,8 @@ std::optional<CommandResult> Editor::run_queued(const std::string& name, const J
                                                                {"logs", Json::array()}}));
             auto summary = std::make_shared<std::string>();
             auto next = std::make_shared<std::size_t>(0);
+            slicedAbort_ = [abort_note, promise, locks] { abort_note(*promise, *locks); };
+            slicedTests_ = true;
             slicedJob_ = [this, promise, files, filter, merged, summary, next, finish]() {
                 Json a = Json::object({{"files", Json::array({files[*next]})}});
                 if (!filter.empty()) a["filter"] = filter;
@@ -1435,7 +1466,11 @@ void Editor::on_frame(double dt) {
         // The Win32 message loop only runs between frames: a long AI command inside this frame makes Windows treat the
         // window as hung. So queued commands share a ~10 ms budget per frame, and the two known long ones are sliced.
         if (slicedJob_) {
-            if (slicedJob_()) slicedJob_ = nullptr;
+            if (slicedJob_()) {
+                slicedJob_ = nullptr;
+                slicedAbort_ = nullptr;
+                slicedTests_ = false;
+            }
         } else {
             queue_.pump([this](const std::string& name, const Json& args) { return run_queued(name, args); }, 10.0);
         }
@@ -1711,6 +1746,7 @@ void Editor::begin_call_state() {
 bool Editor::scene_drop_loses_work() {
     if (!unsavedBeforeEdit_) return has_unsaved_scene();
     if (has_unsaved_terrain() || cells_.any_dirty()) return true;
+    if (simulating_ && !cleanState_) return *unsavedBeforeEdit_;
     const std::optional<Json>& clean = cleanState_ ? cleanState_ : callStartState_;
     return !clean || snapshot_state() != *clean;
 }
@@ -1881,6 +1917,10 @@ void Editor::reload_scene_from_disk(bool keepUndo) {
 // (and Step, which starts the game too) waits while ANY chat's run is going, and the AI panel sends nothing while the game
 // runs. The note names the chats that are working (ai_editing_note).
 bool Editor::ai_blocks_play() {
+    if (play_ == PlayState::Edit && slicedTests_) {  // each file of the tests takes the live world and puts it back
+        notify("The project's tests are running: play when they end.", 1);
+        return true;
+    }
     if (play_ != PlayState::Edit || !ai_running()) return false;
     notify(ai_editing_note(), 1);
     return true;

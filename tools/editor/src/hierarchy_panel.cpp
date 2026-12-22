@@ -102,8 +102,14 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
         savedDirty = dirty_;
         pushed = begin_edit(key);
     }
+    // What the simulation moves is not the user's work: a scene the game asks for in these frames, or an async load that was
+    // already allowed, is judged by what was unsaved before them.
+    simulating_ = snapshot && !outerUnsaved && (name == "game.step" || name == "game.input");
+    simulatingAccepted_ = simulating_ && dropAccepted_ && snapshot_state() == dropAccepted_->second;
     r = engine_->commands().call(name, args);
     if (snapshot && !outerUnsaved) end_scripted_scene_change(r);
+    if (simulatingAccepted_ && dropAccepted_) dropAccepted_->second = snapshot_state();
+    if (!outerUnsaved) simulating_ = simulatingAccepted_ = false;
     unsavedBeforeEdit_ = outerUnsaved;
     after_command(name, args, r);
     if (!outerUnsaved) reload_imported_scene();
@@ -119,6 +125,16 @@ CommandResult Editor::edit_command(const std::string& key, const std::string& na
         lastEditTime_ = savedTime;
         lastEditKind_ = savedKind;
         dirty_ = savedDirty;
+    }
+    // A script that only read, or put back what it changed, leaves no step either. (One that saved leaves the scene clean.)
+    if (r.ok && name == "script.eval" && pushed && sceneSwaps_ == swaps && !undo_.empty() &&
+        undo_.back().kind == UndoEntry::Kind::Snapshot && snapshot_state() == undo_.back().data) {
+        undo_.pop_back();
+        redo_ = std::move(savedRedo);
+        lastEditKey_ = savedKey;
+        lastEditTime_ = savedTime;
+        lastEditKind_ = savedKind;
+        dirty_ = dirty_ && savedDirty;
     }
     if (!outerUnsaved) {
         settle_clean_state();

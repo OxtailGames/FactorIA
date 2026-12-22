@@ -717,12 +717,108 @@ void Editor::at_section_UX(AtScript& at) {
         at_check(save_scene_now() && read_file(w->a + "/" + w->scene).find("Tilemap") != std::string::npos,
                  "...and Ctrl+S does not put the old world over it");
     });
+    back_to_first();
+    step(4, [this, w] {
+        const std::string import =
+            std::string(R"(fa.call("scene.import_ascii", {rows: ["#"], legend: {"#": 0}, path: ")") + w->scene +
+            R"("}); )";
+        const std::optional<CommandResult> r =
+            run_queued("script.eval", Json::object({{"code", import + R"(fa.call("scene.save"))"}}));
+        at_check(r && !r->ok && r->error.dump().find("rebuilt on disk") != std::string::npos,
+                 "a save after the import in the same script is refused: " + (r ? r->error.dump() : std::string()));
+        at_check(read_file(w->a + "/" + w->scene).find("Tilemap") != std::string::npos && !has_unsaved_work(),
+                 "...the file keeps what the import wrote and the viewport shows it");
+        const std::optional<CommandResult> again = run_queued(
+            "script.eval",
+            Json::object(
+                {{"code", import + R"(fa.call("scene.reload", {discardUnsaved: true}); fa.call("scene.save"))"}}));
+        at_check(again && again->ok, "...and a reload before it is enough" +
+                                         (again && !again->ok ? ": " + again->error.dump() : std::string()));
+    });
+
+    // ---- a script that changes nothing leaves no Undo step and no unsaved mark
+    back_to_first();
+    step(4, [this, mark] {
+        run_console_line("> 1 + 1");
+        at_check(undo_.size() == 0 && !dirty(), "a console line that only reads leaves nothing to undo");
+        mark();
+        const std::size_t steps = undo_.size();
+        const std::optional<CommandResult> r = run_queued("script.eval", Json::object({{"code", "1 + 1"}}));
+        at_check(r && r->ok && undo_.size() == steps && dirty(), "...and keeps the unsaved mark of an earlier edit");
+        forget_all_unsaved();
+    });
+
+    // ---- what the simulation moves does not stop a scene change of the game
+    back_to_first();
+    step(4, [this, write_b, quotedB, w] {
+        write_b();
+        write_file(w->a + "/scripts/ux-mover.js", "import { Behaviour, scene } from \"factoria\";\n"
+                                                  "export default class UxMover extends Behaviour {\n"
+                                                  "  onStart() { this.frames = 0; }\n"
+                                                  "  onUpdate() {\n"
+                                                  "    this.entity.position.x += 1;\n"
+                                                  "    if (++this.frames === 4) scene.load(" +
+                                                      quotedB + ");\n  }\n}\n");
+        const std::optional<CommandResult> r = run_queued(
+            "scene.spawn",
+            Json::object(
+                {{"entity",
+                  Json::object({{"id", "ux-mover"},
+                                {"name", "Ux Mover"},
+                                {"components",
+                                 Json::object({{"Script", Json::object({{"path", "scripts/ux-mover.js"}})}})}})}}));
+        at_check(r && r->ok, "an entity whose script moves it" + (r && !r->ok ? ": " + r->error.dump() : ""));
+        run_queued("scene.save", Json::object());
+        at_check(!has_unsaved_work(), "precondition: everything is saved");
+        const std::optional<CommandResult> moved = run_queued("game.step", Json::object({{"frames", 10}}));
+        at_check(moved && moved->ok && scene_path() == kSceneB,
+                 "a load the game asks for in a short game.step runs: " + scene_path() +
+                     (moved && !moved->ok ? " " + moved->error.dump() : std::string()));
+    });
+
+    // ---- a command in slices does not outlive its project, and Play waits for the tests
+    back_to_first();
+    step(1, [this, reply, w] {
+        write_file(w->a + "/tests/ux-one.test.js",
+                   "import { test, game } from \"factoria:test\";\ntest(\"one\", () => { game.step(1); });\n");
+        write_file(w->a + "/tests/ux-two.test.js",
+                   "import { test, game } from \"factoria:test\";\ntest(\"two\", () => { game.step(1); });\n");
+        atMarshalDone_ = false;
+        atMarshalRun_ = std::make_unique<AiRun>("autotest");
+        auto proxy = make_proxy_registry(*atMarshalRun_);
+        atThread_ = std::thread([this, proxy, reply] {
+            *reply =
+                proxy->call("project.test",
+                            Json::object({{"files", Json::array({"tests/ux-one.test.js", "tests/ux-two.test.js"})}}));
+            atMarshalDone_ = true;
+        });
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this] { return bool(slicedJob_) || atMarshalDone_.load(); };
+        atWaitWhat_ = "the tests to start";
+    });
+    step(1, [this] {
+        at_check(slicedTests_, "precondition: the tests are half way");
+        play();
+        at_check(play_ == PlayState::Edit, "Play waits while the project's tests run");
+        drop_sliced_job();  // what closing or changing the project does
+        at_check(!slicedJob_ && !slicedAbort_ && !slicedTests_, "the tests end with their project");
+        atWaitCount_ = 0;
+        atWaitUntil_ = [this] { return atMarshalDone_.load(); };
+        atWaitWhat_ = "the answer of the tests that were cut short";
+    });
+    step(2, [this, reply] {
+        if (atMarshalDone_ && atThread_.joinable()) atThread_.join();
+        atMarshalRun_.reset();
+        at_check(!reply->ok && reply->error.dump().find("closed the project") != std::string::npos,
+                 "...and their caller is told: " + reply->error.dump());
+    });
 
     back_to_first();
     step(3, [this, w] {
         std::error_code ec;
         for (const char* file :
-             {kSceneB, kImported, kLevel, "tests/ux.test.js", "tests/ux-quit.test.js", "tests/ux-bad.test.js"})
+             {kSceneB, kImported, kLevel, "tests/ux.test.js", "tests/ux-quit.test.js", "tests/ux-bad.test.js",
+              "scripts/ux-mover.js", "tests/ux-one.test.js", "tests/ux-two.test.js"})
             stdfs::remove(w->a + "/" + file, ec);
         graphicsDir_.clear();
         project_files_changed();

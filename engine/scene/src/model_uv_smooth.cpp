@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <functional>
 #include <queue>
 
 #include "model_uv_internal.h"
@@ -117,15 +118,14 @@ std::vector<std::uint32_t> flatten_smooth(Work& w, const std::vector<std::uint32
     // triangle first, so the borders fall half way between seeds. A triangle shut in by other patches seeds its own.
     std::vector<std::uint32_t> patch(n, UINT32_MAX);
     std::uint32_t patches = 0;
+    std::vector<Vec3> seedOf;  // per patch: the direction of its seed
     while (true) {
         std::fill(seen.begin(), seen.end(), char(0));
         std::priority_queue<Reached, std::vector<Reached>, std::greater<Reached>> queue;
-        std::vector<Vec3> seedNormal;
-        const std::uint32_t firstPatch = patches;
         for (std::uint32_t f : all) {
             if (seen[f] || patch[f] != UINT32_MAX) continue;
             const Vec3 axis = s.normal[f];
-            seedNormal.push_back(axis);
+            seedOf.push_back(axis);
             queue.push({0.0f, f, patches++});
             region.assign(1, f);
             seen[f] = 1;
@@ -143,7 +143,7 @@ std::vector<std::uint32_t> flatten_smooth(Work& w, const std::vector<std::uint32
             queue.pop();
             if (patch[r.i] != UINT32_MAX) continue;
             patch[r.i] = r.patch;
-            const Vec3 axis = seedNormal[r.patch - firstPatch];
+            const Vec3 axis = seedOf[r.patch];
             for (std::uint32_t l = s.first[r.i]; l < s.first[r.i + 1]; ++l) {
                 const std::uint32_t j = s.links[l].to;
                 if (patch[j] != UINT32_MAX) continue;
@@ -153,12 +153,20 @@ std::vector<std::uint32_t> flatten_smooth(Work& w, const std::vector<std::uint32
         }
     }
 
-    // each patch along its mean direction, with the world's up as the v of the texture where it has one
-    std::vector<Vec3> mean(patches, Vec3{});
-    for (std::uint32_t i : all) mean[patch[i]] = mean[patch[i]] + s.normal[i] * w.area(tris[i]);
+    // Each patch along its mean direction, with the world's up as the v of the texture where it has one. When a big flat side pulls
+    // the mean too far from some triangle of the patch, along its seed, which every one of them faces.
+    std::vector<Vec3> axisOf(patches, Vec3{});
+    for (std::uint32_t i : all) axisOf[patch[i]] = axisOf[patch[i]] + s.normal[i] * w.area(tris[i]);
+    for (std::uint32_t p = 0; p < patches; ++p) {
+        const float l = length(axisOf[p]);  // zero: a patch whose seed another one took, with no triangle
+        axisOf[p] = l > 0 ? axisOf[p] * (1.0f / l) : seedOf[p];
+    }
+    std::vector<char> pulled(patches, 0);
+    for (std::uint32_t i : all)
+        if (dot(axisOf[patch[i]], s.normal[i]) < kTurnDot) pulled[patch[i]] = 1;
     std::vector<Vec3> right(patches), up(patches);
     for (std::uint32_t p = 0; p < patches; ++p) {
-        const Vec3 axis = mean[p] * (1.0f / length(mean[p]));  // within 50 degrees of the seed: never zero
+        const Vec3 axis = pulled[p] ? seedOf[p] : axisOf[p];
         const Vec3 guide = std::fabs(axis.y) < 0.9f ? Vec3{0, 1, 0} : Vec3{0, 0, 1};
         const Vec3 side = cross(guide, axis);
         right[p] = side * (1.0f / length(side));

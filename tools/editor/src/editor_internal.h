@@ -1745,6 +1745,10 @@ public:
     int stepPending_ = 0;
     // A long AI command (game.step with many frames, project.test) run one slice per UI frame; returns true when done.
     std::function<bool()> slicedJob_;
+    std::function<void()>
+        slicedAbort_;           // answers the caller of slicedJob_ when the project goes away before it is done
+    bool slicedTests_ = false;  // slicedJob_ is project.test
+    void drop_sliced_job();
     std::optional<CommandResult> run_queued(const std::string& name, const Json& args);
     Json playSnapshot_;
     // The terrains with unsaved edits or history that Play started with, held as they were (a terrain of the game world is a copy
@@ -1912,6 +1916,8 @@ public:
     std::optional<Json> callStartState_;  // the world as the running edit found it, when it had nothing unsaved
     // An async scene.load the caller let drop the unsaved changes: the path and the state it was allowed to drop.
     std::optional<std::pair<std::string, Json>> dropAccepted_;
+    // A short game.step or game.input is running as an edit, and whether the async load above was still allowed when it began.
+    bool simulating_ = false, simulatingAccepted_ = false;
     bool testsRunning_ = false;         // project.test is using the live world: the editor's guards stay out
     bool importReloadPending_ = false;  // a script imported over the open scene
     std::uint64_t sceneSwaps_ = 0;      // scene loads that replaced the world

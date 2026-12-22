@@ -683,6 +683,20 @@ TEST_CASE("unwrap: a very smooth surface is cut in patches instead of taken for 
     CHECK(t.report.flippedTriangles == 0);
     CHECK(t.report.stretchMean < 1.4);
     CHECK(same_bits(t.mesh, apply_ok(tubes, with_method(ModelUvMethod::Unwrap)).mesh));
+
+    // next to surfaces that are not smooth, in the same part and in another one
+    ModelMesh mixed = tubes;
+    mixed.append(moved(model_box({}), {0, 0, 3}));
+    ModelMesh other = moved(model_sphere({}), {3, 0, 3});
+    other.set_part(1);
+    mixed.append(other);
+    const std::vector<std::string> names{"tubes", "sphere"};
+    const ModelUvResult m = apply_ok(mixed, with_method(ModelUvMethod::Unwrap), names);
+    check_same_geometry(mixed, m.mesh);
+    CHECK(m.report.charts > t.report.charts + 6);
+    CHECK(m.report.overlap == 0);
+    CHECK(m.report.flippedTriangles == 0);
+    CHECK(m.report.outsideTriangles == 0);
 }
 
 // ---- method "hidden" ---------------------------------------------------------------------------------------------------------
@@ -761,6 +775,33 @@ bool warned(const ModelUvResult& r, const char* what) {
 }
 
 }  // namespace
+
+TEST_CASE("unwrap: a big flat side beside a dense rounding does not squeeze the small one") {
+    // An L of two flat strips, 10 wide and 1 wide, joined by a quarter turn in steps of half a degree; the first triangle is in the
+    // middle of the turn, so the patch that starts there reaches both strips.
+    std::vector<Vec2> line;
+    line.push_back({-10, 0});
+    const int steps = 180;
+    for (int i = 0; i <= steps; ++i) {
+        const float a = kPi * 0.5f * float(i) / float(steps);
+        line.push_back({std::sin(a), std::cos(a) - 1.0f});
+    }
+    line.push_back({1, -2});
+    std::vector<Vec3> positions;
+    std::vector<std::uint32_t> indices;
+    for (const Vec2& p : line)
+        for (float z : {0.0f, 2.0f}) positions.push_back({p.x, p.y, z});
+    const std::uint32_t quads = std::uint32_t(line.size()) - 1;
+    for (std::uint32_t k = 0; k < quads; ++k) {
+        const std::uint32_t q = (k + quads / 2) % quads, v = q * 2;
+        indices.insert(indices.end(), {v, v + 1, v + 2, v + 2, v + 1, v + 3});
+    }
+    const ModelMesh bend = raw(std::move(positions), std::move(indices));
+    const ModelUvResult r = apply_ok(bend, with_method(ModelUvMethod::Unwrap));
+    CHECK(r.report.flippedTriangles == 0);
+    CHECK(r.report.overlap == 0);
+    CHECK(r.report.stretchMax < 2.5);
+}
 
 TEST_CASE("hidden: a box unfolds without stretch, a flat sheet is left whole and one triangle is one piece") {
     const ModelMesh box = model_box({});
