@@ -76,7 +76,8 @@ bool within_limit(Eval& eval, const ModelNode& n, const char* what, std::size_t 
 bool build_primitive(Eval& eval, const ModelNode& n, ModelMesh& mesh) {
     const Json& p = n.params;
     if (n.op == "outline") {
-        mesh = model_outline_mesh(model_outline_op_read(p));
+        std::size_t slivers = 0;
+        mesh = model_outline_mesh(model_outline_op_read(p), &slivers);
         if (mesh.empty()) {
             fail(eval, n, "the outline could not be triangulated",
                  "Simplify it, or move nearly touching points apart.");
@@ -85,6 +86,11 @@ bool build_primitive(Eval& eval, const ModelNode& n, ModelMesh& mesh) {
         if (!within_limit(eval, n, "the outline", mesh.triangle_count(),
                           "Lower `resolution`, or simplify the outline."))
             return false;
+        if (slivers > 0)
+            eval.out.warnings.push_back(std::format("{}: {} triangle(s) of the outline are too thin for a model check, "
+                                                    "which may report the mesh open; move "
+                                                    "nearly touching points apart or change `resolution`",
+                                                    n.pointer, slivers));
     } else if (n.op == "box") {
         ModelBoxParams q;
         q.size = v3(p["size"]);

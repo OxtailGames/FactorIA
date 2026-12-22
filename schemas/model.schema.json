@@ -800,7 +800,7 @@
         },
         "rotate": {
           "type": "boolean",
-          "description": "atlas: let the packer turn pieces to fit more. Default true when every part is unwrapped, false when a part is projected (so projected pieces stay upright)."
+          "description": "atlas: let the packer turn pieces to fit more. Default true when every part is unwrapped, false when a part is projected (so projected pieces stay upright). A turned piece also reads mirrored in the picture (lettering painted there by hand reads backwards); false keeps every piece readable."
         },
         "parts": {
           "type": "object",
@@ -8726,7 +8726,7 @@
               "$ref": "#/$defs/knob_ref"
             }
           ],
-          "description": "The outline: [x, y] points in metres, in order (either way round); it closes itself. Edges must not cross or touch each other."
+          "description": "The outline: [x, y] points in metres, in order (either way round); it closes itself. Edges must not cross or touch each other, and no point is further from (0, 0) than 10 m or 100 times the longest side, whichever is more."
         },
         "holes": {
           "anyOf": [

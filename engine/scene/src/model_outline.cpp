@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <tuple>
 #include <utility>
 
@@ -52,11 +53,18 @@ double segment_distance(V2 p, V2 a, V2 b) {
     return length2(p - (a + d * t));
 }
 
-// The two segments pass through each other (touching does not count).
-bool segments_cross(V2 a, V2 b, V2 c, V2 d) {
-    const double o1 = cross2(b - a, c - a), o2 = cross2(b - a, d - a), o3 = cross2(d - c, a - c),
-                 o4 = cross2(d - c, b - c);
-    return ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0));
+// The two segments pass through each other. An end closer than `gap` to the other's line counts as on it, not as on a side:
+// for two edges along one slanted line the exact signs are rounding noise. That is a contact, not a crossing, and the check of
+// points against edges refuses it.
+bool segments_cross(V2 a, V2 b, V2 c, V2 d, double gap) {
+    if (std::max(a.x, b.x) < std::min(c.x, d.x) || std::max(c.x, d.x) < std::min(a.x, b.x) ||
+        std::max(a.y, b.y) < std::min(c.y, d.y) || std::max(c.y, d.y) < std::min(a.y, b.y))
+        return false;
+    const auto side = [gap](V2 from, V2 to, V2 p) {
+        const double o = cross2(to - from, p - from);
+        return std::fabs(o) <= gap * length2(to - from) ? 0 : o > 0 ? 1 : -1;
+    };
+    return side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
 }
 
 bool inside_loop(V2 p, const ModelOutlineLoop& loop) {
@@ -635,15 +643,20 @@ std::array<double, 3> cross_of(Vec3 a, Vec3 b, Vec3 c) {
 // neighbour, or one of its inner points steps aside; a sliver on the border has its shortest edge made into one point, which moves
 // the outline by that edge at most. Every
 // step keeps the mesh a manifold, with no new inner edge from border to border unless `chords` says those are fine (a prism).
+// "Thin" is measured on the two faces as they will stand: a small triangle on a steep part of a face is a large one in space.
 class SliverCleanup {
 public:
     std::vector<std::array<int, 3>>& tris;  // a removed one is {-1, -1, -1}
 
+    // The heights of a point on the front and the back face, in lattice units; `border` says it is on the outline.
+    using Lift = std::function<std::array<double, 2>(Pt, bool border)>;
+
     // `area`: the smallest twice-area wanted, in lattice units; `wall`: the length a border edge needs for its wall (0 = no wall);
     // `reach`: the longest edge that may become a point.
     SliverCleanup(std::vector<std::array<int, 3>>& t, std::vector<Pt>& pts, double area, double wall, double reach,
-                  bool chords)
-        : tris(t), pts_(pts), area_(area), wall_(wall), reach_(reach), chords_(chords), of_(pts.size()) {
+                  bool chords, Lift lift)
+        : tris(t), pts_(pts), area_(area), wall_(wall), reach_(reach), chords_(chords), lift_(std::move(lift)),
+          of_(pts.size()) {
         for (std::size_t n = 0; n < tris.size(); ++n)
             for (int v : tris[n]) of_[std::size_t(v)].push_back(int(n));
     }
@@ -663,9 +676,8 @@ public:
             if (!nudge(n, todo, area_) && !open_up(n, todo) && !collapse(n, todo)) nudge(n, todo, 0);
         }
         std::erase_if(tris, [](const std::array<int, 3>& t) { return t[0] < 0; });
-        return std::size_t(std::count_if(tris.begin(), tris.end(), [&](const std::array<int, 3>& t) {
-            return area2(t[0], t[1], t[2]) <= 0.5 * area_;
-        }));
+        return std::size_t(
+            std::count_if(tris.begin(), tris.end(), [&](const std::array<int, 3>& t) { return thin(t, 0.5 * area_); }));
     }
 
 private:
@@ -692,9 +704,26 @@ private:
     }
     bool joined(int a, int b) const { return other(a, b, -1) >= 0; }
 
+    // Whether the triangle has less than twice-area `wanted` on one of the faces.
+    bool thin(const std::array<int, 3>& t, double wanted) const {
+        const double flat = area2(t[0], t[1], t[2]);
+        if (flat > wanted) return false;  // a face is never smaller than the triangle seen from above
+        if (flat <= 0) return true;
+        std::array<std::array<double, 2>, 3> z;
+        for (int i = 0; i < 3; ++i) z[i] = lift_(pts_[std::size_t(t[i])], border(t[i]));
+        const Pt a = pts_[std::size_t(t[0])], b = pts_[std::size_t(t[1])], c = pts_[std::size_t(t[2])];
+        const double ux = double(b.x - a.x), uy = double(b.y - a.y), vx = double(c.x - a.x), vy = double(c.y - a.y);
+        for (int s = 0; s < 2; ++s) {
+            const double uz = z[1][s] - z[0][s], vz = z[2][s] - z[0][s];
+            const double x = uy * vz - uz * vy, y = uz * vx - ux * vz;
+            if (x * x + y * y + flat * flat <= wanted * wanted) return true;
+        }
+        return false;
+    }
+
     bool bad(int n) const {
         const auto& t = tris[std::size_t(n)];
-        if (area2(t[0], t[1], t[2]) < area_) return true;
+        if (thin(t, area_)) return true;
         for (int i = 0; i < 3 && wall_ > 0; ++i)
             if (length_of(t[i], t[(i + 1) % 3]) < wall_ && other(t[i], t[(i + 1) % 3], n) < 0) return true;
         return false;
@@ -859,6 +888,7 @@ private:
     std::vector<Pt>& pts_;
     double area_, wall_, reach_;
     bool chords_;
+    Lift lift_;
     std::vector<std::vector<int>> of_;  // the triangles at each point
 };
 
@@ -1214,8 +1244,27 @@ private:
         const double size = std::min(std::max(longest_, op_.thickness), 4 * longest_);
         const double area = 2e-7 * size * size;
         const double wall = welded ? 0.0 : area / (edge[0] - edge[1]);
+        // the height of a face (0 = front, 1 = back) at distance `d` from the border, when the profile is `width` wide
+        const auto height = [&](int s, double d, double width) {
+            const double t = width > 0 ? std::min(1.0, d / width) : 1.0;
+            return sign[s] * std::max(least[s], depth[s] * profile_height(*side[s], t));
+        };
+        const auto distances = [&](const std::vector<int>& next) {  // of the inner points; 0 on the border
+            std::vector<double> d(cdt_.pts.size(), 0.0);
+            for (std::size_t v = 3; v < d.size(); ++v)
+                if (next.empty() || next[v] < 0) d[v] = tree.distance(at(int(v)));
+            return d;
+        };
+        double guess = op_.width;  // the width of the profile, worked out when the cleanup first needs a height
+        const auto lift = [&](Pt p, bool border) -> std::array<double, 2> {
+            if (border) return {edge[0] / unit_, edge[1] / unit_};
+            if (guess <= 0) guess = inner_radius(tree, distances({}));
+            const double d = tree.distance(world(p));
+            return {height(0, d, guess) / unit_, height(1, d, guess) / unit_};
+        };
         slivers_ =
-            SliverCleanup(tris, cdt_.pts, area / (unit_ * unit_), wall / unit_, 4e-3 * longest_ / unit_, prism()).run();
+            SliverCleanup(tris, cdt_.pts, area / (unit_ * unit_), wall / unit_, 4e-3 * longest_ / unit_, prism(), lift)
+                .run();
 
         const std::size_t count = cdt_.pts.size();  // after the cleanup, which can add points
         std::vector<int> next(count, -1), prev(count, -1);
@@ -1229,9 +1278,7 @@ private:
                     next[std::size_t(a)] = b, prev[std::size_t(b)] = a;
         }
 
-        std::vector<double> d(count, 0.0);
-        for (std::size_t v = 3; v < count; ++v)
-            if (next[v] < 0) d[v] = tree.distance(at(int(v)));
+        const std::vector<double> d = distances(next);
         const double width = op_.width > 0 ? op_.width : inner_radius(tree, d);
 
         std::vector<double> z[2] = {std::vector<double>(count, 0.0), std::vector<double>(count, 0.0)};
@@ -1242,8 +1289,7 @@ private:
                 z[0][v] = edge[0], z[1][v] = edge[1];
                 continue;
             }
-            const double t = width > 0 ? std::min(1.0, d[v] / width) : 1.0;
-            for (int s = 0; s < 2; ++s) z[s][v] = sign[s] * std::max(least[s], depth[s] * profile_height(*side[s], t));
+            for (int s = 0; s < 2; ++s) z[s][v] = height(s, d[v], width);
         }
 
         ModelMesh mesh;
@@ -1413,7 +1459,7 @@ std::vector<ModelIssue> geometry_problems(const ModelOutlineOp& op, double gap) 
     for (std::size_t x = 0; x < edges.size(); ++x)
         for (std::size_t y = x + 1; y < edges.size(); ++y) {
             const Edge &e = edges[x], &f = edges[y];
-            if (!segments_cross(e.a, e.b, f.a, f.b)) continue;
+            if (!segments_cross(e.a, e.b, f.a, f.b, gap)) continue;
             const V2 r = e.b - e.a, s = f.b - f.a;
             const V2 hit = e.a + r * (cross2(f.a - e.a, s) / cross2(r, s));
             issues.push_back(
@@ -1440,7 +1486,7 @@ std::vector<ModelIssue> geometry_problems(const ModelOutlineOp& op, double gap) 
                 if (e.loop == k && (e.i == i || (e.i + 1) % n == i)) continue;
                 if (p.x < std::min(e.a.x, e.b.x) - gap || p.x > std::max(e.a.x, e.b.x) + gap ||
                     p.y < std::min(e.a.y, e.b.y) - gap || p.y > std::max(e.a.y, e.b.y) + gap ||
-                    segment_distance(p, e.a, e.b) >= gap)
+                    segment_distance(p, e.a, e.b) > gap)
                     continue;
                 issues.push_back(
                     {std::format("{}/{}", loops[k].pointer, i),
@@ -1473,6 +1519,12 @@ std::vector<ModelIssue> geometry_problems(const ModelOutlineOp& op, double gap) 
 
 }  // namespace
 
+bool model_outline_too_far(double longest, double away) {
+    // Mesh positions are 32-bit floats: far from the origin, the points of a small drawing round onto each other. Within 10 m
+    // the step between two floats is under a micrometre; further out it stays small next to a drawing a 100th as long.
+    return away > std::max(10.0, 100.0 * longest);
+}
+
 ModelOpInfo model_outline_op_info() {
     auto mk = [](const char* key, const char* type, const char* doc) {
         ModelFieldInfo f;
@@ -1484,7 +1536,8 @@ ModelOpInfo model_outline_op_info() {
     ModelFieldInfo points =
         mk("points", "points2",
            "The outline: [x, y] points in metres, in order (either way round); it closes itself. Edges must "
-           "not cross or touch each other.");
+           "not cross or touch each other, and no point is further from (0, 0) than 10 m or 100 times the longest "
+           "side, whichever is more.");
     points.required = true;
     points.minItems = 3;
     points.maxItems = double(kModelOutlineMaxPoints);
@@ -1606,6 +1659,15 @@ std::vector<ModelIssue> model_outline_problems(const ModelOutlineOp& op) {
         return {{"/points",
                  std::format("the outline is {:.6g} m long: from {} to {} m is allowed", longest, kMinSize, kMaxSize),
                  "Scale the points, and use the node's `scale` for other sizes."}};
+    const Frame frame = frame_of(op.points);
+    const double away =
+        std::max({std::fabs(frame.minx), std::fabs(frame.maxx), std::fabs(frame.miny), std::fabs(frame.maxy)});
+    if (model_outline_too_far(longest, away))
+        return {{"/points",
+                 std::format("the outline is {:.6g} m long and reaches {:.6g} m from (0, 0): too far out for its size "
+                             "to keep its shape",
+                             longest, away),
+                 "Centre the points on (0, 0) and place the node with `position`."}};
     if (!(op.thickness >= std::max(0.001, longest / kThinnest) && op.thickness <= 1000))
         return {{"/thickness",
                  std::format(
@@ -1671,19 +1733,24 @@ std::vector<ModelIssue> model_outline_problems(const ModelOutlineOp& op) {
     return issues;
 }
 
-ModelMesh model_outline_mesh(const ModelOutlineOp& op) {
+ModelMesh model_outline_mesh(const ModelOutlineOp& op, std::size_t* left) {
+    if (left != nullptr) *left = 0;
     if (op.points.size() < 3) return {};
     // Where nearly collinear parts of a drawing meet the grid, a sliver can remain that no local change removes: the same outline
     // is then cut a step finer or coarser, which puts the inner points elsewhere. The first cut without one wins.
     ModelMesh best;
     std::size_t fewest = 0;
+    std::vector<int> tried;  // at the ends of the range several steps give one resolution
     for (const int step : {0, -1, 1, -2, 2, -5, 5, 9, -9, 17, -17, 33}) {
         const int resolution = std::clamp(op.resolution + step, 4, kModelOutlineMaxResolution);
+        if (std::find(tried.begin(), tried.end(), resolution) != tried.end()) continue;
+        tried.push_back(resolution);
         std::size_t slivers = 0;
         ModelMesh mesh = Builder(op, resolution).build(slivers);
         if (!mesh.empty() && (best.empty() || slivers < fewest)) best = std::move(mesh), fewest = slivers;
         if (!best.empty() && fewest == 0) break;
     }
+    if (left != nullptr) *left = fewest;
     return best;
 }
 

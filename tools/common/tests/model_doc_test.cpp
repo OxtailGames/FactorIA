@@ -1560,6 +1560,38 @@ TEST_CASE("model.from_outline: traces a transparent picture, the largest shape o
     CHECK(saved["nodes"][1]["resolution"].get<int>() < saved["nodes"][0]["resolution"].get<int>());
 }
 
+TEST_CASE("model.from_outline: a tiny shape among others is left out, and a bad setting keeps its own hint") {
+    AssetsProject p;
+    write_png(p.file("assets/art/dot.png"), drawing(128, 64, 0x00000000, 0x000000ff, [](int x, int y) {
+                  return (x >= 10 && x < 70 && y >= 2 && y < 62) || (x >= 100 && x < 106 && y >= 2 && y < 8);
+              }));
+    // the small square would be 0.6 mm wide
+    const Json r = p.ok("model.from_outline", {{"path", "assets/models/dot.model.json"},
+                                               {"image", "assets/art/dot.png"},
+                                               {"size", 0.01},
+                                               {"thickness", 0.002},
+                                               {"shapes", "all"}});
+    CHECK(r["trace"]["used"] == 1);
+    CHECK(r["trace"]["leftOut"] == 1);
+    CHECK(contains(r["warnings"], "too small at this `size`"));
+    CHECK_FALSE(contains(r["warnings"], "at most"));
+    CHECK(r["measurements"]["bounds"]["size"][0].get<double>() == doctest::Approx(0.01).epsilon(0.01));
+
+    const std::string no = "assets/models/no.model.json";
+    const CommandResult huge =
+        p.call("model.from_outline", {{"path", no}, {"image", "assets/art/dot.png"}, {"size", 2000}});
+    CHECK_FALSE(huge.ok);
+    CHECK_MESSAGE(contains(huge.error, "/size"), huge.error.dump());
+    // too thin only for an outline this long, which is known once the picture is traced
+    const CommandResult thin = p.call(
+        "model.from_outline", {{"path", no}, {"image", "assets/art/dot.png"}, {"size", 1000}, {"thickness", 0.05}});
+    CHECK_FALSE(thin.ok);
+    CHECK_MESSAGE(contains(thin.error, "/thickness"), thin.error.dump());
+    CHECK_MESSAGE(contains(thin.error, "visible share"), thin.error.dump());
+    CHECK_FALSE(contains(thin.error, "tolerance"));
+    CHECK_FALSE(p.exists(no));
+}
+
 TEST_CASE("model.from_outline: opaque pictures, the border, an empty picture and pixels that touch at a corner") {
     AssetsProject p;
     write_png(p.file("assets/art/flat.png"),

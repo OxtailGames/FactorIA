@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <string>
 
+#include "fa/core/det_math.h"
 #include "fa/scene/model_check.h"
 #include "fa/scene/model_doc.h"
 #include "fa/scene/model_outline.h"
@@ -24,7 +25,7 @@ ModelOutlineLoop ring(int n, double r0, double r1, double cx = 0, double cy = 0)
     ModelOutlineLoop out;
     for (int i = 0; i < n; ++i) {
         const double a = kTurn * i / n + kTurn / 4, r = i % 2 ? r1 : r0;
-        out.push_back({cx + r * std::cos(a), cy + r * std::sin(a)});
+        out.push_back({cx + r * det::f64::cos(a), cy + r * det::f64::sin(a)});
     }
     return out;
 }
@@ -241,6 +242,17 @@ TEST_CASE("outline: corners stay sharp, the border lies on the polygon and a fla
         for (const Vec3& p : m.positions)
             found = found || (std::fabs(p.x - corner[0]) < 1e-6 && std::fabs(p.y - corner[1]) < 1e-6 && p.z == 0.0f);
         CHECK(found);
+        // and the front keeps a hard edge there: the two sides of the corner have normals of their own
+        std::vector<Vec3> normals;
+        for (std::size_t i = 0; i < m.vertex_count(); ++i) {
+            const Vec3 p = m.positions[i];
+            if (std::fabs(p.x - corner[0]) < 1e-6 && std::fabs(p.y - corner[1]) < 1e-6 && m.normals[i].z > -0.5f)
+                normals.push_back(m.normals[i]);
+        }
+        float apart = 1;  // the smallest cosine between two of them
+        for (const Vec3& a : normals)
+            for (const Vec3& b : normals) apart = std::min(apart, dot(a, b));
+        CHECK(apart < 0.9f);
     }
     // the height is zero on the border and grows with the distance: no vertex next to the border is high
     bool spikes = false;
@@ -253,7 +265,7 @@ TEST_CASE("outline: corners stay sharp, the border lies on the polygon and a fla
 
 TEST_CASE("outline: the crest of a slanted bar runs level, not in stairs") {
     // a bar 2 long and 0.15 wide, turned so that the grid does not line up with it
-    const double c = std::cos(0.3), s = std::sin(0.3);
+    const double c = det::f64::cos(0.3), s = det::f64::sin(0.3);
     ModelOutlineLoop bar;
     for (const auto& p : {std::array<double, 2>{-1, -0.075}, {1, -0.075}, {1, 0.075}, {-1, 0.075}})
         bar.push_back({p[0] * c - p[1] * s, p[0] * s + p[1] * c});
@@ -285,16 +297,17 @@ TEST_CASE("outline: a generated family of polygons is closed and manifold") {
             const int n = rng.range(3, 90);
             for (int i = 0; i < n; ++i) {
                 const double a = kTurn * (i + 0.9 * rng.next()) / n, r = 0.02 + rng.next();
-                outer.push_back({r * std::cos(a), r * std::sin(a)});
+                outer.push_back({r * det::f64::cos(a), r * det::f64::sin(a)});
             }
         }
         // stretched up to a thousand times, turned, and scaled from millimetres to hundreds of metres
-        const double squash = std::pow(10.0, -3.0 * rng.next() * (shape % 3 == 0 ? 1.0 : 0.2));
-        const double turn = kTurn * rng.next(), size = std::pow(10.0, -2.0 + 4.0 * rng.next());
+        const double squash = det::f64::pow(10.0, -3.0 * rng.next() * (shape % 3 == 0 ? 1.0 : 0.2));
+        const double turn = kTurn * rng.next(), size = det::f64::pow(10.0, -2.0 + 4.0 * rng.next());
         auto place = [&](ModelOutlineLoop l) {
             for (auto& p : l) {
                 const double x = p[0] * size, y = p[1] * squash * size;
-                p = {x * std::cos(turn) - y * std::sin(turn), x * std::sin(turn) + y * std::cos(turn)};
+                const double c = det::f64::cos(turn), s = det::f64::sin(turn);
+                p = {x * c - y * s, x * s + y * c};
             }
             return l;
         };
@@ -316,6 +329,57 @@ TEST_CASE("outline: a generated family of polygons is closed and manifold") {
     }
     CHECK(built >= 350);
     CHECK(holed >= 100);
+}
+
+TEST_CASE("outline: separate edges along one slanted line are not a crossing") {
+    auto accepted = [](const ModelOutlineOp& op) {
+        const auto issues = model_outline_problems(op);
+        CHECK_MESSAGE(issues.empty(), (issues.empty() ? std::string() : issues[0].message));
+        if (issues.empty()) check_solid(op);
+    };
+    // the edges 0..1 and 3..4 lie on one line, and the exact signs of their cross products are rounding noise
+    accepted(op_of({{0.14, 0.1}, {0.56, 0.4}, {0.5, 0.52}, {0.63, 0.45}, {0.77, 0.55}, {0.2, 0.8}}));
+    // a battlement: many collinear edges at two heights, turned
+    ModelOutlineLoop battlement{{0, 0}, {1.1, 0}};
+    for (int i = 5; i >= 0; --i)
+        battlement.insert(battlement.end(),
+                          {{(2 * i + 1) * 0.1, 0.2}, {2 * i * 0.1, 0.2}, {2 * i * 0.1, 0.1}, {(2 * i - 1) * 0.1, 0.1}});
+    battlement.resize(battlement.size() - 2);  // the last tooth goes straight down to the start
+    for (const double turn : {0.0, 0.1, 0.3, 0.6202494859828216, 1.0, 2.0, 2.7, 4.1}) {
+        CAPTURE(turn);
+        const double c = det::f64::cos(turn), s = det::f64::sin(turn);
+        ModelOutlineLoop turned;
+        for (const auto& p : battlement) turned.push_back({p[0] * c - p[1] * s, p[0] * s + p[1] * c});
+        accepted(op_of(turned, 32));
+    }
+    // real crossings are still refused: at a shallow angle, and through a corner of the outline
+    auto refused = [](const ModelOutlineOp& op, const char* how) {
+        const auto issues = model_outline_problems(op);
+        REQUIRE_FALSE(issues.empty());
+        CAPTURE(issues[0].message);
+        CHECK(issues[0].message.find(how) != std::string::npos);
+    };
+    refused(op_of({{0, 0}, {1, 0}, {1, 1}, {0.8, 0.001}, {0.2, -0.001}, {0, 1}}), "crosses");
+    // below the base and back, each time through a point that lies on it: no two edges cross between their ends
+    refused(op_of({{0, 0}, {1, 0}, {1, 1}, {0.7, 0}, {0.5, -0.5}, {0.3, 0}, {0, 1}}), "touches");
+}
+
+TEST_CASE("outline: a small outline far from the origin is refused, not collapsed") {
+    const auto issues = model_outline_problems(op_of({{9000, 9000}, {9000.01, 9000}, {9000.005, 9000.01}}));
+    REQUIRE_FALSE(issues.empty());
+    CHECK(issues[0].pointer == "/points");
+    CHECK(issues[0].hint.find("`position`") != std::string::npos);
+    check_solid(op_of({{99, 99}, {100, 99}, {100, 100}, {99, 100}}));  // as far out as a 1 m square may be
+}
+
+TEST_CASE("outline: a thick shape keeps the small triangles that are large on its steep faces") {
+    const ModelOutlineLoop strip{{0, 0}, {1, 0}, {1, 0.2}, {0, 0.2}};
+    ModelOutlineOp thin = op_of(strip, 320), thick = op_of(strip, 320);
+    thin.thickness = 1;
+    thick.thickness = 4;
+    check_solid(thick);
+    // seen from above, triangles next to the border are smaller than a model check wants; on the faces they are not
+    CHECK(model_outline_mesh(thick).triangle_count() == model_outline_mesh(thin).triangle_count());
 }
 
 TEST_CASE("outline: errors say where and how to fix it") {

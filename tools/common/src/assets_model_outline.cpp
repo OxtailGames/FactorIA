@@ -239,7 +239,7 @@ Traced trace_picture(const std::string& projectDir, const std::string& rel, cons
                       std::format("Leave it out for {:g}.", def));
         return a[key].get<double>();
     };
-    const double size = number("size", 1.0, 0.01, 10000);
+    const double size = number("size", 1.0, 0.01, 1000);
     const double tolerance = number("tolerance", 1.0, 0.1, 50);
     const int threshold = int(number("alphaThreshold", 128, 1, 255));
     const std::string which = tooling_detail::arg_string(a, "shapes", false, "largest");
@@ -327,17 +327,36 @@ Traced trace_picture(const std::string& projectDir, const std::string& rel, cons
                 used_tolerance = std::max(used_tolerance, thin);
                 if (point_count(rings) <= kModelOutlineMaxPoints || thin > longest) break;
             }
-            if (rings.empty()) continue;
-            points += point_count(rings);
-            holes += rings.size() - 1;
-            kept.push_back(std::move(rings));
+            if (!rings.empty()) kept.push_back(std::move(rings));
         }
         double minX = 1e300, minY = 1e300, maxX = -1e300, maxY = -1e300;
         auto extent = [](const vec::Poly& ring, double& lx, double& ly, double& hx, double& hy) {
             for (const vec::P& p : ring)
                 lx = std::min(lx, p.x), hx = std::max(hx, p.x), ly = std::min(ly, p.y), hy = std::max(hy, p.y);
         };
+        auto side = [&](const vec::Poly& ring) {
+            double lx = 1e300, ly = 1e300, hx = -1e300, hy = -1e300;
+            extent(ring, lx, ly, hx, hy);
+            return std::max(hx - lx, hy - ly);
+        };
+        // A shape that would be too small to be an outline (under 1 mm, plus the rounding of its points, or tiny next to
+        // its distance from the middle) is left out; the size and the centre are those of the shapes that stay.
         for (const auto& rings : kept) extent(rings[0], minX, minY, maxX, maxY);
+        const double first = size / std::max({maxX - minX, maxY - minY, 1e-9});
+        std::erase_if(kept, [&](const std::vector<vec::Poly>& rings) {
+            double lx = 1e300, ly = 1e300, hx = -1e300, hy = -1e300;
+            extent(rings[0], lx, ly, hx, hy);
+            const double away =
+                first * std::max({std::abs(lx - (minX + maxX) / 2), std::abs(hx - (minX + maxX) / 2), maxY - ly});
+            const double long_side = first * std::max(hx - lx, hy - ly);
+            return long_side < 0.001001 || model_outline_too_far(long_side, away);
+        });
+        minX = minY = 1e300, maxX = maxY = -1e300;
+        for (const auto& rings : kept) {
+            extent(rings[0], minX, minY, maxX, maxY);
+            points += point_count(rings);
+            holes += rings.size() - 1;
+        }
         const double span = std::max({maxX - minX, maxY - minY, 1e-9});
         const double scale = size / span;
         auto metres = [&](double v) { return std::round(v * scale * 1e6) / 1e6; };
@@ -358,21 +377,28 @@ Traced trace_picture(const std::string& projectDir, const std::string& rel, cons
             }
             if (kept.size() > 1) {
                 // Cells of one size over the whole picture, so many small shapes cost no more than one big one.
-                double lx = 1e300, ly = 1e300, hx = -1e300, hy = -1e300;
-                extent(rings[0], lx, ly, hx, hy);
                 const int whole = fields.value("resolution", 64);
-                node["resolution"] =
-                    std::clamp(int(std::lround(whole * std::max(hx - lx, hy - ly) / span)), 4, std::max(whole, 4));
+                node["resolution"] = std::clamp(int(std::lround(whole * side(rings[0]) / span)), 4, std::max(whole, 4));
             }
             out.nodes.push_back(std::move(node));
         }
         if (out.nodes.empty()) {
-            why = "the shape is thinner than the tolerance";
+            why = "the shape is thinner than the tolerance, or too small at this `size`";
             continue;
         }
         Json document = Json::object({{"format", kModelDocFormat}, {"nodes", out.nodes}});
         std::vector<ModelIssue> issues;
         if (!parse_model_doc(document, rel, &issues).ok()) {
+            // What is wrong with a setting (thickness, resolution) is the same however the picture is traced.
+            if (!issues.empty()) {
+                std::string pointer = issues.front().pointer;
+                if (pointer.starts_with("/nodes/")) {
+                    const std::size_t slash = pointer.find('/', 7);
+                    pointer.erase(0, slash == std::string::npos ? pointer.size() : slash);
+                }
+                if (!pointer.starts_with("/points") && !pointer.starts_with("/holes"))
+                    arg_error(kCommand, pointer, issues.front().message, issues.front().hint);
+            }
             why = issues.empty() ? "the traced outline is not valid" : issues.front().message;
             continue;
         }
@@ -385,12 +411,18 @@ Traced trace_picture(const std::string& projectDir, const std::string& rel, cons
                                    {"pixels", Json::array({mask.width, mask.height})},
                                    {"mask", mask.from},
                                    {"tolerance", used_tolerance}});
-        if (found > out.nodes.size())
-            out.warnings.push_back(
-                std::format("The picture has {} separate shapes; {} {} left out{}.", found, found - out.nodes.size(),
-                            found - out.nodes.size() == 1 ? "was" : "were",
-                            which == "all" ? std::format(" (at most {} are made)", kMaxShapes)
-                                           : " (the largest was taken; shapes: \"all\" makes one node per shape)"));
+        if (found > out.nodes.size()) {
+            std::string reason = "the largest was taken; shapes: \"all\" makes one node per shape";
+            if (which == "all") {
+                reason = found > used ? std::format("at most {} are made", kMaxShapes) : "";
+                if (used > out.nodes.size())
+                    reason += std::format("{}{} thinner than the tolerance or too small at this `size`",
+                                          reason.empty() ? "" : "; ", used - out.nodes.size());
+            }
+            out.warnings.push_back(std::format("The picture has {} separate shapes; {} {} left out ({}).", found,
+                                               found - out.nodes.size(), found - out.nodes.size() == 1 ? "was" : "were",
+                                               reason));
+        }
         if (holesLeftOut)
             out.warnings.push_back(std::format("{} of the smallest holes were left out: a shape has at most {}.",
                                                holesLeftOut, kModelOutlineMaxHoles));
@@ -486,7 +518,8 @@ void register_model_outline_command(CommandRegistry& registry, const std::string
         "(default), \"flat\" (a plane at z = 0) or a profile. `thickness` (0.2 m), `width` (bevel distance), "
         "`resolution` (4 to 384 cells along the longest side, default 64). The shape of a picture is its opaque "
         "pixels, "
-        "or, with no transparency, the pixels that differ from the corner colour. `size` (default 1): metres of its "
+        "or, with no transparency, the pixels that differ from the corner colour. `size` (default 1, at most 1000): "
+        "metres of its "
         "longest side; it is centred in x and stands on y = 0. `tolerance` (default 1): pixels the stored points may "
         "lie from the traced edge. `alphaThreshold` (default 128). `shapes`: \"largest\" (default) or \"all\" (one "
         "node "
@@ -507,7 +540,7 @@ void register_model_outline_command(CommandRegistry& registry, const std::string
         {"thickness", prop("number", "Front to back at the highest point, metres (default 0.2).")},
         {"width", prop("number", "Distance from the border at which the profile ends (a bevel), metres.")},
         {"resolution", prop("integer", "Cells along the longest side, 4 to 384 (default 64).")},
-        {"size", prop("number", "With `image`: metres of the shape's longest side (default 1).")},
+        {"size", prop("number", "With `image`: metres of the shape's longest side, 0.01 to 1000 (default 1).")},
         {"tolerance",
          prop("number", "With `image`: pixels the stored outline may lie from the traced one (default 1).")},
         {"alphaThreshold", prop("integer", "With `image`: alpha from which a pixel is part of the shape (128).")},

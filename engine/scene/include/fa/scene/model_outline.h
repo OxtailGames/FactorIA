@@ -6,12 +6,14 @@
 // Space: the outline lies in the node's XY plane in metres and the front of the solid faces +Z. With the back "mirror" or a curve of
 // its own the solid is centred on z = 0; with the back "flat" the back face is the plane z = 0.
 //
-// The mesh is closed and manifold for every polygon `model_outline_problems` accepts: a constrained Delaunay triangulation of the
-// polygon (border vertices lie on the polygon), no edge inside it joining two border vertices (front and back would share it), and a
-// minimum height, so that front and back never meet anywhere but on the border.
+// The mesh is closed and manifold: a constrained Delaunay triangulation of the polygon (border vertices lie on the polygon), no
+// edge inside it joining two border vertices (front and back would share it), and a minimum height, so that front and back never
+// meet anywhere but on the border. A drawing whose parts nearly touch may keep a triangle too thin for a model check, which then
+// drops it and reports the mesh open: the model evaluation warns when that happens.
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -52,7 +54,12 @@ ModelOutlineOp model_outline_op_read(const Json& params);
 // What the catalog cannot check: crossing and touching edges, repeated points, holes outside, no area, sizes and counts. Pointers
 // are relative to the node ("/points/3"). Empty: `model_outline_mesh` can build it.
 std::vector<ModelIssue> model_outline_problems(const ModelOutlineOp& op);
+// Whether an outline whose longest side is `longest` metres, reaching `away` metres from (0, 0) along x or y, is too far out to
+// keep its shape in the 32-bit positions of a mesh (`model_outline_problems` refuses it).
+bool model_outline_too_far(double longest, double away);
 // The solid. The operation must be valid (`model_outline_problems` empty); empty when the outline cannot be triangulated.
-ModelMesh model_outline_mesh(const ModelOutlineOp& op);
+// `slivers`, when given, gets the number of triangles that stayed too thin for a model check after every cut was tried (0 in
+// all but odd drawings); the model evaluation warns about them.
+ModelMesh model_outline_mesh(const ModelOutlineOp& op, std::size_t* slivers = nullptr);
 
 }  // namespace fa

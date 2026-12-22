@@ -87,13 +87,16 @@ emblems, coins, leaves, blades, cookies and signs.
 | `width` | The distance from the border at which the profile reaches `t` = 1: a bevel with a level top. Left out, it is the largest distance inside the outline, so the middle is the highest point. |
 | `resolution` | Cells along the longest side, 4 to 384 (64). Triangles grow with its square. |
 
-- The corners of the drawing stay sharp and the border lies on the polygon. The mesh is closed and manifold. Front and back use
-  the same planar uvs, `u` to the right and `v` down, 0 to 1 along the longest side; a wall uses (distance along the loop,
-  depth) on the same scale.
+- The corners of the drawing stay sharp and the border lies on the polygon. The mesh is closed and manifold; if parts that
+  nearly touch leave a triangle too thin for a model check, the node gets a warning that says so. Front and back use the same
+  planar uvs, `u` to the right and `v` down, 0 to 1 along the longest side; a wall uses (distance along the loop, depth) on
+  the same scale.
 - Limits: 4096 points and 256 holes, a longest side from 1 mm to 1000 m, a thickness of at least a ten-thousandth of it, and at
   most 40,000 points along the border once the edges are cut to the resolution (the error says which `resolution` fits). Edges
   that cross or touch, repeated points and holes that leave the outline are errors that say where. A node may make at most
   1,000,000 triangles, which takes a high resolution with a very long border and a many-point curve: lower `resolution` then.
+- No point may be further from (0, 0) than 10 m or 100 times the longest side, whichever is more: draw around the origin and
+  place the node with `position`.
 
 `model.from_outline` writes a document with this operation and bakes it. It takes `path`, the node's fields (`profile`, `back`,
 `thickness`, `width`, `resolution`), and the outline as `points` (and `holes`) or as `image`, a project picture:
@@ -106,9 +109,10 @@ emblems, coins, leaves, blades, cookies and signs.
   runs again (with `overwrite: true`).
 - The shape is the pixels whose alpha is at least `alphaThreshold` (128). In a picture with no transparency it is the pixels
   that differ from the colour of most of its corners.
-- `size` (1) is the metres of the shape's longest side. It is centred in x and stands on y = 0.
+- `size` (1, at most 1000) is the metres of the shape's longest side. It is centred in x and stands on y = 0.
 - `tolerance` (1) is how far, in pixels, the stored points may lie from the traced edge: raise it for fewer points.
-- `shapes: "largest"` (default) takes the biggest separate shape; `"all"` makes one node per shape, up to 64. The result's
+- `shapes: "largest"` (default) takes the biggest separate shape; `"all"` makes one node per shape, up to 64, leaving out
+  those thinner than the tolerance or too small at this `size` (under 1 mm, or tiny next to their distance from the middle). The result's
   `trace` says how many were found, used and left out, and `warnings` names a shape that touches the border of the picture.
 - `dryRun: true` returns the nodes and writes nothing.
 
