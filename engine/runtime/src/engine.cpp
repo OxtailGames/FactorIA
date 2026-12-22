@@ -1573,6 +1573,8 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             I.renderer->set_upscaler(I.self->upscaler());  // the same: apply_project_settings ran before the renderer
             I.renderer->set_ray_tracing(I.rayTracing);     // the same
             I.renderer->set_path_tracer(I.pathTracer);     // the same
+            // A game in a window never waits for a geometry cache's frame; everything else gets the exact one.
+            I.renderer->set_geometry_cache_wait(!I.windowed || I.cfg.editorMode);
             // The low-latency setting: a window the game draws into only (the editor's own loop and a headless run have no display to pace).
             if (I.windowed && !config.editorMode) I.renderer->set_latency(I.latency);
             if (I.windowed && !config.editorMode) I.renderer->set_frame_generation(I.frameGeneration);

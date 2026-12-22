@@ -788,15 +788,16 @@ Entity Loader::load_entity(const Json& jIn, Entity parent, const std::string& pt
             world_problems("StreamedWorld", streamed_world_problems(*sw));
         if (const Terrain3D* tr = world_.get<Terrain3D>(e)) world_problems("Terrain", terrain_problems(*tr));
         if (const Foliage* fo = world_.get<Foliage>(e)) world_problems("Foliage", foliage_problems(*fo));
-        if (const GeometryCache* gc = world_.get<GeometryCache>(e))
-            world_problems("GeometryCache", geometry_cache_problems(*gc));
         if (const Spline* sp = world_.get<Spline>(e)) world_problems("Spline", spline_problems(*sp));
-        // A SplineMesh and a SplineJunction are Mesh3D components: the small player has none to check (and not their checks).
+        // SplineMesh, SplineJunction and GeometryCache are Mesh3D components: the small player has none to check (and not
+        // their checks).
         if (feature_on(player_features(), Feature::Mesh3D)) {
             if (const SplineMesh* sm = world_.get<SplineMesh>(e))
                 world_problems("SplineMesh", spline_mesh_problems(*sm));
             if (const SplineJunction* sj = world_.get<SplineJunction>(e))
                 world_problems("SplineJunction", spline_junction_problems(*sj));
+            if (const GeometryCache* gc = world_.get<GeometryCache>(e))
+                world_problems("GeometryCache", geometry_cache_problems(*gc));
         }
         // A Water is a Mesh3D component and a Buoyancy a Physics3D one: the small player has neither (and not their checks).
         if (feature_on(player_features(), Feature::Mesh3D))

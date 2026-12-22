@@ -4,6 +4,7 @@
 #include <cmath>
 #include <format>
 
+#include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/scene/world.h"
@@ -27,10 +28,12 @@ std::string pointer_key(std::string key) {
 
 std::shared_ptr<const GeoCache> GeoCacheLibrary::get(const std::string& path) {
     if (path.empty()) return nullptr;
-    if (const auto it = caches_.find(path); it != caches_.end()) return it->second;
-    auto opened = GeoCache::open(path);
+    const std::string normal = fs::normalize(path);
+    const std::string& key = normal.empty() ? path : normal;
+    if (const auto it = caches_.find(key); it != caches_.end()) return it->second;
+    auto opened = GeoCache::open(key);
     if (!opened) FA_WARN("geocache", "{} {}", opened.error().message, opened.error().hint);
-    return caches_.emplace(path, opened ? *opened : nullptr).first->second;
+    return caches_.emplace(key, opened ? *opened : nullptr).first->second;
 }
 
 void GeoCacheLibrary::forget(std::string_view path) {

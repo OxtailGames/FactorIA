@@ -1658,6 +1658,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             skin_layout_key(sm.anim);  // once here: the sort comparators read it (O(skins) each call otherwise)
         mi.morphW = sm.morphW;
         mi.morph = sm.morph;
+        mi.geoCache = sm.geo != nullptr;
         mi.bmin = sm.bmin;
         mi.bmax = sm.bmax;
         mi.paramsHash = sm.paramsHash;
@@ -3052,6 +3053,31 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
                               !mi.impostor && !mi.entity.is_null();
             if (!mi.morph && !keep) continue;
             for (const SubMesh& part : mi.mesh->parts) {
+                if (part.geoMotion) {
+                    // A GeometryCache's moving part: its vertices are in place, so it blends nothing now and, in the frame
+                    // before, one target of weight 1 that holds the way back (GeoCacheMeshes::motion).
+                    GeoCacheMeshes* geo = assets->geo_caches_if_made();
+                    if (!geo || !keep || !mi.morph || ctx.morphBase.count({mi.entity.bits(), &part})) continue;
+                    if (!canSample || !geo->motion(part, postSerial, ctx.prevHistory)) continue;
+                    render::MorphActive now, back;
+                    back.count = 1;
+                    back.weight[0] = 1.0f;
+                    const std::size_t first = texels.size() / 4;
+                    const std::size_t own = std::size_t(morph_header_texels(0));
+                    const std::size_t count = own + std::size_t(morph_header_texels(1));
+                    if (first + count > maxTexels) {
+                        morphPrevClipped = true;
+                        continue;
+                    }
+                    texels.resize(texels.size() + count * 4);
+                    render::morph_pack_header(now, part.vertexCount, part.morphTexWidth, 0, texels.data() + first * 4);
+                    render::morph_pack_header(back, part.vertexCount, part.morphTexWidth, 0,
+                                              texels.data() + (first + own) * 4);
+                    ctx.morphBase[{mi.entity.bits(), &part}] = int(first);
+                    ctx.morphPrevBase[{mi.entity.bits(), &part}] = int(first + own);
+                    any = true;
+                    continue;
+                }
                 if (!part.morphView.id || !part.morph || part.morphTargets <= 0) continue;
                 if (ctx.morphBase.count({mi.entity.bits(), &part})) continue;
                 PrevMorph* hist = nullptr;

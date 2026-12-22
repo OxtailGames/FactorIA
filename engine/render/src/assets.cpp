@@ -22,6 +22,7 @@
 #include "fa/scene/material_layers.h"
 #include "fa/scene/skeleton.h"
 #include "decal_atlas.h"
+#include "geo_cache_draw.h"
 #include "morph.h"
 #include "fa/core/image_tools.h"
 #include "morph.h"
@@ -92,6 +93,8 @@ void add_disc(std::vector<MeshVertex>& v, std::vector<std::uint32_t>& idx, int s
         idx.insert(idx.end(), {base, base + 1 + std::uint32_t(s), base + 2 + std::uint32_t(s)});
 }
 
+}  // namespace
+
 // Tangents from the UVs, per triangle and averaged over the vertex (the MikkTSpace idea without its vertex splitting):
 // tangent = direction of growing u, bitangent = direction of growing v with v up (glTF flips the image's v), handedness w
 // from the sign of cross(normal, tangent) . bitangent. Triangles without a UV area add nothing.
@@ -129,7 +132,6 @@ void generate_tangents(std::vector<MeshVertex>& v, const std::vector<std::uint32
     }
 }
 
-}  // namespace
 
 bool build_primitive(const std::string& rawName, std::vector<MeshVertex>& v, std::vector<std::uint32_t>& idx) {
     std::string name = to_lower(rawName);
@@ -1096,7 +1098,22 @@ std::uint64_t Assets::trim_morph(SubMesh& sm) {
     return bytes;
 }
 
+GeoCacheMeshes* Assets::geo_caches() {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return nullptr;
+    if (!geo_) {
+        geo_ = std::make_shared<GeoCacheMeshes>(gpu_, meshRelease_);
+        geo_->set_wait(geoWait_);
+    }
+    return geo_.get();
+}
+
+void Assets::set_geometry_cache_wait(bool wait) {
+    geoWait_ = wait;
+    if (geo_) geo_->set_wait(wait);
+}
+
 void Assets::clear() {
+    if (geo_) geo_->clear();
     for (auto& [k, g] : generatedNormals_)
         if (g.tex) destroy_texture(*g.tex);
     generatedNormals_.clear();
@@ -2870,6 +2887,7 @@ void Assets::reload(const std::string& pathIn) {
     ++reloadGeneration_;
     std::string path = fs::normalize(pathIn);
     if (path.empty()) path = pathIn;
+    if (geo_ && fs::extension(path) == ".fageo") geo_->reload(path);
     {
         constexpr std::size_t kReloadLogMax = 1024;
         if (reloadLog_.size() >=

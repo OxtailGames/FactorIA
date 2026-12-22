@@ -1,0 +1,133 @@
+// The meshes of the GeometryCache components: for every entity that plays one, the vertices of the frame of its `time` in
+// buffers of their own, one MeshAsset per material slot of a track, made from the frames of geo_cache_stream.h. The track's
+// transform (which may mirror or shear) is applied here, so the rest of the renderer draws them as any mesh. Main thread only.
+// docs/assets/ASSETS_GEOMETRY_CACHE.md, "Playing a cache".
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "fa/scene/components.h"
+#include "fa/scene/geo_cache_player.h"
+#include "geo_cache_stream.h"
+#include "render_internal.h"
+
+namespace fa::render {
+
+// One material slot of one track, ready to be drawn.
+struct GeoCacheDraw {
+    MeshAsset* mesh = nullptr;
+    const std::string* slot = nullptr;  // the slot's name in the cache
+    bool moves = false;                 // its vertices can differ from the frame before's (motion vectors)
+};
+
+// What the player holds: GPU bytes are the vertex and index buffers, frame bytes the decoded frames waiting in memory.
+struct GeoCacheStats {
+    std::size_t instances = 0;
+    std::uint64_t vertices = 0, triangles = 0;  // of what is built
+    std::uint64_t gpuBytes = 0;
+    std::uint64_t frameBytes = 0, peakFrameBytes = 0;
+    std::uint64_t reads = 0;    // frames asked from a file
+    std::uint64_t uploads = 0;  // times a track's vertices were written to the GPU
+};
+
+// What Assets and the renderer call is virtual: a player without 3D meshes never makes one (Assets::geo_caches), so it links none
+// of this.
+class GeoCacheMeshes {
+public:
+    // `release` is called for every mesh before it is destroyed or its parts are replaced.
+    GeoCacheMeshes(Gpu& gpu, const std::function<void(const MeshAsset*)>& release) : gpu_(gpu), release_(release) {}
+    virtual ~GeoCacheMeshes() { GeoCacheMeshes::clear(); }
+    GeoCacheMeshes(const GeoCacheMeshes&) = delete;
+    GeoCacheMeshes& operator=(const GeoCacheMeshes&) = delete;
+
+    // True (the default): a build waits for the frame it asks for, so what is drawn is exact. False (a game window): a
+    // frame a worker has not read yet leaves the last one on screen.
+    void set_wait(bool wait) { wait_ = wait; }
+    bool waits() const { return wait_; }
+    GeoFrameStream& stream() { return stream_; }  // the decoded frames: its limits and counts
+
+    // A build of the whole `world` starts (`build` counts them); sweep() after it frees what no entity of it asked for.
+    virtual void begin_build() { stream_.begin_frame(); }
+    virtual void sweep(const World* world, std::uint64_t build);
+    // Brings the buffers of `e` to the frame of `gc.time` and appends what there is to draw.
+    virtual void update(const World& world, Entity e, const GeometryCache& gc, std::uint64_t build,
+                        std::vector<GeoCacheDraw>& out);
+
+    // Motion vectors: the offsets from the vertices drawn now to those of game frame `serial` - 1, as a morph target of
+    // weight 1 in an image set on the part (and on the others of its track). False when there is nothing to blend.
+    virtual bool motion(const SubMesh& part, std::uint64_t serial, bool prevHistory);
+
+    // The file changed: opened again. What is on screen stays until the new one is read.
+    virtual void reload(const std::string& path);
+    virtual void clear();
+    virtual GeoCacheStats stats() const;
+
+private:
+    struct Track {
+        gpu::Buffer vb{}, ib{}, vbStage{}, ibStage{};
+        std::size_t vbCap = 0, ibCap = 0;
+        std::uint64_t stagedFrame = 0;                  // Gpu::frame() + 1 of the last write into the staging buffers
+        std::vector<std::unique_ptr<MeshAsset>> slots;  // one per material of the track
+        bool built = false;                             // the buffers hold a frame
+        bool stale = true;                              // ... which has to be made again whatever it was made from
+        bool visible = false;
+        // What the buffers were made from.
+        std::uint32_t geo0 = 0, geo1 = 0, topo = 0;
+        float alpha = 0.0f, offset = 0.0f;
+        Mat4 transform0, transform1;
+        bool mirrored = false, tangents = false;
+        std::uint64_t vertexCount = 0, indexCount = 0;
+        // Motion vectors: the positions (entity space) or, where the topology changes, the velocities of what is built.
+        std::shared_ptr<const std::vector<Vec3>> positions, velocities;
+        double time = 0.0;  // of the cache
+        std::shared_ptr<const std::vector<Vec3>> historyCur, historyPrev;
+        double historyTime = 0.0, historyPrevTime = 0.0;
+        std::uint64_t serial = 0;
+        std::uint64_t motionFrame = 0, motionSerial = 0;  // what `motionView` was written for
+        gpu::View motionView{};
+        bool motionMoves = false;
+        std::uint32_t id = 0;
+    };
+    struct Instance {
+        std::shared_ptr<const GeoCache> cache;
+        std::string path;
+        std::vector<std::unique_ptr<Track>> tracks;
+        std::uint64_t seen = 0;
+    };
+    using Key = std::pair<const World*, std::uint64_t>;
+
+    void build_track(Track& k, const std::shared_ptr<const GeoCache>& cache, std::size_t track, const GeometryCache& gc,
+                     const GeoCacheSample& sample, bool tangents);
+    void prefetch(const std::shared_ptr<const GeoCache>& cache, std::size_t track, const GeometryCache& gc,
+                  const GeoCacheSample& sample);
+    // `vbMost`/`ibMost`: the bytes of the largest frame of the track, what buffers are made for.
+    bool upload(Track& k, bool indicesChanged, std::size_t vbMost, std::size_t ibMost);
+    void destroy_buffers(Track& k);
+    void destroy(Instance& in);
+    void forget_unused(const std::vector<std::shared_ptr<const GeoCache>>& caches);
+
+    Gpu& gpu_;
+    const std::function<void(const MeshAsset*)>& release_;
+    GeoFrameStream stream_;
+    GeoCacheLibrary library_;
+    std::map<Key, Instance> instances_;
+    std::unordered_map<std::uint32_t, Track*> byId_;
+    std::uint32_t nextId_ = 0;
+    bool wait_ = true;
+    std::uint64_t uploads_ = 0;
+    // Scratch, kept between builds.
+    std::vector<MeshVertex> vertices_;
+    std::vector<std::uint32_t> indices_;
+    std::vector<GeoCacheSubmesh> submeshes_;
+    std::vector<Vec3> normals_;
+    std::vector<float> texels_;
+};
+
+}  // namespace fa::render

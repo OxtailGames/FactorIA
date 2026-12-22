@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "geo_cache_draw.h"
 #include "fa/scene/world.h"
 #include "fa/render/billboard.h"
 #include "mesh_batch.h"
@@ -174,6 +175,10 @@ struct SceneMesh {
     bool billboard = false;
     BillboardDraw bb;
     Mat4 entityModel;  // World::drawn_matrix of the entity (a Billboard's `model` is already placed)
+    // One material slot of a GeometryCache (geo_cache_draw.h): `mr` is one of the scene's own MeshRenderers, made from the
+    // component, and `geo` the slot's mesh. geoMoves: its vertices can differ from the frame before's.
+    MeshAsset* geo = nullptr;
+    bool geoMoves = false;
     // A piece of a VoxelVolume chunk (M107.3e), where `model` is the matrix of the whole volume. voxelDist: the sort distance of the piece is
     // the one to voxelCentre (the middle of the chunk, in the volume's local space), not to the entity's origin, so two blended chunks of one
     // volume sort apart. The LOD level is picked by the distance to the volume's box voxelMin..voxelMax (local space; 0 inside it).
@@ -246,6 +251,7 @@ public:
         lodChains_.clear();
         hlodRenderers_.clear();
         billboardRenderers_.clear();
+        geoRenderers_.clear();
         anyLods_ = false;
     }
     // Frames (builds of the whole world or of a subtree) whose sort keys did not fit (SortKeyTable limits): their opaque
@@ -287,6 +293,9 @@ private:
     void add_hlod_proxies(World& world, Assets& assets, Entity scopeRoot);
     void add_billboards(World& world, Assets& assets, Entity scopeRoot);
     void add_voxel_volumes(World& world, Assets& assets, Entity scopeRoot);
+    void add_geometry_caches(World& world, Assets& assets, Entity scopeRoot);
+    std::deque<MeshRenderer> geoRenderers_;  // the MeshRenderers of the GeometryCaches' slots (SceneMesh::geo)
+    std::vector<GeoCacheDraw> geoDraws_;     // add_geometry_caches' scratch
     void build_lod_groups(World& world, Entity scopeRoot);
     Entity scope_;
     bool built_ = false;

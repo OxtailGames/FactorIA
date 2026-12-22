@@ -864,6 +864,10 @@ public:
     // The shader dialect of this renderer's backend (see ShaderCompiler); "" before init().
     std::string shader_dialect() const;
     void clear_asset_cache();
+    // GeometryCache: true (the default) makes a frame wait for the cache frame it shows, so pictures are exact (tests,
+    // screenshots, capture, the editor). False, what the runtime sets for a game in a window, never waits: a frame a worker
+    // has not read yet leaves the last one on screen.
+    void set_geometry_cache_wait(bool wait);
     Json asset_report() const;  // loaded assets + failures (missing files with hints)
     // What the material of a MeshRenderer costs the renderer: the extra passes of its features (a transmissive mesh copies the opaque
     // picture, a full-shader material draws once per pass), its phase and the features that only add fragment work; the command
