@@ -2,6 +2,7 @@
 // the attached ones and "Run on this device" are put in by the test, so no tool of a device is run.
 #include <atomic>
 #include <chrono>
+#include <optional>
 #include <thread>
 
 #include "autotest_common.h"
@@ -15,8 +16,11 @@ void Editor::at_section_DV(AtScript& at) {
     static std::string askedFor;
     // Keeps the fake run going until the test lets it end (or the panel cancels it).
     static std::atomic<bool> hold{false};
+    // Stands for a devices.deploy that runs in this process and is not the panel's.
+    static std::optional<DeployRunningScope> otherDeploy;
     step(1, [this] {
         hold = false;
+        otherDeploy.reset();
         devices_.shutdown();
         devices_.query_status = [] {
             Json status = live_host().status();
@@ -102,6 +106,13 @@ void Editor::at_section_DV(AtScript& at) {
         hold = false;
         atWaitCount_ = 0;
         atWaitUntil_ = [this] { return !devices_.deploying(); };
+    });
+    step(3, [] { otherDeploy.emplace(); });  // a devices.deploy that this panel did not start
+    click("devices:start");
+    step(3, [this] {
+        at_check(!devices_.deploying() && !devices_.changing_live() && live_host().running(),
+                 "Stop live updates waits for a deploy started elsewhere too");
+        otherDeploy.reset();
     });
     step(3, [] {});
     click("devices:start");  // now "Stop live updates"

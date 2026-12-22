@@ -3,6 +3,46 @@
 // is fa::live::DeviceLink on a headless engine in this process. POSIX (the fakes are sh scripts).
 #include <doctest.h>
 
+#include <filesystem>
+#include <optional>
+#include <string>
+
+#include "fa/tooling/device_deploy.h"
+#include "test_helpers.h"
+
+// The lock and the "a deploy is running" state run on every system; the rest of this file needs a shell and a fake adb.
+TEST_CASE("devices.deploy: the lock of a project is taken once and is free at once when it is dropped") {
+    const fa::testing::TempDir tmp;
+    const std::filesystem::path folder = tmp.path / std::filesystem::path(u8"juego \u00f1") / ".factoria";
+    std::optional<fa::DeployLock> held;
+    held.emplace();
+    const fa::Result<void> first = held->take(folder);
+    REQUIRE_MESSAGE(first.ok(), (first.ok() ? std::string() : first.error().message));
+    {
+        fa::DeployLock second;
+        const fa::Result<void> busy = second.take(folder);
+        REQUIRE_FALSE(busy.ok());
+        CHECK(busy.error().message.find("another deploy of this project is running") != std::string::npos);
+    }
+    held.reset();
+    fa::DeployLock third;
+    CHECK(third.take(folder).ok());
+}
+
+TEST_CASE("devices.deploy: a deploy that runs is seen by the whole process, and a dry run is not one") {
+    CHECK_FALSE(fa::deploy_running());
+    {
+        const fa::DeployRunningScope one;
+        CHECK(fa::deploy_running());
+        {
+            const fa::DeployRunningScope two;
+            CHECK(fa::deploy_running());
+        }
+        CHECK(fa::deploy_running());
+    }
+    CHECK_FALSE(fa::deploy_running());
+}
+
 #if !defined(_WIN32)
 
 #include <atomic>
@@ -424,6 +464,7 @@ TEST_CASE("devices.deploy: one deploy of a project at a time") {
     std::optional<Result<Json>> first;
     std::thread running([&] { first.emplace(deploy_to_device(o)); });
     const bool launched = eventually([&] { return b.log("adb.log").find("am start") != std::string::npos; });
+    CHECK(deploy_running());  // what the Devices panel asks before it stops project.live
     DeployOptions second = b.options();
     second.build.progress = {};  // the first one writes b.progress on its thread
     const auto refused = deploy_to_device(second);
@@ -437,6 +478,7 @@ TEST_CASE("devices.deploy: one deploy of a project at a time") {
     o = b.options();  // the lock went with its holder
     o.linkTimeoutMs = 100;
     CHECK(b.error_of(o).find("did not connect") != std::string::npos);
+    CHECK_FALSE(deploy_running());
 }
 
 TEST_CASE("devices.deploy: an iPhone gets its pairing from a file of this deploy, which does not stay") {

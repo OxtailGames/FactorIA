@@ -74,8 +74,10 @@ void Editor::draw_devices_panel() {
     const bool changing = devices_.changing_live();
 
     // ---- live updates
-    // The run that goes on reaches this server: it is not stopped or moved under it.
-    ImGui::BeginDisabled(changing || devices_.deploying());
+    // The run that goes on reaches this server: it is not stopped or moved under it, whoever started it (this panel, or
+    // a devices.deploy of the editor's AI).
+    const bool deployBusy = devices_.deploying() || deploy_running();
+    ImGui::BeginDisabled(changing || deployBusy);
     if (ImGui::Button(running ? "Stop live updates" : "Start live updates")) {
         if (running)
             devices_.stop_live();
@@ -87,7 +89,7 @@ void Editor::draw_devices_panel() {
     ImGui::SetItemTooltip("project.live: scripts and scenes you save reach the games that are connected");
     ImGui::SameLine();
     if (running) devicesLan_ = flag_of(status, "lan");
-    ImGui::BeginDisabled(changing || devices_.deploying());
+    ImGui::BeginDisabled(changing || deployBusy);
     if (ImGui::Checkbox("Network (LAN)", &devicesLan_) && running) devices_.start_live(projectDir_, devicesLan_);
     ImGui::EndDisabled();
     at_track("devices:lan");
@@ -96,6 +98,8 @@ void Editor::draw_devices_panel() {
         ImGui::TextColored(kStatusWarn,
                            "Whoever holds the pairing file can read the project's files over the network, and the "
                            "traffic is not encrypted: use a network you trust.");
+    if (deployBusy && !devices_.deploying())
+        ImGui::TextDisabled("A devices.deploy started elsewhere is running.");
     if (changing)
         ImGui::TextDisabled("Working...");
     else if (const std::string why = devices_.live_error(); !why.empty())
