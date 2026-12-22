@@ -576,8 +576,8 @@ TEST_CASE("spring bones: capsule colliders follow their bone, checked and drawn 
     CHECK(s.sb->rt.worldColliders[0].tail->y == doctest::Approx(shapes[0].tail->y));
     CHECK(spring_bones_world_colliders(s.world, s.e).size() == 2);
 
-    s.sb->colliders = Json::array(
-        {Json::object({{"bone", rootName}, {"radius", 0.1}, {"tail", Json::array({0.0, 1.0})}})});
+    s.sb->colliders =
+        Json::array({Json::object({{"bone", rootName}, {"radius", 0.1}, {"tail", Json::array({0.0, 1.0})}})});
     const auto issues = spring_bones_check(Json::array(), s.sb->colliders, s.tail.sk.get());
     REQUIRE(issues.size() == 1);
     CHECK(issues[0].pointer == "/colliders/0/tail");

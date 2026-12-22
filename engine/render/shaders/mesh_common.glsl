@@ -863,6 +863,13 @@ void fa_lod_dither() {
     }
 }
 #endif
+// A colour as params give it (sRGB, like every colour picked) in the space the scene shades in: linear light in a linear
+// scene. Part of the snippet contract (docs/SHADERS.md, "Engine values").
+vec3 fa_param_color(vec3 c) {
+    vec3 v = max(c, vec3(0.0));
+    vec3 lin = mix(pow((v + 0.055) / 1.055, vec3(2.4)), v / 12.92, step(v, vec3(0.04045)));
+    return fa_retro.z > 0.5 ? lin : c;
+}
 @end
 
 @block fa_fs_rest

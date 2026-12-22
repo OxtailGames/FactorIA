@@ -49,9 +49,9 @@ struct SpringChainSettings {
 // A sphere or a capsule the chains stay out of: it follows one bone of the model (the head and the shoulders for hair and a
 // cape, the spine or a leg for a skirt).
 struct SpringCollider {
-    std::string bone;      // the bone it is fixed to (canonical rig.bake name)
-    Vec3 offset{0, 0, 0};  // its centre from the bone's head, in the bone's own frame, model units
-    float radius = 0.05f;  // model units
+    std::string bone;            // the bone it is fixed to (canonical rig.bake name)
+    Vec3 offset{0, 0, 0};        // its centre from the bone's head, in the bone's own frame, model units
+    float radius = 0.05f;        // model units
     std::optional<Vec3> tail{};  // the other end of a capsule, like `offset`; empty = a sphere
 };
 
@@ -131,8 +131,8 @@ struct SpringBonesRuntime {
     float keyStiffness = 0, keyDamping = 0;  // the component's values the layout was made with
     Vec3 keyGravity{};
     Json keyChains, keyColliders;
-    Pose pose;                                           // scratch: the solved pose with the chains turned
-    PoseFrame frame;                                     // scratch: global frames of `pose`
+    Pose pose;                                        // scratch: the solved pose with the chains turned
+    PoseFrame frame;                                  // scratch: global frames of `pose`
     std::vector<SpringColliderShape> worldColliders;  // scratch
     bool asleep =
         false;  // every chain hung still and nothing moved: the next step does nothing until something changes

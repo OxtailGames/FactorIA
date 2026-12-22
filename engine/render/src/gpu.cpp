@@ -891,7 +891,8 @@ gpu::Pipeline Gpu::mesh_pipeline(const TargetFormat& format, bool blended, bool 
     // A blended mesh draws both faces (no depth write: the order inside it is the index order); a glass mesh (transmission) only the faces that
     // look at the camera unless it is double sided, because its back faces would refract the picture again over the front ones.
     d.cullMode = (doubleSided || (blended && !glass)) ? gpu::CullMode::None : gpu::CullMode::Back;
-    if (hull) d.cullMode = gpu::CullMode::Front;  // only the far side of the pushed-out mesh shows, around the silhouette
+    if (hull)
+        d.cullMode = gpu::CullMode::Front;  // only the far side of the pushed-out mesh shows, around the silhouette
     d.faceWinding = gpu::FaceWinding::Ccw;
     d.alphaToCoverageEnabled = a2c;
     d.label = "mesh";

@@ -427,7 +427,8 @@ struct Checker {
         };
         for (const Overridden& o :
              {Overridden{"lighting", "write the lights yourself with fa_light_count() and fa_light(i, ...)"},
-              Overridden{"outline", "add a pass with \"cull\": \"front\" that pushes the vertices out along the normal"},
+              Overridden{"outline",
+                         "add a pass with \"cull\": \"front\" that pushes the vertices out along the normal"},
               Overridden{"alphaMode", "set \"blend\" (and \"depthWrite\") on the pass"},
               Overridden{"doubleSided", "set \"cull\": \"none\" on the pass"},
               Overridden{"graph", "write the file by hand: the node graph generates a surface() snippet"}})
@@ -613,8 +614,7 @@ MaterialParse parse_material(const Json& doc, const std::string& projectDir, con
     static const std::vector<std::string> topKeys = {
         "$schema",     "format",           "doc",      "kind",   "shader",    "lighting",      "alphaMode",
         "doubleSided", "params",           "textures", "graph",  "graphHash", "workgroupSize", "buffers",
-        "images",      "vertexAttributes", "mode",     "passes", "shadow",    "prepass",
-        "outline"};
+        "images",      "vertexAttributes", "mode",     "passes", "shadow",    "prepass",       "outline"};
     for (auto it = doc.begin(); it != doc.end(); ++it)
         if (std::find(topKeys.begin(), topKeys.end(), it.key()) == topKeys.end())
             c.error("/" + escape_token(it.key()), "unknown key \"" + it.key() + "\"", did_you_mean(it.key(), topKeys));
@@ -645,7 +645,8 @@ MaterialParse parse_material(const Json& doc, const std::string& projectDir, con
         if (m.kind != "mesh")
             why = "only a mesh material has a surface to draw the outline of";
         else if (m.alphaMode == "blend")
-            why = "a blended surface does not hide the hull behind it, so the whole mesh would take the outline's colour";
+            why =
+                "a blended surface does not hide the hull behind it, so the whole mesh would take the outline's colour";
         if (why) {
             c.error("/outline", std::string("\"outline\" does not apply to this material: ") + why,
                     "Remove \"outline\", or use a mesh material with alphaMode \"opaque\" or \"clip\".");
@@ -779,8 +780,8 @@ MaterialParse parse_material(const Json& doc, const std::string& projectDir, con
                     (implicit ? " (including the implicit ones: alphaCutoff of alphaMode \"clip\", outlineWidth and "
                                 "outlineColor of \"outline\")"
                               : "") +
-                    ", at most " +
-                    std::to_string(kMaterialMaxParams) + " (each is padded to a vec4 of the 256-byte uniform block)",
+                    ", at most " + std::to_string(kMaterialMaxParams) +
+                    " (each is padded to a vec4 of the 256-byte uniform block)",
                 "Merge related floats into vec2, vec3 or vec4 params, or drop the ones the snippet does not need.");
     }
     std::sort(m.params.begin(), m.params.end(),

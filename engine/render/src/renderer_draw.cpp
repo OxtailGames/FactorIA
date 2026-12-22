@@ -6529,7 +6529,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                     // state.
                     // A material with "outline" draws the part once more, after it: the inverted hull (not while it fades).
                     const bool outlined = pd.mat && pd.mat->outline && !isBlend;
-                    const int passCount = pd.mat && pd.mat->full    ? int(pd.mat->passes.size())
+                    const int passCount = pd.mat && pd.mat->full  ? int(pd.mat->passes.size())
                                           : mbu.active && !pd.mat ? 0
                                                                   : (outlined ? 2 : 1);
                     if (passCount == 0) continue;  // nothing is drawn for this part: it is not in the stats either

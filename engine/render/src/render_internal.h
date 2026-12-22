@@ -1054,8 +1054,9 @@ struct MaterialAsset {
     int workgroup[3]{64, 1, 1};              // Compute: the threads of one workgroup
     std::string lighting = "pbr", alphaMode = "opaque";
     bool doubleSided = false;
-    bool full = false;    // mode "full": the file is the whole shader; `passes` say how it is drawn
-    bool outline = false;  // mesh: "outline": the main pass draws each part again as an inverted hull (the twin's "outline")
+    bool full = false;  // mode "full": the file is the whole shader; `passes` say how it is drawn
+    bool outline =
+        false;  // mesh: "outline": the main pass draws each part again as an inverted hull (the twin's "outline")
     bool prepass = true;  // full: the engine's prepass program draws it (SSAO, fog, depth effects see it)
     bool usesSun =
         false;  // sky: the snippet reads the sun direction (the twin's "usesSun"): only then is the sun part of the environment's key

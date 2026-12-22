@@ -134,6 +134,7 @@ struct VertexData {          // vertex(): world space, after instancing and skin
 | `fa_instance_index` | `vertex()` | `int`: the instance of a mesh drawn from compute buffers ([how](shaders/SHADERS_COMPUTE.md#drawing-from-a-compute-buffer)). |
 | `fa_tangent_normal(i, n)` | `surface()` | A tangent-space normal `n` (-1..1, e.g. a normal-map texel times 2 minus 1) turned into a world-space normal. Assign it to `s.normal`. |
 | `fa_mip_bias` | `surface()` only | `float`: the frame's texture level-of-detail bias, 0 or negative (below 0 only while the temporal upscaler or the temporal antialiasing accumulates frames, docs/UPSCALING.md "Texture mip bias"). Read a texture with it, `texture(sampler2D(t, t_smp), i.uv, fa_mip_bias)`, to keep the detail of the output size; without it the texture is read as the render size picks. |
+| `fa_param_color(c)` | `surface()` and lighting | A `color` param's `.rgb` in the space the scene shades in: converted to linear light in a linear scene, unchanged in a gamma one. |
 
 Params are globals named like the JSON keys (`strength`, `tint.rgb`). Textures are sampled with the **separate** texture
 and sampler form: `texture(sampler2D(waves, waves_smp), uv)`; `texture(waves, uv)` is an error with that hint.
@@ -290,6 +291,37 @@ culled, vertices pushed out along their normals), in one flat colour. It costs o
 - Only mesh materials with `alphaMode` `"opaque"` or `"clip"` have one. A `"full"` material adds its own pass with
   `"cull": "front"` instead ([Full shaders and passes](#full-shaders-and-passes)).
 
+## Toon
+
+The engine ships a toon material: a snippet with two tones per light, a rim, a matcap and the outline above. Write it
+into the project with `material.toon`, then give it to a `MeshRenderer` like any material:
+
+```json
+{ "path": "materials/hero.material.json", "outline": "screen",
+  "params": { "shadingToony": 0.95, "shadeColor": [0.7, 0.55, 0.65, 1] },
+  "textures": { "shadeTex": "assets/hero_shade.png" } }
+```
+
+It writes `materials/hero.material.json` and, unless it is there, `shaders/stock_toon.surface.glsl`, which every toon
+material of the project shares and which is yours to edit. Base colour, normal map and emission come from the model and
+the `MeshRenderer` as usual; `alphaMode` and `doubleSided` work as in any material. Lights, their shadows, fog,
+skinning and morph targets apply; the metallic and roughness of the surface are not used.
+
+| Param | Default | What it does |
+|---|---|---|
+| `shadeColor` | `[0.72, 0.66, 0.76, 1]` | Colour of the side a light does not reach. A shadow gives the same tone. |
+| `shadeFromBase` | `1` | `1`: `shadeColor` tints the surface's colour. `0`: it is the shaded colour itself. |
+| `shadingShift` | `0` | Moves the edge between the tones; above 0 more is lit. |
+| `shadingToony` | `0.9` | `1` a hard edge, `0` a soft gradient. |
+| `ambientFlat` | `0.9` | `1`: the same ambient light all around the model; `0`: it follows the normal. |
+| `rimColor`, `rimPower`, `rimLift` | black, `5`, `0` | Light on the silhouette: its colour, how thin it is, how far it reaches in. |
+| `matcapColor` | black | Multiplies `matcapTex`, a picture of a lit sphere added by the view-space normal. |
+| `rimLighting` | `1` | How much the rim and the matcap follow the light on the surface. |
+
+Textures: `shadeTex` (the shaded side's colour), `matcapTex`, `rimTex` (multiplies rim and matcap) and `outlineMask`.
+Each directional light has its own shaded side, so two of them add two tones; a point or spot light only adds light
+where it reaches.
+
 ## Putting a material on an entity
 
 ```json
@@ -328,8 +360,8 @@ snippet starts from. `unlit: true` forces the unlit lighting. The material's `al
 With `SceneSettings.colorSpace` `"linear"` ([RENDERING.md](RENDERING.md), "Color space") the shader works in linear light:
 the colour `surface()` starts from (`albedo`: the tint and the texture) arrives already converted, and what `surface()`
 returns (`albedo`, `emission`) is taken as linear light, so a number you type in the snippet is not an sRGB value. A colour
-**param** is passed as you wrote it in the material file or in `materialParams` (sRGB, like every colour you pick): convert it
-in the snippet when the scene may be linear (`pow(c, vec3(2.2))` is close enough). A texture you sample yourself gives what the GPU
+**param** is passed as you wrote it in the material file or in `materialParams` (sRGB, like every colour you pick): in a
+mesh snippet `fa_param_color(c.rgb)` gives it in the space the scene shades in (fragment stage). A texture you sample yourself gives what the GPU
 holds: linear light when it was first loaded in a linear scene, the file's own numbers otherwise. In a gamma scene nothing
 changes. A texture declared `"data": true` ("The material file") is never converted.
 

@@ -463,9 +463,10 @@ void build_layout(const SkeletonAsset* sk, const Defaults& defaults, const Json&
             if (read_vec3(e["tail"], tail))
                 b.tail = tail;
             else {
-                issues.push_back({at + "/tail",
-                                  "tail must be an [x, y, z] array of numbers (model units): the other end of a capsule",
-                                  "Write \"tail\": [0, 0.2, 0], or leave it out for a sphere."});
+                issues.push_back(
+                    {at + "/tail",
+                     "tail must be an [x, y, z] array of numbers (model units): the other end of a capsule",
+                     "Write \"tail\": [0, 0.2, 0], or leave it out for a sphere."});
                 ok = false;
             }
         }

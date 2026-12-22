@@ -294,9 +294,8 @@ TEST_CASE("material: outline adds outlineWidth and outlineColor, and is refused 
     CHECK(world.material.params[1].defaultValue.get<double>() == 0.005);
     auto schema = bundled_read("schemas/material.schema.json");
     REQUIRE(schema.has_value());
-    CHECK(validate_json(
-              Json::parse(*schema),
-              Json::parse(R"({"format":"factoria.material/1","shader":"s.glsl","outline":"screen"})"))
+    CHECK(validate_json(Json::parse(*schema),
+                        Json::parse(R"({"format":"factoria.material/1","shader":"s.glsl","outline":"screen"})"))
               .empty());
 
     const MaterialParse screen = parse(R"({"format":"factoria.material/1","shader":"s.glsl","outline":"screen",
@@ -307,9 +306,9 @@ TEST_CASE("material: outline adds outlineWidth and outlineColor, and is refused 
 
     CHECK(has_error(parse(R"({"format":"factoria.material/1","shader":"s.glsl","outline":"wrold"})"), "/outline",
                     "Did you mean 'world'?"));
-    CHECK(has_error(
-        parse(R"({"format":"factoria.material/1","shader":"s.glsl","outline":"world","alphaMode":"blend"})"),
-        "/outline", "blend"));
+    CHECK(
+        has_error(parse(R"({"format":"factoria.material/1","shader":"s.glsl","outline":"world","alphaMode":"blend"})"),
+                  "/outline", "blend"));
     CHECK(has_error(parse(R"({"format":"factoria.material/1","shader":"s.glsl","outline":"world","kind":"sprite"})"),
                     "/outline", "mesh"));
     CHECK(has_error(parse(R"({"format":"factoria.material/1","shader":"s.glsl","outline":"world",

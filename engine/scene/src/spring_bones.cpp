@@ -313,12 +313,13 @@ static void register_spring_bones3d(TypeRegistry& r) {
             "`radius` (model units, default 0) is how far from a collider a bone's tail stays. An empty array = "
             "every chain the skeleton marks, with the component's values. A chain not listed does not spring when "
             "the array has entries.")
-        .field("colliders", &SpringBones::colliders,
-               "Spheres and capsules the chains stay out of, so hair does not go through the head or a skirt through "
-               "the legs. An array of objects {bone, offset, radius, tail}: the collider is fixed to `bone` (canonical "
-               "rig.bake name), its centre `offset` ([x, y, z], model units, in the bone's own frame) from the bone's "
-               "head, `radius` in model units (default 0.05). With `tail` (like `offset`) it is a capsule from `offset` "
-               "to `tail`; without it, a sphere.")
+        .field(
+            "colliders", &SpringBones::colliders,
+            "Spheres and capsules the chains stay out of, so hair does not go through the head or a skirt through "
+            "the legs. An array of objects {bone, offset, radius, tail}: the collider is fixed to `bone` (canonical "
+            "rig.bake name), its centre `offset` ([x, y, z], model units, in the bone's own frame) from the bone's "
+            "head, `radius` in model units (default 0.05). With `tail` (like `offset`) it is a capsule from `offset` "
+            "to `tail`; without it, a sphere.")
         .field("status", &SpringBones::status,
                "Runtime state: one object per simulated chain, {name, bones, active}. Empty while there is no skinned "
                "model or the skeleton marks no chain.")
