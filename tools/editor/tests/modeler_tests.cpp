@@ -1118,8 +1118,7 @@ TEST_CASE("modeler: a drawn outline is one model.edit and one undo step, and so 
 
     const Json* written = p.model->node(pointer);
     REQUIRE(written);
-    const std::optional<OutlineTarget> target =
-        outline_target(*p.model->doc(), pointer, written, p.model->doc_revision());
+    const std::optional<OutlineTarget> target = outline_target(*p.model->doc(), pointer, written);
     REQUIRE(target);
     CHECK_FALSE(target->knobPoints);
     tool.set_target(target, p.model->doc_revision());

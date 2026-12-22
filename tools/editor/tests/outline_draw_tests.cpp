@@ -2,6 +2,7 @@
 // check model.edit runs, the node's plane, holes, and the one model.edit each finished gesture asks for.
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include "doctest.h"
 #include "fa/core/json.h"
@@ -72,7 +73,7 @@ struct Editing : Drawing {
     OutlineTarget target;
     std::uint64_t revision = 1;
     explicit Editing(const char* text, const std::string& pointer = "/nodes/0") : doc(parse(text)) {
-        target = *outline_target(doc, pointer, nullptr, revision);
+        target = *outline_target(doc, pointer, nullptr);
         tool.set_target(target, revision);
     }
     void written(const std::optional<OutlineWrite>& w) {
@@ -212,8 +213,8 @@ TEST_CASE("outline draw: a node's plane follows its groups, its transform and it
     CHECK(b.y == doctest::Approx(built->stats.bmax.y).epsilon(0.01));
     CHECK(outline_facing_view(plane) == OutlineView::Side);
     CHECK_FALSE(outline_node_plane(doc, "/nodes/3"));
-    CHECK_FALSE(outline_target(doc, "/nodes/0", nullptr, 1));  // a group
-    CHECK(outline_target(doc, pointer, nullptr, 1)->key == "#shape");
+    CHECK_FALSE(outline_target(doc, "/nodes/0", nullptr));  // a group
+    CHECK(outline_target(doc, pointer, nullptr)->key == "#shape");
 }
 
 TEST_CASE("outline draw: moving, adding and removing points of a node, one write each") {
@@ -322,5 +323,107 @@ TEST_CASE("outline draw: a change under a gesture drops it, and knob points are 
     CHECK(k.tool.message().find("knob") != std::string::npos);
     CHECK(k.tool.loops()[0][2] == OutlinePoint{1, 1});
     const Json written = Json::parse(R"({"op":"outline","points":[[{"$knob":"w"},0]]})");
-    CHECK(outline_target(k.doc, "/nodes/0", &written, 1)->knobPoints);
+    CHECK(outline_target(k.doc, "/nodes/0", &written)->knobPoints);
+}
+
+TEST_CASE("outline draw: on a coarse grid a click the grid puts on the first point closes, however far on screen") {
+    Drawing d(OutlineView::Front, 1);
+    for (const OutlinePoint p : {OutlinePoint{0, 0}, {1, 0}, {1, 1}}) d.click(p);
+    const auto [x, y] = d.px({0, 0});
+    d.tool.press(x + 13, y);  // 13 px from the first point, about 0.14 m: the grid puts it there
+    const std::optional<OutlineWrite> w = d.tool.release(x + 13, y);
+    REQUIRE_MESSAGE(w.has_value(), d.tool.message());
+    CHECK(w->add);
+    CHECK(w->node["points"].size() == 3);
+}
+
+TEST_CASE("outline draw: a pointer that is nowhere adds and moves nothing") {
+    const double none = -static_cast<double>(std::numeric_limits<float>::max());
+    const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
+    Drawing d;
+    for (const double bad : {none, nan, inf, 1e9}) {
+        d.tool.press(bad, 100);
+        d.tool.press(100, bad);
+        CHECK_FALSE(d.tool.pressed());
+        CHECK(d.tool.draft().empty());
+    }
+    // A dragged line whose release comes from nowhere (the window lost the focus) keeps what was drawn, and no more.
+    const auto [x, y] = d.px({0, 0});
+    d.tool.press(x, y);
+    d.tool.drag(x + 50, y);
+    const std::size_t drawn = d.tool.draft().size();
+    d.tool.drag(none, none);
+    CHECK_FALSE(d.tool.release(none, none));
+    CHECK_FALSE(d.tool.pressed());
+    CHECK(d.tool.draft().size() == drawn);
+
+    Editing e(kSquare);
+    const auto [px, py] = e.px({1, 1});
+    e.tool.press(px, py);
+    e.tool.drag(px + 40, py);
+    CHECK_FALSE(e.tool.release(nan, py));
+    CHECK(e.tool.loops()[0][2] == OutlinePoint{1, 1});
+    // Play starting under a drag abandons it too.
+    e.tool.press(px, py);
+    e.tool.drag(px + 40, py);
+    e.tool.abandon();
+    CHECK_FALSE(e.tool.release(px + 40, py));
+    CHECK(e.tool.loops()[0][2] == OutlinePoint{1, 1});
+}
+
+TEST_CASE("outline draw: a node without an id keeps its picked point and its hole drawing across writes") {
+    Editing e(R"({"format":"factoria.model/1","nodes":[{"op":"outline","points":[[-1,-1],[1,-1],[1,1],[-1,1]]}]})");
+    CHECK(e.target.key == "/nodes/0");
+    e.written(e.drag({1, 1}, {1.25, 1}));
+    REQUIRE(e.tool.picked());
+    CHECK(e.tool.picked()->index == 2);
+    e.written(e.click({0, -1}));  // a new point: the loop grows, and the pick is the new one
+    REQUIRE(e.tool.picked());
+    CHECK(e.tool.picked()->index == 1);
+    e.written(e.tool.erase());
+    CHECK(e.tool.loops()[0].size() == 4);
+
+    // Somebody else's change keeps the pick while the loops keep their sizes...
+    e.click({-1, 1});
+    Json moved = e.target.params;
+    moved["points"][0] = Json::array({-1.5, -1});
+    e.target.params = moved;
+    e.tool.set_target(e.target, ++e.revision);
+    REQUIRE(e.tool.picked());
+    CHECK(e.tool.picked()->index == 3);
+    // ...and drops it when they do not.
+    e.target.params["points"].push_back(Json::array({-2, 0}));
+    e.tool.set_target(e.target, ++e.revision);
+    CHECK_FALSE(e.tool.picked());
+
+    // A hole half drawn stays through a change of the node (an Undo), and its red edges follow the outline.
+    e.tool.start_hole();
+    for (const OutlinePoint p : {OutlinePoint{-0.5, 0}, {0.75, 0}}) e.click(p);
+    CHECK_FALSE(e.tool.draft_crossings()[0]);
+    Json narrow = e.target.params;
+    narrow["points"] = Json::parse("[[-1,-1],[0.5,-1],[0.5,1],[-1,1]]");
+    e.target.params = narrow;
+    e.tool.set_target(e.target, ++e.revision);
+    CHECK(e.tool.drawing_hole());
+    CHECK(e.tool.draft().size() == 2);
+    CHECK(e.tool.draft_crossings()[0]);
+    // The node gone, the hole goes with it.
+    e.tool.set_target(std::nullopt, ++e.revision);
+    CHECK_FALSE(e.tool.drawing());
+}
+
+TEST_CASE("outline draw: a new outline is drawn in front of the eye however far the model is") {
+    ModelViewOptions o;
+    o.width = o.height = 400;
+    o.yawDeg = o.pitchDeg = 0;
+    o.orthographic = true;
+    const Vec3 far{0, 1, 100};  // the middle of a model far in depth
+    OutlineDraw tool;
+    tool.set_view(model_view_camera(o, outline_view_center(far, OutlineView::Front), 2), OutlineView::Front, 0.25);
+    double x = 0, y = 0;
+    CHECK(tool.screen({0, 1}, x, y));
+    CHECK(x == doctest::Approx(200));
+    CHECK(y == doctest::Approx(200));
+    CHECK(outline_view_center(far, OutlineView::Side) == Vec3{0, 1, 100});
+    CHECK(outline_view_center({3, 4, 5}, OutlineView::Top) == Vec3{3, 0, 5});
 }

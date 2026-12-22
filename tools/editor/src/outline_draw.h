@@ -40,6 +40,9 @@ struct OutlinePlane {
     bool hit(Vec3 rayOrigin, Vec3 rayDirection, OutlinePoint& out) const;
 };
 OutlinePlane outline_view_plane(OutlineView view);  // of a new outline: through the model's origin, facing the view
+// `center` brought onto that plane (its depth along the view dropped): where the camera of a new outline looks, so what
+// is drawn is in front of it however far the model is.
+Vec3 outline_view_center(Vec3 center, OutlineView view);
 // Of the node at `pointer`: its transform, those of the nodes around it and its `align`. What a modifier above it does to
 // the mesh (mirror, array, bend...) is not applied. nullopt when the document has no node there.
 std::optional<OutlinePlane> outline_node_plane(const ModelDoc& doc, const std::string& pointer);
@@ -61,7 +64,7 @@ struct OutlineWrite {
 
 // The outline node whose points are being edited.
 struct OutlineTarget {
-    std::string key;  // tells one node from another: its id, or its pointer and the document's revision
+    std::string key;  // tells one node from another: "#" and its id, or its pointer
     std::string pointer;
     Json params;              // with the knobs' values
     bool knobPoints = false;  // its points or holes are written with a knob: shown, not edited
@@ -69,9 +72,8 @@ struct OutlineTarget {
 };
 
 // The node at `pointer` as a target; nullopt when it is not an outline node. `written` is the node as the file has it (its
-// knobs not replaced by their values), `revision` the document's.
-std::optional<OutlineTarget> outline_target(const ModelDoc& doc, const std::string& pointer, const Json* written,
-                                            std::uint64_t revision);
+// knobs not replaced by their values).
+std::optional<OutlineTarget> outline_target(const ModelDoc& doc, const std::string& pointer, const Json* written);
 
 struct OutlinePick {
     std::size_t loop = 0, index = 0;
@@ -81,14 +83,18 @@ class OutlineDraw {
 public:
     // Every frame, before any input: the camera of the picture (pixels from its top left), the view and the grid step.
     void set_view(const ModelViewCamera& camera, OutlineView view, double step);
-    // The picked outline node, or none. A drag or a hole drawing whose node or document changed is dropped.
+    // The picked outline node, or none, and the document's revision. A drag is dropped when either changed, a hole
+    // drawing when the node did. The picked point stays on the same node while its loops keep their sizes (or have the
+    // ones this tool's write gives them).
     void set_target(std::optional<OutlineTarget> target, std::uint64_t revision);
 
+    // Pixel positions that are not finite or are absurdly far (a window that lost the focus) add and move nothing.
     // The left button. A press adds a point to the drawing (or closes it on its first point), or picks a point of the
     // edited node, or puts a new one on the edge under it.
     void press(double x, double y);
     void drag(double x, double y);
     std::optional<OutlineWrite> release(double x, double y);
+    void abandon();  // ends a press writing nothing: a drag is put back, the points already drawn stay
 
     std::optional<OutlineWrite> close();        // Enter
     std::optional<OutlineWrite> erase();        // Backspace: the last point drawn, or the picked point of the node
@@ -150,6 +156,7 @@ private:
     std::uint64_t pressRevision_ = 0;
     std::optional<OutlineLoops> working_;  // the loops while a point is dragged
     std::optional<OutlinePick> picked_;
+    std::optional<std::vector<std::size_t>> expected_;  // the loop sizes the tool's last write gives the node
     std::string message_;
 };
 

@@ -17,6 +17,15 @@ double round6(double v) { return std::round(v * 1e6) / 1e6 + 0.0; }
 
 bool same(OutlinePoint a, OutlinePoint b) { return std::abs(a[0] - b[0]) < 1e-9 && std::abs(a[1] - b[1]) < 1e-9; }
 
+// A pixel position a mouse can have: ImGui says -FLT_MAX when it has none.
+bool usable(double x, double y) { return std::abs(x) <= 1e6 && std::abs(y) <= 1e6; }  // (false for NaN)
+
+std::vector<std::size_t> sizes_of(const OutlineLoops& loops) {
+    std::vector<std::size_t> sizes;
+    for (const ModelOutlineLoop& l : loops) sizes.push_back(l.size());
+    return sizes;
+}
+
 // The longer side of the loop's bounds: what the outline's smallest gap is measured against.
 double longest_side(const ModelOutlineLoop& loop) {
     if (loop.empty()) return 0;
@@ -126,6 +135,13 @@ std::optional<OutlinePlane> outline_node_plane(const ModelDoc& doc, const std::s
     return plane;
 }
 
+Vec3 outline_view_center(Vec3 center, OutlineView view) {
+    if (view == OutlineView::Front) center.z = 0;
+    if (view == OutlineView::Side) center.x = 0;
+    if (view == OutlineView::Top) center.y = 0;
+    return center;
+}
+
 OutlineView outline_facing_view(const OutlinePlane& plane) {
     const Vec3 n = cross(plane.u, plane.v);
     const float x = std::abs(n.x), y = std::abs(n.y), z = std::abs(n.z);
@@ -137,14 +153,13 @@ double outline_snap(double value, double step) {
     return round6(step > 0 ? std::round(value / step) * step : std::round(value * 1e4) / 1e4);
 }
 
-std::optional<OutlineTarget> outline_target(const ModelDoc& doc, const std::string& pointer, const Json* written,
-                                            std::uint64_t revision) {
+std::optional<OutlineTarget> outline_target(const ModelDoc& doc, const std::string& pointer, const Json* written) {
     Mat4 world;
     const ModelNode* n = nullptr;
     if (!find_node(doc.nodes, pointer, world, n) || n->op != "outline") return std::nullopt;
     OutlineTarget t;
     t.pointer = pointer;
-    t.key = n->id.empty() ? std::format("{}@{}", pointer, revision) : "#" + n->id;
+    t.key = n->id.empty() ? pointer : "#" + n->id;
     t.params = n->params;
     if (written && written->is_object())
         for (const char* field : {"points", "holes"})
@@ -187,11 +202,20 @@ void OutlineDraw::set_target(std::optional<OutlineTarget> target, std::uint64_t 
         picked_.reset();
         say("The document changed: the drag was dropped.");
     }
-    if (other) picked_.reset();
+    OutlineLoops next = target ? outline_loops(target->params) : OutlineLoops{};
+    const double thickness = target ? model_outline_op_read(target->params).thickness : ModelOutlineOp{}.thickness;
+    if (next != targetLoops_ || thickness != thickness_) draftDirty_ = true;  // a hole's crossings are against them
+    if (other) {
+        picked_.reset();
+        expected_.reset();
+    } else if (revision != revision_) {
+        if (sizes_of(next) != (expected_ ? *expected_ : sizes_of(targetLoops_))) picked_.reset();
+        expected_.reset();
+    }
     target_ = std::move(target);
     revision_ = revision;
-    targetLoops_ = target_ ? outline_loops(target_->params) : OutlineLoops{};
-    thickness_ = target_ ? model_outline_op_read(target_->params).thickness : ModelOutlineOp{}.thickness;
+    targetLoops_ = std::move(next);
+    thickness_ = thickness;
     if (picked_ && !working_ &&
         (picked_->loop >= targetLoops_.size() || picked_->index >= targetLoops_[picked_->loop].size()))
         picked_.reset();
@@ -214,6 +238,7 @@ const OutlineLoops& OutlineDraw::loops() const {
 }
 
 bool OutlineDraw::point_at(double x, double y, OutlinePoint& out) const {
+    if (!usable(x, y)) return false;
     Vec3 origin, direction;
     camera_.ray(x, y, origin, direction);
     if (!plane().hit(origin, direction, out)) return false;
@@ -321,7 +346,7 @@ std::optional<OutlinePick> OutlineDraw::pick_edge(double x, double y) const {
 }
 
 void OutlineDraw::press(double x, double y) {
-    if (press_ != Press::None) return;
+    if (press_ != Press::None || !usable(x, y)) return;
     OutlinePoint p;
     if (!point_at(x, y, p)) {
         say("This view sees the outline edge-on: pick another view.");
@@ -360,7 +385,7 @@ void OutlineDraw::press(double x, double y) {
 }
 
 void OutlineDraw::drag(double x, double y) {
-    if (press_ == Press::None || (!moved_ && std::hypot(x - pressX_, y - pressY_) < kDragPx)) return;
+    if (press_ == Press::None || !usable(x, y) || (!moved_ && std::hypot(x - pressX_, y - pressY_) < kDragPx)) return;
     moved_ = true;
     OutlinePoint p;
     if (!point_at(x, y, p)) return;
@@ -384,12 +409,23 @@ void OutlineDraw::drag(double x, double y) {
     (*working_)[picked_->loop][picked_->index] = p;
 }
 
+void OutlineDraw::abandon() {
+    if (press_ == Press::Insert) picked_.reset();
+    press_ = Press::None;
+    working_.reset();
+}
+
 std::optional<OutlineWrite> OutlineDraw::release(double x, double y) {
+    if (!usable(x, y)) {
+        abandon();
+        return std::nullopt;
+    }
     const Press was = std::exchange(press_, Press::None);
     if (was == Press::None) return std::nullopt;
     if (was == Press::Draft) {
         const bool onFirst = draft_.size() >= 3 && near_screen(draft_.front(), x, y, kClosePx);
-        if ((closing_ || moved_) && onFirst) return close();
+        // A press the grid put on the first point closes, however far from it on screen; a drag has to end on it.
+        if ((closing_ && !moved_) || ((closing_ || moved_) && onFirst)) return close();
         OutlinePoint p;
         if (moved_ && !draft_.empty() && !near_screen(draft_.back(), x, y, kDragPx) && point_at(x, y, p)) add_point(p);
         return std::nullopt;
@@ -421,6 +457,7 @@ std::optional<OutlineWrite> OutlineDraw::write_loops(const OutlineLoops& now, co
     if (!std::equal(now.begin() + 1, now.end(), before.begin() + 1, before.end()))
         w.values["holes"] = now.size() > 1 ? holes_json(now) : Json();  // null removes the field
     say({});
+    expected_ = sizes_of(now);
     return w;
 }
 
@@ -542,6 +579,7 @@ void OutlineDraw::reset() {
     picked_.reset();
     target_.reset();
     targetLoops_.clear();
+    expected_.reset();
     message_.clear();
 }
 

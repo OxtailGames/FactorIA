@@ -33,14 +33,14 @@ void Editor::modeler_outline_sync(ModelerModel& m) {
     if (!d.on || path != d.path) {
         d.tool.reset();
         d.path = path;
+        d.framedNode.clear();
         d.framedView = -1;
         d.keepFrame = false;
     }
     if (!d.on || !m.doc()) return;
     std::optional<OutlineTarget> target;
     if (!u.selected.empty())
-        if (const Json* written = m.node(u.selected))
-            target = outline_target(*m.doc(), u.selected, written, m.doc_revision());
+        if (const Json* written = m.node(u.selected)) target = outline_target(*m.doc(), u.selected, written);
     d.tool.set_target(std::move(target), m.doc_revision());
 }
 
@@ -130,7 +130,7 @@ void Editor::modeler_outline_view(const ModelerModel& m, ModelViewOptions& o) {
     ModelerUi::Outline& d = modeler_.outline;
     const OutlineDraw& t = d.tool;
     std::string node;
-    if (t.editing()) node = t.target()->key.starts_with('#') ? t.target()->key : t.target()->pointer;
+    if (t.editing()) node = t.target()->key;
     bool reframe = d.framedView < 0;
     if (node != d.framedNode) {
         if (!d.keepFrame) {
@@ -158,7 +158,10 @@ void Editor::modeler_outline_view(const ModelerModel& m, ModelViewOptions& o) {
             d.radius = 1.5f;
         }
     }
-    const OutlineViewInfo& info = outline_view_info(t.drawing() && !t.drawing_hole() ? t.draft_view() : d.view);
+    const OutlineView view = t.drawing() && !t.drawing_hole() ? t.draft_view() : d.view;
+    // A new outline lies on a plane through the origin: looking from the model's depth could leave it behind the eye.
+    if (!t.editing()) d.center = outline_view_center(d.center, view);
+    const OutlineViewInfo& info = outline_view_info(view);
     o.yawDeg = static_cast<double>(info.yaw);
     o.pitchDeg = static_cast<double>(info.pitch);
     o.orthographic = true;
@@ -180,9 +183,13 @@ void Editor::modeler_outline_input(ModelerModel& m, const ModelViewCamera& camer
     const double x = static_cast<double>(io.MousePos.x - x0), y = static_cast<double>(io.MousePos.y - y0);
     std::optional<OutlineWrite> write;
 
-    if (canEdit && activated && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) t.press(x, y);
+    // A window that loses the focus reports a release from nowhere.
+    const bool there = ImGui::IsMousePosValid();
+    if (canEdit && there && activated && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) t.press(x, y);
     if (t.pressed()) {
-        if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
+        if (!canEdit || !there)
+            t.abandon();  // (Play started under a drag, or the pointer is gone: nothing is written)
+        else if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
             t.drag(x, y);
         else
             write = t.release(x, y);
@@ -194,8 +201,12 @@ void Editor::modeler_outline_input(ModelerModel& m, const ModelViewCamera& camer
     }
     if (hovered && io.MouseWheel != 0.0f) d.zoom = std::clamp(d.zoom * std::pow(1.1f, io.MouseWheel), 0.2f, 20.0f);
 
-    const bool keys = canEdit && (hovered || u.focused) && !io.WantTextInput && !io.KeyCtrl && !io.KeyAlt &&
-                      !io.KeySuper && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
+    // The keys need the panel focused (Delete over it would also reach a focused Hierarchy). ImGui closes a popup on
+    // Escape before the panel runs, so the frame after one was open ignores the keys too.
+    const bool popup = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
+    const bool keys = canEdit && u.focused && !io.WantTextInput && !io.KeyCtrl && !io.KeyAlt && !io.KeySuper &&
+                      !popup && !d.popupWasOpen;
+    d.popupWasOpen = popup;
     if (keys && !write) {
         if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false))
             write = t.close();

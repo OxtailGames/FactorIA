@@ -105,9 +105,9 @@ void Editor::at_section_M9(AtScript& at) {
                  "a click on the first point writes the outline as one undo step and leaves its points to edit");
     });
     snap("editor_model_outline.png");
-    // A point of the outline (the top right one, local (0.5, 0.35) around the node's middle) is dragged.
-    mouse(SAPP_EVENTTYPE_MOUSE_MOVE, 0.5, 0.35);
-    mouse(SAPP_EVENTTYPE_MOUSE_DOWN, 0.5, 0.35);
+    // A point of the outline (the top right one, local (0.5, 0.3) around the node's middle) is dragged.
+    mouse(SAPP_EVENTTYPE_MOUSE_MOVE, 0.5, 0.3);
+    mouse(SAPP_EVENTTYPE_MOUSE_DOWN, 0.5, 0.3);
     mouse(SAPP_EVENTTYPE_MOUSE_MOVE, 0.6, 0.5);
     mouse(SAPP_EVENTTYPE_MOUSE_MOVE, 0.7, 0.6);
     mouse(SAPP_EVENTTYPE_MOUSE_UP, 0.7, 0.6);

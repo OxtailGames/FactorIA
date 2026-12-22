@@ -72,7 +72,8 @@ struct ModelerUi {
         std::string path;        // the document the drawing belongs to
         std::string framedNode;  // the edited node ("" = a new outline) and the view the framing was made for
         int framedView = -1;
-        bool keepFrame = false;  // the next change of node keeps the view (after drawing one, or New outline)
+        bool keepFrame = false;     // the next change of node keeps the view (after drawing one, or New outline)
+        bool popupWasOpen = false;  // in the last frame: the Escape that closed it is not the drawing's
     } outline;
 
     // ---- parameters

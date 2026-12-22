@@ -230,6 +230,8 @@ drawn on. The right and middle buttons move the view, the wheel zooms and **Fram
   put it; modifiers over it (mirror, array, bend...) change the mesh but not the lines. The view turns to face the node when you pick it; one seen edge-on says so.
 - Points written with a knob (`$knob`) are shown and not edited.
 
+**Keys.** Enter, Escape, Backspace and Delete act on the drawing while the Model panel has the focus (a click in its view gives it).
+
 **Crossings.** Edges that cross are drawn red while you draw or drag. A shape the operation would refuse (edges that cross or touch, a repeated point, a hole that
 leaves the outline) is not written: the panel shows the message `model.edit` would give, and the drawing stays to be corrected. A drag that would leave such a
 shape is put back.
