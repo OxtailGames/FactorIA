@@ -2618,6 +2618,7 @@ public:
     void at_section_L1(AtScript& at);  // autotest_level.cpp: the Level panel and its undo
     void at_section_L2(AtScript& at);  // autotest_level.cpp: the Level tool (draw, drag, clip, hollow, hidden groups)
     void at_section_L5(AtScript& at);  // autotest_level.cpp: the character guides, Check and Play from here
+    void at_section_UW(AtScript& at);  // autotest_unsaved.cpp: unsaved work is never dropped without asking
     void at_section_V1(AtScript& at);  // autotest_voxel.cpp: the Voxel panel's viewport tool
     void at_section_D4(AtScript& at);  // autotest_dressup.cpp: the Dress-up window
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
