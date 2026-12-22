@@ -62,9 +62,12 @@ an error). Tokens are separated by spaces and line breaks.
 | `[C4 E4 G4]` | A chord spelled in notes: they start together. |
 | `(Am7)` `(Am7@3)` `(Cmaj7/G)` | A chord by name. `@3` is the octave of the root (default 3). The track's `transpose` applies to it like any note. |
 | `\|` | A bar line. It must fall exactly on a bar, so a wrong count is found where it happens. |
-| `{ C4 E4 }x2` | A group played 2 times (1 to 256). `*2` works too. |
+| `{ C4 E4 }x2` | A group played 2 times (1 to 256). `*2` works too. Groups go at most 16 deep. |
 | `&` | Another voice: what follows starts again at the start of the pattern. All voices must be the same length. |
 | `v90` | On its own: the velocity (1 to 127) of the notes after it. Default 90. |
+
+All the patterns of a song together write out at most 2,000,000 characters of note text, counting a group once for each time
+it plays.
 
 After a note, a chord or a rest: `:4` a duration, then marks. A duration is the note value after a colon: `:1` whole, `:2` half,
 `:4` quarter, `:8` eighth, `:16`, `:32`, `:64`; `:4.` dotted, `:4..` double dotted, `:8t` triplet. **A duration sticks**: the

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <vector>
@@ -329,6 +330,22 @@ TEST_CASE("video: seeking in a very short file stays inside it") {
         CHECK_FALSE(v.ended());
         CHECK(v.picture() != nullptr);
     }
+}
+
+TEST_CASE("video: an MP2 header with bitrate field 0 is skipped, not looked up outside the bitrate table") {
+    // The weekly fuzz run's finding: colors.mpg with the bitrate field of its first MP2 header set to 0 ("free format"),
+    // which pl_mpeg looked up at index -1.
+    std::ifstream in(std::filesystem::path(FA_REPO_ROOT) / "tools/fuzz/corpus/video/mp2_bitrate_zero.mpg",
+                     std::ios::binary);
+    REQUIRE(in.good());
+    auto r = VideoDecoder::open(std::make_shared<const std::vector<std::uint8_t>>(std::istreambuf_iterator<char>(in),
+                                                                                  std::istreambuf_iterator<char>()),
+                                "mp2_bitrate_zero.mpg");
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().message));
+    auto& video = *r.value();
+    CHECK(video.info().hasAudio);  // the next header is a good one
+    for (int i = 0; i < 80 && !video.ended(); ++i) video.advance(1.0 / 60.0);
+    CHECK(video.picture() != nullptr);
 }
 
 TEST_CASE("video: a picture size over the project's import limits is refused before the picture buffer exists") {
