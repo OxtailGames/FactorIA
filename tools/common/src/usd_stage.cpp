@@ -4,7 +4,10 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <list>
+#include <tuple>
 
+#include "fa/core/det_math.h"
 #include "fa/core/strings.h"
 #include "usd_stage.h"
 
@@ -25,6 +28,7 @@ namespace {
 
 constexpr std::size_t kMaxArcs = 64;
 constexpr std::size_t kMaxSublayers = 256;
+constexpr std::size_t kMaxWarnings = 200;
 
 double time_codes(const Layer& layer) {
     const double v = layer.timeCodesPerSecond.value_or(layer.framesPerSecond.value_or(24.0));
@@ -39,36 +43,75 @@ bool prim_path(std::string_view path) {
     return std::count(path.begin(), path.end(), '/') <= kMaxDepth;
 }
 
+// A list being composed: in order, each item once, found by its value without walking the list.
+template <class T>
+class Ordered {
+public:
+    using Item = std::pair<T, const Site*>;
+
+    void clear() {
+        at_.clear();
+        items_.clear();
+    }
+    void erase(const T& item) {
+        if (const auto it = at_.find(&item); it != at_.end()) {
+            const auto node = it->second;
+            at_.erase(it);
+            items_.erase(node);
+        }
+    }
+    // At the back, or at the front; an item the list has stays where it is.
+    void add(const T& item, const Site* site) {
+        if (!at_.contains(&item)) insert(items_.end(), item, site);
+    }
+    // To the back, or to the front, from wherever it is.
+    void append(const T& item, const Site* site) {
+        erase(item);
+        insert(items_.end(), item, site);
+    }
+    void prepend(const T& item, const Site* site) {
+        erase(item);
+        insert(items_.begin(), item, site);
+    }
+    std::vector<Item> take() {
+        std::vector<Item> out(std::make_move_iterator(items_.begin()), std::make_move_iterator(items_.end()));
+        clear();
+        return out;
+    }
+
+private:
+    struct Less {
+        static std::tuple<const std::string&> key(const std::string& s) { return std::tie(s); }
+        static auto key(const Arc& a) { return std::tie(a.asset, a.prim, a.offset, a.scale); }
+        bool operator()(const T* a, const T* b) const { return key(*a) < key(*b); }
+    };
+    void insert(typename std::list<Item>::iterator where, const T& item, const Site* site) {
+        const auto node = items_.insert(where, {item, site});
+        at_.emplace(&node->first, node);
+    }
+
+    std::list<Item> items_;
+    std::map<const T*, typename std::list<Item>::iterator, Less> at_;
+};
+
 // The items of a list after every layer's edits, the strongest first, each with the site that put it there.
 template <class T>
 std::vector<std::pair<T, const Site*>> compose_list(const std::vector<Site>& sites, ListOp<T> PrimSpec::* member) {
-    std::vector<std::pair<T, const Site*>> out;
-    auto find = [&out](const T& item) {
-        return std::find_if(out.begin(), out.end(), [&item](const auto& p) { return p.first == item; });
-    };
+    Ordered<T> out;
     for (std::size_t i = sites.size(); i-- > 0;) {
         const ListOp<T>& op = sites[i].spec->*member;
         if (op.empty()) continue;
         if (op.isExplicit) {
             out.clear();
-            for (const T& item : op.explicitItems)
-                if (find(item) == out.end()) out.emplace_back(item, &sites[i]);
+            for (const T& item : op.explicitItems) out.add(item, &sites[i]);
             continue;
         }
-        for (const T& item : op.deleted)
-            if (const auto it = find(item); it != out.end()) out.erase(it);
-        for (std::size_t k = op.prepended.size(); k-- > 0;) {
-            if (const auto it = find(op.prepended[k]); it != out.end()) out.erase(it);
-            out.insert(out.begin(), {op.prepended[k], &sites[i]});
-        }
-        for (const T& item : op.added)
-            if (find(item) == out.end()) out.emplace_back(item, &sites[i]);
-        for (const T& item : op.appended) {
-            if (const auto it = find(item); it != out.end()) out.erase(it);
-            out.emplace_back(item, &sites[i]);
-        }
+        for (const T& item : op.deleted) out.erase(item);
+        for (std::size_t k = op.prepended.size(); k-- > 0;) out.prepend(op.prepended[k], &sites[i]);
+        for (const T& item : op.added) out.add(item, &sites[i]);
+        for (const T& item : op.appended) out.append(item, &sites[i]);
     }
-    return out;
+    return out.take();
 }
 
 // A path a layer authored, in the namespace of the stage. False when it points outside what an arc brought in.
@@ -89,16 +132,16 @@ bool translate(const PathMapPtr& map, std::string& path) {
 // A target written relative to the prim that holds it ("../Material", ".outputs:x").
 std::string absolute_target(const std::string& target, const std::string& prim) {
     if (target.empty() || target.front() == '/') return target;
-    std::string base = prim, rest = target;
+    std::string_view base = prim, rest = target;  // views: a target may climb many levels
     while (rest.starts_with("../")) {
-        base = std::string(path_parent(base));
-        rest = rest.substr(3);
+        base = path_parent(base);
+        rest.remove_prefix(3);
     }
     if (rest == "..") return std::string(path_parent(base));
-    if (rest.starts_with("./")) rest = rest.substr(2);
-    if (rest == ".") return base;
-    if (rest.starts_with(".")) return base + rest;
-    return base + "/" + rest;
+    if (rest.starts_with("./")) rest.remove_prefix(2);
+    if (rest == ".") return std::string(base);
+    if (rest.starts_with(".")) return std::string(base) + std::string(rest);
+    return std::string(base) + "/" + std::string(rest);
 }
 
 bool held_type(std::string_view typeName) {
@@ -139,11 +182,23 @@ ValuePtr Attribute::at(double stageTime) const {
             continue;
         }
         if (i + 4 > out->numbers.size()) break;
-        double dot = 0, length = 0;
-        for (std::size_t k = 0; k < 4; ++k) dot += a->numbers[i + k] * b->numbers[i + k];
+        double dot = 0, la = 0, lb = 0, length = 0;
+        for (std::size_t k = 0; k < 4; ++k) {
+            dot += a->numbers[i + k] * b->numbers[i + k];
+            la += a->numbers[i + k] * a->numbers[i + k];
+            lb += b->numbers[i + k] * b->numbers[i + k];
+        }
+        // Spherical, the short way round; quaternions that are almost the same are blended linearly.
+        const double cosine = la > 0 && lb > 0 ? std::fabs(dot) / std::sqrt(la * lb) : 1.0;
+        double from = 1 - f, to = f;
+        if (cosine < 0.9995) {
+            const double angle = det::f64::acos(cosine), sine = det::f64::sin(angle);
+            from = det::f64::sin((1 - f) * angle) / sine;
+            to = det::f64::sin(f * angle) / sine;
+        }
         for (std::size_t k = 0; k < 4; ++k) {
             double& v = out->numbers[i + k];
-            v = a->numbers[i + k] * (1 - f) + b->numbers[i + k] * (dot < 0 ? -f : f);
+            v = a->numbers[i + k] * from + b->numbers[i + k] * (dot < 0 ? -to : to);
             length += v * v;
         }
         length = std::sqrt(length);
@@ -171,7 +226,7 @@ std::vector<std::string> Stage::property_names(const Prim& prim, std::string_vie
 }
 
 std::vector<std::string> Stage::targets(const Prim& prim, std::string_view name) const {
-    std::vector<std::string> out;
+    Ordered<std::string> out;
     for (std::size_t i = prim.sites.size(); i-- > 0;) {
         const Site& s = prim.sites[i];
         const Property* p = s.spec->property(name);
@@ -190,22 +245,19 @@ std::vector<std::string> Stage::targets(const Prim& prim, std::string_view name)
         };
         const ListOp<std::string>& op = p->targets;
         if (op.isExplicit) {
-            out = mapped(op.explicitItems);
+            out.clear();
+            for (const std::string& path : mapped(op.explicitItems)) out.add(path, &s);
             continue;
         }
-        auto drop = [&out](const std::string& path) { std::erase(out, path); };
-        for (const std::string& path : mapped(op.deleted)) drop(path);
+        for (const std::string& path : mapped(op.deleted)) out.erase(path);
         const std::vector<std::string> front = mapped(op.prepended);
-        for (const std::string& path : front) drop(path);
-        out.insert(out.begin(), front.begin(), front.end());
-        for (const std::string& path : mapped(op.added))
-            if (std::find(out.begin(), out.end(), path) == out.end()) out.push_back(path);
-        for (const std::string& path : mapped(op.appended)) {
-            drop(path);
-            out.push_back(path);
-        }
+        for (std::size_t k = front.size(); k-- > 0;) out.prepend(front[k], &s);
+        for (const std::string& path : mapped(op.added)) out.add(path, &s);
+        for (const std::string& path : mapped(op.appended)) out.append(path, &s);
     }
-    return out;
+    std::vector<std::string> paths;
+    for (auto& [path, site] : out.take()) paths.push_back(std::move(path));
+    return paths;
 }
 
 std::string Stage::interpolation(const Prim& prim, std::string_view name) const {
@@ -235,7 +287,12 @@ bool Stage::stronger_than_descendants(const Prim& prim, std::string_view name) c
 // ---- layer stacks -----------------------------------------------------------------------------------------------
 
 void Stage::warn(const std::string& what) {
-    if (warned_.insert(what).second) warnings_.push_back(what);
+    // Capped: a file can make one per prim.
+    if (warnings_.size() > kMaxWarnings) return;
+    if (warnings_.size() == kMaxWarnings)
+        warnings_.push_back("Further warnings about the composition are left out.");
+    else if (warned_.insert(what).second)
+        warnings_.push_back(what);
 }
 
 Result<const LayerStack*> Stage::stack_for(const Loaded& loaded) {
@@ -272,7 +329,11 @@ Result<void> Stage::add_layers(LayerStack& stack, const Loaded& loaded, double o
     chain.push_back(loaded.layer.get());
     for (const SubLayer& sub : loaded.layer->subLayers) {
         auto found = files_.find(loaded.anchor, sub.asset);
-        if (!found.ok()) return Error{loaded.name + ": subLayers: " + found.error().message, found.error().hint};
+        if (!found.ok()) {  // a path that is not read: like a file that is not there
+            warn(std::format("A sublayer of {} is left out, what it says is missing: {} {}", loaded.name,
+                             found.error().message, found.error().hint));
+            continue;
+        }
         if (!*found) {
             warn(
                 std::format("The sublayer '{}' of {} was not found: what it says is missing.", sub.asset, loaded.name));
@@ -295,7 +356,7 @@ Result<void> Stage::add_layers(LayerStack& stack, const Loaded& loaded, double o
 Result<bool> Stage::count_node() {
     // Indices hold several nodes per prim.
     if (++nodes_ / 8 > budget_.limits.maxNodes)
-        return check_import_limit(budget_.limits, ImportLimit::Nodes, nodes_ / 8, "USD composition",
+        return check_import_limit(budget_.limits, ImportLimit::Nodes, nodes_ / 8, file_,
                                   "prims, counting what their arcs bring in")
             .error();
     return true;
@@ -325,7 +386,7 @@ Result<IndexNode> Stage::compose_path(const LayerStack& stack, const std::string
     while (start <= path.size() && !node.empty()) {
         std::size_t end = path.find('/', start);
         if (end == std::string::npos) end = path.size();
-        auto child = derive(node, path.substr(start, end - start), chain);
+        auto child = derive(node, std::string_view(path).substr(start, end - start), chain);
         if (!child.ok()) return child.error();
         node = std::move(*child);
         start = end + 1;
@@ -333,11 +394,14 @@ Result<IndexNode> Stage::compose_path(const LayerStack& stack, const std::string
     return node;
 }
 
-Result<IndexNode> Stage::derive(const IndexNode& node, const std::string& name, Chain& chain) {
+Result<IndexNode> Stage::derive(const IndexNode& node, std::string_view name, Chain& chain) {
     if (auto r = count_node(); !r.ok()) return r.error();
+    // Every node of an index keeps its path: the bytes count, so long names cannot fill the memory.
+    if (auto r = budget_.take(node.path.size() + name.size() + sizeof(IndexNode), file_); !r.ok()) return r.error();
     IndexNode child;
     child.stack = node.stack;
-    child.path = node.path + "/" + name;
+    child.path = node.path + "/";
+    child.path += name;
     child.map = node.map;
     child.up = node.up;
     child.offset = node.offset;
@@ -451,9 +515,11 @@ Result<void> Stage::expand_arcs(IndexNode& node, bool payload, Chain& chain, std
         const LayerStack* target = node.stack;
         if (!arc.asset.empty()) {
             auto found = files_.find(site->entry->anchor, arc.asset);
-            if (!found.ok())
-                return Error{std::format("{}: {} {}: {}", site->entry->name, node.path, kind, found.error().message),
-                             found.error().hint};
+            if (!found.ok()) {  // a path that is not read: like a file that is not there
+                warn(std::format("The {} of {} (in {}) is left out, what it holds is missing: {} {}", kind, node.path,
+                                 site->entry->name, found.error().message, found.error().hint));
+                continue;
+            }
             if (!*found) {
                 warn(std::format("The {} of {} to '{}' was not found: what it holds is missing.", kind, node.path,
                                  arc.asset));
@@ -495,12 +561,19 @@ Result<void> Stage::expand_arcs(IndexNode& node, bool payload, Chain& chain, std
 Result<void> Stage::expand_variants(Prim& prim, IndexNode& node, Chain& chain) {
     chain.emplace_back(node.stack, node.path);
     std::vector<std::string> sets;
-    auto add_set = [&sets](const std::string& name) {
-        if (std::find(sets.begin(), sets.end(), name) == sets.end()) sets.push_back(name);
-    };
-    for (const auto& [name, site] : compose_list(node.sites, &PrimSpec::variantSetNames)) add_set(name);
+    std::set<std::string_view> listed;
+    // What the node's own specs say of each set, found once.
+    std::map<std::string_view, std::vector<std::pair<const VariantSetSpec*, const Site*>>> specs;
+    const auto named = compose_list(node.sites, &PrimSpec::variantSetNames);
+    for (const auto& [name, site] : named)
+        if (listed.insert(name).second) sets.push_back(name);
     for (const Site& s : node.sites)
-        for (const auto& set : s.spec->variantSets) add_set(set->name);
+        for (const auto& set : s.spec->variantSets) {
+            specs[set->name].emplace_back(set.get(), &s);
+            if (listed.insert(set->name).second) sets.push_back(set->name);
+        }
+    std::vector<Site> all, weakest;  // the prim's specs, strongest first: where a selection comes from
+    bool flattened = false;
     std::vector<IndexNode> added;
     for (const std::string& set : sets) {
         knownSets_.insert(set);
@@ -512,13 +585,16 @@ Result<void> Stage::expand_variants(Prim& prim, IndexNode& node, Chain& chain) {
         variant.up = node.up;
         variant.offset = node.offset;
         variant.scale = node.scale;
-        for (const Site& s : node.sites)
-            for (const auto& spec : s.spec->variantSets)
-                if (spec->name == set)
-                    for (const auto& v : spec->variants)
-                        if (std::find(options.begin(), options.end(), v->name) == options.end())
-                            options.push_back(v->name);
+        std::set<std::string_view> known;
+        std::uint64_t bytes = 0;
+        for (const auto& [spec, site] : specs[set])
+            for (const auto& v : spec->variants)
+                if (known.insert(v->name).second) {
+                    options.push_back(v->name);
+                    bytes += v->name.size() + sizeof(std::string);
+                }
         if (options.empty()) continue;
+        if (auto r = budget_.take(bytes + node.path.size(), file_); !r.ok()) return r;
 
         std::string selected;
         const std::string own = prim.path + "{" + set + "}";
@@ -527,15 +603,17 @@ Result<void> Stage::expand_variants(Prim& prim, IndexNode& node, Chain& chain) {
         if (choice != chosen_.end()) {
             usedChoices_.insert(choice->first);
             selected = choice->second;
-            if (std::find(options.begin(), options.end(), selected) == options.end()) {
+            if (!known.contains(selected)) {
                 return Error{std::format("/variants/{}: the variant set '{}' of {} has no variant '{}'.", choice->first,
                                          set, prim.path, selected),
                              did_you_mean(selected, options)};
             }
         } else {
-            std::vector<Site> all, weakest;
-            flatten(prim.index, all, weakest);
-            all.insert(all.end(), weakest.begin(), weakest.end());
+            if (!flattened) {
+                flattened = true;
+                flatten(prim.index, all, weakest);
+                all.insert(all.end(), weakest.begin(), weakest.end());
+            }
             for (const Site& s : all)
                 if (const auto it = s.spec->variantSelections.find(set); it != s.spec->variantSelections.end()) {
                     selected = it->second;
@@ -544,11 +622,9 @@ Result<void> Stage::expand_variants(Prim& prim, IndexNode& node, Chain& chain) {
         }
         if (variantReports_.size() < 200) variantReports_.push_back({prim.path, set, selected, options});
         if (selected.empty()) continue;
-        for (const Site& s : node.sites)
-            for (const auto& spec : s.spec->variantSets)
-                if (spec->name == set)
-                    for (const auto& v : spec->variants)
-                        if (v->name == selected) variant.sites.push_back({v.get(), s.entry, s.offset, s.scale, s.map});
+        for (const auto& [spec, s] : specs[set])
+            for (const auto& v : spec->variants)
+                if (v->name == selected) variant.sites.push_back({v.get(), s->entry, s->offset, s->scale, s->map});
         if (variant.sites.empty()) {
             warn(std::format("{}: the variant '{}' of set '{}' that is selected does not exist.", prim.path, selected,
                              set));
@@ -615,6 +691,7 @@ void Stage::finish(Prim& prim) {
 
 Result<void> Stage::open(const Loaded& root, const std::map<std::string, std::string>& variants) {
     chosen_ = variants;
+    file_ = root.name;
     auto stack = stack_for(root);
     if (!stack.ok()) return stack.error();
     root_.index = stack_root(**stack);
@@ -632,7 +709,7 @@ Result<std::vector<Prim*>> Stage::children(Prim& prim) {
     }
     prim.childrenComposed = true;
     if (!prim.active) return out;
-    std::vector<std::string> names;
+    std::vector<std::string_view> names;  // views of the specs' names, which the layers keep
     std::set<std::string_view> seen;
     for (std::size_t i = prim.sites.size(); i-- > 0;)
         for (const auto& child : prim.sites[i].spec->children)
@@ -642,7 +719,7 @@ Result<std::vector<Prim*>> Stage::children(Prim& prim) {
         return Error{std::format("{}: prims nest more than {} deep.", prim.path, kMaxDepth),
                      "Flatten the hierarchy before exporting it."};
     prims_ += names.size();
-    if (auto r = check_import_limit(budget_.limits, ImportLimit::Nodes, prims_, "USD composition", "prims"); !r.ok())
+    if (auto r = check_import_limit(budget_.limits, ImportLimit::Nodes, prims_, file_, "prims"); !r.ok())
         return r.error();
     // What a layer says below an instance, outside its arcs, does not apply.
     std::optional<IndexNode> instance;
@@ -656,10 +733,12 @@ Result<std::vector<Prim*>> Stage::children(Prim& prim) {
             }
         instance->sites.clear();
     }
-    for (const std::string& name : names) {
+    for (const std::string_view name : names) {
+        if (auto r = budget_.take(prim.path.size() + 2 * name.size() + sizeof(Prim), file_); !r.ok()) return r.error();
         auto c = std::make_unique<Prim>();
         c->name = name;
-        c->path = prim.path + "/" + name;
+        c->path = prim.path + "/";
+        c->path += name;
         c->depth = prim.depth + 1;
         c->parent = &prim;
         Chain chain;
@@ -670,7 +749,9 @@ Result<std::vector<Prim*>> Stage::children(Prim& prim) {
         chain.clear();
         if (auto r = expand_variants(*c, c->index, chain); !r.ok()) return r.error();
         finish(*c);
+        if (auto r = budget_.take(c->typeName.size() + c->displayName.size(), file_); !r.ok()) return r.error();
         out.push_back(c.get());
+        prim.byName.emplace(c->name, c.get());
         prim.children.push_back(std::move(c));
     }
     return out;
@@ -682,14 +763,11 @@ Result<Prim*> Stage::find(std::string_view path) {
     while (start < path.size()) {
         std::size_t end = path.find('/', start);
         if (end == std::string_view::npos) end = path.size();
-        auto kids = children(*at);
-        if (!kids.ok()) return kids.error();
-        const std::string_view name = path.substr(start, end - start);
-        Prim* next = nullptr;
-        for (Prim* k : *kids)
-            if (k->name == name) next = k;
-        if (!next) return static_cast<Prim*>(nullptr);
-        at = next;
+        if (!at->childrenComposed)
+            if (auto kids = children(*at); !kids.ok()) return kids.error();
+        const auto next = at->byName.find(path.substr(start, end - start));
+        if (next == at->byName.end()) return static_cast<Prim*>(nullptr);
+        at = next->second;
         start = end + 1;
     }
     return at;

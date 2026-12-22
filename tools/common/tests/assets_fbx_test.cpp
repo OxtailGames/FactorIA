@@ -983,7 +983,8 @@ TEST_CASE("fbx: cameras and lights go into a prefab next to the model, looking w
     CHECK(w.get<Light>(light)->intensity == doctest::Approx(2.5f));
     CHECK(w.get<Light>(light)->spotAngle == doctest::Approx(30.0f));
     CHECK(w.get<Light>(light)->innerAngle == doctest::Approx(15.0f));
-    CHECK(w.get<Light>(light)->color.g == doctest::Approx(0.5f));
+    CHECK(w.get<Light>(light)->color.g ==
+          doctest::Approx(0.7354f).epsilon(1e-3));  // FBX 0.5 is linear; Light.color is sRGB
     check_at(w.get<Transform>(light)->position, 2, 3, 0);
     const Quat turn = Quat::from_euler_deg(w.get<Transform>(light)->rotation);
     check_at(turn.rotate({0, 0, -1}), 0, -1, 0);

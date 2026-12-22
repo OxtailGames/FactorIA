@@ -5,6 +5,7 @@
 #include <functional>
 #include <format>
 #include <tuple>
+#include <utility>
 
 #include "fa/core/fs.h"
 #include "fa/core/image_float.h"
@@ -18,8 +19,10 @@
 namespace fa::usdx {
 namespace {
 
-inline constexpr int kMaxDepth = 512;      // prims inside prims
-inline constexpr double kStepGap = 0.001;  // time codes before a key of a step channel, holding the value before
+inline constexpr int kMaxDepth = 512;         // prims inside prims
+inline constexpr double kStepGap = 0.001;     // time codes before a key of a step channel, holding the value before
+constexpr double kMaxSampledCode = 1e12;      // a cubic curve is sampled per time code this far from 0,
+constexpr double kMaxSampledSpan = 100000.0;  // over at most this many time codes
 
 double round_code(double code) { return std::round(code * 1e4) / 1e4; }
 
@@ -91,9 +94,12 @@ void add_times(std::set<double>& codes, const AnimChannel& c) {
         before = code;
     }
     if (c.interp == AnimInterp::CubicSpline) {  // the curve between two keys, one sample per time code
+        // Counted with an integer: near 2^53 `t + 1` is `t` again, and a loop over doubles would never end.
         const double first = std::ceil(double(c.times.front()) * kTimeCodesPerSecond);
-        const double last = std::min(std::floor(double(c.times.back()) * kTimeCodesPerSecond), first + 100000.0);
-        for (double t = first; t <= last; t += 1.0) codes.insert(t);
+        const double last = std::floor(double(c.times.back()) * kTimeCodesPerSecond);
+        if (std::fabs(first) <= kMaxSampledCode && std::fabs(last) <= kMaxSampledCode && last >= first)
+            for (int i = 0, n = int(std::min(last - first, kMaxSampledSpan)); i <= n; ++i)
+                codes.insert(first + double(i));
     }
 }
 
@@ -913,6 +919,23 @@ struct Builder {
             }
             if (!light->cookie.empty()) note("Light cookies are not written.");
             if (!light->ies.empty()) note("IES light profiles are not written.");
+            // What USD's lights do not hold, when it is not what a new Light has.
+            const fa::Light usual{};
+            const std::pair<const char*, bool> dropped[] = {
+                {"range", light->type != LightType::Directional && light->range != usual.range},
+                {"castShadows", light->castShadows != usual.castShadows},
+                {"shadowResolution", light->shadowResolution != usual.shadowResolution},
+                {"shadowBias", light->shadowBias != usual.shadowBias},
+                {"shadowNormalBias", light->shadowNormalBias != usual.shadowNormalBias},
+                {"shadowFilter", light->shadowFilter != usual.shadowFilter},
+                {"shadowSoftness", light->shadowSoftness != usual.shadowSoftness},
+                {"shadowDistance", light->shadowDistance != usual.shadowDistance},
+                {"mode", light->mode != usual.mode},
+                {"volumetric", light->volumetric != usual.volumetric},
+                {"contactShadowLength", light->contactShadowLength != usual.contactShadowLength},
+            };
+            for (const auto& [field, changed] : dropped)
+                if (changed) note(std::format("Light.{} is not written.", field));
             Prim child = named(kind, names, "Light", "Light");
             child.index = int(doc.lights.size());
             doc.lights.push_back(l);

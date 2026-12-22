@@ -3,10 +3,11 @@
 // with its brackets matched.
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <format>
 #include <limits>
 
+#include "fa/core/number_format.h"
+#include "fa/core/strings.h"
 #include "usd_layer.h"
 
 namespace fa::usd {
@@ -76,6 +77,16 @@ public:
         if (!text_.starts_with("#usda ") && !text_.starts_with("#sdf "))
             return Error{std::string(file_) + ": not a USD text layer (it must start with '#usda 1.0').",
                          "Export the file as .usda, .usdc or .usdz."};
+        if (!is_valid_utf8(text_)) {  // names and texts go into messages and JSON: find the line to name it
+            std::size_t line = 1;
+            for (std::size_t start = 0; start < text_.size(); ++line) {
+                const std::size_t end = std::min(text_.find('\n', start), text_.size());
+                if (!is_valid_utf8(text_.substr(start, end - start))) break;
+                start = end + 1;
+            }
+            return Error{std::format("{}: line {}: the text is not valid UTF-8.", file_, line),
+                         "Save the file as UTF-8, or export it again."};
+        }
         while (pos_ < text_.size() && text_[pos_] != '\n') ++pos_;
         if (peek() == '(') layer_metadata(*layer);
         while (!failed() && peek() != '\0') {
@@ -218,8 +229,26 @@ private:
             fail("an asset path opened with '@' is never closed");
             return {};
         }
+        if (!path_fits(end - pos_)) return {};
         std::string out(text_.substr(pos_, end - pos_));
         pos_ = end + (triple ? 3 : 1);
+        return out;
+    }
+
+    // Names and paths are copied into everything that uses them: their length is bounded.
+    bool name_fits(std::string_view name) {
+        if (name.size() <= kMaxNameBytes) return true;
+        fail(std::format("a name is longer than {} bytes", kMaxNameBytes));
+        return false;
+    }
+    bool path_fits(std::size_t size) {
+        if (size <= kMaxPathBytes) return true;
+        fail(std::format("a path is longer than {} bytes", kMaxPathBytes));
+        return false;
+    }
+    std::string name_literal() {
+        std::string out = string_literal();
+        if (!name_fits(out)) return {};
         return out;
     }
 
@@ -231,6 +260,7 @@ private:
             fail("a path opened with '<' is never closed");
             return {};
         }
+        if (!path_fits(end - pos_)) return {};
         std::string out(text_.substr(pos_, end - pos_));
         pos_ = end + 1;
         return out;
@@ -255,23 +285,26 @@ private:
         while ((at(pos_) >= '0' && at(pos_) <= '9') || at(pos_) == '.' || at(pos_) == 'e' || at(pos_) == 'E' ||
                ((at(pos_) == '-' || at(pos_) == '+') && (at(pos_ - 1) == 'e' || at(pos_ - 1) == 'E')))
             ++pos_;
-        char buffer[64];
-        const std::size_t length = pos_ - start;
-        if (length == 0 || length >= sizeof buffer) {
+        const std::string_view text = text_.substr(start, pos_ - start);
+        if (text.empty() || text.size() > 64) {
             pos_ = start;
             fail("expected a number, found " + found({}));
             return 0;
         }
-        std::copy_n(text_.data() + start, length, buffer);
-        buffer[length] = '\0';
-        char* end = nullptr;
-        const double value = std::strtod(buffer, &end);
-        if (end != buffer + length) {
+        double value = 0;
+        if (parse_decimal(text, value)) return value;  // not strtod: the locale must not matter
+        // Either no number, or one too large for a double, which is infinity: the mantissa alone tells.
+        const std::size_t e = text.find_first_of("eE");
+        std::string_view power = e == std::string_view::npos ? std::string_view() : text.substr(e + 1);
+        if (power.starts_with('+')) power.remove_prefix(1);
+        double mantissa = 0;
+        if (power.empty() || power.find_first_not_of("0123456789") != std::string_view::npos ||
+            !parse_decimal(text.substr(0, e), mantissa)) {
             pos_ = start;
-            fail(std::format("'{}' is not a number", std::string_view(buffer, length)));
+            fail(std::format("'{}' is not a number", text));
             return 0;
         }
-        return value;
+        return mantissa < 0 ? -std::numeric_limits<double>::infinity() : std::numeric_limits<double>::infinity();
     }
 
     // Skips one value of any form.
@@ -400,8 +433,11 @@ private:
             take(',');
         }
         expect(')');
-        if (!failed() && (!std::isfinite(offset) || !std::isfinite(scale) || !(scale > 0)))
-            fail("a layer offset needs a finite offset and a scale above 0");
+        if (!failed() && (!std::isfinite(offset) || !std::isfinite(scale) || !(scale > 0))) {
+            warn("a layer offset whose scale is 0 or less");
+            offset = 0;
+            scale = 1;
+        }
     }
 
     Arc arc() {
@@ -438,7 +474,8 @@ private:
                              : how == "delete" ? &op.deleted
                                                : &op.explicitItems;
         if (how.empty()) op.isExplicit = true;
-        if (how != "reorder") to->insert(to->end(), items.begin(), items.end());
+        // A second statement of the same kind in one spec replaces the first.
+        if (how != "reorder") *to = std::move(items);
     }
 
     static bool list_keyword(const std::string& word) {
@@ -460,7 +497,7 @@ private:
             if (list_keyword(key)) key = identifier();
             if (key.empty()) return fail("expected a metadata name, found " + found({}));
             expect('=');
-            auto text = [&](std::string& out) { out = string_literal(); };
+            auto text = [&](std::string& out) { out = name_literal(); };
             auto real = [&](std::optional<double>& out) {
                 const double v = number();
                 if (std::isfinite(v)) out = v;
@@ -513,7 +550,7 @@ private:
             if (key.empty()) return fail("expected a metadata name, found " + found({}));
             expect('=');
             auto paths = [&](ListOp<std::string>& op) { list(op, how, [&] { return path_literal(); }); };
-            auto names = [&](ListOp<std::string>& op) { list(op, how, [&] { return string_literal(); }); };
+            auto names = [&](ListOp<std::string>& op) { list(op, how, [&] { return name_literal(); }); };
             if (key == "references") {
                 list(spec.references, how, [&] { return arc(); });
             } else if (key == "payload") {
@@ -528,9 +565,10 @@ private:
                 expect('{');
                 while (!failed() && peek() != '}') {
                     identifier();  // "string"
-                    const std::string set = peek() == '"' || peek() == '\'' ? string_literal() : identifier();
+                    const std::string set = peek() == '"' || peek() == '\'' ? name_literal() : identifier();
+                    if (!name_fits(set)) return;
                     expect('=');
-                    const std::string chosen = string_literal();
+                    const std::string chosen = name_literal();
                     if (!failed()) spec.variantSelections[set] = chosen;
                     take_bytes(set.size() + chosen.size() + 64);
                 }
@@ -539,7 +577,7 @@ private:
                 const double v = number();
                 (key == "active" ? spec.active : spec.instanceable) = v != 0;
             } else if (key == "displayName" && (peek() == '"' || peek() == '\'')) {
-                spec.displayName = string_literal();
+                spec.displayName = name_literal();
                 take_bytes(spec.displayName->size() + sizeof(std::string));
             } else {
                 if (key == "clips" || key == "clipSets") warn("value clips");
@@ -562,9 +600,11 @@ private:
             if (key.empty()) return fail("expected a metadata name, found " + found({}));
             expect('=');
             if (key == "interpolation") {
-                property.interpolation = string_literal();
+                property.interpolation = name_literal();
+                take_bytes(property.interpolation.size());
             } else if (key == "colorSpace") {
-                property.colorSpace = string_literal();
+                property.colorSpace = name_literal();
+                take_bytes(property.colorSpace.size());
             } else if (key == "elementSize") {
                 const double v = number();
                 property.elementSize = v >= 1 && v <= 1024 ? int(v) : 0;
@@ -602,6 +642,7 @@ private:
         if (word == "rel") {
             const std::string name = identifier();
             if (name.empty()) return fail("expected the name of a relationship, found " + found({}));
+            if (!name_fits(name)) return;
             take_bytes(name.size() + sizeof(Property));
             if (failed()) return;
             Property& p = spec.add_property(name);
@@ -626,7 +667,8 @@ private:
             ++pos_;
             field = identifier();
         }
-        take_bytes(name.size() + sizeof(Property));
+        if (!name_fits(name) || !name_fits(typeName)) return;
+        take_bytes(name.size() + typeName.size() + sizeof(Property));
         if (failed()) return;
         const TypeInfo type = type_info(typeName);
         Property& p = spec.add_property(name);
@@ -682,13 +724,13 @@ private:
         std::string typeName;
         if (peek() != '"' && peek() != '\'') typeName = identifier();
         const std::string name = string_literal();
-        if (failed()) return;
+        if (failed() || !name_fits(name) || !name_fits(typeName)) return;
         if (name.empty() || !identifier_start(name.front()) ||
             !std::all_of(name.begin(), name.end(), [](char c) { return identifier_char(c) && c != ':'; }))
             return fail("'" + name + "' is not a prim name (letters, digits and _, not starting with a digit)");
         if (parent.child(name)) return fail("the prim '" + name + "' is defined twice here");
         if (auto r = budget_.take_spec(file_); !r.ok()) return fail(r.error());
-        take_bytes(name.size() + sizeof(PrimSpec));
+        take_bytes(name.size() + typeName.size() + sizeof(PrimSpec));
         PrimSpec& spec = parent.add_child(name);
         spec.specifier = word == "def" ? Specifier::Def : word == "over" ? Specifier::Over : Specifier::Class;
         spec.typeName = typeName;
@@ -699,12 +741,12 @@ private:
     void variant_set(PrimSpec& spec, int depth) {
         if (depth >= kMaxDepth) return fail(std::format("prims nest more than {} deep", kMaxDepth));
         auto set = std::make_unique<VariantSetSpec>();
-        set->name = string_literal();
+        set->name = name_literal();
         expect('=');
         expect('{');
         std::map<std::string, bool> seen;
         while (!failed() && peek() != '}') {
-            const std::string name = string_literal();
+            const std::string name = name_literal();
             if (failed()) return;
             if (!seen.emplace(name, true).second) return fail("the variant '" + name + "' is defined twice");
             if (auto r = budget_.take_spec(file_); !r.ok()) return fail(r.error());

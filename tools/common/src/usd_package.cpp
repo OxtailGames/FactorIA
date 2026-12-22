@@ -8,6 +8,7 @@
 #include <format>
 
 #include "assets_internal.h"
+#include "fa/core/strings.h"
 #include "usd_stage.h"
 
 namespace fa::usd {
@@ -95,10 +96,13 @@ Result<std::shared_ptr<const Package>> read_package(BytesPtr bytes, std::string_
         const std::size_t nameLength = le(data, at + 28, 2), extra = le(data, at + 30, 2),
                           comment = le(data, at + 32, 2), local = le(data, at + 42, 4);
         if (at + 46 + nameLength > data.size()) return bad("its directory is damaged");
+        if (nameLength > kMaxPathBytes)
+            return bad("an entry name is longer than " + std::to_string(kMaxPathBytes) + " bytes");
         Package::Entry e;
         e.name.assign(reinterpret_cast<const char*>(data.data()) + at + 46, nameLength);
         at += 46 + nameLength + extra + comment;
-        if (e.name.ends_with('/')) continue;  // a folder
+        if (!is_valid_utf8(e.name)) return bad("an entry name is not valid UTF-8");  // it goes into messages and JSON
+        if (e.name.ends_with('/')) continue;                                         // a folder
         if (flags & 1) return bad("the entry '" + e.name + "' is encrypted");
         if (method != 0 || packed != plain) return bad("the entry '" + e.name + "' is compressed");
         if (local > data.size() || data.size() - local < 30 || le(data, local, 4) != 0x04034b50u)
@@ -116,6 +120,9 @@ Result<std::shared_ptr<const Package>> read_package(BytesPtr bytes, std::string_
 }
 
 Result<std::optional<Found>> Files::find(const Anchor& from, std::string_view asset) const {
+    if (asset.size() > kMaxPathBytes)
+        return Error{std::format("an asset path is longer than {} bytes and is not read.", kMaxPathBytes),
+                     "Export the scene again with shorter paths."};
     std::string path(asset);
     std::replace(path.begin(), path.end(), '\\', '/');
     auto refuse = [&](const char* why) {

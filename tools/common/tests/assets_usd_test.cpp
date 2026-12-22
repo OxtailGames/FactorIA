@@ -12,6 +12,7 @@
 #include <format>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "asset_test_helpers.h"
@@ -53,7 +54,7 @@ std::string layer(const std::string& body, const std::string& more = "") {
     return "#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = \"Y\"\n" + more + ")\n" + body;
 }
 
-const GltfSceneNode& node(const usd::Built& b, const std::string& name) {
+const GltfSceneNode& node(const usd::Built& b, std::string_view name) {  // by value: GCC 13 -Wdangling-reference
     for (const GltfSceneNode& n : b.scene.nodes)
         if (n.name == name) return n;
     FAIL("no node " << name);
@@ -695,13 +696,31 @@ def Xform "B" (
     CHECK(has_node(b, "Tri"));
     CHECK(b.scene.meshes.size() == 1);
 
-    // A missing file is a warning; a path out of the folder, or a remote one, is refused.
+    // A missing file is a warning. So is a path out of the folder, or a remote one: it is not read, and the rest is.
     CHECK(warns(built(layer("def Xform \"C\" (references = @nothing.usda@</X>)\n{\n}\n"), {}, root), "not found"));
+    write_all(tmp.path / "outside.usda", "#usda 1.0\ndef Xform \"X\"\n{\n    def Xform \"Stolen\"\n    {\n    }\n}\n");
     for (const char* asset : {"../outside.usda", "/etc/outside.usda", "http://example.com/x.usda"}) {
         CAPTURE(asset);
-        auto r = build(layer(std::format("def Xform \"C\" (references = @{}@</X>)\n{{\n}}\n", asset)), {}, {}, root);
-        CHECK_FALSE(r.ok());
+        const usd::Built out = built(
+            layer(std::format("def Xform \"C\" (references = @{}@</X>)\n{{\n}}\ndef Xform \"D\"\n{{\n}}\n", asset)), {},
+            root);
+        CHECK(has_node(out, "D"));
+        CHECK_FALSE(has_node(out, "Stolen"));
+        CHECK(warns(out, "The reference of /C"));
+        CHECK(warns(out, asset));
+        CHECK(warns(out, "Copy the file next to the source"));
     }
+    const usd::Built sub = built(layer("def Xform \"E\"\n{\n}\n", "    subLayers = [@../outside.usda@]\n"), {}, root);
+    CHECK(has_node(sub, "E"));
+    CHECK_FALSE(has_node(sub, "X"));
+    CHECK(warns(sub, "A sublayer of"));
+
+    // A layer in a subfolder may step up, as long as it stays inside the folder of the source.
+    write_all(root / "shared.usda", "#usda 1.0\ndef Xform \"Shared\"\n{\n    def Xform \"Inside\"\n    {\n    }\n}\n");
+    write_all(root / "parts" / "up.usda",
+              "#usda 1.0\ndef Xform \"Up\" (references = @../shared.usda@</Shared>)\n{\n}\n");
+    const usd::Built up = built(layer("def Xform \"F\" (references = @parts/up.usda@</Up>)\n{\n}\n"), {}, root);
+    CHECK(has_node(up, "Inside"));
 
     write_all(root / "ring.usda", "#usda 1.0\n(\n    subLayers = [@ring2.usda@]\n)\n");
     write_all(root / "ring2.usda", "#usda 1.0\n(\n    subLayers = [@ring.usda@]\n)\n");
@@ -965,6 +984,379 @@ TEST_CASE("usd: values that do not fit the mesh are errors that name the prim") 
                               request());
     REQUIRE_FALSE(r.ok());
     CHECK(r.error().message.find("/Bad") != std::string::npos);
+}
+
+// ---- what comes from above, and what is left out -----------------------------------------------------------------
+
+TEST_CASE("usd: skin bindings and constant primvars come from the nearest prim above that gives them") {
+    const std::string body = R"(
+def SkelRoot "Char" (prepend apiSchemas = ["SkelBindingAPI"])
+{
+    color3f[] primvars:displayColor = [(1, 0, 0)]
+    def Xform "Group" (prepend apiSchemas = ["SkelBindingAPI"])
+    {
+        rel skel:skeleton = </Char/Skel>
+        uniform token[] skel:joints = ["root/tip"]
+        int[] primvars:skel:jointIndices = [0] (elementSize = 1)
+        float[] primvars:skel:jointWeights = [1] (elementSize = 1 interpolation = "constant")
+        matrix4d primvars:skel:geomBindTransform = ((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,0,5,1))
+        color3f[] primvars:displayColor = [(0, 1, 0)] (interpolation = "constant")
+        def Mesh "Body"
+        {
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+            point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        }
+    }
+    def Xform "Blocked"
+    {
+        color3f[] primvars:displayColor = [(0, 0, 1), (0, 0, 1), (0, 0, 1)] (interpolation = "vertex")
+        def Mesh "Bare"
+        {
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+            point3f[] points = [(0, 0, 2), (1, 0, 2), (0, 1, 2)]
+        }
+    }
+    def Skeleton "Skel"
+    {
+        uniform token[] joints = ["root", "root/tip"]
+        uniform matrix4d[] bindTransforms = [((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,0,0,1)), ((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,1,0,1))]
+        uniform matrix4d[] restTransforms = [((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,0,0,1)), ((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,1,0,1))]
+    }
+}
+)";
+    const usd::Built b = built(layer(body));
+    // A skinned mesh stands at the top of the model, as glTF wants it, under the name its prim has.
+    const auto found = std::find_if(b.scene.nodes.begin(), b.scene.nodes.end(),
+                                    [](const GltfSceneNode& n) { return n.name == "Body" && n.skin >= 0; });
+    REQUIRE(found != b.scene.nodes.end());
+    const GltfSceneNode& skinned = *found;
+    REQUIRE(skinned.mesh >= 0);
+    REQUIRE(skinned.skin >= 0);
+    const GltfSceneMesh& mesh = b.scene.meshes[std::size_t(skinned.mesh)];
+    REQUIRE(mesh.joints.size() == 3);  // rigid: one influence for every vertex
+    for (const std::uint32_t joint : mesh.joints) CHECK(joint == 1);
+    const GltfSceneSkin& skin = b.scene.skins[std::size_t(skinned.skin)];
+    REQUIRE(skin.inverseBind.size() == 2);
+    CHECK(skin.inverseBind[0].m[14] == doctest::Approx(5.0f));  // geomBindTransform from the Xform above
+    REQUIRE(mesh.materials.size() == 1);
+    REQUIRE(mesh.materials[0] >= 0);
+    CHECK(b.scene.materials[std::size_t(mesh.materials[0])].baseColor.g == doctest::Approx(1.0f));  // the nearer one
+    CHECK(b.scene.materials[std::size_t(mesh.materials[0])].baseColor.r == doctest::Approx(0.0f));
+    // A nearer primvar that is not constant is not handed down, and blocks the one above it.
+    const GltfSceneNode& bare = node(b, "Bare");
+    REQUIRE(bare.mesh >= 0);
+    CHECK(b.scene.meshes[std::size_t(bare.mesh)].materials == std::vector<int>{-1});
+    CHECK(bare.skin < 0);
+}
+
+TEST_CASE("usd: displayOpacity per vertex is the alpha of the vertex colors") {
+    const usd::Built b = built(layer(triangle("Glass", "        float[] primvars:displayOpacity = [1, 0.5, 0.25] "
+                                                       "(interpolation = \"vertex\")\n")));
+    const GltfSceneMesh& mesh = b.scene.meshes.at(0);
+    REQUIRE(mesh.data.colors.size() == 12);
+    CHECK(mesh.data.colors[0] == doctest::Approx(1.0f));
+    CHECK(mesh.data.colors[3] == doctest::Approx(1.0f));
+    CHECK(mesh.data.colors[7] == doctest::Approx(0.5f));
+    CHECK(mesh.data.colors[11] == doctest::Approx(0.25f));
+    REQUIRE(mesh.materials.at(0) >= 0);
+    CHECK(b.scene.materials[std::size_t(mesh.materials[0])].alphaMode == GltfAlphaMode::Blend);
+}
+
+TEST_CASE("usd: under a guide or proxy prim, what declares another purpose still shows") {
+    const usd::Built b = built(layer(R"(
+def Xform "Helpers" (
+)
+{
+    uniform token purpose = "guide"
+    def Mesh "Hidden"
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+    def Mesh "Shown"
+    {
+        uniform token purpose = "render"
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    }
+    def Mesh "Also"
+    {
+        uniform token purpose = "default"
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 1), (1, 0, 1), (0, 1, 1)]
+    }
+}
+def Xform "Kept"
+{
+}
+)"));
+    CHECK(node(b, "Shown").mesh >= 0);
+    CHECK(node(b, "Also").mesh >= 0);
+    CHECK(node(b, "Helpers").mesh < 0);
+    CHECK_FALSE(has_node(b, "Hidden"));
+    CHECK(warns(b, "guide or proxy"));
+}
+
+TEST_CASE("usd: materials that move the same texture coordinates differently do not share a mesh") {
+    auto material = [](const std::string& name, int shift) {
+        return std::format(R"(
+def Material "{0}"
+{{
+    token outputs:surface.connect = </{0}/S.outputs:surface>
+    def Shader "S"
+    {{
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor.connect = </{0}/T.outputs:rgb>
+        token outputs:surface
+    }}
+    def Shader "T"
+    {{
+        uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @red.png@
+        float2 inputs:st.connect = </{0}/M.outputs:result>
+        float3 outputs:rgb
+    }}
+    def Shader "M"
+    {{
+        uniform token info:id = "UsdTransform2d"
+        float2 inputs:translation = ({1}, 0)
+        float2 inputs:in.connect = </{0}/R.outputs:result>
+        float2 outputs:result
+    }}
+    def Shader "R"
+    {{
+        uniform token info:id = "UsdPrimvarReader_float2"
+        string inputs:varname = "st"
+        float2 outputs:result
+    }}
+}}
+)",
+                           name, shift);
+    };
+    const std::string quad =
+        "class Mesh \"Proto\"\n{\n    int[] faceVertexCounts = [3]\n"
+        "    int[] faceVertexIndices = [0, 1, 2]\n"
+        "    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]\n"
+        "    texCoord2f[] primvars:st = [(0, 0), (1, 0), (0, 1)] (interpolation = \"vertex\")\n}\n";
+    TempDir tmp;
+    write_png(tmp.path / "red.png", make_image(2, 2, {255, 0, 0, 255}));
+    const usd::Built b = built(layer(quad + material("A", 0) + material("B", 1) +
+                                     "def \"One\" (references = </Proto>)\n{\n    rel material:binding = </A>\n}\n"
+                                     "def \"Two\" (references = </Proto>)\n{\n    rel material:binding = </B>\n}\n"),
+                               {}, tmp.path);
+    const GltfSceneNode &one = node(b, "One"), &two = node(b, "Two");
+    REQUIRE(one.mesh >= 0);
+    REQUIRE(two.mesh >= 0);
+    CHECK(one.mesh != two.mesh);
+    CHECK(b.scene.meshes[std::size_t(two.mesh)].data.uvs.at(0) ==
+          doctest::Approx(b.scene.meshes[std::size_t(one.mesh)].data.uvs.at(0) + 1.0f));
+}
+
+TEST_CASE("usd: a texture outside the folder is left out with a warning, and the rest is imported") {
+    TempDir tmp;
+    const std::filesystem::path root = tmp.sub("usd");
+    write_png(tmp.path / "out.png", make_image(2, 2, {255, 0, 0, 255}));
+    const usd::Built b = built(layer(triangle("Tri", "        rel material:binding = </M>\n") + R"(
+def Material "M"
+{
+    token outputs:surface.connect = </M/S.outputs:surface>
+    def Shader "S"
+    {
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor.connect = </M/T.outputs:rgb>
+        token outputs:surface
+    }
+    def Shader "T"
+    {
+        uniform token info:id = "UsdUVTexture"
+        asset inputs:file = @../out.png@
+        float3 outputs:rgb
+    }
+}
+)"),
+                               {}, root);
+    CHECK(node(b, "Tri").mesh >= 0);
+    CHECK(b.textures.empty());
+    CHECK(warns(b, "Material 'M': texture '../out.png'"));
+    CHECK(warns(b, "leads out of the folder"));
+}
+
+TEST_CASE("usd: each copy of a skinned prototype has its own joints") {
+    const usd::Built b = built(layer(R"(
+def PointInstancer "Crowd"
+{
+    rel prototypes = </Crowd/Char>
+    int[] protoIndices = [0, 0]
+    point3f[] positions = [(0, 0, 0), (5, 0, 0)]
+    def SkelRoot "Char"
+    {
+        def Skeleton "Skel"
+        {
+            uniform token[] joints = ["root"]
+            uniform matrix4d[] bindTransforms = [((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,0,0,1))]
+            uniform matrix4d[] restTransforms = [((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,0,0,1))]
+        }
+        def Mesh "Body"
+        {
+            int[] faceVertexCounts = [3]
+            int[] faceVertexIndices = [0, 1, 2]
+            point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+            rel skel:skeleton = </Crowd/Char/Skel>
+            int[] primvars:skel:jointIndices = [0] (elementSize = 1 interpolation = "constant")
+            float[] primvars:skel:jointWeights = [1] (elementSize = 1 interpolation = "constant")
+        }
+    }
+}
+)"));
+    std::vector<int> skins;
+    for (const GltfSceneNode& n : b.scene.nodes)
+        if (n.name == "Body" && n.mesh >= 0) skins.push_back(n.skin);
+    REQUIRE(skins.size() == 2);
+    REQUIRE(skins[0] >= 0);
+    REQUIRE(skins[1] >= 0);
+    CHECK(b.scene.skins[std::size_t(skins[0])].joints != b.scene.skins[std::size_t(skins[1])].joints);
+}
+
+TEST_CASE("usd: a light's color temperature is applied to its color") {
+    const usd::Built b = built(layer(R"(
+def SphereLight "Warm"
+{
+    bool inputs:enableColorTemperature = 1
+    float inputs:colorTemperature = 2000
+}
+def SphereLight "Off"
+{
+    float inputs:colorTemperature = 2000
+}
+)"));
+    const GltfSceneLight& warm = b.scene.lights.at(std::size_t(node(b, "Warm").light));
+    CHECK(warm.color.r == doctest::Approx(1.0f));
+    CHECK(warm.color.g > 0.1f);
+    CHECK(warm.color.g < 0.6f);
+    CHECK(warm.color.b < warm.color.g);
+    CHECK(b.scene.lights.at(std::size_t(node(b, "Off").light)).color.b == doctest::Approx(1.0f));
+}
+
+TEST_CASE("usd: quaternion samples turn at an even speed between keys") {
+    const usd::Built b = built(layer(R"(
+def Xform "Turn"
+{
+    quatf xformOp:orient.timeSamples = { 0: (1, 0, 0, 0), 24: (0.08715574, 0, 0.9961947, 0) }
+    uniform token[] xformOpOrder = ["xformOp:orient"]
+}
+)",
+                                     "    timeCodesPerSecond = 24\n"));
+    REQUIRE(b.scene.clips.size() == 1);
+    for (const AnimChannel& c : b.scene.clips[0].channels) {
+        if (c.path != AnimPath::Rotation) continue;
+        REQUIRE(c.times.size() == 25);
+        // A quarter of the way through a turn of 170 degrees: 42.5, not the 40.6 of a straight blend.
+        CHECK(c.values[6 * 4 + 1] == doctest::Approx(std::sin(21.25 * 3.14159265358979 / 180.0)).epsilon(1e-5));
+    }
+}
+
+TEST_CASE("usd: of two statements of one list op the last one counts, and a bad layer offset is left out") {
+    const usd::Built b = built(layer(R"(
+def Xform "A"
+{
+    def Xform "FromA"
+    {
+    }
+}
+def Xform "B"
+{
+    def Xform "FromB"
+    {
+    }
+}
+def Xform "Both" (
+    prepend references = </A>
+    prepend references = </B>
+)
+{
+}
+def Xform "Still" (references = </A> (offset = 2; scale = 0))
+{
+}
+)"));
+    int fromA = 0, fromB = 0;
+    for (const GltfSceneNode& n : b.scene.nodes) {
+        fromA += n.name == "FromA";
+        fromB += n.name == "FromB";
+    }
+    CHECK(fromA == 2);  // under A and under Still
+    CHECK(fromB == 2);  // under B and under Both
+    CHECK(warns(b, "layer offset"));
+}
+
+// ---- hostile numbers and names -----------------------------------------------------------------------------------
+
+TEST_CASE("usd: time codes past what a double counts one by one do not loop") {
+    const usd::Built b = built(layer(R"(
+def Xform "Far"
+{
+    double3 xformOp:translate.timeSamples = { 9007199254740992: (0, 0, 0), 9007199254740996: (1, 0, 0) }
+    float xformOp:rotateZ = 1e999
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+)"));
+    CHECK(has_node(b, "Far"));
+}
+
+TEST_CASE("usd: names and paths have a length limit, and text must be UTF-8") {
+    const std::string longName(2000, 'a');
+    auto text = build(layer("def Xform \"" + longName + "\"\n{\n}\n"));
+    REQUIRE_FALSE(text.ok());
+    CHECK(text.error().message.find("longer than 1024") != std::string::npos);
+    CHECK(text.error().message.size() < 400);
+
+    auto latin1 = build(layer("def Xform \"A\" (\n    displayName = \"caf\xE9\"\n)\n{\n}\n"));
+    REQUIRE_FALSE(latin1.ok());
+    CHECK(latin1.error().message.find("line 7: the text is not valid UTF-8") != std::string::npos);
+
+    auto crate_error = [](const std::vector<Crate::Node>& prims, Crate& c) {
+        Crate::Node root{"", false, 7, {}, prims};
+        auto r = import_usd_bytes(c.finish(root), request("model.usdc"));
+        REQUIRE_FALSE(r.ok());
+        return r.error().message;
+    };
+    auto prim = [](Crate& c, const std::string& name) {
+        return Crate::Node{name, false, 6, {{"specifier", c.specifier_def()}}, {}};
+    };
+    {
+        Crate c;
+        c.token("");
+        CHECK(crate_error({prim(c, longName)}, c).find("longer than 1024") != std::string::npos);
+    }
+    {
+        Crate c;
+        c.token("");
+        Crate::Node chain = prim(c, std::string(1000, 'p'));
+        for (int i = 0; i < 17; ++i) {
+            Crate::Node above = prim(c, std::string(1000, 'p'));
+            above.children = {chain};
+            chain = above;
+        }
+        // 18 prims of 1000 letters each: a reference to the deepest one (path 18) asks for a path of 18 000.
+        Crate::Node ref = prim(c, "Ref");
+        ref.fields.emplace_back("references", c.internal_reference(18));
+        CHECK(crate_error({chain, ref}, c).find("longer than 16384") != std::string::npos);
+    }
+    {
+        Crate c;
+        c.token("");
+        CHECK(crate_error({prim(c, "Twice"), prim(c, "Twice")}, c).find("two specs") != std::string::npos);
+    }
+    {
+        Crate c;
+        c.token("");
+        CHECK(crate_error({prim(c, "caf\xE9")}, c).find("not valid UTF-8") != std::string::npos);
+    }
 }
 
 // ---- the command ------------------------------------------------------------------------------------------------

@@ -155,6 +155,11 @@ struct Budget {
 // Prims nest at most this deep, in a layer and in the composed stage.
 inline constexpr int kMaxDepth = 128;
 
+// Names (of prims, properties, types, variant sets and variants) are at most this long, and paths (of prims and of
+// files) this long: a name is copied into everything that uses it.
+inline constexpr std::size_t kMaxNameBytes = 1024;
+inline constexpr std::size_t kMaxPathBytes = 16384;
+
 // The layer of a .usda text. `file` names it in errors.
 Result<std::unique_ptr<Layer>> read_usda(std::string_view text, std::string_view file, Budget& budget);
 

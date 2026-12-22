@@ -17,9 +17,11 @@
 #include <cstring>
 #include <format>
 #include <limits>
+#include <set>
 #include <unordered_map>
 
 #include "fa/core/compress.h"
+#include "fa/core/strings.h"
 #include "usd_layer.h"
 
 namespace fa::usd {
@@ -381,6 +383,9 @@ private:
         while (p < end && tokens_.size() < count) {
             tokens_.emplace_back(p);  // the data ends with a NUL
             p += tokens_.back().size() + 1;
+            if (!is_valid_utf8(tokens_.back()))
+                return Error{std::format("{}: token {} is not valid UTF-8.", file_, tokens_.size() - 1),
+                             "Names and texts of a USD file are UTF-8: export it again."};
         }
         if (tokens_.size() != count) return damaged("there are fewer tokens than it says");
         return {};
@@ -495,7 +500,18 @@ private:
         for (std::uint32_t at = std::uint32_t(index); at != kNoIndex && chain.size() <= std::size_t(kMaxDepth) * 3 + 1;
              at = paths_[at].parent)
             chain.push_back(&paths_[at]);
+        // The size first: nothing is built that is too long or does not fit the budget.
+        std::uint64_t size = 0;
+        for (const PathNode* n : chain)
+            if (n->parent != kNoIndex && (n->property || !tokens_[n->token].starts_with('{')))
+                size += 1 + tokens_[n->token].size();
+        if (size > kMaxPathBytes) {
+            fail(damaged(std::format("a path is longer than {} bytes", kMaxPathBytes)));
+            return {};
+        }
+        if (!take(size + sizeof(std::string))) return {};
         std::string out;
+        out.reserve(std::size_t(size));
         for (std::size_t i = chain.size(); i-- > 0;) {
             const PathNode& n = *chain[i];
             if (n.parent == kNoIndex) continue;
@@ -509,7 +525,6 @@ private:
             out += token;
         }
         if (out.empty()) out = "/";
-        take(out.size());
         return out;
     }
 
@@ -520,7 +535,8 @@ private:
             fail(damaged("a value names a token that does not exist"));
             return {};
         }
-        take(tokens_[std::size_t(index)].size() + sizeof(std::string));
+        // Charged before the copy: many values may name one long token.
+        if (!take(tokens_[std::size_t(index)].size() + sizeof(std::string))) return {};
         return tokens_[std::size_t(index)];
     }
     std::string string(std::uint64_t index) {
@@ -702,6 +718,8 @@ private:
     void skip_dictionary(Cursor& c) {
         const std::uint64_t count = c.u64();
         for (std::uint64_t i = 0; i < count && !c.bad; ++i) {
+            // Charged: one list may be read for many prims.
+            if (!take(16)) return;
             c.u32();
             const std::uint64_t at = c.pos;
             c.jump();
@@ -723,6 +741,7 @@ private:
         }
         if (!payload) skip_dictionary(c);
         if (!std::isfinite(out.offset) || !(out.scale > 0) || !std::isfinite(out.scale)) {
+            warn("a layer offset whose scale is 0 or less");
             out.offset = 0;
             out.scale = 1;
         }
@@ -848,6 +867,13 @@ private:
         return out;
     }
 
+    // A name longer than kMaxNameBytes is refused: false, and the read fails.
+    bool name_fits(std::string_view name) {
+        if (name.size() <= kMaxNameBytes) return true;
+        fail(damaged(std::format("a name is longer than {} bytes", kMaxNameBytes)));
+        return false;
+    }
+
     // The prim or variant spec a path names, made (with its parents) when the layer does not have it yet.
     PrimSpec* prim_at(Layer& layer, std::uint64_t index) {
         if (index >= paths_.size() || !paths_[std::size_t(index)].present) return nullptr;
@@ -873,6 +899,7 @@ private:
                 }
                 const std::string set = element.substr(1, equals - 1),
                                   chosen = element.substr(equals + 1, element.size() - equals - 2);
+                if (!name_fits(set) || !name_fits(chosen)) return nullptr;
                 if (chosen.empty()) return nullptr;  // the variant set itself
                 auto& slot = variantSets_[{parent, set}];
                 if (!slot) {
@@ -880,11 +907,15 @@ private:
                     parent->variantSets.back()->name = set;
                     slot = parent->variantSets.back().get();
                 }
-                slot->variants.push_back(std::make_unique<PrimSpec>());
-                out = slot->variants.back().get();
-                out->name = chosen;
+                PrimSpec*& variant = variants_[{slot, chosen}];
+                if (!variant) {
+                    slot->variants.push_back(std::make_unique<PrimSpec>());
+                    variant = slot->variants.back().get();
+                    variant->name = chosen;
+                }
+                out = variant;
             } else {
-                if (element.empty()) return nullptr;
+                if (element.empty() || !name_fits(element)) return nullptr;
                 out = &parent->add_child(element);
             }
         }
@@ -911,11 +942,14 @@ private:
 
         // Prims first (their "primChildren" give the order), then properties.
         std::vector<std::pair<PrimSpec*, std::vector<std::string>>> orders;
+        // A path has one spec: a second would add its "primChildren" order again, and they are applied to all children.
+        std::set<const PrimSpec*> described;
         for (const Spec& spec : all) {
             if (spec.form != kPrim && spec.form != kPseudoRoot && spec.form != kVariant) continue;
             PrimSpec* prim = prim_at(layer, spec.path);
             if (failed()) return *error_;
             if (!prim) continue;
+            if (!described.insert(prim).second) return damaged("a prim has two specs");
             if (spec.form == kPseudoRoot)
                 layer_fields(layer, spec);
             else
@@ -929,6 +963,8 @@ private:
             if (!node.property || node.parent == kNoIndex) continue;
             PrimSpec* prim = prim_at(layer, node.parent);
             if (!prim) continue;
+            if (!name_fits(tokens_[node.token])) return *error_;
+            if (prim->property(tokens_[node.token])) return damaged("a property has two specs");
             if (!take(tokens_[node.token].size() + sizeof(Property))) return *error_;
             Property& p = prim->add_property(tokens_[node.token]);
             p.relationship = spec.form == kRelationship;
@@ -953,8 +989,10 @@ private:
         for (std::size_t i = 0; i < prim.children.size(); ++i) prim.childIndex[prim.children[i]->name] = i;
     }
 
+    // A name of its own copy: one value may be the name of many specs, so every copy is charged.
     std::string name_value(std::uint64_t rep) {
         const ValuePtr v = value(rep);
+        if (!name_fits(v->text()) || !take(v->text().size() + sizeof(std::string))) return {};
         return std::string(v->text());
     }
     std::optional<double> number_value(std::uint64_t rep) {
@@ -997,9 +1035,13 @@ private:
         }
         for (std::size_t i = 0; i < subLayers.size(); ++i) {
             SubLayer sub{subLayers[i]};
-            if (i < offsets.size() && std::isfinite(offsets[i].first) && offsets[i].second > 0) {
-                sub.offset = offsets[i].first;
-                sub.scale = offsets[i].second;
+            if (i < offsets.size()) {
+                if (std::isfinite(offsets[i].first) && std::isfinite(offsets[i].second) && offsets[i].second > 0) {
+                    sub.offset = offsets[i].first;
+                    sub.scale = offsets[i].second;
+                } else {
+                    warn("a layer offset whose scale is 0 or less");
+                }
             }
             layer.subLayers.push_back(std::move(sub));
         }
@@ -1029,12 +1071,17 @@ private:
                 paths_op(rep, prim.specializes);
             } else if (name == "variantSetNames") {
                 strings_op(rep, prim.variantSetNames);
+                const ListOp<std::string>& op = prim.variantSetNames;
+                for (const auto* list : {&op.explicitItems, &op.prepended, &op.appended, &op.added})
+                    for (const std::string& set : *list)
+                        if (!name_fits(set)) return;
             } else if (name == "variantSelection" && type_of(rep) == Type::VariantSelectionMap) {
                 Cursor c = at_value(rep);
                 const std::uint64_t count = counted(c, 8);
                 for (std::uint64_t i = 0; i < count && !failed(); ++i) {
-                    const std::string set = string(c.u32());
-                    prim.variantSelections[set] = string(c.u32());
+                    const std::string set = string(c.u32()), chosen = string(c.u32());
+                    if (!name_fits(set) || !name_fits(chosen)) return;
+                    prim.variantSelections[set] = chosen;
                 }
                 if (c.bad) fail(damaged("the variant selections run past the end of the file"));
             } else if (name == "primChildren" && type_of(rep) == Type::TokenVector) {
@@ -1087,6 +1134,7 @@ private:
     std::unordered_map<std::uint64_t, ValuePtr> cache_;
     std::unordered_map<std::uint64_t, PrimSpec*> prims_;
     std::map<std::pair<PrimSpec*, std::string>, VariantSetSpec*> variantSets_;
+    std::map<std::pair<VariantSetSpec*, std::string>, PrimSpec*> variants_;
 };
 
 }  // namespace

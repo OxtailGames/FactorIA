@@ -138,6 +138,7 @@ struct Prim {
     IndexNode index;
     std::vector<Site> sites;  // the specs of the index, strongest first
     std::vector<std::unique_ptr<Prim>> children;
+    std::map<std::string_view, Prim*> byName;  // the children, for Stage::find
     bool childrenComposed = false;
     Prim* parent = nullptr;
 };
@@ -148,8 +149,9 @@ struct Attribute {
     const Site* site = nullptr;
     explicit operator bool() const { return property != nullptr; }
     bool animated() const { return property && !property->samples.empty(); }
-    // The value at a stage time (between samples: linear for numbers, held for text). Without a time: the default, or
-    // the first sample. Null when there is none, or the value is blocked there.
+    // The value at a stage time (between samples: linear for numbers, spherical for quaternions, held for text and
+    // whole numbers). Without a time (rest), the pose the import stands in: the first sample when there are samples,
+    // else the default. Null when there is none, or the value is blocked there.
     ValuePtr at(double stageTime) const;
     ValuePtr rest() const;
 };
@@ -202,7 +204,7 @@ private:
     // The index of `path` in a layer stack, with the arcs of its ancestors.
     Result<IndexNode> compose_path(const LayerStack& stack, const std::string& path, PathMapPtr map,
                                    std::shared_ptr<const ArcUp> up, double offset, double scale, Chain& chain);
-    Result<IndexNode> derive(const IndexNode& node, const std::string& name, Chain& chain);
+    Result<IndexNode> derive(const IndexNode& node, std::string_view name, Chain& chain);
     Result<void> expand(IndexNode& node, Chain& chain);
     Result<void> expand_classes(IndexNode& node, bool specialize, Chain& chain, std::vector<IndexNode>& out);
     Result<void> expand_arcs(IndexNode& node, bool payload, Chain& chain, std::vector<IndexNode>& out);
@@ -222,6 +224,7 @@ private:
     std::vector<std::string> warnings_;
     std::set<std::string> warned_;
     std::uint64_t nodes_ = 0, prims_ = 0;
+    std::string file_;  // the source, in errors
 };
 
 // The last part of a path ("/A/B" -> "B") and the rest ("/A"; "" above the root).

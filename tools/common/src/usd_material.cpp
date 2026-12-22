@@ -68,12 +68,11 @@ struct Builder {
         return Source{nullptr, {}, a.rest(), a.site};
     }
 
-    std::shared_ptr<const Picture> missing(const std::string& label, const std::string& why) {
-        Json& list = im.out.details["missingTextures"];
-        bool listed = false;
-        for (const Json& entry : list) listed = listed || entry.get<std::string>() == label;
-        if (!listed) list.push_back(label);
-        im.warn(std::format("Texture '{}' {}: the material keeps its color only.", label, why));
+    std::shared_ptr<const Picture> missing(const std::string& label, const std::string& why,
+                                           const std::string& more = {}) {
+        if (im.missingTextures.insert(label).second) im.out.details["missingTextures"].push_back(label);
+        im.warn(std::format("Material '{}': texture '{}' {} and the material keeps its color only{}", name, label, why,
+                            more.empty() ? "." : more));
         return nullptr;
     }
 
@@ -81,7 +80,8 @@ struct Builder {
         if (asset.find("<UDIM>") != std::string::npos)
             return missing(asset, "is a tiled (UDIM) set, which is not read");
         auto found = im.files.find(site.entry->anchor, asset);
-        if (!found.ok()) return missing(asset, "is not read (" + found.error().message + ")");
+        if (!found.ok())
+            return missing(asset, "is not read", ", since " + found.error().message + " " + found.error().hint);
         if (!*found) return missing(asset, "was not found next to the file (textures are read from its folder only)");
         const std::string key =
             (*found)->package ? "package:" + std::to_string(std::bit_cast<std::uintptr_t>((*found)->package.get())) +
@@ -454,13 +454,13 @@ int Importer::add_material(GltfSceneMaterial m) {
     return it->second;
 }
 
-int Importer::plain_material(const std::array<double, 4>& color, bool doubleSided) {
+int Importer::plain_material(const std::array<double, 4>& color, bool doubleSided, bool translucent) {
     GltfSceneMaterial m;
     m.name = "displayColor";
     m.baseColor = {unit_float(color[0]), unit_float(color[1]), unit_float(color[2]), unit_float(color[3])};
     m.roughness = 0.5f;
     m.doubleSided = doubleSided;
-    if (m.baseColor.a < 1.0f) m.alphaMode = GltfAlphaMode::Blend;
+    if (translucent || m.baseColor.a < 1.0f) m.alphaMode = GltfAlphaMode::Blend;
     return add_material(std::move(m));
 }
 

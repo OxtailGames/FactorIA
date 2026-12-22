@@ -99,6 +99,24 @@ DQuat basis_quat(D3 x, D3 y, D3 z) {
     return unit_quat({q.x, q.y, q.z, q.w}, 0);
 }
 
+// The linear colour of a black body at `kelvin` (1667..25000), its largest channel 1: the Planckian locus as cubic
+// splines (Kim et al.), then CIE XYZ to linear sRGB. Only arithmetic, so it is the same everywhere.
+D3 blackbody(double kelvin) {
+    const double t = std::isfinite(kelvin) ? std::clamp(kelvin, 1667.0, 25000.0) : 6500.0;
+    const double a = 1000.0 / t, a2 = a * a, a3 = a2 * a;
+    const double x = t <= 4000 ? -0.2661239 * a3 - 0.2343589 * a2 + 0.8776956 * a + 0.179910
+                               : -3.0258469 * a3 + 2.1070379 * a2 + 0.2226347 * a + 0.240390;
+    const double x2 = x * x, x3 = x2 * x;
+    const double y = t <= 2222   ? -1.1063814 * x3 - 1.34811020 * x2 + 2.18555832 * x - 0.20219683
+                     : t <= 4000 ? -0.9549476 * x3 - 1.37418593 * x2 + 2.09137015 * x - 0.16748867
+                                 : 3.0817580 * x3 - 5.87338670 * x2 + 3.75112997 * x - 0.37001483;
+    const double cx = x / y, cz = (1.0 - x - y) / y;
+    D3 rgb{std::max(0.0, 3.2406 * cx - 1.5372 - 0.4986 * cz), std::max(0.0, -0.9689 * cx + 1.8758 + 0.0415 * cz),
+           std::max(0.0, 0.0557 * cx - 0.2040 + 1.0570 * cz)};
+    const double top = std::max({rgb.x, rgb.y, rgb.z, 1e-12});
+    return {rgb.x / top, rgb.y / top, rgb.z / top};
+}
+
 struct Scene {
     Importer& im;
 
@@ -128,6 +146,20 @@ struct Scene {
             count += *below;
         }
         return count;
+    }
+
+    // Whether something under a guide or proxy prim declares a purpose that shows again.
+    Result<bool> has_shown(Prim& prim) {
+        auto kids = im.stage.children(prim);
+        if (!kids.ok()) return kids.error();
+        for (Prim* kid : *kids) {
+            if (!kid->active || kid->specifier != Specifier::Def || is_data(kid->typeName)) continue;
+            const std::string purpose = im.token(*kid, "purpose");
+            if (purpose == "render" || purpose == "default") return true;
+            auto below = has_shown(*kid);
+            if (!below.ok() || *below) return below;
+        }
+        return false;
     }
 
     void camera(const Prim& prim, int node) {
@@ -181,8 +213,14 @@ struct Scene {
         const double power = det::f64::exp2(std::clamp(exposure ? exposure->number() : 0.0, -64.0, 64.0));
         l.intensity = to_float(std::clamp((intensity ? intensity->number() : 1.0) * power, 0.0, 1e6));
         const D3 color = vector3(read("inputs:color", "color"), 0, {1, 1, 1});
-        l.color = {to_float(std::clamp(color.x, 0.0, 1.0)), to_float(std::clamp(color.y, 0.0, 1.0)),
-                   to_float(std::clamp(color.z, 0.0, 1.0)), 1.0f};
+        D3 tint{std::clamp(color.x, 0.0, 1.0), std::clamp(color.y, 0.0, 1.0), std::clamp(color.z, 0.0, 1.0)};
+        const ValuePtr warm = read("inputs:enableColorTemperature", "enableColorTemperature");
+        if (warm && warm->number() != 0) {
+            const ValuePtr kelvin = read("inputs:colorTemperature", "colorTemperature");
+            const D3 black = blackbody(kelvin ? kelvin->number() : 6500.0);
+            tint = {tint.x * black.x, tint.y * black.y, tint.z * black.z};
+        }
+        l.color = {to_float(tint.x), to_float(tint.y), to_float(tint.z), 1.0f};
         if (const ValuePtr angle = read("inputs:shaping:cone:angle", "shaping:cone:angle");
             angle && l.type == GltfLightType::Point && angle->number() < 90.0) {
             l.type = GltfLightType::Spot;
@@ -262,7 +300,10 @@ struct Scene {
             n.translation = vector3(positions, i, {}).vec3();
             if (turns) n.rotation = unit_quat(turns->numbers, i).quat();
             n.scale = vector3(scales, i, {1, 1, 1}).vec3();
-            if (auto r = im.visit(*prototypes[p], *copy, context, depth + 1); !r.ok()) return r;
+            Context inside = context;  // a skeleton of the prototype is one per copy
+            inside.prototype = prototypes[p]->path;
+            inside.copy = ++im.copies;
+            if (auto r = im.visit(*prototypes[p], *copy, inside, depth + 1); !r.ok()) return r;
             ++im.instances;
         }
         return {};
@@ -383,9 +424,15 @@ void Importer::bind_context(const Prim& prim, Context& context) {
 Result<void> Importer::visit(Prim& prim, int parent, Context context, int instancerDepth) {
     const std::string& type = prim.typeName;
     if (!prim.active || prim.specifier != Specifier::Def || is_data(type)) return {};
-    if (const std::string purpose = token(prim, "purpose"); purpose == "guide" || purpose == "proxy") {
+    // A prim has the purpose it declares, else the one above it: under a guide or proxy only a prim that declares another
+    // one shows, and what leads to it stays as a plain node.
+    if (const std::string purpose = token(prim, "purpose"); !purpose.empty()) context.purpose = purpose;
+    const bool helper = context.purpose == "guide" || context.purpose == "proxy";
+    if (helper) {
         warn("Not imported: prims whose purpose is guide or proxy.");
-        return {};
+        auto shown = Scene{*this}.has_shown(prim);
+        if (!shown.ok()) return shown.error();
+        if (!*shown) return {};
     }
     if (token(prim, "visibility") == "invisible") {
         warn("Not imported: invisible prims.");
@@ -437,15 +484,15 @@ Result<void> Importer::visit(Prim& prim, int parent, Context context, int instan
     nodeOfPath[prim.path] = *node;
     bind_context(prim, context);
 
-    if (type == "Mesh" && options.meshes) meshJobs.push_back({&prim, *node, context});
-    if (type == "Camera" && options.cameras) Scene{*this}.camera(prim, *node);
-    if (is_light(type) && options.lights) Scene{*this}.light(prim, *node);
-    if (type == "Skeleton") {
+    if (!helper && type == "Mesh" && options.meshes) meshJobs.push_back({&prim, *node, context});
+    if (!helper && type == "Camera" && options.cameras) Scene{*this}.camera(prim, *node);
+    if (!helper && is_light(type) && options.lights) Scene{*this}.light(prim, *node);
+    if (!helper && type == "Skeleton") {
         if (options.skins || options.animations)
             if (auto s = skeleton(prim.path, *node, context); !s.ok()) return s.error();
         return {};
     }
-    if (type == "PointInstancer") return Scene{*this}.instancer(prim, *node, context, instancerDepth);
+    if (!helper && type == "PointInstancer") return Scene{*this}.instancer(prim, *node, context, instancerDepth);
 
     auto kids = stage.children(prim);
     if (!kids.ok()) return kids.error();

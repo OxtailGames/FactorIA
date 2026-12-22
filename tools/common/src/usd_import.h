@@ -66,6 +66,9 @@ struct Binding {
 struct Context {
     Binding material;
     std::string skeleton, animation;  // skel:skeleton, skel:animationSource: stage paths
+    std::string purpose;              // the nearest one a prim or one above it declares
+    std::string prototype;            // inside a copy a PointInstancer makes: the prototype's path
+    std::uint32_t copy = 0;           // and the number of that copy (0 = not a copy)
 };
 
 // How a material moves the texture coordinates: u' = a u + b v + tx, v' = c u + d v + ty (before v is flipped).
@@ -122,7 +125,7 @@ struct Importer {
     double timeCodesPerSecond = 24.0;
     double metersPerUnit = 0.01;
 
-    std::set<std::string> warned;
+    std::set<std::string> warned, missingTextures;
     void warn(const std::string& text) {
         if (warned.insert(text).second) out.warnings.push_back(text);
     }
@@ -136,6 +139,7 @@ struct Importer {
     std::map<std::string, int> nodeOfPath;
     std::map<int, Prim*> animatedNodes;  // node -> the prim whose xform ops change in time
     std::size_t instances = 0;
+    std::uint32_t copies = 0;
 
     Result<int> add_node(const std::string& name, int parent);
     Result<void> visit(Prim& prim, int parent, Context context, int instancerDepth);
@@ -146,12 +150,25 @@ struct Importer {
 
     // The value of an attribute at rest; null when the prim does not give it.
     ValuePtr value(const Prim& prim, std::string_view name) const { return stage.attribute(prim, name).rest(); }
+    // USD hands some properties down the hierarchy: the prim that gives `name` to `prim` is itself, else the nearest one
+    // above that authors it. Of the primvars only a constant one is handed down (no interpolation is constant), and a
+    // nearer one with another interpolation blocks those above it.
+    const Prim& holder(const Prim& prim, std::string_view name) const {
+        if (stage.attribute(prim, name)) return prim;
+        for (const Prim* p = prim.parent; p; p = p->parent) {
+            if (!stage.attribute(*p, name)) continue;
+            const std::string interpolation = stage.interpolation(*p, name);
+            return interpolation.empty() || interpolation == "constant" ? *p : prim;
+        }
+        return prim;
+    }
+    ValuePtr inherited(const Prim& prim, std::string_view name) const { return value(holder(prim, name), name); }
     double number(const Prim& prim, std::string_view name, double fallback) const;
     std::string token(const Prim& prim, std::string_view name) const;
 
     // usd_mesh.cpp
     std::map<std::vector<std::uintptr_t>, int> meshCache;
-    std::map<std::string, int> skinCache;  // skeleton and geomBindTransform -> GltfScene skin
+    std::map<std::string, int> skinCache;  // skeleton node and geomBindTransform -> GltfScene skin
     std::size_t totalVertices = 0, totalCorners = 0;
     std::uint64_t earWork = 0;
     std::vector<MorphUse> morphUses;
@@ -168,7 +185,7 @@ struct Importer {
 
     Result<MaterialRef> material(const std::string& path, bool doubleSided);
     // What a mesh without a material shows: its constant displayColor.
-    int plain_material(const std::array<double, 4>& color, bool doubleSided);
+    int plain_material(const std::array<double, 4>& color, bool doubleSided, bool translucent);
     int add_material(GltfSceneMaterial material);
 
     // usd_anim.cpp

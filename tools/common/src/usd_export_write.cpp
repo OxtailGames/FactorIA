@@ -3,7 +3,9 @@
 #include <cmath>
 #include <format>
 #include <initializer_list>
+#include <set>
 
+#include "fa/core/det_math.h"
 #include "usd_export.h"
 
 namespace fa::usdx {
@@ -304,9 +306,14 @@ struct Writer {
 
         if (m.subsets.size() > 1) {
             line("uniform token subsetFamily:materialBind:familyType = \"partition\"");
+            // Its subsets and blend shapes are all children of the mesh: no two may share a name.
+            std::set<std::string> taken;
+            for (const BlendShape& s : m.shapes) taken.insert(s.name);
             for (std::size_t s = 0; s < m.subsets.size(); ++s) {
                 const Subset& subset = m.subsets[s];
-                open("GeomSubset", "part" + std::to_string(s), {"prepend apiSchemas = [\"MaterialBindingAPI\"]"});
+                std::string part = "part" + std::to_string(s);
+                while (!taken.insert(part).second) part += '_';
+                open("GeomSubset", part, {"prepend apiSchemas = [\"MaterialBindingAPI\"]"});
                 line("uniform token elementType = \"face\"");
                 line("uniform token familyName = \"materialBind\"");
                 array("int[] indices", subset.count,
@@ -376,7 +383,7 @@ struct Writer {
         // USD measures the aperture and the focal length in tenths of a scene unit.
         constexpr float kAperture = 15.2908f;
         const float high = c.orthographic ? c.size * 20.0f : kAperture;
-        const float focal = c.orthographic ? 50.0f : kAperture / (2.0f * std::tan(c.fov * kPi / 360.0f));
+        const float focal = c.orthographic ? 50.0f : kAperture / (2.0f * det::tan(c.fov * kPi / 360.0f));
         line("float2 clippingRange = (" + num(c.nearPlane) + ", " + num(c.farPlane) + ")");
         line("float focalLength = " + num(focal));
         line("float horizontalAperture = " + num(high * c.aspect));

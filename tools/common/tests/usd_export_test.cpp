@@ -3,10 +3,12 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <functional>
 #include <cmath>
 #include <cstring>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "asset_test_helpers.h"
@@ -26,7 +28,7 @@ namespace {
 namespace stdfs = std::filesystem;
 
 // A two-joint triangle that bends a quarter turn and grows a blend shape in one second.
-std::string arm_glb() {
+std::string arm_glb(float end = 1, bool cubic = false) {
     GltfScene s;
     s.nodes.resize(4);
     s.nodes[0].name = "rig";
@@ -93,6 +95,13 @@ std::string arm_glb() {
     grow.times = {0, 1};
     grow.values = {0, 1};
     grow.targetNames = {"bulge"};
+    clip.duration = end;
+    turn.times = grow.times = {0, end};
+    if (cubic) {  // in-tangent, value, out-tangent per key
+        turn.interp = grow.interp = AnimInterp::CubicSpline;
+        turn.values = {0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.70710678f, 0.70710678f, 0, 0, 0, 0};
+        grow.values = {0, 0, 0, 0, 1, 0};
+    }
     clip.channels = {turn, grow};
     s.clips.push_back(clip);
     auto file = write_gltf_scene(s);
@@ -167,7 +176,7 @@ struct ExportProject {
     }
 };
 
-const GltfSceneNode& node(const usd::Built& b, const std::string& name) {
+const GltfSceneNode& node(const usd::Built& b, std::string_view name) {  // by value: GCC 13 -Wdangling-reference
     for (const GltfSceneNode& n : b.scene.nodes)
         if (n.name == name) return n;
     FAIL("no node " << name);
@@ -421,6 +430,70 @@ TEST_CASE("scene.export_usd: it replaces nothing without overwrite, never a file
     r = p.call({{"path", "scenes/bad.scene.json"}, {"out", "exports/a.usda"}});
     REQUIRE_FALSE(r.ok);
     CHECK_FALSE(p.exists("exports/a.usda"));
+}
+
+TEST_CASE("scene.export_usd: a light's colour comes back to the colour the scene had") {
+    ExportProject p;
+    p.ok({{"path", "scenes/show.scene.json"}, {"out", "exports/show.usda"}});
+    CommandResult r = p.engine->commands().call("assets.import",
+                                                {{"source", p.file("exports/show.usda").string()}, {"license", "CC0"}});
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    const Json prefab = Json::parse(read_all(p.file("assets/models/show.prefab.json")));
+    Json color;
+    std::function<void(const Json&)> find = [&](const Json& entity) {
+        if (entity.contains("components") && entity["components"].contains("Light"))
+            color = entity["components"]["Light"]["color"];
+        if (entity.contains("children"))
+            for (const Json& child : entity["children"]) find(child);
+    };
+    find(prefab.at("entity"));
+    REQUIRE(color.is_array());
+    CHECK(color[0].get<float>() == doctest::Approx(1.0f));
+    CHECK(color[1].get<float>() == doctest::Approx(0.5f).epsilon(1e-3));
+    CHECK(color[2].get<float>() == doctest::Approx(0.0f));
+}
+
+TEST_CASE("scene.export_usd: a clip whose times are too large to sample one by one still ends") {
+    ExportProject p;
+    write_all(p.file("assets/models/arm.glb"), arm_glb(1e20f, true));
+    const Json r = p.ok({{"path", "scenes/show.scene.json"}, {"out", "exports/far.usda"}});
+    CHECK(r["skeletons"] == 1);
+}
+
+TEST_CASE("scene.export_usd: light settings that USD does not hold are named") {
+    ExportProject p;
+    write_all(p.file("scenes/lit.scene.json"), R"({"format":"factoria.scene/1","entities":[
+        {"id":"l","components":{"Light":{"type":"point","range":25,"castShadows":true,"volumetric":1}}},
+        {"id":"d","components":{"Light":{"type":"directional"}}}]})");
+    const Json r = p.ok({{"path", "scenes/lit.scene.json"}, {"out", "exports/lit.usda"}});
+    for (const char* field : {"Light.range", "Light.castShadows", "Light.volumetric"}) {
+        CAPTURE(field);
+        CHECK(mentions(r["notExpressed"], field));
+    }
+    CHECK_FALSE(mentions(r["notExpressed"], "Light.shadowBias"));
+}
+
+TEST_CASE("scene.export_usd: a face set never takes the name of a blend shape") {
+    usdx::Document doc;
+    doc.root = "Scene";
+    usdx::Mesh mesh;
+    mesh.geometry.positions = {0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0};
+    mesh.geometry.indices = {0, 1, 2, 2, 1, 3};
+    mesh.subsets = {{0, 1, -1}, {1, 1, -1}};
+    usdx::BlendShape shape;
+    shape.name = "part0";
+    shape.positions.assign(12, 0.0f);
+    mesh.shapes = {shape};
+    doc.meshes.push_back(mesh);
+    usdx::Prim prim;
+    prim.kind = usdx::PrimKind::Mesh;
+    prim.name = "Body";
+    prim.index = 0;
+    doc.prims.push_back(prim);
+    const std::string text = usdx::write_usda(doc, "textures");
+    CHECK(text.find("def GeomSubset \"part0_\"") != std::string::npos);
+    CHECK(text.find("def GeomSubset \"part1\"") != std::string::npos);
+    CHECK(text.find("def BlendShape \"part0\"") != std::string::npos);
 }
 
 TEST_CASE("scene.export_usd: names that USD cannot say are made valid and unique") {

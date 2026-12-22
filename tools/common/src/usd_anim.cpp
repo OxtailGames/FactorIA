@@ -12,6 +12,7 @@ namespace {
 
 // Whole time codes are keyed too (angles interpolate differently from rotations), up to this many per prim.
 constexpr double kMaxBakedFrames = 20000;
+constexpr double kMaxTimeCode = 1e12;  // whole time codes are only counted out this far from 0
 
 std::vector<DMat> matrices(const ValuePtr& v, std::size_t count) {
     std::vector<DMat> out;
@@ -51,7 +52,10 @@ struct XformClip {
 }  // namespace
 
 Result<Skeleton*> Importer::skeleton(const std::string& path, int parent, const Context& context) {
-    if (const auto it = skeletons.find(path); it != skeletons.end()) {
+    // A skeleton inside a prototype is a new one in every copy of it.
+    const bool copied = context.copy != 0 && path_within(path, context.prototype);
+    const std::string key = copied ? path + '#' + std::to_string(context.copy) : path;
+    if (const auto it = skeletons.find(key); it != skeletons.end()) {
         if (it->second.animation.empty()) it->second.animation = context.animation;
         return &it->second;
     }
@@ -88,6 +92,14 @@ Result<Skeleton*> Importer::skeleton(const std::string& path, int parent, const 
         place(out.scene.nodes[std::size_t(*node)], world, path);
         s.node = *node;
     }
+    // Joint names are copied into every skeleton made from them.
+    std::size_t bytes = 0;
+    for (const std::string& joint : joints->texts) {
+        if (joint.size() > kMaxPathBytes)
+            return error(path, std::format("a joint name is longer than {} bytes.", kMaxPathBytes));
+        bytes += joint.size() + sizeof(std::string);
+    }
+    if (auto r = budget.take(bytes * 2, path); !r.ok()) return r.error();
     s.joints = joints->texts;
 
     std::map<std::string_view, std::size_t> index;
@@ -140,7 +152,7 @@ Result<Skeleton*> Importer::skeleton(const std::string& path, int parent, const 
         if (const auto targets = stage.targets(*at, "skel:animationSource"); !targets.empty())
             s.animation = targets.front();
     if (s.animation.empty()) s.animation = context.animation;
-    return &skeletons.emplace(path, std::move(s)).first->second;
+    return &skeletons.emplace(key, std::move(s)).first->second;
 }
 
 Result<void> Importer::build_clip() {
@@ -165,9 +177,10 @@ Result<void> Importer::build_clip() {
                 add_times(stage.attribute(*prim, op), c.times);
             }
         if (!c.times.empty()) {
+            // Counted with an integer: near 2^53 `t + 1` is `t` again, and a loop over doubles would never end.
             const double first = std::ceil(*c.times.begin()), last = std::floor(*c.times.rbegin());
-            if (last - first <= kMaxBakedFrames)
-                for (double t = first; t <= last; t += 1.0) c.times.insert(t);
+            if (std::fabs(first) <= kMaxTimeCode && std::fabs(last) <= kMaxTimeCode && last - first <= kMaxBakedFrames)
+                for (int i = 0, n = int(last - first); i <= n; ++i) c.times.insert(first + double(i));
             xforms.push_back(std::move(c));
         }
     }

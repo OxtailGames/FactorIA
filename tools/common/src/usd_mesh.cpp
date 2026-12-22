@@ -46,11 +46,12 @@ struct Sizes {
 Primvar read_primvar(Importer& im, const Prim& prim, const std::string& name, int width, const char* fallback,
                      const Sizes& sizes) {
     Primvar out;
-    const ValuePtr values = im.value(prim, name);
+    const Prim& from = im.holder(prim, name);
+    const ValuePtr values = im.value(from, name);
     if (!values || values->kind != Value::Kind::Number || values->numbers.empty()) return out;
     out.width = width;
-    out.indices = im.value(prim, name + ":indices");
-    std::string interp = im.stage.interpolation(prim, name);
+    out.indices = im.value(from, name + ":indices");
+    std::string interp = im.stage.interpolation(from, name);
     if (interp.empty()) interp = fallback;
     out.interp = interp == "uniform"                         ? Interp::Uniform
                  : interp == "vertex" || interp == "varying" ? Interp::Vertex
@@ -79,7 +80,7 @@ Primvar read_primvar(Importer& im, const Prim& prim, const std::string& name, in
 
 // The primvar of texture coordinates: the one the material reads, else the usual names, else the first of the type.
 std::string uv_name(Importer& im, const Prim& prim, const std::string& wanted) {
-    auto holds = [&](const std::string& name) { return im.value(prim, name) != nullptr; };
+    auto holds = [&](const std::string& name) { return im.inherited(prim, name) != nullptr; };
     if (!wanted.empty()) {
         if (holds("primvars:" + wanted)) return "primvars:" + wanted;
         im.warn(
@@ -146,13 +147,13 @@ void triangulate(Importer& im, const std::vector<D3>& p, const D3& normal, std::
 }
 
 struct Corner {
-    std::uint32_t point, normal, uv, color, map;
+    std::uint32_t point, normal, uv, color, alpha, map;
     bool operator==(const Corner&) const = default;
 };
 struct CornerHash {
     std::size_t operator()(const Corner& c) const {
         std::uint64_t h = 1469598103934665603ULL;
-        for (const std::uint32_t v : {c.point, c.normal, c.uv, c.color, c.map}) h = (h ^ v) * 1099511628211ULL;
+        for (const std::uint32_t v : {c.point, c.normal, c.uv, c.color, c.alpha, c.map}) h = (h ^ v) * 1099511628211ULL;
         return std::size_t(h);
     }
 };
@@ -245,8 +246,13 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
         subsetFaces.push_back(faces);
     }
 
-    // What the faces without a material show: the constant displayColor, or white under the vertex colors.
+    // What the faces without a material show: the constant displayColor and displayOpacity, or white under the vertex
+    // colors, which carry what varies.
     const bool varyingColor = colors && colors.interp != Interp::Constant;
+    const bool varyingOpacity = opacity && opacity.interp != Interp::Constant;
+    bool translucent = false;  // some vertex lets light through
+    if (varyingOpacity)
+        for (const double v : opacity.values->numbers) translucent = translucent || v < 1.0;
     std::array<double, 4> flat{1, 1, 1, 1};
     if (colors && !varyingColor)
         for (int c = 0; c < 3; ++c) flat[std::size_t(c)] = colors.number(colors.at(0, 0, 0), c);
@@ -261,10 +267,12 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
         }
         if (slots[s].material.index < 0) {
             plain[s] = true;
-            if (colors || opacity || doubleSided) slots[s].material.index = plain_material(flat, doubleSided);
+            if (colors || opacity || doubleSided)
+                slots[s].material.index = plain_material(flat, doubleSided, translucent);
         }
     }
-    const bool vertexColors = varyingColor && std::find(plain.begin(), plain.end(), true) != plain.end();
+    const bool vertexColors =
+        (varyingColor || varyingOpacity) && std::find(plain.begin(), plain.end(), true) != plain.end();
 
     std::string wanted;
     for (const Slot& slot : slots)
@@ -280,7 +288,7 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
     if (!uvAttribute.empty()) uvs = read_primvar(*this, prim, uvAttribute, 2, "constant", sizes);
 
     const bool skinned =
-        options.skins && !job.context.skeleton.empty() && value(prim, "primvars:skel:jointIndices") != nullptr;
+        options.skins && !job.context.skeleton.empty() && inherited(prim, "primvars:skel:jointIndices") != nullptr;
     const ValuePtr shapeNames = value(prim, "skel:blendShapes");
     const bool shaped = options.blendShapes && shapeNames && !shapeNames->texts.empty();
 
@@ -292,7 +300,16 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
             key.push_back(reinterpret_cast<std::uintptr_t>(v.get()));
         key.push_back(std::uintptr_t(leftHanded) | std::uintptr_t(subdivision) << 1 | std::uintptr_t(doubleSided) << 2 |
                       std::uintptr_t(normals.interp) << 3 | std::uintptr_t(uvs.interp) << 5);
-        for (const Slot& slot : slots) key.push_back(std::uintptr_t(slot.material.index + 1));
+        for (const Slot& slot : slots) {
+            key.push_back(std::uintptr_t(slot.material.index + 1));
+            // The material's move of the texture coordinates is baked into the mesh.
+            const UvMap& uv = slot.material.uv;
+            for (const double v : {uv.a, uv.b, uv.c, uv.d, uv.tx, uv.ty}) {
+                const std::uint64_t bits = std::bit_cast<std::uint64_t>(v);
+                key.push_back(std::uintptr_t(bits & 0xFFFFFFFFu));
+                key.push_back(std::uintptr_t(bits >> 32));
+            }
+        }
         for (const ValuePtr& v : subsetFaces) key.push_back(reinterpret_cast<std::uintptr_t>(v.get()));
         if (const auto it = meshCache.find(key); it != meshCache.end()) {
             out.scene.nodes[std::size_t(job.node)].mesh = it->second;
@@ -359,10 +376,13 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
             for (const std::uint32_t local : triangles) {
                 const std::size_t c = start[f] + local;
                 const std::size_t p = std::size_t(indices->numbers[c]);
-                Corner corner{std::uint32_t(p), 0, 0, 0, map};
+                Corner corner{std::uint32_t(p), 0, 0, 0, 0, map};
                 corner.normal = normals ? normals.at(p, f, c) : std::uint32_t(subdivision ? p : f);
                 if (uvs) corner.uv = uvs.at(p, f, c);
-                if (vertexColors && plain[s]) corner.color = colors.at(p, f, c) + 1;
+                if (vertexColors && plain[s]) {
+                    if (varyingColor) corner.color = colors.at(p, f, c) + 1;
+                    if (varyingOpacity) corner.alpha = opacity.at(p, f, c) + 1;
+                }
                 const auto [it, added] = vertices.try_emplace(corner, std::uint32_t(pointOf.size()));
                 mesh.data.indices.push_back(it->second);
                 if (!added) continue;
@@ -382,7 +402,8 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
                 if (vertexColors) {
                     for (int k = 0; k < 3; ++k)
                         mesh.data.colors.push_back(corner.color ? float(colors.number(corner.color - 1, k)) : 1.0f);
-                    mesh.data.colors.push_back(1.0f);
+                    const double alpha = corner.alpha ? opacity.number(corner.alpha - 1, 0) : 1.0;
+                    mesh.data.colors.push_back(std::isfinite(alpha) ? float(std::clamp(alpha, 0.0, 1.0)) : 1.0f);
                 }
             }
         }
@@ -417,6 +438,8 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
             if (!shape.ok()) return shape.error();
             const ValuePtr offsets = *shape ? value(**shape, "offsets") : nullptr;
             const std::string& name = shapeNames->texts[i];
+            if (name.size() > kMaxNameBytes)
+                return error(prim.path, std::format("a blend shape name is longer than {} bytes.", kMaxNameBytes));
             if (!offsets || name.empty() || !names.insert(name).second) {
                 warn(std::format("{}: the blend shape '{}' is missing, unnamed, repeated or has no offsets.", prim.path,
                                  name));
@@ -444,6 +467,7 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
             }
             const bool turns = normalOffsets && normalOffsets->numbers.size() >= count * 3;
             if (auto r = budget.take(pointOf.size() * sizeof(float) * (turns ? 6 : 3), targets[i]); !r.ok()) return r;
+            if (auto r = budget.take(name.size() * 2 + sizeof(MeshMorphTarget), targets[i]); !r.ok()) return r;
             MeshMorphTarget target;
             target.name = name;
             target.positions.assign(pointOf.size() * 3, 0.0f);
@@ -468,21 +492,27 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
         auto found = skeleton(job.context.skeleton, -1, job.context);
         if (!found.ok()) return found.error();
         Skeleton* sk = *found;
-        const ValuePtr joints = value(prim, "primvars:skel:jointIndices"),
-                       weights = value(prim, "primvars:skel:jointWeights");
-        const std::size_t size = std::size_t(std::max(1, stage.element_size(prim, "primvars:skel:jointIndices")));
-        const bool rigid = stage.interpolation(prim, "primvars:skel:jointIndices") == "constant";
+        const Prim& from = holder(prim, "primvars:skel:jointIndices");
+        const ValuePtr joints = value(from, "primvars:skel:jointIndices"),
+                       weights = inherited(prim, "primvars:skel:jointWeights");
+        const std::size_t size = std::size_t(std::max(1, stage.element_size(from, "primvars:skel:jointIndices")));
+        const std::string interpolation = stage.interpolation(from, "primvars:skel:jointIndices");
+        const bool rigid = interpolation == "constant" || (&from != &prim && interpolation.empty());
+        if (job.context.copy && !path_within(job.context.skeleton, job.context.prototype))
+            warn(std::format("{}: its skeleton <{}> is outside the prototype that is copied, so every copy is skinned "
+                             "where that one skeleton stands.",
+                             prim.path, job.context.skeleton));
         const std::size_t needed = size * (rigid ? 1 : sizes.points);
         if (!sk) {
             warn(std::format("{}: its skeleton <{}> is not there: the mesh is not skinned.", prim.path,
                              job.context.skeleton));
-        } else if (!weights || joints->numbers.size() < needed || weights->numbers.size() < needed) {
+        } else if (!joints || !weights || joints->numbers.size() < needed || weights->numbers.size() < needed) {
             warn(std::format("{}: jointIndices and jointWeights do not have {} values each: the mesh is not skinned.",
                              prim.path, needed));
         } else {
             // A mesh may number the joints in an order of its own.
             std::vector<std::uint32_t> order;
-            if (const ValuePtr own = value(prim, "skel:joints"); own && !own->texts.empty()) {
+            if (const ValuePtr own = inherited(prim, "skel:joints"); own && !own->texts.empty()) {
                 std::map<std::string_view, std::uint32_t> at;
                 for (std::size_t j = 0; j < sk->joints.size(); ++j) at.emplace(sk->joints[j], std::uint32_t(j));
                 for (const std::string& joint : own->texts) {
@@ -518,8 +548,8 @@ Result<void> Importer::build_mesh(const MeshJob& job) {
                     mesh.weights.push_back(float(held[k].first));
                 }
             }
-            const ValuePtr bind = value(prim, "primvars:skel:geomBindTransform");
-            std::string signature = job.context.skeleton;
+            const ValuePtr bind = inherited(prim, "primvars:skel:geomBindTransform");
+            std::string signature = std::to_string(sk->node);
             DMat geomBind;
             if (bind && bind->numbers.size() >= 16)
                 for (std::size_t i = 0; i < 16; ++i) geomBind.m[i] = bind->numbers[i];
