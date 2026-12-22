@@ -860,6 +860,8 @@ public:
     // not loaded yet; {} before init().
     Json material_cost(const MeshRenderer& mr);
     std::uint64_t texture_bytes() const;  // GPU memory of the loaded textures (and the CPU copies kept for decals)
+    // The textures made from the images inside the loaded models (a .glb with embedded pictures); each is freed with its model.
+    std::size_t embedded_texture_count() const;
     // What the Terrain textures cost the GPU work since the renderer started (a test looks at them; not a stat of the picture): the height
     // textures sent whole, the rectangles of them a sculpt re-sent, the layer and control arrays built, the sub-rectangles of the splat maps
     // a repaint re-sent (`splatRects`) and the layer decoding jobs started (`layerLoads`).

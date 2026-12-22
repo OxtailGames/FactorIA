@@ -201,3 +201,23 @@ start on the old files is refused with a message. One already in progress is pai
 **Undo.** A stroke, a stamp, a fill and every change to the layers are one step of the editor's Undo each, which puts back every file the command wrote. When a
 painted layer, an image document or the model was changed since by something else, the step is refused and nothing is written; a baked file (`.glb`, a flattened
 `.png`) that changed since is baked again. The steps keep the file contents in memory, up to 256 MiB: past that the oldest are forgotten.
+
+### Painting in the scene
+
+**View > Model paint** (a tab next to Inspector) paints the selected entity's model in the viewport, among the lights and neighbours of the scene. The entity needs a
+`MeshRenderer` whose `.glb` was baked from a model document (`model.create`, then `model.bake`); for anything else the window says what to do. The brush, channels,
+layers, stencil, symmetry and **Replace foreign file** are those of the Model panel's **Paint**, with the same settings, the same `model.paint.stroke` and the same
+Undo steps. There is one brush: opening the window turns **Paint** off in the Model panel, and turning it on there closes the window.
+
+- **The mouse.** A left drag on the model paints; Alt+click, the pickers, **Place** and Escape work as in the Model panel, and the other buttons and the wheel move
+  the view as usual. A click on another entity selects that one.
+- **What hides the brush.** Another mesh or a `Terrain3D` in front of the model: the window says which one, and nothing is painted through it. Sprites, particles,
+  voxels and UI are not considered. A drag that passes behind something goes straight on from the last point to the next.
+- **Scale.** The radius is in metres of the model, not of the world: on a scaled entity (or under a scaled parent) the brush covers as much more or less, and on an
+  uneven scale the ring is stretched with the model. A mirrored entity (a negative scale) is drawn showing the inside of its one-sided surfaces, and the brush paints
+  what is shown. A scale of zero has nothing to paint.
+- **What is shown.** `MeshRenderer.texture` and `material` draw instead of the model's textures, and `color` and `tint` multiply them: the window warns. An animated
+  model is painted at its rest pose. The layers of every entity that shows the same `.glb` change together.
+- **Play.** The brush is off while the game runs; a stroke already let go is written after **Stop**.
+
+While the button is down the model shows no paint yet in the viewport, only the brush; letting go writes the stroke and the renderer reads the `.glb` again.

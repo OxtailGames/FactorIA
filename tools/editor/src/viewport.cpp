@@ -402,6 +402,11 @@ void Editor::draw_viewport() {
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = terrain_tool_frame(*r, imgMin, sz, hovered);
+        } else if (scene_paint_active()) {  // the model brush takes the clicks on its model
+            gizmo_end_drag(false);
+            gizmoShapes_.clear();
+            gizmoHover_ = {};
+            onHandle = scene_paint_frame(*r, imgMin, sz, hovered);
         } else if (foliage_tool_active()) {  // and the foliage brush: the click paints instances
             gizmo_end_drag(false);
             gizmoShapes_.clear();
@@ -429,7 +434,7 @@ void Editor::draw_viewport() {
             if (!hit.is_null()) {
                 click_in_space(selection_, w.id_of(hit), mods);
             } else if (terrain_tool_active() || foliage_tool_active() || tilemap_tool_active() ||
-                       worldmap_tool_active()) {
+                       worldmap_tool_active() || scene_paint_active()) {
                 // A press that misses the terrain (the sky, off the edge) and every other entity keeps the terrain selected and its
                 // tool on: the empty-space click would clear the selection, and the tool with it.
             } else {
@@ -455,7 +460,7 @@ void Editor::draw_viewport() {
         }
         if (hovered && gizmoHover_)
             ImGui::SetItemTooltip("Drag to %s (hold Ctrl to snap, Esc cancels)", gizmo_mode_name(gizmoMode_));
-        else if (hovered && !marquee_.active)
+        else if (hovered && !marquee_.active && !(onHandle && scene_paint_active()))  // (never over the brush)
             ImGui::SetItemTooltip(
                 "Click: select (point at something for the AI)\nCtrl+click: add or remove one, Shift+click: "
                 "add one\nDrag on empty space: select what the rectangle covers\nQ / W / E / R: select "
@@ -657,6 +662,7 @@ void Editor::draw_viewport() {
     }
     bone_tools_draw(dl, *r, imgMin, sz);
     terrain_tool_draw(dl, *r, imgMin, sz);
+    scene_paint_draw(dl, *r, imgMin, sz);
     worldmap_tool_draw(dl, *r, imgMin, sz);
     foliage_tool_draw(dl, *r, imgMin, sz);
     voxel_tool_draw(dl, *r, imgMin, sz);

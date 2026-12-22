@@ -300,6 +300,11 @@ public:
     // State
     bool paused() const;
     void set_paused(bool paused);
+    // Reads again project files that a tool has just written (project-relative paths) without waiting for the hot reload
+    // poll, and also when two writes fell in one step of the file system's clock (the poll compares file times): pictures,
+    // models and materials of the renderer, and the CPU mesh surfaces of .glb/.gltf files. For editor tools; a running
+    // game is not told anything else.
+    void reload_assets(const std::vector<std::string>& paths);
     std::uint64_t frame_index() const;
     std::uint64_t fixed_step_index() const;  // fixed simulation steps run so far (frame(dt) runs 0..5 of them)
     bool quit_requested() const;

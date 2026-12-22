@@ -702,6 +702,7 @@ bool Editor::boot(const std::string& dirIn) {
         modeler_.compareButtonsFor.clear();
         modeler_.paint.reset();  // (the paint tool's worker is joined here)
         modeler_.painting = false;
+        scenePaint_ = ScenePaintUi{};
         modeler_.model.reset();    // (its evaluation worker is joined here)
         graph_release_textures();  // the Graph panel: its picture belongs to this context
         graph_ = GraphUi{};        // (its preview waits at most two seconds for a compile in flight)
@@ -2354,7 +2355,8 @@ std::uint64_t Editor::panels_mask() const {
         showVector_,      showSound_,     showMusic_,         showModeler_,      showParticle_,    showLevelGen_,
         showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,     showTerrainTool_, showCells_,
         showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showTilemapTool_, showDialogue_,
-        showTable_,       showDressup_,   showSplineTool_,    showWorldMap_,     showVoxel_,       showLevel_};
+        showTable_,       showDressup_,   showSplineTool_,    showWorldMap_,     showVoxel_,       showLevel_,
+        showScenePaint_};
     std::uint64_t mask = 0;
     for (std::size_t i = 0; i < std::size(flags); ++i)
         if (flags[i]) mask |= std::uint64_t(1) << i;
@@ -2368,7 +2370,8 @@ void Editor::set_panels_mask(std::uint64_t mask) {
         &showVector_,      &showSound_,     &showMusic_,         &showModeler_,      &showParticle_,    &showLevelGen_,
         &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
         &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showTilemapTool_, &showDialogue_,
-        &showTable_,       &showDressup_,   &showSplineTool_,    &showWorldMap_,     &showVoxel_,       &showLevel_};
+        &showTable_,       &showDressup_,   &showSplineTool_,    &showWorldMap_,     &showVoxel_,       &showLevel_,
+        &showScenePaint_};
     for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = ((mask >> i) & 1) != 0;
 }
 
@@ -2592,7 +2595,9 @@ void Editor::build_ui() {
             draw_music_panel();
         else if (music_.preview && music_.preview->playing())
             music_.preview->stop();
+        scene_paint_tick();  // (before the Model panel: it says who has the brush)
         if (showModeler_) draw_modeler_panel();
+        if (showScenePaint_) draw_scene_paint_panel();
         if (showModelCompare_) draw_model_compare_panel();
         if (showBoneTools_)
             draw_bone_tools_panel();

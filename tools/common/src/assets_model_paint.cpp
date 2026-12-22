@@ -9,12 +9,16 @@
 #include <format>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 
 #include "assets_internal.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/strings.h"
+#include "fa/scene/mesh_store.h"
+#include "fa/scene/model_doc.h"
+#include "fa/scene/model_game_ready.h"
 #include "fa/scene/model_select.h"
 #include "fa/scene/model_texture.h"
 #include "fa/tooling/image_doc.h"
@@ -763,6 +767,66 @@ Json with_journal(const std::string& projectDir, const Model& m, F&& change) {
 // ---- model.paint.stroke, and fill ----------------------------------------------------------------------------------------
 
 // Puts `paint` on a layer: over the texels of a stroke, or of a fill when `stroke` is null.
+// Whether two evaluations give the same canvas: everything PaintCanvas::prepare reads.
+bool same_geometry(const MeshData& a, const MeshData& b) {
+    if (a.positions != b.positions || a.normals != b.normals || a.uvs != b.uvs || a.indices != b.indices ||
+        a.submeshes.size() != b.submeshes.size())
+        return false;
+    for (std::size_t i = 0; i < a.submeshes.size(); ++i) {
+        const MeshSubmesh &l = a.submeshes[i], &r = b.submeshes[i];
+        if (l.start != r.start || l.count != r.count || l.part != r.part || l.material.name != r.material.name)
+            return false;
+    }
+    return true;
+}
+
+// The canvas an open brush session holds, for the command that writes the stroke it previewed: preparing it again took as
+// long again. Weak: nothing is kept in memory once no brush is open.
+struct HeldCanvas {
+    std::mutex mutex;  // a session is opened on a worker thread
+    std::weak_ptr<const MeshData> mesh;
+    std::weak_ptr<const PaintCanvas> canvas;
+    int size = 0, bleed = 0;
+    std::uint64_t reused = 0;
+};
+
+HeldCanvas& held_canvas() {
+    static HeldCanvas held;
+    return held;
+}
+
+void hold_canvas(const std::shared_ptr<const MeshData>& mesh, const std::shared_ptr<const PaintCanvas>& canvas,
+                 int size, int bleed) {
+    HeldCanvas& held = held_canvas();
+    const std::scoped_lock lock(held.mutex);
+    held.mesh = mesh;
+    held.canvas = canvas;
+    held.size = size;
+    held.bleed = bleed;
+}
+
+// The held canvas when it is the one `mesh` would give at this size, else a new one.
+Result<std::shared_ptr<const PaintCanvas>> canvas_for(const MeshData& mesh, int size, int bleed) {
+    HeldCanvas& held = held_canvas();
+    std::shared_ptr<const MeshData> other;
+    std::shared_ptr<const PaintCanvas> canvas;
+    {
+        const std::scoped_lock lock(held.mutex);
+        if (held.size == size && held.bleed == bleed) {
+            other = held.mesh.lock();
+            canvas = held.canvas.lock();
+        }
+    }
+    if (other && canvas && same_geometry(*other, mesh)) {
+        const std::scoped_lock lock(held.mutex);
+        ++held.reused;
+        return canvas;
+    }
+    auto made = PaintCanvas::prepare(mesh, size, bleed);
+    if (!made.ok()) return made.error();
+    return std::shared_ptr<const PaintCanvas>(std::make_shared<const PaintCanvas>(std::move(*made)));
+}
+
 Json paint_model(const std::string& projectDir, Model& m, const std::string& layer, const Paint& paint,
                  const PaintStroke* stroke, const PaintMask& mask, bool overwrite) {
     std::optional<ModelBuild> build;
@@ -777,9 +841,9 @@ Json paint_model(const std::string& projectDir, Model& m, const std::string& lay
     {
         int bleed = 0;
         model_texture_detail::atlas_size(m.doc, *build, size, bleed);
-        auto canvas = PaintCanvas::prepare(build->data, size, bleed);
+        auto canvas = canvas_for(build->data, size, bleed);
         if (!canvas.ok()) fail("failed", m.rel + ": " + canvas.error().message, canvas.error().hint);
-        auto covered = stroke ? canvas->stroke(*stroke) : canvas->fill(mask);
+        auto covered = stroke ? (*canvas)->stroke(*stroke) : (*canvas)->fill(mask);
         if (!covered.ok()) fail("invalid_argument", covered.error().message, covered.error().hint);
         coverage = std::move(*covered);
     }
@@ -1238,17 +1302,6 @@ namespace {
 // the pictures of one channel that a session holds
 constexpr std::uint64_t kSessionPictureBytes = std::uint64_t(768) << 20;
 
-bool same_geometry(const MeshData& a, const MeshData& b) {
-    if (a.positions != b.positions || a.normals != b.normals || a.uvs != b.uvs || a.indices != b.indices ||
-        a.submeshes.size() != b.submeshes.size())
-        return false;
-    for (std::size_t i = 0; i < a.submeshes.size(); ++i) {
-        const MeshSubmesh &l = a.submeshes[i], &r = b.submeshes[i];
-        if (l.start != r.start || l.count != r.count || l.part != r.part) return false;
-    }
-    return true;
-}
-
 // The rectangle `r` of a picture that holds it.
 Image cut(const Image& from, const PaintRect& r) {
     Image out;
@@ -1289,6 +1342,7 @@ struct ModelPaintSession::Data {
     bool textured = false;
     std::shared_ptr<const MeshData> mesh;
     std::shared_ptr<const PaintCanvas> canvas;
+    Vec3 offset{};
     std::vector<PaintSessionLayer> layers;
     ImageDocument doc;   // of the channel, with the texture's layers
     bool byRect = true;  // every layer of `doc` can be composed a rectangle at a time
@@ -1318,6 +1372,50 @@ ModelPaintSession::~ModelPaintSession() = default;
 const std::string& ModelPaintSession::path() const { return d_->rel; }
 PaintChannel ModelPaintSession::channel() const { return d_->channel; }
 int ModelPaintSession::size() const { return d_->size; }
+Vec3 ModelPaintSession::origin_offset() const { return d_->offset; }
+
+std::uint64_t paint_canvases_reused() {
+    assets_detail::HeldCanvas& held = assets_detail::held_canvas();
+    const std::scoped_lock lock(held.mutex);
+    return held.reused;
+}
+
+Result<std::string> paint_model_of_mesh(const std::string& projectDir, const std::string& mesh) {
+    const char* how =
+        "Paint a model: model.create (or model.import_clean {\"source\": \"file.glb\"} for a model made elsewhere), "
+        "model.bake, then set MeshRenderer.mesh to the .glb it writes.";
+    if (mesh.empty()) return Error{"The MeshRenderer has no mesh.", how};
+    if (MeshStore::is_id(mesh))
+        return Error{"'" + mesh + "' is a mesh made at run time: there is no model document to paint.", how};
+    const std::string lower = to_lower(mesh);
+    if (!lower.ends_with(".glb") && !lower.ends_with(".gltf"))
+        return Error{"'" + mesh + "' is a built-in shape: there is no model document to paint.", how};
+    try {
+        ProjectRootGuard root(projectDir);
+        const Json recipe = assets_detail::recipe_of(assets::entry(mesh));
+        const Json* path = recipe.is_object() && recipe["command"] == "model.bake" && recipe["args"].contains("path")
+                               ? &recipe["args"]["path"]
+                               : nullptr;
+        if (!path || !path->is_string())
+            return Error{"'" + mesh + "' was not baked from a model document (assets.json has no model.bake recipe).",
+                         how};
+        const std::string rel = path->get<std::string>();
+        const auto text = assets_detail::bytes_of(projectDir, rel);
+        if (!text)
+            return Error{"'" + mesh + "' was baked from '" + rel + "', which does not exist any more.",
+                         "Restore the document, or set MeshRenderer.mesh to the .glb of another one."};
+        const auto json = parse_json(*text, rel);
+        if (!json.ok()) return json.error();
+        const auto doc = parse_model_doc(*json, rel);
+        if (!doc.ok()) return doc.error();
+        if (const std::string output = model_document_output(*doc, rel); to_lower(output) != lower)
+            return Error{"'" + rel + "' now bakes to '" + output + "', not to '" + mesh + "'.",
+                         "Set MeshRenderer.mesh to '" + output + "' (model.bake writes it)."};
+        return rel;
+    } catch (const CommandError& e) {
+        return Error{e.what(), e.hint};
+    }
+}
 bool ModelPaintSession::textured() const { return d_->textured; }
 const MeshData& ModelPaintSession::mesh() const { return *d_->mesh; }
 const PaintCanvas& ModelPaintSession::canvas() const { return *d_->canvas; }
@@ -1341,6 +1439,10 @@ ModelPaintSession::open(const std::string& projectDir, const std::string& rel, P
         auto built = model_eval_cache::evaluate(projectDir, m.rel, m.json, m.knobs, m.doc);
         if (!built.ok()) return Error{m.rel + ": " + built.error().message, built.error().hint};
         model_texture_detail::atlas_size(m.doc, *built, d->size, d->bleed);
+        if (!m.doc.gameReady.is_null()) {  // the bake moves the mesh: where the .glb has a point of this one
+            if (const auto ready = parse_game_ready(m.doc.gameReady, "/gameReady"); ready.ok())
+                d->offset = model_origin_offset(built->data, ready->origin);
+        }
         if (previous && previous->d_->size == d->size && previous->d_->bleed == d->bleed &&
             same_geometry(*previous->d_->mesh, built->data)) {
             d->mesh = previous->d_->mesh;
@@ -1351,6 +1453,7 @@ ModelPaintSession::open(const std::string& projectDir, const std::string& rel, P
             d->canvas = std::make_shared<const PaintCanvas>(std::move(*canvas));
             d->mesh = std::make_shared<const MeshData>(std::move(built->data));
         }
+        assets_detail::hold_canvas(d->mesh, d->canvas, d->size, d->bleed);
 
         const auto base = read_json(projectDir, m.texDoc);
         d->textured = base.has_value();

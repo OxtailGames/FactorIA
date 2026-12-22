@@ -174,17 +174,25 @@ Result<std::shared_ptr<const MeshSurface>> load_gltf_surface(const std::string& 
     return std::shared_ptr<const MeshSurface>(std::move(s));
 }
 
+// The limits a model was read under are kept with it: under other limits the entry is not served (the model is read again, and is refused
+// when it is over the new ones). A primitive does not depend on them.
+struct CachedSurface {
+    std::shared_ptr<const MeshSurface> surface;
+    ImportLimits limits;
+    bool primitive = false;
+};
+
+std::map<std::string, CachedSurface>& surface_cache() {
+    static std::map<std::string, CachedSurface> cache;
+    return cache;
+}
+
 }  // namespace
 
+void forget_mesh_surface(const std::string& mesh) { surface_cache().erase(mesh_key(mesh)); }
+
 Result<std::shared_ptr<const MeshSurface>> load_mesh_surface(const std::string& mesh, const ImportLimits& limits) {
-    // The limits a model was read under are kept with it: under other limits the entry is not served (the model is read again, and is refused
-    // when it is over the new ones). A primitive does not depend on them.
-    struct Entry {
-        std::shared_ptr<const MeshSurface> surface;
-        ImportLimits limits;
-        bool primitive = false;
-    };
-    static std::map<std::string, Entry> cache;
+    std::map<std::string, CachedSurface>& cache = surface_cache();
     if (mesh.empty())
         return make_error("a MeshRenderer has no `mesh`",
                           "Set MeshRenderer.mesh to a primitive name (cube, sphere, plane, cylinder, "
@@ -213,7 +221,7 @@ Result<std::shared_ptr<const MeshSurface>> load_mesh_surface(const std::string& 
         }
         out = load_gltf_surface(mesh, limits);
     }
-    if (out) cache[key] = Entry{out.value(), limits, primitive};
+    if (out) cache[key] = CachedSurface{out.value(), limits, primitive};
     return out;
 }
 

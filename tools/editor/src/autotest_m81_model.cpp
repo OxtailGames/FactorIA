@@ -697,6 +697,142 @@ void Editor::at_section_M6(AtScript& at) {
         modeler_.figure = pt->figure;
     });
 
+    // ---- paint in the scene viewport (View > Model paint; docs/editor/EDITOR_MODELING.md, "Painting in the scene"): the same
+    // brush on the selected entity, whose transform and neighbours it respects
+    struct ScenePaint {
+        std::string scene, before;
+        std::size_t undo = 0;
+    };
+    auto sp = std::make_shared<ScenePaint>();
+    auto on_screen = [this](Vec3 world) {
+        Renderer* r = engine_->renderer();
+        const Vec2 d = r->world_to_screen(world);
+        return Vec2{vpImageMin_.x + d.x / float(r->target_width()) * vpImageSize_.x,
+                    vpImageMin_.y + d.y / float(r->target_height()) * vpImageSize_.y};
+    };
+    auto scene_ready = [this, crate] {
+        return scenePaint_.doc == crate && scenePaint_.ready && scene_paint_active() && modeler_.paint->ready() &&
+               modeler_.paint->session()->path() == crate && !modeler_.paint->pending();
+    };
+    step(2, [this, sp, dir, project_file] {
+        showModeler_ = false;
+        sp->scene = read_file(project_file(scenePath_));
+        write_file(project_file(scenePath_),
+                   R"({"format": "factoria.scene/1", "entities": [
+  {"id": "sp_camera", "components": {"Transform": {"position": [0, 0, 4]},
+      "Camera": {"projection": "perspective", "fov": 45, "primary": true}}},
+  {"id": "sp_sun", "components": {"Transform": {"rotation": [-40, 30, 0]}, "Light": {"intensity": 1}}},
+  {"id": "sp_box", "components": {"Transform": {"scale": [2, 1, 1]}, "MeshRenderer": {"mesh": ")" +
+                       dir + R"(/crate.glb"}}},
+  {"id": "sp_block", "components": {"Transform": {"position": [3, 0, 2], "scale": [0.3, 0.3, 0.3]},
+      "MeshRenderer": {"mesh": "cube"}}}
+]})");
+        reload_scene_from_disk();
+        select_id("sp_box");
+        showScenePaint_ = true;
+        pendingFocus_ = "Model paint";
+        dirty_ = false;
+    });
+    step(4, [this] { pendingFocus_ = "Model paint"; });
+    step(3, [this] {
+        ImGuiWindow* w = ImGui::FindWindowByName("Model paint");
+        at_check(w != nullptr, "View > Model paint opens its window");
+        if (!w || w->DockId != 0 || w->DockNode != nullptr) return;
+        const bool over = w->Pos.x < vpImageMin_.x + vpImageSize_.x && w->Pos.x + w->Size.x > vpImageMin_.x &&
+                          w->Pos.y < vpImageMin_.y + vpImageSize_.y && w->Pos.y + w->Size.y > vpImageMin_.y;
+        if (!over) return;
+        ImGui::SetWindowPos(w, ImVec2(8, 28));
+        ImGui::SetWindowSize(w, ImVec2(std::max(120.0f, std::min(340.0f, vpImageMin_.x - 16.0f)), 520));
+    });
+    wait_until(scene_ready, 4);
+    step(2, [this, on_screen] {
+        at_check(at_visible("scenepaint:target") && at_visible("mod:paint:radius"),
+                 "the window names the model and shows the brush");
+        modeler_.paint->settings.radius = 0.12f;
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, on_screen({0.6f, 0.1f, 0.5f}));
+    });
+    step(3, [this] {
+        const std::optional<PaintHit>& hit = modeler_.paintHit;
+        at_check(vpHovered_ && hit && std::abs(hit->point.x - 0.3f) < 0.02f && std::abs(hit->point.y - 0.1f) < 0.02f &&
+                     std::abs(hit->point.z - 0.5f) < 0.02f,
+                 "the brush finds the point of the model under the mouse, on an entity stretched twice as wide");
+    });
+    step(2, [this, sp, project_file, dir, on_screen] {
+        sp->before = read_file(project_file(dir + "/crate.layer_scratches.png"));
+        sp->undo = undo_depth();
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, on_screen({0.6f, 0.1f, 0.5f}));
+    });
+    step(3, [this, on_screen] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, on_screen({-0.6f, 0.2f, 0.5f})); });
+    step(1, [this] {
+        at_check(modeler_.paint->stroking() && modeler_.paint->point_count() > 1,
+                 "a left drag in the viewport paints a stroke");
+    });
+    snap("editor_scene_paint.png");
+    step(2, [this, on_screen] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, on_screen({-0.6f, 0.2f, 0.5f})); });
+    wait_until(scene_ready, 4);
+    step(3, [this, sp, project_file, dir] {
+        at_check(read_file(project_file(dir + "/crate.layer_scratches.png")) != sp->before,
+                 "letting go wrote the layer of the stroke");
+        at_check(undo_depth() == sp->undo + 1 && selected() == world().find_by_id("sp_box"),
+                 "...as one undo step, with the entity still selected");
+    });
+    snap("editor_scene_paint_done.png");
+    step(2, [this] { undo(); });
+    step(3, [this, sp, project_file, dir] {
+        at_check(read_file(project_file(dir + "/crate.layer_scratches.png")) == sp->before && !showModeler_,
+                 "Undo takes the paint back without opening the Model panel");
+    });
+    step(2, [this] { redo(); });
+    wait_until(scene_ready, 4);
+    // another entity selected while the button is down: the stroke is dropped, nothing is written
+    step(2, [this, sp, project_file, dir, on_screen] {
+        sp->before = read_file(project_file(dir + "/crate.layer_scratches.png"));
+        sp->undo = undo_depth();
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, on_screen({0.5f, -0.2f, 0.5f}));
+    });
+    step(3, [this, on_screen] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, on_screen({-0.5f, -0.2f, 0.5f})); });
+    step(3, [this] { select_id("sp_block"); });
+    step(3, [this, on_screen] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, on_screen({-0.5f, -0.2f, 0.5f})); });
+    step(4, [this, sp, project_file, dir] {
+        at_check(!modeler_.paint->stroking() && undo_depth() == sp->undo &&
+                     read_file(project_file(dir + "/crate.layer_scratches.png")) == sp->before,
+                 "selecting another entity mid-drag drops the stroke");
+        select_id("sp_box");
+    });
+    wait_until(scene_ready, 4);
+    // something in front: no brush there, and the click selects it
+    step(15, [this] {
+        const CommandResult c = engine_->commands().call(
+            "scene.set_component",
+            Json::parse(R"({"id": "sp_block", "component": "Transform", "fields": {"position": [0, 0, 2]}})"));
+        at_check(c.ok, "the block moves in front of the model: " + c.error.dump());
+    });
+    step(3, [this, on_screen] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, on_screen({0, 0, 2.15f})); });
+    step(3, [this] {
+        at_check(!modeler_.paintHit && !scenePaint_.behind.empty(), "no brush on the model behind another entity");
+    });
+    step(2, [this, on_screen] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, on_screen({0, 0, 2.15f})); });
+    step(3, [this, on_screen] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, on_screen({0, 0, 2.15f})); });
+    step(3, [this, sp] {
+        at_check(selected() == world().find_by_id("sp_block") && !modeler_.paint->stroking(),
+                 "a click on it selects it and paints nothing");
+        select_id("sp_box");
+    });
+    step(3, [this] { play(); });
+    step(3, [this] { at_check(!scene_paint_active(), "the brush is off while the game runs"); });
+    step(3, [this] { stop(); });
+    step(4, [this] { modeler_.painting = true; });
+    step(4, [this] {
+        at_check(!showScenePaint_, "turning Paint on in the Model panel closes the window: one brush");
+        modeler_.painting = false;
+    });
+    step(4, [this, sp, project_file] {
+        at_check(!modeler_.paint->session(), "a closed window lets go of the model");
+        write_file(project_file(scenePath_), sp->scene);
+        reload_scene_from_disk();
+        dirty_ = false;
+    });
+
     // ---- clean up
     step(2, [this, dir, drop_tree_files] {
         modeler_cancel_compare();
