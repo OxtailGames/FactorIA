@@ -430,6 +430,10 @@ TEST_CASE("bake high to low: the original's normal map is part of the baked one"
     // mirrored: the tangent is -X, up stays +Y
     const auto mirrored = [](float x, float y) { return Vec2{(1 - x) / 2, (1 - y) / 2}; };
     expect(quad_with(0, mirrored, material), {-tilt.x, tilt.y, tilt.z});
+    // seen from behind: the frame of the front with its map, turned round (what the renderer draws for the original)
+    MeshMaterial sheet = material;
+    sheet.doubleSided = true;
+    expect(quad_with(0, upright, sheet, true), {-tilt.x, -tilt.y, tilt.z});
     material.normalScale = 0;
     expect(quad_with(0, upright, material), {0, 0, 1});
 }

@@ -146,8 +146,17 @@ Arguments read_arguments(const std::string& projectDir, const Json& a) {
     const std::size_t slash = out.source.find_last_of('/');
     const std::string name = out.source.substr(slash == std::string::npos ? 0 : slash + 1);
     const std::string prefix = slash == std::string::npos ? std::string() : out.source.substr(0, slash + 1);
-    out.docRel = tooling_detail::arg_string(a, "out", false,
-                                            prefix + name.substr(0, name.find('.')) + "_retopo" + kModelDocSuffix);
+    // only the extension goes from the name: hero.v2.glb and hero.v3.glb are two models
+    const std::size_t cut =
+        ends_with(to_lower(name), kModelDocSuffix) ? name.size() - std::strlen(kModelDocSuffix) : name.rfind('.');
+    const std::string byDefault = prefix + name.substr(0, cut) + "_retopo" + kModelDocSuffix;
+    out.docRel = tooling_detail::arg_string(a, "out", false, byDefault);
+    if ((!a.contains("out") || a["out"].is_null()) && !starts_with(out.source, "assets/"))
+        bad("/path",
+            "'" + out.source +
+                "' is outside assets/, where a model document has to be, so there is no default place "
+                "for the result: pass `out`.",
+            "Example: \"out\": \"assets/models/" + name.substr(0, cut) + "_retopo" + kModelDocSuffix + "\".");
     auto doc = fs::normalize_checked(out.docRel);
     if (!doc.ok() || doc->empty() || !starts_with(*doc, "assets/") || !ends_with(to_lower(*doc), kModelDocSuffix))
         bad("/out", "'" + out.docRel + "' is not a model document under assets/ ending in .model.json.",
@@ -471,6 +480,11 @@ MeshMaterial new_material(const MeshMaterial& from, const std::map<std::string, 
     MeshMaterial m = from;
     const bool hadMetalRough = !m.metalRoughTexture.empty();
     clear_mesh_textures(m);
+    if (!colorBaked && !from.texture.empty()) {
+        // the alpha that cut or faded it was in the picture that goes: opaque, not a card or a pane of one plain colour
+        m.clip = false;
+        m.blend = false;
+    }
     if (hadMetalRough) {
         m.metallic.reset();
         m.roughness.reset();
@@ -670,7 +684,12 @@ Json model_retopo_command(const std::string& projectDir, const Json& a) {
     for (std::size_t s = 0; s < mesh.submeshes.size(); ++s) {
         MeshSubmesh& sm = mesh.submeshes[s];
         const float emissiveScale = baked ? baked->report.emissiveScale : 1.0f;
-        sm.material = new_material(sm.material, maps, args.bake && args.color, emissiveScale);
+        const bool colorBaked = args.bake && args.color;
+        if (!colorBaked && !sm.material.texture.empty() && (sm.material.clip || sm.material.blend))
+            warnings.push_back("the material '" + sm.material.name +
+                               "' was cut out or see-through by the alpha of its colour picture, which is left out "
+                               "without a colour map: the new material is opaque. Bake with `color` on to keep it.");
+        sm.material = new_material(sm.material, maps, colorBaked, emissiveScale);
         const Json body = material_json(sm.material);
         const std::string base = sm.material.name.empty() ? std::string("surface") : sm.material.name;
         std::string name = base;
@@ -707,12 +726,11 @@ Json model_retopo_command(const std::string& projectDir, const Json& a) {
                       {"source", args.source},
                       {"date", assets::today()},
                       {"recipe", make_recipe(projectDir, kCommand, recipe_arguments(args), source.inputs)}});
-    {
-        const Json from = assets::entry(args.source);
-        const Json prov = from.value("provenance", Json::object());
-        for (const char* key : {"ai", "license", "author"})
-            if (prov.is_object() && prov.contains(key)) provenance[key] = prov[key];
-    }
+    // AI-made or licensed pieces (the source and everything it was read from, the textures above all) pass it on
+    const assets_detail::SourceRights rights = assets_detail::joined_rights(projectDir, source.inputs);
+    provenance["ai"] = rights.ai;
+    if (!rights.license.empty()) provenance["license"] = rights.license;
+    if (!rights.author.empty()) provenance["author"] = rights.author;
     for (const auto& [rel, bytes] : files) {
         write_bytes(projectDir, rel, bytes);
         Json p = provenance;
@@ -816,26 +834,28 @@ void register_model_retopo_command(CommandRegistry& registry, const std::string&
         "uv charts and how much seam is in sight, the bake's coverage and warnings in words. Quads are kept in "
         "the .glb (two triangles each, marked in the primitive's extras). Then rig.fit fits a skeleton to the "
         "result.";
-    Json bakeProps =
-        obj({{"size", Json::object({{"type", "integer"},
-                                    {"minimum", 16},
-                                    {"maximum", 4096},
-                                    {"default", 1024},
-                                    {"description", "Pixels of each side of the maps."}})},
-             {"cage", Json::object({{"type", "number"},
-                                    {"minimum", 0},
-                                    {"default", 0},
-                                    {"description", "How far from the new surface the rays look for the original, in "
-                                                    "model units; 0 = measured."}})},
-             {"aoSamples", Json::object({{"type", "integer"},
-                                         {"minimum", 0},
-                                         {"maximum", 256},
-                                         {"default", 32},
-                                         {"description", "Occlusion rays per texel; 0 = no occlusion map."}})},
-             {"color", Json::object({{"type", "boolean"},
-                                     {"default", true},
-                                     {"description", "Bake the colour (with alpha), metal-rough and emissive maps the "
-                                                     "original has; false = the normal and occlusion maps only."}})}});
+    Json bakeProps = obj(
+        {{"size", Json::object({{"type", "integer"},
+                                {"minimum", 16},
+                                {"maximum", 4096},
+                                {"default", 1024},
+                                {"description", "Pixels of each side of the maps."}})},
+         {"cage", Json::object({{"type", "number"},
+                                {"minimum", 0},
+                                {"default", 0},
+                                {"description", "How far from the new surface the rays look for the original, in "
+                                                "model units; 0 = measured."}})},
+         {"aoSamples", Json::object({{"type", "integer"},
+                                     {"minimum", 0},
+                                     {"maximum", 256},
+                                     {"default", 32},
+                                     {"description", "Occlusion rays per texel; 0 = no occlusion map."}})},
+         {"color", Json::object({{"type", "boolean"},
+                                 {"default", true},
+                                 {"description",
+                                  "Bake the colour (with alpha), metal-rough and emissive maps the "
+                                  "original has; false = the normal and occlusion maps only, and a material that was "
+                                  "cut out or see-through by its colour picture turns opaque."}})}});
     info.inputSchema = Json::object(
         {{"type", "object"},
          {"required", Json::array({"path", "faces"})},
@@ -863,7 +883,7 @@ void register_model_retopo_command(CommandRegistry& registry, const std::string&
                {"out", Json::object({{"type", "string"},
                                      {"description", "The model document to write, under assets/, ending in "
                                                      ".model.json. Default <source folder>/<name>_retopo"
-                                                     ".model.json."}})},
+                                                     ".model.json; needed for a source outside assets/."}})},
                {"bake", Json::object({{"type", Json::array({"boolean", "object"})},
                                       {"default", true},
                                       {"additionalProperties", false},

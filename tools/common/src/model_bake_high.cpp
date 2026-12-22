@@ -639,10 +639,8 @@ void Baker::texel(std::size_t i, Counts& counts) {
     Vec3 highNormal{};
     for (std::size_t k = 0; k < 3; ++k) highNormal += unit_or(vec3_at(high.normals, h[k]), highFace) * point.weight[k];
     highNormal = unit_or(highNormal, highFace);
-    if (dot(highFace, direction) < 0) {  // the back of a doubleSided surface: what is seen faces the other way
-        highFace = -highFace;
-        highNormal = -highNormal;
-    }
+    const bool back = dot(highFace, direction) < 0;  // the back of a doubleSided surface
+    if (back) highFace = -highFace;
 
     const std::int32_t bumps = sources.of[point.submesh].normal;
     if (bumps >= 0) {
@@ -664,6 +662,9 @@ void Baker::texel(std::size_t i, Counts& counts) {
                 tu * ((m.x * 2 - 1) * scale) + bv * ((m.y * 2 - 1) * scale) + highNormal * (m.z * 2 - 1), highNormal);
         }
     }
+    // What is seen from behind faces the other way. As the renderer does it (fa_tangent_normal): the frame and the normal
+    // map go on the front normal, and the result is turned round.
+    if (back) highNormal = -highNormal;
 
     // The inverse of the shader's frame: n = t * m.x + cross(n, t) * w * m.y + n * m.z.
     std::uint8_t* nm = &out.normal.rgba[4 * i];

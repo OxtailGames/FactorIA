@@ -273,7 +273,7 @@ factoria call model.retopo '{"path":"assets/models/statue.glb","faces":4000}'
 `path` is a `.glb`, a `.gltf` or a model document. It writes `<name>_retopo.model.json` (a `mesh` node and the materials),
 `<name>_retopo.mesh.glb` (the new mesh), the maps as `<name>_retopo_*.png`, and bakes `<name>_retopo.glb` like any
 document. `out` chooses the document. The source is never changed. In the editor: right-click a `.glb`, `.gltf` or
-`.model.json` in the Project panel, **Retopologise...**.
+`.model.json` in the Project panel, **Retopologise...**. A source outside `assets/` needs `out`.
 
 | Argument | What it does |
 |---|---|
@@ -287,7 +287,9 @@ document. `out` chooses the document. The source is never changed. In the editor
 **Maps.** The bake writes the normal and occlusion maps and, when the original has them, colour with alpha,
 metallic-roughness and emissive. The original's own normal map is part of the baked one. `color: false` leaves only normal
 and occlusion. With `bake: false` the new mesh keeps the material factors and none of the pictures, which were made for the
-old uvs. Colours are composed for the `colorSpace` of the main scene. A bake in which more than a tenth of the
+old uvs. Without a colour map (either way), a material cut out or see-through by the alpha of its colour picture becomes
+opaque, and the report warns. The new files are recorded as AI-made when the source or anything it was read from is, with
+their licenses and authors. Colours are composed for the `colorSpace` of the main scene. A bake in which more than a tenth of the
 texels would be shared by two triangles is refused, and nothing is written.
 
 **Running it again.** The same call replaces the files it wrote while nobody has changed them, so `assets.regenerate`

@@ -195,6 +195,68 @@ TEST_CASE("model.retopo: a model document as the source; without a bake the pict
     CHECK_FALSE(parsed(p, kDoc)["materials"]["paint"].contains("texture"));
 }
 
+TEST_CASE("model.retopo: AI-made and licensed textures of a model document mark the maps, the mesh and the model") {
+    AssetsProject p;
+    write_png(p.file("assets/tex/clay.png"), make_image(8, 8, {200, 90, 40, 255}));
+    write_all(p.file("assets/models/orb.model.json"),
+              R"({"format":"factoria.model/1","materials":{"clay":{"texture":"assets/tex/clay.png"}},
+                  "nodes":[{"op":"sphere","radius":0.5,"segments":48,"material":"clay"}]})");
+    write_all(p.file("assets.json"),
+              R"({"assets":{"assets/tex/clay.png":{"provenance":
+                  {"origin":"generated","ai":true,"licenseId":"CC-BY-4.0","author":"Ana"}}}})");
+    const Json r =
+        p.ok("model.retopo",
+             {{"path", "assets/models/orb.model.json"}, {"faces", 200}, {"bake", {{"size", 64}, {"aoSamples", 4}}}});
+    const Json manifest = p.manifest()["assets"];
+    for (const char* rel : {"assets/models/orb_retopo_color.png", "assets/models/orb_retopo_normal.png",
+                            "assets/models/orb_retopo.mesh.glb", "assets/models/orb_retopo.glb"}) {
+        CAPTURE(rel);
+        REQUIRE(manifest.contains(rel));
+        const Json prov = manifest[rel]["provenance"];
+        CHECK(prov["ai"] == true);
+        CHECK(prov["license"] == "CC-BY-4.0");
+        CHECK(prov["author"] == "Ana");
+    }
+}
+
+TEST_CASE("model.retopo: without a colour map a cut-out material turns opaque, and says so") {
+    AssetsProject p;
+    write_png(p.file("assets/tex/leaf.png"), make_image(8, 8, {40, 160, 40, 255}));
+    write_all(p.file("assets/models/leaf.model.json"),
+              R"({"format":"factoria.model/1",
+                  "materials":{"leaf":{"texture":"assets/tex/leaf.png","alphaMode":"clip","doubleSided":true}},
+                  "nodes":[{"op":"sphere","radius":0.5,"segments":48,"material":"leaf"}]})");
+    Json args = {{"path", "assets/models/leaf.model.json"},
+                 {"faces", 200},
+                 {"bake", {{"size", 64}, {"aoSamples", 4}, {"color", false}}}};
+    const Json r = p.ok("model.retopo", args);
+    CHECK(r["report"]["warnings"].dump().find("is opaque") != std::string::npos);
+    const Json material = parsed(p, "assets/models/leaf_retopo.model.json")["materials"]["leaf"];
+    CHECK_FALSE(material.contains("alphaMode"));
+    CHECK_FALSE(material.contains("texture"));
+    CHECK(material["doubleSided"] == true);
+    // with the colour map the cut stays
+    args["bake"]["color"] = true;
+    args["overwrite"] = true;
+    p.ok("model.retopo", args);
+    CHECK(parsed(p, "assets/models/leaf_retopo.model.json")["materials"]["leaf"]["alphaMode"] == "clip");
+}
+
+TEST_CASE("model.retopo: the default name keeps the dots, and a source outside assets/ asks for `out`") {
+    AssetsProject p;
+    write_ball(p, "assets/models/hero.v2.glb");
+    const Json r = p.ok("model.retopo", {{"path", "assets/models/hero.v2.glb"}, {"faces", 200}, {"bake", false}});
+    CHECK(r["path"] == "assets/models/hero.v2_retopo.model.json");
+    write_ball(p, "raw/scan.glb");
+    const CommandResult outside = p.call("model.retopo", {{"path", "raw/scan.glb"}, {"faces", 200}, {"bake", false}});
+    REQUIRE_FALSE(outside.ok);
+    CHECK(outside.error.dump().find("pass `out`") != std::string::npos);
+    CHECK(outside.error.dump().find("/out") == std::string::npos);
+    CHECK(outside.error.dump().find("assets/models/scan_retopo.model.json") != std::string::npos);
+    p.ok("model.retopo",
+         {{"path", "raw/scan.glb"}, {"faces", 200}, {"bake", false}, {"out", "assets/models/scan.model.json"}});
+}
+
 TEST_CASE("model.retopo: a skinned or morphed source and bad arguments are refused with nothing written") {
     AssetsProject p;
     write_all(p.file("assets/models/rigged.gltf"),
