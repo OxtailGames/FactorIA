@@ -3993,7 +3993,7 @@ declare module "factoria" {
   }
 
   /**
-   * A mesh made at run time with mesh.create. Put `id` in MeshRenderer.mesh (or Collider3D.mesh for a convex or mesh collider) like the path of a model: entity.get("MeshRenderer").mesh = m.id. It lives in the scene that made it: loading another scene (or reloading this one) releases every procedural mesh, and an entity of the new scene must not keep the old id. The engine keeps at most 256 meshes alive, so destroy the ones you stop showing. Example: const m = mesh.create({ positions: [0,0,0, 1,0,0, 0,1,0], indices: [0, 1, 2] }); entity.get("MeshRenderer").mesh = m.id;
+   * A mesh made at run time with mesh.create. Put `id` in MeshRenderer.mesh (or Collider3D.mesh for a convex or mesh collider) like the path of a model: entity.get("MeshRenderer").mesh = m.id. It lives in the scene that made it: loading another scene (or reloading this one) releases every procedural mesh, and an entity of the new scene must not keep the old id. The engine keeps at most 16384 meshes alive (and about 4 million vertices and 24 million indices over all of them), so destroy the ones you stop showing. Example: const m = mesh.create({ positions: [0,0,0, 1,0,0, 0,1,0], indices: [0, 1, 2] }); entity.get("MeshRenderer").mesh = m.id;
    * @since 0.9.0
    */
   export interface Mesh {
@@ -4055,7 +4055,7 @@ declare module "factoria" {
    */
   export interface MeshAPI {
     /**
-     * Validates the arrays and makes a mesh. Missing normals and tangents are computed. Throws a teaching Error naming the field and the entry for a wrong array length, an index outside the vertices, a submesh outside the index list, NaN, or when 256 meshes are alive. Example: const m = mesh.create({ positions: [0,0,0, 1,0,0, 0,1,0], indices: [0, 1, 2], submeshes: [{ material: { name: "skin", color: "#e0b090" } }] }); entity.get("MeshRenderer").mesh = m.id;
+     * Validates the arrays and makes a mesh. Missing normals and tangents are computed. Throws a teaching Error naming the field and the entry for a wrong array length, an index outside the vertices, a submesh outside the index list, NaN, or when 16384 meshes are alive (or the live meshes together pass about 4M vertices or 24M indices). Example: const m = mesh.create({ positions: [0,0,0, 1,0,0, 0,1,0], indices: [0, 1, 2], submeshes: [{ material: { name: "skin", color: "#e0b090" } }] }); entity.get("MeshRenderer").mesh = m.id;
      * @since 0.9.0
      */
     create(options: MeshOptions): Mesh;
@@ -9847,6 +9847,55 @@ declare module "factoria" {
      */
     get voxels(): Uint8Array;
     set voxels(value: Uint8Array | readonly number[]);
+  }
+  /**
+   * A level made of brushes (a greybox: boxes, wedges, cylinders, stairs, arches and extruded polygons that add solid or cut it away) drawn in 3D. It shows the `*.level.json` document named by `document` (docs: fa/scene/level_doc.h and modeling-levels; the level.* commands and the editor's Level tools edit it). The level is built in columns of the document's `cellSize` metres: a change rebuilds only the columns it touches, and the camera draws only the ones in view. The entity's transform moves, turns and scales the whole level. Needs the Mesh3D feature.
+   * 
+   * Category: 3D
+   * @since 0.73.0
+   */
+  export interface LevelGeometryComponent {
+    /**
+     * Project-relative path of the *.level.json document the component shows (e.g. "assets/levels/hall.level.json"). Empty = nothing to build. (asset path: any)
+     * @since 0.73.0
+     */
+    document: string;
+    /**
+     * true (default): the level is built, drawn and collided. false: nothing is built and what was built is released.
+     * @since 0.73.0
+     */
+    enabled: boolean;
+    /**
+     * What the solid does to physics. "mesh" (default): every built column is a static triangle-mesh collider of the entity (no Collider3D needed). "none": the level only shows. Needs the Physics3D feature for "mesh".
+     * @since 0.73.0
+     */
+    collision: "none" | "mesh";
+    /**
+     * true: every built column is also an occluder of the culling, so what stands behind a wall of the level is not drawn. false (default): the level hides nothing. Costs a little per column; worth it for rooms and corridors.
+     * @since 0.73.0
+     */
+    occluders: boolean;
+    /**
+     * true (default) = the level shadows the scene. Needs a light that casts shadows.
+     * @since 0.73.0
+     */
+    castShadows: boolean;
+    /**
+     * Lightmap density of the level, as a multiple of the project's default texels per metre. 0 = the level takes no lightmap; 1 (default) = the default density. 0..16. Kept for the lightmap bake of the level; nothing reads it yet (level.bake's unwrap does not depend on it).
+     * @since 0.73.0
+     */
+    lightmapScale: number;
+    /**
+     * The character whose jump height and reach the editor draws as guides over the level (a CharacterController3D entity). Empty (default) = the first CharacterController3D in the scene.
+     * @since 0.73.0
+     */
+    get guideEntity(): Entity | null;
+    set guideEntity(value: EntityLike);
+    /**
+     * Project-relative folder written by level.bake (e.g. "assets/levels/hall"): one .glb per column with lightmap UVs. While that bake is fresh (every column's hash matches the document) the level draws those files instead of the live meshes; a stale or missing bake falls back to the live build with one warning. The collider and the occluders are always built live from the document. Empty (default) = built live from `document`.
+     * @since 0.73.0
+     */
+    baked: string;
   }
   /**
    * Draws a 3D mesh with a PBR material (GGX highlights, sky reflections, normal maps; glTF materials are read). Needs a perspective Camera and (unless unlit) a Light to be visible.
@@ -17186,6 +17235,7 @@ declare module "factoria" {
     ParticleEmitter: ParticleEmitterComponent;
     Billboard: BillboardComponent;
     VoxelVolume: VoxelVolumeComponent;
+    LevelGeometry: LevelGeometryComponent;
     MeshRenderer: MeshRendererComponent;
     Light: LightComponent;
     Decal: DecalComponent;
@@ -17288,6 +17338,7 @@ declare module "factoria" {
     ParticleEmitter: { emitting?: boolean; rate?: number; burst?: number; maxParticles?: number; lifetime?: number; lifetimeVariance?: number; speed?: number; speedVariance?: number; direction?: number; spread?: number; gravity?: Vec3Like; startSize?: number; endSize?: number; startColor?: ColorLike; endColor?: ColorLike; texture?: string; worldSpace?: boolean; is3D?: boolean; layer?: number; blend?: "alpha" | "additive" | "multiply"; autoDestroy?: boolean; space?: "world" | "screen"; anchor?: Vec2Like; safeArea?: boolean; colorGradient?: any; sizeCurve?: any; speedCurve?: any; alphaCurve?: any; sizeVariance?: number; flipbookColumns?: number; flipbookRows?: number; flipbookFrames?: number; flipbookFps?: number; flipbookRandomStart?: boolean; startRotation?: Vec2Like; spin?: Vec2Like; alignToVelocity?: boolean; drag?: number; noiseStrength?: number; noiseScale?: number; noiseSpeed?: number; sceneWind?: number; inheritVelocity?: number; velocityStretch?: number; prewarm?: number; shape?: "point" | "circle" | "box" | "cone" | "edge" | "mesh"; shapeSize?: Vec3Like; shapeFrom?: "volume" | "edge"; shapeDirection?: "direction" | "outward"; shapeMesh?: string; trail?: "none" | "particle" | "emitter"; trailTime?: number; trailWidth?: number; trailWidthCurve?: any; trailGradient?: any; subEmitters?: any; collision?: "none" | "plane" | "tilemap"; collisionPlane?: readonly number[] | { x: number; y: number; z: number; w: number }; collisionTilemap?: EntityLike; collisionBounce?: number; collisionFriction?: number; collisionLifetimeLoss?: number; collisionKill?: boolean; pixelMode?: boolean; pixelSize?: number; palette?: any; seed?: number; material?: string; materialParams?: any; reactive?: number };
     Billboard: { mode?: "none" | "spherical" | "cylindrical"; alphaCutoff?: number; castShadows?: boolean; receiveShadows?: boolean; unlit?: boolean; pixelsPerUnit?: number };
     VoxelVolume: { document?: string; frame?: number; voxelSize?: number; smooth?: boolean; collision?: boolean; castShadows?: boolean; lodDistances?: Float32Array; sizeX?: number; sizeY?: number; sizeZ?: number; voxels?: Uint8Array };
+    LevelGeometry: { document?: string; enabled?: boolean; collision?: "none" | "mesh"; occluders?: boolean; castShadows?: boolean; lightmapScale?: number; guideEntity?: EntityLike; baked?: string };
     MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; tint?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; hair?: number; hairShift?: number; hairSecondaryShift?: number; hairSecondaryColor?: ColorLike; hairWrap?: number; hairFlowMap?: boolean; leafTransmission?: number; leafTransmissionColor?: ColorLike; leafBacklightFalloff?: number; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; weatherResponse?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; branchWind?: number; leafWind?: number; windStiffness?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
     Light: { type?: "directional" | "point" | "spot" | "area"; color?: ColorLike; intensity?: number; range?: number; spotAngle?: number; castShadows?: boolean; innerAngle?: number; shape?: "rectangle" | "disc" | "tube"; size?: Vec2Like; cookie?: string; ies?: string; shadowResolution?: number; shadowBias?: number; shadowNormalBias?: number; shadowFilter?: "pcf" | "hard" | "pcss"; shadowSoftness?: number; shadowDistance?: number; mode?: "realtime" | "baked" | "mixed"; volumetric?: number; contactShadowLength?: number };
     Decal: { albedo?: string; normal?: string; color?: ColorLike; opacity?: number; normalStrength?: number; angleFade?: number; sortOrder?: number; layers?: number };

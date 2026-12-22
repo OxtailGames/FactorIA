@@ -133,6 +133,9 @@ file: test_voxel_volume.cpp
 # test_voxel_doc.cpp: 2 of its cases build or reflect a VoxelVolume (the documents and SpriteStack cases run)
 case: voxel components: SpriteStack and VoxelVolume are reflected, every field with a doc string
 case: voxel components: the defaults are stored as nothing, and a scene keeps the values it was given
+# test_level_doc.cpp: 2 of its cases build or reflect a LevelGeometry (the document cases run)
+case: level components: LevelGeometry is reflected, every field with a doc string
+case: level components: the defaults are stored as nothing, and a scene keeps the values it was given
 
 # ---- engine physics (engine/physics/tests)
 # test_determinism.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
@@ -405,6 +408,8 @@ file: footprints_tests.cpp
 case: input.record: start, stop returns the replay, path writes it, stop without start teaches
 # jobs_engine_tests.cpp: 1 of 9 cases
 case: jobs engine: a physics-heavy scene gives the same state hash for hundreds of frames, inline and on 1, 3 and 8 threads
+# level_geometry_tests.cpp: builds LevelGeometry, MeshRenderer, Collider3D and Occluder, which the playable profile leaves out, and stops in World::add or a null type
+file: level_geometry_tests.cpp
 # music_commands_tests.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: music_commands_tests.cpp
 # pack_tests.cpp: 1 of 5 cases

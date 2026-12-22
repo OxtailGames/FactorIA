@@ -65,7 +65,7 @@ if(FA_BUILD_TESTS)
                 "2:S,A,G,G2,H,L,V,B2,C2,E2,G3,Q3,Q4,M8,D3,SP"
                 "3:B,C,D,M,M4,O,P,W,E3,S2,R4,W2,T4,P5,D4,WM"
                 "4:T,A2,A3,E,F,K,M5,N,Y,H2,K2,E4,P4,V2,TM,T5,V1"
-                "5:D2,F2,I2,J2,K3,L3,N3,M6,O3,MD,Q2,R2,R3,T2,S3,U2,M7")
+                "5:D2,F2,I2,J2,K3,L3,N3,M6,O3,MD,Q2,R2,R3,T2,S3,U2,M7,L1,L2,L5")
             set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/autotest_sections.h)
             file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/src/autotest_sections.h editor_autotest_rows REGEX "^ *\\{\"[A-Z0-9]+\", ")
             set(editor_autotest_ids "")

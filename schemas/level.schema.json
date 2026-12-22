@@ -1,0 +1,532 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://factoria.dev/schemas/level.schema.json",
+  "title": "FactorIA level (*.level.json)",
+  "description": "A greybox level made of brushes (boxes, wedges, cylinders, stairs, arches, extruded polygons) that add solid or cut it away, in list order, with a material slot per surface. Edited by the level.* commands and the editor's Level tools; drawn, collided and occluded by a LevelGeometry component. Errors name the file and the JSON pointer. See fa/scene/level_doc.h for the frame of a brush and docs/modeling/MODELING_LEVELS.md for the faces of each kind.",
+  "type": "object",
+  "required": [
+    "format"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional schema reference for editors."
+    },
+    "format": {
+      "const": "factoria.level/1",
+      "description": "File format identifier. Always \"factoria.level/1\"."
+    },
+    "cellSize": {
+      "type": "number",
+      "minimum": 1.0,
+      "maximum": 1024.0,
+      "description": "Metres: the level is built in columns of cellSize x cellSize on the XZ plane, full height. At most 4096 columns hold one level. Default 16."
+    },
+    "gridSize": {
+      "type": "number",
+      "minimum": 0.001,
+      "maximum": 100.0,
+      "description": "Metres: the snap step of the editor tools. Default 0.25."
+    },
+    "texelsPerMetre": {
+      "type": "number",
+      "minimum": 1.0,
+      "maximum": 8192.0,
+      "description": "The texel density generated textures aim at: a slot's texture is metresPerTile x texelsPerMetre texels wide. Default 128."
+    },
+    "materials": {
+      "type": "object",
+      "maxProperties": 64,
+      "additionalProperties": {
+        "$ref": "#/$defs/material"
+      },
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_.-]{1,48}$"
+      },
+      "description": "The material slots by name, at most 64. The order is the slot index (the part id of the built triangles). The slot \"default\" always exists: a parse adds it when it is missing."
+    },
+    "groups": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "$ref": "#/$defs/group"
+      },
+      "description": "Folders of brushes for the editor, at most 256. A group's parent is listed before it."
+    },
+    "brushes": {
+      "type": "array",
+      "maxItems": 8192,
+      "items": {
+        "$ref": "#/$defs/brush"
+      },
+      "description": "The brushes in build order, at most 8192: a subtract brush cuts what the brushes before it made."
+    },
+    "guides": {
+      "$ref": "#/$defs/guides"
+    },
+    "texturing": {
+      "type": "object",
+      "description": "The recipe of level.texture (M113.3): the brief, the choices and the seeds that made the material slots. Kept exactly as it is; nothing else reads it."
+    },
+    "kit": {
+      "type": "object",
+      "description": "The kit pieces level.kit_fit placed (M113.4). Kept exactly as it is; nothing else reads it."
+    }
+  },
+  "$defs": {
+    "material": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What a surface with this slot looks like and how the texture is laid on it.",
+      "properties": {
+        "material": {
+          "type": "string",
+          "pattern": "\\.material\\.json$",
+          "description": "Project path of a *.material.json. Empty = none: texture, color, roughness and metalness are used."
+        },
+        "texture": {
+          "type": "string",
+          "description": "Project path of the base colour image. Empty = none."
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+          "default": "#b0b0b0",
+          "description": "\"#rrggbb\" or \"#rrggbbaa\": the colour (multiplied with the texture). Default a mid grey."
+        },
+        "roughness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.8,
+          "description": "0..1: 0 = a mirror, 1 = fully rough."
+        },
+        "metalness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0,
+          "description": "0..1."
+        },
+        "metresPerTile": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 1000,
+          "default": 2,
+          "description": "Metres of surface per repeat of the texture."
+        },
+        "offset": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number",
+            "minimum": -100000.0,
+            "maximum": 100000.0
+          },
+          "description": "Metres the texture slides along its u and v."
+        },
+        "rotation": {
+          "type": "number",
+          "minimum": -360,
+          "maximum": 360,
+          "default": 0,
+          "description": "Degrees the texture turns around the face normal."
+        },
+        "scale": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number",
+            "minimum": -100.0,
+            "maximum": 100.0
+          },
+          "description": "Multiplies metresPerTile along u and v; each 0.01..100, or negative to mirror. Default [1, 1]."
+        }
+      }
+    },
+    "group": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "description": "A folder of brushes in the editor.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]{1,48}$",
+          "description": "Unique; brushes name the group by it."
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "A label."
+        },
+        "parent": {
+          "type": "string",
+          "description": "The id of a group listed BEFORE this one, or empty."
+        },
+        "visible": {
+          "type": "boolean",
+          "default": true,
+          "description": "The editor draws the brushes of the group (the built level always has them all)."
+        },
+        "locked": {
+          "type": "boolean",
+          "default": false,
+          "description": "The editor does not edit the brushes of the group."
+        }
+      }
+    },
+    "clip": {
+      "type": "object",
+      "required": [
+        "normal",
+        "offset"
+      ],
+      "additionalProperties": false,
+      "description": "A plane that cuts the brush: the part with dot(normal, p) <= offset stays (p in the brush's local frame). The new face is clip<i>.",
+      "properties": {
+        "normal": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "minimum": -1.001,
+            "maximum": 1.001
+          },
+          "description": "The plane's unit normal [x, y, z] (length 0.999..1.001)."
+        },
+        "offset": {
+          "type": "number",
+          "minimum": -100000.0,
+          "maximum": 100000.0,
+          "description": "Metres from the brush's centre along the normal."
+        }
+      }
+    },
+    "brush": {
+      "type": "object",
+      "required": [
+        "id",
+        "kind",
+        "size"
+      ],
+      "additionalProperties": false,
+      "description": "One brush: a solid shape in the frame of its bounds (the box of `size` centred on `position`, turned by `rotation`), added to the level or cut out of it.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]{1,48}$",
+          "description": "Unique and stable: commands and errors name the brush by it."
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "An optional label."
+        },
+        "kind": {
+          "enum": [
+            "box",
+            "wedge",
+            "cylinder",
+            "stairs",
+            "arch",
+            "polygon"
+          ],
+          "description": "box, wedge (a ramp rising towards -Z), cylinder (params.sides), stairs (params.steps, climbing towards -Z), arch (a wall with a doorway: params.segments, openingWidth, openingHeight) or polygon (params.points extruded along Y; size is [0, height, 0])."
+        },
+        "mode": {
+          "enum": [
+            "add",
+            "subtract"
+          ],
+          "default": "add",
+          "description": "add: the brush is solid. subtract: it cuts away what the brushes before it made."
+        },
+        "position": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "minimum": -100000.0,
+            "maximum": 100000.0
+          },
+          "description": "The centre of the brush's bounds, metres [x, y, z]. Default [0, 0, 0]."
+        },
+        "rotation": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "minimum": -3600.0,
+            "maximum": 3600.0
+          },
+          "description": "[pitch, yaw, roll] in degrees, applied as Ry * Rx * Rz around the centre. Default [0, 0, 0]."
+        },
+        "size": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "minimum": 0.0,
+            "maximum": 10000.0
+          },
+          "description": "The bounds [x, y, z] in metres, 0.01 to 10000. A polygon's is [0, height, 0]."
+        },
+        "flip": {
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "x",
+              "y",
+              "z"
+            ]
+          },
+          "description": "Local axes the brush is mirrored along, before the rotation (a mirrored copy of a brush)."
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Parameters of the kind: cylinder {sides}, stairs {steps}, arch {segments, openingWidth, openingHeight}, polygon {points}. A box and a wedge have none.",
+          "properties": {
+            "sides": {
+              "type": "integer",
+              "minimum": 3,
+              "maximum": 64,
+              "description": "Cylinder: sides of the prism, 3..64. Default 16."
+            },
+            "steps": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 128,
+              "description": "Stairs: number of steps, 1..128. Default 8."
+            },
+            "segments": {
+              "type": "integer",
+              "minimum": 3,
+              "maximum": 32,
+              "description": "Arch: straight pieces in the half circle at the top of the doorway, 3..32. Default 12."
+            },
+            "openingWidth": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 10000.0,
+              "description": "Arch: width of the doorway, 0.01 to size.x - 0.02. Default 1."
+            },
+            "openingHeight": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 10000.0,
+              "description": "Arch: height of the doorway from the bottom, at least half its width and less than size.y. Default 1.8."
+            },
+            "points": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 64,
+              "items": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "number",
+                  "minimum": -100000.0,
+                  "maximum": 100000.0
+                },
+                "description": "A corner [x, z] in metres from the brush's position."
+              },
+              "description": "Polygon: the outline, 3..64 points, a simple polygon (no crossing edges, an area) running counter-clockwise seen from above."
+            }
+          }
+        },
+        "corners": {
+          "type": "object",
+          "properties": {
+            "-x-y-z": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": -10000.0,
+                "maximum": 10000.0
+              },
+              "description": "The offset [dx, dy, dz] of this corner, metres, in the brush's local frame."
+            },
+            "+x-y-z": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": -10000.0,
+                "maximum": 10000.0
+              },
+              "description": "The offset [dx, dy, dz] of this corner, metres, in the brush's local frame."
+            },
+            "-x+y-z": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": -10000.0,
+                "maximum": 10000.0
+              },
+              "description": "The offset [dx, dy, dz] of this corner, metres, in the brush's local frame."
+            },
+            "+x+y-z": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": -10000.0,
+                "maximum": 10000.0
+              },
+              "description": "The offset [dx, dy, dz] of this corner, metres, in the brush's local frame."
+            },
+            "-x-y+z": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": -10000.0,
+                "maximum": 10000.0
+              },
+              "description": "The offset [dx, dy, dz] of this corner, metres, in the brush's local frame."
+            },
+            "+x-y+z": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": -10000.0,
+                "maximum": 10000.0
+              },
+              "description": "The offset [dx, dy, dz] of this corner, metres, in the brush's local frame."
+            },
+            "-x+y+z": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": -10000.0,
+                "maximum": 10000.0
+              },
+              "description": "The offset [dx, dy, dz] of this corner, metres, in the brush's local frame."
+            },
+            "+x+y+z": {
+              "type": "array",
+              "minItems": 3,
+              "maxItems": 3,
+              "items": {
+                "type": "number",
+                "minimum": -10000.0,
+                "maximum": 10000.0
+              },
+              "description": "The offset [dx, dy, dz] of this corner, metres, in the brush's local frame."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Box and wedge: move corners off the bounds, keyed by their signs (\"+x+y-z\"). A wedge has no corner with y + and z +. The editor keeps each face flat."
+        },
+        "clips": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/clip"
+          },
+          "description": "Planes that cut the brush, at most 8."
+        },
+        "material": {
+          "type": "string",
+          "default": "default",
+          "description": "The slot of every face without an entry in faceMaterials."
+        },
+        "faceMaterials": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Face key (or the wildcards side, tread, riser, clip) -> slot name. The faces of each kind are in docs/modeling/MODELING_LEVELS.md."
+        },
+        "group": {
+          "type": "string",
+          "description": "The id of a group of the document, or empty."
+        },
+        "locked": {
+          "type": "boolean",
+          "default": false,
+          "description": "The editor does not edit this brush."
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "description": "Labels like \"room\" or \"door\" that level.check and level.kit_fit read."
+        }
+      }
+    },
+    "guides": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What the character can do: the editor draws it and level.check fits the level to it. Absent = the editor's defaults (jump 1.2, reach 4; body height 1.8, radius 0.4, step 0.3, slope 45).",
+      "properties": {
+        "jumpHeight": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 20.0,
+          "description": "Metres: the highest ledge the character can jump onto, 0..20."
+        },
+        "reach": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 100.0,
+          "description": "Metres: the widest gap the character can jump across, 0..100."
+        },
+        "height": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 100.0,
+          "description": "Metres: how tall the character is, 0.01..100; absent = 1.8."
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 50.0,
+          "description": "Metres: the capsule's radius, 0.01..50; absent = 0.4."
+        },
+        "stepHeight": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 50.0,
+          "description": "Metres: the highest step it walks up, 0.01..50; absent = 0.3."
+        },
+        "slopeLimit": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 89.0,
+          "description": "Degrees: the steepest slope it walks up, 0.1..89; absent = 45."
+        }
+      }
+    }
+  }
+}

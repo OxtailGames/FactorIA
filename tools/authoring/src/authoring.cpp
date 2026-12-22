@@ -26,8 +26,9 @@ void register_authoring_commands(Engine& engine) {
     register_timeline_authoring_commands(
         engine,
         impl);  // timeline.create, timeline.add_track, timeline.set_keys, timeline.check, ...
-    register_voxel_commands(engine, impl);               // voxel.create, voxel.set, voxel.box, voxel.restore, ...
-    register_world_map_doc_commands(engine, impl);       // biomes.create, worldmap.create
+    register_voxel_commands(engine, impl);          // voxel.create, voxel.set, voxel.box, voxel.restore, ...
+    register_level_doc_commands(engine, impl);      // level.create, level.add_brush, level.move, level.restore, ...
+    register_world_map_doc_commands(engine, impl);  // biomes.create, worldmap.create
     register_daycycle_authoring_commands(engine, impl);  // daycycle.create
     register_weather_authoring_commands(engine, impl);   // weather.create
     register_dialogue_authoring_commands(engine, impl);  // dialogue.check, dialogue.fix_ids, dialogue.restore
@@ -56,6 +57,9 @@ void register_authoring_commands(Engine& engine) {
     register_ascii_level_commands(engine, impl);
     register_map_import_commands(engine, impl);
     register_level_progress_commands(engine, impl);  // level.check_progression
+    register_level_roles_commands(engine, impl);     // level.roles
+    register_level_check_commands(engine, impl);     // level.check
+    register_level_kit_commands(engine, impl);       // level.kit_fit
 }
 
 }  // namespace

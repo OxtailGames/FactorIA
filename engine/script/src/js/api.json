@@ -3813,7 +3813,7 @@
     {
      "kind": "interface",
      "name": "Mesh",
-     "doc": "A mesh made at run time with mesh.create. Put `id` in MeshRenderer.mesh (or Collider3D.mesh for a convex or mesh collider) like the path of a model: entity.get(\"MeshRenderer\").mesh = m.id. It lives in the scene that made it: loading another scene (or reloading this one) releases every procedural mesh, and an entity of the new scene must not keep the old id. The engine keeps at most 256 meshes alive, so destroy the ones you stop showing. Example: const m = mesh.create({ positions: [0,0,0, 1,0,0, 0,1,0], indices: [0, 1, 2] }); entity.get(\"MeshRenderer\").mesh = m.id;",
+     "doc": "A mesh made at run time with mesh.create. Put `id` in MeshRenderer.mesh (or Collider3D.mesh for a convex or mesh collider) like the path of a model: entity.get(\"MeshRenderer\").mesh = m.id. It lives in the scene that made it: loading another scene (or reloading this one) releases every procedural mesh, and an entity of the new scene must not keep the old id. The engine keeps at most 16384 meshes alive (and about 4 million vertices and 24 million indices over all of them), so destroy the ones you stop showing. Example: const m = mesh.create({ positions: [0,0,0, 1,0,0, 0,1,0], indices: [0, 1, 2] }); entity.get(\"MeshRenderer\").mesh = m.id;",
      "members": [
       {
        "sig": "readonly id: string",
@@ -3864,7 +3864,7 @@
      "members": [
       {
        "sig": "create(options: MeshOptions): Mesh",
-       "doc": "Validates the arrays and makes a mesh. Missing normals and tangents are computed. Throws a teaching Error naming the field and the entry for a wrong array length, an index outside the vertices, a submesh outside the index list, NaN, or when 256 meshes are alive. Example: const m = mesh.create({ positions: [0,0,0, 1,0,0, 0,1,0], indices: [0, 1, 2], submeshes: [{ material: { name: \"skin\", color: \"#e0b090\" } }] }); entity.get(\"MeshRenderer\").mesh = m.id;"
+       "doc": "Validates the arrays and makes a mesh. Missing normals and tangents are computed. Throws a teaching Error naming the field and the entry for a wrong array length, an index outside the vertices, a submesh outside the index list, NaN, or when 16384 meshes are alive (or the live meshes together pass about 4M vertices or 24M indices). Example: const m = mesh.create({ positions: [0,0,0, 1,0,0, 0,1,0], indices: [0, 1, 2], submeshes: [{ material: { name: \"skin\", color: \"#e0b090\" } }] }); entity.get(\"MeshRenderer\").mesh = m.id;"
       },
       {
        "sig": "update(mesh: Mesh | string, options: MeshOptions): Mesh",

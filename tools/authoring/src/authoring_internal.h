@@ -31,6 +31,9 @@ void register_timeline_authoring_commands(
     Engine::Impl& impl);  // timeline_commands.cpp: timeline.create, timeline.add_track, timeline.check, ...
 void register_voxel_commands(Engine& engine,
                              Engine::Impl& impl);  // voxel_commands.cpp: voxel.create, voxel.set, voxel.box, ...
+void register_level_doc_commands(
+    Engine& engine,
+    Engine::Impl& impl);  // level_doc_commands.cpp: level.create, level.add_brush, level.move, ...
 void register_world_map_doc_commands(Engine& engine,
                                      Engine::Impl& impl);  // world_map_doc_commands.cpp: biomes.create, worldmap.create
 void register_daycycle_authoring_commands(Engine& engine,
@@ -50,6 +53,9 @@ void register_vfx_review_commands(Engine& engine,
 void register_crowd_budget_commands(Engine& engine, Engine::Impl& impl);  // crowd_budget_commands.cpp: crowd.budget
 void register_level_progress_commands(Engine& engine,
                                       Engine::Impl& impl);  // level_progress_commands.cpp: level.check_progression
+void register_level_roles_commands(Engine& engine, Engine::Impl& impl);  // level_roles_command.cpp: level.roles
+void register_level_check_commands(Engine& engine, Engine::Impl& impl);  // level_check_command.cpp: level.check
+void register_level_kit_commands(Engine& engine, Engine::Impl& impl);    // level_kit_commands.cpp: level.kit_fit
 void register_mesh_commands(
     Engine& engine,
     Engine::Impl& impl);  // mesh_commands.cpp: mesh.create, mesh.update, mesh.destroy, mesh.save, mesh.list, mesh.info

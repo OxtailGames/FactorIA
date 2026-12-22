@@ -283,6 +283,11 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         toggle("Voxel", showVoxel_), "menu:voxel",
         "Edit a voxel document (*.voxel.json): its palette, layers and frames, and one slice of cells to paint; one "
         "stroke is one undo step. Double click a *.voxel.json in the Project panel to open it"));
+    view.push_back(
+        with(toggle("Level", showLevel_), "menu:level",
+             "Edit a greybox level document (*.level.json): its brushes, groups and material slots, and hollow, "
+             "mirror, array and clip on the selection; every edit is one undo step. Double click a "
+             "*.level.json in the Project panel to open it"));
     view.push_back(menu::separator());
     view.push_back(toggle("Show colliders", showColliders_));
     view.push_back(
@@ -320,6 +325,14 @@ menu::MainMenu Editor::build_main_menu(bool native) {
 
     // ---- Play
     std::vector<Item> playMenu;
+    playMenu.push_back(with(
+        menu::action(
+            "Play from here (Shift+F5)", [this] { play_from_viewport_centre(); }, editing && have),
+        "menu:play-from-here",
+        "Play with the player's character set down on the surface in the middle of the viewport, facing the way the "
+        "camera looks (Shift+F5).\nRight click a surface in the viewport to start from that one instead. The player "
+        "is the Level's guide entity, else the first CharacterController3D, else the entity tagged Player. Stop gives "
+        "the scene back as it was."));
     playMenu.push_back(with(menu::action(
                                 "Let the AI Play", [this] { start_auto_play(); }, editing && !autoPlay_.running()),
                             "menu:play-auto",

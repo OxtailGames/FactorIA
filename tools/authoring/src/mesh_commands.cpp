@@ -78,9 +78,9 @@ void register_mesh_commands(Engine& engine, Engine::Impl& I) {
          "real bounds. "
          "The mesh belongs to the running scene: loading a scene releases every mesh, and it is not written to scene "
          "files "
-         "(scene validation rejects an id in a file): use mesh.save for a file. At most 256 meshes, 1048576 vertices "
-         "and "
-         "6291456 indices each. Vertex colors multiply the base color. Example: mesh.create {\"positions\":[0,0,0, "
+         "(scene validation rejects an id in a file): use mesh.save for a file. At most 16384 meshes alive, "
+         "1048576 vertices and 6291456 indices each, about 4M vertices and 24M indices in all. Vertex colors multiply "
+         "the base color. Example: mesh.create {\"positions\":[0,0,0, "
          "1,0,0, 0,1,0],"
          "\"indices\":[0,1,2],\"submeshes\":[{\"material\":{\"name\":\"skin\",\"color\":[0.9,0.7,0.5,1]}}]}",
          schema_with(nullptr, nullptr, true), false, "render"},

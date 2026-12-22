@@ -505,3 +505,28 @@ TEST_CASE("project.graph: a VoxelVolume uses a voxel document (kind voxel), whic
     CHECK(has(r.result["unused"], "assets/voxels/spare.voxel.json"));  // a document nothing names is a candidate
     CHECK_FALSE(has(r.result["unused"], "assets/voxels/tree.voxel.json"));
 }
+
+TEST_CASE("project.graph: a LevelGeometry uses a level document (kind level), whose slots name the files they use") {
+    testing::TempDir tmp;
+    put(tmp, "factoria.json", R"({"format":"factoria.project/1","name":"g","mainScene":"scenes/main.scene.json"})");
+    put(tmp, "scenes/main.scene.json", R"({"format":"factoria.scene/1","entities":[
+        {"id":"lvl","components":{"LevelGeometry":{"document":"assets/levels/a.level.json"}}}]})");
+    put(tmp, "assets/levels/a.level.json",
+        R"({"format":"factoria.level/1","materials":{"brick":{"texture":"assets/tex/brick.png"}},
+            "brushes":[{"id":"a","kind":"box","size":[2,2,2],"material":"brick"}]})");
+    put(tmp, "assets/levels/spare.level.json", R"({"format":"factoria.level/1"})");
+    put(tmp, "assets/tex/brick.png", "x");
+    CommandRegistry registry;
+    register_project_graph_commands(registry, tmp.str());
+
+    auto r = call(registry, R"({"path":"assets/levels/a.level.json"})");
+    REQUIRE(r.ok);
+    CHECK(has_path(r.result["usedBy"], "scenes/main.scene.json", "level"));
+    CHECK(has_path(r.result["uses"], "assets/tex/brick.png"));
+
+    r = call(registry, R"({"unused":true})");
+    REQUIRE(r.ok);
+    CHECK(has(r.result["unused"], "assets/levels/spare.level.json"));
+    CHECK_FALSE(has(r.result["unused"], "assets/levels/a.level.json"));
+    CHECK_FALSE(has(r.result["unused"], "assets/tex/brick.png"));
+}

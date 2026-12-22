@@ -271,7 +271,18 @@ struct Params {
     double plankLength = 1.0;   // board length as a fraction of the picture's width; 0 = full width, no butt joints
     double gapWidth = 0.015;    // gap between boards as a fraction of a board's width
     double gapDarkness = 0.55;  // 0 = no darkening in the gaps, 1 = as dark as the accent allows
+    // brick, tiles, cobble, concrete, metal, dirt (the level presets)
+    int courses = 0;         // rows of bricks, tiles or plates from top to bottom; 0 = derived from `scale`
+    double jointWidth = -1;  // mortar, grout, seam or gap, as a fraction of a course; < 0 = the preset's own
+    int bond = 0;            // brick: index into kBonds
+    int pattern = 0;         // tiles: index into kPatterns
+    int finish = 0;          // metal: index into kFinishes
+    int panels = 0;          // concrete: formwork panels across the short side; 0 = none
 };
+
+const std::vector<std::string> kBonds = {"running", "stack", "flemish"};
+const std::vector<std::string> kPatterns = {"square", "hex", "herringbone"};
+const std::vector<std::string> kFinishes = {"plates", "brushed", "tread"};
 
 struct Preset {
     const char* name;
@@ -800,6 +811,404 @@ void draw_strata(Canvas& c, const Params& p, const Grid& g) {
     shade_by_height(c, 1.0 + 0.5 * amount);
 }
 
+// ---- the level presets: brick, tiles, cobble, concrete, plaster, metal, dirt --------------------------------------------
+
+double joint_of(const Params& p, double preset_default) { return p.jointWidth < 0 ? preset_default : p.jointWidth; }
+int even_up(int v) { return v % 2 == 0 ? v : v + 1; }
+double wrap_pos(double x, double period) { return x - std::floor(x / period) * period; }
+int count_for(const Params& p, int perPicture) { return p.courses > 0 ? p.courses : perPicture; }
+
+// Brick: courses of bricks laid in a bond, with mortar (`accent`), a tone of its own for every brick and chipped edges.
+// A running or flemish bond shifts every second course, so the number of courses is made even: the picture still repeats.
+void draw_brick(Canvas& c, const Params& p, const Grid& g) {
+    const bool stack = p.bond == 1, flemish = p.bond == 2;
+    int rows = count_for(p, std::max(2, int(std::lround(8.0 / p.scale))));
+    if (!stack) rows = even_up(rows);
+    const double ph = double(c.h) / rows;
+    // a brick is about 2.4 courses long; in a flemish bond a pair (stretcher + header) is 1.5 times that
+    const int cols = std::max(1, int(std::lround(c.w / (2.4 * ph * (flemish ? 1.5 : 1.0)))));
+    const double unitW = double(c.w) / cols, stretcher = unitW * 2.0 / 3.0;
+    const double joint = std::max(2.0, ph * joint_of(p, 0.12)), bevel = std::max(1.0, ph * 0.06);
+    const double amount = 0.35 + 0.65 * p.rough;
+    const Cells chipCells = g.per_px(3.0), faceCells = g.per_short(3.0 / p.scale), grainCells = g.per_px(1.6);
+    for (int y = 0; y < c.h; ++y) {
+        const int r = std::min(rows - 1, int(y / ph));
+        const double local = y + 0.5 - r * ph;
+        const double edgeY = std::min(local, ph - local);
+        const double shift = (!stack && (r & 1)) ? 0.5 * unitW : 0.0;  // half a brick (half a pair when flemish)
+        for (int x = 0; x < c.w; ++x) {
+            const double xs = wrap_pos(x + 0.5 - shift, double(c.w));
+            const int k = std::min(cols - 1, int(xs / unitW));
+            const double f = xs - k * unitW;
+            double start = 0, end = unitW;
+            int id = k;
+            if (flemish) {
+                if (f < stretcher) {
+                    end = stretcher;
+                    id = 2 * k;
+                } else {
+                    start = stretcher;
+                    id = 2 * k + 1;
+                }
+            }
+            const double u = (x + 0.5) / c.w, v = (y + 0.5) / c.h;
+            const double chip = fbm(g, u, v, chipCells, 2, 0.5, 3);
+            const double face = fbm(g, u, v, faceCells, 3, 0.5, 2), grain = fbm(g, u, v, grainCells, 2, 0.7, 4);
+            // chipped edges: the noise eats into the brick near its border
+            const double d =
+                std::min(std::min(f - start, end - f), edgeY) - std::max(0.0, chip - 0.1) * ph * 0.14 * amount;
+            const u32 bid = hash3(r, id, p.seed + 51u);
+            const double tone = 0.80 + 0.40 * unit(bid), hue = unit(mix_bits(bid ^ 0x2545f491u)) - 0.5;
+            Rgb brick = {p.base.r * tone * (1.0 + hue * 0.14), p.base.g * tone * (1.0 + hue * 0.04),
+                         p.base.b * tone * (1.0 - hue * 0.14), p.base.a};
+            brick = scaled(brick, 1.0 + face * 0.10 * amount + grain * 0.06);
+            const Rgb mortar = scaled(p.accent, 1.0 + grain * 0.16);
+            const double body = smoothstep(joint * 0.5, joint * 0.5 + 1.0, d);
+            const double inFace = smoothstep(joint * 0.5, joint * 0.5 + bevel, d);
+            c.px[c.at(x, y)] = mix(mortar, brick, body);
+            c.height[c.at(x, y)] = 0.22 + inFace * (0.45 + face * 0.06 * amount + grain * 0.03);
+        }
+    }
+    shade_by_height(c, 1.1 + 0.5 * amount);
+}
+
+// Where a pixel is in a tiling: the distance to the nearest joint (in pixels) and a hash that is the same for the same tile.
+struct TileHit {
+    double d = 0;
+    u32 id = 0;
+};
+
+// Tiles: square, hex or herringbone, with grout (`accent`), a tone of its own for every tile and a bevel.
+void draw_tiles(Canvas& c, const Params& p, const Grid& g) {
+    // square: rows x cols
+    const int sqRows = count_for(p, std::max(2, int(std::lround(4.0 / p.scale))));
+    const double sqH = double(c.h) / sqRows;
+    const int sqCols = std::max(1, int(std::lround(c.w / sqH)));
+    const double sqW = double(c.w) / sqCols;
+    // hex (pointy top): the rows are even so the shifted rows wrap; regular when the picture's sides allow it
+    const int hexRows = even_up(count_for(p, std::max(2, int(std::lround(4.0 / p.scale)))));
+    const double hexB = double(c.h) / hexRows;
+    const int hexCols = std::max(1, int(std::lround(c.w / (hexB / 0.8660254))));
+    const double hexA = double(c.w) / hexCols, hexKy = hexA * 0.8660254 / hexB;
+    // herringbone: 2 x 1 blocks; the arrangement repeats every 4 x 4 block units
+    const int hbN = std::max(1, int(std::lround(count_for(p, std::max(4, int(std::lround(8.0 / p.scale)))) / 4.0)));
+    const double hbUy = double(c.h) / (4.0 * hbN);
+    const int hbM = std::max(1, int(std::lround(c.w / (4.0 * hbUy))));
+    const double hbUx = double(c.w) / (4.0 * hbM);
+    const int perX = 4 * hbM, perY = 4 * hbN;
+    const double unitSize = p.pattern == 0 ? std::min(sqW, sqH) : p.pattern == 1 ? hexB : std::min(hbUx, hbUy) * 2.0;
+
+    auto hit = [&](int x, int y) -> TileHit {
+        const double px = x + 0.5, py = y + 0.5;
+        TileHit h;
+        if (p.pattern == 0) {
+            const int i = std::min(sqCols - 1, int(px / sqW)), j = std::min(sqRows - 1, int(py / sqH));
+            h.d = std::min({px - i * sqW, (i + 1) * sqW - px, py - j * sqH, (j + 1) * sqH - py});
+            h.id = hash3(i, j, p.seed + 61u);
+        } else if (p.pattern == 1) {
+            const int j0 = int(std::floor(py / hexB)), i0 = int(std::floor(px / hexA));
+            double f1 = 1e18, f2 = 1e18, p1x = 0, p1y = 0, p2x = 0, p2y = 0;
+            for (int dj = -2; dj <= 2; ++dj) {
+                for (int di = -2; di <= 2; ++di) {
+                    const int i = i0 + di, j = j0 + dj;
+                    const double cx = (i + 0.5 + 0.5 * (wrap_cell(j, hexRows) & 1)) * hexA, cy = (j + 0.5) * hexB;
+                    const double ddx = cx - px, ddy = (cy - py) * hexKy;
+                    const double dist = std::sqrt(ddx * ddx + ddy * ddy);
+                    if (dist < f1) {
+                        f2 = f1;
+                        p2x = p1x;
+                        p2y = p1y;
+                        f1 = dist;
+                        p1x = ddx;
+                        p1y = ddy;
+                        h.id = hash3(wrap_cell(i, hexCols), wrap_cell(j, hexRows), p.seed + 62u);
+                    } else if (dist < f2) {
+                        f2 = dist;
+                        p2x = ddx;
+                        p2y = ddy;
+                    }
+                }
+            }
+            const double sep = std::sqrt((p2x - p1x) * (p2x - p1x) + (p2y - p1y) * (p2y - p1y));
+            h.d = sep > 1e-9 ? (f2 * f2 - f1 * f1) / (2.0 * sep) : 0.0;
+        } else {
+            // blocks of 2 x 1 units: a horizontal one at (a, b) with a - b a multiple of 4 covers [a, a+2] x [b, b+1] and has a
+            // vertical one to its right, [a+2, a+3] x [b-1, b+1]; every point lies in exactly one of them
+            const double X = px / hbUx, Y = py / hbUy;
+            const int fx = int(std::floor(X)), fy = int(std::floor(Y));
+            double x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+            int ba = 0, bb = 0, type = 0;
+            for (int a = fx - 1; a <= fx; ++a) {
+                if (wrap_cell(a - fy, 4) == 0) {
+                    x0 = a, x1 = a + 2, y0 = fy, y1 = fy + 1;
+                    ba = a, bb = fy, type = 0;
+                }
+            }
+            for (int b = fy; b <= fy + 1; ++b) {
+                const int a = fx - 2;
+                if (wrap_cell(a - b, 4) == 0) {
+                    x0 = a + 2, x1 = a + 3, y0 = b - 1, y1 = b + 1;
+                    ba = a, bb = b, type = 1;
+                }
+            }
+            h.d = std::min({(X - x0) * hbUx, (x1 - X) * hbUx, (Y - y0) * hbUy, (y1 - Y) * hbUy});
+            h.id = hash3(wrap_cell(ba, perX), wrap_cell(bb, perY), p.seed + 63u + u32(type));
+        }
+        return h;
+    };
+
+    const double joint = std::max(2.0, unitSize * joint_of(p, 0.05)), bevel = std::max(1.0, unitSize * 0.03);
+    const double amount = 0.35 + 0.65 * p.rough;
+    const Cells faceCells = g.per_short(3.0 / p.scale), speckCells = g.per_px(1.5);
+    for (int y = 0; y < c.h; ++y) {
+        for (int x = 0; x < c.w; ++x) {
+            const TileHit t = hit(x, y);
+            const double u = (x + 0.5) / c.w, v = (y + 0.5) / c.h;
+            const double face = fbm(g, u, v, faceCells, 3, 0.5, 2), speck = fbm(g, u, v, speckCells, 2, 0.6, 3);
+            const double tone = 0.90 + 0.20 * unit(t.id) * (0.4 + 0.6 * amount);
+            const Rgb tile = scaled(p.base, tone * (1.0 + face * 0.05 * amount + speck * 0.04));
+            const Rgb grout = scaled(p.accent, 1.0 + speck * 0.12);
+            const double body = smoothstep(joint * 0.5, joint * 0.5 + 1.0, t.d);
+            const double inFace = smoothstep(joint * 0.5, joint * 0.5 + bevel, t.d);
+            c.px[c.at(x, y)] = mix(grout, tile, body);
+            c.height[c.at(x, y)] = 0.2 + inFace * (0.6 + face * 0.02 * amount);
+        }
+    }
+    shade_by_height(c, 1.0 + 0.5 * amount);
+}
+
+// Cobble: rounded stones packed close in an irregular pattern, each its own tone, domed, with dark soil in the gaps.
+void draw_cobble(Canvas& c, const Params& p, const Grid& g) {
+    const Cells stoneCells = g.per_short(6.0 / p.scale), pitCells = g.per_px(1.6),
+                toneCells = g.per_short(2.5 / p.scale);
+    const double cellPx = std::min(double(c.w) / stoneCells.x, double(c.h) / stoneCells.y);
+    const double aa = 1.0 / std::max(cellPx, 1.0);
+    const double gap = joint_of(p, 0.10);
+    const double amount = 0.35 + 0.65 * p.rough;
+    for (int y = 0; y < c.h; ++y) {
+        for (int x = 0; x < c.w; ++x) {
+            const double u = (x + 0.5) / c.w, v = (y + 0.5) / c.h;
+            const Worley a = worley(g, u, v, stoneCells, 0.35 + 0.35 * amount, 1);
+            const double body = smoothstep(gap * 0.5 - aa, gap * 0.5 + aa, a.edge);
+            const double dome = std::pow(smoothstep(gap * 0.5, gap + 0.30, a.edge), 0.6);
+            const double tone = unit(a.id), warm = unit(mix_bits(a.id ^ 0x2545f491u)) - 0.5;
+            const double cloud = fbm(g, u, v, toneCells, 3, 0.5, 4), pit = fbm(g, u, v, pitCells, 2, 0.7, 5);
+            Rgb col = scaled(p.base, 0.78 + 0.44 * tone);
+            col = {col.r * (1.0 + warm * 0.12), col.g * (1.0 + warm * 0.02), col.b * (1.0 - warm * 0.12), col.a};
+            col = scaled(col, 1.0 + cloud * 0.10 * amount + pit * 0.10 * amount - (1.0 - dome) * 0.18);
+            const Rgb soil = scaled(p.accent, 1.0 + pit * 0.25);
+            c.px[c.at(x, y)] = mix(soil, col, body);
+            c.height[c.at(x, y)] = body * (0.25 + 0.65 * dome) + pit * 0.03 * amount;
+        }
+    }
+    shade_by_height(c, 1.2);
+}
+
+// Concrete: a smooth grey with pores, soft stains and rain streaks; `panels` adds formwork seams and tie holes.
+void draw_concrete(Canvas& c, const Params& p, const Grid& g) {
+    const double s = std::min(c.w, c.h);
+    const Cells cloudCells = g.per_short(2.5 / p.scale), blotchCells = g.per_short(6.0 / p.scale),
+                fineCells = g.per_px(2.0), poreCells = g.per_px(1.7);
+    const Cells streakCells = {std::max(1, int(std::lround(10.0 / p.scale * c.w / s))),
+                               std::max(1, int(std::lround(1.5 / p.scale)))};
+    const double amount = 0.3 + 0.7 * p.rough;
+    const int pnx = p.panels > 0 ? std::max(1, int(std::lround(p.panels * c.w / s))) : 0,
+              pny = p.panels > 0 ? std::max(1, int(std::lround(p.panels * c.h / s))) : 0;
+    const double pw = pnx > 0 ? double(c.w) / pnx : 1.0, phh = pny > 0 ? double(c.h) / pny : 1.0;
+    const double seamW = std::max(1.5, std::min(pw, phh) * joint_of(p, 0.012)),
+                 holeR = std::max(1.5, std::min(pw, phh) * 0.025);
+    for (int y = 0; y < c.h; ++y) {
+        for (int x = 0; x < c.w; ++x) {
+            const double u = (x + 0.5) / c.w, v = (y + 0.5) / c.h;
+            const double cloud = fbm(g, u, v, cloudCells, 4, 0.5, 1), blotch = fbm(g, u, v, blotchCells, 3, 0.5, 2),
+                         fine = fbm(g, u, v, fineCells, 2, 0.6, 3);
+            const double stain = smoothstep(0.15, 0.55, blotch) * amount;
+            const double streak = smoothstep(0.05, 0.6, fbm(g, u, v, streakCells, 3, 0.6, 4)) * amount;
+            const double pore = smoothstep(0.86, 0.96,
+                                           vnoise(u * poreCells.x, v * poreCells.y, g.tile ? poreCells.x : 0,
+                                                  g.tile ? poreCells.y : 0, g.seed + 5u));
+            double tone = 1.0 + cloud * 0.07 + fine * 0.05 * amount - stain * 0.16 - streak * 0.10 - pore * 0.28;
+            double hgt = 0.5 + cloud * 0.04 + fine * 0.05 - pore * 0.25;
+            double seam = 0, hole = 0;
+            if (pnx > 0) {
+                const double px = x + 0.5, py = y + 0.5;
+                const double lx = px - std::floor(px / pw) * pw, ly = py - std::floor(py / phh) * phh;
+                const double dseam = std::min({lx, pw - lx, ly, phh - ly});
+                seam = 1.0 - smoothstep(seamW * 0.5, seamW * 0.5 + 1.5, dseam);
+                const double qx = (std::floor(lx / (pw * 0.5)) + 0.5) * pw * 0.5,
+                             qy = (std::floor(ly / (phh * 0.5)) + 0.5) * phh * 0.5;
+                const double hd = std::sqrt((lx - qx) * (lx - qx) + (ly - qy) * (ly - qy));
+                hole = 1.0 - smoothstep(holeR * 0.85, holeR * 1.15, hd);
+                tone -= seam * 0.25 + hole * 0.40;
+                hgt -= seam * 0.30 + hole * 0.40;
+            }
+            const Rgb col =
+                scaled(mix(p.base, p.accent, clamp01(stain * 0.35 + streak * 0.2 + pore * 0.5)), std::max(tone, 0.2));
+            c.px[c.at(x, y)] = col;
+            c.height[c.at(x, y)] = hgt;
+        }
+    }
+    shade_by_height(c, 0.8 + 0.5 * amount);
+}
+
+// Plaster: a smooth coat with soft undulations, hairline cracks and patches where it was mended.
+void draw_plaster(Canvas& c, const Params& p, const Grid& g) {
+    const Cells waveCells = g.per_short(2.0 / p.scale), patchCells = g.per_short(3.0 / p.scale),
+                crackCells = g.per_short(5.0 / p.scale), areaCells = g.per_short(2.0 / p.scale),
+                grainCells = g.per_px(2.0);
+    const double amount = 0.3 + 0.7 * p.rough;
+    const double crackW = 0.008 + 0.012 * amount;
+    for (int y = 0; y < c.h; ++y) {
+        for (int x = 0; x < c.w; ++x) {
+            const double u = (x + 0.5) / c.w, v = (y + 0.5) / c.h;
+            const double wave = fbm(g, u, v, waveCells, 3, 0.5, 1), grain = fbm(g, u, v, grainCells, 2, 0.6, 3);
+            const double patchField = fbm(g, u, v, patchCells, 3, 0.5, 2);
+            const double patchMask = smoothstep(0.26, 0.30, patchField) * amount;
+            const double patchEdge = (1.0 - smoothstep(0.0, 0.025, std::abs(patchField - 0.28))) * amount;
+            const double wu = u + 0.02 * fbm(g, u, v, crackCells, 2, 0.5, 4),
+                         wv = v + 0.02 * fbm(g, u, v, crackCells, 2, 0.5, 7);
+            const double ridge = std::abs(fbm(g, wu, wv, crackCells, 4, 0.5, 5));
+            const double area = smoothstep(-0.1, 0.25, fbm(g, u, v, areaCells, 2, 0.5, 6));
+            const double crack = (1.0 - smoothstep(0.0, crackW, ridge)) * area;
+            Rgb col = scaled(p.base, 1.0 + wave * 0.05 + grain * 0.03);
+            col = mix(col, scaled(p.base, 1.06), patchMask);
+            col = mix(col, p.accent, patchEdge * 0.18);
+            col = mix(col, p.accent, crack * 0.75);
+            c.px[c.at(x, y)] = col;
+            c.height[c.at(x, y)] =
+                0.5 + wave * 0.08 + grain * 0.03 + patchMask * 0.06 + patchEdge * 0.04 - crack * 0.25;
+        }
+    }
+    shade_by_height(c, 0.9);
+}
+
+// Metal: `plates` (bolted plates with seams and rivets), `brushed` (fine streaks along the width) or `tread` (a diamond tread
+// plate with raised lugs at right angles to each other).
+void draw_metal_plates(Canvas& c, const Params& p, const Grid& g) {
+    const int rows = count_for(p, std::max(2, int(std::lround(3.0 / p.scale))));
+    const double ph = double(c.h) / rows;
+    const int cols = std::max(1, int(std::lround(c.w / (1.6 * ph))));
+    const double pw = double(c.w) / cols;
+    const double seam = std::max(2.0, ph * joint_of(p, 0.03)), bevel = std::max(1.5, ph * 0.04);
+    const double inset = ph * 0.12, rr = std::max(1.5, ph * 0.04);
+    const double amount = 0.35 + 0.65 * p.rough;
+    const Cells brushCells = {std::max(1, int(std::lround(3.0 / p.scale))), g.per_px(1.2).y},
+                wearCells = g.per_short(3.0 / p.scale), scratchCells = {2, g.per_px(0.8).y};
+    for (int y = 0; y < c.h; ++y) {
+        const int j = std::min(rows - 1, int(y / ph));
+        const double ly = y + 0.5 - j * ph;
+        for (int x = 0; x < c.w; ++x) {
+            const int i = std::min(cols - 1, int(x / pw));
+            const double lx = x + 0.5 - i * pw;
+            const double d = std::min({lx, pw - lx, ly, ph - ly});
+            const u32 pid = hash3(i, j, p.seed + 71u);
+            const double u = (x + 0.5) / c.w, v = (y + 0.5) / c.h;
+            const double brush = fbm(g, u, v, brushCells, 3, 0.65, 3), wear = fbm(g, u, v, wearCells, 3, 0.5, 4);
+            const double scratch = smoothstep(0.30, 0.60, fbm(g, u, v, scratchCells, 2, 0.6, 5)) * amount;
+            const double qx = lx < pw * 0.5 ? inset : pw - inset, qy = ly < ph * 0.5 ? inset : ph - inset;
+            const double rd = std::sqrt((lx - qx) * (lx - qx) + (ly - qy) * (ly - qy));
+            const double rivet = 1.0 - smoothstep(rr * 0.85, rr * 1.15, rd);
+            const double dome = rivet * std::sqrt(std::max(0.0, 1.0 - (rd / rr) * (rd / rr)));
+            const double body = smoothstep(seam * 0.5, seam * 0.5 + 1.0, d);
+            const double inFace = smoothstep(seam * 0.5, seam * 0.5 + bevel, d);
+            Rgb plate = scaled(p.base, (0.88 + 0.24 * unit(pid)) *
+                                           (1.0 + brush * 0.07 * amount + wear * 0.06 * amount + scratch * 0.10));
+            plate = scaled(plate, 1.0 + dome * 0.25);
+            c.px[c.at(x, y)] = mix(scaled(p.accent, 1.0 + brush * 0.1), plate, body);
+            c.height[c.at(x, y)] = 0.25 + inFace * (0.45 + brush * 0.02) + dome * 0.25;
+        }
+    }
+    shade_by_height(c, 1.2);
+}
+
+void draw_metal_brushed(Canvas& c, const Params& p, const Grid& g) {
+    const Cells brushCells = {std::max(1, int(std::lround(3.0 / p.scale))), g.per_px(1.2).y},
+                bandCells = {1, g.per_short(4.0 / p.scale).y}, scratchCells = {2, g.per_px(0.8).y},
+                wearCells = g.per_short(2.5 / p.scale);
+    const double amount = 0.3 + 0.7 * p.rough;
+    for (int y = 0; y < c.h; ++y) {
+        for (int x = 0; x < c.w; ++x) {
+            const double u = (x + 0.5) / c.w, v = (y + 0.5) / c.h;
+            const double brush = fbm(g, u, v, brushCells, 3, 0.65, 3), band = fbm(g, u, v, bandCells, 2, 0.5, 4),
+                         wear = fbm(g, u, v, wearCells, 3, 0.5, 6);
+            const double scratch = smoothstep(0.35, 0.65, fbm(g, u, v, scratchCells, 2, 0.6, 5)) * amount;
+            Rgb col = scaled(p.base, 1.0 + brush * 0.12 * amount + band * 0.08 + wear * 0.05);
+            col = mix(col, scaled(p.accent, 2.0), scratch * 0.25);
+            c.px[c.at(x, y)] = col;
+            c.height[c.at(x, y)] = 0.5 + brush * 0.04 * amount - scratch * 0.04;
+        }
+    }
+    shade_by_height(c, 0.6);
+}
+
+void draw_metal_tread(Canvas& c, const Params& p, const Grid& g) {
+    const double s = std::min(c.w, c.h);
+    const int nx = even_up(std::max(2, int(std::lround(7.0 / p.scale * c.w / s)))),
+              ny = even_up(std::max(2, int(std::lround(7.0 / p.scale * c.h / s))));
+    const double cw = double(c.w) / nx, ch = double(c.h) / ny, ky = cw / ch;
+    const double halfLen = 0.36 * cw, width = 0.09 * cw, aa = 1.0;
+    const double amount = 0.3 + 0.7 * p.rough;
+    const Cells wearCells = g.per_short(3.0 / p.scale), grainCells = g.per_px(1.6);
+    const double c45 = 0.70710678;
+    for (int y = 0; y < c.h; ++y) {
+        const int j = std::min(ny - 1, int(y / ch));
+        for (int x = 0; x < c.w; ++x) {
+            const int i = std::min(nx - 1, int(x / cw));
+            const double dx = x + 0.5 - (i + 0.5) * cw, dy = (y + 0.5 - (j + 0.5) * ch) * ky;
+            const double sign = ((i + j) & 1) ? 1.0 : -1.0;
+            const double along = (dx + sign * dy) * c45, across = (-sign * dx + dy) * c45;
+            const double q = std::max(std::abs(along) - (halfLen - width), 0.0);
+            const double dist = std::sqrt(q * q + across * across);
+            const double lug = 1.0 - smoothstep(width - aa, width + aa, dist);
+            const double top = std::sqrt(clamp01(1.0 - dist / width));
+            const double u = (x + 0.5) / c.w, v = (y + 0.5) / c.h;
+            const double wear = fbm(g, u, v, wearCells, 3, 0.5, 4), grain = fbm(g, u, v, grainCells, 2, 0.6, 5);
+            Rgb col = scaled(p.base, 1.0 + wear * 0.08 * amount + grain * 0.05 * amount);
+            col = mix(scaled(col, 0.72), scaled(col, 1.08), lug);
+            c.px[c.at(x, y)] = col;
+            c.height[c.at(x, y)] = 0.25 + lug * (0.35 + 0.35 * top) + grain * 0.02;
+        }
+    }
+    shade_by_height(c, 1.1);
+}
+
+void draw_metal(Canvas& c, const Params& p, const Grid& g) {
+    if (p.finish == 1)
+        draw_metal_brushed(c, p, g);
+    else if (p.finish == 2)
+        draw_metal_tread(c, p, g);
+    else
+        draw_metal_plates(c, p, g);
+}
+
+// Dirt: soil with clods, fine grain, damp patches and small stones half buried in it.
+void draw_dirt(Canvas& c, const Params& p, const Grid& g) {
+    const Cells clodCells = g.per_short(8.0 / p.scale), moistCells = g.per_short(2.5 / p.scale),
+                grainCells = g.per_px(1.5), stoneCells = g.per_short(14.0 / p.scale);
+    const double amount = 0.35 + 0.65 * p.rough;
+    const double cellPx = std::min(double(c.w) / stoneCells.x, double(c.h) / stoneCells.y);
+    const double aa = 1.0 / std::max(cellPx, 1.0);
+    for (int y = 0; y < c.h; ++y) {
+        for (int x = 0; x < c.w; ++x) {
+            const double u = (x + 0.5) / c.w, v = (y + 0.5) / c.h;
+            const double clod = fbm(g, u, v, clodCells, 4, 0.55, 1), grain = fbm(g, u, v, grainCells, 3, 0.65, 2);
+            const double moist = smoothstep(-0.1, 0.4, fbm(g, u, v, moistCells, 3, 0.5, 3));
+            const Worley w = worley(g, u, v, stoneCells, 0.7, 4);
+            // a quarter of the cells hold a stone; its size follows the cell's hash
+            const bool hasStone = unit(mix_bits(w.id ^ 0x9e3779b9u)) < 0.25;
+            const double radius = 0.12 + 0.18 * unit(mix_bits(w.id ^ 0x2545f491u));
+            const double stone = hasStone ? 1.0 - smoothstep(radius - aa, radius + aa, w.f1) : 0.0;
+            const double stoneDome = hasStone ? std::sqrt(clamp01(1.0 - w.f1 / radius)) : 0.0;
+            Rgb col = mix(p.base, p.accent, clamp01(0.30 + moist * 0.45 * amount + clod * 0.25 * amount));
+            col = scaled(col, 1.0 + grain * 0.14 * amount);
+            const Rgb rock = scaled({0.55, 0.52, 0.47, 1.0}, 0.8 + 0.4 * unit(w.id));
+            c.px[c.at(x, y)] = mix(col, scaled(rock, 1.0 - (1.0 - stoneDome) * 0.25), stone);
+            c.height[c.at(x, y)] = 0.4 + clod * 0.14 * amount + grain * 0.06 + stone * (0.15 + 0.25 * stoneDome);
+        }
+    }
+    shade_by_height(c, 1.1 + 0.5 * amount);
+}
+
 void draw_value(Canvas& c, const Params& p, const Grid& g) {
     const Cells cells = g.per_short(8.0 / p.scale);
     for (int y = 0; y < c.h; ++y) {
@@ -916,6 +1325,29 @@ const Preset kPresets[] = {
      "#b3aa9a stones, #2f2b26 gaps", hex(0xb3aa9a), hex(0x2f2b26), 0, true, true, draw_pebbles},
     {"strata", "layered rock: horizontal bands with their own tones, a fine seam between layers and grain",
      "#b8a58a light layers, #5a4a3a dark layers", hex(0xb8a58a), hex(0x5a4a3a), 0, true, true, draw_strata},
+    {"brick",
+     "brick wall: courses in a `bond` (running, stack, flemish), mortar in `accent`, a tone for every brick and "
+     "chipped "
+     "edges",
+     "#9b4a35 brick, #b9b2a2 mortar", hex(0x9b4a35), hex(0xb9b2a2), 0, true, true, draw_brick},
+    {"tiles",
+     "floor or wall tiles in a `pattern` (square, hex, herringbone), grout in `accent`, a tone for every tile and a "
+     "bevel",
+     "#c9c3b6 tile, #6f6a60 grout", hex(0xc9c3b6), hex(0x6f6a60), 0, true, true, draw_tiles},
+    {"cobble", "cobblestones: rounded stones packed close, each its own tone, with dark soil in the gaps",
+     "#8a8780 stone, #2e2b27 gaps", hex(0x8a8780), hex(0x2e2b27), 0, true, true, draw_cobble},
+    {"concrete",
+     "concrete: smooth grey with pores, stains and rain streaks; `panels` adds formwork seams and tie holes",
+     "#9a9a96 concrete, #4a4a46 stains and pores", hex(0x9a9a96), hex(0x4a4a46), 0, true, true, draw_concrete},
+    {"plaster", "plaster: a smooth coat with soft undulations, hairline cracks and mended patches",
+     "#d8d2c4 plaster, #6e675a cracks", hex(0xd8d2c4), hex(0x6e675a), 0, true, true, draw_plaster},
+    {"metal",
+     "metal in a `finish`: plates (bolted plates with seams and rivets), brushed (fine streaks) or tread (diamond "
+     "tread "
+     "plate)",
+     "#8f969c steel, #30353a seams", hex(0x8f969c), hex(0x30353a), 0, true, true, draw_metal},
+    {"dirt", "soil: clods, fine grain, damp patches and small half-buried stones", "#6b4a2f soil, #2e1f12 damp",
+     hex(0x6b4a2f), hex(0x2e1f12), 0, true, true, draw_dirt},
     {"value", "value noise (smooth blobs) from `color` to `accent`", "#202020 to #f2f2f2", hex(0x202020), hex(0xf2f2f2),
      0, true, false, draw_value},
     {"fbm", "fractal noise (clouds; `roughness` adds octaves) from `color` to `accent`", "#202020 to #f2f2f2",
@@ -1077,8 +1509,38 @@ struct TextureSpec {
 };
 
 const std::vector<std::string> kPictureKeys = {
-    "preset",   "width",    "height",        "seed",  "color",      "accent",      "scale",    "roughness",
-    "tileable", "vignette", "vignetteWidth", "angle", "plankCount", "plankLength", "gapWidth", "gapDarkness"};
+    "preset",   "width",      "height",        "seed",    "color",      "accent",      "scale",    "roughness",
+    "tileable", "vignette",   "vignetteWidth", "angle",   "plankCount", "plankLength", "gapWidth", "gapDarkness",
+    "courses",  "jointWidth", "bond",          "pattern", "finish",     "panels"};
+
+// A text argument that is one of `names` (case does not matter); the index of it, or `def` when the key is absent.
+int enum_arg(const ArgCtx& ctx, const Json& a, const char* key, const std::vector<std::string>& names, int def) {
+    auto it = a.find(key);
+    if (it == a.end() || it->is_null()) return def;
+    const std::string pointer = ctx.prefix + "/" + key;
+    if (!it->is_string())
+        arg_error(ctx.command.c_str(), pointer, "expected a string.", "One of: " + join(names, ", ") + ".");
+    const std::string value = to_lower(it->get<std::string>());
+    for (std::size_t i = 0; i < names.size(); ++i)
+        if (names[i] == value) return int(i);
+    arg_error(ctx.command.c_str(), pointer, "unknown value '" + value + "'.",
+              did_you_mean(value, names) + " One of: " + join(names, ", ") + ".");
+}
+
+// Which presets an option changes (the others ignore it and say so in `warnings`).
+struct OptionUse {
+    const char* key;
+    std::vector<std::string> presets;
+};
+const std::vector<OptionUse>& level_options() {
+    static const std::vector<OptionUse> v = {{"courses", {"brick", "tiles", "metal"}},
+                                             {"jointWidth", {"brick", "tiles", "cobble", "concrete", "metal"}},
+                                             {"bond", {"brick"}},
+                                             {"pattern", {"tiles"}},
+                                             {"finish", {"metal"}},
+                                             {"panels", {"concrete"}}};
+    return v;
+}
 
 TextureSpec parse_texture_spec(const ArgCtx& ctx, const Json& a) {
     TextureSpec spec;
@@ -1129,6 +1591,30 @@ TextureSpec parse_texture_spec(const ArgCtx& ctx, const Json& a) {
     p.gapDarkness = number_arg(ctx, a, "gapDarkness", p.gapDarkness, 0.0, 1.0,
                                "0 leaves the gaps the colour of the wood, 1 makes them as dark as the accent allows.");
 
+    if (a.contains("courses") && !a["courses"].is_null()) {
+        const Json& cr = a["courses"];
+        if (!cr.is_number_integer() || cr.get<long long>() < 1 || cr.get<long long>() > 64)
+            arg_error(ctx.command.c_str(), ctx.prefix + "/courses", "expected a whole number of rows from 1 to 64.",
+                      "It is how many rows of bricks, tiles or plates are stacked from the top to the bottom of the "
+                      "picture; leave it out to follow `scale`.");
+        p.courses = int(cr.get<long long>());
+    }
+    p.jointWidth =
+        number_arg(ctx, a, "jointWidth", p.jointWidth, 0.0, 0.5,
+                   "A fraction of a course (brick), tile, plate, stone or panel: 0.03 is a fine joint, 0.12 a "
+                   "thick mortar joint. Leave it out for the preset's own.");
+    p.bond = enum_arg(ctx, a, "bond", kBonds, p.bond);
+    p.pattern = enum_arg(ctx, a, "pattern", kPatterns, p.pattern);
+    p.finish = enum_arg(ctx, a, "finish", kFinishes, p.finish);
+    if (a.contains("panels") && !a["panels"].is_null()) {
+        const Json& pn = a["panels"];
+        if (!pn.is_number_integer() || pn.get<long long>() < 0 || pn.get<long long>() > 16)
+            arg_error(ctx.command.c_str(), ctx.prefix + "/panels", "expected a whole number from 0 to 16.",
+                      "It is how many formwork panels fit across the short side of the picture; 0 (the default) has no "
+                      "seams and no tie holes.");
+        p.panels = int(pn.get<long long>());
+    }
+
     std::vector<std::string>& warnings = spec.warnings;
     if (p.tile && !preset->canTile) {
         warnings.push_back(std::format("tileable was ignored: a {} has an edge by nature. Use paper, wood, leather or "
@@ -1147,6 +1633,24 @@ TextureSpec parse_texture_spec(const ArgCtx& ctx, const Json& a) {
         for (const char* key : {"plankCount", "plankLength", "gapWidth", "gapDarkness"})
             if (a.contains(key))
                 warnings.push_back(std::string(key) + " only changes the planks preset; it was ignored.");
+    }
+    for (const OptionUse& opt : level_options()) {
+        if (!a.contains(opt.key) || a[opt.key].is_null()) continue;
+        if (std::find(opt.presets.begin(), opt.presets.end(), presetName) != opt.presets.end()) continue;
+        warnings.push_back(std::string(opt.key) + " only changes the " + join(opt.presets, ", ") +
+                           " presets; it was ignored.");
+    }
+    // jointWidth is accepted by these presets, but only some of their pictures have a joint to draw
+    if (a.contains("jointWidth") && !a["jointWidth"].is_null()) {
+        if (presetName == "concrete" && p.panels == 0)
+            warnings.push_back(
+                "jointWidth only changes the seams between formwork panels; with `panels` 0 there are none, so it "
+                "was ignored. Set `panels` (1 to 16) to get seams.");
+        else if (presetName == "metal" && p.finish != 0)
+            warnings.push_back(
+                std::format("jointWidth only changes the seams between the plates of `finish` \"plates\"; "
+                            "\"{}\" has none, so it was ignored.",
+                            kFinishes[std::size_t(p.finish)]));
     }
     if (a.contains("vignetteWidth") && !a["vignetteWidth"].is_null() && (presetName == "vignette" || p.vignette <= 0))
         warnings.push_back("vignetteWidth only matters when the edge is darkened (a `vignette` above 0 on a preset "
@@ -1174,6 +1678,11 @@ TextureSpec parse_texture_spec(const ArgCtx& ctx, const Json& a) {
         used["plankLength"] = p.plankLength;
         used["gapWidth"] = p.gapWidth;
         used["gapDarkness"] = p.gapDarkness;
+    }
+    for (const OptionUse& opt : level_options()) {
+        if (!a.contains(opt.key) || a[opt.key].is_null()) continue;
+        if (std::find(opt.presets.begin(), opt.presets.end(), presetName) != opt.presets.end())
+            used[opt.key] = a[opt.key];
     }
     spec.used = std::move(used);
     return spec;
@@ -1306,22 +1815,24 @@ void register_texture_command(CommandRegistry& registry, const std::string& proj
     info.category = "assets";
     info.readOnly = false;
     info.summary =
-        "Make a material texture (paper, parchment, wood, planks, leather, fabric, stone, bark, leaf, grass, moss, "
-        "pebbles, strata, noise, gradient, vignette) offline: a seeded PNG, no provider and no key.";
+        "Make a material texture (paper, parchment, wood, planks, leather, fabric, stone, brick, tiles, cobble, "
+        "concrete, plaster, metal, dirt, bark, leaf, grass, moss, pebbles, strata, noise, gradient, vignette) offline: "
+        "a seeded PNG, no provider and no key.";
     info.description =
         "Paints a procedural texture at `path` (under assets/, ending in .png) with no AI provider and no "
         "key: free, offline and seeded (the same arguments give the same picture with the same build of "
         "factoria; another `seed` is another take of the material). Use it for backgrounds, desks, book "
         "covers and pages, floors, walls and surfaces when no image provider is configured "
-        "(assets.generate_image would fail with no_provider), or when you want a flat material you can tune: "
-        "`color` and `accent` recolour it, `scale` makes the features bigger or smaller, `roughness` goes "
+        "(assets.generate_image would fail with no_provider), or when you want a flat material you can tune. "
+        "It makes surfaces, not drawings: for a picture of a subject (a portrait, an icon, an ornament) write an SVG "
+        "and call assets.rasterize_svg. Records provenance in assets.json. Look at the picture in the result and "
+        "adjust. " FA_COMMAND_DETAILS
+        "Tuning: `color` and `accent` recolour it, `scale` makes the features bigger or smaller, `roughness` goes "
         "from smooth and even (0) to worn and uneven (1), `tileable` makes the picture repeat with no seam, "
         "`normalMap` also writes a tangent-space normal map next to it (`<name>_n.png`, +Y up) for lit "
-        "sprites and 3D materials. Textures are lit from the upper left, so grooves and bumps read. It makes "
-        "surfaces, not drawings: for a picture of a subject (a portrait, an icon, an ornament) write an SVG "
-        "and call assets.rasterize_svg. Records provenance in assets.json (origin original, ai false, "
-        "license CC0, the arguments in the notes). Look at the picture in the result and adjust. "
-        "Presets: " FA_COMMAND_DETAILS +
+        "sprites and 3D materials. Textures are lit from the upper left, so grooves and bumps read. The provenance "
+        "entry is origin original, ai false, license CC0, with the arguments in the notes.\n"
+        "Presets: " +
         presets +
         "\nExamples: "
         "{\"path\":\"assets/textures/desk.png\",\"preset\":\"planks\",\"width\":1280,\"height\":720,\"seed\":4} / "
@@ -1331,7 +1842,10 @@ void register_texture_command(CommandRegistry& registry, const std::string& proj
         "cover.png\",\"preset\":\"leather\",\"color\":\"#5b2a1a\",\"accent\":\"#1d0d07\",\"normalMap\":true} / "
         "{\"path\":\"assets/textures/"
         "page.png\",\"preset\":\"parchment\",\"width\":640,\"height\":900,\"vignette\":0.6} / "
-        "{\"path\":\"assets/textures/floor.png\",\"preset\":\"stone\",\"tileable\":true,\"scale\":2}";
+        "{\"path\":\"assets/textures/floor.png\",\"preset\":\"stone\",\"tileable\":true,\"scale\":2} / "
+        "{\"path\":\"assets/textures/"
+        "wall.png\",\"preset\":\"brick\",\"bond\":\"flemish\",\"courses\":12,\"tileable\":true} / "
+        "{\"path\":\"assets/textures/deck.png\",\"preset\":\"metal\",\"finish\":\"tread\",\"tileable\":true}";
     info.inputSchema = Json::object(
         {{"type", "object"},
          {"required", Json::array({"path", "preset"})},
@@ -1458,6 +1972,52 @@ void register_texture_command(CommandRegistry& registry, const std::string& proj
                               {"description",
                                "planks only (default 0.55): how dark the gaps are. 0 leaves them the colour of the "
                                "wood (only the bevel shows), 1 makes them nearly as dark as `accent` allows."}})},
+               {"courses",
+                Json::object(
+                    {{"type", "integer"},
+                     {"minimum", 1},
+                     {"maximum", 64},
+                     {"description",
+                      "brick, tiles and metal (plates) only: how many rows of bricks, tiles or plates are stacked from "
+                      "the top to the bottom of the picture. Default: follows `scale` (brick 8, tiles 4, plates 3 at "
+                      "scale 1). A running or flemish brick bond and the hex tiles use an even number (an odd one is "
+                      "rounded up); herringbone counts in groups of 4."}})},
+               {"jointWidth",
+                Json::object(
+                    {{"type", "number"},
+                     {"minimum", 0},
+                     {"maximum", 0.5},
+                     {"description",
+                      "brick, tiles, cobble, concrete and metal only: the mortar, grout, gap or seam as a fraction of "
+                      "a brick course, tile, plate, stone or formwork panel (at least two pixels for brick, tiles "
+                      "and metal, 1.5 for concrete; cobble has no minimum). Default: brick 0.12, tiles 0.05, "
+                      "cobble 0.10, concrete 0.012, metal 0.03. Concrete has seams only with `panels` above 0, "
+                      "metal only with finish \"plates\"."}})},
+               {"bond",
+                Json::object({{"type", "string"},
+                              {"enum", kBonds},
+                              {"description", "brick only (default running): how the bricks are laid. running: every "
+                                              "second course shifted by half a brick; stack: bricks in straight "
+                                              "columns; flemish: stretchers and headers alternate in every course."}})},
+               {"pattern",
+                Json::object({{"type", "string"},
+                              {"enum", kPatterns},
+                              {"description", "tiles only (default square): the layout. square: a plain grid; hex: "
+                                              "hexagons (regular when the picture's sides allow it, else squashed so "
+                                              "that it still repeats); herringbone: 2 x 1 blocks at right angles."}})},
+               {"finish",
+                Json::object({{"type", "string"},
+                              {"enum", kFinishes},
+                              {"description", "metal only (default plates): plates are bolted plates with seams and "
+                                              "rivets; brushed is a fine grain along the width; tread is a diamond "
+                                              "tread plate."}})},
+               {"panels",
+                Json::object({{"type", "integer"},
+                              {"minimum", 0},
+                              {"maximum", 16},
+                              {"description", "concrete only (default 0): how many formwork panels fit across the "
+                                              "short side. Above 0 the panels get seams and four tie holes each; 0 is "
+                                              "plain concrete."}})},
                {"overwrite", Json::object({{"type", "boolean"},
                                            {"default", false},
                                            {"description", "Replace the file when it already exists."}})},

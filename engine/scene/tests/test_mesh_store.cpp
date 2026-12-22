@@ -342,8 +342,51 @@ TEST_CASE("mesh store: the limit of live meshes is a teaching error") {
     for (std::size_t i = 0; i < kMaxProceduralMeshes; ++i) REQUIRE(store.create(quad()).ok());
     auto over = store.create(quad());
     REQUIRE_FALSE(over.ok());
-    CHECK(has(over.error().message, "256"));
+    CHECK(has(over.error().message, std::to_string(kMaxProceduralMeshes).c_str()));
     CHECK(has(over.error().hint, "mesh.destroy"));
+}
+
+TEST_CASE("mesh store: the vertices and indices of all the live meshes are a budget, kept exact by create, update and "
+          "destroy") {
+    MeshStore store;
+    store.set_budget(20, 36);  // quad() has 4 vertices and 6 indices
+    std::vector<std::string> ids;
+    for (int i = 0; i < 5; ++i) {
+        auto r = store.create(quad());
+        REQUIRE(r.ok());
+        ids.push_back(r.value());
+    }
+    CHECK(store.total_vertices() == 20);
+    CHECK(store.total_indices() == 30);
+    // the sixth would be 24 vertices: refused, and nothing is counted
+    auto over = store.create(quad());
+    REQUIRE_FALSE(over.ok());
+    CHECK(has(over.error().message, "24 vertices"));
+    CHECK(has(over.error().hint, "mesh.destroy"));
+    CHECK(store.total_vertices() == 20);
+    CHECK(store.size() == 5);
+    // an update that grows a mesh past the budget is refused and leaves the mesh as it was
+    MeshInput big = quad();
+    big.positions.insert(big.positions.end(), {0, 0, 5, 1, 0, 5, 1, 1, 5});
+    big.indices.insert(big.indices.end(), {4, 5, 6});
+    big.uvs.assign(14, 0.0f);
+    const std::uint64_t version = store.find(ids[0])->version;
+    auto grown = store.update(ids[0], big);
+    REQUIRE_FALSE(grown.ok());
+    CHECK(has(grown.error().message, "23 vertices"));
+    CHECK(store.find(ids[0])->version == version);
+    CHECK(store.total_vertices() == 20);
+    // destroying frees the budget, a smaller update too
+    REQUIRE(store.destroy(ids[1]).ok());
+    CHECK(store.total_vertices() == 16);
+    CHECK(store.total_indices() == 24);
+    auto shrunk = store.update(ids[0], big);
+    REQUIRE(shrunk.ok());
+    CHECK(store.total_vertices() == 19);
+    CHECK(store.total_indices() == 27);
+    store.clear();
+    CHECK(store.total_vertices() == 0);
+    CHECK(store.total_indices() == 0);
 }
 
 TEST_CASE("mesh glb: a saved mesh loads back with its geometry, submesh materials and texture uri") {
@@ -597,4 +640,32 @@ TEST_CASE("mesh windData: kept by merge and LOD reduction") {
         CHECK(lod->windData[v * 4] == doctest::Approx(lod->positions[v * 3]).epsilon(0.02));
         CHECK(lod->windData[v * 4 + 3] == doctest::Approx(0.25f).epsilon(0.05));
     }
+}
+
+TEST_CASE("mesh data: a second uv set (lightmap uvs) is checked, kept by an update and written as TEXCOORD_1") {
+    MeshInput in = quad();
+    in.uvs1 = {0, 0, 0.5f, 0, 0.5f, 0.5f, 0, 0.5f};
+    auto data = build_mesh_data(in);
+    REQUIRE_MESSAGE(data.ok(), data.error().message);
+    CHECK(data->uvs1.size() == 8);
+    auto glb = mesh_to_glb(*data, "assets/models/lm.glb");
+    REQUIRE(glb.ok());
+    CHECK(has(std::string(glb->begin(), glb->end()), "\"TEXCOORD_1\""));
+    // An update that names no uvs1 keeps them while the vertex count is the same.
+    MeshInput upd = quad();
+    auto again = build_mesh_data(upd, &*data);
+    REQUIRE(again.ok());
+    CHECK(again->uvs1 == data->uvs1);
+    // No second set, no attribute.
+    auto plain = build_mesh_data(quad());
+    REQUIRE(plain.ok());
+    auto glb2 = mesh_to_glb(*plain, "assets/models/plain.glb");
+    REQUIRE(glb2.ok());
+    CHECK_FALSE(has(std::string(glb2->begin(), glb2->end()), "TEXCOORD_1"));
+    // A wrong count names the field and the numbers.
+    MeshInput bad = quad();
+    bad.uvs1 = {0, 0, 1, 1};
+    auto r = build_mesh_data(bad);
+    REQUIRE_FALSE(r.ok());
+    CHECK(has(error_text(r.error()), "uvs1"));
 }

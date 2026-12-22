@@ -25,6 +25,7 @@
 #include "fa/scene/foliage.h"
 #include "fa/scene/terrain.h"
 #include "imgui_internal.h"
+#include "level_model.h"
 #include "sokol_app.h"
 #include "fa/platform/local_date.h"
 #include "fa/platform/sokol_entry.h"
@@ -725,6 +726,7 @@ bool Editor::boot(const std::string& dirIn) {
     dialogue_ = DialogueUi{};  // its file and buffer belong to the old project
     worldMap_ = WorldMapUi{};  // its map, jobs and overlays too (the jobs join their threads)
     voxel_ = VoxelUi{};        // its document and stroke belong to the old project
+    level_ = LevelUi{};        // its document belongs to the old project
     anim_ = AnimUi{};
     undo_.clear();
     redo_.clear();
@@ -1467,6 +1469,15 @@ bool Editor::command_edits_scene(const std::string& name, const Json& args) cons
         return false;  // image documents are files; the Image panel keeps its own undo steps
     if (name.rfind("voxel.", 0) == 0)
         return false;  // voxel documents are files (the runtime voxel.* commands of a VoxelVolume are not registered by the editor build yet)
+    if (name ==
+        "level.kit_fit") {  // it declares State, but only apply "scene" touches the scene: a report is no Undo step
+        const bool scene = args.is_object() && args.contains("apply") && args["apply"].is_string() &&
+                           args["apply"].get<std::string>() == "scene";
+        return scene;
+    }
+    if (name.rfind("level.", 0) ==
+        0)  // a level.* command edits the scene only when it declares State (level.assemble, level.title)
+        return level_command_edits_scene(engine_ ? engine_->commands().info(name) : nullptr);
     if (name.rfind("vector.", 0) == 0) return false;  // drawings are files; the Vector panel keeps its own undo steps
     if (name.rfind("feel.", 0) == 0)
         return false;  // game feel effects are a moment of the running game, not part of the scene
@@ -1967,6 +1978,7 @@ void Editor::step_history(bool forward) {
         {"$dialogue", &Editor::dialogue_apply_undo},  // dialogue_panel.cpp
         {"$worldmap", &Editor::worldmap_apply_undo},  // world_map_panel.cpp
         {"$voxel", &Editor::voxel_apply_undo},        // voxel_panel.cpp
+        {"$level", &Editor::level_apply_undo},        // level_panel.cpp
     };
     if (from.back().kind == UndoEntry::Kind::Special) {
         for (const Special& sp : kSpecials) {
@@ -2053,7 +2065,7 @@ std::uint64_t Editor::panels_mask() const {
         showVector_,      showSound_,     showMusic_,         showModeler_,      showParticle_,    showLevelGen_,
         showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,     showTerrainTool_, showCells_,
         showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showTilemapTool_, showDialogue_,
-        showTable_,       showDressup_,   showSplineTool_,    showWorldMap_,     showVoxel_};
+        showTable_,       showDressup_,   showSplineTool_,    showWorldMap_,     showVoxel_,       showLevel_};
     std::uint64_t mask = 0;
     for (std::size_t i = 0; i < std::size(flags); ++i)
         if (flags[i]) mask |= std::uint64_t(1) << i;
@@ -2067,7 +2079,7 @@ void Editor::set_panels_mask(std::uint64_t mask) {
         &showVector_,      &showSound_,     &showMusic_,         &showModeler_,      &showParticle_,    &showLevelGen_,
         &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
         &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showTilemapTool_, &showDialogue_,
-        &showTable_,       &showDressup_,   &showSplineTool_,    &showWorldMap_,     &showVoxel_};
+        &showTable_,       &showDressup_,   &showSplineTool_,    &showWorldMap_,     &showVoxel_,       &showLevel_};
     for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = ((mask >> i) & 1) != 0;
 }
 
@@ -2164,7 +2176,9 @@ void Editor::build_ui() {
             if (ImGui::IsKeyPressed(ImGuiKey_V, false)) entity_paste();
         }
         if (ImGui::IsKeyPressed(ImGuiKey_F5, false)) {
-            if (play_ == PlayState::Edit)
+            if (play_ == PlayState::Edit && io.KeyShift)
+                play_from_viewport_centre();  // Shift+F5: Play with the player at the surface in the middle of the viewport
+            else if (play_ == PlayState::Edit)
                 play();
             else
                 stop();
@@ -2314,6 +2328,7 @@ void Editor::build_ui() {
         worldmap_update();  // also while the panel is closed: a stroke in flight and the workers' results are taken
         if (showWorldMap_) draw_world_map_panel();
         if (showVoxel_) draw_voxel_panel();
+        if (showLevel_) draw_level_panel();
         if (pendingFocus_) {
             ImGui::SetWindowFocus(pendingFocus_);
             pendingFocus_ = nullptr;

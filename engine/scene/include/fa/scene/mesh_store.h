@@ -59,7 +59,9 @@ struct MeshInput {
     std::vector<float> positions;  // 3 per vertex
     std::vector<float> normals;    // 3 per vertex; computed (smooth, area-weighted) when absent
     std::vector<float> uvs;        // 2 per vertex; zeros when absent
-    std::vector<float> tangents;   // 4 (xyzw) or 3 (xyz, w = 1) per vertex; computed from the uvs when absent
+    std::vector<float>
+        uvs1;  // 2 per vertex, the second set (a lightmap atlas, glTF TEXCOORD_1); empty = none; saved by mesh_to_glb
+    std::vector<float> tangents;  // 4 (xyzw) or 3 (xyz, w = 1) per vertex; computed from the uvs when absent
     std::vector<float>
         colors;  // 4 (rgba) or 3 (rgb) per vertex; multiply the base color when drawn (glTF COLOR_0) and are saved as COLOR_0
     std::vector<float>
@@ -94,6 +96,7 @@ struct MeshData {
     std::vector<float> positions;
     std::vector<float> normals;   // unit length
     std::vector<float> uvs;       // 2 per vertex (zeros when never given)
+    std::vector<float> uvs1;      // 2 per vertex, the second set (TEXCOORD_1), or empty
     std::vector<float> tangents;  // 4 per vertex
     std::vector<float> colors;    // 4 per vertex, or empty
     std::vector<float>
@@ -134,9 +137,15 @@ Result<void> validate_morphs(const MeshData& mesh, const MeshMorphs& m);
 // error names the first difference. The name and default weight are left for the caller.
 Result<MeshMorphTarget> compute_morph_delta(const MeshData& base, const MeshData& edited, float epsilon = 1e-5f);
 
-constexpr std::size_t kMaxProceduralMeshes = 256;         // live meshes per scene
-constexpr std::size_t kMaxProceduralVertices = 1u << 20;  // vertices per mesh
-constexpr std::size_t kMaxProceduralIndices = 6u << 20;   // indices per mesh
+// What a scene's procedural meshes may add up to. The count is a safety net against a script that makes meshes and never destroys
+// them; the vertex and index totals are what really costs memory (CPU copy and GPU buffers), so a level of a few thousand small cells
+// (LevelGeometry: one mesh per cell) fits where a count of 256 would not, and a few huge meshes do not. All three are deterministic
+// counts, never a time or a free-memory reading.
+constexpr std::size_t kMaxProceduralMeshes = 16384;                // live meshes per scene
+constexpr std::size_t kMaxProceduralVertices = 1u << 20;           // vertices per mesh
+constexpr std::size_t kMaxProceduralIndices = 6u << 20;            // indices per mesh
+constexpr std::uint64_t kMaxProceduralTotalVertices = 4ull << 20;  // vertices of every live mesh of a scene together
+constexpr std::uint64_t kMaxProceduralTotalIndices = 24ull << 20;  // indices of every live mesh of a scene together
 
 // Checks `in` (array lengths, index and submesh ranges, finite numbers) and completes it. Errors name the field and the
 // value and say how to fix it. `base`, when given, supplies the arrays `in` leaves out (positions, uvs, colors, indices
@@ -171,7 +180,18 @@ public:
     Result<const Entry*> get(const std::string& id) const;  // the same with the teaching error
     std::vector<std::string> ids() const;
     std::size_t size() const { return entries_.size(); }
-    void clear() { entries_.clear(); }  // keeps the id counter
+    void clear() {  // keeps the id counter
+        entries_.clear();
+        totalVertices_ = totalIndices_ = 0;
+    }
+    // The vertices and indices of every live mesh, and the totals create() and update() refuse to pass (kMaxProceduralTotalVertices and
+    // kMaxProceduralTotalIndices by default; a test or a tool may lower them).
+    std::uint64_t total_vertices() const { return totalVertices_; }
+    std::uint64_t total_indices() const { return totalIndices_; }
+    void set_budget(std::uint64_t vertices, std::uint64_t indices) {
+        maxVertices_ = vertices;
+        maxIndices_ = indices;
+    }
 
     // The collider/picking geometry of the mesh (cached per version); nullptr when the id is not alive.
     std::shared_ptr<const MeshGeometry> geometry(const std::string& id);
@@ -181,7 +201,13 @@ public:
     std::shared_ptr<const MeshSurface> surface(const std::string& id);
 
 private:
+    // The error when `vertices` and `indices` (a mesh being made, or what an update leaves) would take the scene past the budget; nothing
+    // when they fit. `replacedVertices` and `replacedIndices` are what the mesh being updated holds now.
+    std::optional<Error> over_budget(std::size_t vertices, std::size_t indices, std::size_t replacedVertices,
+                                     std::size_t replacedIndices) const;
     std::map<std::string, std::unique_ptr<Entry>> entries_;
+    std::uint64_t totalVertices_ = 0, totalIndices_ = 0;
+    std::uint64_t maxVertices_ = kMaxProceduralTotalVertices, maxIndices_ = kMaxProceduralTotalIndices;
     std::uint64_t next_ = 1;
     std::uint64_t serial_ = 0;
 };

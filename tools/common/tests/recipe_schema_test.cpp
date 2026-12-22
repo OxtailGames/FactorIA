@@ -12,6 +12,7 @@
 #include "asset_test_helpers.h"
 #include "rig2d_internal.h"
 #include "audio_test_wav.h"
+#include "fa/scene/level_doc.h"
 #include "fa/scene/voxel_doc.h"
 #include "fa/tooling/audio_analysis.h"
 #include "fa/tooling/validate.h"
@@ -280,6 +281,16 @@ TEST_CASE("every recipe command writes an assets.json that passes schemas/assets
                 if ((x + z) % 2 == 0) doc.grid(0, 0).set(x, 0, z, 1);
         write_all(p.file("assets/voxels/pad.voxel.json"), dump_json(voxel_doc_to_json(doc)));
         run(p, "voxel.bake", {{"path", "assets/voxels/pad.voxel.json"}, {"lods", 1}});
+    }
+    {  // a level document baked into one file per column
+        LevelDoc doc = make_level_doc();
+        LevelBrush b;
+        b.id = "floor";
+        b.position = {8, -0.25f, 8};
+        b.size = {16, 0.5f, 16};
+        doc.brushes.push_back(b);
+        write_all(p.file("assets/levels/hall.level.json"), dump_json(level_doc_to_json(doc)));
+        run(p, "level.bake", {{"path", "assets/levels/hall.level.json"}});
     }
     // The commands this test ran are the ones whose recipes are in assets.json; every recipe command named in the sources must be one of them.
     std::set<std::string> ran;

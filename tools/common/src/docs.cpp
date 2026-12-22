@@ -273,6 +273,8 @@ const std::vector<DocManifestEntry>& manifest() {
          "Editor pages: the Tilemap tool, painting tiles and logic values with a brush, line, rectangle, fill or "
          "stamp.",
          aud({kUser, kEngineDev})},
+        {"editor-modeling", "Editor pages: the Voxel panel and the Level panel, the editor's two modeling documents.",
+         aud({kUser, kEngineDev})},
         {"editor-animation", "Editor pages: the model, particles and animation panels and the bone tools.",
          aud({kUser, kEngineDev})},
         {"editor-testing", "Editor pages: testing the editor, the autotest sections and how to add a check.",
@@ -344,6 +346,9 @@ const std::vector<DocManifestEntry>& manifest() {
          aud({kGameAi})},
         {"modeling-splines", "3D models: roads, rails, walls, fences, pipes and cables along a Spline (SplineMesh).",
          aud({kGameAi})},
+        {"modeling-levels",
+         "3D greybox levels made of brushes: *.level.json, brush kinds and faces, material slots, LevelGeometry.",
+         aud({kGameAi, kUser, kEngineDev})},
         {"modeling-voxels",
          "3D models made of cubes: voxel documents (*.voxel.json), the voxel.* commands, undo, glTF voxelising.",
          aud({kGameAi, kUser, kEngineDev})},

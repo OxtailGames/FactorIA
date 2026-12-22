@@ -290,9 +290,14 @@ assets.generate_texture {"path":"assets/textures/desk_top.png","preset":"planks"
 assets.generate_texture {"path":"assets/textures/cover.png","preset":"leather","color":"#5b2a1a","accent":"#1d0d07","normalMap":true}
 assets.generate_texture {"path":"assets/textures/page.png","preset":"parchment","width":640,"height":900,"vignette":0.6}
 assets.generate_texture {"path":"assets/textures/floor.png","preset":"stone","tileable":true,"scale":2}
+assets.generate_texture {"path":"assets/textures/wall.png","preset":"brick","bond":"flemish","courses":12,"tileable":true,"normalMap":true}
+assets.generate_texture {"path":"assets/textures/deck.png","preset":"metal","finish":"tread","tileable":true}
 ```
 
-`preset` is `paper`, `parchment`, `wood`, `planks`, `leather`, `fabric`, `linen`, `stone`, the nature textures `bark`, `moss`,
+`preset` is `paper`, `parchment`, `wood`, `planks`, `leather`, `fabric`, `linen`, `stone`, the level surfaces `brick`, `tiles`,
+`cobble`, `concrete`, `plaster`, `metal` and `dirt` (all tile; `accent` is the mortar, grout, gap or seam colour of the ones
+that have joints; they are made to dress the brushes of a greybox level, see [MODELING_LEVELS.md](../modeling/MODELING_LEVELS.md)),
+the nature textures `bark`, `moss`,
 `pebbles` (gravel) and `strata` (horizontal rock layers; all four tile), `leaf` (one leaf with veins) and `grass` (a tuft of
 blades), which are cut out on a transparent ground for cards and never tile, the noises `value`, `fbm` and `cellular`,
 and `gradient`, `radial` and `vignette`. The command description lists what each one is and its default colours. The
@@ -309,12 +314,17 @@ size is `width` x `height` (up to 2048; the height defaults to the width; 512 wh
 | `angle` | The direction of a `gradient` in degrees. |
 | `normalMap`, `normalStrength` | Also write `<name>_n.png`, a tangent-space normal map of the same relief (+Y up, the convention of `Sprite.normalMap` and glTF). |
 | `plankCount`, `plankLength`, `gapWidth`, `gapDarkness` | `planks` only (other presets ignore them and say so in `warnings`). `plankCount`: boards stacked from the top to the bottom of the picture (1 to 64; default follows `scale`, 6 at scale 1). `plankLength`: a board's length as a fraction of the width: `0` makes every board run from side to side with no butt joint (a desk top seen from above), `1` (the default) gives each row one staggered joint, `0.5` two boards per row, `0.25` four. `gapWidth`: the seam between boards as a fraction of a board's width (default 0.015, a fine seam; 0.05 is a wide gap). `gapDarkness`: 0 leaves the seam the colour of the wood, 1 makes it as dark as `accent` allows (default 0.55). |
+| `courses`, `jointWidth` | `brick`, `tiles` and `metal` (plates) take `courses`: rows of bricks, tiles or plates from the top to the bottom (1 to 64; default follows `scale`: 8 bricks, 4 tiles, 3 plates at scale 1). A running or flemish bond and hex tiles use an even number (an odd one is rounded up, so the picture still repeats); herringbone counts in groups of 4. `brick`, `tiles`, `cobble`, `concrete` and `metal` take `jointWidth`: the mortar, grout, gap or seam as a fraction of a course, tile, stone, panel or plate (0 to 0.5; at least two pixels for brick, tiles and metal, 1.5 for concrete, no minimum for cobble; defaults brick 0.12, tiles 0.05, cobble 0.10, concrete 0.012, metal 0.03). `concrete` has seams only with `panels` above 0 and `metal` only with `finish` `plates`: `jointWidth` on the others is ignored with a warning. |
+| `bond` | `brick` only: `running` (default; every second course shifted by half a brick), `stack` (bricks in straight columns) or `flemish` (stretchers and headers alternate in every course). |
+| `pattern` | `tiles` only: `square` (default), `hex` (regular when the picture's sides allow it, else squashed so it still repeats) or `herringbone` (2 x 1 blocks at right angles). |
+| `finish` | `metal` only: `plates` (default; bolted plates with seams and rivets), `brushed` (a fine grain along the width) or `tread` (a diamond tread plate). |
+| `panels` | `concrete` only: formwork panels across the short side, 0 to 16 (default 0: plain concrete). Above 0 the panels get seams and four tie holes each. |
 | `overwrite` | Replace an existing file. |
 
 The result has the `warnings`, the `nextSteps` (the `Sprite` to use, or `tileable` hints) and a preview of the picture:
 look at it and call again with other `seed`, `scale` or `color`. The textures are lit from the upper left, so grooves and
 bumps read. The provenance in `assets.json` is origin `original`, `ai` false, license CC0, with the arguments in the
-notes; the normal map gets its own record. Smooth presets (`gradient`, `radial`, `paper`...) carry a little dither
+notes; the normal map gets its own record. The options of the level presets (`courses`, `jointWidth`, `bond`, `pattern`, `finish`, `panels`) are ignored with a warning by the presets they do not belong to. `roughness` of `brick` and `cobble` also decides how chipped and irregular they are. Smooth presets (`gradient`, `radial`, `paper`...) carry a little dither
 against banding, so their PNGs are larger than a flat image.
 
 ### Pictures you write as SVG: assets.rasterize_svg

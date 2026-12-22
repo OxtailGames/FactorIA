@@ -317,7 +317,8 @@ PngRecipeKeys png_recipe_keys(std::string_view command) {
     if (command == "assets.generate_texture")
         return {{"path",           "preset",     "width",       "height",   "seed",          "color",     "accent",
                  "scale",          "roughness",  "tileable",    "vignette", "vignetteWidth", "angle",     "normalMap",
-                 "normalStrength", "plankCount", "plankLength", "gapWidth", "gapDarkness",   "overwrite", "author"},
+                 "normalStrength", "plankCount", "plankLength", "gapWidth", "gapDarkness",   "overwrite", "author",
+                 "courses",        "jointWidth", "bond",        "pattern",  "finish",        "panels"},
                 {}};
     if (command == "assets.pack_atlas") return {{"folder", "out", "table", "maxSize", "padding", "dedupe"}, {}};
     if (command ==

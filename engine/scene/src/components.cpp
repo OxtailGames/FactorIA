@@ -2771,6 +2771,48 @@ static void register_meshes_and_lights(TypeRegistry& r) {
             "scene file). Stored as a byte array (a script reads it as a Uint8Array copy); the length must equal "
             "sizeX * sizeY * sizeZ.");
 
+    r.add<LevelGeometry>(
+         "LevelGeometry",
+         "A level made of brushes (a greybox: boxes, wedges, cylinders, stairs, arches and extruded polygons that add "
+         "solid or cut it away) drawn in 3D. It shows the `*.level.json` document named by `document` (docs: "
+         "fa/scene/level_doc.h and modeling-levels; the level.* commands and the editor's Level tools edit it). The "
+         "level is built in columns of the document's `cellSize` metres: a change rebuilds only the columns it "
+         "touches, and the camera draws only the ones in view. The entity's transform moves, turns and scales the "
+         "whole "
+         "level. Needs the Mesh3D feature.",
+         "3D")
+        .asset_field("document", &LevelGeometry::document, "any",
+                     "Project-relative path of the *.level.json document the component shows (e.g. "
+                     "\"assets/levels/hall.level.json\"). Empty = nothing to build.")
+        .field("enabled", &LevelGeometry::enabled,
+               "true (default): the level is built, drawn and collided. false: nothing is built and what was built is "
+               "released.")
+        .enum_field(
+            "collision", &LevelGeometry::collision, {"none", "mesh"},
+            "What the solid does to physics. \"mesh\" (default): every built column is a static triangle-mesh "
+            "collider of the entity (no Collider3D needed). \"none\": the level only shows. Needs the Physics3D "
+            "feature for \"mesh\".")
+        .field("occluders", &LevelGeometry::occluders,
+               "true: every built column is also an occluder of the culling, so what stands behind a wall of the level "
+               "is not drawn. false (default): the level hides nothing. Costs a little per column; worth it for rooms "
+               "and corridors.")
+        .field("castShadows", &LevelGeometry::castShadows,
+               "true (default) = the level shadows the scene. Needs a light that casts shadows.")
+        .field("lightmapScale", &LevelGeometry::lightmapScale,
+               "Lightmap density of the level, as a multiple of the project's default texels per metre. 0 = the level "
+               "takes no lightmap; 1 (default) = the default density. 0..16. Kept for the lightmap bake of the level; "
+               "nothing reads it yet (level.bake's unwrap does not depend on it).")
+        .range(0.0f, 16.0f)
+        .field("guideEntity", &LevelGeometry::guideEntity,
+               "The character whose jump height and reach the editor draws as guides over the level (a "
+               "CharacterController3D entity). Empty (default) = the first CharacterController3D in the scene.")
+        .field("baked", &LevelGeometry::baked,
+               "Project-relative folder written by level.bake (e.g. \"assets/levels/hall\"): one .glb per column with "
+               "lightmap UVs. While that bake is fresh (every column's hash matches the document) the level draws "
+               "those files instead of the live meshes; a stale or missing bake falls back to the live build with one "
+               "warning. The collider and the occluders are always built live from the document. Empty (default) = "
+               "built live from `document`.");
+
     r.add<MeshRenderer>("MeshRenderer",
                         "Draws a 3D mesh with a PBR material (GGX highlights, sky reflections, normal maps; glTF "
                         "materials are read). Needs a perspective Camera and (unless unlit) "

@@ -596,6 +596,7 @@ void Engine::Impl::finish_scene_load(const LoadReport& report, const std::string
     crowds.clear();            // the grids and flow fields of the old scene's crowds (the agents are in the components)
     splines.clear();           // the same for the spline curves, and a loaded follower starts from its startDistance
     splineMeshes.clear();      // the live meshes of the old world's SplineMesh components
+    levelGeometry.clear();     // and the columns of its LevelGeometry components
     dynFreezeS = kDynFreezeS;  // the dynamic resolution waits for the new scene to settle (dynamic_resolution_tick)
     input.stop_all_rumble();   // a pad never keeps shaking into the next scene; its own onStart may rumble again
     sceneIssues.clear();
@@ -757,7 +758,11 @@ void Engine::Impl::settle_visuals(bool stepped) {
     update_character_appearance(world, &characterAppearance, true);
     // The meshes along splines follow an edit at once. A SplineMesh and a SplineJunction are Mesh3D components: the small player
     // never reaches the model evaluator behind them.
-    if (player_features().has(Feature::Mesh3D)) update_spline_meshes(world, splineMeshes, cfg.editorMode && paused);
+    if (player_features().has(Feature::Mesh3D)) {
+        update_spline_meshes(world, splineMeshes, cfg.editorMode && paused);
+        // A LevelGeometry follows an edit of its document at once; only the edit view (nothing steps there) builds a backlog here.
+        update_level_geometry(world, levelGeometry, cfg.editorMode && paused);
+    }
     world.particles().update(world, 0.0f);
     // A revealing Text a load or a script just made is hidden from its first draw (a Text no step has touched is drawn whole), and
     // adopts the revealElapsed it was saved with. Not in the editor's edit view (paused, never stepped): nothing runs there, the text
@@ -979,7 +984,10 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         Input::FixedScope fixedInput(input);
         interp_begin_step(world);  // the pose now is the "before" pose of this step (render interpolation)
         // A SplineMesh edited since the last step: its mesh and colliders now.
-        if (player_features().has(Feature::Mesh3D)) update_spline_meshes(world, splineMeshes, false);
+        if (player_features().has(Feature::Mesh3D)) {
+            update_spline_meshes(world, splineMeshes, false);
+            update_level_geometry(world, levelGeometry, true);
+        }
         {
             ProfSystemScope prof(ProfSystem::Physics);
             physics.sync(world);  // entities spawned since the last step get bodies before scripts query physics

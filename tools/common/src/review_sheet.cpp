@@ -31,6 +31,7 @@
 #include "fa/scene/bounds.h"
 #include "fa/scene/components.h"
 #include "fa/scene/mesh_geometry.h"
+#include "fa/tooling/level_texture.h"
 #include "fa/tooling/model_bake.h"
 #include "fa/tooling/project_fs.h"
 #include "fa/tooling/review.h"
@@ -1561,15 +1562,19 @@ Json pick_command(const std::string& projectDir, const Json& a) {
         }
     };
     auto undoState = std::make_shared<BakeUndo>();
-    bool chosenIsModel = false;  // read before the pick; review_pick reads it again under the lock
+    bool chosenIsModel = false;      // read before the pick; review_pick reads it again under the lock
+    bool levelTextureSheet = false;  // a sheet of level.texture {options}: the pick rewrites a slot of the level
     if (ReviewOutcome peek = review_load(projectDir, sheet); peek.ok && peek.value.is_object()) {
         const auto items = peek.value.find("items");
         const auto meta = peek.value.find("meta");
         const bool assetSheet = meta != peek.value.end() && meta->is_object() &&
                                 meta->value("kind", std::string()) == kReviewAssetCandidatesKind;
+        levelTextureSheet = meta != peek.value.end() && meta->is_object() &&
+                            meta->value("kind", std::string()) == kLevelTextureSheetKind;
         if (!assetSheet && items != peek.value.end() && items->is_array() && n >= 1 && n <= long(items->size()))
             chosenIsModel = (*items)[std::size_t(n - 1)].value("type", std::string()) == "model";
     }
+    if (levelTextureSheet) options.step = level_texture_pick_step(projectDir);
     if (chosenIsModel)
         options.step.apply = [&projectDir, undoState](const Json&, const Json& chosen,
                                                       const std::string&) -> ReviewOutcome {
@@ -1686,7 +1691,13 @@ Json pick_command(const std::string& projectDir, const Json& a) {
     std::vector<std::string> steps;
     const std::string type = result.value("type", std::string());
     const std::string source = result.value("source", std::string());
-    if (type == "level")
+    if (levelTextureSheet && result.contains("step") && result["step"].is_object())
+        steps.push_back(
+            "The slot '" + result["step"].value("slot", std::string()) + "' of the level '" +
+            result["step"].value("level", std::string()) +
+            "' now uses the chosen look and the `texturing` section of the level says so; level.roles shows the "
+            "result. The other looks stay in the options folder.");
+    else if (type == "level")
         steps.push_back(
             "Generate this level for real: tilemap.generate with the `spec.level` arguments of this result (same seed, "
             "same level; an entity `sample` is looked up in the open scene, which is `spec.sampleScene` or the main "
