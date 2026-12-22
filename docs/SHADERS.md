@@ -267,10 +267,10 @@ leaves only the ambient term.
 `"outline": "world"` or `"screen"` draws each mesh that uses the material a second time as an inverted hull (front faces
 culled, vertices pushed out along their normals), in one flat colour. It costs one more draw call per mesh part.
 
+The keys a `.material.json` adds for it:
+
 ```json
 {
-  "format": "factoria.material/1",
-  "shader": "shaders/plain.surface.glsl",
   "outline": "screen",
   "params": {
     "outlineColor": { "type": "color", "default": [0.1, 0.05, 0.05, 1], "doc": "Colour of the line." }
@@ -354,6 +354,16 @@ snippet starts from. `unlit: true` forces the unlit lighting. The material's `al
 `materials` (custom materials drawn) and `materialFallbacks` (materials that failed and are drawn magenta; the error log,
 `game.logs`, says why). A test checks the same with `game.screenshot(path)` (tests draw nothing until asked) and then
 `game.state().renderStats`; `material.info` says in `compile.toolFound` whether this computer can compile materials.
+
+A glTF model with several materials can take one file per part: `MeshRenderer.materials` maps the model's material names
+to `.material.json` files, and the parts it does not name keep `material`.
+
+```json
+"MeshRenderer": { "mesh": "assets/hero.glb", "materials": { "Hair": "materials/hero_hair.material.json" } }
+```
+
+`materialParams` applies to all of them, each file is a draw of its own, and an entity that uses `materials` is not
+lightmapped.
 
 ## Color space
 

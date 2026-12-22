@@ -2913,6 +2913,13 @@ static void register_meshes_and_lights(TypeRegistry& r) {
             "validate` checks them and suggests the right one for a typo. Ignored by built-in shapes. Entities that "
             "differ "
             "only in materialColors are drawn in separate batches.")
+        .field("materials", &MeshRenderer::materials,
+               "Materials per part of a glTF model, an object keyed by glTF material name: {\"Hair\": "
+               "\"materials/hair.material.json\"}. The sub-meshes of a named material are drawn with that "
+               "*.material.json, the others with `material`. Each distinct file is a draw of its own, and "
+               "`materialParams` applies to all of them. Not lightmapped. An entry that is not a text, a \"sprite\", "
+               "\"sky\", \"post\" or \"compute\" material, or a material with buffers is drawn with the engine's "
+               "shader. `factoria validate` checks the names and the files. Ignored by built-in shapes.")
         .field("lods", &MeshRenderer::lods,
                "Lower-detail meshes the renderer swaps in with distance, an array ordered from the nearest: "
                "[{\"mesh\": \"assets/models/lamp.lod1.glb\", \"distance\": 12}, {\"mesh\": "

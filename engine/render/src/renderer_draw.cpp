@@ -2071,6 +2071,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
     } else if (crowdRenderer.live_proxies() != 0 || crowdRenderer.models() != 0) {
         crowdRenderer.clear();
     }
+    split_by_material(meshes, meshBlended);
     for (std::size_t i = 0; i < meshes.size(); ++i)
         (meshBlended[i] ? blended : opaque).push_back(std::move(meshes[i]));  // the last use
     // Far to near; a NaN distance (a NaN transform) counts as the farthest (order_float), so the order stays total.
@@ -2082,6 +2083,65 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
     if (raytracing_on() && lodMainJob && rtScene.active() && !rtScene.collected()) {
         rtScene.collect(opaque, blended, fr.cam.position, fr.linear);
         ctx.rtCollected = true;
+    }
+}
+
+void Renderer::Impl::split_by_material(std::vector<MeshItem>& meshes, std::vector<char>& meshBlended) {
+    const std::size_t count = meshes.size();
+    for (std::size_t i = 0; i < count; ++i) {
+        const MeshItem& item = meshes[i];
+        if (!item.mr || !item.mr->materials.is_object() || item.mr->materials.empty()) continue;
+        // Items that are not the MeshRenderer's own surface keep the material they were made with, and one drawn from
+        // compute buffers is a batch of the whole mesh.
+        if (item.shell || item.foliage || item.terrain || item.water || item.impostor || !item.mesh) continue;
+        if (item.material && item.material->ok && !item.material->buffers.empty()) continue;
+        const MeshRenderer& mr = *item.mr;
+        std::size_t used = 0;
+        for (std::size_t p = 0; p < item.mesh->parts.size(); ++p) {
+            const std::string* path = &mr.material;
+            const std::string& name = item.mesh->parts[p].materialName;
+            if (!name.empty()) {
+                const auto it = mr.materials.find(name);
+                if (it != mr.materials.end() && it->is_string()) path = &it->get_ref<const std::string&>();
+            }
+            std::size_t g = 0;
+            while (g < used && *materialGroups[g].first != *path) ++g;
+            if (g == used) {
+                if (used == materialGroups.size()) materialGroups.emplace_back();
+                materialGroups[used].first = path;
+                materialGroups[used].second.clear();
+                ++used;
+            }
+            materialGroups[g].second.push_back(int(p));
+        }
+        if (used == 0 || (used == 1 && *materialGroups[0].first == mr.material)) continue;
+
+        const MeshItem base = item;  // a copy: the pushes below move `meshes`
+        for (std::size_t g = 0; g < used; ++g) {
+            const std::string& path = *materialGroups[g].first;
+            MaterialAsset* material = path.empty() ? nullptr : assets->material(path);
+            if (material && material->ok && (material->kind != MaterialKind::Mesh || !material->buffers.empty())) {
+                if (material->warned.insert("\x01part").second)
+                    FA_WARN("render",
+                            "MeshRenderer.materials: '{}' is not a mesh material without buffers, so those parts are "
+                            "drawn with the engine's own shader",
+                            path);
+                material = nullptr;
+            }
+            MeshItem part = base;
+            if (used > 1) part.mesh = assets->mesh_subset(*base.mesh, materialGroups[g].second);
+            part.material = material;
+            part.lm = {};  // the lightmap's parts follow the whole mesh
+            part.keyed = part.keyed && renderScene.sort_table().key_of(fields_of(part), part.sortKey);
+            const char blend = mesh_is_blended(mr, *part.mesh, material) ? 1 : 0;
+            if (g == 0) {
+                meshes[i] = std::move(part);
+                meshBlended[i] = blend;
+            } else {
+                meshes.push_back(std::move(part));
+                meshBlended.push_back(blend);
+            }
+        }
     }
 }
 

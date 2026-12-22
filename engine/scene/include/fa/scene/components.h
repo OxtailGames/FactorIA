@@ -1636,6 +1636,7 @@ struct MeshRenderer {
         Json::object();  // per-entity overrides of the material's params and textures: {"glow": [1,0,0,1]}
     Json materialColors =
         Json::object();  // glTF material name -> [r,g,b,a] replacing that material's base color factor
+    Json materials = Json::object();  // glTF material name -> the *.material.json of the parts that use it
     Json lods = Json::
         array();  // lower-detail meshes, nearest first: [{"mesh": "assets/lamp.lod1.glb", "distance": 12}, ...] (lod_mesh, fa/scene/lod.h)
     std::int32_t instances =

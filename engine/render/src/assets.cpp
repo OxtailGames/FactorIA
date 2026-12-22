@@ -990,6 +990,7 @@ void Assets::set_accel_input(bool on) {
 
 void Assets::destroy_mesh(MeshAsset& m) {
     if (meshRelease_) meshRelease_(&m);
+    drop_subsets(m);
     destroy_mesh_lightmap(m);
     for (auto& p : m.parts) {
         gpu_.device().destroy_buffer(p.vb);
@@ -2365,6 +2366,45 @@ MeshAsset* Assets::mesh(const std::string& name) {
     return load_mesh(key);
 }
 
+MeshAsset* Assets::mesh_subset(MeshAsset& src, const std::vector<int>& parts) {
+    std::vector<MeshSubset>& list = subsets_[&src];
+    MeshSubset* found = nullptr;
+    for (MeshSubset& s : list)
+        if (s.parts == parts) found = &s;
+    if (!found) {
+        found = &list.emplace_back();
+        found->parts = parts;
+        found->asset = std::make_unique<MeshAsset>();
+    }
+    MeshAsset& out = *found->asset;
+    bool current = out.parts.size() == parts.size() && out.geometryVersion == src.geometryVersion;
+    for (std::size_t i = 0; current && i < parts.size(); ++i)
+        current = out.parts[i].vb.id == src.parts[std::size_t(parts[i])].vb.id;
+    if (current) return &out;
+    if (!out.parts.empty() && meshRelease_) meshRelease_(&out);  // the source was replaced in place
+    out.key = src.key;
+    out.parts.clear();
+    out.hasWind = false;
+    for (const int i : parts) {
+        out.parts.push_back(src.parts[std::size_t(i)]);
+        out.hasWind = out.hasWind || out.parts.back().windVb.id != 0;
+    }
+    out.bmin = src.bmin;
+    out.bmax = src.bmax;
+    out.placeholder = src.placeholder;
+    out.geometryVersion = src.geometryVersion;
+    out.morphNames = src.morphNames;
+    return &out;
+}
+
+void Assets::drop_subsets(const MeshAsset& src) {
+    const auto it = subsets_.find(&src);
+    if (it == subsets_.end()) return;
+    if (meshRelease_)
+        for (const MeshSubset& s : it->second) meshRelease_(s.asset.get());
+    subsets_.erase(it);
+}
+
 // ---------------------------------------------------------------------------
 // Lightmaps (M73.4a)
 // ---------------------------------------------------------------------------
@@ -2663,6 +2703,7 @@ gpu::Buffer Assets::zero_uv1(std::size_t vertices) {
 // ---------------------------------------------------------------------------
 void Assets::destroy_procedural(ProceduralMesh& pm) {
     if (pm.asset && meshRelease_) meshRelease_(pm.asset.get());
+    if (pm.asset) drop_subsets(*pm.asset);
     for (gpu::Buffer* b : {&pm.vb, &pm.ib, &pm.vbStage, &pm.ibStage}) {
         if (b->id) gpu_.device().destroy_buffer(*b);
         *b = {};

@@ -469,14 +469,16 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
         // full-shader material, one drawn from compute buffers and one without the channel do not, and are lit as without a lightmap.
         const bool materialReads =
             !sm.material || (sm.material->ok && !sm.material->full && sm.material->buffers.empty() && sm.material->uv1);
-        if (lightmaps && mr.receiveGI && mr.lightmapScale > 0.0f && materialReads) {
+        // MeshRenderer.materials draws the parts as items of their own (renderer_draw.cpp, split_by_material).
+        const bool split = mr.materials.is_object() && !mr.materials.empty();
+        if (lightmaps && mr.receiveGI && mr.lightmapScale > 0.0f && materialReads && !split) {
             static const std::string kCube = "cube";  // not a std::string made for every entity of every frame
             assets.lightmap_use(*lightmaps, world.id_of(sm.entity), *sm.mesh, mr.mesh.empty() ? kCube : mr.mesh, sm.lm);
         }
         sm.hasLods =
             !mr.lods.empty() || (!mr.impostor.empty() && mr.impostorDistance > 0.0f);  // the impostor is a level too
         sm.liveTextures = Assets::is_target_id(mr.texture) || Assets::is_target_id(mr.normalMap);
-        const bool params = sm.material && mr.materialParams.is_object() && !mr.materialParams.empty();
+        const bool params = (sm.material || split) && mr.materialParams.is_object() && !mr.materialParams.empty();
         const bool colors = mr.materialColors.is_object() && !mr.materialColors.empty();
         if (params || colors) entries[i] = hashes_.touch(sm.entity);
         if (!wantTargets) continue;
@@ -519,11 +521,15 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
             SceneMesh& sm = meshes_[i];
             const MeshRenderer& mr = *sm.mr;
             if (MaterialHashCache::Entry* en = entries[i]) {
-                const bool params = sm.material && mr.materialParams.is_object() && !mr.materialParams.empty();
+                // With MeshRenderer.materials every param is hashed: what one material takes per instance another may not.
+                const bool split = mr.materials.is_object() && !mr.materials.empty();
+                const bool params =
+                    (sm.material || split) && mr.materialParams.is_object() && !mr.materialParams.empty();
                 const bool colors = mr.materialColors.is_object() && !mr.materialColors.empty();
+                const MaterialAsset* one = split ? nullptr : sm.material;
                 hashes_.refresh(*en, params ? &mr.materialParams : nullptr, colors ? &mr.materialColors : nullptr,
-                                params && !sm.material->instancedNames.empty() ? &sm.material->instancedNames : nullptr,
-                                params ? sm.material->instancedKey : 0);
+                                params && one && !one->instancedNames.empty() ? &one->instancedNames : nullptr,
+                                params && one ? one->instancedKey : 0);
                 sm.paramsHash = en->paramsHash;
                 sm.colorsHash = en->colorsHash;
             }

@@ -701,6 +701,47 @@ void check_material_colors(Ctx& c, const std::string& file, const std::string& p
     }
 }
 
+// MeshRenderer.materials: each key a material name of the entity's glTF model, each value a .material.json that exists.
+void check_part_materials(Ctx& c, const std::string& file, const std::string& pointer, const Json& fields) {
+    if (!fields.is_object() || !fields.contains("materials")) return;
+    const Json& materials = fields["materials"];
+    const std::string base = pointer + "/materials";
+    if (!materials.is_object()) {
+        c.error(file, base, "materials must be an object keyed by glTF material name.",
+                "Write {\"Hair\": \"materials/hair.material.json\"}.");
+        return;
+    }
+    for (auto it = materials.begin(); it != materials.end(); ++it) {
+        const std::string path = it->is_string() ? it->get<std::string>() : std::string();
+        if (!path.ends_with(".material.json"))
+            c.error(file, base + "/" + it.key(),
+                    "The material of '" + it.key() + "' must be the path of a .material.json file.",
+                    "Example: \"materials/hair.material.json\".");
+        else if (!stdfs::exists(fs::os_path(fs::path_from_utf8(c.dir) / fs::path_from_utf8(path))))
+            c.error(file, base + "/" + it.key(), "Material '" + path + "' does not exist.",
+                    "Create it (material.toon writes a toon one) or fix the path.");
+    }
+    if (materials.empty()) return;
+    const std::string mesh =
+        fields.contains("mesh") && fields["mesh"].is_string() ? fields["mesh"].get<std::string>() : "cube";
+    if (MeshStore::is_id(mesh)) return;
+    const std::string lower = to_lower(mesh);
+    if (!lower.ends_with(".gltf") && !lower.ends_with(".glb")) {
+        c.warn(file, base, "materials only applies to a glTF model, and mesh '" + mesh + "' is a built-in shape.",
+               "Use `material` for a built-in shape.");
+        return;
+    }
+    if (!stdfs::exists(stdfs::path(c.dir) / mesh)) return;  // reported as a missing asset
+    auto names = gltf_material_names(mesh, c.importLimits);
+    if (!names.ok()) return;
+    for (auto it = materials.begin(); it != materials.end(); ++it) {
+        if (std::find(names->begin(), names->end(), it.key()) != names->end()) continue;
+        c.error(file, base + "/" + it.key(), "Model '" + mesh + "' has no material named '" + it.key() + "'.",
+                names->empty() ? "The model's materials have no names; give them names in the modelling tool."
+                               : did_you_mean(it.key(), *names));
+    }
+}
+
 // A Panel with `fit` that is larger than the screen at the design size (text size 100 %, texts measured by the approximation
 // the engine uses without a renderer): part of the menu would be off screen. The runtime logs the same at the player's text size.
 void check_fit_panels(Ctx& c, const std::string& file, World& world) {
@@ -870,8 +911,10 @@ void check_entity_assets(Ctx& c, const std::string& file, const std::string& poi
                 it.value()["texture"].is_string() && !it.value()["texture"].get<std::string>().empty())
                 c.spriteTextures.insert(it.value()["texture"].get<std::string>());
             if (it.key() == "Camera") collect_camera_tags(c, file, pointer + "/components/Camera", it.value());
-            if (it.key() == "MeshRenderer")
+            if (it.key() == "MeshRenderer") {
                 check_material_colors(c, file, pointer + "/components/MeshRenderer", it.value());
+                check_part_materials(c, file, pointer + "/components/MeshRenderer", it.value());
+            }
             if (it.key() == "Tilemap") {
                 check_tilemap_tileset(c, file, pointer + "/components/Tilemap", it.value());
                 collect_tilemap_values(c, it.value());

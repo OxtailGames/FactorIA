@@ -1612,6 +1612,9 @@ public:
         return false;
     }
     MeshAsset* mesh(const std::string& name);  // never null (cube placeholder on failure)
+    // The parts `parts` (indices into src.parts) of a mesh as a mesh of their own, for MeshRenderer.materials. It shares
+    // the buffers and textures of `src`, lives as long as they do and is made once per list of parts.
+    MeshAsset* mesh_subset(MeshAsset& src, const std::vector<int>& parts);
     // The quad of a Billboard (M109): a unit quad [0,1] x [0,1] at z = 0 facing +Z, one double-sided part with an alpha cutout (the clip
     // programs, so it casts the shadow of its alpha shape), whose uv rectangle is `region` of `tex` (pixels, top-left origin; a zero
     // size = the whole texture) with the flips applied. One mesh per distinct (uv rectangle, cutoff), shared by every sprite that
@@ -1886,6 +1889,12 @@ private:
     std::uint64_t probeBakeSerial_ = 0;
     void destroy_hdri(HdriAsset& h);
     std::unordered_map<std::string, std::unique_ptr<MeshAsset>> meshes_;
+    struct MeshSubset {
+        std::vector<int> parts;
+        std::unique_ptr<MeshAsset> asset;  // copies of the source's SubMeshes: it owns none of their GPU objects
+    };
+    std::unordered_map<const MeshAsset*, std::vector<MeshSubset>> subsets_;  // mesh_subset(), by source
+    void drop_subsets(const MeshAsset& src);
     std::map<std::array<std::uint32_t, 5>, std::unique_ptr<MeshAsset>>
         spriteQuads_;  // sprite_quad(), by uv rectangle and cutoff
     bool spriteQuadsWarned_ = false;
