@@ -258,7 +258,8 @@ tweens a plain number; `ease` holds the easing functions (`ease.quadOut`; the na
 `finished` resolves `true` on completion and `false` on your own `cancel()`; a tween whose target entity or owning behaviour was
 destroyed, or whose scene was reloaded, is dropped and `finished` never settles, so `await tween(...).finished` followed by
 code that touches the entity is safe with no alive check. In a Behaviour, `this.tween(...)` (same as `tween`, owned by the
-entity) and `this.wait(seconds)` (a Promise) follow the same rule. Details in [ANIMATION.md](../ANIMATION.md).
+behaviour, so it is also dropped when the `Script` is removed or changed and on hot reload) and `this.wait(seconds)` (a
+Promise) follow the same rule. Details in [ANIMATION.md](../ANIMATION.md).
 `entity.animator` controls the `Animator` component (skinned glTF clips, cross-fades, clip events, state machine).
 Both are described with examples in [ANIMATION.md](../ANIMATION.md).
 

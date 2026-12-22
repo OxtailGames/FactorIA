@@ -242,13 +242,39 @@ stick values are the state at the time of the call. Consequences:
 
 ### Behaviour members
 - `this.entity` — the owning `Entity`; `this.world` — the world.
-- `this.after(seconds, fn)` / `this.every(seconds, fn)` — timers, cancelled
-  automatically on destroy; return a handle with `.cancel()`.
-- `this.on(name, fn)` — `world.on` owned by this behaviour; returns the function that stops listening. It ends when
-  the entity is destroyed (from the `destroy()` call on, also for an event being delivered at that moment), when its
-  `Script` component is removed or its path changes, on hot reload (the new instance registers again) and on a scene
-  load. `this.enabled = false` and an inactive entity do not stop it.
+- `this.after(seconds, fn)` / `this.every(seconds, fn)` — timers; return a handle with `.cancel()`.
+- `this.tween(target, props, options)` / `this.wait(seconds)` — `tween()` and a one-shot timer as a Promise, owned by
+  this behaviour.
+- `this.on(name, fn)` — `world.on` owned by this behaviour; returns the function that stops listening.
+  `this.enabled = false` and an inactive entity do not stop it.
 - `this.enabled` — `false` skips update callbacks.
+
+### What ends with a behaviour
+Timers, tweens (`this.tween` and what is chained to it with `next()`) and `this.on` listeners end when the behaviour
+does: its entity is destroyed (listeners stop at the `destroy()` call, also for an event being delivered at that
+moment), its `Script` component is removed or its path changes, a hot reload (the new instance sets them up again) or a
+scene load. Removing or changing the `Script` takes effect at the next engine step, not at the call: until then the old
+instance still runs.
+
+Code after an `await` may run when its behaviour has already ended: `this.after`, `this.every`, `this.tween`,
+`this.wait` and `this.on` then do nothing (the log warns once per class), and that `this.wait` never resolves.
+
+The listeners for one entity's events (`animator.on`, `spriteAnimator.on`, `textReveal.onEnded`/`onChar`, `video.on`,
+`music.on`) and `ui.on(type, entity, fn)` with an `Entity` as its target also return the function that stops listening.
+- They always end when that entity is destroyed: a new entity with the same id does not wake them. (A `dragCancel`
+  listener is the exception: the dragged widget's destruction sends it, with `reason: "gone"`.)
+- They also end with a behaviour only when the behaviour that registered them is the one of that same entity
+  (`this.entity.animator.on`), in a lifecycle method or in a timer, tween or listener callback of its own, so a hot
+  reload leaves one of each.
+- One registered on ANOTHER entity lives with that entity only, so the effect a behaviour spawns still cleans itself up
+  when that behaviour dies first: `fx.spriteAnimator.on("clipEnded", () => fx.destroy())`.
+- So does one registered after an `await` (nothing says then which behaviour is running, its own entity included), by
+  `onDisable`/`onDestroy` of a behaviour that is ending, or by global code. Register before the first `await` what must
+  end with the behaviour.
+
+`entity.send("hurt")` runs the method as the receiver: what it registers is the receiver's. A plain call,
+`entity.behaviour.hurt()`, is still the caller's code. For a listener on an entity's events that must outlive the
+behaviour of that very entity, use `world.on(name, fn)` and compare `data.id`.
 
 ## Vectors everywhere
 Every API taking a position/vector (`world.spawn`/`spawnPrefab` options and

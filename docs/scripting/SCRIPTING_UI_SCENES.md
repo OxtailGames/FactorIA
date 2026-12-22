@@ -80,7 +80,8 @@ the press is released over the same widget; a Slider follows the pointer while p
 | `ui.cancel` | `ui_cancel` was pressed | `{ id }` (`null` when nothing is focused) |
 
 - `ui.on(type, fn)` / `ui.on(type, target, fn)` → unsubscribe function. `type` is `"click"`, `"change"`, `"submit"`, `"focus"`,
-  `"cancel"`, or (`Interactable` only) `"blur"`, `"hover"`, `"press"` or `"release"`; `target` (an Entity or an entity id) limits it to one widget; `fn` gets `{ type, id, entity, value }`.
+  `"cancel"`, or (`Interactable` only) `"blur"`, `"hover"`, `"press"` or `"release"`; `target` (an Entity or an entity id) limits it to one widget (with an Entity the listener also ends with that widget:
+  [SCRIPTING.md](../SCRIPTING.md), "What ends with a behaviour"); `fn` gets `{ type, id, entity, value }`.
   A wrong `type` throws with a "did you mean". Inside a behaviour prefer `this.on("ui.click", (data, source) => ...)`:
   it is removed with the behaviour. Scripts do not need to poll the widgets:
   ```js

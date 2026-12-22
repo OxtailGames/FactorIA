@@ -36,6 +36,12 @@ void Impl::compact() {
 
 void Impl::destroy_behaviour(Behaviour& b, bool callOnDestroy) {
     if (b.dead) return;
+    b.ending = true;                          // what onDisable / onDestroy set up (an effect's clean-up) outlives them
+    if (!JS_IsUndefined(b.instance.get())) {  // and so for what entity.send() runs on it meanwhile
+        JsVal fn(ctx, JS_GetPropertyStr(ctx, hooks.get(), "ending"));
+        JSValue instance = b.instance.get();
+        JsVal r(ctx, JS_Call(ctx, fn.get(), JS_UNDEFINED, 1, &instance));
+    }
     if (callOnDestroy && b.enabledState && !JS_IsUndefined(b.instance.get()) && host->world().alive(b.entity)) {
         b.enabledState = false;
         std::string id = host->world().id_of(b.entity);
@@ -49,7 +55,7 @@ void Impl::destroy_behaviour(Behaviour& b, bool callOnDestroy) {
     }
     JSValue h = JS_NewFloat64(ctx, static_cast<double>(b.entity.bits()));
     JSValue fn = JS_GetPropertyStr(ctx, hooks.get(), "dropOwner");
-    JSValue args[] = {h, b.instance.get()};  // the instance too: a continuation of it may still call this.on
+    JSValue args[] = {h, b.instance.get()};  // the instance too: a continuation of it may still call this.on or after
     JSValue r = JS_Call(ctx, fn, JS_UNDEFINED, 2, args);
     JS_FreeValue(ctx, r);
     JS_FreeValue(ctx, fn);

@@ -94,6 +94,7 @@ struct Behaviour {
     bool enabledState = false;  // onEnable has run and onDisable has not since
     bool loadFailed = false;
     bool faulted = false;  // timed out; skipped until reloaded
+    bool ending = false;   // destroy_behaviour is running: its onDisable / onDestroy get no behaviour context
     bool dead = false;
 };
 
@@ -128,6 +129,7 @@ struct ScriptSystem::Impl {
     JsVal factoria;  // public namespace object of module "factoria"
     JsVal testApi;   // namespace object of module "factoria:test"
     JsVal hooks;     // H: hooks the prelude gives to C++
+    JsVal running;   // factoria.js `running`: {of: the behaviour whose code runs}, what timers and listeners end with
 
     int generateJobs =
         0;  // tilemap.generate generations and level.assemble assemblies the script side still advances (factoria.js); dispatch_platform calls its generateTick while it is above 0
@@ -510,6 +512,21 @@ struct ScriptSystem::Impl {
     void report_pending_exception(const std::string& entityId, const std::string& where);
 
     // ================= calling JS
+    // Keeps `running.of` for the length of a C++ entry into JS and puts it back afterwards, also when the watchdog cuts
+    // the script (which skips its own `finally`).
+    class RunningScope {
+    public:
+        explicit RunningScope(const Impl& impl);
+        ~RunningScope();
+        RunningScope(const RunningScope&) = delete;
+        RunningScope& operator=(const RunningScope&) = delete;
+        void set(JSValueConst behaviour);
+
+    private:
+        JSContext* ctx_ = nullptr;
+        JSValue holder_ = JS_UNDEFINED;
+        JSValue previous_ = JS_UNDEFINED;
+    };
     // Calls fn under a timeout guard. On exception records a ScriptError (unless quiet) and returns JS_UNDEFINED and
     // sets *failed. Result must be freed by the caller.
     JSValue call(const std::string& label, const std::string& entityId, JSValueConst fn, JSValueConst thisVal,
