@@ -437,7 +437,8 @@ Result<std::vector<std::string>> checkpoint_files(const std::string& projectDir,
 }
 
 Result<CheckpointRestored> checkpoint_restore(const std::string& projectDir, const std::string& id,
-                                              const std::optional<std::vector<std::string>>& only) {
+                                              const std::optional<std::vector<std::string>>& only,
+                                              bool includeAiConfig) {
     std::lock_guard<std::mutex> lock(g_mutex);
     Manifest target;
     if (!find_manifest(projectDir, id, target)) return unknown_id(projectDir, id);
@@ -455,6 +456,21 @@ Result<CheckpointRestored> checkpoint_restore(const std::string& projectDir, con
         for (std::vector<std::string>* list : {&changes.modified, &changes.added, &changes.deleted})
             std::erase_if(*list, [&](const std::string& rel) { return !wanted.contains(rel); });
     }
+    // The configuration of the user's AI tools stays as it is unless the caller is the user: a restore an agent runs would
+    // otherwise bring back or delete what says which programs those tools may start. Judged on the file it really is (a
+    // folder that became a link since the checkpoint).
+    std::vector<std::string> kept;
+    for (std::vector<std::string>* list : {&changes.modified, &changes.added, &changes.deleted})
+        std::erase_if(*list, [&](const std::string& rel) {
+            if (includeAiConfig) return false;
+            auto p = fs::resolve_for_write_in(root, fs::WriteRoot::Project, rel, /*allowAnywhere=*/false,
+                                              fs::ManagedFolders::AllowExceptAiConfig);
+            const bool keep =
+                fs::is_ai_config_path(rel) || (!p.ok() && fs::path_error_code(p.error()) == "managed_path_denied");
+            if (keep) kept.push_back(rel);
+            return keep;
+        });
+    std::sort(kept.begin(), kept.end());
     std::vector<std::string> toWrite = changes.modified;
     toWrite.insert(toWrite.end(), changes.deleted.begin(), changes.deleted.end());
     for (const std::string& rel : toWrite) {
@@ -495,7 +511,7 @@ Result<CheckpointRestored> checkpoint_restore(const std::string& projectDir, con
     // The restore changed files; refresh the stat cache so a diff right after is exact.
     scan_project(projectDir, false);
     prune(projectDir, id);
-    return CheckpointRestored{std::move(changes), safety.value().info.id};
+    return CheckpointRestored{std::move(changes), safety.value().info.id, std::move(kept)};
 }
 
 // ---- commands ----------------------------------------------------------------------------------------------------
@@ -705,7 +721,11 @@ void register_checkpoint_commands(CommandRegistry& registry, const std::string& 
             "untouched; the same safety checkpoint is made first. "
             "A path that is neither in the checkpoint nor in the project fails with a \"did you mean\" before anything "
             "changes; a listed file that already equals the checkpoint is left alone. "
-            "Returns {modified, added, deleted (what was done), safetyCheckpointId}. Examples: "
+            "The configuration of AI tools (.claude/, .codex/, .cursor/, .gemini/, .vscode/, .mcp.json) is neither "
+            "written back nor deleted: such files that differ are listed in `kept`, and naming one in `paths` fails "
+            "(managed_path_denied). "
+            "Returns {modified, added, deleted (what was done), safetyCheckpointId, kept (only when there are)}. "
+            "Examples: "
             "{\"id\":\"20261022-153012-7\"}, {\"id\":\"20261022-153012-7\",\"paths\":[\"scripts/player.js\"]}.";
         c.inputSchema = Json::parse(R"({"type":"object","required":["id"],"properties":{
             "id":{"type":"string","description":"A checkpoint id from checkpoint.list."},
@@ -726,6 +746,11 @@ void register_checkpoint_commands(CommandRegistry& registry, const std::string& 
                         throw CommandError("invalid_argument", "`paths` must hold strings.",
                                            "Example: [\"scripts/player.js\"].");
                     const std::string path = p.get<std::string>();
+                    // Asked for by name: say why before anything is restored.
+                    if (safe_rel(path) && fs::is_ai_config_path(path))
+                        if (auto w = fs::check_writable(path); !w.ok())
+                            throw CommandError("managed_path_denied", w.error().message + ". Nothing was restored.",
+                                               w.error().hint);
                     const bool inCheckpoint = std::binary_search(files.value().begin(), files.value().end(), path);
                     std::error_code ec;
                     if (!safe_rel(path) ||
@@ -745,6 +770,7 @@ void register_checkpoint_commands(CommandRegistry& registry, const std::string& 
             if (!r.ok()) fail(r.error(), "failed");
             Json j = diff_json(r.value().changes);
             j["safetyCheckpointId"] = r.value().safetyId;
+            if (!r.value().kept.empty()) j["kept"] = r.value().kept;
             return j;
         });
     }

@@ -569,6 +569,13 @@ TEST_CASE("review.sheet: a candidate may not be the main scene, a repeated file 
     CHECK_FALSE(r.ok);
     CHECK(contains(message(r), "already the file of item 1"));
     CHECK(p.exists("assets/red.png"));
+    // A picture in an AI tool's configuration folder is not a candidate either: a pick would move it.
+    write_all(p.file(".vscode/red.png"), read_all(p.file("assets/red.png")));
+    r = p.call("review.sheet", Json{{"items", Json::array({Json{{"image", ".vscode/red.png"}, {"candidate", true}},
+                                                           Json{{"image", "assets/red.png"}, {"candidate", true}}})}});
+    CHECK_FALSE(r.ok);
+    CHECK(contains(message(r), "configuration of an AI tool"));
+    CHECK(p.exists(".vscode/red.png"));
 }
 
 TEST_CASE("review.sheet: scenes, prefabs and effects need a GPU and say so before anything is written") {

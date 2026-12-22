@@ -477,6 +477,8 @@ std::string review_candidate_problem(const std::string& projectDir, const std::s
         if (k == ".factoria" || starts_with_text(k, ".factoria/"))
             return "'" + *norm + "' is inside .factoria/, where the tools keep their own files";
         if (in_vcs_folder(k)) return "'" + *norm + "' is inside a version-control folder";
+        if (fs::is_ai_config_path(k))
+            return "'" + *norm + "' is the configuration of an AI tool, which only the user edits";
         if (!mainKey.empty() && k == mainKey) return "'" + *norm + "' is the main scene of the project";
         if (!mainRealKey.empty() && k == mainRealKey) return "'" + *norm + "' is the main scene of the project";
     }

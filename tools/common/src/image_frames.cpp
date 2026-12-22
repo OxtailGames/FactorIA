@@ -329,7 +329,7 @@ FrameScope::~FrameScope() {
     if (active_) g_current = previous_;
     for (const Opened& o : opened_) {
         if (o.kept || o.clone.empty()) continue;
-        auto p = resolve_project_path(projectDir_, o.clone);
+        auto p = resolve_tool_output_path(projectDir_, o.clone);
         std::error_code ec;
         if (p.ok()) stdfs::remove(*p, ec);
     }
@@ -362,7 +362,7 @@ void FrameScope::open_layer(const Json& doc, const LayerRef& ref) {
         const std::string name =
             L.value("name", std::string()).empty() ? std::string("layer") : L.value("name", std::string());
         o.clone = layer_png_path(projectDir_, rel_, name + " frame " + std::to_string(frame_), doc);
-        auto dest = resolve_project_path(projectDir_, o.clone);
+        auto dest = resolve_tool_output_path(projectDir_, o.clone);
         if (!dest.ok()) fail("invalid_argument", dest.error().message, dest.error().hint);
         std::string err;
         if (cel.empty || cel.source.empty()) {
@@ -537,7 +537,7 @@ std::vector<std::string> prune_orphan_cels(const std::string& projectDir, const 
         bool shared = false;
         for (const std::string& t : otherText) shared = shared || t.find(c) != std::string::npos;
         if (shared) continue;
-        auto p = resolve_project_path(projectDir, c);
+        auto p = resolve_tool_output_path(projectDir, c);  // a `source` of a document: it may name any project file
         std::error_code ec;
         if (!p.ok() || !stdfs::is_regular_file(*p, ec)) continue;
         if (!stdfs::remove(*p, ec)) continue;

@@ -873,11 +873,24 @@ bool is_same_or_below(std::string_view path, std::string_view folder) {
 }
 }  // namespace
 
+namespace {
+std::u32string name_key(const std::string& utf8);  // defined with resolve_for_write, below
+}
+
 bool is_scratch_path(std::string_view relativePath) { return is_same_or_below(relativePath, kScratchDir); }
+
+bool is_ai_config_path(std::string_view relativePath) {
+    // The full case fold, not to_lower: a disk that ignores case also opens ".mcp.json" for a long s (U+017F).
+    const std::u32string first = name_key(std::string(relativePath.substr(0, relativePath.find('/'))));
+    for (const std::u32string_view name : {U".claude", U".codex", U".cursor", U".gemini", U".vscode", U".mcp.json"})
+        if (first == name) return true;
+    return false;
+}
 
 bool is_managed_path(std::string_view relativePath) {
     if (is_scratch_path(relativePath)) return false;
-    return is_same_or_below(relativePath, ".factoria") || is_same_or_below(relativePath, ".git");
+    return is_same_or_below(relativePath, ".factoria") || is_same_or_below(relativePath, ".git") ||
+           is_ai_config_path(relativePath);
 }
 
 Result<void> check_writable(std::string_view path) {
@@ -892,6 +905,13 @@ Result<void> check_writable(std::string_view path) {
         rel = g;
     }
     if (!is_managed_path(rel)) return {};
+    if (is_ai_config_path(rel))
+        return make_error("'" + std::string(path) +
+                              "' is the configuration of an AI tool: what is in .claude/, .codex/, .cursor/, .gemini/, "
+                              ".vscode/ and .mcp.json decides what AI tools may run on this computer, so no command "
+                              "changes it",
+                          "Edit the file yourself in a text editor (an agent asks the user to). Reading and listing "
+                          "it is allowed.");
     return make_error("'" + std::string(path) + "' is inside " +
                           (is_same_or_below(rel, ".factoria") ? ".factoria/" : "the version-control folder") +
                           ", which is managed by the engine and its tools",
@@ -909,13 +929,15 @@ constexpr bool kCaseInsensitiveVolumes = true;  // the default volumes of Window
 constexpr bool kCaseInsensitiveVolumes = false;
 #endif
 
-// A simple case fold: ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic, which covers the names of game folders.
+// A simple case fold: ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic, which covers the names of game folders. The long
+// s and the Kelvin sign fold to ASCII letters, as they do on a disk that ignores case.
 char32_t fold_code_point(char32_t c) {
     if (c >= 'A' && c <= 'Z') return c + 32;
     if (c < 0xC0) return c;
     if (c <= 0xDE) return c == 0xD7 ? c : c + 32;
     if (c >= 0x100 && c <= 0x17F) {
-        if (c == 0x130 || c == 0x131 || c == 0x138 || c == 0x149 || c == 0x178 || c == 0x17F) return c;
+        if (c == 0x130 || c == 0x131 || c == 0x138 || c == 0x149 || c == 0x178) return c;
+        if (c == 0x17F) return 's';
         const bool evenUpper = (c >= 0x100 && c <= 0x137) || (c >= 0x14A && c <= 0x177);
         const bool oddUpper = (c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E);
         if (evenUpper && (c & 1) == 0) return c + 1;
@@ -925,6 +947,7 @@ char32_t fold_code_point(char32_t c) {
     if (c >= 0x391 && c <= 0x3A9 && c != 0x3A2) return c + 32;
     if (c >= 0x410 && c <= 0x42F) return c + 32;
     if (c >= 0x400 && c <= 0x40F) return c + 80;
+    if (c == 0x212A) return 'k';
     return c;
 }
 
@@ -1071,8 +1094,9 @@ stdfs::path write_root_dir(WriteRoot r) {
 // folder), or nullopt. `p` is judged by its elements below `projectCanon`; it is the canonical path or the normalized spelling
 // the caller gave, and a caller's path is refused when EITHER form is managed (a link `meta -> .factoria` and a link
 // `.factoria -> data` are both caught). A path that is not below the project is not judged. Windows strips a trailing dot or
-// space from every name, so ".git." and ".git " are the version-control folder too.
-std::optional<Error> managed_denial(const stdfs::path& projectCanon, const stdfs::path& p) {
+// space from every name, so ".git." and ".git " are the version-control folder too. With AllowExceptAiConfig only the AI
+// tools' configuration is refused.
+std::optional<Error> managed_denial(const stdfs::path& projectCanon, const stdfs::path& p, ManagedFolders managed) {
     std::size_t projectCount = 0;
     if (!is_under_root(projectCanon, p, &projectCount)) return std::nullopt;
     std::string rel;
@@ -1086,10 +1110,11 @@ std::optional<Error> managed_denial(const stdfs::path& projectCanon, const stdfs
     // casefold, SMB), where ".GIT" is the version-control folder too.
     std::string folded;
     for (char32_t c : name_key(rel)) utf8_append(folded, c);
+    if (managed == ManagedFolders::AllowExceptAiConfig && !is_ai_config_path(folded)) return std::nullopt;
     if (auto w = check_writable(folded); !w.ok())
         return write_error("managed_path_denied",
-                           replace_all(w.error().message, folded, rel) + " (the project folder is " +
-                               path_to_utf8(projectCanon) + ")",
+                           replace_all(w.error().message, "'" + folded + "'", "'" + rel + "'") +
+                               " (the project folder is " + path_to_utf8(projectCanon) + ")",
                            w.error().hint);
     return std::nullopt;
 }
@@ -1212,8 +1237,8 @@ Result<stdfs::path> resolve_for_write_in(const stdfs::path& rootDir, WriteRoot r
         if (!out.empty()) full /= path_from_utf8(fa::join(out, "/"));
         // The managed folders of the project, judged on the spelling the caller gave (a link `.factoria -> data` would hide it
         // from the canonical form) and below on the canonical path (a link `meta -> .factoria` would hide it from this one).
-        if (root == WriteRoot::Project && managed == ManagedFolders::Refuse) {
-            if (auto denied = managed_denial(rootCanon, full)) return *denied;
+        if (root == WriteRoot::Project && managed != ManagedFolders::Allow) {
+            if (auto denied = managed_denial(rootCanon, full, managed)) return *denied;
         }
         // A name that Windows cannot create is refused when this call would CREATE it, never when it is already there: a
         // project that holds such a file (made on Linux) can still read it and delete it. "Already there" means a regular file,
@@ -1250,8 +1275,8 @@ Result<stdfs::path> resolve_for_write_in(const stdfs::path& rootDir, WriteRoot r
                 "Only files physically inside the " + label + " can be written; remove or replace the link.");
         }
         // The managed folders of the project, judged on the canonical path (so a link into them counts).
-        if (root == WriteRoot::Project && managed == ManagedFolders::Refuse) {
-            if (auto denied = managed_denial(rootCanon, canon)) return *denied;
+        if (root == WriteRoot::Project && managed != ManagedFolders::Allow) {
+            if (auto denied = managed_denial(rootCanon, canon, managed)) return *denied;
         }
         // A symbolic link that points nowhere is not resolved by weakly_canonical, but writing through it would create the
         // file at its target: refuse every link left in the part below the root.
@@ -1364,15 +1389,15 @@ Result<stdfs::path> resolve_for_write_in(const stdfs::path& rootDir, WriteRoot r
 
     // The managed folders of the project (the version-control folder and `.factoria/` except its scratch folder) stay closed
     // even to this caller. The save and export folders are exempt when they are inside them: they are what this call is for.
-    if (managed == ManagedFolders::Refuse) {
+    if (managed != ManagedFolders::Allow) {
         const stdfs::path projectCanon = root == WriteRoot::Project ? rootCanon : canonical_of(project_root(), ec);
         if (!ec && (root == WriteRoot::Project || !is_under_root(rootCanon, canon))) {
-            if (auto denied = managed_denial(projectCanon, canon)) return *denied;
+            if (auto denied = managed_denial(projectCanon, canon, managed)) return *denied;
             // The spelling too (normalized, links not resolved): a link `.factoria -> data` is still `.factoria`. It is judged
             // against the project folder as the canonical form spells it and as the caller may have (a project below a link).
             const stdfs::path spelled = path_from_utf8(prefix + fa::join(out, "/"));
-            if (auto denied = managed_denial(projectCanon, spelled)) return *denied;
-            if (auto denied = managed_denial(root == WriteRoot::Project ? rootDir : project_root(), spelled))
+            if (auto denied = managed_denial(projectCanon, spelled, managed)) return *denied;
+            if (auto denied = managed_denial(root == WriteRoot::Project ? rootDir : project_root(), spelled, managed))
                 return *denied;
         }
     }

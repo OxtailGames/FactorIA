@@ -116,6 +116,10 @@ that.)
   `--read-only` grants every capability but `writeAnywhere`: a command that writes outside the project is refused over MCP
   (`capability_denied`; the user runs it with `factoria call`), and a `path` argument of those commands must be inside the
   project (`absolute_path_denied`, `path_outside_root`, `managed_path_denied`).
+- **AI tool configuration is the user's**: no command writes, edits, deletes or restores `.claude/`, `.codex/`,
+  `.cursor/`, `.gemini/`, `.vscode/` or `.mcp.json` of the project (`managed_path_denied`, in any letter case and through
+  links): those files decide which programs an AI tool may start. Reading and listing them works. `factoria new`,
+  `factoria ai` and the editor's setup buttons still write them.
 - **Tool hints**: the `annotations` of each tool come from the command's capabilities: `readOnlyHint` when it needs only
   `read` and no argument can write (a schema property marked `"x-fa-path": "write"`, like the `out` of `checkpoint_read`,
   makes it false; `feedback_check` is the one exception by name, its `reject` edits ENGINE_FEEDBACK.json);
