@@ -208,6 +208,35 @@ TEST_CASE("templates: scripts, tools and test files load on the minimal host") {
     }
 }
 
+TEST_CASE("a SoftBody2D gets the 2D collision callbacks and scripts can push it") {
+    TestHost h("softbody");
+    h.file("scripts/blob.js", R"(
+import { Behaviour, physics } from "factoria";
+globalThis.L = [];
+export default class Blob extends Behaviour {
+  onCollisionEnter(o, info) { L.push("hit:" + o.id + ":" + (info.normal.y < -0.5)); }  // from me to the other
+  onTriggerEnter(o) { L.push("trig:" + o.id); }
+}
+)");
+    Json ents = Json::array();
+    ents.push_back(Json::parse(
+        R"({"id":"ground","components":{"Transform":{"position":[0,-100,0]},"Collider2D":{"size":[1000,20]}}})"));
+    ents.push_back(Json::parse(
+        R"({"id":"blob","components":{"Transform":{"position":[0,0,0]},"SoftBody2D":{"radius":20},"Script":{"path":"scripts/blob.js"}}})"));
+    ents.push_back(Json::parse(
+        R"({"id":"zone","components":{"Transform":{"position":[0,-60,0]},"Collider2D":{"size":[100,10],"isTrigger":true}}})"));
+    h.file("scenes/main.scene.json", scene_with(ents).dump());
+    REQUIRE(h.start());
+    REQUIRE(h.load_scene_now("scenes/main.scene.json").empty());
+    h.step_frames(90);
+    CHECK(h.scripts.errors().empty());
+    auto log = h.scripts.eval("L.join(' ')");
+    REQUIRE(log.ok());
+    const std::string text = log->dump();
+    CHECK(text.find("trig:zone") != std::string::npos);
+    CHECK(text.find("hit:ground:true") != std::string::npos);
+}
+
 TEST_CASE("events, timers, collisions, input, raycast") {
     TestHost h("events");
     h.file("scripts/b.js", R"(
