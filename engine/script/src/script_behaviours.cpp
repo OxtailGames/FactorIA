@@ -49,7 +49,8 @@ void Impl::destroy_behaviour(Behaviour& b, bool callOnDestroy) {
     }
     JSValue h = JS_NewFloat64(ctx, static_cast<double>(b.entity.bits()));
     JSValue fn = JS_GetPropertyStr(ctx, hooks.get(), "dropOwner");
-    JSValue r = JS_Call(ctx, fn, JS_UNDEFINED, 1, &h);
+    JSValue args[] = {h, b.instance.get()};  // the instance too: a continuation of it may still call this.on
+    JSValue r = JS_Call(ctx, fn, JS_UNDEFINED, 2, args);
     JS_FreeValue(ctx, r);
     JS_FreeValue(ctx, fn);
     JS_FreeValue(ctx, h);

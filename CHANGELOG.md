@@ -6,6 +6,8 @@ Older versions, one file per minor version with its patch releases: [0.72](chang
 
 ## Unreleased
 
+- **Fixed: `this.on` listeners end with their behaviour.** A listener kept running after its entity was destroyed or its `Script` component was removed or changed, and a hot reload added a second copy of it.
+
 ## 0.73.0
 
 Greybox levels: a level is now a document of brushes that add or cut solid, built live by the new `LevelGeometry` component and edited from the `level.*` commands, the editor's Level panel and Level tool. The editor draws the character's guides and plays from any point, `level.check` finds leaks, slivers and places the character cannot reach, `level.texture` dresses a level by surface role, `level.bake` writes it as `.glb` columns, `level.to_model` turns it into an editable model and `level.kit_fit` fits a modular kit to it.
