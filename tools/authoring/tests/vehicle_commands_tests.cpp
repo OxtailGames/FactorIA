@@ -7,6 +7,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string>
@@ -584,6 +585,24 @@ TEST_CASE("vehicle.create refuses what it cannot do, and says what is there") {
     CHECK(f.err("vehicle.create", {{"model", "assets/car.gltf"}, {"replace", true}}).find("already exists") !=
           std::string::npos);
     CHECK(f.entities() == 1);
+}
+
+TEST_CASE("vehicle.create keeps the model's textures beside the split files") {
+    Fixture f;
+    Json doc = parse_json(gltf(car())).value();
+    // A 1x1 PNG, inside the file.
+    doc["images"] = {
+        {{"uri", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGA"
+                 "hWpRAQAAAABJRU5ErkJggg=="}}};
+    doc["textures"] = {{{"source", 0}}};
+    doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] = {{"index", 0}};
+    f.p.write("assets/car.gltf", doc.dump());
+    f.ok("vehicle.create", {{"model", "assets/car.gltf"}, {"dir", "assets/split"}});
+    CHECK(f.p.has("assets/split/tex1.png"));
+    CHECK_FALSE(f.p.has("assets/split/tex2.png"));
+    std::ifstream in(f.p.dir / "assets/split/body.glb", std::ios::binary);
+    const std::string glb((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    CHECK(glb.find("tex1.png") != std::string::npos);
 }
 
 TEST_CASE("vehicle.create names the parts it is told are wheels") {
