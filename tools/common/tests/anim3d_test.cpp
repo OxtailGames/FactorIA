@@ -78,7 +78,8 @@ TEST_CASE("anim3d.generators lists every kind with parameters, and the commands 
         CHECK(g["params"].size() >= 2);
     }
     CHECK(kinds == std::set<std::string>{"walk", "run", "trot", "gallop", "idle", "swing", "hit", "jump", "attack",
-                                         "crouch", "death", "fall", "wave", "climb", "sit", "turn", "push"});
+                                         "crouch", "death", "fall", "wave", "climb", "sit", "turn", "push",
+                                         "breathe", "flinch", "recoil", "lean"});
     const CommandResult bad = p.call("anim3d.generators", {{"kind", "walk"}});
     REQUIRE_FALSE(bad.ok);
     for (const char* cmd :

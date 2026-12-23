@@ -108,6 +108,7 @@ const std::vector<GenKind>& gen_kinds() {
         append_kinds_core(v);
         append_kinds_actions_a(v);
         append_kinds_actions_b(v);
+        append_kinds_additive(v);
         return v;
     }();
     return kinds;
