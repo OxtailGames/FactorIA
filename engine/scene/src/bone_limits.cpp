@@ -140,7 +140,7 @@ NamedBone bone_from_name(std::string_view name) {
         bool limb;  // needs a side
     };
     static constexpr Word kWords[] = {{"hip", "root", false},
-                                      {"pelvis", "root", false},
+                                      {"pelvi", "root", false},  // "pelvis", without what reads as a plural
                                       {"spinebase", "root", false},
                                       {"spinemid", "spine", false},
                                       {"spineshoulder", "spine", false},
