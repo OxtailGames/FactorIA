@@ -668,3 +668,88 @@ TEST_CASE("wheels: Physics::sleeping answers for 2D bodies too") {
     CHECK(s.physics.sleeping(box));
     CHECK_FALSE(s.physics.sleeping(floor));
 }
+
+TEST_CASE("wheels: kerbs, seams of a heightfield, a rebase, a teleport and a disabled chassis") {
+    SUBCASE("a 5 cm kerb at 5 m/s lifts the car without launching it") {
+        for (const WheelCast cast : {WheelCast::Ray, WheelCast::Sphere}) {
+            Sim s;
+            add_floor(s);
+            add_box(s.world, "kerb", {0.0f, 0.025f, -26.0f}, {20.0f, 0.05f, 40.0f}, false);
+            CarSetup k;
+            k.cast = cast;
+            Car& c = add_car(s, k);
+            s.run(3.0f);
+            s.world.get<RigidBody3D>(c.chassis)->velocity = {0.0f, 0.0f, -5.0f};
+            for (WheelConstraint& w : c.wheels) w.angularSpeed = 5.0f / kRadius;
+            float highest = 0.0f;
+            for (int i = 0; i < 240; ++i) {
+                s.step();
+                highest = std::max(highest, s.position(c.chassis).y);
+            }
+            CHECK(s.position(c.chassis).z < -10.0f);
+            CHECK(highest < kRide + kRadius + 0.15f);
+            CHECK(s.position(c.chassis).y == doctest::Approx(kRide + kRadius + 0.05f).epsilon(0.05));
+        }
+    }
+    SUBCASE("a flat heightfield rides like a flat box: nothing jumps where its triangles and cells meet") {
+        Sim s, t;
+        add_floor(s);
+        const Entity ground = t.world.create("ground", "ground");
+        t.world.add<Collider3D>(ground).shape = ColliderShape3D::Heightfield;
+        Heightfield3D& h = t.world.add<Heightfield3D>(ground);
+        h.rows = h.columns = 81;
+        h.cellSize = {1.0f, 1.0f};
+        const std::vector<float> flat(81 * 81, 0.0f);
+        h.heights.assign(flat.data(), flat.size());
+        for (Sim* sim : {&s, &t}) {
+            Car& c = add_car(*sim, CarSetup{});
+            sim->run(3.0f);
+            sim->world.get<RigidBody3D>(c.chassis)->velocity = {3.0f, 0.0f, -10.0f};  // across the cells' diagonals
+            for (WheelConstraint& w : c.wheels) w.angularSpeed = 10.0f / kRadius;
+        }
+        for (int i = 0; i < 120; ++i) {
+            s.step();
+            t.step();
+            CHECK(length(t.position(t.cars[0].chassis) - s.position(s.cars[0].chassis)) < 0.02f);
+        }
+    }
+    SUBCASE("a floating origin rebase changes nothing") {
+        Sim s, t;
+        for (Sim* sim : {&s, &t}) {
+            add_floor(*sim);
+            Car& c = add_car(*sim, CarSetup{});
+            sim->run(3.0f);
+            sim->world.get<RigidBody3D>(c.chassis)->velocity = {0.0f, 0.0f, -10.0f};
+            for (WheelConstraint& w : c.wheels) w.angularSpeed = 10.0f / kRadius;
+            sim->run(0.5f);
+        }
+        const Vec3 offset{512.0f, 0.0f, -256.0f};
+        t.world.rebase(offset);
+        t.physics.origin_shifted(t.world, offset);
+        s.run(1.0f);
+        t.run(1.0f);
+        const Entity a = s.cars[0].chassis, b = t.cars[0].chassis;
+        CHECK(length(t.position(b) + offset - s.position(a)) < 0.01f);
+        CHECK(length(t.velocity(b) - s.velocity(a)) < 0.01f);
+    }
+    SUBCASE("teleport of a sleeping car, then a disabled chassis") {
+        Sim s;
+        add_floor(s);
+        const Car& c = add_car(s, CarSetup{});
+        s.run(8.0f);
+        REQUIRE(s.physics.sleeping(c.chassis));
+        s.world.get<Transform>(c.chassis)->position.y += 2.0f;
+        s.step();
+        CHECK_FALSE(s.physics.sleeping(c.chassis));
+        CHECK_FALSE(s.state(c.wheels[0].wheel)->grounded);
+        s.run(8.0f);
+        CHECK(s.position(c.chassis).y == doctest::Approx(kRide + kRadius).epsilon(0.02));
+        CHECK(s.state(c.wheels[0].wheel)->grounded);
+        s.world.set_active(c.chassis, false);
+        s.step();
+        for (const WheelState& w : s.physics.wheel_states()) CHECK_FALSE(w.grounded);
+        s.world.set_active(c.chassis, true);
+        s.run(3.0f);
+        CHECK(s.state(c.wheels[0].wheel)->grounded);
+    }
+}
