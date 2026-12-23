@@ -13,6 +13,7 @@
 #include "fa/runtime/engine.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/bone_attachment.h"
+#include "fa/scene/bone_constraints.h"
 #include "fa/scene/components.h"
 #include "fa/scene/ragdoll.h"
 #include "fa/scene/skeleton.h"
@@ -453,6 +454,27 @@ TEST_CASE("fifty ragdolls go to sleep") {
     int awake = 0;
     for (Entity e : all) awake += int(bodies_of(r, e).size()) - sleepers(r, e);
     CHECK(awake == 0);
+}
+
+TEST_CASE("a ragdoll at rest is not drawn again and again under bone constraints") {
+    Rag r(kPersonModel, "humanoid");
+    add_floor(r);
+    const Entity e = add_doll(r, "hero");
+    r.run("scene.set_component",
+          {{"id", "hero"},
+           {"component", "BoneConstraints"},
+           {"fields",
+            {{"constraints",
+              Json::array({{{"type", "rotation"}, {"bone", "head"}, {"source", "chest"}, {"weight", 0.5}}})}}}});
+    r.engine.step(2);
+    r.run("ragdoll.activate", {{"entity", "hero"}});
+    for (int i = 0; i < 1200 && sleepers(r, e) < int(bodies_of(r, e).size()); ++i) r.engine.step(1);
+    REQUIRE(sleepers(r, e) == int(bodies_of(r, e).size()));
+    r.engine.step(2);
+    const std::uint64_t drawn = r.world().get<Animator>(e)->rt.poseSerial;
+    REQUIRE(r.world().get<BoneConstraints>(e)->rt.serial == drawn);  // the constraints are what is on screen
+    r.engine.step(20);
+    CHECK(r.world().get<Animator>(e)->rt.poseSerial == drawn);
 }
 
 TEST_CASE("over the budget the oldest ragdolls at rest freeze, and what hits them wakes them") {
