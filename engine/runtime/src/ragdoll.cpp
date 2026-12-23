@@ -650,9 +650,18 @@ void rise(World& world, Entity e, Ragdoll& r, Progress& p, Animator& a, float dt
 }
 
 // Over SceneSettings.ragdollBudget, the oldest ragdolls at rest sleep at once: by age and rest, never by camera or clock.
-void keep_budget(World& world, Physics& physics, const std::vector<Entity>& all) {
+// `found` holds, per entry of `all`, the bodies this step has collected already (an empty list: collect them here).
+void keep_budget(World& world, Physics& physics, const std::vector<Entity>& all,
+                 const std::vector<RagdollBodies>& found) {
     const int budget = world.settings().ragdollBudget;
     if (budget <= 0) return;
+    // Within the budget whatever their bodies do: nothing to look at.
+    int limp = 0;
+    for (Entity e : all) {
+        const Ragdoll* r = std::as_const(world).get<Ragdoll>(e);
+        if (r && read_progress(r->progress).applied == RagdollState::Ragdoll) ++limp;
+    }
+    if (limp <= budget) return;
     struct Awake {
         std::int64_t order;
         std::string id;
@@ -660,12 +669,14 @@ void keep_budget(World& world, Physics& physics, const std::vector<Entity>& all)
         bool resting;
     };
     std::vector<Awake> awake;
-    for (Entity e : all) {
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const Entity e = all[i];
         const Ragdoll* r = std::as_const(world).get<Ragdoll>(e);
         if (!r) continue;
         const Progress p = read_progress(r->progress);
         if (p.applied != RagdollState::Ragdoll) continue;
-        const RagdollBodies bodies = ragdoll_bodies(world, e);
+        const RagdollBodies own = found[i].list.empty() ? ragdoll_bodies(world, e) : RagdollBodies{};
+        const RagdollBodies& bodies = found[i].list.empty() ? own : found[i];
         if (bodies.list.empty() || bodies_sleeping(physics, bodies)) continue;
         Awake one{p.order, world.id_of(e), {}, p.slow >= kRestSteps || r->settled};
         for (const RagdollBody& b : bodies.list) {
@@ -768,7 +779,7 @@ void ragdoll_apply(World& world, Physics& physics, float dt) {
         if (p.applied == RagdollState::Ragdoll) {
             keep_bodies(world, e, r, p, bodies);
             give_impulse(world, r, bodies);
-            muscles_apply(world, e, r, *a, p.applied, dt);
+            muscles_apply(world, e, r, *a, p.applied, dt, &bodies);
         }
         save(r, p);
     }
@@ -777,7 +788,9 @@ void ragdoll_apply(World& world, Physics& physics, float dt) {
 void ragdoll_update(World& world, Physics& physics, float dt) {
     if (!possible() || world.count<Ragdoll>() == 0) return;
     const std::vector<Entity> all = ragdolls(world);
-    for (Entity e : all) {
+    std::vector<RagdollBodies> found(all.size());  // for the budget: a character's bodies are collected once
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const Entity e = all[i];
         Ragdoll& r = *world.get<Ragdoll>(e);
         clean_reactions(world, e, r);
         Progress p = read_progress(r.progress);
@@ -793,7 +806,7 @@ void ragdoll_update(World& world, Physics& physics, float dt) {
             save(r, p);
             continue;
         }
-        const RagdollBodies bodies = ragdoll_bodies(world, e);
+        const RagdollBodies& bodies = found[i] = ragdoll_bodies(world, e);
         if (bodies.list.empty()) continue;
         const bool asleep = bodies_sleeping(physics, bodies);
         // Asleep it is already there, unless something moved the character.
@@ -819,13 +832,13 @@ void ragdoll_update(World& world, Physics& physics, float dt) {
             p.retry = retry_steps(r, dt);
             if (asked || !told) emit(world, e, RagdollState::Ragdoll, RagdollState::Ragdoll, {}, why);
         }
-        muscles_update(world, physics, e, r, *a, p.applied, dt);
+        muscles_update(world, physics, e, r, *a, p.applied, dt, &bodies);
         if (!asleep || a->rt.baseSerial != a->rt.ragdollSerial)
             show(*a, pose_of_bodies(world, e, animated_pose(*a), bodies));
         write_anchor(world, e, r, p.origin, p.id);
         save(r, p);
     }
-    keep_budget(world, physics, all);
+    keep_budget(world, physics, all, found);
 }
 
 }  // namespace fa

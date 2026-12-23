@@ -509,13 +509,15 @@ std::vector<Entity> grab_helpers(const World& world, Entity e) {
     return out;
 }
 
-void muscles_apply(World& world, Entity e, Ragdoll& r, Animator& a, RagdollState physical, float dt) {
+void muscles_apply(World& world, Entity e, Ragdoll& r, Animator& a, RagdollState physical, float dt,
+                   const RagdollBodies* found) {
     clean_reactions(world, e, r);
     if (!muscles_wanted(r, physical)) {
         a.rt.ragdollPartial = false;
         return;
     }
-    const RagdollBodies bodies = ragdoll_bodies(world, e);
+    const RagdollBodies own = found ? RagdollBodies{} : ragdoll_bodies(world, e);
+    const RagdollBodies& bodies = found ? *found : own;
     if (bodies.list.empty()) return;
     follow_grabs(world, e, r, dt);
     bool partial = false;
@@ -562,13 +564,14 @@ void muscles_apply(World& world, Entity e, Ragdoll& r, Animator& a, RagdollState
 }
 
 void muscles_update(World& world, Physics& physics, Entity e, Ragdoll& r, Animator& a, RagdollState physical,
-                    float dt) {
+                    float dt, const RagdollBodies* found) {
     clean_reactions(world, e, r);
     if (!muscles_wanted(r, physical)) {
         a.rt.ragdollPartial = false;
         return;
     }
-    const RagdollBodies bodies = ragdoll_bodies(world, e);
+    const RagdollBodies own = found ? RagdollBodies{} : ragdoll_bodies(world, e);
+    const RagdollBodies& bodies = found ? *found : own;
     if (bodies.list.empty()) return;
 
     if (member(r.reactions, "hits")) {
