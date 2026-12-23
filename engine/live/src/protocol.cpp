@@ -87,7 +87,7 @@ Result<Message> Channel::open(std::span<const std::uint8_t> frame) {
     const crypto::Digest mac = crypto::hmac_sha256(receive_, frame.first(sealed));
     if (!crypto::constant_time_equal(mac, frame.subspan(sealed))) return refused("a message was altered");
     if (get_be(frame.data(), 8) != received_) return refused("a message was repeated, lost or out of order");
-    const std::uint64_t length = get_be(frame.data() + 8, 4);
+    const std::size_t length = std::size_t(get_be(frame.data() + 8, 4));  // four bytes: they fit a 32-bit size_t
     if (length > kMaxJsonBytes || length > sealed - kHeader) return refused("a message with a wrong length");
     const char* text = reinterpret_cast<const char*>(frame.data()) + kHeader;
     Message m;

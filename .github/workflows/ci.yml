@@ -159,13 +159,13 @@ jobs:
           cmake --build --preset linux-release -- -k 0
           ccache --show-stats --verbose
 
-      # The ccache saved after the build keeps only the entries this build used (hit or written in the last two
-      # hours). A restored cache otherwise keeps every object it ever held, and the repository's caches get 10 GB.
+      # The ccache saved after the build keeps only the entries this build used (hit or written in the last five
+      # hours: more than any build takes, or a slow one would drop the objects it began with). A restored cache otherwise keeps every object it ever held, and the repository's caches get 10 GB.
       # Only after a build that succeeded: a build that failed after a minute used almost nothing, and trimming then would
       # save a cache that is smaller than the one restored (Windows once restored 15 MB where main's was 258 MB).
       - name: Trim ccache to what this build used
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: ccache --evict-older-than 7200s
+        run: ccache --evict-older-than 18000s
 
       # Saved right after the build, not at the end of the job: actions/cache saves only when the whole job passes, so
       # a run whose tests failed left the next run the old cache and a cold build (Windows: 35-45 min, 11% hits). Also
@@ -321,8 +321,8 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     # Instrumented code runs 2-3x slower than the Debug build of the linux job, and a cold ccache adds the whole build: 134 min
-    # on a slow runner (2026-12-05, main's cache evicted), so 150 was not enough for a cold build and a shard's tests.
-    timeout-minutes: 200
+    # on a slow runner (2026-12-05, main's cache evicted), then over 165 (2026-12-23), and a shard's tests come after it.
+    timeout-minutes: 320
     permissions:
       contents: read
       actions: write  # "Delete this ref's older ccaches" (shard 1)
@@ -359,7 +359,7 @@ jobs:
       # Trim, save and prune: see the linux job. The shards build the same objects, so only shard 1 does it.
       - name: Trim ccache to what this build used
         if: ${{ !cancelled() && matrix.shard == 1 && steps.build.outcome == 'success' }}
-        run: ccache --evict-older-than 7200s
+        run: ccache --evict-older-than 18000s
 
       - name: Save ccache
         if: ${{ always() && matrix.shard == 1 && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
@@ -469,7 +469,7 @@ jobs:
       # Trim, save and prune: see the linux job.
       - name: Trim ccache to what this build used
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: ccache --evict-older-than 7200s
+        run: ccache --evict-older-than 18000s
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
@@ -686,7 +686,7 @@ jobs:
       - name: Trim ccache to what this build used
         if: ${{ !cancelled() && matrix.shard == 1 && steps.build.outcome == 'success' }}
         shell: bash
-        run: '"$RUNNER_TEMP/ccache-$WIN_CCACHE_VERSION-windows-x86_64/ccache.exe" --evict-older-than 7200s'
+        run: '"$RUNNER_TEMP/ccache-$WIN_CCACHE_VERSION-windows-x86_64/ccache.exe" --evict-older-than 18000s'
 
       - name: Save ccache
         if: ${{ always() && matrix.shard == 1 && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
@@ -1017,7 +1017,7 @@ jobs:
       # Trim, save and prune: see the linux job.
       - name: Trim ccache to what this build used
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: ccache --evict-older-than 7200s
+        run: ccache --evict-older-than 18000s
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
@@ -1620,7 +1620,7 @@ jobs:
       # started whenever the second has, so it decides whether there is anything to save.
       - name: Trim ccache to what this build used
         if: ${{ !cancelled() && steps.build-player.outcome == 'success' && steps.build-cli.outcome == 'success' }}
-        run: ccache --evict-older-than 7200s
+        run: ccache --evict-older-than 18000s
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build-player.outcome != 'skipped' }}
@@ -1743,7 +1743,7 @@ jobs:
       # started whenever the second has, so it decides whether there is anything to save.
       - name: Trim ccache to what this build used
         if: ${{ !cancelled() && steps.build-player.outcome == 'success' && steps.build-cli.outcome == 'success' }}
-        run: ccache --evict-older-than 7200s
+        run: ccache --evict-older-than 18000s
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build-player.outcome != 'skipped' }}
@@ -1841,7 +1841,7 @@ jobs:
 
       - name: Trim ccache to what this build used
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: ccache --evict-older-than 7200s
+        run: ccache --evict-older-than 18000s
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
@@ -1913,7 +1913,7 @@ jobs:
       # Trim, save and prune: see the linux job.
       - name: Trim ccache to what this build used
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: ccache --evict-older-than 7200s
+        run: ccache --evict-older-than 18000s
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
@@ -1981,7 +1981,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.mobile == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 200  # a cold-ccache build of the CLI (52 min) and then the player for two ABIs: cancelled at 90 in 0.75.0
     permissions:
       contents: read
       actions: write  # "Delete this ref's older ccaches"
@@ -2178,7 +2178,7 @@ jobs:
       # have succeeded; the CLI build has started whenever the export has, so it decides whether there is anything to save.
       - name: Trim ccache to what this build used
         if: ${{ !cancelled() && steps.build-cli.outcome == 'success' && steps.build-apk.outcome == 'success' }}
-        run: ccache --evict-older-than 7200s
+        run: ccache --evict-older-than 18000s
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build-cli.outcome != 'skipped' }}
@@ -2389,7 +2389,7 @@ jobs:
       # Trim, save and prune: see the linux job.
       - name: Trim ccache to what this build used
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: ccache --evict-older-than 7200s
+        run: ccache --evict-older-than 18000s
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
@@ -2502,7 +2502,7 @@ jobs:
       # Trim, save and prune: see the linux job.
       - name: Trim ccache to what this build used
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: ccache --evict-older-than 7200s
+        run: ccache --evict-older-than 18000s
 
       - name: Save ccache
         if: ${{ always() && steps.ccache-restore.outcome == 'success' && steps.build.outcome != 'skipped' }}
