@@ -18,15 +18,19 @@ static float turn_bias(float value, float rate, bool posed, float h) {
 
 // Symmetric and positive: eliminated without pivoting.
 void Physics3D::factor_rows(Rows6& r, const Body& A, const Body* B, Vec3 leverA, Vec3 leverB) {
+    // Each row's turning on each body and what the inertia makes of it, once: a chain factors these many times a step.
+    Vec3 wa[6] = {}, wb[6] = {}, ia[6] = {}, ib[6] = {};
     for (int i = 0; i < r.n; ++i) {
-        const Vec3 wa = cross(leverA, r.lin[i]) + r.ang[i];
-        const Vec3 wb = cross(leverB, r.lin[i]) + r.ang[i];
+        wa[i] = cross(leverA, r.lin[i]) + r.ang[i];
+        ia[i] = inv_inertia_mul(A, wa[i]);
+        if (!B) continue;
+        wb[i] = cross(leverB, r.lin[i]) + r.ang[i];
+        ib[i] = inv_inertia_mul(*B, wb[i]);
+    }
+    for (int i = 0; i < r.n; ++i) {
         for (int k = 0; k < r.n; ++k) {
-            float v =
-                A.invMass * dot(r.lin[i], r.lin[k]) + dot(wa, inv_inertia_mul(A, cross(leverA, r.lin[k]) + r.ang[k]));
-            if (B)
-                v += B->invMass * dot(r.lin[i], r.lin[k]) +
-                     dot(wb, inv_inertia_mul(*B, cross(leverB, r.lin[k]) + r.ang[k]));
+            float v = A.invMass * dot(r.lin[i], r.lin[k]) + dot(wa[i], ia[k]);
+            if (B) v += B->invMass * dot(r.lin[i], r.lin[k]) + dot(wb[i], ib[k]);
             r.lu[i][k] = v;
         }
     }
