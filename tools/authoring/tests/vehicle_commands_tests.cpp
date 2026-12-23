@@ -681,8 +681,8 @@ TEST_CASE("vehicle.create walks a hierarchy 200000 parts deep without stalling")
         parts[std::size_t(i)].name = "node";
         parts[std::size_t(i)].parent = i - 1;
         for (int c = 0; c < 8; ++c)
-            parts[std::size_t(i)].points.push_back({(c & 1) ? 0.5f : -0.5f, (c & 2) ? 0.5f : -0.5f,
-                                                    (c & 4) ? 0.5f : -0.5f});
+            parts[std::size_t(i)].points.push_back(
+                {(c & 1) ? 0.5f : -0.5f, (c & 2) ? 0.5f : -0.5f, (c & 4) ? 0.5f : -0.5f});
     }
     const auto start = std::chrono::steady_clock::now();
     const vehicle_fit::Detection found = vehicle_fit::detect_wheels(parts);
@@ -728,8 +728,7 @@ TEST_CASE("vehicle.apply_preset does not call a field yours because the mass or 
     const std::string id = made["entity"];
     f.ok("scene.set_component", {{"id", id}, {"component", "RigidBody3D"}, {"fields", {{"mass", 2500.0}}}});
     for (const Json& row : made["wheels"])
-        f.ok("scene.set_component",
-             {{"id", row["id"]}, {"component", "Wheel"}, {"fields", {{"radius", 0.4}}}});
+        f.ok("scene.set_component", {{"id", row["id"]}, {"component", "Wheel"}, {"fields", {{"radius", 0.4}}}});
     const Json r = f.ok("vehicle.apply_preset", {{"entity", id}, {"feel", "arcade"}});
     CHECK(r["changed"].size() > 0);
     CHECK(r["overwritten"].empty());
@@ -779,8 +778,8 @@ TEST_CASE("vehicle.create leaves another vehicle's files alone and takes a numbe
     const Json same = f.ok("vehicle.create", {{"model", "assets/a/car.gltf"}});
     CHECK(same.value("dir", std::string()) == "assets/vehicles/car");
 
-    const std::string refused = f.err(
-        "vehicle.create", {{"model", "assets/b/car.gltf"}, {"dir", "assets/vehicles/car"}, {"replace", true}});
+    const std::string refused =
+        f.err("vehicle.create", {{"model", "assets/b/car.gltf"}, {"dir", "assets/vehicles/car"}, {"replace", true}});
     CHECK(refused.find("another vehicle") != std::string::npos);
     CHECK(refused.find("replace") == std::string::npos);
     CHECK(slurp(f.p.dir / "assets/vehicles/car/body.glb") == body);
@@ -811,9 +810,8 @@ TEST_CASE("vehicle.create reuses a folder nobody shows any more, and not one a s
     CHECK(again.value("dir", std::string()) == "assets/vehicles/car");
 
     f.ok("scene.destroy", {{"id", again["entity"]}});
-    f.p.write("scenes/other.scene.json",
-              R"({"format":"factoria.scene/1","entities":[{"id":"x","components":)"
-              R"({"MeshRenderer":{"mesh":"assets/vehicles/car/body.glb"}}}]})");
+    f.p.write("scenes/other.scene.json", R"({"format":"factoria.scene/1","entities":[{"id":"x","components":)"
+                                         R"({"MeshRenderer":{"mesh":"assets/vehicles/car/body.glb"}}}]})");
     f.p.write("assets/car.gltf", gltf(car()));
     const Json other = f.ok("vehicle.create", {{"model", "assets/car.gltf"}, {"replace", true}});
     CHECK(other.value("dir", std::string()) == "assets/vehicles/car_2");
@@ -911,9 +909,8 @@ TEST_CASE("vehicle.create names the child that shows a model instead of leaving 
     Fixture f;
     f.p.write("assets/car.gltf", gltf(car()));
     f.ok("scene.spawn", {{"id", "holder"}, {"components", {{"Transform", Json::object()}}}});
-    f.ok("scene.spawn", {{"id", "art"},
-                         {"parent", "holder"},
-                         {"components", {{"MeshRenderer", {{"mesh", "assets/car.gltf"}}}}}});
+    f.ok("scene.spawn",
+         {{"id", "art"}, {"parent", "holder"}, {"components", {{"MeshRenderer", {{"mesh", "assets/car.gltf"}}}}}});
     for (const Json& args : {Json{{"entity", "holder"}}, Json{{"entity", "holder"}, {"model", "assets/car.gltf"}}}) {
         const std::string error = f.err("vehicle.create", args);
         CHECK(error.find("\\\"entity\\\": \\\"art\\\"") != std::string::npos);

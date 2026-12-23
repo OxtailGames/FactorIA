@@ -306,10 +306,10 @@ bool says_not_a_wheel(std::string_view name) {
         return true;
     // Joined forms, which no other word holds.
     return contains(squash(name),
-                    {"sparewheel", "sparetire", "sparetyre", "wheelarch", "wheelwell", "flywheel", "fifthwheel",
-                     "wheelbase", "mudguard", "guardabarro", "frontfender", "rearfender", "leftfender", "rightfender",
-                     "towhitch", "trailerhitch", "ruedarepuesto", "ruedaderepuesto", "ersatzrad", "ersatzreifen",
-                     "rouedesecours", "rouesecours", "ruotadiscorta", "ruotascorta"});
+                    {"sparewheel", "sparetire",    "sparetyre",     "wheelarch",    "wheelwell",     "flywheel",
+                     "fifthwheel", "wheelbase",    "mudguard",      "guardabarro",  "frontfender",   "rearfender",
+                     "leftfender", "rightfender",  "towhitch",      "trailerhitch", "ruedarepuesto", "ruedaderepuesto",
+                     "ersatzrad",  "ersatzreifen", "rouedesecours", "rouesecours",  "ruotadiscorta", "ruotascorta"});
 }
 
 bool says_caliper(std::string_view name) {

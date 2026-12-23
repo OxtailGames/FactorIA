@@ -289,10 +289,10 @@ private:
 
 // Who the files of a folder are, as far as writing this vehicle there goes.
 struct Claim {
-    std::string other;     // a file that differs and is another vehicle's, "" = none
-    std::string foreign;   // a file that differs and this command did not make, "" = none
-    std::string differs;   // a file that differs and is this vehicle's to write again, "" = none
-    bool borrowed = false; // files are there already and somebody else shows them: the folder is not this vehicle's
+    std::string other;      // a file that differs and is another vehicle's, "" = none
+    std::string foreign;    // a file that differs and this command did not make, "" = none
+    std::string differs;    // a file that differs and is this vehicle's to write again, "" = none
+    bool borrowed = false;  // files are there already and somebody else shows them: the folder is not this vehicle's
 };
 
 // Reads what is there. A file that differs is this vehicle's when this command made it from the same model, and the
@@ -310,8 +310,8 @@ Claim claim_files(std::vector<NewFile>& files, const std::string& folder, const 
         f.before = std::move(now.value());
         if (f.before == f.bytes) continue;
         const Json entry = assets::entry(f.path);
-        const Json made = entry.contains("provenance") && entry["provenance"].is_object() ? entry["provenance"]
-                                                                                        : Json::object();
+        const Json made =
+            entry.contains("provenance") && entry["provenance"].is_object() ? entry["provenance"] : Json::object();
         auto said = [&](const char* key) {
             return made.contains(key) && made[key].is_string() ? made[key].get<std::string>() : std::string();
         };
@@ -341,20 +341,20 @@ struct Request {
     Vec3 position{};
     double scale = 1.0, mass = 0.0;
     bool replace = false, dryRun = false, fromModel = false;
-    bool ownDir = false;  // `dir` was given
+    bool ownDir = false;      // `dir` was given
     std::string keptForward;  // the front of the first vehicle.create, when `forward` is left out
 };
 
 // What the entity looks like to the planner: with `replace`, what it was before the earlier vehicle.create.
 struct View {
-    Json setup = Json::object();  // Vehicle.setup of an earlier run
+    Json setup = Json::object();                 // Vehicle.setup of an earlier run
     std::map<std::string, std::string> parents;  // children mode: piece that was moved -> the parent it had
-    int turned = 0;               // the turn that run gave the entity
-    float entityScale = 1.0f;     // the factor it put on the entity's scale
-    float scale = 1.0f;           // the entity's world scale before it
-    Json renderer;                // the root's MeshRenderer fields (null: none)
-    std::vector<Entity> tagged;   // the topmost parts that run made
-    bool isNew = false;           // no entity yet
+    int turned = 0;                              // the turn that run gave the entity
+    float entityScale = 1.0f;                    // the factor it put on the entity's scale
+    float scale = 1.0f;                          // the entity's world scale before it
+    Json renderer;                               // the root's MeshRenderer fields (null: none)
+    std::vector<Entity> tagged;                  // the topmost parts that run made
+    bool isNew = false;                          // no entity yet
 };
 
 bool is_tagged(const World& w, Entity e) {
@@ -864,9 +864,9 @@ void fit_chassis(const Request& r, Plan& p) {
     double mass = r.mass;
     if (!(mass > 0.0)) {
         const Vec3 d = p.whole.size(), s = preset.size;
-        const double volume = shapes ? r.scale * r.scale * r.scale
-                                     : double(d.x) * double(d.y) * double(d.z) /
-                                           std::max(1e-6, double(s.x) * double(s.y) * double(s.z));
+        const double volume =
+            shapes ? r.scale * r.scale * r.scale
+                   : double(d.x) * double(d.y) * double(d.z) / std::max(1e-6, double(s.x) * double(s.y) * double(s.z));
         const double ratio = std::clamp(volume, 0.1, 10.0);
         mass = std::clamp(double(preset.mass) * ratio, 1e-4, 1e6);
     }
@@ -923,11 +923,8 @@ Plan make_plan(Engine::Impl& I, const Request& r, const View& v) {
         if (!r.forward.empty() && !across(r.forward))
             refuse("/forward: the wheels' axles run along " + std::string(alongX ? "x" : "z") +
                        ", so the front cannot be " + r.forward,
-                   alongX ? "Pass \"+z\" or \"-z\", or leave it out."
-                          : "Pass \"+x\" or \"-x\", or leave it out.");
-        const std::string& given = !r.forward.empty()        ? r.forward
-                                   : across(r.keptForward) ? r.keptForward
-                                                           : r.forward;
+                   alongX ? "Pass \"+z\" or \"-z\", or leave it out." : "Pass \"+x\" or \"-x\", or leave it out.");
+        const std::string& given = !r.forward.empty() ? r.forward : across(r.keptForward) ? r.keptForward : r.forward;
         if (!given.empty()) {
             f.forward = given == "+x"   ? Vec3{1, 0, 0}
                         : given == "-x" ? Vec3{-1, 0, 0}
