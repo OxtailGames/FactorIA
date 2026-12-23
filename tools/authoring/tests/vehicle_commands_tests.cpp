@@ -145,8 +145,7 @@ std::string gltf(const std::vector<Node>& nodes, Vec3 unit = {1, 1, 1}) {
     Json list = Json::array(), roots = Json::array();
     for (std::size_t i = 0; i < nodes.size(); ++i) {
         const Node& n = nodes[i];
-        Json j = {{"name", n.name},
-                  {"translation", {n.at.x * unit.x, n.at.y * unit.y, n.at.z * unit.z}}};
+        Json j = {{"name", n.name}, {"translation", {n.at.x * unit.x, n.at.y * unit.y, n.at.z * unit.z}}};
         if (n.size.x > 0.0f) {
             j["mesh"] = n.round ? 1 : 0;
             j["scale"] = {n.size.x * unit.x, n.size.y * unit.y, n.size.z * unit.z};
@@ -157,8 +156,7 @@ std::string gltf(const std::vector<Node>& nodes, Vec3 unit = {1, 1, 1}) {
     for (std::size_t i = 0; i < nodes.size(); ++i)
         if (nodes[i].parent >= 0) list[std::size_t(nodes[i].parent)]["children"].push_back(i);
     auto mesh = [](int position, int indices, int material) {
-        const Json primitive = {
-            {"attributes", {{"POSITION", position}}}, {"indices", indices}, {"material", material}};
+        const Json primitive = {{"attributes", {{"POSITION", position}}}, {"indices", indices}, {"material", material}};
         return Json::object({{"primitives", Json::array({primitive})}});
     };
     const Json doc = {
@@ -171,18 +169,29 @@ std::string gltf(const std::vector<Node>& nodes, Vec3 unit = {1, 1, 1}) {
          {{{"name", "paint"}, {"pbrMetallicRoughness", {{"baseColorFactor", {1, 0, 0, 1}}}}},
           {{"name", "rubber"}, {"pbrMetallicRoughness", {{"baseColorFactor", {0, 0, 0, 1}}}}}}},
         {"accessors",
-         {{{"bufferView", 0}, {"componentType", 5126}, {"count", boxVerts}, {"type", "VEC3"},
-           {"min", {-0.5, -0.5, -0.5}}, {"max", {0.5, 0.5, 0.5}}},
+         {{{"bufferView", 0},
+           {"componentType", 5126},
+           {"count", boxVerts},
+           {"type", "VEC3"},
+           {"min", {-0.5, -0.5, -0.5}},
+           {"max", {0.5, 0.5, 0.5}}},
           {{"bufferView", 1}, {"componentType", 5123}, {"count", boxIdx}, {"type", "SCALAR"}},
-          {{"bufferView", 0}, {"byteOffset", boxVerts * 12}, {"componentType", 5126}, {"count", wheelVerts},
-           {"type", "VEC3"}, {"min", {-0.5, -0.5, -0.5}}, {"max", {0.5, 0.5, 0.5}}},
-          {{"bufferView", 1}, {"byteOffset", boxIdx * 2}, {"componentType", 5123}, {"count", wheelIdx},
+          {{"bufferView", 0},
+           {"byteOffset", boxVerts * 12},
+           {"componentType", 5126},
+           {"count", wheelVerts},
+           {"type", "VEC3"},
+           {"min", {-0.5, -0.5, -0.5}},
+           {"max", {0.5, 0.5, 0.5}}},
+          {{"bufferView", 1},
+           {"byteOffset", boxIdx * 2},
+           {"componentType", 5123},
+           {"count", wheelIdx},
            {"type", "SCALAR"}}}},
         {"bufferViews",
          {{{"buffer", 0}, {"byteOffset", 0}, {"byteLength", indexStart}, {"byteStride", 12}},
           {{"buffer", 0}, {"byteOffset", indexStart}, {"byteLength", buf.size() - indexStart}}}},
-        {"buffers",
-         {{{"byteLength", buf.size()}, {"uri", "data:application/octet-stream;base64," + base64(buf)}}}}};
+        {"buffers", {{{"byteLength", buf.size()}, {"uri", "data:application/octet-stream;base64," + base64(buf)}}}}};
     return doc.dump();
 }
 
@@ -281,7 +290,7 @@ TEST_CASE("vehicle.create splits a model into a body and four wheels, and undo t
     CHECK(f.world().get<MeshRenderer>(f.child(root, "body"))->mesh == "assets/vehicles/car/body.glb");
     CHECK_FALSE(f.world().get<MeshRenderer>(root));
 
-    // The collider leaves the wheels free: it is above their hubs and between them.
+    // The collider is above the hubs and no wider than the outer faces of the wheels.
     const Collider3D* c = f.world().get<Collider3D>(root);
     REQUIRE(c);
     CHECK(c->offset.y - c->size.y * 0.5f > 0.2f);
@@ -297,10 +306,10 @@ TEST_CASE("vehicle.create splits a model into a body and four wheels, and undo t
 TEST_CASE("vehicle.create on an entity that shows the model keeps how it looks, and replace makes the same again") {
     Fixture f;
     f.p.write("assets/car.gltf", gltf(car()));
-    f.ok("scene.spawn", {{"id", "car"},
-                         {"name", "car"},
-                         {"components",
-                          {{"Transform", {{"position", {3, 0, 0}}}}, {"MeshRenderer", {{"mesh", "assets/car.gltf"}}}}}});
+    f.ok("scene.spawn",
+         {{"id", "car"},
+          {"name", "car"},
+          {"components", {{"Transform", {{"position", {3, 0, 0}}}}, {"MeshRenderer", {{"mesh", "assets/car.gltf"}}}}}});
     f.ok("scene.spawn", {{"id", "lamp"},
                          {"name", "lamp"},
                          {"parent", "car"},
@@ -365,9 +374,9 @@ TEST_CASE("vehicle.create reads a model in centimetres that faces +x, under a pa
     std::vector<Node> nodes = {{"Rig", false, {0, 0, 0}, {0, 0, 0}}};
     nodes.push_back({"chassis", false, {0, 75, 0}, {400, 90, 170}, 0});
     const std::array<std::pair<const char*, Vec3>, 4> wheels = {{{"rueda_delantera_izq", {130, 30, -75}},
-                                                                  {"rueda_delantera_der", {130, 30, 75}},
-                                                                  {"rueda_trasera_izq", {-130, 30, -75}},
-                                                                  {"rueda_trasera_der", {-130, 30, 75}}}};
+                                                                 {"rueda_delantera_der", {130, 30, 75}},
+                                                                 {"rueda_trasera_izq", {-130, 30, -75}},
+                                                                 {"rueda_trasera_der", {-130, 30, 75}}}};
     for (const auto& [name, at] : wheels) {
         nodes.push_back({name, false, at, {0, 0, 0}, 0});  // a group with the cylinder turned to lie along z
         nodes.push_back({"mesh", false, {0, 0, 0}, {60, 60, 20}, int(nodes.size()) - 1});
@@ -404,8 +413,7 @@ TEST_CASE("vehicle.create with three axles and with two wheels") {
         for (float x : {1.0f, -1.0f})
             lorry.push_back({"wheel" + std::to_string(++i), true, {x, 0.5f, z}, {0.4f, 1.0f, 1.0f}});
     f.p.write("assets/lorry.gltf", gltf(lorry));
-    const Json r = f.ok("vehicle.create",
-                        {{"model", "assets/lorry.gltf"}, {"preset", "lorry"}, {"forward", "+z"}});
+    const Json r = f.ok("vehicle.create", {{"model", "assets/lorry.gltf"}, {"preset", "lorry"}, {"forward", "+z"}});
     CHECK(names_of(r["wheels"]) ==
           std::vector<std::string>{"wheel_a1l", "wheel_a1r", "wheel_a2l", "wheel_a2r", "wheel_a3l", "wheel_a3r"});
     CHECK(r["wheels"][0]["steered"] == true);
@@ -437,16 +445,16 @@ TEST_CASE("vehicle.create from the child entities of a car: pivots, undo and rep
                           {{"Transform", {{"position", {0, 0.75, 0}}, {"scale", {1.7, 0.9, 4}}}},
                            {"MeshRenderer", {{"mesh", "cube"}}}}}});
     int i = 0;
-    for (const Vec3 at : {Vec3{-0.75f, 0.3f, -1.3f}, Vec3{0.75f, 0.3f, -1.3f}, Vec3{-0.75f, 0.3f, 1.3f},
-                          Vec3{0.75f, 0.3f, 1.3f}}) {
+    for (const Vec3 at :
+         {Vec3{-0.75f, 0.3f, -1.3f}, Vec3{0.75f, 0.3f, -1.3f}, Vec3{-0.75f, 0.3f, 1.3f}, Vec3{0.75f, 0.3f, 1.3f}}) {
         const std::string id = "w" + std::to_string(++i);
-        f.ok("scene.spawn", {{"id", id},
-                             {"name", id},
-                             {"parent", "car"},
-                             {"components",
-                              {{"Transform",
-                                {{"position", {at.x, at.y, at.z}}, {"rotation", {0, 0, 90}}, {"scale", {0.6, 0.2, 0.6}}}},
-                               {"MeshRenderer", {{"mesh", "cylinder"}}}}}});
+        f.ok("scene.spawn",
+             {{"id", id},
+              {"name", id},
+              {"parent", "car"},
+              {"components",
+               {{"Transform", {{"position", {at.x, at.y, at.z}}, {"rotation", {0, 0, 90}}, {"scale", {0.6, 0.2, 0.6}}}},
+                {"MeshRenderer", {{"mesh", "cylinder"}}}}}});
     }
     const std::size_t before = f.entities();
     const Json transform = f.ok("scene.get_entity", {{"id", "w1"}})["components"]["Transform"];
@@ -547,8 +555,9 @@ TEST_CASE("vehicle.apply_preset tunes, keeps what it is told to and reports hand
 
     const std::string unknown = f.err("vehicle.apply_preset", {{"entity", id}, {"feel", "arcad"}});
     CHECK(unknown.find("arcade") != std::string::npos);
-    CHECK(f.err("vehicle.apply_preset", {{"entity", id}, {"feel", "arcade"}, {"keep", {"tireGrip"}}})
-              .find("tyreGrip") != std::string::npos);
+    CHECK(
+        f.err("vehicle.apply_preset", {{"entity", id}, {"feel", "arcade"}, {"keep", {"tireGrip"}}}).find("tyreGrip") !=
+        std::string::npos);
     CHECK(f.err("vehicle.apply_preset", {{"entity", id}}).find("nothing to apply") != std::string::npos);
 }
 
@@ -580,8 +589,8 @@ TEST_CASE("vehicle.create refuses what it cannot do, and says what is there") {
 TEST_CASE("vehicle.create names the parts it is told are wheels") {
     Fixture f;
     f.p.write("assets/car.gltf", gltf(car({"a", "b", "c", "d"})));
-    const Json r = f.ok("vehicle.create",
-                        {{"model", "assets/car.gltf"}, {"wheels", {"a", "b", "c", "d"}}, {"dryRun", true}});
+    const Json r =
+        f.ok("vehicle.create", {{"model", "assets/car.gltf"}, {"wheels", {"a", "b", "c", "d"}}, {"dryRun", true}});
     CHECK(r["wheels"].size() == 4);
     CHECK(r["wheels"][0]["from"].size() == 1);
 }

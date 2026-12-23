@@ -529,7 +529,8 @@ Source find_source(Engine::Impl& I, const Request& r, const View& v) {
     if (s.mode == Mode::Split || has_mesh(s.parts)) {
         std::string why;
         for (const vehicle_fit::Ignored& i : s.found.ignored) why += " '" + i.name + "': " + i.reason + ".";
-        const auto meshes = std::count_if(s.parts.begin(), s.parts.end(), [](const Part& p) { return !p.points.empty(); });
+        const auto meshes =
+            std::count_if(s.parts.begin(), s.parts.end(), [](const Part& p) { return !p.points.empty(); });
         refuse("no wheels were found in " + (s.mode == Mode::Split ? "'" + s.path + "'" : "'" + r.id + "'"),
                (meshes == 1 ? "It is a single mesh: split the wheels into objects of their own in the modelling tool "
                               "and export it again. It has: "
@@ -554,12 +555,12 @@ struct PlanWheel {
 struct Plan {
     Source source;
     std::vector<PlanWheel> wheels;
-    int yaw = 0;           // the entity turns by it; the art is turned back
-    int entityTurn = 0;    // what is really written to the entity's rotation
-    float S = 1.0f;        // metres per unit of the source
-    Vec3 shift{};          // metres, added after turning
+    int yaw = 0;             // the entity turns by it; the art is turned back
+    int entityTurn = 0;      // what is really written to the entity's rotation
+    float S = 1.0f;          // metres per unit of the source
+    Vec3 shift{};            // metres, added after turning
     float localUnit = 1.0f;  // metres per unit of the entity's space afterwards
-    Box whole, body;       // metres, in the vehicle's space
+    Box whole, body;         // metres, in the vehicle's space
     Box chassis;
     Vec3 com{};
     float ground = 0;  // where the wheels stand
@@ -614,7 +615,8 @@ void mirror_pairs(std::vector<PlanWheel>& wheels) {
             if (right.slot.side <= 0 || right.slot.axle != left.slot.axle) continue;
             const float r = (left.radius + right.radius) * 0.5f;
             if (std::fabs(left.centre.y - right.centre.y) > 0.2f * r ||
-                std::fabs(left.centre.z - right.centre.z) > 0.2f * r || std::fabs(left.radius - right.radius) > 0.2f * r)
+                std::fabs(left.centre.z - right.centre.z) > 0.2f * r ||
+                std::fabs(left.radius - right.radius) > 0.2f * r)
                 continue;
             const float y = (left.centre.y + right.centre.y) * 0.5f, z = (left.centre.z + right.centre.z) * 0.5f;
             const float width = (left.width + right.width) * 0.5f;
@@ -637,7 +639,7 @@ void name_wheels(std::vector<PlanWheel>& wheels) {
     for (const PlanWheel& w : wheels) axles.insert(w.slot.axle);
     std::map<std::string, int> used;
     for (PlanWheel& w : wheels) {
-        const std::string axle = axles.size() > 2   ? "a" + std::to_string(w.slot.axle + 1)
+        const std::string axle = axles.size() > 2       ? "a" + std::to_string(w.slot.axle + 1)
                                  : w.slot.axle == front ? std::string("f")
                                                         : std::string("r");
         std::string name = "wheel_" + axle + (w.slot.side < 0 ? "l" : w.slot.side > 0 ? "r" : "");
@@ -744,8 +746,7 @@ void place_centre_of_mass(Json& collider, Json& body, const Box& box, float grou
     (void)body;
     const Vec3 size = box.size();
     // At least a quarter of the way down to the ground, so that a low centre of mass does not leave a sheet.
-    const float halfY = std::max({0.025f, 0.25f * (com.y - ground),
-                                  std::min(com.y - box.lo.y, box.hi.y - com.y)});
+    const float halfY = std::max({0.025f, 0.25f * (com.y - ground), std::min(com.y - box.lo.y, box.hi.y - com.y)});
     const float halfZ = std::max(0.025f, std::min(com.z - box.lo.z, box.hi.z - com.z));
     collider["offset"] = numbers(com * (1.0f / unit));
     collider["size"] = numbers(Vec3{size.x, 2.0f * halfY, 2.0f * halfZ} * (1.0f / unit));
@@ -824,15 +825,16 @@ Plan make_plan(Engine::Impl& I, const Request& r, const View& v) {
         radius /= double(p.wheels.size());
         if (!(radius >= kSmallestWheel && radius <= kLargestWheel)) {
             const double suggest = tidy(r.scale * double(preset.wheelRadius) / std::max(radius, 1e-9));
-            refuse("the wheels measure " + std::to_string(tidy(radius)) + " m in radius, which is no vehicle's (0.05 to "
+            refuse("the wheels measure " + std::to_string(tidy(radius)) +
+                       " m in radius, which is no vehicle's (0.05 to "
                        "2.5 m): the model is in other units",
                    "Pass \"scale\": " + Json(suggest).dump() + " to have them " +
                        Json(tidy(preset.wheelRadius)).dump() + " m, as the preset's.");
         }
         p.guessed.push_back(std::to_string(p.wheels.size()) + " wheels " +
-                            (r.wheels.empty() ? std::string("found by ") +
-                                                    (s.found.wheels.front().byName ? "name" : "shape")
-                                              : std::string("as named")) +
+                            (r.wheels.empty()
+                                 ? std::string("found by ") + (s.found.wheels.front().byName ? "name" : "shape")
+                                 : std::string("as named")) +
                             " (pass `wheels` to choose them)");
         p.guessed.push_back("sizes in metres from the model as it is (pass `scale` if it is not)");
     }
@@ -911,9 +913,9 @@ std::string safe_name(const std::string& name) {
         out.resize(cut);
     }
     const std::string low = to_lower(out);
-    const bool device = low == "con" || low == "prn" || low == "aux" || low == "nul" ||
-                        (low.size() == 4 && (starts_with(low, "com") || starts_with(low, "lpt")) && low[3] >= '0' &&
-                         low[3] <= '9');
+    const bool device =
+        low == "con" || low == "prn" || low == "aux" || low == "nul" ||
+        (low.size() == 4 && (starts_with(low, "com") || starts_with(low, "lpt")) && low[3] >= '0' && low[3] <= '9');
     return out.empty() || device ? "vehicle" + (out.empty() ? std::string() : "_" + out) : out;
 }
 
@@ -1054,7 +1056,8 @@ Built build(Engine::Impl& I, Journal& j, const Request& r, const View& v, const 
     // The model of the root moves to a child that can be turned or replaced on its own.
     Json renderer;
     if (w.get<MeshRenderer>(j.entity(id))) renderer = writable(w, j.entity(id), "MeshRenderer");
-    const bool moveRoot = s.mode == Mode::Split || (s.mode == Mode::Children && p.entityTurn != 0 && !renderer.is_null());
+    const bool moveRoot =
+        s.mode == Mode::Split || (s.mode == Mode::Children && p.entityTurn != 0 && !renderer.is_null());
     bool fromModel = false;
     if (moveRoot) {
         fromModel = renderer.is_null();
@@ -1121,17 +1124,14 @@ Built build(Engine::Impl& I, Journal& j, const Request& r, const View& v, const 
                          {"parent", visual},
                          {"tags", Json::array({kPartTag})},
                          {"components",
-                          {{"Transform",
-                            transform({0, 0, 0}, {0, 0, 0},
-                                      Vec3{pw.width * 1.04f, pw.radius * 1.2f, pw.radius * 0.24f} * k)},
+                          {{"Transform", transform({0, 0, 0}, {0, 0, 0},
+                                                   Vec3{pw.width * 1.04f, pw.radius * 1.2f, pw.radius * 0.24f} * k)},
                            {"MeshRenderer", {{"mesh", "cube"}, {"color", {0.7, 0.72, 0.75, 1.0}}}}}}});
             } else {
                 for (int top : pw.tops) {
                     const Entity art = artParts[std::size_t(top)];
                     if (art == r.entity) {  // the root's own mesh is this wheel
-                        j.spawn({{"name", "tyre"},
-                                 {"parent", visual},
-                                 {"components", {{"MeshRenderer", renderer}}}});
+                        j.spawn({{"name", "tyre"}, {"parent", visual}, {"components", {{"MeshRenderer", renderer}}}});
                         if (w.get<MeshRenderer>(j.entity(id))) j.remove(id, "MeshRenderer");
                         continue;
                     }
@@ -1192,7 +1192,8 @@ void check_art(const World& w, const Plan& p, std::vector<std::string>& warnings
     }
 }
 
-std::vector<std::string> scene_warnings(Engine::Impl& I, const std::string& id, const std::vector<std::string>& wheels) {
+std::vector<std::string> scene_warnings(Engine::Impl& I, const std::string& id,
+                                        const std::vector<std::string>& wheels) {
     std::vector<std::string> out;
     const double hz = I.project.fixedHz > 0 ? I.project.fixedHz : 60.0;
     for (const VehicleSceneProblem& problem :
@@ -1240,8 +1241,7 @@ Request read_request(Engine::Impl& I, const Json& a) {
     if (a.contains("scale") && !a["scale"].is_null()) {
         r.scale = a["scale"].is_number() ? a["scale"].get<double>() : 0.0;
         if (!(r.scale >= 1e-4 && r.scale <= 1e4))
-            refuse("/scale: expected a factor from 0.0001 to 10000",
-                   "0.01 turns a model in centimetres into metres.");
+            refuse("/scale: expected a factor from 0.0001 to 10000", "0.01 turns a model in centimetres into metres.");
     }
     if (a.contains("mass") && !a["mass"].is_null()) {
         r.mass = a["mass"].is_number() ? a["mass"].get<double>() : 0.0;
@@ -1331,20 +1331,20 @@ Json vehicle_create(Engine::Impl& I, const Json& a) {
         ignored.push_back({{"name", i.name}, {"reason", i.reason}});
     Json files = Json::array();
     for (const NewFile& f : out.files) files.push_back(f.path);
-    Json result = {{"preset", r.preset->name},
-                   {"feel", r.feel->name},
-                   {"mode", mode_name(p.source.mode)},
-                   {"dryRun", r.dryRun},
-                   {"wheels", std::move(wheels)},
-                   {"mass", tidy(p.mass)},
-                   {"centerOfMass", numbers(p.local(p.com))},
-                   {"wheelbase", tidy(fine(zMax - zMin))},
-                   {"track", tidy(fine(xMax - xMin))},
-                   {"body", {{"center", numbers(p.local(p.chassis.centre()))},
-                             {"size", numbers(p.local(p.chassis.size()))}}},
-                   {"guessed", p.guessed},
-                   {"ignored", std::move(ignored)},
-                   {"files", std::move(files)}};
+    Json result = {
+        {"preset", r.preset->name},
+        {"feel", r.feel->name},
+        {"mode", mode_name(p.source.mode)},
+        {"dryRun", r.dryRun},
+        {"wheels", std::move(wheels)},
+        {"mass", tidy(p.mass)},
+        {"centerOfMass", numbers(p.local(p.com))},
+        {"wheelbase", tidy(fine(zMax - zMin))},
+        {"track", tidy(fine(xMax - xMin))},
+        {"body", {{"center", numbers(p.local(p.chassis.centre()))}, {"size", numbers(p.local(p.chassis.size()))}}},
+        {"guessed", p.guessed},
+        {"ignored", std::move(ignored)},
+        {"files", std::move(files)}};
     if (!r.id.empty()) result["entity"] = r.id;
     if (p.source.mode != Mode::Shapes) result["forward"] = forward_name(turn_yaw({0, 0, -1}, p.yaw));
     if (r.dryRun) {
@@ -1439,8 +1439,8 @@ Json apply_preset(Engine::Impl& I, const Json& a) {
     std::string presetName = text(a, "preset"), feelName = text(a, "feel");
     if (!a.contains("preset") && !a.contains("feel"))
         refuse("nothing to apply: pass `preset`, `feel` or both",
-               "The presets: " + join(vehicle_preset_names(), ", ") + "; the feels: " +
-                   join(vehicle_feel_names(), ", ") + ".");
+               "The presets: " + join(vehicle_preset_names(), ", ") +
+                   "; the feels: " + join(vehicle_feel_names(), ", ") + ".");
     if (!a.contains("preset")) presetName = text(setup, "preset");
     if (!a.contains("feel")) feelName = text(setup, "feel").empty() ? "balanced" : text(setup, "feel");
     if (presetName.empty())
@@ -1449,8 +1449,8 @@ Json apply_preset(Engine::Impl& I, const Json& a) {
     const VehiclePreset* preset = find_vehicle_preset(presetName);
     if (!preset)
         refuse("/preset: there is no preset '" + presetName + "'",
-               did_you_mean(presetName, vehicle_preset_names()) + " The presets: " +
-                   join(vehicle_preset_names(), ", ") + ".");
+               did_you_mean(presetName, vehicle_preset_names()) +
+                   " The presets: " + join(vehicle_preset_names(), ", ") + ".");
     const VehicleFeel* feel = find_vehicle_feel(feelName);
     if (!feel)
         refuse("/feel: there is no feel '" + feelName + "'",
@@ -1517,8 +1517,8 @@ Json apply_preset(Engine::Impl& I, const Json& a) {
             const Json& value = now[it.key()];
             if (same_value(value, it.value())) continue;
             fields[it.key()] = it.value();
-            const Json row = {{"entity", who}, {"component", component}, {"field", it.key()},
-                              {"from", value}, {"to", it.value()}};
+            const Json row = {
+                {"entity", who}, {"component", component}, {"field", it.key()}, {"from", value}, {"to", it.value()}};
             changed.push_back(row);
             if (known && previous.contains(it.key()) && !same_value(value, previous[it.key()]))
                 overwritten.push_back(row);
@@ -1535,8 +1535,8 @@ Json apply_preset(Engine::Impl& I, const Json& a) {
     std::vector<std::string> wheelIds;
     for (std::size_t i = 0; i < wheels.size(); ++i) {
         const bool isFront = slots[i].axle == front;
-        Json fields = compare(wheels[i].entity, "Wheel", isFront ? next.front : next.rear,
-                              isFront ? last.front : last.rear);
+        Json fields =
+            compare(wheels[i].entity, "Wheel", isFront ? next.front : next.rear, isFront ? last.front : last.rear);
         wheelIds.push_back(w.id_of(wheels[i].entity));
         const Json& custom = w.get<Wheel>(wheels[i].entity)->tyreCurve;
         curve = curve || (custom.is_object() && !custom.empty());
@@ -1547,8 +1547,8 @@ Json apply_preset(Engine::Impl& I, const Json& a) {
     std::vector<std::string> warnings;
     if (curve) warnings.push_back("a wheel has its own tyreCurve, which still replaces what the preset's tyre says");
     if (wheels.empty()) warnings.push_back("'" + id + "' has no wheels: only the Vehicle was tuned");
-    Json out = {{"entity", id},          {"preset", preset->name},    {"feel", feel->name}, {"dryRun", dryRun},
-                {"changed", changed},    {"overwritten", overwritten}, {"kept", kept}};
+    Json out = {{"entity", id},       {"preset", preset->name},     {"feel", feel->name}, {"dryRun", dryRun},
+                {"changed", changed}, {"overwritten", overwritten}, {"kept", kept}};
     if (dryRun) {
         out["warnings"] = warnings;
         return out;
@@ -1571,7 +1571,8 @@ Json apply_preset(Engine::Impl& I, const Json& a) {
 void register_vehicle_commands(Engine&, Engine::Impl& I) {
     I.commands.add(
         {"vehicle.create", "Make a vehicle out of a car model, out of an entity's parts or out of simple shapes.",
-         "With `model` (a .glb/.gltf in the project) or an `entity` that shows one, the wheels are found by name and by "
+         "With `model` (a .glb/.gltf in the project) or an `entity` that shows one, the wheels are found by name and "
+         "by "
          "shape, the model is split into a body and one file per wheel (in `dir`) and the entity gets RigidBody3D, a "
          "box Collider3D that leaves the wheels free, Vehicle, one Wheel child per wheel and the visuals. With an "
          "`entity` whose children are the parts, nothing is written to disk: the wheel parts move under pivots. With "

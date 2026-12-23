@@ -67,8 +67,7 @@ Result<GltfMesh> read_gltf_mesh(const std::string& path, const ImportLimits& lim
 // The same on a file already in memory (a .glb, or a .gltf whose buffers are embedded; an external .bin is looked up through fa::fs
 // next to `path`, which names the file in the errors and is not read). The fuzz target `gltf` and tests call it.
 Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, const std::string& path,
-                                      const ImportLimits& limits = {},
-                                      const std::vector<std::uint8_t>* keep = nullptr);
+                                      const ImportLimits& limits = {}, const std::vector<std::uint8_t>* keep = nullptr);
 
 // The bounding box of the model (every mesh node placed by its world transform, like read_gltf_mesh) from the min/max of the POSITION
 // accessors, with no buffer decoded and no mesh built. The file is still read whole (fa::fs has no ranged read, and the file may live in a

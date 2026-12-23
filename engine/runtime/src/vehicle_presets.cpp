@@ -5,6 +5,7 @@
 #include <set>
 
 #include "embedded_runtime_data.h"
+#include "fa/core/det_math.h"
 #include "fa/core/log.h"
 #include "fa/core/reflect.h"
 #include "fa/scene/components.h"
@@ -67,8 +68,8 @@ const Data& data() {
 // Five significant digits, the same on every CPU.
 double tidy(double v) {
     if (v == 0.0 || !std::isfinite(v)) return 0.0;
-    const int digit = static_cast<int>(std::floor(std::log10(std::fabs(v)))) - 4;
-    const double p = std::pow(10.0, std::abs(digit));
+    const int digit = static_cast<int>(std::floor(det::f64::log10(std::fabs(v)))) - 4;
+    const double p = det::f64::pow(10.0, std::abs(digit));
     return digit < 0 ? std::round(v * p) / p : std::round(v / p) * p;
 }
 
@@ -109,13 +110,9 @@ void times(const TypeInfo& type, Json& fields, const std::string& name, double f
 
 }  // namespace
 
-const std::vector<VehiclePreset>& vehicle_presets() {
-    return data().presets;
-}
+const std::vector<VehiclePreset>& vehicle_presets() { return data().presets; }
 
-const std::vector<VehicleFeel>& vehicle_feels() {
-    return data().feels;
-}
+const std::vector<VehicleFeel>& vehicle_feels() { return data().feels; }
 
 const VehiclePreset* find_vehicle_preset(std::string_view name) {
     for (const VehiclePreset& p : vehicle_presets())
@@ -166,23 +163,22 @@ VehicleTuning vehicle_tuning(const VehiclePreset& preset, const VehicleFeel& fee
     for (const char* name : {"engineInertia", "engineBraking", "clutchTorque", "frontDiffPreload", "rearDiffPreload"})
         times(*vehicle, out.vehicle, name, torque);
     for (const char* name : {"dragArea", "downforceArea"})
-        times(*vehicle, out.vehicle, name, std::pow(massRatio, 2.0 / 3.0));
+        times(*vehicle, out.vehicle, name, det::f64::pow(massRatio, 2.0 / 3.0));
     if (out.vehicle.contains("torqueCurve") && out.vehicle["torqueCurve"].is_array())
         for (Json& point : out.vehicle["torqueCurve"])
             if (point.is_array() && point.size() == 2) point[1] = tidy(point[1].get<double>() * torque);
     for (const auto& [key, factor] : feel.scale.at("Vehicle").items())
         times(*vehicle, out.vehicle, key, factor.get<double>());
     if (out.vehicle.contains("highSpeedSteerAngle") && out.vehicle.contains("maxSteerAngle"))
-        set_number(*vehicle, out.vehicle, "highSpeedSteerAngle",
-                   std::min(out.vehicle["highSpeedSteerAngle"].get<double>(),
-                            out.vehicle["maxSteerAngle"].get<double>()));
+        set_number(
+            *vehicle, out.vehicle, "highSpeedSteerAngle",
+            std::min(out.vehicle["highSpeedSteerAngle"].get<double>(), out.vehicle["maxSteerAngle"].get<double>()));
 
     for (Json* w : {&out.front, &out.rear}) {
         for (const char* name : {"brakeTorque", "handbrakeTorque"}) times(*wheel, *w, name, torque);
         times(*wheel, *w, "antiRoll", massRatio);
         times(*wheel, *w, "inertia", torque * radiusRatio);
-        for (const auto& [key, factor] : feel.scale.at("Wheel").items())
-            times(*wheel, *w, key, factor.get<double>());
+        for (const auto& [key, factor] : feel.scale.at("Wheel").items()) times(*wheel, *w, key, factor.get<double>());
         // A small vehicle keeps the spring's sag (it follows the frequency alone), so its travel cannot shrink with it.
         const double frequency = w->value("suspensionFrequency", 1.6);
         const double tau = 6.283185307179586;

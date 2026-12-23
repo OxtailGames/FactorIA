@@ -232,7 +232,7 @@
     },
     {
       "name": "balanced",
-      "doc": "The preset as written: responsive, and it can still be made to slide.",
+      "doc": "The preset as written, with nothing scaled.",
       "scale": {"Vehicle": {}, "Wheel": {}}
     },
     {

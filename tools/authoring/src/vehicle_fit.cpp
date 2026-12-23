@@ -9,12 +9,12 @@ namespace fa::vehicle_fit {
 
 namespace {
 
-constexpr float kRoundBox = 0.15f;                // how far height and length of a wheel's box may differ
-constexpr float kRoundRim = 1.12f;                // how far a point may be from the hub, in radii (a box has 1.41)
-constexpr float kRoundNamed = 0.35f;              // the same as kRoundBox for a part that is named a wheel
-constexpr std::size_t kRimBudget = 40'000'000;    // points looked at over all the candidates of one model
-constexpr std::size_t kMaxCandidates = 512;       // more round parts than this are not wheels
-constexpr std::size_t kMaxReported = 32;          // ignored parts listed
+constexpr float kRoundBox = 0.15f;              // how far height and length of a wheel's box may differ
+constexpr float kRoundRim = 1.12f;              // how far a point may be from the hub, in radii (a box has 1.41)
+constexpr float kRoundNamed = 0.35f;            // the same as kRoundBox for a part that is named a wheel
+constexpr std::size_t kRimBudget = 40'000'000;  // points looked at over all the candidates of one model
+constexpr std::size_t kMaxCandidates = 512;     // more round parts than this are not wheels
+constexpr std::size_t kMaxReported = 32;        // ignored parts listed
 
 // The name in lower case (ASCII) without spaces or punctuation.
 std::string squash(std::string_view name) {
@@ -40,8 +40,8 @@ std::vector<std::string> words(std::string_view name) {
     bool lower = false;  // the last character was a small letter
     for (std::size_t i = 0; i < name.size(); ++i) {
         const auto u = static_cast<unsigned char>(name[i]);
-        const bool small = u >= 'a' && u <= 'z', capital = u >= 'A' && u <= 'Z';
-        if (u >= 0x80 || small) {
+        const bool lowercase = u >= 'a' && u <= 'z', capital = u >= 'A' && u <= 'Z';
+        if (u >= 0x80 || lowercase) {
             word += name[i];
         } else if (capital) {
             const bool hump = i + 1 < name.size() && name[i + 1] >= 'a' && name[i + 1] <= 'z';
@@ -50,7 +50,7 @@ std::vector<std::string> words(std::string_view name) {
         } else {
             flush();
         }
-        lower = small;
+        lower = lowercase;
     }
     flush();
     return out;
@@ -69,14 +69,12 @@ bool contains(std::string_view text, std::initializer_list<std::string_view> wan
     return false;
 }
 
-bool says_steering(std::string_view name) {
-    return contains(squash(name), {"steering", "volant", "lenkrad"});
-}
+bool says_steering(std::string_view name) { return contains(squash(name), {"steering", "volant", "lenkrad"}); }
 
 struct Tree {
     std::vector<std::vector<int>> children;
-    std::vector<Box> box;       // of each part with everything below it
-    std::vector<int> order;     // parents before children
+    std::vector<Box> box;        // of each part with everything below it
+    std::vector<int> order;      // parents before children
     std::vector<char> excluded;  // it, or something above it, is never a road wheel
 };
 
@@ -99,8 +97,8 @@ Tree tree_of(const std::vector<Part>& parts) {
     for (int i : t.order) {
         const Part& part = parts[std::size_t(i)];
         const int p = part.parent;
-        t.excluded[std::size_t(i)] = static_cast<char>(says_not_a_wheel(part.name) ||
-                                                       (p >= 0 && p < n && t.excluded[std::size_t(p)] != 0));
+        t.excluded[std::size_t(i)] =
+            static_cast<char>(says_not_a_wheel(part.name) || (p >= 0 && p < n && t.excluded[std::size_t(p)] != 0));
     }
     for (auto it = t.order.rbegin(); it != t.order.rend(); ++it) {
         const Part& part = parts[std::size_t(*it)];
@@ -119,9 +117,7 @@ std::vector<int> subtree(const std::vector<Part>& parts, const Tree& t, int root
     return out;
 }
 
-float axis(Vec3 v, int a) {
-    return a == 0 ? v.x : a == 1 ? v.y : v.z;
-}
+float axis(Vec3 v, int a) { return a == 0 ? v.x : a == 1 ? v.y : v.z; }
 
 struct Candidate {
     std::vector<int> roots;
@@ -206,15 +202,19 @@ void Box::add(const Box& b) {
 
 bool says_wheel(std::string_view name) {
     const std::vector<std::string> w = words(name);
-    if (has_word(w, {"wheel", "wheels", "tyre",  "tyres", "tire",   "tires",  "whl",  "rim",   "rims",
-                     "rueda", "ruedas", "llanta", "llantas", "rad", "raeder", "reifen", "felge", "felgen",
-                     "roue",  "roues",  "pneu",   "pneus",   "ruota", "ruote", "gomma", "gomme", "cerchio",
-                     "roda",  "rodas",  "kolo",   "kola"}))
+    if (has_word(w, {"wheel", "wheels", "tyre",    "tyres",  "tire",    "tires", "whl",    "rim",
+                     "rims",  "rueda",  "ruedas",  "llanta", "llantas", "rad",   "raeder", "reifen",
+                     "felge", "felgen", "roue",    "roues",  "pneu",    "pneus", "ruota",  "ruote",
+                     "gomma", "gomme",  "cerchio", "roda",   "rodas",   "kolo",  "kola"}))
         return true;
     // Compounds and scripts without word breaks.
     return contains(squash(name), {"wheel", "vorderrad", "hinterrad", "rueda", "neumatico", "neum\xC3\xA1tico",
-                                   "r\xC3\xA4" "der", "ko\xC5\x82o", "ko\xC5\x82" "a", "\xE8\xBD\xAE",
-                                   "\xE8\xBC\xAA", "\xE3\x82\xBF\xE3\x82\xA4\xE3\x83\xA4",
+                                   "r\xC3\xA4"
+                                   "der",
+                                   "ko\xC5\x82o",
+                                   "ko\xC5\x82"
+                                   "a",
+                                   "\xE8\xBD\xAE", "\xE8\xBC\xAA", "\xE3\x82\xBF\xE3\x82\xA4\xE3\x83\xA4",
                                    "\xE3\x83\x9B\xE3\x82\xA4\xE3\x83\xBC\xE3\x83\xAB", "\xEB\xB0\x94\xED\x80\xB4"});
 }
 
@@ -222,8 +222,8 @@ bool says_not_a_wheel(std::string_view name) {
     if (says_steering(name)) return true;
     if (has_word(words(name), {"arch", "arches", "well", "wells", "spare"})) return true;
     return contains(squash(name), {"sparewheel", "sparetire", "sparetyre", "repuesto", "ersatz", "secours", "scorta",
-                                   "estepe", "wheelarch", "wheelwell", "fender", "flywheel", "fifthwheel",
-                                   "wheelbase", "mudguard", "guardabarro", "hitch"});
+                                   "estepe", "wheelarch", "wheelwell", "fender", "flywheel", "fifthwheel", "wheelbase",
+                                   "mudguard", "guardabarro", "hitch"});
 }
 
 bool says_caliper(std::string_view name) {
@@ -233,14 +233,13 @@ bool says_caliper(std::string_view name) {
 int says_front_or_rear(std::string_view name) {
     const std::vector<std::string> w = words(name);
     const std::string all = squash(name);
-    const bool front =
-        has_word(w, {"f", "fl", "fr", "lf", "rf", "frt", "del", "vorn", "vorne", "vl", "vr", "avant", "av", "avg",
-                     "avd", "ant", "frente"}) ||
-        contains(all, {"front", "vorder", "delanter", "anterior", "dianteir", "\xE5\x89\x8D"});
-    const bool rear = has_word(w, {"rl", "rr", "bl", "br", "lr", "hl", "hr", "tras", "arr", "arg", "ard", "post",
-                                   "back"}) ||
-                      contains(all, {"rear", "hinter", "hinten", "traser", "arriere", "arri\xC3\xA8re", "posterior",
-                                     "traseir", "\xE5\xBE\x8C", "\xE5\x90\x8E"});
+    const bool front = has_word(w, {"f", "fl", "fr", "lf", "rf", "frt", "del", "vorn", "vorne", "vl", "vr", "avant",
+                                    "av", "avg", "avd", "ant", "frente"}) ||
+                       contains(all, {"front", "vorder", "delanter", "anterior", "dianteir", "\xE5\x89\x8D"});
+    const bool rear =
+        has_word(w, {"rl", "rr", "bl", "br", "lr", "hl", "hr", "tras", "arr", "arg", "ard", "post", "back"}) ||
+        contains(all, {"rear", "hinter", "hinten", "traser", "arriere", "arri\xC3\xA8re", "posterior", "traseir",
+                       "\xE5\xBE\x8C", "\xE5\x90\x8E"});
     return front == rear ? 0 : front ? 1 : -1;
 }
 
@@ -357,8 +356,7 @@ Detection detect_wheels(const std::vector<Part>& parts) {
             const Vec3 a = low[i].box.centre(), b = low[j].box.centre();
             const float other = axis(b, out.axleAxis) - middle;
             if (side * other < 0.0f && std::fabs(side + other) <= 0.6f * r && std::fabs(a.y - b.y) <= 0.35f * r &&
-                std::fabs(axis(a, along) - axis(b, along)) <= 0.6f * r &&
-                std::fabs(low[j].radius() - r) <= 0.25f * r)
+                std::fabs(axis(a, along) - axis(b, along)) <= 0.6f * r && std::fabs(low[j].radius() - r) <= 0.25f * r)
                 paired[i] = paired[j] = 1;
         }
     }
@@ -434,8 +432,9 @@ Facing facing(const std::vector<Part>& parts, const Detection& found, Vec3 fallb
         if (says_steering(p.name)) steering += sign;
         const std::vector<std::string> w = words(p.name);
         const std::string name = squash(p.name);
-        const bool front = contains(name, {"headlight", "headlamp", "bonnet", "grille", "frontbumper", "bumperfront"}) ||
-                           has_word(w, {"front", "hood", "faro", "faros", "capo", "phare"});
+        const bool front =
+            contains(name, {"headlight", "headlamp", "bonnet", "grille", "frontbumper", "bumperfront"}) ||
+            has_word(w, {"front", "hood", "faro", "faros", "capo", "phare"});
         const bool rear = contains(name, {"taillight", "taillamp", "exhaust", "spoiler", "rearbumper", "bumperrear"}) ||
                           has_word(w, {"rear", "trunk", "tail", "maletero", "escape"});
         if (front != rear) body += front ? sign : -sign;
