@@ -1920,3 +1920,29 @@ TEST_CASE("anim3d.aim_offset writes the poses and their layer, into a graph that
     CHECK(contains(p.error_text("anim3d.aim_offset", {{"rig", kHero}, {"yaw", {90, -90}}}), "yaw"));
 }
 
+
+TEST_CASE("validate: an additive clip played as a pose is a warning, on an additive layer it is not") {
+    RigProject p;
+    write_all(
+        p.file("factoria.json"),
+        R"({"format":"factoria.project/1","name":"A","id":"com.example.a","mainScene":"scenes/main.scene.json"})");
+    p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "breathe"}, {"out", "anim/breathe.anim.json"}});
+    auto warnings = [&](const std::string& animator) {
+        write_all(p.file("scenes/main.scene.json"),
+                  R"({"format":"factoria.scene/1","entities":[{"id":"hero","components":{"Transform":{},"Animator":)" +
+                      animator + R"(,"MeshRenderer":{"mesh":"assets/models/hero.rig.glb"}}}]})");
+        std::string out;
+        for (const ValidationIssue& w : validate_project(p.dir).warnings)
+            if (contains(w.message, "additive")) out += w.message + " | " + w.hint + "\n";
+        return out;
+    };
+    const std::string clips = R"("clips":{"breathe":"anim/breathe.anim.json"})";
+    CHECK(contains(warnings("{" + clips + R"(,"clip":"breathe"})"), "played as a pose"));
+    CHECK(contains(warnings("{" + clips + R"(,"layers":[{"name":"a","clip":"breathe"}]})"), "played as a pose"));
+    CHECK(warnings("{" + clips + R"(,"clip":"breathe","layers":[]})").find("mode") != std::string::npos);
+    CHECK(warnings("{" + clips + R"(,"layers":[{"name":"a","mode":"additive","clip":"breathe"}]})").empty());
+    // An ordinary clip on an additive layer is still noted, and the note names the command that makes the other kind.
+    p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "idle"}, {"out", "anim/idle.anim.json"}});
+    CHECK(contains(warnings(R"({"clips":{"idle":"anim/idle.anim.json"},"layers":[{"name":"a","mode":"additive","clip":"idle"}]})"),
+                   "anim3d.make_additive"));
+}
