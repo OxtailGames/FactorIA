@@ -81,6 +81,12 @@ Older versions, one file per minor version with its patch releases: [0.73](chang
 - `.fbx` files are left out of an export with the other source art.
 - A model with `KHR_materials_emissive_strength` keeps its brightness when it becomes an editable mesh, and a saved mesh
   whose emissive is above 1 writes it.
+- **MikuMikuDance models and motions.** `assets.import` reads MikuMikuDance models (`.pmx` 2.0 and 2.1, `.pmd` 1.0): a
+  `.glb` with humanoid roles, morph targets named for `LipSync` and `Face`, toon materials and a prefab, its rigid
+  body hair and skirts approximated with `SpringBones`. `.vmd` motions become clips for the model named in `model` (IK
+  and appended transforms baked at 30 fps), and a camera motion a clip with its prefab. The licence of these files is
+  recorded as undetermined (docs/assets/ASSETS_CHARACTERS.md). An export warns when `.vrm`, `.pmx`, `.pmd` or `.vmd`
+  files are left among what it ships.
 
 ## 0.74.0
 

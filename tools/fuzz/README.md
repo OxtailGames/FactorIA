@@ -24,7 +24,8 @@ request head, cookie and access decision), `translations` (read_csv, read_xliff)
 (parse_skeleton, read_gltf_mesh_bytes), `font` (rasterize_text with a font in memory), `audio` (decode_audio; the first
 byte picks the format: 0 .wav, 1 .ogg, 2 .mp3, 3 .qoa), `midi` (parse_midi, write_midi) and `soundfont`
 (Soundfont::from_memory, one rendered note), `video` (VideoDecoder: open, seek, play, picture and audio of an .mpg), `avi` (AviReader: headers, index, scan, frames and audio of a Motion-JPEG recording), and
-the importers of tools/common: `psd` (read_psd_layers, decode_image), `aseprite` (import_aseprite_bytes), `vox` (import_vox_bytes), `fbx` (import_fbx_bytes), `vrm` (import_vrm_bytes), `obj`
+the importers of tools/common: `psd` (read_psd_layers, decode_image), `aseprite` (import_aseprite_bytes), `vox` (import_vox_bytes), `fbx` (import_fbx_bytes), `vrm` (import_vrm_bytes), `pmx` (import_pmx_bytes), `pmd`
+(import_pmd_bytes), `vmd` (import_vmd_bytes on a fixed model), `obj`
 (import_obj_text; the input is the OBJ, a NUL byte, then the .mtl), `abc` (import_abc_bytes), `geocache` (GeoCache::open_bytes, read_frame and sample), `svg` (SvgDoc::parse and write, rasterize_svg_text),
 `zip` (zip_entries, zip_entry_names, zip_each_entry on a file the target writes to its own temporary folder), plus
 `ies_lut` (parse_ies, parse_cube_lut; the first byte picks 0 .ies or 1 .cube), `terrain` (decode_terrain_heightmap;

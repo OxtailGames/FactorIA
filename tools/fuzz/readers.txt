@@ -23,6 +23,9 @@ import:.abc       abc
 import:.obj       obj
 import:.fbx       fbx
 import:.vrm       vrm
+import:.pmx       pmx
+import:.pmd       pmd
+import:.vmd       vmd
 import:.gltf      gltf
 import:.glb       gltf
 import:.png       image

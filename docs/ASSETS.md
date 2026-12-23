@@ -30,7 +30,7 @@ and `factoria export` treat it (import settings).
 - [Assets: checking, choosing and store art](assets/ASSETS_REVIEW.md): Sheets, contact sheets, candidates, art checks, reviews, the icon and store capsules.
 - [Assets: procedural sprites](assets/ASSETS_SPRITES.md): sprite.generate: creatures, fish, ships, plants and faces drawn from a seed, variants on a review sheet, and `creature_parts` (a folder of pictures, one per bone of a 2D rig).
 - [Assets: OpenEXR pictures (.exr)](assets/ASSETS_EXR.md): what is read and written: HDRI skies and textures from .exr, .exr screenshots, renders and baked pages.
-- [Assets: ready-made characters](assets/ASSETS_CHARACTERS.md): `.vrm` characters: rest pose and retargeting, expressions, spring bones, toon materials and the licence.
+- [Assets: ready-made characters](assets/ASSETS_CHARACTERS.md): `.vrm`, `.pmx` and `.pmd` characters and `.vmd` motions: rest pose and retargeting, expressions, spring bones, toon materials and the licence.
 - [Assets: bringing files in](assets/ASSETS_IMPORT.md): Import settings, importing files and the checks.
 - [Assets: Alembic files and geometry caches](assets/ASSETS_GEOMETRY_CACHE.md): `.abc` imported as an animated model or a `.fageo` cache.
 - [Assets: USD files](assets/ASSETS_USD.md): `.usd`, `.usda`, `.usdc` and `.usdz` imported as a model: composition, variants and what is read.

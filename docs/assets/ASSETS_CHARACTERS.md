@@ -127,4 +127,84 @@ changes.
 
 ## MMD
 
-PMX models and VMD motions are not read yet.
+`assets.import` reads MikuMikuDance models, `.pmx` (2.0 and 2.1) and `.pmd` (1.0), and `.vmd` motions, with names in
+code page 932, UTF-16 or UTF-8. It needs no other program. **The readers have been tested with files built by their own
+tests, not yet with files of the programs that write these formats**: check what came in with `game.screenshot` and the
+result's `details` and `warnings`, and report a file that reads wrong.
+
+```
+assets.import {"source": "~/art/hero/hero.pmx", "path": "assets/models/"}
+assets.import {"source": "~/art/dance.vmd", "model": "assets/models/hero.glb"}
+scene.spawn   {"prefab": "assets/models/hero.prefab.json"}
+```
+
+Without `path`, the file takes the source's name. These names are mostly Japanese and each such character becomes `_`,
+so a name with characters outside ASCII also gets eight hexadecimal digits of a hash of it, which keep two files apart.
+`scale` is above 0, up to 1000000, and `model` is only for a `.vmd`. An export warns about a `.pmx`, `.pmd` or `.vmd` left
+in the project (source art: the game loads the `.glb` and the clip).
+
+**Licence.** The formats state none, so `assets.json` records it as `undetermined`, with a warning; a `license` you pass to
+`assets.import` replaces that. Many models may not be redistributed, edited or used commercially, and say so in a text
+file next to them: the `.txt` files of the model's folder are named in `details.readmeFiles` (up to 20). Read them, and
+the terms of a motion's author, before you publish.
+
+### The model
+
+| File | What it is |
+|---|---|
+| `<name>.glb` | The nodes (one per bone), one mesh with its morph targets and one skin. |
+| `<name>_<n>.png` / `.jpg` | The pictures the materials use (BMP and TGA are written as PNG). |
+| `<name>.<material>.material.json` | One toon material per material. |
+| `shaders/stock_toon.surface.glsl` | The stock toon shader, shared (as with VRM). |
+| `<name>.prefab.json` | `MeshRenderer` (with its `materials`), `MorphWeights`, `Face`, `Animator` and `SpringBones`. |
+
+The `.glb` faces +Z and is scaled by `scale`, metres per unit of the file (default 0.08). Textures are read only from
+inside the model's folder, whatever the case of their names on disk; one that is missing or in another format (DDS) is
+listed in `details.missingTextures`.
+
+**Bones and morphs.** The usual Japanese names become ASCII ones (`センター` to `center`, `左ひざ` to `knee_l`); another
+bone or morph takes the model's English name when that is plain ASCII, else its own name when that is, else `bone_<n>` or
+`morph_<n>`. `details.originalNames` maps the node names back. The mouth shapes, blinks and three moods take the names
+`LipSync` and `Face` drive (`aa`, `ih`, `ou`, `ee`, `oh`, `blink`, `blinkLeft`, `blinkRight`, `angry`, `sad`,
+`surprised`). Vertex and group morphs become morph targets, up to 256; bone morphs are kept for motions; UV, material,
+flip and impulse morphs are left out. A skin holds up to 512 joints: past that the bones with the least weight hand it to
+their parents, and if the `SpringBones` chains alone do not fit, the chains with the least weight are left still. Vertices with spherical or dual quaternion blending blend linearly.
+
+**Retargeting.** When the upper body and both legs carry their usual names, the bones get the humanoid roles that
+`anim3d.retarget` matches. These models rest with their arms down, in an A pose, and the retarget copies rotations: a
+clip made on a rig that rests in a T-pose keeps that difference in the arms.
+
+**Materials.** The lit colour is the ambient plus 0.6 of the diffuse; the shade colour comes from the bottom of the
+model's own toon ramp (a fixed shade for the program's shared ramps); an added sphere map becomes the matcap; the edge
+becomes a screen-space outline. Partly transparent materials blend, cut-outs clip. Multiplied sphere maps, second textures
+and the per-vertex outline width are left out, with warnings.
+
+**Physics is approximated.** The program simulates rigid bodies held by joints. Here what hangs from a bone by dynamic
+bodies (hair, a skirt, a tail) becomes `SpringBones` chains, and the bodies that follow bones become their sphere and
+capsule colliders (a box becomes a sphere of its thinnest side). Collision groups, mass, friction and joint limits have no
+equivalent, and stiffness, damping and gravity are this importer's own choice from the joints' ranges, springs and the
+bodies' damping: tune `SpringBones` in the prefab. A bone that sits where its parent does starts a chain of its own (a
+chain has no direction there). Up to 128 chains and 128 colliders; soft bodies are not read. The raw
+bodies and joints stay in the mesh node's `extras.factoriaMmdPhysics`.
+
+### Motions
+
+A `.vmd` with keys of bones or morphs needs `model`: the `.glb` that `assets.import` wrote for the model it moves. The
+result is a `factoria.anim3d/1` clip, `assets/anim/<name>.anim.json` by default. The motion is evaluated against that
+model at 30 frames a second (each key's Bezier curves, bone morphs, IK chains with their angle limits and on/off
+switches, appended transforms, the bones' layers) and baked, so the clip needs no IK to play. A key is dropped when its
+neighbours give it within 0.05 degrees, 0.5 mm or 0.002 of a morph weight (`details.tolerance`); at least one is kept
+every 10 seconds. Set `Animator.clips` to the clip, and `loop` if it should repeat. An IK chain is solved only when the
+motion moves it or a bone above it, so a motion of the face alone leaves the legs free for another clip.
+
+- Keys find their bone or morph by the model's own name. The file cuts names at 15 bytes: a cut name takes the first
+  longer one that starts with it. What the model lacks is listed in `details.missingBones` and `missingMorphs`; when
+  nothing matches, the import fails.
+- IK is this engine's implementation of the program's method, not compared with the program: a pose can differ, most
+  in a limb that is almost straight.
+- The clip holds no simulation: hair and skirts move by `SpringBones` while it plays.
+- Keys past 20 minutes are left out. Light and self shadow keys are counted and not imported.
+
+A `.vmd` of the **camera** alone needs no model. It becomes a `factoria.anim/1` clip of `Transform` and `Camera.fov`, its
+cuts kept as steps, and a `<name>.prefab.json` with a `Camera` (not primary) that plays it: instantiate it and set
+`Camera.primary`. Give it the `scale` of the model it films.

@@ -100,8 +100,8 @@ struct AssetsProject {
     TempDir tmp;
     std::string dir;
     CommandRegistry registry;
-    AssetsProject() {
-        dir = tmp.sub("game");
+    explicit AssetsProject(const std::filesystem::path& folder = "game") {
+        dir = (tmp.path / folder).string();  // as a command line hands a project over: the native string
         std::filesystem::create_directories(dir);
         register_asset_commands(registry, dir);
     }

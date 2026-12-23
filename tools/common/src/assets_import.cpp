@@ -14,6 +14,7 @@
 #include "image_edit.h"
 #include "music_internal.h"
 #include "fa/core/asset_manifest.h"
+#include "fa/core/hash.h"
 #include "fa/core/strings.h"
 #include "fa/core/image_exr.h"
 #include "fa/core/image_float.h"
@@ -170,6 +171,7 @@ struct Route {
 std::string default_folder(const std::string& outExt) {
     if (outExt == ".cube") return "assets/luts/";
     if (outExt == ".ies") return "assets/lights/";
+    if (outExt == ".anim.json") return "assets/anim/";
     switch (assets::kind_of("x" + outExt)) {
         case assets::AssetKind::Model:
         case assets::AssetKind::GeometryCache: return "assets/models/";
@@ -184,7 +186,17 @@ std::string default_folder(const std::string& outExt) {
 // The project-relative path the asset lands at.
 std::string plan_destination(const std::string& arg, const stdfs::path& source, const Route& route) {
     const std::string srcExt = to_lower(source.extension().string());
-    const std::string name = safe_file_name(fs::path_to_utf8(source.stem()), "asset") + route.outExt;
+    const std::string stem = fs::path_to_utf8(source.stem());
+    std::string safe = safe_file_name(stem, "asset");
+    // MikuMikuDance files mostly have Japanese names, which would all become the same underscores: a short hash of the
+    // name (its UTF-8 bytes as they are) tells them apart. The other formats keep the names they always had.
+    if (srcExt == ".pmx" || srcExt == ".pmd" || srcExt == ".vmd") {
+        bool lost = false;
+        for (std::size_t k = 0; k < stem.size() && k < safe.size(); ++k)
+            lost = lost || (static_cast<unsigned char>(stem[k]) >= 0x80 && safe[k] != stem[k]);
+        if (lost) safe += "_" + sha256_hex(stem).substr(0, 8);
+    }
+    const std::string name = safe + route.outExt;
     std::string dest = default_folder(route.outExt) + name;
     if (!arg.empty()) {
         auto norm = fs::normalize_checked(arg);
@@ -377,20 +389,6 @@ std::string uri_decode(const std::string& uri) {
         }
     }
     return out;
-}
-
-// The JSON chunk of a binary glTF (.glb), or an error that says what is wrong with the file.
-Result<std::string> glb_json(const std::vector<std::uint8_t>& b, const std::string& file) {
-    auto u32 = [&](std::size_t at) {
-        return std::uint32_t(b[at]) | (std::uint32_t(b[at + 1]) << 8) | (std::uint32_t(b[at + 2]) << 16) |
-               (std::uint32_t(b[at + 3]) << 24);
-    };
-    if (b.size() < 20 || std::string_view(reinterpret_cast<const char*>(b.data()), 4) != "glTF")
-        return make_error("'" + file + "' is not a binary glTF (.glb) file.",
-                          "Export the model as glTF Binary (.glb) or glTF Separate (.gltf).");
-    if (u32(16) != 0x4E4F534Au || 20 + std::size_t(u32(12)) > b.size())
-        return make_error("'" + file + "' has no readable JSON chunk.", "Export the model again as glTF 2.0.");
-    return std::string(reinterpret_cast<const char*>(b.data()) + 20, u32(12));
 }
 
 // The counts a glTF file declares against the project's limits, from its JSON alone, before any buffer is read: the
@@ -798,6 +796,9 @@ const std::map<std::string, Route>& routes() {
                                                    {".gltf", {"gltf", ".gltf", import_gltf}},
                                                    {".glb", {"glb", ".glb", import_glb}},
                                                    {".vrm", {"vrm", ".glb", import_vrm}},
+                                                   {".pmx", {"pmx", ".glb", import_pmx}},
+                                                   {".pmd", {"pmd", ".glb", import_pmd}},
+                                                   {".vmd", {"vmd", ".anim.json", import_vmd}},
                                                    {".png", {"copy", ".png", import_copy}},
                                                    {".jpg", {"copy", ".jpg", import_copy}},
                                                    {".jpeg", {"copy", ".jpeg", import_copy}},
@@ -842,6 +843,7 @@ void read_scene_options(const Json& a, ImportRequest& request) {
         out = a[key].get<double>();
     };
     number("scale", request.scale);
+    request.scaleGiven = a.contains("scale") && !a["scale"].is_null();
     number("fps", request.fps);
     number("precision", request.precision);
     request.upAxis = arg_string(a, "upAxis", false);
@@ -909,10 +911,15 @@ Json import_asset(const std::string& projectDir, const Json& a) {
     request.destFile = project_write_file(projectDir, request.dest);
     request.explicitDest = !pathArg.empty() && !ends_with(pathArg, "/") && !ends_with(pathArg, "\\");
     read_scene_options(a, request);
+    request.model = arg_string(a, "model", false);
+    request.projectDir = projectDir;
     request.columns = int(tooling_detail::arg_int(a, "columns", 0));
     request.flat = arg_bool(a, "flat", false);
     request.clipName = arg_string(a, "name", false);
     request.timing = arg_string(a, "timing", false);
+    if (!request.model.empty() && ext != ".vmd")
+        fail("invalid_argument", "/model: only a .vmd file moves a model; '" + ext + "' files do not.",
+             "Leave `model` out.");
     request.layer = arg_string(a, "layer", false);
     if (!request.layer.empty() && ext != ".exr")
         fail("invalid_argument", "/layer: only an .exr file holds layers; '" + ext + "' files do not.",
@@ -1116,6 +1123,20 @@ Json import_asset(const std::string& projectDir, const Json& a) {
 
 namespace assets_detail {
 
+// The JSON chunk of a binary glTF (.glb), or an error that says what is wrong with the file.
+Result<std::string> glb_json(const std::vector<std::uint8_t>& b, const std::string& file) {
+    auto u32 = [&](std::size_t at) {
+        return std::uint32_t(b[at]) | (std::uint32_t(b[at + 1]) << 8) | (std::uint32_t(b[at + 2]) << 16) |
+               (std::uint32_t(b[at + 3]) << 24);
+    };
+    if (b.size() < 20 || std::string_view(reinterpret_cast<const char*>(b.data()), 4) != "glTF")
+        return make_error("'" + file + "' is not a binary glTF (.glb) file.",
+                          "Export the model as glTF Binary (.glb) or glTF Separate (.gltf).");
+    if (u32(16) != 0x4E4F534Au || 20 + std::size_t(u32(12)) > b.size())
+        return make_error("'" + file + "' has no readable JSON chunk.", "Export the model again as glTF 2.0.");
+    return std::string(reinterpret_cast<const char*>(b.data()) + 20, u32(12));
+}
+
 std::vector<std::string> default_next_steps(const std::string& path) {
     if (to_lower(fs::extension(path)) == ".cube")
         return {"Use it: a PostProcess with \"colorGradingEnabled\": true and \"colorGradingLut\": \"" + path +
@@ -1234,6 +1255,15 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "each expression one named morph target, its pictures, toon materials and a <name>.prefab.json with "
         "Animator, Face and SpringBones. The licence the file states goes into assets.json. `details` count what "
         "came in and `warnings` say what did not (docs/assets/ASSETS_CHARACTERS.md, \"VRM\").\n"
+        "- .pmx (2.0 and 2.1) and .pmd (1.0): a MikuMikuDance model as a .glb facing +Z at its own rest pose, "
+        "its morphs as morph targets, humanoid bones tagged for anim3d.retarget, toon materials, the pictures of "
+        "its folder and a <name>.prefab.json. `scale` is in metres per unit (default 0.08). The licence is "
+        "recorded as undetermined: the format states none (docs/assets/ASSETS_CHARACTERS.md, \"MMD\").\n"
+        "- .vmd: a MikuMikuDance motion. For a model give `model`, the .glb imported from its .pmx or .pmd: the "
+        "motion is evaluated on its bones (appended transforms, IK with its limits and switches, bone morphs) and "
+        "baked to a factoria.anim3d/1 clip at 30 fps for Animator.clips, to 0.05 degrees and 0.5 mm. A camera "
+        "motion becomes a 2D clip and a prefab with a camera. Light and shadow keys are not imported "
+        "(docs/assets/ASSETS_CHARACTERS.md, \"MMD\").\n"
         "- .abc: an Alembic file in its Ogawa container (HDF5 files are refused), read by the engine's own "
         "reader. When no mesh deforms it becomes a .glb (meshes, hierarchy and a clip of the animated "
         "transforms); when a mesh deforms, changes its faces, appears or vanishes it becomes a .fageo geometry "
@@ -1288,7 +1318,7 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
       "type":"object","required":["source"],
       "properties":{
         "source":{"type":"string","description":"The file to import: an absolute path on this machine, or a path relative to the project folder. Not a URL: download it first."},
-        "path":{"type":"string","description":"Where it lands, under assets/ (a path ending in / is a folder). Default: assets/<name>.<ext>, or assets/models/, assets/audio/, assets/fonts/, assets/video/, assets/luts/ or assets/lights/ for those kinds. The extension is the importer's output (.png for Aseprite and PSD, .gltf for OBJ, .glb for FBX, VRM and USD, .fageo or .glb for Alembic, .mpg for a video, .voxel.json for MagicaVoxel)."},
+        "path":{"type":"string","description":"Where it lands, under assets/ (a path ending in / is a folder). Default: assets/<name>.<ext>, or assets/models/, assets/audio/, assets/fonts/, assets/video/, assets/luts/, assets/lights/ or assets/anim/ for those kinds. The extension is the importer's output (.png for Aseprite and PSD, .gltf for OBJ, .glb for FBX, VRM, USD, PMX and PMD, .fageo or .glb for Alembic, .mpg for a video, .voxel.json for MagicaVoxel, .anim.json for a .vmd motion)."},
         "license":{"type":"string","description":"License or terms of the file, e.g. \"CC0\", \"CC-BY 4.0\", \"bought from itch.io, single project\". Recorded in assets.json."},
         "author":{"type":"string","description":"Who made it. Recorded in assets.json for the credits."},
         "sourceUrl":{"type":"string","description":"Where the file came from (a page URL). Recorded as the provenance source instead of the local path."},
@@ -1298,9 +1328,10 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "name":{"type":"string","description":".gif only: the name of the clip in the sheet entry. Default: the file's name."},
         "layer":{"type":"string","description":".exr only: the layer (\"diffuse\"), part or channel to take from a file that holds several; the file written then holds that picture alone (scanlines, ZIP). Without it the file is copied as it is and the engine reads its own R, G, B or Y."},
         "timing":{"type":"string","enum":["exact","average"],"default":"exact","description":".gif only: exact repeats a frame that shows longer so one fps plays the delays as they were; average keeps every frame once at the average speed."},
-        "scale":{"type":"number","exclusiveMinimum":0,"default":1,"description":".fbx and USD: multiplies the file's unit (1 = as the file says, so centimetres become metres). .abc: metres per unit of the file, which does not say it (0.01 for a file in centimetres)."},
+        "scale":{"type":"number","exclusiveMinimum":0,"description":"Default 1; 0.08 for .pmx, .pmd and a .vmd camera (metres per unit of the file; a .vmd of a model takes the model's). .fbx and USD: multiplies the file's unit (1 = as the file says, so centimetres become metres). .abc: metres per unit of the file, which does not say it (0.01 for a file in centimetres)."},
         "upAxis":{"type":"string","enum":["x","-x","y","-y","z","-z"],"description":".fbx, .abc and USD: the file's up axis, which becomes +Y. Default: the one an .fbx or a USD stage declares; y for an .abc."},
         "frontAxis":{"type":"string","enum":["x","-x","y","-y","z","-z"],"description":".fbx, .abc and USD: the file's axis a model faces along, which becomes +Z. Default: the one an .fbx declares; for an .abc or a USD stage z, or -y when up is z."},
+        "model":{"type":"string","description":".vmd only: the .glb in the project that assets.import wrote for the .pmx or .pmd the motion moves. A .vmd of the camera alone needs none."},
         "skip":{"type":"array","items":{"type":"string","enum":["meshes","materials","skins","blendShapes","animations","cameras","lights"]},"description":".fbx and USD: parts of the file to leave out."},
         "variants":{"type":"object","additionalProperties":{"type":"string"},"description":"USD only: which variant of a variant set to take, {\"<set>\": \"<variant>\"} for every set of that name or {\"/Prim{<set>}\": \"<variant>\"} for one prim. Default: the file's own selection; details.variants lists the sets."},
         "frames":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2,"description":".abc only: [first, last] frame numbers to import, counted at `fps` (frame n is at n / fps seconds). Default: the whole animation."},
@@ -1308,7 +1339,7 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "precision":{"type":"number","minimum":0.0000001,"maximum":1000,"default":0.0001,"description":".abc only, geometry caches: the step positions are quantised to, in metres; the error of a position is below it."},
         "overwrite":{"type":"boolean","default":false,"description":"Replace files that already exist."}
       }})");
-    mark_paths(info.inputSchema, "read", {"source"});
+    mark_paths(info.inputSchema, "read", {"source", "model"});
     mark_paths(info.inputSchema, "write", {"path"});
     registry.add(info, [projectDir](const Json& args) { return import_asset(projectDir, args); });
     // Capabilities (capability.h): the imported files and their assets.json entries are project files; a video is converted by a

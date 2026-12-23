@@ -177,9 +177,10 @@ kind of export follows). Two kinds of finding:
   protection (or in a development export) it stays in the pack and the scan reports it: a warning in a development export, an
   error in a release one.
 - **Source art**: the files of art, 3D and music tools that no game reads (`.psd`, `.aseprite`, `.blend`, `.kra`,
-  `.xcf`, `.flp`, `.als`, `.rpp`, `.logicx`, `.ptx` and similar; `.ai`, `.ase`, `.max`, `.ma` and `.mdp`, which other programs
-  also use, only when the file's first bytes say it is that format). The import produces the PNG, glTF or WAV the game
-  loads, so the source only adds weight and shows how the work was made. It is a **warning** in every export.
+  `.vrm`, `.pmx`, `.pmd`, `.vmd`, `.xcf`, `.flp`, `.als`, `.rpp`, `.logicx`, `.ptx` and similar; `.ai`, `.ase`, `.max`, `.ma`
+  and `.mdp`, which other programs also use, only when the file's first bytes say it is that format). The import produces
+  the PNG, glTF, clip or WAV the game loads, so the source only adds weight and shows how the work was made. It is a
+  **warning** in every export.
 
 Every finding names the file, the line, the rule and a masked excerpt (the first four characters and the length, never the
 secret), says why it must not ship and gives the line that fixes it: leave the file out with `export.exclude`,

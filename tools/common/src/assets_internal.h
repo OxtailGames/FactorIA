@@ -8,6 +8,7 @@
 //   assets_vox.cpp       MagicaVoxel .vox -> a voxel document
 //   assets_sheet.cpp     the command assets.slice_sheet                   assets_fbx.cpp  FBX -> glb (fbx_*.cpp)
 //   assets_video.cpp     mp4/mov/webm... -> MPEG-1 .mpg through ffmpeg
+//   assets_mmd.cpp       PMX, PMD -> glb (mmd_*.cpp)    assets_vmd.cpp  VMD -> a clip
 //   assets_abc.cpp       Alembic -> glb or a .fageo geometry cache (abc_archive, abc_scene, GeoCacheWriter of fa_authoring)
 //   assets_usd.cpp       USD (.usda, .usdc, .usdz) -> glb (usd_*.cpp)
 #pragma once
@@ -92,6 +93,9 @@ struct ImportRequest {
     std::optional<std::array<long long, 2>> frames;  // first and last frame number at that rate
     double precision = 1e-4;                         // metres: the position step of a geometry cache
     bool explicitDest = false;                       // the caller named `path`
+    bool scaleGiven = false;                         // pmx, pmd: the caller gave `scale` (else 0.08)
+    std::string model;                               // vmd: the project-relative .glb the motion is for
+    std::string projectDir;                          // vmd: where `model` is read, as project_file takes it
     stdfs::path destFile;                            // absolute path of `dest`; empty: large outputs stay in memory
     // Without overwrite: whether a project-relative file is already there, asked as soon as the result is known.
     std::function<bool(const std::string&)> taken;
@@ -130,6 +134,23 @@ Result<ImportOutput> import_usd_bytes(const std::vector<std::uint8_t>& bytes, co
 Result<ImportOutput> import_vrm(const ImportRequest& request);
 // import_vrm on the bytes of the file (request.source only names it in errors): what the fuzz target `vrm` calls.
 Result<ImportOutput> import_vrm_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
+// The JSON chunk of a binary glTF (.glb) held in `bytes`; `file` names it in the error (assets_import.cpp).
+Result<std::string> glb_json(const std::vector<std::uint8_t>& bytes, const std::string& file);
+// A MikuMikuDance motion (.vmd) -> a factoria.anim3d/1 clip for the imported model `request.model`, or the clip and
+// prefab of a camera (assets_vmd.cpp, docs/assets/ASSETS_CHARACTERS.md, "MMD").
+Result<ImportOutput> import_vmd(const ImportRequest& request);
+// import_vmd on the bytes of the motion: `model` gives the JSON of the model's .glb and is called only when the motion
+// moves bones or morphs. What the fuzz target `vmd` calls.
+Result<ImportOutput> import_vmd_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request,
+                                      const std::function<Result<Json>()>& model);
+// A MikuMikuDance model (.pmx 2.0/2.1, .pmd 1.0) -> a .glb at rest, its toon materials and a prefab (assets_mmd.cpp,
+// docs/assets/ASSETS_CHARACTERS.md, "MMD"). Textures are read from the model's folder.
+Result<ImportOutput> import_pmx(const ImportRequest& request);
+Result<ImportOutput> import_pmd(const ImportRequest& request);
+// The same on the bytes of the file (request.source only names it in errors, and its folder is where textures are looked
+// for): what the fuzz targets `pmx` and `pmd` call.
+Result<ImportOutput> import_pmx_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
+Result<ImportOutput> import_pmd_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
 // The "Show it / Play it" line of a file of that kind (assets_import.cpp).
 std::vector<std::string> default_next_steps(const std::string& path);
 // An Alembic file -> a .glb with a clip when no mesh deforms, else a .fageo geometry cache (assets_abc.cpp).
