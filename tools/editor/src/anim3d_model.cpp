@@ -566,6 +566,43 @@ Anim3DEdit Anim3DModel::remove_event(int index) { return run("anim3d.remove_even
 
 Anim3DEdit Anim3DModel::set_clip(const Json& changes) { return run("anim3d.set_clip", changes); }
 
+void Anim3DModel::refresh_markers() const {
+    if (markersRevision_ == revision_) return;
+    markersRevision_ = revision_;
+    markers_.clear();
+    markersDerived_ = false;
+    if (!clip_) return;
+    markers_ = clip_->markers;
+    if (!markers_.empty()) return;
+    markers_ = anim3d_contact_markers(*clip_, rig_ ? rig_->skeleton.get() : nullptr);
+    markersDerived_ = !markers_.empty();
+}
+
+const std::vector<AnimMarker>& Anim3DModel::markers() const {
+    refresh_markers();
+    return markers_;
+}
+
+bool Anim3DModel::markers_derived() const {
+    refresh_markers();
+    return markersDerived_;
+}
+
+Anim3DEdit Anim3DModel::set_markers(const std::vector<AnimMarker>& list) {
+    Json markers = Json::array();
+    for (const AnimMarker& k : list)
+        markers.push_back(Json::object({{"name", k.name}, {"time", std::round(double(k.time) * 1e6) / 1e6}}));
+    Json a = Json::object({{"markers", std::move(markers)}});
+    if (!rigRel_.empty() && rig_) a["rig"] = rigRel_;
+    return run("anim3d.sync_markers", std::move(a));
+}
+
+Anim3DEdit Anim3DModel::detect_markers() {
+    Json a = Json::object({{"detect", true}});
+    if (!rigRel_.empty() && rig_) a["rig"] = rigRel_;
+    return run("anim3d.sync_markers", std::move(a));
+}
+
 Anim3DEdit Anim3DModel::generate(const std::string& kind, const Json& params, const std::string& out, bool overwrite) {
     Anim3DEdit e;
     if (rigRel_.empty()) {

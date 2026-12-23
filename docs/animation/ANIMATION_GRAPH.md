@@ -121,6 +121,9 @@ feet of a walk and a run do not slide apart. The place is measured between **syn
   `"markers": { "Walk": [{ "name": "footL", "time": 0.1 }] }`;
 - a clip file with `contacts` and no `markers` has `footL` and `footR` where each foot lands.
 
+`anim3d.sync_markers` finds and writes them, and `anim3d.blend_space` makes a whole walk/run blend with its graph file
+([ANIMATION_3D_BLEND.md](ANIMATION_3D_BLEND.md)).
+
 The markers that count are the names all the marked clips of the blend have, and they must come in the same cyclic
 order. A clip without markers, or one that does not fit, follows by normalized time. A state that does not loop goes by
 normalized time, and ends when the cycle does.

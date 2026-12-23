@@ -18,11 +18,12 @@ a headless run, a replay and the test runner see exactly what a player sees.
 
 ## Pages
 
-This page has the overview and the Animator component with its state machine. The rest is on nine pages (`docs.read animation-graph`, `animation-2d`, `animation-3d`, `animation-3d-motion`, `animation-3d-attach`, `animation-tweens`, `animation-timeline`, `animation-kits`, `animation-faces`; a heading is found on its page by itself):
+This page has the overview and the Animator component with its state machine. The rest is on ten pages (`docs.read animation-graph`, `animation-2d`, `animation-3d`, `animation-3d-blend`, `animation-3d-motion`, `animation-3d-attach`, `animation-tweens`, `animation-timeline`, `animation-kits`, `animation-faces`; a heading is found on its page by itself):
 
 - [Animation graphs](animation/ANIMATION_GRAPH.md): the grammar of `when`, `*.animgraph.json` files shared by several entities (`Animator.graph`), how they merge with the inline fields, what `validate` checks.
 - [2D animation](animation/ANIMATION_2D.md): `*.anim.json` clips, SpriteAnimator sprite sheets, rigid parts, Bone2D, SpriteSkin and IK2D.
 - [3D animation](animation/ANIMATION_3D.md): 3D bone clips, 3D IK, generators, retargeting and previews.
+- [Sync markers and generated blends](animation/ANIMATION_3D_BLEND.md): `footL`/`footR` markers of 3D clips, `anim3d.sync_markers`, `anim3d.blend_space`, mirrored clips and strafes.
 - [Root motion and motion matching](animation/ANIMATION_3D_MOTION.md): a clip that moves its entity, the motion database `anim3d.motion_db` and the `MotionMatcher` that drives a character from a wanted velocity.
 - [Things on bones and sockets](animation/ANIMATION_3D_ATTACH.md): `BoneAttachment` (a sword in a hand, a hat on a head) and the named places of a model, `rig.add_socket`.
 - [Tweens and examples](animation/ANIMATION_TWEENS.md): `tween()` and `ease`, two worked examples, what is not there yet.

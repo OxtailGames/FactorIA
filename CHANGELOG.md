@@ -27,6 +27,12 @@ Older versions, one file per minor version with its patch releases: [0.76](chang
   import settings; `rig.info` also reads `.glb` and `.gltf` files. Scripts read `entity.animator.boneTransform(name)`.
   The editor adds "Attach to bone..." to the Hierarchy, a bone picker to the Inspector, and the gizmo moves what is held
   (docs/animation/ANIMATION_3D_ATTACH.md).
+- **Sync markers and generated blends for 3D clips.** `anim3d.sync_markers` marks when each foot lands (from the clip's
+  contacts, detected from the motion, or by hand) in a clip file or in a graph file for a glTF animation;
+  `anim3d.blend_space` makes the walk, jog and run (or eight-way strafe) clips of a rig and the synced blend that plays
+  them; `anim3d.mirror` mirrors a whole clip; the gaits of `anim3d.generate` take a `direction`; `anim3d.set_clip` with
+  `stretch` retimes a clip. The editor's 3D animation panel shows the markers on the timeline and edits them, and
+  `anim.list`/`anim.check` report them (docs/animation/ANIMATION_3D_BLEND.md).
 
 ## 0.77.0
 

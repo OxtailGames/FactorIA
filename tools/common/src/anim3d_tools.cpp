@@ -6,7 +6,10 @@
 #include <cmath>
 #include <map>
 #include <set>
+#include <string_view>
+#include <utility>
 
+#include "fa/core/strings.h"
 #include "fa/scene/animation.h"
 
 namespace fa {
@@ -157,6 +160,91 @@ std::vector<Anim3DPoseKey> mirror_pose_keys(const Anim3DClip& clip, const Rig3D&
             emit(bone, partner, ch);
     }
     // The values of a swap come from the sampled pose, which this function does not change, so the order above does not matter.
+    return out;
+}
+
+namespace {
+
+// `name` with its side ending swapped, and the part before the ending in `stem`; "" when it names no side.
+std::string other_side_name(const std::string& name, std::string& stem) {
+    static constexpr std::pair<std::string_view, std::string_view> kEndings[] = {
+        {"_left", "_right"}, {"_right", "_left"}, {"Left", "Right"}, {"Right", "Left"},
+        {"_l", "_r"},        {"_r", "_l"},        {"L", "R"},        {"R", "L"}};
+    for (const auto& [from, to] : kEndings) {
+        if (name.size() <= from.size() || !ends_with(name, from)) continue;
+        stem = name.substr(0, name.size() - from.size());
+        return stem + std::string(to);
+    }
+    return "";
+}
+
+}  // namespace
+
+Anim3DClip mirror_anim3d_clip(const Anim3DClip& clip, const Rig3D& rig, std::vector<std::string>* notes) {
+    Anim3DClip out = clip;
+    out.generated = Json();
+    std::set<std::string> alone;  // sided bones the rig has no partner for
+    auto swapped = [&](const std::string& bone) {
+        const std::string partner = mirror_bone_name(bone);
+        if (partner == bone) return bone;
+        if (rig.find(bone) >= 0 && rig.find(partner) >= 0) return partner;
+        alone.insert(bone);
+        return bone;
+    };
+    bool morphs = false;
+    for (Anim3DTrack& track : out.tracks) {
+        if (track.channel == Anim3DChannel::Weights) {
+            morphs = true;
+            continue;
+        }
+        const std::string name = swapped(track.bone);
+        // A sided bone without a partner keeps its motion as it is: reflected on its own side it would bend the wrong way.
+        const bool reflect = bone_side(track.bone).empty() || name != track.bone;
+        track.bone = name;
+        if (!reflect || track.channel == Anim3DChannel::Scale) continue;
+        auto flip = [&](std::array<float, 4>& v) {
+            if (track.channel == Anim3DChannel::Translation) {
+                v[0] = -v[0];
+            } else {
+                v[1] = -v[1];  // euler: yaw; quaternion: y
+                v[2] = -v[2];  // euler: roll; quaternion: z
+            }
+        };
+        for (ClipKey& key : track.keys) {
+            flip(key.value);
+            flip(key.inTan);
+            flip(key.outTan);
+        }
+    }
+    for (Anim3DContact& contact : out.contacts) contact.bone = swapped(contact.bone);
+    for (ClipEvent& event : out.events)
+        if (event.data.is_object() && event.data.contains("bone") && event.data["bone"].is_string())
+            event.data["bone"] = swapped(event.data["bone"].get<std::string>());
+
+    std::set<std::string> names, kept;
+    for (const AnimMarker& m : clip.markers) names.insert(m.name);
+    for (AnimMarker& m : out.markers) {
+        std::string stem;
+        const std::string other = other_side_name(m.name, stem);
+        if (other.empty()) continue;
+        // A limb of the rig, a pair of bones, or both names used by the clip itself.
+        const bool paired = (rig.find_role(stem, 0, "l") >= 0 && rig.find_role(stem, 0, "r") >= 0) ||
+                            (rig.find(stem + "_l") >= 0 && rig.find(stem + "_r") >= 0) || names.count(other) > 0;
+        if (paired)
+            m.name = other;
+        else
+            kept.insert(m.name);
+    }
+    out.groundHeading = out.groundHeading == 0.0f || out.groundHeading == 180.0f || out.groundHeading == -180.0f
+                            ? out.groundHeading
+                            : -out.groundHeading;
+    if (notes) {
+        for (const std::string& bone : alone)
+            notes->push_back("'" + bone + "' has no bone on the other side in the rig: its motion was left as it is.");
+        for (const std::string& name : kept)
+            notes->push_back("the '" + name + "' markers were not swapped: the rig pairs no limb with that name.");
+        if (morphs) notes->push_back("morph weight tracks were left as they are.");
+    }
     return out;
 }
 

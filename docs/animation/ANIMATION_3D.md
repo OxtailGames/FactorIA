@@ -2,7 +2,8 @@
 
 Part of [Animation](../ANIMATION.md): 3D bone clips, 3D IK, generators, retargeting and previews.
 
-Pages: this one (the clips, IK, morph targets, spring bones, generators, retargeting, cleaning, previews and checks) and
+Pages: this one (the clips, IK, morph targets, spring bones, generators, retargeting, cleaning, previews and checks),
+[ANIMATION_3D_BLEND.md](ANIMATION_3D_BLEND.md) (sync markers, generated blends, mirrored clips and strafes),
 [ANIMATION_3D_MOTION.md](ANIMATION_3D_MOTION.md) (root motion, the motion database and motion matching) and
 [ANIMATION_3D_ATTACH.md](ANIMATION_3D_ATTACH.md) (things on bones and sockets).
 
@@ -56,6 +57,9 @@ and the events are the ones of the 2D clips.
 - **`contacts`** say when a bone rests on the ground (`from`/`to` in seconds; `from > to` wraps through the end of a looping clip).
   `groundSpeed` is the speed in model units per second at which the ground moves under the feet in stance. The generators write
   both; retargeting uses them to keep feet planted; `anim3d.info` and the preview show them. A hand-made clip may leave them out.
+- **`groundHeading`** is the direction of that travel in degrees (0 forward, the default; 90 to the character's left).
+  Cleaning, the foot slide numbers, `anim3d.blend_space`, the motion database and motion matching read it.
+- **`markers`** are the sync markers of a blend ([ANIMATION_3D_BLEND.md](ANIMATION_3D_BLEND.md)).
 - **`rig`/`template`** record what the clip was made for (informational; `anim3d.retarget` reads them). `generated` records the
   generator and its parameters.
 - Errors name the file and a JSON pointer like the 2D clips: a track on a bone the rig lacks gets "did you mean", a key out of
@@ -170,12 +174,13 @@ presentation state: a replay hash does not include it. The cone is the one of th
 | `anim3d.move_keys {path, keys, dt, extendDuration?}` | Moves keys by `dt` seconds. `keys` is `[{bone, channel?, t}]` (channel `rotation`, `translation` or `scale`). Refused when a key would land before 0, on another key, or past the end without `extendDuration`. |
 | `anim3d.remove_keys {path, keys}` | Removes those keys (a track left with no key is removed too). |
 | `anim3d.set_interp {path, keys, interp}` | Sets how the segment after each key is interpolated: `linear`, `step`, `bezier` or an easing name of `tween()`. |
-| `anim3d.set_clip {path, duration?, loop?, groundSpeed?, doc?}` | Changes the clip's own fields (the file is parsed again before it is written, so a clip the format refuses is not saved). |
+| `anim3d.set_clip {path, duration?, loop?, groundSpeed?, doc?, stretch?}` | Changes the clip's own fields; `stretch` retimes the whole clip to `duration` (the file is parsed again before it is written, so a clip the format refuses is not saved). |
 | `anim3d.add_event {path, t, name?, data?, feel?, extendDuration?}` / `anim3d.set_event {path, event, t?, name?, data?, feel?, extendDuration?}` / `anim3d.remove_event {path, event}` | Clip events (`event` is the index in the clip's list, in time order). |
 | `anim3d.mirror_pose {path, rig, time?, from?, to?, interp?}` | Keys the pose at `time` mirrored left/right at `to` (default the same time): `from` is `swap` (the default: both sides trade places), `left` (the left pose is copied onto the right) or `right` (the other way). Bones are paired by their `_l` / `_r` names; bones on the mid plane are mirrored in place. |
 | `anim3d.pose {path, rig?, pose, at, side?, amount?}` / `anim3d.poses {rig}` | Keys a named pose at `at` (see "Named poses"); `anim3d.poses` lists the poses and which of them the rig can be given. |
 | `ik3d.key {path, rig, time?, solver, interp?, groundHeight?}` | Runs one IK solver (a `two_bone` with a pole, or a `look_at`, the objects of `ik3d.solve`) on the clip's pose at `time` and keys the bones it moved. |
-| `anim3d.restore {path, clip, provenance?}` | Writes `clip` (the whole document; a `.motiondb.json` path puts back a motion database) back, or deletes the file and its `assets.json` record when `clip` is null. `provenance` (what every `undo` carries) is the record to put back exactly, with its recipe (it needs `origin` and `date`; null removes it; ignored with a null `clip`). Every writing `anim3d.*` command returns the call that undoes it as `undo`; the editor keeps that on its undo stack. |
+| `anim3d.restore {path, clip, provenance?}` | Writes `clip` (the whole document; a `.motiondb.json` path puts back a motion database) back, or deletes the file and its `assets.json` record when `clip` is null. `provenance` (what every `undo` carries) is the record to put back exactly, with its recipe (it needs `origin` and `date`; null removes it; ignored with a null `clip`). Every writing `anim3d.*` command returns the call that undoes it as `undo` (`anim3d.blend_space` returns `undos`, one per file it wrote); the editor keeps that on its undo stack. A `.animgraph.json` path puts back an animation graph, of which only `format` is checked, so a graph that had errors comes back as it was. |
+| `anim3d.sync_markers` / `anim3d.blend_space` / `anim3d.mirror` | Sync markers, a generated walk/run blend and a whole clip mirrored: [ANIMATION_3D_BLEND.md](ANIMATION_3D_BLEND.md). |
 | `anim3d.motion_db {clips, rig, out?, mirror?, tags?, fps?, overwrite?}` / `anim3d.motion_db_info {path?}` | Builds the motion database of a set of clips and lists its holes with the `anim3d.generate` call that fills each; the info command lists the databases, or one's clips and whether any changed since. See "Motion database" in ANIMATION_3D_MOTION.md. |
 | `ik3d.check {rig, solvers}` | Checks `IK3D.solvers` against a rig: every problem with its JSON pointer, what is wrong and how to fix it. |
 | `ik3d.solve {rig, solver, clip?, time?, groundHeight?}` | Runs one solver offline on the rig's rest pose or a clip's pose at `time` and tells where the bones end up. |

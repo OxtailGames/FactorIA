@@ -764,6 +764,23 @@ void Editor::at_section_O3(AtScript& at) {
             anim3d_.newEventFeel.clear();
         });
 
+        // ---- sync markers: the walk's contacts stand for them until Detect writes them; a drag in the lane moves one
+        wait_until([this] { return at_visible("a3:marker:detect") && at_shown("a3:marker:0:mark"); });
+        step(2, [this, os] {
+            at_check(anim3d_.model->markers_derived() && anim3d_.model->markers().size() >= 2,
+                     "the marker lane shows the marks the walk's foot contacts stand for");
+            os->undo = undo_depth();
+        });
+        click("a3:marker:detect");
+        wait_until([this, os, settled] { return settled() && undo_depth() == os->undo + 1; });
+        step(3, [this] {
+            at_check(!anim3d_.model->markers_derived() && !anim3d_.model->clip()->markers.empty(),
+                     "Detect wrote them into the clip");
+        });
+        step(2, [this] { undo(); });
+        wait_until([this, os, settled] { return settled() && undo_depth() == os->undo; });
+        step(3, [this] { at_check(anim3d_.model->markers_derived(), "Undo took them back out"); });
+
         // ---- the filmstrip and the weights
         click("a3:filmstrip");
         wait_until([this] { return anim3d_.film.tex.view != 0 || !anim3d_.film.error.empty(); });

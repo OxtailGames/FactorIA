@@ -64,4 +64,10 @@ Quat mirror_rotation(Quat q);
 std::vector<Anim3DPoseKey> mirror_pose_keys(const Anim3DClip& clip, const Rig3D& rig, float time,
                                             const std::string& from = "swap");
 
+// The whole clip mirrored left to right: every track, contact and event `bone` goes to the bone on the other side (when
+// the rig has both), rotations and translations are reflected, sync markers swap sides (footL <-> footR, and any pair of
+// names ending in L/R, Left/Right, _l/_r or _left/_right that the rig or the clip itself pairs) and the travel
+// direction turns the other way. `generated` is dropped. `notes` (may be null) says what was left as it is.
+Anim3DClip mirror_anim3d_clip(const Anim3DClip& clip, const Rig3D& rig, std::vector<std::string>* notes = nullptr);
+
 }  // namespace fa

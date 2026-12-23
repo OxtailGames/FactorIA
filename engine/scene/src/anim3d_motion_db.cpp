@@ -93,7 +93,7 @@ public:
              const std::array<int, kPoints>& nodes, float rate)
         : skeleton_(skeleton), clip_(clip), binding_(bind_anim3d(clip, skeleton)), rest_(rig.rest),
           frame_(rig.restFrame), pose_(rig.rest), rootNode_(rootNode), nodes_(nodes), rate_(rate),
-          duration_(clip.duration), loop_(clip.loop) {
+          duration_(clip.duration), loop_(clip.loop), travel_(anim3d_ground_direction(clip)) {
         grid_.resize(std::size_t(std::ceil(double(duration_) * double(rate_))) + 2);
         start_ = compute(0.0f);
         const Sample end = sample(duration_);
@@ -134,8 +134,9 @@ public:
             p = compose(acc, p);
         }
         if (synthetic()) {
-            p.x = 0.0f;
-            p.z = groundSpeed_ * (loop_ ? tau : r);
+            const float gone = groundSpeed_ * (loop_ ? tau : r);
+            p.x = travel_.x * gone;
+            p.z = travel_.z * gone;
         }
         out.path = p;
         return out;
@@ -191,6 +192,7 @@ private:
     float rate_;
     float duration_;
     bool loop_;
+    Vec3 travel_;  // the direction of the clip's groundSpeed
     std::vector<std::optional<Sample>> grid_;
     Sample start_;
     Path cycle_;

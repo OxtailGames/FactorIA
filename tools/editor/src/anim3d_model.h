@@ -186,6 +186,14 @@ public:
     // Any other command, with the clip's `path` (and the rig) put in; for the panel's one-off calls.
     Anim3DEdit run(const std::string& command, Json args);
 
+    // ---- sync markers: the named moments a synced blend lines the clips up by
+    // The markers the clip plays with: its own, else the ones its foot contacts stand for (markers_derived() then).
+    const std::vector<AnimMarker>& markers() const;
+    bool markers_derived() const;
+    // The clip's own markers become `list` (anim3d.sync_markers); [] removes them, and the contacts stand for them again.
+    Anim3DEdit set_markers(const std::vector<AnimMarker>& list);
+    Anim3DEdit detect_markers();  // finds the foot plants with the rig and writes them as markers
+
 private:
     std::string projectDir_;
     Anim3DCommandFn call_;
@@ -200,6 +208,10 @@ private:
     bool load_rig(const std::string& rigRel);
     void bind();
     void stat_file();
+    void refresh_markers() const;
+    mutable std::vector<AnimMarker> markers_;  // of the revision markersRevision_
+    mutable std::uint64_t markersRevision_ = ~0ULL;
+    mutable bool markersDerived_ = false;
     SpringBones spring_;  // the settings and the particles of the simulation
     std::vector<std::string> shapeNames_;
     std::string shapeNode_;                   // set_shape_node

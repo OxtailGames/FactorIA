@@ -49,6 +49,7 @@ struct Anim3DUi {
         shape;  // the picked morph target of the Shapes group ("" = none); picking a bone clears it and the other way round
     Key3DSet selection;
     int selectedEvent = -1;
+    int selectedMarker = -1;        // index in the model's markers()
     std::uint64_t selRevision = 0;  // the model revision the selection was last checked against
     bool onlyBone = false;          // the dopesheet lists only the picked bone's tracks
     Bone3DTool tool = Bone3DTool::Rotate;
@@ -100,9 +101,10 @@ struct Anim3DUi {
     double lookTime = -1;
 
     // ---- a drag in the dopesheet
-    enum class SheetDrag { None, Scrub, Keys, Event } sheetDrag = SheetDrag::None;
+    enum class SheetDrag { None, Scrub, Keys, Event, Marker } sheetDrag = SheetDrag::None;
     double sheetPressT = 0, sheetDt = 0;
     int sheetEvent = -1;
+    int sheetMarker = -1;
     bool sheetMoved = false;
     float timeX0 = 0, timeX1 = 0, rulerY = 0, rowsY0 = 0;  // layout of the last frame (the autotest clicks by these)
 
@@ -124,6 +126,9 @@ struct Anim3DUi {
         newEventError;  // the new-event row: feel actions as JSON text (optional when there is a name), and why Add refused
     std::string eventFeel, eventFeelError;  // its game feel actions as JSON text (an object or an array)
     float eventTime = 0;
+    std::string markerName = "footL";       // what a new sync marker is called
+    std::string markerText, markerTextKey;  // the picked marker's name as edited, and what it was read for
+    float markerTime = 0;
     std::array<float, 4> keyVals{};  // the picked key's value as edited
     Key3D keyShown;                  // the key keyVals was read from
     std::uint64_t keyShownRev = ~0ULL;

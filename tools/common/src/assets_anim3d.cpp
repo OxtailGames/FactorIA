@@ -19,6 +19,7 @@
 #include "fa/scene/anim3d_gen.h"
 #include "fa/scene/anim3d_motion_db.h"
 #include "fa/scene/anim3d_retarget.h"
+#include "fa/scene/anim_graph.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/feel.h"
 #include "fa/scene/gltf_mesh.h"
@@ -142,6 +143,8 @@ Json anim3d_info_command(const std::string& projectDir, const Json& a) {
     r["trackList"] = tracks;
     r["eventList"] = events;
     r["contactList"] = contact_list(*clip);
+    // The clip's own sync markers; without any, the graph uses the footL and footR the contacts stand for (anim.list).
+    r["markerList"] = marker_list(clip->markers);
     if (clip->generated.is_object()) r["generated"] = clip->generated;
     // What Animator.rootMotion would move the entity by: the root bone's translation from the start to the end of the clip.
     const Anim3DRootMotion rm = anim3d_root_motion(*clip);
@@ -421,17 +424,58 @@ std::pair<int, int> locate_key(const char* command, const Json& doc, const KeyRe
          "Its keys are at: " + times + ".");
 }
 
+// anim3d.restore of a *.animgraph.json: graph files have no record in assets.json.
+Json restore_graph(const std::string& projectDir, const Json& a) {
+    auto norm = fs::normalize_checked(a["path"].get<std::string>());
+    if (!norm.ok() || norm->empty())
+        fail("invalid_argument",
+             "anim3d.restore: `path` '" + a["path"].get<std::string>() + "' is not a path inside the project.",
+             "Graph files live in the project, e.g. \"anim/hero.animgraph.json\".");
+    const std::string rel = *norm;
+    const stdfs::path file = project_write_file(projectDir, rel);
+    const Json before = clip_before(projectDir, rel);
+    std::error_code ec;
+    const bool exists = stdfs::exists(file, ec);
+    if (exists && !before.is_object())
+        fail("invalid_document", "anim3d.restore: '" + rel + "' exists and is not a JSON object.",
+             "Fix or delete the file first.");
+    const Json& doc = a["clip"];
+    if (doc.is_null()) {
+        if (!exists)
+            fail("not_found", "anim3d.restore: '" + rel + "' does not exist, so there is nothing to delete.",
+                 "Nothing to undo here.");
+        stdfs::remove(file, ec);
+        if (ec)
+            fail("failed", "anim3d.restore: cannot delete '" + rel + "': " + ec.message(),
+                 "Check that the file is not open elsewhere.");
+        clear_anim_graph_cache();
+        return obj({{"path", rel}, {"deleted", true}, {"undo", undo_restore(rel, before, nullptr)}});
+    }
+    // Only that it is a graph: the document it goes back to may have had errors before the edit that is being undone.
+    if (!doc.is_object() || !doc.contains("format") || doc["format"] != kAnimGraphFormat)
+        fail("invalid_argument",
+             std::string("anim3d.restore: `clip` is not an animation graph (its `format` must be \"") +
+                 kAnimGraphFormat + "\").",
+             "Pass the whole `clip` the undo returned, or null to delete the file.");
+    write_graph_file(projectDir, rel, doc);
+    return obj({{"path", rel}, {"restored", true}, {"undo", undo_restore(rel, before, nullptr)}});
+}
+
 Json anim3d_restore_command(const std::string& projectDir, const Json& a) {
     check_arg_keys("anim3d.restore", a, "", {"path", "clip", "provenance"});
-    // A motion database (anim3d.motion_db's undo) is put back the same way as a clip.
+    // A motion database (anim3d.motion_db's undo) and an animation graph (anim3d.blend_space, anim3d.sync_markers) are
+    // put back the same way as a clip.
+    const bool isGraph = a.contains("path") && a["path"].is_string() &&
+                         ends_with(to_lower(a["path"].get<std::string>()), ".animgraph.json");
     const bool isDb = a.contains("path") && a["path"].is_string() &&
                       ends_with(to_lower(a["path"].get<std::string>()), kMotionDbSuffix);
-    const std::string rel =
-        isDb ? motion_db_path_arg("anim3d.restore", a, "path") : clip_path_arg("anim3d.restore", a, "path");
     if (!a.contains("clip"))
         fail("invalid_argument",
              "anim3d.restore: give `clip`, the whole document to write, or null to delete the file.",
-             "Every writing anim3d.* command returns the call that undoes it as `undo`.");
+             "Every writing anim3d.* command returns the call that undoes it as `undo` (anim3d.blend_space: `undos`).");
+    if (isGraph) return restore_graph(projectDir, a);
+    const std::string rel =
+        isDb ? motion_db_path_arg("anim3d.restore", a, "path") : clip_path_arg("anim3d.restore", a, "path");
     const bool hasProv = a.contains("provenance");
     if (hasProv && !a["provenance"].is_null()) {
         const Json& pv = a["provenance"];
@@ -621,17 +665,90 @@ Json anim3d_set_interp_command(const std::string& projectDir, const Json& a) {
     return commit_clip(projectDir, rel, before, doc, obj({{"changed", refs.size()}, {"interp", interp}}));
 }
 
+// Retimes a clip document from `from` to `to` seconds: every time scales with it, and the speeds (bezier tangents,
+// groundSpeed) the other way. What is not a number stays as it is, and the loader's check names it.
+void stretch_clip_json(Json& doc, double from, double to) {
+    const double k = to / from;
+    auto time = [&](Json& object, const char* key) {
+        const auto it = object.find(key);
+        if (it != object.end() && it->is_number()) *it = std::min(round_to(it->get<double>() * k, 6), to);
+    };
+    auto slope = [&](Json& value) {
+        if (value.is_number()) value = round_to(value.get<double>() / k, 6);
+    };
+    auto each = [](Json& object, const char* key, const auto& fn) {
+        const auto it = object.find(key);
+        if (it == object.end() || !it->is_array()) return;
+        for (Json& item : *it)
+            if (item.is_object()) fn(item);
+    };
+    each(doc, "tracks", [&](Json& track) {
+        each(track, "keys", [&](Json& key) {
+            time(key, "t");
+            for (const char* tangent : {"in", "out"}) {
+                const auto it = key.find(tangent);
+                if (it == key.end()) continue;
+                if (it->is_array())
+                    for (Json& v : *it) slope(v);
+                else
+                    slope(*it);
+            }
+        });
+    });
+    each(doc, "events", [&](Json& event) { time(event, "t"); });
+    each(doc, "markers", [&](Json& marker) { time(marker, "time"); });
+    each(doc, "contacts", [&](Json& contact) {
+        time(contact, "from");
+        time(contact, "to");
+    });
+    if (doc.contains("groundSpeed")) slope(doc["groundSpeed"]);
+}
+
+// Takes out the markers that lie past `duration`; returns how many.
+std::size_t drop_markers_past(Json& doc, double duration) {
+    const auto it = doc.find("markers");
+    if (it == doc.end() || !it->is_array()) return 0;
+    Json kept = Json::array();
+    for (const Json& m : *it) {
+        const bool past =
+            m.is_object() && m.contains("time") && m["time"].is_number() && m["time"].get<double>() > duration + 1e-6;
+        if (!past) kept.push_back(m);
+    }
+    const std::size_t dropped = it->size() - kept.size();
+    if (kept.empty())
+        doc.erase("markers");
+    else
+        *it = std::move(kept);
+    return dropped;
+}
+
 Json anim3d_set_clip_command(const std::string& projectDir, const Json& a) {
-    check_arg_keys("anim3d.set_clip", a, "", {"path", "duration", "loop", "groundSpeed", "doc"});
+    check_arg_keys("anim3d.set_clip", a, "", {"path", "duration", "loop", "groundSpeed", "doc", "stretch"});
     const std::string rel = clip_path_arg("anim3d.set_clip", a, "path");
     if (!a.contains("duration") && !a.contains("loop") && !a.contains("groundSpeed") && !a.contains("doc"))
         fail("invalid_argument", "anim3d.set_clip: nothing to change.",
              "Pass `duration`, `loop`, `groundSpeed` and/or `doc`.");
+    const bool stretch = tooling_detail::arg_bool(a, "stretch", false);
+    if (stretch && !a.contains("duration"))
+        fail("invalid_argument", "anim3d.set_clip: `stretch` retimes the clip to a new `duration`, and none is given.",
+             "Example: {\"path\":\"anim/hero_walk.anim.json\",\"duration\":1.2,\"stretch\":true}.");
     const Json before = read_clip_json(projectDir, rel);
     Json doc = before;
-    if (a.contains("duration"))
-        doc["duration"] = round_to(
+    Json extra = Json::object();
+    if (a.contains("duration")) {
+        const double duration = round_to(
             number_arg("anim3d.set_clip", a, "duration", 1.0, 0.0, 3600.0, "The length of the clip in seconds."), 4);
+        const double was = doc.contains("duration") && doc["duration"].is_number() ? doc["duration"].get<double>() : 0;
+        if (stretch) {
+            if (!(was > 0.0) || !(duration > 0.0))
+                fail("invalid_argument", "anim3d.set_clip: `stretch` needs a duration above 0, before and after.",
+                     "Pass a `duration` in seconds, e.g. 1.2.");
+            stretch_clip_json(doc, was, duration);
+        } else if (const std::size_t n = drop_markers_past(doc, duration); n > 0) {
+            extra["droppedMarkers"] = n;
+        }
+        doc["duration"] = duration;
+    }
     if (a.contains("loop")) {
         if (!a["loop"].is_boolean())
             fail("invalid_argument",
@@ -657,7 +774,7 @@ Json anim3d_set_clip_command(const std::string& projectDir, const Json& a) {
         else
             doc["doc"] = a["doc"];
     }
-    return commit_clip(projectDir, rel, before, doc);
+    return commit_clip(projectDir, rel, before, doc, std::move(extra));
 }
 
 // An event of `doc` by index or {t, name?}.
@@ -906,7 +1023,7 @@ Json ik3d_key_command(const std::string& projectDir, const Json& a) {
 // ---- anim3d.generate / retarget ---------------------------------------------------------------------------------------------------------
 
 Json anim3d_generate_command(const std::string& projectDir, const Json& a) {
-    check_arg_keys("anim3d.generate", a, "", {"rig", "kind", "params", "out", "overwrite"});
+    check_arg_keys("anim3d.generate", a, "", {"rig", "kind", "params", "out", "overwrite", "markers"});
     const RigHold rig = rig_from_args("anim3d.generate", projectDir, a);
     if (!a.contains("kind") || !a["kind"].is_string())
         fail("invalid_argument", "anim3d.generate: give `kind`, one of " + join(anim3d_generator_kinds(), ", ") + ".",
@@ -931,6 +1048,8 @@ Json anim3d_generate_command(const std::string& projectDir, const Json& a) {
     Anim3DClip clip = std::move(*made);
     clip.rig = rig.path;
     if (clip.templateName.empty()) clip.templateName = rig.rig.templateName;
+    const bool markers = tooling_detail::arg_bool(a, "markers", false);
+    if (markers) clip.markers = anim3d_contact_markers(clip, &*rig.rig.skeleton);
     const Json json = anim3d_to_json(clip);
     parse_clip_or_fail(json, out);  // what was made reads back
     const Json before = clip_before(projectDir, out);
@@ -946,6 +1065,7 @@ Json anim3d_generate_command(const std::string& projectDir, const Json& a) {
     r["rig"] = rig.path;
     r["generated"] = clip.generated;
     r["contactList"] = contact_list(clip);
+    if (markers) r["markerList"] = marker_list(clip.markers);
     Json steps = Json::array();
     steps.push_back(animator_snippet(kind, out, rig.path));
     steps.push_back("anim3d.preview {\"path\":\"" + out + "\",\"rig\":\"" + rig.path +
@@ -1463,7 +1583,9 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
             "`groundSpeed` is the speed to move the entity at so the planted feet do not slide. The clip "
             "records the kind and every parameter used in `generated`, so the same call writes the same "
             "bits. A rig that lacks what the kind needs (legs, spine, tail) is an error that says which "
-            "template has it. Refuses to replace a file unless `overwrite`." FA_COMMAND_DETAILS "Example: "
+            "template has it. Refuses to replace a file unless `overwrite`." FA_COMMAND_DETAILS
+            "A gait with a `direction` steps that way and records it as `groundHeading`. `markers` also writes the "
+            "footL and footR sync markers into the clip (anim3d.sync_markers). Example: "
             "{\"rig\":\"assets/models/"
             "hero.rig.glb\",\"kind\":\"walk\",\"params\":{\"strideLength\":1.2,\"cadence\":1.0},\"out\":\"anim/"
             "hero_walk.anim.json\"}";
@@ -1481,6 +1603,10 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
                     path_property(
                         "write",
                         "Where to write the clip (ending in .anim.json). Default anim/<rig name>_<kind>.anim.json.")},
+                   {"markers",
+                    bool_prop("Write the sync markers footL and footR where each foot lands (a gait), so they "
+                              "can be seen and edited. Default false: a clip without markers plays with "
+                              "those its contacts stand for anyway.")},
                    {"overwrite", bool_prop("Replace the file if it exists.")}})}});
         info.description += kUndoNote;
         registry.add(info, [projectDir](const Json& args) {
@@ -1641,21 +1767,25 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
             "Put a 3D clip file back to a whole document, or delete it: the undo and redo of the anim3d.* edits.";
         info.description =
             "Every writing anim3d.* command returns `undo` = {command: \"anim3d.restore\", args: {path, clip, "
-            "provenance}}; calling it writes `clip` (the whole previous document, checked with the loader's rules) or, "
+            "provenance}} (anim3d.blend_space returns `undos`, one per file); calling it writes `clip` (the whole "
+            "previous document, checked with the loader's rules) or, "
             "when `clip` is null, deletes the file and its record in assets.json (the undo of a "
             "command that created it). `provenance` is the record the clip had in assets.json (the recipe included): "
             "restoring writes it back exactly (it needs `origin` and `date`), null removes it; with `clip: null` it is "
             "ignored (the record is removed with the file); without it a restore keeps the record the usual way. The "
             "manifest is checked first. Its own result carries the `undo` that goes forward again (redo). Example: "
             "{\"path\":\"anim/hero_walk.anim.json\",\"clip\":null} A path ending in .motiondb.json puts back a "
-            "motion database (anim3d.motion_db's undo) the same way: `clip` is the whole database document.";
+            "motion database (anim3d.motion_db's undo) the same way: `clip` is the whole database document; one "
+            "ending in .animgraph.json puts back an animation graph (anim3d.blend_space, anim3d.sync_markers), which "
+            "has no record in assets.json and of which only `format` is checked.";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"additionalProperties", false},
              {"required", Json::array({"path", "clip"})},
              {"properties",
-              obj({{"path", path_property("write", "The 3D clip file (ending in .anim.json) or the motion database "
-                                                   "(ending in .motiondb.json), project-relative.")},
+              obj({{"path", path_property("write", "The 3D clip file (ending in .anim.json), the motion database "
+                                                   "(.motiondb.json) or the animation graph (.animgraph.json), "
+                                                   "project-relative.")},
                    {"clip",
                     Json::object(
                         {{"type", Json::array({"object", "null"})},
@@ -1749,10 +1879,13 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
         info.name = "anim3d.set_clip";
         info.category = "anim";
         info.readOnly = false;  // it writes the clip and its record in assets.json
-        info.summary = "Set the duration, loop, ground speed or description of a 3D clip.";
-        info.description = "Give any of `duration` (seconds; shorter than the last key or event is refused), `loop`, "
+        info.summary = "Set the duration (cut or retime), loop, ground speed or description of a 3D clip.";
+        info.description = "Give any of `duration` (seconds; shorter than the last key or event is refused, and sync "
+                           "markers past the new end are dropped: `droppedMarkers`), `loop`, "
                            "`groundSpeed` (model units per second the planted feet move back at; 0 = in place) and "
-                           "`doc`. Result: the clip summary plus {undo}. "
+                           "`doc`. With `stretch` true the new duration retimes the clip instead: keys, events, "
+                           "contacts and markers move in proportion and groundSpeed changes the other way. Result: "
+                           "the clip summary plus {undo}. "
                            "Example: {\"path\":\"anim/hero_walk.anim.json\",\"duration\":1.2,\"loop\":false}" +
                            kUndoNote;
         info.inputSchema = Json::object(
@@ -1762,6 +1895,8 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
              {"properties",
               obj({{"path", pathProp},
                    {"duration", num_prop("Length of the clip in seconds.", 0, 3600)},
+                   {"stretch", bool_prop("Retime the whole clip to `duration` (faster or slower) instead of cutting or "
+                                         "extending it.")},
                    {"loop", bool_prop("true repeats the clip, false stops on its last pose.")},
                    {"groundSpeed",
                     num_prop("Model units per second the ground moves under the planted feet; 0 = in place.", 0, 1000)},

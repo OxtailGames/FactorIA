@@ -6,6 +6,7 @@
 #include <map>
 #include <mutex>
 
+#include "fa/core/det_math.h"
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/scene/animation.h"
@@ -113,7 +114,7 @@ Result<std::shared_ptr<const Anim3DClip>> parse_anim3d(const Json& json, std::st
     }
     p.unknown_keys(json, "",
                    {"$schema", "format", "doc", "rig", "template", "duration", "loop", "rotation", "groundSpeed",
-                    "tracks", "events", "contacts", "markers", "generated"});
+                    "groundHeading", "tracks", "events", "contacts", "markers", "generated"});
     if (auto it = json.find("format"); it == json.end() || !it->is_string() || it->get<std::string>() != kAnim3DFormat)
         p.err("/format",
               it == json.end() ? "missing `format`"
@@ -162,6 +163,11 @@ Result<std::shared_ptr<const Anim3DClip>> parse_anim3d(const Json& json, std::st
         if (!read_number(*it, clip->groundSpeed) || clip->groundSpeed < 0)
             p.err("/groundSpeed", "groundSpeed must be a number, 0 or more, got " + describe_json_value(*it),
                   "Model units per second the ground moves under a planted foot.");
+    }
+    if (auto it = json.find("groundHeading"); it != json.end()) {
+        if (!read_number(*it, clip->groundHeading) || clip->groundHeading < -360 || clip->groundHeading > 360)
+            p.err("/groundHeading", "groundHeading must be a number from -360 to 360, got " + describe_json_value(*it),
+                  "Degrees: 0 the character travels forward, 90 to its left, 180 backward, -90 to its right.");
     }
     if (auto it = json.find("generated"); it != json.end()) {
         if (!it->is_object())
@@ -510,6 +516,7 @@ Json anim3d_to_json(const Anim3DClip& c) {
     j["loop"] = c.loop;
     if (c.quat) j["rotation"] = "quat";
     if (c.groundSpeed > 0) j["groundSpeed"] = num(c.groundSpeed);
+    if (c.groundHeading != 0) j["groundHeading"] = num(c.groundHeading);
     Json tracks = Json::array();
     for (const Anim3DTrack& t : c.tracks) {
         const int comps = t.channel == Anim3DChannel::Weights              ? 1
@@ -727,42 +734,194 @@ void sample_anim3d(const Anim3DClip& clip, const Anim3DBinding& binding, const S
     }
 }
 
-namespace {
+Vec3 anim3d_ground_direction(const Anim3DClip& clip) {
+    if (clip.groundHeading == 0.0f) return {0.0f, 0.0f, 1.0f};
+    const float a = radians(clip.groundHeading);
+    return {det::sin(a), 0.0f, det::cos(a)};
+}
 
-// The contacts of the two feet as the markers footL and footR: the moment each stance starts. A foot that rests through
-// the whole clip (standing) marks no step.
-std::vector<AnimMarker> contact_markers(const Anim3DClip& clip, const SkeletonAsset& sk) {
+namespace {
+// What the hips do between the two ends of a clip: where they stand over the ground at time 0, how far they go and how
+// much they turn about the up axis.
+struct Travel {
+    int hips = -1;
+    Vec3 start{0, 0, 0}, distance{0, 0, 0};  // x, z only
+    float turn = 0.0f;                       // degrees about +Y
+};
+
+Pose clip_pose(const Anim3DClip& clip, const Anim3DBinding& binding, const Rig3D& rig, float time) {
+    Pose pose = rig.rest;
+    sample_anim3d(clip, binding, *rig.skeleton, time, pose);
+    return pose;
+}
+
+Quat about_up(float deg) { return Quat::axis_angle_deg({0, 1, 0}, deg); }
+
+Travel hips_travel(const Rig3D& rig, const PoseFrame& first, const PoseFrame& last) {
+    Travel out;
+    // A rig with a bone of its own for the hips moves them ("Hips", "rig:Pelvis"); in a rig.bake skeleton the root is the
+    // hips. Only bones count: a mesh node may be called "pelvis" too.
+    for (const int n : rig.bones) {
+        const std::string name = to_lower(rig.node(n).name);
+        if (out.hips < 0 && (name.ends_with("hips") || name.ends_with("pelvis"))) out.hips = n;
+    }
+    if (out.hips < 0) out.hips = rig.find_role("root", 0, "");
+    if (out.hips < 0) out.hips = rig.find("root");
+    if (out.hips < 0) return out;
+    const std::size_t h = std::size_t(out.hips);
+    out.start = {first.pos[h].x, 0.0f, first.pos[h].z};
+    out.distance = Vec3{last.pos[h].x, 0.0f, last.pos[h].z} - out.start;
+    Quat d = last.rot[h] * first.rot[h].conjugate();
+    if (d.w < 0.0f) d = {-d.x, -d.y, -d.z, -d.w};
+    out.turn = degrees(2.0f * det::atan2(d.y, d.w));
+    return out;
+}
+}  // namespace
+
+bool anim3d_is_cycle(const Anim3DClip& clip, const SkeletonAsset* sk) {
+    if (clip.loop) return true;
+    if (!sk) return false;
+    const Rig3D rig = make_rig3d(*sk, 0);
+    const Anim3DBinding binding = bind_anim3d(clip, *sk);
+    const PoseFrame first = pose_frame(*sk, clip_pose(clip, binding, rig, 0.0f));
+    const PoseFrame last = pose_frame(*sk, clip_pose(clip, binding, rig, clip.duration));
+    const Travel travel = hips_travel(rig, first, last);
+    if (travel.hips < 0) return false;
+    // A turn on the spot ends in the pose it began with, but its feet do not repeat: they stay where the turn put them.
+    if (std::fabs(travel.turn) > 20.0f && length(travel.distance) < 0.05f) return false;
+    // The hips and everything they carry end as they began, seen from where the hips have got to.
+    const Quat back = about_up(-travel.turn);
+    for (int n = 0; n < rig.node_count(); ++n) {
+        int up = n;
+        for (int i = 0; up >= 0 && up != travel.hips && i < rig.node_count(); ++i) up = rig.node(up).parent;
+        if (up != travel.hips) continue;
+        const std::size_t k = std::size_t(n);
+        const Vec3 at = back.rotate(last.pos[k] - travel.start - travel.distance) + travel.start;
+        if (length(at - first.pos[k]) > 0.02f) return false;
+        if (rotation_angle_deg((back * last.rot[k]) * first.rot[k].conjugate()) > 3.0f) return false;
+    }
+    return true;
+}
+
+std::optional<Anim3DClip> anim3d_in_place(const Anim3DClip& clip, const SkeletonAsset& sk, float fps) {
+    if (!(clip.duration > 0.0f) || !(fps > 0.0f) || !anim3d_is_cycle(clip, &sk)) return std::nullopt;
+    const Rig3D rig = make_rig3d(sk, 0);
+    const Anim3DBinding binding = bind_anim3d(clip, sk);
+    const Travel travel = hips_travel(rig, pose_frame(sk, clip_pose(clip, binding, rig, 0.0f)),
+                                      pose_frame(sk, clip_pose(clip, binding, rig, clip.duration)));
+    const float distance = length(travel.distance);
+    if (travel.hips < 0 || (clip.loop && distance <= 1e-3f && std::fabs(travel.turn) <= 0.1f)) return std::nullopt;
+    const int frames = std::max(2, int(std::ceil(clip.duration * fps - 1e-4f)));
+    const float step = clip.duration / float(frames);
+    const std::size_t hips = std::size_t(travel.hips);
+    const SkelNode& node = sk.nodes[hips];
+
+    Anim3DClip out = clip;
+    out.quat = true;
+    out.loop = true;
+    out.tracks.clear();
+    // Every bone track, sampled at the frames (the last track of a bone and channel wins, as when the clip plays).
+    std::map<std::pair<std::string, int>, const Anim3DTrack*> wanted;
+    for (const Anim3DTrack& tr : clip.tracks)
+        if (tr.channel != Anim3DChannel::Weights) wanted[{tr.bone, int(tr.channel)}] = &tr;
+    wanted.try_emplace({node.name, int(Anim3DChannel::Rotation)}, nullptr);
+    wanted.try_emplace({node.name, int(Anim3DChannel::Translation)}, nullptr);
+    for (const auto& [key, tr] : wanted) {
+        Anim3DTrack dense;
+        dense.bone = key.first;
+        dense.channel = Anim3DChannel(key.second);
+        for (int i = 0; i <= frames; ++i) {
+            ClipKey k;
+            k.t = i == frames ? clip.duration : step * float(i);
+            k.interp = ClipInterp::Linear;
+            const bool turns = dense.channel == Anim3DChannel::Rotation;
+            if (tr) {
+                k.value = sample_anim3d_track(*tr, clip.quat, k.t);
+                if (turns && !clip.quat) {
+                    const Quat q = Quat::from_euler_deg({k.value[0], k.value[1], k.value[2]});
+                    k.value = {q.x, q.y, q.z, q.w};
+                }
+            } else if (turns) {
+                k.value = {0, 0, 0, 1};
+            }
+            if (dense.bone == node.name && dense.channel != Anim3DChannel::Scale) {
+                const PoseFrame frame = pose_frame(sk, clip_pose(clip, binding, rig, k.t));
+                const float f = float(i) / float(frames);
+                const Quat back = about_up(-travel.turn * f);
+                const Vec3 parentPos = node.parent >= 0 ? frame.pos[std::size_t(node.parent)] : Vec3{0, 0, 0};
+                const Quat parentRot = node.parent >= 0 ? frame.rot[std::size_t(node.parent)] : Quat{0, 0, 0, 1};
+                if (turns) {
+                    const Quat q =
+                        rig.rest.rotation[hips].conjugate() * (parentRot.conjugate() * (back * frame.rot[hips]));
+                    k.value = {q.x, q.y, q.z, q.w};
+                } else {
+                    const Vec3 at = back.rotate(frame.pos[hips] - travel.start - travel.distance * f) + travel.start;
+                    const Vec3 v = parentRot.conjugate().rotate(at - parentPos) - rig.rest.translation[hips];
+                    k.value = {v.x, v.y, v.z, 0};
+                }
+            }
+            if (turns && i > 0) {
+                const std::array<float, 4>& p = dense.keys.back().value;
+                if (p[0] * k.value[0] + p[1] * k.value[1] + p[2] * k.value[2] + p[3] * k.value[3] < 0.0f)
+                    for (float& v : k.value) v = -v;
+            }
+            dense.keys.push_back(k);
+        }
+        dense.keys.back().value = dense.keys.front().value;
+        out.tracks.push_back(std::move(dense));
+    }
+    if (distance > 0.05f) {
+        out.groundSpeed = distance / clip.duration;
+        out.groundHeading = degrees(det::atan2(travel.distance.x, travel.distance.z));
+        if (out.groundHeading < 0.0f) out.groundHeading += 360.0f;
+    }
+    return out;
+}
+
+std::vector<AnimMarker> anim3d_contact_markers(const Anim3DClip& clip, const SkeletonAsset* sk,
+                                               const std::vector<std::string>& limbs) {
     std::vector<AnimMarker> out;
     if (clip.contacts.empty()) return out;
-    const Rig3D rig = make_rig3d(sk, 0);
-    const int left = rig.find_role("foot", 0, "l"), right = rig.find_role("foot", 0, "r");
-    auto side_of = [&](const std::string& bone) -> const char* {
-        if (left >= 0 || right >= 0) {
-            const int node = rig.find(bone);
-            return node < 0 ? nullptr : node == left ? "footL" : node == right ? "footR" : nullptr;
+    const Rig3D rig = sk ? make_rig3d(*sk, 0) : Rig3D{};
+    // The marker a contact's bone gives: the limb's role and its side ("" when it is not one of `limbs`).
+    auto mark_of = [&](const std::string& bone) -> std::string {
+        for (const std::string& limb : limbs) {
+            const int left = sk ? rig.find_role(limb, 0, "l") : -1, right = sk ? rig.find_role(limb, 0, "r") : -1;
+            if (left >= 0 || right >= 0) {
+                const int node = rig.find(bone);
+                if (node >= 0 && node == left) return limb + "L";
+                if (node >= 0 && node == right) return limb + "R";
+                continue;
+            }
+            const std::string name = to_lower(bone);
+            if (name.find(limb) == std::string::npos) continue;
+            if (name.ends_with("_l") || name.ends_with(".l") || name.find("left") != std::string::npos)
+                return limb + "L";
+            if (name.ends_with("_r") || name.ends_with(".r") || name.find("right") != std::string::npos)
+                return limb + "R";
         }
-        const std::string name = to_lower(bone);
-        if (name.find("foot") == std::string::npos) return nullptr;
-        if (name.ends_with("_l") || name.ends_with(".l") || name.find("left") != std::string::npos) return "footL";
-        if (name.ends_with("_r") || name.ends_with(".r") || name.find("right") != std::string::npos) return "footR";
-        return nullptr;
+        return {};
     };
     const float eps = std::max(1.0e-3f, clip.duration * 1.0e-3f);
+    std::optional<bool> cycle;  // asked only when a plant begins at time 0
     for (const Anim3DContact& c : clip.contacts) {
-        const char* name = side_of(c.bone);
-        if (!name || (c.from <= eps && c.to >= clip.duration - eps)) continue;
-        // A stance written in two pieces across the loop starts where the later piece does.
-        const bool continues = clip.loop && c.from <= eps &&
-                               std::any_of(clip.contacts.begin(), clip.contacts.end(), [&](const Anim3DContact& o) {
-                                   return o.bone == c.bone && o.from > eps && o.to >= clip.duration - eps;
-                               });
-        if (!continues) out.push_back({c.from, name});
+        const std::string name = mark_of(c.bone);
+        if (name.empty() || (c.from <= eps && c.to >= clip.duration - eps)) continue;
+        if (c.from <= eps) {
+            // Planted at time 0: in a clip that is no cycle the foot did not land there.
+            if (!cycle) cycle = anim3d_is_cycle(clip, sk);
+            if (!*cycle) continue;
+            // A stance written in two pieces across the loop starts where the later piece does.
+            if (std::any_of(clip.contacts.begin(), clip.contacts.end(), [&](const Anim3DContact& o) {
+                    return o.bone == c.bone && o.from > eps && o.to >= clip.duration - eps;
+                }))
+                continue;
+        }
+        out.push_back({c.from, name});
     }
     std::stable_sort(out.begin(), out.end(), [](const AnimMarker& a, const AnimMarker& b) { return a.time < b.time; });
     return out;
 }
-
-}  // namespace
 
 AnimClip anim3d_to_anim_clip(const Anim3DClip& clip, const Anim3DBinding& binding, const SkeletonAsset& sk,
                              const std::string& name) {
@@ -771,7 +930,7 @@ AnimClip anim3d_to_anim_clip(const Anim3DClip& clip, const Anim3DBinding& bindin
     out.duration = clip.duration;
     out.loop = clip.loop ? 1 : 0;
     for (const ClipEvent& e : clip.events) out.events.push_back({e.t, e.name, e.data, e.feel, e.allBlend});
-    out.markers = clip.markers.empty() ? contact_markers(clip, sk) : clip.markers;
+    out.markers = clip.markers.empty() ? anim3d_contact_markers(clip, &sk) : clip.markers;
     for (std::size_t ti = 0; ti < clip.tracks.size() && ti < binding.node.size(); ++ti) {
         const int node = binding.node[ti];
         if (node < 0) continue;

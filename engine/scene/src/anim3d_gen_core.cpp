@@ -100,8 +100,15 @@ Result<Anim3DClip> make_gait(const Rig3D& rig, const std::string& kind, const Js
         d = {0.30f, 3.2f, 2.00f, 0.15f, 0.06f, 0.22f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 14.0f, 16.0f, 1.0f};
     }
     Params p(paramsIn);
-    const float stride = p.num("strideLength", d.stride * L, 0.05f * L, 10.0f * L);
-    const float cadence = p.num("cadence", d.cadence, 0.1f, 6.0f);
+    // Where the character travels. A strafe takes shorter, quicker steps by default, at the same speed.
+    float heading = p.num("direction", 0.0f, -360.0f, 360.0f);
+    if (heading > 180.0f) heading -= 360.0f;
+    if (heading <= -180.0f) heading += 360.0f;
+    if (heading == 0.0f) p.resolved.erase("direction");
+    const float dirX = det::sin(radians(heading)), dirZ = det::cos(radians(heading));
+    const float aside = std::fabs(dirX), shorten = 1.0f - 0.45f * aside;
+    const float stride = p.num("strideLength", d.stride * L * shorten, 0.05f * L, 10.0f * L);
+    const float cadence = p.num("cadence", d.cadence / shorten, 0.1f, 6.0f);
     const float duty = p.num("duty", d.duty, 0.15f, 0.9f);
     const float bounce = p.num("bounce", d.bounce * L, 0.0f, L);
     const float crouch = p.num("crouch", d.crouch * L, 0.0f, L);
@@ -121,7 +128,16 @@ Result<Anim3DClip> make_gait(const Rig3D& rig, const std::string& kind, const Js
     float Lmax = 1e9f;
     for (const Leg& l : legs) Lmax = std::min(Lmax, 0.985f * l.len);
     const float stanceLen = stride * duty;
-    if (stanceLen * 0.5f > 0.85f * Lmax)
+    // Moving sideways, each foot is set further out, so that the two never pass through each other.
+    const float widen = 0.45f * stanceLen * aside;
+    const float outX = widen + stanceLen * 0.5f * aside, outZ = stanceLen * 0.5f * std::fabs(dirZ);
+    if (heading != 0.0f && std::sqrt(outX * outX + outZ * outZ) > 0.85f * Lmax)
+        return make_error(
+            std::format("strideLength {:.3f} with duty {:.2f} at direction {:.0f} puts the foot {:.3f} from the hip, "
+                        "but the legs reach {:.3f}",
+                        stride, duty, heading, std::sqrt(outX * outX + outZ * outZ), Lmax),
+            "Use a smaller strideLength (with a higher cadence for the same speed) or a lower duty.");
+    if (heading == 0.0f && stanceLen * 0.5f > 0.85f * Lmax)
         return make_error(
             std::format(
                 "strideLength {:.3f} with duty {:.2f} puts the foot {:.3f} from the hip, but the legs reach {:.3f}",
@@ -157,28 +173,31 @@ Result<Anim3DClip> make_gait(const Rig3D& rig, const std::string& kind, const Js
         for (const Leg& l : legs) {
             const float lf = frac(phi - l.phase);
             Tgt t{l.restFoot, 0.0f};
+            float along = 0.0f;  // the foot's place along the direction of travel
             if (lf < duty) {
-                t.target.z += stanceLen * 0.5f - (lf / duty) * stanceLen;
+                along = stanceLen * 0.5f - (lf / duty) * stanceLen;
             } else {
                 const float s = (lf - duty) / (1.0f - duty);
-                t.target.z += -stanceLen * 0.5f + stanceLen * smoother(s);
+                along = -stanceLen * 0.5f + stanceLen * smoother(s);
                 t.target.y += footLift * sin_t(0.5f * s);
-                t.pitch = s < 0.5f ? toeDown * sin_t(s) : toeUp * sin_t(s);
+                t.pitch = (s < 0.5f ? toeDown * sin_t(s) : toeUp * sin_t(s)) * dirZ;
             }
+            t.target.x += along * dirX + (l.restFoot.x < 0.0f ? -widen : widen);
+            t.target.z += along * dirZ;
             tg.push_back(t);
         }
-        const float hipYaw = quad ? 0.0f : -twist * cos_t(phi);
+        const float hipYaw = quad ? 0.0f : -twist * cos_t(phi) * dirZ;
         const float swayX =
             sway *
             cos_t(phi - phiMid);  // one phase for bipeds and quadrupeds: the sway peaks at the middle of the stance
         pose.translation[std::size_t(root)] += Vec3{swayX, 0, 0};
         set_euler(pose, root, {0, hipYaw, 0});
         // Spine, neck, head and tail.
-        const float torsoYaw = quad ? twist * sin_t(phi) : 1.5f * twist * cos_t(phi);
+        const float torsoYaw = quad ? twist * sin_t(phi) : 1.5f * twist * cos_t(phi) * dirZ;
         const float flexNow = flex * cos_t(phi - phiMid);
         for (std::size_t i = 0; i < spine.size(); ++i) {
             const float n = float(spine.size());
-            set_euler(pose, spine[i], {lean / n + (quad ? flexNow / n : 0.0f), torsoYaw / n, 0.0f});
+            set_euler(pose, spine[i], {lean * dirZ / n + (quad ? flexNow / n : 0.0f), torsoYaw / n, 0.0f});
         }
         const std::size_t headCount = neck.size() + (head >= 0 ? 1 : 0);
         for (std::size_t i = 0; i <= neck.size() && headCount > 0; ++i) {
@@ -186,7 +205,7 @@ Result<Anim3DClip> make_gait(const Rig3D& rig, const std::string& kind, const Js
             if (node < 0) continue;
             const float n = float(headCount);
             const float counterYaw = quad ? -torsoYaw * 0.5f : -(hipYaw + torsoYaw);
-            set_euler(pose, node, {-lean / n - (quad ? flexNow * 0.5f / n : 0.0f), counterYaw / n, 0.0f});
+            set_euler(pose, node, {-lean * dirZ / n - (quad ? flexNow * 0.5f / n : 0.0f), counterYaw / n, 0.0f});
         }
         for (std::size_t i = 0; i < tail.size(); ++i)
             set_euler(pose, tail[i],
@@ -210,8 +229,8 @@ Result<Anim3DClip> make_gait(const Rig3D& rig, const std::string& kind, const Js
                           hand = first_of(rig, "hand", side);
                 if (up < 0 || low < 0) continue;
                 const float sgn = std::string(side) == "l" ? 1.0f : -1.0f;
-                const float A =
-                    -sgn * armSwing * cos_t(phi);  // forward is positive; the left arm is back when the left foot lands
+                // Forward is positive; the left arm is back when the left foot lands. No swing in a pure strafe.
+                const float A = -sgn * armSwing * cos_t(phi) * dirZ;
                 const float B = elbow + 0.5f * std::max(A, 0.0f);
                 const int parent = sk.nodes[std::size_t(up)].parent;
                 const Quat pr = parent >= 0 ? frame.rot[std::size_t(parent)] : Quat{};
@@ -235,6 +254,7 @@ Result<Anim3DClip> make_gait(const Rig3D& rig, const std::string& kind, const Js
     };
     Anim3DClip clip = build_clip(rig, T, fps, true, posing);
     clip.groundSpeed = stride * cadence;
+    clip.groundHeading = heading;
     for (const Leg& l : legs) {
         Anim3DContact c;
         c.bone = l.name;
@@ -450,6 +470,11 @@ void append_kinds_core(std::vector<GenKind>& out) {
         "duty",
         "Fraction of the cycle each foot is on the ground. Below 0.5 both feet leave the ground for a moment (a run).",
         "walk 0.6, run 0.35 (quadruped: 0.7, 0.5, 0.3)", 0.15, 0.9));
+    gait.push_back(param("direction",
+                         "Degrees the character travels, in the model's frame: 0 forward, 90 to its left, 180 "
+                         "backward, -90 to its right (a strafe: the body keeps facing forward, the steps are shorter "
+                         "and quicker by default). Kept in the clip as groundHeading.",
+                         0, -360, 360));
     gait.push_back(param("bounce", "How far the pelvis dips between steps, model units.",
                          "walk 0.04 x leg, run 0.08 x leg", 0, 100));
     gait.push_back(param("crouch", "How far the pelvis stays below the straight-leg height, model units.",

@@ -508,11 +508,13 @@ Result3D expose_3d(const Anim3DClip& clip, const Rig3D& rig, const std::vector<d
         sample_anim3d(clip, bind, sk, tc, pose);
         return pose_frame(sk, pose);
     };
-    // The ground moves under a character that walks in place at `groundSpeed` (backwards along +Z), so a planted foot stays put
-    // in the picture, which is how the clip's foot skate is measured too.
+    // The ground moves under a character that walks in place at `groundSpeed` (against its groundHeading), so a planted foot
+    // stays put in the picture, which is how the clip's foot skate is measured too.
+    const Vec3 travel = anim3d_ground_direction(clip);
+    const double vx = double(travel.x) * double(clip.groundSpeed), vz = double(travel.z) * double(clip.groundSpeed);
     auto project = [&](Vec3 p, double t) {
-        const double z = double(p.z) + double(clip.groundSpeed) * t;
-        return P{front ? double(p.x) : z, double(p.y)};
+        const double x = double(p.x) + vx * t, z = double(p.z) + vz * t;
+        return P{front ? x : z, double(p.y)};
     };
     Result3D out;
     std::vector<int> nodes = rig.bones, pointOfNode(std::size_t(rig.node_count()), -1);
@@ -553,7 +555,7 @@ Result3D expose_3d(const Anim3DClip& clip, const Rig3D& rig, const std::vector<d
             for (int k = 0; k <= steps; ++k) {
                 const double u = c.from + len * k / steps;
                 const Vec3 p = frame_at(u).pos[std::size_t(node)];
-                const P h{double(p.x), double(p.z) + double(clip.groundSpeed) * u};
+                const P h{double(p.x) + vx * u, double(p.z) + vz * u};
                 if (k == 0) first = h;
                 const double d = dist(h, first);
                 if (d > worst) {

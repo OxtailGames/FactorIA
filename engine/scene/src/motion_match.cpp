@@ -330,7 +330,8 @@ struct ClipInfo {
     bool loop = true;
     bool synthetic = false;  // the root's travel is the groundSpeed along the heading
     float groundSpeed = 0.0f;
-    ClipRoot root[2];  // as made, mirrored
+    Vec3 travel{0, 0, 1};  // the direction of groundSpeed (mirrored rows mirror it)
+    ClipRoot root[2];      // as made, mirrored
     // Where each foot rests on the ground (the clip's contacts): [mirrored][foot]. `known` is false when the clip lists no contact for
     // that foot's bone, and the foot is then never pinned (nothing says when it is planted).
     struct Stance {
@@ -483,6 +484,9 @@ Pose source_pose(const MotionMatcherCache& c, const MotionDbEntry& e, float time
 // visible pose keeps the root's heading at the clip's start (`start.yaw`) and the entity carries the clip's turn since, so a movement
 // seen in the clip's own axes is turned back by that turn: a clip that starts facing -Z and walks along -Z moves the entity along its
 // own -Z, the way the pose faces. Every branch follows this one rule.
+Vec3 synthetic_travel(const ClipInfo& ci, bool mirrored) {
+    return {mirrored ? -ci.travel.x : ci.travel.x, 0.0f, ci.travel.z};
+}
 struct RootStep {
     Vec3 d{0, 0, 0};
     float yaw = 0.0f;
@@ -499,7 +503,7 @@ RootStep root_step(const MotionMatcherCache& c, const MotionDbEntry& e, float t0
         // straight line along the chord, whatever the turn, and a clip that turns not at all moves the entity along the chord.
         const float frac = consumed / ci.duration;
         if (ci.synthetic)
-            out.d = rotate_yaw({0.0f, 0.0f, ci.groundSpeed * consumed}, root.start.yaw);
+            out.d = rotate_yaw(synthetic_travel(ci, e.mirrored) * (ci.groundSpeed * consumed), root.start.yaw);
         else
             out.d = rotate_yaw(root.disp * frac, 0.0f - root.cycleYaw * (t0 / ci.duration));
         out.yaw = root.cycleYaw * frac;
@@ -508,7 +512,7 @@ RootStep root_step(const MotionMatcherCache& c, const MotionDbEntry& e, float t0
         const RootFrame b = raw_root(c, ci, e.mirrored, std::min(t0 + consumed, ci.duration));
         out.yaw = wrap_pi(b.yaw - a.yaw);
         if (ci.synthetic)  // the root stays in place and its speed is the clip's: along the heading the pose faces
-            out.d = rotate_yaw({0.0f, 0.0f, ci.groundSpeed * consumed}, root.start.yaw);
+            out.d = rotate_yaw(synthetic_travel(ci, e.mirrored) * (ci.groundSpeed * consumed), root.start.yaw);
         else
             out.d = rotate_yaw(b.pos - a.pos, 0.0f - wrap_pi(a.yaw - root.start.yaw));
     }
@@ -648,6 +652,7 @@ std::shared_ptr<const MotionMatcherCache> make_cache(const std::string& path,
         ci.loop = ci.clip->loop;
         ci.groundSpeed =
             ci.clip->groundSpeed > 0.0f && std::isfinite(ci.clip->groundSpeed) ? ci.clip->groundSpeed : 0.0f;
+        ci.travel = anim3d_ground_direction(*ci.clip);
         if (!(ci.duration > 0.0f) || !std::isfinite(ci.duration))
             return failed_cache(path, sk,
                                 std::format("{} /clips/{}: the clip '{}' has no length", path, k, db.clips[k].path));
