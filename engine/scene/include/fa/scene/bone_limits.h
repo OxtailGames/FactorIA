@@ -33,11 +33,17 @@ struct BoneLimits {
     float twist = 15.0f;   // ball: half range of the turn about Y
     // Where the bone's far end goes when it flexes, in the character's axes (x = its left, y = up, z = forward).
     Vec3 flexTo{0, 0, 1};
+    // ball: where the far end points in the middle of its range, for a bone whose rest pose does not say (a person's arm
+    // is drawn out, down or in between): x = away from the middle of the body (the bone has a side), y = up the trunk,
+    // z = forward. Zero = the rest pose is the middle.
+    Vec3 neutral{};
     float massShare = 0.0f;  // of the whole body; for a chain (spine, neck, tail) the share of all its bones together
 };
 
 // The row of `role` ("root", "spine", "neck", "head", "clavicle", "arm_upper", "arm_lower", "hand", "thigh", "shin",
 // "foot", "toe", "tail", "chain") of a creature. An unknown role gets the fallback: a narrow ball joint, known = false.
+// A "chain" bone is the whole body of a Chain creature; on any other it is hair, a cape or a skirt: a small share of the
+// mass and body = false.
 BoneLimits bone_limits(Creature creature, std::string_view role);
 
 // The frame of a joint: an orthonormal basis in the space the directions are given in, and a hinge's range measured from
@@ -60,6 +66,9 @@ struct NamedBone {
     std::string role;
     std::string side;     // "", "l" or "r"
     bool helper = false;  // a finger, a twist, a face or an IK bone: it goes with its parent
+    // The word of a name the table knows ("shoulder", "hip"...): some mean another bone in another skeleton, which only
+    // the skeleton can tell ("shoulder" is a collar bone over an "arm", else the upper arm).
+    std::string word;
 };
 NamedBone bone_from_name(std::string_view name);
 

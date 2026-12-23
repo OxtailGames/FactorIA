@@ -56,15 +56,25 @@ BoneLimits bone_limits(Creature creature, std::string_view role) {
     if (role == "neck") return ball(35, 30, 35, 0.012f);
     if (role == "head") return ball(35, 30, 45, 0.069f);
     if (role == "clavicle") return merged(20, 0.02f);
-    if (role == "arm_upper") return ball(80, 80, 60, 0.028f);
+    // A person's shoulder and hip turn about a pose that is neither arm out nor arm down: the models are drawn either way.
+    auto from_neutral = [&](BoneLimits l, Vec3 neutral) {
+        if (creature == Creature::Humanoid || creature == Creature::Generic) l.neutral = neutral;
+        return l;
+    };
+    if (role == "arm_upper") return from_neutral(ball(80, 80, 60, 0.028f), {0.6f, -0.6f, 0.5f});  // down, out, ahead
     if (role == "arm_lower") return hinge(145, 0.016f, kFront);
     if (role == "hand") return animal ? hinge(90, 0.006f, kBack) : ball(60, 30, 20, 0.006f);
-    if (role == "thigh") return ball(70, 35, 30, 0.1f);
+    if (role == "thigh") return from_neutral(ball(70, 35, 30, 0.1f), {0.0f, -0.866f, 0.5f});  // 30 degrees ahead
     if (role == "shin") return hinge(140, 0.0465f, kBack);
     if (role == "foot") return animal ? hinge(100, 0.0145f, kFront) : ball(30, 15, 10, 0.0145f, kHigh);
     if (role == "toe") return merged(30, 0.002f, kHigh);
     if (role == "tail") return ball(30, 30, 10, 0.03f, kHigh);
-    if (role == "chain") return ball(30, 30, 15, 1.0f);
+    if (role == "chain") {
+        const bool whole = creature == Creature::Chain;
+        BoneLimits l = ball(30, 30, 15, whole ? 1.0f : 0.02f);
+        l.body = whole;
+        return l;
+    }
     BoneLimits l = ball(30, 30, 20, 0.02f);
     l.known = false;
     return l;
@@ -131,6 +141,9 @@ NamedBone bone_from_name(std::string_view name) {
     };
     static constexpr Word kWords[] = {{"hip", "root", false},
                                       {"pelvis", "root", false},
+                                      {"spinebase", "root", false},
+                                      {"spinemid", "spine", false},
+                                      {"spineshoulder", "spine", false},
                                       {"spine", "spine", false},
                                       {"chest", "spine", false},
                                       {"upperchest", "spine", false},
@@ -170,6 +183,8 @@ NamedBone bone_from_name(std::string_view name) {
         if (joined != w.text) continue;
         if (w.limb && !side) break;
         out.role = std::string(w.role);
+        out.word = joined;
+        if (joined == "hip" && side) out.role = "thigh";  // "L_Hip" is the joint the thigh turns at
         break;
     }
     return out;

@@ -20,6 +20,7 @@
 #include "fa/scene/bone_limits.h"
 #include "fa/scene/rig3d.h"
 #include "fa/scene/skeleton.h"
+#include "fa/scene/world.h"
 #include "ragdoll_fit.h"
 
 namespace fa {
@@ -55,7 +56,7 @@ enum class Override { None, Skip, Box, Capsule };
 // One joint of the model's skins.
 struct Bone {
     int node = -1;
-    std::string name, role, side;
+    std::string name, role, side, word;
     bool helper = false;
     Override forced = Override::None;
 };
@@ -69,6 +70,7 @@ struct Body {
     Vec3 head{}, tail{};
     float scale = 1.0f;  // world size of the bone in the model
     float share = 0.0f, mass = 0.0f;
+    Quat rest{}, neutral{};  // model space: the body in the rest pose, and in the middle of its joint's range
     std::vector<Vec3> points;  // body frame
     std::vector<std::string> merged;
     std::string name;  // of the entity
@@ -116,10 +118,33 @@ bool read_roles(const SkeletonAsset& sk, std::vector<Bone>& bones) {
         } else {
             b.role = named.role;
             b.side = named.side;
+            b.word = named.word;
             b.helper = named.role.empty();
         }
     }
     if (rigged) return true;
+    // "shoulder" is the collar bone only over an arm bone of its own; "hip" (a thigh) only when no thigh is under it.
+    auto other = [&](const Bone& b, const char* role) {
+        return [&bones, &b, role](const auto& also) {
+            return std::ranges::any_of(
+                bones, [&](const Bone& o) { return o.role == role && o.side == b.side && o.word != b.word && also(o); });
+        };
+    };
+    for (Bone& b : bones) {
+        if (b.word == "shoulder" && !b.side.empty()) {
+            const bool armed = other(b, "arm_upper")([&](const Bone& arm) {
+                return std::ranges::any_of(bones, [&](const Bone& o) {
+                    return o.role == "arm_lower" && o.side == b.side && below(sk, o.node, arm.node);
+                });
+            });
+            if (!armed) b.role = "arm_upper";
+        }
+        if (b.word == "hip" && b.role == "thigh" &&
+            other(b, "thigh")([&](const Bone& o) { return below(sk, o.node, b.node); })) {
+            b.role.clear();
+            b.helper = true;
+        }
+    }
     // A leg named thigh-less ("LeftLeg" then "LeftKnee"): the upper of two shins is the thigh.
     for (const char* side : {"l", "r"}) {
         if (std::ranges::any_of(bones, [&](const Bone& b) { return b.role == "thigh" && b.side == side; })) continue;
@@ -128,11 +153,16 @@ bool read_roles(const SkeletonAsset& sk, std::vector<Bone>& bones) {
             if (b.role == "shin" && b.side == side) shins.push_back(&b);
         if (shins.size() >= 2 && below(sk, shins[1]->node, shins[0]->node)) shins[0]->role = "thigh";
     }
-    // One bone per limb segment and one pelvis: a second one goes with the first.
-    std::set<std::string> taken;
+    // One bone per limb segment and one pelvis: a second one goes with the first. A "foot" under the foot (an "ankle"
+    // over a "foot") is the toe.
+    std::map<std::string, int> taken;
     for (Bone& b : bones) {
         if (b.role.empty() || in_chain(b.role)) continue;
-        if (!taken.insert(b.role + "_" + b.side).second) {
+        const auto [first, fresh] = taken.emplace(b.role + "_" + b.side, b.node);
+        if (fresh) continue;
+        if (b.role == "foot" && below(sk, b.node, first->second) && taken.emplace("toe_" + b.side, b.node).second) {
+            b.role = "toe";
+        } else {
             b.role.clear();
             b.helper = true;
         }
@@ -175,10 +205,24 @@ void read_overrides(const Json& args, std::vector<Bone>& bones) {
     for (auto [i, o] : byName) bones[i].forced = o;  // a bone's own name wins over its role
 }
 
-bool gets_body(const Bone& b) {
+bool gets_body(const Bone& b, Creature creature) {
     if (b.forced != Override::None) return b.forced != Override::Skip;
     if (b.helper || b.role.empty()) return false;
-    return bone_limits(Creature::Generic, b.role).body;  // an unknown role of a rig is a body
+    return bone_limits(creature, b.role).body;  // an unknown role of a rig is a body
+}
+
+// The plan of the rig's template; a skeleton without one is a person when it has arms and legs, and a chain when chain
+// bones are all it has.
+Creature creature_from(const SkeletonAsset& sk, const std::vector<Bone>& bones) {
+    const Creature named = creature_of(sk.skins.front().rigTemplate);
+    if (named != Creature::Generic) return named;
+    auto has = [&](const char* role) {
+        return std::ranges::any_of(bones, [&](const Bone& b) { return b.role == role; });
+    };
+    if (has("arm_upper") && has("thigh")) return Creature::Humanoid;
+    const bool chains = std::ranges::all_of(
+        bones, [](const Bone& b) { return b.role.empty() || b.role == "root" || b.role == "chain"; });
+    return chains && has("chain") ? Creature::Chain : Creature::Generic;
 }
 
 float scale_of(const Mat4& m) {
@@ -237,6 +281,7 @@ struct Plan {
     std::vector<Body> bodies;  // parents before children
     Creature creature = Creature::Generic;
     std::vector<std::string> warnings;
+    std::vector<std::string> skipped;  // chain bones (hair, cape, skirt) left without a body
 };
 
 // Which bones get a body and which body holds which.
@@ -248,10 +293,20 @@ void choose_bodies(const Model& m, const Json& args, Plan& plan) {
                "rig.create makes a skeleton and weights for a model without one.");
     const bool rigged = read_roles(sk, plan.bones);
     read_overrides(args, plan.bones);
+    plan.creature = creature_from(sk, plan.bones);
 
     std::vector<std::size_t> chosen;
-    for (std::size_t i = 0; i < plan.bones.size(); ++i)
-        if (gets_body(plan.bones[i])) chosen.push_back(i);
+    for (std::size_t i = 0; i < plan.bones.size(); ++i) {
+        const Bone& b = plan.bones[i];
+        if (gets_body(b, plan.creature))
+            chosen.push_back(i);
+        else if (b.role == "chain" && b.forced == Override::None)
+            plan.skipped.push_back(b.name);
+    }
+    if (!plan.skipped.empty())
+        plan.warnings.push_back(std::to_string(plan.skipped.size()) +
+                                " chain bones (hair, a cape, a skirt: see `skipped`) got no body and go with the bone "
+                                "they hang from; give them one with {\"bones\": {\"chain\": \"capsule\"}}");
     const bool forced = std::ranges::any_of(
         plan.bones, [](const Bone& b) { return b.forced == Override::Box || b.forced == Override::Capsule; });
     if (chosen.empty() || (!rigged && !forced && chosen.size() < 3)) {
@@ -279,12 +334,26 @@ void choose_bodies(const Model& m, const Json& args, Plan& plan) {
                    std::to_string(kMaxBodies) + " one character may have",
                "Leave the small bones out: {\"bones\": {\"<bone or role>\": \"skip\"}}.");
 
-    const std::string rigTemplate = sk.skins.front().rigTemplate;
-    plan.creature = creature_of(rigTemplate);
-    auto has = [&](const char* role) {
-        return std::ranges::any_of(plan.bones, [&](const Bone& b) { return b.role == role; });
-    };
-    if (plan.creature == Creature::Generic && has("arm_upper") && has("thigh")) plan.creature = Creature::Humanoid;
+    // A BoneAttachment finds its bone by name, where a socket or an earlier node of that name comes first.
+    const std::vector<ModelSocket> sockets = model_sockets(m.path);
+    for (std::size_t i : chosen) {
+        const Bone& b = plan.bones[i];
+        const std::string how = b.role.empty() ? b.name : b.role;
+        if (b.name.empty())
+            refuse("a bone of '" + m.path + "' (" + (b.role.empty() ? std::string("no role") : "role " + b.role) +
+                       ") has no name, so no BoneAttachment can follow it",
+                   "Name it in the model" +
+                       (b.role.empty() ? std::string(".") : ", or leave it out: {\"bones\": {\"" + how + "\": \"skip\"}}."));
+        const bool socket = std::ranges::any_of(sockets, [&](const ModelSocket& s) { return s.name == b.name; });
+        const auto found = find_attach_point(sk, sockets, b.name);
+        if (socket || !found || found->node != b.node)
+            refuse("the name '" + b.name + "' of a bone of '" + m.path + "' stands for " +
+                       (socket ? "a socket" : "another node of the model") +
+                       " first, so a BoneAttachment would not follow the bone",
+                   std::string(socket ? "Rename the socket (the asset's import settings, rig.add_socket)"
+                                      : "Give the two nodes different names in the model") +
+                       ", or leave the bone out: {\"bones\": {\"" + b.name + "\": \"skip\"}}.");
+    }
 
     std::map<int, std::size_t> chosenNode;
     for (std::size_t i : chosen) chosenNode[plan.bones[i].node] = i;
@@ -385,10 +454,19 @@ void fit_bodies(const Model& m, Plan& plan) {
         owner[std::size_t(plan.bones[plan.bodies[i].bone].node)] = int(i);
     std::vector<char> own(sk.nodes.size(), 0);
     for (const Body& b : plan.bodies) own[std::size_t(plan.bones[b.bone].node)] = 1;
+    // Hair, a cape or a skirt without bodies does not shape the body it hangs from.
+    std::vector<char> loose(sk.nodes.size(), 0);
+    if (plan.creature != Creature::Chain)
+        for (const Bone& b : plan.bones)
+            if (b.role == "chain") loose[std::size_t(b.node)] = 1;
     for (int n : sk.order) {
-        if (own[std::size_t(n)]) continue;
+        if (own[std::size_t(n)]) {
+            loose[std::size_t(n)] = 0;
+            continue;
+        }
         const int p = sk.nodes[std::size_t(n)].parent;
         owner[std::size_t(n)] = p >= 0 && owner[std::size_t(p)] >= 0 ? owner[std::size_t(p)] : 0;
+        if (p >= 0 && loose[std::size_t(p)]) loose[std::size_t(n)] = 1;
     }
 
     // The vertices of each body in the bind pose (model space): the body that moves most of each one.
@@ -414,6 +492,7 @@ void fit_bodies(const Model& m, Plan& plan) {
                 if (!(w > 0.0f) || j >= palette.size() || j >= joints.size() || joints[j] < 0) continue;
                 at = at + palette[j].transform_point(m.positions[part][v]) * w;
                 total += w;
+                if (loose[std::size_t(joints[j])]) continue;
                 const int body = owner[std::size_t(joints[j])];
                 int slot = 0;
                 while (slot < used && held[std::size_t(slot)].first != body) ++slot;
@@ -426,7 +505,7 @@ void fit_bodies(const Model& m, Plan& plan) {
             int best = 0;
             for (int i = 1; i < used; ++i)
                 if (held[std::size_t(i)].second > held[std::size_t(best)].second) best = i;
-            cloud[std::size_t(held[std::size_t(best)].first)].push_back(at);
+            if (used) cloud[std::size_t(held[std::size_t(best)].first)].push_back(at);
             low = any ? min(low, at) : at;
             high = any ? max(high, at) : at;
             any = true;
@@ -460,6 +539,21 @@ void fit_bodies(const Model& m, Plan& plan) {
     }
     const Vec3 forward = cross(left, up);
 
+    // The way up the trunk, from the pelvis to the neck or head: what the neutral poses of shoulders and hips stand on.
+    Vec3 trunkUp = up;
+    const Bone* pelvis = nullptr;
+    const Bone* top = nullptr;
+    for (const Bone& b : plan.bones) {
+        if (b.role == "root" && !pelvis) pelvis = &b;
+        if (b.role == "neck" || b.role == "head") top = top ? top : &b;
+    }
+    if (pelvis && top) {
+        Vec3 d = head_of(top->node) - head_of(pelvis->node);
+        d = d - left * dot(d, left);
+        if (length(d) > size * 0.01f && normalize(d).y > 0.5f) trunkUp = normalize(d);
+    }
+    const Vec3 ahead = cross(left, trunkUp);
+
     for (std::size_t i = 0; i < plan.bodies.size(); ++i) {
         Body& body = plan.bodies[i];
         const Bone& bone = plan.bones[body.bone];
@@ -476,8 +570,11 @@ void fit_bodies(const Model& m, Plan& plan) {
         Vec3 middle{};
         for (const Vec3& p : cloud[i]) middle = middle + p;
         if (!cloud[i].empty()) middle = middle * (1.0f / float(cloud[i].size()));
-        const int above = body.parent >= 0 ? plan.bones[plan.bodies[std::size_t(body.parent)].bone].node : node.parent;
-        const Vec3 along = above >= 0 ? body.head - head_of(above) : Vec3{};
+        // The segment before this one: from the nearest ancestor node that is not at the same place, whether it has a
+        // body or not.
+        Vec3 along{};
+        for (int p = node.parent; p >= 0 && length(along) < smallest; p = sk.nodes[std::size_t(p)].parent)
+            along = body.head - head_of(p);
 
         if (next >= 0)
             body.tail = head_of(next);
@@ -492,10 +589,17 @@ void fit_bodies(const Model& m, Plan& plan) {
         if (length(body.tail - body.head) < smallest) body.tail = body.head + up * (smallest * 2.0f);
 
         const Vec3 f = body.limits.flexTo;
-        body.frame = joint_frame(body.limits, body.tail - body.head,
-                                 body.parent >= 0 ? body.head - plan.bodies[std::size_t(body.parent)].head : Vec3{},
+        body.frame = joint_frame(body.limits, body.tail - body.head, body.parent >= 0 ? along : Vec3{},
                                  left * f.x + up * f.y + forward * f.z, up, left);
         body.place = {body.head, body.frame.x, body.frame.y, body.frame.z, {}};
+        body.rest = body.neutral = quat_of_basis(body.frame.x, body.frame.y, body.frame.z);
+        const Vec3 mid = body.limits.neutral;
+        if (length_sq(mid) > 0.0f && (bone.side == "l" || bone.side == "r")) {
+            const Vec3 out = bone.side == "l" ? left : left * -1.0f;
+            const JointFrame middleOfRange =
+                joint_frame(body.limits, out * mid.x + trunkUp * mid.y + ahead * mid.z, Vec3{}, ahead, trunkUp, left);
+            body.neutral = quat_of_basis(middleOfRange.x, middleOfRange.y, middleOfRange.z);
+        }
 
         body.points.reserve(cloud[i].size());
         for (const Vec3& p : cloud[i]) {
@@ -600,6 +704,98 @@ Json line(const char* command, Json args) { return Json::object({{"command", com
 
 Json numbers(Vec3 v) { return Json::array({tidy(v.x), tidy(v.y), tidy(v.z)}); }
 
+// What the user hung from a body the command made (a weapon, an effect).
+struct Hung {
+    std::string id, body, bone;
+    bool attached = false;  // by its own BoneAttachment, so its Transform is not what places it
+    Json transform;         // as it was, to put back exactly
+};
+
+// Destroys the old bodies and spawns the new ones, moving what hangs from them; all or nothing.
+void swap_bodies(Engine::Impl& I, Entity e, const std::vector<Entity>& old, const Plan& plan, std::vector<Json>& specs,
+                 Json& out) {
+    const std::string id = I.world.id_of(e);
+    std::vector<Hung> hung;
+    Json oldIds = Json::array();
+    for (Entity c : old) {
+        oldIds.push_back(I.world.id_of(c));
+        for (Entity k : I.world.children(c)) {
+            if (I.world.pending_destroy(k)) continue;
+            Hung h{I.world.id_of(k), I.world.id_of(c), I.world.get<BoneAttachment>(c)->bone};
+            const BoneAttachment* own = I.world.get<BoneAttachment>(k);
+            h.attached = own && own->enabled;
+            if (const Transform* t = I.world.get<Transform>(k))
+                h.transform = {{"position", {t->position.x, t->position.y, t->position.z}},
+                               {"rotation", {t->rotation.x, t->rotation.y, t->rotation.z}},
+                               {"scale", {t->scale.x, t->scale.y, t->scale.z}}};
+            hung.push_back(std::move(h));
+        }
+    }
+    auto move = [](const std::string& what, const std::string& to, bool keepWorld) {
+        return Json{{"id", what}, {"parent", to}, {"keepWorldTransform", keepWorld}};
+    };
+
+    Json saved;
+    std::vector<std::string> made;
+    // The calls that take back what was done so far.
+    auto take_back = [&] {
+        Json calls = Json::array();
+        for (const Hung& h : hung) calls.push_back(line("scene.set_parent", move(h.id, id, false)));
+        for (const std::string& m : made) calls.push_back(line("scene.destroy", {{"id", m}}));
+        if (saved.is_object())
+            calls.push_back(line("scene.paste_entities", {{"text", saved["text"]}, {"keepParents", true}}));
+        for (const Hung& h : hung) {
+            calls.push_back(line("scene.set_parent", move(h.id, h.body, false)));
+            if (h.transform.is_object())
+                calls.push_back(line("scene.set_component",
+                                     {{"id", h.id}, {"component", "Transform"}, {"fields", h.transform}}));
+        }
+        return calls;
+    };
+    auto call = [&](const Json& c) {
+        return run(I, c["command"].get_ref<const std::string&>().c_str(), c["args"]);
+    };
+
+    // What hangs from a body waits under the character, where it keeps its place in the world.
+    update_bone_attachments(I.world);
+    std::size_t lifted = 0;
+    try {
+        for (; lifted < hung.size(); ++lifted)
+            run(I, "scene.set_parent", move(hung[lifted].id, id, !hung[lifted].attached));
+        if (!old.empty()) {
+            saved = run(I, "scene.copy_entities", {{"ids", oldIds}});
+            for (const Json& oldId : oldIds) run(I, "scene.destroy", {{"id", oldId}});
+        }
+        std::map<std::string, std::string> byBone;
+        for (std::size_t i = 0; i < specs.size(); ++i) {
+            const int parent = plan.bodies[i].parent;
+            if (parent >= 0) {
+                Json& joint = specs[i]["components"]["Joint3D"];
+                joint["connected"] = joint["referenceBody"] = made[std::size_t(parent)];
+            }
+            made.push_back(run(I, "scene.spawn", specs[i])["id"].get<std::string>());
+            out["bodies"][i]["id"] = made.back();
+            byBone[plan.bones[plan.bodies[i].bone].name] = made.back();
+        }
+        if (!hung.empty()) {
+            update_bone_attachments(I.world);
+            Json kept = Json::array();
+            for (const Hung& h : hung) {
+                const auto to = byBone.find(h.bone);
+                if (to != byBone.end()) run(I, "scene.set_parent", move(h.id, to->second, !h.attached));
+                kept.push_back({{"id", h.id}, {"parent", to != byBone.end() ? to->second : id}});
+            }
+            out["kept"] = std::move(kept);
+        }
+    } catch (const CommandError&) {  // all or nothing: the scene goes back to what it held
+        hung.resize(std::min(hung.size(), lifted));
+        for (const Json& c : take_back()) call(c);
+        throw;
+    }
+    out["replaced"] = std::move(oldIds);
+    out["undo"] = take_back();
+}
+
 Json ragdoll_create(Engine::Impl& I, const Json& a) {
     const Entity e = need_entity(I.world, a, "entity");
     const std::string id = I.world.id_of(e);
@@ -617,6 +813,9 @@ Json ragdoll_create(Engine::Impl& I, const Json& a) {
                "Pass \"replace\": true to make it again: only the bodies this command made are swapped.");
 
     const Mat4 world = I.world.world_matrix(e);
+    if (dot(cross(world.transform_dir({1, 0, 0}), world.transform_dir({0, 1, 0})), world.transform_dir({0, 0, 1})) < 0.0f)
+        refuse("'" + id + "' is mirrored (a negative scale, its own or a parent's): physics bodies cannot be mirrored",
+               "Give it and its parents a positive Transform.scale; to mirror the character, mirror the model file.");
     const Vec3 size{length(world.transform_dir({1, 0, 0})), length(world.transform_dir({0, 1, 0})),
                     length(world.transform_dir({0, 0, 1}))};
     if (!(size.x > 1e-6f && size.y > 1e-6f && size.z > 1e-6f))
@@ -675,8 +874,11 @@ Json ragdoll_create(Engine::Impl& I, const Json& a) {
         const Vec3 bx = normalize(g.transform_dir({1, 0, 0})), by = normalize(g.transform_dir({0, 1, 0})),
                    bz = normalize(g.transform_dir({0, 0, 1}));
         auto in_bone = [&](Vec3 v) { return Vec3{dot(v, bx), dot(v, by), dot(v, bz)}; };
-        const Vec3 turn = quat_of_basis(in_bone(b.frame.x), in_bone(b.frame.y), in_bone(b.frame.z)).to_euler_deg();
-        const Vec3 pose = quat_of_basis(b.frame.x, b.frame.y, b.frame.z).to_euler_deg();
+        // Under a mirrored bone the turn is still a rotation, and the attachment mirrors the body back.
+        const bool mirrored = dot(cross(bx, by), bz) < 0.0f;
+        const Vec3 tx = in_bone(b.frame.x), ty = in_bone(b.frame.y);
+        const Vec3 turn = quat_of_basis(tx, ty, cross(tx, ty)).to_euler_deg();
+        const Vec3 pose = b.rest.to_euler_deg();
 
         Json collider = {
             {"shape", s.box ? "box" : "capsule"}, {"offset", numbers(s.center * unit)}, {"noCollideGroup", group}};
@@ -705,6 +907,7 @@ Json ragdoll_create(Engine::Impl& I, const Json& a) {
                            {"Collider3D", std::move(collider)},
                            {"BoneAttachment", {{"bone", bone.name}, {"rotation", numbers(turn)}}}};
         if (!I.world.get<Animator>(e)) components["BoneAttachment"]["target"] = id;
+        if (mirrored) components["BoneAttachment"]["scale"] = Json::array({1, 1, -1});
 
         if (b.parent >= 0) {
             const Body& p = plan.bodies[std::size_t(b.parent)];
@@ -734,6 +937,15 @@ Json ragdoll_create(Engine::Impl& I, const Json& a) {
             row.erase("anchor");
             row.erase("autoAnchor");
             joints.push_back(std::move(row));
+            // The pose angles and limits are measured from (the layout of Joint3D.reference), taken from the rest pose and
+            // not from whatever pose the character is first let go in.
+            const Quat q = normalize(p.rest.conjugate() * b.neutral);
+            auto fine = [](float v) { return std::round(double(v) * 1e6) / 1e6; };
+            const Json& a3 = joint["axis"];
+            const Json& c3 = joint["connectedAnchor"];
+            joint["reference"] = Json::array({1, int(b.limits.hinge ? JointType3D::Hinge : JointType3D::Ball), a3[0],
+                                              a3[1], a3[2], 0, 0, 0, c3[0], c3[1], c3[2], 0, fine(q.x), fine(q.y),
+                                              fine(q.z), fine(q.w), 0, 0});
             components["Joint3D"] = std::move(joint);
         }
         specs.push_back({{"name", b.name}, {"parent", id}, {"components", std::move(components)}});
@@ -748,36 +960,9 @@ Json ragdoll_create(Engine::Impl& I, const Json& a) {
                 {"totalMass", tidy(given)},
                 {"merged", std::move(merged)},
                 {"warnings", plan.warnings}};
+    if (!plan.skipped.empty()) out["skipped"] = plan.skipped;
     if (dryRun) return out;
-
-    Json undo = Json::array(), oldIds = Json::array();
-    Json saved;
-    if (!old.empty()) {
-        for (Entity c : old) oldIds.push_back(I.world.id_of(c));
-        saved = run(I, "scene.copy_entities", {{"ids", oldIds}});
-        for (const Json& oldId : oldIds) run(I, "scene.destroy", {{"id", oldId}});
-    }
-    std::vector<std::string> made;
-    auto paste_back = [&](Json& calls) {
-        if (saved.is_object())
-            calls.push_back(line("scene.paste_entities", {{"text", saved["text"]}, {"keepParents", true}}));
-    };
-    try {
-        for (std::size_t i = 0; i < specs.size(); ++i) {
-            const int parent = plan.bodies[i].parent;
-            if (parent >= 0) specs[i]["components"]["Joint3D"]["connected"] = made[std::size_t(parent)];
-            made.push_back(run(I, "scene.spawn", specs[i])["id"].get<std::string>());
-            out["bodies"][i]["id"] = made.back();
-            undo.push_back(line("scene.destroy", {{"id", made.back()}}));
-        }
-    } catch (const CommandError&) {  // all or nothing: the scene goes back to what it held
-        paste_back(undo);
-        for (const Json& call : undo) run(I, call["command"].get_ref<const std::string&>().c_str(), call["args"]);
-        throw;
-    }
-    paste_back(undo);
-    out["replaced"] = std::move(oldIds);
-    out["undo"] = std::move(undo);
+    swap_bodies(I, e, old, plan, specs, out);
     return out;
 }
 
@@ -791,16 +976,17 @@ void register_ragdoll_commands(Engine&, Engine::Impl& I) {
          "(knees and elbows are hinges that do not bend backwards) and a BoneAttachment, so the bodies follow the "
          "animation as kinematic hit boxes; disable a BoneAttachment and that body falls. They do not collide with "
          "each "
-         "other. A rig.create skeleton is read by its roles; other skeletons by their bone names. `bones` overrides by "
+         "other. A rig.create skeleton is read by its roles; other skeletons by their bone names. Chain bones (hair, a "
+         "cape, a skirt) get no body unless `bones` asks for one. `bones` overrides by "
          "role or bone name: \"skip\", \"box\" or \"capsule\". Without `mass` it comes from the size. A second run "
-         "needs `replace`. The result lists bodies, joints, masses, merged bones and warnings; `undo` holds the calls "
+         "needs `replace`, which keeps what you hung from the old bodies (`kept`). The result lists bodies, joints, masses, merged bones and warnings; `undo` holds the calls "
          "that take it back. Example: ragdoll.create {\"entity\": \"hero\", \"mass\": 75, \"bones\": {\"hand\": "
          "\"skip\"}}" FA_COMMAND_DETAILS "",
          parse_schema(R"({"type":"object","required":["entity"],"properties":{
                "entity":{"type":"string","description":"Entity (id or name) with a skinned glTF model: its Animator model or MeshRenderer mesh."},
                "mass":{"type":"number","description":"Mass of the whole body in kg. Default: the volume of the fitted shapes, in world size, as flesh (985 kg/m3)."},
                "bones":{"type":"object","description":"Per role (\"hand\", \"spine\") or bone name: \"skip\" (no body, it goes with its parent), \"box\" or \"capsule\". A bone name wins over its role."},
-               "replace":{"type":"boolean","description":"Swap the bodies an earlier ragdoll.create made; other children stay. Default false."},
+               "replace":{"type":"boolean","description":"Swap the bodies an earlier ragdoll.create made; other children stay, and what hangs from an old body moves to the new body of its bone (or to the entity) without moving in the world. Default false."},
                "dryRun":{"type":"boolean","description":"Only say what it would make."}}})"),
          false, "scene"},
         [&I](const Json& a) { return ragdoll_create(I, a); });
