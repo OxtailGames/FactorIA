@@ -206,6 +206,11 @@ first and are at rest (slow pelvis, no body faster than 0.5 m/s) are put to slee
 frozen, and neither the camera nor the clock takes part. Only limp ragdolls count: an animated character with
 `physicalFrom`, or one being hit or held, is never frozen and takes none of the budget.
 
+What to expect (Apple M5, Release, ragdolls of 18 bodies on a flat floor, time per physics step of the whole engine
+without graphics): 20 simulating ones cost 5 to 6 ms on one thread and 3 to 4 ms with the job threads (each ragdoll is
+solved apart from the others), 50 about 14 to 16 ms and 7 to 10 ms. Asleep, 20 cost about 0.5 ms, and 20 animated ones
+(bodies that only follow the animation) about 1.2 ms. `fa_bench --filter ragdoll` measures the simulating cases.
+
 The state, the velocities and the step a get-up is at are saved with the scene and hashed. `Ragdoll` belongs to the 3D
 physics feature: a player built without it says so when it loads one.
 
