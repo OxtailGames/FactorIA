@@ -1,6 +1,6 @@
 // Ground surfaces: what a wheel rolls on (asphalt, gravel, snow...). A surface has a grip, a rolling resistance, how loose
 // it is, the dust and the mark it leaves and the family of its tyre sound. `Collider3D.surface` and the `surface` key of a
-// Terrain layer name one; the project's "surfaces" section of project.json changes the built-ins and adds new ones; the
+// Terrain layer name one; the project's "surfaces" section of factoria.json changes the built-ins and adds new ones; the
 // Weather wets or covers them in snow. A surface is never derived from a collider's friction. docs/VEHICLES.md, "Surfaces".
 //
 // Data and pure functions only: nothing here touches a World.

@@ -1,0 +1,45 @@
+// factoria validate: vehicles against the rest of the scene and the project's ground surfaces.
+#include <doctest.h>
+
+#include <filesystem>
+#include <string>
+
+#include "fa/scene/serialize.h"
+#include "fa/tooling/scaffold.h"
+#include "fa/tooling/validate.h"
+#include "test_helpers.h"
+
+using namespace fa;
+namespace stdfs = std::filesystem;
+
+TEST_CASE("validate: a wheel without a vehicle is an error and a project surface is a known name") {
+    testing::TempDir tmp;
+    REQUIRE(create_project(tmp.sub("game"), "2d-empty").ok());
+    const stdfs::path dir = tmp.path / "game";
+    auto project = load_json_file((dir / "factoria.json").string());
+    REQUIRE(project.ok());
+    (*project)["surfaces"] = Json::parse(R"({"mud": {"base": "dirt"}})");
+    REQUIRE(save_scene_json_file((dir / "factoria.json").string(), *project).ok());
+
+    auto scene = load_json_file((dir / "scenes/main.scene.json").string());
+    REQUIRE(scene.ok());
+    auto add = [&](const char* id, const char* components) {
+        (*scene)["entities"].push_back(Json::object({{"id", id}, {"components", Json::parse(components)}}));
+    };
+    add("lonely", R"({"Transform": {}, "Wheel": {}})");
+    add("bog", R"({"Transform": {}, "Collider3D": {"surface": "mud"}, "RigidBody3D": {"type": "static"}})");
+    add("moon", R"({"Transform": {"position": [9, 0, 0]}, "Collider3D": {"surface": "regolith"},
+                    "RigidBody3D": {"type": "static"}})");
+    REQUIRE(save_scene_json_file((dir / "scenes/main.scene.json").string(), *scene).ok());
+
+    const ValidationReport r = validate_project(dir.string());
+    int lonely = 0, moon = 0;
+    for (const ValidationIssue& e : r.errors) {
+        CHECK(e.message.find("'bog'") == std::string::npos);
+        if (e.message.find("'lonely'") != std::string::npos) ++lonely;
+        if (e.message.find("regolith") != std::string::npos) ++moon;
+        if (e.message.find("'lonely'") != std::string::npos) CHECK(e.file == "scenes/main.scene.json");
+    }
+    CHECK(lonely == 1);
+    CHECK(moon == 1);
+}

@@ -214,7 +214,7 @@ std::vector<WorldProblem> vehicle_problems(const Vehicle& v) {
             problem(&out, true, at,
                     "Vehicle.inputActions." + it.key() + " must be the name of an input action, got " +
                         describe_json_value(it.value()),
-                    "Name an action of \"input.actions\" in project.json.");
+                    "Name an action of \"input.actions\" in factoria.json.");
         }
     }
     return out;
@@ -288,7 +288,7 @@ void check_surface_name(std::vector<VehicleSceneProblem>& out, const SurfaceTabl
     if (name.empty() || surfaces.find(name)) return;
     out.push_back({true, entity, where + " names the surface \"" + name + "\", which does not exist",
                    did_you_mean(name, surfaces.names()) +
-                       " Add it under \"surfaces\" in project.json or use one of the built-ins."});
+                       " Add it under \"surfaces\" in factoria.json or use one of the built-ins."});
 }
 
 void check_vehicle(std::vector<VehicleSceneProblem>& out, const World& world, Entity e, const Vehicle& vehicle,
@@ -344,7 +344,7 @@ void check_vehicle(std::vector<VehicleSceneProblem>& out, const World& world, En
                                " steps a second",
                            "Keep suspensionFrequency under " +
                                std::format("{:.1f}", suspension_max_frequency(fixedDt)) +
-                               " Hz or raise physics.fixedHz in project.json."});
+                               " Hz or raise physics.fixedHz in factoria.json."});
         if (wheel.visual == e || (wheel.visual != kNullEntity && wheel.visual == wheels[i]))
             out.push_back({true, wheelId,
                            std::string("Wheel.visual is ") + (wheel.visual == e ? "the vehicle" : "the wheel") +
