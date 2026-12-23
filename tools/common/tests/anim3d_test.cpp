@@ -77,9 +77,9 @@ TEST_CASE("anim3d.generators lists every kind with parameters, and the commands 
         CHECK_FALSE(g["doc"].get<std::string>().empty());
         CHECK(g["params"].size() >= 2);
     }
-    CHECK(kinds == std::set<std::string>{"walk", "run", "trot", "gallop", "idle", "swing", "hit", "jump", "attack",
-                                         "crouch", "death", "fall", "wave", "climb", "sit", "turn", "push",
-                                         "breathe", "flinch", "recoil", "lean"});
+    CHECK(kinds == std::set<std::string>{"walk", "run",    "trot",   "gallop",  "idle",   "swing",  "hit",
+                                         "jump", "attack", "crouch", "death",   "fall",   "wave",   "climb",
+                                         "sit",  "turn",   "push",   "breathe", "flinch", "recoil", "lean"});
     const CommandResult bad = p.call("anim3d.generators", {{"kind", "walk"}});
     REQUIRE_FALSE(bad.ok);
     for (const char* cmd :
@@ -1835,8 +1835,8 @@ TEST_CASE("anim3d.make_additive writes a clip of its own, over the reference ask
     const Json reference = {{"clip", "anim/idle.anim.json"}, {"time", 0}};
     const std::string before = read_all(p.file("anim/walk.anim.json"));
 
-    const Json dry = p.ok("anim3d.make_additive",
-                          {{"clip", "anim/walk.anim.json"}, {"reference", reference}, {"dryRun", true}});
+    const Json dry =
+        p.ok("anim3d.make_additive", {{"clip", "anim/walk.anim.json"}, {"reference", reference}, {"dryRun", true}});
     CHECK(dry["path"] == "anim/walk_additive.anim.json");
     CHECK(dry["report"]["bones"].get<int>() > 3);
     CHECK(dry["report"]["maxRotationError"].get<double>() < 0.3);  // the default tolerance is 0.25
@@ -1856,9 +1856,9 @@ TEST_CASE("anim3d.make_additive writes a clip of its own, over the reference ask
     // The tools that read poses refuse it or keep the mark.
     const std::string extra = "anim/walk_additive.anim.json";
     CHECK(contains(p.error_text("anim3d.make_additive", {{"clip", extra}}), "additive already"));
-    CHECK(contains(p.error_text("anim3d.make_additive",
-                                {{"clip", "anim/walk.anim.json"}, {"reference", {{"clip", extra}}}}),
-                   "/reference/clip"));
+    CHECK(contains(
+        p.error_text("anim3d.make_additive", {{"clip", "anim/walk.anim.json"}, {"reference", {{"clip", extra}}}}),
+        "/reference/clip"));
     CHECK(contains(p.error_text("anim3d.make_additive", {{"clip", "anim/walk.anim.json"}, {"reference", "frist"}}),
                    "first"));
     CHECK(contains(p.error_text("anim3d.make_additive",
@@ -1920,7 +1920,6 @@ TEST_CASE("anim3d.aim_offset writes the poses and their layer, into a graph that
     CHECK(contains(p.error_text("anim3d.aim_offset", {{"rig", kHero}, {"yaw", {90, -90}}}), "yaw"));
 }
 
-
 TEST_CASE("validate: an additive clip played as a pose is a warning, on an additive layer it is not") {
     RigProject p;
     write_all(
@@ -1943,6 +1942,7 @@ TEST_CASE("validate: an additive clip played as a pose is a warning, on an addit
     CHECK(warnings("{" + clips + R"(,"layers":[{"name":"a","mode":"additive","clip":"breathe"}]})").empty());
     // An ordinary clip on an additive layer is still noted, and the note names the command that makes the other kind.
     p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "idle"}, {"out", "anim/idle.anim.json"}});
-    CHECK(contains(warnings(R"({"clips":{"idle":"anim/idle.anim.json"},"layers":[{"name":"a","mode":"additive","clip":"idle"}]})"),
-                   "anim3d.make_additive"));
+    CHECK(contains(
+        warnings(R"({"clips":{"idle":"anim/idle.anim.json"},"layers":[{"name":"a","mode":"additive","clip":"idle"}]})"),
+        "anim3d.make_additive"));
 }

@@ -87,14 +87,15 @@ Json make_additive_command(const std::string& projectDir, const Json& a) {
     options.fps = float(number_arg(kMakeName, a, "fps", 60.0, 1.0, 240.0, "Frames per second of the work grid."));
     options.tolerance = float(number_arg(kMakeName, a, "tolerance", 0.25, 0.0, 45.0,
                                          "Degrees a rotation may be off after the keys are reduced."));
-    options.translationTolerance = float(number_arg(kMakeName, a, "translationTolerance", 0.001, 0.0, 10.0,
-                                                    "Model units a translation may be off."));
+    options.translationTolerance = float(
+        number_arg(kMakeName, a, "translationTolerance", 0.001, 0.0, 10.0, "Model units a translation may be off."));
     const std::string base = rel.substr(0, rel.size() - std::string_view(kClipSuffix).size());
-    const std::string out =
-        a.contains("out") && !a["out"].is_null() ? clip_path_arg(kMakeName, a, "out") : base + "_additive" + kClipSuffix;
+    const std::string out = a.contains("out") && !a["out"].is_null() ? clip_path_arg(kMakeName, a, "out")
+                                                                     : base + "_additive" + kClipSuffix;
     if (to_lower(out) == to_lower(rel) || (!ref.path.empty() && to_lower(out) == to_lower(ref.path)))
         fail("invalid_argument",
-             std::string(kMakeName) + ": `out` is '" + out + "', the clip it is made from: the original is never changed.",
+             std::string(kMakeName) + ": `out` is '" + out +
+                 "', the clip it is made from: the original is never changed.",
              "Give another `out`, or leave it out for " + base + "_additive" + kClipSuffix + ".");
     const bool dryRun = tooling_detail::arg_bool(a, "dryRun", false);
     check_can_write(kMakeName, projectDir, out, dryRun || tooling_detail::arg_bool(a, "overwrite", false));
@@ -111,7 +112,7 @@ Json make_additive_command(const std::string& projectDir, const Json& a) {
     result.additive = Json::object({{"reference", ref.form}, {"source", rel}});
     result.rig = rig.path;
     result.doc = std::format("{} as differences from {}", stem_of(rel),
-                             ref.clip                ? std::format("{} at {:g} s", stem_of(ref.path), ref.time)
+                             ref.clip             ? std::format("{} at {:g} s", stem_of(ref.path), ref.time)
                              : ref.form == "rest" ? std::string("the rest pose")
                                                   : std::string("its first frame"));
     const Json json = anim3d_to_json(result);
@@ -137,19 +138,19 @@ Json make_additive_command(const std::string& projectDir, const Json& a) {
     std::vector<std::string> inputs{rel, rig.path};
     if (!ref.path.empty() && ref.path != rel) inputs.push_back(ref.path);
     const Json before = clip_before(projectDir, out);
-    const Json recorded = made_clip_provenance(
-        projectDir, kMakeName,
-        recipe_args(a, {{"clip", rel}, {"reference", ref.form}, {"rig", rig.path}, {"out", out}}), inputs,
-        "Additive clip made from " + rel + ".");
+    const Json recorded =
+        made_clip_provenance(projectDir, kMakeName,
+                             recipe_args(a, {{"clip", rel}, {"reference", ref.form}, {"rig", rig.path}, {"out", out}}),
+                             inputs, "Additive clip made from " + rel + ".");
     const Json prevProv = write_clip_json(projectDir, out, json, recorded);
     r["undo"] = undo_restore(out, before, prevProv);
     const std::string name = stem_of(out);
-    r["nextSteps"] = Json::array(
-        {"Add \"" + name + "\": \"" + out +
-             "\" to Animator.clips and play it on a layer: {\"name\": \"extra\", \"mode\": \"additive\", "
-             "\"clip\": \"" +
-             name + "\"} in Animator.layers or the graph's `layers`.",
-         "anim3d.preview {\"path\": \"" + out + "\"} draws it over its reference."});
+    r["nextSteps"] =
+        Json::array({"Add \"" + name + "\": \"" + out +
+                         "\" to Animator.clips and play it on a layer: {\"name\": \"extra\", \"mode\": \"additive\", "
+                         "\"clip\": \"" +
+                         name + "\"} in Animator.layers or the graph's `layers`.",
+                     "anim3d.preview {\"path\": \"" + out + "\"} draws it over its reference."});
     return r;
 }
 
@@ -157,8 +158,7 @@ Json make_additive_command(const std::string& projectDir, const Json& a) {
 
 void range_arg(const Json& a, const char* key, float& lo, float& hi) {
     if (!a.contains(key) || a[key].is_null()) return;
-    const std::string hint =
-        std::format("Example: \"{}\": [-60, 60], or 60 for the same on both sides. Degrees.", key);
+    const std::string hint = std::format("Example: \"{}\": [-60, 60], or 60 for the same on both sides. Degrees.", key);
     const Json& v = a[key];
     auto number = [](const Json& j) { return float(std::clamp(j.get<double>(), -1000.0, 1000.0)); };
     if (v.is_number()) {
@@ -186,7 +186,8 @@ bool plain_name(const std::string& s) {
 Json aim_offset_command(const std::string& projectDir, const Json& a) {
     check_arg_keys(kAimName, a, "",
                    {"rig", "model", "yaw", "pitch", "bones", "poses", "out", "layer", "params", "dryRun", "overwrite"});
-    const bool hasRig = a.contains("rig") && !a["rig"].is_null(), hasModel = a.contains("model") && !a["model"].is_null();
+    const bool hasRig = a.contains("rig") && !a["rig"].is_null(),
+               hasModel = a.contains("model") && !a["model"].is_null();
     if (hasRig && hasModel)
         fail("invalid_argument", std::string(kAimName) + ": /model: give `rig` or `model`, not both.",
              "They name the same file: the baked .rig.glb (or the .rig.json that bakes it).");
@@ -271,21 +272,17 @@ Json aim_offset_command(const std::string& projectDir, const Json& a) {
         if (!graph["params"].contains(name))
             graph["params"][name] = 0;
         else if (!graph["params"][name].is_number())
-            fail("invalid_argument",
-                 std::string(kAimName) + ": " + graphRel + " /params/" + name + " is not a number.",
+            fail("invalid_argument", std::string(kAimName) + ": " + graphRel + " /params/" + name + " is not a number.",
                  "The aim offset reads it as degrees: pick other names with `params`.");
     }
     Json points = Json::array();
     for (const File& f : files)
-        points.push_back(Json::object({{"clip", f.name},
-                                       {"at", Json::array({round_to(double(f.yaw), 4), round_to(double(f.pitch), 4)})}}));
-    const Json blend = Json::object({{"type", "2d"},
-                                     {"space", "grid"},
-                                     {"x", yawParam},
-                                     {"y", pitchParam},
-                                     {"points", points}});
-    Json layer = Json::object(
-        {{"name", layerName}, {"mode", "additive"}, {"space", "model"}, {"blend", blend}, {"loop", true}});
+        points.push_back(Json::object(
+            {{"clip", f.name}, {"at", Json::array({round_to(double(f.yaw), 4), round_to(double(f.pitch), 4)})}}));
+    const Json blend =
+        Json::object({{"type", "2d"}, {"space", "grid"}, {"x", yawParam}, {"y", pitchParam}, {"points", points}});
+    Json layer =
+        Json::object({{"name", layerName}, {"mode", "additive"}, {"space", "model"}, {"blend", blend}, {"loop", true}});
     if (!graph.contains("layers") || !graph["layers"].is_array()) graph["layers"] = Json::array();
     bool placed = false;
     for (Json& l : graph["layers"]) {
@@ -295,7 +292,8 @@ Json aim_offset_command(const std::string& projectDir, const Json& a) {
         if (!same && !overwrite && !dryRun)
             fail("exists",
                  std::string(kAimName) + ": '" + graphRel + "' already has a layer '" + layerName + "' that differs.",
-                 "Pass overwrite: true to replace its poses (weight, mask and speed are kept), or name another `layer`.");
+                 "Pass overwrite: true to replace its poses (weight, mask and speed are kept), or name another "
+                 "`layer`.");
         // What the user set on the layer stays; what makes it an aim offset is replaced.
         for (const char* key : {"clip", "states", "transitions", "state"}) l.erase(key);
         for (const char* key : {"mode", "space", "blend"}) l[key] = layer[key];
@@ -343,8 +341,8 @@ Json aim_offset_command(const std::string& projectDir, const Json& a) {
     try {
         for (const File& f : files) {
             const Json before = clip_before(projectDir, f.path);
-            const Json recorded = made_clip_provenance(projectDir, kAimName, recipe, {rig.path},
-                                                       "Aim pose made from " + rig.path + ".");
+            const Json recorded =
+                made_clip_provenance(projectDir, kAimName, recipe, {rig.path}, "Aim pose made from " + rig.path + ".");
             done.push_back(obj({{"path", f.path}, {"before", before}}));
             const Json prevProv = write_clip_json(projectDir, f.path, f.json, recorded);
             done.back()["provenance"] = prevProv;
@@ -361,12 +359,13 @@ Json aim_offset_command(const std::string& projectDir, const Json& a) {
     }
     r["written"] = written;
     r["undos"] = undos;
-    r["nextSteps"] = Json::array(
-        {"Give the entity that shows " + rig.path + " the `animator` object as its Animator component (add its `clips` "
-         "and `graph` to the one it has).",
-         "From a script, self.entity.animator.aim(point, {yaw: [" + angle_text(options.yawMin) + ", " +
-             angle_text(options.yawMax) + "], pitch: [" + angle_text(options.pitchMin) + ", " +
-             angle_text(options.pitchMax) + "]}) turns it towards a point of the world."});
+    r["nextSteps"] =
+        Json::array({"Give the entity that shows " + rig.path +
+                         " the `animator` object as its Animator component (add its `clips` "
+                         "and `graph` to the one it has).",
+                     "From a script, self.entity.animator.aim(point, {yaw: [" + angle_text(options.yawMin) + ", " +
+                         angle_text(options.yawMax) + "], pitch: [" + angle_text(options.pitchMin) + ", " +
+                         angle_text(options.pitchMax) + "]}) turns it towards a point of the world."});
     return r;
 }
 
@@ -380,8 +379,9 @@ void register_anim3d_additive_commands(CommandRegistry& registry, const std::str
         info.name = kMakeName;
         info.category = "anim";
         info.readOnly = false;
-        info.summary = "Turn a 3D clip into an additive one (its differences from a reference pose) to layer over other "
-                       "clips; writes a new file.";
+        info.summary =
+            "Turn a 3D clip into an additive one (its differences from a reference pose) to layer over other "
+            "clips; writes a new file.";
         info.description =
             "Writes a new `factoria.anim3d/1` clip marked `additive` and leaves `clip` alone. `reference` is what the "
             "differences are taken from: \"first\" (default, the clip's first frame), \"rest\" (the bind pose) or "
@@ -400,14 +400,12 @@ void register_anim3d_additive_commands(CommandRegistry& registry, const std::str
              {"required", Json::array({"clip"})},
              {"properties",
               obj({{"clip", path_property("read", "The 3D clip to take the differences of (.anim.json).")},
-                   {"reference",
-                    Json::object({{"description", "\"first\" (default), \"rest\" or {clip, time}."}})},
+                   {"reference", Json::object({{"description", "\"first\" (default), \"rest\" or {clip, time}."}})},
                    {"out", path_property("write", "Where to write the additive clip (ending in .anim.json).")},
-                   {"rig", path_property("read", "The baked rig whose bones the clip drives (default: the clip's own).")},
-                   {"tolerance",
-                    num_prop("Degrees a rotation may be off after key reduction (default 0.25).", 0, 45)},
-                   {"translationTolerance",
-                    num_prop("Model units a translation may be off (default 0.001).", 0, 10)},
+                   {"rig",
+                    path_property("read", "The baked rig whose bones the clip drives (default: the clip's own).")},
+                   {"tolerance", num_prop("Degrees a rotation may be off after key reduction (default 0.25).", 0, 45)},
+                   {"translationTolerance", num_prop("Model units a translation may be off (default 0.001).", 0, 10)},
                    {"fps", num_prop("Frames per second of the work grid (default 60).", 1, 240)},
                    {"dryRun", bool_prop("Only report what would be written.")},
                    {"overwrite", bool_prop("Replace the file at `out` if it exists.")}})}});

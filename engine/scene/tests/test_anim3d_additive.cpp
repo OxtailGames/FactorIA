@@ -132,8 +132,8 @@ TEST_CASE("anim additive: an aim offset turns the head and the hands to the para
     }
     write("still.anim.json", R"({"format":"factoria.anim3d/1","duration":1,"loop":true,"tracks":[]})");
     clips["still"] = "still.anim.json";
-    const Json blend = Json::object(
-        {{"type", "2d"}, {"space", "grid"}, {"x", "aimYaw"}, {"y", "aimPitch"}, {"points", points}});
+    const Json blend =
+        Json::object({{"type", "2d"}, {"space", "grid"}, {"x", "aimYaw"}, {"y", "aimPitch"}, {"points", points}});
     const Json layer =
         Json::object({{"name", "aim"}, {"mode", "additive"}, {"space", "model"}, {"blend", blend}, {"loop", true}});
     write("aim.animgraph.json", Json::object({{"format", kAnimGraphFormat},
@@ -195,10 +195,10 @@ TEST_CASE("anim additive: the mark is read, written back and refused when it say
         REQUIRE(again.ok());
         CHECK((*again)->additive == (*clip)->additive);
     }
-    for (const char* bad : {"true", "{}", R"({"reference":"frist"})", R"({"reference":3})",
-                            R"({"reference":{"time":1}})", R"({"reference":{"clip":""}})",
-                            R"({"reference":{"clip":"a","time":-1}})", R"({"reference":"rest","sources":"a"})",
-                            R"({"reference":"rest","source":""})"}) {
+    for (const char* bad :
+         {"true", "{}", R"({"reference":"frist"})", R"({"reference":3})", R"({"reference":{"time":1}})",
+          R"({"reference":{"clip":""}})", R"({"reference":{"clip":"a","time":-1}})",
+          R"({"reference":"rest","sources":"a"})", R"({"reference":"rest","source":""})"}) {
         CAPTURE(bad);
         CHECK_FALSE(parse_anim3d(J((std::string(base) + bad + "}").c_str()), "t").ok());
     }

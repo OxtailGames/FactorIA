@@ -323,7 +323,7 @@ TEST_CASE("entity.animator.aim: the two parameters of an aim offset from a world
     CHECK(num(h, "hero.animator.get('aimPitch')") == doctest::Approx(0.0).epsilon(0.001));
     CHECK(num(h, "at(0, y + 5, 5).pitch") == doctest::Approx(45.0).epsilon(0.001));
     CHECK(num(h, "at(-5, y, 0).yaw") == doctest::Approx(-90.0).epsilon(0.001));
-    CHECK(num(h, "at(0, y + 50, 1).pitch") == 60.0);                        // the default limit
+    CHECK(num(h, "at(0, y + 50, 1).pitch") == 60.0);  // the default limit
     CHECK(num(h, "at(5, y, 5, { yaw: [-10, 20] }).yaw") == 20.0);
     // Right behind, it stays on the side it is turned to instead of swinging across.
     CHECK(num(h, "at(-0.01, y, -5).yaw") == 90.0);

@@ -985,8 +985,9 @@ Json ik3d_key_command(const std::string& projectDir, const Json& a) {
     const double time = time_arg("ik3d.key", a, *clip);
     if (clip->is_additive() && clip->additive.value("reference", Json()) != "rest")
         fail("invalid_argument",
-             "ik3d.key: '" + rel + "' is additive over another pose than the rest one, so IK would be solved on its "
-             "differences alone, not on the pose it shows.",
+             "ik3d.key: '" + rel +
+                 "' is additive over another pose than the rest one, so IK would be solved on its "
+                 "differences alone, not on the pose it shows.",
              "Edit the clip it was made from (`additive.source`) and run anim3d.make_additive again, or key it with "
              "anim3d.set_keys.");
     const std::string interp = interp_arg("ik3d.key", a, "interp", false);

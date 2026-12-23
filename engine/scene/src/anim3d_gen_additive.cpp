@@ -72,9 +72,9 @@ Result<Anim3DClip> make_breathe(const Rig3D& rig, const Json& paramsIn) {
             if (const int clavicle = first_of(rig, "clavicle", side); clavicle >= 0)
                 set_euler(pose, clavicle, {0.0f, 0.0f, (side[0] == 'l' ? 1.0f : -1.0f) * shoulders * in});
     };
-    return finish_additive(build_clip(rig, duration, fps, true, posing), "breathe", p, doc,
-                           std::format("breathing to layer: {} breath{} in {:.1f} s", nb, nb == 1 ? "" : "s",
-                                       duration));
+    return finish_additive(
+        build_clip(rig, duration, fps, true, posing), "breathe", p, doc,
+        std::format("breathing to layer: {} breath{} in {:.1f} s", nb, nb == 1 ? "" : "s", duration));
 }
 
 Result<Anim3DClip> make_flinch(const Rig3D& rig, const Json& paramsIn) {
@@ -135,15 +135,18 @@ Result<Anim3DClip> make_recoil(const Rig3D& rig, const Json& paramsIn) {
     };
     return finish_additive(build_clip(rig, duration, fps, false, posing), "recoil", p, doc,
                            std::format("recoil to layer: {} arm{}, {:.0f} degrees",
-                                       side == "both" ? "both" : side == "l" ? "left" : "right",
+                                       side == "both" ? "both"
+                                       : side == "l"  ? "left"
+                                                      : "right",
                                        side == "both" ? "s" : "", strength),
                            event);
 }
 
 Result<Anim3DClip> make_lean(const Rig3D& rig, const Json& paramsIn) {
     const Torso torso = torso_of(rig);
-    if (torso.spine.empty()) return make_error("lean bends the spine, and the rig has none",
-                                               "Use the humanoid, quadruped or bird template.");
+    if (torso.spine.empty())
+        return make_error("lean bends the spine, and the rig has none",
+                          "Use the humanoid, quadruped or bird template.");
     Params p(paramsIn);
     const float angle = p.num("angle", 15.0f, 0.0f, 60.0f);
     const float direction = p.num("direction", 90.0f, -180.0f, 180.0f);
@@ -185,9 +188,9 @@ void append_kinds_additive(std::vector<GenKind>& out) {
                      param("amount", "Degrees the chest opens.", 3, 0, 30),
                      param("shoulders", "Degrees the shoulders rise.", 1.5, 0, 20)}),
         make_breathe);
-    add("flinch", "Additive: a quick start away from a side, without moving the feet or the root (hit is the full body).",
-        Json::array({param("duration", "Seconds.", 0.35, 0.1, 3),
-                     param("strength", "Degrees of the torso.", 12, 0, 60),
+    add("flinch",
+        "Additive: a quick start away from a side, without moving the feet or the root (hit is the full body).",
+        Json::array({param("duration", "Seconds.", 0.35, 0.1, 3), param("strength", "Degrees of the torso.", 12, 0, 60),
                      param("fromAngle", "Where it comes from: 0 the front, 90 the character's left.", 0, -180, 180),
                      param("attack", "Fraction of the clip up to the peak.", 0.25, 0.05, 0.8), event}),
         make_flinch);

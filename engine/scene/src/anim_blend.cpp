@@ -84,7 +84,7 @@ struct GridSpan {
     }
 };
 
-GridSpan grid_span(const AnimBlendDef& def, float AnimBlendPoint::*axis, float v) {
+GridSpan grid_span(const AnimBlendDef& def, float AnimBlendPoint::* axis, float v) {
     float first = def.points[0].*axis, last = first;
     for (const AnimBlendPoint& p : def.points) {
         first = std::min(first, p.*axis);

@@ -464,15 +464,16 @@ void warn_additive_as_pose(const std::set<std::string>& played, const std::set<s
         if (additive.count(clip))
             report.warnings.push_back(
                 {file, pointer,
-                 who + ": '" + clip + "' is an additive clip, played as a pose: it shows only its differences, over "
-                       "the rest pose.",
+                 who + ": '" + clip +
+                     "' is an additive clip, played as a pose: it shows only its differences, over "
+                     "the rest pose.",
                  "Play it on a layer with \"mode\": \"additive\" (Animator.layers or the graph's `layers`)."});
 }
 
 // The layers of a glTF Animator, inline and of its graph file (docs/animation/ANIMATION_3D_LAYERS.md).
 void check_layers_3d(const std::string& file, const Animator& an, const AnimGraphAsset* graph, const SkeletonAsset& rig,
-                     const std::vector<std::string>& clips, const std::set<std::string>& additive, const Json& params, const std::string& base,
-                     const std::string& who, ValidationReport& report) {
+                     const std::vector<std::string>& clips, const std::set<std::string>& additive, const Json& params,
+                     const std::string& base, const std::string& who, ValidationReport& report) {
     static const Json none;
     const Json& masks = graph ? graph->masks : none;
     std::vector<AnimLayerDef> fileDefs, ownDefs, defs;
@@ -641,7 +642,8 @@ void check_animator_graphs(const std::string& file, const World& world, const Js
                 if (!params.contains(it.key())) params[it.key()] = it.value();
         if (rig) {
             if (an->graph.empty() || hasGraph)
-                check_layers_3d(file, *an, hasGraph ? &graph : nullptr, *rig, names, additive, params, base, who, report);
+                check_layers_3d(file, *an, hasGraph ? &graph : nullptr, *rig, names, additive, params, base, who,
+                                report);
             continue;
         }
         for (std::size_t i = 0; i < an->layers.size(); ++i) {

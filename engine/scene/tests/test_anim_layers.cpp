@@ -655,9 +655,9 @@ TEST_CASE("anim additive: a made clip over its reference gives the original on e
     const Entity original = add_skewed(world, "original", "{" + clips + R"(,"clip":"source"})");
     const Entity layered = add_skewed(
         world, "layered", "{" + clips + R"(,"clip":"stance","layers":[{"name":"x","clip":"over","mode":"additive"}]})");
-    const Entity onRest = add_skewed(
-        world, "onRest",
-        "{" + clips + R"(,"clip":"nothing","layers":[{"name":"x","clip":"overRest","mode":"additive"}]})");
+    const Entity onRest =
+        add_skewed(world, "onRest",
+                   "{" + clips + R"(,"clip":"nothing","layers":[{"name":"x","clip":"overRest","mode":"additive"}]})");
     // A marked clip played by itself is applied over the rest pose.
     const Entity alone = add_skewed(world, "alone", "{" + clips + R"(,"clip":"overRest"})");
     auto step = [&](float dt) {

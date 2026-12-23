@@ -27,7 +27,7 @@ void add_pose_difference(const Pose& rest, const Pose& sampled, Pose& pose);
 Pose pose_difference(const Pose& rest, const Pose& reference, const Pose& shown);
 
 struct AdditiveOptions {
-    float fps = 60.0f;       // frames per second of the work grid; also the finest key spacing of the result
+    float fps = 60.0f;        // frames per second of the work grid; also the finest key spacing of the result
     float tolerance = 0.25f;  // degrees a rotation may differ from the frames after key reduction (0 = every frame)
     float translationTolerance = 0.001f;  // model units, the same for translations and scales
 };
@@ -60,7 +60,7 @@ struct AimPose {
 };
 
 struct AimOffsetResult {
-    std::vector<AimPose> poses;  // by row (pitch ascending), then column (yaw ascending)
+    std::vector<AimPose> poses;                         // by row (pitch ascending), then column (yaw ascending)
     std::vector<std::pair<std::string, float>> shares;  // each bone and the part of the angle it turns
     std::vector<std::string> notes;
 };

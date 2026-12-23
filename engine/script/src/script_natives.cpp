@@ -1793,7 +1793,8 @@ std::string read_aim(const Json& point, const Json& options, Vec3& to, AnimAim& 
         if (!number(*it, aim.speed) || aim.speed < 0.0f)
             return "speed must be degrees per second, 0 or more (0: at once), got " + describe_json_value(*it);
     if (const auto it = options.find("params"); it != options.end()) {
-        if (!it->is_array() || it->size() != 2 || !(*it)[0].is_string() || !(*it)[1].is_string() || (*it)[0] == (*it)[1])
+        if (!it->is_array() || it->size() != 2 || !(*it)[0].is_string() || !(*it)[1].is_string() ||
+            (*it)[0] == (*it)[1])
             return "params must be two different parameter names, [yaw, pitch], got " + describe_json_value(*it);
         aim.yawParam = (*it)[0].get<std::string>();
         aim.pitchParam = (*it)[1].get<std::string>();
@@ -1845,8 +1846,9 @@ NATIVE(animCall) {
     } else if (m == "aim") {
         Vec3 point;
         AnimAim aim;
-        const std::string bad = read_aim(argc > 2 ? I->to_json(argv[2]) : Json(),
-                                         argc > 3 && !JS_IsUndefined(argv[3]) ? I->to_json(argv[3]) : Json(), point, aim);
+        const std::string bad =
+            read_aim(argc > 2 ? I->to_json(argv[2]) : Json(),
+                     argc > 3 && !JS_IsUndefined(argv[3]) ? I->to_json(argv[3]) : Json(), point, aim);
         if (!bad.empty()) return throw_err(ctx, "animator.aim: " + bad);
         const auto to = animator_aim(W, e, point, aim, static_cast<float>(I->host->fixed_dt()));
         if (!to) return throw_err(ctx, to.error().to_string());

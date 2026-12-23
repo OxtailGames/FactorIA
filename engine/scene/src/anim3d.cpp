@@ -107,7 +107,8 @@ void parse_additive(Parser& p, const Json& j, Json& out) {
         const std::string v = it->get<std::string>();
         if (v != "first" && v != "rest") {
             const std::string meant = did_you_mean(v, std::vector<std::string>{"first", "rest"});
-            p.err("/additive/reference", "reference is " + describe_json_value(*it) + ", not \"first\", \"rest\" or {clip, time}",
+            p.err("/additive/reference",
+                  "reference is " + describe_json_value(*it) + ", not \"first\", \"rest\" or {clip, time}",
                   meant.empty() ? example : meant);
             return;
         }
@@ -122,7 +123,8 @@ void parse_additive(Parser& p, const Json& j, Json& out) {
         }
         float time = 0.0f;
         if (const auto t = it->find("time"); t != it->end() && (!read_number(*t, time) || time < 0.0f)) {
-            p.err("/additive/reference/time", "time must be a number of seconds, 0 or more, got " + describe_json_value(*t),
+            p.err("/additive/reference/time",
+                  "time must be a number of seconds, 0 or more, got " + describe_json_value(*t),
                   "The second of `clip` the pose is taken at.");
             return;
         }

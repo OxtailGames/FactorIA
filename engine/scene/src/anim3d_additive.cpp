@@ -53,9 +53,9 @@ void aim_angles(Vec3 d, float& yaw, float& pitch) {
 
 namespace {
 
-constexpr double kMaxAdditiveFrames = 9000.0;          // what the key reduction takes (anim3d_clean.cpp)
+constexpr double kMaxAdditiveFrames = 9000.0;        // what the key reduction takes (anim3d_clean.cpp)
 constexpr double kMaxAdditiveSamples = 1'500'000.0;  // bones x frames held at once
-constexpr float kMinScale = 1e-4f;                     // a rest scale under this cannot carry a difference
+constexpr float kMinScale = 1e-4f;                   // a rest scale under this cannot carry a difference
 
 // The Euler triple of `q` closest to `prev`, so linear keys take the short way (also near a pitch of 90 degrees, where
 // (x, y, z) and (180 - x, y + 180, z + 180) are the same rotation).
@@ -182,7 +182,8 @@ Result<AdditiveResult> make_additive_anim3d(const Anim3DClip& clip, const Rig3D&
             std::find(morphs.begin(), morphs.end(), std::pair{t.bone, t.target}) == morphs.end())
             morphs.emplace_back(t.bone, t.target);
     for (const auto& [name, value] : reference.weights)
-        if (value != 0.0f && std::none_of(morphs.begin(), morphs.end(), [&](const auto& m) { return m.second == name; }))
+        if (value != 0.0f &&
+            std::none_of(morphs.begin(), morphs.end(), [&](const auto& m) { return m.second == name; }))
             res.notes.push_back(std::format(
                 "the reference holds the morph weight '{}' and the clip does not animate it: it is left out", name));
     std::vector<std::vector<ClipKey>> morphKeys(morphs.size());
@@ -249,9 +250,8 @@ Result<AdditiveResult> make_additive_anim3d(const Anim3DClip& clip, const Rig3D&
             }
             dense.tracks.push_back(std::move(t));
         }
-        for (const auto& [wanted, channel, values] :
-             {std::tuple{moves, Anim3DChannel::Translation, &b.translation},
-              std::tuple{grows, Anim3DChannel::Scale, &b.scale}}) {
+        for (const auto& [wanted, channel, values] : {std::tuple{moves, Anim3DChannel::Translation, &b.translation},
+                                                      std::tuple{grows, Anim3DChannel::Scale, &b.scale}}) {
             if (!wanted) continue;
             Anim3DTrack t = track(channel);
             for (std::size_t i = 0; i < values->size(); ++i) {
@@ -293,8 +293,7 @@ Result<AdditiveResult> make_additive_anim3d(const Anim3DClip& clip, const Rig3D&
     for (const Anim3DTrack& t : clip.tracks)
         for (const ClipKey& k : t.keys) times.push_back(k.t);
     const int fine = std::min(n * 4, int(kMaxAdditiveFrames));
-    for (int i = 0; i <= fine; ++i)
-        times.push_back(fine > 0 ? clip.duration * float(i) / float(fine) : 0.0f);
+    for (int i = 0; i <= fine; ++i) times.push_back(fine > 0 ? clip.duration * float(i) / float(fine) : 0.0f);
     std::sort(times.begin(), times.end());
     times.erase(std::unique(times.begin(), times.end()), times.end());
     const double checks = double(times.size()) * double(rig.bones.size());
@@ -321,13 +320,11 @@ Result<AdditiveResult> make_additive_anim3d(const Anim3DClip& clip, const Rig3D&
         for (const auto& [node, target] : morphs) {
             const float* got = result.find_weight(target);
             const float* want = source.find_weight(target);
-            res.maxWeightError =
-                std::max(res.maxWeightError, std::fabs((got ? *got : 0.0f) - (want ? *want : 0.0f)));
+            res.maxWeightError = std::max(res.maxWeightError, std::fabs((got ? *got : 0.0f) - (want ? *want : 0.0f)));
         }
     }
     const bool stepped = std::any_of(clip.tracks.begin(), clip.tracks.end(), [](const Anim3DTrack& t) {
-        return std::any_of(t.keys.begin(), t.keys.end(),
-                           [](const ClipKey& k) { return k.interp == ClipInterp::Step; });
+        return std::any_of(t.keys.begin(), t.keys.end(), [](const ClipKey& k) { return k.interp == ClipInterp::Step; });
     });
     if (stepped) res.notes.push_back("the clip has step keys: a step is taken over one frame of the grid (`fps`)");
     return res;
@@ -342,20 +339,20 @@ Result<AimOffsetResult> make_aim_offset(const Rig3D& rig, const AimOffsetOptions
                hi >= 0.0f;
     };
     if (!range(options.yawMin, options.yawMax, 150.0f))
-        return make_error(std::format("yaw [{}, {}] is not a range around 0 inside -150 to 150", options.yawMin,
-                                      options.yawMax),
-                          "[-90, 90] covers the front half; turn the whole character for more.");
+        return make_error(
+            std::format("yaw [{}, {}] is not a range around 0 inside -150 to 150", options.yawMin, options.yawMax),
+            "[-90, 90] covers the front half; turn the whole character for more.");
     if (!range(options.pitchMin, options.pitchMax, 89.0f))
-        return make_error(std::format("pitch [{}, {}] is not a range around 0 inside -89 to 89", options.pitchMin,
-                                      options.pitchMax),
-                          "[-60, 60] suits most characters.");
+        return make_error(
+            std::format("pitch [{}, {}] is not a range around 0 inside -89 to 89", options.pitchMin, options.pitchMax),
+            "[-60, 60] suits most characters.");
     if (options.columns < 2 || options.columns > 9 || options.rows < 2 || options.rows > 9)
         return make_error(std::format("{} x {} poses: each side takes 2 to 9", options.columns, options.rows),
                           "5 x 3 is the usual grid.");
     if (std::size_t(options.columns) * std::size_t(options.rows) > kMaxBlendPoints)
-        return make_error(std::format("{} x {} poses: a blend takes {} at most", options.columns, options.rows,
-                                      kMaxBlendPoints),
-                          "5 x 3 is the usual grid.");
+        return make_error(
+            std::format("{} x {} poses: a blend takes {} at most", options.columns, options.rows, kMaxBlendPoints),
+            "5 x 3 is the usual grid.");
     if ((options.yawMax - options.yawMin) / float(options.columns - 1) < 1.0f ||
         (options.pitchMax - options.pitchMin) / float(options.rows - 1) < 1.0f)
         return make_error("the poses would be less than a degree apart", "Widen the range or ask for fewer poses.");
@@ -418,8 +415,8 @@ Result<AimOffsetResult> make_aim_offset(const Rig3D& rig, const AimOffsetOptions
             const float yaw =
                 options.yawMin + (options.yawMax - options.yawMin) * float(column) / float(options.columns - 1);
             // Pitch about the character's right axis first, then yaw about up: what aim_angles reads back.
-            const Quat turn = normalize(Quat::axis_angle_deg(Vec3{0, 1, 0}, yaw) *
-                                        Quat::axis_angle_deg(Vec3{1, 0, 0}, -pitch));
+            const Quat turn =
+                normalize(Quat::axis_angle_deg(Vec3{0, 1, 0}, yaw) * Quat::axis_angle_deg(Vec3{1, 0, 0}, -pitch));
             AimPose made;
             made.yaw = yaw;
             made.pitch = pitch;

@@ -114,7 +114,7 @@ public:
     const std::string& projectDir() const { return projectDir_; }
 
     // ---- the pose -------------------------------------------------------------------------------------------------
-    Pose pose_at(double t) const;           // the clip sampled at t (the rig's rest pose when there is no rig)
+    Pose pose_at(double t) const;  // the clip sampled at t (the rig's rest pose when there is no rig)
     // An additive clip is shown over its reference: what that is ("" for an ordinary clip), and the pose its keys hold
     // for a `shown` one (the pose itself for an ordinary clip).
     const std::string& shown_over() const { return over_; }
