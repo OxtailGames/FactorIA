@@ -1929,6 +1929,25 @@ struct AnimGraphRuntime {
     bool reloaded = false, stateGone = false, stateChanged = false;
 };
 
+struct AnimLayers;  // the layers of a 3D Animator (src/anim_layers_runtime.h)
+
+// Owner of the AnimLayers of an Animator: null without layers, and a copy of the Animator copies it.
+class AnimLayersBox {
+public:
+    AnimLayersBox();
+    ~AnimLayersBox();
+    AnimLayersBox(const AnimLayersBox& other);
+    AnimLayersBox& operator=(const AnimLayersBox& other);
+    AnimLayersBox(AnimLayersBox&&) noexcept;
+    AnimLayersBox& operator=(AnimLayersBox&&) noexcept;
+    AnimLayers* get() const { return p_.get(); }
+    AnimLayers& ensure();  // creates it on first use
+    void reset();
+
+private:
+    std::unique_ptr<AnimLayers> p_;
+};
+
 // What the animation system (animation.h) keeps per Animator at run time. Never serialized; copying an Animator copies it.
 struct AnimatorRuntime {
     std::shared_ptr<const SkeletonAsset> skeleton;
@@ -1956,7 +1975,7 @@ struct AnimatorRuntime {
     ClipRuntimeBox clip;  // *.anim.json clips: bindings, driven fields, layers (empty while the Animator plays a glTF)
     // 3D clip files (anim3d.h): the `clips` of an Animator that plays a glTF model, converted to the model's bones. Their indices
     // follow the model's own animations (clip index >= skeleton->clips.size() is extraClips[index - size]).
-    std::vector<AnimClip> extraClips;
+    std::shared_ptr<const std::vector<AnimClip>> extraClips;  // null: none; the layers share it
     Json extraClipsFrom;  // the `clips` value extraClips was built from (a change rebuilds them)
     bool extraClipsBuilt = false;
     std::vector<std::string>
@@ -1998,6 +2017,13 @@ struct AnimatorRuntime {
     std::uint8_t rateEvery = 1;
     std::uint8_t rateSkipped = 0;  // steps since the pose was last built
     bool palettePending = false;   // a step wanted a new pose and skipped it: the next allowed step builds it
+    // ---- Layers (`layers` of a glTF Animator). A layer plays on a runtime of its own, inside `layers` of the Animator's:
+    // there `layer` is its name ("" for the Animator itself), `speedScale` its `speed` and `syncPhase` (>= 0) the point of
+    // the cycle it is told to be at (`sync`).
+    AnimLayersBox layers;
+    std::string layer;
+    float speedScale = 1.0f;
+    float syncPhase = -1.0f;
 };
 
 // Skeletal animation of a skinned glTF model, played by the animation system every fixed step (headless runs too).
@@ -2006,8 +2032,9 @@ struct Animator {
     std::string clip;   // clip playing now (glTF animation name, or a key of `clips`); "" = bind pose
     Json clips =
         Json::object();  // keyframed 2D clips: {"walk": "anim/hero_walk.anim.json"}; used when there is no glTF `model`
-    Json layers = Json::
-        array();  // 2D clips: [{"name": "arms", "clip": "shoot", "weight": 1, "mode": "override", "mask": ["body/arm_l"]}]
+    // 2D clips and glTF models: [{"name": "arms", "clip": "shoot", "weight": 1, "mode": "override", "mask": ...}]; a
+    // mask lists part paths in 2D and bones in 3D
+    Json layers = Json::array();
     float speed = 1.0f;  // playback speed multiplier (1 = authored speed, 0 = frozen)
     bool loop = true;
     bool playing = true;

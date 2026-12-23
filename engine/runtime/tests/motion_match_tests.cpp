@@ -1094,3 +1094,53 @@ TEST_CASE("motion matcher: load_motion_db does not read again, on every check, a
     CHECK(now.checks - start.checks == 4);
     CHECK(now.reads - start.reads == 1);
 }
+
+TEST_CASE("motion matcher: an Animator layer goes over the matched pose and leaves the rest of it alone") {
+    if (!player_features().has(Feature::Mesh3D)) return;
+    std::size_t arm = person()->sk->nodes.size();
+    for (std::size_t i = 0; i < person()->sk->nodes.size(); ++i)
+        if (person()->sk->nodes[i].role == "upperArm" && person()->sk->nodes[i].side == "l") arm = i;
+    REQUIRE(arm < person()->sk->nodes.size());
+    const std::string hold = R"({"format":"factoria.anim3d/1","duration":1,"loop":true,"tracks":[{"bone":")" +
+                             person()->sk->nodes[arm].name +
+                             R"(","channel":"rotation","keys":[{"t":0,"value":[0,0,70]}]}]})";
+    auto play = [&](bool layered) {
+        std::string text = scene();
+        if (layered) {
+            const std::string at = R"("rootMotion":"planar")";
+            text.replace(text.find(at), at.size(),
+                         at + R"(,"clips":{"hold":"assets/hold.anim.json"},"layers":[{"name":"arm","clip":"hold",)" +
+                             R"("mask":{"bones":["role:upperArm.L"],"children":false}}])");
+        }
+        Project p(text);
+        REQUIRE(fs::write_text((p.dir / "assets/hold.anim.json").generic_string(), hold).ok());
+        Engine e;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+        const Entity h = e.world().find("hero");
+        for (int i = 0; i < 90; ++i) {
+            e.world().get<MotionMatcher>(h)->desiredVelocity = {0.0f, 0.0f, 1.4f};
+            e.step(1);
+        }
+        const std::vector<Quat> pose = e.world().get<Animator>(h)->rt.pose.rotation;
+        const float z = e.world().world_position(h).z;
+        e.shutdown();
+        return std::pair(pose, z);
+    };
+    const auto [plain, plainZ] = play(false);
+    const auto [layered, layeredZ] = play(true);
+    REQUIRE(plain.size() == layered.size());
+    REQUIRE(arm < layered.size());
+    auto apart = [](Quat a, Quat b) {
+        const Quat d = a.conjugate() * b;
+        return 2.0f * std::atan2(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z), std::abs(d.w));
+    };
+    // a clip file's keys are relative to the rest pose
+    CHECK(apart(layered[arm], person()->sk->nodes[arm].rotation * Quat::from_euler_deg({0.0f, 0.0f, 70.0f})) < 0.001f);
+    CHECK(apart(plain[arm], layered[arm]) > 0.1f);
+    for (std::size_t i = 0; i < plain.size(); ++i) {
+        if (i == arm) continue;
+        CHECK(apart(plain[i], layered[i]) < 0.001f);
+    }
+    CHECK(layeredZ == plainZ);  // the layer has no `root`: the matcher moves the entity as before
+}

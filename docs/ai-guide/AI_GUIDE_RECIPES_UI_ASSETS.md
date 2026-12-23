@@ -453,6 +453,23 @@ The script only writes parameters, in the units of the points: `hero.animator.se
 `sync` keeps the feet of the clips together; it needs the clips to cycle from the same foot, or sync markers. Events come
 from the clip that weighs the most, so a footstep sounds once.
 
+**Reload while running** (skinned models): a layer plays on some bones over whatever the base does, so there is no
+"run and reload" clip to make (`docs_read {"name":"animation-3d-layers"}`):
+
+```json
+"Animator": {
+  "clip": "Run",
+  "layers": [ { "name": "hands", "mask": { "bones": ["spine*"] } } ] }
+```
+
+```js
+if (input.pressed("reload")) hero.animator.playLayer("hands", "Reload", { once: true, fade: 0.15 });
+hero.animator.on("anim.finished", (e) => { if (e.layer === "hands") ammo = 30; });
+```
+
+`rig.info` lists the bones to name in `mask` (or their roles, `role:upperArm.L`). Add `"space": "model"` for a torso that
+keeps aiming while the hips turn.
+
 ### 9.25.2 Building a character in parts, and animating it with commands
 
 A 2D character made of separate parts (head, body, arms, legs) animates better than a flat sheet and you can fix one pose

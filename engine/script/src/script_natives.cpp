@@ -1769,11 +1769,22 @@ NATIVE(animCall) {
     } else if (m == "sample") {
         r = animator_sample(W, e, arg_str(ctx, argc, argv, 2), static_cast<float>(arg_num(ctx, argc, argv, 3, 0.0)));
     } else if (m == "layerWeight") {
+        const Json o = argc > 4 && JS_IsObject(argv[4]) ? I->to_json(argv[4]) : Json::object();
+        double fade = 0.0;
+        if (auto it = o.find("fade"); it != o.end() && it->is_number()) fade = it->get<double>();
         r = animator_set_layer_weight(W, e, arg_str(ctx, argc, argv, 2),
-                                      static_cast<float>(arg_num(ctx, argc, argv, 3, 1.0)));
+                                      static_cast<float>(arg_num(ctx, argc, argv, 3, 1.0)), static_cast<float>(fade));
     } else if (m == "layerPlay") {
+        // The fourth argument: the seconds of the fade, or {fade, fadeOut, once}.
+        const Json o = argc > 4 && JS_IsObject(argv[4]) ? I->to_json(argv[4]) : Json::object();
+        AnimLayerPlay options;
+        double fade = o.empty() ? arg_num(ctx, argc, argv, 4, 0.2) : 0.2;
+        if (auto it = o.find("fade"); it != o.end() && it->is_number()) fade = it->get<double>();
+        if (auto it = o.find("fadeOut"); it != o.end() && it->is_number())
+            options.fadeOut = static_cast<float>(std::max(0.0, it->get<double>()));
+        if (auto it = o.find("once"); it != o.end() && it->is_boolean()) options.once = it->get<bool>();
         r = animator_play_layer(W, e, arg_str(ctx, argc, argv, 2), arg_str(ctx, argc, argv, 3),
-                                static_cast<float>(arg_num(ctx, argc, argv, 4, 0.2)));
+                                static_cast<float>(fade), options);
     } else if (m == "boneTransform") {
         auto at = bone_world_matrix(W, e, arg_str(ctx, argc, argv, 2));
         if (!at) return throw_err(ctx, at.error().to_string());

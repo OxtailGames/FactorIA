@@ -93,10 +93,21 @@ Result<Json> animator_clips(World& world, Entity e);
 // Poses the entity as clip `clip` is at `time` seconds (clamped to the clip) and leaves the Animator paused there. A
 // later play() or an assignment to `clip` plays on.
 Result<void> animator_sample(World& world, Entity e, std::string_view clip, float time);
-// Sets the weight (0..1) of the layer called `layer`. Weight 0 stops the layer, a rising weight starts it from its first pose.
-Result<void> animator_set_layer_weight(World& world, Entity e, std::string_view layer, float weight);
-// Plays `clip` on the layer (which has a plain `clip`, no `states`), cross-fading over `fadeSeconds`; "" empties the layer.
+
+// Layers (2D and glTF):
+// Sets the weight (0..1) of the layer called `layer`. Weight 0 stops the layer, a rising weight starts it from its first
+// pose. A layer of a glTF Animator takes the weight at once, or over `fadeSeconds` (2D layers refuse one).
+Result<void> animator_set_layer_weight(World& world, Entity e, std::string_view layer, float weight,
+                                       float fadeSeconds = 0.0f);
+// How playLayer of a glTF Animator plays its clip.
+struct AnimLayerPlay {
+    bool once = false;      // play it once (from its start, even if it is already playing) and then fade back
+    float fadeOut = -1.0f;  // seconds of that fade; < 0: the same as the fade in
+};
+// Plays `clip` on the layer (which has no `states`; one with them takes the path of a state), cross-fading over
+// `fadeSeconds`; "" empties the layer. On a glTF Animator, a layer that plays nothing fades in from the pose below, and
+// after `once` the layer goes back to the clip or blend it declares, or fades out when it declares none.
 Result<void> animator_play_layer(World& world, Entity e, std::string_view layer, std::string_view clip,
-                                 float fadeSeconds);
+                                 float fadeSeconds, const AnimLayerPlay& options = {});
 
 }  // namespace fa

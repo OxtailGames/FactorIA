@@ -19,6 +19,8 @@ file: test_video.cpp
 file: test_image_exr.cpp
 
 # ---- engine scene (engine/scene/tests)
+# test_anim_layers.cpp: layers of the 3D Animator: every case but the mask ones poses a glTF rig (Feature::Mesh3D)
+file: test_anim_layers.cpp
 # billboard_component_tests.cpp: the Billboard is a 3D component (Feature::Mesh3D)
 file: billboard_component_tests.cpp
 # test_bone_attachment.cpp: BoneAttachment is a skeleton component (Feature::Mesh3D) and every scene of the file hangs from a glTF rig
@@ -353,8 +355,9 @@ case: soundfont: mistakes say which file, which track and how to fix them
 case: audio streaming: a streamed mp3 plays to its end like the same mp3 decoded whole
 
 # ---- engine script (engine/script/tests)
-# test_animation_script.cpp: 2 of 9 cases
+# test_animation_script.cpp: 3 of 10 cases
 case: entity.animator: play, parameters, events and a state machine from scripts
+case: entity.animator: layers of a glTF Animator from scripts: weights, one-shot clips and their errors
 case: entity.animator.boneTransform and BoneAttachment from scripts, and letting go of what is held
 # test_listener_lifetime.cpp: 16 of 23 cases (their scene has a Video and a MusicPlayer, which the profile does not load)
 case: entity events: on its own entity, a behaviour's listeners end with it and a hot reload leaves one of each

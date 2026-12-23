@@ -50,9 +50,76 @@
           "$ref": "#/$defs/marker"
         }
       }
+    },
+    "masks": {
+      "type": "object",
+      "description": "Name -> a mask a layer names in its `mask` (docs/animation/ANIMATION_3D_LAYERS.md).",
+      "additionalProperties": {
+        "$ref": "#/$defs/mask"
+      }
+    },
+    "layers": {
+      "type": "array",
+      "description": "Layers of a glTF Animator, applied over the base machine in this order. An inline layer of the same name replaces one.",
+      "items": {
+        "$ref": "#/$defs/layer"
+      }
     }
   },
   "$defs": {
+    "names": {
+      "anyOf": [
+        { "type": "string" },
+        { "type": "array", "items": { "type": "string" } }
+      ]
+    },
+    "mask": {
+      "anyOf": [
+        { "type": "array", "items": { "type": "string" } },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "bones": { "$ref": "#/$defs/names", "description": "Bone names, names with * or role:<role>[.L|.R]. None: every bone." },
+            "without": { "$ref": "#/$defs/names", "description": "Bones taken out again." },
+            "weights": {
+              "type": "object",
+              "description": "Bone entry -> its own weight.",
+              "additionalProperties": { "type": "number", "minimum": 0, "maximum": 1 }
+            },
+            "children": { "type": "boolean", "description": "An entry of bones or without takes what hangs from it (default true)." },
+            "feather": { "type": "number", "minimum": 0, "description": "Bones from the start of a chain over which the weight ramps." },
+            "morphs": { "$ref": "#/$defs/names", "description": "Morph targets the masked layer drives (names, *)." }
+          }
+        }
+      ]
+    },
+    "layer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "description": "How scripts, sync and saves call it. Default layer<index>." },
+        "weight": {
+          "anyOf": [ { "type": "number" }, { "type": "boolean" }, { "type": "string" } ],
+          "description": "0..1, or the name of the parameter that is the weight. Default 1."
+        },
+        "mode": { "enum": [ "override", "additive" ], "description": "Default override." },
+        "space": { "enum": [ "local", "model" ], "description": "Where rotations are blended. Default local." },
+        "mask": {
+          "anyOf": [ { "type": "string" }, { "$ref": "#/$defs/mask" } ],
+          "description": "The bones the layer drives, or the name of one of `masks`. Default every bone."
+        },
+        "clip": { "type": "string" },
+        "blend": { "$ref": "#/$defs/blend" },
+        "states": { "type": "object", "additionalProperties": { "$ref": "#/$defs/state" } },
+        "transitions": { "type": "array", "items": { "$ref": "#/$defs/transition" } },
+        "state": { "type": "string", "description": "Start state of `states`." },
+        "speed": { "type": "number", "minimum": 0 },
+        "loop": { "type": "boolean" },
+        "sync": { "type": "string", "description": "\"base\" or a layer's name: its time follows that one's cycle." },
+        "root": { "type": "boolean", "description": "Its root motion replaces the base's." }
+      }
+    },
     "state": {
       "type": "object",
       "additionalProperties": false,

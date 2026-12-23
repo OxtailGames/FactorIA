@@ -15,6 +15,7 @@
 #include "fa/scene/bones2d.h"
 #include "fa/scene/anim_clip.h"
 #include "fa/scene/anim_graph.h"
+#include "fa/scene/anim_layers.h"
 #include "fa/scene/components.h"
 #include "fa/scene/feel.h"
 #include "fa/scene/ik3d.h"
@@ -414,6 +415,100 @@ void check_blend_clips(const std::string& file, const World& world, Entity e, co
              "Remove the MotionMatcher, or the blend states."});
 }
 
+// Where the layer called `name` is in a `layers` array; -1 when it is not there.
+int layer_index(const Json& layers, const std::string& name) {
+    if (!layers.is_array()) return -1;
+    for (std::size_t i = 0; i < layers.size(); ++i) {
+        if (!layers[i].is_object()) continue;
+        const auto n = layers[i].find("name");
+        const bool named = n != layers[i].end() && n->is_string() && !n->get_ref<const std::string&>().empty();
+        if (named ? n->get_ref<const std::string&>() == name : "layer" + std::to_string(i) == name) return int(i);
+    }
+    return -1;
+}
+
+// The layers of a glTF Animator, inline and of its graph file (docs/animation/ANIMATION_3D_LAYERS.md).
+void check_layers_3d(const std::string& file, const Animator& an, const AnimGraphAsset* graph, const SkeletonAsset& rig,
+                     const std::vector<std::string>& clips, const Json& params, const std::string& base,
+                     const std::string& who, ValidationReport& report) {
+    static const Json none;
+    const Json& masks = graph ? graph->masks : none;
+    std::vector<AnimLayerDef> fileDefs, ownDefs, defs;
+    if (graph) read_anim_layers(graph->layers, masks, "/layers", fileDefs);  // the file's own check reports these
+    const std::vector<AnimGraphIssue> own = read_anim_layers(an.layers, masks, "/layers", ownDefs);
+    merge_anim_layers(fileDefs, ownDefs, defs);
+    auto known = [&](const std::string& name) {
+        return std::any_of(defs.begin(), defs.end(), [&](const AnimLayerDef& d) { return d.name == name; });
+    };
+    for (const AnimGraphIssue& issue : own) {
+        // `sync` may name a layer of the graph file.
+        const std::size_t cut = issue.pointer.rfind("/sync");
+        if (cut != std::string::npos && cut + 5 == issue.pointer.size() &&
+            std::any_of(ownDefs.begin(), ownDefs.end(), [&](const AnimLayerDef& d) {
+                return known(d.sync) && issue.message.find("'" + d.sync + "'") != std::string::npos;
+            }))
+            continue;
+        report_graph_issue(report, issue, file, base.empty() ? base : base + issue.pointer, who);
+    }
+    for (const AnimLayerDef& def : defs) {
+        const int inlined = layer_index(an.layers, def.name);
+        const int index = inlined >= 0 ? inlined : layer_index(graph ? graph->layers : none, def.name);
+        if (index < 0) continue;
+        const std::string in = inlined >= 0 ? file : an.graph;
+        const std::string at =
+            inlined >= 0 && base.empty() ? base : (inlined >= 0 ? base : "") + "/layers/" + std::to_string(index);
+        const std::string about = who + " layer '" + def.name + "'";
+        auto add = [&](AnimGraphIssue issue) {
+            report_graph_issue(report, issue, in, at.empty() ? at : at + issue.pointer, about);
+        };
+        if (def.masked) {
+            std::vector<float> weights;
+            for (AnimGraphIssue issue : anim_mask_weights(rig, def.mask, "/mask", weights)) add(std::move(issue));
+        }
+        if (!def.weightParam.empty() && !params.contains(def.weightParam)) {
+            std::vector<std::string> names;
+            for (auto it = params.begin(); it != params.end(); ++it) names.push_back(it.key());
+            const std::string meant = did_you_mean(def.weightParam, names);
+            add({false, "/weight", "there is no parameter '" + def.weightParam + "' for `weight` to follow",
+                 meant + (meant.empty() ? "" : " ") + "Declare it in `params`."});
+        }
+        // A plain clip or blend is checked as the one state of a machine.
+        Json states = def.states;
+        const bool plain = states.empty();
+        if (plain) {
+            Json state = Json::object();
+            if (!def.blend.is_null())
+                state["blend"] = def.blend;
+            else if (!def.clip.empty())
+                state["clip"] = def.clip;
+            if (def.hasLoop) state["loop"] = def.loop;
+            states["layer"] = std::move(state);
+        }
+        AnimGraphCheck check;
+        check.states = &states;
+        check.transitions = &def.transitions;
+        check.values = &params;
+        check.state = def.state;
+        check.clips = &clips;
+        for (AnimGraphIssue issue : check_anim_graph(check)) {
+            if (plain) {
+                if (issue.pointer.starts_with("/states/layer")) issue.pointer.erase(0, 13);
+                const std::string stand = "state 'layer'";  // the one state the plain clip was checked as
+                for (std::size_t at = issue.message.find(stand); at != std::string::npos;
+                     at = issue.message.find(stand))
+                    issue.message.replace(at, stand.size(), "the layer");
+            }
+            add(std::move(issue));
+        }
+        if (def.additive && (plain ? !def.clip.empty() || !def.blend.is_null() : true)) {
+            AnimGraphIssue note{false, "/mode", "an additive layer adds what its clip changes from its first frame",
+                                "A clip authored as that difference gives a cleaner result than an ordinary one."};
+            note.warning = true;
+            add(std::move(note));
+        }
+    }
+}
+
 }  // namespace
 
 void check_animator_graphs(const std::string& file, const World& world, const Json& source, std::set<std::string>& used,
@@ -429,7 +524,7 @@ void check_animator_graphs(const std::string& file, const World& world, const Js
     for (Entity e : world.entities_with(TypeRegistry::global().of<Animator>())) {
         const Animator* an = world.get<Animator>(e);
         if (!an) continue;
-        const bool layered = an->layers.is_array() && !an->layers.empty();
+        bool layered = an->layers.is_array() && !an->layers.empty();
         const bool machine = !an->graph.empty() || !an->states.empty() || !an->transitions.empty();
         if (!machine && !layered) continue;
         auto at = pointers.find(world.id_of(e));
@@ -479,6 +574,13 @@ void check_animator_graphs(const std::string& file, const World& world, const Js
         }
         if (rig && (an->graph.empty() || hasGraph))
             check_blend_clips(file, world, e, *an, hasGraph ? &graph : nullptr, *rig, base, report);
+        const bool fileLayers = hasGraph && !graph.layers.is_null();
+        if (flat && fileLayers)
+            report.warnings.push_back({an->graph, "/layers",
+                                       who + " is a 2D Animator: it reads its layers from `Animator.layers`, not "
+                                             "from the graph file.",
+                                       "Move the layers to the Animator."});
+        if (fileLayers && rig) layered = true;
         if (!layered) continue;
         // The layers' conditions read the same parameters as the main machine's.
         if (hasGraph)
@@ -487,6 +589,11 @@ void check_animator_graphs(const std::string& file, const World& world, const Js
         if (an->values.is_object())
             for (auto it = an->values.begin(); it != an->values.end(); ++it)
                 if (!params.contains(it.key())) params[it.key()] = it.value();
+        if (rig) {
+            if (an->graph.empty() || hasGraph)
+                check_layers_3d(file, *an, hasGraph ? &graph : nullptr, *rig, names, params, base, who, report);
+            continue;
+        }
         for (std::size_t i = 0; i < an->layers.size(); ++i) {
             const Json& layer = an->layers[i];
             if (!layer.is_object()) continue;
