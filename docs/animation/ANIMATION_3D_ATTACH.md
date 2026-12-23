@@ -64,9 +64,18 @@ others, nothing pushes it. Detach it and it falls.
 
 A `RigidBody3D` on an attached entity also has the bone's linear and angular velocity, taken from the last two poses. A fist
 or a kicking foot pushes with the speed of the swing, and a dynamic body released from the attachment keeps that velocity
-(write its `Transform` from where it hangs first, see below). It counts as no movement, so the velocity is zero, on the
-first step attached, after `entity.teleport()`, on a clip change or stop with no fade, when the attachment's `bone`,
-`offset` or `rotation` is changed, and above 50 m/s or 15 turns a second. A collider with no `RigidBody3D` has no velocity.
+(write its `Transform` from where it hangs first, see below; only a dynamic one shows it in `RigidBody3D.velocity` and
+`angularVelocity`). It counts as no movement, so the velocity is zero, on:
+
+- the first step attached, and the first after steps with `time.scale` 0;
+- the step after `entity.teleport()`, a clip change or stop with no fade, or a written `Animator.time` more than 0.1 s away
+  (the shorter way round a clip that loops; a script that moves `time` by hand every step keeps the velocity);
+- a change of the attachment's `bone`, `offset` or `rotation`;
+- a jump: above 50 m/s or 15 turns a second and not close to the speed of the step before. A character on a fast vehicle
+  or in a long fall keeps its velocity, from the second step at that speed.
+
+A collider with no `RigidBody3D` has no velocity. A character standing on the body of a bone is carried by it, but its view
+(`Transform.rotation`) is not turned by the bone's swing.
 
 `ragdoll.create` makes all the bodies of a character this way ([ANIMATION_RAGDOLL.md](ANIMATION_RAGDOLL.md)).
 For a ragdoll made by hand, give the hit boxes of one character the same `Collider3D.noCollideGroup` (for example the character's id):

@@ -14,6 +14,7 @@
 #include <iterator>
 #include <optional>
 #include <unordered_set>
+#include <utility>
 
 #include "fa/core/jobs.h"
 #include "fa/core/log.h"
@@ -52,7 +53,8 @@ constexpr float kManifoldGap = 0.003f;  // box-box manifold points this far abov
 constexpr int kRigidIterations = 8;     // velocity iterations of the rigid-body solver, per sub-step
 constexpr int kChainIterations = 16;    // ...for the bodies of a chain of three or more joined bodies (a rope bridge)
 constexpr float kChainDrag = 1.0f;      // ...and those bodies lose this much speed per second (1/s): a bridge settles
-// A bone that moves or turns faster than this between two steps has jumped (a teleport, a respawn): no velocity.
+// A bone that moves or turns faster than this between two steps, and was not already about that fast the step before,
+// has jumped (a teleport, a respawn): no velocity.
 constexpr float kBoneMaxSpeed = 50.0f;   // m/s
 constexpr float kBoneMaxSpin = 5400.0f;  // deg/s (90 degrees in a 60 Hz step)
 constexpr float kStartOverlap = 0.01f;   // a dynamic body starting this deep inside a static collider is reported (m)
@@ -855,6 +857,7 @@ void Physics3D::sync(World& world) {
         if (held && !b.held) {
             b.vel = b.angVel = {};
             b.heldStep = 0;
+            b.heldRawVel = b.heldRawSpin = {};
         }
         b.held = held;
         if (released && rb && b.type != BodyType::Dynamic) {
@@ -1592,7 +1595,10 @@ void Physics3D::step(World& world, float dt) {
         return;
     }
     // Bodies on bones: the velocity of the move from the last step's pose to this one. The animators run after physics,
-    // so that move happened over the last step's dt.
+    // so that move happened over the last step's dt. What a SplineFollower moved it just now took this step's: dividing
+    // by the longer of the two never reads more speed than there was when the time scale changes.
+    const bool afterSkip = std::exchange(skipped_, false);
+    const float over = std::max(prevDt, dt);
     std::vector<std::size_t>& boneBodies = sc_.boneBodies;
     boneBodies.clear();
     for (std::size_t i = 0; i < n; ++i) {
@@ -1605,10 +1611,18 @@ void Physics3D::step(World& world, float dt) {
         const Quat pose = quat_of(b.rot);
         const std::uint64_t stamp = bone_stamp(world, b.e);
         Vec3 v{}, w{};
-        if (b.heldStep != 0 && b.heldStep + 1 == stepCounter_ && b.heldStamp == stamp && prevDt > 0.0f && dt > 0.0f) {
-            v = (b.center - b.heldCenter) / prevDt;
-            w = spin_between(b.heldQuat, pose, prevDt);
-            if (length_sq(v) > kBoneMaxSpeed * kBoneMaxSpeed || length_sq(w) > kBoneMaxSpin * kBoneMaxSpin) v = w = {};
+        if (!afterSkip && b.heldStep != 0 && b.heldStep + 1 == stepCounter_ && b.heldStamp == stamp) {
+            v = (b.center - b.heldCenter) / over;
+            w = spin_between(b.heldQuat, pose, over);
+            // Under the limit, or close to what was measured a step before (on a fast vehicle, in a long fall): a move.
+            // Anything else is a jump.
+            auto moves = [](Vec3 now, Vec3 before, float limit) {
+                return length_sq(now) <= limit * limit || length_sq(now - before) <= limit * limit;
+            };
+            const bool move = moves(v, b.heldRawVel, kBoneMaxSpeed) && moves(w, b.heldRawSpin, kBoneMaxSpin);
+            b.heldRawVel = v;
+            b.heldRawSpin = w;
+            if (!move) v = w = {};
         }
         b.heldStep = stepCounter_;
         b.heldStamp = stamp;
@@ -2310,7 +2324,7 @@ void Physics3D::step(World& world, float dt) {
                                             ax * (dot(ax, rel) * (1.0f - det::cos(ang)));
                         c.center += turned - rel;
                     }
-                    c.pendingTurn += p.angVel.y * h;
+                    if (!p.held) c.pendingTurn += p.angVel.y * h;  // a hitbox's swing does not turn the view
                 }
                 cover_one(i, tight_box(c));
             }

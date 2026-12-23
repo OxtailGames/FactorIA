@@ -1113,6 +1113,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             if (player_features().has(Feature::Mesh3D)) update_spring_bones(world, float(fixedDt * scale));
             // The poses are final: what hangs from a bone moves there (docs/animation/ANIMATION_3D_ATTACH.md).
             update_bone_attachments(world);
+        } else {
+            physics.skip_step();  // what scripts move meanwhile is not a velocity of the bodies on bones
         }
         {
             // Videos follow the game clock: they stop with time.scale 0, and a play / pause / seek a script made still applies.
