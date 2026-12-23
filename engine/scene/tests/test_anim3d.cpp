@@ -1294,12 +1294,12 @@ Anim3DClip arm_clip(bool quat) {
     auto track = [&](const char* bone, std::vector<ClipKey> keys) {
         c.tracks.push_back(Anim3DTrack{bone, Anim3DChannel::Rotation, std::move(keys), {}});
     };
-    track("arm_upper_l", {rkey(0, {0, 0, 0}, quat), rkey(0.3f, {0, 30, 80}, quat),
-                          rkey(0.7f, {-50, -40, 130}, quat), rkey(1, {20, 0, -30}, quat)});
+    track("arm_upper_l", {rkey(0, {0, 0, 0}, quat), rkey(0.3f, {0, 30, 80}, quat), rkey(0.7f, {-50, -40, 130}, quat),
+                          rkey(1, {20, 0, -30}, quat)});
     track("arm_lower_l", {rkey(0, {0, 0, 0}, quat), rkey(0.5f, {0, -70, 15}, quat), rkey(1, {0, -10, 0}, quat)});
     track("hand_l", {rkey(0, {0, 0, 0}, quat), rkey(1, {30, -20, 25}, quat)});
-    track("arm_upper_r", {rkey(0, {0, 0, -10}, quat, ClipInterp::Step), rkey(0.5f, {20, 10, -60}, quat),
-                          rkey(1, {0, 0, -10}, quat)});
+    track("arm_upper_r",
+          {rkey(0, {0, 0, -10}, quat, ClipInterp::Step), rkey(0.5f, {20, 10, -60}, quat), rkey(1, {0, 0, -10}, quat)});
     return c;
 }
 
@@ -1327,8 +1327,8 @@ float worst_arm(const Baked& from, const Anim3DClip& source, const Baked& to, co
         const float t = source.duration * float(i) / 194.0f;
         const PoseFrame a = frame_at(from, source, t), b = frame_at(to, made, t);
         for (const auto& part : kParts)
-            worst = std::max(worst, degrees_between(segment(from, a, part[0], part[1]),
-                                                    segment(to, b, part[0], part[1])));
+            worst =
+                std::max(worst, degrees_between(segment(from, a, part[0], part[1]), segment(to, b, part[0], part[1])));
     }
     return worst;
 }
@@ -1370,6 +1370,15 @@ TEST_CASE("anim3d_retarget: a T-pose clip and an A-pose clip keep the arms' dire
         CHECK(right->keys.front().interp == ClipInterp::Step);
         CHECK(right->keys[1].t == doctest::Approx(0.5f));
     }
+    // A quaternion key's tangents take the same constant factors as its value.
+    Anim3DClip curve = arm_clip(true);
+    curve.tracks[0].keys[0].interp = ClipInterp::Bezier;
+    curve.tracks[0].keys[0].outTan = curve.tracks[0].keys[1].value;
+    const Anim3DClip bent = retargeted(curve, t, a);
+    const Anim3DTrack* left = rotation_of(bent, "arm_upper_l");
+    REQUIRE(left);
+    for (std::size_t c = 0; c < 4; ++c)
+        CHECK(left->keys[0].outTan[c] == doctest::Approx(left->keys[1].value[c]).epsilon(1e-5));
     auto r = retarget_anim3d(arm_clip(true), t.rig, a.rig);
     REQUIRE(r.ok());
     REQUIRE(r->compensated.size() == 4);
@@ -1435,11 +1444,10 @@ TEST_CASE("anim3d_retarget: additive differences and translations turn with the 
         add.additive = J(R"({"reference":"rest"})");
         add.tracks.push_back(Anim3DTrack{
             "arm_upper_l", Anim3DChannel::Rotation, {rkey(0, {0, 0, 0}, quat), rkey(1, {25, 35, 20}, quat)}, {}});
-        add.tracks.push_back(
-            Anim3DTrack{"hand_l", Anim3DChannel::Rotation, {rkey(0, {10, 0, 30}, quat)}, {}});
-        ClipKey move;
-        move.value = {0.0f, 0.08f, 0.02f, 0.0f};
-        add.tracks.push_back(Anim3DTrack{"arm_lower_l", Anim3DChannel::Translation, {move}, {}});
+        add.tracks.push_back(Anim3DTrack{"hand_l", Anim3DChannel::Rotation, {rkey(0, {10, 0, 30}, quat)}, {}});
+        ClipKey shift;
+        shift.value = {0.0f, 0.08f, 0.02f, 0.0f};
+        add.tracks.push_back(Anim3DTrack{"arm_lower_l", Anim3DChannel::Translation, {shift}, {}});
         const Anim3DClip baseMade = retargeted(base, t, a), addMade = retargeted(add, t, a);
         CHECK(addMade.tracks.size() == add.tracks.size());  // a missing difference is no difference: no constant tracks
         for (float at : {0.0f, 0.35f, 0.8f, 1.0f}) {
@@ -1469,8 +1477,8 @@ TEST_CASE("anim3d_retarget: additive differences and translations turn with the 
 
 TEST_CASE("anim3d_retarget: a planted sole stays flat under legs that rest spread apart") {
     const Baked& t = *person();
-    auto spread = turned_rest(t, {{"thigh_l", Quat::axis_angle_deg({0, 0, 1}, 12)},
-                                  {"thigh_r", Quat::axis_angle_deg({0, 0, 1}, -12)}});
+    auto spread = turned_rest(
+        t, {{"thigh_l", Quat::axis_angle_deg({0, 0, 1}, 12)}, {"thigh_r", Quat::axis_angle_deg({0, 0, 1}, -12)}});
     const Anim3DClip walk = generate(t, "walk");
     for (bool plant : {true, false}) {
         CAPTURE(plant);
@@ -1481,11 +1489,10 @@ TEST_CASE("anim3d_retarget: a planted sole stays flat under legs that rest sprea
             const PoseFrame s = frame_at(t, walk, at), m = frame_at(*spread, made, at);
             for (const char* foot : {"foot_l", "foot_r"}) {
                 const Vec3 up = s.rot[std::size_t(t.node(foot))].rotate({0, 1, 0});
-                worst = std::max(worst,
-                                 degrees_between(up, m.rot[std::size_t(spread->node(foot))].rotate({0, 1, 0})));
+                worst = std::max(worst, degrees_between(up, m.rot[std::size_t(spread->node(foot))].rotate({0, 1, 0})));
             }
-            shin = std::max(shin, degrees_between(segment(t, s, "shin_l", "foot_l"),
-                                                  segment(*spread, m, "shin_l", "foot_l")));
+            shin = std::max(
+                shin, degrees_between(segment(t, s, "shin_l", "foot_l"), segment(*spread, m, "shin_l", "foot_l")));
         }
         CHECK(worst < 0.5f);
         if (!plant) CHECK(shin < 0.5f);

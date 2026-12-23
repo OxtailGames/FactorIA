@@ -2461,8 +2461,9 @@ void Editor::anim3d_inspector() {
             ImGui::Checkbox("Match rest pose##a3_retrest", &u.retargetMatchRest);
             at_track("a3:retrest");
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Between humanoids, turns arms and legs that rest in another direction (T-pose against "
-                                  "A-pose) so they point where the source's do.\nOff: the rotations are copied.");
+                ImGui::SetTooltip(
+                    "Between humanoids, turns arms and legs that rest in another direction (T-pose against "
+                    "A-pose) so they point where the source's do.\nOff: the rotations are copied.");
             ImGui::BeginDisabled(u.retargetTo.empty() || u.retargetOut.empty());
             if (ImGui::Button("Retarget")) {
                 const std::string out = u.retargetOut, to = u.retargetTo;

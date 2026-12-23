@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <format>
 #include <map>
 #include <optional>
@@ -50,6 +51,7 @@ constexpr float kSameRestDeg = 1.0f;  // a rest direction difference under this 
 // Keys the resampling of Euler tracks may write in one retarget: far above any real clip (an hour of 40 bones at 30 fps
 // is about four million), so only a broken `duration` or key time reaches it.
 constexpr double kMaxResampledKeys = 5'000'000.0;
+constexpr double kMaxResampledStep = 1e15;  // a key time in steps of 1/fps that still fits a 64-bit count
 
 bool is_identity(Quat q) { return q.x == 0.0f && q.y == 0.0f && q.z == 0.0f && q.w == 1.0f; }
 bool same_rotation(Quat a, Quat b) { return a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w; }
@@ -87,8 +89,8 @@ RestMatch match_rest(const Rig3D& from, const Rig3D& to) {
     struct Part {
         const char *role, *next;
     };
-    for (const Part part : {Part{"arm_upper", "arm_lower"}, Part{"arm_lower", "hand"}, Part{"thigh", "shin"},
-                            Part{"shin", "foot"}}) {
+    for (const Part part :
+         {Part{"arm_upper", "arm_lower"}, Part{"arm_lower", "hand"}, Part{"thigh", "shin"}, Part{"shin", "foot"}}) {
         for (const char* side : {"l", "r"}) {
             const Vec3 target = limb_direction(to, part.role, part.next, side);
             const Vec3 source = limb_direction(from, part.role, part.next, side);
@@ -138,17 +140,19 @@ Vec3 euler_near(Vec3 e, Vec3 prev) {
 // is resampled at `fps` plus its key times; a step segment stays one. False when the keys would pass the budget.
 bool resample_euler(Anim3DTrack& track, Quat left, Quat right, float fps, double& budget) {
     const std::vector<ClipKey> source = track.keys;
+    if (source.empty()) return true;
+    if (!(double(source.back().t) * double(fps) < kMaxResampledStep)) return false;
     double need = double(source.size());
     for (std::size_t i = 0; i + 1 < source.size(); ++i)
         if (source[i].interp != ClipInterp::Step)
             need += std::max(0.0, double(source[i + 1].t) - double(source[i].t)) * double(fps);
     if (!(need <= budget)) return false;
     budget -= need;
-    Anim3DTrack read = track;
+    const Anim3DTrack original = track;
     track.keys.clear();
     Vec3 prev;
     auto emit = [&](float t, ClipInterp interp) {
-        const std::array<float, 4> v = sample_anim3d_track(read, false, t);
+        const std::array<float, 4> v = sample_anim3d_track(original, false, t);
         Vec3 e = (left.conjugate() * Quat::from_euler_deg({v[0], v[1], v[2]}) * right).to_euler_deg();
         if (!track.keys.empty()) e = euler_near(e, prev);
         prev = e;
@@ -361,7 +365,7 @@ Result<RetargetResult> retarget_anim3d(const Anim3DClip& clip, const Rig3D& from
         if (turned && !clip.quat && !times.empty()) {
             const float begin = *times.begin(), end = *times.rbegin();
             const double need = (double(end) - double(begin)) * double(fps) * double(dstChain.size());
-            if (!(need <= budget)) return too_long_to_resample();
+            if (!(need <= budget) || !(double(end) * double(fps) < kMaxResampledStep)) return too_long_to_resample();
             budget -= need;
             for (std::int64_t k = std::int64_t(std::floor(double(begin) * double(fps))) + 1;; ++k) {
                 const float t = float(double(k) / double(fps));
@@ -387,8 +391,7 @@ Result<RetargetResult> retarget_anim3d(const Anim3DClip& clip, const Rig3D& from
                 ClipKey k;
                 k.t = t;
                 const auto& [left, right] = turns[j];
-                const Quat own =
-                    is_identity(left) && is_identity(right) ? part : left.conjugate() * part * right;
+                const Quat own = is_identity(left) && is_identity(right) ? part : left.conjugate() * part * right;
                 if (clip.quat) {
                     k.value = {own.x, own.y, own.z, own.w};
                 } else {
