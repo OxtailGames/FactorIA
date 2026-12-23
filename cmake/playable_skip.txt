@@ -21,6 +21,8 @@ file: test_image_exr.cpp
 # ---- engine scene (engine/scene/tests)
 # billboard_component_tests.cpp: the Billboard is a 3D component (Feature::Mesh3D)
 file: billboard_component_tests.cpp
+# test_bone_attachment.cpp: BoneAttachment is a skeleton component (Feature::Mesh3D) and every scene of the file hangs from a glTF rig
+file: test_bone_attachment.cpp
 # components_world_m75_tests.cpp: 8 of 11 cases (the scenes of the last one have a Foliage, which the profile does not load)
 case: m75 world: every new field and component is reflected with a doc string
 case: m75 world: an old scene loads unchanged and saves without any of the new keys
@@ -328,8 +330,9 @@ case: soundfont: mistakes say which file, which track and how to fix them
 case: audio streaming: a streamed mp3 plays to its end like the same mp3 decoded whole
 
 # ---- engine script (engine/script/tests)
-# test_animation_script.cpp: 2 of 8 cases
+# test_animation_script.cpp: 2 of 9 cases
 case: entity.animator: play, parameters, events and a state machine from scripts
+case: entity.animator.boneTransform and BoneAttachment from scripts, and letting go of what is held
 # test_mesh_script.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: test_mesh_script.cpp
 # test_music_script.cpp: 5 of 6 cases
