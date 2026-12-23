@@ -343,6 +343,38 @@ TEST_CASE("skin influences: eight joints a vertex draw as the CPU blends them, s
     CHECK(error(four, cpu4) < apart * 0.1);
 }
 
+TEST_CASE("skin influences: the wide vertex keeps its influences first, wherever the file has its zeros") {
+    struct Case {
+        std::array<int, 8> joint;
+        std::array<float, 8> weight;
+        std::vector<int> kept;
+    };
+    const float tiny = 0.000001f;  // under half of 1/65535: stored as 0
+    const std::vector<Case> cases = {
+        {{3, 0, 0, 0, 0, 0, 0, 0}, {1.0f, 0, 0, 0, 0, 0, 0, 0}, {3}},
+        {{9, 4, 9, 6, 0, 0, 0, 0}, {0, 0.5f, 0, 0.5f, 0, 0, 0, 0}, {4, 6}},
+        {{0, 1, 0, 0, 0, 0, 0, 0}, {0, 1.0f, 0, 0, 0, 0, 0, 0}, {1}},
+        {{5, 300, 2, 0, 0, 0, 0, 511}, {0.25f, tiny, -1.0f, 0, 0, 0, 0, 0.75f}, {5, 511}},
+        {{7, 6, 5, 4, 3, 2, 1, 0}, {0.3f, 0.2f, 0.1f, 0.1f, 0.1f, 0.1f, 0.05f, 0.05f}, {7, 6, 5, 4, 3, 2, 1, 0}}};
+    for (const Case& c : cases) {
+        CAPTURE(c.kept);
+        const SkinVertexWide v = pack_skin_vertex_wide(c.joint, c.weight);
+        int sum = 0;
+        for (int k = 0; k < 8; ++k) {
+            sum += v.weights[k];
+            CHECK((v.weights[k] > 0) == (k < int(c.kept.size())));  // the shader stops at the first 0
+            if (k >= int(c.kept.size())) continue;
+            CHECK(skin_joint(v, k) == c.kept[std::size_t(k)]);
+            const auto from = std::find_if(c.joint.begin(), c.joint.end(), [&](const int& j) {
+                return j == skin_joint(v, k) && c.weight[std::size_t(&j - c.joint.data())] > tiny;
+            });
+            REQUIRE(from != c.joint.end());
+            CHECK(skin_weight(v, k) == doctest::Approx(c.weight[std::size_t(from - c.joint.begin())]).epsilon(0.001));
+        }
+        CHECK(sum == 65535);
+    }
+}
+
 TEST_CASE("skin influences: a custom material draws a mesh of eight influences with its own skinned program") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

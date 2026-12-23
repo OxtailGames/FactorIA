@@ -859,6 +859,7 @@ public:
                 bytes += assets_.trim_morph(sm);
             }
             if (sm.alphaClip && assets_.clipPartHook_) assets_.clipPartHook_();
+            if (sm.skinWide && assets_.wideSkinHook_) assets_.wideSkinHook_();
             out.parts.push_back(sm);
         }
         // The model's morph target names (M108.1): the union of its parts' targets, first seen first (MorphWeights.names).

@@ -293,16 +293,20 @@ struct SkinVertexWide {
     std::uint16_t weights[8];
 };
 static_assert(sizeof(SkinVertexWide) == 32, "SkinVertexWide must be 32 bytes");
-// Packs one vertex: `weight` sums to 1 (negative or not a number counts as 0); the rounding goes to the heaviest influence.
+// Packs one vertex: `weight` sums to 1 (negative or not a number counts as 0); the rounding goes to the heaviest influence. The influences
+// with a weight come first, in the order given: the shader stops at the first weight 0 (a file may put its zeros anywhere).
 inline SkinVertexWide pack_skin_vertex_wide(const std::array<int, 8>& joint, const std::array<float, 8>& weight) {
     SkinVertexWide v{};
-    int sum = 0, heaviest = 0;
-    for (int k = 0; k < 8; ++k) {
-        const float w = weight[std::size_t(k)] > 0.0f ? std::min(weight[std::size_t(k)], 1.0f) : 0.0f;
-        v.joints[k] = std::uint16_t(joint[std::size_t(k)]);
-        v.weights[k] = std::uint16_t(int(w * 65535.0f + 0.5f));
-        sum += v.weights[k];
-        if (v.weights[k] > v.weights[heaviest]) heaviest = k;
+    int sum = 0, heaviest = 0, used = 0;
+    for (std::size_t k = 0; k < 8; ++k) {
+        const float w = weight[k] > 0.0f ? std::min(weight[k], 1.0f) : 0.0f;
+        const int stored = int(w * 65535.0f + 0.5f);
+        if (stored == 0) continue;
+        v.joints[used] = std::uint16_t(joint[k]);
+        v.weights[used] = std::uint16_t(stored);
+        sum += stored;
+        if (v.weights[used] > v.weights[heaviest]) heaviest = used;
+        ++used;
     }
     v.weights[heaviest] = std::uint16_t(std::clamp(int(v.weights[heaviest]) + 65535 - sum, 0, 65535));
     return v;
@@ -1777,6 +1781,8 @@ public:
     // Called when a mesh is uploaded with a part whose material has alphaMode "clip" (glTF MASK, a procedural mesh's submesh): the renderer builds
     // the clip programs then, in the load (a preload, the warm-up), not on the frame that first draws the part. Main thread; empty = none.
     void set_clip_part_hook(std::function<void()> hook) { clipPartHook_ = std::move(hook); }
+    // The same for a mesh with a part of more than four skin influences a vertex: its pipelines have their own vertex layout.
+    void set_wide_skin_hook(std::function<void()> hook) { wideSkinHook_ = std::move(hook); }
     void reload(const std::string& path);
     // Counts every reload(): the decal atlas (renderer_decals.cpp) holds copies of texture pixels and asks whether one of its own
     // textures was reloaded since a generation (`paths` are normalised keys). True too when the log of the last reloads no longer reaches
@@ -1893,6 +1899,7 @@ private:
     bool warnedMorphFormat_ = false;                     // upload_morph: the GPU cannot sample RGBA32F (said once)
     std::function<void(const MeshAsset*)> meshRelease_;  // set_mesh_release_hook
     std::function<void()> clipPartHook_;                 // set_clip_part_hook
+    std::function<void()> wideSkinHook_;                 // set_wide_skin_hook
     std::shared_ptr<GeoCacheMeshes> geo_;  // geo_caches(); shared so that its destructor is bound where made
     bool geoWait_ = true;                  // set_geometry_cache_wait
     gpu::Buffer zeroUv1_{};
