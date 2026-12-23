@@ -4,6 +4,7 @@
 #include <cgltf.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -81,6 +82,9 @@ constexpr KindInfo kKinds[] = {
      "Vertices whose joint weights do not sum to 1. The loader renormalises them, so the game looks right; other "
      "viewers may not.",
      "Normalise the weights in the 3D tool (Blender: Weights > Normalize All) and export again."},
+    {"too_many_influences", "warning", "A vertex follows more than 8 joints.",
+     "Vertices bound to more than 8 joints. The loader keeps the 8 heaviest of each and renormalises their weights.",
+     "Limit the influences on export (Blender: Weights > Limit Total, 8) to see in the 3D tool what the game draws."},
     {"texcoord_missing", "warning", "A textured material is used by a primitive without the TEXCOORD_n it reads.",
      "Primitives with a textured material but no texture coordinates for it: the texture shows as one colour.",
      "Unwrap the mesh in the 3D tool (UVs) and export again, or remove the texture from the material."},
@@ -686,33 +690,60 @@ private:
         const std::size_t joints = node.skin->joints_count;
         for (cgltf_size pi = 0; pi < node.mesh->primitives_count; ++pi) {
             const cgltf_primitive& prim = node.mesh->primitives[pi];
-            for (int set = 0; set < 4; ++set) {
+            // The pairs of JOINTS_n / WEIGHTS_n the loader reads: the weights of a vertex add up over all of them.
+            const cgltf_accessor* js[kSkinReadSets] = {};
+            const cgltf_accessor* ws[kSkinReadSets] = {};
+            bool allWeights = true;
+            std::size_t work = 0;
+            for (int set = 0; set < kSkinReadSets; ++set) {
                 const cgltf_accessor* j = attribute(prim, cgltf_attribute_type_joints, set);
                 const cgltf_accessor* w = attribute(prim, cgltf_attribute_type_weights, set);
                 if (!j || j->type != cgltf_type_vec4 || !readable(j)) continue;
-                const bool haveW = w && w->type == cgltf_type_vec4 && w->count == j->count && readable(w);
-                if (!spend(sat_mul(j->count, haveW ? 2 : 1))) return;
-                std::size_t outOfRange = 0, notNormal = 0;
-                for (cgltf_size v = 0; v < j->count; ++v) {
+                js[set] = j;
+                if (w && w->type == cgltf_type_vec4 && w->count == j->count && readable(w))
+                    ws[set] = w;
+                else
+                    allWeights = false;
+                work = sat_add(work, sat_mul(j->count, ws[set] ? 2 : 1));
+            }
+            if (work == 0) continue;
+            if (!spend(work)) return;
+            cgltf_size vertices = 0;
+            for (const cgltf_accessor* j : js)
+                if (j) vertices = std::max(vertices, j->count);
+            const bool haveW = allWeights && ws[0];
+            std::size_t outOfRange = 0, notNormal = 0, tooMany = 0;
+            for (cgltf_size v = 0; v < vertices; ++v) {
+                bool bad = false;
+                double sum = 0;
+                std::array<cgltf_uint, 4 * kSkinReadSets> bound{};
+                std::size_t influences = 0;  // the joints this vertex follows with a weight above 0
+                for (int set = 0; set < kSkinReadSets; ++set) {
+                    if (!js[set] || v >= js[set]->count) continue;
                     cgltf_uint ji[4] = {0, 0, 0, 0};
-                    cgltf_float wi[4] = {1, 0, 0, 0};
-                    cgltf_accessor_read_uint(j, v, ji, 4);
-                    if (haveW) cgltf_accessor_read_float(w, v, wi, 4);
-                    for (int k = 0; k < 4; ++k)
-                        if (ji[k] >= joints && !(wi[k] <= 0)) {
-                            ++outOfRange;
-                            break;
-                        }
-                    if (haveW) {
-                        const double sum = double(wi[0]) + wi[1] + wi[2] + wi[3];
-                        if (!(std::abs(sum - 1.0) <= 0.01)) ++notNormal;
+                    cgltf_float wi[4] = {0, 0, 0, 0};
+                    if (set == 0 && !ws[set]) wi[0] = 1;
+                    cgltf_accessor_read_uint(js[set], v, ji, 4);
+                    if (ws[set]) cgltf_accessor_read_float(ws[set], v, wi, 4);
+                    for (int k = 0; k < 4; ++k) {
+                        sum += double(wi[k]);
+                        if (wi[k] <= 0) continue;
+                        if (ji[k] >= joints)
+                            bad = true;
+                        else if (std::find(bound.begin(), bound.begin() + std::ptrdiff_t(influences), ji[k]) ==
+                                 bound.begin() + std::ptrdiff_t(influences))
+                            bound[influences++] = ji[k];
                     }
                 }
-                const std::string where = std::format("/meshes/{}/primitives/{} (node {})",
-                                                      std::size_t(node.mesh - d_->meshes), std::size_t(pi), nodeIndex);
-                f_.hit("joint_out_of_range", where, outOfRange, std::format("The skin has {} joints.", joints));
-                if (haveW && weightsDone_.insert(w).second) f_.hit("weights_not_normalised", where, notNormal);
+                if (bad) ++outOfRange;
+                if (influences > std::size_t(kSkinMaxInfluences)) ++tooMany;
+                if (haveW && !(std::abs(sum - 1.0) <= 0.01)) ++notNormal;
             }
+            const std::string where = std::format("/meshes/{}/primitives/{} (node {})",
+                                                  std::size_t(node.mesh - d_->meshes), std::size_t(pi), nodeIndex);
+            f_.hit("joint_out_of_range", where, outOfRange, std::format("The skin has {} joints.", joints));
+            f_.hit("too_many_influences", where, tooMany);
+            if (haveW && weightsDone_.insert(ws[0]).second) f_.hit("weights_not_normalised", where, notNormal);
         }
     }
 

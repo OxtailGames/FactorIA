@@ -3,6 +3,7 @@
 #include <cgltf.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -11,6 +12,7 @@
 #include <format>
 #include <map>
 #include <mutex>
+#include <utility>
 
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
@@ -259,6 +261,102 @@ std::vector<std::string> SkeletonAsset::clip_names() const {
     return out;
 }
 
+namespace {
+
+// The influences of one vertex beyond the file's first set: every positive weight of every JOINTS_n / WEIGHTS_n pair, one
+// entry per joint.
+struct VertexInfluences {
+    std::array<std::pair<std::uint16_t, float>, 4 * kSkinReadSets> at{};
+    std::size_t count = 0;
+    void add(std::uint16_t joint, float weight) {
+        for (std::size_t i = 0; i < count; ++i)
+            if (at[i].first == joint) {
+                at[i].second += weight;
+                return;
+            }
+        at[count++] = {joint, weight};
+    }
+};
+
+// Reads set `set` of vertex `v` into `j` / `w`; a bad index or a weight that is not a positive number gives no influence.
+void read_influence_set(const cgltf_accessor* jnt, const cgltf_accessor* wgt, cgltf_size v, std::size_t jointCount,
+                        cgltf_uint (&j)[4], float (&w)[4]) {
+    if (v < jnt->count) cgltf_accessor_read_uint(jnt, v, j, 4);
+    if (v < wgt->count) cgltf_accessor_read_float(wgt, v, w, 4);
+    for (int k = 0; k < 4; ++k) {
+        if (j[k] >= jointCount) {
+            j[k] = 0;
+            w[k] = 0;
+        }  // a bad index must not read outside the palette
+        // negative (not valid glTF), not a number, or so large that the sum would overflow: none
+        if (!(w[k] > 0.0f && w[k] < 1e30f)) w[k] = 0;
+    }
+}
+
+// Fills sv.joints / weights (already sized to the vertex count), and joints1 / weights1 when some vertex follows more than
+// four joints. A vertex without weight in the sets past the first keeps the file's order. Returns how many vertices followed
+// more than kSkinMaxInfluences joints.
+std::size_t read_skin_vertices(SkinVertices& sv, const cgltf_accessor* const (&jnt)[kSkinReadSets],
+                               const cgltf_accessor* const (&wgt)[kSkinReadSets], std::size_t jointCount) {
+    std::size_t reduced = 0;
+    for (cgltf_size v = 0; v < sv.weights.size(); ++v) {
+        cgltf_uint j[4] = {0, 0, 0, 0};
+        float w[4] = {1, 0, 0, 0};
+        read_influence_set(jnt[0], wgt[0], v, jointCount, j, w);
+        VertexInfluences more;
+        bool beyond = false;  // some weight in a set past the first
+        for (int set = 1; set < kSkinReadSets; ++set) {
+            if (!jnt[set] || !wgt[set]) continue;
+            cgltf_uint je[4] = {0, 0, 0, 0};
+            float we[4] = {0, 0, 0, 0};
+            read_influence_set(jnt[set], wgt[set], v, jointCount, je, we);
+            for (int k = 0; k < 4; ++k) {
+                if (we[k] <= 0.0f) continue;
+                if (!beyond) {
+                    beyond = true;
+                    for (int f = 0; f < 4; ++f)
+                        if (w[f] > 0.0f) more.add(std::uint16_t(j[f]), w[f]);
+                }
+                more.add(std::uint16_t(je[k]), we[k]);
+            }
+        }
+        if (!beyond) {
+            const float sum = w[0] + w[1] + w[2] + w[3];
+            for (int k = 0; k < 4; ++k) {
+                sv.joints[v][std::size_t(k)] = std::uint16_t(j[k]);
+                sv.weights[v][std::size_t(k)] = sum > 1e-8f ? w[k] / sum : (k == 0 ? 1.0f : 0.0f);
+            }
+            continue;
+        }
+        std::sort(more.at.begin(), more.at.begin() + std::ptrdiff_t(more.count), [](const auto& a, const auto& b) {
+            return a.second != b.second ? a.second > b.second : a.first < b.first;
+        });
+        if (more.count > std::size_t(kSkinMaxInfluences)) ++reduced;
+        const std::size_t kept = std::min(more.count, std::size_t(kSkinMaxInfluences));
+        float sum = 0.0f;
+        for (std::size_t k = 0; k < kept; ++k) sum += more.at[k].second;
+        if (kept > 4 && !sv.wide()) {
+            sv.joints1.assign(sv.joints.size(), {0, 0, 0, 0});
+            sv.weights1.assign(sv.weights.size(), {0.0f, 0.0f, 0.0f, 0.0f});
+        }
+        for (std::size_t k = 0; k < std::size_t(kSkinMaxInfluences); ++k) {
+            const bool used = k < kept;
+            const std::uint16_t joint = used ? more.at[k].first : std::uint16_t(0);
+            const float weight = used && sum > 1e-8f ? more.at[k].second / sum : (k == 0 ? 1.0f : 0.0f);
+            if (k < 4) {
+                sv.joints[v][k] = joint;
+                sv.weights[v][k] = weight;
+            } else if (sv.wide()) {
+                sv.joints1[v][k - 4] = joint;
+                sv.weights1[v][k - 4] = weight;
+            }
+        }
+    }
+    return reduced;
+}
+
+}  // namespace
+
 Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std::string_view pathView,
                                      const ImportLimits& limits) {
     const std::string path(pathView);
@@ -436,16 +534,17 @@ Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std
         for (cgltf_size pi = 0; pi < node.mesh->primitives_count; ++pi) {
             const cgltf_primitive& prim = node.mesh->primitives[pi];
             if (prim.type != cgltf_primitive_type_triangles) continue;
-            const cgltf_accessor *pos = nullptr, *jnt = nullptr, *wgt = nullptr;
+            const cgltf_accessor* pos = nullptr;
+            const cgltf_accessor* jnt[kSkinReadSets] = {};
+            const cgltf_accessor* wgt[kSkinReadSets] = {};
             for (cgltf_size a = 0; a < prim.attributes_count; ++a) {
                 const cgltf_attribute& at = prim.attributes[a];
-                if (at.index != 0) continue;
-                if (at.type == cgltf_attribute_type_position)
+                if (at.type == cgltf_attribute_type_position && at.index == 0)
                     pos = at.data;
-                else if (at.type == cgltf_attribute_type_joints)
-                    jnt = at.data;
-                else if (at.type == cgltf_attribute_type_weights)
-                    wgt = at.data;
+                else if (at.type == cgltf_attribute_type_joints && at.index >= 0 && at.index < kSkinReadSets)
+                    jnt[at.index] = at.data;
+                else if (at.type == cgltf_attribute_type_weights && at.index >= 0 && at.index < kSkinReadSets)
+                    wgt[at.index] = at.data;
             }
             if (!pos) continue;
             SkinVertices sv;
@@ -464,25 +563,13 @@ Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std
                 out.skinVertices.push_back(std::move(sv));
                 continue;
             }
-            if (!jnt || !wgt) continue;
+            if (!jnt[0] || !wgt[0]) continue;
             sv.skin = int(node.skin - data->skins);
-            const std::size_t jointCount = node.skin->joints_count;
-            for (cgltf_size v = 0; v < pos->count; ++v) {
-                cgltf_uint j[4] = {0, 0, 0, 0};
-                float w[4] = {1, 0, 0, 0};
-                if (v < jnt->count) cgltf_accessor_read_uint(jnt, v, j, 4);
-                if (v < wgt->count) cgltf_accessor_read_float(wgt, v, w, 4);
-                for (int k = 0; k < 4; ++k) {
-                    if (j[k] >= jointCount) {
-                        j[k] = 0;
-                        w[k] = 0;
-                    }  // a bad index must not read outside the palette
-                    sv.joints[v][k] = std::uint16_t(j[k]);
-                    if (!(w[k] > 0.0f)) w[k] = 0;  // a weight that is negative (not valid glTF) or not a number: none
-                }
-                const float sum = w[0] + w[1] + w[2] + w[3];
-                for (int k = 0; k < 4; ++k) sv.weights[v][k] = sum > 1e-8f ? w[k] / sum : (k == 0 ? 1.0f : 0.0f);
-            }
+            const std::size_t dropped = read_skin_vertices(sv, jnt, wgt, node.skin->joints_count);
+            if (dropped > 0)
+                FA_WARN("animation",
+                        "'{}': {} vertices of node '{}' follow more than {} joints; the {} heaviest of each are kept", path,
+                        dropped, node.name ? node.name : "", kSkinMaxInfluences, kSkinMaxInfluences);
             out.skinVertices.push_back(std::move(sv));
         }
     }

@@ -20,6 +20,7 @@
 //   bounds_mismatch        warning  a POSITION accessor's min/max are not the bounds of its data
 //   normals_not_unit       warning  normals that are zero or not of length 1 (the renderer assumes unit normals)
 //   weights_not_normalised warning  joint weights that do not sum to 1 (the loader renormalises them)
+//   too_many_influences    warning  a vertex follows more than 8 joints (the loader keeps the 8 heaviest)
 //   texcoord_missing       warning  a textured material is used by a primitive that has no TEXCOORD_n for it
 //   degenerate             warning  triangles with no area, or that repeat a vertex
 //   mirrored_node          warning  a node with a negative scale (mirrored: its triangles wind the other way)

@@ -215,6 +215,7 @@ void register_validate_model_command(CommandRegistry& registry, const std::strin
         "`bounds_mismatch` "
         "(accessor min/max against the data), `normals_not_unit`, `weights_not_normalised` (the loader renormalises "
         "them), "
+        "`too_many_influences` (a vertex follows more than 8 joints: the loader keeps the 8 heaviest), "
         "`texcoord_missing` (a textured material on a primitive with no UVs), `degenerate` triangles, `mirrored_node` "
         "(negative "
         "scale), `units` (under 2 cm or over 100 m) and `skin_joints` (over 512: drawn in bind pose). Information: "
