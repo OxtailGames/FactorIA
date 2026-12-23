@@ -473,8 +473,8 @@ TEST_CASE("gltf scene: non-indexed geometry, large indices and more than four jo
                                  w1 = set_of(prim, cgltf_attribute_type_weights, 1);
         REQUIRE(j1.size() == 16);  // the first primitive uses four of the six vertices
         REQUIRE(w1.size() == 16);
-        CHECK(j1[0] == 1);
-        CHECK(j1[1] == 0);
+        CHECK(j1[0] == 1.0f);
+        CHECK(j1[1] == 0.0f);
         CHECK(w1[0] == doctest::Approx(0.06f));
         CHECK(w1[1] == doctest::Approx(0.04f));
         CHECK(w1[2] == 0.0f);
