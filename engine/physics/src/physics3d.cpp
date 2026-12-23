@@ -12,6 +12,7 @@
 #include <cmath>
 #include <format>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <unordered_set>
 #include <utility>
@@ -53,7 +54,9 @@ constexpr float kCastSkin = 0.01f;  // shape casts: penetration at `from` up to 
 constexpr float kManifoldGap = 0.003f;  // box-box manifold points this far above the reference face still count (m)
 constexpr int kRigidIterations = 8;     // velocity iterations of the rigid-body solver, per sub-step
 constexpr int kChainIterations = 16;    // ...for the bodies of a chain of three or more joined bodies (a rope bridge)
-constexpr float kChainDrag = 1.0f;      // ...and those bodies lose this much speed per second (1/s): a bridge settles
+constexpr float kRatioPerIteration = 2.0f;  // ...and one per this much of a jointed group's heaviest / lightest mass
+constexpr int kHeavyIterations = 512;       // ...up to this
+constexpr float kChainDrag = 1.0f;  // ...and those bodies lose this much speed per second (1/s): a bridge settles
 // A bone that moves or turns faster than this between two steps, and was not already about that fast the step before,
 // has jumped (a teleport, a respawn): no velocity.
 constexpr float kBoneMaxSpeed = 50.0f;   // m/s
@@ -904,7 +907,8 @@ void Physics3D::sync(World& world) {
             b.angVel = rb->angularVelocity;
         }
         b.hasRigid = rb != nullptr;
-        b.mass = rb ? std::max(rb->mass, 1e-4f) : 1.0f;
+        // (bounded: a script can write any number, and an infinite mass or a NaN one makes NaN velocities)
+        b.mass = rb && std::isfinite(rb->mass) ? clamp(rb->mass, 1e-4f, 1e9f) : 1.0f;
         b.invMass = b.type == BodyType::Dynamic ? 1.0f / b.mass : 0.0f;
         b.gravityScale = rb ? rb->gravityScale : 1.0f;
         b.damping = rb ? std::max(rb->linearDamping, 0.0f) : 0.0f;
@@ -1740,7 +1744,10 @@ void Physics3D::step(World& world, float dt) {
             if (it == index_.end()) continue;
             ib = it->second;
         }
-        jlinks.push_back({ia->second, ib, jp->useMotor && jp->type != JointType3D::Distance});  // (no motor there)
+        // A speed motor is at work; an orientation motor until it has rested for as long as a body takes to fall asleep.
+        const bool motor = (jp->useMotor && jp->type != JointType3D::Distance && jp->type != JointType3D::SixDof) ||
+                           jp->speedDriven || (jp->driveOn && jp->restTime < kTimeToSleep);
+        jlinks.push_back({ia->second, ib, motor});
     }
     if (!jlinks.empty() || chainsMarked_) {  // a chain of three or more jointed dynamic bodies gets more solver
                                              // iterations (a rope bridge settles); without joints nothing to reset
@@ -1761,14 +1768,38 @@ void Physics3D::step(World& world, float dt) {
         for (std::size_t i = 0; i < n; ++i) {
             bodies_[i].iterations = kRigidIterations;
             bodies_[i].chainDrag = 0.0f;
+            bodies_[i].posed = false;
             if (inJoint[i] && dyn(i)) ++size[chains.find(i)];
         }
+        for (std::size_t i = 0; i < n; ++i)
+            if (dyn(i) && size[chains.find(i)] >= 2) {
+                bodies_[i].posed = true;
+                chainsMarked_ = true;
+            }
         for (std::size_t i = 0; i < n; ++i)
             if (dyn(i) && size[chains.find(i)] >= 3) {
                 bodies_[i].iterations = kChainIterations;
                 bodies_[i].chainDrag = kChainDrag;
                 chainsMarked_ = true;
             }
+        // A heavy body at the end of light ones converges slowly, and an impulse carried over half solved feeds the
+        // chain energy. Such a group gets more iterations, in proportion to its mass ratio; its masses stay as they are.
+        std::vector<float>&most = S.mostInvMass, &least = S.leastInvMass;  // per group, by its root
+        most.assign(n, 0.0f);
+        least.assign(n, std::numeric_limits<float>::max());
+        for (std::size_t i = 0; i < n; ++i) {
+            if (!dyn(i) || !bodies_[i].posed) continue;
+            const std::size_t root = chains.find(i);
+            most[root] = std::max(most[root], bodies_[i].invMass);
+            least[root] = std::min(least[root], bodies_[i].invMass);
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            if (!dyn(i) || !bodies_[i].posed) continue;
+            const std::size_t root = chains.find(i);
+            const float ratio = least[root] > 0.0f ? most[root] / least[root] : 1.0f;
+            const float wanted = std::min(ratio / kRatioPerIteration, float(kHeavyIterations));
+            bodies_[i].iterations = std::max(bodies_[i].iterations, int(wanted));
+        }
     }
     const int subs = std::max(settings_.subSteps, 1);
     const float h = dt / float(subs);
@@ -2277,7 +2308,22 @@ void Physics3D::step(World& world, float dt) {
             for (const JointState* jp : jointOrder_)
                 if (jp->active && jp->live)
                     iterations = std::max(iterations, budget(jp->ia, jp->hasB ? jp->ib : jp->ia));
+        std::vector<RigidContact*>& contacts = sc_.passContacts;
+        std::vector<JointState*>& joints = sc_.passJoints;
+        contacts.clear();
+        joints.clear();
+        for (RigidContact& rc : list) contacts.push_back(&rc);
+        if (jointsOn)
+            for (JointState* jp : jointOrder_)
+                if (jp->active && jp->live) joints.push_back(jp);
         for (int it = 0; it < iterations; ++it) {
+            // One group may ask for hundreds of passes: those that are done leave the lists (at 1, 2, 4, 8... passes), so
+            // the rest of the world is not walked in each of them.
+            if ((it & (it - 1)) == 0 && it > 0) {
+                std::erase_if(contacts, [&](const RigidContact* rc) { return it >= budget(rc->ia, rc->ib); });
+                std::erase_if(joints,
+                              [&](const JointState* j) { return it >= budget(j->ia, j->hasB ? j->ib : j->ia); });
+            }
             if (it < kIterations) {
                 cover_tight();  // the rigid contacts and the joints of the last iteration moved bodies
                 for_pairs_live([&](std::size_t i, std::size_t k) {
@@ -2302,8 +2348,8 @@ void Physics3D::step(World& world, float dt) {
                     }
                 });
             }
-            for (std::size_t ri = 0; ri < list.size(); ++ri) {
-                RigidContact& rc = list[(it & 1) ? list.size() - 1 - ri : ri];
+            for (std::size_t ri = 0; ri < contacts.size(); ++ri) {
+                RigidContact& rc = *contacts[(it & 1) ? contacts.size() - 1 - ri : ri];
                 if (it >= budget(rc.ia, rc.ib)) continue;
                 solve_manifold(bodies_, rc, positional ? 2 : 0, h, soft, softStatic);
             }
@@ -2615,6 +2661,8 @@ void Physics3D::step(World& world, float dt) {
             for (std::size_t i : toiBodies) inScope[i] = 0;
         }
         iterate(held, true);  // after the motion: the relax pass of the contacts, the simple pairs and the joints
+        bound_joint_speeds();
+        measure_joints(h, s == 0, s + 1 == subs);
         {  // settling: a slow rotating body pressed against another dynamic body loses speed (a capsule rolling on a pile
             // has no other brake). A body alone on the ground keeps its motion: a puck, a ball rolling down a gentle slope,
             // a spin. (Damping those too made the pit of 1000 never sleep: what settles a pile is its own contacts.)
