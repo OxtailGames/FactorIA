@@ -305,7 +305,10 @@ The Viewport draws a `Joint3D` when its entity, or the body it connects, is sele
 also while the game plays. A dot marks `anchor`, a ring the other end, with a line between. A hinge shows its axis, the
 arc from `lowerLimit` to `upperLimit` (a circle without limits) and the present angle in white; a ball the cone of
 `swingLimit` and `swingLimit2` and a fan for a limited twist; a slider its rail and stops; a distance joint its shortest
-and longest, or its length. A joint with a problem is drawn in the warning colour.
+and longest, or its length. A sixDof joint shows each translation and rotation that is not locked, about its own axes: a
+limited one as a stretch with its stops or a sector between its limits, a free one as a thin line or circle, with where
+the joint is along it in white, and the present Z axis; its limits have no handles. A joint with a problem is drawn in
+the warning colour.
 
 With the joint's entity or connected body as the primary selection, in edit mode or paused, drag the points: `anchor`,
 `connectedAnchor` (distance joints, or with `autoAnchor` off; otherwise it follows `anchor`), a hinge's limits and a

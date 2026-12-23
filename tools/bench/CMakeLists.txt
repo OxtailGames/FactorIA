@@ -7,7 +7,9 @@ target_link_libraries(fa_bench_core PUBLIC fa_core PRIVATE fa_warnings)
 file(GLOB bench_srcs CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/benches/*.cpp)
 add_executable(fa_bench ${bench_srcs} src/main.cpp)
 target_include_directories(fa_bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/src/benches)
-target_link_libraries(fa_bench PRIVATE fa_bench_core fa_render fa_physics fa_audio fa_script fa_warnings)
+# fa_tooling (and with it fa_authoring and fa_runtime): bench_ragdoll.cpp makes its character with rig.create and
+# ragdoll.create.
+target_link_libraries(fa_bench PRIVATE fa_bench_core fa_render fa_physics fa_audio fa_script fa_tooling fa_warnings)
 fa_allow_duplicate_libraries(fa_bench)
 
 if(FA_BUILD_TESTS)

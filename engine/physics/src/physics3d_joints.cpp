@@ -616,6 +616,20 @@ std::optional<Physics::JointFrame3D> Physics3D::joint_frame(const World& world, 
     } else if (jt->type == JointType3D::Distance) {
         f.translation = length(d);
         f.length = limits.length > 0.0f ? limits.length : j.restLength;
+    } else if (jt->type == JointType3D::SixDof) {
+        JointState current;  // the motions and limits of now: `j` may be the solver's, from before an edit
+        read_sixdof(current, *jt);
+        for (std::size_t i = 0; i < 6; ++i) {
+            const Dof& dof = current.dof[i];
+            f.motion[i] = dof.motion;
+            f.dofLower[i] = i < 3 ? dof.lower : degrees(dof.lower);
+            f.dofUpper[i] = i < 3 ? dof.upper : degrees(dof.upper);
+        }
+        for (std::size_t i = 0; i < 3; ++i) f.axes[i] = normalize(frame_to_world(RB, j.refAxis[i]));
+        const int k = current.twistAxis;
+        f.twistAxis = k;
+        const bool free = current.dof[std::size_t(3 + k)].motion == JointMotion3D::Free;
+        f.angle = degrees(twist_angle(j.rest, a.rot, RB, j.frame[k], j.angle, free));
     }
     const bool linear = jt->type == JointType3D::Slider || jt->type == JointType3D::Distance;
     f.useLimits = jt->useLimits;

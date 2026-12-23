@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/hash.h"
 #include "fa/physics/physics.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/animation.h"
@@ -1023,6 +1024,38 @@ TEST_CASE("a ragdoll saved in the middle of a hit and a grab goes on after loadi
     CHECK(farthest_step(standing, joints(r.world(), hero)) < 0.005f);
 }
 
+// One hash on every platform, like the physics replay of engine/physics/tests/test_determinism.cpp: what a powered
+// ragdoll's bodies do while it is pushed over, bit for bit. A change of the simulation that moves every platform alike
+// updates the value; a platform that alone differs is not deterministic (rig.create, ragdoll.create or the simulation:
+// `made` is the pose and the speeds before the first step).
+TEST_CASE("ragdoll replay hash: a powered ragdoll falling gives the committed value on every platform") {
+    Rag r(kPersonModel, "humanoid");
+    add_floor(r);
+    const Entity hero = add_doll(r, "hero", {0, 0.5f, 0});
+    set_ragdoll(r, hero, {{"power", 0.5}});
+    const std::vector<Entity> bodies = bodies_of(r, hero);
+    auto feed = [&](Sha256& h) {
+        for (Entity b : bodies) {
+            const Mat4 at = r.world().world_matrix(b);
+            h.update(at.m, sizeof at.m);
+            const RigidBody3D& rb = *r.world().get<RigidBody3D>(b);
+            h.update(&rb.velocity, sizeof rb.velocity);
+            h.update(&rb.angularVelocity, sizeof rb.angularVelocity);
+        }
+    };
+    Sha256 made, fall;
+    feed(made);
+    r.run("ragdoll.activate", {{"entity", "hero"}, {"impulse", {0, 0, -40}}, {"bone", "head"}});
+    for (int i = 0; i < 12; ++i) {
+        r.engine.step(10);
+        feed(fall);
+    }
+    CHECK(r.world().world_position(body_on(r, hero, "root")).y < 0.5f);  // it did fall
+    const std::string got = fall.finish_hex().substr(0, 16);
+    INFO("ragdoll replay on ", FA_PLATFORM_NAME, ": ", got, " (made ", made.finish_hex().substr(0, 16), ")");
+    CHECK(got == "1fc4d981c81742df");
+}
+
 TEST_CASE("powered and hit ragdolls simulate the same with 0, 1 and 8 job threads") {
     std::vector<std::uint64_t> hashes;
     for (const char* threads : {"0", "1", "8"}) {
@@ -1323,5 +1356,38 @@ TEST_CASE("a copy of a character that holds something takes none of its holds") 
         CHECK(r.world().get<Joint3D>(crate) != nullptr);
         CHECK(grab_entities(r) == 1);
         CHECK(doll(r, hero).reactions.at("grabs").size() == 2);
+    }
+}
+
+TEST_CASE("a copy made where the original is not sends nothing and leaves a joint of the game's own") {
+    for (const std::string there : {"a joint of the game's", "no joint", "nothing"}) {
+        CAPTURE(there);
+        Rag r(kPersonModel, "humanoid");
+        const Entity hero = add_holder(r);
+        r.run("prefab.save", {{"id", "hero"}, {"path", "prefabs/holder.prefab.json"}});
+        r.run("scene.destroy", {{"id", r.world().id_of(hero)}});
+        r.engine.step(2);
+        const Entity crate = named(r, "crate");  // the name and the id the copy's record names
+        const std::string crate_id = r.world().id_of(crate);
+        REQUIRE(r.world().get<Joint3D>(crate) == nullptr);
+        if (there == "a joint of the game's")
+            r.run("scene.set_component",
+                  {{"id", crate_id}, {"component", "Joint3D"}, {"fields", {{"type", "distance"}}}});
+        else if (there == "nothing")
+            r.run("scene.destroy", {{"id", crate_id}});
+        listen_released(r);
+        r.run("scene.spawn", {{"prefab", "prefabs/holder.prefab.json"}, {"name", "hero copy"}});
+        const Entity twin = named(r, "hero copy");
+        r.engine.step(5);
+        CHECK_FALSE(doll(r, twin).reactions.contains("grabs"));
+        CHECK(grab_entities(r) == 0);
+        CHECK(r.run("ragdoll.release", {{"entity", r.world().id_of(twin)}}).at("released") == 0);
+        r.run("scene.destroy", {{"id", r.world().id_of(twin)}});
+        r.engine.step(3);
+        CHECK(released(r) == 0);
+        if (there == "a joint of the game's") {
+            REQUIRE(r.world().get<Joint3D>(crate) != nullptr);
+            CHECK(r.world().get<Joint3D>(crate)->type == JointType3D::Distance);
+        }
     }
 }

@@ -186,8 +186,11 @@ by the pelvis (or while getting up) the character goes limp. `strength` (0) is w
   `ragdoll.recover` lets go of every hold as soon as it is asked, also when there then turns out to be no room.
 - A character that is destroyed, made inactive or loses its `Ragdoll` lets go first: every hold ends, the joints and
   the weight the muscles changed are given back and the free parts of a partial ragdoll are held again.
-- A duplicate or a prefab instance of a character takes none of the original's holds and leaves their joints alone; its
-  own joints go back to the values the original's had before its muscles.
+- A duplicate or a prefab instance of a character takes none of the original's holds and leaves their joints alone, as
+  it does with a joint of the game's own on an entity that happens to have the name of the original's. It sends no
+  `ragdoll.released` for them. Its own joints go back to the values the original's had before its muscles.
+- A hold whose joint is not there when the character is loaded is forgotten without an event. Undoing a `scene.destroy`
+  in the editor brings the holds back with their joints.
 
 What is in flight (hits, holds, the joints' own values) is in `Ragdoll.reactions`, saved with the scene and hashed. It is
 the engine's to write: an entry it cannot read is dropped.

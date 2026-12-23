@@ -152,20 +152,29 @@ int end_grabs(World& world, Entity e, Ragdoll& r, const std::string& bone) {
 }
 
 // A duplicate or a prefab of a held character carries its records, and a copy of each helper. The joints of the records
-// are the original's: they are forgotten untouched, and the copied helpers, which no record names, go.
-void disown(World& world, Entity e, Ragdoll& r) {
+// are the original's, or the game's when another entity has the name: they are forgotten untouched and in silence, and
+// the copied helpers, which no record names, go. `fresh` (the component was just made: loaded, pasted or brought back by
+// an undo) also forgets a record whose joint is not there, since this character never had that hold.
+void disown(World& world, Entity e, Ragdoll& r, bool fresh) {
     const World& seen = world;
-    auto another = [&](Entity body) {
-        const Entity of = body.is_null() ? Entity{} : seen.parent(body);
-        return !of.is_null() && of != e && seen.get<Ragdoll>(of);
-    };
     std::vector<std::string> mine;
     if (const auto grabs = r.reactions.find("grabs"); grabs != r.reactions.end()) {
         for (std::size_t i = 0; i < grabs->size();) {
             const std::string id = (*grabs)[i]["joint"].get<std::string>();
-            const Entity joint = seen.find_by_id(id);
+            // A character being destroyed has freed its ids already, its helpers' too: they are found among its children.
+            Entity joint = seen.find_by_id(id);
+            for (Entity c : seen.children(e))
+                if (seen.id_of(c) == id) joint = c;
             const Joint3D* jt = joint.is_null() ? nullptr : seen.get<Joint3D>(joint);
-            if ((*grabs)[i]["own"].get<bool>() ? jt && another(jt->connected) : another(joint)) {
+            // Ours is a joint tied to a body of this character (a body destroyed since included), or a helper under it.
+            bool others = false;
+            if (!jt)
+                others = fresh;
+            else if ((*grabs)[i]["own"].get<bool>())
+                others = jt->connected.is_null() || (seen.alive(jt->connected) && seen.parent(jt->connected) != e);
+            else
+                others = seen.parent(joint) != e;
+            if (others) {
                 grabs->erase(grabs->begin() + std::ptrdiff_t(i));
                 continue;
             }
@@ -368,6 +377,8 @@ Result<Entity> ragdoll_grab(World& world, Entity e, const RagdollGrab& grab) {
 }
 
 void clean_reactions(World& world, Entity e, Ragdoll& r) {
+    const bool fresh = !r.holdsSeen;
+    r.holdsSeen = true;
     if (!r.reactions.is_object()) {
         r.reactions = Json::object();
         return;
@@ -441,7 +452,7 @@ void clean_reactions(World& world, Entity e, Ragdoll& r) {
         else if (const double x = calm->get<double>(); !calm->is_number_integer() || x < 0.0 || x > 1000.0)
             *calm = int(std::clamp(x, 0.0, 1000.0));
     }
-    if (had_grabs) disown(world, e, r);
+    if (had_grabs) disown(world, e, r, fresh);
 }
 
 void end_grab(World& world, Entity e, const Json& grab) {
