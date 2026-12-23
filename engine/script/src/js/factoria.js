@@ -754,6 +754,10 @@
       const o = typeof options === "object" && options !== null ? { fade: this.component.fade, ...options } : options;
       N.animCall(this.$h, "layerPlay", String(layer), String(clip), o);
     }
+    aim(point, options) {
+      const r = N.animCall(this.$h, "aim", point, options);
+      return { yaw: r[0], pitch: r[1] };
+    }
     set(name, value) { N.animCall(this.$h, "set", String(name), value); }
     get(name) {
       const c = this.component, v = c.values;

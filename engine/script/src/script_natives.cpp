@@ -1749,9 +1749,66 @@ NATIVE(isTouching) {  // (entity, x, y, z, tolerance)
     return JS_NewBool(ctx, ph.is_touching2d(W, e, {d.x, d.y}, static_cast<float>(arg_num(ctx, argc, argv, 4, 2.0))));
 }
 
+// The point and the options of animator.aim into `aim`; what is wrong with them otherwise.
+std::string read_aim(const Json& point, const Json& options, Vec3& to, AnimAim& aim) {
+    const auto number = [](const Json& j, float& out) {
+        if (!j.is_number()) return false;
+        out = static_cast<float>(std::clamp(j.get<double>(), -1e9, 1e9));
+        return true;
+    };
+    const bool named = point.is_object() && point.contains("x") && point.contains("y") && point.contains("z");
+    const bool listed = point.is_array() && point.size() == 3;
+    if (!(named && number(point["x"], to.x) && number(point["y"], to.y) && number(point["z"], to.z)) &&
+        !(listed && number(point[0], to.x) && number(point[1], to.y) && number(point[2], to.z)))
+        return "the point must be a world position {x, y, z}, got " + describe_json_value(point);
+    if (options.is_null()) return {};
+    if (!options.is_object()) return "the options must be an object, got " + describe_json_value(options);
+    const std::vector<std::string> keys{"yaw", "pitch", "speed", "params", "from"};
+    for (auto it = options.begin(); it != options.end(); ++it)
+        if (std::find(keys.begin(), keys.end(), it.key()) == keys.end()) {
+            const std::string meant = did_you_mean(it.key(), keys);
+            return "unknown option '" + it.key() + "'. " +
+                   (meant.empty() ? std::string("The options are yaw, pitch, speed, params and from.") : meant);
+        }
+    const auto range = [&](const char* key, float& lo, float& hi) -> std::string {
+        const auto it = options.find(key);
+        if (it == options.end()) return {};
+        float a = 0.0f, b = 0.0f;
+        if (number(*it, a) && a >= 0.0f) {
+            lo = -a;
+            hi = a;
+            return {};
+        }
+        if (it->is_array() && it->size() == 2 && number((*it)[0], a) && number((*it)[1], b) && a <= b) {
+            lo = a;
+            hi = b;
+            return {};
+        }
+        return std::string(key) + " must be the degrees it stays within, a number or [min, max], got " +
+               describe_json_value(*it);
+    };
+    if (std::string bad = range("yaw", aim.yawMin, aim.yawMax); !bad.empty()) return bad;
+    if (std::string bad = range("pitch", aim.pitchMin, aim.pitchMax); !bad.empty()) return bad;
+    if (const auto it = options.find("speed"); it != options.end())
+        if (!number(*it, aim.speed) || aim.speed < 0.0f)
+            return "speed must be degrees per second, 0 or more (0: at once), got " + describe_json_value(*it);
+    if (const auto it = options.find("params"); it != options.end()) {
+        if (!it->is_array() || it->size() != 2 || !(*it)[0].is_string() || !(*it)[1].is_string() || (*it)[0] == (*it)[1])
+            return "params must be two different parameter names, [yaw, pitch], got " + describe_json_value(*it);
+        aim.yawParam = (*it)[0].get<std::string>();
+        aim.pitchParam = (*it)[1].get<std::string>();
+    }
+    if (const auto it = options.find("from"); it != options.end()) {
+        if (!it->is_string()) return "from must be the name of a bone or a role, got " + describe_json_value(*it);
+        aim.from = it->get<std::string>();
+    }
+    return {};
+}
+
 // Animator calls of entity.animator: (entity, method, a, b). Methods: play(clip, fade), stop, set(name, value),
-// trigger(name), sample(clip, time), layerWeight(layer, weight), layerPlay(layer, clip, fade), boneTransform(name), clips.
-// Returns the clips for "clips" and [position, rotation, scale] as nine numbers for "boneTransform", nothing else; failures
+// trigger(name), sample(clip, time), layerWeight(layer, weight), layerPlay(layer, clip, fade), aim(point, options),
+// boneTransform(name), clips. "aim" returns [yaw, pitch].
+// Otherwise returns the clips for "clips" and [position, rotation, scale] as nine numbers for "boneTransform"; failures
 // throw a teaching Error.
 NATIVE(animCall) {
     SETUP;
@@ -1785,6 +1842,15 @@ NATIVE(animCall) {
         if (auto it = o.find("once"); it != o.end() && it->is_boolean()) options.once = it->get<bool>();
         r = animator_play_layer(W, e, arg_str(ctx, argc, argv, 2), arg_str(ctx, argc, argv, 3),
                                 static_cast<float>(fade), options);
+    } else if (m == "aim") {
+        Vec3 point;
+        AnimAim aim;
+        const std::string bad = read_aim(argc > 2 ? I->to_json(argv[2]) : Json(),
+                                         argc > 3 && !JS_IsUndefined(argv[3]) ? I->to_json(argv[3]) : Json(), point, aim);
+        if (!bad.empty()) return throw_err(ctx, "animator.aim: " + bad);
+        const auto to = animator_aim(W, e, point, aim, static_cast<float>(I->host->fixed_dt()));
+        if (!to) return throw_err(ctx, to.error().to_string());
+        return array_of(ctx, {to->x, to->y});
     } else if (m == "boneTransform") {
         auto at = bone_world_matrix(W, e, arg_str(ctx, argc, argv, 2));
         if (!at) return throw_err(ctx, at.error().to_string());

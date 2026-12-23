@@ -1964,6 +1964,10 @@ struct AnimatorRuntime {
     // The pose a `"from": "frozen"` fade fades from (the `frozen` source). Not saved: after a load that source's clip is
     // sampled where it was held.
     Pose frozenPose;
+    // animator_aim: where the bone it aims from rests on the model, found once per skeleton and `from`. Not saved.
+    std::shared_ptr<const SkeletonAsset> aimSkeleton;
+    std::string aimFrom;
+    Vec3 aimOrigin;
     float prevTime =
         -1.0f;  // time of the previous step, the start of the window of events to fire (-1: the clip just started)
     float lastTime = 0.0f;  // value `time` had after the last update (a different value means a script seeked)
