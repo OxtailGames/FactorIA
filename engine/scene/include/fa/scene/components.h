@@ -1841,6 +1841,37 @@ private:
 // What an Animator does with the movement of the clip's root bone (Animator.rootMotion, docs/animation/ANIMATION_3D_MOTION.md, "Root motion").
 enum class RootMotionMode : std::int32_t { Off, Planar, Full };
 
+// One clip the glTF Animator is mixing (AnimatorRuntime::sources).
+struct AnimSource {
+    int clip = -1;      // the model's animations first, then AnimatorRuntime::extraClips
+    float time = 0.0f;  // seconds into it
+    bool loop = true;
+    float weight = 1.0f;                            // over the sources under it, before its fade
+    float fadeElapsed = 0.0f, fadeDuration = 0.0f;  // fading in over the sources under it (0: not fading)
+    // Where the root bone is at time 0 of `clip` (root motion): what the visible pose keeps of the extracted axes.
+    // `clip` is the clip index it was sampled from (-1 = not sampled).
+    struct RootStart {
+        int clip = -1;
+        Vec3 pos{0, 0, 0};
+        float yaw = 0.0f;  // radians
+    } root;
+    Vec3 travel{0, 0, 0};  // what the root moved and turned in this step's span of the clip
+    float travelYaw = 0.0f;
+};
+
+struct AnimGraphAsset;  // a *.animgraph.json file (anim_graph.h)
+
+// An Animator with a `graph`: the file and the inline fields merged (anim_graph_sync, anim_graph.h).
+struct AnimGraphRuntime {
+    std::string path;                            // the `graph` it was built for
+    std::shared_ptr<const AnimGraphAsset> file;  // the last one that loaded
+    bool built = false;
+    int sincePoll = 0;                             // steps since the last look at the file
+    Json fromParams, fromStates, fromTransitions;  // the inline fields it was merged from
+    Json params, states, transitions;              // the merged machine
+    std::string problem;                           // the load error already said
+};
+
 // What the animation system (animation.h) keeps per Animator at run time. Never serialized; copying an Animator copies it.
 struct AnimatorRuntime {
     std::shared_ptr<const SkeletonAsset> skeleton;
@@ -1850,16 +1881,16 @@ struct AnimatorRuntime {
     bool started = false;    // the first update ran (initial clip / state entered)
     bool warned = false;     // a problem was already logged (once per animator)
     std::string activeClip;  // clip the animator is playing (its `clip` field differing means a script changed it)
-    int clipIndex = -1;
+    // The clips being mixed, bottom first. The last one plays `activeClip`, at Animator.time and Animator.loop (copied
+    // into it before a use); the ones under it fade out. Empty: the bind pose. Today at most two.
+    std::vector<AnimSource> sources;
     float prevTime =
         -1.0f;  // time of the previous step, the start of the window of events to fire (-1: the clip just started)
     float lastTime = 0.0f;  // value `time` had after the last update (a different value means a script seeked)
     bool finished = false;  // a non-looping clip reached its end (transitions with onFinish)
-    int fromIndex = -1;     // clip fading out (-1 = no fade running)
-    float fromTime = 0.0f;
-    bool fromLoop = true;
-    float fadeElapsed = 0.0f, fadeDuration = 0.0f;
-    std::vector<std::string> triggers;  // trigger() calls, true for one update
+    std::vector<std::string> triggers;        // trigger() calls, true for one update
+    std::vector<std::string> conditionsSeen;  // `when` texts already looked at for a warning (anim_graph.h)
+    AnimGraphRuntime graph;                   // Animator.graph
     ClipRuntimeBox clip;  // *.anim.json clips: bindings, driven fields, layers (empty while the Animator plays a glTF)
     // 3D clip files (anim3d.h): the `clips` of an Animator that plays a glTF model, converted to the model's bones. Their indices
     // follow the model's own animations (clip index >= skeleton->clips.size() is extraClips[index - size]).
@@ -1879,6 +1910,10 @@ struct AnimatorRuntime {
     // are turned on it). Without either the copy of the pose into `solvedPose` is skipped (it is empty then and a reader falls
     // back to `pose`).
     bool needsSolvedPose = false;
+    // A BoneAttachment hangs from a bone of this entity (set by prepare_bone_attachments every step), or a script asked where one
+    // is (boneTransform; stays set). Either way the pose is built every step, whatever rateByDistance says: simulation reads it.
+    bool boneTarget = false;
+    bool boneQueried = false;
     // Which write of the palettes animator_apply_pose made last: a number taken from one counter shared by every Animator, so it
     // never repeats, not even after the runtime was reset or the component added again. A system that rewrites the palettes every
     // step (SpringBones) sees that another writer (a rebuilt clip pose, IK3D) replaced its palettes when the number is not the one it left.
@@ -1892,14 +1927,6 @@ struct AnimatorRuntime {
     std::vector<int> rootChain;
     RootMotionMode rootModeSeen =
         RootMotionMode::Off;  // the mode the last pose was built with (a change rebuilds the pose)
-    // Where the root is at time 0 of the clip that plays (`rootStart`) and of the one fading out (`rootStartFrom`): what the visible pose
-    // keeps of the extracted axes. `clip` is the clip index they belong to (-1 = none).
-    struct RootStart {
-        int clip = -1;
-        Vec3 pos{0, 0, 0};
-        float yaw = 0.0f;  // radians
-    };
-    RootStart rootStart, rootStartFrom;
     // True from the step that made a movement (Animator.rootDelta, rootYawDelta) until apply_root_motion (runtime/root_motion.h) used it.
     bool rootPending = false;
     bool rootWarned = false;  // the controller warning of apply_root_motion was given
@@ -1930,6 +1957,7 @@ struct Animator {
         Json::object();  // state machine: {"idle": {"clip": "Idle", "loop": true, "speed": 1, "onEnter": "event"}}
     Json transitions =
         Json::array();             // state machine: [{"from": "idle", "to": "run", "when": "speed > 0.1", "fade": 0.2}]
+    std::string graph;             // *.animgraph.json: the base that params, states and transitions add to or replace
     Json events = Json::array();   // clip events: [{"clip": "Walk", "time": 0.3, "name": "footstep"}]
     std::string state;             // state machine: current state ("" = the first state of `states`)
     float time = 0.0f;             // runtime: seconds into the current clip (assignable: seek)
@@ -2168,6 +2196,24 @@ struct IK3DRuntime {
     float pelvisShift = 0.0f;  // the smoothed vertical shift of the pelvis, model units
     bool started = false;      // the first step ran (smoothing starts from the first answer, not from zero)
     bool warned = false;       // a problem was already logged (once per component)
+};
+
+// What update_bone_attachments (bone_attachment.h) keeps per BoneAttachment between steps. Never serialized.
+struct BoneAttachmentRuntime {
+    std::string warned;  // the problem already logged: the same one is not logged again
+};
+
+// Keeps this entity on a bone of a skinned model (docs/animation/ANIMATION_3D_ATTACH.md): while it applies, the entity's
+// world matrix is the bone's, then `offset`, `rotation` and `scale`; the Transform is not used, and never written.
+struct BoneAttachment {
+    Entity target = kNullEntity;  // the entity with the model; empty = the nearest ancestor with an Animator
+    std::string bone;             // socket, bone (node) name or rig role with side ("hand_r")
+    Vec3 offset{0, 0, 0};         // from the bone, in the bone's space
+    Vec3 rotation{0, 0, 0};       // degrees, as Transform.rotation
+    Vec3 scale{1, 1, 1};
+    bool inheritScale = true;  // false: the bone's and the target's scale do not resize the entity
+    bool enabled = true;
+    BoneAttachmentRuntime rt;
 };
 
 // 3D inverse kinematics on the skinned model of the Animator on the same entity (docs/ANIMATION.md, "3D IK"): after the

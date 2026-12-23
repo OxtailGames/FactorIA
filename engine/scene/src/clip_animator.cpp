@@ -1,5 +1,6 @@
 #include "clip_animator.h"
 #include "fa/scene/anim_clip.h"
+#include "fa/scene/anim_graph.h"
 #include "fa/scene/feel.h"
 
 #include <algorithm>
@@ -616,32 +617,6 @@ void emit_finished(World& w, Entity e, const std::string& clip, const std::strin
 
 // ------------------------------------------------------------------------------------------------------ state machine --
 
-struct Pick {
-    std::string to;
-    float fade = 0.2f;
-};
-
-// The first transition of `transitions` that leaves `state` and holds (same rules as the glTF Animator).
-bool pick_transition(const Json& states, const Json& transitions, const std::string& state, const Json& values,
-                     const std::vector<std::string>& triggers, bool finished, Pick& out) {
-    if (!states.is_object() || states.empty() || !transitions.is_array()) return false;
-    for (const Json& t : transitions) {
-        if (!t.is_object()) continue;
-        const std::string from = jstr(t, "from", "*"), to = jstr(t, "to");
-        if (to.empty() || to == state) continue;
-        if (from != "*" && from != state) continue;
-        const bool onFinish = jbool(t, "onFinish", false);
-        const std::string when = jstr(t, "when");
-        if (onFinish && !finished) continue;
-        if (!onFinish && when.empty()) continue;
-        if (!when.empty() && !animdetail::condition_holds(when, values, triggers)) continue;
-        out.to = to;
-        out.fade = jnum(t, "fade", 0.2f);
-        return true;
-    }
-    return false;
-}
-
 // Starts `name` on the main player. `strict`: a track that finds no entity or component is an error (play from a script);
 // otherwise it is a warning and the other tracks play.
 Result<void> start_main(World& w, Entity e, Animator& a, ClipRuntime& rt, const std::string& name, float fade,
@@ -674,30 +649,49 @@ Result<void> start_main(World& w, Entity e, Animator& a, ClipRuntime& rt, const 
     return {};
 }
 
+// Sets the Animator's loop and speed from the state `name` and plays its clip; `restart` false leaves a clip that is
+// already the main player's where it is.
+void apply_state(World& w, Entity e, Animator& a, ClipRuntime& rt, const std::string& name, const AnimStateDef& def,
+                 float fade, bool restart) {
+    a.loop = def.loop;
+    a.speed = def.speed;
+    if (def.clip && !def.clip->empty() && (restart || *def.clip != rt.main.name)) {
+        auto r = start_main(w, e, a, rt, *def.clip, fade, false);
+        if (!r) warn(w, e, rt, std::format("state '{}': {}", name, r.error().to_string()));
+    }
+    rt.loopForced = def.hasLoop;
+}
+
 void enter_state(World& w, Entity e, Animator& a, ClipRuntime& rt, const std::string& name, float fade) {
-    auto it = a.states.find(name);
-    if (it == a.states.end() || !it->is_object()) {
+    const Json& states = *anim_machine(a).states;
+    auto it = states.find(name);
+    if (it == states.end() || !it->is_object()) {
         warn(w, e, rt, std::format("state '{}' is not in `states`", name));
         return;
     }
     const std::string prev = a.state;
     a.state = name;
-    a.loop = jbool(*it, "loop", true);
-    a.speed = jnum(*it, "speed", 1.0f);
-    const std::string clip = jstr(*it, "clip");
-    if (!clip.empty()) {
-        auto r = start_main(w, e, a, rt, clip, fade, false);
-        if (!r) warn(w, e, rt, std::format("state '{}': {}", name, r.error().to_string()));
-    }
-    rt.loopForced = it->contains("loop");
-    const std::string onEnter = jstr(*it, "onEnter");
-    if (!onEnter.empty()) animdetail::emit_game_event(w, onEnter, e, Json::object({{"state", name}, {"from", prev}}));
+    const AnimStateDef def = anim_state_def(*it, false);
+    apply_state(w, e, a, rt, name, def, fade, true);
+    if (def.onEnter && !def.onEnter->empty())
+        animdetail::emit_game_event(w, *def.onEnter, e, Json::object({{"state", name}, {"from", prev}}));
 }
 
 void run_main_machine(World& w, Entity e, Animator& a, ClipRuntime& rt) {
-    Pick pick;
-    if (pick_transition(a.states, a.transitions, a.state, a.values, a.rt.triggers, rt.main.finished, pick))
+    const AnimMachine m = anim_machine(a);
+    AnimPick pick;
+    if (anim_pick_transition(w, e, a, *m.states, *m.transitions, a.state, rt.main.finished, false, pick))
         enter_state(w, e, a, rt, pick.to, pick.fade);
+}
+
+// The graph file changed under a playing machine: a state that is gone gives way to the start state, and the one that
+// plays takes its new clip, loop and speed.
+void apply_graph_change(World& w, Entity e, Animator& a, ClipRuntime& rt, const AnimGraphChange& change) {
+    const AnimResume resume = anim_graph_resume(w, e, a, change);
+    if (resume.enter) enter_state(w, e, a, rt, resume.state, 0.2f);
+    if (resume.apply)
+        apply_state(w, e, a, rt, resume.state, anim_state_def((*anim_machine(a).states)[resume.state], false), 0.2f,
+                    false);
 }
 
 // ---------------------------------------------------------------------------------------------------------- layers ----
@@ -733,17 +727,17 @@ void enter_layer_state(World& w, Entity e, Animator& a, ClipRuntime& rt, ClipLay
     }
     const std::string prev = L.state;
     L.state = name;
-    L.stateLoopSet = it->contains("loop") && (*it)["loop"].is_boolean();
-    L.stateLoop = jbool(*it, "loop", true);
-    L.stateSpeed = jnum(*it, "speed", 1.0f);
-    const std::string clip = jstr(*it, "clip");
-    if (!clip.empty()) {
-        auto r = start_layer_clip(w, e, a, rt, L, clip, fade, false);
+    const AnimStateDef def = anim_state_def(*it, false);
+    L.stateLoopSet = def.loopIsBool;
+    L.stateLoop = def.loop;
+    L.stateSpeed = def.speed;
+    if (def.clip && !def.clip->empty()) {
+        auto r = start_layer_clip(w, e, a, rt, L, *def.clip, fade, false);
         if (!r) warn(w, e, rt, std::format("layer '{}' state '{}': {}", L.name, name, r.error().to_string()));
     }
-    const std::string onEnter = jstr(*it, "onEnter");
-    if (!onEnter.empty())
-        animdetail::emit_game_event(w, onEnter, e, Json::object({{"state", name}, {"from", prev}, {"layer", L.name}}));
+    if (def.onEnter && !def.onEnter->empty())
+        animdetail::emit_game_event(w, *def.onEnter, e,
+                                    Json::object({{"state", name}, {"from", prev}, {"layer", L.name}}));
 }
 
 // Rebuilds the layer list when Animator.layers changed (a script assigned it, or the editor did): players of layers that are
@@ -854,10 +848,11 @@ void update_layers(World& w, Entity e, Animator& a, ClipRuntime& rt, float dt) {
             }
         }
         if (hasStates) {
-            Pick pick;
-            const Json none = Json::array();
-            if (pick_transition(L.config["states"], L.config.contains("transitions") ? L.config["transitions"] : none,
-                                L.state, a.values, a.rt.triggers, L.player.finished, pick))
+            AnimPick pick;
+            static const Json none = Json::array();
+            const auto t = L.config.find("transitions");
+            if (anim_pick_transition(w, e, a, L.config["states"], t != L.config.end() ? *t : none, L.state,
+                                     L.player.finished, false, pick))
                 enter_layer_state(w, e, a, rt, L, pick.to, pick.fade);
         }
         if (L.player.name.empty() || dt <= 0.0f) continue;
@@ -883,13 +878,14 @@ bool uses_clip_files(const World& w, Entity e, const Animator& a) {
 void update(World& w, Entity e, Animator& a, float dt) {
     AnimatorRuntime& art = a.rt;
     ClipRuntime& rt = art.clip.ensure();
+    const AnimGraphChange change = anim_graph_sync(w, e, a, true);
     if (!art.started) {
         art.started = true;
-        if (a.values.empty() && a.params.is_object()) a.values = a.params;
+        const AnimMachine m = anim_machine(a);
+        if (a.values.empty() && m.params->is_object()) a.values = *m.params;
         validate_clips(w, e, a, rt);
-        if (a.states.is_object() && !a.states.empty()) {
-            const std::string first = a.states.begin().key();
-            enter_state(w, e, a, rt, a.states.contains(a.state) ? a.state : first, 0.0f);
+        if (m.states->is_object() && !m.states->empty()) {
+            enter_state(w, e, a, rt, anim_start_state(*m.states, a.state), 0.0f);
         } else if (!a.clip.empty()) {
             auto r = start_main(w, e, a, rt, a.clip, 0.0f, false);
             if (!r) warn(w, e, rt, r.error().to_string());
@@ -899,6 +895,7 @@ void update(World& w, Entity e, Animator& a, float dt) {
             rt.sincePoll = 0;
             poll(w, e, a, rt);
         }
+        if (change.reloaded) apply_graph_change(w, e, a, rt, change);
         if (a.clip != rt.main.name) {
             if (a.clip.empty()) {
                 rt.main = ClipPlayer{};
@@ -1003,7 +1000,9 @@ Result<void> sample(World& w, Entity e, Animator& a, std::string_view clip, floa
     }
     if (!a.rt.started) {
         a.rt.started = true;
-        if (a.values.empty() && a.params.is_object()) a.values = a.params;
+        anim_graph_ensure(w, e, a);
+        const Json& params = *anim_machine(a).params;
+        if (a.values.empty() && params.is_object()) a.values = params;
     }
     const float t = std::clamp(time, 0.0f, b.asset->duration);
     ClipPlayer& p = rt.main;

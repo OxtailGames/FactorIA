@@ -232,3 +232,49 @@ TEST_CASE("entity.animator: keyframed 2D clips, sample, layers and their errors 
     ev(h, "e.animator.playLayer('p', 'swing', 0)");
     CHECK(h.scripts.errors().empty());
 }
+
+TEST_CASE("entity.animator.boneTransform and BoneAttachment from scripts, and letting go of what is held") {
+    TestHost h("anim_bone_js");
+    h.file("assets/models/rig.gltf", read_all("engine/render/tests/data/skinned_two_bone.gltf"));
+    REQUIRE(h.start());
+    ev(h, R"(globalThis.hero = world.spawn({ id: 'hero', components: { MeshRenderer: { mesh: 'assets/models/rig.gltf' },
+            Animator: { clip: 'Bend', loop: false } } });
+        globalThis.sword = world.spawn({ id: 'sword', components: { BoneAttachment: { bone: 'Tip', offset: [0, 1, 0] } } },
+            { parent: hero });)");
+    h.step_frames(90);  // past the end of Bend: the Tip stays turned 90 degrees
+    CHECK(num(h, "hero.animator.boneTransform('Tip').position.y") == doctest::Approx(1.0));
+    CHECK(num(h, "hero.animator.boneTransform('Tip').rotation.z") == doctest::Approx(90.0).epsilon(0.001));
+    CHECK(num(h, "hero.animator.boneTransform('Tip').scale.x") == doctest::Approx(1.0));
+    CHECK(num(h, "sword.worldPosition.x") == doctest::Approx(-1.0).epsilon(0.001));
+    CHECK(num(h, "sword.worldPosition.y") == doctest::Approx(1.0).epsilon(0.001));
+    CHECK(ev_err(h, "hero.animator.boneTransform('Tpi')").find("Tip") != std::string::npos);
+
+    // The two lines of the docs, on a child of the character and on a thing that names it with `target` (no parent).
+    ev(h, R"(globalThis.ring = world.spawn({ id: 'ring', components: { BoneAttachment: { target: 'hero', bone: 'Tip',
+            offset: [0, 2, 0], rotation: [0, 0, 45], scale: [3, 1, 1] } } });
+        for (const held of [sword, ring]) {  // a child along each axis: where they are tells the turn and size of the thing
+            world.spawn({ id: held.id + '_x', components: { Transform: { position: [1, 0, 0] } } }, { parent: held });
+            world.spawn({ id: held.id + '_y', components: { Transform: { position: [0, 1, 0] } } }, { parent: held });
+        })");
+    h.step_frames(2);
+    for (const char* name : {"sword", "ring"}) {
+        INFO(name);
+        const std::string e = name;
+        const auto world_place = [&] {
+            return ev(h,
+                      "['" + e + "', '" + e + "_x', '" + e +
+                          "_y'].flatMap((id) => { const p = world.find(id).worldPosition; return [p.x, p.y, p.z]; })");
+        };
+        const Json held = world_place();
+        const double turn = e == "sword" ? 90.0 : 135.0, size = e == "sword" ? 1.0 : 3.0;
+        ev(h, e + ".get('BoneAttachment').enabled = false; " + e + ".setParent(null, true);");
+        h.step_frames(2);
+        const Json loose = world_place();
+        REQUIRE(loose.size() == held.size());
+        for (std::size_t i = 0; i < held.size(); ++i)
+            CHECK(loose[i].get<double>() == doctest::Approx(held[i].get<double>()).epsilon(0.001));
+        CHECK(num(h, e + ".get('Transform').rotation.z") == doctest::Approx(turn).epsilon(0.001));
+        CHECK(num(h, e + ".get('Transform').scale.x") == doctest::Approx(size).epsilon(0.001));
+    }
+    CHECK(h.scripts.errors().empty());
+}

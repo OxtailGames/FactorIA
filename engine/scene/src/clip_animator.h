@@ -103,8 +103,7 @@ Result<void> play_layer(World& w, Entity e, Animator& a, std::string_view layer,
 }  // namespace clipanim
 
 namespace animdetail {
-// The state machine's condition language and the game event, shared with the glTF side of the Animator (animation.cpp).
-bool condition_holds(const std::string& expr, const Json& values, const std::vector<std::string>& triggers);
+// The game event, shared with the glTF side of the Animator (animation.cpp).
 void emit_game_event(World& w, const std::string& name, Entity source, Json data);
 }  // namespace animdetail
 

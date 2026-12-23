@@ -40,6 +40,7 @@ struct SkelNode {
     float length = 0.0f;  // distance from the head to the tail at rest; 0 = not stored
     int morphTargets =
         0;  // the morph targets of the mesh on this node (its first primitive's count); 0 = no mesh or none
+    bool socket = false;  // a named place for things to hang from (extras "socket", bone_attachment.h), not a bone
 };
 
 // A skin: joints are node indices; inverseBind[i] belongs to joints[i] (identity when the file has none).

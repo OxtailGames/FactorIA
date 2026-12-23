@@ -843,6 +843,57 @@
           }
         }
       }
+    },
+    "sockets": {
+      "type": "array",
+      "maxItems": 64,
+      "description": "Named places for things to hang from (a BoneAttachment names one): rig.add_socket writes them, and rig.bake puts each in the .glb as a node that is no joint.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "bone"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,47}$",
+            "description": "What the socket is called; not the name of a bone."
+          },
+          "bone": {
+            "type": "string",
+            "description": "The bone of the rig it hangs from, e.g. hand_r."
+          },
+          "offset": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3,
+            "description": "From the head of the bone, model units. Default [0, 0, 0]."
+          },
+          "rotation": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3,
+            "description": "Degrees, as Transform.rotation. Default [0, 0, 0]."
+          },
+          "scale": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3,
+            "description": "Default [1, 1, 1]."
+          }
+        }
+      }
     }
   }
 }

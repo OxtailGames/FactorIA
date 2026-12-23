@@ -18,6 +18,15 @@ namespace fa::validate_detail {
 void check_animator_clips(const std::string& file, const World& world, const Json& source, std::set<std::string>& named,
                           ValidationReport& report, const ImportLimits& limits);
 
+// The state machine of each Animator of `world` (inline, its `graph` file, and its layers), by check_anim_graph. The graph
+// files the Animators name are added to `used`. The models are read under `limits`.
+void check_animator_graphs(const std::string& file, const World& world, const Json& source, std::set<std::string>& used,
+                           ValidationReport& report, const ImportLimits& limits);
+
+// Every *.animgraph.json under the project (the same folders as the clips) and every file in `used`: valid JSON and a
+// valid graph; one that no Animator names (not in `used`) is also checked on its own.
+void check_anim_graph_files(const std::set<std::string>& used, ValidationReport& report);
+
 // Each IK3D component of `world`: it needs an Animator that plays a skinned model, and its `solvers` must pass ik3d_check_solvers
 // against that model's bones (pointers inside the component). The model is read under `limits`.
 void check_ik3d(const std::string& file, const World& world, const Json& source, ValidationReport& report,

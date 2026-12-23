@@ -11,6 +11,7 @@
 #include <format>
 #include <map>
 #include <mutex>
+#include <optional>
 
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
@@ -93,13 +94,14 @@ Json extras_json(const cgltf_data* data, const cgltf_extras& extras) {
     return out.is_discarded() ? Json() : out;
 }
 
-// rig.bake's bone triple and rest direction (rig_glb.cpp): extras {role, index, side, chain, axis, length}.
+// rig.bake's bone triple and rest direction (rig_glb.cpp): extras {role, index, side, chain, axis, length}, and {socket} on a socket node.
 void read_node_extras(const cgltf_data* data, const cgltf_node& n, SkelNode& out) {
     const Json x = extras_json(data, n.extras);
     if (!x.is_object()) return;
     if (auto it = x.find("role"); it != x.end() && it->is_string()) out.role = it->get<std::string>();
     if (auto it = x.find("index"); it != x.end() && it->is_number_integer()) out.roleIndex = it->get<int>();
     if (auto it = x.find("side"); it != x.end() && it->is_string()) out.side = it->get<std::string>();
+    if (auto it = x.find("socket"); it != x.end() && it->is_boolean()) out.socket = it->get<bool>();
     if (auto it = x.find("chain"); it != x.end() && it->is_string()) out.chain = it->get<std::string>();
     if (auto it = x.find("chainIndex"); it != x.end() && it->is_number_integer()) out.chainIndex = it->get<int>();
     if (auto it = x.find("length"); it != x.end() && it->is_number()) out.length = it->get<float>();
@@ -503,11 +505,31 @@ struct CacheEntry {
     std::string contentHash;  // sha256 of the bytes, only kept while racy
     ImportLimits
         limits;  // the limits it was read under: under other limits it is read again (and refused when it is over them)
-    std::shared_ptr<const SkeletonAsset> asset;
+    std::shared_ptr<const SkeletonAsset> asset;  // null: the file did not parse, and `error` says why
+    std::optional<Error> error;
+
+    Result<std::shared_ptr<const SkeletonAsset>> answer() const {
+        if (error) return *error;
+        return asset;
+    }
 };
 std::map<std::string, CacheEntry>& cache() {
     static std::map<std::string, CacheEntry> c;
     return c;
+}
+// Does the glTF read other files (.bin)? A failure of one that does is not remembered: such a file can arrive or change
+// while the .gltf stays as it was.
+bool reads_other_files(const std::vector<std::uint8_t>& bytes) {
+    const cgltf_options options{};
+    cgltf_data* data = nullptr;
+    if (cgltf_parse(&options, bytes.data(), bytes.size(), &data) != cgltf_result_success) return false;
+    bool other = false;
+    for (cgltf_size i = 0; i < data->buffers_count; ++i) {
+        const char* uri = data->buffers[i].uri;
+        other = other || (uri && std::strncmp(uri, "data:", 5) != 0);
+    }
+    cgltf_free(data);
+    return other;
 }
 bool within_racy_window(std::int64_t mtime) {
     return mtime >= 0 && fs::file_time_ns(std::filesystem::file_time_type::clock::now()) - mtime < kRacyWindowNs;
@@ -518,37 +540,41 @@ Result<std::shared_ptr<const SkeletonAsset>> load_skeleton(std::string_view path
     const std::string path(pathView);
     const std::int64_t mtime = fs::modified_time(path);
     const std::int64_t size = fs::file_size(path);
-    std::shared_ptr<const SkeletonAsset> cachedRacy;
-    std::string racyHash;
+    std::optional<CacheEntry> kept;  // an entry whose file time cannot be trusted yet
     {
         std::lock_guard lock(g_cacheMutex);
         auto it = cache().find(path);
         if (it != cache().end() && it->second.mtime == mtime && it->second.size == size &&
             it->second.limits == limits) {
-            if (!it->second.racy) return it->second.asset;
-            cachedRacy = it->second.asset;
-            racyHash = it->second.contentHash;
+            if (!it->second.racy) return it->second.answer();
+            kept = it->second;
         }
     }
     auto bytes = fs::read_bytes(path);
     if (!bytes) return bytes.error();
     const bool racy = within_racy_window(mtime);
-    std::string hash = cachedRacy || racy ? sha256_hex(bytes->data(), bytes->size()) : std::string();
-    if (cachedRacy &&
-        hash == racyHash) {  // the same bytes: share the parsed asset; trusted by time once the file is old enough
+    std::string hash = kept || racy ? sha256_hex(bytes->data(), bytes->size()) : std::string();
+    if (kept &&
+        hash == kept->contentHash) {  // the same bytes: the same answer; trusted by time once the file is old enough
         if (!racy) {
             std::lock_guard lock(g_cacheMutex);
-            if (auto it = cache().find(path); it != cache().end() && it->second.asset == cachedRacy) {
+            if (auto it = cache().find(path); it != cache().end() && it->second.contentHash == hash) {
                 it->second.racy = false;
                 it->second.contentHash.clear();
             }
         }
-        return cachedRacy;
+        return kept->answer();
     }
     auto parsed = parse_skeleton(*bytes, path, limits);
     if (!parsed) {
-        std::lock_guard lock(g_cacheMutex);  // an entry read under other limits is not served either: forget it
-        if (auto it = cache().find(path); it != cache().end() && !(it->second.limits == limits)) cache().erase(it);
+        // Remembered until the file changes: what asks every step (BoneAttachment, an Animator) does not read it again.
+        const bool remember = !reads_other_files(*bytes);
+        std::lock_guard lock(g_cacheMutex);
+        if (remember)
+            cache()[path] =
+                CacheEntry{mtime, size, racy, racy ? std::move(hash) : std::string(), limits, {}, parsed.error()};
+        else if (auto it = cache().find(path); it != cache().end())
+            cache().erase(it);  // nor is an older answer served for bytes that are gone
         return parsed.error();
     }
     if (!parsed->clips.empty() && parsed->skinVertices.empty()) {
@@ -561,7 +587,7 @@ Result<std::shared_ptr<const SkeletonAsset>> load_skeleton(std::string_view path
     }
     auto asset = std::make_shared<const SkeletonAsset>(std::move(*parsed));
     std::lock_guard lock(g_cacheMutex);
-    cache()[path] = CacheEntry{mtime, size, racy, racy ? std::move(hash) : std::string(), limits, asset};
+    cache()[path] = CacheEntry{mtime, size, racy, racy ? std::move(hash) : std::string(), limits, asset, {}};
     return asset;
 }
 

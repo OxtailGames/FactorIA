@@ -3,7 +3,8 @@
 Part of [Animation](../ANIMATION.md): 3D bone clips, 3D IK, generators, retargeting and previews.
 
 Pages: this one (the clips, IK, morph targets, spring bones, generators, retargeting, cleaning, previews and checks) and
-[ANIMATION_3D_MOTION.md](ANIMATION_3D_MOTION.md) (root motion, the motion database and motion matching).
+[ANIMATION_3D_MOTION.md](ANIMATION_3D_MOTION.md) (root motion, the motion database and motion matching) and
+[ANIMATION_3D_ATTACH.md](ANIMATION_3D_ATTACH.md) (things on bones and sockets).
 
 ## 3D bone clips
 

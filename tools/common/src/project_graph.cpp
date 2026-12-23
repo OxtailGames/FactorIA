@@ -373,6 +373,7 @@ struct Builder {
         if (ends_with(lower, ".weather.json")) return "weather";
         if (ends_with(lower, ".visemes.json")) return "visemes";
         if (ends_with(lower, ".moods.json")) return "moods";
+        if (ends_with(lower, ".animgraph.json")) return "animgraph";
         if (ends_with(lower, ".worldmap.json")) return "worldmap";
         if (ends_with(lower, ".biomes.json")) return "biomes";
         if (ends_with(lower, kTableSuffix)) return "table";
@@ -741,8 +742,9 @@ bool plain_candidate(const std::string& path) {
     return ends_with(lower, ".timeline.json") || ends_with(lower, ".voxel.json") || ends_with(lower, ".level.json") ||
            ends_with(lower, ".rewrite.json") || ends_with(lower, ".daycycle.json") ||
            ends_with(lower, ".weather.json") || ends_with(lower, ".visemes.json") || ends_with(lower, ".moods.json") ||
-           ends_with(lower, ".worldmap.json") || ends_with(lower, ".biomes.json") || ends_with(lower, kTableSuffix) ||
-           ends_with(lower, ".song.json") || ends_with(lower, ".vfx.json") || ends_with(lower, kDialogueSuffix) ||
+           ends_with(lower, ".animgraph.json") || ends_with(lower, ".worldmap.json") ||
+           ends_with(lower, ".biomes.json") || ends_with(lower, kTableSuffix) || ends_with(lower, ".song.json") ||
+           ends_with(lower, ".vfx.json") || ends_with(lower, kDialogueSuffix) ||
            (starts_with(lower, "locales/") && ends_with(lower, ".json"));
 }
 

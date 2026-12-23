@@ -42,6 +42,11 @@ endif()
 
 fa_add_tests(scene DEPS fa_ext_cgltf fa_ext_meshoptimizer)
 
+# test_anim_graph.cpp counts the allocations of a warm animation step with the counter of the audio tests.
+if(TARGET fa_test_scene)
+    target_sources(fa_test_scene PRIVATE ${FA_ROOT}/engine/audio/tests/alloc_counter.cpp)
+endif()
+
 # The particle and feel replay hashes (tests/test_det_replay.cpp) run ONLY here, so CI can print them: `ctest -R det_replay_hashes
 # -V`. The cases are marked doctest::skip() so the `scene` test above does not run them a second time; --no-skip runs them.
 if(TARGET fa_test_scene)

@@ -10,6 +10,7 @@
 
 #include "editor_internal.h"
 #include "fa/core/strings.h"
+#include "fa/scene/bone_attachment.h"
 #include "fa/tooling/material_presets.h"
 #include "imgui_internal.h"  // ImGuiItemFlags_MixedValue: a checkbox that shows "several values"
 
@@ -526,6 +527,58 @@ void Editor::draw_inspector_component_multi(const std::vector<Entity>& ents, con
     ImGui::PopID();
 }
 
+bool Editor::draw_bone_picker(Entity e, const std::string& key, const FieldInfo& f, const Json& cur, bool disabled,
+                              Json& out) {
+    World& w = engine_->world();
+    const BoneAttachment* a = w.get<BoneAttachment>(e);
+    const Entity target = a ? bone_attachment_target(w, e, *a) : kNullEntity;
+    if (target.is_null() || skinned_model_path(w, target).empty()) return draw_field_widget(key, f, cur, disabled, out);
+    const std::string now = cur.is_string() ? cur.get<std::string>() : std::string();
+    bool changed = false;
+    ImGui::PushID(key.c_str());
+    ImGui::BeginDisabled(disabled);
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(220, 0), ImVec2(FLT_MAX, 300));  // the value column is narrow
+    if (ImGui::BeginCombo("##bone", now.empty() ? "(pick a bone)" : now.c_str())) {
+        if (ImGui::IsWindowAppearing()) {
+            inspBoneFilter_.clear();
+            ImGui::SetKeyboardFocusHere();
+        }
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputTextWithHint("##filter", "Filter", &inspBoneFilter_);
+        const Result<AttachNames> names = model_attach_names(w, target);
+        if (!names) {
+            ImGui::TextWrapped("%s", names.error().message.c_str());
+        } else {
+            const std::string filter = to_lower(inspBoneFilter_);
+            const auto group = [&](const char* title, const std::vector<std::string>& list) {
+                bool titled = false;
+                for (const std::string& n : list) {
+                    if (to_lower(n).find(filter) == std::string::npos) continue;
+                    if (!titled) ImGui::SeparatorText(title);
+                    titled = true;
+                    ImGui::PushID(title);  // a socket and a bone may have one name
+                    if (ImGui::Selectable(n.c_str(), n == now)) {
+                        out = n;
+                        changed = true;
+                    }
+                    ImGui::PopID();
+                    at_track("insp:bone:" + n);
+                }
+            };
+            group("Sockets", names->sockets);
+            group("Bones", names->bones);
+            group("Rig roles", names->roles);
+        }
+        ImGui::EndCombo();
+    }
+    at_track("insp:" + key, !disabled);
+    tooltip(field_tip(f, disabled));
+    ImGui::EndDisabled();
+    ImGui::PopID();
+    return changed;
+}
+
 void Editor::draw_physical_picker(const std::string& component, const std::vector<std::string>& ids,
                                   const std::vector<Json>& current) {
     const bool light = component == "Light";
@@ -681,6 +734,13 @@ void Editor::draw_inspector_component(Entity e, const TypeInfo& type) {
     }
     if (open) {
         if (type.name == "Transform") {
+            if (w.bone_frame(e) != nullptr) {
+                ImGui::TextDisabled("Not used while on a bone");
+                at_track("insp:onbone");
+                tooltip(
+                    "A BoneAttachment places this entity: move it with the attachment's offset, rotation and scale. "
+                    "The Transform takes over again when it is let go.");
+            }
             const Vec2 slot = w.ui_layout_offset(e);
             if (slot.x != 0.0f || slot.y != 0.0f) {  // a Panel or ScrollList places this entity (ui_rect.h)
                 ImGui::TextDisabled("Placed by its parent's layout");
@@ -736,7 +796,9 @@ void Editor::draw_inspector_component(Entity e, const TypeInfo& type) {
                     draw_material_params(e, cur, type.name, f.name);
                 } else {
                     Json out;
-                    if (draw_field_widget(key, f, value, disabled, out)) {
+                    if (type.name == "BoneAttachment" && f.name == "bone"
+                            ? draw_bone_picker(e, key, f, value, disabled, out)
+                            : draw_field_widget(key, f, value, disabled, out)) {
                         std::string err;
                         CommandResult r = edit_command("insp:" + id + ":" + key, "scene.set_component",
                                                        field_edit_args(id, type.name, f.name, out), &err);

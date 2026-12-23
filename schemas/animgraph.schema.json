@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://factoria.dev/schemas/animgraph.schema.json",
+  "title": "FactorIA animation graph (*.animgraph.json, format factoria.animgraph/1)",
+  "description": "The state machine of an Animator in a file of its own, so that several entities share it: parameters, states and transitions. Animator.graph names the file; the Animator's inline params, states and transitions add to it or replace by name. Unknown keys are refused. Errors name the file and the JSON pointer; docs/animation/ANIMATION_GRAPH.md explains the format and the `when` grammar.",
+  "type": "object",
+  "required": [
+    "format"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional schema reference for editors."
+    },
+    "format": {
+      "const": "factoria.animgraph/1",
+      "description": "File format identifier. Always \"factoria.animgraph/1\"."
+    },
+    "params": {
+      "type": "object",
+      "description": "Parameter name -> its start value. Conditions read them; scripts set them.",
+      "additionalProperties": {
+        "type": [
+          "number",
+          "boolean"
+        ]
+      }
+    },
+    "states": {
+      "type": "object",
+      "description": "State name -> the state. The first one declared is the start state.",
+      "additionalProperties": {
+        "$ref": "#/$defs/state"
+      }
+    },
+    "transitions": {
+      "type": "array",
+      "description": "Looked at in this order every step; the first one that holds is taken, at most one per step.",
+      "items": {
+        "$ref": "#/$defs/transition"
+      }
+    }
+  },
+  "$defs": {
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "clip": {
+          "type": "string",
+          "description": "The clip it plays, by name: a clip of the model or a key of Animator.clips."
+        },
+        "loop": {
+          "type": "boolean",
+          "description": "Whether the clip repeats."
+        },
+        "speed": {
+          "type": "number",
+          "description": "Playback speed (default 1)."
+        },
+        "onEnter": {
+          "type": "string",
+          "description": "Game event emitted when the state is entered."
+        }
+      }
+    },
+    "transition": {
+      "type": "object",
+      "required": [
+        "to"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": "string",
+          "description": "The state it leaves; \"*\" (the default) is any state."
+        },
+        "to": {
+          "type": "string",
+          "description": "The state it goes to."
+        },
+        "when": {
+          "type": "string",
+          "description": "Condition over parameters and triggers, e.g. \"speed > 0.1 && (grounded || !falling)\"."
+        },
+        "onFinish": {
+          "type": "boolean",
+          "description": "Only once the clip that plays has ended."
+        },
+        "fade": {
+          "type": "number",
+          "description": "Cross-fade in seconds (default 0.2)."
+        }
+      }
+    }
+  }
+}

@@ -21,6 +21,8 @@ file: test_image_exr.cpp
 # ---- engine scene (engine/scene/tests)
 # billboard_component_tests.cpp: the Billboard is a 3D component (Feature::Mesh3D)
 file: billboard_component_tests.cpp
+# test_bone_attachment.cpp: BoneAttachment is a skeleton component (Feature::Mesh3D) and every scene of the file hangs from a glTF rig
+file: test_bone_attachment.cpp
 # components_world_m75_tests.cpp: 8 of 11 cases (the scenes of the last one have a Foliage, which the profile does not load)
 case: m75 world: every new field and component is reflected with a doc string
 case: m75 world: an old scene loads unchanged and saves without any of the new keys
@@ -34,6 +36,10 @@ case: m111.2c foliage: windMask and the push fields have their defaults and are 
 case: ik3d: foot placement lowers the pelvis for a lower foot and lifts a foot onto a step
 case: ik3d: foot placement tilts the foot to a slope and a two-bone solver follows a named entity
 case: anim3d: the Animator plays a 3D clip file on a skinned rig, with events, looping and a changed file
+# test_anim_graph.cpp: 1 of 11 cases
+case: anim graph: a warm step of the skeleton allocates nothing
+# test_anim_identity.cpp: 1 of 2 cases (the other one plays 2D clips only)
+case: anim identity: the skeleton runtime gives the recorded bits (fades, interruptions, root motion, events)
 # test_animation.cpp: 13 of 18 cases
 case: skeleton: a missing file and a missing clip teach
 case: animator: plays a clip in the fixed step and writes the palette
@@ -325,8 +331,9 @@ case: soundfont: mistakes say which file, which track and how to fix them
 case: audio streaming: a streamed mp3 plays to its end like the same mp3 decoded whole
 
 # ---- engine script (engine/script/tests)
-# test_animation_script.cpp: 2 of 8 cases
+# test_animation_script.cpp: 2 of 9 cases
 case: entity.animator: play, parameters, events and a state machine from scripts
+case: entity.animator.boneTransform and BoneAttachment from scripts, and letting go of what is held
 # test_listener_lifetime.cpp: 16 of 23 cases (their scene has a Video and a MusicPlayer, which the profile does not load)
 case: entity events: on its own entity, a behaviour's listeners end with it and a hot reload leaves one of each
 case: entity events: a compile error and its fix neither lose a listener for good nor double it

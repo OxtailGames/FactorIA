@@ -110,7 +110,8 @@ public:
     std::vector<Entity> entities() const;  // alive entities, creation order
     void clear();                          // destroy everything immediately, reset settings
 
-    // Active = EntityInfo.active and all ancestors active. Answered from the hierarchy cache (see world_matrix).
+    // Active = EntityInfo.active and all ancestors active. Answered from the hierarchy cache (see world_matrix). What hangs
+    // from a bone (below) also needs what it hangs from to be active.
     bool active_in_hierarchy(Entity e) const;
     void set_active(Entity e, bool active);
 
@@ -303,6 +304,29 @@ public:
     // the entries below it that go with it are not counted one by one. It never goes down; reading through a const
     // World does not move it.
     std::uint64_t hierarchy_version() const;
+
+    // ---- On a bone (BoneAttachment, bone_attachment.h) ----
+    // Where an attached entity is drawn and simulated: its world matrix is the TARGET's world matrix times `bone` times its
+    // offset, rotation and scale, instead of its parent's times its Transform, which is neither read nor written. Like the layout
+    // offset below it only changes the matrix, so nothing of it is saved and children follow. It is composed when a matrix is
+    // read, so a target that moves takes the entity with it at once; `bone` is as old as the last update_bone_attachments.
+    struct BoneFrame {
+        Entity target;
+        Mat4 bone = Mat4::identity();  // the attach point in the target's space
+        Vec3 offset{0, 0, 0};
+        Vec3 rotation{0, 0, 0};  // degrees
+        Vec3 scale{1, 1, 1};
+        bool inheritScale = true;  // false: the scale of the target and of the bone is taken out, only `scale` is left
+    };
+    // False, with `e` left unattached, when it would make a cycle (the target hangs from `e` itself) or `target` is not alive.
+    bool set_bone_frame(Entity e, const BoneFrame& frame);
+    void clear_bone_frame(Entity e);
+    const BoneFrame* bone_frame(Entity e) const;      // null: not attached
+    std::vector<Entity> bone_frame_entities() const;  // the attached entities, sorted
+    // The entity whose world matrix the one of `e` is built from: the target while attached, else the parent.
+    Entity transform_parent(Entity e) const;
+    // The Animators prepare_bone_attachments told to pose every step (so that the next call can take that back).
+    std::vector<Entity>& bone_targets() { return boneTargets_; }
 
     // The UI layout's placement of a laid-out child (Panel / ScrollList children, ui.h): where the slot is, as an offset in UI
     // units in the parent's layout space, kept OUT of Transform.position (the author's own offset from the slot). It is
@@ -544,6 +568,7 @@ private:
     Rng rng_;
     FeelState feel_;
     InterpState interp_;
+    std::vector<Entity> boneTargets_;
     ImportLimits importLimits_;
     std::uint64_t importLimitsGeneration_ = 0;
     EdgeInsets safeInsets_;

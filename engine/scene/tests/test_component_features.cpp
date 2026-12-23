@@ -41,10 +41,11 @@ TEST_CASE("component features: each feature lists the components of its block") 
         return out;
     };
     CHECK(names_of(Feature::Mesh3D) ==
-          std::set<std::string>{"MeshRenderer",  "Billboard",       "Light",        "Decal",         "IK3D",
-                                "Crowd",         "MotionMatcher",   "MorphWeights", "LodGroup",      "Occluder",
-                                "OcclusionArea", "OcclusionPortal", "SpringBones",  "SplineMesh",    "SplineJunction",
-                                "Water",         "Shells",          "VoxelVolume",  "LevelGeometry", "GeometryCache"});
+          std::set<std::string>{"MeshRenderer",   "Billboard",     "Light",           "Decal",        "IK3D",
+                                "BoneAttachment", "Crowd",         "MotionMatcher",   "MorphWeights", "LodGroup",
+                                "Occluder",       "OcclusionArea", "OcclusionPortal", "SpringBones",  "SplineMesh",
+                                "SplineJunction", "Water",         "Shells",          "VoxelVolume",  "LevelGeometry",
+                                "GeometryCache"});
     CHECK(names_of(Feature::Lighting3D) == std::set<std::string>{"ReflectionProbe", "LightProbeGroup", "RealtimeGI"});
     CHECK(names_of(Feature::Terrain) ==
           std::set<std::string>{"Terrain", "Foliage", "ScatterRule", "StreamedWorld", "StreamingAnchor"});

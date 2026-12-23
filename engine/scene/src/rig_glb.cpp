@@ -126,6 +126,21 @@ Result<std::vector<std::uint8_t>> rig_to_glb(const MeshData& model, const RigFit
             if (!parent.contains("children")) parent["children"] = Json::array();
             parent["children"].push_back(int(i + 1));
         }
+    // the sockets: nodes that are no joint, each under its bone (the bones rest unrotated, so this is the bone's own frame)
+    for (const RigSocket& s : fit.sockets) {
+        const int bone = fit.find(s.bone);
+        if (bone < 0) continue;
+        const Quat q = Quat::from_euler_deg(s.rotation);
+        Json node = {{"name", s.name},
+                     {"translation", Json::array({s.offset.x, s.offset.y, s.offset.z})},
+                     {"extras", {{"socket", true}}}};
+        if (s.rotation != Vec3{0, 0, 0}) node["rotation"] = Json::array({q.x, q.y, q.z, q.w});
+        if (s.scale != Vec3{1, 1, 1}) node["scale"] = Json::array({s.scale.x, s.scale.y, s.scale.z});
+        Json& parent = nodes[std::size_t(bone) + 1];
+        if (!parent.contains("children")) parent["children"] = Json::array();
+        parent["children"].push_back(int(nodes.size()));
+        nodes.push_back(node);
+    }
     root["scenes"][0]["nodes"].push_back(1);
     root["skins"] =
         Json::array({{{"name", "rig"},
