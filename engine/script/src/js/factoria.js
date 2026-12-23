@@ -757,6 +757,7 @@
       if (name in v) return v[name];
       const p = c.params;
       if (name in p) return p[name];
+      if (name === "state") return c.state;
       throw new Error(`the Animator has no parameter '${name}'${closest(name, Object.keys(p)) ? `; did you mean '${closest(name, Object.keys(p))}'?` : "; declare it in the Animator's params"}`);
     }
     trigger(name) { N.animCall(this.$h, "trigger", String(name)); }

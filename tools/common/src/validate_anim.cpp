@@ -349,9 +349,12 @@ void check_blend_clips(const std::string& file, const World& world, Entity e, co
                        ValidationReport& report) {
     Json params, states, transitions;
     merge_anim_graph(graph, an.params, an.states, an.transitions, params, states, transitions);
-    const bool blends = states.is_object() && std::any_of(states.begin(), states.end(), [](const Json& state) {
-                            return state.is_object() && state.contains("blend");
-                        });
+    // Every state with a `blend`, those of a machine inside another one too.
+    std::vector<std::pair<std::string, const Json*>> blendStates;
+    for (const std::string& path : anim_state_paths(states))
+        if (const Json* state = anim_find_state(states, path); state && state->contains("blend"))
+            blendStates.emplace_back(path, state);
+    const bool blends = !blendStates.empty();
     if (!blends && !(graph && graph->markers.is_object() && !graph->markers.empty())) return;
     const std::string who = "Animator '" + world.id_of(e) + "'";
     // Each clip's `loop` (-1: the file says nothing, as a glTF does) and length, the clip files over the model's own.
@@ -363,10 +366,10 @@ void check_blend_clips(const std::string& file, const World& world, Entity e, co
             if (auto clip = load_anim3d(it.value().get<std::string>()); clip.ok())
                 clips[it.key()] = {(*clip)->loop ? 1 : 0, (*clip)->duration};
         }
-    for (auto it = states.begin(); it != states.end(); ++it) {
-        if (!it->is_object() || !it->contains("blend") || it->contains("loop")) continue;
+    for (const auto& [path, state] : blendStates) {
+        if (state->contains("loop")) continue;
         AnimBlendDef def;
-        read_anim_blend((*it)["blend"], "", def);
+        read_anim_blend((*state)["blend"], "", def);
         std::string looping, once;
         for (const AnimBlendPoint& point : def.points)
             if (const auto clip = clips.find(point.clip); clip != clips.end()) {
@@ -374,11 +377,18 @@ void check_blend_clips(const std::string& file, const World& world, Entity e, co
                 if (clip->second.first == 0) once = point.clip;
             }
         if (looping.empty() || once.empty()) continue;
-        const bool inlined = an.states.is_object() && an.states.contains(it.key());
+        // Inline states replace those of the graph file by their name at the top level.
+        const bool inlined = an.states.is_object() && an.states.contains(path.substr(0, path.find('/')));
+        std::string pointer = "/states/";
+        for (const char c : path)
+            if (c == '/')
+                pointer += "/states/";
+            else
+                pointer += c;
         report.errors.push_back(
-            {inlined ? file : an.graph, (inlined ? base : std::string()) + "/states/" + it.key() + "/blend/points",
-             std::format("{}: the blend of state '{}' mixes '{}', which loops, with '{}', which does not.", who,
-                         it.key(), looping, once),
+            {inlined ? file : an.graph, (inlined ? base : std::string()) + pointer + "/blend/points",
+             std::format("{}: the blend of state '{}' mixes '{}', which loops, with '{}', which does not.", who, path,
+                         looping, once),
              "Give every clip of the blend the same `loop`, or say it on the state: \"loop\": true."});
     }
     if (graph && graph->markers.is_object())

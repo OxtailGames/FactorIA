@@ -16,6 +16,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "fa/core/features.h"
@@ -1851,6 +1852,24 @@ struct AnimRootStart {
 
 struct AnimBlendDef;  // a state's `blend` (anim_blend.h)
 
+// Which transitions may take over while a transition's cross-fade runs (its `interrupt`, anim_graph.h).
+enum class AnimInterrupt : std::uint8_t { None, Source, Destination, Any };
+
+// What the state machine (anim_graph.h) of an Animator, or of a 2D layer, keeps between steps besides the path of its
+// state. A save keeps what a graph uses of it in Animator.blendState.
+struct AnimMachineRuntime {
+    std::string active;   // the path the machine is in; a `state` that differs from it was written by a script
+    double cycles = 0.0;  // cycles the state has played since it was entered (`exitTime`)
+    // {machine path, the child it was left at}: the machines with `history`.
+    std::vector<std::pair<std::string, std::string>> history;
+    std::string fadeFrom;  // the state the transition of the running cross-fade was taken from
+    AnimInterrupt interrupt = AnimInterrupt::Destination;  // ... and its `interrupt`
+    bool reverse = false;                                  // the state's speed is negative: what plays runs backwards
+    bool fadeTail = false;          // a clip that does not loop ended during its cross-fade, which goes on
+    std::uint16_t shortStates = 0;  // transitions in a row out of states that have no length
+    bool shortWarned = false;
+};
+
 // One point of a blend state being played.
 struct AnimBlendVoice {
     int clip = -1;  // as AnimSource::clip
@@ -1883,6 +1902,9 @@ struct AnimSource {
     bool loop = true;
     float weight = 1.0f;                            // over the sources under it, before its fade
     float fadeElapsed = 0.0f, fadeDuration = 0.0f;  // fading in over the sources under it (0: not fading)
+    int fadeCurve = 0;     // the easing of that fade, an index of clip_ease_names() (anim_clip.h)
+    bool reverse = false;  // under another source: it goes on playing backwards
+    bool frozen = false;   // under a `"from": "frozen"` fade: AnimatorRuntime::frozenPose, or this clip held still
     using RootStart = AnimRootStart;
     RootStart root;
     Vec3 travel{0, 0, 0};  // what the root moved and turned in this step's span of the clip
@@ -1919,6 +1941,10 @@ struct AnimatorRuntime {
     // The clips being mixed, bottom first. The last one plays `activeClip`, at Animator.time and Animator.loop (copied
     // into it before a use); the ones under it fade out. Empty: the bind pose. Today at most two.
     std::vector<AnimSource> sources;
+    AnimMachineRuntime machine;  // the state machine of this Animator (not its 2D layers)
+    // The pose a `"from": "frozen"` fade fades from (the `frozen` source). Not saved: after a load that source's clip is
+    // sampled where it was held.
+    Pose frozenPose;
     float prevTime =
         -1.0f;  // time of the previous step, the start of the window of events to fire (-1: the clip just started)
     float lastTime = 0.0f;  // value `time` had after the last update (a different value means a script seeked)

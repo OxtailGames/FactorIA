@@ -89,7 +89,8 @@ event fires (shake, hit-stop, flash, push, squash, spawn, sound: [GAME_FEEL.md](
 
 A data-driven state machine is built into the component: parameters, states (a clip each) and transitions. No script is
 needed to walk, run and jump; the script only sets parameters. The same machine drives glTF clips, 2D clips and 2D
-layers, and can live in a file several entities share ([Animation graphs](animation/ANIMATION_GRAPH.md)).
+layers, can live in a file several entities share, and has substates, exit times, fade curves, interruption rules and
+speeds that follow a parameter ([Animation graphs](animation/ANIMATION_GRAPH.md)).
 
 ```json
 "Animator": {
@@ -122,11 +123,14 @@ Rules, all checked in the fixed step:
   true, `speed` default 1) and sends the game event named by its `onEnter`, with `{ id, state, from }`.
 - `transitions` are tried in order and the first that matches fires. `from` is a state name; leave it out or write `"*"`
   for any state. A transition to the state you are already in is ignored.
+- A script can also move the machine itself (`set("state", "run")`, or assigning `state`): the state is entered without a
+  fade, with its events. A name that is no state is refused by `set` and warned once when assigned.
 - `when` is an expression: `speed > 0.1 && (grounded || !falling)`, `hp <= 0`. Operators: `> >= < <= == !=`, `!`,
   `&&`, `||` and parentheses. A bare name is true for a non-zero number, `true`, or a `trigger()` this step. Booleans
   count as 1/0. The grammar and its errors: [Animation graphs](animation/ANIMATION_GRAPH.md), "The `when` grammar".
 - `onFinish: true` fires when the current non-looping clip has ended (alone, or together with `when`). A transition needs a
   `when` or `onFinish`; one without would fire every step and is skipped.
-- `fade` is the cross-fade in seconds (default 0.2).
+- `fade` is the cross-fade in seconds (default 0.2); its curve, a frozen pose and what may interrupt it are in
+  [Animation graphs](animation/ANIMATION_GRAPH.md).
 - `set()` of a name not in `params` is an error that lists the declared ones ("did you mean"). `trigger()` needs no
   declaration.

@@ -307,7 +307,7 @@ TEST_CASE("anim identity: the skeleton runtime gives the recorded bits (fades, i
     CHECK(hex(directAt) == "018774c18ba46d48 19a0933d0cbfe6c8 374c64423fac254f 2d791f60f543ba71 "
                            "7f66eaf5063e1651 190eef416c014925 f904181beae155a1 1423c09365f718c1");
     CHECK(hex(hashAt) == "b7e60d33abd2611c 71822bddfddef74b 0dabdee1ea509638 a0712cf50dc89e1e "
-                          "e71aa40b360ddb50 8f3fdd884ae6088f d00fca0f1b6153a3 c5e2218e0a2b05d6");
+                         "e71aa40b360ddb50 8f3fdd884ae6088f d00fca0f1b6153a3 c5e2218e0a2b05d6");
 }
 
 TEST_CASE("anim identity: the 2D clips give the recorded bits (state machine, layers, events)") {
@@ -369,7 +369,7 @@ TEST_CASE("anim identity: the 2D clips give the recorded bits (state machine, la
     CHECK(hex(machineAt) == "8af82ba24bcedae6 3841965dc6a227ca cf735b749289f3af 7eac1c8f23cff7df "
                             "348cf7cd4778f480 694706635d0cbec9 69e917b5498bfd01 6e1e510d1d2d393f");
     CHECK(hex(hashAt) == "26a259c5036efa0d 3b37031ed6fb9885 db4636d43b0ba0da e6b876be2f6c14b3 "
-                          "3e219f898a491457 573629b7ae6c5c5e 9bba11465649d705 5628f5dc91db6053");
+                         "3e219f898a491457 573629b7ae6c5c5e 9bba11465649d705 5628f5dc91db6053");
 }
 
 // A graph file with a blend state, cross-fades from and into it, `speed` of a state and a sync transition: what the
@@ -424,7 +424,7 @@ TEST_CASE("anim identity: a graph file with a blend gives the recorded bits") {
     CHECK(eventCount == 12);
     CHECK(hex({events.h}) == "c32933a37462ef8b");
     CHECK(hex(poseAt) == "b151aea722acbcdb 512e481f7cac950a 0cd74cbfc97ed33c a21788623434787d "
-                          "33ca3ef2e6fd3210 e8fe5ffc4005593c d1572a2cf36535d7 0df1e35c2fcacf1c");
+                         "33ca3ef2e6fd3210 e8fe5ffc4005593c d1572a2cf36535d7 0df1e35c2fcacf1c");
     CHECK(hex(hashAt) == "a7eefe517a10c7a0 8f298ef1733d59ee 3407604ba6dc3b48 13e538c4c5596621 "
-                          "f66e566bfa2332ac 8f3573f41e00f644 5b662ea3da8f7368 03bc6759c83332fd");
+                         "f66e566bfa2332ac 8f3573f41e00f644 5b662ea3da8f7368 03bc6759c83332fd");
 }

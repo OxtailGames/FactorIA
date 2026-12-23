@@ -1,7 +1,9 @@
+#include "fa/scene/anim_clip.h"
 #include "fa/scene/anim_graph.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <format>
@@ -463,84 +465,266 @@ void unknown_keys(Issues& out, bool inFile, const std::string& pointer, const Js
                     !inFile);  // the inline fields have always ignored them
 }
 
+void wrong_type(Issues& out, bool inFile, std::string pointer, const std::string& field, const char* type,
+                const Json& got, std::string hint) {
+    problem(out, inFile, std::move(pointer),
+            std::format("{} must be {}, got {}", field, type, describe_json_value(got)), std::move(hint));
+}
+
+const std::vector<std::string>& interrupt_names() {
+    static const std::vector<std::string> names{"none", "source", "destination", "any"};
+    return names;
+}
+
+void check_curve(Issues& out, bool inFile, const std::string& pointer, const Json& curve, const std::string& name) {
+    if (!curve.is_string()) {
+        wrong_type(out, inFile, pointer, "`curve` of " + name, "a string", curve, "Example: \"curve\": \"inOut\".");
+        return;
+    }
+    const std::string& value = curve.get_ref<const std::string&>();
+    if (!contains(clip_ease_names(), value))
+        problem(out, inFile, pointer, std::format("`curve` of {} is '{}', which is no curve", name, value),
+                did_you_mean(value, clip_ease_names()));
+}
+
+void check_fade(Issues& out, bool inFile, const std::string& at, const std::string& name, const Json& t) {
+    const auto fade = t.find("fade");
+    if (fade == t.end() || fade->is_number()) return;
+    const std::string here = at + "/fade";
+    if (!fade->is_object()) {
+        wrong_type(out, inFile, here, "`fade` of " + name, "a number of seconds, or an object", *fade,
+                   "Example: \"fade\": 0.2, or \"fade\": {\"time\": 0.2, \"curve\": \"inOut\"}.");
+        return;
+    }
+    unknown_keys(out, inFile, here, *fade, {"time", "curve", "from"}, ("`fade` of " + name).c_str());
+    if (auto v = fade->find("time"); v != fade->end() && !v->is_number())
+        wrong_type(out, inFile, here + "/time", "`fade.time` of " + name, "a number of seconds", *v,
+                   "Example: \"time\": 0.2.");
+    if (auto v = fade->find("curve"); v != fade->end()) {
+        check_curve(out, inFile, here + "/curve", *v, name);
+        if (auto outer = t.find("curve"); outer != t.end() && *outer != *v)
+            problem(out, inFile, here + "/curve", name + " has two different curves",
+                    "Say `curve` once, on the transition or in its `fade`.");
+    }
+    if (auto v = fade->find("from"); v != fade->end() && !(v->is_string() && v->get<std::string>() == "frozen"))
+        problem(out, inFile, here + "/from", std::format("`fade.from` of {} must be \"frozen\"", name),
+                "Write \"from\": \"frozen\" to fade from the pose as it was, or leave it out.");
+}
+
+// One level's transitions; `pointer` is where the array is.
+void check_transition_list(Issues& out, bool inFile, const std::string& pointer, const Json& transitions) {
+    if (!transitions.is_array()) {
+        wrong_type(out, inFile, pointer, "`transitions`", "an array", transitions,
+                   "Example: [{\"from\": \"idle\", \"to\": \"walk\", \"when\": \"speed > 0.1\"}].");
+        return;
+    }
+    for (std::size_t i = 0; i < transitions.size(); ++i) {
+        const Json& t = transitions[i];
+        const std::string at = pointer + "/" + std::to_string(i);
+        const std::string name = std::format("transition {}", i);
+        if (!t.is_object()) {
+            wrong_type(out, inFile, at, name, "an object", t,
+                       "Example: {\"to\": \"walk\", \"when\": \"speed > 0.1\"}.");
+            continue;
+        }
+        unknown_keys(
+            out, inFile, at, t,
+            {"from", "to", "when", "onFinish", "fade", "sync", "exitTime", "curve", "offset", "interrupt", "onExit"},
+            name.c_str());
+        for (const char* key : {"from", "to", "when", "onExit"})
+            if (auto v = t.find(key); v != t.end() && !v->is_string())
+                wrong_type(out, inFile, at + "/" + key, std::format("`{}` of {}", key, name), "a string", *v,
+                           key == std::string_view("when") ? "Example: \"when\": \"speed > 0.1\"."
+                                                           : "Name a state of `states`.");
+        for (const char* key : {"onFinish", "sync"})
+            if (auto v = t.find(key); v != t.end() && !v->is_boolean())
+                wrong_type(out, inFile, at + "/" + key, std::format("`{}` of {}", key, name), "true or false", *v,
+                           std::format("Example: \"{}\": true.", key));
+        for (const char* key : {"exitTime", "offset"})
+            if (auto v = t.find(key); v != t.end() && !(v->is_number() && v->get<double>() >= 0.0))
+                wrong_type(out, inFile, at + "/" + key, std::format("`{}` of {}", key, name),
+                           "a number of cycles, 0 or more", *v,
+                           std::format("Example: \"{}\": 0.75 (three quarters of the way through).", key));
+        check_fade(out, inFile, at, name, t);
+        if (auto v = t.find("curve"); v != t.end()) check_curve(out, inFile, at + "/curve", *v, name);
+        if (auto v = t.find("interrupt"); v != t.end()) {
+            if (!v->is_string())
+                wrong_type(out, inFile, at + "/interrupt", "`interrupt` of " + name, "a string", *v,
+                           "One of \"none\", \"source\", \"destination\" (the default), \"any\".");
+            else if (const std::string& value = v->get_ref<const std::string&>(); !contains(interrupt_names(), value))
+                problem(out, inFile, at + "/interrupt",
+                        std::format("`interrupt` of {} is '{}', which is none of the four", name, value),
+                        did_you_mean(value, interrupt_names()));
+        }
+        if (bool_at(t, "sync", false) && number_at(t, "offset", 0.0f, false) != 0.0f)
+            problem(out, inFile, at + "/offset", name + " has both `sync` and `offset`",
+                    "Each says where the new state starts: keep one.");
+    }
+}
+
+void check_states(Issues& out, bool inFile, const std::string& pointer, const Json& states, int depth);
+
+// What only a machine (a state with `states`) has, and what it may not have.
+void check_machine(Issues& out, bool inFile, const std::string& at, const std::string& name, const Json& state,
+                   int depth) {
+    const Json& states = *state.find("states");
+    if (!states.is_object() || states.empty()) {
+        wrong_type(out, inFile, at + "/states", "`states` of " + name, "an object of named states", states,
+                   "Example: {\"walk\": {\"clip\": \"Walk\"}}.");
+        return;
+    }
+    if (depth >= kAnimMaxDepth) {
+        problem(out, inFile, at + "/states",
+                std::format("{} goes deeper than {} levels of states", name, kAnimMaxDepth),
+                "Flatten some of the machines.");
+        return;
+    }
+    check_states(out, inFile, at + "/states", states, depth + 1);
+    for (const char* key : {"clip", "blend"})
+        if (state.contains(key))
+            problem(out, inFile, at + "/" + key, std::format("{} has both `states` and `{}`", name, key),
+                    std::format("A machine plays through its states: remove `{}`, or give it to one of them.", key));
+    for (const char* key : {"speed", "loop"})
+        if (state.contains(key))
+            problem(out, inFile, at + "/" + key,
+                    std::format("`{}` of {} is ignored: a machine plays nothing itself", key, name),
+                    "Give it to the states inside.", true);
+    if (auto v = state.find("transitions"); v != state.end())
+        check_transition_list(out, inFile, at + "/transitions", *v);
+    if (auto v = state.find("history"); v != state.end() && !v->is_boolean())
+        wrong_type(out, inFile, at + "/history", "`history` of " + name, "true or false", *v,
+                   "Example: \"history\": true.");
+
+    const std::vector<std::string> children = keys_of(states);
+    const std::string entryHint = "Example: \"entry\": \"" + children.front() + "\".";
+    auto child_name = [&](const std::string& pointer, const std::string& value) {
+        if (!contains(children, value))
+            problem(out, inFile, pointer,
+                    std::format("`entry` of {} names '{}', which is not one of its states", name, value),
+                    did_you_mean(value, children));
+    };
+    const auto entry = state.find("entry");
+    if (entry == state.end()) {
+        problem(out, inFile, at, name + " is a machine without `entry`", entryHint);
+    } else if (entry->is_string()) {
+        child_name(at + "/entry", entry->get_ref<const std::string&>());
+    } else if (entry->is_array() && !entry->empty()) {
+        for (std::size_t i = 0; i < entry->size(); ++i) {
+            const Json& choice = (*entry)[i];
+            const std::string here = at + "/entry/" + std::to_string(i);
+            const std::string* to = choice.is_object() ? string_at(choice, "to") : nullptr;
+            if (!to) {
+                problem(out, inFile, here, "a choice of `entry` is {\"when\": a condition, \"to\": a state}",
+                        "Example: {\"when\": \"armed\", \"to\": \"" + children.front() + "\"}.");
+                continue;
+            }
+            unknown_keys(out, inFile, here, choice, {"when", "to"}, "a choice of `entry`");
+            child_name(here + "/to", *to);
+            const auto when = choice.find("when");
+            if (when != choice.end() && !when->is_string())
+                wrong_type(out, inFile, here + "/when", "`when`", "a string", *when, "Example: \"when\": \"armed\".");
+            const bool open = when == choice.end() || (when->is_string() && when->get<std::string>().empty());
+            if (i + 1 == entry->size() && !open)
+                problem(out, inFile, here + "/when",
+                        std::format("the last choice of `entry` of {} has a `when`, so entering may find none", name),
+                        "Add a last choice with `to` alone.");
+            if (i + 1 < entry->size() && open)
+                problem(
+                    out, inFile, here,
+                    std::format("this choice of `entry` of {} has no `when`, so the later ones are never taken", name),
+                    "Move it to the end.", true);
+        }
+    } else {
+        wrong_type(out, inFile, at + "/entry", "`entry` of " + name, "a state name or a list of choices", *entry,
+                   entryHint);
+    }
+}
+
+void check_states(Issues& out, bool inFile, const std::string& pointer, const Json& states, int depth) {
+    const bool hasMachines =
+        depth > 1 || std::any_of(states.begin(), states.end(), [](const Json& v) { return v.contains("states"); });
+    for (auto it = states.begin(); it != states.end(); ++it) {
+        const std::string at = pointer + "/" + pointer_key(it.key());
+        const std::string name = "state '" + it.key() + "'";
+        if (!it->is_object()) {
+            wrong_type(out, inFile, at, name, "an object", *it, "Example: {\"clip\": \"Idle\", \"loop\": true}.");
+            continue;
+        }
+        if (hasMachines && it.key().find('/') != std::string::npos)
+            problem(out, inFile, at, name + " has a '/' in its name, which separates the levels of a path",
+                    "Rename it.", true);
+        unknown_keys(
+            out, inFile, at, *it,
+            {"clip", "loop", "speed", "onEnter", "onExit", "blend", "states", "transitions", "entry", "history"},
+            name.c_str());
+        for (const char* key : {"clip", "onEnter", "onExit"})
+            if (auto v = it->find(key); v != it->end() && !v->is_string())
+                wrong_type(out, inFile, at + "/" + key, std::format("`{}` of {}", key, name), "a string", *v,
+                           "Example: \"" + std::string(key) + "\": \"walk\".");
+        if (auto v = it->find("loop"); v != it->end() && !v->is_boolean())
+            wrong_type(out, inFile, at + "/loop", "`loop` of " + name, "true or false", *v,
+                       "Example: \"loop\": false.");
+        if (auto v = it->find("speed"); v != it->end() && !v->is_number()) {
+            const std::string example =
+                "Example: \"speed\": 1.5, \"speed\": \"pace\" or \"speed\": {\"param\": \"pace\", \"scale\": 0.5}.";
+            if (v->is_object()) {
+                unknown_keys(out, inFile, at + "/speed", *v, {"param", "scale", "min", "max"},
+                             ("`speed` of " + name).c_str());
+                if (!string_at(*v, "param"))
+                    problem(out, inFile, at + "/speed", "`speed` of " + name + " names no `param`", example);
+                for (const char* key : {"scale", "min", "max"})
+                    if (auto n = v->find(key); n != v->end() && !n->is_number())
+                        wrong_type(out, inFile, at + "/speed/" + key, std::format("`speed.{}` of {}", key, name),
+                                   "a number", *n, example);
+                if (number_at(*v, "min", -100.0f, false) > number_at(*v, "max", 100.0f, false))
+                    problem(out, inFile, at + "/speed/min", "`speed.min` of " + name + " is above its `max`",
+                            "Swap them.");
+            } else if (!v->is_string()) {
+                wrong_type(out, inFile, at + "/speed", "`speed` of " + name,
+                           "a number, a parameter name or {param, scale, min, max}", *v, example);
+            }
+        }
+        if (auto v = it->find("blend"); v != it->end() && !it->contains("states")) {
+            if (it->contains("clip"))
+                problem(out, inFile, at + "/blend", name + " has both `clip` and `blend`",
+                        "A state plays one or the other: remove `clip`.");
+            AnimBlendDef def;
+            for (AnimGraphIssue issue : read_anim_blend(*v, at + "/blend", def)) {
+                issue.inFile = inFile;
+                out.push_back(std::move(issue));
+            }
+        }
+        if (it->contains("states")) {
+            check_machine(out, inFile, at, name, *it, depth);
+        } else {
+            for (const char* key : {"transitions", "entry", "history"})
+                if (it->contains(key))
+                    problem(out, inFile, at + "/" + key, std::format("{} has `{}` but no `states`", name, key),
+                            "Only a machine has it: give the state its `states`, or remove the key.");
+        }
+    }
+}
+
 // The types of one machine's three parts (null = none). `what` of a wrong value says what it does at run time.
 void check_structure(Issues& out, bool inFile, const Json* params, const Json* states, const Json* transitions) {
-    auto wrong = [&](std::string pointer, const std::string& field, const char* type, const Json& got,
-                     std::string hint) {
-        problem(out, inFile, std::move(pointer),
-                std::format("{} must be {}, got {}", field, type, describe_json_value(got)), std::move(hint));
-    };
     if (params && !params->is_null()) {
         if (!params->is_object())
-            wrong("/params", "`params`", "an object of parameters and their start values", *params,
-                  "Example: {\"speed\": 0, \"grounded\": true}.");
+            wrong_type(out, inFile, "/params", "`params`", "an object of parameters and their start values", *params,
+                       "Example: {\"speed\": 0, \"grounded\": true}.");
         else
             for (auto it = params->begin(); it != params->end(); ++it)
                 if (!it->is_number() && !it->is_boolean())
-                    wrong("/params/" + pointer_key(it.key()), "parameter '" + it.key() + "'", "a number or a boolean",
-                          *it, "Example: \"" + it.key() + "\": 0.");
+                    wrong_type(out, inFile, "/params/" + pointer_key(it.key()), "parameter '" + it.key() + "'",
+                               "a number or a boolean", *it, "Example: \"" + it.key() + "\": 0.");
     }
     if (states && !states->is_null()) {
         if (!states->is_object())
-            wrong("/states", "`states`", "an object of named states", *states,
-                  "Example: {\"idle\": {\"clip\": \"Idle\"}}.");
+            wrong_type(out, inFile, "/states", "`states`", "an object of named states", *states,
+                       "Example: {\"idle\": {\"clip\": \"Idle\"}}.");
         else
-            for (auto it = states->begin(); it != states->end(); ++it) {
-                const std::string at = "/states/" + pointer_key(it.key());
-                const std::string name = "state '" + it.key() + "'";
-                if (!it->is_object()) {
-                    wrong(at, name, "an object", *it, "Example: {\"clip\": \"Idle\", \"loop\": true}.");
-                    continue;
-                }
-                unknown_keys(out, inFile, at, *it, {"clip", "loop", "speed", "onEnter", "blend"}, name.c_str());
-                for (const char* key : {"clip", "onEnter"})
-                    if (auto v = it->find(key); v != it->end() && !v->is_string())
-                        wrong(at + "/" + key, std::format("`{}` of {}", key, name), "a string", *v,
-                              "Example: \"" + std::string(key) + "\": \"walk\".");
-                if (auto v = it->find("loop"); v != it->end() && !v->is_boolean())
-                    wrong(at + "/loop", "`loop` of " + name, "true or false", *v, "Example: \"loop\": false.");
-                if (auto v = it->find("speed"); v != it->end() && !v->is_number())
-                    wrong(at + "/speed", "`speed` of " + name, "a number", *v, "Example: \"speed\": 1.5.");
-                if (auto v = it->find("blend"); v != it->end()) {
-                    if (it->contains("clip"))
-                        problem(out, inFile, at + "/blend", name + " has both `clip` and `blend`",
-                                "A state plays one or the other: remove `clip`.");
-                    AnimBlendDef def;
-                    for (AnimGraphIssue issue : read_anim_blend(*v, at + "/blend", def)) {
-                        issue.inFile = inFile;
-                        out.push_back(std::move(issue));
-                    }
-                }
-            }
+            check_states(out, inFile, "/states", *states, 1);
     }
-    if (transitions && !transitions->is_null()) {
-        if (!transitions->is_array())
-            wrong("/transitions", "`transitions`", "an array", *transitions,
-                  "Example: [{\"from\": \"idle\", \"to\": \"walk\", \"when\": \"speed > 0.1\"}].");
-        else
-            for (std::size_t i = 0; i < transitions->size(); ++i) {
-                const Json& t = (*transitions)[i];
-                const std::string at = "/transitions/" + std::to_string(i);
-                const std::string name = std::format("transition {}", i);
-                if (!t.is_object()) {
-                    wrong(at, name, "an object", t, "Example: {\"to\": \"walk\", \"when\": \"speed > 0.1\"}.");
-                    continue;
-                }
-                unknown_keys(out, inFile, at, t, {"from", "to", "when", "onFinish", "fade", "sync"}, name.c_str());
-                if (auto v = t.find("sync"); v != t.end() && !v->is_boolean())
-                    wrong(at + "/sync", "`sync` of " + name, "true or false", *v, "Example: \"sync\": true.");
-                for (const char* key : {"from", "to", "when"})
-                    if (auto v = t.find(key); v != t.end() && !v->is_string())
-                        wrong(at + "/" + key, std::format("`{}` of {}", key, name), "a string", *v,
-                              key == std::string_view("when") ? "Example: \"when\": \"speed > 0.1\"."
-                                                              : "Name a state of `states`.");
-                if (auto v = t.find("onFinish"); v != t.end() && !v->is_boolean())
-                    wrong(at + "/onFinish", "`onFinish` of " + name, "true or false", *v,
-                          "Example: \"onFinish\": true.");
-                if (auto v = t.find("fade"); v != t.end() && !v->is_number())
-                    wrong(at + "/fade", "`fade` of " + name, "a number of seconds", *v, "Example: \"fade\": 0.2.");
-            }
-    }
+    if (transitions && !transitions->is_null()) check_transition_list(out, inFile, "/transitions", *transitions);
 }
 
 struct MergedTransition {
@@ -549,10 +733,13 @@ struct MergedTransition {
     std::size_t index;  // in the array it comes from
 };
 
+// What an inline transition replaces: the file's with the same `from` and `to` (and `onExit`).
 std::pair<std::string, std::string> transition_pair(const Json& t) {
     const std::string* from = string_at(t, "from");
     const std::string* to = string_at(t, "to");
-    return {from ? *from : std::string("*"), to ? *to : std::string()};
+    std::string left = from ? *from : std::string("*");
+    if (const std::string* machine = string_at(t, "onExit")) left = "onExit\n" + *machine;
+    return {std::move(left), to ? *to : std::string()};
 }
 
 std::vector<MergedTransition> merged_transitions(const Json* file, const Json* inlined) {
@@ -706,6 +893,402 @@ void clear_anim_graph_cache() {
 
 // ================================================================================================= static checks =======
 
+namespace {
+
+// One level of states: the outermost one, or those of a machine.
+struct CheckLevel {
+    std::string prefix;  // of its paths: "", "locomotion/", ...
+    const Json* states = nullptr;
+    std::string pointer;  // of `states`
+    std::string root;     // the outermost state it is in, which says where it was written
+    std::string name;     // of its machine
+    int parent = -1;      // the level of its machine
+};
+
+struct CheckTransition {
+    const Json* t = nullptr;
+    bool inFile = false;
+    std::string pointer;
+    int level = 0;
+};
+
+// Where a `to` of a level leads.
+struct CheckTarget {
+    bool exit = false;
+    std::string path;  // empty (and not exit): nowhere
+};
+
+CheckTarget check_target(const Json& all, const CheckLevel& level, const std::string& to) {
+    if (to == "exit" && !level.states->contains(to)) return {true, {}};
+    if (to.starts_with('/') && !level.states->contains(to)) {
+        const std::string rest = to.substr(1);
+        return {false, anim_find_state(all, rest) ? rest : std::string()};
+    }
+    return {false, level.states->contains(to) ? level.prefix + to : std::string()};
+}
+
+// Whether `path` is `machine` or a state inside it.
+bool path_within(const std::string& path, const std::string& machine) {
+    return path == machine ||
+           (path.size() > machine.size() && path.starts_with(machine) && path[machine.size()] == '/');
+}
+
+// The name `path` has at the level whose prefix is `prefix` ("" when it is not inside it).
+std::string name_at(const std::string& path, const std::string& prefix) {
+    if (!path.starts_with(prefix)) return {};
+    return path.substr(prefix.size(), path.find('/', prefix.size()) - prefix.size());
+}
+
+bool has_condition(const Json& t) {
+    const std::string* when = string_at(t, "when");
+    return (when && !when->empty()) || bool_at(t, "onFinish", false) || t.contains("exitTime");
+}
+
+// Whether `first`, tried before `later`, takes every step on which `later` could. Only what can be told from the text.
+bool shadows(const Json& all, const std::vector<CheckLevel>& levels, const CheckTransition& first,
+             const CheckTransition& later) {
+    const Json &a = *first.t, &b = *later.t;
+    const CheckLevel &la = levels[std::size_t(first.level)], &lb = levels[std::size_t(later.level)];
+    if (!lb.prefix.starts_with(la.prefix)) return false;
+    const std::string *toA = string_at(a, "to"), *toB = string_at(b, "to");
+    if (!toA || !toB) return false;
+    const std::string *exitA = string_at(a, "onExit"), *exitB = string_at(b, "onExit");
+    const std::string *whenA = string_at(a, "when"), *whenB = string_at(b, "when");
+    if (whenA && !whenA->empty() && (!whenB || *whenA != *whenB)) return false;
+    if (bool_at(a, "onFinish", false) && !bool_at(b, "onFinish", false)) return false;
+    if (a.contains("exitTime") &&
+        !(b.contains("exitTime") && number_at(b, "exitTime", 0.0f, false) >= number_at(a, "exitTime", 0.0f, false)))
+        return false;
+    const CheckTarget target = check_target(all, la, *toA);
+    if (target.exit || target.path.empty()) return false;  // an `exit` may find no `onExit` that holds
+    if (exitA || exitB) return exitA && exitB && *exitA == *exitB && first.level == later.level;
+    if (!has_condition(a)) return false;  // it never fires
+    const std::string* fromA = string_at(a, "from");
+    const std::string* fromB = string_at(b, "from");
+    const bool anyA = !fromA || *fromA == "*", anyB = !fromB || *fromB == "*";
+    if (!anyA) {
+        const std::string covered =
+            first.level == later.level ? (anyB ? std::string() : *fromB) : name_at(lb.prefix, la.prefix);
+        if (*fromA != covered) return false;
+    }
+    // A transition is not taken into the state that plays: `first` must not stand back where `later` would not.
+    if (anyB) {
+        const CheckTarget other = check_target(all, lb, *toB);
+        return !other.exit && other.path == target.path;
+    }
+    const std::string state = lb.prefix + *fromB;
+    return !path_within(state, target.path) && !path_within(target.path, state);
+}
+
+// Everything that needs the machine as a whole: names, targets, conditions, clips, what can be reached and left.
+void check_machine_semantics(Issues& issues, const AnimGraphCheck& in, const Json& states,
+                             const std::vector<MergedTransition>& merged, const std::vector<std::string>& known) {
+    const Json* fileStates = in.file ? &in.file->states : nullptr;
+    auto in_file_state = [&](const std::string& root) {
+        return fileStates && fileStates->contains(root) &&
+               !(in.states && in.states->is_object() && in.states->contains(root));
+    };
+    auto check_clip = [&](const CheckLevel& level, const std::string& path, const std::string& clip,
+                          const std::string& pointer) {
+        if (in.clips && !clip.empty() && !contains(*in.clips, clip))
+            entity_problem(issues, in_file_state(level.root), pointer,
+                           std::format("state '{}' plays '{}', which is not a clip of this Animator", path, clip),
+                           did_you_mean(clip, *in.clips));
+    };
+    auto check_when = [&](bool inFile, const std::string& pointer, const std::string& when) {
+        const std::shared_ptr<const AnimCondition> compiled = compile_anim_condition(when);
+        for (AnimGraphIssue issue : anim_condition_issues(*compiled, known)) {
+            issue.ofEntity = compiled->valid;  // a syntax error is the text's own; a name depends on the parameters
+            issue.inFile = inFile;
+            issue.pointer = pointer;
+            issues.push_back(std::move(issue));
+        }
+    };
+    std::vector<CheckLevel> levels{{"", &states, "/states", "", "", -1}};
+    for (std::size_t li = 0; li < levels.size(); ++li) {
+        const CheckLevel level = levels[li];
+        for (auto it = level.states->begin(); it != level.states->end(); ++it) {
+            const Json& state = *it;
+            if (!state.is_object()) continue;
+            const std::string path = level.prefix + it.key();
+            const std::string at = level.pointer + "/" + pointer_key(it.key());
+            const std::string root = level.parent < 0 ? it.key() : level.root;
+            const CheckLevel here{level.prefix, level.states, level.pointer, root, level.name, level.parent};
+            if (const Json* sub = anim_sub_states(state)) {
+                if (std::count(path.begin(), path.end(), '/') + 1 < kAnimMaxDepth)
+                    levels.push_back({path + "/", sub, at + "/states", root, it.key(), int(li)});
+                if (const auto entry = state.find("entry"); entry != state.end() && entry->is_array())
+                    for (std::size_t i = 0; i < entry->size(); ++i)
+                        if ((*entry)[i].is_object())
+                            if (const std::string* when = string_at((*entry)[i], "when"); when && !when->empty())
+                                check_when(in_file_state(root), at + "/entry/" + std::to_string(i) + "/when", *when);
+                continue;
+            }
+            const AnimStateDef def = anim_state_def(state, true);
+            if (def.speedParam && !contains(known, *def.speedParam))
+                entity_problem(
+                    issues, in_file_state(root), at + "/speed",
+                    std::format("`speed` of state '{}' names '{}', which is not a parameter", path, *def.speedParam),
+                    "Declare it in `params`. " + did_you_mean(*def.speedParam, known));
+            if (def.loopIsBool && !def.loop && state.contains("speed") &&
+                (def.speedParam ? def.speedMax <= 0.0f || def.speedMin < 0.0f || def.speedScale < 0.0f
+                                : def.speed <= 0.0f))
+                problem(issues, in_file_state(root), at + "/speed",
+                        std::format("state '{}' does not loop, and only a clip that loops can stand still or play "
+                                    "backwards",
+                                    path),
+                        "Keep its speed above 0, or let it loop.", true);
+            const auto blend = state.find("blend");
+            if (blend == state.end()) {
+                if (const std::string* clip = string_at(state, "clip")) check_clip(here, path, *clip, at + "/clip");
+                continue;
+            }
+            if (in.clips2d) {
+                entity_problem(issues, in_file_state(root), at + "/blend",
+                               std::format("state '{}' has a `blend`, which only a 3D (glTF) Animator plays", path),
+                               "Give the state a `clip`: blend spaces of 2D clips are not supported.");
+                continue;
+            }
+            AnimBlendDef blendDef;
+            read_anim_blend(*blend, at + "/blend", blendDef);  // what is wrong with its shape is a structure issue
+            for (const auto& [key, param] : {std::pair{"x", &blendDef.x}, std::pair{"y", &blendDef.y}})
+                if (!param->empty() && !contains(known, *param))
+                    entity_problem(issues, in_file_state(root), at + "/blend/" + key,
+                                   std::format("`{}` names '{}', which is not a parameter", key, *param),
+                                   "Declare it in `params`. " + did_you_mean(*param, known));
+            for (const AnimBlendPoint& point : blendDef.points)
+                check_clip(here, path, point.clip, at + "/blend/points");
+        }
+    }
+    if (in.file && in.clips && in.file->markers.is_object())
+        for (auto it = in.file->markers.begin(); it != in.file->markers.end(); ++it)
+            if (!contains(*in.clips, it.key()))
+                entity_problem(issues, true, "/markers/" + pointer_key(it.key()),
+                               std::format("markers for '{}', which is not a clip of this Animator", it.key()),
+                               did_you_mean(it.key(), *in.clips), true);
+
+    // Every transition, in the order in which they are tried: the outer levels first.
+    std::vector<CheckTransition> all;
+    for (const MergedTransition& m : merged)
+        if (m.transition->is_object())
+            all.push_back({m.transition, m.inFile, "/transitions/" + std::to_string(m.index), 0});
+    for (std::size_t li = 1; li < levels.size(); ++li) {
+        const CheckLevel& level = levels[li];
+        const Json* machine =
+            anim_find_state(states, std::string_view(level.prefix).substr(0, level.prefix.size() - 1));
+        if (!machine) continue;
+        const auto list = machine->find("transitions");
+        if (list == machine->end() || !list->is_array()) continue;
+        const std::string pointer =
+            level.pointer.substr(0, level.pointer.size() - std::strlen("states")) + "transitions/";
+        for (std::size_t i = 0; i < list->size(); ++i)
+            if ((*list)[i].is_object())
+                all.push_back({&(*list)[i], in_file_state(level.root), pointer + std::to_string(i), int(li)});
+    }
+
+    // The `onExit` transitions that decide where leaving `level` goes.
+    auto has_exit_of = [&](int level) {
+        const CheckLevel& machine = levels[std::size_t(level)];
+        return std::any_of(all.begin(), all.end(), [&](const CheckTransition& u) {
+            const std::string* left = string_at(*u.t, "onExit");
+            return u.level == machine.parent && left && *left == machine.name;
+        });
+    };
+
+    for (const CheckTransition& c : all) {
+        const Json& t = *c.t;
+        const CheckLevel& level = levels[std::size_t(c.level)];
+        const std::vector<std::string> names = keys_of(*level.states);
+        const std::string* from = string_at(t, "from");
+        const std::string* to = string_at(t, "to");
+        const std::string* left = string_at(t, "onExit");
+        if (!to || to->empty()) {
+            if (!t.contains("to") || to)
+                problem(issues, c.inFile, c.pointer, "the transition has no `to`, so it never fires",
+                        "Name the state it goes to.");
+        } else {
+            const CheckTarget target = check_target(states, level, *to);
+            if (target.exit && c.level == 0) {
+                problem(issues, c.inFile, c.pointer + "/to",
+                        "`to` is \"exit\", which only means something inside a machine", "Name the state it goes to.");
+            } else if (target.exit) {
+                if (!has_exit_of(c.level))
+                    problem(issues, c.inFile, c.pointer + "/to",
+                            std::format("`to` is \"exit\", but no transition has \"onExit\": \"{}\" to say where it "
+                                        "goes",
+                                        level.name),
+                            "Add one next to that machine.", true);
+                for (const char* key : {"fade", "curve", "offset", "sync", "interrupt"})
+                    if (t.contains(key))
+                        problem(issues, c.inFile, c.pointer + "/" + key,
+                                std::format("`{}` is ignored on a transition to \"exit\"", key),
+                                std::format("Say it on the \"onExit\": \"{}\" transition.", level.name), true);
+            } else if (target.path.empty()) {
+                std::string hint = did_you_mean(*to, names);
+                if (c.level > 0 && anim_find_state(states, *to))
+                    hint = std::format("For the state of that path write \"/{}\".", *to);
+                entity_problem(issues, c.inFile, c.pointer + "/to",
+                               std::format("`to` names '{}', which is not a state", *to), hint);
+            }
+        }
+        if (left && !(level.states->contains(*left) && anim_sub_states((*level.states)[*left])))
+            entity_problem(issues, c.inFile, c.pointer + "/onExit",
+                           std::format("`onExit` names '{}', which is not a machine of this level", *left),
+                           did_you_mean(*left, names));
+        if (from && *from != "*" && !contains(names, *from))
+            entity_problem(issues, c.inFile, c.pointer + "/from",
+                           std::format("`from` names '{}', which is not a state", *from),
+                           did_you_mean(*from, names) + " \"*\" (the default) is any state.");
+
+        if (const auto exitTime = t.find("exitTime");
+            exitTime != t.end() && exitTime->is_number() && from && level.states->contains(*from)) {
+            const Json& source = (*level.states)[*from];
+            if (source.is_object() && !anim_sub_states(source)) {
+                const AnimStateDef def = anim_state_def(source, true);
+                const bool stands = def.speedParam ? def.speedMin == 0.0f && def.speedMax == 0.0f : def.speed == 0.0f;
+                if (stands || (!def.clip && !def.blend))
+                    entity_problem(issues, c.inFile, c.pointer + "/exitTime",
+                                   std::format("`exitTime` waits for state '{}', which never advances ({})", *from,
+                                               stands ? "its speed is 0" : "it plays no clip"),
+                                   "Use `when`, or give the state something that plays.");
+                else if (def.loopIsBool && !def.loop && exitTime->get<double>() > 1.0)
+                    problem(issues, c.inFile, c.pointer + "/exitTime",
+                            std::format("`exitTime` is above 1, and state '{}' does not loop, so it never gets there",
+                                        *from),
+                            "Use 1 at most, or let the state loop.", true);
+            }
+        }
+
+        const std::string* when = string_at(t, "when");
+        if (!when || when->empty()) {
+            if (!left && !has_condition(t) && (!t.contains("when") || when))
+                problem(issues, c.inFile, c.pointer, "the transition has no condition, so it never fires",
+                        "Give it a `when` (\"speed > 0.1\", a trigger name), \"onFinish\": true or \"exitTime\".");
+            continue;
+        }
+        check_when(c.inFile, c.pointer + "/when", *when);
+    }
+
+    // Quadratic, so only for graphs somebody can have written.
+    constexpr std::size_t kCompared = 2000;
+    for (std::size_t j = 1; j < all.size() && all.size() <= kCompared; ++j)
+        for (std::size_t i = 0; i < j; ++i)
+            if (shadows(states, levels, all[i], all[j])) {
+                problem(issues, all[j].inFile, all[j].pointer,
+                        std::format("the transition never wins: the one at {} is tried first and holds whenever it "
+                                    "does",
+                                    all[i].pointer),
+                        "Remove it, put it first, or give the other a narrower `when`.", true);
+                break;
+            }
+
+    if (states.empty()) return;
+    if (!in.state.empty() && !states.contains(in.state) && !anim_find_state(states, in.state))
+        problem(issues, false, "/state", std::format("`state` is '{}', which is not a state", in.state),
+                did_you_mean(in.state, anim_state_paths(states)) + " Empty means the first state.");
+
+    // Reachability from the start state over the transitions that can fire.
+    std::vector<std::string> reached, playing;
+    auto enter = [&](auto&& self, const std::string& path, int depth) -> void {
+        const Json* state = anim_find_state(states, path);
+        if (!state || depth > kAnimMaxDepth) return;
+        for (std::size_t end = path.find('/'); end != std::string::npos; end = path.find('/', end + 1))
+            if (!contains(reached, path.substr(0, end))) reached.push_back(path.substr(0, end));
+        if (!contains(reached, path)) reached.push_back(path);
+        const Json* sub = anim_sub_states(*state);
+        if (!sub) {
+            if (!contains(playing, path)) playing.push_back(path);
+            return;
+        }
+        std::vector<std::string> choices;
+        const auto entry = state->find("entry");
+        if (entry != state->end() && entry->is_string()) choices.push_back(entry->get<std::string>());
+        if (entry != state->end() && entry->is_array())
+            for (const Json& choice : *entry)
+                if (choice.is_object())
+                    if (const std::string* to = string_at(choice, "to")) choices.push_back(*to);
+        if (std::none_of(choices.begin(), choices.end(), [&](const std::string& n) { return sub->contains(n); }))
+            choices.push_back(sub->begin().key());
+        for (const std::string& name : choices)
+            if (sub->contains(name)) self(self, path + "/" + name, depth + 1);
+    };
+    enter(enter, anim_start_state(states, in.state), 0);
+    for (std::size_t i = 0; i < playing.size(); ++i) {
+        const std::string current = playing[i];
+        for (const CheckTransition& c : all) {
+            const CheckLevel& level = levels[std::size_t(c.level)];
+            const std::string name = name_at(current, level.prefix);
+            const std::string* from = string_at(*c.t, "from");
+            const std::string* to = string_at(*c.t, "to");
+            if (name.empty() || !to || string_at(*c.t, "onExit") || !has_condition(*c.t) ||
+                (from && *from != "*" && *from != name))
+                continue;
+            CheckTarget target = check_target(states, level, *to);
+            if (!target.exit) {
+                if (!target.path.empty()) enter(enter, target.path, 0);
+                continue;
+            }
+            // Out through the `onExit` transitions, which may leave further machines.
+            std::vector<int> left{c.level};
+            for (std::size_t k = 0; k < left.size(); ++k) {
+                const CheckLevel& machine = levels[std::size_t(left[k])];
+                if (machine.parent < 0) continue;
+                for (const CheckTransition& u : all) {
+                    const std::string* of = string_at(*u.t, "onExit");
+                    const std::string* next = string_at(*u.t, "to");
+                    if (u.level != machine.parent || !of || *of != machine.name || !next) continue;
+                    target = check_target(states, levels[std::size_t(u.level)], *next);
+                    if (target.exit)
+                        left.push_back(u.level);
+                    else if (!target.path.empty())
+                        enter(enter, target.path, 0);
+                }
+            }
+        }
+    }
+    for (const CheckLevel& level : levels) {
+        if (level.parent >= 0 && !contains(reached, level.prefix.substr(0, level.prefix.size() - 1))) continue;
+        for (auto it = level.states->begin(); it != level.states->end(); ++it)
+            if (!contains(reached, level.prefix + it.key()))
+                entity_problem(issues, in_file_state(level.parent < 0 ? it.key() : level.root),
+                               level.pointer + "/" + pointer_key(it.key()),
+                               std::format("no transition leads from the start state to '{}'", level.prefix + it.key()),
+                               "Add a transition with `to` naming it, or remove the state.", true);
+    }
+
+    // A machine that nothing leaves, with states next to it that are then never reached from inside.
+    for (std::size_t li = 1; li < levels.size(); ++li) {
+        const CheckLevel& level = levels[li];
+        const CheckLevel& above = levels[std::size_t(level.parent)];
+        const std::string machine = level.prefix.substr(0, level.prefix.size() - 1);
+        if (above.states->size() < 2 || !contains(reached, machine)) continue;
+        const bool leaves = std::any_of(all.begin(), all.end(), [&](const CheckTransition& c) {
+            const CheckLevel& of = levels[std::size_t(c.level)];
+            const std::string* to = string_at(*c.t, "to");
+            if (!to || (!string_at(*c.t, "onExit") && !has_condition(*c.t))) return false;
+            const CheckTarget target = check_target(states, of, *to);
+            const bool inside = of.prefix.starts_with(level.prefix);
+            if (!inside) {
+                // A transition of a level around it that applies while it plays.
+                const std::string name = name_at(machine, of.prefix);
+                const std::string* from = string_at(*c.t, "from");
+                if (name.empty() || string_at(*c.t, "onExit") || (from && *from != "*" && *from != name)) return false;
+            }
+            if (target.exit) return !inside || (of.prefix == level.prefix && has_exit_of(int(li)));
+            return !target.path.empty() && !path_within(target.path, machine);
+        });
+        if (!leaves)
+            entity_problem(issues, in_file_state(level.root), level.pointer.substr(0, level.pointer.size() - 7),
+                           std::format("nothing leaves the machine '{}'", machine),
+                           std::format("Add a transition from \"{}\", or one to \"exit\" inside it with an \"onExit\": "
+                                       "\"{}\" next to it.",
+                                       level.name, level.name),
+                           true);
+    }
+}
+
+}  // namespace
+
 std::vector<AnimGraphIssue> check_anim_graph(const AnimGraphCheck& in) {
     Issues issues;
     check_structure(issues, false, in.params, in.states, in.transitions);
@@ -733,108 +1316,7 @@ std::vector<AnimGraphIssue> check_anim_graph(const AnimGraphCheck& in) {
     if (in.values)
         for (const std::string& name : keys_of(*in.values))
             if (!contains(known, name)) known.push_back(name);
-    const std::vector<std::string> names = keys_of(states);
-
-    auto in_file_state = [&](const std::string& name) {
-        return fileStates && fileStates->contains(name) &&
-               !(in.states && in.states->is_object() && in.states->contains(name));
-    };
-    auto check_clip = [&](const std::string& name, const std::string& clip, const std::string& pointer) {
-        if (in.clips && !clip.empty() && !contains(*in.clips, clip))
-            entity_problem(issues, in_file_state(name), pointer,
-                           std::format("state '{}' plays '{}', which is not a clip of this Animator", name, clip),
-                           did_you_mean(clip, *in.clips));
-    };
-    for (const std::string& name : names) {
-        const Json& state = states[name];
-        if (!state.is_object()) continue;
-        const std::string at = "/states/" + pointer_key(name);
-        const auto blend = state.find("blend");
-        if (blend == state.end()) {
-            if (const std::string* clip = string_at(state, "clip")) check_clip(name, *clip, at + "/clip");
-            continue;
-        }
-        if (in.clips2d) {
-            entity_problem(issues, in_file_state(name), at + "/blend",
-                           std::format("state '{}' has a `blend`, which only a 3D (glTF) Animator plays", name),
-                           "Give the state a `clip`: blend spaces of 2D clips are not supported.");
-            continue;
-        }
-        AnimBlendDef def;
-        read_anim_blend(*blend, at + "/blend", def);  // what is wrong with its shape is reported with the structure
-        for (const auto& [key, param] : {std::pair{"x", &def.x}, std::pair{"y", &def.y}})
-            if (!param->empty() && !contains(known, *param))
-                entity_problem(issues, in_file_state(name), at + "/blend/" + key,
-                               std::format("`{}` names '{}', which is not a parameter", key, *param),
-                               "Declare it in `params`. " + did_you_mean(*param, known));
-        for (const AnimBlendPoint& point : def.points) check_clip(name, point.clip, at + "/blend/points");
-    }
-    if (in.file && in.clips && in.file->markers.is_object())
-        for (auto it = in.file->markers.begin(); it != in.file->markers.end(); ++it)
-            if (!contains(*in.clips, it.key()))
-                entity_problem(issues, true, "/markers/" + pointer_key(it.key()),
-                               std::format("markers for '{}', which is not a clip of this Animator", it.key()),
-                               did_you_mean(it.key(), *in.clips), true);
-
-    for (const MergedTransition& m : transitions) {
-        const Json& t = *m.transition;
-        if (!t.is_object()) continue;
-        const std::string at = "/transitions/" + std::to_string(m.index);
-        const std::string* from = string_at(t, "from");
-        const std::string* to = string_at(t, "to");
-        if (!to || to->empty()) {
-            if (!t.contains("to") || to)
-                problem(issues, m.inFile, at, "the transition has no `to`, so it never fires",
-                        "Name the state it goes to.");
-        } else if (!contains(names, *to)) {
-            entity_problem(issues, m.inFile, at + "/to", std::format("`to` names '{}', which is not a state", *to),
-                           did_you_mean(*to, names));
-        }
-        if (from && *from != "*" && !contains(names, *from))
-            entity_problem(issues, m.inFile, at + "/from",
-                           std::format("`from` names '{}', which is not a state", *from),
-                           did_you_mean(*from, names) + " \"*\" (the default) is any state.");
-        const std::string* when = string_at(t, "when");
-        if (!when || when->empty()) {
-            if (!bool_at(t, "onFinish", false) && (!t.contains("when") || when))
-                problem(issues, m.inFile, at, "the transition has no condition, so it never fires",
-                        "Give it a `when` (\"speed > 0.1\", a trigger name) or \"onFinish\": true.");
-            continue;
-        }
-        const std::shared_ptr<const AnimCondition> compiled = compile_anim_condition(*when);
-        for (AnimGraphIssue issue : anim_condition_issues(*compiled, known)) {
-            issue.ofEntity = compiled->valid;  // a syntax error is the text's own; a name depends on the parameters
-            issue.inFile = m.inFile;
-            issue.pointer = at + "/when";
-            issues.push_back(std::move(issue));
-        }
-    }
-
-    if (names.empty()) return issues;
-    if (!in.state.empty() && !contains(names, in.state))
-        problem(issues, false, "/state", std::format("`state` is '{}', which is not a state", in.state),
-                did_you_mean(in.state, names) + " Empty means the first state.");
-
-    // Reachability from the start state over the transitions that can fire.
-    std::vector<std::string> reached{anim_start_state(states, in.state)};
-    for (std::size_t i = 0; i < reached.size(); ++i) {
-        const std::string current = reached[i];
-        for (const MergedTransition& m : transitions) {
-            const Json& t = *m.transition;
-            if (!t.is_object()) continue;
-            const auto [from, to] = transition_pair(t);
-            const std::string* when = string_at(t, "when");
-            if (to.empty() || (from != "*" && from != current) || !contains(names, to) || contains(reached, to))
-                continue;
-            if (!bool_at(t, "onFinish", false) && (!when || when->empty())) continue;
-            reached.push_back(to);
-        }
-    }
-    for (const std::string& name : names)
-        if (!contains(reached, name))
-            entity_problem(issues, in_file_state(name), "/states/" + pointer_key(name),
-                           std::format("no transition leads from the start state to '{}'", name),
-                           "Add a transition with `to` naming it, or remove the state.", true);
+    check_machine_semantics(issues, in, states, transitions, known);
     return issues;
 }
 
@@ -898,10 +1380,12 @@ void rebuild_graph(World& w, Entity e, Animator& a, bool poll) {
     g.path = a.graph;
     g.built = true;
     g.reloaded = g.reloaded || reload;
-    if (reload && !a.state.empty() && before.is_object() && before.contains(a.state)) {
-        if (!g.states.contains(a.state))
+    if (const Json* was =
+            reload && !a.state.empty() && before.is_object() ? anim_find_state(before, a.state) : nullptr) {
+        const Json* now = anim_find_state(g.states, a.state);
+        if (!now)
             g.stateGone = true;
-        else if (g.states[a.state] != before[a.state])
+        else if (*now != *was)
             g.stateChanged = true;
     }
     if (a.graph.empty()) {  // back to the inline fields, which anim_machine now reads
@@ -944,14 +1428,24 @@ AnimResume anim_graph_resume(const World& w, Entity e, Animator& a, const AnimGr
         }
         return out;
     }
-    auto it = m.states->find(a.state);
-    if (it == m.states->end()) {
+    const Json* found = anim_find_state(*m.states, a.state);
+    if (!found || anim_sub_states(*found)) {  // gone, or a machine now: it is entered
         out.enter = true;
-        out.state = anim_start_state(*m.states, a.state);
+        out.state = a.state;
+        if (!found) {
+            // The innermost machine of the path that is still there, else the start state.
+            std::size_t cut = out.state.rfind('/');
+            for (; cut != std::string::npos; cut = out.state.rfind('/')) {
+                out.state.resize(cut);
+                const Json* machine = anim_find_state(*m.states, out.state);
+                if (machine && anim_sub_states(*machine)) break;
+            }
+            if (cut == std::string::npos) out.state = anim_start_state(*m.states, a.state);
+        }
         if (change.stateGone)
             FA_WARN("animation", "entity '{}' Animator: state '{}' is gone from graph '{}'; playing '{}'", w.id_of(e),
                     a.state, a.graph, out.state);
-    } else if (change.stateChanged && it->is_object()) {
+    } else if (change.stateChanged) {
         out.apply = true;
         out.state = a.state;
     }
@@ -968,66 +1462,44 @@ AnimStateDef anim_state_def(const Json& state, bool boolSpeed) {
     AnimStateDef def;
     def.clip = string_at(state, "clip");
     def.onEnter = string_at(state, "onEnter");
+    def.onExit = string_at(state, "onExit");
     auto loop = state.find("loop");
     def.hasLoop = loop != state.end();
     def.loopIsBool = def.hasLoop && loop->is_boolean();
     def.loop = def.loopIsBool ? loop->get<bool>() : true;
     def.speed = number_at(state, "speed", 1.0f, boolSpeed);
+    if (auto speed = state.find("speed"); speed != state.end()) {
+        if (speed->is_string()) {
+            def.speedParam = speed->get_ptr<const std::string*>();
+        } else if (speed->is_object()) {
+            def.speedParam = string_at(*speed, "param");
+            def.speedScale = number_at(*speed, "scale", 1.0f, false);
+            def.speedMin = number_at(*speed, "min", def.speedMin, false);
+            def.speedMax = number_at(*speed, "max", def.speedMax, false);
+        }
+    }
     if (auto blend = state.find("blend"); blend != state.end()) def.blend = &*blend;
     return def;
 }
 
-std::string anim_start_state(const Json& states, const std::string& state) {
-    return states.contains(state) ? state : std::string(states.begin().key());
+float anim_state_speed(const AnimStateDef& def, const Json& values) {
+    if (!def.speedParam) return def.speed;
+    float v = 1.0f;
+    if (values.is_object())
+        if (const auto it = values.find(*def.speedParam); it != values.end()) {
+            if (it->is_number()) v = it->get<float>();
+            if (it->is_boolean()) v = it->get<bool>() ? 1.0f : 0.0f;
+        }
+    v *= def.speedScale;
+    if (!std::isfinite(v)) return 0.0f;
+    // As std::clamp, and defined when a graph gives `min` above `max` (`validate` says so).
+    return std::max(def.speedMin, std::min(def.speedMax, v));
 }
 
-bool anim_pick_transition(const World& w, Entity e, Animator& a, const Json& states, const Json& transitions,
-                          const std::string& state, bool finished, bool boolFade, AnimPick& out) {
-    if (!states.is_object() || states.empty() || !transitions.is_array()) return false;
-    for (const Json& t : transitions) {
-        if (!t.is_object()) continue;
-        const std::string* from = string_at(t, "from");
-        const std::string* to = string_at(t, "to");
-        if (!to || to->empty() || *to == state) continue;
-        if (from && *from != "*" && *from != state) continue;
-        const bool onFinish = bool_at(t, "onFinish", false);
-        const std::string* when = string_at(t, "when");
-        const bool conditional = when && !when->empty();
-        if (onFinish && !finished) continue;
-        if (!onFinish && !conditional) continue;  // a transition with no condition would fire every step
-        if (conditional) {
-            const std::shared_ptr<const AnimCondition> c = compile_anim_condition(*when);
-            bool missing = false;
-            const bool holds = anim_condition_holds(*c, a.values, a.rt.triggers, &missing);
-            if (!c->valid || missing) {
-                // Said once per entity and text; the lists are bounded for scripts that build a new text every step. A
-                // trigger that has not fired is "missing" too: it has nothing to say and takes none of the warnings.
-                constexpr std::size_t kSaid = 32, kQuiet = 256;
-                std::vector<std::string>& said = a.rt.conditionsSeen;
-                std::vector<std::string>& quiet = a.rt.conditionsQuiet;
-                if (said.size() < kSaid && !contains(said, *when) && !contains(quiet, *when)) {
-                    std::vector<std::string> known = keys_of(a.values);
-                    if (const Json* params = anim_machine(a).params)
-                        for (const std::string& name : keys_of(*params))
-                            if (!contains(known, name)) known.push_back(name);
-                    const std::vector<AnimGraphIssue> issues = anim_condition_issues(*c, known);
-                    if (!issues.empty()) {
-                        said.push_back(*when);
-                        FA_WARN("animation", "entity '{}' Animator: `when` {} {}", w.id_of(e), issues.front().message,
-                                issues.front().hint);
-                    } else if (quiet.size() < kQuiet) {
-                        quiet.push_back(*when);
-                    }
-                }
-            }
-            if (!holds) continue;
-        }
-        out.to = *to;
-        out.fade = number_at(t, "fade", 0.2f, boolFade);
-        out.sync = bool_at(t, "sync", false);
-        return true;
-    }
-    return false;
+float anim_directed_speed(const AnimStateDef& def, float speed, bool loop, bool content, bool& reverse) {
+    reverse = content && speed < 0.0f && loop;
+    if (reverse) return -speed;
+    return def.speedParam && speed < 0.0f ? 0.0f : speed;
 }
 
 }  // namespace fa

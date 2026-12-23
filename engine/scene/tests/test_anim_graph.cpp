@@ -523,8 +523,10 @@ TEST_CASE("anim graph: triggers that have not fired take none of the `when` warn
     transitions.push_back(Json::object({{"to", "walk"}, {"when", "sped > 1"}}));
     const std::uint64_t before = log_last_seq();
     AnimPick pick;
+    const std::string idle = "idle";
+    const AnimMachineRuntime machine;
     for (int i = 0; i < 2; ++i)
-        CHECK_FALSE(anim_pick_transition(w, e, a, states, transitions, "idle", false, false, pick));
+        CHECK_FALSE(anim_pick_transition(w, e, a, machine, {states, transitions, idle, false, false, false}, pick));
     CHECK(warnings_since(before, "Did you mean 'speed'?") == 1);
     CHECK(warnings_since(before, "attack_") == 0);
 }
@@ -539,6 +541,7 @@ TEST_CASE("anim graph: picking a transition allocates nothing once the `when` te
     a.values = Json::parse(R"({"speed":0,"hurt":false})");
     const Json graph = Json::parse(kGraph);
     const std::string idle = "idle", walk = "walk";
+    const AnimMachineRuntime machine;
     int fired = 0;
     auto drive = [&](bool measure) {
         std::size_t allocations = 0;
@@ -547,7 +550,8 @@ TEST_CASE("anim graph: picking a transition allocates nothing once the `when` te
             AnimPick pick;
             const audio_test::AllocCounter::Scope scope;
             for (const std::string* state : {&idle, &walk})
-                if (anim_pick_transition(w, e, a, graph["states"], graph["transitions"], *state, false, false, pick))
+                if (anim_pick_transition(w, e, a, machine,
+                                         {graph["states"], graph["transitions"], *state, false, false, false}, pick))
                     ++fired;
             if (measure) allocations += scope.count();
         }
@@ -609,10 +613,12 @@ TEST_CASE("schemas/animgraph.schema.json lists what the loader accepts") {
     };
     CHECK(keys(schema["properties"]) ==
           std::set<std::string>{"$schema", "format", "params", "states", "transitions", "markers"});
-    CHECK(keys(schema["$defs"]["state"]["properties"]) ==
-          std::set<std::string>{"clip", "loop", "speed", "onEnter", "blend"});
+    CHECK(keys(schema["$defs"]["state"]["properties"]) == std::set<std::string>{"clip", "loop", "speed", "onEnter",
+                                                                                "onExit", "blend", "states",
+                                                                                "transitions", "entry", "history"});
     CHECK(keys(schema["$defs"]["transition"]["properties"]) ==
-          std::set<std::string>{"from", "to", "when", "onFinish", "fade", "sync"});
+          std::set<std::string>{"from", "to", "when", "onFinish", "fade", "sync", "exitTime", "curve", "offset",
+                                "interrupt", "onExit"});
     CHECK(keys(schema["$defs"]["blend"]["properties"]) ==
           std::set<std::string>{"type", "x", "y", "space", "sync", "points"});
     CHECK(keys(schema["$defs"]["point"]["properties"]) == std::set<std::string>{"clip", "at", "speed"});

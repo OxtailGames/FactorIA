@@ -3,6 +3,7 @@
 // The state machine both Animators run (the glTF one, the 2D clip one and its layers), the `when` conditions of its
 // transitions, and the `*.animgraph.json` files that hold one (docs/animation/ANIMATION_GRAPH.md).
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -157,28 +158,105 @@ void anim_graph_ensure(World& w, Entity e, Animator& a);
 struct AnimStateDef {
     const std::string* clip = nullptr;  // null: none
     const std::string* onEnter = nullptr;
+    const std::string* onExit = nullptr;
     bool hasLoop = false;  // the state says something about `loop`
     bool loopIsBool = false;
     bool loop = true;
-    float speed = 1.0f;
+    float speed = 1.0f;  // negative: backwards, where what plays loops
+    // `speed` taken from a parameter (its name; null: `speed` is the number above), times `speedScale`, held in
+    // [speedMin, speedMax].
+    const std::string* speedParam = nullptr;
+    float speedScale = 1.0f, speedMin = -100.0f, speedMax = 100.0f;
     const Json* blend = nullptr;  // a blend space instead of `clip` (anim_blend.h); null: none
 };
 // `boolSpeed`: a true/false `speed` counts as 1/0 (the glTF Animator has always read it so).
 AnimStateDef anim_state_def(const Json& state, bool boolSpeed);
+// The signed speed of a state with the parameters in `values` (a `speedParam` that is no number there counts as 1).
+float anim_state_speed(const AnimStateDef& def, const Json& values);
+// `speed` with a sign is a direction: the size to play at, and `reverse` for what loops and is what plays (`content`).
+// A parameter that goes negative where nothing can go backwards stops it.
+float anim_directed_speed(const AnimStateDef& def, float speed, bool loop, bool content, bool& reverse);
 
-// The state a machine starts in: `state` when it is one of `states`, else the first one declared. `states` not empty.
+// ------------------------------------------------------------------------------------------------------ substates --
+
+// A state with `states` of its own is a machine. A path names a state in it: "locomotion/run".
+inline constexpr int kAnimMaxDepth = 8;  // levels of states, the outermost included
+
+// The `states` of a machine, or null for a plain state.
+const Json* anim_sub_states(const Json& state);
+
+struct AnimPathLevel {
+    const Json* states = nullptr;  // the states of this level
+    const Json* state = nullptr;   // the one on the path
+    std::size_t end = 0;           // length of the path up to and including its name
+};
+// The levels of `path` into `out`, outermost first; how many, or 0 when it names no state.
+int anim_path_levels(const Json& states, std::string_view path, AnimPathLevel (&out)[kAnimMaxDepth]);
+// The state `path` names (a machine or a plain state), or null.
+const Json* anim_find_state(const Json& states, std::string_view path);
+// The paths of every state, machines included, in declared order.
+std::vector<std::string> anim_state_paths(const Json& states);
+
+// The state a machine starts in: `state` when it names one, else the first one declared. `states` not empty.
 std::string anim_start_state(const Json& states, const std::string& state);
 
+// ----------------------------------------------------------------------------------------------------- the step --
+
+// One transition the machine takes.
 struct AnimPick {
-    std::string to;
+    std::string to;    // the path of the state it goes to (a machine is then entered by its history or `entry`)
+    std::string from;  // the path it was taken from: the state that played, or the source of the running fade
     float fade = 0.2f;
-    bool sync = false;  // the new state starts at the phase of the old one
+    int curve = 0;        // the easing of the fade, an index of clip_ease_names()
+    bool frozen = false;  // the fade starts from the pose as it was, stopped
+    bool sync = false;    // the new state starts at the phase of the old one
+    float offset = 0.0f;  // cycles into the new state where it starts
+    AnimInterrupt interrupt = AnimInterrupt::Destination;
+    int kept = kAnimMaxDepth;  // levels of the path that may stay: an exit leaves its machine even to come back
 };
 
-// The first transition, in declared order, that leaves `state` and holds: `from` is `state` or "*", `to` is another
-// state, `onFinish` ones need `finished`, the others a `when`. A `when` that does not parse, or compares a name that
-// is no parameter, is said once per entity. `boolFade`: as anim_state_def's `boolSpeed`, for `fade`.
-bool anim_pick_transition(const World& w, Entity e, Animator& a, const Json& states, const Json& transitions,
-                          const std::string& state, bool finished, bool boolFade, AnimPick& out);
+// What the machine is asked about.
+struct AnimStep {
+    const Json& states;
+    const Json& transitions;
+    const std::string& state;  // the path that plays
+    bool finished = false;     // what plays reached its end (`onFinish`)
+    bool fading = false;       // the cross-fade of the last transition still runs (`interrupt`)
+    bool boolFade = false;     // as anim_state_def's `boolSpeed`, for `fade`
+};
+
+// The first transition that holds, the outer levels first and each level in declared order. A `when` that does not
+// parse, or compares a name that is no parameter, is said once per entity.
+bool anim_pick_transition(const World& w, Entity e, Animator& a, const AnimMachineRuntime& m, const AnimStep& step,
+                          AnimPick& out);
+
+// The state that `path` leads to: a machine is entered by its history (with `history`), else by its `entry`, and so on
+// down to a plain state.
+std::string anim_enter_path(const World& w, Entity e, Animator& a, const AnimMachineRuntime& m, const Json& states,
+                            const std::string& path);
+
+// Remembers which child each machine on `path` was at.
+void anim_record_history(const Json& states, const std::string& path, AnimMachineRuntime& m);
+
+// The `onExit` events of the states of `from` that are not on `to`, and the `onEnter` events of those of `to` that were
+// not on `from` (or are below level `kept`), each the inner state first. `layer`: of a 2D layer, else null.
+void anim_emit_exits(World& w, Entity e, const Json& states, const std::string& from, const std::string& to, int kept,
+                     const std::string* layer);
+void anim_emit_enters(World& w, Entity e, const Json& states, const std::string& from, const std::string& to, int kept,
+                      const std::string* layer);
+
+// Counts a transition that was taken; `shortState`: it left a state without length. Too many in a row warn once.
+void anim_count_short(const World& w, Entity e, AnimMachineRuntime& m, bool shortState);
+
+// --------------------------------------------------------------------------------------------------- what is saved --
+
+// Whether a transition of a level of `state` reads `exitTime`.
+bool anim_uses_exit_time(const Json& states, const Json& transitions, const std::string& state);
+
+// Whether `m` holds something a save has to keep. `exitTime`: anim_uses_exit_time; `fading`: as AnimStep.
+bool anim_machine_saved(const AnimMachineRuntime& m, bool exitTime, bool fading);
+// Writes what anim_machine_saved speaks of into `out`, in place while it keeps the same keys.
+void anim_machine_save(const AnimMachineRuntime& m, bool exitTime, bool fading, Json& out);
+void anim_machine_load(const Json& in, AnimMachineRuntime& m);
 
 }  // namespace fa

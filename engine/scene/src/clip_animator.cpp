@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
+#include <utility>
 
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
@@ -381,8 +383,15 @@ void blend_player(const ClipRuntime& rt, const ClipPlayer& p, bool additive, con
         return;
     }
     std::vector<Val> A;
-    eval_clip(rt, *from, p.fromTime, additive, layer, A);
-    const float f = std::clamp(p.fadeElapsed / p.fadeDuration, 0.0f, 1.0f);
+    if (p.held.empty()) {
+        eval_clip(rt, *from, p.fromTime, additive, layer, A);
+    } else {
+        A.assign(rt.slots.size(), Val{});
+        for (std::size_t s = 0; s < rt.slots.size() && s < p.held.size(); ++s)
+            A[s] = {p.held[s].v, p.held[s].mask, p.held[s].raw.is_null() ? nullptr : &p.held[s].raw};
+    }
+    float f = std::clamp(p.fadeElapsed / p.fadeDuration, 0.0f, 1.0f);
+    if (p.fadeCurve != 0) f = std::clamp(clip_ease(p.fadeCurve, f), 0.0f, 1.0f);
     res.assign(rt.slots.size(), Val{});
     for (std::size_t s = 0; s < rt.slots.size(); ++s) {
         const ClipSlot& slot = rt.slots[s];
@@ -494,17 +503,54 @@ bool layer_loop(const ClipLayer& L, const ClipRuntime& rt) {
     return L.stateLoopSet ? L.stateLoop : L.cfgLoopSet ? L.cfgLoop : assetLoop;
 }
 
-// Points a player at clip `name`, fading from what it plays now.
-void switch_player(ClipPlayer& p, const std::string& name, float fade, bool curLoop) {
-    if (fade > 0.0f && !p.name.empty() && p.name != name) {
+// How the next clip comes in over what plays.
+struct Fade {
+    Fade(float seconds = 0.0f) : time(seconds) {}  // NOLINT: a plain number of seconds is a fade
+    float time = 0.0f;
+    int curve = 0;        // an index of clip_ease_names()
+    bool frozen = false;  // from the pose as it is now, stopped
+};
+
+// Keeps the mix a player shows now, in the middle of a fade, for a frozen fade to start from.
+void hold_pose(const ClipRuntime& rt, ClipPlayer& p, bool additive, const ClipLayer* layer) {
+    std::vector<Val> base(rt.slots.size()), mix;
+    for (std::size_t s = 0; s < rt.slots.size(); ++s) {
+        if (additive) continue;
+        const ClipSlot& slot = rt.slots[s];
+        base[s] = {slot.rest, slot.channels, slot.stepped ? &slot.restJson : nullptr};
+    }
+    blend_player(rt, p, additive, layer, base, mix);
+    std::vector<ClipHeld> held(mix.size());
+    for (std::size_t s = 0; s < mix.size(); ++s) {
+        held[s].v = mix[s].v;
+        held[s].mask = mix[s].mask;
+        if (mix[s].raw) held[s].raw = *mix[s].raw;
+    }
+    p.held = std::move(held);
+}
+
+// Points a player at clip `name`, fading from what it plays now; `reverse`: that plays backwards.
+void switch_player(const ClipRuntime& rt, ClipPlayer& p, const std::string& name, const Fade& fade, bool curLoop,
+                   bool reverse, bool additive, const ClipLayer* layer) {
+    if (fade.time > 0.0f && !p.name.empty() && p.name != name) {
+        if (fade.frozen && !p.from.empty() && p.fadeDuration > 0.0f)
+            hold_pose(rt, p, additive, layer);
+        else
+            p.held.clear();
         p.from = p.name;
         p.fromTime = p.time;
         p.fromLoop = curLoop;
+        p.fromReverse = reverse;
         p.fadeElapsed = 0.0f;
-        p.fadeDuration = fade;
+        p.fadeDuration = fade.time;
+        p.fadeCurve = fade.curve;
+        p.frozen = fade.frozen;
     } else {
         p.from.clear();
+        p.held.clear();
         p.fadeElapsed = p.fadeDuration = 0.0f;
+        p.fadeCurve = 0;
+        p.frozen = false;
     }
     p.name = name;
     p.time = p.lastTime = 0.0f;
@@ -512,8 +558,21 @@ void switch_player(ClipPlayer& p, const std::string& name, float fade, bool curL
     p.finished = false;
 }
 
+// What a script or the machine starts plays forwards, with no transition that could be locked.
+void reset_fade_rules(AnimMachineRuntime& m) {
+    m.reverse = false;
+    m.fadeTail = false;
+    m.interrupt = AnimInterrupt::Destination;
+    m.fadeFrom.clear();
+}
+
+// The next number above `t`: the end of a window that has to include `t`.
+float just_after(float t) { return std::nextafter(t, std::numeric_limits<float>::infinity()); }
+
 void fire_clip_events(World& w, Entity e, const Animator& a, const ClipAsset& asset, const std::string& clip,
-                      const std::string* layer, float from, float to) {
+                      const std::string* layer, float from, float to, bool backwards = false) {
+    // Forwards the events in (from, to]; backwards those in [from, to), the later ones first.
+    auto within = [&](float t) { return backwards ? t >= from && t < to : t > from && t <= to; };
     struct Hit {
         float t;
         const ClipEvent* own;
@@ -521,17 +580,18 @@ void fire_clip_events(World& w, Entity e, const Animator& a, const ClipAsset& as
     };
     std::vector<Hit> hits;
     for (const ClipEvent& ev : asset.events)
-        if (ev.t > from && ev.t <= to) hits.push_back({ev.t, &ev, nullptr});
+        if (within(ev.t)) hits.push_back({ev.t, &ev, nullptr});
     if (a.events.is_array()) {
         for (std::size_t index = 0; index < a.events.size(); ++index) {
             const Json& ev = a.events[index];
             if (!inline_event_usable(w, e, false, index, ev)) continue;  // a wrong JSON type: said once, skipped
             if (jstr(ev, "clip") != clip) continue;
             const float t = jnum(ev, "time", 0.0f);
-            if (t > from && t <= to) hits.push_back({t, nullptr, &ev});
+            if (within(t)) hits.push_back({t, nullptr, &ev});
         }
     }
-    std::stable_sort(hits.begin(), hits.end(), [](const Hit& x, const Hit& y) { return x.t < y.t; });
+    std::stable_sort(hits.begin(), hits.end(),
+                     [&](const Hit& x, const Hit& y) { return backwards ? x.t > y.t : x.t < y.t; });
     for (const Hit& h : hits) {
         std::string name;
         Json data = Json::object();
@@ -556,10 +616,10 @@ void fire_clip_events(World& w, Entity e, const Animator& a, const ClipAsset& as
     }
 }
 
-// Moves a player forward `step` seconds of clip time (`dt` real seconds for the fade). True when a clip that does not loop
-// reached its end during this call.
-bool advance_player(World& w, Entity e, const Animator& a, ClipRuntime& rt, ClipPlayer& p, float dt, float step,
-                    bool loop, const std::string* layer) {
+// Moves a player `step` seconds of clip time (`dt` real seconds for the fade), in reverse for `m.reverse`, and counts the
+// cycles of its state. True when a clip that does not loop reached its end during this call.
+bool advance_player(World& w, Entity e, const Animator& a, ClipRuntime& rt, ClipPlayer& p, AnimMachineRuntime& m,
+                    float dt, float step, bool loop, const std::string* layer) {
     bool ended = false;
     if (const ClipBinding* b = find_binding(rt, p.name)) {
         const ClipAsset& c = *b->asset;
@@ -569,7 +629,23 @@ bool advance_player(World& w, Entity e, const Animator& a, ClipRuntime& rt, Clip
             if (!p.finished && step > 0.0f) fire_clip_events(w, e, a, c, p.name, layer, p.prevTime, 0.0f);
             t = 0.0f;
             p.prevTime = 0.0f;
+        } else if (loop && m.reverse) {
+            m.cycles += double(step) / double(dur);
+            float to = p.prevTime < 0.0f ? just_after(p.time) : p.prevTime;  // where it starts counts once
+            t = p.time - step;
+            int guard = 0;
+            while (t < 0.0f && step > 0.0f && ++guard < 1000) {
+                fire_clip_events(w, e, a, c, p.name, layer, 0.0f, to, true);
+                to = just_after(dur);
+                t += dur;
+            }
+            t = std::clamp(t, 0.0f, dur);
+            if (step > 0.0f) {
+                fire_clip_events(w, e, a, c, p.name, layer, t, to, true);
+                p.prevTime = t;
+            }
         } else if (loop) {
+            m.cycles += double(step) / double(dur);
             int guard = 0;
             while (t >= dur && step > 0.0f && ++guard < 1000) {
                 fire_clip_events(w, e, a, c, p.name, layer, p.prevTime, dur);
@@ -580,6 +656,7 @@ bool advance_player(World& w, Entity e, const Animator& a, ClipRuntime& rt, Clip
             if (step > 0.0f) fire_clip_events(w, e, a, c, p.name, layer, p.prevTime, t);
             p.prevTime = t;
         } else if (!p.finished) {
+            m.cycles = std::min(1.0, double(t) / double(dur));
             if (t >= dur) {
                 fire_clip_events(w, e, a, c, p.name, layer, p.prevTime, dur);
                 t = dur;
@@ -598,12 +675,19 @@ bool advance_player(World& w, Entity e, const Animator& a, ClipRuntime& rt, Clip
     if (!p.from.empty()) {
         const ClipBinding* fb = find_binding(rt, p.from);
         const float fd = fb ? fb->asset->duration : 0.0f;
-        p.fromTime += step;
-        if (fd > 0.0f) p.fromTime = p.fromLoop ? std::fmod(p.fromTime, fd) : std::min(p.fromTime, fd);
+        if (!p.frozen) {
+            p.fromTime += p.fromReverse ? -step : step;
+            if (fd > 0.0f) p.fromTime = p.fromLoop ? std::fmod(p.fromTime, fd) : std::min(p.fromTime, fd);
+            if (p.fromTime < 0.0f) p.fromTime += fd > 0.0f ? fd : -p.fromTime;
+        }
         p.fadeElapsed += dt;
         if (p.fadeElapsed >= p.fadeDuration) {
             p.from.clear();
+            p.held.clear();
             p.fadeElapsed = p.fadeDuration = 0.0f;
+            p.fadeCurve = 0;
+            p.frozen = false;
+            m.fadeTail = false;
         }
     }
     return ended;
@@ -619,7 +703,7 @@ void emit_finished(World& w, Entity e, const std::string& clip, const std::strin
 
 // Starts `name` on the main player. `strict`: a track that finds no entity or component is an error (play from a script);
 // otherwise it is a warning and the other tracks play.
-Result<void> start_main(World& w, Entity e, Animator& a, ClipRuntime& rt, const std::string& name, float fade,
+Result<void> start_main(World& w, Entity e, Animator& a, ClipRuntime& rt, const std::string& name, const Fade& fade,
                         bool strict) {
     auto bound = bind_clip(w, e, a, rt, name);
     if (!bound) return bound.error();
@@ -641,7 +725,8 @@ Result<void> start_main(World& w, Entity e, Animator& a, ClipRuntime& rt, const 
         a.clip = name;
         return {};
     }
-    switch_player(p, name, fade, main_loop(a, rt));
+    switch_player(rt, p, name, fade, main_loop(a, rt), a.rt.machine.reverse, false, nullptr);
+    reset_fade_rules(a.rt.machine);
     rt.loopForced = false;
     a.clip = name;
     a.time = 0.0f;
@@ -657,10 +742,17 @@ void warn_blend(World& w, Entity e, ClipRuntime& rt, const std::string& state) {
                      state));
 }
 
+// Animator.speed keeps the size of a state's speed; its direction is the runtime's.
+void apply_speed(Animator& a, const ClipRuntime& rt, const AnimStateDef& def) {
+    const bool content = def.clip && *def.clip == rt.main.name;
+    a.speed =
+        anim_directed_speed(def, anim_state_speed(def, a.values), main_loop(a, rt), content, a.rt.machine.reverse);
+}
+
 // Sets the Animator's loop and speed from the state `name` and plays its clip; `restart` false leaves a clip that is
 // already the main player's where it is.
 void apply_state(World& w, Entity e, Animator& a, ClipRuntime& rt, const std::string& name, const AnimStateDef& def,
-                 float fade, bool restart) {
+                 const Fade& fade, bool restart) {
     a.loop = def.loop;
     a.speed = def.speed;
     if (def.blend) warn_blend(w, e, rt, name);
@@ -669,44 +761,140 @@ void apply_state(World& w, Entity e, Animator& a, ClipRuntime& rt, const std::st
         if (!r) warn(w, e, rt, std::format("state '{}': {}", name, r.error().to_string()));
     }
     rt.loopForced = def.hasLoop;
+    apply_speed(a, rt, def);
 }
 
-void enter_state(World& w, Entity e, Animator& a, ClipRuntime& rt, const std::string& name, float fade) {
-    const Json& states = *anim_machine(a).states;
-    auto it = states.find(name);
-    if (it == states.end() || !it->is_object()) {
-        warn(w, e, rt, std::format("state '{}' is not in `states`", name));
-        return;
-    }
-    const std::string prev = a.state;
-    a.state = name;
-    const AnimStateDef def = anim_state_def(*it, false);
-    apply_state(w, e, a, rt, name, def, fade, true);
-    if (def.onEnter && !def.onEnter->empty())
-        animdetail::emit_game_event(w, *def.onEnter, e, Json::object({{"state", name}, {"from", prev}}));
+float clip_length(const ClipRuntime& rt, const std::string& name) {
+    const ClipBinding* b = find_binding(rt, name);
+    return b ? b->asset->duration : 0.0f;
 }
+
+// Starts a player `offset` cycles in.
+void place_at_offset(const ClipRuntime& rt, ClipPlayer& p, double offset, bool loop) {
+    const float dur = clip_length(rt, p.name);
+    const double at = loop ? offset - std::floor(offset) : std::min(offset, 1.0);
+    p.time = p.lastTime = float(at * double(dur));
+    p.prevTime = p.time > 0.0f ? p.time : -1.0f;
+}
+
+// Goes to the state `how.to` names (a machine is entered on the way down). False when it names none. `how.kept` below 0:
+// the machine starts, so nothing is left and no history is kept.
+bool enter_state(World& w, Entity e, Animator& a, ClipRuntime& rt, const AnimPick& how) {
+    const Json& states = *anim_machine(a).states;
+    if (!anim_find_state(states, how.to)) {
+        warn(w, e, rt, std::format("state '{}' is not in `states`", how.to));
+        return false;
+    }
+    AnimMachineRuntime& mr = a.rt.machine;
+    const std::string prev = a.state;
+    if (how.kept >= 0) anim_record_history(states, prev, mr);
+    const std::string name = anim_enter_path(w, e, a, mr, states, how.to);
+    const Json* state = anim_find_state(states, name);
+    if (!state) {
+        warn(w, e, rt, std::format("state '{}' is not in `states`", name));
+        return false;
+    }
+    if (how.kept >= 0) anim_emit_exits(w, e, states, prev, name, how.kept, nullptr);
+    a.state = mr.active = name;
+    const AnimStateDef def = anim_state_def(*state, false);
+    Fade fade(how.fade);
+    fade.curve = how.curve;
+    fade.frozen = how.frozen;
+    apply_state(w, e, a, rt, name, def, fade, true);
+    if (how.offset > 0.0f && def.clip && *def.clip == rt.main.name) {
+        place_at_offset(rt, rt.main, double(how.offset), main_loop(a, rt));
+        a.time = rt.main.time;
+    }
+    mr.cycles = double(how.offset);
+    mr.fadeTail = false;
+    mr.interrupt = how.interrupt;
+    mr.fadeFrom = how.from;
+    anim_emit_enters(w, e, states, prev, name, how.kept, nullptr);
+    return true;
+}
+
+// Goes to `state` without a transition.
+bool jump_to_state(World& w, Entity e, Animator& a, ClipRuntime& rt, const std::string& state, float fade,
+                   int kept = kAnimMaxDepth) {
+    AnimPick how;
+    how.to = state;
+    how.from = a.state;
+    how.fade = fade;
+    how.kept = kept;
+    return enter_state(w, e, a, rt, how);
+}
+
+// Whether a state takes no time: it has no clip, or one without length.
+bool state_without_length(const ClipRuntime& rt, const Json& states, const std::string& path) {
+    const Json* state = anim_find_state(states, path);
+    if (!state) return false;
+    const AnimStateDef def = anim_state_def(*state, false);
+    return !def.clip || !(clip_length(rt, *def.clip) > 0.0f);
+}
+
+bool is_fading(const ClipPlayer& p) { return !p.from.empty() && p.fadeDuration > 0.0f; }
 
 void run_main_machine(World& w, Entity e, Animator& a, ClipRuntime& rt) {
     const AnimMachine m = anim_machine(a);
+    AnimMachineRuntime& mr = a.rt.machine;
+    const AnimStep step{*m.states, *m.transitions, a.state, rt.main.finished, is_fading(rt.main), false};
     AnimPick pick;
-    if (anim_pick_transition(w, e, a, *m.states, *m.transitions, a.state, rt.main.finished, false, pick))
-        enter_state(w, e, a, rt, pick.to, pick.fade);
+    if (!anim_pick_transition(w, e, a, mr, step, pick)) {
+        mr.shortStates = 0;
+        return;
+    }
+    const bool shortState = state_without_length(rt, *m.states, a.state);
+    if (enter_state(w, e, a, rt, pick)) anim_count_short(w, e, mr, shortState);
+}
+
+// A `speed` that follows a parameter, and the direction of one that is negative.
+void refresh_speed(Animator& a, const ClipRuntime& rt) {
+    const Json* state = anim_find_state(*anim_machine(a).states, a.state);
+    if (!state) {
+        a.rt.machine.reverse = false;
+        return;
+    }
+    const AnimStateDef def = anim_state_def(*state, false);
+    const bool content = def.clip && *def.clip == rt.main.name;
+    if (def.speedParam && content)
+        apply_speed(a, rt, def);
+    else
+        a.rt.machine.reverse = content && def.speed < 0.0f && main_loop(a, rt);
 }
 
 // The graph file changed under a playing machine: a state that is gone gives way to the start state, and the one that
 // plays takes its new clip, loop and speed.
 void apply_graph_change(World& w, Entity e, Animator& a, ClipRuntime& rt, const AnimGraphChange& change) {
     const AnimResume resume = anim_graph_resume(w, e, a, change);
-    if (resume.enter) enter_state(w, e, a, rt, resume.state, 0.2f);
+    if (resume.enter) jump_to_state(w, e, a, rt, resume.state, 0.2f);
     if (resume.apply)
-        apply_state(w, e, a, rt, resume.state, anim_state_def((*anim_machine(a).states)[resume.state], false), 0.2f,
-                    false);
+        if (const Json* state = anim_find_state(*anim_machine(a).states, resume.state))
+            apply_state(w, e, a, rt, resume.state, anim_state_def(*state, false), 0.2f, false);
+}
+
+// A script wrote another path into Animator.state: the machine goes there, without a fade.
+void follow_written_state(World& w, Entity e, Animator& a, ClipRuntime& rt) {
+    AnimMachineRuntime& mr = a.rt.machine;
+    if (a.state == mr.active) return;
+    const Json& states = *anim_machine(a).states;
+    if (a.state.empty() || !states.is_object() || states.empty()) {
+        mr.active = a.state;
+        return;
+    }
+    const std::string written = std::exchange(a.state, mr.active);
+    if (!anim_find_state(states, written)) {
+        warn(
+            w, e, rt,
+            std::format("state '{}' is not in `states`. {}", written, did_you_mean(written, anim_state_paths(states))));
+        return;
+    }
+    jump_to_state(w, e, a, rt, written, 0.0f);
 }
 
 // ---------------------------------------------------------------------------------------------------------- layers ----
 
 Result<void> start_layer_clip(World& w, Entity e, Animator& a, ClipRuntime& rt, ClipLayer& L, const std::string& clip,
-                              float fade, bool strict) {
+                              const Fade& fade, bool strict) {
     auto bound = bind_clip(w, e, a, rt, clip);
     if (!bound) return bound.error();
     ClipBinding& b = **bound;
@@ -722,32 +910,80 @@ Result<void> start_layer_clip(World& w, Entity e, Animator& a, ClipRuntime& rt, 
         warn_issues(w, e, rt, b);
     }
     if (L.player.name == clip && !L.player.finished) return {};
-    switch_player(L.player, clip, fade, layer_loop(L, rt));
+    switch_player(rt, L.player, clip, fade, layer_loop(L, rt), L.machine.reverse, L.additive, &L);
+    reset_fade_rules(L.machine);
     return {};
 }
 
-void enter_layer_state(World& w, Entity e, Animator& a, ClipRuntime& rt, ClipLayer& L, const std::string& name,
-                       float fade) {
-    const Json& states = L.config.contains("states") ? L.config["states"] : Json::object();
-    auto it = states.is_object() ? states.find(name) : states.end();
-    if (!states.is_object() || it == states.end() || !it->is_object()) {
-        warn(w, e, rt, std::format("layer '{}': state '{}' is not in its `states`", L.name, name));
-        return;
+const Json& layer_states(const ClipLayer& L) {
+    static const Json none = Json::object();
+    const auto it = L.config.find("states");
+    return it != L.config.end() && it->is_object() ? *it : none;
+}
+
+void apply_layer_speed(const Animator& a, const ClipRuntime& rt, ClipLayer& L, const AnimStateDef& def) {
+    const bool content = def.clip && *def.clip == L.player.name;
+    L.stateSpeed =
+        anim_directed_speed(def, anim_state_speed(def, a.values), layer_loop(L, rt), content, L.machine.reverse);
+}
+
+bool enter_layer_state(World& w, Entity e, Animator& a, ClipRuntime& rt, ClipLayer& L, const AnimPick& how) {
+    const Json& states = layer_states(L);
+    if (!anim_find_state(states, how.to)) {
+        warn(w, e, rt, std::format("layer '{}': state '{}' is not in its `states`", L.name, how.to));
+        return false;
     }
     const std::string prev = L.state;
-    L.state = name;
-    const AnimStateDef def = anim_state_def(*it, false);
+    if (how.kept >= 0) anim_record_history(states, prev, L.machine);
+    const std::string name = anim_enter_path(w, e, a, L.machine, states, how.to);
+    const Json* state = anim_find_state(states, name);
+    if (!state) {
+        warn(w, e, rt, std::format("layer '{}': state '{}' is not in its `states`", L.name, name));
+        return false;
+    }
+    if (how.kept >= 0) anim_emit_exits(w, e, states, prev, name, how.kept, &L.name);
+    L.state = L.machine.active = name;
+    const AnimStateDef def = anim_state_def(*state, false);
     L.stateLoopSet = def.loopIsBool;
     L.stateLoop = def.loop;
     L.stateSpeed = def.speed;
     if (def.blend) warn_blend(w, e, rt, name);
+    Fade fade(how.fade);
+    fade.curve = how.curve;
+    fade.frozen = how.frozen;
     if (def.clip && !def.clip->empty()) {
         auto r = start_layer_clip(w, e, a, rt, L, *def.clip, fade, false);
         if (!r) warn(w, e, rt, std::format("layer '{}' state '{}': {}", L.name, name, r.error().to_string()));
     }
-    if (def.onEnter && !def.onEnter->empty())
-        animdetail::emit_game_event(w, *def.onEnter, e,
-                                    Json::object({{"state", name}, {"from", prev}, {"layer", L.name}}));
+    apply_layer_speed(a, rt, L, def);
+    if (how.offset > 0.0f && def.clip && *def.clip == L.player.name)
+        place_at_offset(rt, L.player, double(how.offset), layer_loop(L, rt));
+    L.machine.cycles = double(how.offset);
+    L.machine.fadeTail = false;
+    L.machine.interrupt = how.interrupt;
+    L.machine.fadeFrom = how.from;
+    anim_emit_enters(w, e, states, prev, name, how.kept, &L.name);
+    return true;
+}
+
+// One step of a layer's machine: the direction of its speed, then at most one transition.
+void run_layer_machine(World& w, Entity e, Animator& a, ClipRuntime& rt, ClipLayer& L) {
+    static const Json none = Json::array();
+    const Json& states = layer_states(L);
+    const auto t = L.config.find("transitions");
+    const AnimStep step{states, t != L.config.end() ? *t : none, L.state, L.player.finished, is_fading(L.player),
+                        false};
+    AnimPick pick;
+    if (anim_pick_transition(w, e, a, L.machine, step, pick)) {
+        const bool shortState = state_without_length(rt, states, L.state);
+        if (enter_layer_state(w, e, a, rt, L, pick)) anim_count_short(w, e, L.machine, shortState);
+    } else {
+        L.machine.shortStates = 0;
+    }
+    if (const Json* state = anim_find_state(states, L.state)) {
+        const AnimStateDef def = anim_state_def(*state, false);
+        if (def.speedParam || def.speed < 0.0f) apply_layer_speed(a, rt, L, def);
+    }
 }
 
 // Rebuilds the layer list when Animator.layers changed (a script assigned it, or the editor did): players of layers that are
@@ -822,6 +1058,7 @@ void sync_layers(World& w, Entity e, Animator& a, ClipRuntime& rt) {
             if (key != L.clipSeen) {
                 L.clipSeen = key;
                 L.player = ClipPlayer{};
+                L.machine = {};
                 L.started = false;
                 L.state = jstr(cfg, "state");
             }
@@ -831,13 +1068,144 @@ void sync_layers(World& w, Entity e, Animator& a, ClipRuntime& rt) {
     rt.layers = std::move(next);
 }
 
-void update_layers(World& w, Entity e, Animator& a, ClipRuntime& rt, float dt) {
+// ------------------------------------------------------------------------------------------------------- saved state --
+
+const Json& saved_object(const Json& o, const char* key) {
+    static const Json none;
+    const auto it = o.find(key);
+    return o.is_object() && it != o.end() && it->is_object() ? *it : none;
+}
+
+// A time from a save (hostile until checked), in [0, max].
+float saved_seconds(const Json& o, const char* key, float max) {
+    const auto it = o.find(key);
+    if (it == o.end() || !it->is_number()) return 0.0f;
+    const double v = it->get<double>();
+    return std::isfinite(v) ? float(std::clamp(v, 0.0, double(max))) : 0.0f;
+}
+
+// The fade of a player in a.blendState. The pose a frozen one kept is not saved: the clip it came from is held instead.
+Json save_fade(const ClipPlayer& p) {
+    Json out = Json::object({{"clip", p.from},
+                             {"time", double(p.fromTime)},
+                             {"loop", p.fromLoop},
+                             {"elapsed", double(p.fadeElapsed)},
+                             {"duration", double(p.fadeDuration)}});
+    if (p.fadeCurve != 0) out["curve"] = clip_ease_names()[std::size_t(p.fadeCurve)];
+    if (p.frozen) out["frozen"] = true;
+    if (p.fromReverse) out["reverse"] = true;
+    return out;
+}
+
+void load_fade(World& w, Entity e, Animator& a, ClipRuntime& rt, ClipPlayer& p, const Json& saved) {
+    const std::string clip = saved.is_object() ? jstr(saved, "clip") : std::string();
+    if (clip.empty() || !bind_clip(w, e, a, rt, clip)) return;
+    constexpr float kLong = 1.0e6f;
+    p.from = clip;
+    p.fromTime = saved_seconds(saved, "time", kLong);
+    p.fromLoop = jbool(saved, "loop", true);
+    p.fadeElapsed = saved_seconds(saved, "elapsed", kLong);
+    p.fadeDuration = saved_seconds(saved, "duration", kLong);
+    p.fadeCurve = 0;
+    const std::string curve = jstr(saved, "curve");
+    const std::vector<std::string>& names = clip_ease_names();
+    for (std::size_t i = 0; i < names.size(); ++i)
+        if (names[i] == curve) p.fadeCurve = int(i);
+    p.frozen = jbool(saved, "frozen", false);
+    p.fromReverse = jbool(saved, "reverse", false);
+}
+
+// The main machine a save left in a.blendState: where it was, with no onEnter. False when there is none that fits.
+bool restore_main(World& w, Entity e, Animator& a, ClipRuntime& rt, const Json& saved) {
+    const Json& machine = saved_object(saved, "machine");
+    if (!machine.is_object()) return false;
+    const Json* state = anim_find_state(*anim_machine(a).states, a.state);
+    if (!state || anim_sub_states(*state) || a.clip.empty() || !bind_clip(w, e, a, rt, a.clip)) return false;
+    anim_machine_load(machine, a.rt.machine);
+    a.rt.machine.active = a.state;
+    const AnimStateDef def = anim_state_def(*state, false);
+    rt.loopForced = def.hasLoop;
+    ClipPlayer& p = rt.main;
+    p = ClipPlayer{};
+    p.name = a.clip;
+    p.time = p.lastTime = p.prevTime = a.time;
+    p.finished = jbool(saved, "finished", false);
+    load_fade(w, e, a, rt, p, saved_object(saved, "fade"));
+    return true;
+}
+
+// The same for a layer's machine, kept under its layer's name.
+bool restore_layer(World& w, Entity e, Animator& a, ClipRuntime& rt, ClipLayer& L, const Json& saved) {
+    const Json& layer = saved_object(saved_object(saved, "layerMachines"), L.name.c_str());
+    if (!layer.is_object()) return false;
+    const std::string path = jstr(layer, "state");
+    const Json* state = anim_find_state(layer_states(L), path);
+    if (!state || anim_sub_states(*state)) return false;
+    const AnimStateDef def = anim_state_def(*state, false);
+    if (!def.clip || !bind_clip(w, e, a, rt, *def.clip)) return false;
+    anim_machine_load(saved_object(layer, "machine"), L.machine);
+    L.state = L.machine.active = path;
+    L.stateLoopSet = def.loopIsBool;
+    L.stateLoop = def.loop;
+    ClipPlayer& p = L.player;
+    p = ClipPlayer{};
+    p.name = *def.clip;
+    p.time = p.lastTime = p.prevTime = saved_seconds(layer, "time", 1.0e6f);
+    p.finished = jbool(layer, "finished", false);
+    load_fade(w, e, a, rt, p, saved_object(layer, "fade"));
+    apply_layer_speed(a, rt, L, def);
+    return true;
+}
+
+// What a save needs of the machines: written only when one of them uses something a fresh start does not give back
+// (exit times, history, a locked or frozen fade, a curve), so a graph that uses none saves what it always did.
+void publish_machines(Animator& a, const ClipRuntime& rt) {
+    auto needed = [](const AnimMachineRuntime& m, const ClipPlayer& p, const Json& states, const Json& transitions,
+                     const std::string& state, bool& exitTime) {
+        exitTime = states.is_object() && !states.empty() && anim_uses_exit_time(states, transitions, state);
+        const bool special = is_fading(p) && (p.fadeCurve != 0 || p.frozen || p.fromReverse);
+        return anim_machine_saved(m, exitTime, is_fading(p)) || special;
+    };
+    Json out = Json::object();
+    const AnimMachine main = anim_machine(a);
+    bool exitTime = false;
+    if (needed(a.rt.machine, rt.main, *main.states, *main.transitions, a.state, exitTime)) {
+        Json machine = Json::object();
+        anim_machine_save(a.rt.machine, exitTime, is_fading(rt.main), machine);
+        out["machine"] = std::move(machine);
+        out["finished"] = rt.main.finished;
+        if (is_fading(rt.main)) out["fade"] = save_fade(rt.main);
+    }
+    static const Json none = Json::array();
+    for (const ClipLayer& L : rt.layers) {
+        if (!L.started || L.clipSeen != "states") continue;
+        const auto t = L.config.find("transitions");
+        if (!needed(L.machine, L.player, layer_states(L), t != L.config.end() ? *t : none, L.state, exitTime)) continue;
+        Json machine = Json::object();
+        anim_machine_save(L.machine, exitTime, is_fading(L.player), machine);
+        Json layer = Json::object({{"state", L.state},
+                                   {"time", double(L.player.time)},
+                                   {"finished", L.player.finished},
+                                   {"machine", std::move(machine)}});
+        if (is_fading(L.player)) layer["fade"] = save_fade(L.player);
+        out["layerMachines"][L.name] = std::move(layer);
+    }
+    const bool had =
+        a.blendState.is_object() && (a.blendState.contains("machine") || a.blendState.contains("layerMachines"));
+    if (!out.empty() || had) {
+        if (a.blendState != out) a.blendState = std::move(out);
+    }
+}
+
+// `saved`: what a save left, in the first step after a load; null otherwise.
+void update_layers(World& w, Entity e, Animator& a, ClipRuntime& rt, float dt, const Json& saved) {
     for (std::size_t i = 0; i < rt.layers.size(); ++i) {
         ClipLayer& L = rt.layers[i];
         const bool hasStates = L.clipSeen == "states";
         if (L.weight <= 0.0f) {
             if (L.started) {
                 L.player = ClipPlayer{};
+                L.machine = {};
                 L.started = false;
                 L.state = jstr(L.config, "state");
             }
@@ -846,9 +1214,13 @@ void update_layers(World& w, Entity e, Animator& a, ClipRuntime& rt, float dt) {
         if (!L.started) {
             L.started = true;
             if (hasStates) {
-                const Json& states = L.config["states"];
-                const std::string first = states.begin().key();
-                enter_layer_state(w, e, a, rt, L, states.contains(L.state) ? L.state : first, 0.0f);
+                if (!restore_layer(w, e, a, rt, L, saved)) {
+                    AnimPick how;
+                    how.to = anim_start_state(layer_states(L), L.state);
+                    how.fade = 0.0f;
+                    how.kept = -1;
+                    enter_layer_state(w, e, a, rt, L, how);
+                }
             } else {
                 const std::string clip = jstr(L.config, "clip");
                 if (!clip.empty()) {
@@ -857,17 +1229,10 @@ void update_layers(World& w, Entity e, Animator& a, ClipRuntime& rt, float dt) {
                 }
             }
         }
-        if (hasStates) {
-            AnimPick pick;
-            static const Json none = Json::array();
-            const auto t = L.config.find("transitions");
-            if (anim_pick_transition(w, e, a, L.config["states"], t != L.config.end() ? *t : none, L.state,
-                                     L.player.finished, false, pick))
-                enter_layer_state(w, e, a, rt, L, pick.to, pick.fade);
-        }
+        if (hasStates) run_layer_machine(w, e, a, rt, L);
         if (L.player.name.empty() || dt <= 0.0f) continue;
         const float step = dt * std::max(0.0f, L.speed * L.stateSpeed);
-        if (advance_player(w, e, a, rt, L.player, dt, step, layer_loop(L, rt), &L.name))
+        if (advance_player(w, e, a, rt, L.player, L.machine, dt, step, layer_loop(L, rt), &L.name))
             emit_finished(w, e, L.player.name, &L.name);
     }
 }
@@ -889,13 +1254,16 @@ void update(World& w, Entity e, Animator& a, float dt) {
     AnimatorRuntime& art = a.rt;
     ClipRuntime& rt = art.clip.ensure();
     const AnimGraphChange change = anim_graph_sync(w, e, a, true);
+    Json saved;  // what a save left of the machines, read in the first step
     if (!art.started) {
         art.started = true;
         const AnimMachine m = anim_machine(a);
         if (a.values.empty() && m.params->is_object()) a.values = *m.params;
         validate_clips(w, e, a, rt);
+        saved = a.blendState;
         if (m.states->is_object() && !m.states->empty()) {
-            enter_state(w, e, a, rt, anim_start_state(*m.states, a.state), 0.0f);
+            if (!restore_main(w, e, a, rt, saved))
+                jump_to_state(w, e, a, rt, anim_start_state(*m.states, a.state), 0.0f, -1);
         } else if (!a.clip.empty()) {
             auto r = start_main(w, e, a, rt, a.clip, 0.0f, false);
             if (!r) warn(w, e, rt, r.error().to_string());
@@ -906,6 +1274,7 @@ void update(World& w, Entity e, Animator& a, float dt) {
             poll(w, e, a, rt);
         }
         if (change.reloaded) apply_graph_change(w, e, a, rt, change);
+        follow_written_state(w, e, a, rt);
         if (a.clip != rt.main.name) {
             if (a.clip.empty()) {
                 rt.main = ClipPlayer{};
@@ -921,28 +1290,50 @@ void update(World& w, Entity e, Animator& a, float dt) {
         if (a.time != rt.main.lastTime) {  // a script seeked: no events for the jump
             rt.main.prevTime = a.time;
             rt.main.lastTime = a.time;
+            if (const float dur = clip_length(rt, rt.main.name); dur > 0.0f)
+                art.machine.cycles = std::floor(art.machine.cycles) + std::clamp(double(a.time / dur), 0.0, 1.0);
         }
     }
     run_main_machine(w, e, a, rt);
+    refresh_speed(a, rt);
     sync_layers(w, e, a, rt);
-    if (a.playing && !rt.main.name.empty() && dt > 0.0f) {
+    // A fade goes on to its end when what comes in has already ended (a clip that does not loop, shorter than the fade).
+    if ((a.playing || (art.machine.fadeTail && !rt.main.from.empty())) && !rt.main.name.empty() && dt > 0.0f) {
         rt.main.time = a.time;
         const float step = dt * std::max(0.0f, a.speed);
-        const bool ended = advance_player(w, e, a, rt, rt.main, dt, step, main_loop(a, rt), nullptr);
+        const bool ended = advance_player(w, e, a, rt, rt.main, art.machine, dt, step, main_loop(a, rt), nullptr);
         a.time = rt.main.time;
         if (ended) {
             a.playing = false;
+            art.machine.fadeTail = !rt.main.from.empty();
             emit_finished(w, e, rt.main.name, nullptr);
         }
     }
-    update_layers(w, e, a, rt, dt);
+    update_layers(w, e, a, rt, dt, saved);
+    publish_machines(a, rt);
     art.triggers.clear();
     compose_and_write(w, a, rt);
 }
 
 Result<void> play(World& w, Entity e, Animator& a, std::string_view clip, float fade) {
     ClipRuntime& rt = a.rt.clip.ensure();
-    return start_main(w, e, a, rt, std::string(clip), fade, true);
+    anim_graph_ensure(w, e, a);
+    const Json& states = *anim_machine(a).states;
+    const std::string name(clip);
+    const bool isClip = a.clips.is_object() && a.clips.contains(name);
+    // A name that is no clip may be the path of a state.
+    if (!isClip && states.is_object() && anim_find_state(states, name)) {
+        if (!a.rt.started)
+            a.state = name;  // the first step starts there
+        else
+            jump_to_state(w, e, a, rt, name, fade);
+        return {};
+    }
+    auto r = start_main(w, e, a, rt, name, fade, true);
+    if (r || isClip || !states.is_object() || states.empty()) return r;
+    Error err = r.error();
+    err.hint += " Or name a state: " + did_you_mean(name, anim_state_paths(states));
+    return err;
 }
 
 Result<void> stop(World& w, Entity e, Animator& a) {
@@ -957,7 +1348,9 @@ Result<void> stop(World& w, Entity e, Animator& a) {
     rt.bindings.clear();
     rt.main = ClipPlayer{};
     rt.loopForced = false;
+    reset_fade_rules(a.rt.machine);
     for (ClipLayer& L : rt.layers) {
+        L.machine = {};
         L.player = ClipPlayer{};
         L.started = false;
         L.state = jstr(L.config, "state");
@@ -1011,12 +1404,14 @@ Result<void> sample(World& w, Entity e, Animator& a, std::string_view clip, floa
     if (!a.rt.started) {
         anim_graph_ensure(w, e, a);  // before `started`: this first build is not a switch of graph
         a.rt.started = true;
+        a.rt.machine.active = a.state;  // sampling is not a change of state
         const Json& params = *anim_machine(a).params;
         if (a.values.empty() && params.is_object()) a.values = params;
     }
     const float t = std::clamp(time, 0.0f, b.asset->duration);
     ClipPlayer& p = rt.main;
     p = ClipPlayer{};
+    reset_fade_rules(a.rt.machine);
     p.name = name;
     p.time = p.lastTime = p.prevTime = t;
     rt.loopForced = false;

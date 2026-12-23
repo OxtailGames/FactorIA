@@ -398,6 +398,41 @@ one step behind). `Transform` is not used while attached: place it with `offset`
 play, in one callback: `sword.get("BoneAttachment").enabled = false; sword.setParent(null, true);` (it stays where it
 was). Full reference: `docs_read {"name":"animation-3d-attach"}`.
 
+**Combat over locomotion** (states inside states; 2D clips too). Keep moving in one machine and each attack chain in
+another, so a new combo does not touch the walking:
+
+```json
+"Animator": {
+  "params": { "speed": 0, "pace": 1 },
+  "states": {
+    "move": { "entry": "idle",
+      "states": { "idle": { "clip": "Idle" }, "run": { "clip": "Run", "speed": { "param": "pace", "min": 0.5, "max": 1.5 } } },
+      "transitions": [ { "from": "idle", "to": "run", "when": "speed > 0.1" },
+                       { "from": "run", "to": "idle", "when": "speed <= 0.1" } ] },
+    "combo": { "entry": "slash1",
+      "states": { "slash1": { "clip": "Slash1", "loop": false, "onEnter": "swing" },
+                  "slash2": { "clip": "Slash2", "loop": false, "onEnter": "swing" } },
+      "transitions": [ { "from": "slash1", "to": "slash2", "when": "attack", "exitTime": 0.4, "fade": 0.08 },
+                       { "from": "*", "to": "exit", "onFinish": true } ] },
+    "hurt": { "clip": "Hurt", "loop": false }
+  },
+  "transitions": [
+    { "from": "move", "to": "combo", "when": "attack", "fade": 0.08 },
+    { "onExit": "combo", "to": "move", "fade": 0.2 },
+    { "to": "hurt", "when": "hit", "fade": { "time": 0.1, "from": "frozen" }, "interrupt": "none" },
+    { "from": "hurt", "to": "move", "onFinish": true }
+  ] }
+```
+
+```js
+if (input.pressed("attack")) hero.animator.trigger("attack");   // again after 40 % of slash1 chains slash2
+if (hero.animator.state.startsWith("combo/")) velocity.x = 0;   // the path says where the machine is
+hero.animator.on("swing", () => audio.play("assets/sounds/swing.wav"));
+```
+
+Test it headless: `animator.trigger`, `game.step`, then check `hero.animator.state`. All the options:
+`docs_read {"name":"animation-graph"}`.
+
 **Blend spaces** (skinned models): a state takes `blend` instead of `clip` to mix clips by a parameter, so a character
 goes from idle to run without one state per speed (`docs_read {"name":"animation-graph"}`, "Blend states"):
 

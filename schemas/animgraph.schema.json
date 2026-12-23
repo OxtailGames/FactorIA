@@ -66,12 +66,99 @@
           "description": "Whether the clip repeats."
         },
         "speed": {
-          "type": "number",
-          "description": "Playback speed (default 1)."
+          "description": "Playback speed (default 1): a number, a parameter name, or a parameter with a scale and limits. Negative plays backwards, only for a clip that loops.",
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "object",
+              "required": [
+                "param"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "param": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The parameter the speed follows."
+                },
+                "scale": {
+                  "type": "number",
+                  "description": "What the parameter is multiplied by (default 1)."
+                },
+                "min": {
+                  "type": "number",
+                  "description": "The lowest speed (default -100)."
+                },
+                "max": {
+                  "type": "number",
+                  "description": "The highest speed (default 100)."
+                }
+              }
+            }
+          ]
         },
         "onEnter": {
           "type": "string",
           "description": "Game event emitted when the state is entered."
+        },
+        "onExit": {
+          "type": "string",
+          "description": "Game event emitted when the state is left."
+        },
+        "states": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "Instead of `clip` or `blend`: the states inside this one, which makes it a machine. Up to 8 levels.",
+          "additionalProperties": {
+            "$ref": "#/$defs/state"
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "description": "A machine's own transitions, between its states. The ones outside it are tried first.",
+          "items": {
+            "$ref": "#/$defs/transition"
+          }
+        },
+        "entry": {
+          "description": "Where a machine starts: a state, or a list of choices tried in order, the last without `when`.",
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": [
+                  "to"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "when": {
+                    "type": "string",
+                    "description": "The condition of this choice."
+                  },
+                  "to": {
+                    "type": "string",
+                    "description": "The state of the machine it starts in."
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "history": {
+          "type": "boolean",
+          "description": "true: the machine is entered again where it was left (default false)."
         },
         "blend": {
           "$ref": "#/$defs/blend",
@@ -79,9 +166,30 @@
         }
       },
       "not": {
-        "required": [
-          "clip",
-          "blend"
+        "anyOf": [
+          {
+            "required": [
+              "clip",
+              "blend"
+            ]
+          },
+          {
+            "required": [
+              "states",
+              "clip"
+            ]
+          },
+          {
+            "required": [
+              "states",
+              "blend"
+            ]
+          }
+        ]
+      },
+      "dependentRequired": {
+        "states": [
+          "entry"
         ]
       }
     },
@@ -200,11 +308,38 @@
       "properties": {
         "from": {
           "type": "string",
-          "description": "The state it leaves; \"*\" (the default) is any state."
+          "description": "The state it leaves; \"*\" (the default) is any state of its level and below."
         },
         "to": {
           "type": "string",
-          "description": "The state it goes to."
+          "description": "The state it goes to: one of the same level, a path from the root with a leading \"/\", or \"exit\" to leave the machine."
+        },
+        "onExit": {
+          "type": "string",
+          "description": "Instead of `from`: taken when the machine of this name is left through \"to\": \"exit\"."
+        },
+        "exitTime": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Only once the state has played this many cycles: 0.75, or 1.5 for the middle of the second."
+        },
+        "offset": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The cycles the new state starts at."
+        },
+        "interrupt": {
+          "enum": [
+            "none",
+            "source",
+            "destination",
+            "any"
+          ],
+          "description": "Which transitions may cut this one's cross-fade: those of no state, of the one it leaves, of the one it enters (default), or of both."
+        },
+        "curve": {
+          "enum": ["linear", "quadIn", "quadOut", "quadInOut", "cubicIn", "cubicOut", "cubicInOut", "quartIn", "quartOut", "quartInOut", "quintIn", "quintOut", "quintInOut", "sineIn", "sineOut", "sineInOut", "expoIn", "expoOut", "expoInOut", "circIn", "circOut", "circInOut", "backIn", "backOut", "backInOut", "elasticIn", "elasticOut", "elasticInOut", "bounceIn", "bounceOut", "bounceInOut"],
+          "description": "The shape of the cross-fade (default linear)."
         },
         "when": {
           "type": "string",
@@ -215,8 +350,30 @@
           "description": "Only once the clip that plays has ended."
         },
         "fade": {
-          "type": "number",
-          "description": "Cross-fade in seconds (default 0.2)."
+          "description": "Cross-fade in seconds (default 0.2), or its time with a curve and what it fades from.",
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "time": {
+                  "type": "number",
+                  "description": "Cross-fade in seconds (default 0.2)."
+                },
+                "curve": {
+                  "enum": ["linear", "quadIn", "quadOut", "quadInOut", "cubicIn", "cubicOut", "cubicInOut", "quartIn", "quartOut", "quartInOut", "quintIn", "quintOut", "quintInOut", "sineIn", "sineOut", "sineInOut", "expoIn", "expoOut", "expoInOut", "circIn", "circOut", "circInOut", "backIn", "backOut", "backInOut", "elasticIn", "elasticOut", "elasticInOut", "bounceIn", "bounceOut", "bounceInOut"],
+                  "description": "The shape of the cross-fade (default linear)."
+                },
+                "from": {
+                  "const": "frozen",
+                  "description": "Fade from the pose as it was, stopped."
+                }
+              }
+            }
+          ]
         },
         "sync": {
           "type": "boolean",
