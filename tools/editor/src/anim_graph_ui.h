@@ -33,7 +33,7 @@ public:
     // toast when it cannot be read.
     bool open(const std::string& graph, const std::string& entity, const std::string& live = "");
     void prepare_window();  // before the window's Begin: floats it large enough the first time
-    void draw();  // the body of the Animation window while the Graph tab is chosen
+    void draw();            // the body of the Animation window while the Graph tab is chosen
     void apply_undo(const Json& entry, bool forward);
 
     // ------------------------------------------------------------------------------- what the autotest reads and drives

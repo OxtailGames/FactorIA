@@ -294,8 +294,7 @@ void AnimGraphPanel::poll_file() {
     } else if (!ImGui::GetIO().WantTextInput && ed_.play_ == PlayState::Edit) {
         // An Animator's inline fields: the Inspector or a tool may have changed them.
         readOnly_ = false;
-        const CommandResult r =
-            ed_.engine_->commands().call("animator.get", Json::object({{"entity", m.entity()}}));
+        const CommandResult r = ed_.engine_->commands().call("animator.get", Json::object({{"entity", m.entity()}}));
         if (!r.ok || text(r.result, "revision") != m.revision()) {
             m.reload();
             drop_stale_selection();
@@ -447,7 +446,9 @@ void AnimGraphPanel::go_up() {
 void AnimGraphPanel::add_state(AnimNodeKind kind, Vec2 at) {
     if (!blocked().empty()) return;
     const std::vector<std::string> clips = clip_names();
-    const std::string base = kind == AnimNodeKind::Machine ? "machine" : kind == AnimNodeKind::Blend ? "blend" : "state";
+    const std::string base = kind == AnimNodeKind::Machine ? "machine"
+                             : kind == AnimNodeKind::Blend ? "blend"
+                                                           : "state";
     const AnimGraphEdit e = model_->add_state(kind, base, clips.empty() ? std::string() : clips.front(), at);
     if (commit(e)) select(text(e.result, "state"));
 }
@@ -609,7 +610,8 @@ void AnimGraphPanel::canvas_input(bool hovered) {
                 dragged_.clear();
                 for (const std::string& s : selected_)
                     if (const int i = v.find_name(s); i >= 0)
-                        dragged_[v.nodes[std::size_t(i)].key] = Vec2{v.nodes[std::size_t(i)].x, v.nodes[std::size_t(i)].y};
+                        dragged_[v.nodes[std::size_t(i)].key] =
+                            Vec2{v.nodes[std::size_t(i)].x, v.nodes[std::size_t(i)].y};
                 dragDelta_ = Vec2{};
                 drag_ = Drag::Move;
             } else if (edge >= 0) {
@@ -817,12 +819,12 @@ void AnimGraphPanel::draw_nodes(ImDrawList& dl) {
         if (z >= 0.4f) {
             const ImVec4 clip(a.x + 4 * z, a.y, b.x - 4 * z, b.y);
             const bool two = n.is_state() && !n.detail.empty();
-            const ImVec2 size = font->CalcTextSizeA(fs, FLT_MAX, 0.0f, n.kind == AnimNodeKind::Any ? "any state"
-                                                                                                  : n.name.c_str());
+            const ImVec2 size =
+                font->CalcTextSizeA(fs, FLT_MAX, 0.0f, n.kind == AnimNodeKind::Any ? "any state" : n.name.c_str());
             const float x = n.is_state() ? a.x + 9 * z : a.x + std::max(4.0f, (n.w * z - size.x) * 0.5f);
             const float y = two ? a.y + 8 * z : a.y + (n.h * z - fs) * 0.5f;
-            dl.AddText(font, fs, ImVec2(x, y), kNodeText,
-                       n.kind == AnimNodeKind::Any ? "any state" : n.name.c_str(), nullptr, 0.0f, &clip);
+            dl.AddText(font, fs, ImVec2(x, y), kNodeText, n.kind == AnimNodeKind::Any ? "any state" : n.name.c_str(),
+                       nullptr, 0.0f, &clip);
             if (two) {
                 const std::string detail = n.history ? n.detail + " (history)" : n.detail;
                 dl.AddText(font, fs * 0.85f, ImVec2(x, y + fs * 1.2f), kNodeDim, detail.c_str(), nullptr, 0.0f, &clip);
@@ -851,8 +853,7 @@ void AnimGraphPanel::draw_nodes(ImDrawList& dl) {
             dl.AddCircleFilled(c, std::max(4.0f, 6.0f * z), kSelected);
             if (ed_.autotest_) ed_.at_track_at("ag:port:" + n.name, Vec2{c.x, c.y});
         }
-        if (ed_.autotest_)
-            ed_.at_track_at("ag:node:" + n.name, Vec2{a.x + (b.x - a.x) * 0.4f, (a.y + b.y) * 0.5f});
+        if (ed_.autotest_) ed_.at_track_at("ag:node:" + n.name, Vec2{a.x + (b.x - a.x) * 0.4f, (a.y + b.y) * 0.5f});
     }
 }
 
@@ -971,8 +972,7 @@ void AnimGraphPanel::canvas_menu() {
             add_state(AnimNodeKind::Machine, menuAt_);
         if (item("Paste", "Ctrl+V", can, "The states copied before.", "ag:menu:paste")) paste_at(menuAt_);
         if (item("Fit", "F", true, "Show the whole level.", "ag:menu:fit")) fitNext_ = true;
-        if (item("Up one level", "Esc", !model_->machine().empty(), "Leave this machine.", "ag:menu:up-level"))
-            go_up();
+        if (item("Up one level", "Esc", !model_->machine().empty(), "Leave this machine.", "ag:menu:up-level")) go_up();
     }
     ImGui::EndPopup();
 }
@@ -1097,8 +1097,9 @@ void AnimGraphPanel::draw_popups() {
         };
         ImGui::TextUnformatted("When");
         ImGui::SetNextItemWidth(220 * scale_);
-        const bool typed = draw_condition("##aglinkwhen", linkWhen_, "") &&
-                           (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+        const bool typed =
+            draw_condition("##aglinkwhen", linkWhen_, "") &&
+            (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
         ImGui::BeginDisabled(linkWhen_.empty());
         if (ImGui::Button("Add with condition") || typed) make(Json::object({{"when", linkWhen_}}), false);
         ImGui::EndDisabled();
@@ -1177,8 +1178,9 @@ void AnimGraphPanel::draw_toolbar() {
     ed_.at_track("ag:add", can);
     if (ImGui::BeginPopup("##agadd")) {
         const Vec2 at = to_graph(originX_ + width_ * 0.35f, originY_ + height_ * 0.45f);
-        const std::pair<const char*, AnimNodeKind> kinds[] = {
-            {"Clip state", AnimNodeKind::Clip}, {"Blend space", AnimNodeKind::Blend}, {"Machine", AnimNodeKind::Machine}};
+        const std::pair<const char*, AnimNodeKind> kinds[] = {{"Clip state", AnimNodeKind::Clip},
+                                                              {"Blend space", AnimNodeKind::Blend},
+                                                              {"Machine", AnimNodeKind::Machine}};
         for (std::size_t i = 0; i < 3; ++i) {
             if (ImGui::Selectable(kinds[i].first)) add_state(kinds[i].second, at);
             tip(i == 0 ? "Plays one clip." : i == 1 ? "Mixes clips by parameters." : "Has states of its own.");
@@ -1227,8 +1229,7 @@ bool AnimGraphPanel::draw_name_combo(const char* label, const std::vector<std::s
         }
         ImGui::Separator();
         std::string& typed = otherName_;  // any name: one the lists do not know
-        if (ImGui::InputTextWithHint("##other", "another name, Enter", &typed,
-                                     ImGuiInputTextFlags_EnterReturnsTrue) &&
+        if (ImGui::InputTextWithHint("##other", "another name, Enter", &typed, ImGuiInputTextFlags_EnterReturnsTrue) &&
             !typed.empty()) {
             out = typed;
             typed.clear();
@@ -1326,8 +1327,11 @@ void AnimGraphPanel::draw_state_inspector(const std::string& name) {
     if (firstClip.empty()) firstClip = clips.empty() ? name : clips.front();
     if (ImGui::BeginCombo("Plays", kind)) {
         if (ImGui::Selectable("Clip", !machine && !blend) && (machine || blend))
-            commit(m.set_state(name, Json::object({{"clip", firstClip}, {"blend", nullptr}, {"states", nullptr},
-                                                   {"transitions", nullptr}, {"entry", nullptr},
+            commit(m.set_state(name, Json::object({{"clip", firstClip},
+                                                   {"blend", nullptr},
+                                                   {"states", nullptr},
+                                                   {"transitions", nullptr},
+                                                   {"entry", nullptr},
                                                    {"history", nullptr}})));
         ed_.at_track("ag:state:as-clip");
         if (ImGui::Selectable("Blend space", blend) && !blend) {
@@ -1338,18 +1342,24 @@ void AnimGraphPanel::draw_state_inspector(const std::string& name) {
                 const Json points = Json::array({Json::object({{"clip", firstClip}, {"at", 0.0}}),
                                                  Json::object({{"clip", firstClip}, {"at", 1.0}})});
                 commit(m.set_state(
-                    name, Json::object({{"blend", Json::object({{"type", "1d"}, {"x", numbers.front()},
-                                                                {"points", points}})},
-                                        {"clip", nullptr}, {"states", nullptr}, {"transitions", nullptr},
-                                        {"entry", nullptr}, {"history", nullptr}})));
+                    name,
+                    Json::object({{"blend", Json::object({{"type", "1d"}, {"x", numbers.front()}, {"points", points}})},
+                                  {"clip", nullptr},
+                                  {"states", nullptr},
+                                  {"transitions", nullptr},
+                                  {"entry", nullptr},
+                                  {"history", nullptr}})));
             }
         }
         ed_.at_track("ag:state:as-blend");
         if (ImGui::Selectable("Machine", machine) && !machine) {
             const std::string inner = "idle";
-            commit(m.set_state(
-                name, Json::object({{"states", Json::object({{inner, Json::object({{"clip", firstClip}})}})},
-                                    {"entry", inner}, {"clip", nullptr}, {"blend", nullptr}, {"loop", nullptr}})));
+            commit(m.set_state(name,
+                               Json::object({{"states", Json::object({{inner, Json::object({{"clip", firstClip}})}})},
+                                             {"entry", inner},
+                                             {"clip", nullptr},
+                                             {"blend", nullptr},
+                                             {"loop", nullptr}})));
         }
         ed_.at_track("ag:state:as-machine");
         ImGui::EndCombo();
@@ -1371,8 +1381,7 @@ void AnimGraphPanel::draw_state_inspector(const std::string& name) {
         ed_.at_track("ag:state:clip");
         if (const std::string file = clip_file(clip); !file.empty()) {
             ImGui::TextDisabled("%s%s", file.c_str(), clip_additive(clip) ? "  [additive]" : "");
-            if (clip_additive(clip))
-                tip("An additive clip holds differences: play it on a layer with mode additive.");
+            if (clip_additive(clip)) tip("An additive clip holds differences: play it on a layer with mode additive.");
             if (ImGui::SmallButton("Open clip")) ed_.open_anim3d_clip(file, "");
             tip("Edit the clip in the 3D bone clips view.");
             ed_.at_track("ag:state:openclip");
@@ -1614,8 +1623,8 @@ void AnimGraphPanel::draw_blend(const std::string& name, const Json& def) {
         Vec2 v = world(mouse);
         v.x = std::clamp(std::round(v.x * 20.0f) / 20.0f, x0, x1);
         v.y = std::clamp(std::round(v.y * 20.0f) / 20.0f, y0, y1);
-        if (blendPoint_ >= 0 && std::size_t(blendPoint_) < points.size() &&
-            ImGui::IsMouseDragging(ImGuiMouseButton_Left, 3.0f)) {
+        if (blendPoint_ >= 0 && std::size_t(blendPoint_) < get(def["blend"], "points").size() &&
+            ImGui::IsMouseDragging(ImGuiMouseButton_Left, 3.0f)) {  // (the file may have changed under the drag)
             const Vec2 was = at_of(def["blend"]["points"][std::size_t(blendPoint_)]);
             Json b = def["blend"];
             for (std::size_t i = 0; i < b["points"].size(); ++i) {
@@ -1668,8 +1677,8 @@ void AnimGraphPanel::draw_blend(const std::string& name, const Json& def) {
     // the weights at the preview point, or at the parameters of the running game
     Vec2 probe{previewX_, previewY_};
     const Json& values = get(live_, "values");
-    if (!previewSet_ && values.is_object()) probe = Vec2{number(values, text(blend, "x").c_str(), 0),
-                                                        number(values, text(blend, "y").c_str(), 0)};
+    if (!previewSet_ && values.is_object())
+        probe = Vec2{number(values, text(blend, "x").c_str(), 0), number(values, text(blend, "y").c_str(), 0)};
     std::vector<float> weights;
     if (parsed.points.size() == points.size() && !points.empty() && points.size() <= std::size_t(kMaxBlendPoints) &&
         issues.empty()) {
@@ -1767,9 +1776,9 @@ void AnimGraphPanel::draw_blend(const std::string& name, const Json& def) {
                 const std::set<float> mine = axis(row), other = axis(!row);
                 const float next = mine.empty() ? 0.0f : *mine.rbegin() + 1.0f;
                 for (const float o : other)
-                    b["points"].push_back(Json::object(
-                        {{"clip", clip}, {"at", row ? Json::array({rounded(o), rounded(next)})
-                                                    : Json::array({rounded(next), rounded(o)})}}));
+                    b["points"].push_back(Json::object({{"clip", clip},
+                                                        {"at", row ? Json::array({rounded(o), rounded(next)})
+                                                                   : Json::array({rounded(next), rounded(o)})}}));
                 write(b);
             }
             tip("A grid needs a point at every crossing: this adds a full line of them.");
@@ -1779,8 +1788,8 @@ void AnimGraphPanel::draw_blend(const std::string& name, const Json& def) {
             Json b = blend;
             const std::set<float> xs = axis(false);
             const float next = xs.empty() ? 0.0f : *xs.rbegin() + 1.0f;
-            b["points"].push_back(Json::object(
-                {{"clip", clip}, {"at", two ? Json::array({rounded(next), 0.0}) : Json(rounded(next))}}));
+            b["points"].push_back(
+                Json::object({{"clip", clip}, {"at", two ? Json::array({rounded(next), 0.0}) : Json(rounded(next))}}));
             write(b);
         }
         tip("Another clip in the blend.");
@@ -1977,8 +1986,8 @@ void AnimGraphPanel::draw_level_inspector() {
             if (ImGui::SmallButton("x")) {
                 Json e = entry;
                 e.erase(i);
-                commit(m.set_machine(Json::object(
-                    {{"entry", e.size() == 1 && !e[0].contains("when") ? e[0]["to"] : e}})));
+                commit(
+                    m.set_machine(Json::object({{"entry", e.size() == 1 && !e[0].contains("when") ? e[0]["to"] : e}})));
             }
             tip("Remove this choice.");
             ImGui::PopID();
@@ -1986,8 +1995,8 @@ void AnimGraphPanel::draw_level_inspector() {
         if (ImGui::Button("Add choice") && !states.empty()) {
             Json e = entry;
             const std::vector<std::string> numbers = param_names();
-            e.insert(e.begin(), Json::object({{"when", numbers.empty() ? "go" : numbers.front()},
-                                              {"to", states.front()}}));
+            e.insert(e.begin(),
+                     Json::object({{"when", numbers.empty() ? "go" : numbers.front()}, {"to", states.front()}}));
             commit(m.set_machine(Json::object({{"entry", e}})));
         }
         tip("Another conditional start, tried before the others.");
@@ -2002,8 +2011,7 @@ void AnimGraphPanel::draw_level_inspector() {
         if (!machine.empty() && ImGui::Button("Choose by conditions")) {
             const std::vector<std::string> names = param_names();
             commit(m.set_machine(Json::object(
-                {{"entry", Json::array({Json::object({{"when", names.empty() ? "go" : names.front()},
-                                                      {"to", start}}),
+                {{"entry", Json::array({Json::object({{"when", names.empty() ? "go" : names.front()}, {"to", start}}),
                                         Json::object({{"to", start}})})}})));
         }
         if (!machine.empty()) {
@@ -2166,8 +2174,8 @@ void AnimGraphPanel::draw_params_tab() {
         for (auto it = params.begin(); it != params.end(); ++it) triggers.erase(it.key());
         ImGui::SeparatorText("Triggers");
         const auto fire = [&](const std::string& name) {
-            const CommandResult r = ed_.engine_->commands().call(
-                "animator.trigger", Json::object({{"entity", live}, {"name", name}}));
+            const CommandResult r =
+                ed_.engine_->commands().call("animator.trigger", Json::object({{"entity", live}, {"name", name}}));
             if (!r.ok) ed_.notify(command_error_text(r.error), 2);
         };
         for (const std::string& t : triggers) {
@@ -2216,16 +2224,19 @@ void AnimGraphPanel::draw_layers_tab() {
     ed_.at_track("ag:layer:base");
     ImGui::BeginDisabled(!blocked().empty());
     for (std::size_t i = 0; i < layers.size(); ++i) {
-        const std::string name = text(layers[i], "name").empty() ? "layer" + std::to_string(i) : text(layers[i], "name");
+        const std::string name =
+            text(layers[i], "name").empty() ? "layer" + std::to_string(i) : text(layers[i], "name");
         ImGui::PushID(int(i));
         const std::string mode = text(layers[i], "mode").empty() ? "override" : text(layers[i], "mode");
         const Json& weight = get(layers[i], "weight");
         const Json& mask = get(layers[i], "mask");
-        const std::string summary = std::format(
-            "{}  [{}, {}, {}]", name, mode,
-            weight.is_string() ? weight.get<std::string>()
-                               : std::format("{:.2f}", weight.is_number() ? weight.get<double>() : 1.0),
-            mask.is_string() ? mask.get<std::string>() : mask.is_null() ? "all bones" : "own mask");
+        const std::string summary =
+            std::format("{}  [{}, {}, {}]", name, mode,
+                        weight.is_string() ? weight.get<std::string>()
+                                           : std::format("{:.2f}", weight.is_number() ? weight.get<double>() : 1.0),
+                        mask.is_string() ? mask.get<std::string>()
+                        : mask.is_null() ? "all bones"
+                                         : "own mask");
         const float buttons = ImGui::GetFrameHeight() * 3 + ImGui::GetStyle().ItemSpacing.x * 3;
         if (ImGui::Selectable(summary.c_str(), m.layer() == name, ImGuiSelectableFlags_None,
                               ImVec2(ImGui::GetContentRegionAvail().x - buttons, 0)))
@@ -2345,9 +2356,10 @@ void AnimGraphPanel::draw_layer(const Json& layer) {
         if (ImGui::Button("Make it a state machine")) {
             const std::vector<std::string> clips = clip_names();
             const std::string first = !text(layer, "clip").empty() ? text(layer, "clip")
-                                      : clips.empty()             ? "idle"
-                                                                  : clips.front();
-            set(Json::object({{"states", Json::object({{"idle", Json::object({{"clip", first}})}})}, {"clip", nullptr}}));
+                                      : clips.empty()              ? "idle"
+                                                                   : clips.front();
+            set(Json::object(
+                {{"states", Json::object({{"idle", Json::object({{"clip", first}})}})}, {"clip", nullptr}}));
         }
         tip("States and transitions of its own, on the diagram.");
         ed_.at_track("ag:layer:machine");
@@ -2546,10 +2558,10 @@ void AnimGraphPanel::draw_mask(const Json& layer) {
             ImGui::SameLine();
             const std::string label = std::format("{}  {:.2f}###bone", sk.nodes[at].name, weights[at]);
             bool open = false;
-            const ImGuiTreeNodeFlags flags =
-                ImGuiTreeNodeFlags_OpenOnArrow | (children[at].empty() ? ImGuiTreeNodeFlags_Leaf : 0) |
-                (depth < 3 || mixed ? ImGuiTreeNodeFlags_DefaultOpen : 0) |
-                (maskBone_ == sk.nodes[at].name ? ImGuiTreeNodeFlags_Selected : 0);
+            const ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow |
+                                             (children[at].empty() ? ImGuiTreeNodeFlags_Leaf : 0) |
+                                             (depth < 3 || mixed ? ImGuiTreeNodeFlags_DefaultOpen : 0) |
+                                             (maskBone_ == sk.nodes[at].name ? ImGuiTreeNodeFlags_Selected : 0);
             open = ImGui::TreeNodeEx(label.c_str(), flags);
             if (ImGui::IsItemClicked()) maskBone_ = sk.nodes[at].name;
             tip("The number is the bone's weight. Click to set it below.");
@@ -2770,8 +2782,8 @@ void AnimGraphPanel::draw_scrub() {
     if (params.is_object())
         for (auto it = params.begin(); it != params.end(); ++it) {
             if (!it->is_number()) continue;
-            float v = number(scrubValues_, it.key().c_str(), number(get(live_, "values"), it.key().c_str(),
-                                                                    it->get<float>()));
+            float v = number(scrubValues_, it.key().c_str(),
+                             number(get(live_, "values"), it.key().c_str(), it->get<float>()));
             if (ImGui::DragFloat((it.key() + "##scrub").c_str(), &v, 0.05f)) {
                 scrubValues_[it.key()] = rounded(v);
                 changed = true;
@@ -2939,7 +2951,8 @@ void AnimGraphPanel::draw() {
         return;
     }
     rebuild_marks();
-    if (const std::string why = blocked(); !why.empty()) ImGui::TextColored(ImVec4(1, 0.8f, 0.35f, 1), "%s", why.c_str());
+    if (const std::string why = blocked(); !why.empty())
+        ImGui::TextColored(ImVec4(1, 0.8f, 0.35f, 1), "%s", why.c_str());
     if (!inlineNote_.empty()) ImGui::TextDisabled("%s", inlineNote_.c_str());
     if (!status_.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.8f, 0.35f, 1));

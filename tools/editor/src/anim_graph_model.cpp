@@ -162,7 +162,8 @@ AnimView build_anim_view(const Json& states, const Json& transitions, const Json
                 starts.emplace_back(it->second, when.empty() ? std::string("otherwise") : when);
             }
     } else if (entry.is_string()) {
-        if (const auto it = byName.find(entry.get<std::string>()); it != byName.end()) starts.emplace_back(it->second, "");
+        if (const auto it = byName.find(entry.get<std::string>()); it != byName.end())
+            starts.emplace_back(it->second, "");
     }
     if (starts.empty() && !entry.is_array()) starts.emplace_back(0, "");
     for (const auto& s : starts) v.nodes[std::size_t(s.first)].start = true;
@@ -314,8 +315,8 @@ AnimView build_anim_view(const Json& states, const Json& transitions, const Json
             for (int k = 0; k <= 10; ++k) {
                 const float t = float(k) / 10.0f, u = 1.0f - t;
                 const float w0 = u * u * u, w1 = 3 * u * u * t, w2 = 3 * u * t * t, w3 = t * t * t;
-                e.path.push_back(Vec2{w0 * p0.x + w1 * p1.x + w2 * p2.x + w3 * p3.x,
-                                      w0 * p0.y + w1 * p1.y + w2 * p2.y + w3 * p3.y});
+                e.path.push_back(
+                    Vec2{w0 * p0.x + w1 * p1.x + w2 * p2.x + w3 * p3.x, w0 * p0.y + w1 * p1.y + w2 * p2.y + w3 * p3.y});
             }
             continue;
         }
@@ -370,8 +371,10 @@ AnimPlace anim_place_of(const Json& doc, const std::string& part) {
     if (path.starts_with('/')) {
         std::vector<std::string> parts = split(path.substr(1), '/');
         for (std::string& s : parts) {
-            for (std::size_t at = s.find("~1"); at != std::string::npos; at = s.find("~1", at + 1)) s.replace(at, 2, "/");
-            for (std::size_t at = s.find("~0"); at != std::string::npos; at = s.find("~0", at + 1)) s.replace(at, 2, "~");
+            for (std::size_t at = s.find("~1"); at != std::string::npos; at = s.find("~1", at + 1))
+                s.replace(at, 2, "/");
+            for (std::size_t at = s.find("~0"); at != std::string::npos; at = s.find("~0", at + 1))
+                s.replace(at, 2, "~");
         }
         auto number = [](const std::string& s) {
             if (s.empty() || s.size() > 6 || s.find_first_not_of("0123456789") != std::string::npos) return -1;
@@ -727,8 +730,8 @@ AnimGraphEdit AnimGraphModel::add_state(AnimNodeKind kind, const std::string& na
     Batch b(*this);
     Json def;
     if (kind == AnimNodeKind::Machine) {
-        def = Json::object({{"states", Json::object({{"idle", Json::object({{"clip", plays}, {"loop", true}})}})},
-                            {"entry", "idle"}});
+        def = Json::object(
+            {{"states", Json::object({{"idle", Json::object({{"clip", plays}, {"loop", true}})}})}, {"entry", "idle"}});
     } else if (kind == AnimNodeKind::Blend) {
         const Json& params = object_of(doc_, "params");
         std::string x;
@@ -739,12 +742,12 @@ AnimGraphEdit AnimGraphModel::add_state(AnimNodeKind kind, const std::string& na
             for (int i = 2; params.contains(x); ++i) x = "speed_" + std::to_string(i);
             b.call("animator.set_param", Json::object({{"name", x}, {"value", 0.0}}), false);
         }
-        def = Json::object({{"blend", Json::object({{"type", "1d"},
-                                                    {"x", x},
-                                                    {"points", Json::array({Json::object({{"clip", plays}, {"at", 0.0}}),
-                                                                            Json::object({{"clip", plays},
-                                                                                          {"at", 1.0}})})}})},
-                            {"loop", true}});
+        def = Json::object(
+            {{"blend", Json::object({{"type", "1d"},
+                                     {"x", x},
+                                     {"points", Json::array({Json::object({{"clip", plays}, {"at", 0.0}}),
+                                                             Json::object({{"clip", plays}, {"at", 1.0}})})}})},
+             {"loop", true}});
     } else {
         def = Json::object({{"clip", plays}, {"loop", true}});
     }
@@ -790,7 +793,8 @@ AnimGraphEdit AnimGraphModel::remove(const std::vector<std::string>& states, con
         b.call("animator.remove_transition", args);
     }
     if (!newEntry.empty())
-        b.call("animator.set_state", Json::object({{"state", machine}, {"fields", Json::object({{"entry", newEntry}})}}));
+        b.call("animator.set_state",
+               Json::object({{"state", machine}, {"fields", Json::object({{"entry", newEntry}})}}));
     for (const std::string& name : states)
         b.call("animator.remove_state", Json::object({{"state", state_path(name)}, {"force", true}}));
     return b.finish();
@@ -813,10 +817,8 @@ std::string AnimGraphModel::copy(const std::vector<std::string>& names) const {
         if (picked.contains(text_of(t, "from")) && picked.contains(text_of(t, "to"))) transitions.push_back(t);
     for (const AnimViewNode& n : const_cast<AnimGraphModel*>(this)->view().nodes)
         if (n.is_state() && picked.contains(n.name)) positions[n.name] = Json::array({n.x, n.y});
-    return Json::object({{"fa.animgraph.clip", 1},
-                         {"states", picked},
-                         {"transitions", transitions},
-                         {"positions", positions}})
+    return Json::object(
+               {{"fa.animgraph.clip", 1}, {"states", picked}, {"transitions", transitions}, {"positions", positions}})
         .dump();
 }
 
@@ -824,7 +826,8 @@ AnimGraphEdit AnimGraphModel::paste(const std::string& text, Vec2 at, std::vecto
     const char* nothing = "The clipboard holds no states of an animation graph.";
     if (text.empty() || text.size() > kMaxPasteBytes) return refused(nothing);
     const Json clip = Json::parse(text, nullptr, false);
-    if (clip.is_discarded() || !clip.is_object() || member(clip, "fa.animgraph.clip").is_null()) return refused(nothing);
+    if (clip.is_discarded() || !clip.is_object() || member(clip, "fa.animgraph.clip").is_null())
+        return refused(nothing);
     if (json_depth(clip) > kMaxPasteDepth) return refused("The copied states are nested too deeply.");
     const Json& states = object_of(clip, "states");
     if (states.empty() || states.size() > kMaxPasteStates) return refused(nothing);
@@ -863,16 +866,14 @@ AnimGraphEdit AnimGraphModel::paste(const std::string& text, Vec2 at, std::vecto
     int row = 0;
     for (auto it = states.begin(); it != states.end(); ++it) {
         Vec2 p;
-        places[state_path(names[it.key()])] = position(it.key(), p)
-                                                  ? Vec2{at.x + p.x - left, at.y + p.y - top}
-                                                  : Vec2{at.x, at.y + float(row++) * kAnimRowStep};
+        places[state_path(names[it.key()])] = position(it.key(), p) ? Vec2{at.x + p.x - left, at.y + p.y - top}
+                                                                    : Vec2{at.x, at.y + float(row++) * kAnimRowStep};
     }
 
     const std::string machine = machine_;
     Batch b(*this);
     for (auto it = states.begin(); it != states.end(); ++it)
-        b.call("animator.set_state",
-               Json::object({{"state", state_path(names[it.key()])}, {"fields", it.value()}}));
+        b.call("animator.set_state", Json::object({{"state", state_path(names[it.key()])}, {"fields", it.value()}}));
     for (const Json& t : array_of(clip, "transitions")) {
         const auto from = names.find(text_of(t, "from"));
         const auto to = names.find(text_of(t, "to"));
@@ -938,8 +939,8 @@ AnimGraphEdit AnimGraphModel::set_start(const std::string& name) {
     if (!layer_.empty()) return set_layer(layer_, Json::object({{"state", name}}));
     if (!level_entry().is_null() && graph_.empty())
         return refused("This Animator names its start state: change Animator.state in the Inspector.");
-    return one("animator.set_state",
-               Json::object({{"state", name}, {"fields", Json::object()}, {"first", true}}), true, false);
+    return one("animator.set_state", Json::object({{"state", name}, {"fields", Json::object()}, {"first", true}}), true,
+               false);
 }
 
 AnimGraphEdit AnimGraphModel::set_machine(const Json& fields) {

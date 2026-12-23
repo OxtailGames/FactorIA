@@ -63,9 +63,10 @@ struct Stand {
         r.result["revision"] = "r" + std::to_string(writes);
         r.result["undo"] = Json::object(
             {{"command", "animator.restore"},
-             {"args", Json::object({{"files", Json::array({Json::object({{"path", "a.animgraph.json"},
-                                                                        {"text", "v" + std::to_string(writes - 1)}})})},
-                                    {"entities", Json::array()}})}});
+             {"args",
+              Json::object({{"files", Json::array({Json::object({{"path", "a.animgraph.json"},
+                                                                 {"text", "v" + std::to_string(writes - 1)}})})},
+                            {"entities", Json::array()}})}});
         return r;
     }
     std::vector<std::string> names() const {
@@ -173,9 +174,10 @@ TEST_CASE("animation graph view: 200 states lay out without overlaps") {
     Json states = Json::object(), transitions = Json::array();
     for (int i = 0; i < 200; ++i) {
         states["s" + std::to_string(i)] = Json::object({{"clip", "c"}});
-        if (i) transitions.push_back(Json::object({{"from", "s" + std::to_string(i / 3)},
-                                                   {"to", "s" + std::to_string(i)},
-                                                   {"when", "speed > " + std::to_string(i)}}));
+        if (i)
+            transitions.push_back(Json::object({{"from", "s" + std::to_string(i / 3)},
+                                                {"to", "s" + std::to_string(i)},
+                                                {"when", "speed > " + std::to_string(i)}}));
     }
     const AnimView v = build_anim_view(states, transitions, Json(), Json::object(), "");
     REQUIRE(v.nodes.size() == 202);
@@ -330,11 +332,36 @@ TEST_CASE("animation graph edits: machines, start and moving") {
 
 TEST_CASE("animation graph undo: the older state of each file and field wins") {
     Json into;
-    anim_merge_undo(into, Json::parse(R"({"files":[{"path":"a","text":"1"}],"entities":[{"entity":"e","fields":{"states":1}}]})"));
+    anim_merge_undo(
+        into, Json::parse(R"({"files":[{"path":"a","text":"1"}],"entities":[{"entity":"e","fields":{"states":1}}]})"));
     anim_merge_undo(into, Json::parse(
                               R"({"files":[{"path":"a","text":"2"},{"path":"b","text":null}],
                                   "entities":[{"entity":"e","fields":{"states":2,"graph":""}},{"entity":"f","remove":true}]})"));
     anim_merge_undo(into, Json::parse(R"({"entities":[{"entity":"f","fields":{"states":3}}]})"));
     CHECK(into["files"] == Json::parse(R"([{"path":"a","text":"1"},{"path":"b","text":null}])"));
-    CHECK(into["entities"] == Json::parse(R"([{"entity":"e","fields":{"states":1,"graph":""}},{"entity":"f","remove":true}])"));
+    CHECK(into["entities"] ==
+          Json::parse(R"([{"entity":"e","fields":{"states":1,"graph":""}},{"entity":"f","remove":true}])"));
+}
+
+TEST_CASE("animation graph edits: a machine's keys and a named mask") {
+    Opened o;
+    CHECK_FALSE(o.model.set_machine(Json::object({{"history", true}})).ok);  // the root has neither entry nor history
+    REQUIRE(o.model.show_machine("combo"));
+    CHECK(o.model.set_machine(Json::object({{"history", true}})).ok);
+    CHECK(o.stand.args_of("animator.set_state").value("state", "") == "combo");
+    CHECK(o.stand.args_of("animator.set_state")["fields"]["history"] == true);
+
+    Opened masked;
+    const Json mask = Json::object({{"bones", Json::array({"spine"})}});
+    const AnimGraphEdit e = masked.model.name_mask("arms", "upper", mask);
+    CHECK(e.ok);
+    CHECK(masked.stand.names() == std::vector<std::string>{"animator.set_mask", "animator.set_layer"});
+    CHECK(masked.stand.args_of("animator.set_mask")["mask"] == mask);
+    CHECK(masked.stand.args_of("animator.set_layer")["fields"].value("mask", "") == "upper");
+    CHECK(e.undo["files"][0].value("text", "") == "v0");  // one step, back to before the first call
+
+    Opened local;
+    REQUIRE(local.model.open("", "hero"));
+    CHECK_FALSE(local.model.name_mask("arms", "upper", mask).ok);
+    CHECK(local.stand.names().empty());
 }

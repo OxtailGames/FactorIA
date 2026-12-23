@@ -2681,6 +2681,7 @@ public:
     void at_section_G(AtScript& at);
     void at_section_H(AtScript& at);
     void at_section_DV(AtScript& at);  // autotest_devices.cpp: the Devices panel
+    void at_section_AG(AtScript& at);  // autotest_anim_graph.cpp
     void at_section_I(AtScript& at);
     void at_section_J(AtScript& at);
     void at_section_K(AtScript& at);

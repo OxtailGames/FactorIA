@@ -27,26 +27,29 @@ using AnimGraphCall = std::function<CommandResult(const std::string& name, const
 // ------------------------------------------------------------------------------------------------------------- the view --
 enum class AnimNodeKind { Clip, Blend, Machine, Entry, Any, Exit };
 
-inline constexpr float kAnimNodeW = 176.0f, kAnimNodeH = 52.0f;       // a state, in graph units
-inline constexpr float kAnimPseudoW = 92.0f, kAnimPseudoH = 32.0f;    // entry, any state, exit
+inline constexpr float kAnimNodeW = 176.0f, kAnimNodeH = 52.0f;         // a state, in graph units
+inline constexpr float kAnimPseudoW = 92.0f, kAnimPseudoH = 32.0f;      // entry, any state, exit
 inline constexpr float kAnimColumnStep = 260.0f, kAnimRowStep = 96.0f;  // the automatic layout
 
 struct AnimViewNode {
-    std::string key;   // the layout key of animator.set_layout: the state path, or "*", "entry", "exit" after the machine
+    std::string
+        key;  // the layout key of animator.set_layout: the state path, or "*", "entry", "exit" after the machine
     std::string name;  // the state's name ("*", "entry" and "exit" for the others)
     AnimNodeKind kind = AnimNodeKind::Clip;
     std::string detail;  // "walk", "2D blend: x, y", "3 states"
     float x = 0, y = 0, w = kAnimNodeW, h = kAnimNodeH;
     bool start = false;    // where this level starts
     bool history = false;  // a machine with "history": true
-    bool is_state() const { return kind == AnimNodeKind::Clip || kind == AnimNodeKind::Blend || kind == AnimNodeKind::Machine; }
+    bool is_state() const {
+        return kind == AnimNodeKind::Clip || kind == AnimNodeKind::Blend || kind == AnimNodeKind::Machine;
+    }
 };
 
 struct AnimViewEdge {
-    int index = -1;  // in this level's `transitions`; -1: an arrow of `entry`, which is no transition
-    int from = -1, to = -1;  // indices into AnimView::nodes
-    std::string label;       // the condition: "speed > 0.1", "on finish", "exit 1"
-    int slot = 0, slots = 1;  // several arrows between the same two nodes, side by side
+    int index = -1;                // in this level's `transitions`; -1: an arrow of `entry`, which is no transition
+    int from = -1, to = -1;        // indices into AnimView::nodes
+    std::string label;             // the condition: "speed > 0.1", "on finish", "exit 1"
+    int slot = 0, slots = 1;       // several arrows between the same two nodes, side by side
     bool fromMachineExit = false;  // an "onExit": what follows a machine that ends
     std::vector<Vec2> path;        // the line in graph units, source border first; a loop for from == to
 };
@@ -54,7 +57,7 @@ struct AnimViewEdge {
 struct AnimView {
     std::vector<AnimViewNode> nodes;  // states in the order of the file, then entry, any state and exit
     std::vector<AnimViewEdge> edges;
-    int find(const std::string& key) const;       // a node by its key, or -1
+    int find(const std::string& key) const;        // a node by its key, or -1
     int find_name(const std::string& name) const;  // a state by its name, or -1
 };
 
@@ -153,13 +156,14 @@ public:
     AnimGraphEdit paste(const std::string& text, Vec2 at, std::vector<std::string>* made = nullptr);
     AnimGraphEdit duplicate(const std::vector<std::string>& names, std::vector<std::string>* made = nullptr);
     // `from` and `to` are names of this level; "*" and "exit" work. `extra` holds the condition and the other keys.
-    AnimGraphEdit add_transition(const std::string& from, const std::string& to, const Json& extra, bool onExit = false);
+    AnimGraphEdit add_transition(const std::string& from, const std::string& to, const Json& extra,
+                                 bool onExit = false);
     // Sets the keys of `fields` of transition `index` (null removes one).
     AnimGraphEdit set_transition(int index, const Json& fields);
     AnimGraphEdit move_transition(int index, int toIndex);  // its priority among the others
     AnimGraphEdit set_state(const std::string& name, const Json& fields);
     AnimGraphEdit set_start(const std::string& name);  // where this level starts
-    AnimGraphEdit set_machine(const Json& fields);  // keys of the machine on screen: `entry`, `history`
+    AnimGraphEdit set_machine(const Json& fields);     // keys of the machine on screen: `entry`, `history`
     AnimGraphEdit set_param(const std::string& name, const Json& value);
     AnimGraphEdit remove_param(const std::string& name);
     AnimGraphEdit set_layer(const std::string& layer, const Json& fields);
