@@ -1772,6 +1772,12 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
             androidProtection = std::move(prepared.value());
         }
         report.mode = plan.mobile.prebuilt ? "prebuilt" : "source";
+        // The models over the skin budgets of this phone, as project.validate lists them.
+        std::vector<ValidationIssue> heavy;
+        const std::string root = fs::path_to_utf8(p.dir);
+        assets_detail::check_skin_budgets(root, assets_detail::project_skin_budgets(root, {platform}), projectFiles,
+                                          heavy);
+        for (const ValidationIssue& issue : heavy) report.warnings.push_back(issue.to_string());
         r = platform == "android"
                 ? export_android(p, plan.mobile, plan.android, outRoot, files, androidProtection, report)
                 : export_ios(options, p, plan.mobile, outRoot, files, plan.icon, report);

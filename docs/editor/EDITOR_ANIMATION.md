@@ -218,6 +218,7 @@ menu to pose it with a different baked `*.rig.glb`). Nothing here needs a scene 
   small form (part, start bone, bones, name) that calls `rig.add_chain` on the rig's `*.rig.json` and reads the rig again.
   **Filmstrip** with the toggle on calls `anim3d.preview` with `springs`.
 - **Picking a bone.** Click its row in the bone list (the number is how many keys the clip has on it) or its joint in the viewport.
+  **Filter bones...** over the list leaves the bones whose name holds the text (either case), so one is found in a rig of hundreds.
 - **Rotate tool.** The picked bone gets three rings (X red, Y green, Z blue) about the axes of its parent's frame, the frame its
   rotation numbers are measured in; a root bone, and any bone the clip gives a position track, gets arrows (a translation) too. Drag a ring and the model follows live. Letting go
   writes ONE key at the playhead (`anim3d.set_keys`) and selects it: one undo step however long the drag. Esc during the drag drops it.

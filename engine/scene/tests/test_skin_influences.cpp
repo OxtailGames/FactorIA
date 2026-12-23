@@ -202,6 +202,13 @@ TEST_CASE("skin influences: past eight the heaviest are kept, renormalised, and 
     CHECK(f->count == 1);
     CHECK(f->severity == "warning");
     CHECK_FALSE(find(r, "weights_not_normalized"));  // the sum is over all the sets
+    // Over the budget of every platform: desktop takes 8, phones and the web 4.
+    const GltfFinding* heavy = find(r, "skin_influences_heavy");
+    REQUIRE(heavy);
+    CHECK(heavy->count == 1);
+    CHECK(heavy->message.find("up to 10 joints") != std::string::npos);
+    CHECK(heavy->message.find("on desktop (8), mobile (4) and web (4)") != std::string::npos);
+    CHECK(heavy->hint.find("\"maxInfluences\":4") != std::string::npos);
 }
 
 TEST_CASE("skin influences: hostile second sets give safe weights and never read past a buffer") {

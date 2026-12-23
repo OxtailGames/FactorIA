@@ -103,13 +103,34 @@ constexpr KindInfo kKinds[] = {
      "with metres as the unit."},
     {"skin_joints", "warning", "A skin with more than 512 joints.",
      "Skins with more than 512 joints: the renderer cannot skin them and draws the mesh in bind pose.",
-     "Split the mesh into parts with fewer joints, or remove joints that carry no weight, and export again."},
+     "assets.optimize_skin {\"path\":\"{path}\",\"pruneJoints\":true,\"overwrite\":true} drops the joints with no "
+     "weight that nothing names; if more than 512 remain, split the mesh into parts with fewer joints and export "
+     "again."},
     {"tangents_missing", "info", "A normal-mapped material on a primitive without TANGENT.",
      "Normal-mapped primitives with no TANGENT attribute. The loader computes them from the UVs.",
      "Nothing to fix for the game; export tangents to get the same shading in other viewers."},
-    {"skin_joints_heavy", "info", "A skin with more than 64 joints.",
-     "Skins with more than 64 joints are expensive on mobile GPUs.",
-     "Fewer joints cost less; remove joints that carry no weight when targeting mobile."},
+    {"skin_joints_heavy", "info", "A skin with more joints than the budget of a platform.",
+     "Skins over the joint budget.",
+     "assets.optimize_skin {\"path\":\"{path}\",\"pruneJoints\":true,\"overwrite\":true} drops the joints with no "
+     "weight that nothing names (\"dryRun\": true first lists what it would drop and keep). Or raise "
+     "budgets.skinJoints "
+     "in factoria.json."},
+    {"skin_influences_heavy", "info", "Vertices that follow more joints than the budget of a platform.",
+     "Vertices over the influence budget.",
+     "assets.optimize_skin {\"path\":\"{path}\",\"maxInfluences\":4,\"overwrite\":true} keeps the heaviest of each "
+     "vertex and renormalises them. Or raise budgets.vertexInfluences in factoria.json."},
+    {"skinned_vertices_heavy", "info", "More skinned vertices than the budget of a platform.",
+     "The model is over the budget of skinned vertices.",
+     "No command reduces an imported skinned mesh: lower its detail where it was made and export again, take the parts "
+     "that never bend out of the skin, or raise budgets.skinnedVertices in factoria.json."},
+    {"morph_targets_heavy", "info", "A mesh with more morph targets than the budget of a platform.",
+     "Meshes over the budget of morph targets.",
+     "No command removes morph targets: export only the shapes the game animates, or raise budgets.morphTargets in "
+     "factoria.json."},
+    {"skin_palettes_heavy", "info", "More skins than the budget of a platform.",
+     "The model is over the budget of skins.",
+     "Bind the meshes to one skeleton (one skin) where the model was made and export again, or raise "
+     "budgets.skinPalettes in factoria.json."},
     {"root_scale", "info", "A root node that scales its model.",
      "A root node scales the model, which usually means it was exported in other units.",
      "The game bakes node transforms, so it looks right; apply the scale in the 3D tool if the file is used elsewhere "
@@ -159,6 +180,7 @@ struct Bucket {
     std::size_t count = 0;
     std::vector<std::string> samples;
     std::string detail;
+    std::string hint;  // in place of the table's when not empty
 };
 
 constexpr std::size_t kSizeMax = std::numeric_limits<std::size_t>::max();
@@ -306,17 +328,28 @@ struct PositionScan {
 class Validator {
 public:
     Validator(const cgltf_data* data, std::string_view path, const GltfValidateOptions& opt, GltfValidateReport& report)
-        : d_(data), path_(path), f_{opt}, report_(report) {}
+        : d_(data), path_(path), f_{opt}, report_(report), budgets_(opt.budgets) {
+        if (budgets_.empty())
+            for (const char* cls : {"desktop", "mobile", "web"}) budgets_.push_back(gltf_default_skin_budget(cls));
+    }
 
     void run() {
         budget_ = std::size_t(std::min<std::uint64_t>(sat_mul(std::size_t(f_.opt.limits.maxVertices), 8),
                                                       std::numeric_limits<std::size_t>::max()));
         classify_all();
-        count_stats();
-        check_skin_sizes();
-        check_primitives();
-        check_nodes();
-        check_unused();
+        if (f_.opt.budgetsOnly) {
+            for (std::size_t i = 0; i < d_->nodes_count; ++i)
+                if (d_->nodes[i].mesh && d_->nodes[i].skin) check_skin_weights(d_->nodes[i], i);
+            check_skin_sizes();
+            check_budgets();
+        } else {
+            count_stats();
+            check_skin_sizes();
+            check_primitives();
+            check_nodes();
+            check_budgets();
+            check_unused();
+        }
         if (truncated_) f_.hit("truncated", "");
     }
 
@@ -327,11 +360,14 @@ private:
     std::string path_;
     Finder f_;
     GltfValidateReport& report_;
+    std::vector<GltfSkinBudget> budgets_;
     std::vector<Acc> acc_;
     std::map<const cgltf_accessor*, PositionScan> positions_;
     std::set<const cgltf_accessor*> normalsDone_, weightsDone_, uvDone_;
     std::map<const cgltf_mesh*, Bounds> meshBounds_;
     std::set<std::pair<const cgltf_skin*, const cgltf_mesh*>> skinScanDone_;
+    // influenceCounts_[n] = the vertices that follow n joints (the last entry: that many or more), of the meshes scanned.
+    std::array<std::size_t, 4 * kSkinReadSets + 1> influenceCounts_{};
     std::size_t budget_ = 0;  // elements the scans may still read; a deterministic count, not a time
     bool truncated_ = false;
     bool minMaxParsed_ = false;
@@ -455,10 +491,104 @@ private:
         for (std::size_t i = 0; i < d_->skins_count; ++i) {
             if (d_->skins[i].joints_count > std::size_t(kSkinMaxJoints))
                 f_.hit("skin_joints", ptr("skins", i), 1, std::format("It has {} joints.", d_->skins[i].joints_count));
-            else if (d_->skins[i].joints_count > 64)
-                f_.hit("skin_joints_heavy", ptr("skins", i), 1,
-                       std::format("It has {} joints.", d_->skins[i].joints_count));
         }
+    }
+
+    // ---- budgets per platform ----
+
+    // "on android (64) and web (128)" for the platforms whose `limit` is below `value`; "" when none is.
+    std::string over_on(std::size_t value, std::size_t GltfSkinBudget::* limit) const {
+        std::vector<std::string> over;
+        for (const GltfSkinBudget& b : budgets_)
+            if (value > b.*limit) over.push_back(std::format("{} ({})", b.platform, b.*limit));
+        if (over.empty()) return {};
+        std::string text = "on " + over.front();
+        for (std::size_t i = 1; i < over.size(); ++i) text += (i + 1 == over.size() ? " and " : ", ") + over[i];
+        return text;
+    }
+
+    // The smallest `limit` of the platforms: what a fix has to reach.
+    std::size_t lowest(std::size_t GltfSkinBudget::* limit) const {
+        std::size_t least = budgets_.front().*limit;
+        for (const GltfSkinBudget& b : budgets_) least = std::min(least, b.*limit);
+        return least;
+    }
+
+    void check_budgets() {
+        if (budgets_.empty()) return;
+        // joints of each skin
+        std::size_t worst = 0, count = 0, worstSkin = 0;
+        const std::size_t jointLimit = lowest(&GltfSkinBudget::joints);
+        for (std::size_t i = 0; i < d_->skins_count; ++i) {
+            const std::size_t joints = d_->skins[i].joints_count;
+            if (joints <= jointLimit || joints > std::size_t(kSkinMaxJoints)) continue;  // over 512: skin_joints
+            ++count;
+            if (joints > worst) worst = joints, worstSkin = i;
+        }
+        if (count > 0)
+            f_.hit("skin_joints_heavy", ptr("skins", worstSkin), count,
+                   std::format("It has {} joints, over the budget {} (budgets.skinJoints). Each joint is a matrix "
+                               "computed every frame for every instance, and {} bytes of its palette.",
+                               worst, over_on(worst, &GltfSkinBudget::joints), worst * 48));
+
+        // skinned vertices and skins; morph targets of each mesh
+        std::map<const cgltf_mesh*, std::size_t> meshVertices;  // counted once per mesh, blended once per node
+        std::set<const cgltf_skin*> skins;
+        std::size_t vertices = 0, mostTargets = 0, heavyMeshes = 0, worstMesh = 0;
+        for (std::size_t i = 0; i < d_->nodes_count; ++i) {
+            const cgltf_node& node = d_->nodes[i];
+            if (!node.mesh || !node.skin) continue;
+            skins.insert(node.skin);
+            const auto [at, added] = meshVertices.try_emplace(node.mesh, 0);
+            if (added)
+                for (cgltf_size p = 0; p < node.mesh->primitives_count; ++p)
+                    if (const cgltf_accessor* a = attribute(node.mesh->primitives[p], cgltf_attribute_type_position, 0))
+                        at->second = sat_add(at->second, a->count);
+            vertices = sat_add(vertices, at->second);
+        }
+        const std::size_t targetLimit = lowest(&GltfSkinBudget::morphTargets);
+        for (std::size_t m = 0; m < d_->meshes_count; ++m) {
+            std::size_t targets = 0;
+            for (cgltf_size p = 0; p < d_->meshes[m].primitives_count; ++p)
+                targets = std::max<std::size_t>(targets, d_->meshes[m].primitives[p].targets_count);
+            if (targets <= targetLimit) continue;
+            ++heavyMeshes;
+            if (targets > mostTargets) mostTargets = targets, worstMesh = m;
+        }
+        if (vertices > lowest(&GltfSkinBudget::vertices))
+            f_.hit("skinned_vertices_heavy", "", 1,
+                   std::format("It has {} skinned vertices, over the budget {} (budgets.skinnedVertices). Each is "
+                               "blended again in every pass that draws the model (view, shadows, prepass).",
+                               vertices, over_on(vertices, &GltfSkinBudget::vertices)));
+        if (heavyMeshes > 0)
+            f_.hit("morph_targets_heavy", ptr("meshes", worstMesh), heavyMeshes,
+                   std::format("It has {} morph targets, over the budget {} (budgets.morphTargets). Each keeps the "
+                               "offsets of its vertices in GPU memory and costs a blend per vertex while its weight "
+                               "is not 0.",
+                               mostTargets, over_on(mostTargets, &GltfSkinBudget::morphTargets)));
+        if (skins.size() > lowest(&GltfSkinBudget::palettes))
+            f_.hit("skin_palettes_heavy", "", 1,
+                   std::format("It has {} skins, over the budget {} (budgets.skinPalettes). Each is a palette of its "
+                               "own, computed and uploaded every frame for every instance.",
+                               skins.size(), over_on(skins.size(), &GltfSkinBudget::palettes)));
+
+        // influences per vertex (counted by check_skin_weights)
+        const std::size_t influenceLimit = lowest(&GltfSkinBudget::influences);
+        std::size_t heavy = 0, most = 0;
+        for (std::size_t n = 0; n < influenceCounts_.size(); ++n) {
+            if (n <= influenceLimit || influenceCounts_[n] == 0) continue;
+            heavy = sat_add(heavy, influenceCounts_[n]);
+            most = n;
+        }
+        if (heavy == 0) return;
+        f_.hit("skin_influences_heavy", "", heavy,
+               std::format("{} vertices follow up to {} joints, over the budget {} (budgets.vertexInfluences). Each "
+                           "influence is one more matrix blended per vertex in every pass.",
+                           heavy, most, over_on(most, &GltfSkinBudget::influences)));
+        f_.buckets["skin_influences_heavy"].hint = std::format(
+            "assets.optimize_skin {{\"path\":\"{{path}}\",\"maxInfluences\":{},\"overwrite\":true}} keeps the heaviest "
+            "of each vertex and renormalises them. Or raise budgets.vertexInfluences in factoria.json.",
+            std::min<std::size_t>(influenceLimit, std::size_t(kSkinMaxInfluences)));
     }
 
     // ---- element scans (each only on an accessor that passed classify_all) ----
@@ -737,6 +867,7 @@ private:
                 }
                 if (bad) ++outOfRange;
                 if (influences > std::size_t(kSkinMaxInfluences)) ++tooMany;
+                ++influenceCounts_[std::min(influences, influenceCounts_.size() - 1)];
                 if (haveW && !(std::abs(sum - 1.0) <= 0.01)) ++notNormal;
             }
             const std::string where = std::format("/meshes/{}/primitives/{} (node {})",
@@ -903,7 +1034,7 @@ void finish(Finder& f, std::string_view path, GltfValidateReport& report) {
                     out.message += std::format(" (and {} more)", b.count - b.samples.size());
                 out.message += ".";
             }
-            out.hint = replace_path(k.hint, path);
+            out.hint = replace_path(b.hint.empty() ? std::string(k.hint) : b.hint, path);
             if (out.severity == "error")
                 ++report.errors;
             else if (out.severity == "warning")
@@ -915,6 +1046,30 @@ void finish(Finder& f, std::string_view path, GltfValidateReport& report) {
 }
 
 }  // namespace
+
+GltfSkinBudget gltf_default_skin_budget(std::string_view platform) {
+    GltfSkinBudget b;
+    b.platform = std::string(platform);
+    if (platform == "android" || platform == "ios" || platform == "mobile") {
+        b.joints = 64;
+        b.influences = 4;
+        b.vertices = 30000;
+        b.morphTargets = 52;
+        b.palettes = 4;
+    } else if (platform == "web") {
+        b.joints = 128;
+        b.influences = 4;
+        b.vertices = 50000;
+        b.morphTargets = 52;
+        b.palettes = 8;
+    }
+    return b;
+}
+
+bool is_skin_budget_code(std::string_view code) {
+    return code == "skin_joints_heavy" || code == "skin_influences_heavy" || code == "skinned_vertices_heavy" ||
+           code == "morph_targets_heavy" || code == "skin_palettes_heavy";
+}
 
 const std::vector<GltfValidateKind>& gltf_validate_kinds() {
     static const std::vector<GltfValidateKind> kinds = [] {

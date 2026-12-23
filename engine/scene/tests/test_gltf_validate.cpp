@@ -264,6 +264,75 @@ TEST_CASE("gltf validate: skins, weights, joints and UVs") {
     }
 }
 
+TEST_CASE("gltf validate: skin budgets per platform") {
+    const auto skinned = [](int joints) {
+        return Model().bytes([joints](Json& j) {
+            j["nodes"][0]["skin"] = 0;
+            Json list = Json::array();
+            for (int i = 0; i < joints; ++i) {
+                j["nodes"].push_back(Json::object({{"name", "j"}}));
+                list.push_back(i + 1);
+            }
+            j["skins"] = Json::array({Json::object({{"joints", list}})});
+        });
+    };
+    SUBCASE("the classes: each finding names the platforms it is over on, with their limits") {
+        const auto r = validate(skinned(100));
+        const GltfFinding* f = find(r, "skin_joints_heavy");
+        REQUIRE(f);
+        CHECK(f->severity == "info");
+        CHECK(f->message.find("100 joints, over the budget on mobile (64) (budgets.skinJoints)") != std::string::npos);
+        CHECK(f->message.find("4800 bytes") != std::string::npos);
+        CHECK(f->hint.find("assets.optimize_skin") != std::string::npos);
+        CHECK(f->hint.find("assets/models/t.gltf") != std::string::npos);
+        CHECK(find(validate(skinned(64)), "skin_joints_heavy") == nullptr);
+        CHECK(find(validate(skinned(129)), "skin_joints_heavy")->message.find("on mobile (64) and web (128)") !=
+              std::string::npos);
+    }
+    SUBCASE("a project's own limits, and only the platforms asked for") {
+        GltfValidateOptions o;
+        GltfSkinBudget phone = gltf_default_skin_budget("android");
+        phone.joints = 32;
+        o.budgets = {gltf_default_skin_budget("linux"), phone};
+        const auto r = validate(skinned(40), o);
+        REQUIRE(find(r, "skin_joints_heavy"));
+        CHECK(find(r, "skin_joints_heavy")->message.find("on android (32)") != std::string::npos);
+        o.budgets = {gltf_default_skin_budget("linux")};
+        CHECK(find(validate(skinned(200), o), "skin_joints_heavy") == nullptr);
+    }
+    SUBCASE("vertices, skins and morph targets; budgetsOnly keeps to them") {
+        GltfSkinBudget tiny;
+        tiny.platform = "web";
+        tiny.vertices = 4;
+        tiny.palettes = 1;
+        tiny.morphTargets = 1;
+        GltfValidateOptions o;
+        o.budgets = {tiny};
+        const auto two = Model().bytes([](Json& j) {
+            const Json target = Json::object({{"POSITION", 0}});
+            j["meshes"][0]["primitives"][0]["targets"] = Json::array({target, target});
+            j["nodes"] =
+                Json::array({Json::object({{"mesh", 0}, {"skin", 0}}), Json::object({{"mesh", 0}, {"skin", 1}}),
+                             Json::object({{"name", "a"}}), Json::object({{"name", "b"}})});
+            j["scenes"][0]["nodes"] = Json::array({0, 1, 2, 3});
+            j["skins"] = Json::array(
+                {Json::object({{"joints", Json::array({2})}}), Json::object({{"joints", Json::array({3})}})});
+        });
+        const auto r = validate(two, o);
+        REQUIRE(find(r, "skinned_vertices_heavy"));
+        CHECK(find(r, "skinned_vertices_heavy")->message.find("6 skinned vertices") != std::string::npos);
+        REQUIRE(find(r, "skin_palettes_heavy"));
+        CHECK(find(r, "skin_palettes_heavy")->message.find("2 skins") != std::string::npos);
+        REQUIRE(find(r, "morph_targets_heavy"));
+        CHECK(find(r, "morph_targets_heavy")->message.find("on web (1)") != std::string::npos);
+        CHECK(find(r, "texcoord_missing") == nullptr);
+        o.budgetsOnly = true;
+        const auto only = validate(two, o);
+        CHECK(only.findings.size() == 3);
+        for (const GltfFinding& f : only.findings) CHECK(is_skin_budget_code(f.code));
+    }
+}
+
 TEST_CASE("gltf validate: materials without UVs or tangents") {
     Model m;
     const auto bytes = m.bytes([](Json& j) {

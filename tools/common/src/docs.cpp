@@ -244,6 +244,8 @@ const std::vector<DocManifestEntry>& manifest() {
         {"assets-import-maps",
          "Importing Tiled and LDtk maps into scenes with scene.import_map, and importing them again.",
          aud({kGameAi, kUser, kEngineDev})},
+        {"assets-skin", "Skins: budgets per platform, assets.optimize_skin and the `skin` import setting.",
+         aud({kGameAi, kUser, kEngineDev})},
         {"cli", "Every `factoria` command line verb and flag.", aud({kGameAi, kUser})},
         {"data-tables",
          "Typed game data in *.table.json files: columns, rows, computed columns, CSV and reading from scripts.",

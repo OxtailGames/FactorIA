@@ -811,7 +811,8 @@ TEST_CASE("rig: maxInfluences 8 writes a second set of joints and weights when a
     REQUIRE(narrowBytes.ok());
     auto has_second = [](const std::vector<std::uint8_t>& glb) {
         const std::string_view text(reinterpret_cast<const char*>(glb.data()), glb.size());
-        return text.find("\"JOINTS_1\"") != std::string_view::npos && text.find("\"WEIGHTS_1\"") != std::string_view::npos;
+        return text.find("\"JOINTS_1\"") != std::string_view::npos &&
+               text.find("\"WEIGHTS_1\"") != std::string_view::npos;
     };
     CHECK(has_second(*bytes));
     CHECK_FALSE(has_second(*narrowBytes));

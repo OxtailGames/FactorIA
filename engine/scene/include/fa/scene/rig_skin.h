@@ -34,7 +34,7 @@ namespace fa {
 struct RigWeights {
     std::vector<std::uint16_t> joints;  // `stride` per vertex
     std::vector<float> weights;         // `stride` per vertex
-    std::uint32_t stride = 4;           // 4, or 8 when the document asks for more than 4 influences (skin.maxInfluences)
+    std::uint32_t stride = 4;  // 4, or 8 when the document asks for more than 4 influences (skin.maxInfluences)
     std::size_t vertex_count() const { return joints.size() / stride; }
 };
 

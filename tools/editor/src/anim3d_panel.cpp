@@ -6,10 +6,12 @@
 // gizmo or a handle being dragged only changes the pose the view shows, and letting go makes the command. The filmstrip (anim3d.preview with several
 // angles) and the weight picture (skin3d.preview) are those commands too, shown in their own window.
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <map>
 #include <sstream>
 
 #include "editor_internal.h"
@@ -639,45 +641,86 @@ void Editor::anim3d_bone_list() {
         shapes_group();
         return;
     }
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint("##a3_boneFilter", "Filter bones...", &u.boneFilter);
+    at_track("a3:boneFilter");
     ImGui::BeginChild("##a3_boneRows", ImVec2(0, 0));
     shapes_group();  // first: a long bone list would push a few rows below the fold
     const std::vector<Anim3DBoneRow> rows = m.rows();
-    auto bone_row = [&](const Anim3DBoneRow& r, int depth) {
-        ImGui::PushID(r.node);
-        ImGui::Dummy(ImVec2(float(depth) * 10.0f, 0));
-        ImGui::SameLine(0, 0);
-        const std::string label = r.keys > 0 ? std::format("{}  ({})", r.name, r.keys) : r.name;
-        const bool chain = !m.chain_of(r.node).empty();
-        if (chain) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(chain_color(m, r.node, 0)));
-        if (ImGui::Selectable(label.c_str(), u.bone == r.name)) {
-            u.bone = r.name;
-            u.shape.clear();
-            if (u.onlyBone) u.selection.clear();
-        }
-        if (chain) ImGui::PopStyleColor();
-        at_track("a3:bone:" + r.name);
-        ImGui::PopID();
+    auto holds_filter = [&](const std::string& name) {
+        auto same = [](char a, char b) {
+            return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+        };
+        return u.boneFilter.empty() ||
+               std::search(name.begin(), name.end(), u.boneFilter.begin(), u.boneFilter.end(), same) != name.end();
     };
-    for (const Anim3DBoneRow& r : rows)
-        if (m.chain_of(r.node).empty()) bone_row(r, r.depth);
-    // The chain bones, grouped under their chain (what rig.add_chain made, or the tail and chain templates): name, bones.
-    for (const std::string& chain : m.chain_names()) {
-        ImGui::Spacing();
-        const ImU32 col = [&] {
-            for (const Anim3DBoneRow& r : rows)
-                if (m.chain_of(r.node) == chain) return chain_color(m, r.node, 0);
-            return ImU32(0);
-        }();
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(col), "%s", chain.c_str());
-        ImGui::SameLine();
-        ImGui::TextDisabled("chain, %d bones", m.chain_bone_count(chain));
-        int first = -1;
-        for (const Anim3DBoneRow& r : rows)
-            if (m.chain_of(r.node) == chain) {
-                if (first < 0) first = r.depth;
-                bone_row(r, r.depth - first + 1);
-            }
+    // The lines of the list: the limb bones, then each chain (what rig.add_chain made, or the tail and chain templates)
+    // under a heading. Every line is one text line high, so only the ones in view are drawn.
+    struct Line {
+        int row = -1;  // -1: a chain's heading, or the gap before it
+        int depth = 0;
+        const std::string* chain = nullptr;  // the heading's chain
+    };
+    const std::vector<std::string> chains = m.chain_names();
+    std::map<std::string, std::vector<int>> members;
+    std::vector<Line> lines;
+    lines.reserve(rows.size() + chains.size() * 2);
+    int scrollTo = -1;  // the line the autotest waits for
+    auto add_bone = [&](int i, int depth) {
+        if (autotest_ && atScrollTo_ == "a3:bone:" + rows[std::size_t(i)].name) scrollTo = int(lines.size());
+        lines.push_back({i, u.boneFilter.empty() ? std::min(depth, 16) : 0, nullptr});  // a long chain stays in view
+    };
+    for (int i = 0; i < int(rows.size()); ++i) {
+        const Anim3DBoneRow& r = rows[std::size_t(i)];
+        if (!holds_filter(r.name)) continue;
+        const std::string chain = m.chain_of(r.node);
+        if (chain.empty())
+            add_bone(i, r.depth);
+        else
+            members[chain].push_back(i);
     }
+    for (const std::string& chain : chains) {
+        const auto it = members.find(chain);
+        if (it == members.end()) continue;
+        lines.push_back({});
+        lines.push_back({-1, 0, &chain});
+        const int first = rows[std::size_t(it->second.front())].depth;
+        for (const int i : it->second) add_bone(i, rows[std::size_t(i)].depth - first + 1);
+    }
+    if (lines.empty() && !rows.empty()) ImGui::TextDisabled("No bone name holds that.");
+    ImGuiListClipper clipper;
+    clipper.Begin(int(lines.size()), ImGui::GetTextLineHeightWithSpacing());
+    if (scrollTo >= 0) clipper.IncludeItemByIndex(scrollTo);
+    while (clipper.Step())
+        for (int at = clipper.DisplayStart; at < clipper.DisplayEnd; ++at) {
+            const Line& line = lines[std::size_t(at)];
+            if (line.chain) {
+                const int node = rows[std::size_t(members[*line.chain].front())].node;
+                ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(chain_color(m, node, 0)), "%s", line.chain->c_str());
+                ImGui::SameLine();
+                ImGui::TextDisabled("chain, %d bones", m.chain_bone_count(*line.chain));
+                continue;
+            }
+            if (line.row < 0) {
+                ImGui::TextUnformatted("");
+                continue;
+            }
+            const Anim3DBoneRow& r = rows[std::size_t(line.row)];
+            ImGui::PushID(r.node);
+            ImGui::Dummy(ImVec2(float(line.depth) * 10.0f, 0));
+            ImGui::SameLine(0, 0);
+            const std::string label = r.keys > 0 ? std::format("{}  ({})", r.name, r.keys) : r.name;
+            const bool chain = !m.chain_of(r.node).empty();
+            if (chain) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(chain_color(m, r.node, 0)));
+            if (ImGui::Selectable(label.c_str(), u.bone == r.name)) {
+                u.bone = r.name;
+                u.shape.clear();
+                if (u.onlyBone) u.selection.clear();
+            }
+            if (chain) ImGui::PopStyleColor();
+            at_track("a3:bone:" + r.name);
+            ImGui::PopID();
+        }
     ImGui::EndChild();
 }
 
@@ -858,18 +901,16 @@ void Editor::anim3d_viewport() {
     const PoseFrame frame = pose_frame(*rig->skeleton, shown);
     const Rig3D& r3 = rig->rig;
     std::vector<Scr> heads(rows.size()), tails(rows.size());
+    std::vector<int> firstChild(std::size_t(r3.node_count()), -1);
+    for (int c : r3.bones)
+        if (const int p = r3.node(c).parent; p >= 0 && firstChild[std::size_t(p)] < 0) firstChild[std::size_t(p)] = c;
     for (std::size_t i = 0; i < rows.size(); ++i) {
         const int n = rows[i].node;
         heads[i] = P(frame.pos[std::size_t(n)]);
         Vec3 tail;
-        bool found = false;
-        for (int c : r3.bones)
-            if (r3.node(c).parent == n) {
-                tail = frame.pos[std::size_t(c)];
-                found = true;
-                break;
-            }
-        if (!found) {
+        if (const int c = firstChild[std::size_t(n)]; c >= 0) {
+            tail = frame.pos[std::size_t(c)];
+        } else {
             const float len = r3.length[std::size_t(n)] > 0 ? r3.length[std::size_t(n)] : 0.1f;
             Vec3 axis = r3.axis[std::size_t(n)];
             if (length_sq(axis) < 1e-8f) axis = {0, 1, 0};

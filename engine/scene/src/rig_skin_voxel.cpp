@@ -159,7 +159,8 @@ void solve_voxel(const Weld& weld, const std::vector<RigBoneSet>& mask, const st
             if (m.test(bone) && dist[nodeVoxel[j]] < kInf) {
                 nodeDist[j].push_back({std::uint16_t(bone), dist[nodeVoxel[j]]});
                 // a large rig keeps the nearest ones: they are the ones that get the most weight below
-                if (bones.size() > kLargeRig && nodeDist[j].size() >= 2 * kLargeRigCandidates) keep_nearest(nodeDist[j]);
+                if (bones.size() > kLargeRig && nodeDist[j].size() >= 2 * kLargeRigCandidates)
+                    keep_nearest(nodeDist[j]);
             }
         }
     }

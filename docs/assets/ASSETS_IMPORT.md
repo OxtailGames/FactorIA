@@ -114,7 +114,9 @@ factoria call assets.pack_atlas '{"folder":"assets/src/frames","out":"assets/atl
 renormalised, a warning says how many vertices that changed, and `assets.validate_model` reports `too_many_influences`.
 A mesh with no vertex past 4 joints is loaded and drawn as one with a single set. A mesh with 5 to 8 takes 32 bytes a
 vertex instead of 20 and its skinning does about twice the work per vertex. The graphics preset's `maxSkinInfluences`
-(4 in Low, else 8) draws the heaviest 4 of such a mesh, renormalised. `rig.skin` and `rig.bake` write 4.
+(4 in Low, else 8) draws the heaviest 4 of such a mesh, renormalised. `rig.skin` and `rig.bake` write 4 unless
+`maxInfluences` says otherwise. To drop influences or unused joints of a file, or to see what its skin costs on each
+platform, see [what a skin costs](ASSETS_SKIN.md) (`assets.optimize_skin`, the `skin` option of `assets.import`).
 
 ### Audio
 

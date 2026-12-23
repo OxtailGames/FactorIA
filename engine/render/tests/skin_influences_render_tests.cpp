@@ -15,8 +15,11 @@
 
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
+#include "fa/scene/anim_bake.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/components.h"
+#include "fa/scene/mesh_store.h"
+#include "fa/scene/rig_glb.h"
 #include "fa/scene/skeleton.h"
 #include "postprocess.h"
 #include "renderer_test_access.h"
@@ -316,7 +319,203 @@ void dump(const Image& img, const char* name) {
         (void)save_png(img, std::string(folder) + "/" + name + ".png");
 }
 
+// ---- rigs of many bones (rig_to_glb) ---------------------------------------------------------------------------------
+
+// A square tube from y = 0 to kHeight; `bend` radians turns what is above the middle about Z, the way the last bone of
+// the rig below does.
+MeshData tube(float bend) {
+    constexpr int kLevels = 9;
+    MeshInput in;
+    const float corner[4][2] = {{-0.25f, 0.25f}, {0.25f, 0.25f}, {0.25f, -0.25f}, {-0.25f, -0.25f}};
+    for (int r = 0; r < kLevels; ++r) {
+        const float y = kHeight * float(r) / float(kLevels - 1);
+        for (const auto& c : corner) {
+            const bool turned = r > kLevels / 2;
+            const float dy = y - kHeight * 0.5f, cs = std::cos(bend), sn = std::sin(bend);
+            if (turned)
+                in.positions.insert(in.positions.end(),
+                                    {c[0] * cs - dy * sn, kHeight * 0.5f + c[0] * sn + dy * cs, c[1]});
+            else
+                in.positions.insert(in.positions.end(), {c[0], y, c[1]});
+        }
+    }
+    for (int r = 0; r + 1 < kLevels; ++r)
+        for (int s = 0; s < 4; ++s) {
+            const auto at = [](int ring, int seg) { return std::uint32_t(ring * 4 + seg % 4); };
+            in.indices.insert(in.indices.end(),
+                              {at(r, s), at(r, s + 1), at(r + 1, s + 1), at(r, s), at(r + 1, s + 1), at(r + 1, s)});
+        }
+    in.hasIndices = true;
+    auto data = build_mesh_data(in);
+    REQUIRE(data.ok());
+    return std::move(*data);
+}
+
+// A generated rig of `bones` bones (a chain; only the last one is away from the origin): the tube above the middle
+// follows the last, the rest the first. The clip "Bend" turns the last bone by 90 degrees in a second.
+void write_long_rig(const char* path, std::size_t bones) {
+    const MeshData model = tube(0.0f);
+    RigFit fit;
+    fit.templateName = "generic";
+    for (std::size_t i = 0; i < bones; ++i) {
+        RigBoneFit b;
+        b.name = "b" + std::to_string(i);
+        b.role = "chain";
+        b.parentIndex = int(i) - 1;
+        b.head = {0, i + 1 == bones ? kHeight * 0.5f : 0.0f, 0};
+        b.tail = {0, b.head.y + 0.1f, 0};
+        fit.bones.push_back(b);
+    }
+    RigWeights weights;
+    for (std::size_t v = 0; v < model.positions.size() / 3; ++v) {
+        const bool upper = model.positions[v * 3 + 1] > kHeight * 0.5f + 0.01f;
+        weights.joints.insert(weights.joints.end(), {std::uint16_t(upper ? bones - 1 : 0), 0, 0, 0});
+        weights.weights.insert(weights.weights.end(), {1.0f, 0.0f, 0.0f, 0.0f});
+    }
+    auto glb = rig_to_glb(model, fit, path, &weights);
+    REQUIRE_MESSAGE(glb.ok(), (glb.ok() ? std::string() : glb.error().to_string()));
+
+    // the clip, added to the .glb: its keys in a second buffer
+    const std::vector<std::uint8_t>& in = *glb;
+    const auto u32 = [&](std::size_t at) {
+        std::uint32_t v = 0;
+        std::memcpy(&v, in.data() + at, 4);
+        return v;
+    };
+    const std::size_t jsonSize = u32(12);
+    Json root = Json::parse(std::string(reinterpret_cast<const char*>(in.data()) + 20, jsonSize));
+    const float half = 0.5f * radians(90.0f);
+    const std::vector<float> keys = {0.0f, 1.0f, 0, 0, 0, 1, 0, 0, std::sin(half), std::cos(half)};
+    const std::size_t buffer = root["buffers"].size(), view = root["bufferViews"].size(),
+                      accessor = root["accessors"].size();
+    root["buffers"].push_back(
+        {{"byteLength", keys.size() * 4},
+         {"uri", "data:application/octet-stream;base64," +
+                     base64_encode(reinterpret_cast<const std::uint8_t*>(keys.data()), keys.size() * 4)}});
+    root["bufferViews"].push_back({{"buffer", buffer}, {"byteLength", 8}});
+    root["bufferViews"].push_back({{"buffer", buffer}, {"byteOffset", 8}, {"byteLength", 32}});
+    root["accessors"].push_back({{"bufferView", view},
+                                 {"componentType", 5126},
+                                 {"count", 2},
+                                 {"type", "SCALAR"},
+                                 {"min", Json::array({0.0})},
+                                 {"max", Json::array({1.0})}});
+    root["accessors"].push_back({{"bufferView", view + 1}, {"componentType", 5126}, {"count", 2}, {"type", "VEC4"}});
+    root["animations"] = Json::array(
+        {{{"name", "Bend"},
+          {"samplers", Json::array({{{"input", accessor}, {"output", accessor + 1}}})},
+          {"channels", Json::array({{{"sampler", 0}, {"target", {{"node", bones}, {"path", "rotation"}}}}})}}});
+    std::string text = root.dump();
+    while (text.size() % 4) text += ' ';
+    std::vector<std::uint8_t> out(in.begin(), in.begin() + 8);
+    const auto put = [&](std::size_t v) {
+        for (int i = 0; i < 4; ++i) out.push_back(std::uint8_t(v >> (8 * i)));
+    };
+    const std::size_t rest = 20 + jsonSize;  // the BIN chunk, as it was
+    put(20 + text.size() + (in.size() - rest));
+    put(text.size());
+    put(0x4E4F534A);
+    out.insert(out.end(), text.begin(), text.end());
+    out.insert(out.end(), in.begin() + std::ptrdiff_t(rest), in.end());
+    REQUIRE(fs::write_bytes(path, out.data(), out.size()).ok());
+}
+
+void write_tube(const char* path, float bend) {
+    auto glb = mesh_to_glb(tube(bend), path);
+    REQUIRE(glb.ok());
+    REQUIRE(fs::write_bytes(path, glb->data(), glb->size()).ok());
+}
+
 }  // namespace
+
+TEST_CASE("skin influences: a Crowd draws eight influences baked as it draws them skinned, and four when limited") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    ensure_builtin_components();
+    if (!TypeRegistry::global().find("Crowd")) return;  // a playable tree leaves it out
+    g.renderer.clear_asset_cache();
+    const Cylinder c = cylinder();
+    write_skinned(kRig, c);
+    auto sk = load_skeleton(kRig);
+    REQUIRE(sk.ok());
+    auto baked = bake_named_clip(**sk, "Bend", kBakeDefaultFps, true);
+    REQUIRE(baked.ok());
+    const float phase = (std::floor(float((*baked)->frames) * 0.5f) + 0.05f) / float((*baked)->frames);
+    const auto picture = [&](CrowdTier tier) {
+        World w;
+        stage(w);
+        Entity e = make(w, "crowd", {0, 0, 0});
+        w.add<MeshRenderer>(e).mesh = kRig;
+        auto& crowd = w.add<Crowd>(e);
+        crowd.model = kRig;
+        crowd.clips = Json::object({{"idle", "Bend"}, {"walk", "Bend"}, {"run", "Bend"}});
+        for (const float x : {-0.2f, 1.3f}) {
+            crowd.rt.position.push_back({x, 0, 0});
+            crowd.rt.velocity.push_back({0, 0, 0});
+            crowd.rt.facing.push_back(0);
+            crowd.rt.phase.push_back(phase);
+            crowd.rt.clipIndex.push_back(1);
+            crowd.rt.tint.push_back(0xFFFFFFu);
+            crowd.rt.tier.push_back(tier);
+            crowd.rt.alive.push_back(1);
+        }
+        Image img;
+        for (int i = 0; i < 6; ++i) img = g.render(w);
+        CHECK(g.renderer.stats().crowdBaked == (tier == CrowdTier::Baked ? 2 : 0));
+        CHECK(g.renderer.stats().crowdFull == (tier == CrowdTier::Full ? 2 : 0));
+        return img;
+    };
+    ErrorLog log;
+    const Image full = picture(CrowdTier::Full);
+    const Image bakedEight = picture(CrowdTier::Baked);
+    QualityLimits limits;
+    limits.maxSkinInfluences = 4;
+    g.renderer.set_quality(limits);
+    const Image bakedFour = picture(CrowdTier::Baked);
+    g.renderer.set_quality(QualityLimits{});
+    CHECK(log.joined() == "");
+    dump(full, "crowd_full");
+    dump(bakedEight, "crowd_baked8");
+    const double apart = error(bakedEight, bakedFour);
+    INFO("baked against full " << error(bakedEight, full) << ", 8 against 4 " << apart);
+    CHECK(apart > 1e-4);
+    CHECK(error(bakedEight, full) < apart * 0.25);
+}
+
+TEST_CASE("skin influences: rigs of 129 and 512 bones draw what their last bone does") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    g.renderer.clear_asset_cache();
+    write_tube("assets/tube_rest.glb", 0.0f);
+    write_tube("assets/tube_bent.glb", radians(45.0f));
+    ErrorLog log;
+    const Image rest = posed_picture(g, "assets/tube_rest.glb", "assets/tube_rest.glb");
+    const Image bent = posed_picture(g, "assets/tube_bent.glb", "assets/tube_bent.glb");
+    const double apart = error(rest, bent);
+    CHECK(apart > 1e-3);
+    for (const auto& [bones, path] :
+         {std::pair<std::size_t, const char*>{129, "assets/rig129.glb"}, {512, "assets/rig512bones.glb"}}) {
+        CAPTURE(bones);
+        write_long_rig(path, bones);
+        World w;
+        stage(w);
+        for (const float x : {-0.2f, 1.3f}) {
+            Entity e = make(w, "rig", {x, 0, 0});
+            w.add<MeshRenderer>(e).mesh = path;
+            auto& a = w.add<Animator>(e);
+            a.clip = "Bend";
+            a.speed = 0;
+        }
+        update_animators(w, 0.0f);  // enters the clip; the seek comes after
+        w.each<Animator>([](Entity, Animator& a) { a.time = 0.5f; });
+        update_animators(w, 0.0f);
+        Image img;
+        for (int i = 0; i < 6; ++i) img = g.render(w);
+        INFO("off the CPU pose by " << error(img, bent) << " of " << apart);
+        CHECK(error(img, bent) < apart * 0.1);
+    }
+    CHECK(log.joined() == "");
+}
 
 TEST_CASE("skin influences: eight joints a vertex draw as the CPU blends them, shadows included; a limit of four too") {
     Gfx& g = gfx();

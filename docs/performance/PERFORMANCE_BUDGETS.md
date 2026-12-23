@@ -31,6 +31,14 @@ table says otherwise. The project loader checks the keys and says what is wrong 
 | `meshMemoryMB` | megabytes | 1 to 65536 | no limit |
 | `sceneMemoryMB` | megabytes | 1 to 65536 | the device class of the platform (below) |
 | `modelTriangles` | triangles of one model | 100 to 100000000 | the model budget of `model.check` for the platform: 100000 desktop, 20000 phones, 40000 web |
+| `skinJoints` | joints of one skin | 1 to 512 | 256 desktop, 64 phones, 128 web |
+| `vertexInfluences` | joints one vertex follows | 1 to 8 | 8 desktop, 4 phones and the web |
+| `skinnedVertices` | skinned vertices of one model | 1 to 100000000 | 100000 desktop, 30000 phones, 50000 web |
+| `morphTargets` | morph targets of one primitive | 1 to 256 | 128 desktop, 52 phones and the web |
+| `skinPalettes` | skins of one model | 1 to 256 | 16 desktop, 4 phones, 8 web |
+
+The last five are read by `assets.validate_model`, `project.validate` and the Android and iOS exports, not by
+`assets.optimize_report` ([what a skin costs](../assets/ASSETS_SKIN.md)).
 
 `budgets` are limits for the report. `perf.check` keeps its own absolute caps (`maxTextureMB` and the others of a
 budget file), which it measures on a real run.

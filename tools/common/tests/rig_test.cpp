@@ -393,11 +393,11 @@ TEST_CASE(
     REQUIRE_FALSE(badSegments.ok);
     CHECK(badSegments.error.dump().find("segments") != std::string::npos);
     const CommandResult tooMany =
-        p.call("rig.add_chain", {{"path", kRig}, {"part", "skirt"}, {"segments", 16}, {"count", 8}});
+        p.call("rig.add_chain", {{"path", kRig}, {"part", "skirt"}, {"segments", 16}, {"count", 32}});
     REQUIRE_FALSE(tooMany.ok);
     const std::string budget = tooMany.error.dump();
-    CHECK(budget.find("'skirt' 128") != std::string::npos);
-    CHECK(budget.find("at most 128") != std::string::npos);
+    CHECK(budget.find("'skirt' 512") != std::string::npos);
+    CHECK(budget.find("at most 512") != std::string::npos);
     CHECK(read_all(p.file(kRig)) == before);
 
     const Json r = p.ok("rig.add_chain", {{"path", kRig}, {"part", "hair"}, {"from", "head"}, {"segments", 3}});

@@ -29,6 +29,7 @@ and `factoria export` treat it (import settings).
 - [Assets: a voxel model as a sprite stack](assets/ASSETS_BAKE_STACK.md): assets.bake_stack: a voxel document or a model turned into the slice sheet of a SpriteStack.
 - [Assets: checking, choosing and store art](assets/ASSETS_REVIEW.md): Sheets, contact sheets, candidates, art checks, reviews, the icon and store capsules.
 - [Assets: procedural sprites](assets/ASSETS_SPRITES.md): sprite.generate: creatures, fish, ships, plants and faces drawn from a seed, variants on a review sheet, and `creature_parts` (a folder of pictures, one per bone of a 2D rig).
+- [Assets: what a skin costs](assets/ASSETS_SKIN.md): joints, influences, vertices, morphs and skins against the budgets of desktop, mobile and web, and assets.optimize_skin.
 - [Assets: OpenEXR pictures (.exr)](assets/ASSETS_EXR.md): what is read and written: HDRI skies and textures from .exr, .exr screenshots, renders and baked pages.
 - [Assets: ready-made characters](assets/ASSETS_CHARACTERS.md): `.vrm` characters: rest pose and retargeting, expressions, spring bones, toon materials and the licence.
 - [Assets: bringing files in](assets/ASSETS_IMPORT.md): Import settings, importing files and the checks.

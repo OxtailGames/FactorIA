@@ -209,6 +209,14 @@ private:
     double springT_ = 0, springAcc_ = 0;  // the playhead of the last call; the part of a 1/60 s step not yet run
     std::uint64_t springRevision_ = 0, springSerial_ = 0;
     std::string springRig_;
+
+    // The bone rows and the chains, built once per (re)load: the panel asks for them several times a frame, and a rig
+    // can have hundreds of bones.
+    void build_bone_cache() const;
+    mutable std::uint64_t bonesKey_ = ~0ULL;  // the revision and which of clip and rig are there
+    mutable std::vector<Anim3DBoneRow> boneRows_;
+    mutable std::vector<std::string> chains_;  // in the order of their first bone
+    mutable std::map<std::string, int> chainBones_;
 };
 
 // ------------------------------------------------------------------------------------------------------------------ maths --
