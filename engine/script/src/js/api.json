@@ -6249,16 +6249,16 @@
        "doc": "2D clips only: poses the entity and its children at `time` seconds into `clip` without playing (time is clamped to the clip). The Animator stays paused on that pose; use it for previews, thumbnails and tests. Throws with the clip names when the clip does not exist, or with the file and JSON pointer when a track does not fit the entity."
       },
       {
-       "sig": "setLayerWeight(layer: string, weight: number): void",
-       "doc": "2D clips only: sets the weight (0..1) of the layer called `layer` in the Animator's `layers`. At 0 the layer is not playing; it starts from its first pose when the weight rises. Throws with the layer names when there is no such layer."
+       "sig": "setLayerWeight(layer: string, weight: number, options?: { fade?: number }): void",
+       "doc": "Sets the weight (0..1) of the layer called `layer` of the Animator (2D clips and glTF models). At 0 the layer is not playing; it starts from its first pose when the weight rises. The change is immediate; `fade` (glTF models only) ramps it over that many seconds. On a layer whose `weight` names a parameter, the number set here replaces the parameter from then on. Throws with the layer names when there is no such layer."
       },
       {
        "sig": "boneTransform(name: string): { position: Vec3; rotation: Vec3; scale: Vec3 }",
        "doc": "3D models: where a bone, rig role (hand_r) or socket of the model is in the world in the pose of this step (rotation in degrees, as Transform.rotation). Throws with the close names when the model has no such place. From the first call on the pose of this character is built every step, whatever rateByDistance says; IK3D joins from the next step. To keep an entity there, use the BoneAttachment component."
       },
       {
-       "sig": "playLayer(layer: string, clip: string, fadeSeconds?: number): void",
-       "doc": "2D clips only: makes the layer called `layer` play `clip` (a key of `clips`), cross-fading over `fadeSeconds` (default: the component's `fade`). A layer that runs its own `states` cannot be driven this way."
+       "sig": "playLayer(layer: string, clip: string, options?: number | { fade?: number; fadeOut?: number; once?: boolean }): void",
+       "doc": "Makes the layer called `layer` play `clip`, cross-fading over `fade` seconds (a number as the third argument is the fade; default: the component's `fade`); \"\" empties the layer. In 2D, `clip` is a key of `clips`, and a layer that runs its own `states` cannot be driven this way. With a glTF model, `clip` is one of the model's clips (or a state path for a layer with `states`), a layer that was playing nothing fades in, and `once: true` plays the clip once and then returns to what the layer declares (fading out over `fadeOut`, default `fade`; a layer that declares nothing fades to nothing): a reload, a hit."
       },
       {
        "sig": "on(event: string, fn: (data: { id: string; clip?: string; time?: number; state?: string }, source: Entity | null) => void): () => void",

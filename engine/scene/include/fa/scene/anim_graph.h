@@ -81,6 +81,8 @@ struct AnimGraphAsset {
     Json transitions = Json::array();
     Json
         markers;  // sync markers of clips, {clip: [{name, time}]} (null: none); a model's own clips take them from here
+    Json layers;  // the layers of a glTF Animator (anim_layers.h; null: none)
+    Json masks;   // {name: mask}, what a layer's `mask` text refers to (null: none)
 };
 
 // True for a JSON value that says it is an animation graph.

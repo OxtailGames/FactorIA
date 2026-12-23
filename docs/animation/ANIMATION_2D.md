@@ -107,7 +107,8 @@ rest pose. A cross-fade to a clip that leaves a channel out lerps to that rest v
 
 ### Layers
 
-`layers` play more clips on top of the main one, each with a weight and, optionally, a mask that limits it to some parts:
+`layers` play more clips on top of the main one, each with a weight and, optionally, a mask that limits it to some parts
+(skinned glTF models have [layers with bone masks](ANIMATION_3D_LAYERS.md)):
 
 ```json
 "Animator": {

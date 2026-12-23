@@ -213,3 +213,35 @@ TEST_CASE("validate: a marker after the end of its clip, in a graph without blen
     CHECK(r.ok);
     CHECK(at(r.warnings, "anim/hero.animgraph.json", "/markers/Bend/0/time"));
 }
+
+TEST_CASE("validate: the layers of a skinned Animator, inline and of its graph file") {
+    testing::TempDir tmp;
+    REQUIRE(create_project(tmp.sub("game"), "2d-empty").ok());
+    const stdfs::path dir = tmp.path / "game";
+    stdfs::create_directories(dir / "models");
+    stdfs::copy_file(stdfs::path(FA_REPO_ROOT) / "engine/render/tests/data/skinned_two_bone.gltf",
+                     dir / "models/rig.gltf");
+    testing::write_all(dir / "anim/hold.anim.json", R"({"format":"factoria.anim3d/1","duration":1,"loop":true,
+        "tracks":[{"bone":"Tip","channel":"rotation","keys":[{"t":0,"value":[0,0,45]}]}]})");
+    testing::write_all(dir / "anim/hero.animgraph.json", R"({"format":"factoria.animgraph/1",
+        "masks":{"upper":{"bones":["Tpi"]}},
+        "layers":[{"name":"arms","clip":"hold","mask":"upper"}]})");
+    auto scene = load_json_file((dir / "scenes/main.scene.json").string());
+    REQUIRE(scene.ok());
+    (*scene)["entities"].push_back(Json::parse(R"({"id":"hero","name":"hero","components":{
+        "MeshRenderer":{"mesh":"models/rig.gltf"},
+        "Animator":{"graph":"anim/hero.animgraph.json","clips":{"hold":"anim/hold.anim.json"},
+                    "layers":[{"name":"lean","clip":"hodl","mode":"additive","weight":"aim"}]}}})"));
+    REQUIRE(save_scene_json_file((dir / "scenes/main.scene.json").string(), *scene).ok());
+    const ValidationReport r = validate_project(dir.string());
+    show(r);
+    CHECK_FALSE(r.ok);
+    const ValidationIssue* bone = at(r.errors, "anim/hero.animgraph.json", "/layers/0/mask/bones/0");
+    REQUIRE(bone);
+    CHECK(bone->to_string().find("Tip") != std::string::npos);
+    const std::string mainScene = "scenes/main.scene.json";
+    CHECK(at(r.errors, mainScene, "/components/Animator/layers/0/clip"));
+    CHECK(at(r.errors, mainScene, "/components/Animator/layers/0/weight"));
+    CHECK(at(r.warnings, mainScene, "/components/Animator/layers/0/mode"));
+    CHECK_FALSE(at(r.warnings, mainScene, "/components/Animator/layers"));
+}

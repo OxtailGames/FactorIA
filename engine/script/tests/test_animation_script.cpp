@@ -233,6 +233,34 @@ TEST_CASE("entity.animator: keyframed 2D clips, sample, layers and their errors 
     CHECK(h.scripts.errors().empty());
 }
 
+TEST_CASE("entity.animator: layers of a glTF Animator from scripts: weights, one-shot clips and their errors") {
+    TestHost h("anim_3d_layers_js");
+    h.file("assets/models/rig.gltf", read_all("engine/render/tests/data/skinned_two_bone.gltf"));
+    REQUIRE(h.start());
+    ev(h, R"(globalThis.hero = world.spawn({ id: 'hero', components: { MeshRenderer: { mesh: 'assets/models/rig.gltf' },
+            Animator: { clip: 'Slide', layers: [{ name: 'arms', mask: { bones: ['Tip'] } }] } } });
+        globalThis.ended = 0;
+        world.on('anim.finished', (d) => { if (d.layer === 'arms') ended++; });)");
+    h.step_frames(1);
+    ev(h, "hero.animator.playLayer('arms', 'Bend', { fade: 0, fadeOut: 0, once: true })");
+    h.step_frames(90);  // past the end of Bend (1 s): the layer is empty again
+    CHECK(num(h, "ended") == 1.0);
+    CHECK(num(h, "hero.animator.boneTransform('Tip').rotation.z") == doctest::Approx(0.0).epsilon(0.001));
+    ev(h, "hero.animator.playLayer('arms', 'Bend', 0)");
+    h.step_frames(30);
+    CHECK(num(h, "hero.animator.boneTransform('Tip').rotation.z") > 20.0);
+    ev(h, "hero.animator.setLayerWeight('arms', 0)");
+    h.step_frames(1);
+    CHECK(num(h, "hero.animator.boneTransform('Tip').rotation.z") == doctest::Approx(0.0).epsilon(0.001));
+    ev(h, "hero.animator.setLayerWeight('arms', 1, { fade: 1 })");
+    h.step_frames(1);  // smoothed only because it was asked
+    const double early = num(h, "hero.animator.boneTransform('Tip').rotation.z");
+    CHECK(early < 10.0);
+    CHECK(ev_err(h, "hero.animator.setLayerWeight('legs', 1)").find("arms") != std::string::npos);
+    CHECK(ev_err(h, "hero.animator.playLayer('arms', 'Bnd')").find("Bend") != std::string::npos);
+    CHECK(h.scripts.errors().empty());
+}
+
 TEST_CASE("entity.animator.boneTransform and BoneAttachment from scripts, and letting go of what is held") {
     TestHost h("anim_bone_js");
     h.file("assets/models/rig.gltf", read_all("engine/render/tests/data/skinned_two_bone.gltf"));
