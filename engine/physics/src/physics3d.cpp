@@ -1903,6 +1903,14 @@ void Physics3D::step(World& world, float dt) {
         ensure_awake();
         return R.awake;
     };
+    // A contact needs an awake dynamic body on one side: without any (a crowd of animated characters and their hitboxes)
+    // no pair is looked for. Always true while the scope is an island, whose partners may be outside it.
+    auto any_live_dynamic = [&]() {
+        if (scope) return true;
+        const std::vector<std::size_t>& rows = rows_of();
+        return std::any_of(rows.begin(), rows.end(), [&](std::size_t i) { return live_dyn(bodies_[i]); });
+    };
+
     // ---- broad phase (broadphase3d.h). Every phase that looks for pairs first makes each body's fat box contain the box the
     // phase asks about (cover), then asks the tree row by row: the partners of body i are the bodies whose fat box overlaps
     // the box of i grown by the phase's reach, ascending, which is exactly the order the old all-pairs loop visited them in
@@ -2216,6 +2224,7 @@ void Physics3D::step(World& world, float dt) {
         cover_tight();  // the bodies moved since the last phase
         wake_touched();
         list.clear();
+        if (!any_live_dynamic()) return;
         // the manifolds first (read only, on the job threads when big)
         std::vector<std::vector<RigidHit>>& hitParts = S.hitParts;
         const std::vector<std::size_t>& rows = rows_of();
@@ -2320,6 +2329,7 @@ void Physics3D::step(World& world, float dt) {
         if (jointsOn)
             for (JointState* jp : jointOrder_)
                 if (jp->active && jp->live) joints.push_back(jp);
+        const bool anyLive = any_live_dynamic();
         for (int it = 0; it < iterations; ++it) {
             // One group may ask for hundreds of passes: those that are done leave the lists (at 1, 2, 4, 8... passes), so
             // the rest of the world is not walked in each of them.
@@ -2330,7 +2340,7 @@ void Physics3D::step(World& world, float dt) {
             }
             // The passes left have no simple pairs, so groups that share no dynamic body can be solved apart.
             if (it == kIterations && solve_in_groups(it, iterations, positional ? 2 : 0, h, soft, softStatic)) break;
-            if (it < kIterations) {
+            if (it < kIterations && anyLive) {
                 cover_tight();  // the rigid contacts and the joints of the last iteration moved bodies
                 for_pairs_live([&](std::size_t i, std::size_t k) {
                     Body& a = bodies_[i];
@@ -2617,6 +2627,10 @@ void Physics3D::step(World& world, float dt) {
                 if (!moving) continue;
                 scope = &members;
                 for (std::size_t i : members) inScope[i] = 1;
+                // Only a dynamic body hits or is hit, and one that could be is in the island: a kinematic body alone
+                // (the bone of an animated character) just moves.
+                const bool canHit = std::any_of(members.begin(), members.end(),
+                                                [&](std::size_t i) { return bodies_[i].type == BodyType::Dynamic; });
                 float carryOut = 0.0f;
                 bool hit = false;
                 for (int event = 0;; ++event) {
@@ -2630,7 +2644,7 @@ void Physics3D::step(World& world, float dt) {
                         const Body& b = bodies_[i];
                         disp[i] = (b.enabled && movable(b) && !b.asleep) ? b.vel * span : Vec3{};
                     }
-                    const float tHit = first_impact(span);
+                    const float tHit = canHit ? first_impact(span) : 1.0f;
                     for (std::size_t i : members) {
                         Body& b = bodies_[i];
                         if (!b.enabled || !movable(b)) continue;
