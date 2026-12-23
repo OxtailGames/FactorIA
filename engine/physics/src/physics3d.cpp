@@ -269,6 +269,7 @@ void Physics3D::reset() {
     chainsMarked_ = false;
     nextSeq_ = 1;
     lastGravity_ = {1e30f, 1e30f, 1e30f};
+    wheels_reset();
 }
 
 void Physics3D::wake(Body& b) {
@@ -720,12 +721,12 @@ bool Physics3D::sweep(Body& mover, Vec3 disp, Vec3 moverSpin, Body& target, Vec3
     aabb(mover, mlo, mhi);
     aabb(target, tlo, thi);
     if (moverSpin != Vec3{}) {
-        mlo = mover.center - Vec3{bound_radius(mover)};
-        mhi = mover.center + Vec3{bound_radius(mover)};
+        mlo = mover.center - Vec3{turning_bound(mover)};
+        mhi = mover.center + Vec3{turning_bound(mover)};
     }
     if (targetSpin != Vec3{}) {
-        tlo = target.center - Vec3{bound_radius(target)};
-        thi = target.center + Vec3{bound_radius(target)};
+        tlo = target.center - Vec3{turning_bound(target)};
+        thi = target.center + Vec3{turning_bound(target)};
     }
     const Vec3 slo = min(mlo, mlo + disp), shi = max(mhi, mhi + disp);  // broad phase: swept bounds vs target bounds
     if (slo.x > thi.x || shi.x < tlo.x || slo.y > thi.y || shi.y < tlo.y || slo.z > thi.z || shi.z < tlo.z)
@@ -1106,6 +1107,24 @@ void Physics3D::sync(World& world) {
             const Vec3 off = cc ? cc->center : col->offset;
             b.localOffset = off * pose.scale;
             b.offset = turned_offset(r, b.localOffset);
+            // The centre of mass and the inertia about each axis, for a body physics turns. (Bounded: see the mass.)
+            b.localCom = {};
+            b.inertiaScale = {1, 1, 1};
+            if (wantRot) {
+                auto bounded = [](float v, float fallback, float lo, float hi) {
+                    return std::isfinite(v) ? clamp(v, lo, hi) : fallback;
+                };
+                const Vec3 c = rb->centerOfMass, k = rb->inertiaScale;
+                b.localCom = Vec3{bounded(c.x, 0.0f, -1e4f, 1e4f), bounded(c.y, 0.0f, -1e4f, 1e4f),
+                                  bounded(c.z, 0.0f, -1e4f, 1e4f)} *
+                             pose.scale;
+                b.inertiaScale = {bounded(k.x, 1.0f, 1e-3f, 1e3f), bounded(k.y, 1.0f, 1e-3f, 1e3f),
+                                  bounded(k.z, 1.0f, 1e-3f, 1e3f)};
+                if (b.inertiaScale != Vec3{1, 1, 1})
+                    b.invI = {b.invI.x / b.inertiaScale.x, b.invI.y / b.inertiaScale.y, b.invI.z / b.inertiaScale.z};
+            }
+            b.hasCom = b.localCom != Vec3{};
+            b.comW = b.hasCom ? turned_offset(r, b.localCom) : Vec3{};
             b.rotated = kind != Body::Kind::Sphere && turned;
             for (int i = 0; i < 3; ++i) {
                 b.ax[i] = b.rotated ? r[i] : kIdentityAxes[i];
@@ -1122,6 +1141,9 @@ void Physics3D::sync(World& world) {
         } else {
             b.offset = {};
             b.localOffset = {};
+            b.localCom = b.comW = {};
+            b.hasCom = false;
+            b.inertiaScale = {1, 1, 1};
             b.rotated = false;
             b.rotDyn = false;
             b.trigger = false;
@@ -1254,6 +1276,7 @@ void Physics3D::wake_near_voxel_edit(const Body& volume, const VoxelEdit& edit) 
         box.hi = max(box.hi, w);
     }
     box = aabb_grow(box, 0.1f);  // a resting body hovers a hair above the surface; the contact margin reaches further
+    wheels_wake_near(box);       // (a vehicle's wheels stand on the ground with the chassis well above it)
     std::vector<std::uint32_t> near;
     query_candidates(box, near);
     for (const std::uint32_t k : near) {
@@ -1278,6 +1301,7 @@ void Physics3D::wake_near_edit(const Body& field, const HeightfieldEdit& edit) {
         box.hi = max(box.hi, w);
     }
     box = aabb_grow(box, 0.1f);  // a resting body hovers a hair above the surface; the contact margin reaches further
+    wheels_wake_near(box);
     std::vector<std::uint32_t> near;
     query_candidates(box, near);
     for (const std::uint32_t k : near) {
@@ -1374,6 +1398,11 @@ void Physics3D::refresh_frame(Body& b) {
     }
     b.offset = turned_offset(r, b.localOffset);
     if (b.offset != oldOffset) b.originDirty = true;  // the entity origin hangs off the (offset) collider centre
+    if (b.hasCom) {                                   // it turns about its centre of mass, which stays where it is
+        const Vec3 comW = turned_offset(r, b.localCom);
+        b.center += b.comW - comW;
+        b.comW = comW;
+    }
 }
 
 // Turns a rotating box by its angular velocity for `seconds` (about its centre, world axes).
@@ -1401,7 +1430,9 @@ Vec3 Physics3D::point_velocity(const Body& b, Vec3 r) {
 // World inverse inertia times v: R * diag(invI) * R^T * v. Zero for bodies contacts cannot turn.
 Vec3 Physics3D::inv_inertia_mul(const Body& b, Vec3 v) {
     if (!b.rotDyn) return {};
-    return frame_to_world(b.ax, world_to_frame(b.ax, v) * b.invI);
+    // (a sphere's collision frame is the world's; an inertia that differs between its axes turns with it)
+    const Vec3* ax = b.kind == Body::Kind::Sphere && b.inertiaScale != Vec3{1, 1, 1} ? b.rot : b.ax;
+    return frame_to_world(ax, world_to_frame(ax, v) * b.invI);
 }
 
 // Original torque-free solver for one pair: one contact point, no angular terms (spheres, locked boxes, kinematic).
@@ -1451,8 +1482,8 @@ bool Physics3D::build_rigid_contact(const Body& a, const Body& b, std::size_t ia
     rc.ia = ia;
     rc.ib = ib;
     rc.n = c.normal;
-    rc.ca = a.center;
-    rc.cb = b.center;
+    rc.ca = a.com();
+    rc.cb = b.com();
     rc.carrier = carrier;
     rc.mu = (a.rollMu >= 0.0f || b.rollMu >= 0.0f) ? std::max(a.rollMu, b.rollMu) : std::sqrt(a.friction * b.friction);
     rc.count = c.n > 0 ? c.n : 1;  // single-point contacts (spheres, box edges) use Contact::point
@@ -1462,8 +1493,8 @@ bool Physics3D::build_rigid_contact(const Body& a, const Body& b, std::size_t ia
         const Vec3 pos = c.n > 0 ? c.pts[i] : c.point;
         p.depth = c.n > 0 ? c.depths[i] : c.depth;
         p.id = c.n > 0 ? c.ids[i] : 0u;
-        p.ra = pos - a.center;
-        p.rb = pos - b.center;
+        p.ra = pos - a.com();
+        p.rb = pos - b.com();
         p.la = world_to_frame(a.rot, p.ra);
         p.lb = world_to_frame(b.rot, p.rb);
         const Vec3 rna = cross(p.ra, c.normal), rnb = cross(p.rb, c.normal);
@@ -1557,7 +1588,7 @@ void Physics3D::solve_manifold(std::vector<Body>& bodies, RigidContact& rc, int 
         } else {
             // The penetration now: what the build measured, less what the bodies have moved apart along n since.
             const Vec3 rA = frame_to_world(a.rot, p.la), rB = frame_to_world(b.rot, p.lb);
-            const float sep = dot((b.center + rB) - (a.center + rA), n) - p.depth;  // < 0: penetrating
+            const float sep = dot((b.com() + rB) - (a.com() + rA), n) - p.depth;  // < 0: penetrating
             float bias = 0.0f, massScale = 1.0f, impulseScale = 0.0f;
             if (sep > 0.0f) {  // still apart: it may close exactly the gap
                 bias = sep / h;
@@ -1599,7 +1630,7 @@ void Physics3D::correct_position(std::vector<Body>& bodies, const RigidContact& 
         const RigidContact::Pt& p = rc.pt[i];
         const Vec3 rA = frame_to_world(a.rot, p.la), rB = frame_to_world(b.rot, p.lb);
         // Both bodies' copies of the point coincided at the build: what they have moved apart along n shrinks the depth.
-        const float depth = p.depth - dot((b.center + rB) - (a.center + rA), n);
+        const float depth = p.depth - dot((b.com() + rB) - (a.com() + rA), n);
         if (depth <= kSlop) continue;
         const Vec3 rna = cross(rA, n), rnb = cross(rB, n);
         const float k = a.invMass + b.invMass + dot(rna, inv_inertia_mul(a, rna)) + dot(rnb, inv_inertia_mul(b, rnb));
@@ -1647,7 +1678,12 @@ std::vector<StartOverlap> Physics3D::start_overlaps(World& world, bool onlyNew) 
 
 void Physics3D::step(World& world, float dt) {
     if (lastWorld_ != &world) {
+        // (the wheels handed over for this step are not the old world's: they stay)
+        std::vector<WheelConstraint> wheels = std::move(wheelInput_);
+        const bool handed = wheelsHanded_;
         reset();
+        wheelInput_ = std::move(wheels);
+        wheelsHanded_ = handed;
         lastWorld_ = &world;
     }
     ++stepCounter_;
@@ -1655,10 +1691,12 @@ void Physics3D::step(World& world, float dt) {
     lastDt_ = dt;
     sync(world);
     bp_reconcile();
+    wheels_begin(world);  // (before the lists of awake bodies are made: it wakes vehicles)
     const std::size_t n = bodies_.size();
     if (n == 0) {
         touching_.clear();
         frozen_.clear();
+        wheels_end(dt);
         return;
     }
     // Bodies on bones: the velocity of the move from the last step's pose to this one. The animators run after physics,
@@ -1788,6 +1826,13 @@ void Physics3D::step(World& world, float dt) {
                 bodies_[i].chainDrag = kChainDrag;
                 chainsMarked_ = true;
             }
+        // A vehicle and what is jointed to it (a trailer) is not a bridge to be settled: no drag slows it down.
+        bool wheeled = false;
+        for (std::size_t i = 0; i < n; ++i)
+            if (dyn(i) && inJoint[i] && bodies_[i].wheels > 0) size[chains.find(i)] = -1, wheeled = true;
+        if (wheeled)
+            for (std::size_t i = 0; i < n; ++i)
+                if (dyn(i) && size[chains.find(i)] < 0) bodies_[i].chainDrag = 0.0f;
         // A heavy body at the end of light ones converges slowly, and an impulse carried over half solved feeds the
         // chain energy. Such a group gets more iterations, in proportion to its mass ratio; its masses stay as they are.
         std::vector<float>&most = S.mostInvMass, &least = S.leastInvMass;  // per group, by its root
@@ -2179,7 +2224,8 @@ void Physics3D::step(World& world, float dt) {
         auto swept = [&](std::size_t i, const Body& b) {
             if (!inScope[i]) return tight_box(b);
             Aabb3 t = tight_box(b);
-            if (spin_over(b) != Vec3{}) t = {b.center - Vec3{bound_radius(b)}, b.center + Vec3{bound_radius(b)}};
+            const float around = turning_bound(b);
+            if (spin_over(b) != Vec3{}) t = {b.center - Vec3{around}, b.center + Vec3{around}};
             return Aabb3{min(t.lo, t.lo + disp[i]), max(t.hi, t.hi + disp[i])};
         };
         cover(swept);
@@ -2271,7 +2317,7 @@ void Physics3D::step(World& world, float dt) {
                         }
                         for (int pi = 0; pi < rc.count; ++pi) {
                             if (oldOf[pi] >= 0) continue;
-                            const Vec3 pos = a.center + rc.pt[pi].ra;
+                            const Vec3 pos = a.com() + rc.pt[pi].ra;
                             float bestD = kWarmRadius * kWarmRadius;
                             for (int oi = 0; oi < old.count; ++oi) {
                                 const float dd = length_sq(old.pt[oi].pos - pos);
@@ -2454,7 +2500,7 @@ void Physics3D::step(World& world, float dt) {
             const Vec3 impulse = g * (c.charMass * h);
             under.vel += impulse * under.invMass;
             const Vec3 foot = c.center - Vec3{0, c.segHalf + c.radius, 0};
-            under.angVel += inv_inertia_mul(under, cross(foot - under.center, impulse)) * kRadToDeg;
+            under.angVel += inv_inertia_mul(under, cross(foot - under.com(), impulse)) * kRadToDeg;
         }
         for (const std::size_t i : rows_of()) {
             Body& b = bodies_[i];
@@ -2465,18 +2511,22 @@ void Physics3D::step(World& world, float dt) {
             const float drag = b.chainDrag > 0.0f ? b.jointDrag : 0.0f;
             if (b.damping + drag > 0.0f) b.vel *= 1.0f / (1.0f + h * (b.damping + drag));
             if (b.angDamping + drag > 0.0f) b.angVel *= 1.0f / (1.0f + h * (b.angDamping + drag));
-            if (b.rotDyn && b.kind != Body::Kind::Sphere &&
-                b.angVel != Vec3{}) {  // a box turning in the air precesses like a real one
-                const Vec3 w = world_to_frame(b.ax, b.angVel * kDegToRad);
+            const bool uneven = b.kind == Body::Kind::Sphere && b.inertiaScale != Vec3{1, 1, 1};
+            if (b.rotDyn && (b.kind != Body::Kind::Sphere || uneven) &&
+                b.angVel != Vec3{}) {                    // a box turning in the air precesses like a real one
+                const Vec3* ax = uneven ? b.rot : b.ax;  // (see inv_inertia_mul)
+                const Vec3 w = world_to_frame(ax, b.angVel * kDegToRad);
                 const Vec3 turned = gyroscopic_step(w, {1.0f / b.invI.x, 1.0f / b.invI.y, 1.0f / b.invI.z}, h);
-                b.angVel = frame_to_world(b.ax, turned) * kRadToDeg;
+                b.angVel = frame_to_world(ax, turned) * kRadToDeg;
             }
         }
+        wheels_prepare(world, g, dt, h);
         // The contacts at the current poses, pushed out softly (their push-out speed moves the bodies in the motion below).
         build_contacts(held, true);
         for (int it = 0; it < kBiasIterations; ++it)
             for (std::size_t ri = 0; ri < held.size(); ++ri)
                 solve_manifold(bodies_, held[(it & 1) ? held.size() - 1 - ri : ri], 1, h, soft, softStatic);
+        wheels_solve(h);
         std::vector<std::size_t>& toiBodies =
             S.toiBodies;  // the bodies of the islands that had an impact in this sub-step
         toiBodies.clear();
@@ -2869,6 +2919,7 @@ void Physics3D::step(World& world, float dt) {
         b.angVel = {b.vel.z * k, 0.0f, -b.vel.x * k};
     }
 
+    wheels_sleep_links(kSleepSpeed);
     // ---- sleeping: bodies linked by contacts form an island, and an island whose members were all calm for kTimeToSleep
     // (and touch no moving kinematic body) falls asleep together: zero velocity, no solver work, no events, until woken.
     std::vector<std::size_t>& root = S.root;
@@ -2983,6 +3034,7 @@ void Physics3D::step(World& world, float dt) {
             b.lastVel = b.vel;
         }
     }
+    wheels_end(dt);
     // A dynamic body on a bone reports the bone's velocity, which is what it has when released.
     for (const std::size_t i : boneBodies) {
         Body& b = bodies_[i];
@@ -3285,7 +3337,7 @@ void Physics3D::apply_force_at_point(World&, Entity e, Vec3 force, Vec3 worldPoi
     if (b.type != BodyType::Dynamic || !b.enabled) return;
     wake(b);
     b.force += force;
-    b.torque += cross(worldPoint - b.center, force);
+    b.torque += cross(worldPoint - b.com(), force);
 }
 
 void Physics3D::apply_torque(World&, Entity e, Vec3 torque) {

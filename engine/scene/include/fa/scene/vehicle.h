@@ -144,7 +144,7 @@ struct VehicleSceneProblem {
 // What is wrong between the entities of a scene: a Wheel with no Vehicle above it, a Vehicle without wheels or without a
 // dynamic RigidBody3D, a suspension too stiff for the fixed step, a centre of mass so high over the track that the vehicle
 // tips before it slides, a visual that would move the car, and a Collider3D or Terrain layer naming a surface that
-// `surfaces` does not have. The centre of mass is taken at the centre of the Collider3D.
+// `surfaces` does not have. The centre of mass is the centre of the Collider3D plus RigidBody3D.centerOfMass.
 // `part`: the world is one prefab, which may be a piece of a vehicle, so a Wheel with no Vehicle above it is right.
 std::vector<VehicleSceneProblem> vehicle_scene_problems(const World& world, const SurfaceTable& surfaces, float fixedDt,
                                                         bool part = false);

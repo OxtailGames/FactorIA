@@ -198,6 +198,17 @@ bool Physics::sleeping3d(Entity e) const {
         if (auto* p3 = impl_->p3d.get()) return p3->sleeping(e);
     return false;
 }
+bool Physics::sleeping(Entity e) const { return sleeping3d(e) || impl_->p2d.sleeping(e); }
+void Physics::set_wheels(std::span<const WheelConstraint> wheels) {
+    if constexpr (physics3d_possible())
+        if (auto* p3 = impl_->p3d.get()) p3->set_wheels(wheels);
+}
+const std::vector<WheelState>& Physics::wheel_states() const {
+    if constexpr (physics3d_possible())
+        if (auto* p3 = impl_->p3d.get()) return p3->wheel_states();
+    static const std::vector<WheelState> kNone;
+    return kNone;
+}
 void Physics::put_to_sleep3d(World& world, const std::vector<Entity>& entities) {
     if constexpr (physics3d_possible())
         if (auto* p3 = impl_->p3d.get()) p3->put_to_sleep(world, entities);

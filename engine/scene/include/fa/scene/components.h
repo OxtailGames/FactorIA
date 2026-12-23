@@ -2631,6 +2631,8 @@ struct RigidBody3D {
     float angularDamping = 0.0f;    // rotation drag (>= 0): angularVelocity decays by 1 / (1 + dt * damping) per step
     bool lockRotation = false;      // contacts never spin the body (characters, upright crates, sliding balls)
     float chainDrag = 1.0f;         // extra damping (1/s) of a dynamic body in a chain of 3+ jointed bodies; 0 = off
+    Vec3 centerOfMass{0, 0, 0};  // of a dynamic body, from the centre of the collider, on the entity's axes (x scale)
+    Vec3 inertiaScale{1, 1, 1};  // multiplies the inertia about each of the body's own axes (0.001..1000)
 };
 
 // Box and Sphere are the primitive shapes; Capsule is a segment along the entity's local Y plus a radius; Convex is the

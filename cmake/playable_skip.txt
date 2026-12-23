@@ -292,6 +292,8 @@ file: test_physics3d_ragdoll.cpp
 file: test_physics3d_scale.cpp
 # test_physics3d_shapes.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: test_physics3d_shapes.cpp
+# test_physics3d_wheels.cpp: builds 3D vehicles and ground, which the playable profile leaves out
+file: test_physics3d_wheels.cpp
 # test_physics_jobs.cpp: 2 of 6 cases
 case: physics jobs 3D: a big yard gives the same hash inline and with 1, 2 and 8 job threads
 case: physics jobs 3D: a small yard (below the thresholds) gives the same hash and queues nothing

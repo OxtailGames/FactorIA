@@ -2216,6 +2216,7 @@
     applyForce(e, v) { const a = vecArr(v, 3, "physics.applyForce(entity, v)"); N.physicsApply(1, entityHandle(e, "applyForce"), a[0], a[1], a[2]); },
     applyForceAtPoint(e, force, point) { const f = vecArr(force, 3, "physics.applyForceAtPoint(entity, force, point)"); const p = vecArr(point, 3, "physics.applyForceAtPoint(entity, force, point)"); N.physicsForceAt(entityHandle(e, "applyForceAtPoint"), f[0], f[1], f[2], p[0], p[1], p[2]); },
     applyTorque(e, t) { const a = vecArr(t, 3, "physics.applyTorque(entity, torque)"); N.physicsApply(3, entityHandle(e, "applyTorque"), a[0], a[1], a[2]); },
+    isSleeping(e) { return N.physicsSleeping(entityHandle(e, "isSleeping")); },
     setVelocity(e, v) { const a = vecArr(v, 3, "physics.setVelocity(entity, v)"); N.physicsApply(2, entityHandle(e, "setVelocity"), a[0], a[1], a[2]); },
     // moveCharacter(entity, delta): moves an entity that has a CharacterController3D by `delta` (metres, this frame's walk plus
     // your own gravity/jump) with collide-and-slide, step climbing and ground snapping. Returns the result of the move.

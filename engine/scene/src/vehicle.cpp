@@ -320,7 +320,8 @@ void check_vehicle(std::vector<VehicleSceneProblem>& out, const World& world, En
     }
     const Axes frame = axes_of(world, e);
     const Collider3D* collider = world.get<Collider3D>(e);
-    const Vec3 com = frame.local(world.world_matrix(e).transform_point(collider ? collider->offset : Vec3{0, 0, 0}));
+    const Vec3 massAt = (collider ? collider->offset : Vec3{0, 0, 0}) + (body ? body->centerOfMass : Vec3{0, 0, 0});
+    const Vec3 com = frame.local(world.world_matrix(e).transform_point(massAt));
     float ground = 0.0f, widest = 0.0f;
     std::vector<WheelPlacement> places;
     std::vector<Vec3> at;
@@ -345,7 +346,7 @@ void check_vehicle(std::vector<VehicleSceneProblem>& out, const World& world, En
                        "Vehicle's centre of mass is " + std::format("{:.2f}", height) + " m above the ground on a " +
                            std::format("{:.2f}", widest) + " m track: it rolls over at about " +
                            std::format("{:.2f}", 0.5f * widest / height) + " g sideways",
-                       "Lower the centre of mass (the Collider3D.offset of the body) or widen the track."});
+                       "Lower the centre of mass (RigidBody3D.centerOfMass) or widen the track."});
     for (std::size_t i = 0; i < wheels.size(); ++i) {
         const Wheel& wheel = *world.get<Wheel>(wheels[i]);
         const std::string wheelId = world.id_of(wheels[i]);
