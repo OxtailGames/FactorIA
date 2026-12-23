@@ -113,7 +113,7 @@ Result<std::shared_ptr<const Anim3DClip>> parse_anim3d(const Json& json, std::st
     }
     p.unknown_keys(json, "",
                    {"$schema", "format", "doc", "rig", "template", "duration", "loop", "rotation", "groundSpeed",
-                    "tracks", "events", "contacts", "generated"});
+                    "tracks", "events", "contacts", "markers", "generated"});
     if (auto it = json.find("format"); it == json.end() || !it->is_string() || it->get<std::string>() != kAnim3DFormat)
         p.err("/format",
               it == json.end() ? "missing `format`"
@@ -407,7 +407,8 @@ Result<std::shared_ptr<const Anim3DClip>> parse_anim3d(const Json& json, std::st
                 const Json& ej = (*eit)[i];
                 const std::string ep = "/events/" + std::to_string(i);
                 ClipEvent ev;
-                if (read_clip_event(ej, ep, duration, durationOk, ev, p.issues)) clip->events.push_back(std::move(ev));
+                if (read_clip_event(ej, ep, duration, durationOk, ev, p.issues, true))
+                    clip->events.push_back(std::move(ev));
             }
             std::stable_sort(clip->events.begin(), clip->events.end(),
                              [](const ClipEvent& a, const ClipEvent& b) { return a.t < b.t; });
@@ -457,6 +458,44 @@ Result<std::shared_ptr<const Anim3DClip>> parse_anim3d(const Json& json, std::st
             }
         }
     }
+    // ---- sync markers
+    if (auto mit = json.find("markers"); mit != json.end()) {
+        if (!mit->is_array()) {
+            p.err("/markers", "markers must be an array, got " + describe_json_value(*mit),
+                  "Write [{\"name\": \"footL\", \"time\": 0}, {\"name\": \"footR\", \"time\": 0.5}].");
+        } else {
+            for (std::size_t i = 0; i < mit->size(); ++i) {
+                const Json& mj = (*mit)[i];
+                const std::string mp = "/markers/" + std::to_string(i);
+                if (!mj.is_object()) {
+                    p.err(mp, "a marker is an object, got " + describe_json_value(mj),
+                          "Write {\"name\": \"footL\", \"time\": 0.12}.");
+                    continue;
+                }
+                p.unknown_keys(mj, mp, {"name", "time"});
+                AnimMarker m;
+                const auto name = mj.find("name");
+                if (name == mj.end() || !name->is_string() || name->get<std::string>().empty()) {
+                    p.err(mp + "/name", "a marker needs a `name`", "Write the moment it marks: \"footL\".");
+                    continue;
+                }
+                m.name = name->get<std::string>();
+                const auto time = mj.find("time");
+                if (time == mj.end() || !read_number(*time, m.time) || m.time < 0 ||
+                    (durationOk && m.time > duration + 1e-6f)) {
+                    p.err(mp + "/time",
+                          "`time` must be a time inside the clip (0 to " + std::to_string(duration) + "), got " +
+                              (time == mj.end() ? "nothing" : describe_json_value(*time)),
+                          "Seconds from the start of the clip.");
+                    continue;
+                }
+                clip->markers.push_back(std::move(m));
+            }
+            std::stable_sort(clip->markers.begin(), clip->markers.end(),
+                             [](const AnimMarker& a, const AnimMarker& b) { return a.time < b.time; });
+        }
+    }
+
     if (!p.issues.empty()) return fail();
     return std::shared_ptr<const Anim3DClip>(clip);
 }
@@ -507,6 +546,7 @@ Json anim3d_to_json(const Anim3DClip& c) {
         for (const ClipEvent& e : c.events) {
             Json o = {{"t", num(e.t)}};
             if (!e.name.empty()) o["name"] = e.name;
+            if (e.allBlend) o["blend"] = "all";
             if (e.data.is_object() && !e.data.empty()) o["data"] = e.data;
             if (e.feel.size() == 1)
                 o["feel"] = e.feel.front();
@@ -521,6 +561,11 @@ Json anim3d_to_json(const Anim3DClip& c) {
         for (const Anim3DContact& k : c.contacts)
             cs.push_back({{"bone", k.bone}, {"from", num(k.from)}, {"to", num(k.to)}});
         j["contacts"] = cs;
+    }
+    if (!c.markers.empty()) {
+        Json ms = Json::array();
+        for (const AnimMarker& m : c.markers) ms.push_back({{"name", m.name}, {"time", num(m.time)}});
+        j["markers"] = ms;
     }
     if (c.generated.is_object()) j["generated"] = c.generated;
     return j;
@@ -682,13 +727,51 @@ void sample_anim3d(const Anim3DClip& clip, const Anim3DBinding& binding, const S
     }
 }
 
+namespace {
+
+// The contacts of the two feet as the markers footL and footR: the moment each stance starts. A foot that rests through
+// the whole clip (standing) marks no step.
+std::vector<AnimMarker> contact_markers(const Anim3DClip& clip, const SkeletonAsset& sk) {
+    std::vector<AnimMarker> out;
+    if (clip.contacts.empty()) return out;
+    const Rig3D rig = make_rig3d(sk, 0);
+    const int left = rig.find_role("foot", 0, "l"), right = rig.find_role("foot", 0, "r");
+    auto side_of = [&](const std::string& bone) -> const char* {
+        if (left >= 0 || right >= 0) {
+            const int node = rig.find(bone);
+            return node < 0 ? nullptr : node == left ? "footL" : node == right ? "footR" : nullptr;
+        }
+        const std::string name = to_lower(bone);
+        if (name.find("foot") == std::string::npos) return nullptr;
+        if (name.ends_with("_l") || name.ends_with(".l") || name.find("left") != std::string::npos) return "footL";
+        if (name.ends_with("_r") || name.ends_with(".r") || name.find("right") != std::string::npos) return "footR";
+        return nullptr;
+    };
+    const float eps = std::max(1.0e-3f, clip.duration * 1.0e-3f);
+    for (const Anim3DContact& c : clip.contacts) {
+        const char* name = side_of(c.bone);
+        if (!name || (c.from <= eps && c.to >= clip.duration - eps)) continue;
+        // A stance written in two pieces across the loop starts where the later piece does.
+        const bool continues = clip.loop && c.from <= eps &&
+                               std::any_of(clip.contacts.begin(), clip.contacts.end(), [&](const Anim3DContact& o) {
+                                   return o.bone == c.bone && o.from > eps && o.to >= clip.duration - eps;
+                               });
+        if (!continues) out.push_back({c.from, name});
+    }
+    std::stable_sort(out.begin(), out.end(), [](const AnimMarker& a, const AnimMarker& b) { return a.time < b.time; });
+    return out;
+}
+
+}  // namespace
+
 AnimClip anim3d_to_anim_clip(const Anim3DClip& clip, const Anim3DBinding& binding, const SkeletonAsset& sk,
                              const std::string& name) {
     AnimClip out;
     out.name = name;
     out.duration = clip.duration;
     out.loop = clip.loop ? 1 : 0;
-    for (const ClipEvent& e : clip.events) out.events.push_back({e.t, e.name, e.data, e.feel});
+    for (const ClipEvent& e : clip.events) out.events.push_back({e.t, e.name, e.data, e.feel, e.allBlend});
+    out.markers = clip.markers.empty() ? contact_markers(clip, sk) : clip.markers;
     for (std::size_t ti = 0; ti < clip.tracks.size() && ti < binding.node.size(); ++ti) {
         const int node = binding.node[ti];
         if (node < 0) continue;

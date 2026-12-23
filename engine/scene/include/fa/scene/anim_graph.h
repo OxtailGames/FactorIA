@@ -61,7 +61,8 @@ struct AnimGraphIssue {
     std::string message;
     std::string hint;
     bool warning = false;
-    int column = 0;  // of a `when`, 1-based (0: not about a `when`)
+    int column = 0;         // of a `when`, 1-based (0: not about a `when`)
+    bool ofEntity = false;  // it depends on the Animator that was checked (its clips, parameters or inline fields)
 };
 
 // The syntax error of `c`, or the names it compares that are no parameter (errors) and lone names that look like a
@@ -77,6 +78,8 @@ struct AnimGraphAsset {
     Json params = Json::object();
     Json states = Json::object();
     Json transitions = Json::array();
+    Json
+        markers;  // sync markers of clips, {clip: [{name, time}]} (null: none); a model's own clips take them from here
 };
 
 // True for a JSON value that says it is an animation graph.
@@ -99,12 +102,13 @@ struct AnimGraphCheck {
     const Json* values = nullptr;                     // more parameter names the conditions may use
     std::string state;                                // the start state asked for ("" = the first one)
     const std::vector<std::string>* clips = nullptr;  // the clips a state may name (null: not known)
+    bool clips2d = false;                             // a 2D clip Animator or one of its layers: it has no blend states
 };
 
 // Everything wrong with a machine that can be told without running it (`validate` uses it): wrong types in the inline
 // fields, a parameter whose type differs between the file and the inline fields, a transition or start state that does
-// not exist, a clip that does not exist, a transition that can never fire, the `when` conditions, and (warnings) states
-// nothing leads to.
+// not exist, a clip that does not exist, a blend state's parameters and clips, a transition that can never fire, the
+// `when` conditions, and (warnings) states nothing leads to.
 std::vector<AnimGraphIssue> check_anim_graph(const AnimGraphCheck& in);
 
 // ------------------------------------------------------------------------------------------------------- the machine --
@@ -125,15 +129,16 @@ void merge_anim_graph(const AnimGraphAsset* file, const Json& params, const Json
 AnimMachine anim_machine(const Animator& a);
 
 struct AnimGraphChange {
-    bool reloaded = false;      // another file, or the same one with other contents, after a first build
+    bool reloaded = false;      // another file, or the same one with other contents, under a started machine
     bool stateGone = false;     // ... and `state` is no longer a state
     bool stateChanged = false;  // ... and the definition of `state` is another one
 };
 
-// Loads and merges `graph` for `a` (nothing to do when it is empty). `poll`: count this call towards the next look at
-// the file (every 15 calls; the first call after a path change reads it at once). A file that cannot be read is said
-// once and the last good one, or the inline fields alone, stay.
-AnimGraphChange anim_graph_sync(World& w, Entity e, Animator& a, bool poll);
+// Loads and merges `graph` for `a` (nothing to do when it is empty). `step`: the call is the machine's step: it counts
+// towards the next look at the file (every 15 steps; the first call after a path change reads it at once) and takes the
+// change that is pending; without it the change stays for the step. A file that cannot be read is said once and the
+// last good one, or the inline fields alone, stay.
+AnimGraphChange anim_graph_sync(World& w, Entity e, Animator& a, bool step);
 
 // What a machine does after a reload (AnimGraphChange::reloaded), after giving `values` the parameters the new graph
 // adds: `enter` a state (none played yet, or the one that played is gone, which is warned: the start state), `apply` the
@@ -144,7 +149,8 @@ struct AnimResume {
 };
 AnimResume anim_graph_resume(const World& w, Entity e, Animator& a, const AnimGraphChange& change);
 
-// The first build alone, for a script call that comes before the first step: a change is left for the step to apply.
+// For a script call between two steps: merges when `graph` is not the one the machine was built for, and gives `values`
+// the parameters a started machine gains. What the machine does about it is left for the step.
 void anim_graph_ensure(World& w, Entity e, Animator& a);
 
 // What a state says. Values of the wrong type count as absent (`validate` reports them).
@@ -155,6 +161,7 @@ struct AnimStateDef {
     bool loopIsBool = false;
     bool loop = true;
     float speed = 1.0f;
+    const Json* blend = nullptr;  // a blend space instead of `clip` (anim_blend.h); null: none
 };
 // `boolSpeed`: a true/false `speed` counts as 1/0 (the glTF Animator has always read it so).
 AnimStateDef anim_state_def(const Json& state, bool boolSpeed);
@@ -165,6 +172,7 @@ std::string anim_start_state(const Json& states, const std::string& state);
 struct AnimPick {
     std::string to;
     float fade = 0.2f;
+    bool sync = false;  // the new state starts at the phase of the old one
 };
 
 // The first transition, in declared order, that leaves `state` and holds: `from` is `state` or "*", `to` is another

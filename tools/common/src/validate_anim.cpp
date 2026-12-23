@@ -11,6 +11,7 @@
 #include "fa/core/strings.h"
 #include "fa/scene/anim3d.h"
 #include "fa/scene/anim3d_motion_db.h"
+#include "fa/scene/anim_blend.h"
 #include "fa/scene/bones2d.h"
 #include "fa/scene/anim_clip.h"
 #include "fa/scene/anim_graph.h"
@@ -341,6 +342,68 @@ bool read_graph(const std::string& path, AnimGraphAsset& out) {
     return true;
 }
 
+// What only the clip files of a 3D Animator can tell: the graph file's `markers` of a clip lie inside it, and the clips
+// of a blend all loop or none does (unless the state has `loop`).
+void check_blend_clips(const std::string& file, const World& world, Entity e, const Animator& an,
+                       const AnimGraphAsset* graph, const SkeletonAsset& skeleton, const std::string& base,
+                       ValidationReport& report) {
+    Json params, states, transitions;
+    merge_anim_graph(graph, an.params, an.states, an.transitions, params, states, transitions);
+    const bool blends = states.is_object() && std::any_of(states.begin(), states.end(), [](const Json& state) {
+                            return state.is_object() && state.contains("blend");
+                        });
+    if (!blends && !(graph && graph->markers.is_object() && !graph->markers.empty())) return;
+    const std::string who = "Animator '" + world.id_of(e) + "'";
+    // Each clip's `loop` (-1: the file says nothing, as a glTF does) and length, the clip files over the model's own.
+    std::map<std::string, std::pair<int, float>> clips;
+    for (const AnimClip& clip : skeleton.clips) clips[clip.name] = {clip.loop, clip.duration};
+    if (an.clips.is_object())
+        for (auto it = an.clips.begin(); it != an.clips.end(); ++it) {
+            if (!it.value().is_string() || !fs::exists(it.value().get<std::string>())) continue;
+            if (auto clip = load_anim3d(it.value().get<std::string>()); clip.ok())
+                clips[it.key()] = {(*clip)->loop ? 1 : 0, (*clip)->duration};
+        }
+    for (auto it = states.begin(); it != states.end(); ++it) {
+        if (!it->is_object() || !it->contains("blend") || it->contains("loop")) continue;
+        AnimBlendDef def;
+        read_anim_blend((*it)["blend"], "", def);
+        std::string looping, once;
+        for (const AnimBlendPoint& point : def.points)
+            if (const auto clip = clips.find(point.clip); clip != clips.end()) {
+                if (clip->second.first == 1) looping = point.clip;
+                if (clip->second.first == 0) once = point.clip;
+            }
+        if (looping.empty() || once.empty()) continue;
+        const bool inlined = an.states.is_object() && an.states.contains(it.key());
+        report.errors.push_back(
+            {inlined ? file : an.graph, (inlined ? base : std::string()) + "/states/" + it.key() + "/blend/points",
+             std::format("{}: the blend of state '{}' mixes '{}', which loops, with '{}', which does not.", who,
+                         it.key(), looping, once),
+             "Give every clip of the blend the same `loop`, or say it on the state: \"loop\": true."});
+    }
+    if (graph && graph->markers.is_object())
+        for (auto it = graph->markers.begin(); it != graph->markers.end(); ++it) {
+            const auto clip = clips.find(it.key());
+            if (clip == clips.end() || !it->is_array()) continue;
+            for (std::size_t i = 0; i < it->size(); ++i) {
+                const Json& marker = (*it)[i];
+                const auto time = marker.is_object() ? marker.find("time") : marker.end();
+                if (time == marker.end() || !time->is_number()) continue;
+                if (time->get<double>() <= double(clip->second.second) + 1e-6) continue;
+                report.warnings.push_back(
+                    {an.graph, "/markers/" + it.key() + "/" + std::to_string(i) + "/time",
+                     std::format("The marker is after the end of '{}' ({} s).", it.key(), clip->second.second),
+                     "Give it a time inside the clip, in seconds from its start."});
+            }
+        }
+    if (blends && world.get<MotionMatcher>(e))
+        report.warnings.push_back(
+            {file, base,
+             who + " has blend states and the entity a MotionMatcher: the MotionMatcher writes the pose, so the "
+                   "blends do not show.",
+             "Remove the MotionMatcher, or the blend states."});
+}
+
 }  // namespace
 
 void check_animator_graphs(const std::string& file, const World& world, const Json& source, std::set<std::string>& used,
@@ -366,6 +429,8 @@ void check_animator_graphs(const std::string& file, const World& world, const Js
         // The clips a state may name: those of the model and of `clips` (null: not known here).
         std::vector<std::string> names;
         const std::vector<std::string>* clips = nullptr;
+        std::shared_ptr<const SkeletonAsset> rig;
+        bool flat = false;  // a 2D clip Animator
         if (an->clips.is_object())
             for (auto it = an->clips.begin(); it != an->clips.end(); ++it) names.push_back(it.key());
         if (const std::string model = animator_model(world, e, *an); !model.empty()) {
@@ -373,9 +438,11 @@ void check_animator_graphs(const std::string& file, const World& world, const Js
                 if (auto skeleton = load_skeleton(model, limits); skeleton.ok()) {
                     for (const AnimClip& clip : (*skeleton)->clips) names.push_back(clip.name);
                     clips = &names;
+                    rig = *skeleton;
                 }
         } else if (const MeshRenderer* mr = world.get<MeshRenderer>(e); (!mr || mr->mesh.empty()) && !names.empty()) {
             clips = &names;
+            flat = true;
         }
 
         AnimGraphAsset graph;
@@ -391,13 +458,17 @@ void check_animator_graphs(const std::string& file, const World& world, const Js
             check.values = &an->values;
             check.state = an->state;
             check.clips = clips;
+            check.clips2d = flat;
             for (const AnimGraphIssue& issue : check_anim_graph(check)) {
-                if (issue.inFile)
-                    report_graph_issue(report, issue, an->graph, issue.pointer, "");
+                if (issue.inFile)  // one that depends on this Animator says which, so another's is not taken for it
+                    report_graph_issue(report, issue, an->graph, issue.pointer,
+                                       issue.ofEntity ? who + " (" + file + ")" : std::string());
                 else
                     report_graph_issue(report, issue, file, base.empty() ? base : base + issue.pointer, who);
             }
         }
+        if (rig && (an->graph.empty() || hasGraph))
+            check_blend_clips(file, world, e, *an, hasGraph ? &graph : nullptr, *rig, base, report);
         if (!layered) continue;
         // The layers' conditions read the same parameters as the main machine's.
         if (hasGraph)
@@ -418,6 +489,7 @@ void check_animator_graphs(const std::string& file, const World& world, const Js
             check.values = &params;
             if (auto s = layer.find("state"); s != layer.end() && s->is_string()) check.state = s->get<std::string>();
             check.clips = clips;
+            check.clips2d = flat;
             const std::string prefix = base.empty() ? base : base + "/layers/" + std::to_string(i);
             for (const AnimGraphIssue& issue : check_anim_graph(check))
                 report_graph_issue(report, issue, file, prefix.empty() ? prefix : prefix + issue.pointer,

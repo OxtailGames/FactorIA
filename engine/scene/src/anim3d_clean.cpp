@@ -863,6 +863,7 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
     out.quat = clip.quat;
     out.groundSpeed = outGround;
     out.events = clip.events;
+    out.markers = clip.markers;
     out.generated = clip.generated;
     std::sort(contacts.begin(), contacts.end(), [](const Anim3DContact& a, const Anim3DContact& b) {
         return a.bone != b.bone ? a.bone < b.bone : a.from < b.from;

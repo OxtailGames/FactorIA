@@ -148,6 +148,85 @@ const char* kGraph = R"j({"format":"factoria.animgraph/1",
 const char* kClips = R"({"clips":{"a":"a.anim.json","b":"b.anim.json","c":"c.anim.json"},
                          "graph":"hero.animgraph.json"})";
 
+// Animators that ran without a graph and get one from a script, on 2D clips or on a skeleton.
+void graph_given_late(bool skeleton) {
+    TempProject project;
+    const std::string idle = skeleton ? "Bend" : "a", walk = skeleton ? "Slide" : "b";
+    if (skeleton) {
+        std::error_code ec;
+        std::filesystem::copy_file(std::filesystem::path(FA_REPO_ROOT) /
+                                       "engine/render/tests/data/skinned_two_bone.gltf",
+                                   project.dir / "rig.gltf", ec);
+        REQUIRE_FALSE(ec);
+    }
+    auto graph = [&](const char* param, const std::string& idleClip) {
+        return Json::object({{"format", kAnimGraphFormat},
+                             {"params", Json::object({{"speed", 0}, {param, 1}})},
+                             {"states", Json::object({{"idle", Json::object({{"clip", idleClip}})},
+                                                      {"walk", Json::object({{"clip", walk}})}})},
+                             {"transitions",
+                              Json::array({Json::object({{"from", "idle"}, {"to", "walk"}, {"when", "speed > 1"}})})}})
+            .dump();
+    };
+    TempProject::write("late.animgraph.json", graph("first", idle));
+    TempProject::write("other.animgraph.json", graph("second", walk));
+
+    World w;
+    auto animator = [&](const std::string& id, Json fields) {
+        fields["clip"] = walk;
+        if (!skeleton) fields["clips"] = Json::parse(R"({"a":"a.anim.json","b":"b.anim.json"})");
+        const Entity e = w.create(id, id);
+        if (skeleton) w.add<MeshRenderer>(e).mesh = "rig.gltf";
+        REQUIRE(object_patch_from_json(*TypeRegistry::global().find("Animator"), &w.add<Animator>(e), fields).ok());
+        return e;
+    };
+    auto at = [&](Entity e) -> Animator& { return *w.get<Animator>(e); };
+    const Json mood = Json::object({{"params", Json::object({{"mood", 2}})}});  // so `values` is not empty
+    Json inlined = mood;
+    inlined["states"] = Json::object({{"own", Json::object({{"clip", walk}})}});
+    const Entity plain = animator("plain", Json::object()), own = animator("own", inlined), set = animator("set", mood),
+                 play = animator("play", Json::object());
+    steps(w, 5);
+    CHECK(at(own).state == "own");
+
+    for (const Entity e : {plain, own, set, play}) at(e).graph = "late.animgraph.json";
+    REQUIRE(animator_set(w, set, "speed", 2.0).ok());  // before the step: it must not take the switch with it
+    REQUIRE(animator_play(w, play, walk, 0.0f).ok());
+    steps(w, 1);
+    CHECK(at(plain).state == "idle");
+    CHECK(at(plain).clip == idle);
+    CHECK(at(plain).values["first"] == 1);
+    CHECK(at(own).state == "own");  // the inline state is still one of the machine
+    CHECK(at(own).values["first"] == 1);
+    CHECK(at(set).state == "walk");  // the start state, then its transition
+    CHECK(at(set).clip == walk);
+    CHECK(at(play).state == "idle");  // the machine has the last word, as on a first start
+    CHECK(at(play).clip == idle);
+
+    // from one graph to another, and a parameter of the new one before the step
+    at(plain).graph = "other.animgraph.json";
+    REQUIRE(animator_set(w, plain, "second", 5).ok());
+    steps(w, 1);
+    CHECK(at(plain).values["second"] == 5);
+    CHECK(at(plain).state == "idle");
+    CHECK(at(plain).clip == walk);  // the state that plays has another definition there
+
+    // back to no machine at all: said, and no state is left behind
+    const std::uint64_t before = log_last_seq();
+    at(plain).graph.clear();
+    steps(w, 3);
+    CHECK(at(plain).state.empty());
+    CHECK(warnings_since(before, "has no states left") == 1);
+
+    // `sample` starts an Animator itself: the first build of its graph is no switch of graph
+    if (!skeleton) {
+        const Entity sampled = animator("sampled", Json::object({{"graph", "late.animgraph.json"}}));
+        REQUIRE(animator_sample(w, sampled, "a", 0.5f).ok());
+        steps(w, 1);
+        CHECK(at(sampled).state.empty());
+    }
+}
+
 }  // namespace
 
 TEST_CASE("anim graph: a `when` that was valid before the parser gives the same result") {
@@ -302,8 +381,17 @@ TEST_CASE("anim graph: a file with the wrong shape is reported with pointers") {
         INFO(pointer);
         CHECK(find_issue(issues, pointer));
     }
-    CHECK(issues.size() == 12);
+    CHECK(find_issue(issues, "/states/s/blend", "both `clip` and `blend`"));
+    CHECK(find_issue(issues, "/states/s/blend", "object"));
+    CHECK(issues.size() == 13);  // "blend": 1 next to "clip" is two faults
     CHECK_FALSE(parse_anim_graph(Json::array(), out).empty());
+    // as strict as the schema: `to` is required, and a section is left out rather than null
+    const auto strict = parse_anim_graph(Json::parse(R"({"format":"factoria.animgraph/1","states":null,
+        "transitions":[{"from":"a","when":"x"}]})"),
+                                         out);
+    CHECK(find_issue(strict, "/states", "null"));
+    CHECK(find_issue(strict, "/transitions/0", "no `to`"));
+    CHECK(strict.size() == 2);
 }
 
 TEST_CASE("anim graph: static checks of a machine") {
@@ -418,6 +506,29 @@ TEST_CASE("anim graph: a `when` that cannot be read runs as before and warns onc
     CHECK(warnings_since(before, "Did you mean 'speed'?") == 2);
 }
 
+TEST_CASE("anim graph: a graph assigned to a started Animator is entered, with 2D clips") { graph_given_late(false); }
+
+TEST_CASE("anim graph: a graph assigned to a started Animator is entered, on a skeleton") { graph_given_late(true); }
+
+TEST_CASE("anim graph: triggers that have not fired take none of the `when` warnings") {
+    ensure_builtin_components();
+    World w;
+    const Entity e = w.create("hero", "hero");
+    Animator& a = w.add<Animator>(e);
+    a.values = Json::parse(R"({"speed":0})");
+    const Json states = Json::parse(R"({"idle":{},"walk":{}})");
+    Json transitions = Json::array();
+    for (int i = 0; i < 40; ++i)
+        transitions.push_back(Json::object({{"to", "walk"}, {"when", "attack_" + std::to_string(i)}}));
+    transitions.push_back(Json::object({{"to", "walk"}, {"when", "sped > 1"}}));
+    const std::uint64_t before = log_last_seq();
+    AnimPick pick;
+    for (int i = 0; i < 2; ++i)
+        CHECK_FALSE(anim_pick_transition(w, e, a, states, transitions, "idle", false, false, pick));
+    CHECK(warnings_since(before, "Did you mean 'speed'?") == 1);
+    CHECK(warnings_since(before, "attack_") == 0);
+}
+
 // The machine itself (the 2D clips it then plays still build their pose in new vectors, as they always have).
 TEST_CASE("anim graph: picking a transition allocates nothing once the `when` texts are compiled") {
     if (!audio_test::AllocCounter::available) return;
@@ -496,8 +607,13 @@ TEST_CASE("schemas/animgraph.schema.json lists what the loader accepts") {
         for (auto& [k, v] : object.items()) out.insert(k);
         return out;
     };
-    CHECK(keys(schema["properties"]) == std::set<std::string>{"$schema", "format", "params", "states", "transitions"});
-    CHECK(keys(schema["$defs"]["state"]["properties"]) == std::set<std::string>{"clip", "loop", "speed", "onEnter"});
+    CHECK(keys(schema["properties"]) ==
+          std::set<std::string>{"$schema", "format", "params", "states", "transitions", "markers"});
+    CHECK(keys(schema["$defs"]["state"]["properties"]) ==
+          std::set<std::string>{"clip", "loop", "speed", "onEnter", "blend"});
     CHECK(keys(schema["$defs"]["transition"]["properties"]) ==
-          std::set<std::string>{"from", "to", "when", "onFinish", "fade"});
+          std::set<std::string>{"from", "to", "when", "onFinish", "fade", "sync"});
+    CHECK(keys(schema["$defs"]["blend"]["properties"]) ==
+          std::set<std::string>{"type", "x", "y", "space", "sync", "points"});
+    CHECK(keys(schema["$defs"]["point"]["properties"]) == std::set<std::string>{"clip", "at", "speed"});
 }

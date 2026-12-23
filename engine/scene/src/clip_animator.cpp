@@ -649,12 +649,21 @@ Result<void> start_main(World& w, Entity e, Animator& a, ClipRuntime& rt, const 
     return {};
 }
 
+// A state that mixes clips by parameters is for glTF skeletons: here it plays nothing, and says so once.
+void warn_blend(World& w, Entity e, ClipRuntime& rt, const std::string& state) {
+    warn(w, e, rt,
+         std::format("state '{}' has a `blend`, which only a 3D (glTF) Animator plays: give the state a `clip` (blend "
+                     "spaces of 2D clips are not supported)",
+                     state));
+}
+
 // Sets the Animator's loop and speed from the state `name` and plays its clip; `restart` false leaves a clip that is
 // already the main player's where it is.
 void apply_state(World& w, Entity e, Animator& a, ClipRuntime& rt, const std::string& name, const AnimStateDef& def,
                  float fade, bool restart) {
     a.loop = def.loop;
     a.speed = def.speed;
+    if (def.blend) warn_blend(w, e, rt, name);
     if (def.clip && !def.clip->empty() && (restart || *def.clip != rt.main.name)) {
         auto r = start_main(w, e, a, rt, *def.clip, fade, false);
         if (!r) warn(w, e, rt, std::format("state '{}': {}", name, r.error().to_string()));
@@ -731,6 +740,7 @@ void enter_layer_state(World& w, Entity e, Animator& a, ClipRuntime& rt, ClipLay
     L.stateLoopSet = def.loopIsBool;
     L.stateLoop = def.loop;
     L.stateSpeed = def.speed;
+    if (def.blend) warn_blend(w, e, rt, name);
     if (def.clip && !def.clip->empty()) {
         auto r = start_layer_clip(w, e, a, rt, L, *def.clip, fade, false);
         if (!r) warn(w, e, rt, std::format("layer '{}' state '{}': {}", L.name, name, r.error().to_string()));
@@ -999,8 +1009,8 @@ Result<void> sample(World& w, Entity e, Animator& a, std::string_view clip, floa
         return err;
     }
     if (!a.rt.started) {
+        anim_graph_ensure(w, e, a);  // before `started`: this first build is not a switch of graph
         a.rt.started = true;
-        anim_graph_ensure(w, e, a);
         const Json& params = *anim_machine(a).params;
         if (a.values.empty() && params.is_object()) a.values = params;
     }

@@ -76,6 +76,13 @@
         "$ref": "#/$defs/contact"
       }
     },
+    "markers": {
+      "type": "array",
+      "description": "Sync markers: a blend state with `sync` lines its clips up by the names they share (docs/animation/ANIMATION_GRAPH.md, \"Blend states\"). Without markers the contacts of the feet count as footL and footR.",
+      "items": {
+        "$ref": "#/$defs/marker"
+      }
+    },
     "generated": {
       "type": "object",
       "description": "What anim3d.generate made the clip from: {kind, params}. Informational; edit the tracks freely."
@@ -276,6 +283,10 @@
               }
             ]
           }
+        },
+        "blend": {
+          "const": "all",
+          "description": "In a blend state only the heaviest clip fires its events; \"all\" fires this one from any clip that weighs more than 0.01."
         }
       },
       "anyOf": [
@@ -314,6 +325,26 @@
           "type": "number",
           "minimum": 0,
           "description": "Seconds where it ends. Less than `from` = the stance wraps through the end of a looping clip."
+        }
+      }
+    },
+    "marker": {
+      "type": "object",
+      "required": [
+        "name",
+        "time"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The moment it marks, the same name in every clip that is lined up by it: \"footL\", \"footR\"."
+        },
+        "time": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Seconds from the start of the clip."
         }
       }
     },

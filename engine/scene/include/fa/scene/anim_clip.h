@@ -61,6 +61,7 @@ struct ClipEvent {
     std::string name;            // "" = the event only runs its `feel` actions
     Json data = Json::object();  // sent with the event next to {id, clip, time}
     std::vector<Json> feel;      // game feel actions in the JSON form of feel_apply_action, each already checked
+    bool allBlend = false;       // 3D clips: "blend": "all", it fires in a blend state even if not the heaviest clip
 };
 
 struct ClipAsset {
@@ -128,9 +129,10 @@ std::vector<ClipIssue> check_animator_events(const Json& events, const std::stri
 bool inline_event_usable(World& w, Entity e, bool sprite, std::size_t index, const Json& event);
 
 // Reads one event object of a clip file (`pointer` = "/events/3"): t, name, data and feel, with the same checks for the 2D and the
-// 3D clip files. `duration` bounds t when `durationKnown`. Problems go to `issues`; returns false when there is one.
+// 3D clip files. `duration` bounds t when `durationKnown`; `allowBlend` (3D files) takes `blend: "all"` too. Problems go to
+// `issues`; returns false when there is one.
 bool read_clip_event(const Json& event, const std::string& pointer, float duration, bool durationKnown, ClipEvent& out,
-                     std::vector<ClipIssue>& issues);
+                     std::vector<ClipIssue>& issues, bool allowBlend = false);
 
 // Reads ONE track object (the form of a clip file's "tracks": path, component, field, keys) the way parse_anim_clip does, for the
 // files that embed clip tracks (the timeline documents, timeline.h). `pointer` is the track's JSON pointer for the issues,
