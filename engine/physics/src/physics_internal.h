@@ -4,9 +4,12 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -305,6 +308,30 @@ struct UnionFind {
         else if (b < a)
             p[a] = b;
     }
+};
+
+// Constraints sorted into groups that share no dynamic body, and the groups packed into chunks for the job threads. A
+// group's solve writes only its own dynamic bodies and constraints (the solver never writes a static or kinematic body),
+// so the groups give the same bits in any order and on any thread. The vectors are kept from step to step.
+struct SolveGroups {
+    static constexpr std::size_t kNone = static_cast<std::size_t>(-1);
+    // One per constraint: the dynamic bodies it writes (kNone for a side no group owns; never both).
+    std::vector<std::pair<std::size_t, std::size_t>> ends;
+
+    // Groups `ends` over `bodies` bodies. false when they make less than two chunks (nothing to share between threads).
+    bool split(std::size_t bodies);
+    // fn(first, last) for every group, on the job threads: its constraints (indices into `ends`), in ascending order.
+    void run(std::string_view name, const std::function<void(const std::size_t*, const std::size_t*)>& fn) const;
+    // Is there a pool to share the work with?
+    static bool threads();
+
+private:
+    UnionFind sets_;
+    std::vector<std::size_t> groupOf_;    // by root body: its group
+    std::vector<std::size_t> itemGroup_;  // by constraint
+    std::vector<std::size_t> start_;      // the first entry of order_ of each group, and one past the last
+    std::vector<std::size_t> order_;      // the constraints, group by group
+    std::vector<std::size_t> chunks_;     // the first group of each chunk, and one past the last
 };
 
 struct Physics3DTestAccess;  // the manifold tests call collide() on hand-made bodies
@@ -614,6 +641,10 @@ private:
     // The vectors a step reuses so a step allocates nothing. They only grow: after a scene of thousands of bodies they
     // keep that capacity until the physics world is destroyed (docs/PERFORMANCE.md, "Physics on jobs").
     struct JointState;
+    struct JointFix {  // b = kNoBody: the joint holds to the world
+        JointState* joint;
+        std::size_t a, b;
+    };
     struct StepScratch {
         std::vector<JointLink> jlinks;
         std::unordered_set<std::uint64_t> joinTargets;  // sync: bodies another entity's Joint3D is attached to
@@ -629,6 +660,8 @@ private:
         std::vector<RigidContact> rigid, held;
         std::vector<RigidContact*> passContacts;  // iterate: what still has iterations left, in the lists' order
         std::vector<JointState*> passJoints;
+        SolveGroups solveGroups;
+        std::vector<JointFix> fixes;  // the joints of a position pass, with their bodies
         std::vector<char> capped;
         std::vector<std::uint64_t> playGroups;
         std::vector<std::vector<std::size_t>> groups;  // the islands of a sub-step (the first `groupCount` are in use)
@@ -703,6 +736,9 @@ private:
     static void correct_position(std::vector<Body>& bodies, const RigidContact& rc);
     static void solve_manifold(std::vector<Body>& bodies, RigidContact& rc, int mode, float h, const Soft& soft,
                                const Soft& softStatic);
+    // The passes `from`..`iterations` of the pass lists, group by group on the job threads; false = not worth it (the
+    // caller goes on with its sweep).
+    bool solve_in_groups(int from, int iterations, int mode, float h, const Soft& soft, const Soft& softStatic);
     static Aabb3 tight_box(const Body& b) {
         Aabb3 box;
         aabb(b, box.lo, box.hi);
@@ -979,8 +1015,10 @@ private:
     std::vector<JointState*> jointOrder_;  // solve order: by owner body seq, rebuilt by sync_joints
     void sync_joints(World& world, std::uint64_t stamp, const std::vector<Entity>& ents);
     void correct_joints(float h);  // position pass: move/turn the bodies so the joint anchors meet (no velocity added)
-    bool prepare_joints(float h);  // false when no joint is active
-    void solve_joints(float h, int iteration);  // one pass over sc_.passJoints
+    static void correct_joint(JointState& j, Body& A, Body* B, float h);  // one joint of one of its passes
+    bool prepare_joints(float h);                                         // false when no joint is active
+    void solve_joints(float h, int iteration);                            // one pass over sc_.passJoints
+    void solve_joint(JointState& j, int iteration, float h);
     void finish_joints(World& world, float dt);
     static void drop_impulses(JointState& j);
     static void build_joint(JointState& j, const Body& a, const Body* b, const Joint3D& jt);
@@ -1025,11 +1063,16 @@ private:
     void solve_length_limits(JointState& j, Body& A, Body* B, float h, Vec3 n, const HeldRow& row, float value,
                              float lower, float upper, float& lowImp, float& upImp);
     void solve_distance(JointState& j, Body& A, Body* B, float h);
+    // Only a dynamic body takes an impulse: nothing of a static or kinematic one would change, and the groups that share
+    // it are solved on several threads (SolveGroups), so it is not even written.
     static void push_at(Body& b, Vec3 r, Vec3 impulse) {  // impulse at offset r from the centre
+        if (b.type != BodyType::Dynamic) return;
         b.vel += impulse * b.invMass;
         b.angVel += inv_inertia_mul(b, cross(r, impulse)) * kRadToDeg;
     }
-    static void push_ang(Body& b, Vec3 L) { b.angVel += inv_inertia_mul(b, L) * kRadToDeg; }  // pure angular impulse
+    static void push_ang(Body& b, Vec3 L) {  // pure angular impulse
+        if (b.type == BodyType::Dynamic) b.angVel += inv_inertia_mul(b, L) * kRadToDeg;
+    }
 
     // ---- shapes of meshes, shared by every collider of the same mesh
     std::map<std::string, std::shared_ptr<ShapeData>> shapes_;

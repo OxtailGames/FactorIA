@@ -1516,10 +1516,14 @@ void Physics3D::solve_manifold(std::vector<Body>& bodies, RigidContact& rc, int 
         torqueB += cross(rb, impulse);
     };
     auto apply = [&]() {
-        b.vel += forceB * ib;
-        b.angVel += inv_inertia_mul(b, torqueB) * kRadToDeg;
-        a.vel -= forceB * ia;
-        a.angVel -= inv_inertia_mul(a, torqueA) * kRadToDeg;
+        if (b.type == BodyType::Dynamic) {  // (as in push_at: a static body is shared by groups solved on threads)
+            b.vel += forceB * ib;
+            b.angVel += inv_inertia_mul(b, torqueB) * kRadToDeg;
+        }
+        if (a.type == BodyType::Dynamic) {
+            a.vel -= forceB * ia;
+            a.angVel -= inv_inertia_mul(a, torqueA) * kRadToDeg;
+        }
         forceB = {};
         torqueA = {};
         torqueB = {};
@@ -2324,6 +2328,8 @@ void Physics3D::step(World& world, float dt) {
                 std::erase_if(joints,
                               [&](const JointState* j) { return it >= budget(j->ia, j->hasB ? j->ib : j->ia); });
             }
+            // The passes left have no simple pairs, so groups that share no dynamic body can be solved apart.
+            if (it == kIterations && solve_in_groups(it, iterations, positional ? 2 : 0, h, soft, softStatic)) break;
             if (it < kIterations) {
                 cover_tight();  // the rigid contacts and the joints of the last iteration moved bodies
                 for_pairs_live([&](std::size_t i, std::size_t k) {
