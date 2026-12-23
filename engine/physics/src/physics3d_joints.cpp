@@ -181,6 +181,7 @@ void Physics3D::build_joint(JointState& j, const Body& a, const Body* b, const J
     j.angle = 0.0f;
     j.stallTime = 0.0f;
     j.carriedP = j.carriedL = {};
+    j.fresh = true;
     j.stepped = false;
     j.pImp = j.aImp = {};
     j.lowImp = j.upImp = j.motorImp = 0.0f;
@@ -499,7 +500,6 @@ void Physics3D::sync_joints(World& world, std::uint64_t stamp, const std::vector
             const bool saved = !edited && record_matches(*jt);
             build_joint(j, a, b, *jt);
             if (saved) apply_reference(j, a, b, *jt);
-            j.restored = saved;
             if (saved) carried_from_velocity(j, a, b);
             write_record(j, *jt);
             j.seenRecord = jt->reference;

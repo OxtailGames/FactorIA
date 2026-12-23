@@ -524,8 +524,8 @@ void Physics3D::measure_joints(float h, bool first, bool last) {
         const Body& A = bodies_[j.ia];
         const Body* B = j.hasB ? &bodies_[j.ib] : nullptr;
         // A joint jointed to another dynamic body corrects positions, never velocities: there is nothing to carry.
-        if (first && j.restored && by_position(A, B)) j.carriedP = j.carriedL = {};
-        j.restored = false;
+        if (first && j.fresh && by_position(A, B)) j.carriedP = j.carriedL = {};
+        j.fresh = false;
         // Only what the step ends with is asked for (finish_reaction).
         if (last) correction_impulse(j, A, B, h, j.corrP, j.corrL);
         j.measured = true;

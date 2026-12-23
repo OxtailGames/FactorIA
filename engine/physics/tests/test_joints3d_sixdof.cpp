@@ -872,3 +872,21 @@ TEST_CASE("3d joint break: a joint asleep breaks when its breakForce is lowered 
         CHECK(s.world.world_position(box).y < -2.0f);  // falls
     }
 }
+
+TEST_CASE("3d joint break: a chain saved at rest just under its breakForce holds when loaded") {
+    // Two 1 kg rods welded end to end, sticking out of a wall: the first joint holds both, 19.6 N.
+    Sim a;
+    Entity first = add_rod(a.world, JointType3D::Fixed);
+    Entity second = add_box(a.world, "tip", {1.5f, 0, 0}, {1.0f, 0.1f, 0.1f}, true);
+    Joint3D& j = a.world.add<Joint3D>(second);
+    j.type = JointType3D::Fixed;
+    j.anchor = {-0.5f, 0, 0};
+    j.connected = first;
+    a.world.get<Joint3D>(first)->breakForce = 1.1f * 2.0f * kG;
+    a.run(60);
+    REQUIRE(a.broken.empty());
+    Sim b;
+    save_and_load(a.world, b.world);
+    b.run(30);
+    CHECK(b.broken.empty());
+}

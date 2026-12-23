@@ -951,7 +951,7 @@ private:
         HeldRow held[6];                                // sixDof: the rows of the axes that are not locked
         int lockAxis[6]{};                              // the axis (0..5) of each of its rows
         Vec3 corrP{}, corrL{}, carriedP{}, carriedL{};  // the correction part of the impulse, now and a step ago
-        bool restored = false;                          // built from a saved reference and not measured yet
+        bool fresh = false;                             // built and not measured yet
         bool measured = false;                          // solved in this step
         Vec3 sumP, sumL, dampImp;
     };

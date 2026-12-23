@@ -52,6 +52,7 @@ constexpr float kCastSkin = 0.01f;  // shape casts: penetration at `from` up to 
 constexpr float kManifoldGap = 0.003f;  // box-box manifold points this far above the reference face still count (m)
 constexpr int kRigidIterations = 8;     // velocity iterations of the rigid-body solver, per sub-step
 constexpr int kChainIterations = 16;    // ...for the bodies of a chain of three or more joined bodies (a rope bridge)
+constexpr int kRestoreIterations = 1024;  // ...and in the first step of a breakable joint between them
 constexpr float kChainDrag = 1.0f;      // ...and those bodies lose this much speed per second (1/s): a bridge settles
 constexpr float kJointMassRatio = 20.0f;  // jointed bodies: the heaviest counts as at most this many times a lighter one
 // A bone that moves or turns faster than this between two steps, and was not already about that fast the step before,
@@ -1742,6 +1743,16 @@ void Physics3D::step(World& world, float dt) {
                 bodies_[i].chainDrag = kChainDrag;
                 chainsMarked_ = true;
             }
+        // A joint just made (a scene that starts or was loaded: what a joint was pulling with is not saved) leaves the
+        // solver nothing to start from. With its usual iterations a chain then reads far over or under for a few
+        // steps, enough to break a joint that holds.
+        for (const JointState* jp : jointOrder_) {
+            if (!jp->active || !jp->fresh || !(jp->breakForce > 0.0f || jp->breakTorque > 0.0f)) continue;
+            const std::size_t root = chains.find(dyn(jp->ia) || !jp->hasB ? jp->ia : jp->ib);
+            if (size[root] < 2) continue;  // a joint of its own is solved exactly at once
+            for (std::size_t i = 0; i < n; ++i)
+                if (dyn(i) && chains.find(i) == root) bodies_[i].iterations = kRestoreIterations;
+        }
     }
     const int subs = std::max(settings_.subSteps, 1);
     const float h = dt / float(subs);
