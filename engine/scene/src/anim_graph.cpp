@@ -825,7 +825,7 @@ void read_graph_layers(Issues& out, const Json& json, AnimGraphAsset& asset) {
     if (auto it = json.find("masks"); it != json.end()) {
         if (!it->is_object()) {
             problem(out, true, "/masks", "`masks` must be an object, name -> mask, got " + describe_json_value(*it),
-                    "Example: {\"upper\": {\"bones\": [\"spine\"]}}.");
+                    "Example: {\"upper\": {\"bones\": [\"spine*\"]}}.");
         } else {
             asset.masks = *it;
             for (auto m = it->begin(); m != it->end(); ++m) {

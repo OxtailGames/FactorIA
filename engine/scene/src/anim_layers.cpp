@@ -72,14 +72,14 @@ float unit(double v) {
 std::vector<AnimGraphIssue> read_anim_mask(const Json& mask, const std::string& pointer, AnimMaskDef& out) {
     out = AnimMaskDef{};
     Issues issues;
-    static const char* kBones = "Example: \"bones\": [\"spine*\", \"role:upperArm.L\"].";
+    static const char* kBones = "Example: \"bones\": [\"spine*\", \"role:arm_upper.L\"].";
     if (mask.is_array()) {
         read_names(issues, mask, pointer, "`mask`", kBones, out.bones);
         return issues;
     }
     if (!mask.is_object()) {
-        problem(issues, pointer, "`mask` must be an object, a list of bones or the name of a mask, got " +
-                                     describe_json_value(mask),
+        problem(issues, pointer,
+                "`mask` must be an object, a list of bones or the name of a mask, got " + describe_json_value(mask),
                 "Example: \"mask\": {\"bones\": [\"spine*\"]}.");
         return issues;
     }
@@ -95,13 +95,13 @@ std::vector<AnimGraphIssue> read_anim_mask(const Json& mask, const std::string& 
         if (!it->is_object())
             problem(issues, pointer + "/weights",
                     "`weights` must be an object, bone -> 0..1, got " + describe_json_value(*it),
-                    "Example: \"weights\": {\"spine1\": 0.3}.");
+                    "Example: \"weights\": {\"spine_1\": 0.3}.");
         else
             for (auto w = it->begin(); w != it->end(); ++w) {
                 const std::string at = pointer + "/weights/" + escaped_key(w.key());
                 if (!w->is_number() || !(w->get<double>() >= 0.0 && w->get<double>() <= 1.0))
                     problem(issues, at, "the weight of '" + w.key() + "' must be a number from 0 to 1",
-                            "Example: \"spine1\": 0.3.");
+                            "Example: \"spine_1\": 0.3.");
                 if (w->is_number()) out.weights.emplace_back(w.key(), unit(w->get<double>()));
             }
     }
@@ -109,8 +109,8 @@ std::vector<AnimGraphIssue> read_anim_mask(const Json& mask, const std::string& 
         if (it->is_boolean())
             out.children = it->get<bool>();
         else
-            problem(issues, pointer + "/children",
-                    "`children` must be true or false, got " + describe_json_value(*it), "Example: \"children\": false.");
+            problem(issues, pointer + "/children", "`children` must be true or false, got " + describe_json_value(*it),
+                    "Example: \"children\": false.");
     }
     if (auto it = mask.find("feather"); it != mask.end()) {
         if (it->is_number() && it->get<double>() >= 0.0)
@@ -127,13 +127,13 @@ std::vector<AnimGraphIssue> read_anim_layers(const Json& layers, const Json& mas
     out.clear();
     Issues issues;
     static const char* kExample =
-        "Example: [{\"name\": \"upper\", \"mask\": {\"bones\": [\"spine\"]}, \"clip\": \"Aim\"}].";
+        "Example: [{\"name\": \"upper\", \"mask\": {\"bones\": [\"spine*\"]}, \"clip\": \"Aim\"}].";
     if (layers.is_null()) return issues;
     if (!layers.is_array()) {
         problem(issues, pointer, "`layers` must be an array, got " + describe_json_value(layers), kExample);
         return issues;
     }
-    static const std::vector<std::string> keys{"name",   "weight",      "mode",  "space", "mask",  "clip", "blend",
+    static const std::vector<std::string> keys{"name",   "weight",      "mode",  "space", "mask", "clip", "blend",
                                                "states", "transitions", "state", "speed", "loop", "sync", "root"};
     std::vector<std::size_t> from;  // the index in `layers` of every entry of `out`
     for (std::size_t i = 0; i < layers.size(); ++i) {
@@ -241,8 +241,8 @@ std::vector<AnimGraphIssue> read_anim_layers(const Json& layers, const Json& mas
                     const std::string close = did_you_mean(mask, names);
                     problem(issues, at + "/mask", "there is no mask called '" + mask + "'",
                             (close.empty() ? std::string() : close + " ") +
-                                "Named masks are the `masks` of the graph file; for bones write {\"bones\": [\"" + mask +
-                                "\"]}.");
+                                "Named masks are the `masks` of the graph file; for bones write {\"bones\": [\"" +
+                                mask + "\"]}.");
                     d.mask.bones = {mask};  // the likely meaning: the layer is not let loose on the whole body
                 }
             } else {
@@ -268,8 +268,7 @@ std::vector<AnimGraphIssue> read_anim_layers(const Json& layers, const Json& mas
         // A layer of the graph file may be named from an inline one, so this only warns.
         if (std::find(others.begin(), others.end(), d.sync) == others.end())
             problem(issues, pointer + "/" + std::to_string(from[i]) + "/sync",
-                    "there is no other layer called '" + d.sync + "' to sync with",
-                    did_you_mean(d.sync, others), true);
+                    "there is no other layer called '" + d.sync + "' to sync with", did_you_mean(d.sync, others), true);
     }
     return issues;
 }

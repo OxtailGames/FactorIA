@@ -79,16 +79,17 @@ struct Project {
     }
 };
 
-const char* kClips = R"("base":"base.anim.json","aim":"aim.anim.json","tipOnly":"tipOnly.anim.json",)"
-                     R"("kick":"kick.anim.json","sway":"sway.anim.json","step":"step.anim.json","smile":"smile.anim.json")";
+const char* kClips =
+    R"("base":"base.anim.json","aim":"aim.anim.json","tipOnly":"tipOnly.anim.json",)"
+    R"("kick":"kick.anim.json","sway":"sway.anim.json","step":"step.anim.json","smile":"smile.anim.json")";
 
 // An Animator on the rig playing `base`, with `rest` (more fields of the component) after it.
 Entity add_hero(World& w, const std::string& rest, const std::string& id = "hero") {
     Entity e = w.create(id, id);
     w.add<MeshRenderer>(e).mesh = "rig.gltf";
     Animator& a = w.add<Animator>(e);
-    const std::string fields = std::format(R"({{"clips":{{{}}},"clip":"base"{}{}}})", kClips,
-                                           rest.empty() ? "" : ",", rest);
+    const std::string fields =
+        std::format(R"({{"clips":{{{}}},"clip":"base"{}{}}})", kClips, rest.empty() ? "" : ",", rest);
     auto r = object_patch_from_json(*TypeRegistry::global().find("Animator"), &a, Json::parse(fields));
     const std::string err = r.ok() ? std::string() : r.error().to_string();
     INFO(err);
@@ -146,9 +147,9 @@ SkeletonAsset chain_rig() {
         sk.nodes.push_back(std::move(n));
         sk.order.push_back(i);
     }
-    sk.nodes[4].role = "upperArm";
+    sk.nodes[4].role = "arm_upper";
     sk.nodes[4].side = "l";
-    sk.nodes[6].role = "upperArm";
+    sk.nodes[6].role = "arm_upper";
     sk.nodes[6].side = "r";
     return sk;
 }
@@ -172,14 +173,13 @@ TEST_CASE("anim layers: a mask by name, wildcard, rig role, weights and feather"
     CHECK(mask_of(R"({"bones":["spine2"]})") == std::vector<float>{0, 0, 0, 1, 1, 1, 1});
     CHECK(mask_of(R"({"bones":["spine2"],"children":false})") == std::vector<float>{0, 0, 0, 1, 0, 0, 0});
     CHECK(mask_of(R"({"bones":["spine*"],"without":["arm_r"]})") == std::vector<float>{0, 1, 1, 1, 1, 1, 0});
-    CHECK(mask_of(R"({"bones":["role:upperArm.L"]})") == std::vector<float>{0, 0, 0, 0, 1, 1, 0});
-    CHECK(mask_of(R"({"bones":"role:upperArm"})") == std::vector<float>{0, 0, 0, 0, 1, 1, 1});
+    CHECK(mask_of(R"({"bones":["role:arm_upper.L"]})") == std::vector<float>{0, 0, 0, 0, 1, 1, 0});
+    CHECK(mask_of(R"({"bones":"role:arm_upper"})") == std::vector<float>{0, 0, 0, 0, 1, 1, 1});
     CHECK(mask_of(R"({"without":["arm_l"]})") == std::vector<float>{1, 1, 1, 1, 0, 0, 1});
     CHECK(mask_of(R"({"weights":{"spine1":0.25}})") == std::vector<float>{0, 0, 0.25f, 0, 0, 0, 0});
     CHECK(mask_of(R"({"bones":["spine"],"weights":{"arm_r":0}})") == std::vector<float>{0, 1, 1, 1, 1, 1, 0});
     // feather 3: a quarter, a half, three quarters, then the whole weight
-    CHECK(mask_of(R"({"bones":["spine"],"feather":3})") ==
-          std::vector<float>{0, 0.25f, 0.5f, 0.75f, 1, 1, 1});
+    CHECK(mask_of(R"({"bones":["spine"],"feather":3})") == std::vector<float>{0, 0.25f, 0.5f, 0.75f, 1, 1, 1});
 
     std::vector<AnimGraphIssue> issues;
     mask_of(R"({"bones":["spin2"]})", &issues);
@@ -190,7 +190,7 @@ TEST_CASE("anim layers: a mask by name, wildcard, rig role, weights and feather"
     CHECK(issues.size() == 1);
     mask_of(R"({"bones":["role:upperArn.L"]})", &issues);
     REQUIRE(issues.size() == 1);
-    CHECK(issues[0].hint.find("role:upperArm.L") != std::string::npos);
+    CHECK(issues[0].hint.find("role:arm_upper.L") != std::string::npos);
     mask_of(R"({"bones":["spine"],"without":["spine"]})", &issues);
     CHECK(issues.size() == 1);
     mask_of(R"({"bone":["spine"]})", &issues);
@@ -213,8 +213,8 @@ TEST_CASE("anim layers: override in local space blends the masked bones by the w
 TEST_CASE("anim layers: a masked layer drives morph targets only when its mask names them") {
     for (const char* morphs : {"", R"(,"morphs":["sm*"])"}) {
         CAPTURE(morphs);
-        Stage s(std::format(
-            R"("layers":[{{"name":"face","clip":"smile","weight":0.5,"mask":{{"bones":["Tip"]{}}}}}])", morphs));
+        Stage s(std::format(R"("layers":[{{"name":"face","clip":"smile","weight":0.5,"mask":{{"bones":["Tip"]{}}}}}])",
+                            morphs));
         s.step();
         CHECK(apart(s.local("Tip"), turn(0, 0, 60)) < 0.05f);
         const float* weight = s.a().rt.pose.find_weight("smile");
@@ -279,7 +279,7 @@ TEST_CASE("anim layers: a layer fires its events with its name and runs its own 
     s.step(30);
     CHECK(s.count("anim.finished", "legs") == 1);
     CHECK(apart(s.local("Tip"), turn(0, 0, 90)) < 0.05f);  // back in `wait`
-    CHECK(s.a().state.empty());                             // the Animator's own state is not the layer's
+    CHECK(s.a().state.empty());                            // the Animator's own state is not the layer's
     CHECK(s.a().clip == "base");
 }
 
@@ -355,11 +355,16 @@ TEST_CASE("anim layers: a save in the middle goes on the same, weights, one-shot
     played.step(20);
     // what Animator.blendState's doc says a save keeps
     const Animator& from = played.a();
-    Json saved = Json::object({{"clip", from.clip}, {"state", from.state}, {"time", from.time},
-                               {"speed", from.speed}, {"loop", from.loop}, {"values", from.values},
-                               {"playing", from.playing}, {"blendState", from.blendState}});
-    REQUIRE(object_patch_from_json(*TypeRegistry::global().find("Animator"), &loaded.a(), Json::parse(saved.dump()))
-                .ok());
+    Json saved = Json::object({{"clip", from.clip},
+                               {"state", from.state},
+                               {"time", from.time},
+                               {"speed", from.speed},
+                               {"loop", from.loop},
+                               {"values", from.values},
+                               {"playing", from.playing},
+                               {"blendState", from.blendState}});
+    REQUIRE(
+        object_patch_from_json(*TypeRegistry::global().find("Animator"), &loaded.a(), Json::parse(saved.dump())).ok());
     for (int i = 0; i < 90; ++i) {
         CAPTURE(i);
         played.step();

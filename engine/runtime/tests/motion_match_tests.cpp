@@ -1099,7 +1099,7 @@ TEST_CASE("motion matcher: an Animator layer goes over the matched pose and leav
     if (!player_features().has(Feature::Mesh3D)) return;
     std::size_t arm = person()->sk->nodes.size();
     for (std::size_t i = 0; i < person()->sk->nodes.size(); ++i)
-        if (person()->sk->nodes[i].role == "upperArm" && person()->sk->nodes[i].side == "l") arm = i;
+        if (person()->sk->nodes[i].role == "arm_upper" && person()->sk->nodes[i].side == "l") arm = i;
     REQUIRE(arm < person()->sk->nodes.size());
     const std::string hold = R"({"format":"factoria.anim3d/1","duration":1,"loop":true,"tracks":[{"bone":")" +
                              person()->sk->nodes[arm].name +
@@ -1110,7 +1110,7 @@ TEST_CASE("motion matcher: an Animator layer goes over the matched pose and leav
             const std::string at = R"("rootMotion":"planar")";
             text.replace(text.find(at), at.size(),
                          at + R"(,"clips":{"hold":"assets/hold.anim.json"},"layers":[{"name":"arm","clip":"hold",)" +
-                             R"("mask":{"bones":["role:upperArm.L"],"children":false}}])");
+                             R"("mask":{"bones":["role:arm_upper.L"],"children":false}}])");
         }
         Project p(text);
         REQUIRE(fs::write_text((p.dir / "assets/hold.anim.json").generic_string(), hold).ok());

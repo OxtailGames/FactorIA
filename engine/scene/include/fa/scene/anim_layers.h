@@ -15,12 +15,12 @@ struct SkeletonAsset;
 
 // Which bones a layer drives, and how much. A bone entry is a node name, a name with `*`, or `role:<role>[.L|.R]`.
 struct AnimMaskDef {
-    std::vector<std::string> bones;                        // empty: every node
-    std::vector<std::string> without;                      // taken out of `bones`
-    std::vector<std::pair<std::string, float>> weights;    // {entry, 0..1}: its bones get this weight
-    std::vector<std::string> morphs;                       // morph targets the layer drives (names, `*`); empty: none
-    bool children = true;                                  // an entry of `bones` or `without` takes what hangs from it
-    int feather = 0;                                       // bones from the start of a chain over which the weight ramps
+    std::vector<std::string> bones;                      // empty: every node
+    std::vector<std::string> without;                    // taken out of `bones`
+    std::vector<std::pair<std::string, float>> weights;  // {entry, 0..1}: its bones get this weight
+    std::vector<std::string> morphs;                     // morph targets the layer drives (names, `*`); empty: none
+    bool children = true;                                // an entry of `bones` or `without` takes what hangs from it
+    int feather = 0;                                     // bones from the start of a chain over which the weight ramps
 };
 
 // One entry of `layers`, for a 3D Animator.

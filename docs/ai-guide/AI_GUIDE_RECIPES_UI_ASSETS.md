@@ -467,7 +467,7 @@ if (input.pressed("reload")) hero.animator.playLayer("hands", "Reload", { once: 
 hero.animator.on("anim.finished", (e) => { if (e.layer === "hands") ammo = 30; });
 ```
 
-`rig.info` lists the bones to name in `mask` (or their roles, `role:upperArm.L`). Add `"space": "model"` for a torso that
+`rig.info` lists the bones to name in `mask` (or their roles, `role:arm_upper.L`). Add `"space": "model"` for a torso that
 keeps aiming while the hips turn.
 
 ### 9.25.2 Building a character in parts, and animating it with commands

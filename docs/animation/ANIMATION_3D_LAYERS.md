@@ -15,7 +15,7 @@ have [layers of their own](ANIMATION_2D.md#layers); this page is about glTF mode
       "points": [ { "clip": "Walk", "at": 1.4 }, { "clip": "Run", "at": 4 } ] } } },
   "layers": [
     { "name": "upper", "mask": { "bones": ["spine*"] }, "space": "model", "clip": "aim" },
-    { "name": "hands", "mask": { "bones": ["role:upperArm.L", "role:upperArm.R"] } } ] }
+    { "name": "hands", "mask": { "bones": ["role:arm_upper.L", "role:arm_upper.R"] } } ] }
 ```
 
 ```js
@@ -59,7 +59,7 @@ the file's.
 ## Masks
 
 ```json
-"mask": { "bones": ["spine*", "role:upperArm.L"], "without": ["role:head"], "weights": { "spine1": 0.3 },
+"mask": { "bones": ["spine*", "role:arm_upper.L"], "without": ["role:head"], "weights": { "spine_1": 0.3 },
           "feather": 1, "children": true, "morphs": ["*"] }
 ```
 
@@ -72,7 +72,7 @@ the file's.
 | `weights` | The exact weight (0 to 1) of the bones it names, not of their children. A mask with `weights` only has those bones. |
 | `morphs` | Morph targets (names, `*`) the layer drives. A layer with a mask and no `morphs` leaves every morph target alone; a layer with no mask drives those its clips have. |
 
-A list is the same as `{"bones": [...]}`. A graph file may name masks in `masks` (`{"upper": {"bones": ["spine"]}}`), and
+A list is the same as `{"bones": [...]}`. A graph file may name masks in `masks` (`{"upper": {"bones": ["spine*"]}}`), and
 a layer, in the file or inline, then writes `"mask": "upper"`. `validate` reports a name or a role that matches no bone
 of the model, with a suggestion, and a mask that leaves every bone at 0.
 

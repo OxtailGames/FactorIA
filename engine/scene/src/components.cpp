@@ -3731,7 +3731,7 @@ static void register_animator(TypeRegistry& r) {
             "weights, children, feather, morphs} or a named one of the graph file, weight may name a parameter, and a "
             "layer may also have blend, space (\"local\" or \"model\"), sync (\"base\" or a layer) and root "
             "(docs/animation/ANIMATION_3D_LAYERS.md). Example: [{\"name\": \"upper\", \"clip\": \"Aim\", \"mask\": "
-            "{\"bones\": [\"spine\"]}}].")
+            "{\"bones\": [\"spine*\"]}}].")
         .field("events", &Animator::events,
                "Clip events, an array of {clip, time, name?, feel?, blend?}: when the clip's time passes `time` "
                "(seconds) the game event "
