@@ -810,7 +810,7 @@ Reads every texture and glTF model of the project (or `folder`) and, for each pl
 
 ## `assets.optimize_skin` (modifies state)
 
-Not released yet (on main after 0.77.0).
+Since 0.78.0.
 
 Make a .glb or .gltf's skin cost less: keep each vertex's heaviest joints (maxInfluences) and drop the joints no vertex follows and nothing names (pruneJoints), with a report of what stays and why.
 
@@ -4091,7 +4091,7 @@ Records a chain in the document's `chains` and fits the rig again: `segments` bo
 
 ## `rig.add_socket` (modifies state)
 
-Not released yet (on main after 0.77.0).
+Since 0.78.0.
 
 Add a named place on a skinned model (a grip on a hand, a slot on the back) for things to hang from with a BoneAttachment.
 
@@ -4215,7 +4215,7 @@ Takes the chain called `name` out of the document's `chains` (rig.info lists the
 
 ## `rig.remove_socket` (modifies state)
 
-Not released yet (on main after 0.77.0).
+Since 0.78.0.
 
 Remove a socket that rig.add_socket added to a rig document or to a model's import settings.
 
