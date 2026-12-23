@@ -423,10 +423,10 @@ private:
         bool startChecked = false;  // the start-overlap check ran for this body
         float carry = 0.0f;         // fraction of a sub-step's move left undone because of too many impacts
         float chainDrag = 0.0f;     // > 0 for a body of a joint chain (three or more jointed dynamic bodies)
-        bool posed = false;         // jointed to another dynamic body: joint errors are removed by position (by_position)
-        float jointDrag = 1.0f;     // RigidBody3D.chainDrag: the extra velocity damping (1/s) of that body in a chain
-        int iterations = 8;         // solver iterations per sub-step for the constraints of this body
-        bool navObstacle = false;   // Collider3D.navObstacle: blocks NavMesh3D cells instead of being baked into them
+        bool posed = false;      // jointed to another dynamic body: joint errors are removed by position (by_position)
+        float jointDrag = 1.0f;  // RigidBody3D.chainDrag: the extra velocity damping (1/s) of that body in a chain
+        int iterations = 8;      // solver iterations per sub-step for the constraints of this body
+        bool navObstacle = false;  // Collider3D.navObstacle: blocks NavMesh3D cells instead of being baked into them
         bool navWalkable =
             false;  // Collider3D.navWalkable: its top surface is walkable on the NavMesh3D wherever it is now
         bool character = false;  // CharacterController3D: kinematic capsule moved by move_character
@@ -939,7 +939,7 @@ private:
         bool driveOn = false;
         Vec3 driveImp, driveError, driveKinv[3];
         Soft driveSoft{};
-        float restTime = 0.0f;  // seconds the orientation motor has been where it can get
+        float restTime = 0.0f;   // seconds the orientation motor has been where it can get
         float restError = 0.0f;  // how far from its target it was when that time began
         // sixDof: the joint axis `angle` is the twist about (Z, or the one of X and Y it turns about alone)
         int twistAxis = 2;

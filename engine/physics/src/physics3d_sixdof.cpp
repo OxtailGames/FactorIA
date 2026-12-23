@@ -47,8 +47,8 @@ void Physics3D::factor_rows(Rows6& r, const Body& A, const Body* B, Vec3 leverA,
     }
 }
 
-Physics3D::HeldRow Physics3D::hold_row(const Rows6& r, const Body& A, const Body* B, Vec3 leverA, Vec3 leverB,
-                                       Vec3 lin, Vec3 ang) {
+Physics3D::HeldRow Physics3D::hold_row(const Rows6& r, const Body& A, const Body* B, Vec3 leverA, Vec3 leverB, Vec3 lin,
+                                       Vec3 ang) {
     // What one unit of impulse on the row does to the rate of the row of direction (l, a).
     const Vec3 wa = inv_inertia_mul(A, cross(leverA, lin) + ang);
     const Vec3 wb = B ? inv_inertia_mul(*B, cross(leverB, lin) + ang) : Vec3{};
@@ -170,8 +170,8 @@ void Physics3D::sixdof_angles(JointState& j, const Body& A, const Vec3* RB, DofR
         swingX.dir = ref[0];
         swingY.dir = ref[1];
     }
-    j.angle = twist_angle(j.rest, A.rot, RB, j.frame[k], j.angle,
-                          j.dof[std::size_t(3 + k)].motion == JointMotion3D::Free);
+    j.angle =
+        twist_angle(j.rest, A.rot, RB, j.frame[k], j.angle, j.dof[std::size_t(3 + k)].motion == JointMotion3D::Free);
     DofRow& twist = turns[k];
     const Vec3 sum = ref[2] + now;
     const float len = length(sum);

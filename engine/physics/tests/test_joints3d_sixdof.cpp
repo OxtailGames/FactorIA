@@ -632,7 +632,6 @@ TEST_CASE("3d joint sixdof: no number of a joint or a mass can make a body NaN o
             ok = ok && finite(s.world.world_position(e)) && finite(s.world.get<Transform>(e)->rotation) &&
                  finite(rb.velocity) && finite(rb.angularVelocity) && finite(j.reactionForce) &&
                  finite(j.reactionTorque) && std::isfinite(j.angle) && std::isfinite(j.translation);
-
         }
         return ok;
     };
@@ -685,8 +684,7 @@ float fastest(Sim& s, const std::vector<Entity>& links, int steps) {
 }  // namespace
 
 TEST_CASE("3d joint: a heavy body held far from its anchor, with a child, stays where it is") {
-    for (const JointType3D type :
-         {JointType3D::Fixed, JointType3D::SixDof, JointType3D::Hinge, JointType3D::Slider}) {
+    for (const JointType3D type : {JointType3D::Fixed, JointType3D::SixDof, JointType3D::Hinge, JointType3D::Slider}) {
         CAPTURE(static_cast<int>(type));
         Sim s;
         const std::vector<Entity> links =
@@ -703,8 +701,7 @@ TEST_CASE("3d joint: a heavy body held far from its anchor, with a child, stays 
 }
 
 TEST_CASE("3d joint: a long lever arm settles against limits, motors and locked axes") {
-    for (const JointType3D type :
-         {JointType3D::Hinge, JointType3D::Fixed, JointType3D::Slider, JointType3D::SixDof}) {
+    for (const JointType3D type : {JointType3D::Hinge, JointType3D::Fixed, JointType3D::Slider, JointType3D::SixDof}) {
         for (const int n : {1, 2, 3}) {
             CAPTURE(static_cast<int>(type));
             CAPTURE(n);
@@ -740,8 +737,7 @@ TEST_CASE("3d joint: a long lever arm settles against limits, motors and locked 
 }
 
 TEST_CASE("3d joint: 1000 kg hanging from a 1 kg link swings down and never gains speed") {
-    for (const JointType3D type :
-         {JointType3D::Ball, JointType3D::Fixed, JointType3D::Hinge, JointType3D::SixDof}) {
+    for (const JointType3D type : {JointType3D::Ball, JointType3D::Fixed, JointType3D::Hinge, JointType3D::SixDof}) {
         for (const bool level : {false, true}) {
             CAPTURE(static_cast<int>(type));
             CAPTURE(level);
