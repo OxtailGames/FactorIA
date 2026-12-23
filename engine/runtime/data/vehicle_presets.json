@@ -1,0 +1,247 @@
+{
+  "format": "factoria.vehicle-presets/1",
+  "presets": [
+    {
+      "name": "cityCar",
+      "doc": "A small front-wheel drive hatchback: soft, forgiving, about 1150 kg.",
+      "nominal": {
+        "size": [1.75, 1.45, 4.0], "clearance": 0.18, "wheelRadius": 0.3, "wheelWidth": 0.2, "track": 1.5,
+        "axles": [-1.275, 1.275], "mass": 1150, "comHeight": 0.5, "frontWeight": 0.6,
+        "boxes": [
+          {"name": "chassis", "size": [1.2, 0.4, 3.9], "centre": [0, 0.42, 0]},
+          {"name": "body", "size": [1.75, 0.34, 4.0], "centre": [0, 0.82, 0]},
+          {"name": "cabin", "size": [1.55, 0.46, 2.1], "centre": [0, 1.22, 0.25]}
+        ]
+      },
+      "fields": {
+        "Vehicle": {
+          "torqueCurve": [[1000, 130], [1750, 210], [3000, 220], [4500, 200], [5500, 175], [6500, 140]],
+          "idleRpm": 850, "maxRpm": 6500, "engineInertia": 0.12, "engineBraking": 45, "transmission": "automatic",
+          "gears": [3.7, 2.1, 1.4, 1.05, 0.85, 0.7], "reverseRatio": 3.6, "finalDrive": 3.9, "shiftUpRpm": 5500,
+          "shiftDownRpm": 2000, "shiftTime": 0.3, "autoReverse": true, "clutchTorque": 320, "drive": "front",
+          "frontShare": 0.4, "frontDifferential": "open", "frontDiffPreload": 50, "frontDiffLock": 0.3,
+          "rearDifferential": "open", "rearDiffPreload": 50, "rearDiffLock": 0.3, "maxSteerAngle": 38,
+          "highSpeedSteerAngle": 10, "steerFadeSpeed": 30, "steerRate": 140, "ackermann": 1, "dragArea": 0.62,
+          "downforceArea": 0, "downforceBalance": 0.5
+        },
+        "Wheel": {
+          "inertia": 0.9, "cast": "ray", "suspensionTravel": 0.18, "suspensionFrequency": 1.6, "bumpDamping": 0.35,
+          "reboundDamping": 0.55, "bumpStop": 0.04, "handbrakeTorque": 1800, "tyre": "road", "tyreGrip": 1
+        },
+        "frontWheel": {"antiRoll": 9000, "brakeTorque": 1400},
+        "rearWheel": {"antiRoll": 7000, "brakeTorque": 800}
+      }
+    },
+    {
+      "name": "sportsCar",
+      "doc": "A rear-wheel drive coupe with a limited slip differential, sport tyres and firm springs, about 1350 kg.",
+      "nominal": {
+        "size": [1.9, 1.22, 4.4], "clearance": 0.12, "wheelRadius": 0.33, "wheelWidth": 0.25, "rearWheelWidth": 0.29,
+        "track": 1.62, "axles": [-1.325, 1.325], "mass": 1350, "comHeight": 0.42, "frontWeight": 0.48,
+        "boxes": [
+          {"name": "chassis", "size": [1.2, 0.5, 4.2], "centre": [0, 0.4, 0]},
+          {"name": "body", "size": [1.9, 0.24, 4.4], "centre": [0, 0.8, 0]},
+          {"name": "cabin", "size": [1.5, 0.3, 1.7], "centre": [0, 1.07, 0.3]}
+        ]
+      },
+      "fields": {
+        "Vehicle": {
+          "torqueCurve": [[1000, 250], [2000, 380], [3500, 450], [5000, 460], [6500, 420], [7500, 340]],
+          "idleRpm": 900, "maxRpm": 7500, "engineInertia": 0.18, "engineBraking": 80, "transmission": "automatic",
+          "gears": [3.4, 2.2, 1.65, 1.3, 1.05, 0.85], "reverseRatio": 3.2, "finalDrive": 3.7, "shiftUpRpm": 6900,
+          "shiftDownRpm": 3000, "shiftTime": 0.15, "autoReverse": true, "clutchTorque": 650, "drive": "rear",
+          "frontShare": 0.4, "frontDifferential": "open", "frontDiffPreload": 50, "frontDiffLock": 0.3,
+          "rearDifferential": "limitedSlip", "rearDiffPreload": 100, "rearDiffLock": 0.4, "maxSteerAngle": 34,
+          "highSpeedSteerAngle": 9, "steerFadeSpeed": 40, "steerRate": 180, "ackermann": 1, "dragArea": 0.65,
+          "downforceArea": 0.4, "downforceBalance": 0.45
+        },
+        "Wheel": {
+          "inertia": 1.2, "cast": "ray", "suspensionTravel": 0.12, "suspensionFrequency": 2.2, "bumpDamping": 0.45,
+          "reboundDamping": 0.65, "bumpStop": 0.03, "handbrakeTorque": 2500, "tyre": "sport", "tyreGrip": 1
+        },
+        "frontWheel": {"antiRoll": 18000, "brakeTorque": 2600},
+        "rearWheel": {"antiRoll": 14000, "brakeTorque": 1600}
+      }
+    },
+    {
+      "name": "offRoad",
+      "doc": "A four-wheel drive with long travel, off-road tyres and a rear limited slip differential, about 2100 kg.",
+      "nominal": {
+        "size": [1.95, 1.95, 4.6], "clearance": 0.3, "wheelRadius": 0.4, "wheelWidth": 0.28, "track": 1.65,
+        "axles": [-1.425, 1.425], "mass": 2100, "comHeight": 0.75, "frontWeight": 0.52,
+        "boxes": [
+          {"name": "chassis", "size": [1.2, 0.5, 4.4], "centre": [0, 0.58, 0]},
+          {"name": "body", "size": [1.95, 0.52, 4.6], "centre": [0, 1.1, 0]},
+          {"name": "cabin", "size": [1.8, 0.59, 2.7], "centre": [0, 1.655, 0.45]}
+        ]
+      },
+      "fields": {
+        "Vehicle": {
+          "torqueCurve": [[800, 350], [1600, 480], [2500, 500], [3500, 420], [4500, 300]],
+          "idleRpm": 750, "maxRpm": 4500, "engineInertia": 0.3, "engineBraking": 110, "transmission": "automatic",
+          "gears": [4.7, 3.0, 2.1, 1.5, 1.15, 0.85], "reverseRatio": 4.4, "finalDrive": 3.7, "shiftUpRpm": 3800,
+          "shiftDownRpm": 1500, "shiftTime": 0.3, "autoReverse": true, "clutchTorque": 750, "drive": "all",
+          "frontShare": 0.45, "frontDifferential": "open", "frontDiffPreload": 50, "frontDiffLock": 0.3,
+          "rearDifferential": "limitedSlip", "rearDiffPreload": 150, "rearDiffLock": 0.5, "maxSteerAngle": 36,
+          "highSpeedSteerAngle": 12, "steerFadeSpeed": 25, "steerRate": 120, "ackermann": 1, "dragArea": 1.1,
+          "downforceArea": 0, "downforceBalance": 0.5
+        },
+        "Wheel": {
+          "inertia": 2.5, "cast": "sphere", "suspensionTravel": 0.26, "suspensionFrequency": 1.4, "bumpDamping": 0.4,
+          "reboundDamping": 0.65, "bumpStop": 0.06, "handbrakeTorque": 3000, "tyre": "offroad", "tyreGrip": 1
+        },
+        "frontWheel": {"antiRoll": 6000, "brakeTorque": 3000},
+        "rearWheel": {"antiRoll": 5000, "brakeTorque": 2200}
+      }
+    },
+    {
+      "name": "van",
+      "doc": "A loaded-height delivery van with a diesel engine and rear drive, about 2300 kg.",
+      "nominal": {
+        "size": [2.0, 2.45, 5.3], "clearance": 0.2, "wheelRadius": 0.34, "wheelWidth": 0.22, "track": 1.7,
+        "axles": [-1.7, 1.7], "mass": 2300, "comHeight": 0.85, "frontWeight": 0.52,
+        "boxes": [
+          {"name": "chassis", "size": [1.35, 0.44, 5.1], "centre": [0, 0.46, 0]},
+          {"name": "cargo", "size": [2.0, 1.76, 4.1], "centre": [0, 1.57, 0.6]},
+          {"name": "cabin", "size": [1.95, 1.0, 1.2], "centre": [0, 1.19, -2.05]}
+        ]
+      },
+      "fields": {
+        "Vehicle": {
+          "torqueCurve": [[800, 200], [1500, 380], [2500, 400], [3500, 340], [4200, 260]],
+          "idleRpm": 800, "maxRpm": 4500, "engineInertia": 0.25, "engineBraking": 90, "transmission": "automatic",
+          "gears": [4.2, 2.5, 1.6, 1.15, 0.9, 0.75], "reverseRatio": 3.9, "finalDrive": 4.1, "shiftUpRpm": 3600,
+          "shiftDownRpm": 1500, "shiftTime": 0.35, "autoReverse": true, "clutchTorque": 550, "drive": "rear",
+          "frontShare": 0.4, "frontDifferential": "open", "frontDiffPreload": 50, "frontDiffLock": 0.3,
+          "rearDifferential": "open", "rearDiffPreload": 50, "rearDiffLock": 0.3, "maxSteerAngle": 38,
+          "highSpeedSteerAngle": 9, "steerFadeSpeed": 27, "steerRate": 110, "ackermann": 1, "dragArea": 1.35,
+          "downforceArea": 0, "downforceBalance": 0.5
+        },
+        "Wheel": {
+          "inertia": 1.6, "cast": "ray", "suspensionTravel": 0.18, "suspensionFrequency": 1.7, "bumpDamping": 0.4,
+          "reboundDamping": 0.6, "bumpStop": 0.04, "handbrakeTorque": 3000, "tyre": "road", "tyreGrip": 1
+        },
+        "frontWheel": {"antiRoll": 14000, "brakeTorque": 2600},
+        "rearWheel": {"antiRoll": 10000, "brakeTorque": 2000}
+      }
+    },
+    {
+      "name": "lorry",
+      "doc": "A rigid three-axle lorry with rear drive, truck tyres and a `hitch` entity at the back, about 9000 kg.",
+      "nominal": {
+        "size": [2.5, 3.2, 7.6], "clearance": 0.42, "wheelRadius": 0.52, "wheelWidth": 0.32, "track": 2.05,
+        "axles": [-2.7, 1.35, 2.65], "mass": 9000, "comHeight": 1.25, "frontWeight": 0.42, "hitchHeight": 0.95,
+        "boxes": [
+          {"name": "chassis", "size": [1.4, 0.5, 7.5], "centre": [0, 0.8, 0]},
+          {"name": "deck", "size": [2.5, 0.35, 5.0], "centre": [0, 1.27, 1.3]},
+          {"name": "cabin", "size": [2.5, 2.05, 2.3], "centre": [0, 2.17, -2.65]}
+        ]
+      },
+      "fields": {
+        "Vehicle": {
+          "torqueCurve": [[600, 1200], [1000, 1900], [1400, 2000], [1900, 1700], [2300, 1300]],
+          "idleRpm": 600, "maxRpm": 2500, "engineInertia": 2.5, "engineBraking": 700, "transmission": "automatic",
+          "gears": [9.0, 6.5, 4.7, 3.4, 2.5, 1.8, 1.35, 1.0], "reverseRatio": 8.5, "finalDrive": 3.4,
+          "shiftUpRpm": 2000, "shiftDownRpm": 1100, "shiftTime": 0.5, "autoReverse": true, "clutchTorque": 3000,
+          "drive": "rear", "frontShare": 0.4, "frontDifferential": "open", "frontDiffPreload": 50,
+          "frontDiffLock": 0.3, "rearDifferential": "limitedSlip", "rearDiffPreload": 400, "rearDiffLock": 0.3,
+          "maxSteerAngle": 40, "highSpeedSteerAngle": 8, "steerFadeSpeed": 22, "steerRate": 70, "ackermann": 1,
+          "dragArea": 5.5, "downforceArea": 0, "downforceBalance": 0.5
+        },
+        "Wheel": {
+          "inertia": 14, "cast": "ray", "suspensionTravel": 0.16, "suspensionFrequency": 1.9, "bumpDamping": 0.45,
+          "reboundDamping": 0.65, "bumpStop": 0.03, "handbrakeTorque": 12000, "tyre": "truck", "tyreGrip": 1
+        },
+        "frontWheel": {"antiRoll": 40000, "brakeTorque": 9000},
+        "rearWheel": {"antiRoll": 60000, "brakeTorque": 7000}
+      }
+    },
+    {
+      "name": "motorbike",
+      "doc": "A road motorbike with its rider, two wheels on the centre line and rear drive, about 270 kg. The numbers do not keep it upright by themselves.",
+      "nominal": {
+        "size": [0.7, 1.15, 2.05], "clearance": 0.18, "wheelRadius": 0.31, "wheelWidth": 0.12, "rearWheelWidth": 0.17,
+        "track": 0, "axles": [-0.72, 0.72], "mass": 270, "comHeight": 0.6, "frontWeight": 0.5,
+        "boxes": [
+          {"name": "frame", "size": [0.2, 0.3, 0.9], "centre": [0, 0.55, 0]},
+          {"name": "tank", "size": [0.34, 0.2, 0.55], "centre": [0, 0.78, -0.15]},
+          {"name": "seat", "size": [0.24, 0.1, 0.6], "centre": [0, 0.82, 0.38]},
+          {"name": "handlebar", "size": [0.7, 0.05, 0.05], "centre": [0, 1.12, -0.55]}
+        ]
+      },
+      "fields": {
+        "Vehicle": {
+          "torqueCurve": [[1500, 55], [3000, 75], [6000, 100], [9000, 105], [11000, 90], [12000, 75]],
+          "idleRpm": 1300, "maxRpm": 12000, "engineInertia": 0.03, "engineBraking": 20, "transmission": "automatic",
+          "gears": [2.6, 1.9, 1.5, 1.25, 1.1, 1.0], "reverseRatio": 2.6, "finalDrive": 4.5, "shiftUpRpm": 10500,
+          "shiftDownRpm": 4500, "shiftTime": 0.1, "autoReverse": true, "clutchTorque": 180, "drive": "rear",
+          "frontShare": 0.4, "frontDifferential": "open", "frontDiffPreload": 0, "frontDiffLock": 0,
+          "rearDifferential": "open", "rearDiffPreload": 0, "rearDiffLock": 0, "maxSteerAngle": 32,
+          "highSpeedSteerAngle": 4, "steerFadeSpeed": 20, "steerRate": 120, "ackermann": 0, "dragArea": 0.35,
+          "downforceArea": 0, "downforceBalance": 0.5
+        },
+        "Wheel": {
+          "inertia": 0.45, "cast": "ray", "suspensionTravel": 0.13, "suspensionFrequency": 1.9, "bumpDamping": 0.4,
+          "reboundDamping": 0.6, "bumpStop": 0.025, "handbrakeTorque": 200, "tyre": "motorbike", "tyreGrip": 1
+        },
+        "frontWheel": {"antiRoll": 0, "brakeTorque": 450},
+        "rearWheel": {"antiRoll": 0, "brakeTorque": 250}
+      }
+    },
+    {
+      "name": "kart",
+      "doc": "A go-kart: very stiff, short travel, locked rear axle, brakes at the back only, one gear, about 160 kg.",
+      "nominal": {
+        "size": [1.25, 0.55, 1.8], "clearance": 0.045, "wheelRadius": 0.135, "wheelWidth": 0.11,
+        "rearWheelWidth": 0.19, "track": 1.05, "axles": [-0.53, 0.53], "mass": 160, "comHeight": 0.22,
+        "frontWeight": 0.43,
+        "boxes": [
+          {"name": "floor", "size": [0.7, 0.05, 1.7], "centre": [0, 0.1, 0]},
+          {"name": "seat", "size": [0.4, 0.35, 0.35], "centre": [0, 0.3, 0.2]},
+          {"name": "nose", "size": [0.6, 0.12, 0.25], "centre": [0, 0.14, -0.78]}
+        ]
+      },
+      "fields": {
+        "Vehicle": {
+          "torqueCurve": [[2000, 14], [4000, 19], [7000, 22], [10000, 21], [13000, 16], [14000, 12]],
+          "idleRpm": 1800, "maxRpm": 14000, "engineInertia": 0.01, "engineBraking": 3, "transmission": "automatic",
+          "gears": [1.0], "reverseRatio": 1.0, "finalDrive": 7.5, "shiftUpRpm": 13000, "shiftDownRpm": 4000,
+          "shiftTime": 0, "autoReverse": true, "clutchTorque": 40, "drive": "rear", "frontShare": 0.4,
+          "frontDifferential": "open", "frontDiffPreload": 0, "frontDiffLock": 0, "rearDifferential": "locked",
+          "rearDiffPreload": 0, "rearDiffLock": 0, "maxSteerAngle": 30, "highSpeedSteerAngle": 14,
+          "steerFadeSpeed": 20, "steerRate": 240, "ackermann": 1, "dragArea": 0.45, "downforceArea": 0,
+          "downforceBalance": 0.5
+        },
+        "Wheel": {
+          "inertia": 0.08, "cast": "ray", "suspensionTravel": 0.05, "suspensionFrequency": 4.5, "bumpDamping": 0.5,
+          "reboundDamping": 0.6, "bumpStop": 0.01, "handbrakeTorque": 100, "tyre": "kart", "tyreGrip": 1
+        },
+        "frontWheel": {"antiRoll": 0, "brakeTorque": 0},
+        "rearWheel": {"antiRoll": 0, "brakeTorque": 120}
+      }
+    }
+  ],
+  "feels": [
+    {
+      "name": "arcade",
+      "doc": "More grip, quicker steering that keeps more lock at speed, flatter in turns, faster gear changes.",
+      "scale": {
+        "Vehicle": {"steerRate": 1.6, "highSpeedSteerAngle": 1.35, "shiftTime": 0.5, "engineBraking": 0.7},
+        "Wheel": {"tyreGrip": 1.25, "antiRoll": 1.5, "bumpDamping": 1.15, "reboundDamping": 1.15}
+      }
+    },
+    {
+      "name": "balanced",
+      "doc": "The preset as written, with nothing scaled.",
+      "scale": {"Vehicle": {}, "Wheel": {}}
+    },
+    {
+      "name": "simulation",
+      "doc": "A little less grip and roll stiffness, slower steering with nearly all its lock at speed, slower gear changes.",
+      "scale": {
+        "Vehicle": {"steerRate": 0.75, "highSpeedSteerAngle": 1.8, "shiftTime": 1.35, "engineBraking": 1.2},
+        "Wheel": {"tyreGrip": 0.92, "antiRoll": 0.85}
+      }
+    }
+  ]
+}

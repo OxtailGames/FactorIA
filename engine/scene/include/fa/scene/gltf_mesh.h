@@ -48,13 +48,26 @@ struct GltfMesh {
 // Sets `path` as every map of `image` in its material, in `mesh.materials` and in the submeshes that use it.
 void set_gltf_image_path(GltfMesh& mesh, const GltfEmbeddedImage& image, const std::string& path);
 
+// One node of a glTF file, for a tool that takes a model apart (vehicle.create).
+struct GltfNode {
+    std::string name;          // decoded; "" when the file gives none
+    int parent = -1;           // index in the list, -1 = no parent
+    std::vector<Vec3> points;  // the positions of its own triangle primitives, placed by the node's world transform
+};
+// Every node of the file in file order: the index `keep` of read_gltf_mesh takes. A file that places more than
+// kMaxProceduralVertices positions is refused, as read_gltf_mesh refuses it; `limits` and the other errors are its too.
+Result<std::vector<GltfNode>> read_gltf_nodes(const std::string& path, const ImportLimits& limits = {});
+
 // `path` is project-relative (or absolute) and ends in .glb or .gltf. Errors name the file and say what is wrong. A file over `limits` (the
 // project's importLimits, fa/core/import_limits.h) is refused with the teaching message of check_import_limit.
-Result<GltfMesh> read_gltf_mesh(const std::string& path, const ImportLimits& limits = {});
+// `keep`, when given, places only the nodes whose entry is not 0 (one per node of read_gltf_nodes; a node past its end
+// is left out): the other nodes add no triangles, materials, pictures or morph targets.
+Result<GltfMesh> read_gltf_mesh(const std::string& path, const ImportLimits& limits = {},
+                                const std::vector<std::uint8_t>* keep = nullptr);
 // The same on a file already in memory (a .glb, or a .gltf whose buffers are embedded; an external .bin is looked up through fa::fs
 // next to `path`, which names the file in the errors and is not read). The fuzz target `gltf` and tests call it.
 Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, const std::string& path,
-                                      const ImportLimits& limits = {});
+                                      const ImportLimits& limits = {}, const std::vector<std::uint8_t>* keep = nullptr);
 
 // The bounding box of the model (every mesh node placed by its world transform, like read_gltf_mesh) from the min/max of the POSITION
 // accessors, with no buffer decoded and no mesh built. The file is still read whole (fa::fs has no ranged read, and the file may live in a

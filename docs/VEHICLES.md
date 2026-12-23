@@ -30,6 +30,100 @@ and the vehicle.
 
 The fields of each component, with their ranges and defaults, are in the component reference (`Vehicle`, `Wheel`).
 
+## Making one with `vehicle.create`
+
+```json
+vehicle.create {"model": "assets/car.glb", "preset": "sportsCar", "feel": "arcade", "position": [0, 0, 0]}
+vehicle.create {"entity": "player_car", "preset": "offRoad"}
+vehicle.create {"preset": "lorry", "name": "truck"}
+```
+
+What it starts from:
+
+- **A model** (`model`, or an `entity` whose `MeshRenderer` shows a `.glb`/`.gltf`). The wheels are objects of their
+  own in the file. The command writes `body.glb` and one `.glb` per wheel into `dir` (default `assets/vehicles/<name>`)
+  and builds the entity from them. The model itself is only read. Materials are kept, and the textures packed inside the
+  model are written into `dir` too. A texture the model keeps in a file of its own is not copied: the new files point at
+  it, and one outside the project is left out with a warning. Skins, animations, cameras and lights are not carried
+  over. Only glTF is split: any other mesh on the entity stays as it is, with a warning.
+- **An entity with parts as children** (`entity` with mesh children). Nothing is written to disk: each wheel's parts move
+  under a new pivot, which the `Wheel` names as its `visual`. A model that a child shows is not split from above: when
+  the child shows `model`, or (with no `model`) a glTF with wheels in it, the error says which `entity` to pass.
+- **Nothing** (no `model`, and no `entity` or an empty one). It builds the preset's vehicle out of cubes and cylinders.
+
+The result has `RigidBody3D`, a box `Collider3D`, `Vehicle`, one child with a `Wheel` per wheel (`wheel_fl`, `wheel_fr`,
+`wheel_rl`, `wheel_rr`; `wheel_f`, `wheel_r` for a motorbike; `wheel_a1l`, `wheel_a1r`... with three axles or more) and,
+for the lorry, a `hitch` child at the back that marks where a trailer goes (no trailers are simulated). The vehicle
+faces -Z. A new one stands with its origin on the ground under the middle of its wheels.
+
+How it reads a model:
+
+- A wheel is found by name (wheel, tyre, rim, rueda, roue, Rad, ruota, roda, koło and others) or, without names, by
+  shape: a round part about an axle, near the bottom. Parts with one centre (tyre, rim, hub) are one wheel. Spare
+  wheels, steering wheels, flywheels, wheel arches and whatever sits higher than the road wheels are left out. A name
+  that says one of these counts for what hangs below the part too, unless that is most of the car (a root called
+  `Spare_Parts_Truck` still has its wheels).
+- Radius and width are measured, and so are track and wheelbase.
+- The front comes from names (front, rear, FL, delantera, avant, headlight...). With nothing that says, a model is taken
+  to face +Z, the glTF convention, and child parts to face -Z.
+- The mass is the preset's, scaled by the volume of the model (of the simple shapes: by `scale`).
+- The warnings of the glTF reader (a texture left out, morph targets read in their base shape...) are in `warnings`.
+
+The result says what it found (`wheels` with the parts each came `from`, `mass`, `centerOfMass`, `wheelbase`, `track`,
+`body`, `forward`), what it guessed (`guessed`, each line with the argument or field that changes it), what it left
+alone (`ignored`) and `warnings`. To correct it: `wheels` (names of the parts that are wheels, at least two),
+`forward` (`+x`, `-x`, `+z`, `-z`; the axles must run across it), `scale` (0.01 for a model in centimetres), `mass`.
+`dryRun` returns all of this and writes nothing. A model whose wheels are not separate objects is an error that lists
+the parts it has: split them in the modelling tool.
+
+`replace` makes again a vehicle this command made, or gives a `Vehicle` without wheels its wheels. It keeps the `scale`,
+`forward` and folder of before unless they are given (or `model` names another model), and on a vehicle made from child
+entities it first puts the wheel parts back under the parents they had.
+
+A file that differs is written over only with `replace`, and only when it is this vehicle's: the command made it from the
+same model, and no other entity, scene or prefab names its folder. A file the command did not write is never written
+over. When the folder holds another vehicle's files (two models called `car.glb`, one model at two sizes, a copy of
+this vehicle) the new ones go to `<name>_2`, `<name>_3`..., and the result says so; a
+`dir` you give that holds them is an error. Undo is the list of calls in the result's `undo`; they put the entities back
+and leave the written files on disk.
+
+**The collider and the centre of mass.** The `Collider3D` is a box around the body, from above the hubs up: it does not
+reach the road, so that kerbs meet the wheels first. The centre of mass is `RigidBody3D.centerOfMass`, an offset from the
+centre of that box, low and towards the axle that carries more weight. Lower it when the vehicle rolls over in a turn.
+
+## Presets and feels
+
+| `preset` | Mass (kg) | Wheel radius (m) | Track / axles | Drive | Gears | Peak torque (Nm) | Suspension (Hz) | Tyre |
+|---|---|---|---|---|---|---|---|---|
+| `cityCar` | 1150 | 0.30 | 1.50 / 2 | front | 6 | 220 | 1.6 | `road` |
+| `sportsCar` | 1350 | 0.33 | 1.62 / 2 | rear | 6 | 460 | 2.2 | `sport` |
+| `offRoad` | 2100 | 0.40 | 1.65 / 2 | all | 6 | 500 | 1.4 | `offroad` |
+| `van` | 2300 | 0.34 | 1.70 / 2 | rear | 6 | 400 | 1.7 | `road` |
+| `lorry` | 9000 | 0.52 | 2.05 / 3 | rear | 8 | 2000 | 1.9 | `truck` |
+| `motorbike` | 270 | 0.31 | one line | rear | 6 | 105 | 1.9 | `motorbike` |
+| `kart` | 160 | 0.135 | 1.05 / 2 | rear | 1 | 22 | 4.5 | `kart` |
+
+The sizes are those of the preset's own shapes; on a model they are measured, and the engine, brakes and anti-roll bars
+are scaled to its mass and wheels. A motorbike is two wheels in line: these numbers do not keep it upright by
+themselves.
+
+`feel` goes over any preset: `balanced` (the preset as written), `arcade` (more grip and roll stiffness, quicker
+steering that keeps more lock at speed, faster gear changes) or `simulation` (less grip and roll stiffness, slower
+steering with more lock at speed, slower gear changes).
+
+## Changing the tuning: `vehicle.apply_preset`
+
+```json
+vehicle.apply_preset {"entity": "player_car", "feel": "simulation", "keep": ["gears", "Wheel.tyreGrip"]}
+```
+
+It sets the fields a preset owns on the `Vehicle` and its `Wheel`s (engine, gearbox, drive, steering, air, suspension,
+brakes, tyres), scaled to the vehicle's mass and wheel size. `preset` or `feel` left out is the one applied before. Mass,
+sizes, positions, visuals, input actions and `Wheel.steered`, `driven` and `handbrake` stay. `keep` names fields to
+leave as they are; `overwritten` lists those it changed that no longer held what the last preset gave them (your own
+edits). `changed` lists every change, and `dryRun` only reports it. What was applied, with the mass and the wheel
+radius it was applied to, is noted in `Vehicle.setup`, which the simulation does not read.
+
 ## Input and state
 
 `throttle`, `brake`, `handbrake`, `clutch` (0 to 1), `steer` (-1 left to 1 right) and `gear` (the gear asked for: -1
