@@ -890,3 +890,22 @@ TEST_CASE("3d joint break: a chain saved at rest just under its breakForce holds
     b.run(30);
     CHECK(b.broken.empty());
 }
+
+TEST_CASE("3d joint sixdof: a swing of exactly half a turn is past its limit, not back at zero") {
+    Sim s;
+    Entity box = add_box(s.world, "box", {0, 0, 0}, {0.2f, 0.2f, 0.2f}, true);
+    s.world.get<RigidBody3D>(box)->gravityScale = 0.0f;
+    Joint3D& j = s.world.add<Joint3D>(box);
+    j.type = JointType3D::SixDof;
+    j.angularX = JointMotion3D::Limited;
+    j.angularY = JointMotion3D::Limited;
+    j.angularLower = {-30, -30, 0};
+    j.angularUpper = {30, 30, 0};
+    s.run(2);
+    s.world.get<Transform>(box)->rotation = {180.0f, 0, 0};
+    s.run(120);
+    const Vec3 up = s.world.get<Transform>(box)->rotation;
+    CHECK(std::fabs(up.x) < 45.0f);
+    CHECK(std::fabs(up.y) < 45.0f);
+    CHECK(std::fabs(up.z) < 45.0f);
+}

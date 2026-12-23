@@ -159,6 +159,13 @@ void Physics3D::sixdof_angles(JointState& j, const Body& A, const Vec3* RB, DofR
     swingY.value = dc.x * g;
     swingY.dir = ref[0] * (dc.x * dc.y * dg) + ref[1] * (dc.z * g - dc.x * dc.x * dg) - ref[2] * (dc.y * g);
     swingX.rate = swingY.rate = 1.0f;
+    if (dc.z < 0.0f && sinT < 0.02f) {  // swung (all but) half a turn: the formulas above lose it, at 180 degrees to 0
+        const float ux = sinT > 1e-6f ? -dc.y / sinT : 1.0f, uy = sinT > 1e-6f ? dc.x / sinT : 0.0f;
+        swingX.value = ux * theta;
+        swingY.value = uy * theta;
+        swingX.dir = ref[0];
+        swingY.dir = ref[1];
+    }
     j.angle = twist_angle(j.rest, A.rot, RB, j.frame[k], j.angle,
                           j.dof[std::size_t(3 + k)].motion == JointMotion3D::Free);
     DofRow& twist = turns[k];
@@ -361,14 +368,17 @@ void Physics3D::correction_impulse(const JointState& j, const Body& A, const Bod
         if (rows.n < 6) target[rows.n] = b;
         rows.add({}, dir);
     };
-    // A limit row that pushes; its target is a correction only when it is past the limit.
+    // A limit that pushes is one row, whichever of its two sides does (they push along the same direction); its target
+    // is a correction only when it is past the limit.
+    auto past = [&](float value, float lower, float upper) {
+        if (value < lower) return -limit_bound(value - lower, h, posed);
+        return upper < value ? limit_bound(upper - value, h, posed) : 0.0f;
+    };
     auto length_limits = [&](Vec3 dir, float value, float lower, float upper, float lowImp, float upImp) {
-        if (lowImp != 0.0f) linear(dir, value < lower ? -limit_bound(value - lower, h, posed) : 0.0f);
-        if (upImp != 0.0f) linear(dir, upper < value ? limit_bound(upper - value, h, posed) : 0.0f);
+        if (lowImp != 0.0f || upImp != 0.0f) linear(dir, past(value, lower, upper));
     };
     auto angle_limits = [&](Vec3 dir, float rate, float value, float lower, float upper, float lowImp, float upImp) {
-        if (lowImp != 0.0f) angular(dir, value < lower ? -limit_bound(value - lower, h, posed) * rate : 0.0f);
-        if (upImp != 0.0f) angular(dir, upper < value ? limit_bound(upper - value, h, posed) * rate : 0.0f);
+        if (lowImp != 0.0f || upImp != 0.0f) angular(dir, past(value, lower, upper) * rate);
     };
     const bool point = j.type == JointType3D::Hinge || j.type == JointType3D::Ball || j.type == JointType3D::Fixed;
     const float gain = kJointBeta / h;
