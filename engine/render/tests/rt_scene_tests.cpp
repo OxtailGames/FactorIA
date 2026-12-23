@@ -1884,6 +1884,21 @@ TEST_CASE("rt skin: the CPU twin of the kernel is the vertex shader's blend of f
     CHECK(p.x == doctest::Approx(1.0f));
 }
 
+TEST_CASE("rt skin: the CPU twin blends a wide vertex's eight joints, or its four heaviest under the limit") {
+    std::vector<Mat4> palette(8, Mat4::identity());
+    for (int j = 0; j < 8; ++j) palette[std::size_t(j)] = Mat4::translate({float(j), 0, 0});
+    std::vector<float> rows(render::kRtSkinMaxPaletteFloats);
+    render::rt_skin_pack_palette(palette, rows.data());
+    // heaviest first, as a wide vertex is stored: 7, 6, ... 0 with shares 8..1 of 36
+    const render::SkinVertexWide s = render::pack_skin_vertex_wide(
+        {7, 6, 5, 4, 3, 2, 1, 0},
+        {8.0f / 36, 7.0f / 36, 6.0f / 36, 5.0f / 36, 4.0f / 36, 3.0f / 36, 2.0f / 36, 1.0f / 36});
+    Vec3 p = render::rt_skin_position(Vec3{0, 0, 0}, s, rows.data(), 8);
+    CHECK(p.x == doctest::Approx(168.0f / 36).epsilon(1e-3));  // the shares times the joints
+    p = render::rt_skin_position(Vec3{0, 0, 0}, s, rows.data(), 8, 4);
+    CHECK(p.x == doctest::Approx((7.0f * 8 + 6 * 7 + 5 * 6 + 4 * 5) / 26.0f).epsilon(1e-3));  // renormalised
+}
+
 void install_rig_file(const char* repoRelative, const char* projectPath) {
     std::ifstream in(std::string(FA_REPO_ROOT) + "/" + repoRelative, std::ios::binary);
     std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
