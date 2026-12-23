@@ -842,3 +842,33 @@ TEST_CASE("face eyes: a skeleton that is replaced, or has fewer nodes than the c
     r.step(3);
     CHECK(r.an().rt.solvedPose.rotation.size() == small->nodes.size());
 }
+
+TEST_CASE("face: a morph target named like a mood is that mood's face") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
+    Rig r;
+    Face& f = r.add_face();
+    MorphWeights& m = r.add_morph({"smile", "happy", "wink"});
+    f.moodBlend = 0.5f;
+    f.mood = "happy";
+    r.step();
+    CHECK(w(m, "happy") == doctest::Approx(1.0f));
+    CHECK(w(m, "smile") == 0.0f);  // the target stands for the whole mood: no channels on top
+    CHECK(w(m, "wink") == 0.0f);
+    f.moodWeight = 0.5f;
+    r.step(45);  // a new weight blends like a new mood
+    CHECK(w(m, "happy") == doctest::Approx(0.5f));
+    // a mood of the engine with no target of its own takes the channels again, and the target leaves over moodBlend
+    f.moodWeight = 1.0f;
+    f.mood = "neutral";
+    r.step(15);
+    CHECK(w(m, "happy") > 0.0f);
+    CHECK(w(m, "happy") < 1.0f);
+    r.step(30);
+    CHECK(w(m, "happy") == 0.0f);
+    // a target that is no mood of the engine can still be asked for by name
+    f.mood = "wink";
+    r.step(45);
+    CHECK(w(m, "wink") == doctest::Approx(1.0f));
+    release_face(r.world, r.e);
+    CHECK(w(m, "wink") == 0.0f);
+}

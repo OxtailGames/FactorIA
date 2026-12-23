@@ -5,6 +5,7 @@
 
 #include "fa/core/det_math.h"
 #include "fa/core/log.h"
+#include "fa/core/strings.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/ik3d.h"
 #include "fa/scene/puppet2d.h"
@@ -67,7 +68,23 @@ std::vector<std::string> names_of(const Json& names) {
 }
 
 void build_morph_map(FaceRuntime& rt, const MorphWeights& m) {
-    const FaceMorphMap map = resolve_face_morphs(names_of(m.names));
+    const std::vector<std::string> names = names_of(m.names);
+    const FaceMorphMap map = resolve_face_morphs(names);
+    std::vector<char> taken(names.size(), 0);
+    auto take = [&](const std::vector<int>& targets) {
+        for (int i : targets)
+            if (i >= 0 && std::size_t(i) < taken.size()) taken[std::size_t(i)] = 1;
+    };
+    for (const std::vector<int>& targets : map.viseme) take(targets);
+    for (const std::vector<int>& targets : map.channel) take(targets);
+    for (const std::vector<int>& targets : map.channelNegative) take(targets);
+    rt.moodTargets.clear();
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        if (taken[i] || names[i].empty()) continue;
+        const std::string name = to_lower(names[i]);
+        const bool mood = name != "neutral" && (name == "relaxed" || mood_lookup(nullptr, name).ok());
+        rt.moodTargets.push_back({int(i), name, 0.0f, mood});
+    }
     for (int c = 0; c < kCh; ++c) {
         rt.pos[std::size_t(c)] = map.channel[std::size_t(c)];
         rt.neg[std::size_t(c)] = map.channelNegative[std::size_t(c)];
@@ -182,11 +199,18 @@ void step_mood(const World& world, Entity e, Face& f, FaceRuntime& rt, float dt,
         }
         if (doc) rt.moodPath.clear();
     }
-    if (!rt.started || f.mood != rt.moodSeen || doc != rt.docSeen) {
+    const std::string wanted = rt.moodTargets.empty() ? std::string() : to_lower(f.mood);
+    const bool byTarget =
+        !wanted.empty() && wanted != "neutral" &&
+        std::any_of(rt.moodTargets.begin(), rt.moodTargets.end(), [&](const auto& t) { return t.name == wanted; });
+    if (!rt.started || f.mood != rt.moodSeen || doc != rt.docSeen || byTarget != rt.moodByTarget) {
         rt.moodSeen = f.mood;
         rt.docSeen = doc;
+        rt.moodByTarget = byTarget;
         const Result<const Mood*> found = mood_lookup(doc.get(), f.mood);
-        if (found) {
+        if (byTarget) {
+            rt.moodRaw = {};  // the target shows the mood, not the channels
+        } else if (found) {
             rt.moodRaw = (*found)->channels;
         } else {
             FA_WARN("scene", "entity '{}': Face.mood: {} {}", world.id_of(e), found.error().message,
@@ -197,6 +221,15 @@ void step_mood(const World& world, Entity e, Face& f, FaceRuntime& rt, float dt,
     std::array<float, FaceRuntime::kChannels> to{};
     for (int c = 0; c < kCh; ++c) to[std::size_t(c)] = rt.moodRaw[std::size_t(c)] * w;
     const float blend = std::clamp(finite_or(f.moodBlend, 0.25f), 0.0f, 10.0f);
+    for (FaceRuntime::MoodTarget& t : rt.moodTargets) {
+        const float goal = byTarget && t.name == wanted ? w : 0.0f;
+        if (!rt.started || blend <= 0.0f) {
+            t.level = goal;
+        } else {
+            const float most = dt / blend;
+            t.level += std::clamp(goal - t.level, -most, most);
+        }
+    }
     if (!rt.started || blend <= 0.0f) {
         rt.mood = to;
         rt.moodTo = to;
@@ -324,6 +357,13 @@ void update_face(World& world, float dt, const FaceHooks& hooks) {
         const LipSync* lip = world.get<LipSync>(e);
         find_eyes(rt, animator);
         rt.eyesDriven = rt.eyeNode[0] >= 0 || rt.eyeNode[1] >= 0;
+        if (!morph) {
+            rt.mapped = false;
+            rt.morphSlots.clear();
+            rt.moodTargets.clear();
+        } else if (!rt.mapped || rt.namesHash != morph_names_hash(*morph)) {
+            build_morph_map(rt, *morph);
+        }
 
         step_mood(world, e, f, rt, step, hooks);
         step_blink(world, f, rt);
@@ -366,9 +406,10 @@ void update_face(World& world, float dt, const FaceHooks& hooks) {
         bool drives = rt.eyesDriven;
         // ---- Morph targets.
         if (morph) {
-            if (!rt.mapped || rt.namesHash != morph_names_hash(*morph)) build_morph_map(rt, *morph);
             const std::size_t n = rt.morphSlots.size();
-            drives = drives || morph_has_targets(rt, !rt.eyesDriven);
+            drives = drives || morph_has_targets(rt, !rt.eyesDriven) || rt.moodByTarget ||
+                     std::any_of(rt.moodTargets.begin(), rt.moodTargets.end(),
+                                 [](const auto& t) { return t.mood || t.level > 0.0f; });
             if (n > 0) {
                 rt.morphValue.assign(n, 0.0f);
                 rt.morphTouched.assign(n, 0);
@@ -389,6 +430,11 @@ void update_face(World& world, float dt, const FaceHooks& hooks) {
                         add(rt.pos[std::size_t(c)], v);
                     }
                 }
+                for (const FaceRuntime::MoodTarget& t : rt.moodTargets) {
+                    if (t.level <= 0.0f || std::size_t(t.index) >= n) continue;
+                    rt.morphValue[std::size_t(t.index)] = std::max(rt.morphValue[std::size_t(t.index)], t.level);
+                    rt.morphTouched[std::size_t(t.index)] = 1;
+                }
                 if (morph->weights.size() < n) morph->weights.resize(n, 0.0f);
                 for (std::size_t i = 0; i < n; ++i) {
                     if (!rt.morphTouched[i]) continue;
@@ -403,9 +449,6 @@ void update_face(World& world, float dt, const FaceHooks& hooks) {
                     morph->weights.set(i, out);
                 }
             }
-        } else {
-            rt.mapped = false;
-            rt.morphSlots.clear();
         }
 
         // ---- Puppet2D.
