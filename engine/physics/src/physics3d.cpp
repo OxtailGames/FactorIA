@@ -12,6 +12,7 @@
 #include <cmath>
 #include <format>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <unordered_set>
 #include <utility>
@@ -52,10 +53,9 @@ constexpr float kCastSkin = 0.01f;  // shape casts: penetration at `from` up to 
 constexpr float kManifoldGap = 0.003f;    // box-box manifold points this far above the reference face still count (m)
 constexpr int kRigidIterations = 8;       // velocity iterations of the rigid-body solver, per sub-step
 constexpr int kChainIterations = 16;      // ...for the bodies of a chain of three or more joined bodies (a rope bridge)
-constexpr int kRestoreIterations = 1024;  // ...and in the first step of a breakable joint between them
+constexpr float kRatioPerIteration = 2.0f;  // ...and one per this much of a jointed group's heaviest / lightest mass
+constexpr int kHeavyIterations = 512;       // ...up to this
 constexpr float kChainDrag = 1.0f;        // ...and those bodies lose this much speed per second (1/s): a bridge settles
-constexpr float kJointMassRatio =
-    20.0f;  // jointed bodies: the heaviest counts as at most this many times a lighter one
 // A bone that moves or turns faster than this between two steps, and was not already about that fast the step before,
 // has jumped (a teleport, a respawn): no velocity.
 constexpr float kBoneMaxSpeed = 50.0f;   // m/s
@@ -1719,40 +1719,29 @@ void Physics3D::step(World& world, float dt) {
                 bodies_[i].posed = true;
                 chainsMarked_ = true;
             }
-        // A light body cannot carry a far heavier one through a few iterations: it was flung about ever faster. Among
-        // jointed bodies, one counts as at least 1/kJointMassRatio of the heaviest (it falls no differently, it only
-        // answers the joints and the contacts as a heavier body would).
-        std::vector<float>& heaviest = S.heaviest;
-        heaviest.assign(n, 0.0f);
-        for (std::size_t i = 0; i < n; ++i)
-            if (bodies_[i].posed) {
-                float& top = heaviest[chains.find(i)];
-                top = std::max(top, bodies_[i].mass);
-            }
-        for (std::size_t i = 0; i < n; ++i) {
-            Body& b = bodies_[i];
-            if (!b.posed) continue;
-            const float least = heaviest[chains.find(i)] / kJointMassRatio;
-            if (b.mass >= least) continue;
-            const float scale = b.mass / least;
-            b.invMass *= scale;
-            b.invI = b.invI * scale;
-        }
         for (std::size_t i = 0; i < n; ++i)
             if (dyn(i) && size[chains.find(i)] >= 3) {
                 bodies_[i].iterations = kChainIterations;
                 bodies_[i].chainDrag = kChainDrag;
                 chainsMarked_ = true;
             }
-        // A joint just made (a scene that starts or was loaded: what a joint was pulling with is not saved) leaves the
-        // solver nothing to start from. With its usual iterations a chain then reads far over or under for a few
-        // steps, enough to break a joint that holds.
-        for (const JointState* jp : jointOrder_) {
-            if (!jp->active || !jp->fresh || !(jp->breakForce > 0.0f || jp->breakTorque > 0.0f)) continue;
-            const std::size_t root = chains.find(dyn(jp->ia) || !jp->hasB ? jp->ia : jp->ib);
-            if (size[root] < 2) continue;  // a joint of its own is solved exactly at once
-            for (std::size_t i = 0; i < n; ++i)
-                if (dyn(i) && chains.find(i) == root) bodies_[i].iterations = kRestoreIterations;
+        // A heavy body at the end of light ones converges slowly, and an impulse carried over half solved feeds the
+        // chain energy. Such a group gets more iterations, in proportion to its mass ratio; its masses stay as they are.
+        std::vector<float>&most = S.mostInvMass, &least = S.leastInvMass;  // per group, by its root
+        most.assign(n, 0.0f);
+        least.assign(n, std::numeric_limits<float>::max());
+        for (std::size_t i = 0; i < n; ++i) {
+            if (!dyn(i) || !bodies_[i].posed) continue;
+            const std::size_t root = chains.find(i);
+            most[root] = std::max(most[root], bodies_[i].invMass);
+            least[root] = std::min(least[root], bodies_[i].invMass);
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            if (!dyn(i) || !bodies_[i].posed) continue;
+            const std::size_t root = chains.find(i);
+            const float ratio = least[root] > 0.0f ? most[root] / least[root] : 1.0f;
+            const float wanted = std::min(ratio / kRatioPerIteration, float(kHeavyIterations));
+            bodies_[i].iterations = std::max(bodies_[i].iterations, int(wanted));
         }
     }
     const int subs = std::max(settings_.subSteps, 1);

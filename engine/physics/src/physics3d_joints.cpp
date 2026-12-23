@@ -111,20 +111,31 @@ void Physics3D::push_at(Body& b, Vec3 r, Vec3 impulse) {
 }
 void Physics3D::push_ang(Body& b, Vec3 L) { b.angVel += inv_inertia_mul(b, L) * kRadToDeg; }
 
+// What a joint carries over to start the next solve with.
+void Physics3D::drop_impulses(JointState& j) {
+    j.pImp = j.aImp = {};
+    j.lowImp = j.upImp = j.motorImp = 0.0f;
+    j.swingImp = j.twistLowImp = j.twistUpImp = j.rodImp = j.springImp = 0.0f;
+    j.dofImp = {};
+    j.driveImp = {};
+}
+
 // Faster than this a sub-step turns or moves a jointed body so far that the rows, linear in the step, feed on their own
-// error (a motor asked for 10 km/s reached infinity in two steps). Whatever the numbers, no joint passes it on.
+// error (a motor asked for 10 km/s reached infinity in two steps). Whatever the numbers, no joint passes it on: the body
+// is slowed, and its joint forgets the impulses that took it there, which would only grow as the next steps' start.
 void Physics3D::bound_joint_speeds() {
     auto bound = [](Vec3& v, float most) {
         const float size = length(v);
-        if (size <= most) return;
+        if (size <= most) return false;
         v = std::isfinite(size) ? v * (most / size) : Vec3{};
+        return true;
     };
-    for (const JointState* j : jointOrder_) {
+    for (JointState* j : jointOrder_) {
         if (!j->active || !j->live) continue;
         for (Body* b : {&bodies_[j->ia], j->hasB ? &bodies_[j->ib] : nullptr}) {
             if (!b) continue;
-            bound(b->vel, kJointMaxSpeed);
-            bound(b->angVel, kJointMaxSpeed * kRadToDeg);
+            const bool fast = bound(b->vel, kJointMaxSpeed);
+            if (bound(b->angVel, kJointMaxSpeed * kRadToDeg) || fast) drop_impulses(*j);
         }
     }
 }
@@ -183,12 +194,8 @@ void Physics3D::build_joint(JointState& j, const Body& a, const Body* b, const J
     j.carriedP = j.carriedL = {};
     j.fresh = true;
     j.stepped = false;
-    j.pImp = j.aImp = {};
-    j.lowImp = j.upImp = j.motorImp = 0.0f;
-    j.swingImp = j.twistLowImp = j.twistUpImp = j.rodImp = j.springImp = 0.0f;
+    drop_impulses(j);
     j.n = {};
-    j.dofImp = {};
-    j.driveImp = {};
     if (jt.type == JointType3D::SixDof) {
         build_sixdof_frame(j, jt);
         for (int i = 0; i < 3; ++i) {
@@ -978,7 +985,9 @@ bool Physics3D::prepare_joints(float h) {
         }
         Vec3 L{};
         if (j.type == JointType3D::Hinge) {
-            L = j.t1 * j.aImp.x + j.t2 * j.aImp.y + j.aw * (j.lowImp + j.upImp + j.motorImp);
+            // Kept in world space (a basis across the axis jumps as the axis swings), flattened onto the present one.
+            j.aImp = j.aImp - j.aw * dot(j.aImp, j.aw);
+            L = j.aImp + j.aw * (j.lowImp + j.upImp + j.motorImp);
         } else if (j.type == JointType3D::Fixed || j.type == JointType3D::Slider) {
             L = j.aImp;
         } else if (j.type == JointType3D::Ball) {
@@ -1093,7 +1102,7 @@ void Physics3D::solve_joints(float h, int iteration) {
             if (j.type == JointType3D::Fixed)
                 j.aImp += Vec3{x[3], x[4], x[5]};
             else
-                j.aImp += Vec3{x[3], x[4], 0.0f};
+                j.aImp += j.t1 * x[3] + j.t2 * x[4];
         }
         // A ball's point: the two anchors move together.
         if (j.type == JointType3D::Ball) {
@@ -1208,8 +1217,8 @@ void Physics3D::push_held(JointState& j, Body& A, Body* B, Vec3 leverB, const He
         L += j.lock.ang[r] * x;
     }
     if (j.type == JointType3D::Hinge) {
-        j.pImp -= P;  // as a point keeps it: -pImp on A; aImp: along t1 and t2
-        j.aImp += Vec3{dot(L, j.t1), dot(L, j.t2), 0.0f};
+        j.pImp -= P;  // as a point keeps it: -pImp on A
+        j.aImp += L;
     } else if (j.type == JointType3D::Slider) {
         j.pImp += P;
         j.aImp += L;

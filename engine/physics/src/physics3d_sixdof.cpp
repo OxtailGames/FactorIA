@@ -152,7 +152,10 @@ void Physics3D::sixdof_angles(JointState& j, const Body& A, const Vec3* RB, DofR
     const float theta = det::atan2(sinT, dc.z);
     float g = 1.0f + theta * theta / 6.0f, dg = -1.0f / 3.0f;  // theta / sin(theta) and its slope over cos(theta)
     if (sinT > 1e-3f || dc.z < 0.0f) {
-        const float s = std::max(sinT, 0.02f);
+        // Floored only past a quarter turn (near half a turn the rows below take over). A small swing divides by its own
+        // sine: floored, its angle and Jacobian came out short and changed size from step to step, and the warm-started
+        // impulse overshot by up to as much.
+        const float s = dc.z < 0.0f ? std::max(sinT, 0.02f) : sinT;
         g = theta / s;
         dg = (dc.z * g - 1.0f) / (s * s);
     }
@@ -512,7 +515,7 @@ void Physics3D::measure_joints(float h, bool first, bool last) {
         switch (j.type) {
             case JointType3D::Hinge:
                 P = -j.pImp;
-                L = j.t1 * j.aImp.x + j.t2 * j.aImp.y + j.aw * (j.lowImp + j.upImp + j.motorImp);
+                L = j.aImp + j.aw * (j.lowImp + j.upImp + j.motorImp);
                 break;
             case JointType3D::Ball:
                 P = -j.pImp;

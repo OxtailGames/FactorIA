@@ -610,7 +610,7 @@ private:
         std::unordered_set<std::uint64_t> joinTargets;  // sync: bodies another entity's Joint3D is attached to
         UnionFind chains, islands;
         std::vector<int> chainSize, carrier;
-        std::vector<float> heaviest;  // per group of jointed dynamic bodies, at its root
+        std::vector<float> mostInvMass, leastInvMass;  // of each jointed group, by its root
         std::vector<char> inJoint, charCarried, inScope, loaded, isMover, isSpecial, supported, hold, ready;
         std::vector<std::size_t> carriable, riders, toiBodies, movers, special, groupOf, root;
         std::vector<std::size_t> boneBodies;  // the bodies on bones that take a velocity in this step
@@ -964,6 +964,7 @@ private:
     bool prepare_joints(float h);  // false when no joint is active
     void solve_joints(float h, int iteration);
     void finish_joints(World& world, float dt);
+    static void drop_impulses(JointState& j);
     static void build_joint(JointState& j, const Body& a, const Body* b, const Joint3D& jt);
     static void apply_reference(JointState& j, const Body& a, const Body* b, const Joint3D& jt);
     static void write_record(JointState& j, const Joint3D& jt);
