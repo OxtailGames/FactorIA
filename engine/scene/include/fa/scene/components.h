@@ -1949,6 +1949,8 @@ struct Animator {
 
 // What a GeometryCache does at the end of its range.
 enum class GeometryCacheLoop : std::int32_t { Once, Loop, PingPong };
+// Where a GeometryCache's frames are while it plays: see the `playback` field.
+enum class GeometryCachePlayback : std::int32_t { Auto, Stream, Gpu };
 
 // Plays a deforming mesh animation imported as a geometry cache (.fageo, docs/assets/ASSETS_GEOMETRY_CACHE.md). The clock runs
 // in the fixed step (update_geometry_caches, geo_cache_player.h); the renderer streams and draws the frame of `time`.
@@ -1972,6 +1974,7 @@ struct GeometryCache {
     bool interpolate = true;
     bool castShadows = true;
     bool receiveShadows = true;
+    GeometryCachePlayback playback = GeometryCachePlayback::Auto;
 };
 
 // The weights of the morph targets (blend shapes) of the model on this entity (M108). `names` (a JSON array of strings) are targets of the model by name, empty

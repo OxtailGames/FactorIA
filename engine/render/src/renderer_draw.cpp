@@ -24,6 +24,7 @@
 #include <cmath>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -244,6 +245,9 @@ struct Renderer::Impl::DrawContext {
     // frame's and the history counts (prevHistory): the prepass with motion vectors reads it (fa_skin_info.z); -1 = the same weights.
     std::map<std::pair<std::uint64_t, const SubMesh*>, int> morphPrevBase;
     int morph_prev_base(const MeshItem& mi, const SubMesh& part) const;
+    // The headers of the geometry caches that play from the GPU: one per entity and track (GeoAnim), which each instance
+    // carries (write_instance_rows), so the entities of a cache draw together; -1 = none (the frame before: same pose).
+    std::map<const GeoAnim*, std::pair<int, int>> geoBase;
     // fill_prev_models: whether the entities' histories count this frame (false after a cut: no motion of their own), and the game time of
     // the frame before in seconds, what a material's vertex() reads as fa_time.x in the prepass's second run (the time now after a cut).
     bool prevHistory = false;
@@ -517,6 +521,16 @@ std::uint64_t skin_palette_key(const Animator& a, int skin) {
 static_assert(VIEW_mesh_fa_morph_tex == kMorphView,
               "morph.h names the view of the delta image: keep it with mesh_common.glsl");
 
+// DrawContext::morph_base of a geometry cache that plays from the GPU: the header is in the instance data, not in the
+// draw's block (mesh_common.glsl, fa_morph_header).
+constexpr int kMorphPerInstance = std::numeric_limits<int>::max();
+
+// A part of such a cache: it has a delta image and no morph targets of its own (a LOD or an impostor card drawn in its
+// place has neither).
+bool plays_from_image(const MeshItem& mi, const SubMesh& part) {
+    return mi.geoAnim && part.morphView.id && !part.morph;
+}
+
 // The uniform block fa_skin of a skinned or morphed draw (mesh_common.glsl): x = the texels from the palette of skin 0 of the animator (the
 // first texel of it is in the INSTANCE data, write_instance_rows) to the palette of the part's skin `skin` (0 for `a` null = not skinned);
 // w = the first texel of skin 0's palette (-1 for none), which only a draw from buffers (FA_BUFFER_INST, whose instances carry no data) reads;
@@ -530,8 +544,9 @@ mesh_fa_skin_t pack_skin_morph(const Renderer::Impl::DrawContext& ctx, const Ani
     // the palettes before it on every draw; an animator drawn in bind pose (no base) reads nothing, so its offset is 0.
     const int base0 = a ? ctx.skin_base(*a, 0) : -1, baseSkin = a ? ctx.skin_base(*a, skin) : -1;
     u.fa_skin_info[0] = base0 >= 0 && baseSkin >= 0 ? float(baseSkin - base0) : 0.0f;
-    u.fa_skin_info[1] = float(morphBase);
-    u.fa_skin_info[2] = morphBase >= 0 ? float(prevMorphBase) : -1.0f;
+    const auto texel = [](int base) { return base == kMorphPerInstance ? -2.0f : float(base); };
+    u.fa_skin_info[1] = texel(morphBase);
+    u.fa_skin_info[2] = morphBase >= 0 ? texel(prevMorphBase) : -1.0f;
     u.fa_skin_info[3] = a ? float(ctx.skin_base(*a, 0)) : -1.0f;
     return u;
 }
@@ -1659,6 +1674,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
         mi.morphW = sm.morphW;
         mi.morph = sm.morph;
         mi.geoCache = sm.geo != nullptr;
+        mi.geoAnim = sm.geoAnim;
         mi.bmin = sm.bmin;
         mi.bmax = sm.bmax;
         mi.paramsHash = sm.paramsHash;
@@ -2961,12 +2977,14 @@ int Renderer::Impl::DrawContext::skin_base(const Animator& a, int skin) const {
 }
 
 int Renderer::Impl::DrawContext::morph_base(const MeshItem& mi, const SubMesh& part) const {
+    if (mi.geoAnim) return plays_from_image(mi, part) ? kMorphPerInstance : -1;
     if (!mi.morph || morphBase.empty()) return -1;
     const auto it = morphBase.find({mi.entity.bits(), &part});
     return it == morphBase.end() ? -1 : it->second;
 }
 
 int Renderer::Impl::DrawContext::morph_prev_base(const MeshItem& mi, const SubMesh& part) const {
+    if (mi.geoAnim) return plays_from_image(mi, part) ? kMorphPerInstance : -1;
     if (!mi.morph || morphPrevBase.empty()) return -1;
     const auto it = morphPrevBase.find({mi.entity.bits(), &part});
     return it == morphPrevBase.end() ? -1 : it->second;
@@ -3000,6 +3018,7 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
     ctx.skinPalBase.clear();
     ctx.morphBase.clear();
     ctx.morphPrevBase.clear();
+    ctx.geoBase.clear();
     const bool canSample = !noPaletteSampling && gpu.device().pixel_format_caps(gpu::PixelFormat::Rgba32F).sample;
     const int rowCap = palette_row_cap(paletteRowCap, gpu.device().limits().maxImageSize2d);
     const std::size_t maxTexels = std::size_t(kPrevPaletteWidth) * std::size_t(rowCap);
@@ -3055,9 +3074,48 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
         }
         e.frame = postSerial;
     };
+    // The header of a geometry cache that plays from the GPU: its two frames as two morph targets, and for the motion
+    // vectors those of the game frame before.
+    auto geo_header = [&](GeoAnim& a, bool opaque) {
+        const bool keep = keepMorphs && opaque;
+        if (keep && a.serial != postSerial) {
+            a.before = a.serial != 0 && a.serial + 1 == postSerial ? a.shown : a.now;
+            a.shown = a.now;
+            a.serial = postSerial;
+        }
+        if (ctx.geoBase.count(&a)) return;
+        const auto active = [](const GeoAnim::Pose& p) {
+            render::MorphActive m;
+            const bool two = p.a != p.b && p.alpha > 0.0f;
+            m.count = two ? 2 : 1;
+            m.target[0] = p.a;
+            m.weight[0] = two ? 1.0f - p.alpha : 1.0f;
+            m.target[1] = p.b;
+            m.weight[1] = p.alpha;
+            return m;
+        };
+        const bool moved = keep && ctx.prevHistory && !(a.before == a.now);
+        const std::size_t own = std::size_t(morph_header_texels(2));
+        const std::size_t first = texels.size() / 4, count = moved ? own * 2 : own;
+        if (!canSample || first + count > maxTexels) {
+            morphClipped = true;
+            return;
+        }
+        texels.resize(texels.size() + count * 4);
+        render::morph_pack_header(active(a.now), a.vertices, a.width, a.flags, texels.data() + first * 4);
+        if (moved)
+            render::morph_pack_header(active(a.before), a.vertices, a.width, a.flags,
+                                      texels.data() + (first + own) * 4);
+        ctx.geoBase[&a] = {int(first), moved ? int(first + own) : -1};
+        any = true;
+    };
     for (const std::vector<MeshItem>* items : {&ctx.opaque, &ctx.blended}) {
         for (const MeshItem& mi : *items) {
             if (mi.lm.mesh || !mi.mesh) continue;
+            if (mi.geoAnim) {
+                geo_header(*mi.geoAnim, items == &ctx.opaque);
+                continue;
+            }
             // The entities fill_prev_models keeps a model of (and only those): their weights for the motion vectors.
             const bool keep = keepMorphs && items == &ctx.opaque && mi.visible && !mi.foliage && !mi.terrain &&
                               !mi.impostor && !mi.entity.is_null();
@@ -3151,8 +3209,9 @@ void Renderer::Impl::upload_skin_palettes(DrawContext& ctx) {
         if (canSample)
             FA_WARN(
                 "render",
-                "Too many skinned and morphed meshes in one camera's frame: the morph targets of the ones past what "
-                "the palette image holds ({} texels, shared with the joint palettes; a morph header takes 1 + "
+                "Too many skinned and morphed meshes in one camera's frame: the morph targets (and the frames of the "
+                "geometry caches on the GPU) of the ones past what the palette image holds ({} texels, shared with the "
+                "joint palettes; a morph header takes 1 + "
                 "ceil(count "
                 "/ 2) of them) are not blended (drawn in their base shape). Hint: draw fewer of them per camera, or "
                 "lower "
@@ -3315,6 +3374,16 @@ void Renderer::Impl::DrawContext::write_instance_rows() {
         if (opaqueItems && mi.anim) {
             const auto it = prevPalBase.find(prev_palette_key(i));
             if (it != prevPalBase.end()) prev = it->second;
+        }
+        if (mi.geoAnim) {  // the header of its own frames, where a skinned instance carries its palettes
+            const auto it = geoBase.find(mi.geoAnim);
+            if (it != geoBase.end()) {
+                set_instance_extra(m, it->second.first, opaqueItems ? it->second.second : -1,
+                                   pack_instance_tint(mi.tint));
+                return;
+            }
+            set_instance_extra(m, -1, -1, pack_instance_tint(mi.tint));  // not placed: its first frame
+            return;
         }
         // A plant with the wind channel (M111.2b) carries its wind values where a skinned instance carries its palettes: the programs that
         // move it (wind_level) read them, and no other program of such an instance reads those two places.
@@ -6520,7 +6589,15 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                         if (pd.mat) matMorph = material_morph_program(*assets, pd, skinned ? kProgMeshSkin : kProgMesh);
                         if (pd.mat ? !matMorph : !gpu.morph_ready(skinned, mi.lodFade != 0.0f)) {
                             morphBase = -1;
-                            if (pd.mat && !pd.clip && !warnedMorphMaterial) {
+                            if (pd.mat && !pd.clip && mi.geoAnim && !warnedMorphMaterial) {
+                                warnedMorphMaterial = true;
+                                FA_WARN(
+                                    "render",
+                                    "A GeometryCache plays from the GPU, but the program its material '{}' needs for "
+                                    "that did not build, so it stays in its first frame. Hint: set its `playback` to "
+                                    "\"stream\"; the log above says what the graphics driver rejected.",
+                                    pd.mat->path);
+                            } else if (pd.mat && !pd.clip && !warnedMorphMaterial) {
                                 warnedMorphMaterial = true;
                                 FA_WARN("render",
                                         "Mesh '{}' blends morph targets (MorphWeights), but the material '{}' has no "

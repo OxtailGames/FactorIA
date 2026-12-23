@@ -3810,7 +3810,14 @@ static void register_geometry_cache(TypeRegistry& r) {
                "Blend between frames (tracks whose topology changes move by their velocities instead). false = hold "
                "each frame until the next.")
         .field("castShadows", &GeometryCache::castShadows, "Cast shadows from shadow-casting lights.")
-        .field("receiveShadows", &GeometryCache::receiveShadows, "Receive shadows from shadow-casting lights.");
+        .field("receiveShadows", &GeometryCache::receiveShadows, "Receive shadows from shadow-casting lights.")
+        .enum_field("playback", &GeometryCache::playback, {"auto", "stream", "gpu"},
+                    "Where the frames are while it plays. stream = read from the file as they are needed, the vertices "
+                    "made on the CPU: any cache, any length. gpu = every frame in a texture, sampled by the vertex "
+                    "shader: no CPU work per frame and entities of one cache at different times draw instanced; needs "
+                    "a track whose topology, UVs and vertex colors do not change and fits 256 MB (otherwise it "
+                    "streams). auto = gpu when the track takes 32 MB or less, else stream. assets.inspect says which "
+                    "each track gets and why.");
 }
 
 static void register_morph_weights(TypeRegistry& r) {

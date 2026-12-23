@@ -111,8 +111,9 @@ struct MeshItem {
     std::uint64_t skinLayout =
         0;  // skin_layout_key(anim) when set by the gatherer (0 = not computed: layout_of computes it)
     const MorphWeights* morphW = nullptr;  // the entity's MorphWeights (null = none: the mesh's default weights)
-    bool morph = false;     // a part blends a morph target (M108.1, mesh_cull_bounds): never batched with another
-    bool geoCache = false;  // a slot of a GeometryCache (geo_cache_draw.h): not in the ray tracing scene
+    bool morph = false;          // a part blends a morph target (M108.1, mesh_cull_bounds): never batched with another
+    bool geoCache = false;       // a slot of a GeometryCache (geo_cache_draw.h): not in the ray tracing scene
+    GeoAnim* geoAnim = nullptr;  // ... one that plays from the GPU: its frames are picked per instance
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};  // model-space bounds used for culling (the mesh's, or the skinned ones)
     bool visible = true;                // inside the camera frustum: drawn in the main pass
     bool casts = false;                 // inside a shadow map's frustum and castShadows: drawn in the shadow pass

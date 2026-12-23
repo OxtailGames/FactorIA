@@ -1,8 +1,11 @@
 #include "fa/scene/geo_cache_player.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <format>
+#include <utility>
 
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
@@ -133,6 +136,19 @@ std::vector<WorldProblem> geometry_cache_problems(const GeometryCache& c) {
                 out.push_back({false, "/materials/" + pointer_key(slot),
                                "'" + c.cache + "' has no material slot '" + slot + "': this entry does nothing.",
                                did_you_mean(slot, slots)});
+    if (c.playback == GeometryCachePlayback::Gpu) {
+        const bool tangents = !c.normalMap.empty() || !c.material.empty() || !c.materials.empty();
+        for (std::size_t t = 0; t < info.tracks.size(); ++t) {
+            if (!c.track.empty() && info.tracks[t].name != c.track) continue;
+            const GeoCacheAnimPlan plan = geometry_cache_anim_plan(**opened, t, tangents);
+            if (!plan.refusal.empty())
+                out.push_back(
+                    {false, "/playback",
+                     "Track '" + info.tracks[t].name + "' cannot play from the GPU: " + plan.refusal + ". It streams.",
+                     "Set `playback` to \"auto\" or \"stream\", or record a cache that fits (model.bake_cache "
+                     "with a lower `fps` or a shorter `duration`)."});
+        }
+    }
     if (info.duration() > 0.0 && static_cast<double>(c.startTime) >= info.duration())
         out.push_back(
             {false, "/startTime",
@@ -146,6 +162,55 @@ std::uint64_t geo_cache_frame_bytes(const GeoCacheTrackInfo& t) {
     const std::uint64_t per = sizeof(Vec3) * (1u + (t.hasNormals ? 1u : 0u) + (t.hasVelocities ? 1u : 0u)) +
                               (t.hasUvs ? sizeof(Vec2) : 0u) + (t.hasColors ? 4u * sizeof(float) : 0u);
     return std::uint64_t(t.maxVertices) * per + std::uint64_t(t.maxIndices) * sizeof(std::uint32_t);
+}
+
+GeoCacheAnimPlan geometry_cache_anim_plan(const GeoCache& cache, std::size_t track, bool tangents) {
+    GeoCacheAnimPlan plan;
+    const GeoCacheInfo& info = cache.info();
+    const GeoCacheTrackInfo& t = info.tracks[track];
+    const std::size_t frames = info.frame_count();
+    if (!t.constantTopology) {
+        plan.refusal = "its topology changes between frames";
+        return plan;
+    }
+    if (frames == 0 || t.maxVertices == 0) {
+        plan.refusal = "it has no vertices";
+        return plan;
+    }
+    const auto mirrors = [](const Mat4& m) {
+        return dot(m.transform_dir({1, 0, 0}), cross(m.transform_dir({0, 1, 0}), m.transform_dir({0, 0, 1}))) < 0.0f;
+    };
+    // One entry per (vertex data, transform): what a frame shows.
+    using Shape = std::pair<std::uint32_t, std::array<std::uint32_t, 16>>;
+    std::map<Shape, std::uint32_t> shapes;
+    const GeoCacheFrameRef& first = cache.frame(track, 0);
+    plan.mirrored = mirrors(first.transform);
+    plan.frameTarget.resize(frames);
+    for (std::size_t f = 0; f < frames; ++f) {
+        const GeoCacheFrameRef& ref = cache.frame(track, f);
+        if (ref.topologyChunk != first.topologyChunk) {
+            plan.refusal = "its UVs or vertex colors change between frames";
+            return plan;
+        }
+        if (mirrors(ref.transform) != plan.mirrored) {
+            plan.refusal = "its transform mirrors it in some frames only";
+            return plan;
+        }
+        Shape shape{ref.geometryChunk, {}};
+        static_assert(sizeof(ref.transform.m) == sizeof(shape.second));
+        std::memcpy(shape.second.data(), ref.transform.m, sizeof(shape.second));
+        const auto [it, added] = shapes.try_emplace(shape, static_cast<std::uint32_t>(plan.targetFrame.size()));
+        if (added) plan.targetFrame.push_back(f);
+        plan.frameTarget[f] = it->second;
+    }
+    // At most 2^32 frames and vertices times 48 bytes: saturated rather than wrapped.
+    const std::uint64_t texels = std::uint64_t(plan.targetFrame.size()) * std::uint64_t(t.maxVertices);
+    const std::uint64_t perTexelVertex = (tangents ? 3u : 2u) * 4u * sizeof(float);
+    plan.bytes = texels > UINT64_MAX / perTexelVertex ? UINT64_MAX : texels * perTexelVertex;
+    if (plan.bytes > kGeoCacheMaxAnimBytes)
+        plan.refusal = std::format("its frames take {} MB, more than the {} MB a track may keep on the GPU",
+                                   (plan.bytes >> 20) + 1, kGeoCacheMaxAnimBytes >> 20);
+    return plan;
 }
 
 bool geometry_cache_bounds(const GeometryCache& c, const GeoCache& cache, Vec3& lo, Vec3& hi) {

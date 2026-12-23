@@ -103,10 +103,9 @@ Result<void> load_procedural(BakeModel::Data& data, const World& world, const st
             if (d.colors.size() >= n * 4)
                 for (int c = 0; c < 4; ++c)
                     color[c] = std::round(std::clamp(d.colors[v * 4 + std::size_t(c)], 0.0f, 1.0f) * 255.0f) / 255.0f;
-            add_vertex(source, data.uvs, data.colors,
-                       {d.positions[v * 3], d.positions[v * 3 + 1], d.positions[v * 3 + 2]},
-                       {d.normals[v * 3], d.normals[v * 3 + 1], d.normals[v * 3 + 2]}, d.uvs[v * 2], d.uvs[v * 2 + 1],
-                       color);
+            add_vertex(
+                source, data.uvs, data.colors, {d.positions[v * 3], d.positions[v * 3 + 1], d.positions[v * 3 + 2]},
+                {d.normals[v * 3], d.normals[v * 3 + 1], d.normals[v * 3 + 2]}, d.uvs[v * 2], d.uvs[v * 2 + 1], color);
         }
         sm.vertexCount = used;
         sm.firstIndex = std::uint32_t(data.indices.size());
@@ -148,8 +147,8 @@ Result<void> load_gltf(BakeModel::Data& data, const std::string& mesh, const Imp
         const auto has = [](const PreparedTextureRef& t) { return t.kind != PreparedTextureRef::Kind::None; };
         sm.ownTexture = has(p.base) || has(p.normal) || has(p.metalRough) || has(p.emissive);
         const Color& e = p.material.emissiveFactor;
-        sm.ownFinish = e.r > 0 || e.g > 0 || e.b > 0 || p.material.doubleSided || p.material.blended ||
-                       p.material.alphaClip;
+        sm.ownFinish =
+            e.r > 0 || e.g > 0 || e.b > 0 || p.material.doubleSided || p.material.blended || p.material.alphaClip;
         BakeSource source;
         if (p.skin.size() == p.verts.size()) source.skin = std::move(p.skin);
         source.skinIndex = p.skinIndex;
@@ -187,24 +186,12 @@ Result<BakeModel> BakeModel::load(const World& world, const std::string& mesh, c
     return model;
 }
 
-std::size_t BakeModel::vertex_count() const {
-    return data_->vertices;
-}
-const std::vector<BakeSubmesh>& BakeModel::submeshes() const {
-    return data_->submeshes;
-}
-const std::vector<float>& BakeModel::uvs() const {
-    return data_->uvs;
-}
-const std::vector<float>& BakeModel::colors() const {
-    return data_->colors;
-}
-const std::vector<std::uint32_t>& BakeModel::indices() const {
-    return data_->indices;
-}
-bool BakeModel::wind_data() const {
-    return data_->wind;
-}
+std::size_t BakeModel::vertex_count() const { return data_->vertices; }
+const std::vector<BakeSubmesh>& BakeModel::submeshes() const { return data_->submeshes; }
+const std::vector<float>& BakeModel::uvs() const { return data_->uvs; }
+const std::vector<float>& BakeModel::colors() const { return data_->colors; }
+const std::vector<std::uint32_t>& BakeModel::indices() const { return data_->indices; }
+bool BakeModel::wind_data() const { return data_->wind; }
 
 void BakeModel::pose(const Animator* animator, const MorphWeights* weights, std::vector<float>& positions,
                      std::vector<float>& normals) const {
@@ -249,10 +236,9 @@ void BakeModel::pose(const Animator* animator, const MorphWeights* weights, std:
                     const float w = skin_weight(skin, i);
                     for (int row = 0; row < 3; ++row)
                         for (int c = 0; c < 4; ++c)
-                            r[row][c] +=
-                                (j < joints ? rows[(j * 3 + std::uint32_t(row)) * 4 + std::uint32_t(c)]
-                                            : float(row == c)) *
-                                w;
+                            r[row][c] += (j < joints ? rows[(j * 3 + std::uint32_t(row)) * 4 + std::uint32_t(c)]
+                                                     : float(row == c)) *
+                                         w;
                 }
                 p = rt_skin_position(p, skin, rows.data(), joints);
                 // The normal as the vertex stage turns it: by the cofactor matrix, with the sign of the determinant.

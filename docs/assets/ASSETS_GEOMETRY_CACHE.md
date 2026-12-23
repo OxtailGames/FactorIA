@@ -12,7 +12,9 @@ assets.inspect {"path":"assets/models/flag.fageo"}
 ```
 
 A deforming mesh becomes a geometry cache (`.fageo`), which a [`GeometryCache` component plays](#playing-a-cache). An
-animation that only moves whole objects becomes a `.glb`, which is drawn and animated like any model.
+animation that only moves whole objects becomes a `.glb`, which is drawn and animated like any model. A cache can also be
+[recorded from a scene of the game](#recording-a-cache); [which animation to use](#which-animation-to-use) compares it
+with the others.
 
 ## What an import makes
 
@@ -118,7 +120,8 @@ blur get motion vectors from the vertices, or from the velocities when the faces
 it has no levels of detail, and ray tracing leaves it out (one warning), so it casts no ray-traced shadow and appears in
 no ray-traced reflection; shadow maps and screen-space effects do see it.
 
-**Reading and memory.** Frames are read from the file and decoded as they are needed, up to 4 ahead on worker threads
+**Reading and memory.** A small cache is [kept on the GPU](#playing-from-the-gpu); what follows is how the others (and
+`playback: "stream"`) play. Frames are read from the file and decoded as they are needed, up to 4 ahead on worker threads
 (in the playing direction, or along the last step of a `time` you move yourself), and entities that play the same cache
 share them. At most 64 MiB of decoded frames are kept per cache and 192 MiB in all (24 and 64 MiB on Android, iOS and
 the web); the frames that are needed now are kept even past those limits. Each entity also has vertex and index buffers of its own, sized for the largest frame of its tracks.
@@ -133,6 +136,71 @@ the web); the frames that are needed now are kept even past those limits. Each e
 - `factoria validate` reports a missing cache or material file, a slot or track the cache does not have and an `endTime`
   that is not after `startTime`. In a project for Android or iOS it warns about a cache whose frames are too large to read ahead (over
   4.8 MiB each).
+
+## Playing from the GPU
+
+`GeometryCache.playback` says where the frames of a track are while it plays. The picture, the shadows, the motion
+vectors, picking and culling are the same both ways.
+
+| `playback` | What it does |
+|---|---|
+| `auto` (default) | `gpu` for a track whose frames take 32 MB or less, `stream` for the rest. |
+| `stream` | Frames are read and decoded as they play, as above. Any cache, of any length. |
+| `gpu` | Every frame is in one texture, and the vertex stage blends the two around `time`. A track that cannot, streams. |
+
+From the GPU nothing is read and no vertex is touched on the CPU while it plays, and the entities that play the same
+track with the same material are drawn in one instanced call, each at its own `time`: a field of flags, grass or fish.
+The price is memory, and that all the frames of a track are read at once the first time it is drawn.
+
+A track plays from the GPU when:
+
+- its topology, UVs and vertex colours are the same in every frame, and its transform does not mirror it in some frames
+  only;
+- its frames take 256 MB or less: 32 bytes per vertex and frame, 48 with a normal map or a material that needs tangents
+  (frames with the same vertices and transform are stored once);
+- the entity has no `Shells`, and no material of it is a `"mode": "full"` shader or reads compute buffers.
+
+`assets.inspect` gives, for each track, `playback`: what `auto` takes (`auto`), whether `gpu` is possible
+(`gpuAllowed`), the size of its frames (`gpuFrameBytes`, without tangents) and why not (`reason`). `factoria validate`
+warns about `playback: "gpu"` on a cache that cannot. `game.render_stats` counts these frames in `geometryCacheBytes`,
+and the memory report lists them as `vertexAnimations` and `vertexAnimationBytes`. A file that changes on disk is read
+again when it is reloaded; one that is removed while it plays from the GPU goes on playing.
+
+## Recording a cache
+
+`model.bake_cache` records what an entity draws while its scene is simulated: a skinned character, morph targets,
+[spring bones](../animation/ANIMATION_3D.md#spring-bones), transforms animated by scripts or timelines, and procedural meshes a script changes.
+
+```
+model.bake_cache {"entity":"Flag","duration":2,"fps":30,"path":"assets/flag.fageo"}
+```
+
+It simulates a **copy** of the open scene (or of the file `scene`), so the open one is not touched, runs it `start`
+seconds, then writes one frame every `1/fps` s for `duration` seconds, both ends included. The entity and everything
+under it are recorded (`children: false` = it alone), one track for each entity with a `MeshRenderer`, placed relative
+to where the recorded entity started. The answer's `component` holds the `GeometryCache` fields that draw the cache like
+the recorded entities; `replace: true` also adds such an entity and deactivates the recorded one. The file records in
+`assets.json` what it was made from.
+
+The same scene gives the same bytes. Frames are written one at a time, so only one frame of the meshes is in memory, and a
+cancelled or failed recording leaves nothing.
+
+It reads vertices on the CPU, so it refuses, saying why, what only the GPU moves: GPU instances
+(`MeshRenderer.instances`), a material that moves vertices in its vertex stage, and the wind of a plant. Record without
+the material and put it on the `GeometryCache`. Voxel meshes are refused too. Sprites, text, particles and the other
+visuals under the entity are left out, and so are the pictures inside a model and the `MeshRenderer` fields a
+`GeometryCache` does not have: each is a warning.
+
+## Which animation to use
+
+| The motion | Use | Why |
+|---|---|---|
+| A character or creature with joints | Skeleton (`Animator`) | Small files; clips blend, layer and retarget, and IK works on it. |
+| A few shapes of one mesh mixed by weight (faces, damage) | Morph targets (`MorphWeights`) | Each weight is set on its own at run time. |
+| A simulation or any deformation with no skeleton (cloth, fluid, destruction), long or with changing faces | Geometry cache, `stream` | Plays any length with a few frames in memory; each entity costs CPU and a draw. |
+| A short loop seen many times (crowds, flags, grass, fish), constant topology | Geometry cache, `gpu` (vertex texture) | No CPU work per frame and instanced draws; all frames stay in GPU memory. |
+
+A cache is a recording: nothing in it reacts to the game. Keep the skeleton or the spring bones when it has to.
 
 ## The .fageo format
 

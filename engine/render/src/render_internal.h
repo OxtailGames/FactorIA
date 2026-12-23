@@ -467,6 +467,21 @@ struct MorphData {
     std::vector<float> defaultWeights;  // the mesh's own `weights` (glTF), one per target
 };
 
+// A track of a GeometryCache that plays from the GPU (geo_cache_draw.h): the frames of the delta image one entity blends,
+// read by the draw of every part of the track, which is instanced with the other entities of that cache.
+struct GeoAnim {
+    struct Pose {
+        std::int32_t a = 0, b = 0;  // targets of the delta image
+        float alpha = 0.0f;         // of b over a
+        bool operator==(const Pose&) const = default;
+    };
+    Pose now;
+    Pose before, shown;        // the motion vectors' history: what game frame serial - 1 and `serial` drew
+    std::uint64_t serial = 0;  // of the game frame `shown` is of
+    int vertices = 0, width = 0, flags = 0;
+    Vec3 lo, hi;  // the box, in the entity's space, of the two frames of `now`
+};
+
 struct SubMesh {
     gpu::Buffer vb{};
     gpu::Buffer skinVb{};  // SkinVertex per vertex when the part belongs to a skinned glTF node; else id 0

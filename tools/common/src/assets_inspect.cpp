@@ -21,6 +21,22 @@ double rounded_precision(float v) { return std::round(double(v) * 1e9) / 1e9; }
 double rounded(double v) { return std::round(v * 10000.0) / 10000.0; }
 Json point(Vec3 v) { return Json::array({rounded(v.x), rounded(v.y), rounded(v.z)}); }
 
+// Where a track's frames are while it plays with `playback` "auto" (GeometryCache), drawn without a material or a
+// normal map: from those the image holds tangents too, half as much again.
+Json playback_of(const GeoCache& cache, std::size_t track) {
+    const GeoCacheAnimPlan plan = geometry_cache_anim_plan(cache, track, false);
+    const bool fits = plan.refusal.empty() && plan.bytes <= kGeoCacheAutoAnimBytes;
+    Json out = Json::object({{"auto", fits ? "gpu" : "stream"}, {"gpuAllowed", plan.refusal.empty()}});
+    if (plan.refusal.empty()) out["gpuFrameBytes"] = plan.bytes;
+    if (!plan.refusal.empty())
+        out["reason"] = plan.refusal;
+    else if (!fits)
+        out["reason"] =
+            std::format("its frames take more than the {} MB \"auto\" keeps on the GPU; \"gpu\" does it anyway",
+                        kGeoCacheAutoAnimBytes >> 20);
+    return out;
+}
+
 // A geometry cache: what its header and tables say (no frame is read).
 Json inspect_geometry_cache(const stdfs::path& file, const std::string& rel) {
     auto cache = GeoCache::open(fs::path_to_utf8(file));
@@ -30,7 +46,8 @@ Json inspect_geometry_cache(const stdfs::path& file, const std::string& rel) {
     // What playing it takes: each entity has vertex and index buffers for the largest frame of every mesh (52 bytes a
     // vertex and 4 an index, twice: the GPU copy and its staging copy), and the decoded frames are shared by the entities.
     std::uint64_t gpuBytes = 0, frameBytes = 0;
-    for (const GeoCacheTrackInfo& t : info.tracks) {
+    for (std::size_t index = 0; index < info.tracks.size(); ++index) {
+        const GeoCacheTrackInfo& t = info.tracks[index];
         gpuBytes += 2u * (std::uint64_t(t.maxVertices) * 52u + std::uint64_t(t.maxIndices) * 4u);
         frameBytes += geo_cache_frame_bytes(t);
         Json attributes = Json::array();
@@ -45,7 +62,8 @@ Json inspect_geometry_cache(const stdfs::path& file, const std::string& rel) {
                                        {"maxTriangles", t.maxIndices / 3},
                                        {"attributes", attributes},
                                        {"boundsMin", point(t.boundsMin)},
-                                       {"boundsMax", point(t.boundsMax)}}));
+                                       {"boundsMax", point(t.boundsMax)},
+                                       {"playback", playback_of(**cache, index)}}));
     }
     return Json::object(
         {{"path", rel},
@@ -198,9 +216,13 @@ void register_inspect_command(CommandRegistry& registry, const std::string& proj
         "grid (`sheet`), `frames` and the clip names. assets.regenerate uses the chunk when assets.json has no recipe "
         "for a file. For a .fageo geometry cache `geometryCache` holds frames, durationSeconds, precision, bounds and "
         "one entry per mesh in `tracks` (name, material slots, constantTopology, vertex and triangle counts, "
-        "attributes), and `memory` what a GeometryCache that plays it takes: gpuBytesPerEntity (its vertex and index "
-        "buffers with their staging copies) and decodedBytesPerFrame (a frame waiting in memory, shared by the "
-        "entities that show it).";
+        "attributes, playback), and `memory` what a GeometryCache that streams it takes: gpuBytesPerEntity (its "
+        "vertex and index buffers with their staging copies) and decodedBytesPerFrame (a frame waiting in memory, "
+        "shared by the entities that show it). A track's `playback` says where its frames are while it plays with "
+        "GeometryCache.playback \"auto\" (`auto`: \"gpu\" or \"stream\"), whether \"gpu\" can hold it "
+        "(`gpuAllowed`), what its frames take there, once for every entity that plays it (`gpuFrameBytes`, half as "
+        "much again with a material or a normal map), and `reason` for a \"stream\". An entity still streams it when "
+        "its material is in mode \"full\" or has buffers, or it has Shells.";
     info.inputSchema = Json::object(
         {{"type", "object"},
          {"required", Json::array({"path"})},

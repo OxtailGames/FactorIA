@@ -1540,6 +1540,10 @@ std::uint64_t RendererTestAccess::geo_cache_uploads(Renderer& r) {
     const auto* geo = r.impl_ && r.impl_->assets ? r.impl_->assets->geo_caches_if_made() : nullptr;
     return geo ? geo->stats().uploads : 0;
 }
+std::uint64_t RendererTestAccess::geo_cache_animations(Renderer& r) {
+    const auto* geo = r.impl_ && r.impl_->assets ? r.impl_->assets->geo_caches_if_made() : nullptr;
+    return geo ? geo->stats().vertexAnimations : 0;
+}
 bool RendererTestAccess::geo_cache_bounds(Renderer& r, const World& world, Entity e, Vec3& lo, Vec3& hi) {
     const auto* geo = r.impl_ && r.impl_->assets ? r.impl_->assets->geo_caches_if_made() : nullptr;
     return geo && geo->bounds(world, e, lo, hi);

@@ -110,7 +110,8 @@ std::string file_slug(const std::string& name) {
 class Copy {
 public:
     // `snapshot` null = the scene file `scene`.
-    Copy(const EngineConfig& base, const Json* snapshot, const std::string& scene) : engine_(std::make_unique<Engine>()) {
+    Copy(const EngineConfig& base, const Json* snapshot, const std::string& scene)
+        : engine_(std::make_unique<Engine>()) {
         EngineConfig cfg;
         cfg.projectDir = base.projectDir;
         cfg.scene = snapshot ? std::string() : scene;
@@ -308,8 +309,8 @@ bool scene_has_wind(const World& w) {
 
 // The visuals an entity can have that are not a mesh of a MeshRenderer.
 void note_other_visuals(const World& w, Entity e, std::set<std::string>& warnings) {
-    static const char* const kOther[] = {"Sprite",    "Text",    "ParticleEmitter", "Tilemap", "VoxelVolume",
-                                         "Water2D",   "Terrain3D", "Foliage",       "Crowd",   "Billboard"};
+    static const char* const kOther[] = {"Sprite",  "Text",      "ParticleEmitter", "Tilemap", "VoxelVolume",
+                                         "Water2D", "Terrain3D", "Foliage",         "Crowd",   "Billboard"};
     for (const TypeInfo* t : w.components_of(e))
         for (const char* other : kOther)
             if (t->name == other)
@@ -319,9 +320,8 @@ void note_other_visuals(const World& w, Entity e, std::set<std::string>& warning
 // MeshRenderer fields set away from their defaults that a GeometryCache has nothing for.
 void note_lost_fields(const World& w, Entity e, std::set<std::string>& warnings) {
     static const std::set<std::string> kCarried = {
-        "mesh",        "texture",     "normalMap",      "color",          "tint",        "metallic",
-        "roughness",   "material",    "materialColors", "uvScale",        "castShadows", "receiveShadows",
-        "contributeGI", "lightmapScale"};
+        "mesh",     "texture",        "normalMap", "color",       "tint",           "metallic",     "roughness",
+        "material", "materialColors", "uvScale",   "castShadows", "receiveShadows", "contributeGI", "lightmapScale"};
     const Json j = entity_to_json(w, e);
     const auto comps = j.find("components");
     if (comps == j.end()) return;
@@ -405,19 +405,17 @@ void frame_of(const World& w, Entity root, const Request& req, int f, Survey& s,
             subject.transforms[std::size_t(f)] = t;
         } else if (subject.visible[std::size_t(f)] != active ||
                    !std::equal(std::begin(t.m), std::end(t.m), std::begin(subject.transforms[std::size_t(f)].m))) {
-            throw CommandError("not_deterministic",
-                               std::format("'{}' is elsewhere in frame {} of the second run than of the first.",
-                                           subject.name, f),
-                               "A script that reads the real clock or files it writes cannot be recorded.");
+            throw CommandError(
+                "not_deterministic",
+                std::format("'{}' is elsewhere in frame {} of the second run than of the first.", subject.name, f),
+                "A script that reads the real clock or files it writes cannot be recorded.");
         }
         if (active) visit(e, *mr, subject);
     }
 }
 
 // The entity to record in a copy that has just run its first step.
-Entity find_root(Copy& copy, const Json& args) {
-    return need_entity(copy.world(), args, "entity");
-}
+Entity find_root(Copy& copy, const Json& args) { return need_entity(copy.world(), args, "entity"); }
 
 Survey survey_copy(Copy& copy, const Request& req, const Json& args, const ImportLimits& limits, Models& files) {
     Survey s;
@@ -454,8 +452,9 @@ Survey survey_copy(Copy& copy, const Request& req, const Json& args, const Impor
         frame_of(w, root, req, f, s, true, [&](Entity e, const MeshRenderer& mr, Subject& subject) {
             if (mr.instances > 0)
                 throw CommandError("unsupported_mesh",
-                                   "'" + subject.name + "' draws GPU instances (MeshRenderer.instances): their "
-                                                        "places exist only on the GPU.",
+                                   "'" + subject.name +
+                                       "' draws GPU instances (MeshRenderer.instances): their "
+                                       "places exist only on the GPU.",
                                    "Set instances to 0, or keep it as it is.");
             if (!mr.material.empty()) {
                 const std::string why = gpu_vertex_stage(mr.material);
@@ -539,8 +538,8 @@ Survey survey_copy(Copy& copy, const Request& req, const Json& args, const Impor
     }
     if (std::uint64_t(s.subjects.size()) * std::uint64_t(req.frames) > fmt::kMaxTrackFrames)
         throw CommandError("too_large",
-                           std::format("{} meshes times {} frames is more than a cache holds ({}).",
-                                       s.subjects.size(), req.frames, fmt::kMaxTrackFrames),
+                           std::format("{} meshes times {} frames is more than a cache holds ({}).", s.subjects.size(),
+                                       req.frames, fmt::kMaxTrackFrames),
                            "Lower `fps` or `duration`, or record smaller subtrees.");
     return s;
 }
@@ -635,13 +634,9 @@ GeoCacheWriteReport write_cache(Copy& copy, const Request& req, const Json& args
     return *report;
 }
 
-double rounded(double v, double scale) {
-    return std::round(v * scale) / scale;
-}
+double rounded(double v, double scale) { return std::round(v * scale) / scale; }
 
-Json vec_json(const Vec3& v) {
-    return Json::array({rounded(v.x, 1e4), rounded(v.y, 1e4), rounded(v.z, 1e4)});
-}
+Json vec_json(const Vec3& v) { return Json::array({rounded(v.x, 1e4), rounded(v.y, 1e4), rounded(v.z, 1e4)}); }
 
 // The new entity that plays the cache where the recorded one was; the recorded one is deactivated, not destroyed.
 Json replace_with_cache(Engine::Impl& I, const Json& args, const Request& req, const Survey& s,
@@ -698,8 +693,9 @@ void resolve_output(Request& r, const Json& args, const std::string& entityName)
     r.absPath = resolve_caller_write_path(raw, "model.bake_cache");
     r.path = resolve_caller_project_path(raw, "model.bake_cache");
     if (fs::is_absolute(r.path))
-        bad("/path", "'" + raw + "' is outside the project.", "A cache must be inside the project, so the game can "
-                                                              "load it.");
+        bad("/path", "'" + raw + "' is outside the project.",
+            "A cache must be inside the project, so the game can "
+            "load it.");
     if (!r.overwrite && fs::exists(r.path))
         throw CommandError("already_exists", "/path: '" + r.path + "' exists.",
                            "Pass \"overwrite\": true to replace it, or another path.");
@@ -760,8 +756,7 @@ Json bake_cache(Engine& engine, Engine::Impl& I, const Json& args) {
         Copy copy(base, source, sceneName);
         report = write_cache(copy, req, args, limits, files, s, top, out);
         out.flush();
-        if (!out)
-            throw CommandError("failed", "Writing '" + req.path + "' failed.", "Check the disk space.");
+        if (!out) throw CommandError("failed", "Writing '" + req.path + "' failed.", "Check the disk space.");
     }
     check_cancelled();
     engine.reload_assets({req.path});  // lets go of the file it replaces
@@ -809,30 +804,25 @@ Json bake_cache(Engine& engine, Engine::Impl& I, const Json& args) {
         s.warnings.insert("The recorded entities differ in texture, normalMap or material; the cache uses those of "
                           "one of them (GeometryCache.materials gives a slot its own material).");
     // Where the file came from, for assets.json.
-    Json provenance = {{"origin", "generated"},
-                       {"date", assets::today()},
-                       {"tool", "model.bake_cache"},
-                       {"source", sceneName},
-                       {"entity", entityName},
-                       {"start", req.start},
-                       {"duration", req.duration},
-                       {"fps", req.fps},
-                       {"precision", rounded(req.precision, 1e7)},
-                       {"children", req.children}};
+    Json provenance = {
+        {"origin", "generated"},    {"date", assets::today()}, {"tool", "model.bake_cache"},
+        {"source", sceneName},      {"entity", entityName},    {"start", req.start},
+        {"duration", req.duration}, {"fps", req.fps},          {"precision", rounded(req.precision, 1e7)},
+        {"children", req.children}};
     if (auto r = assets::update_entry(req.path, [&](Json& e) { e["provenance"] = provenance; }); !r.ok())
         s.warnings.insert("'" + req.path + "' was written, but assets.json was not updated: " + r.error().message);
 
     if (req.replace) result["replaced"] = replace_with_cache(I, args, req, s, component);
-    result["component"] = Json{{"cache", component.cache},
-                               {"color", Json::array({component.color.r, component.color.g, component.color.b,
-                                                      component.color.a})},
-                               {"metallic", component.metallic},
-                               {"roughness", component.roughness},
-                               {"texture", component.texture},
-                               {"normalMap", component.normalMap},
-                               {"material", component.material},
-                               {"castShadows", component.castShadows},
-                               {"receiveShadows", component.receiveShadows}};
+    result["component"] =
+        Json{{"cache", component.cache},
+             {"color", Json::array({component.color.r, component.color.g, component.color.b, component.color.a})},
+             {"metallic", component.metallic},
+             {"roughness", component.roughness},
+             {"texture", component.texture},
+             {"normalMap", component.normalMap},
+             {"material", component.material},
+             {"castShadows", component.castShadows},
+             {"receiveShadows", component.receiveShadows}};
     result["warnings"] = Json(std::vector<std::string>(s.warnings.begin(), s.warnings.end()));
     return result;
 }
@@ -856,7 +846,8 @@ void register_bake_cache_commands(Engine& engine, Engine::Impl& I) {
     FA_ASSERT(schema.ok(), "invalid built-in command schema");
     I.commands.add(
         {"model.bake_cache",
-         "Record an animated entity (skinned, morphed, spring bones, moving or procedural meshes) into a .fageo geometry "
+         "Record an animated entity (skinned, morphed, spring bones, moving or procedural meshes) into a .fageo "
+         "geometry "
          "cache.",
          "Simulates a copy of the scene (the open one is not touched) and writes the vertices each MeshRenderer of the "
          "entity's subtree draws, frame by frame, with its motion relative to where the entity started. A "
@@ -864,7 +855,8 @@ void register_bake_cache_commands(Engine& engine, Engine::Impl& I) {
          "same. Example: {\"entity\": \"Flag\", \"duration\": 2, \"fps\": 30}",
          std::move(schema.value()), false, "assets",
          "Not recordable (the command says so): voxel meshes, GPU instances, materials that move vertices in the "
-         "shader, the vertex wind of a plant. Sprites, text and particles under the entity are left out with a warning. "
+         "shader, the vertex wind of a plant. Sprites, text and particles under the entity are left out with a "
+         "warning. "
          "The same scene gives the same bytes. It can be cancelled, and writes the file only when it is complete. "
          "docs/assets/ASSETS_GEOMETRY_CACHE.md, \"Recording a cache\"."},
         [&engine, &I](const Json& args) -> Json { return bake_cache(engine, I, args); });

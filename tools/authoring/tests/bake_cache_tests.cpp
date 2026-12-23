@@ -140,8 +140,7 @@ TEST_CASE("bake_cache: a turning cube is where hand-computed rotations put it, a
     CHECK(c.cache->info().duration() == doctest::Approx(1.0));
     const std::vector<Vec3> start = c.at(0);
     REQUIRE(start.size() == 24);
-    for (const Vec3& p : start)
-        check_near({std::fabs(p.x), std::fabs(p.y), std::fabs(p.z)}, {0.5f, 0.5f, 0.5f}, 1e-3f);
+    for (const Vec3& p : start) check_near({std::fabs(p.x), std::fabs(p.y), std::fabs(p.z)}, {0.5f, 0.5f, 0.5f}, 1e-3f);
     // 90 degrees a second about Z, a frame every tenth of a second: 9 degrees a frame.
     for (std::size_t f : {1u, 5u, 10u}) {
         const float a = 9.0f * float(f) * 3.14159265f / 180.0f;
@@ -213,8 +212,8 @@ TEST_CASE("bake_cache: cancelling leaves nothing behind, and an existing cache a
             if (message.find("writing frame 3 ") != std::string_view::npos) cancel = true;
             return true;
         });
-        auto res = r.e.commands().call(
-            "model.bake_cache", {{"entity", "spinner"}, {"duration", 1}, {"path", path}, {"overwrite", true}});
+        auto res = r.e.commands().call("model.bake_cache",
+                                       {{"entity", "spinner"}, {"duration", 1}, {"path", path}, {"overwrite", true}});
         CHECK_FALSE(res.ok);
         CHECK(res.error["code"] == "cancelled");
     }

@@ -28,11 +28,14 @@
 #include "fa/scene/geo_cache.h"
 #include "fa/scene/geo_cache_player.h"
 #include "fa/scene/mesh_store.h"
+#include "fa/scene/shells.h"
 #include "fa/scene/world.h"
+#include "fa/tooling/shaders.h"
 #include "fa/tooling/validate.h"
 #include "geo_cache_stream.h"
 #include "fa/authoring/geo_cache_write.h"
 #include "renderer_test_access.h"
+#include "test_helpers.h"
 
 using namespace fa;
 using namespace fa::testing;
@@ -41,6 +44,8 @@ namespace {
 
 constexpr float kOrtho = 1.05f;  // half the height, in metres, of what the camera sees
 constexpr int kSide = 128;
+// Every picture must be the same whether the frames are streamed or all on the GPU.
+constexpr GeometryCachePlayback kPlaybacks[] = {GeometryCachePlayback::Stream, GeometryCachePlayback::Gpu};
 
 // A wavy sheet in the XY plane that faces +Z: `n` cells a side over [-half, half], z = 0.25 sin(3x + phase).
 GeoCacheMesh sheet(int n, float phase, Vec3 offset = {}, float half = 0.6f) {
@@ -168,6 +173,7 @@ struct Stage {
 struct View {
     World world;
     Entity sun;
+    GeometryCachePlayback playback = GeometryCachePlayback::Auto;  // of what cache() makes
 
     explicit View(bool shadows = false) {
         const Entity cam = world.create("cam");
@@ -195,6 +201,7 @@ struct View {
         auto& c = world.add<GeometryCache>(e);
         c.cache = path;
         c.time = time;
+        c.playback = playback;
         c.roughness = 1;
         return e;
     }
@@ -348,27 +355,33 @@ TEST_CASE(
         v.mesh(path);
         return stage.render(v.world);
     };
-    View v;
-    const Entity e = v.cache("assets/wave.fageo", 1.0f);
-    GeometryCache& c = *v.world.get<GeometryCache>(e);
+    for (const GeometryCachePlayback playback : kPlaybacks) {
+        INFO("playback " << int(playback));
+        View v;
+        v.playback = playback;
+        const Entity e = v.cache("assets/wave.fageo", 1.0f);
+        GeometryCache& c = *v.world.get<GeometryCache>(e);
 
-    const Image third = stage.render(v.world);
-    check_same(third, mesh("assets/frame2.glb"));
-    CHECK(difference(third, mesh("assets/frame0.glb")) > 2.0);  // the frames do look different
+        const Image third = stage.render(v.world);
+        check_same(third, mesh("assets/frame2.glb"));
+        CHECK(difference(third, mesh("assets/frame0.glb")) > 2.0);  // the frames do look different
 
-    c.time = 0.25f;
-    check_same(stage.render(v.world), mesh("assets/half.glb"));
-    c.interpolate = false;  // the frame before, held
-    check_same(stage.render(v.world), mesh("assets/frame0.glb"));
+        c.time = 0.25f;
+        check_same(stage.render(v.world), mesh("assets/half.glb"));
+        c.interpolate = false;  // the frame before, held
+        check_same(stage.render(v.world), mesh("assets/frame0.glb"));
 
-    stage.render(v.world);
-    const RenderStats stats = stage.renderer.stats(false);
-    CHECK(stats.geometryCaches == 1);
-    CHECK(stats.geometryCacheVertices == 13 * 13);
-    CHECK(stats.geometryCacheBytes > 0);
-    v.world.remove<GeometryCache>(e);
-    stage.render(v.world);
-    CHECK(stage.renderer.stats(false).geometryCaches == 0);
+        stage.render(v.world);
+        const RenderStats stats = stage.renderer.stats(false);
+        CHECK(stats.geometryCaches == 1);
+        CHECK(stats.geometryCacheVertices == 13 * 13);
+        CHECK(stats.geometryCacheBytes > 0);
+        CHECK(RendererTestAccess::geo_cache_animations(stage.renderer) ==
+              (playback == GeometryCachePlayback::Gpu ? 1u : 0u));
+        v.world.remove<GeometryCache>(e);
+        stage.render(v.world);
+        CHECK(stage.renderer.stats(false).geometryCaches == 0);
+    }
 }
 
 TEST_CASE("geometry cache: changing topology shows the nearest frame, moved on by its velocities") {
@@ -438,8 +451,9 @@ TEST_CASE("geometry cache: a mirrored transform keeps the front faces and a shea
     write_glb("assets/mirrored.glb", mirrored);
     write_glb("assets/sheared.glb", sheared);
 
-    const auto drawn = [&](bool cache, const std::string& path) {
+    const auto drawn = [&](bool cache, const std::string& path, GeometryCachePlayback playback = {}) {
         View v;
+        v.playback = playback;
         if (cache)
             v.cache(path);
         else
@@ -450,10 +464,13 @@ TEST_CASE("geometry cache: a mirrored transform keeps the front faces and a shea
         View v;
         return stage.render(v.world);
     }();
-    const Image a = drawn(true, "assets/mirrored.fageo");
-    CHECK(pixels_apart(a, empty) > 3000);  // not culled away as back faces
-    check_same(a, drawn(false, "assets/mirrored.glb"));
-    check_same(drawn(true, "assets/sheared.fageo"), drawn(false, "assets/sheared.glb"));
+    for (const GeometryCachePlayback playback : kPlaybacks) {
+        INFO("playback " << int(playback));
+        const Image a = drawn(true, "assets/mirrored.fageo", playback);
+        CHECK(pixels_apart(a, empty) > 3000);  // not culled away as back faces
+        check_same(a, drawn(false, "assets/mirrored.glb"));
+        check_same(drawn(true, "assets/sheared.fageo", playback), drawn(false, "assets/sheared.glb"));
+    }
 }
 
 TEST_CASE("geometry cache: it casts and receives shadows like a mesh, and two entities play it at their own times") {
@@ -472,64 +489,73 @@ TEST_CASE("geometry cache: it casts and receives shadows like a mesh, and two en
         m.roughness = 1;
     };
 
-    View cache(true), mesh(true);
-    floor(cache);
-    floor(mesh);
-    const Entity e = cache.cache("assets/wave.fageo", 0.5f);
-    mesh.mesh("assets/frame1.glb");
-    const Image shadowed = stage.render(cache.world);
-    check_same(shadowed, stage.render(mesh.world));
-    cache.world.get<GeometryCache>(e)->castShadows = false;
-    CHECK(pixels_apart(shadowed, stage.render(cache.world)) > 200);
+    for (const GeometryCachePlayback playback : kPlaybacks) {
+        INFO("playback " << int(playback));
+        View cache(true), mesh(true);
+        cache.playback = playback;
+        floor(cache);
+        floor(mesh);
+        const Entity e = cache.cache("assets/wave.fageo", 0.5f);
+        mesh.mesh("assets/frame1.glb");
+        const Image shadowed = stage.render(cache.world);
+        check_same(shadowed, stage.render(mesh.world));
+        cache.world.get<GeometryCache>(e)->castShadows = false;
+        CHECK(pixels_apart(shadowed, stage.render(cache.world)) > 200);
 
-    View two, pair;
-    two.cache("assets/wave.fageo", 0.5f, {-0.55f, 0, 0}, 0.7f);
-    two.cache("assets/wave.fageo", 1.5f, {0.55f, 0, 0}, 0.7f);
-    pair.mesh("assets/frame1.glb", {-0.55f, 0, 0}, 0.7f);
-    pair.mesh("assets/frame3.glb", {0.55f, 0, 0}, 0.7f);
-    const Image both = stage.render(two.world);
-    CHECK(stage.renderer.stats(false).geometryCacheVertices >= 2 * 13 * 13);
-    check_same(both, stage.render(pair.world));
+        View two, pair;
+        two.playback = playback;
+        two.cache("assets/wave.fageo", 0.5f, {-0.55f, 0, 0}, 0.7f);
+        two.cache("assets/wave.fageo", 1.5f, {0.55f, 0, 0}, 0.7f);
+        pair.mesh("assets/frame1.glb", {-0.55f, 0, 0}, 0.7f);
+        pair.mesh("assets/frame3.glb", {0.55f, 0, 0}, 0.7f);
+        const Image both = stage.render(two.world);
+        CHECK(stage.renderer.stats(false).geometryCacheVertices >= 2 * 13 * 13);
+        check_same(both, stage.render(pair.world));
+    }
 }
 
 TEST_CASE("geometry cache: motion vectors follow the vertices, or the velocities when the topology changes") {
-    Stage stage;
-    RendererTestAccess::force_velocity(stage.renderer, true);
-    // 0.1 m to the right every half second.
-    write_cache("assets/slide.fageo", {sheet(8, 0), sheet(8, 0, {0.1f, 0, 0}), sheet(8, 0, {0.2f, 0, 0})}, 0.5);
-    View v;
-    const Entity e = v.cache("assets/slide.fageo", 0.25f);
-    GeometryCache& c = *v.world.get<GeometryCache>(e);
-    stage.render(v.world);
-    c.time = 0.5f;
-    stage.render(v.world);
-    const Vec2 slid = velocity_at(stage.renderer, 64, 64);
-    CHECK(slid.x == doctest::Approx(-0.05f / (2 * kOrtho)).epsilon(0.03));
-    CHECK(std::abs(slid.y) < 1e-3f);
-    stage.render(v.world);  // held still
-    CHECK(std::abs(velocity_at(stage.renderer, 64, 64).x) < 1e-4f);
+    for (const GeometryCachePlayback playback : kPlaybacks) {
+        INFO("playback " << int(playback));
+        Stage stage;
+        RendererTestAccess::force_velocity(stage.renderer, true);
+        // 0.1 m to the right every half second.
+        write_cache("assets/slide.fageo", {sheet(8, 0), sheet(8, 0, {0.1f, 0, 0}), sheet(8, 0, {0.2f, 0, 0})}, 0.5);
+        View v;
+        v.playback = playback;
+        const Entity e = v.cache("assets/slide.fageo", 0.25f);
+        GeometryCache& c = *v.world.get<GeometryCache>(e);
+        stage.render(v.world);
+        c.time = 0.5f;
+        stage.render(v.world);
+        const Vec2 slid = velocity_at(stage.renderer, 64, 64);
+        CHECK(slid.x == doctest::Approx(-0.05f / (2 * kOrtho)).epsilon(0.03));
+        CHECK(std::abs(slid.y) < 1e-3f);
+        stage.render(v.world);  // held still
+        CHECK(std::abs(velocity_at(stage.renderer, 64, 64).x) < 1e-4f);
 
-    // Another number of vertices in the second frame: only velocities can tell where a point was.
-    GeoCacheMesh still = sheet(6, 0), moving = sheet(6, 0), other = sheet(7, 0);
-    for (std::size_t i = 0; i < moving.positions.size(); i += 3)
-        moving.velocities.insert(moving.velocities.end(), {0.6f, 0, 0});
-    GeoCacheMesh otherMoving = other;
-    for (std::size_t i = 0; i < other.positions.size(); i += 3)
-        otherMoving.velocities.insert(otherMoving.velocities.end(), {0.6f, 0, 0});
-    write_cache("assets/blind.fageo", {still, other}, 1.0);
-    write_cache("assets/told.fageo", {moving, otherMoving}, 1.0);
-    for (const bool told : {false, true}) {
-        c.cache = told ? "assets/told.fageo" : "assets/blind.fageo";
-        c.time = 0.1f;
-        stage.render(v.world);
-        c.time = 0.2f;
-        stage.render(v.world);
-        const Vec2 motion = velocity_at(stage.renderer, 64, 64);
-        INFO("velocities: " << told);
-        if (told)
-            CHECK(motion.x == doctest::Approx(-0.06f / (2 * kOrtho)).epsilon(0.03));
-        else
-            CHECK(std::abs(motion.x) < 1e-4f);
+        // Another number of vertices in the second frame: only velocities can tell where a point was.
+        GeoCacheMesh still = sheet(6, 0), moving = sheet(6, 0), other = sheet(7, 0);
+        for (std::size_t i = 0; i < moving.positions.size(); i += 3)
+            moving.velocities.insert(moving.velocities.end(), {0.6f, 0, 0});
+        GeoCacheMesh otherMoving = other;
+        for (std::size_t i = 0; i < other.positions.size(); i += 3)
+            otherMoving.velocities.insert(otherMoving.velocities.end(), {0.6f, 0, 0});
+        write_cache("assets/blind.fageo", {still, other}, 1.0);
+        write_cache("assets/told.fageo", {moving, otherMoving}, 1.0);
+        for (const bool told : {false, true}) {
+            c.cache = told ? "assets/told.fageo" : "assets/blind.fageo";
+            c.time = 0.1f;
+            stage.render(v.world);
+            c.time = 0.2f;
+            stage.render(v.world);
+            const Vec2 motion = velocity_at(stage.renderer, 64, 64);
+            INFO("velocities: " << told);
+            if (told)
+                CHECK(motion.x == doctest::Approx(-0.06f / (2 * kOrtho)).epsilon(0.03));
+            else
+                CHECK(std::abs(motion.x) < 1e-4f);
+        }
     }
 }
 
@@ -539,6 +565,7 @@ TEST_CASE("geometry cache: a file removed or cut while it plays is one error and
         Stage stage;
         write_cache("assets/long.fageo", waves(40), 0.1);
         View v;
+        v.playback = GeometryCachePlayback::Stream;  // it reads the file while it plays
         const Entity e = v.cache("assets/long.fageo", 0.0f);
         GeometryCache& c = *v.world.get<GeometryCache>(e);
         const Image first = stage.render(v.world);
@@ -565,6 +592,7 @@ TEST_CASE("geometry cache: a window that never waits shows the last ready frame,
     constexpr int kFrames = 40;
     write_cache("assets/march.fageo", march(kFrames), 0.1);
     View v;
+    v.playback = GeometryCachePlayback::Stream;  // what reading frames as they play does
     const Entity e = v.cache("assets/march.fageo", at_frame(0));
     GeometryCache& c = *v.world.get<GeometryCache>(e);
     c.interpolate = false;
@@ -633,6 +661,7 @@ TEST_CASE("geometry cache: a mesh that was hidden comes back while the window do
     for (std::size_t k = 10; k < 20; ++k) visible[k] = false;
     write_cache("assets/blink.fageo", march(30), 0.1, {Mat4::identity()}, visible);
     View v;
+    v.playback = GeometryCachePlayback::Stream;
     const Entity e = v.cache("assets/blink.fageo", at_frame(0));
     GeometryCache& c = *v.world.get<GeometryCache>(e);
     c.interpolate = false;
@@ -666,6 +695,7 @@ TEST_CASE("geometry cache: a file replaced by another while it plays is taken up
         Stage stage;
         write_cache("assets/swap.fageo", march(6), 0.1);
         View v;
+        v.playback = GeometryCachePlayback::Stream;
         const Entity e = v.cache("assets/swap.fageo", at_frame(2));
         GeometryCache& c = *v.world.get<GeometryCache>(e);
         c.interpolate = false;
@@ -697,6 +727,7 @@ TEST_CASE("geometry cache: a `time` moved from outside is read ahead the way it 
         Stage stage;
         write_cache("assets/march.fageo", march(40), 0.1);
         View v;
+        v.playback = GeometryCachePlayback::Stream;
         const Entity e = v.cache("assets/march.fageo", at_frame(10));
         GeometryCache& c = *v.world.get<GeometryCache>(e);
         c.interpolate = false;
@@ -794,6 +825,7 @@ TEST_CASE("geometry cache in the engine: a screenshot of a game that does not wa
     engine.world().add<Light>(sun).type = LightType::Directional;
     GeometryCache& c = *engine.world().get<GeometryCache>(e);
     c.playing = false;
+    c.playback = GeometryCachePlayback::Stream;  // from the GPU there is no frame to wait for
     const auto shot = [&](float time) {
         c.time = time;
         Image img;
@@ -849,4 +881,163 @@ TEST_CASE("geometry cache: inspect tells its memory and validate what is wrong w
     GeometryCache big;
     big.cache = "assets/huge.fageo";
     CHECK(geometry_cache_problems(big).empty());
+}
+
+TEST_CASE("geometry cache on the GPU: the frames are in memory, so losing the file changes nothing") {
+    Stage stage;
+    write_cache("assets/long.fageo", march(8), 0.1);
+    View v;
+    v.playback = GeometryCachePlayback::Gpu;
+    const Entity e = v.cache("assets/long.fageo", at_frame(0));
+    v.world.get<GeometryCache>(e)->interpolate = false;
+    stage.render(v.world);
+    REQUIRE(on_screen(stage, v.world, e) == 0);
+    REQUIRE(std::filesystem::remove(stage.dir / "assets" / "long.fageo"));
+    const std::uint64_t reads = RendererTestAccess::geo_cache_reads(stage.renderer);
+    Errors errors;
+    for (const int frame : {3, 7, 1}) {
+        v.world.get<GeometryCache>(e)->time = at_frame(frame);
+        stage.render(v.world);
+        CHECK(on_screen(stage, v.world, e) == frame);
+    }
+    CHECK(RendererTestAccess::geo_cache_reads(stage.renderer) == reads);
+    CHECK(errors.lines().empty());
+}
+
+TEST_CASE("geometry cache on the GPU: a file replaced while it plays is taken up") {
+    Stage stage;
+    write_cache("assets/swap.fageo", march(6), 0.1);
+    View v;
+    v.playback = GeometryCachePlayback::Gpu;
+    const Entity e = v.cache("assets/swap.fageo", at_frame(2));
+    v.world.get<GeometryCache>(e)->interpolate = false;
+    stage.render(v.world);
+    REQUIRE(on_screen(stage, v.world, e) == 2);
+    write_cache("assets/swap.fageo", march(8, 30, 12), 0.1);
+    stage.renderer.reload_asset("assets/swap.fageo");
+    Errors errors;
+    stage.render(v.world);
+    CHECK(on_screen(stage, v.world, e) == 32);
+    CHECK(RendererTestAccess::geo_cache_animations(stage.renderer) == 1);  // the one of the file before is gone
+    CHECK(errors.lines().empty());
+    v.world.remove<GeometryCache>(e);
+    stage.render(v.world);
+    CHECK(RendererTestAccess::geo_cache_animations(stage.renderer) == 0);
+}
+
+TEST_CASE("geometry cache on the GPU: entities at their own times draw together, as they do streamed") {
+    Stage stage;
+    write_cache("assets/wave.fageo", waves(8), 0.1);
+    std::vector<std::uint8_t> bumps;
+    for (int y = 0; y < 16; ++y)
+        for (int x = 0; x < 16; ++x)
+            bumps.insert(bumps.end(),
+                         {std::uint8_t(x % 8 < 4 ? 70 : 186), std::uint8_t(y % 8 < 4 ? 70 : 186), 220, 255});
+    Image normals;
+    normals.width = normals.height = 16;
+    normals.rgba = bumps;
+    REQUIRE(save_png(normals, "assets/bumps.png").ok());
+    for (const char* normalMap : {"", "assets/bumps.png"}) {  // without tangents in the image, and with them
+        INFO("normalMap '" << normalMap << "'");
+        Image drawn[2];
+        int calls[2]{};
+        for (std::size_t k = 0; k < 2; ++k) {
+            View v(true);
+            v.playback = kPlaybacks[k];
+            for (int i = 0; i < 9; ++i) {
+                const Entity e = v.cache("assets/wave.fageo", 0.013f + 0.07f * float(i),
+                                         {0.65f * float(i % 3 - 1), 0.65f * float(i / 3 - 1), 0}, 0.45f);
+                v.world.get<GeometryCache>(e)->normalMap = normalMap;
+            }
+            drawn[k] = stage.render(v.world);
+            calls[k] = stage.renderer.stats(false).drawCalls;
+        }
+        check_same(drawn[1], drawn[0]);
+        CHECK(calls[1] <= calls[0] - 8);  // one instanced draw where there were nine
+        CHECK(RendererTestAccess::geo_cache_animations(stage.renderer) == 1);
+    }
+}
+
+TEST_CASE("geometry cache on the GPU: what cannot play from it streams, and inspect and validate say why") {
+    PlayProject p;
+    write_cache("assets/changes.fageo", {sheet(6, 0), sheet(10, 1.5f)}, 1.0);
+    write_cache("assets/big.fageo",
+                {sheet(419, 0), sheet(419, 1), sheet(419, 2), sheet(419, 3), sheet(419, 4), sheet(419, 5)}, 0.1);
+    const auto playback = [&](const std::string& path) {
+        return p.ok("assets.inspect", {{"path", path}}).at("geometryCache").at("tracks").at(0).at("playback");
+    };
+    const Json small = playback("assets/wave.fageo");
+    CHECK(small.at("auto") == "gpu");
+    CHECK(small.at("gpuAllowed") == true);
+    CHECK(small.at("gpuFrameBytes") == 4 * 169 * 2 * 16);  // four frames, 13 x 13 vertices, position and normal
+    CHECK_FALSE(small.contains("reason"));
+    const Json changes = playback("assets/changes.fageo");
+    CHECK(changes.at("auto") == "stream");
+    CHECK(changes.at("gpuAllowed") == false);
+    CHECK(changes.at("reason").get<std::string>().find("topology") != std::string::npos);
+    const Json big = playback("assets/big.fageo");  // 34 MB of frames: over what auto takes, under the most
+    CHECK(big.at("auto") == "stream");
+    CHECK(big.at("gpuAllowed") == true);
+    CHECK(big.at("reason").get<std::string>().find("32 MB") != std::string::npos);
+
+    const auto animations = [&](const std::string& path, GeometryCachePlayback how, bool shells) {
+        Stage stage;
+        fs::set_project_root(p.dir);
+        View v;
+        v.playback = how;
+        const Entity e = v.cache(path);
+        if (shells) v.world.add<Shells>(e);
+        stage.render(v.world);
+        return RendererTestAccess::geo_cache_animations(stage.renderer);
+    };
+    CHECK(animations("assets/wave.fageo", GeometryCachePlayback::Auto, false) == 1);
+    CHECK(animations("assets/wave.fageo", GeometryCachePlayback::Stream, false) == 0);
+    CHECK(animations("assets/wave.fageo", GeometryCachePlayback::Gpu, true) == 0);  // Shells draws the vertex buffer
+    CHECK(animations("assets/changes.fageo", GeometryCachePlayback::Gpu, false) == 0);
+    CHECK(animations("assets/big.fageo", GeometryCachePlayback::Auto, false) == 0);
+    CHECK(animations("assets/big.fageo", GeometryCachePlayback::Gpu, false) == 1);
+
+    GeometryCache c;
+    c.cache = "assets/changes.fageo";
+    CHECK(geometry_cache_problems(c).empty());
+    c.playback = GeometryCachePlayback::Gpu;
+    const auto problems = geometry_cache_problems(c);
+    REQUIRE(problems.size() == 1);
+    CHECK(problems[0].pointer == "/playback");
+    CHECK_FALSE(problems[0].error);
+}
+
+TEST_CASE("geometry cache on the GPU: a material with a shader of its own draws what it draws streamed") {
+    SetupContext context;
+    FA_SKIP_WITHOUT_SHDC(context, "sokol-shdc is not installed (SOKOL_SHDC, or `factoria setup shaders`): custom "
+                                  "materials over geometry caches are not drawn here; CI draws them");
+    Stage stage;
+    stage.renderer.set_shader_compiler(make_engine_shader_compiler(fs::path_to_utf8(stage.dir), context));
+    write_cache("assets/wave.fageo", waves(4), 0.5);
+    std::filesystem::create_directories(stage.dir / "shaders");
+    std::filesystem::create_directories(stage.dir / "materials");
+    REQUIRE(fs::write_text("shaders/slope.surface.glsl",
+                           "void surface(in SurfaceInput i, inout Surface s) { s.albedo = vec3(0.2); "
+                           "s.emission = 0.6 * abs(s.normal) * s.albedo.x * 3.0; }\n")
+                .ok());
+    REQUIRE(fs::write_text("materials/slope.material.json",
+                           R"({"format": "factoria.material/1", "shader": "shaders/slope.surface.glsl"})")
+                .ok());
+    Image drawn[2];
+    for (std::size_t k = 0; k < 2; ++k) {
+        View v(true);
+        v.playback = kPlaybacks[k];
+        const Entity e = v.cache("assets/wave.fageo", 0.75f);
+        v.world.get<GeometryCache>(e)->material = "materials/slope.material.json";
+        Errors errors;
+        drawn[k] = stage.render(v.world);
+        CHECK(errors.lines().empty());
+        CHECK(stage.renderer.stats().materialFallbacks.empty());
+        CHECK(RendererTestAccess::geo_cache_animations(stage.renderer) == k);
+    }
+    View plain(true);
+    const Entity e = plain.cache("assets/wave.fageo", 0.75f);
+    REQUIRE(plain.world.alive(e));
+    CHECK(pixels_apart(drawn[0], stage.render(plain.world)) > 500);  // the material's own shader drew it
+    check_same(drawn[1], drawn[0]);
 }

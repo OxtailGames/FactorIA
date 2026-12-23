@@ -26,6 +26,7 @@ struct GeoCacheDraw {
     MeshAsset* mesh = nullptr;
     const std::string* slot = nullptr;  // the slot's name in the cache
     bool moves = false;                 // its vertices can differ from the frame before's (motion vectors)
+    GeoAnim* anim = nullptr;            // the track plays from the GPU: `mesh` holds its first frame
 };
 
 // What the player holds: GPU bytes are the vertex and index buffers, frame bytes the decoded frames waiting in memory.
@@ -36,6 +37,9 @@ struct GeoCacheStats {
     std::uint64_t frameBytes = 0, peakFrameBytes = 0;
     std::uint64_t reads = 0;    // frames asked from a file
     std::uint64_t uploads = 0;  // times a track's vertices were written to the GPU
+    // Tracks whose frames are all on the GPU (GeometryCache.playback), each held once however many entities play it.
+    std::size_t vertexAnimations = 0;
+    std::uint64_t vertexAnimationBytes = 0;  // their textures and buffers, part of gpuBytes
 };
 
 // What Assets and the renderer call is virtual: a player without 3D meshes never makes one (Assets::geo_caches), so it links none
@@ -57,9 +61,10 @@ public:
     // A build of the whole `world` starts (`build` counts them); sweep() after it frees what no entity of it asked for.
     virtual void begin_build() { stream_.begin_frame(); }
     virtual void sweep(const World* world, std::uint64_t build);
-    // Brings the buffers of `e` to the frame of `gc.time` and appends what there is to draw.
+    // Brings the buffers of `e` to the frame of `gc.time` and appends what there is to draw. A track plays from the GPU
+    // only when `canSampleFrames`: the materials it is drawn with have programs that read the delta image.
     virtual void update(const World& world, Entity e, const GeometryCache& gc, std::uint64_t build,
-                        std::vector<GeoCacheDraw>& out);
+                        std::vector<GeoCacheDraw>& out, bool canSampleFrames = true);
 
     // Motion vectors: the offsets from the vertices drawn now to those of game frame `serial` - 1, as a morph target of
     // weight 1 in an image set on the part (and on the others of its track). False when there is nothing to blend.
@@ -89,6 +94,22 @@ private:
         GeoFrameStream::Request a, b;
         bool superseded = false;  // something newer was shown since: these are not shown any more
     };
+    // A track with every frame on the GPU: the vertices of the first one and, in an image, what every stored frame
+    // adds to them (positions, normals, tangents), as morph targets. Shared by the entities that play it.
+    struct Baked {
+        std::shared_ptr<const GeoCache> cache;
+        gpu::Buffer vb{}, ib{};
+        gpu::Image image{};
+        gpu::View view{};
+        std::vector<std::unique_ptr<MeshAsset>> slots;  // none: it could not be made, the track streams
+        int vertices = 0, width = 0, flags = 0;
+        std::uint64_t indices = 0, bytes = 0;
+    };
+    using TrackKey = std::pair<const GeoCache*, std::pair<std::size_t, bool>>;  // cache, track, with tangents
+    struct Plan {
+        std::shared_ptr<const GeoCache> cache;  // keeps the key's address its own
+        GeoCacheAnimPlan plan;
+    };
     struct Track {
         gpu::Buffer vb{}, ib{}, vbStage{}, ibStage{};
         std::size_t vbCap = 0, ibCap = 0;
@@ -116,6 +137,8 @@ private:
         std::optional<Pending> pending;  // one at most: what bounds the reads in flight
         bool behind = false;             // the last build could not show the frame it asked for
         std::ptrdiff_t asked = -1;       // the cache frame of the last build, for reading ahead
+        std::shared_ptr<Baked> baked;    // set: it plays from the GPU, as `anim` says, and has no buffers of its own
+        GeoAnim anim;
     };
     struct Instance {
         std::shared_ptr<const GeoCache> cache;
@@ -138,6 +161,17 @@ private:
     bool upload(Track& k, bool indicesChanged, std::size_t vbMost, std::size_t ibMost);
     void destroy_buffers(Track& k);
     void destroy(Instance& in);
+    // The plan of a track (geometry_cache_anim_plan), kept while its cache is in use.
+    const GeoCacheAnimPlan& plan(const std::shared_ptr<const GeoCache>& cache, std::size_t track, bool tangents);
+    // The frames of a track on the GPU, made at the first ask; null when this device cannot (said once).
+    std::shared_ptr<Baked> bake(const std::shared_ptr<const GeoCache>& cache, std::size_t track, bool tangents);
+    bool make_baked(Baked& b, std::size_t track, const GeoCacheAnimPlan& plan, bool tangents);
+    void destroy_baked(Baked& b);
+    void drop_unused_baked();
+    // Frees what the streamed path holds for `k` / puts `k` on `baked` at `sample`.
+    void leave_streaming(Track& k);
+    void leave_gpu(Track& k);
+    void pose_baked(Track& k, std::size_t track, const GeometryCache& gc, const GeoCacheSample& sample);
     void forget_unused(const std::vector<std::shared_ptr<const GeoCache>>& caches);
 
     Gpu& gpu_;
@@ -146,9 +180,12 @@ private:
     GeoCacheLibrary library_;
     std::map<Key, Instance> instances_;
     std::unordered_map<std::uint32_t, Track*> byId_;
+    std::map<TrackKey, Plan> plans_;
+    std::map<TrackKey, std::shared_ptr<Baked>> baked_;
     std::uint32_t nextId_ = 0;
     bool wait_ = true;
     std::uint64_t uploads_ = 0;
+    std::uint64_t reads_ = 0;  // frames read to put a track on the GPU
     // Scratch, kept between builds.
     std::vector<MeshVertex> vertices_;
     std::vector<std::uint32_t> indices_;
