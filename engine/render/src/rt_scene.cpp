@@ -570,6 +570,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                 if (skinnedPart) {
                     it.skinned = true;
                     it.joints = joints;
+                    it.wide = joints && part.skinWide;
                     it.morph = morphList;
                     it.morphGrow = morphGrow;
                     it.morphMaxDelta = part.morphMaxDelta;

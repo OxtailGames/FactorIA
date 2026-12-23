@@ -152,6 +152,7 @@ struct Renderer::Impl::DrawContext {
     Px fullPx, camPx;
     Gi2dJobPlan gi2d;  // gi2d_plan: the field this job's passes fill (inactive without an enabled GlobalIllumination2D)
     bool partial = false, clearByQuad = false, clearByLoad = false;
+    int skinInfluences = 8;  // the influences a SkinVertexWide part blends (QualityLimits::maxSkinInfluences)
     bool rtCollected =
         false;  // gather_meshes: this job's meshes are the ray tracing scene's (it builds the BLASes and the TLAS)
     // gather_meshes, collect_lights, shadow_bounds, cull_and_batch
@@ -537,9 +538,13 @@ bool plays_from_image(const MeshItem& mi, const SubMesh& part) {
 // for one that may also blend morph targets (M108.1) y = `morphBase`, the texel
 // of the part's morph header (DrawContext::morph_base; -1 = none), and z = `prevMorphBase` = the header of its weights of the frame before, which only the
 // prepass with motion vectors reads (DrawContext::morph_prev_base; -1 = the same weights as now, mesh_morph.glsl fa_morph_prev_shift).
-mesh_fa_skin_t pack_skin_morph(const Renderer::Impl::DrawContext& ctx, const Animator* a, int skin, int morphBase,
-                               int prevMorphBase = -1) {
+// fa_skin_layout.x says which vertex buffer 2 the part has: 0 = SkinVertex; else SkinVertexWide, of which the shader blends that many
+// influences (8, or 4 under QualityLimits::maxSkinInfluences).
+mesh_fa_skin_t pack_skin_morph(const Renderer::Impl::DrawContext& ctx, const Animator* a, const SubMesh& part,
+                               int morphBase, int prevMorphBase = -1) {
     mesh_fa_skin_t u{};
+    const int skin = part.skin;
+    u.fa_skin_layout[0] = part.skinWide ? float(ctx.skinInfluences) : 0.0f;
     // The offset from skin 0's palette to this skin's, read from the bases placed once per frame (upload_skin_palettes) instead of summing
     // the palettes before it on every draw; an animator drawn in bind pose (no base) reads nothing, so its offset is 0.
     const int base0 = a ? ctx.skin_base(*a, 0) : -1, baseSkin = a ? ctx.skin_base(*a, skin) : -1;
@@ -1017,6 +1022,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     std::shared_ptr<DrawContext> owner = std::make_shared<DrawContext>(world, fr, plan);
     jobContexts.push_back(owner);  // a shared_ptr<void> keeps the type incomplete outside this file
     DrawContext& ctx = *owner;
+    ctx.skinInfluences = qualityOn ? skin_influence_limit(quality.maxSkinInfluences) : 8;
     ctx.env = job_env();
     ctx.fullPx = Px{0, 0, physW, physH};
     ctx.camPx = fr.wantWorld ? px_rect(fr.cam.viewport, physW, physH) : ctx.fullPx;
@@ -5030,8 +5036,8 @@ void Renderer::Impl::shadow_views(DrawContext& ctx, gpu::CommandList& cl, int vi
                                                                         pd.mat != nullptr, skinned, morphed);
                     const bool wind = windLvl > 0 && gpu.shadow_wind_ready() && !gpu.wind_failed();
                     u.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
-                    cl.set_pipeline(prog ? gpu.shadow_pipeline(skinned, prog->shader, true, pd.mat->extras())
-                                         : gpu.shadow_pipeline(skinned, {}, false, {}, morphed, wind));
+                    cl.set_pipeline(prog ? gpu.shadow_pipeline(skin_kind(p, skinned), prog->shader, true, pd.mat->extras())
+                                         : gpu.shadow_pipeline(skin_kind(p, skinned), {}, false, {}, morphed, wind));
                     gpu::Bindings b;
                     b.vertexBuffers[0] = p.vb;
                     b.vertexBuffers[1] = shadowInst;
@@ -5050,7 +5056,7 @@ void Renderer::Impl::shadow_views(DrawContext& ctx, gpu::CommandList& cl, int vi
                     if (declares(prog, UB_mesh_fa_mesh_vs_params)) apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, u);
                     if ((skinned || morphed) && declares(prog, UB_mesh_fa_skin))
                         apply_uniforms(cl, UB_mesh_fa_skin,
-                                       pack_skin_morph(ctx, skinned ? rep.anim : nullptr, p.skin, morphBase));
+                                       pack_skin_morph(ctx, skinned ? rep.anim : nullptr, p, morphBase));
                     if (prog) {
                         if (prog->has_ub(UB_mesh_fa_mesh_fs_params)) {
                             mesh_fa_mesh_fs_params_t fu = fill_fs(ctx, rep, p, pd, mbu);
@@ -5544,7 +5550,7 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                 vu.fa_wind_b[2] = hull ? 1.0f : 0.0f;
                 const bool doubleSided = !hull && (part.doubleSided || (pd0.mat && pd0.mat->doubleSided));
                 cl.set_pipeline(gpu.prepass_pipeline(
-                    pd.format, doubleSided, skinned, custom ? custom->shader : gpu::Shader{},
+                    pd.format, doubleSided, skin_kind(part, skinned), custom ? custom->shader : gpu::Shader{},
                     custom ? pd0.mat->extras() : MeshExtras{}, hull ? !mi.mirrored : backFaces, mi.lodFade != 0.0f,
                     false, morphed, wind));  // the engine's program of a fading draw: with the dither
                 gpu::Bindings b;
@@ -5585,7 +5591,7 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                 if (prog->has_ub(UB_mesh_fa_vel_params)) apply_uniforms(cl, UB_mesh_fa_vel_params, velU);
                 if ((skinned || morphed) && prog->has_ub(UB_mesh_fa_skin))
                     apply_uniforms(cl, UB_mesh_fa_skin,
-                                   pack_skin_morph(ctx, skinned ? mi.anim : nullptr, part.skin, morphBase,
+                                   pack_skin_morph(ctx, skinned ? mi.anim : nullptr, part, morphBase,
                                                    vel ? ctx.morph_prev_base(mi, part) : -1));
                 if (prog->has_ub(UB_mesh_fa_mesh_fs_params))
                     apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
@@ -5662,8 +5668,8 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
             const bool wind = windLvl > 0 && gpu.gbuffer_wind_ready() && !gpu.wind_failed();
             vu.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
             const gpu::Pipeline pipe =
-                gpu.prepass_pipeline(pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided), skinned,
-                                     custom ? custom->shader : gpu::Shader{}, custom ? mat->extras() : MeshExtras{},
+                gpu.prepass_pipeline(pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided),
+                                     skin_kind(part, skinned), custom ? custom->shader : gpu::Shader{}, custom ? mat->extras() : MeshExtras{},
                                      false, false, true, morphed, wind);
             if (!pipe.id) continue;
             cl.set_pipeline(pipe);
@@ -5699,7 +5705,7 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
             if (prog->has_ub(UB_mesh_fa_vel_params)) apply_uniforms(cl, UB_mesh_fa_vel_params, velU);
             if ((skinned || morphed) && prog->has_ub(UB_mesh_fa_skin))
                 apply_uniforms(cl, UB_mesh_fa_skin,
-                               pack_skin_morph(ctx, skinned ? mi.anim : nullptr, part.skin, morphBase));
+                               pack_skin_morph(ctx, skinned ? mi.anim : nullptr, part, morphBase));
             if (prog->has_ub(UB_mesh_fa_mesh_fs_params))
                 apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
             if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
@@ -5783,7 +5789,8 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
                 PartDraw bind = pd0;
                 bind.mat = nullptr;  // the engine's program has no material textures
                 const gpu::Pipeline pipe = gpu.debug_view_pipeline(
-                    pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided), skinned, additive, morphed);
+                    pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided), skin_kind(part, skinned), additive,
+                    morphed);
                 if (!pipe.id) continue;
                 cl.set_pipeline(pipe);
                 gpu::Bindings b;
@@ -5813,7 +5820,7 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
                 if (prog->has_ub(UB_mesh_fa_vel_params)) apply_uniforms(cl, UB_mesh_fa_vel_params, velU);
                 if ((skinned || morphed) && prog->has_ub(UB_mesh_fa_skin))
                     apply_uniforms(cl, UB_mesh_fa_skin,
-                                   pack_skin_morph(ctx, skinned ? mi.anim : nullptr, part.skin, morphBase));
+                                   pack_skin_morph(ctx, skinned ? mi.anim : nullptr, part, morphBase));
                 if (prog->has_ub(UB_mesh_fa_mesh_fs_params))
                     apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
                 if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
@@ -5917,7 +5924,7 @@ void Renderer::Impl::sss_draw_pass(DrawContext& ctx, const Target& a, const Targ
             const int morphBase = mi.lm.mesh ? -1 : ctx.morph_base(mi, part);
             const bool morphed = morphBase >= 0 && gpu.sss_morph_ready(skinned);
             const MaterialProgram& prog = gpu.sss_program(skinned, morphed);
-            const gpu::Pipeline pipe = gpu.sss_pipeline(part.doubleSided, skinned, morphed);
+            const gpu::Pipeline pipe = gpu.sss_pipeline(part.doubleSided, skin_kind(part, skinned), morphed);
             if (!pipe.id) continue;
             cl.set_pipeline(pipe);
             gpu::Bindings bind;
@@ -5940,7 +5947,7 @@ void Renderer::Impl::sss_draw_pass(DrawContext& ctx, const Target& a, const Targ
             apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
             if ((skinned || morphed) && prog.has_ub(UB_mesh_fa_skin))
                 apply_uniforms(cl, UB_mesh_fa_skin,
-                               pack_skin_morph(ctx, skinned ? mi.anim : nullptr, part.skin, morphed ? morphBase : -1));
+                               pack_skin_morph(ctx, skinned ? mi.anim : nullptr, part, morphed ? morphBase : -1));
             if (prog.has_ub(UB_mesh_fa_mesh_fs_params))
                 apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, d, mbu));
             if (prog.has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
@@ -6723,11 +6730,12 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                         vu.fa_wind_b[2] = hull ? 1.0f : 0.0f;  // the vertex stage pushes this draw out (FA_OUTLINE)
                         if (pd.mat && pd.mat->full)
                             cl.set_pipeline(
-                                gpu.full_pipeline(pd.mat->passes[pass], skinned, prog->shader, pd.mat->extras()));
+                                gpu.full_pipeline(pd.mat->passes[pass], skin_kind(part, skinned), prog->shader,
+                                                  pd.mat->extras()));
                         else
                             // The hull culls the near side; a mirrored model's winding is reversed, so it culls the other one.
                             cl.set_pipeline(gpu.mesh_pipeline(
-                                isBlend, !hull && (part.doubleSided || (pd.mat && pd.mat->doubleSided)), skinned,
+                                isBlend, !hull && (part.doubleSided || (pd.mat && pd.mat->doubleSided)), skin_kind(part, skinned),
                                 prog ? prog->shader : gpu::Shader{}, pd.mat ? pd.mat->extras() : MeshExtras{},
                                 isBlend && mesh_is_transmissive(mr, *mi.mesh, mi.material), mi.lodFade != 0.0f,
                                 // the engine's program of a fading draw: the one with the dither; a clip part: alpha to coverage on a
@@ -6759,7 +6767,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                             apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
                         if ((skinned || morphed) && declares(prog, UB_mesh_fa_skin)) {
                             if (!paletteMade) {
-                                palette = pack_skin_morph(ctx, skinned ? mi.anim : nullptr, part.skin,
+                                palette = pack_skin_morph(ctx, skinned ? mi.anim : nullptr, part,
                                                           morphed ? morphBase : -1);
                                 paletteMade = true;
                             }

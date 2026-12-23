@@ -476,10 +476,10 @@ vec4 fa_outline_hull(VertexData v, vec4 clip, inout vec3 world) {
 @end
 
 // The joint palette of a skinned draw is read from an RGBA32F image with texelFetch in the vertex stage (view 30, sampler 11): a joint is
-// three texels (the three rows of its 3x4 skinning matrix) and a palette is 3 texels per joint of its skin (at most 128 joints). The image holds
+// three texels (the three rows of its 3x4 skinning matrix) and a palette is 3 texels per joint of its skin (at most 512 joints). The image holds
 // the palettes of the frame one after the other as a stream of texels in rows of 1024; the first texel of an instance's palette (texel t is at
 // (t & 1023, t >> 10)) is in its own instance data (FA_INST_SKIN_BASE: the 4th row of the instance matrix), -1 when it has none (the part is
-// drawn in its bind pose), and fa_skin_info.x is the offset of the palette of the part's skin from it. The uniform is a single vec4, so the
+// drawn in its bind pose), and fa_skin_info.x is the offset of the palette of the part's skin from it. The uniform is two vec4, so the
 // number of joints is not limited by the vertex uniforms of GLES3 / WebGL2. Sampler 11 is shared with fa_prev_palette (the previous palette
 // of the motion vectors, view 29).
 @block fa_skin_common
@@ -487,6 +487,8 @@ layout(binding=3) uniform fa_skin {
     vec4 fa_skin_info;          // x = texels from the instance's first palette (skin 0) to the part's skin's, y = first texel of the morph
                                 // header in fa_pal_tex (-1: none), z = of the previous frame's morph header (-1: the same weights as this
                                 // frame's), w = the first texel of skin 0's palette for a draw from buffers (FA_BUFFER_INST: no per-instance data)
+    vec4 fa_skin_layout;        // x = what fa_joints and fa_weights hold: 0 = four influences (SkinVertex), 8 or 4 = the eight of a
+                                // SkinVertexWide part, of which that many are blended
 };
 layout(binding=30) uniform texture2D fa_pal_tex;
 layout(binding=11) uniform sampler fa_pal_smp;
@@ -496,21 +498,52 @@ vec4 fa_pal_texel(int t) {
     return texelFetch(sampler2D(fa_pal_tex, fa_pal_smp), ivec2(t & 1023, t >> 10), 0);
 }
 
-// The blend of up to four joint matrices. A joint index is 9 bits (up to 512 joints a skin): the low 8 in the vertex byte, normalized (x255),
-// and the ninth in the sign of its weight (negative = 256 more; the weight is the magnitude; SkinVertex in render_internal.h). An influence
-// of weight 0 still reads three texels, and 0 times a finite value adds nothing.
+// Influence i (0..7) of a SkinVertexWide vertex: 16-bit joint indices and unorm16 weights, two in each uint, the heaviest first.
+float fa_skin_wide(uvec4 joints, uvec4 weights, int i, out int joint) {
+    uint shift = uint(i & 1) * 16u;
+    joint = int((joints[i >> 1] >> shift) & 65535u);
+    return float((weights[i >> 1] >> shift) & 65535u) / 65535.0;
+}
+
+// The blend of the joint matrices of a vertex, four or eight. A vertex of at most four joints (SkinVertex in render_internal.h,
+// fa_skin_layout.x = 0) has 9-bit joint indices (up to 512 joints a skin): the low 8 in the vertex byte and the ninth in the sign of its weight
+// (negative = 256 more; the weight is the magnitude; fa_weights holds the bits of the floats). An influence of weight 0 still reads three
+// texels there, and 0 times a finite value adds nothing. A vertex of a SkinVertexWide part stops at its first weight 0; blending fewer than
+// the eight it may have, it renormalises.
 // `base` is the first texel of the instance's palette of skin 0 (FA_INST_SKIN_BASE: its own, per instance; -1 = none), and the draw's part
 // adds fa_skin_info.x, the offset of the palette of its skin from that one (0 for skin 0).
-mat4 fa_skin_matrix(vec4 joints, vec4 weights, int base) {
+mat4 fa_skin_matrix(uvec4 joints, uvec4 weights, int base) {
     if (base < 0) return mat4(1.0);
     base += int(fa_skin_info.x);
     vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
-    for (int i = 0; i < 4; ++i) {
-        int t = base + (int(joints[i] * 255.0 + 0.5) + (weights[i] < 0.0 ? 256 : 0)) * 3;
-        float w = abs(weights[i]);
-        r0 += fa_pal_texel(t) * w;
-        r1 += fa_pal_texel(t + 1) * w;
-        r2 += fa_pal_texel(t + 2) * w;
+    int count = int(fa_skin_layout.x);
+    if (count == 0) {
+        for (int i = 0; i < 4; ++i) {
+            float s = uintBitsToFloat(weights[i]);
+            int t = base + (int(joints[i]) + (s < 0.0 ? 256 : 0)) * 3;
+            float w = abs(s);
+            r0 += fa_pal_texel(t) * w;
+            r1 += fa_pal_texel(t + 1) * w;
+            r2 += fa_pal_texel(t + 2) * w;
+        }
+    } else {
+        float total = 0.0;
+        for (int i = 0; i < 8; ++i) {
+            if (i >= count) break;
+            int joint;
+            float w = fa_skin_wide(joints, weights, i, joint);
+            if (w == 0.0) break;
+            int t = base + joint * 3;
+            total += w;
+            r0 += fa_pal_texel(t) * w;
+            r1 += fa_pal_texel(t + 1) * w;
+            r2 += fa_pal_texel(t + 2) * w;
+        }
+        if (count < 8 && total > 0.0) {
+            r0 /= total;
+            r1 /= total;
+            r2 /= total;
+        }
     }
     return mat4(vec4(r0.x, r1.x, r2.x, 0.0), vec4(r0.y, r1.y, r2.y, 0.0), vec4(r0.z, r1.z, r2.z, 0.0),
                 vec4(r0.w, r1.w, r2.w, 1.0));
@@ -528,15 +561,37 @@ layout(binding=29) uniform texture2D fa_prev_pal_tex;
 vec4 fa_prev_pal_texel(int t) {
     return texelFetch(sampler2D(fa_prev_pal_tex, fa_pal_smp), ivec2(t & 1023, t >> 10), 0);
 }
-mat4 fa_prev_skin_matrix(vec4 joints, vec4 weights, int base) {
+mat4 fa_prev_skin_matrix(uvec4 joints, uvec4 weights, int base) {
     base += int(fa_skin_info.x);
     vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
-    for (int i = 0; i < 4; ++i) {
-        int t = base + (int(joints[i] * 255.0 + 0.5) + (weights[i] < 0.0 ? 256 : 0)) * 3;
-        float w = abs(weights[i]);
-        r0 += fa_prev_pal_texel(t) * w;
-        r1 += fa_prev_pal_texel(t + 1) * w;
-        r2 += fa_prev_pal_texel(t + 2) * w;
+    int count = int(fa_skin_layout.x);
+    if (count == 0) {
+        for (int i = 0; i < 4; ++i) {
+            float s = uintBitsToFloat(weights[i]);
+            int t = base + (int(joints[i]) + (s < 0.0 ? 256 : 0)) * 3;
+            float w = abs(s);
+            r0 += fa_prev_pal_texel(t) * w;
+            r1 += fa_prev_pal_texel(t + 1) * w;
+            r2 += fa_prev_pal_texel(t + 2) * w;
+        }
+    } else {
+        float total = 0.0;
+        for (int i = 0; i < 8; ++i) {
+            if (i >= count) break;
+            int joint;
+            float w = fa_skin_wide(joints, weights, i, joint);
+            if (w == 0.0) break;
+            int t = base + joint * 3;
+            total += w;
+            r0 += fa_prev_pal_texel(t) * w;
+            r1 += fa_prev_pal_texel(t + 1) * w;
+            r2 += fa_prev_pal_texel(t + 2) * w;
+        }
+        if (count < 8 && total > 0.0) {
+            r0 /= total;
+            r1 /= total;
+            r2 /= total;
+        }
     }
     return mat4(vec4(r0.x, r1.x, r2.x, 0.0), vec4(r0.y, r1.y, r2.y, 0.0), vec4(r0.z, r1.z, r2.z, 0.0),
                 vec4(r0.w, r1.w, r2.w, 1.0));
@@ -685,8 +740,8 @@ layout(location=5) in vec4 fa_inst_m0;
 layout(location=6) in vec4 fa_inst_m1;
 layout(location=7) in vec4 fa_inst_m2;
 layout(location=8) in vec4 fa_inst_m3;
-layout(location=9) in vec4 fa_joints;
-layout(location=10) in vec4 fa_weights;
+layout(location=9) in uvec4 fa_joints;
+layout(location=10) in uvec4 fa_weights;
 #define FA_X_BASE 11
 @include_block fa_extra_attrs
 
@@ -1962,8 +2017,8 @@ layout(location=1) in vec4 fa_inst_m0;
 layout(location=2) in vec4 fa_inst_m1;
 layout(location=3) in vec4 fa_inst_m2;
 layout(location=4) in vec4 fa_inst_m3;
-layout(location=5) in vec4 fa_joints;
-layout(location=6) in vec4 fa_weights;
+layout(location=5) in uvec4 fa_joints;
+layout(location=6) in uvec4 fa_weights;
 #if defined(FA_HAS_VERTEX) || defined(FA_ALPHA_CLIP)
 layout(location=7) in vec3 fa_normal;
 layout(location=8) in vec2 fa_texcoord0;
@@ -2186,8 +2241,8 @@ layout(location=5) in vec4 fa_inst_m0;
 layout(location=6) in vec4 fa_inst_m1;
 layout(location=7) in vec4 fa_inst_m2;
 layout(location=8) in vec4 fa_inst_m3;
-layout(location=9) in vec4 fa_joints;
-layout(location=10) in vec4 fa_weights;
+layout(location=9) in uvec4 fa_joints;
+layout(location=10) in uvec4 fa_weights;
 #define FA_X_BASE 11
 @include_block fa_extra_attrs
 // The previous model matrix as in prepass_vs, after the extras at FA_X_BASE 11 (so room for 2 extra attributes), times the skinning of
