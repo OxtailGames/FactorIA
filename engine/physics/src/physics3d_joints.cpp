@@ -55,7 +55,9 @@ struct JointLimits {
 };
 JointLimits limits_of(const Joint3D& jt) {
     const bool linear = jt.type == JointType3D::Slider || jt.type == JointType3D::Distance;
-    const float lo = finite_or(jt.lowerLimit, 0.0f), hi = finite_or(jt.upperLimit, 0.0f);
+    // A hinge turns without end, so its limits may span many turns.
+    const float most = linear ? kJointMaxLength : 360.0f * 1e4f;
+    const float lo = bounded_signed(jt.lowerLimit, most), hi = bounded_signed(jt.upperLimit, most);
     JointLimits l{};
     l.lower = linear ? std::min(lo, hi) : radians(std::min(lo, hi));
     l.upper = linear ? std::max(lo, hi) : radians(std::max(lo, hi));
@@ -69,7 +71,7 @@ JointLimits limits_of(const Joint3D& jt) {
     const float twistMin = std::min(twistA, twistB), twistMax = std::max(twistA, twistB);
     l.twistLower = twistMin > -180.0f ? radians(clamp(twistMin, -kJointMaxLimit, kJointMaxLimit)) : -kPi;
     l.twistUpper = twistMax < 180.0f ? radians(clamp(twistMax, -kJointMaxLimit, kJointMaxLimit)) : kPi;
-    l.length = std::max(finite_or(jt.length, 0.0f), 0.0f);
+    l.length = bounded(jt.length, kJointMaxLength);
     return l;
 }
 
@@ -89,7 +91,7 @@ bool record_matches(const Joint3D& jt) {
     if (jt.reference.size() != size) return false;
     const float* r = jt.reference.cdata();
     for (std::size_t i = 0; i < size; ++i)
-        if (!std::isfinite(r[i])) return false;
+        if (!(std::fabs(r[i]) <= 1e7f)) return false;  // not finite, or nothing the engine writes
     if (r[0] != kRecordVersion || r[1] != static_cast<float>(jt.type) || jt.referenceBody != jt.connected) return false;
     if (!close_to(r + 2, finite_vec(jt.axis)) || !close_to(r + 5, finite_vec(jt.anchor)) ||
         (r[11] != 0.0f) != jt.autoAnchor)
@@ -108,6 +110,24 @@ void Physics3D::push_at(Body& b, Vec3 r, Vec3 impulse) {
     b.angVel += inv_inertia_mul(b, cross(r, impulse)) * kRadToDeg;
 }
 void Physics3D::push_ang(Body& b, Vec3 L) { b.angVel += inv_inertia_mul(b, L) * kRadToDeg; }
+
+// Faster than this a sub-step turns or moves a jointed body so far that the rows, linear in the step, feed on their own
+// error (a motor asked for 10 km/s reached infinity in two steps). Whatever the numbers, no joint passes it on.
+void Physics3D::bound_joint_speeds() {
+    auto bound = [](Vec3& v, float most) {
+        const float size = length(v);
+        if (size <= most) return;
+        v = std::isfinite(size) ? v * (most / size) : Vec3{};
+    };
+    for (const JointState* j : jointOrder_) {
+        if (!j->active || !j->live) continue;
+        for (Body* b : {&bodies_[j->ia], j->hasB ? &bodies_[j->ib] : nullptr}) {
+            if (!b) continue;
+            bound(b->vel, kJointMaxSpeed);
+            bound(b->angVel, kJointMaxSpeed * kRadToDeg);
+        }
+    }
+}
 
 // Hinge angle: rotation of A relative to B about the axis, continuous (unwrapped against the previous value).
 static float hinge_angle(const Vec3* RA, const Vec3* RB, const Vec3& axisA, const Vec3& refA, const Vec3& refB,
@@ -419,13 +439,13 @@ void Physics3D::sync_joints(World& world, std::uint64_t stamp, const std::vector
         const bool linear = jt->type == JointType3D::Slider || jt->type == JointType3D::Distance;
         const auto [lower, upper, swing1, swing2, twistLower, twistUpper, wantedLength] = limits_of(*jt);
         const float speed = finite_or(jt->motorSpeed, 0.0f);
-        const float motorSpeed = linear ? speed : radians(speed);
-        const float maxTorque = std::max(finite_or(jt->maxMotorTorque, 0.0f), 0.0f);
-        const float damping = std::max(finite_or(jt->damping, 0.0f), 0.0f);
-        const float hertz = std::max(finite_or(jt->springHertz, 0.0f), 0.0f);
-        const float ratio = std::max(finite_or(jt->dampingRatio, 0.0f), 0.0f);
-        const float motorHertz = std::max(finite_or(jt->motorHertz, 0.0f), 0.0f);
-        const float motorRatio = std::max(finite_or(jt->motorDampingRatio, 0.0f), 0.0f);
+        const float motorSpeed = bounded_signed(linear ? speed : radians(speed), kJointMaxSpeed);
+        const float maxTorque = bounded(jt->maxMotorTorque, kJointMaxForce);
+        const float damping = bounded(jt->damping, kJointMaxDamping);
+        const float hertz = bounded_hertz(jt->springHertz);
+        const float ratio = bounded(jt->dampingRatio, kJointMaxRatio);
+        const float motorHertz = bounded_hertz(jt->motorHertz);
+        const float motorRatio = bounded(jt->motorDampingRatio, kJointMaxRatio);
         const float breakForce = std::max(finite_or(jt->breakForce, 0.0f), 0.0f);
         const float breakTorque = std::max(finite_or(jt->breakTorque, 0.0f), 0.0f);
         const Quat target = Quat::from_euler_deg(finite_vec(jt->targetRotation));
@@ -968,9 +988,9 @@ void Physics3D::solve_joints(float h, int iteration) {
             if (j.useMotor) solve_motor_row(j.motorImp, j.motorSpeed, dot(wr(), j.aw), j.kAxis, j.maxTorque * h, along);
             if (j.useLimits) {
                 const float lowErr = j.angle - j.lower, upErr = j.upper - j.angle;
-                const float low = lowErr > 0.0f ? -lowErr / h : -kJointBeta * lowErr / h;
+                const float low = lowErr > 0.0f ? -lowErr / h : std::min(-kJointBeta * lowErr / h, kJointMaxSpeed);
                 solve_lower_row(j.lowImp, low, dot(wr(), j.aw), j.kAxis, along);
-                const float up = upErr > 0.0f ? upErr / h : kJointBeta * upErr / h;
+                const float up = upErr > 0.0f ? upErr / h : std::max(kJointBeta * upErr / h, -kJointMaxSpeed);
                 solve_upper_row(j.upImp, up, dot(wr(), j.aw), j.kAxis, along);
             }
         } else if (j.type == JointType3D::Fixed || j.type == JointType3D::Slider) {
@@ -1052,8 +1072,8 @@ void Physics3D::solve_distance(JointState& j, Body& A, Body* B, float h) {
     if (j.spring) {
         if (j.hertz > 0.0f) {
             const float v = dot(joint_velocity(j, A, B), j.n);
-            const float L =
-                -j.soft.massScale / j.kLin * (v + j.soft.biasRate * j.lengthError) - j.soft.impulseScale * j.springImp;
+            const float pull = bounded_signed(j.soft.biasRate * j.lengthError, kJointMaxSpeed);
+            const float L = -j.soft.massScale / j.kLin * (v + pull) - j.soft.impulseScale * j.springImp;
             j.springImp += L;
             push_pair(j, A, B, j.n * L);
         }

@@ -865,7 +865,8 @@ void Physics3D::sync(World& world) {
             b.angVel = rb->angularVelocity;
         }
         b.hasRigid = rb != nullptr;
-        b.mass = rb ? std::max(rb->mass, 1e-4f) : 1.0f;
+        // (bounded: a script can write any number, and an infinite mass or a NaN one makes NaN velocities)
+        b.mass = rb && std::isfinite(rb->mass) ? clamp(rb->mass, 1e-4f, 1e9f) : 1.0f;
         b.invMass = b.type == BodyType::Dynamic ? 1.0f / b.mass : 0.0f;
         b.gravityScale = rb ? rb->gravityScale : 1.0f;
         b.damping = rb ? std::max(rb->linearDamping, 0.0f) : 0.0f;
@@ -2561,6 +2562,7 @@ void Physics3D::step(World& world, float dt) {
             for (std::size_t i : toiBodies) inScope[i] = 0;
         }
         iterate(held, true);  // after the motion: the relax pass of the contacts, the simple pairs and the joints
+        bound_joint_speeds();
         measure_joints(h);
         {  // settling: a slow rotating body pressed against another dynamic body loses speed (a capsule rolling on a pile
             // has no other brake). A body alone on the ground keeps its motion: a puck, a ball rolling down a gentle slope,

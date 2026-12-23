@@ -14,10 +14,31 @@ constexpr float kJointBeta = 0.2f;        // fraction of a position error remove
 constexpr float kJointMaxBias = 10.0f;    // fastest correction of a position error (m/s, rad/s)
 constexpr float kJointMaxLimit = 179.0f;  // degrees: the widest swing or twist limit that is not "free" (180)
 
+// The largest numbers a joint reads: far above what a game needs, and low enough that no product of them with a mass,
+// a lever or a step overflows to infinity (inf * 0 is NaN, and one NaN velocity spreads to everything it touches).
+constexpr float kJointMaxHertz = 1e4f;    // cycles/second, spring and orientation motor
+constexpr float kJointMaxRatio = 1e4f;    // damping ratio
+constexpr float kJointMaxSpeed = 1e3f;    // motor speed, and the speed of a jointed body: m/s, rad/s
+constexpr float kJointMaxForce = 1e9f;    // motor force (N) and torque (N*m)
+constexpr float kJointMaxDamping = 1e6f;  // Joint3D.damping (1/s)
+constexpr float kJointMaxLength = 1e6f;   // meters: anchors, axes, linear limits, rest lengths
+
 inline float finite_or(float v, float fallback) { return std::isfinite(v) ? v : fallback; }
-// What a joint is made of, with 0 for a number that is not finite: a NaN would make NaN velocities, and compares
-// different from itself, which would rebuild the joint every step and keep its bodies awake.
-inline Vec3 finite_vec(Vec3 v) { return {finite_or(v.x, 0.0f), finite_or(v.y, 0.0f), finite_or(v.z, 0.0f)}; }
+// A number that is not negative, at most `max`; 0 when it is not finite.
+inline float bounded(float v, float max) { return clamp(finite_or(v, 0.0f), 0.0f, max); }
+// A number within [-max, max]; 0 when it is not finite.
+inline float bounded_signed(float v, float max) { return clamp(finite_or(v, 0.0f), -max, max); }
+// A spring's frequency. Under a ten-thousandth of a cycle per second it is none: h * omega would round to 0.
+inline float bounded_hertz(float v) {
+    const float hertz = bounded(v, kJointMaxHertz);
+    return hertz < 1e-4f ? 0.0f : hertz;
+}
+// A vector a joint is made of, each component bounded: a NaN also compares different from itself, which would rebuild
+// the joint every step and keep its bodies awake.
+inline Vec3 finite_vec(Vec3 v) {
+    return {bounded_signed(v.x, kJointMaxLength), bounded_signed(v.y, kJointMaxLength),
+            bounded_signed(v.z, kJointMaxLength)};
+}
 
 // How fast a one-sided row may approach (err > 0, still inside the limit) or must return (err < 0). The position error of
 // a chain is removed by correct_joints, so its rows only stop the motion.

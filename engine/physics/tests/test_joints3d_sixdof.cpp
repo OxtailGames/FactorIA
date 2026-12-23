@@ -548,3 +548,103 @@ TEST_CASE("3d joint sixdof: a chain of them hangs together and sleeps") {
     CHECK(s.world.world_position(links.back()).y < -1.2f);
     CHECK_FALSE(s.awake("link3"));
 }
+
+TEST_CASE("3d joint sixdof: no number of a joint or a mass can make a body NaN or infinite") {
+    using Set = void (*)(Joint3D&, float);
+    const Set sets[] = {
+        [](Joint3D& j, float v) { j.anchor = {v, -v, v}; },
+        [](Joint3D& j, float v) {
+            j.autoAnchor = false;
+            j.connectedAnchor = {v, v, -v};
+        },
+        [](Joint3D& j, float v) { j.axis = {v, v, v}; },
+        [](Joint3D& j, float v) { j.swingAxis = {v, -v, v}; },
+        [](Joint3D& j, float v) { j.lowerLimit = v; },
+        [](Joint3D& j, float v) { j.upperLimit = v; },
+        [](Joint3D& j, float v) { j.lowerLimit = j.upperLimit = v; },
+        [](Joint3D& j, float v) { j.swingLimit = j.swingLimit2 = v; },
+        [](Joint3D& j, float v) { j.twistLowerLimit = j.twistUpperLimit = v; },
+        [](Joint3D& j, float v) { j.length = v; },
+        [](Joint3D& j, float v) { j.springHertz = v; },
+        [](Joint3D& j, float v) {
+            j.springHertz = v;
+            j.dampingRatio = 0.0f;
+        },
+        [](Joint3D& j, float v) { j.dampingRatio = v; },
+        [](Joint3D& j, float v) { j.motorSpeed = v; },
+        [](Joint3D& j, float v) { j.maxMotorTorque = v; },
+        [](Joint3D& j, float v) {
+            j.motorSpeed = v;
+            j.maxMotorTorque = 1e38f;
+        },
+        [](Joint3D& j, float v) { j.damping = v; },
+        [](Joint3D& j, float v) { j.linearLower = j.linearUpper = {v, v, v}; },
+        [](Joint3D& j, float v) { j.angularLower = j.angularUpper = {v, v, v}; },
+        [](Joint3D& j, float v) {
+            j.linearMotorSpeed = j.angularMotorSpeed = {v, v, v};
+            j.linearMotorForce = j.angularMotorTorque = {1e38f, 1e38f, 1e38f};
+        },
+        [](Joint3D& j, float v) { j.linearMotorForce = j.angularMotorTorque = {v, v, v}; },
+        [](Joint3D& j, float v) { j.linearSpringHertz = j.angularSpringHertz = {v, v, v}; },
+        [](Joint3D& j, float v) {
+            j.linearSpringHertz = j.angularSpringHertz = {v, v, v};
+            j.linearSpringDamping = j.angularSpringDamping = {0, 0, 0};
+        },
+        [](Joint3D& j, float v) { j.linearSpringDamping = j.angularSpringDamping = {v, v, v}; },
+        [](Joint3D& j, float v) { j.linearSpringRest = j.angularSpringRest = {v, v, v}; },
+        [](Joint3D& j, float v) { j.targetRotation = {v, v, v}; },
+        [](Joint3D& j, float v) { j.motorHertz = v; },
+        [](Joint3D& j, float v) { j.motorDampingRatio = v; },
+        [](Joint3D& j, float v) {
+            j.motorHertz = v;
+            j.motorDampingRatio = 0.0f;
+            j.maxMotorTorque = 1e38f;
+        },
+        [](Joint3D& j, float v) { j.breakForce = j.breakTorque = v; },
+    };
+    const float values[] = {1e38f, -1e38f, 1e30f, INFINITY, NAN, 1e-45f};
+    auto finite = [](Vec3 v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
+    auto run = [&](JointType3D type, const Set set, float value, float mass) {
+        Sim s;
+        Entity rod = add_rod(s.world, type);
+        Entity tip = add_box(s.world, "tip", {1.2f, 0, 0}, {0.2f, 0.2f, 0.2f}, true);
+        s.world.add<Joint3D>(tip).connected = rod;
+        s.world.get<RigidBody3D>(tip)->mass = mass;
+        for (Entity e : {rod, tip}) {
+            Joint3D& j = *s.world.get<Joint3D>(e);
+            j.type = type;
+            j.useLimits = j.useMotor = j.enableSpring = true;
+            j.motorSpeed = 30.0f;
+            j.springHertz = 2.0f;
+            j.motorHertz = type == JointType3D::Ball || type == JointType3D::SixDof ? 2.0f : 0.0f;
+            j.linearX = j.angularY = j.angularZ = JointMotion3D::Limited;
+            j.linearY = j.angularX = JointMotion3D::Free;
+            j.linearMotorForce = j.angularMotorTorque = {5, 5, 5};
+            j.linearMotorSpeed = j.angularMotorSpeed = {1, 1, 1};
+            j.linearSpringHertz = j.angularSpringHertz = {1, 1, 1};
+            if (set) set(j, value);
+        }
+        s.run(12);
+        bool ok = true;
+        for (Entity e : {rod, tip}) {
+            const RigidBody3D& rb = *s.world.get<RigidBody3D>(e);
+            const Joint3D& j = *s.world.get<Joint3D>(e);
+            ok = ok && finite(s.world.world_position(e)) && finite(s.world.get<Transform>(e)->rotation) &&
+                 finite(rb.velocity) && finite(rb.angularVelocity) && finite(j.reactionForce) &&
+                 finite(j.reactionTorque) && std::isfinite(j.angle) && std::isfinite(j.translation);
+
+        }
+        return ok;
+    };
+    for (const JointType3D type : kAllTypes) {
+        CAPTURE(static_cast<int>(type));
+        for (const float value : values) {
+            CAPTURE(value);
+            for (std::size_t i = 0; i < std::size(sets); ++i) {
+                CAPTURE(i);
+                CHECK(run(type, sets[i], value, 1.0f));
+            }
+            CHECK(run(type, nullptr, 0.0f, value));
+        }
+    }
+}

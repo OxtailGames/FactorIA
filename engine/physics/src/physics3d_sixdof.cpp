@@ -64,8 +64,8 @@ void Physics3D::read_sixdof(JointState& j, const Joint3D& jt) {
         const int c = i % 3;
         Dof& dof = j.dof[std::size_t(i)];
         dof.motion = motions[i];
-        const float a = finite_or(turn ? jt.angularLower[c] : jt.linearLower[c], 0.0f);
-        const float b = finite_or(turn ? jt.angularUpper[c] : jt.linearUpper[c], 0.0f);
+        const float a = bounded_signed(turn ? jt.angularLower[c] : jt.linearLower[c], kJointMaxLength);
+        const float b = bounded_signed(turn ? jt.angularUpper[c] : jt.linearUpper[c], kJointMaxLength);
         dof.lower = std::min(a, b);
         dof.upper = std::max(a, b);
         if (turn) {
@@ -74,11 +74,12 @@ void Physics3D::read_sixdof(JointState& j, const Joint3D& jt) {
         }
         const float speed = finite_or(turn ? jt.angularMotorSpeed[c] : jt.linearMotorSpeed[c], 0.0f);
         const float rest = finite_or(turn ? jt.angularSpringRest[c] : jt.linearSpringRest[c], 0.0f);
-        dof.speed = turn ? radians(speed) : speed;
-        dof.rest = turn ? radians(rest) : rest;
-        dof.maxForce = std::max(finite_or(turn ? jt.angularMotorTorque[c] : jt.linearMotorForce[c], 0.0f), 0.0f);
-        dof.hertz = std::max(finite_or(turn ? jt.angularSpringHertz[c] : jt.linearSpringHertz[c], 0.0f), 0.0f);
-        dof.ratio = std::max(finite_or(turn ? jt.angularSpringDamping[c] : jt.linearSpringDamping[c], 0.0f), 0.0f);
+        dof.speed = bounded_signed(turn ? radians(speed) : speed, kJointMaxSpeed);
+        // An angle a turn or more away is the same pose as its remainder.
+        dof.rest = turn ? radians(std::fmod(rest, 360.0f)) : bounded_signed(rest, kJointMaxLength);
+        dof.maxForce = bounded(turn ? jt.angularMotorTorque[c] : jt.linearMotorForce[c], kJointMaxForce);
+        dof.hertz = bounded_hertz(turn ? jt.angularSpringHertz[c] : jt.linearSpringHertz[c]);
+        dof.ratio = bounded(turn ? jt.angularSpringDamping[c] : jt.linearSpringDamping[c], kJointMaxRatio);
         if (dof.motion != JointMotion3D::Locked && dof.maxForce > 0.0f && dof.speed != 0.0f) j.speedDriven = true;
     }
 }
@@ -219,8 +220,8 @@ void Physics3D::solve_sixdof(JointState& j, Body& A, Body* B, float h) {
         if (dof.hertz > 0.0f) {
             float off = row.value - dof.rest;
             if (i == 5 && dof.motion == JointMotion3D::Free) off = wrap_pi(off);  // the shorter way round
-            const float L = -row.soft.massScale / row.k * (rate() + row.soft.biasRate * off * row.rate) -
-                            row.soft.impulseScale * imp.spring;
+            const float pull = bounded_signed(row.soft.biasRate * off * row.rate, kJointMaxSpeed);
+            const float L = -row.soft.massScale / row.k * (rate() + pull) - row.soft.impulseScale * imp.spring;
             imp.spring += L;
             along(L);
         }

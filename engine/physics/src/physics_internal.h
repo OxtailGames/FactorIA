@@ -961,6 +961,7 @@ private:
     static void solve_drive(JointState& j, Body& A, Body* B, float h);
     static void factor_rows(Rows6& rows, const Body& A, const Body* B, Vec3 leverA, Vec3 leverB);
     static void correction_impulse(const JointState& j, const Body& A, const Body* B, float h, Vec3& P, Vec3& L);
+    void bound_joint_speeds();
     void measure_joints(float h);  // adds the impulses of the sub-step that has ended to the step's reaction
     void finish_reaction(World& world, JointState& j, Joint3D& jt, float dt);
     static Vec3 joint_velocity(const JointState& j, const Body& A, const Body* B);
