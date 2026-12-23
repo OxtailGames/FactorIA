@@ -2,7 +2,12 @@
 #include <doctest.h>
 
 #include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <vector>
 
+#include "fa/core/strings.h"
 #include "fa/scene/anim3d_gltf.h"
 #include "fa/scene/skeleton.h"
 
@@ -147,4 +152,33 @@ TEST_CASE("anim3d_from_gltf: the animation of one skeleton is carried onto anoth
     // the first key is the source's rest^-1 * identity: 90 degrees back about Z; the target's own rest does not enter the clip
     CHECK(rot->keys[0].value[2] == doctest::Approx(-std::sin(0.785398f)).epsilon(1e-3));
     CHECK_FALSE(anim3d_from_gltf(target, "Wave").ok());  // the target alone has no such animation
+}
+
+TEST_CASE("load_skeleton: bone, skin, clip and morph target names written with JSON escapes read as what they mean") {
+    const std::vector<float> floats = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 1};
+    std::vector<std::uint8_t> bin(floats.size() * 4);
+    std::memcpy(bin.data(), floats.data(), bin.size());
+    const std::string gltf =
+        R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
+        "nodes":[{"name":"arm\/l","mesh":0}],
+        "meshes":[{"extras":{"targetNames":["\u7b11","b\"c"]},"weights":[0,0],"primitives":[{"attributes":{"POSITION":0},
+            "targets":[{"POSITION":0},{"POSITION":0}]}]}],
+        "animations":[{"name":"\u6b69\u304f","channels":[{"sampler":0,"target":{"node":0,"path":"weights"}}],
+            "samplers":[{"input":1,"output":2}]}],
+        "buffers":[{"byteLength":60,"uri":"data:application/octet-stream;base64,)" +
+        base64_encode(bin.data(), bin.size()) + R"("}],
+        "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":8},
+                       {"buffer":0,"byteOffset":44,"byteLength":16}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},
+                     {"bufferView":1,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]},
+                     {"bufferView":2,"componentType":5126,"count":4,"type":"SCALAR"}]})";
+    const auto sk = parse_skeleton(std::vector<std::uint8_t>(gltf.begin(), gltf.end()), "names.gltf");
+    REQUIRE_MESSAGE(sk.ok(), sk.error().message);
+    CHECK(sk->nodes.at(0).name == "arm/l");
+    REQUIRE(sk->clips.size() == 1);
+    CHECK(sk->clips[0].name == "\xE6\xAD\xA9\xE3\x81\x8F");  // U+6B69 U+304F
+    REQUIRE(sk->clips[0].channels.size() == 1);
+    REQUIRE(sk->clips[0].channels[0].targetNames.size() == 2);
+    CHECK(sk->clips[0].channels[0].targetNames[0] == "\xE7\xAC\x91");  // U+7B11
+    CHECK(sk->clips[0].channels[0].targetNames[1] == "b\"c");
 }

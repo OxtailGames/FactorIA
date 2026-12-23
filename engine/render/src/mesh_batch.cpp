@@ -93,7 +93,7 @@ auto order_key(const MeshItem& a) {
         alone_in_batch(fields_of(a)) ? a.entity.bits() : std::uint64_t(0), layout_of(a.skinLayout, a.anim),
         name_of(a.material), a.paramsHash, a.colorsHash, order_float(a.flash.r), order_float(a.flash.g),
         order_float(a.flash.b), order_float(a.flash.a), decal_recv(r), subsurface_of(r), a.probeKey,
-        order_float(a.lodFade), a.foliage, order_float(weather_response_of(r)));
+        order_float(a.lodFade), a.foliage, order_float(weather_response_of(r)), a.mirrored);
 }
 
 // Items that can share one instanced draw have the same mesh, textures and every MeshRenderer value the shader reads.
@@ -131,19 +131,23 @@ void build_batches(std::vector<MeshItem>& items, bool sortByMaterial, std::vecto
     if (sortByMaterial) {
         const bool allKeyed = std::all_of(items.begin(), items.end(), [](const MeshItem& m) { return m.keyed; });
         if (allKeyed) {
-            // A stable sort of (key, lod fade, index): equal keys are equal items except for a LOD cross-fade, which the key does not
-            // hold, so the fade breaks the tie (items fading by the same amount stay together and share a batch).
+            // A stable sort of (key, lod fade, mirrored, index): equal keys are equal items except for a LOD cross-fade and a mirrored
+            // hull, which the key does not hold, so they break the tie (items that share them stay together and share a batch).
             struct Entry {
                 std::uint64_t key;
                 float fade;
+                bool mirrored;
                 std::uint32_t index;
             };
             std::vector<Entry> order(items.size());
             for (std::size_t i = 0; i < items.size(); ++i)
-                order[i] = {items[i].sortKey, items[i].lodFade, std::uint32_t(i)};
+                order[i] = {items[i].sortKey, items[i].lodFade, items[i].mirrored, std::uint32_t(i)};
             rjobs::stable_sort(
                 "render.sort_meshes", order,
-                [](const Entry& a, const Entry& b) { return a.key != b.key ? a.key < b.key : a.fade < b.fade; },
+                [](const Entry& a, const Entry& b) {
+                    if (a.key != b.key) return a.key < b.key;
+                    return a.fade != b.fade ? a.fade < b.fade : a.mirrored < b.mirrored;
+                },
                 kParallelSortItems, kSortGrain);
             std::vector<MeshItem> sorted;
             sorted.reserve(items.size());
@@ -154,7 +158,8 @@ void build_batches(std::vector<MeshItem>& items, bool sortByMaterial, std::vecto
         }
     }
     for (std::size_t i = 0; i < items.size(); ++i) {
-        if (batches.empty() || !same_material(items[batches.back().rep], items[i])) {
+        if (batches.empty() || !same_material(items[batches.back().rep], items[i]) ||
+            items[batches.back().rep].mirrored != items[i].mirrored) {
             MeshBatch b;
             b.rep = i;
             b.mainFirst = std::uint32_t(mainMats.size());

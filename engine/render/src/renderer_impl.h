@@ -1357,6 +1357,10 @@ struct Renderer::Impl {
     struct PartDraw;
     struct MaterialInputs;
     void gather_meshes(DrawContext& ctx);
+    // MeshRenderer.materials: an item whose parts take different materials becomes one item per material, each over its
+    // parts of the mesh (Assets::mesh_subset).
+    void split_by_material(std::vector<MeshItem>& meshes, std::vector<char>& meshBlended);
+    std::vector<std::pair<const std::string*, std::vector<int>>> materialGroups;  // split_by_material's scratch
     void collect_lights(DrawContext& ctx);
     void shadow_bounds(DrawContext& ctx);
     void cull_and_batch(DrawContext& ctx);

@@ -2088,6 +2088,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
     } else if (crowdRenderer.live_proxies() != 0 || crowdRenderer.models() != 0) {
         crowdRenderer.clear();
     }
+    split_by_material(meshes, meshBlended);
     for (std::size_t i = 0; i < meshes.size(); ++i)
         (meshBlended[i] ? blended : opaque).push_back(std::move(meshes[i]));  // the last use
     // Far to near; a NaN distance (a NaN transform) counts as the farthest (order_float), so the order stays total.
@@ -2099,6 +2100,67 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
     if (raytracing_on() && lodMainJob && rtScene.active() && !rtScene.collected()) {
         rtScene.collect(opaque, blended, fr.cam.position, fr.linear);
         ctx.rtCollected = true;
+    }
+}
+
+void Renderer::Impl::split_by_material(std::vector<MeshItem>& meshes, std::vector<char>& meshBlended) {
+    const std::size_t count = meshes.size();
+    for (std::size_t i = 0; i < count; ++i) {
+        MeshItem& item = meshes[i];
+        if (!item.mr || !item.mr->materials.is_object() || item.mr->materials.empty()) continue;
+        // render_scene gave the baked probes to the whole mesh: a surface whose shader does not read them draws without.
+        const auto reads_probes = [](const MaterialAsset* m) {
+            return !m || (m->ok && !m->full && m->buffers.empty());
+        };
+        const ProbeLight* probe = item.probe;
+        if (!reads_probes(item.material)) item.probe = nullptr;
+        // Items that are not the MeshRenderer's own surface keep the material they were made with, and one drawn from
+        // compute buffers is a batch of the whole mesh.
+        if (item.shell || item.foliage || item.terrain || item.water || item.impostor || !item.mesh) continue;
+        if (item.material && item.material->ok && !item.material->buffers.empty()) continue;
+        const MeshRenderer& mr = *item.mr;
+        std::size_t used = 0;
+        for (std::size_t p = 0; p < item.mesh->parts.size(); ++p) {
+            const std::string* path = &part_material_path(mr, item.mesh->parts[p]);
+            std::size_t g = 0;
+            while (g < used && *materialGroups[g].first != *path) ++g;
+            if (g == used) {
+                if (used == materialGroups.size()) materialGroups.emplace_back();
+                materialGroups[used].first = path;
+                materialGroups[used].second.clear();
+                ++used;
+            }
+            materialGroups[g].second.push_back(int(p));
+        }
+        if (used == 0 || (used == 1 && *materialGroups[0].first == mr.material)) continue;
+
+        const MeshItem base = item;  // a copy: the pushes below move `meshes`
+        for (std::size_t g = 0; g < used; ++g) {
+            const std::string& path = *materialGroups[g].first;
+            MaterialAsset* material = path.empty() ? nullptr : assets->material(path);
+            if (material && material->ok && (material->kind != MaterialKind::Mesh || !material->buffers.empty())) {
+                if (material->warned.insert("\x01part").second)
+                    FA_WARN("render",
+                            "MeshRenderer.materials: '{}' is not a mesh material without buffers, so those parts are "
+                            "drawn with the engine's own shader",
+                            path);
+                material = nullptr;
+            }
+            MeshItem part = base;
+            if (used > 1) part.mesh = assets->mesh_subset(*base.mesh, materialGroups[g].second);
+            part.material = material;
+            part.lm = {};  // the lightmap's parts follow the whole mesh
+            part.probe = reads_probes(material) ? probe : nullptr;
+            part.keyed = part.keyed && renderScene.sort_table().key_of(fields_of(part), part.sortKey);
+            const char blend = mesh_is_blended(mr, *part.mesh, material) ? 1 : 0;
+            if (g == 0) {
+                meshes[i] = std::move(part);
+                meshBlended[i] = blend;
+            } else {
+                meshes.push_back(std::move(part));
+                meshBlended.push_back(blend);
+            }
+        }
     }
 }
 
@@ -2680,6 +2742,7 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
             list->end());
     }
     if (ctx.collectPrev) fill_prev_models(ctx);
+    for (MeshItem& m : opaque) m.mirrored = m.material && m.material->ok && m.material->outline && mirrors(m.model);
     build_batches(opaque, true, opaqueBatches, mainMats, shadowMats, &ctx.shadowRuns,
                   ctx.collectPrev ? &ctx.prevMats : nullptr, &ctx.prevRows);
     build_batches(blended, false, blendedBatches, mainMats, shadowMats, &ctx.shadowRuns);
@@ -5473,56 +5536,64 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                                                                   pd0.mat != nullptr, skinned, morphed);
             const bool wind = windLvl > 0 && gpu.prepass_wind_ready(mi.lodFade != 0.0f) && !gpu.wind_failed();
             vu.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
-            cl.set_pipeline(gpu.prepass_pipeline(
-                pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided), skinned,
-                custom ? custom->shader : gpu::Shader{}, custom ? pd0.mat->extras() : MeshExtras{}, backFaces,
-                mi.lodFade != 0.0f, false, morphed, wind));  // the engine's program of a fading draw: with the dither
-            gpu::Bindings b;
-            b.vertexBuffers[0] = part.vb;
-            b.vertexBuffers[1] = ctx.mainInst;
-            b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
-            if (skinned) b.vertexBuffers[2] = part.skinVb;
-            if (custom) bind_extras(b, *pd0.mat, part, ctx.mainExtra, batch.mainExtra);
-            if (wind) b.vertexBuffers[kUv1Buffer] = part.windVb;
-            // The previous model of each instance (vertex buffer 6) when the program reads it; with no velocity image the pipeline still
-            // has the attributes, so the instance buffer stands in for it (never read: fa_vel_on is 0).
-            MeshExtras windExtras;
-            windExtras.uv1 = true;
-            if (prepass_prev_attr(skinned, custom != nullptr || wind,
-                                  custom ? pd0.mat->extras()
-                                  : wind ? windExtras
-                                         : MeshExtras{}) >= 0) {
-                b.vertexBuffers[kPrevModelBuffer] = vel ? ctx.prevInst : ctx.mainInst;
-                b.vertexBufferOffsets[kPrevModelBuffer] =
-                    int(batch.mainFirst * (vel ? kPrevModelBytes : kMeshInstanceBytes));
+            // A material with "outline": the hull of the main pass is here too, or fog, depth of field, SSAO and TAA would give its
+            // pixels the depth and the motion of what is behind.
+            const bool outlined = !backFaces && !water && custom && pd0.mat->outline;
+            for (int pass = 0; pass < (outlined ? 2 : 1); ++pass) {
+                const bool hull = pass == 1;
+                vu.fa_wind_b[2] = hull ? 1.0f : 0.0f;
+                const bool doubleSided = !hull && (part.doubleSided || (pd0.mat && pd0.mat->doubleSided));
+                cl.set_pipeline(gpu.prepass_pipeline(
+                    pd.format, doubleSided, skinned, custom ? custom->shader : gpu::Shader{},
+                    custom ? pd0.mat->extras() : MeshExtras{}, hull ? !mi.mirrored : backFaces, mi.lodFade != 0.0f,
+                    false, morphed, wind));  // the engine's program of a fading draw: with the dither
+                gpu::Bindings b;
+                b.vertexBuffers[0] = part.vb;
+                b.vertexBuffers[1] = ctx.mainInst;
+                b.vertexBufferOffsets[1] = int(batch.mainFirst * kMeshInstanceBytes);
+                if (skinned) b.vertexBuffers[2] = part.skinVb;
+                if (custom) bind_extras(b, *pd0.mat, part, ctx.mainExtra, batch.mainExtra);
+                if (wind) b.vertexBuffers[kUv1Buffer] = part.windVb;
+                // The previous model of each instance (vertex buffer 6) when the program reads it; with no velocity image the pipeline still
+                // has the attributes, so the instance buffer stands in for it (never read: fa_vel_on is 0).
+                MeshExtras windExtras;
+                windExtras.uv1 = true;
+                if (prepass_prev_attr(skinned, custom != nullptr || wind,
+                                      custom ? pd0.mat->extras()
+                                      : wind ? windExtras
+                                             : MeshExtras{}) >= 0) {
+                    b.vertexBuffers[kPrevModelBuffer] = vel ? ctx.prevInst : ctx.mainInst;
+                    b.vertexBufferOffsets[kPrevModelBuffer] =
+                        int(batch.mainFirst * (vel ? kPrevModelBytes : kMeshInstanceBytes));
+                }
+                b.indexBuffer = part.ib;
+                b.indexBufferOffset = part.ibOffset;
+                bind_textures(ctx, b, bind, prog, inputs, true);
+                // The previous palettes of the skinned programs (vertex stage). The slot is declared by every skinned prepass program, so a
+                // pass without velocity binds the white image (never read: fa_vel_on.x is 0).
+                if (skinned && ((prog->viewMask >> VIEW_mesh_fa_prev_pal_tex) & 1u))
+                    b.views[VIEW_mesh_fa_prev_pal_tex] = vel && ctx.prevPalView.id ? ctx.prevPalView : ctx.white->view;
+                if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog);  // the sampler 11 of every image
+                if (morphed) b.views[kMorphView] = part.morphView;
+                if (mbu.active) bind_mesh_buffers(b, mbu, *prog);
+                cl.set_bindings(b);
+                if (mbu.active) apply_mesh_base_model(cl, *prog, mi.model);
+                apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
+                // A skinned draw reads the previous palette from the image of upload_prev_palettes at the texel its INSTANCE carries (the 4th row
+                // of the instance matrix, write_instance_rows; -1 = the palette got no place in the image, or the program has no previous model):
+                // then its fragments write the sentinel. fa_vel_on.z and .w are not used.
+                if (prog->has_ub(UB_mesh_fa_vel_params)) apply_uniforms(cl, UB_mesh_fa_vel_params, velU);
+                if ((skinned || morphed) && prog->has_ub(UB_mesh_fa_skin))
+                    apply_uniforms(cl, UB_mesh_fa_skin,
+                                   pack_skin_morph(ctx, skinned ? mi.anim : nullptr, part.skin, morphBase,
+                                                   vel ? ctx.morph_prev_base(mi, part) : -1));
+                if (prog->has_ub(UB_mesh_fa_mesh_fs_params))
+                    apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
+                if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
+                apply_material_params(cl, *prog, inputs);
+                cl.draw(0, part.indexCount, mbu.active ? mbu.instances : int(batch.mainCount));
+                ++stats.drawCalls;
             }
-            b.indexBuffer = part.ib;
-            b.indexBufferOffset = part.ibOffset;
-            bind_textures(ctx, b, bind, prog, inputs, true);
-            // The previous palettes of the skinned programs (vertex stage). The slot is declared by every skinned prepass program, so a
-            // pass without velocity binds the white image (never read: fa_vel_on.x is 0).
-            if (skinned && ((prog->viewMask >> VIEW_mesh_fa_prev_pal_tex) & 1u))
-                b.views[VIEW_mesh_fa_prev_pal_tex] = vel && ctx.prevPalView.id ? ctx.prevPalView : ctx.white->view;
-            if (skinned || morphed) bind_skin_palette(ctx, gpu, b, prog);  // the sampler 11 of every image
-            if (morphed) b.views[kMorphView] = part.morphView;
-            if (mbu.active) bind_mesh_buffers(b, mbu, *prog);
-            cl.set_bindings(b);
-            if (mbu.active) apply_mesh_base_model(cl, *prog, mi.model);
-            apply_uniforms(cl, UB_mesh_fa_mesh_vs_params, vu);
-            // A skinned draw reads the previous palette from the image of upload_prev_palettes at the texel its INSTANCE carries (the 4th row
-            // of the instance matrix, write_instance_rows; -1 = the palette got no place in the image, or the program has no previous model):
-            // then its fragments write the sentinel. fa_vel_on.z and .w are not used.
-            if (prog->has_ub(UB_mesh_fa_vel_params)) apply_uniforms(cl, UB_mesh_fa_vel_params, velU);
-            if ((skinned || morphed) && prog->has_ub(UB_mesh_fa_skin))
-                apply_uniforms(cl, UB_mesh_fa_skin,
-                               pack_skin_morph(ctx, skinned ? mi.anim : nullptr, part.skin, morphBase,
-                                               vel ? ctx.morph_prev_base(mi, part) : -1));
-            if (prog->has_ub(UB_mesh_fa_mesh_fs_params))
-                apply_uniforms(cl, UB_mesh_fa_mesh_fs_params, fill_fs(ctx, mi, part, pd0, mbu));
-            if (prog->has_ub(UB_mesh_fa_shadows)) apply_uniforms(cl, UB_mesh_fa_shadows, ctx.shadowU);
-            apply_material_params(cl, *prog, inputs);
-            cl.draw(0, part.indexCount, mbu.active ? mbu.instances : int(batch.mainCount));
-            ++stats.drawCalls;
         }
     }
     cl.end_pass();
@@ -6630,8 +6701,12 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                             mi.material->path);  // built, but this mesh lacks a declared channel
                     // A full-shader material draws the part once per pass, in order, each with its own program and
                     // state.
-                    const int passCount =
-                        pd.mat && pd.mat->full ? int(pd.mat->passes.size()) : (mbu.active && !pd.mat ? 0 : 1);
+                    // A material with "outline" draws the part once more, after it: the inverted hull. Not in a blended draw (alphaMode
+                    // "blend", transmission), where an opaque hull would show through; in a LOD cross-fade the hull is dithered with the part.
+                    const bool outlined = pd.mat && pd.mat->outline && !isBlend;
+                    const int passCount = pd.mat && pd.mat->full  ? int(pd.mat->passes.size())
+                                          : mbu.active && !pd.mat ? 0
+                                                                  : (outlined ? 2 : 1);
                     if (passCount == 0) continue;  // nothing is drawn for this part: it is not in the stats either
                     anyDrawn = true;
                     // The palette block and the fragment parameters belong to the part, not to the pass: made by the first
@@ -6640,20 +6715,24 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                     mesh_fa_skin_t palette{};
                     mesh_fa_mesh_fs_params_t fragmentParams{};
                     for (int pass = 0; pass < passCount; ++pass) {
-                        const MaterialProgram* prog = matMorph ? matMorph
-                                                      : pd.mat ? &pd.mat->programs[pass_program_slot(pass, skinned)]
-                                                               : nullptr;
+                        const bool hull = outlined && pass == 1;
+                        const MaterialProgram* prog =
+                            matMorph ? matMorph
+                            : pd.mat ? &pd.mat->programs[pass_program_slot(hull ? 0 : pass, skinned)]
+                                     : nullptr;
+                        vu.fa_wind_b[2] = hull ? 1.0f : 0.0f;  // the vertex stage pushes this draw out (FA_OUTLINE)
                         if (pd.mat && pd.mat->full)
                             cl.set_pipeline(
                                 gpu.full_pipeline(pd.mat->passes[pass], skinned, prog->shader, pd.mat->extras()));
                         else
+                            // The hull culls the near side; a mirrored model's winding is reversed, so it culls the other one.
                             cl.set_pipeline(gpu.mesh_pipeline(
-                                isBlend, part.doubleSided || (pd.mat && pd.mat->doubleSided), skinned,
+                                isBlend, !hull && (part.doubleSided || (pd.mat && pd.mat->doubleSided)), skinned,
                                 prog ? prog->shader : gpu::Shader{}, pd.mat ? pd.mat->extras() : MeshExtras{},
                                 isBlend && mesh_is_transmissive(mr, *mi.mesh, mi.material), mi.lodFade != 0.0f,
                                 // the engine's program of a fading draw: the one with the dither; a clip part: alpha to coverage on a
                                 // multisampled target
-                                pd.clip && gpu.scene_a2c(isBlend), morphed));
+                                pd.clip && gpu.scene_a2c(isBlend), morphed, hull && !mi.mirrored));
                         gpu::Bindings b;
                         b.vertexBuffers[0] = part.vb;
                         b.vertexBuffers[1] = mainInst;

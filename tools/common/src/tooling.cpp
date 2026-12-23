@@ -31,6 +31,7 @@
 #include "fa/tooling/validator.h"
 #include "fa/tooling/ui_lint.h"
 #include "fa/tooling/video_check.h"
+#include "toon_material.h"
 #include "usd_export.h"
 
 namespace fa {
@@ -47,6 +48,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_ui_lint_commands(registry, projectDir);
     register_shader_commands(registry, projectDir);
     register_material_graph_commands(registry, projectDir);
+    assets_detail::register_toon_material_command(registry, projectDir);
     register_level_texture_commands(registry, projectDir);
     register_translation_commands(registry, projectDir);
     register_export_commands(registry, projectDir);

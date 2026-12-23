@@ -517,6 +517,12 @@ Result<ImportOutput> import_glb(const ImportRequest& request) {
     if (!bytes.ok()) return bytes.error();
     auto json = glb_json(*bytes, fs::path_to_utf8(request.source.filename()));
     if (!json.ok()) return json.error();
+    // A VRM character under the name .glb gets what a .vrm gets.
+    if (json->find("VRM") != std::string::npos)
+        if (auto doc = parse_json(*json); doc.ok() && doc->is_object())
+            if (auto e = doc->find("extensions");
+                e != doc->end() && e->is_object() && (e->contains("VRMC_vrm") || e->contains("VRM")))
+                return import_vrm_bytes(*bytes, request);
     return import_gltf_text(request, std::move(*bytes), *json);
 }
 
@@ -791,6 +797,7 @@ const std::map<std::string, Route>& routes() {
                                                    {".usdz", {"usd", ".glb", import_usd}},
                                                    {".gltf", {"gltf", ".gltf", import_gltf}},
                                                    {".glb", {"glb", ".glb", import_glb}},
+                                                   {".vrm", {"vrm", ".glb", import_vrm}},
                                                    {".png", {"copy", ".png", import_copy}},
                                                    {".jpg", {"copy", ".jpg", import_copy}},
                                                    {".jpeg", {"copy", ".jpeg", import_copy}},
@@ -938,9 +945,22 @@ Json import_asset(const std::string& projectDir, const Json& a) {
         auto old = read_bytes(project_file(projectDir, rel));
         return old.ok() && *old == bytes;
     };
+    // A stock file is text, which a checkout may turn into CRLF lines: that is still the stock file.
+    auto same_text = [&](const std::string& rel, std::vector<std::uint8_t> bytes) {
+        auto old = read_bytes(project_file(projectDir, rel));
+        if (!old.ok()) return false;
+        std::erase(*old, std::uint8_t('\r'));
+        std::erase(bytes, std::uint8_t('\r'));
+        return *old == bytes;
+    };
     std::vector<OutFile> toWrite;
     for (std::size_t i = 0; i < out.files.size(); ++i) {
         OutFile& f = out.files[i];
+        if (f.shared && exists(f.path)) {  // the project's copy, edited or not, stays
+            if (!same_text(f.path, f.bytes))
+                out.warnings.push_back("'" + f.path + "' differs from the stock file and was kept.");
+            continue;
+        }
         if (!overwrite && exists(f.path)) {
             if (i == 0) {
                 clashes.push_back(f.path);
@@ -983,6 +1003,12 @@ Json import_asset(const std::string& projectDir, const Json& a) {
         p["source"] = sourceUrl.empty() ? localSource : sourceUrl;
         for (const char* key : {"license", "author", "ai"})
             if (explicitFields.contains(key)) p[key] = explicitFields[key];
+        // What the file says about itself fills in the rest; a `license` of the caller replaces its whole licence.
+        if (out.provenance.is_object())
+            for (auto it = out.provenance.begin(); it != out.provenance.end(); ++it) {
+                const bool licence = it.key() == "license" || it.key() == "licenseId" || it.key() == "attribution";
+                if (!p.contains(it.key()) && !(licence && explicitFields.contains("license"))) p[it.key()] = it.value();
+            }
         return p;
     };
     std::vector<Json> provenances;  // one per file of out.files: each file may carry a source of its own
@@ -1035,6 +1061,7 @@ Json import_asset(const std::string& projectDir, const Json& a) {
     {
         ProjectRootGuard root(projectDir);
         for (std::size_t i = 0; i < out.files.size(); ++i) {
+            if (out.files[i].shared) continue;  // the engine's own file, not an asset of this import
             auto r = assets::update_entry(out.files[i].path, [&](Json& e) {
                 // Importing a file again keeps what it is for (the style role of its old record).
                 Json role;
@@ -1147,9 +1174,10 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
     info.name = "assets.import";
     info.category = "assets";
     info.readOnly = false;
-    info.summary = "Bring a file made elsewhere (Aseprite, PSD, MagicaVoxel, OBJ, FBX, Alembic, USD, PNG, WAV, glTF, "
-                   "MP4...) into the "
-                   "project's assets/ folder and record where it came from.";
+    info.summary =
+        "Bring a file made elsewhere (Aseprite, PSD, MagicaVoxel, OBJ, FBX, VRM, Alembic, USD, PNG, WAV, glTF, "
+        "MP4...) into the "
+        "project's assets/ folder and record where it came from.";
     info.description =
         "Copies or converts `source` (an absolute path on this machine, or relative to the project) into "
         "assets/ and writes its provenance (origin imported, source, license, author, ai, date) in "
@@ -1201,6 +1229,11 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "skeletons, blend shapes, animation), its textures next to it and, when it has cameras or lights, a "
         "<name>.prefab.json that places them. `scale`, `upAxis`, `frontAxis` and `skip` adjust it; the result's "
         "`details` count what came in and `warnings` say what did not.\n"
+        "- .vrm (0.x and 1.0, and a .glb with those extensions): a character as a .glb facing +Z with no turns in "
+        "its rest pose (so clips of other humanoids play on it), its humanoid bones tagged for anim3d.retarget, "
+        "each expression one named morph target, its pictures, toon materials and a <name>.prefab.json with "
+        "Animator, Face and SpringBones. The licence the file states goes into assets.json. `details` count what "
+        "came in and `warnings` say what did not (docs/assets/ASSETS_CHARACTERS.md, \"VRM\").\n"
         "- .abc: an Alembic file in its Ogawa container (HDF5 files are refused), read by the engine's own "
         "reader. When no mesh deforms it becomes a .glb (meshes, hierarchy and a clip of the animated "
         "transforms); when a mesh deforms, changes its faces, appears or vanishes it becomes a .fageo geometry "
@@ -1255,7 +1288,7 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
       "type":"object","required":["source"],
       "properties":{
         "source":{"type":"string","description":"The file to import: an absolute path on this machine, or a path relative to the project folder. Not a URL: download it first."},
-        "path":{"type":"string","description":"Where it lands, under assets/ (a path ending in / is a folder). Default: assets/<name>.<ext>, or assets/models/, assets/audio/, assets/fonts/, assets/video/, assets/luts/ or assets/lights/ for those kinds. The extension is the importer's output (.png for Aseprite and PSD, .gltf for OBJ, .glb for FBX and USD, .fageo or .glb for Alembic, .mpg for a video, .voxel.json for MagicaVoxel)."},
+        "path":{"type":"string","description":"Where it lands, under assets/ (a path ending in / is a folder). Default: assets/<name>.<ext>, or assets/models/, assets/audio/, assets/fonts/, assets/video/, assets/luts/ or assets/lights/ for those kinds. The extension is the importer's output (.png for Aseprite and PSD, .gltf for OBJ, .glb for FBX, VRM and USD, .fageo or .glb for Alembic, .mpg for a video, .voxel.json for MagicaVoxel)."},
         "license":{"type":"string","description":"License or terms of the file, e.g. \"CC0\", \"CC-BY 4.0\", \"bought from itch.io, single project\". Recorded in assets.json."},
         "author":{"type":"string","description":"Who made it. Recorded in assets.json for the credits."},
         "sourceUrl":{"type":"string","description":"Where the file came from (a page URL). Recorded as the provenance source instead of the local path."},

@@ -223,7 +223,9 @@ assets_import {"source":"C:/art/hero.aseprite","license":"CC-BY 4.0","author":"A
   `assets/lights/` for `Light.ies`, a USD file (`.usd`, `.usda`, `.usdc`, `.usdz`) a `.glb` like FBX (`"variants"` picks its variants; `docs_read {"name":"assets-usd"}`), an Alembic file (`.abc`; often in centimetres: `"scale": 0.01`) an animated `.glb`, or a
   `.fageo` geometry cache when a mesh deforms, which a `GeometryCache` component plays (`scene.spawn {"components":{"GeometryCache":{"cache":"assets/models/flag.fageo"}}}`;
   `loop`, `speed`, `time` to scrub, `materials` by slot name; `docs_read {"name":"assets-geometry-cache"}`). Images, sounds, fonts, GLB and
-  glTF are copied. Not read: `.blend`, WebP, GIF, SVG (`assets_rasterize_svg` makes the PNG). The full list is in `docs_read {"name":"assets"}`.
+  glTF are copied. A `.vrm` character (0.x or 1.0) becomes a `.glb` that faces +Z, with one morph target per expression (for
+  `Face` and `LipSync`), toon materials and a prefab with `Animator` and `SpringBones`; instantiate the prefab and give it
+  another humanoid's clips with `anim3d.retarget` (`docs_read {"name":"assets-characters"}`). Read its licence in `details`. Not read: `.blend`, WebP, GIF, SVG (`assets_rasterize_svg` makes the PNG). The full list is in `docs_read {"name":"assets"}`.
   The other way, `scene_export_usd {"out":"exports/level.usdz"}` writes the open scene (or `path`, a scene or prefab) as USD for other 3D tools; read its `notExpressed`.
 - **Crowds of one deforming thing** (flags, grass, fish): record the motion once with
   `model_bake_cache {"entity":"Flag","duration":2,"path":"assets/flag.fageo"}` (skin, morphs, spring bones, procedural

@@ -491,6 +491,101 @@ TEST_CASE("spring bones: the mirrored strands of one chain are two strands that 
     CHECK(spring_bones_check(sb.chains, Json::array(), &*sk).empty());
 }
 
+namespace {
+float distance_to_segment(Vec3 p, Vec3 a, Vec3 b) {
+    const Vec3 axis = b - a;
+    const float t = clamp(dot(p - a, axis) / length_sq(axis), 0.0f, 1.0f);
+    return length(p - (a + axis * t));
+}
+}  // namespace
+
+TEST_CASE("spring bones: a capsule keeps a chain out along its whole segment") {
+    SpringChainInput in;
+    in.root = {0.5f, 1, 0};  // well away from the middle of the capsule
+    in.rest = {{0.6f, 1, 0}, {0.7f, 1, 0}, {0.8f, 1, 0}};
+    in.length = {0.1f, 0.1f, 0.1f};
+    in.stiffness = 0.0f;
+    in.damping = 0.5f;
+    const Vec3 a{-1.0f, 0.72f, 0.01f}, b{1.0f, 0.72f, 0.01f};
+    auto closest = [&](const std::vector<SpringColliderShape>& colliders) {
+        in.colliders = colliders;
+        SpringChainState state;
+        for (int i = 0; i < 600; ++i) step_spring_chain(state, in, 1.0f / 60.0f);
+        float nearest = 1e9f;
+        for (const Vec3& p : state.position) nearest = std::min(nearest, distance_to_segment(p, a, b));
+        return nearest;
+    };
+    CHECK(closest({}) < 0.05f);
+    CHECK(closest({{Vec3{0, 0.72f, 0.01f}, 0.1f, {}}}) < 0.05f);  // a sphere at the middle does not reach the chain
+    CHECK(closest({{a, 0.1f, b}}) > 0.099f);
+}
+
+TEST_CASE("spring bones: a capsule of no length is the sphere, and a particle on the axis leaves across it") {
+    SpringChainInput in;
+    in.root = {0, 1, 0};
+    in.rest = {{0.1f, 1, 0}, {0.2f, 1, 0}};
+    in.length = {0.1f, 0.1f};
+    in.stiffness = 0.2f;
+    const Vec3 c{0.05f, 0.9f, 0};
+    SpringChainState sphere, capsule;
+    for (int i = 0; i < 100; ++i) {
+        in.colliders = {{c, 0.12f, {}}};
+        step_spring_chain(sphere, in, 1.0f / 60.0f);
+        in.colliders = {{c, 0.12f, c}};
+        step_spring_chain(capsule, in, 1.0f / 60.0f);
+    }
+    REQUIRE(sphere.position.size() == capsule.position.size());
+    CHECK(std::memcmp(sphere.position.data(), capsule.position.data(), sphere.position.size() * sizeof(Vec3)) == 0);
+
+    // The chain rests along the capsule's own axis: it is pushed to the side, to the radius.
+    in.stiffness = 1.0f;
+    in.colliders = {{Vec3{-1, 1, 0}, 0.04f, Vec3{1, 1, 0}}};
+    SpringChainState onAxis;
+    for (int i = 0; i < 3; ++i) step_spring_chain(onAxis, in, 1.0f / 60.0f);
+    for (const Vec3& p : onAxis.position) CHECK(std::hypot(p.y - 1.0f, p.z) == doctest::Approx(0.04f).epsilon(0.01));
+}
+
+TEST_CASE("spring bones: capsule colliders follow their bone, checked and drawn from the same fields") {
+    SpringScene s;
+    const SkelSkin& skin = s.tail.sk->skins.at(0);
+    const int rootNode = skin.joints.at(0);
+    const std::string rootName = s.tail.sk->nodes[std::size_t(rootNode)].name;
+    const Vec3 rootHead = skin.inverseBind.at(0).inverse().translation();
+    s.sb->colliders = Json::array({Json::object({{"bone", rootName},
+                                                 {"offset", Json::array({0.0, 0.0, 0.0})},
+                                                 {"tail", Json::array({0.0, 1.0, 0.0})},
+                                                 {"radius", 0.25}}),
+                                   Json::object({{"bone", rootName}, {"radius", 0.5}})});
+    CHECK(spring_bones_check(Json::array(), s.sb->colliders, s.tail.sk.get()).empty());
+
+    // Not posed yet (the editor): the rest pose.
+    s.world.get<Transform>(s.e)->position = {2, 0, 0};
+    s.world.get<Transform>(s.e)->scale = {2, 2, 2};
+    const std::vector<SpringColliderShape> shapes = spring_bones_world_colliders(s.world, s.e);
+    REQUIRE(shapes.size() == 2);
+    REQUIRE(shapes[0].tail.has_value());
+    CHECK_FALSE(shapes[1].tail.has_value());
+    CHECK(shapes[0].radius == doctest::Approx(0.5f));
+    CHECK(shapes[0].centre.x == doctest::Approx(2.0f + 2.0f * rootHead.x));
+    CHECK(shapes[0].centre.y == doctest::Approx(2.0f * rootHead.y));
+    CHECK(shapes[0].tail->y == doctest::Approx(2.0f * rootHead.y + 2.0f));
+
+    // Posed and simulated: the same places.
+    s.step();
+    REQUIRE(s.sb->rt.worldColliders.size() == 2);
+    CHECK(s.sb->rt.worldColliders[0].tail->y == doctest::Approx(shapes[0].tail->y));
+    CHECK(spring_bones_world_colliders(s.world, s.e).size() == 2);
+
+    s.sb->colliders =
+        Json::array({Json::object({{"bone", rootName}, {"radius", 0.1}, {"tail", Json::array({0.0, 1.0})}})});
+    const auto issues = spring_bones_check(Json::array(), s.sb->colliders, s.tail.sk.get());
+    REQUIRE(issues.size() == 1);
+    CHECK(issues[0].pointer == "/colliders/0/tail");
+    CHECK_FALSE(issues[0].hint.empty());
+    CHECK(spring_bones_world_colliders(s.world, s.e).empty());
+    CHECK(spring_bones_world_colliders(s.world, s.world.create("bare", "bare")).empty());
+}
+
 TEST_CASE("spring bones: chains name chains or bones, with teaching issues for the rest") {
     SpringScene s;
     const SkeletonAsset& sk = *s.tail.sk;

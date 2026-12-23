@@ -122,6 +122,9 @@ struct MeshItem {
     std::uint64_t sortKey = 0;  // SortKeyTable: the order of the material fields as one integer (valid when `keyed`)
     bool keyed = false;         // sortKey is set; an unkeyed item is ordered by the comparator (build_batches)
     bool noCull = false;        // never frustum-culled: a mesh material with buffers and no MeshRenderer.instanceBounds
+    // The model matrix mirrors the mesh (mirrors()), so its winding on the screen is the other one. Set only for a material with
+    // "outline", whose hull then culls the other side; such items never share a draw with the ones that are not mirrored.
+    bool mirrored = false;
     // The LOD cross-fade of the item (M75.1, lod_fade_amount): 0 = none, +a = a level fading in, -a = a level fading out; the shader
     // dithers with it (mesh_common.glsl fa_lod_dither). Items with different values never share a draw; the shadow pass ignores it.
     float lodFade = 0.0f;
@@ -175,6 +178,23 @@ inline Color part_base_color(const MeshRenderer& mr, const SubMesh& part, bool* 
         }
     }
     return part.baseColor;
+}
+
+// The determinant of the model matrix's 3x3 is negative (a scale with one or three negative axes).
+inline bool mirrors(const Mat4& m) {
+    const float det = m.at(0, 0) * (m.at(1, 1) * m.at(2, 2) - m.at(2, 1) * m.at(1, 2)) -
+                      m.at(1, 0) * (m.at(0, 1) * m.at(2, 2) - m.at(2, 1) * m.at(0, 2)) +
+                      m.at(2, 0) * (m.at(0, 1) * m.at(1, 2) - m.at(1, 1) * m.at(0, 2));
+    return det < 0.0f;
+}
+
+// The path of the material a part is drawn with: MeshRenderer.materials by the part's material name, else MeshRenderer.material.
+inline const std::string& part_material_path(const MeshRenderer& mr, const SubMesh& part) {
+    if (!part.materialName.empty() && mr.materials.is_object()) {
+        const auto it = mr.materials.find(part.materialName);
+        if (it != mr.materials.end() && it->is_string()) return it->get_ref<const std::string&>();
+    }
+    return mr.material;
 }
 
 // What the decal pass of the shader needs to know of a mesh (MeshRenderer.receiveDecals / decalLayer): 0 = it receives none, else

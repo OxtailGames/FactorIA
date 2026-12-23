@@ -266,7 +266,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`assets.generate_sprite_sheet`](commands/assets.md#assetsgenerate_sprite_sheet-modifies-state): Generate a sprite sheet (a grid of animation frames) and record its layout for SpriteAnimator. _Since 0.1.6._
 - [`assets.generate_texture`](commands/assets.md#assetsgenerate_texture-modifies-state): Make a material texture (paper, parchment, wood, planks, leather, fabric, stone, brick, tiles, cobble, concrete, plaster, metal, dirt, bark, leaf, grass, moss, pebbles, strata, noise, gradient, vignette) offline: a seeded PNG, no provider and no key. _Since 0.4.0._
 - [`assets.generate_voice`](commands/assets.md#assetsgenerate_voice-modifies-state): Generate spoken audio from text with the voice asset provider and record where it came from. _Since 0.1.6._
-- [`assets.import`](commands/assets.md#assetsimport-modifies-state): Bring a file made elsewhere (Aseprite, PSD, MagicaVoxel, OBJ, FBX, Alembic, USD, PNG, WAV, glTF, MP4...) into the project's assets/ folder and record where it came from. _Since 0.1.6._
+- [`assets.import`](commands/assets.md#assetsimport-modifies-state): Bring a file made elsewhere (Aseprite, PSD, MagicaVoxel, OBJ, FBX, VRM, Alembic, USD, PNG, WAV, glTF, MP4...) into the project's assets/ folder and record where it came from. _Since 0.1.6._
 - [`assets.import_gif`](commands/assets.md#assetsimport_gif-modifies-state): Turn an animated GIF into a sprite sheet PNG with its `sheet` entry: one clip, the frame delays kept. _Since 0.51.0._
 - [`assets.inspect`](commands/assets.md#assetsinspect): Say how a picture was made (the recipe inside a baked PNG, compared with assets.json), or what a .fageo geometry cache holds. _Since 0.51.0._
 - [`assets.list`](commands/assets.md#assetslist): List project asset files with type and size. Types: texture, audio, font, mesh, script, scene, prefab, material, vfx, hdri, other (by file name).
@@ -683,6 +683,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`material.texture.create`](commands/material.md#materialtexturecreate-modifies-state): Add a texture to a material file (the Graph panel's "+"). _Since 0.32.0._
 - [`material.texture.delete`](commands/material.md#materialtexturedelete-modifies-state): Remove a texture from a material file; refused while graph nodes read it unless forced. _Since 0.32.0._
 - [`material.texture.rename`](commands/material.md#materialtexturerename-modifies-state): Rename a texture of a material file and the graph nodes that read it. _Since 0.32.0._
+- [`material.toon`](commands/material.md#materialtoon-modifies-state): Write a toon material (two tones, rim, matcap, outline) with FactorIA's stock toon shader. _Not released yet._
 
 ### [physics](commands/physics.md)
 

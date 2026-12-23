@@ -58,7 +58,8 @@ struct AssetLicense {
     bool idInvalid = false;
     // Words of the licence text or id the table does not know ("CC BY-NC 3.0", "CC-BY-NC-ND-4.0"): what the terms say.
     bool nc = false, nd = false, sa = false;
-    std::string ncGuess;  // "CC-BY-NC-ND-3.0": the id the words describe
+    bool noRedistribution = false;  // "redistribution prohibited": a game carries its assets
+    std::string ncGuess;            // "CC-BY-NC-ND-3.0": the id the words describe
 };
 
 // The words of `text` that name a restriction. "NC", "NonCommercial" and "non-commercial" forbid a sold game in any text;
@@ -91,6 +92,10 @@ void read_license_words(AssetLicense& a, const std::string& text) {
         const std::string& w = words[i];
         const std::string next = i + 1 < words.size() ? words[i + 1] : std::string();
         if (w == "cc" || (w == "creative" && next == "commons")) cc = true;
+        const std::string after = i + 2 < words.size() ? words[i + 2] : std::string();
+        if ((w == "redistribution" && (next == "prohibited" || (next == "not" && after == "allowed"))) ||
+            (w == "no" && next == "redistribution" && after.rfind("restriction", 0) != 0))
+            a.noRedistribution = true;
     }
     // "by-sa", "by-nc-nd": a short code joined by a hyphen to "by" or to another code.
     auto is_code = [](const std::string& w) { return w == "by" || w == "nc" || w == "nd" || w == "sa"; };
@@ -263,6 +268,12 @@ std::vector<LicenseFinding> check_asset_licenses(const Json& manifest, const std
                 add("warning", "noDerivatives", base + "/license",
                     what + " allows the asset only as it is: check what the game does with it", guessFix);
         };
+        if (a.noRedistribution)
+            add("warning", "noRedistribution", base + "/license",
+                "'" + (hasText ? a.licenseText : a.licenseId) +
+                    "' does not allow redistributing the asset, and a game carries its assets: ask the author before "
+                    "you publish, or replace it",
+                fix_of(a, "LicenseRef-Proprietary"));
         if (a.idInvalid) {
             by_words(a.licenseId, false);
             auto r = validate_license_id(a.licenseId);
@@ -288,7 +299,8 @@ std::vector<LicenseFinding> check_asset_licenses(const Json& manifest, const std
                 fix_of(a, a.guessed));
         }
         if (!a.info) continue;
-        by_words(a.licenseText.empty() ? a.licenseId : a.licenseText, true);
+        // A LicenseRef- id says nothing by itself, so every condition its words name is reported.
+        by_words(a.licenseText.empty() ? a.licenseId : a.licenseText, a.info->known);
         const LicenseInfo& l = *a.info;
         if (commercial && !l.allowsCommercial)
             add("error", "forbidsUse", base + (a.licenseId.empty() ? "/license" : "/licenseId"),

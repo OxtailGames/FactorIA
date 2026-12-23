@@ -10,13 +10,14 @@
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/scene/gltf_file.h"
+#include "fa/scene/mesh_geometry.h"
 #include "fa/scene/mesh_surface.h"
 #include "usd_export.h"
 
 namespace fa::usdx {
 namespace {
 
-std::string text(const char* s) { return s ? std::string(s) : std::string(); }
+std::string text(const char* s) { return gltf_name(s); }
 
 void add_note(std::vector<std::string>& notes, const std::string& note) {
     if (std::find(notes.begin(), notes.end(), note) == notes.end()) notes.push_back(note);
@@ -227,7 +228,7 @@ struct Reader {
         for (cgltf_size t = 0; t < prim.targets_count; ++t) {
             BlendShape shape;
             shape.name = t < mesh.target_names_count && mesh.target_names[t] && mesh.target_names[t][0]
-                             ? std::string(mesh.target_names[t])
+                             ? gltf_name(mesh.target_names[t])
                              : std::format("target{}", t);
             shape.positions.assign(count * 3, 0.0f);
             for (cgltf_size a = 0; a < prim.targets[t].attributes_count; ++a) {

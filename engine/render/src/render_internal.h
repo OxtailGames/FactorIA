@@ -1074,7 +1074,9 @@ struct MaterialAsset {
     int workgroup[3]{64, 1, 1};              // Compute: the threads of one workgroup
     std::string lighting = "pbr", alphaMode = "opaque";
     bool doubleSided = false;
-    bool full = false;    // mode "full": the file is the whole shader; `passes` say how it is drawn
+    bool full = false;  // mode "full": the file is the whole shader; `passes` say how it is drawn
+    bool outline =
+        false;  // mesh: "outline": the main pass draws each part again as an inverted hull (the twin's "outline")
     bool prepass = true;  // full: the engine's prepass program draws it (SSAO, fog, depth effects see it)
     bool usesSun =
         false;  // sky: the snippet reads the sun direction (the twin's "usesSun"): only then is the sun part of the environment's key
@@ -1637,6 +1639,9 @@ public:
         return false;
     }
     MeshAsset* mesh(const std::string& name);  // never null (cube placeholder on failure)
+    // The parts `parts` (indices into src.parts) of a mesh as a mesh of their own, for MeshRenderer.materials. It shares
+    // the buffers and textures of `src`, lives as long as they do and is made once per list of parts.
+    MeshAsset* mesh_subset(MeshAsset& src, const std::vector<int>& parts);
     // The quad of a Billboard (M109): a unit quad [0,1] x [0,1] at z = 0 facing +Z, one double-sided part with an alpha cutout (the clip
     // programs, so it casts the shadow of its alpha shape), whose uv rectangle is `region` of `tex` (pixels, top-left origin; a zero
     // size = the whole texture) with the flips applied. One mesh per distinct (uv rectangle, cutoff), shared by every sprite that
@@ -1913,6 +1918,12 @@ private:
     std::uint64_t probeBakeSerial_ = 0;
     void destroy_hdri(HdriAsset& h);
     std::unordered_map<std::string, std::unique_ptr<MeshAsset>> meshes_;
+    struct MeshSubset {
+        std::vector<int> parts;
+        std::unique_ptr<MeshAsset> asset;  // copies of the source's SubMeshes: it owns none of their GPU objects
+    };
+    std::unordered_map<const MeshAsset*, std::vector<MeshSubset>> subsets_;  // mesh_subset(), by source
+    void drop_subsets(const MeshAsset& src);
     std::map<std::array<std::uint32_t, 5>, std::unique_ptr<MeshAsset>>
         spriteQuads_;  // sprite_quad(), by uv rectangle and cutoff
     bool spriteQuadsWarned_ = false;
@@ -2199,14 +2210,15 @@ public:
     // when `format` has more than one sample and the draw is not blended; the draw tells the shader through fa_layers_c.w.
     // `morph` = the built-in program (no `shader`) of a draw that blends morph targets (M108.1, morph.h): mesh_morph / mesh_skin_morph and
     // their lod variants; ask morph_ready() first (a driver may reject them: the draw then keeps its base shape).
+    // `hull` = the outline draw of a material with "outline": it culls the front faces.
     gpu::Pipeline mesh_pipeline(const TargetFormat& format, bool blended, bool doubleSided, bool skinned = false,
                                 gpu::Shader shader = {}, MeshExtras extras = {}, bool glass = false, bool lod = false,
-                                bool a2c = false, bool morph = false);
+                                bool a2c = false, bool morph = false, bool hull = false);
     gpu::Pipeline mesh_pipeline(bool blended, bool doubleSided, bool skinned = false, gpu::Shader shader = {},
                                 MeshExtras extras = {}, bool glass = false, bool lod = false, bool a2c = false,
-                                bool morph = false) {
+                                bool morph = false, bool hull = false) {
         return mesh_pipeline(scene_target_format(), blended, doubleSided, skinned, shader, extras, glass, lod, a2c,
-                             morph);
+                             morph, hull);
     }
     // The built-in morph program of a draw (made on first use, kept when the driver rejects it) and whether it works.
     gpu::Shader mesh_morph_shader(bool skinned, bool lod);

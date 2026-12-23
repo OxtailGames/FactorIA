@@ -31,6 +31,10 @@ struct MeshGeometry {
 Result<std::shared_ptr<const MeshGeometry>> load_mesh_geometry(const std::string& mesh,
                                                                const ImportLimits& limits = {});
 
+// A name as cgltf gives it (the JSON text between the quotes, escapes and all) decoded to what the JSON means; "" for a
+// null pointer, and `raw` unchanged when it is not valid JSON.
+std::string gltf_name(const char* raw);
+
 // The names of the materials a .gltf/.glb model uses on its triangle meshes (the names MeshRenderer.materialColors is keyed
 // by), in file order, without duplicates; materials without a name are left out. Read through fa::fs.
 Result<std::vector<std::string>> gltf_material_names(const std::string& path, const ImportLimits& limits = {});

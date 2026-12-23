@@ -527,14 +527,16 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
         // full-shader material, one drawn from compute buffers and one without the channel do not, and are lit as without a lightmap.
         const bool materialReads =
             !sm.material || (sm.material->ok && !sm.material->full && sm.material->buffers.empty() && sm.material->uv1);
-        if (lightmaps && !sm.geo && mr.receiveGI && mr.lightmapScale > 0.0f && materialReads) {
+        // MeshRenderer.materials draws the parts as items of their own (renderer_draw.cpp, split_by_material).
+        const bool split = mr.materials.is_object() && !mr.materials.empty();
+        if (lightmaps && !sm.geo && mr.receiveGI && mr.lightmapScale > 0.0f && materialReads && !split) {
             static const std::string kCube = "cube";  // not a std::string made for every entity of every frame
             assets.lightmap_use(*lightmaps, world.id_of(sm.entity), *sm.mesh, mr.mesh.empty() ? kCube : mr.mesh, sm.lm);
         }
         sm.hasLods =
             !mr.lods.empty() || (!mr.impostor.empty() && mr.impostorDistance > 0.0f);  // the impostor is a level too
         sm.liveTextures = Assets::is_target_id(mr.texture) || Assets::is_target_id(mr.normalMap);
-        const bool params = sm.material && mr.materialParams.is_object() && !mr.materialParams.empty();
+        const bool params = (sm.material || split) && mr.materialParams.is_object() && !mr.materialParams.empty();
         const bool colors = mr.materialColors.is_object() && !mr.materialColors.empty();
         if (params || colors) entries[i] = hashes_.touch(sm.entity);
         if (!wantTargets) continue;
@@ -577,11 +579,15 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
             SceneMesh& sm = meshes_[i];
             const MeshRenderer& mr = *sm.mr;
             if (MaterialHashCache::Entry* en = entries[i]) {
-                const bool params = sm.material && mr.materialParams.is_object() && !mr.materialParams.empty();
+                // With MeshRenderer.materials every param is hashed: what one material takes per instance another may not.
+                const bool perPart = mr.materials.is_object() && !mr.materials.empty();
+                const bool params =
+                    (sm.material || perPart) && mr.materialParams.is_object() && !mr.materialParams.empty();
                 const bool colors = mr.materialColors.is_object() && !mr.materialColors.empty();
+                const MaterialAsset* one = perPart ? nullptr : sm.material;
                 hashes_.refresh(*en, params ? &mr.materialParams : nullptr, colors ? &mr.materialColors : nullptr,
-                                params && !sm.material->instancedNames.empty() ? &sm.material->instancedNames : nullptr,
-                                params ? sm.material->instancedKey : 0);
+                                params && one && !one->instancedNames.empty() ? &one->instancedNames : nullptr,
+                                params && one ? one->instancedKey : 0);
                 sm.paramsHash = en->paramsHash;
                 sm.colorsHash = en->colorsHash;
             }
@@ -608,8 +614,11 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
                                  &sm.morph);
             }
             if (sm.anim || sm.morph || sm.geoAnim) sm.lm = {};  // a deformed mesh: its baked light would not follow it
+            const bool byPart = mr.materials.is_object() && !mr.materials.empty();
             if (probes && mr.receiveGI && !mr.unlit && !sm.lm.mesh &&
-                (!sm.material || (sm.material->ok && !sm.material->full && sm.material->buffers.empty()))) {
+                (byPart || !sm.material || (sm.material->ok && !sm.material->full && sm.material->buffers.empty()))) {
+                // With MeshRenderer.materials each part has its own material: split_by_material takes the light back from the
+                // parts that do not read it.
                 // A mesh without a lightmap (a moving object, lightmapScale 0, a skinned mesh) receives the baked probes at the centre of its
                 // box, or at the MeshRenderer.probeAnchor entity.
                 const Vec3 at = probe_point(world, mr, sm.model, sm.bmin, sm.bmax);

@@ -70,6 +70,7 @@ Like the velocity image: a private renderer request, never a project setting.
 | impostor cards | `impostor_gbuffer` (`gbuffer_fs_plain`), built by `plan_prepass` before the first impostor draw | the card's albedo, the impostor's roughness, metalness 0 |
 | sprites, tiles, shapes, text (2D), blended and additive meshes, particles | none | nothing: alpha 0 (the consumer's constants) |
 | a mesh the engine's program cannot place (GPU-placed buffers: `MeshBuffers` active) and a full-shader (M72) material with no prepass program | none | nothing: the clear value |
+| the outline of a material (`outline`: the inverted hull) | none | nothing: the hull is in the prepass, so its pixels have depth and normal but keep the clear value here |
 
 A custom material that runs its own `surface()` is the one case where the G-buffer does not hold what the main pass shows: a game that
 wants its custom albedo in the G-buffer sets the mesh renderer's colour, roughness and metallic to the same values. The default keeps

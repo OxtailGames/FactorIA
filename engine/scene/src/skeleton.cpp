@@ -16,6 +16,7 @@
 #include "fa/core/hash.h"
 #include "fa/core/log.h"
 #include "fa/scene/gltf_file.h"
+#include "fa/scene/mesh_geometry.h"
 
 namespace fa {
 
@@ -288,7 +289,7 @@ Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std
     out.nodes.resize(data->nodes_count);
     for (cgltf_size i = 0; i < data->nodes_count; ++i) {
         SkelNode& n = out.nodes[i];
-        n.name = data->nodes[i].name ? data->nodes[i].name : "";
+        n.name = gltf_name(data->nodes[i].name);
         n.parent = node_index(data->nodes[i].parent);
         read_node_rest(data->nodes[i], n);
         read_node_extras(data, data->nodes[i], n);
@@ -316,7 +317,7 @@ Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std
     for (cgltf_size si = 0; si < data->skins_count; ++si) {
         const cgltf_skin& sk = data->skins[si];
         SkelSkin skin;
-        skin.name = sk.name ? sk.name : "";
+        skin.name = gltf_name(sk.name);
         for (cgltf_size j = 0; j < sk.joints_count; ++j) skin.joints.push_back(node_index(sk.joints[j]));
         skin.inverseBind.assign(sk.joints_count, Mat4::identity());
         if (sk.inverse_bind_matrices) {
@@ -334,7 +335,7 @@ Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std
     for (cgltf_size ai = 0; ai < data->animations_count; ++ai) {
         const cgltf_animation& an = data->animations[ai];
         AnimClip clip;
-        clip.name = an.name ? an.name : std::format("animation{}", ai);
+        clip.name = an.name ? gltf_name(an.name) : std::format("animation{}", ai);
         for (cgltf_size ci = 0; ci < an.channels_count; ++ci) {
             const cgltf_animation_channel& ch = an.channels[ci];
             if (!ch.target_node || !ch.sampler) continue;
@@ -374,7 +375,7 @@ Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std
                 for (cgltf_size t = 0; t < targets; ++t)
                     c.targetNames.push_back(t < mesh->target_names_count && mesh->target_names[t] &&
                                                     mesh->target_names[t][0]
-                                                ? std::string(mesh->target_names[t])
+                                                ? gltf_name(mesh->target_names[t])
                                                 : std::format("target{}", t));
             }
             if (sm.input->count == 0 || sm.output->count != sm.input->count * perKey * cgltf_size(c.width))

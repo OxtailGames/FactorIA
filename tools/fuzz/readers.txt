@@ -22,6 +22,7 @@ import:.vox       vox
 import:.abc       abc
 import:.obj       obj
 import:.fbx       fbx
+import:.vrm       vrm
 import:.gltf      gltf
 import:.glb       gltf
 import:.png       image

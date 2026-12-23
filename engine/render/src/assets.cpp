@@ -20,6 +20,7 @@
 #include "fa/render/hdri.h"
 #include "fa/scene/gltf_file.h"
 #include "fa/scene/material_layers.h"
+#include "fa/scene/mesh_geometry.h"
 #include "fa/scene/skeleton.h"
 #include "decal_atlas.h"
 #include "geo_cache_draw.h"
@@ -478,7 +479,7 @@ void prepare_material(const cgltf_material* mat, const cgltf_data* data, const s
                       const ImportLimits& limits) {
     if (!mat) return;
     SubMesh& sm = part.material;
-    if (mat->name) sm.materialName = mat->name;
+    sm.materialName = gltf_name(mat->name);  // the same text MeshRenderer.materials and materialColors name
     sm.doubleSided = mat->double_sided;
     sm.blended = mat->alpha_mode == cgltf_alpha_mode_blend;
     sm.alphaClip = mat->alpha_mode == cgltf_alpha_mode_mask;
@@ -714,7 +715,7 @@ bool decode_gltf(const std::string& path, const std::uint8_t* bytes, std::size_t
                     const cgltf_mesh& mesh = *node.mesh;
                     for (std::size_t t = 0; t < names.size(); ++t) {
                         if (t < mesh.target_names_count && mesh.target_names[t] && mesh.target_names[t][0])
-                            names[t] = mesh.target_names[t];
+                            names[t] = gltf_name(mesh.target_names[t]);
                         else
                             names[t] = "target" + std::to_string(t);
                         if (t < mesh.weights_count) defaults[t] = mesh.weights[t];
@@ -991,6 +992,7 @@ void Assets::set_accel_input(bool on) {
 
 void Assets::destroy_mesh(MeshAsset& m) {
     if (meshRelease_) meshRelease_(&m);
+    drop_subsets(m);
     destroy_mesh_lightmap(m);
     for (auto& p : m.parts) {
         gpu_.device().destroy_buffer(p.vb);
@@ -2381,6 +2383,45 @@ MeshAsset* Assets::mesh(const std::string& name) {
     return load_mesh(key);
 }
 
+MeshAsset* Assets::mesh_subset(MeshAsset& src, const std::vector<int>& parts) {
+    std::vector<MeshSubset>& list = subsets_[&src];
+    MeshSubset* found = nullptr;
+    for (MeshSubset& s : list)
+        if (s.parts == parts) found = &s;
+    if (!found) {
+        found = &list.emplace_back();
+        found->parts = parts;
+        found->asset = std::make_unique<MeshAsset>();
+    }
+    MeshAsset& out = *found->asset;
+    bool current = out.parts.size() == parts.size() && out.geometryVersion == src.geometryVersion;
+    for (std::size_t i = 0; current && i < parts.size(); ++i)
+        current = out.parts[i].vb.id == src.parts[std::size_t(parts[i])].vb.id;
+    if (current) return &out;
+    if (!out.parts.empty() && meshRelease_) meshRelease_(&out);  // the source was replaced in place
+    out.key = src.key;
+    out.parts.clear();
+    out.hasWind = false;
+    for (const int i : parts) {
+        out.parts.push_back(src.parts[std::size_t(i)]);
+        out.hasWind = out.hasWind || out.parts.back().windVb.id != 0;
+    }
+    out.bmin = src.bmin;
+    out.bmax = src.bmax;
+    out.placeholder = src.placeholder;
+    out.geometryVersion = src.geometryVersion;
+    out.morphNames = src.morphNames;
+    return &out;
+}
+
+void Assets::drop_subsets(const MeshAsset& src) {
+    const auto it = subsets_.find(&src);
+    if (it == subsets_.end()) return;
+    if (meshRelease_)
+        for (const MeshSubset& s : it->second) meshRelease_(s.asset.get());
+    subsets_.erase(it);
+}
+
 // ---------------------------------------------------------------------------
 // Lightmaps (M73.4a)
 // ---------------------------------------------------------------------------
@@ -2679,6 +2720,7 @@ gpu::Buffer Assets::zero_uv1(std::size_t vertices) {
 // ---------------------------------------------------------------------------
 void Assets::destroy_procedural(ProceduralMesh& pm) {
     if (pm.asset && meshRelease_) meshRelease_(pm.asset.get());
+    if (pm.asset) drop_subsets(*pm.asset);
     for (gpu::Buffer* b : {&pm.vb, &pm.ib, &pm.vbStage, &pm.ibStage}) {
         if (b->id) gpu_.device().destroy_buffer(*b);
         *b = {};

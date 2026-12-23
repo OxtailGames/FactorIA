@@ -63,6 +63,21 @@ Older versions, one file per minor version with its patch releases: [0.73](chang
   same vertex data as before and draw the same pictures. On a GPU whose images are 2048 texels wide a dense mesh keeps
   fewer targets, and the warning says how many. Rigs made by the engine (`rig.*`) still have at most 128 bones.
   A custom material compiled before this version has to be compiled again (as with any new engine version).
+- **VRM characters.** `assets.import` reads VRM 0.x and 1.0 characters (`.vrm`, or a `.glb` with the extension): a `.glb`
+  whose rest pose faces +Z and takes the clips of other humanoids, one morph target per expression, toon materials, a
+  prefab with `Animator`, `Face` and `SpringBones`, and the model's licence in `assets.json`; the export's licence check
+  reports a licence that forbids redistribution (`noRedistribution`). Node constraints are only named in a warning
+  (docs/assets/ASSETS_CHARACTERS.md). Tried with its own test files, not yet with exports of a character program.
+- **Toon materials and outlines.** `material.toon` writes a `.material.json` that uses the stock toon shader (shade
+  colour, rim, matcap, outline), lit by the scene's lights with shadows and fog. The `outline` of any material ("world"
+  or "screen") draws the part again as an inverted hull, with the `outlineWidth` and `outlineColor` parameters and the
+  `outlineMask` texture; fog, SSAO, depth of field and TAA see the line at the depth of its model.
+- `MeshRenderer.materials` gives a material file to each material of a glTF model by name.
+- Names written with JSON escapes in a glTF file (`\u9854`, `\/`) are read as the characters they stand for: materials,
+  bones, clips and morph targets. A `materialColors` key or a clip name that spelled the escape has to be written again.
+- `SpringBones` colliders can be capsules: `tail` is the other end of the collider.
+- `Face.mood` shows a morph target named like the mood when the model has one, unless the project's moods document
+  defines that mood.
 - `.fbx` files are left out of an export with the other source art.
 - A model with `KHR_materials_emissive_strength` keeps its brightness when it becomes an editable mesh, and a saved mesh
   whose emissive is above 1 writes it.

@@ -58,6 +58,8 @@ struct OutFile {
     std::string path;  // project-relative destination, forward slashes
     std::vector<std::uint8_t> bytes;
     std::shared_ptr<StagedFile> staged{};  // set: the file is this one, and `bytes` is empty
+    // One file for every import that needs it (the stock toon shader): one that is there is the project's and is kept.
+    bool shared = false;
 };
 
 struct ImportOutput {
@@ -68,6 +70,7 @@ struct ImportOutput {
     std::vector<std::string> nextSteps;
     Json document;             // a layered image document to save (and bake) once the files are written; null = none
     std::string documentPath;  // where: project-relative, ending in .image.json; it bakes to files[0]
+    Json provenance;           // what the file says about itself (author, licence), for assets.json; null = nothing
 };
 
 struct ImportRequest {
@@ -122,6 +125,11 @@ Result<ImportOutput> import_usd(const ImportRequest& request);
 // import_usd on the bytes of the file (request.source only names it in errors, and its folder is where the files it
 // names are looked for: a bare name reads no file): what the fuzz targets `usda`, `usdc` and `usdz` call.
 Result<ImportOutput> import_usd_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
+// A VRM character (.vrm, or a .glb with the VRM extension) -> a .glb at rest, its materials and a prefab
+// (assets_vrm.cpp, docs/assets/ASSETS_CHARACTERS.md, "VRM").
+Result<ImportOutput> import_vrm(const ImportRequest& request);
+// import_vrm on the bytes of the file (request.source only names it in errors): what the fuzz target `vrm` calls.
+Result<ImportOutput> import_vrm_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
 // The "Show it / Play it" line of a file of that kind (assets_import.cpp).
 std::vector<std::string> default_next_steps(const std::string& path);
 // An Alembic file -> a .glb with a clip when no mesh deforms, else a .fageo geometry cache (assets_abc.cpp).
