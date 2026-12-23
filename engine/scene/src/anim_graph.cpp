@@ -867,7 +867,8 @@ std::vector<AnimGraphIssue> parse_anim_graph(const Json& json, AnimGraphAsset& o
         problem(issues, true, "/format", std::format("`format` must be \"{}\"", kAnimGraphFormat),
                 "Add it as the first key of the file.");
     unknown_keys(issues, true, "", json,
-                 {"$schema", "format", "params", "states", "transitions", "markers", "layers", "masks"}, "the graph");
+                 {"$schema", "format", "params", "states", "transitions", "markers", "layers", "masks", "editor"},
+                 "the graph");  // `editor`: what tools keep (node positions); not read, and left out of exports
     if (auto it = json.find("markers"); it != json.end()) read_graph_markers(issues, *it, out.markers);
     read_graph_layers(issues, json, out);
     auto part = [&](const char* key) -> const Json* {
@@ -1368,9 +1369,10 @@ AnimMachine anim_machine(const Animator& a) {
 
 namespace {
 
+constexpr int kPollCalls = 15;  // as the 2D clip files (clip_animator.cpp)
+
 // Merges again what changed, and records in `a.rt.graph` what a started machine has to do about it.
 void rebuild_graph(World& w, Entity e, Animator& a, bool poll) {
-    constexpr int kPollCalls = 15;  // as the 2D clip files (clip_animator.cpp)
     AnimGraphRuntime& g = a.rt.graph;
     const bool pathChanged = !g.built || g.path != a.graph;
     std::shared_ptr<const AnimGraphAsset> file = g.file;
@@ -1485,6 +1487,13 @@ void anim_graph_ensure(World& w, Entity e, Animator& a) {
     const AnimGraphRuntime& g = a.rt.graph;
     if (g.built ? g.path == a.graph : a.graph.empty()) return;
     if (anim_graph_sync(w, e, a, false).reloaded) add_new_params(a);
+}
+
+void anim_graph_refresh(World& w, Entity e, Animator& a) {
+    if (a.graph.empty() && !a.rt.graph.built) return;
+    a.rt.graph.sincePoll = kPollCalls;
+    rebuild_graph(w, e, a, true);
+    if (a.rt.graph.reloaded) add_new_params(a);
 }
 
 AnimStateDef anim_state_def(const Json& state, bool boolSpeed) {

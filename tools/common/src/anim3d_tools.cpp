@@ -183,6 +183,13 @@ std::string other_side_name(const std::string& name, std::string& stem) {
 Anim3DClip mirror_anim3d_clip(const Anim3DClip& clip, const Rig3D& rig, std::vector<std::string>* notes) {
     Anim3DClip out = clip;
     out.generated = Json();
+    if (clip.is_additive() && clip.additive["reference"] != "rest") {
+        // The reference named is the unmirrored pose.
+        out.additive = Json::object({{"reference", "rest"}});
+        if (notes)
+            notes->push_back("the mirrored additive clip names the rest pose as its reference: the one it was made "
+                             "from is not mirrored.");
+    }
     std::set<std::string> alone;  // sided bones the rig has no partner for
     auto swapped = [&](const std::string& bone) {
         const std::string partner = mirror_bone_name(bone);

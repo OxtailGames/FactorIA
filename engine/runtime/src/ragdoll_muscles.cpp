@@ -562,7 +562,7 @@ void muscles_update(World& world, Physics& physics, Entity e, Ragdoll& r, Animat
 
     const std::vector<Part> parts = parts_of(world, e, r, bodies, physical);
     // The animation's pose: IK3D's when it ran this step, else the clip's (solvedPose may hold the bodies still).
-    const Pose base = a.rt.poseSerial != a.rt.ragdollSerial && whole(a.rt.solvedPose, bodies.skeleton->nodes.size())
+    const Pose base = a.rt.baseSerial != a.rt.ragdollSerial && whole(a.rt.solvedPose, bodies.skeleton->nodes.size())
                           ? a.rt.solvedPose
                           : animated_pose(a);
 

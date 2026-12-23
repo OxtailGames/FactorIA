@@ -156,6 +156,11 @@ AnimResume anim_graph_resume(const World& w, Entity e, Animator& a, const AnimGr
 // the parameters a started machine gains. What the machine does about it is left for the step.
 void anim_graph_ensure(World& w, Entity e, Animator& a);
 
+// For a tool that looks at the machine as its file and fields are now, also when no step has run since they changed (the
+// editor does not step): reads the file again if it changed and merges. A started machine keeps the change pending for
+// its step, as with anim_graph_ensure.
+void anim_graph_refresh(World& w, Entity e, Animator& a);
+
 // What a state says. Values of the wrong type count as absent (`validate` reports them).
 struct AnimStateDef {
     const std::string* clip = nullptr;  // null: none
@@ -216,7 +221,9 @@ struct AnimPick {
     bool sync = false;    // the new state starts at the phase of the old one
     float offset = 0.0f;  // cycles into the new state where it starts
     AnimInterrupt interrupt = AnimInterrupt::Destination;
-    int kept = kAnimMaxDepth;  // levels of the path that may stay: an exit leaves its machine even to come back
+    int kept = kAnimMaxDepth;     // levels of the path that may stay: an exit leaves its machine even to come back
+    const Json* cause = nullptr;  // the transition that was taken (valid during the step); null: no transition
+    bool exited = false;          // it goes to `exit`
 };
 
 // What the machine is asked about.
@@ -248,6 +255,10 @@ void anim_emit_exits(World& w, Entity e, const Json& states, const std::string& 
                      const std::string* layer);
 void anim_emit_enters(World& w, Entity e, const Json& states, const std::string& from, const std::string& to, int kept,
                       const std::string* layer);
+
+// Remembers in `a.rt.log` that the machine of `layer` ("" = the base) went from `from` to `to` by `how`.
+void anim_log_transition(const World& w, Animator& a, const std::string& layer, const std::string& from,
+                         const std::string& to, const AnimPick& how);
 
 // Counts a transition that was taken; `shortState`: it left a state without length. Too many in a row warn once.
 void anim_count_short(const World& w, Entity e, AnimMachineRuntime& m, bool shortState);

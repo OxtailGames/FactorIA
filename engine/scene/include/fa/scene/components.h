@@ -1870,6 +1870,24 @@ struct AnimMachineRuntime {
     bool shortWarned = false;
 };
 
+// A transition an Animator took, as animator.state lists it. Runtime only: not saved and not part of the state hash.
+struct AnimTransitionRecord {
+    std::uint64_t step = 0;        // World::frame() when it was taken
+    std::string layer;             // "" = the base machine
+    std::string from, to, reason;  // state paths, and what made it happen
+};
+inline constexpr std::size_t kAnimTransitionLog = 32;  // how many an Animator remembers (per machine of a 3D one)
+// The last kAnimTransitionLog transitions of a machine. anim_log_transition makes the slots at the first one, with room
+// for the usual texts, and writes over them after that: a warm step that takes a transition allocates nothing.
+struct AnimTransitionLog {
+    std::vector<AnimTransitionRecord> slots;
+    std::size_t taken = 0;  // every transition logged, also the ones written over since
+
+    std::size_t size() const { return std::min(taken, slots.size()); }
+    // 0 is the oldest one kept.
+    const AnimTransitionRecord& operator[](std::size_t i) const { return slots[(taken - size() + i) % slots.size()]; }
+};
+
 // One point of a blend state being played.
 struct AnimBlendVoice {
     int clip = -1;  // as AnimSource::clip
@@ -1961,9 +1979,14 @@ struct AnimatorRuntime {
     // into it before a use); the ones under it fade out. Empty: the bind pose. Today at most two.
     std::vector<AnimSource> sources;
     AnimMachineRuntime machine;  // the state machine of this Animator (not its 2D layers)
+    AnimTransitionLog log;       // the last transitions
     // The pose a `"from": "frozen"` fade fades from (the `frozen` source). Not saved: after a load that source's clip is
     // sampled where it was held.
     Pose frozenPose;
+    // animator_aim: where the bone it aims from rests on the model, found once per skeleton and `from`. Not saved.
+    std::shared_ptr<const SkeletonAsset> aimSkeleton;
+    std::string aimFrom;
+    Vec3 aimOrigin;
     float prevTime =
         -1.0f;  // time of the previous step, the start of the window of events to fire (-1: the clip just started)
     float lastTime = 0.0f;  // value `time` had after the last update (a different value means a script seeked)
@@ -1996,7 +2019,7 @@ struct AnimatorRuntime {
     bool ragdollPose = false;
     // Set while some bones of an animated Ragdoll are physical: the pose is built every step, but IK3D and root motion go on.
     bool ragdollPartial = false;
-    std::uint64_t ragdollSerial = 0;  // poseSerial of the palettes the Ragdoll wrote last
+    std::uint64_t ragdollSerial = 0;  // baseSerial of the palettes the Ragdoll wrote last
     // A BoneAttachment hangs from a bone of this entity (set by prepare_bone_attachments every step), or a script asked where one
     // is (boneTransform; stays set). Either way the pose is built every step, whatever rateByDistance says: simulation reads it.
     bool boneTarget = false;
@@ -2009,6 +2032,9 @@ struct AnimatorRuntime {
     // new pose are written. Physics gives a body on a bone no velocity for such a step.
     std::uint32_t cuts = 0;
     bool cutPending = false;
+    // The last write that was not derived (animator_apply_pose): the pose BoneConstraints and SpringBones put theirs on top of.
+    // A system whose pose they start from (the eyes of a Face) looks here: a write on top of its own kept what it did.
+    std::uint64_t baseSerial = 0;
     // ---- Root motion (Animator.rootMotion, animation.h). The extraction runs in the sequential part of the step, the pose jobs only read.
     // The root bone: -2 = not resolved, -1 = the model has none, else the node; `rootChain` runs from the top-most ancestor to it.
     // `rootNodeKey` (the rootBone text) and `rootNodeFor` (the skeleton) are what it was resolved for: a change resolves it again.
@@ -2259,7 +2285,7 @@ struct FaceRuntime {
     std::array<std::int32_t, 2> eyeNode{-1, -1};
     std::array<Quat, 2> eyeTurn{};
     std::array<Quat, 2> eyeApplied{};  // the rotation last written to each eye bone
-    std::uint64_t eyeSerial = 0;       // Animator poseSerial after this system's own write
+    std::uint64_t eyeSerial = 0;       // Animator baseSerial after this system's own write
     bool eyesDriven = false;           // an eye bone is driven (lookX and lookY are not written to morph targets)
     bool warned = false;               // "nothing to drive" or a bad mood was already logged
 };

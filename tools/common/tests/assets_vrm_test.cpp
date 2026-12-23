@@ -20,9 +20,12 @@
 #include "fa_test_paths.h"  // FA_REPO_ROOT
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
+#include "fa/scene/animation.h"
+#include "fa/scene/bone_constraints.h"
 #include "fa/scene/components.h"
 #include "fa/scene/face.h"
 #include "fa/scene/mesh_geometry.h"
+#include "fa/scene/rig3d.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/skeleton.h"
 #include "fa/scene/spring_bones.h"
@@ -791,6 +794,14 @@ TEST_CASE("vrm: extension values of any type are read past, never crashed on") {
                       "/extensions/VRMC_springBone/springs/0/joints",
                       "/extensions/VRMC_springBone/springs/0/joints/0/node",
                       "/extensions/VRMC_springBone/springs/0/colliderGroups",
+                      "/nodes/6/extensions",
+                      "/nodes/6/extensions/VRMC_node_constraint",
+                      "/nodes/6/extensions/VRMC_node_constraint/constraint",
+                      "/nodes/6/extensions/VRMC_node_constraint/constraint/roll",
+                      "/nodes/6/extensions/VRMC_node_constraint/constraint/roll/source",
+                      "/nodes/6/extensions/VRMC_node_constraint/constraint/roll/rollAxis",
+                      "/nodes/6/extensions/VRMC_node_constraint/constraint/roll/weight",
+                      "/nodes/6/extensions/VRMC_node_constraint/constraint/aim/aimAxis",
                       "/materials/0/extensions/VRMC_materials_mtoon",
                       "/materials/0/extensions/VRMC_materials_mtoon/shadeMultiplyTexture",
                       "/meshes/0/extras"};
@@ -1033,4 +1044,198 @@ TEST_CASE("vrm: the bind matrices of all skins count against one limit") {
     CHECK(refused.error().message.find("bind matrices") != std::string::npos);
     const auto unread = convert(many(100, false), small);  // nothing to read: nothing to count
     if (!unread.ok()) CHECK(unread.error().message.find("bind matrices") == std::string::npos);
+}
+
+// ---- node constraints ---------------------------------------------------------------------------------------------
+
+namespace {
+
+// The `extensions` of a node that carries one constraint of the format.
+Json constrained(const char* type, int source, double weight, const char* axisKey = nullptr,
+                 const char* axis = nullptr) {
+    Json c = Json::object({{"source", source}, {"weight", weight}});
+    if (axisKey) c[axisKey] = axis;
+    Json constraint = Json::object();
+    constraint[type] = std::move(c);
+    Json extension = Json::object({{"specVersion", "1.0"}, {"constraint", std::move(constraint)}});
+    return Json::object({{"VRMC_node_constraint", std::move(extension)}});
+}
+
+// The nodes as the file has them, posed by hand with the formulas of the format (the specification's own, on the local
+// rotations L = rest * delta): what the imported model must show.
+struct Original {
+    std::vector<int> parent;
+    std::vector<Quat> turn, rest, local;  // turn = the node's rest rotation in model space
+    std::vector<Vec3> place, offset;      // its rest position in model space, and from its parent
+
+    explicit Original(bool v1) {
+        const std::vector<Bone> bones = skeleton();
+        for (const Bone& b : bones) {
+            parent.push_back(b.parent);
+            turn.push_back(v1 ? b.turn : Quat{-b.turn.x, b.turn.y, -b.turn.z, b.turn.w});
+            place.push_back(v1 ? b.at : Vec3{-b.at.x, b.at.y, -b.at.z});
+        }
+        for (std::size_t n = 0; n < bones.size(); ++n) {
+            const int p = parent[n];
+            const Quat up = p < 0 ? Quat{} : turn[std::size_t(p)];
+            rest.push_back(up.conjugate() * turn[n]);
+            offset.push_back(up.conjugate().rotate(place[n] - (p < 0 ? Vec3{} : place[std::size_t(p)])));
+        }
+        local = rest;
+    }
+    Quat global(int n) const { return n < 0 ? Quat{} : global(parent[std::size_t(n)]) * local[std::size_t(n)]; }
+    Vec3 position(int n) const {
+        const int p = parent[std::size_t(n)];
+        return p < 0 ? offset[std::size_t(n)] : position(p) + global(p).rotate(offset[std::size_t(n)]);
+    }
+    Quat delta(int n) const { return rest[std::size_t(n)].conjugate() * local[std::size_t(n)]; }
+    void blend(int d, Quat target, float weight) {
+        local[std::size_t(d)] = slerp(rest[std::size_t(d)], target, weight);
+    }
+    void rotation(int d, int s, float weight) { blend(d, rest[std::size_t(d)] * delta(s), weight); }
+    void roll(int d, int s, Vec3 axis, float weight) {
+        const Quat rs = rest[std::size_t(s)], rd = rest[std::size_t(d)];
+        const Quat inParent = rs * delta(s) * rs.conjugate();
+        const Quat inDst = rd.conjugate() * inParent * rd;
+        const Quat swing = rotation_between(axis, inDst.rotate(axis));
+        blend(d, rd * swing.conjugate() * inDst, weight);
+    }
+    void aim(int d, int s, Vec3 axis, float weight) {
+        const Quat up = global(parent[std::size_t(d)]), rd = rest[std::size_t(d)];
+        const Quat turned = rotation_between((up * rd).rotate(axis), position(s) - position(d));
+        blend(d, up.conjugate() * turned * up * rd, weight);
+    }
+};
+
+// Model-space rotation and position of `node` of the imported skeleton under `pose`.
+void posed(const SkeletonAsset& sk, const Pose& pose, int node, Quat& rot, Vec3& pos) {
+    std::vector<int> path;
+    for (int n = node; n >= 0; n = sk.nodes[std::size_t(n)].parent) path.push_back(n);
+    rot = {};
+    pos = {};
+    for (std::size_t k = path.size(); k-- > 0;) {
+        pos = pos + rot.rotate(pose.translation[std::size_t(path[k])]);
+        rot = rot * pose.rotation[std::size_t(path[k])];
+    }
+}
+
+}  // namespace
+
+TEST_CASE("vrm: node constraints become BoneConstraints that move the bones as the format says on the file's nodes") {
+    // Nodes: 3 neck, 5 leftUpperArm, 6 leftLowerArm, 7 leftHand, 9 rightLowerArm, 11 leftUpperLeg, 14 rightUpperLeg.
+    // The chest is turned 90 degrees about Z and the left upper arm 30 about Y, so the rest rotations are no identity.
+    const Edit edit = [](Json& j) {
+        j["nodes"][3]["extensions"] = constrained("rotation", 14, 1.0);
+        j["nodes"][5]["extensions"] = constrained("aim", 4, 0.5, "aimAxis", "PositiveY");
+        j["nodes"][6]["extensions"] = constrained("roll", 7, 0.75, "rollAxis", "Z");
+        j["nodes"][9]["extensions"] = constrained("roll", 3, 1.0, "rollAxis", "X");
+        j["nodes"][11]["extensions"] = constrained("rotation", 5, 0.25);
+    };
+    for (const bool v1 : {true, false}) {
+        CAPTURE(v1);
+        AssetsProject p;
+        const std::filesystem::path source = std::filesystem::path(p.tmp.path) / "hero.vrm";
+        write_all(source, character(v1, edit));
+        const Json r = p.ok("assets.import", Json::object({{"source", fs::path_to_utf8(source)}}));
+        CHECK(r["details"]["constraints"] == 5);
+        CHECK_FALSE(said(r["warnings"], "constraint"));
+        const Json prefab = parse_json(read_all(p.file("assets/models/hero.prefab.json")), "p").value();
+        const Json& list = prefab["entity"]["components"]["BoneConstraints"]["constraints"];
+        REQUIRE(list.size() == 5);
+
+        const std::string glb = read_all(p.file("assets/models/hero.glb"));
+        const auto sk = parse_skeleton(std::vector<std::uint8_t>(glb.begin(), glb.end()), "hero.glb");
+        REQUIRE_MESSAGE(sk.ok(), sk.error().message);
+        std::vector<BoneConstraint> layout;
+        CHECK(bone_constraints_check(list, &*sk, &layout).empty());
+        REQUIRE(layout.size() == 5);
+
+        // Turn a few nodes: the same motion on the file's nodes and on the imported ones (whose rest has no turns).
+        Original file(v1);
+        const Quat front = v1 ? Quat{} : Quat{0, 1, 0, 0};
+        Pose pose = rest_pose(*sk);
+        const std::vector<std::string> names = {"n_spine", "n_leftHand", "n_rightUpperLeg"};
+        const std::vector<int> driven = {1, 7, 14};
+        const std::vector<Vec3> angles = {{8, -12, 6}, {50, -25, 35}, {30, 40, -20}};
+        for (std::size_t i = 0; i < driven.size(); ++i) {
+            const std::size_t n = std::size_t(driven[i]);
+            const Quat d = Quat::from_euler_deg(angles[i]);
+            file.local[n] = file.rest[n] * d;
+            const int node = sk->find_node(names[i]);
+            REQUIRE(node >= 0);
+            const Quat g = front * file.turn[n];
+            pose.rotation[std::size_t(node)] = g * d * g.conjugate();
+        }
+        apply_bone_constraints(*sk, layout, pose);
+        const Original unconstrained = file;
+        file.rotation(3, 14, 1.0f);
+        file.aim(5, 4, {0, 1, 0}, 0.5f);
+        file.roll(6, 7, {0, 0, 1}, 0.75f);
+        file.roll(9, 3, {1, 0, 0}, 1.0f);
+        file.rotation(11, 5, 0.25f);
+
+        const std::vector<Bone> bones = skeleton();
+        for (const int n : {3, 4, 5, 6, 7, 9, 10, 11, 12}) {
+            CAPTURE(n);
+            const int node = sk->find_node(std::string("n_") + bones[std::size_t(n)].name);
+            REQUIRE(node >= 0);
+            Quat rot;
+            Vec3 pos;
+            posed(*sk, pose, node, rot, pos);
+            const Quat want = front * (file.global(n) * file.turn[std::size_t(n)].conjugate()) * front.conjugate();
+            CHECK(std::fabs(dot(rot, want)) > 0.99999f);
+            const Vec3 at = front.rotate(file.position(n));
+            CHECK(pos.x == doctest::Approx(at.x).epsilon(1e-4).scale(1.0));
+            CHECK(pos.y == doctest::Approx(at.y).epsilon(1e-4).scale(1.0));
+            CHECK(pos.z == doctest::Approx(at.z).epsilon(1e-4).scale(1.0));
+        }
+        for (const int n : {3, 5, 6, 9, 11}) {  // and each of them did move
+            CAPTURE(n);
+            CHECK(std::fabs(dot(file.local[std::size_t(n)], unconstrained.local[std::size_t(n)])) < 0.9999f);
+        }
+    }
+}
+
+TEST_CASE("vrm: a node constraint that cannot be used is warned about and left out") {
+    AssetsProject p;
+    const std::filesystem::path source = std::filesystem::path(p.tmp.path) / "hero.vrm";
+    write_all(source, character(true, [](Json& j) {
+                  Json both = constrained("roll", 7, 1.0, "rollAxis", "X");
+                  both["VRMC_node_constraint"]["constraint"]["rotation"] = Json::object({{"source", 7}});
+                  j["nodes"][1]["extensions"] = both;
+                  j["nodes"][2]["extensions"] = constrained("rotation", 500, 1.0);
+                  j["nodes"][3]["extensions"] = constrained("rotation", 5, 1.0);  // a circle with node 5
+                  j["nodes"][5]["extensions"] = constrained("rotation", 3, 1.0);
+                  j["nodes"][6]["extensions"] = constrained("aim", 7, 1.0, "aimAxis", "PositiveX");  // its own child
+                  j["nodes"][8]["extensions"] = constrained("rotation", 8, 1.0);
+                  j["nodes"][9]["extensions"] = constrained("rotation", 7, 2.0);
+                  j["nodes"][11]["extensions"] = constrained("roll", 7, 1.0, "rollAxis", "W");
+                  j["nodes"][12]["extensions"] = constrained("aim", 4, 1.0, "aimAxis", "X");
+                  j["nodes"][14]["extensions"] = constrained("rotation", 7, 0.5);
+              }));
+    const Json r = p.ok("assets.import", Json::object({{"source", fs::path_to_utf8(source)}}));
+    const Json& warnings = r["warnings"];
+    for (const char* part :
+         {"(/nodes/1) was left out: `constraint` must hold one object",
+          "(/nodes/2) was left out: `rotation.source` is not a node", "closes a circle", "hangs from 'n_leftLowerArm'",
+          "(/nodes/8) was left out: `rotation.source` is the node itself", "(/nodes/9) was left out: `rotation.weight`",
+          "(/nodes/11) was left out: `roll.rollAxis`", "(/nodes/12) was left out: `aim.aimAxis`"}) {
+        CAPTURE(part);
+        CHECK(said(warnings, part));
+    }
+    CHECK_FALSE(said(warnings, "constraints/"));
+    CHECK(r["details"]["constraints"] == 2);  // the first of the circle, and node 14
+    const Json prefab = parse_json(read_all(p.file("assets/models/hero.prefab.json")), "p").value();
+    const Json& list = prefab["entity"]["components"]["BoneConstraints"]["constraints"];
+    REQUIRE(list.size() == 2);
+    CHECK(list[0]["bone"] == "n_neck");
+    CHECK(list[1]["bone"] == "n_rightUpperLeg");
+    CHECK(list[1]["weight"].get<double>() == doctest::Approx(0.5));
+
+    // A file without constraints gets no component.
+    AssetsProject plain;
+    CHECK(import_character(plain, true)["details"]["constraints"] == 0);
+    CHECK_FALSE(parse_json(read_all(plain.file("assets/models/hero.prefab.json")), "p")
+                    .value()["entity"]["components"]
+                    .contains("BoneConstraints"));
 }

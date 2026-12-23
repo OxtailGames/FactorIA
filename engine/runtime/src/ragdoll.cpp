@@ -233,7 +233,7 @@ Pose pose_of_bodies(const World& world, Entity e, const Pose& base, const Ragdol
 void show(Animator& a, const Pose& pose) {
     a.rt.solvedPose = pose;
     animator_apply_pose(a, pose);
-    a.rt.ragdollSerial = a.rt.poseSerial;
+    a.rt.ragdollSerial = a.rt.baseSerial;
     a.rt.palettePending = false;
 }
 
@@ -803,7 +803,7 @@ void ragdoll_update(World& world, Physics& physics, float dt) {
             if (asked || !told) emit(world, e, RagdollState::Ragdoll, RagdollState::Ragdoll, {}, why);
         }
         muscles_update(world, physics, e, r, *a, p.applied, dt);
-        if (!asleep || a->rt.poseSerial != a->rt.ragdollSerial)
+        if (!asleep || a->rt.baseSerial != a->rt.ragdollSerial)
             show(*a, pose_of_bodies(world, e, animated_pose(*a), bodies));
         write_anchor(world, e, r, p.origin, p.id);
         save(r, p);

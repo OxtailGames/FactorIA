@@ -58,9 +58,10 @@ struct Rig3D {
     }
     // The joint node named `name` (canonical `role[_index][_side]`), -1 when the skin has none.
     int find(std::string_view name) const;
-    // The joint with this triple (index 0 = the only one of its role and side), -1 when the skin has none.
+    // The joint with this triple (index 0 = the only one of its role and side), -1 when the skin has none or `role` is empty.
     int find_role(std::string_view role, int index, std::string_view side) const;
-    // The joints of `role` on `side` ("" = no side), by ascending index: the spine chain, a tail, one leg's bones.
+    // The joints of `role` on `side` ("" = no side), by ascending index: the spine chain, a tail, one leg's bones. An empty
+    // `role` gives none: fingers, twist bones and hair of an imported model have no role and nothing in common.
     std::vector<int> chain(std::string_view role, std::string_view side = {}) const;
     // Names of every joint (for "did you mean").
     std::vector<std::string> bone_names() const;

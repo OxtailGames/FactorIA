@@ -38,6 +38,11 @@ void check_ik3d(const std::string& file, const World& world, const Json& source,
 void check_spring_bones(const std::string& file, const World& world, const Json& source, ValidationReport& report,
                         const ImportLimits& limits);
 
+// Each BoneConstraints component of `world`: like IK3D it needs an Animator that plays a skinned model; its `constraints` must
+// pass bone_constraints_check against that model's bones (pointers inside the component). The model is read under `limits`.
+void check_bone_constraints(const std::string& file, const World& world, const Json& source, ValidationReport& report,
+                            const ImportLimits& limits);
+
 // Each Puppet2D component of `world`: what puppet2d_problems finds in its `deformations` (an unknown parameter or bone, a bone that
 // IK2D, SpringBones2D or another Puppet2D also moves, a bad key) is a warning, since the engine leaves that entry out; so are two Puppet2D that deform the same bone. A Puppet2D that comes from a
 // prefab is left to the prefab's own file, unless the scene's JSON writes its `deformations`.

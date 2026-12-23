@@ -1060,18 +1060,24 @@ void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
          "it is "
          "also posed `samples` times (the entity is put back) and all of the Animator's clips are checked unless "
          "`clip` "
-         "names one. Example: anim.check {\"entity\":\"hero\"} or anim.check {\"path\":\"anim/hero_walk.anim.json\"}",
+         "names one. With `graph` (a .animgraph.json), or `entity` alone and a state machine or graph file, the graph "
+         "is checked too: graph_error and graph_warning (what `validate` says), unreachable_state, param_never_set (a "
+         "text search of the project's files), foreign_clip (a clip of another skeleton), blend_hole, blend_speed (a "
+         "point far from its clip's ground speed), mask_empty and sync_no_markers; `fix` {command, args} is a call "
+         "that mends it. Example: anim.check {\"entity\":\"hero\"} or anim.check "
+         "{\"path\":\"anim/hero_walk.anim.json\"}",
          parse_schema(R"({"type":"object","properties":{
                "entity":{"type":"string","description":"Entity with the Animator whose clips to check (id or name)."},
+               "graph":{"type":"string","x-fa-path":"read","description":"A .animgraph.json to check."},
                "path":{"type":"string","description":"One clip file to check (with `entity`: checked against that entity)."},
                "clip":{"type":"string","description":"With `entity`: check only this clip of Animator.clips."},
                "rig":{"type":"string","description":"For a 3D clip: the baked rig (.rig.glb) it is for; default the clip's own `rig`, then the entity's Animator model or mesh."},
                "samples":{"type":"integer","minimum":2,"maximum":240,"default":24,"description":"Poses to check along the clip."}}})"),
          false, "anim"},
         [&I](const Json& a) {
-            if (!a.contains("entity") && !a.contains("path"))
+            if (!a.contains("entity") && !a.contains("path") && !a.contains("graph"))
                 throw CommandError("invalid_argument",
-                                   "Pass `entity` (its Animator's clips) and/or `path` (a clip file).",
+                                   "Pass `entity` (its Animator's clips), `path` (a clip file) or `graph`.",
                                    "Example: anim.check {\"entity\":\"hero\"}.");
             const std::string rigArg = a.contains("rig") && a["rig"].is_string() ? a["rig"].get<std::string>() : "";
             const int samples = a.value("samples", 24);
@@ -1103,7 +1109,7 @@ void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
                     for (auto c = an->clips.begin(); c != an->clips.end(); ++c)
                         if (c.value().is_string() && c.value().get<std::string>() == *norm) it.animatorClip = c.key();
                 items.push_back(it);
-            } else {
+            } else if (an) {
                 if (a.contains("clip")) {
                     const std::string n = clip_name_of(root, *an, a["clip"], I.world);
                     items.push_back({n, an->clips[n].get<std::string>(), n});
@@ -1154,9 +1160,21 @@ void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
             }
             Json list = Json::array();
             for (const Finding& f : findings) list.push_back(f.to_json());
+            // The state machine: asked for by `graph`, or all there is to say of an entity (not of one of its clips).
+            Json graphArgs = Json::object();
+            if (a.contains("graph"))
+                graphArgs["graph"] = a["graph"];
+            else if (an && !a.contains("path") && !a.contains("clip") &&
+                     (!an->graph.empty() || (an->states.is_object() && !an->states.empty()) ||
+                      (an->layers.is_array() && !an->layers.empty())))
+                graphArgs["entity"] = a["entity"];
+            if (!graphArgs.empty()) {
+                checked.push_back(graphArgs.contains("graph") ? graphArgs["graph"] : Json("state machine"));
+                for (const Json& f : check_animation_graph(I, graphArgs)) list.push_back(f);
+            }
             Json result = Json::object({{"checked", checked},
                                         {"findings", list},
-                                        {"ok", findings.empty()},
+                                        {"ok", list.empty()},
                                         {"samples", root != kNullEntity ? samples : 0},
                                         {"notes", notes}});
             if (!markers.empty()) result["syncMarkers"] = std::move(markers);

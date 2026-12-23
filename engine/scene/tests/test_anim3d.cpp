@@ -4,11 +4,15 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <format>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/scene/anim3d.h"
+#include "fa/scene/anim3d_additive.h"
 #include "fa/scene/anim3d_gen.h"
 #include "fa/scene/anim3d_retarget.h"
 #include "fa/scene/animation.h"
@@ -950,7 +954,7 @@ TEST_CASE("schemas/anim3d.schema.json lists what the loader accepts") {
     CHECK(keysOf(schema["properties"]) == std::set<std::string>{"$schema", "format", "doc", "rig", "template",
                                                                 "duration", "loop", "rotation", "groundSpeed",
                                                                 "groundHeading", "tracks", "events", "markers",
-                                                                "contacts", "generated"});
+                                                                "contacts", "generated", "additive"});
     CHECK(keysOf(schema["$defs"]["track"]["properties"]) == std::set<std::string>{"bone", "channel", "target", "keys"});
     CHECK(keysOf(schema["$defs"]["key"]["properties"]) == std::set<std::string>{"t", "value", "interp", "in", "out"});
     CHECK(keysOf(schema["$defs"]["event"]["properties"]) ==
@@ -1239,4 +1243,396 @@ TEST_CASE("anim3d_retarget: the root's travel scales with the leg-length ratio a
     auto t = retarget_anim3d(walk, p.rig, k.rig, two);
     REQUIRE(t.ok());
     CHECK(anim3d_root_motion(t->clip).groundSpeed == doctest::Approx(from.groundSpeed * 2.0f).epsilon(0.03));
+}
+
+// ---------------------------------------------------------------------------------------- retargeting between rest poses --
+namespace {
+
+// A copy of `base` whose subtrees below the named bones rest turned about their heads: rest rotations stay identity, the
+// rest pose differs (a T-pose against an A-pose).
+std::shared_ptr<Baked> turned_rest(const Baked& base, const std::vector<std::pair<std::string, Quat>>& limbs) {
+    auto out = std::make_shared<Baked>();
+    out->sk = std::make_unique<SkeletonAsset>(*base.sk);
+    SkeletonAsset& sk = *out->sk;
+    for (const auto& [name, q] : limbs) {
+        const int top = sk.find_node(name);
+        REQUIRE_MESSAGE(top >= 0, name);
+        for (std::size_t i = 0; i < sk.nodes.size(); ++i) {
+            bool below = false;
+            for (int p = sk.nodes[i].parent; p >= 0 && !below; p = sk.nodes[std::size_t(p)].parent) below = p == top;
+            if (below) sk.nodes[i].translation = q.rotate(sk.nodes[i].translation);
+            if (below || int(i) == top) sk.nodes[i].axis = q.rotate(sk.nodes[i].axis);
+        }
+    }
+    out->rig = make_rig3d(sk);
+    return out;
+}
+
+std::shared_ptr<Baked> a_pose() {
+    static auto p = turned_rest(*person(), {{"arm_upper_l", Quat::axis_angle_deg({0, 0, 1}, -45)},
+                                            {"arm_upper_r", Quat::axis_angle_deg({0, 0, 1}, 45)},
+                                            {"arm_lower_l", Quat::axis_angle_deg({0, 1, 0}, -20)}});
+    return p;
+}
+
+ClipKey rkey(float t, Vec3 euler, bool quat, ClipInterp interp = ClipInterp::Linear) {
+    ClipKey k;
+    k.t = t;
+    k.interp = interp;
+    if (quat) {
+        const Quat q = Quat::from_euler_deg(euler);
+        k.value = {q.x, q.y, q.z, q.w};
+    } else {
+        k.value = {euler.x, euler.y, euler.z, 0.0f};
+    }
+    return k;
+}
+
+// The left arm is raised over the head and swung, the elbow and the wrist bend; the right arm steps between two poses.
+Anim3DClip arm_clip(bool quat) {
+    Anim3DClip c;
+    c.duration = 1.0f;
+    c.quat = quat;
+    c.templateName = "humanoid";
+    auto track = [&](const char* bone, std::vector<ClipKey> keys) {
+        c.tracks.push_back(Anim3DTrack{bone, Anim3DChannel::Rotation, std::move(keys), {}});
+    };
+    track("arm_upper_l", {rkey(0, {0, 0, 0}, quat), rkey(0.3f, {0, 30, 80}, quat), rkey(0.7f, {-50, -40, 130}, quat),
+                          rkey(1, {20, 0, -30}, quat)});
+    track("arm_lower_l", {rkey(0, {0, 0, 0}, quat), rkey(0.5f, {0, -70, 15}, quat), rkey(1, {0, -10, 0}, quat)});
+    track("hand_l", {rkey(0, {0, 0, 0}, quat), rkey(1, {30, -20, 25}, quat)});
+    track("arm_upper_r",
+          {rkey(0, {0, 0, -10}, quat, ClipInterp::Step), rkey(0.5f, {20, 10, -60}, quat), rkey(1, {0, 0, -10}, quat)});
+    return c;
+}
+
+PoseFrame frame_at(const Baked& b, const Anim3DClip& clip, float t) {
+    Pose pose = b.rig.rest;
+    sample_anim3d(clip, bind_anim3d(clip, *b.sk), *b.sk, t, pose);
+    return pose_frame(*b.sk, pose);
+}
+
+float degrees_between(Vec3 a, Vec3 b) { return rotation_angle_deg(rotation_between(a, b)); }
+
+// Model-space direction of the segment from `bone` to `next` ("" = the bone's own stored axis, turned by its pose).
+Vec3 segment(const Baked& b, const PoseFrame& f, const char* bone, const char* next) {
+    const std::size_t n = std::size_t(b.node(bone));
+    if (!*next) return f.rot[n].rotate(b.rig.axis[n]);
+    return f.pos[std::size_t(b.node(next))] - f.pos[n];
+}
+
+// The largest difference in degrees of the arms' directions between the two over the whole clip.
+float worst_arm(const Baked& from, const Anim3DClip& source, const Baked& to, const Anim3DClip& made) {
+    static const char* kParts[][2] = {{"arm_upper_l", "arm_lower_l"}, {"arm_lower_l", "hand_l"}, {"hand_l", ""},
+                                      {"arm_upper_r", "arm_lower_r"}, {"arm_lower_r", "hand_r"}, {"hand_r", ""}};
+    float worst = 0.0f;
+    for (int i = 0; i <= 194; ++i) {
+        const float t = source.duration * float(i) / 194.0f;
+        const PoseFrame a = frame_at(from, source, t), b = frame_at(to, made, t);
+        for (const auto& part : kParts)
+            worst =
+                std::max(worst, degrees_between(segment(from, a, part[0], part[1]), segment(to, b, part[0], part[1])));
+    }
+    return worst;
+}
+
+Anim3DClip retargeted(const Anim3DClip& clip, const Baked& from, const Baked& to, bool matchRest = true,
+                      bool plant = true) {
+    RetargetOptions opt;
+    opt.matchRest = matchRest;
+    opt.plantFeet = plant;
+    auto r = retarget_anim3d(clip, from.rig, to.rig, opt);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? std::string() : r.error().to_string()));
+    return r->clip;
+}
+
+const Anim3DTrack* rotation_of(const Anim3DClip& c, const char* bone) {
+    for (const Anim3DTrack& t : c.tracks)
+        if (t.bone == bone && t.channel == Anim3DChannel::Rotation) return &t;
+    return nullptr;
+}
+
+}  // namespace
+
+TEST_CASE("anim3d_retarget: bones without a role and strands of a chain keep to their own counterpart") {
+    // Two models of one program: fingers without a role, and two strands of hair that share role, index and side.
+    const auto skeleton = [](std::vector<std::string> fingers, int segments) {
+        SkeletonAsset sk = *person()->sk;
+        const int hand = person()->node("hand_l"), head = person()->node("head");
+        const auto add = [&](SkelNode n) {
+            sk.nodes.push_back(std::move(n));
+            sk.skins[0].joints.push_back(int(sk.nodes.size()) - 1);
+            sk.skins[0].inverseBind.push_back(sk.skins[0].inverseBind.front());
+        };
+        for (const std::string& name : fingers) {
+            SkelNode n;
+            n.name = name;
+            n.parent = hand;
+            add(n);
+        }
+        for (int strand = 0; strand < 2; ++strand)
+            for (int k = 1; k <= segments; ++k) {
+                SkelNode n;
+                n.name = std::format("hair{}_{}", strand + 1, k);
+                n.parent = k == 1 ? head : int(sk.nodes.size()) - 1;
+                n.role = "chain";
+                n.roleIndex = k;
+                n.chain = "hair";
+                n.chainIndex = strand;
+                add(n);
+            }
+        return sk;
+    };
+    Anim3DClip clip;
+    clip.duration = 1.0f;
+    clip.quat = true;
+    float angle = 10.0f;
+    for (const char* bone : {"index_l", "thumb_l", "hair1_1", "hair1_2", "hair2_1", "hair2_2"}) {
+        Anim3DTrack t;
+        t.bone = bone;
+        t.channel = Anim3DChannel::Rotation;
+        t.keys = {rkey(0, {angle, 0, 0}, true)};
+        clip.tracks.push_back(t);
+        angle += 10.0f;
+    }
+    const auto turn = [](const Anim3DClip& c, const char* bone) {
+        const Anim3DTrack* t = rotation_of(c, bone);
+        if (!t) return -1.0f;
+        const auto& v = t->keys.front().value;
+        return rotation_angle_deg(Quat{v[0], v[1], v[2], v[3]});
+    };
+    const SkeletonAsset source = skeleton({"index_l", "thumb_l"}, 2);
+    const Rig3D from = make_rig3d(source);
+    CHECK(from.find_role("", 0, "") == -1);
+    CHECK(from.chain("").empty());
+
+    // The same bones in another order, plus one the clip does not know.
+    const SkeletonAsset same = skeleton({"ring_l", "thumb_l", "index_l"}, 2);
+    auto r = retarget_anim3d(clip, from, make_rig3d(same));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? std::string() : r.error().to_string()));
+    CHECK(r->clip.tracks.size() == 6);
+    CHECK(r->dropped.empty());
+    CHECK(turn(r->clip, "index_l") == doctest::Approx(10.0f).epsilon(0.01));
+    CHECK(turn(r->clip, "thumb_l") == doctest::Approx(20.0f).epsilon(0.01));
+    CHECK(turn(r->clip, "hair1_2") == doctest::Approx(40.0f).epsilon(0.01));
+    CHECK(turn(r->clip, "hair2_1") == doctest::Approx(50.0f).epsilon(0.01));
+
+    // Other finger names are dropped, and each strand shares out its own bend.
+    const SkeletonAsset other = skeleton({"f_1", "f_2"}, 1);
+    auto o = retarget_anim3d(clip, from, make_rig3d(other));
+    REQUIRE_MESSAGE(o.ok(), (o.ok() ? std::string() : o.error().to_string()));
+    CHECK(o->clip.tracks.size() == 2);
+    CHECK(o->dropped == std::vector<std::string>{"index_l", "thumb_l"});
+    CHECK(turn(o->clip, "hair1_1") == doctest::Approx(70.0f).epsilon(0.01));
+    CHECK(turn(o->clip, "hair2_1") == doctest::Approx(110.0f).epsilon(0.01));
+}
+
+TEST_CASE("anim3d_retarget: a T-pose clip and an A-pose clip keep the arms' directions on the other rig") {
+    const Baked& t = *person();
+    const Baked& a = *a_pose();
+    for (bool quat : {true, false}) {
+        CAPTURE(quat);
+        const Anim3DClip clip = arm_clip(quat);
+        const Anim3DClip toA = retargeted(clip, t, a);
+        CHECK(worst_arm(t, clip, a, toA) < 0.5f);
+        const Anim3DClip toT = retargeted(clip, a, t);
+        CHECK(worst_arm(a, clip, t, toT) < 0.5f);
+        // Copying the rotations keeps the difference of the rest poses.
+        const Anim3DClip copied = retargeted(clip, t, a, false);
+        CHECK(worst_arm(t, clip, a, copied) > 40.0f);
+        // The step track is still a step.
+        const Anim3DTrack* right = rotation_of(toA, "arm_upper_r");
+        REQUIRE(right);
+        CHECK(right->keys.front().interp == ClipInterp::Step);
+        CHECK(right->keys[1].t == doctest::Approx(0.5f));
+    }
+    // A quaternion key's tangents take the same constant factors as its value.
+    Anim3DClip curve = arm_clip(true);
+    curve.tracks[0].keys[0].interp = ClipInterp::Bezier;
+    curve.tracks[0].keys[0].outTan = curve.tracks[0].keys[1].value;
+    const Anim3DClip bent = retargeted(curve, t, a);
+    const Anim3DTrack* left = rotation_of(bent, "arm_upper_l");
+    REQUIRE(left);
+    for (std::size_t c = 0; c < 4; ++c)
+        CHECK(left->keys[0].outTan[c] == doctest::Approx(left->keys[1].value[c]).epsilon(1e-5));
+    auto r = retarget_anim3d(arm_clip(true), t.rig, a.rig);
+    REQUIRE(r.ok());
+    REQUIRE(r->compensated.size() == 4);
+    CHECK(r->compensated[0].bone == "arm_upper_l");
+    CHECK(r->compensated[0].degrees == doctest::Approx(45.0f).epsilon(0.02));
+    CHECK_FALSE(r->notes.empty());
+}
+
+TEST_CASE("anim3d_retarget: matchRest false copies the rotations, and equal rests give the same clip either way") {
+    const Baked& t = *person();
+    for (bool quat : {true, false}) {
+        CAPTURE(quat);
+        const Anim3DClip clip = arm_clip(quat);
+        const Anim3DClip copied = retargeted(clip, t, *a_pose(), false);
+        REQUIRE(copied.tracks.size() == clip.tracks.size());
+        for (const Anim3DTrack& tr : clip.tracks) {
+            const Anim3DTrack* got = rotation_of(copied, tr.bone.c_str());
+            REQUIRE(got);
+            REQUIRE(got->keys.size() == tr.keys.size());
+            for (std::size_t i = 0; i < tr.keys.size(); ++i) CHECK(got->keys[i].value == tr.keys[i].value);
+        }
+    }
+    const Anim3DClip walk = generate(t, "walk");
+    const Baked& k = *kid();
+    auto same = turned_rest(t, {{"arm_upper_l", Quat::axis_angle_deg({0, 0, 1}, -0.6f)}});  // under 1 degree: none
+    for (const Baked* to : {&t, static_cast<const Baked*>(same.get())}) {
+        auto on = retarget_anim3d(walk, t.rig, to->rig);
+        REQUIRE(on.ok());
+        CHECK(on->compensated.empty());
+        CHECK(anim3d_to_json(on->clip).dump() == anim3d_to_json(retargeted(walk, t, *to, false)).dump());
+    }
+    // Other proportions rest in the same directions within the tolerance or are turned: never a dropped plant.
+    CHECK(retargeted(walk, t, k).contacts.size() == 2);
+}
+
+TEST_CASE("anim3d_retarget: a bone the clip does not move is turned to the source's rest") {
+    const Baked& t = *person();
+    const Baked& a = *a_pose();
+    for (bool quat : {true, false}) {
+        CAPTURE(quat);
+        Anim3DClip clip;
+        clip.duration = 1.0f;
+        clip.quat = quat;
+        clip.tracks.push_back(
+            Anim3DTrack{"head", Anim3DChannel::Rotation, {rkey(0, {0, 0, 0}, quat), rkey(1, {20, 0, 0}, quat)}, {}});
+        const Anim3DClip made = retargeted(clip, t, a);
+        CHECK(rotation_of(made, "arm_upper_l"));
+        CHECK(rotation_of(made, "arm_lower_l"));
+        CHECK_FALSE(rotation_of(made, "hand_l"));  // inherits the forearm's turn
+        CHECK(worst_arm(t, clip, a, made) < 0.5f);
+    }
+}
+
+TEST_CASE("anim3d_retarget: additive differences and translations turn with the rest pose") {
+    const Baked& t = *person();
+    const Baked& a = *a_pose();
+    for (bool quat : {true, false}) {
+        CAPTURE(quat);
+        const Anim3DClip base = arm_clip(quat);
+        Anim3DClip add;
+        add.duration = 1.0f;
+        add.quat = quat;
+        add.additive = J(R"({"reference":"rest"})");
+        add.tracks.push_back(Anim3DTrack{
+            "arm_upper_l", Anim3DChannel::Rotation, {rkey(0, {0, 0, 0}, quat), rkey(1, {25, 35, 20}, quat)}, {}});
+        add.tracks.push_back(Anim3DTrack{"hand_l", Anim3DChannel::Rotation, {rkey(0, {10, 0, 30}, quat)}, {}});
+        ClipKey shift;
+        shift.value = {0.0f, 0.08f, 0.02f, 0.0f};
+        add.tracks.push_back(Anim3DTrack{"arm_lower_l", Anim3DChannel::Translation, {shift}, {}});
+        const Anim3DClip baseMade = retargeted(base, t, a), addMade = retargeted(add, t, a);
+        CHECK(addMade.tracks.size() == add.tracks.size());  // a missing difference is no difference: no constant tracks
+        for (float at : {0.0f, 0.35f, 0.8f, 1.0f}) {
+            auto shown = [&](const Baked& b, const Anim3DClip& under, const Anim3DClip& over) {
+                Pose pose = b.rig.rest, sampled = b.rig.rest;
+                sample_anim3d(under, bind_anim3d(under, *b.sk), *b.sk, at, pose);
+                sample_anim3d(over, bind_anim3d(over, *b.sk), *b.sk, at, sampled);
+                add_pose_difference(b.rig.rest, sampled, pose);
+                return pose_frame(*b.sk, pose);
+            };
+            const PoseFrame s = shown(t, base, add), m = shown(a, baseMade, addMade);
+            CAPTURE(at);
+            CHECK(degrees_between(segment(t, s, "hand_l", ""), segment(a, m, "hand_l", "")) < 0.5f);
+            CHECK(degrees_between(segment(t, s, "arm_upper_r", "arm_lower_r"),
+                                  segment(a, m, "arm_upper_r", "arm_lower_r")) < 0.5f);
+        }
+        // The elbow's shift is the same in model space: it is stored in the upper arm's turned frame.
+        Anim3DClip still = add;
+        still.tracks.erase(still.tracks.begin(), still.tracks.begin() + 2);
+        still.additive = Json();
+        const Anim3DClip stillMade = retargeted(still, t, a);
+        const Vec3 moved = segment(a, frame_at(a, stillMade, 0), "arm_upper_l", "arm_lower_l");
+        const Vec3 wanted = segment(t, frame_at(t, still, 0), "arm_upper_l", "arm_lower_l");
+        CHECK(length(moved - wanted) < 1e-3f);
+    }
+}
+
+TEST_CASE("anim3d_retarget: a planted sole stays flat under legs that rest spread apart") {
+    const Baked& t = *person();
+    auto spread = turned_rest(
+        t, {{"thigh_l", Quat::axis_angle_deg({0, 0, 1}, 12)}, {"thigh_r", Quat::axis_angle_deg({0, 0, 1}, -12)}});
+    const Anim3DClip walk = generate(t, "walk");
+    for (bool plant : {true, false}) {
+        CAPTURE(plant);
+        const Anim3DClip made = retargeted(walk, t, *spread, true, plant);
+        float worst = 0.0f, shin = 0.0f;
+        for (int i = 0; i <= 60; ++i) {
+            const float at = walk.duration * float(i) / 60.0f;
+            const PoseFrame s = frame_at(t, walk, at), m = frame_at(*spread, made, at);
+            for (const char* foot : {"foot_l", "foot_r"}) {
+                const Vec3 up = s.rot[std::size_t(t.node(foot))].rotate({0, 1, 0});
+                worst = std::max(worst, degrees_between(up, m.rot[std::size_t(spread->node(foot))].rotate({0, 1, 0})));
+            }
+            shin = std::max(
+                shin, degrees_between(segment(t, s, "shin_l", "foot_l"), segment(*spread, m, "shin_l", "foot_l")));
+        }
+        CHECK(worst < 0.5f);
+        if (!plant) CHECK(shin < 0.5f);
+    }
+}
+
+TEST_CASE("anim3d_retarget: a split upper arm takes the whole turn and keeps the total bend") {
+    const Baked& t = *person();
+    // The A-pose rig with its left upper arm in two bones.
+    auto split = turned_rest(t, {{"arm_upper_l", Quat::axis_angle_deg({0, 0, 1}, -45)}});
+    SkeletonAsset& sk = *split->sk;
+    const int upper = sk.find_node("arm_upper_l"), lower = sk.find_node("arm_lower_l");
+    REQUIRE(upper >= 0);
+    REQUIRE(lower >= 0);
+    SkelNode half = sk.nodes[std::size_t(upper)];
+    half.name = "arm_upper_2_l";
+    half.roleIndex = 2;
+    half.parent = upper;
+    half.translation = sk.nodes[std::size_t(lower)].translation * 0.5f;
+    half.length *= 0.5f;
+    sk.nodes[std::size_t(upper)].name = "arm_upper_1_l";
+    sk.nodes[std::size_t(upper)].roleIndex = 1;
+    sk.nodes[std::size_t(upper)].length *= 0.5f;
+    sk.nodes[std::size_t(lower)].translation = half.translation;
+    const int added = int(sk.nodes.size());
+    sk.nodes.push_back(half);
+    sk.nodes[std::size_t(lower)].parent = added;
+    sk.order.insert(std::find(sk.order.begin(), sk.order.end(), upper) + 1, added);
+    auto& joints = sk.skins[0].joints;
+    joints.insert(std::find(joints.begin(), joints.end(), upper) + 1, added);
+    sk.skins[0].inverseBind.resize(joints.size());
+    split->rig = make_rig3d(sk);
+
+    for (bool quat : {true, false}) {
+        CAPTURE(quat);
+        const Anim3DClip clip = arm_clip(quat);
+        const Anim3DClip made = retargeted(clip, t, *split);
+        REQUIRE(rotation_of(made, "arm_upper_1_l"));
+        REQUIRE(rotation_of(made, "arm_upper_2_l"));
+        float worst = 0.0f;
+        // At the source's key times (the chain's keys are those) the forearm and the hand point as the source's.
+        for (float at : {0.0f, 0.3f, 0.7f, 1.0f}) {
+            const PoseFrame s = frame_at(t, clip, at), m = frame_at(*split, made, at);
+            worst = std::max(worst, degrees_between(segment(t, s, "arm_lower_l", "hand_l"),
+                                                    segment(*split, m, "arm_lower_l", "hand_l")));
+            worst = std::max(worst, degrees_between(segment(t, s, "hand_l", ""), segment(*split, m, "hand_l", "")));
+        }
+        CHECK(worst < 0.5f);
+        // At rest the two bones make one straight arm along the source's.
+        const PoseFrame m = frame_at(*split, made, 0);
+        CHECK(degrees_between(segment(*split, m, "arm_upper_1_l", "arm_upper_2_l"), {1, 0, 0}) < 1.0f);
+        CHECK(degrees_between(segment(*split, m, "arm_upper_2_l", "arm_lower_l"), {1, 0, 0}) < 1.0f);
+        // And back to one bone.
+        const Anim3DClip back = retargeted(made, *split, t);
+        const PoseFrame s = frame_at(t, clip, 0.3f), b = frame_at(t, back, 0.3f);
+        CHECK(degrees_between(segment(t, s, "hand_l", ""), segment(t, b, "hand_l", "")) < 0.5f);
+    }
+}
+
+TEST_CASE("anim3d_retarget: a limb that rests the opposite way gets a fixed half turn") {
+    const Baked& t = *person();
+    auto back = turned_rest(t, {{"arm_upper_l", Quat::axis_angle_deg({0, 0, 1}, 180)}});
+    const Anim3DClip clip = arm_clip(true);
+    const Anim3DClip one = retargeted(clip, t, *back), two = retargeted(clip, t, *back);
+    CHECK(anim3d_to_json(one).dump() == anim3d_to_json(two).dump());
+    CHECK(worst_arm(t, clip, *back, one) < 0.5f);
 }

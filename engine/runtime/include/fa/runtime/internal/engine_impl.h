@@ -579,6 +579,8 @@ void register_ragdoll_play_commands(Engine& engine,
                                     Engine::Impl& impl);  // ragdoll_play_commands.cpp: ragdoll.activate, .recover
 void register_motion_debug_commands(Engine& engine,
                                     Engine::Impl& impl);  // motion_debug_command.cpp: anim3d.motion_debug
+void register_animator_commands(Engine& engine,
+                                Engine::Impl& impl);  // animator_commands.cpp: animator.state, .set, .scrub
 void register_spline_connect_command(Engine& engine, Engine::Impl& impl);  // spline_connect_command.cpp: spline.connect
 void register_dialogue_commands(
     Engine& engine,

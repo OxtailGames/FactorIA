@@ -6286,6 +6286,10 @@
        "doc": "Sets the weight (0..1) of the layer called `layer` of the Animator (2D clips and glTF models). At 0 the layer is not playing; it starts from its first pose when the weight rises. The change is immediate; `fade` (glTF models only) ramps it over that many seconds. On a layer whose `weight` names a parameter, the number set here replaces the parameter from then on. Throws with the layer names when there is no such layer."
       },
       {
+       "sig": "aim(point: { x: number; y: number; z: number }, options?: { yaw?: number | [number, number]; pitch?: number | [number, number]; speed?: number; params?: [string, string]; from?: string }): { yaw: number; pitch: number }",
+       "doc": "3D models: points an aim offset (anim3d.aim_offset) at a world position. Sets the parameters `params` (default [\"aimYaw\", \"aimPitch\"]) to the yaw and pitch, in degrees, from the bone or role `from` (default \"head\", at its rest place) to `point`, kept within `yaw` (default 90, or [min, max]) and `pitch` (default 60), and returns them. They move at most `speed` degrees per second (default 360; 0: at once) of one fixed step per call, so call it in every fixed update while aiming. Yaw is positive to the character's left, pitch up; a point right behind keeps the side it was turned to."
+      },
+      {
        "sig": "boneTransform(name: string): { position: Vec3; rotation: Vec3; scale: Vec3 }",
        "doc": "3D models: where a bone, rig role (hand_r) or socket of the model is in the world in the pose of this step (rotation in degrees, as Transform.rotation). Throws with the close names when the model has no such place. From the first call on the pose of this character is built every step, whatever rateByDistance says; IK3D joins from the next step. To keep an entity there, use the BoneAttachment component."
       },

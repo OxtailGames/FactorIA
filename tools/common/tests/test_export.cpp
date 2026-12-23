@@ -258,6 +258,31 @@ TEST_CASE("export: Alembic sources and the leftovers of a killed write never shi
     }
 }
 
+TEST_CASE("export: the node positions of a graph file stay out of the game, the file in the project keeps them") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    const std::string graph =
+        R"({"format":"factoria.animgraph/1","params":{"speed":0},"states":{"idle":{"clip":"idle"}},)"
+        R"("editor":{"layout":{"":{"idle":[10,20]}}}})";
+    testing::write_all(stdfs::path(proj) / "assets" / "hero.animgraph.json", graph);
+    testing::write_all(stdfs::path(proj) / "assets" / "plain.animgraph.json", R"({"states":{}})");
+
+    ExportOptions o;
+    o.projectDir = proj;
+    o.platform = "linux";
+    o.outDir = tmp.sub("out");
+    o.playerBinary = make_fake_player(tmp);
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const stdfs::path game = stdfs::path(tmp.sub("out/space-dodge-linux")) / "game" / "assets";
+    const std::string shipped = testing::read_all(game / "hero.animgraph.json");
+    CHECK(shipped.find("editor") == std::string::npos);
+    CHECK(shipped.find("layout") == std::string::npos);
+    CHECK(shipped.find("\"speed\"") != std::string::npos);
+    CHECK(testing::read_all(game / "plain.animgraph.json") == R"({"states":{}})");  // nothing to take out: as it is
+    CHECK(testing::read_all(stdfs::path(proj) / "assets" / "hero.animgraph.json") == graph);
+}
+
 TEST_CASE("export: the player files of a desktop export, with and without the Linux Vulkan variant (M77-P9e2)") {
     const stdfs::path gl = stdfs::path(u8"/players/factoria_player");
     const stdfs::path vk = stdfs::path(u8"/players/factoria_player_vulkan");
