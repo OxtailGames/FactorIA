@@ -4,6 +4,7 @@
 #include <cmath>
 #include <optional>
 
+#include "fa/core/asset_manifest.h"
 #include "fa/core/det_math.h"
 #include "fa/core/features.h"
 #include "fa/core/log.h"
@@ -717,6 +718,7 @@ void ragdoll_let_go(World& world, Entity e) {
 void ragdoll_apply(World& world, Physics& physics, float dt) {
     (void)physics;
     if (!possible() || world.count<Ragdoll>() == 0) return;
+    const assets::VersionHold once;  // every character's bodies ask for its model's sockets
     // A character made inactive lets go of everything: nothing runs for it until it is back.
     for (Entity e : ragdolls(world, false))
         if (!world.get<Ragdoll>(e)->reactions.empty()) ragdoll_let_go(world, e);
@@ -787,6 +789,7 @@ void ragdoll_apply(World& world, Physics& physics, float dt) {
 
 void ragdoll_update(World& world, Physics& physics, float dt) {
     if (!possible() || world.count<Ragdoll>() == 0) return;
+    const assets::VersionHold once;
     const std::vector<Entity> all = ragdolls(world);
     std::vector<RagdollBodies> found(all.size());  // for the budget: a character's bodies are collected once
     for (std::size_t i = 0; i < all.size(); ++i) {
