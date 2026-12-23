@@ -149,18 +149,33 @@ The model must support tool calling.
 
 ## Costs
 
-Estimated from reported token usage (input, output, cache read/write):
+Estimated from reported token usage (input, output, cache read/write) with a built-in table of Claude prices (USD per
+1M tokens, read from [Anthropic's pricing page](https://platform.claude.com/docs/en/about-claude/pricing) on
+2026-12-22; estimates only, your invoice is authoritative):
 
-| Model | Input / Output per 1M tokens | Cache read |
-|---|---|---|
-| claude-opus-5-5 | $4 / $20 | $0.20 |
-| claude-sonnet-5-5 | $2 / $10 | $0.20 |
-| claude-haiku-5-5 | $0.10 / $0.50 | $0.01 |
+| Model | Input / Output | Cache read | 5-minute cache write |
+|---|---|---|---|
+| Fable 5.2, Mythos 5.2 | $8 / $40 | $0.20 | $10 |
+| Fable 5.1, Mythos 5.1 | $10 / $50 | $0.25 | $12.50 |
+| Fable 5, Mythos 5 | $10 / $50 | $1.00 | $12.50 |
+| Opus 5.6, 5.5 | $4 / $20 | $0.20 | $5 |
+| Opus 5, 4.8, 4.7, 4.6, 4.5 | $5 / $25 | $0.50 | $6.25 |
+| Opus 4.1, 4 | $15 / $75 | $1.50 | $18.75 |
+| Sonnet 5.6, 5.5 | $2 / $10 | $0.10 | $2.50 |
+| Sonnet 5 | $2 / $10 | $0.20 | $2.50 |
+| Sonnet 4.6, 4.5, 4 | $3 / $15 | $0.30 | $3.75 |
+| Haiku 5.5, prompts up to 100,000 tokens | $0.10 / $0.50 | $0.01 | $0.125 |
+| Haiku 5.5, longer prompts (input + cache, per request) | $0.50 / $2.50 | $0.05 | $0.625 |
+| Haiku 4.5 | $1 / $5 | $0.10 | $1.25 |
 
-(prompts up to 100K tokens; estimates only, your invoice is authoritative).
-For other models add `"pricing"` to the provider to get estimates; otherwise
-cost shows as $0 and only token limits apply. CLI agents report their own cost
-when they provide it. Set `limits.maxCostUsd` to cap a run (API providers only; a CLI agent runs its own loop).
+**A model the table does not list** (on the `anthropic` and `claude-code` providers) counts at the highest price of the
+table ($15 / $75), so `limits.maxCostUsd` still stops the run; a bare family name (`opus`, `sonnet`) counts at the
+highest of its family. Such a figure is marked as an estimate that may be far above the real one: a note in the chat,
+`costNote` in the result of `ai.run`, and the text of a budget stop. Set `"pricing"` on the provider in `ai.json` for the
+real price (it then applies to every model of that provider). The other providers (`openai-compatible`, `codex`) have no
+price table: without `"pricing"` their cost shows as $0, `limits.maxCostUsd` does not stop them and only the token and
+turn limits apply. CLI agents report their own cost when they provide it, and it replaces the estimate. Set
+`limits.maxCostUsd` to cap a run (API providers, and a CLI agent is killed when the estimate crosses it).
 What a whole game cost, what drives it and how to see it: [AI_COSTS.md](AI_COSTS.md) (`factoria docs read ai-costs`).
 
 ## Privacy and key safety

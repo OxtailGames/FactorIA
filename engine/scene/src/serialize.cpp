@@ -22,6 +22,7 @@
 #include "fa/scene/spline.h"
 #include "fa/scene/spline_junction.h"
 #include "fa/scene/spline_mesh.h"
+#include "fa/scene/soft_body2d.h"
 #include "fa/scene/water.h"
 #include "fa/scene/tilemap.h"
 #include "fa/scene/voxel_volume.h"
@@ -837,6 +838,23 @@ Entity Loader::load_entity(const Json& jIn, Entity parent, const std::string& pt
             if (jt->type == JointType2D::Prismatic && jt->axis.x == 0.0f && jt->axis.y == 0.0f)
                 error(cptr + "/Joint2D/axis", "A prismatic Joint2D needs a non-zero axis, got [0, 0]",
                       "Example: \"axis\": [1, 0] slides along the entity's local x, [0, 1] along y.");
+        }
+        if (const SoftBody2D* soft = world_.get<SoftBody2D>(e)) {
+            // A soft body is its own body and collider: with another one the entity would be two things at once.
+            for (const char* other : {"RigidBody2D", "Collider2D"}) {
+                const bool has = other[0] == 'R' ? world_.has<RigidBody2D>(e) : world_.has<Collider2D>(e);
+                if (has)
+                    error(cptr + "/" + other,
+                          std::string("A SoftBody2D cannot share its entity with a ") + other + " (entity " + who + ")",
+                          std::string("Remove ") + other +
+                              ": the soft body moves and collides by itself (mass from density, filtering from layer "
+                              "and mask). To attach a rigid part, put it on another entity.");
+            }
+            if (world_.has<Joint2D>(e))
+                error(cptr + "/Joint2D", "A Joint2D cannot join a soft body (entity " + who + ")",
+                      "Remove the Joint2D. To hang something from a soft body, move it from a script to the body's "
+                      "position, or use a rigid body.");
+            world_problems("SoftBody2D", soft_body2d_problems(*soft));
         }
     }
 

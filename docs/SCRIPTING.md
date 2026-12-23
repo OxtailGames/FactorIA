@@ -167,7 +167,9 @@ mixed colour such as `[255, 255, 255, 1]` is therefore an alpha of 1/255, and va
 readings) in scenes and prefabs; write every channel as 0..1 or every channel as 0..255. A colour with a channel over 1, no
 channel between 0 and 1 and none over 8 (`[3, 2, 2, 3]`, an attempt at "brighter than white") is read as 0..255 too, which is
 almost black: validate warns about that as well. For `MeshRenderer.emissive` both warnings point to `emissiveStrength` (the
-HDR multiplier) as the way to glow above white.
+HDR multiplier) as the way to glow above white. A colour written 0..255 throughout (`[255, 128, 0]`) is read as meant, and
+validate still warns in scenes and prefabs with the 0..1 value to write (`[1, 0.502, 0]`); `emissive`, `ambientLight` and
+the `color` of `Light` and `Light2D` are not warned for that.
 
 ### Reading a member that does not exist
 

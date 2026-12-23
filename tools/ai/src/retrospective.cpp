@@ -804,6 +804,7 @@ Result<RetrospectiveResult> run_retrospective(const AiConfig& cfg, const Retrosp
         result.costUsd += cost;
         if (options.onUsage) options.onUsage(u, cost);
     };
+    mo.onAssumedPrice = options.onAssumedPrice;
     TextModelInfo modelInfo;
     auto model = make_text_model(cfg, mo, &modelInfo);
     if (!model.ok()) {

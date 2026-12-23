@@ -132,7 +132,7 @@ Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) o
 | `innerOutlineWidth` | float | `0.0` | Inner outline: width in texture pixels of a line inside the silhouette, along its edge and along the edge of the sprite's region (a sprite whose image fills the region gets a border). 0 = none. At most 64. Range 0.0..64.0. |
 | `innerOutlineColor` | color | `[1.0,1.0,1.0,1.0]` | Colour of the inner outline; its alpha is the line's opacity. |
 | `flashAmount` | float | `0.0` | Hit flash: how far the colour of every pixel moves towards flashColor, 0 (none) to 1 (flat flashColor); the alpha of the picture is kept. Separate from the `flash` of the game-feel helpers, and the two stack. Range 0.0..1.0. |
-| `flashColor` | color | `[1.0,1.0,1.0,1.0]` | Colour of the hit flash (its alpha is ignored; values above 1 give a bright HDR flash). |
+| `flashColor` | color | `[1.0,1.0,1.0,1.0]` | Colour of the hit flash (its alpha is ignored). |
 | `shineProgress` | float | `0.0` | Shine: where the bright band is on its sweep across the picture, 0 (just before the first edge) to 1 (just past the last). The shine is drawn only while this is strictly between 0 and 1, so animate it from 0 to 1 for one sweep and the value 0 (default) draws nothing. Range 0.0..1.0. |
 | `shineWidth` | float | `0.25` | Shine: width of the band as a fraction of the picture along the sweep, 0 to 1. 0 = no shine. Range 0.0..1.0. |
 | `shineAngle` | float | `30.0` | Shine: direction the band travels, in degrees in the sprite's own axes (0 = to the right, 90 = upwards); the band is perpendicular to it. |
@@ -775,7 +775,7 @@ Captures the scene around this entity into a small map (an octahedral image: the
 | `nearPlane` | float | `0.1` | Metres, 0.01..100: the nearest distance the capture draws. Default 0.1. Range 0.01..100.0. |
 | `farPlane` | float | `100.0` | Metres, 0.1..100000: the farthest distance the capture draws; farther than this the capture shows `clear`. Default 100. Range 0.1..100000.0. |
 | `clear` | enum: sky \| color | `"sky"` | What the capture shows where no mesh is drawn: sky (default, the scene's sky) or color (clearColor). |
-| `clearColor` | color | `[0.0,0.0,0.0,1.0]` | The colour of the empty space with clear color (alpha is ignored; values above 1 are allowed, an HDR colour). Default black. |
+| `clearColor` | color | `[0.0,0.0,0.0,1.0]` | The colour of the empty space with clear color (alpha is ignored). Default black. |
 | `showTags` | json | `[]` | Culling mask, the allow list: an array of tag names, default [] = capture everything. When it is not empty the capture draws only the entities that have one of these tags or a parent that does (as Camera.showTags). |
 | `hideTags` | json | `[]` | Culling mask, the deny list: an entity with one of these tags (or a parent that has) is not in the capture (as Camera.hideTags). Default []. |
 | `update` | enum: everyFrame \| timeSliced \| onDemand | `"timeSliced"` | Only for mode realtime. A capture is six cube faces and the filtering, and all realtime probes together draw at most the renderer's face budget a frame (2 by default), so a capture takes several frames. everyFrame: a new capture starts as soon as the last one is done, before the probes of the other kinds (use it for one or two probes). timeSliced (default): the probes take turns, the more important and the longest ago captured first. onDemand: captured when the probe appears and then only when the command render.probe_refresh asks for it. |
@@ -1039,6 +1039,40 @@ A Box2D joint on this entity's body: revolute (a hinge / pendulum / wheel axle),
 | `reactionTorque` | float | `0.0` | Runtime: the torque the joint applied last step. Read-only. Runtime-only (not saved). |
 | `angle` | float | `0.0` | Runtime: revolute and weld: the current joint angle in degrees (0 = the pose at creation). Read-only. Runtime-only (not saved). |
 | `translation` | float | `0.0` | Runtime: prismatic: the current slide position; distance: the current length, in world units. Read-only. Runtime-only (not saved). |
+
+### SoftBody2D
+
+Since 0.75.0.
+
+A soft 2D body: a closed outline of points that falls, squashes, pushes rigid bodies and is pushed by them, rests on colliders and tilemaps and collides with other soft bodies (jelly, slime, a balloon, a tyre). It is simulated in the 2D physics step; do not add a RigidBody2D or a Collider2D to the same entity. The Transform follows the centre of the points and the outline's rotation. See docs/SOFT_BODIES_2D.md.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `true` | false = not simulated, not found by queries, no contacts; the component and its shape stay. |
+| `preset` | enum: jelly \| slime \| balloon \| tyre | `"jelly"` | The material: jelly (wobbles and springs back), slime (soft, sticky, keeps dents), balloon (round, bouncy, holds its area) or tyre (firm, keeps its shape, grippy). A material field written with 0 or more wins over the preset's value. |
+| `shape` | enum: circle \| box \| capsule \| polygon | `"circle"` | The outline: circle (radius), box (size), capsule (size, vertical) or polygon (points). |
+| `radius` | float | `32.0` | circle: radius in world units. |
+| `size` | vec2 | `[64.0,64.0]` | box/capsule: [width, height] in world units (capsule is vertical). |
+| `pointCount` | int | `24` | circle/box/capsule: how many points the outline has. More points bend more finely and cost more. Range 8..64. |
+| `points` | arrayF32 | `[]` | polygon: [x0, y0, x1, y1, ...] in the entity's local space, in order around the outline, 3 to 64 points. The outline is centred on the entity: only its shape matters. Put points along long sides. |
+| `stiffness` | float | `-1.0` | How strongly the outline keeps the length of its sides, 0..1. Below 0 = the preset's value. Range -1.0..1.0. |
+| `shapeStiffness` | float | `-1.0` | How strongly the body pulls back to its shape, 0..1; 0 = only sides and area hold it. Below 0 = the preset's value. Range -1.0..1.0. |
+| `pressure` | float | `-1.0` | How strongly the body keeps its area, 0..1; 0 = it can be flattened freely. Below 0 = the preset's value. Range -1.0..1.0. |
+| `inflation` | float | `-1.0` | The area the pressure holds, as a multiple of the outline's area: above 1 = blown up like a balloon, 0.25..3. Below 0 = the preset's value. Range -1.0..3.0. |
+| `damping` | float | `-1.0` | How fast the wobble dies out, per second; it does not slow the body as a whole. Below 0 = the preset's value. Range -1.0..30.0. |
+| `plasticity` | float | `-1.0` | How much of a deep deformation stays as a dent, 0..1; 0 = it springs back. Below 0 = the preset's value. Range -1.0..1.0. |
+| `dentLimit` | float | `0.35` | The furthest a dent moves a point from the authored outline, as a share of the body's mean radius. Range 0.0..1.0. |
+| `friction` | float | `-1.0` | Surface friction; 0 = ice, 1 = grippy. Below 0 = the preset's value. Range -1.0..10.0. |
+| `bounciness` | float | `-1.0` | Bounce of a hit, as Collider2D.restitution: 0 = none, 1 = all. Below 0 = the preset's value. Range -1.0..1.0. |
+| `density` | float | `1.0` | Mass per area, as Collider2D.density; mass = density * outline area. A dynamic rigid body and this one trade momentum by their masses: raise it to carry or stop heavy things. Range 0.01..10000.0. |
+| `gravityScale` | float | `1.0` | Multiplier on world gravity. 0 = floats, negative = falls upwards. Range -100.0..100.0. |
+| `linearDamping` | float | `0.0` | Air resistance for movement; 0 = none, higher slows faster. Range 0.0..1000.0. |
+| `fixedRotation` | bool | `false` | true = the body keeps the Transform's rotation: it deforms but does not roll (a player character). |
+| `allowSleep` | bool | `true` | true = a body at rest stops being simulated until something touches it, moves it or takes its support. |
+| `layer` | int | `0` | Collision category of this body, 0..31 (as Collider2D.layer). Range 0..31. |
+| `mask` | int | `-1` | Bitmask of layers this body collides with. -1 = all layers (bit i = layer i). |
+| `velocity` | vec2 | `[0.0,0.0]` | Velocity of the centre [x, y] in world units per second. Read/write: a write changes the speed of every point before the next physics step and keeps the wobble. |
+| `dents` | arrayF32 | `[]` | Written by the simulation when plasticity bends the outline: [dx0, dy0, ...] per point, empty without dents. Their mean is taken out (dents never move the body). Saved with the scene; write [] to repair the body. |
 
 ### RigidBody3D
 
@@ -2901,7 +2935,7 @@ Run an AI agent on a task in the current project (blocks until it finishes).
 
 Capabilities: read, writeProject, network, process, spend
 
-Uses the provider/model mapped to `role` in ~/.factoria/ai.json with this project's AI settings laid over it (the project's .factoria/ai/settings.json, once the user accepted it; ai.settings.get says what the project runs with) (default role orchestrator). CLI providers (claude-code, codex) run their own loop with the FactorIA MCP server attached; API providers run the built-in tool loop. An orchestrator that is itself a CLI agent delegates with this tool: role "worker" (code), "fast" (small edits), "artist" (all the art) or "audio" (all the sound) and a self-contained task; the result's finalText is the sub-agent's report. The roles artCritic and reviewer are refused here: only the user asks for reviews (ai.review). A role the user turned off (roles.<role>.enabled false in ai.json) is refused too (error role_off): do that work yourself. An agent started by another agent counts one level deeper (FACTORIA_AGENT_DEPTH); past limits.maxAgentDepth the call fails with delegation_too_deep. Example: {"task":"Add a pause menu","role":"orchestrator","maxCostUsd":2}
+Uses the provider/model mapped to `role` in ~/.factoria/ai.json with this project's AI settings laid over it (the project's .factoria/ai/settings.json, once the user accepted it; ai.settings.get says what the project runs with) (default role orchestrator). CLI providers (claude-code, codex) run their own loop with the FactorIA MCP server attached; API providers run the built-in tool loop. An orchestrator that is itself a CLI agent delegates with this tool: role "worker" (code), "fast" (small edits), "artist" (all the art) or "audio" (all the sound) and a self-contained task; the result's finalText is the sub-agent's report. The roles artCritic and reviewer are refused here: only the user asks for reviews (ai.review). A role the user turned off (roles.<role>.enabled false in ai.json) is refused too (error role_off): do that work yourself. An agent started by another agent counts one level deeper (FACTORIA_AGENT_DEPTH); past limits.maxAgentDepth the call fails with delegation_too_deep. costUsd is an estimate; costNote, when present, names the models that have no listed price and were counted at the highest one of the provider, so the figure may be far above the real cost. Example: {"task":"Add a pause menu","role":"orchestrator","maxCostUsd":2}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -12113,7 +12147,7 @@ Capabilities: read
 
 Run after every batch of edits. Returns {ok, errors[], warnings[], notes[], scenesChecked, scriptsChecked, materialsChecked}; each issue has file, JSON pointer, message and a fix hint. Example: {}
 
-Checks every *.scene.json and *.prefab.json of the project, wherever it is kept (scenes/, prefabs/, levels/...; folders starting with '.', node_modules and a top-level build/ are skipped, like scene.format). Loads every scene, and every prefab on its own, into a temporary world, so it does not disturb a running game; anything the loader refuses is an error with the JSON pointer, e.g. an unknown field or a value outside a field's range ("Field 'sides': value 200 is outside the allowed range 3..64"; the offending field keeps its default, nothing is clamped). Scene and prefab files whose whitespace differs from what scene.save writes are valid: they give ONE entry in `notes` (informational, not a warning; optional fix: scene.format). The result has `ok`, `errors`, `warnings`, `notes`, `scenesChecked`, `scriptsChecked`, `materialsChecked`. It reports a .json that a script imports and that is not valid JSON once, as that file with line and column. Warns about a scene entity that repeats a prefab's components inline instead of being an instance of it (the copy does not follow later changes of the prefab; the hint gives the {id, prefab, differences} entry that replaces it), and about an instance that also saves two or more components with the prefab's own values. It looks at the entities of scenes (children included) and at the parts of prefab files; it lists the first 5 copies of a file and counts the rest in one more warning. Warns about Script.props keys that do not exist on the behaviour, and about behaviour methods that look like misspelled lifecycle hooks (update() or onupdate() instead of onUpdate()), and about a class field that shadows a Behaviour method (on, after, every, world). Reports, as file:line:column, a name imported from "factoria" that does not exist, a member the engine's objects lack (physics.raycats), a literal component name that is wrong, a module whose top level throws, and a colour array that mixes 0..1 and 0..255, or that has channels over 1 (none over 8) and none in 0..1, so it reads as almost black (for MeshRenderer.emissive the warning points to emissiveStrength) (docs/SCRIPTING.md, "What factoria validate checks in a script").
+Checks every *.scene.json and *.prefab.json of the project, wherever it is kept (scenes/, prefabs/, levels/...; folders starting with '.', node_modules and a top-level build/ are skipped, like scene.format). Loads every scene, and every prefab on its own, into a temporary world, so it does not disturb a running game; anything the loader refuses is an error with the JSON pointer, e.g. an unknown field or a value outside a field's range ("Field 'sides': value 200 is outside the allowed range 3..64"; the offending field keeps its default, nothing is clamped). Scene and prefab files whose whitespace differs from what scene.save writes are valid: they give ONE entry in `notes` (informational, not a warning; optional fix: scene.format). The result has `ok`, `errors`, `warnings`, `notes`, `scenesChecked`, `scriptsChecked`, `materialsChecked`. It reports a .json that a script imports and that is not valid JSON once, as that file with line and column. Warns about a scene entity that repeats a prefab's components inline instead of being an instance of it (the copy does not follow later changes of the prefab; the hint gives the {id, prefab, differences} entry that replaces it), and about an instance that also saves two or more components with the prefab's own values. It looks at the entities of scenes (children included) and at the parts of prefab files; it lists the first 5 copies of a file and counts the rest in one more warning. Warns about Script.props keys that do not exist on the behaviour, and about behaviour methods that look like misspelled lifecycle hooks (update() or onupdate() instead of onUpdate()), and about a class field that shadows a Behaviour method (on, after, every, world). Reports, as file:line:column, a name imported from "factoria" that does not exist, a member the engine's objects lack (physics.raycats), a literal component name that is wrong, a module whose top level throws, and a colour array that mixes 0..1 and 0..255, or that has channels over 1 (none over 8) and none in 0..1, so it reads as almost black (for MeshRenderer.emissive the warning points to emissiveStrength), or that is written 0..255 throughout, with the 0..1 value to write (not for emissive and light colours) (docs/SCRIPTING.md, "What factoria validate checks in a script").
 
 ## publish
 
@@ -14045,6 +14079,26 @@ Moves the weights of each vertex towards the average of the vertices that share 
 | `overwrite` | boolean | no | Replace a .glb that no rig document baked. Default false. |
 | `iterations` | integer | no | Passes, 1 to 50 (default 1). |
 | `strength` | number | no | How far each pass moves a vertex to its neighbours' average, 0 to 1 (default 0.5). |
+
+## scene
+
+### `softbody.outline_from_sprite` (modifies state)
+
+Since 0.75.0.
+
+Trace a SoftBody2D outline around the opaque pixels of the entity's Sprite.
+
+Capabilities: read, state
+
+Writes SoftBody2D.points (shape polygon) from the alpha of what the Sprite shows (its region or animator frame, with flipX / flipY, size and pivot), adding a SoftBody2D (preset jelly) when the entity has none. The outline covers every pixel with alpha >= `alpha`, holes filled, with `points` points spread along it. The entity moves to the centre of the outline and Sprite.pivot and the children are moved back, so nothing moves on screen; dents are cleared. An empty picture or one in several separate parts is an error. Result: {entity, points, centre: [x, y] (where the new origin was in the old local space), added?}. Example: softbody.outline_from_sprite {"entity":"blob","points":20}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The Sprite entity (id or name). |
+| `points` | integer | no | Points of the outline. Default 24. |
+| `alpha` | integer | no | A pixel belongs to the body when its alpha (0..255) is at least this. Default 128. |
+
+## assets
 
 ### `spline.bake_mesh` (modifies state)
 
@@ -25650,7 +25704,7 @@ declare module "factoria" {
      */
     flashAmount: number;
     /**
-     * Colour of the hit flash (its alpha is ignored; values above 1 give a bright HDR flash).
+     * Colour of the hit flash (its alpha is ignored).
      * @since 0.60.0
      */
     get flashColor(): Color;
@@ -27967,7 +28021,7 @@ declare module "factoria" {
      */
     clear: "sky" | "color";
     /**
-     * The colour of the empty space with clear color (alpha is ignored; values above 1 are allowed, an HDR colour). Default black.
+     * The colour of the empty space with clear color (alpha is ignored). Default black.
      * @since 0.33.0
      */
     get clearColor(): Color;
@@ -28822,6 +28876,143 @@ declare module "factoria" {
      * @since 0.2.0
      */
     readonly translation: number;
+  }
+  /**
+   * A soft 2D body: a closed outline of points that falls, squashes, pushes rigid bodies and is pushed by them, rests on colliders and tilemaps and collides with other soft bodies (jelly, slime, a balloon, a tyre). It is simulated in the 2D physics step; do not add a RigidBody2D or a Collider2D to the same entity. The Transform follows the centre of the points and the outline's rotation. See docs/SOFT_BODIES_2D.md.
+   * 
+   * Category: Physics
+   * @since 0.75.0
+   */
+  export interface SoftBody2DComponent {
+    /**
+     * false = not simulated, not found by queries, no contacts; the component and its shape stay.
+     * @since 0.75.0
+     */
+    enabled: boolean;
+    /**
+     * The material: jelly (wobbles and springs back), slime (soft, sticky, keeps dents), balloon (round, bouncy, holds its area) or tyre (firm, keeps its shape, grippy). A material field written with 0 or more wins over the preset's value.
+     * @since 0.75.0
+     */
+    preset: "jelly" | "slime" | "balloon" | "tyre";
+    /**
+     * The outline: circle (radius), box (size), capsule (size, vertical) or polygon (points).
+     * @since 0.75.0
+     */
+    shape: "circle" | "box" | "capsule" | "polygon";
+    /**
+     * circle: radius in world units.
+     * @since 0.75.0
+     */
+    radius: number;
+    /**
+     * box/capsule: [width, height] in world units (capsule is vertical).
+     * @since 0.75.0
+     */
+    get size(): Vec2;
+    set size(value: Vec2Like);
+    /**
+     * circle/box/capsule: how many points the outline has. More points bend more finely and cost more.
+     * @since 0.75.0
+     */
+    pointCount: number;
+    /**
+     * polygon: [x0, y0, x1, y1, ...] in the entity's local space, in order around the outline, 3 to 64 points. The outline is centred on the entity: only its shape matters. Put points along long sides. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * @since 0.75.0
+     */
+    get points(): Float32Array;
+    set points(value: Float32Array | readonly number[]);
+    /**
+     * How strongly the outline keeps the length of its sides, 0..1. Below 0 = the preset's value.
+     * @since 0.75.0
+     */
+    stiffness: number;
+    /**
+     * How strongly the body pulls back to its shape, 0..1; 0 = only sides and area hold it. Below 0 = the preset's value.
+     * @since 0.75.0
+     */
+    shapeStiffness: number;
+    /**
+     * How strongly the body keeps its area, 0..1; 0 = it can be flattened freely. Below 0 = the preset's value.
+     * @since 0.75.0
+     */
+    pressure: number;
+    /**
+     * The area the pressure holds, as a multiple of the outline's area: above 1 = blown up like a balloon, 0.25..3. Below 0 = the preset's value.
+     * @since 0.75.0
+     */
+    inflation: number;
+    /**
+     * How fast the wobble dies out, per second; it does not slow the body as a whole. Below 0 = the preset's value.
+     * @since 0.75.0
+     */
+    damping: number;
+    /**
+     * How much of a deep deformation stays as a dent, 0..1; 0 = it springs back. Below 0 = the preset's value.
+     * @since 0.75.0
+     */
+    plasticity: number;
+    /**
+     * The furthest a dent moves a point from the authored outline, as a share of the body's mean radius.
+     * @since 0.75.0
+     */
+    dentLimit: number;
+    /**
+     * Surface friction; 0 = ice, 1 = grippy. Below 0 = the preset's value.
+     * @since 0.75.0
+     */
+    friction: number;
+    /**
+     * Bounce of a hit, as Collider2D.restitution: 0 = none, 1 = all. Below 0 = the preset's value.
+     * @since 0.75.0
+     */
+    bounciness: number;
+    /**
+     * Mass per area, as Collider2D.density; mass = density * outline area. A dynamic rigid body and this one trade momentum by their masses: raise it to carry or stop heavy things.
+     * @since 0.75.0
+     */
+    density: number;
+    /**
+     * Multiplier on world gravity. 0 = floats, negative = falls upwards.
+     * @since 0.75.0
+     */
+    gravityScale: number;
+    /**
+     * Air resistance for movement; 0 = none, higher slows faster.
+     * @since 0.75.0
+     */
+    linearDamping: number;
+    /**
+     * true = the body keeps the Transform's rotation: it deforms but does not roll (a player character).
+     * @since 0.75.0
+     */
+    fixedRotation: boolean;
+    /**
+     * true = a body at rest stops being simulated until something touches it, moves it or takes its support.
+     * @since 0.75.0
+     */
+    allowSleep: boolean;
+    /**
+     * Collision category of this body, 0..31 (as Collider2D.layer).
+     * @since 0.75.0
+     */
+    layer: number;
+    /**
+     * Bitmask of layers this body collides with. -1 = all layers (bit i = layer i).
+     * @since 0.75.0
+     */
+    mask: number;
+    /**
+     * Velocity of the centre [x, y] in world units per second. Read/write: a write changes the speed of every point before the next physics step and keeps the wobble.
+     * @since 0.75.0
+     */
+    get velocity(): Vec2;
+    set velocity(value: Vec2Like);
+    /**
+     * Written by the simulation when plasticity bends the outline: [dx0, dy0, ...] per point, empty without dents. Their mean is taken out (dents never move the body). Saved with the scene; write [] to repair the body. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * @since 0.75.0
+     */
+    get dents(): Float32Array;
+    set dents(value: Float32Array | readonly number[]);
   }
   /**
    * Simple 3D physics body for arcade games (spheres, oriented boxes, capsules and convex hulls; a triangle-mesh collider is for static level geometry only). Pair it with a Collider3D; add a Joint3D to hinge it to the world or to another body. A capsule body with lockRotation is a simple physics character (for a controller that slides, climbs steps and checks slopes use CharacterController3D instead). Gravity comes from scene settings (gravity3D). Fast bodies are swept against every solid collider (continuous collision, automatic). A dynamic BOX is a rigid body: collisions and friction apply torque at the contact points (inertia from its size and mass), so it tips over a ledge, tumbles and settles on a face; set lockRotation for a character or an upright crate. A sphere is an arcade rolling ball by default (rollWithMotion = true: spun to match its motion, contacts never turn it); with rollWithMotion = false it is a rigid body too: friction at the contact point spins it, so it rolls down slopes and a glancing hit spins it. A tumbling box precesses like a real one. A dynamic body whose fastest point stays under 5 cm/s for half a second falls asleep together with the bodies it touches (no cost, no events); in a pile of 64 or more bodies up to one in 64 may still creep, slower than 0.3 m/s, and the pile sleeps anyway. It wakes when touched by something moving, when gameplay writes its position, rotation or velocity, applies a force, places a static or kinematic body on it, or when what it rests on goes away. A slow rotating body pressed against another dynamic body loses speed (1/s below 0.5 m/s), so a capsule rolling on a pile comes to rest; a body alone on the ground keeps its motion.
@@ -34778,6 +34969,7 @@ declare module "factoria" {
     RigidBody2D: RigidBody2DComponent;
     Collider2D: Collider2DComponent;
     Joint2D: Joint2DComponent;
+    SoftBody2D: SoftBody2DComponent;
     RigidBody3D: RigidBody3DComponent;
     Collider3D: Collider3DComponent;
     Heightfield3D: Heightfield3DComponent;
@@ -34881,6 +35073,7 @@ declare module "factoria" {
     RigidBody2D: { type?: "static" | "dynamic" | "kinematic"; gravityScale?: number; linearDamping?: number; angularDamping?: number; fixedRotation?: boolean; bullet?: boolean; velocity?: Vec2Like; angularVelocity?: number };
     Collider2D: { shape?: "box" | "circle" | "capsule"; size?: Vec2Like; radius?: number; offset?: Vec2Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; density?: number; layer?: number; mask?: number; oneWay?: boolean };
     Joint2D: { type?: "revolute" | "distance" | "prismatic" | "weld"; connected?: EntityLike; anchor?: Vec2Like; connectedAnchor?: Vec2Like; axis?: Vec2Like; collideConnected?: boolean; length?: number; enableLimit?: boolean; lowerLimit?: number; upperLimit?: number; enableMotor?: boolean; motorSpeed?: number; maxMotorTorque?: number; enableSpring?: boolean; springHertz?: number; dampingRatio?: number };
+    SoftBody2D: { enabled?: boolean; preset?: "jelly" | "slime" | "balloon" | "tyre"; shape?: "circle" | "box" | "capsule" | "polygon"; radius?: number; size?: Vec2Like; pointCount?: number; points?: Float32Array; stiffness?: number; shapeStiffness?: number; pressure?: number; inflation?: number; damping?: number; plasticity?: number; dentLimit?: number; friction?: number; bounciness?: number; density?: number; gravityScale?: number; linearDamping?: number; fixedRotation?: boolean; allowSleep?: boolean; layer?: number; mask?: number; velocity?: Vec2Like; dents?: Float32Array };
     RigidBody3D: { type?: "static" | "dynamic" | "kinematic"; mass?: number; gravityScale?: number; linearDamping?: number; velocity?: Vec3Like; angularVelocity?: Vec3Like; rollWithMotion?: boolean; rollingFriction?: number; angularDamping?: number; lockRotation?: boolean };
     Collider3D: { shape?: "box" | "sphere" | "capsule" | "convex" | "mesh" | "heightfield"; size?: Vec3Like; radius?: number; height?: number; mesh?: string; offset?: Vec3Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; layer?: number; mask?: number; navObstacle?: boolean; navWalkable?: boolean };
     Heightfield3D: { rows?: number; columns?: number; cellSize?: Vec2Like; heightScale?: number; heightOffset?: number; heights?: Float32Array; holes?: Uint8Array };

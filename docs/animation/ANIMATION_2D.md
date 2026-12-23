@@ -433,7 +433,8 @@ of the texture. A skin on a sprite with neither says so (one warning) and the sp
   sprite batches with its neighbours like any mesh sprite (a hundred of them are one draw call with the same texture and
   blend), and `Sprite.vertexOffsets` (applied before the bones), `skew`, `flipX`, `tint`, lights and `layer` work as they do on a
   mesh sprite. For each vertex the order is: grid place, `vertexOffsets`, bones, `skew`, the entity's matrix. Only
-  world-space sprites are skinned; a screen-space sprite with a `SpriteSkin` is drawn undeformed.
+  world-space sprites are skinned; a screen-space sprite with a `SpriteSkin` is drawn undeformed. The outer effects of a
+  `SpriteFx` (outline, glow, drop shadow) are cut at the skinned mesh: it has no margin around the picture.
 - `entity.bounds()`, the editor's picking and the selection outline use the deformed mesh.
 
 ### IK2D

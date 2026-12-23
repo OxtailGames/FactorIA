@@ -66,7 +66,6 @@ TEST_CASE("scene paint: a ray in the world answers the point of the model, whate
 
     // moved, and stretched unevenly
     const PaintPlacement stretched = PaintPlacement::of(Mat4::trs({10, 2, 0}, {0, 0, 0}, {4, 2, 3}), {});
-    CHECK_FALSE(stretched.mirrored);
     auto hit = raycast_painted(*canvas, mesh, stretched, {11, 2.5f, 8}, down);
     check_point(hit, {0.25f, 0.25f, 0.5f});
     CHECK(hit->t == doctest::Approx(8.0f - 1.5f));  // along the world ray
@@ -95,14 +94,11 @@ TEST_CASE("scene paint: the brush meets the side the renderer draws") {
     const PaintPlacement plain = PaintPlacement::of(Mat4::identity(), {});
     check_point(look(mesh, *canvas, plain, {at.x, at.y, 0.5f}, down), {0.1f, 0.2f, 0.5f});
 
-    // mirrored: the near face is culled, and what shows is the inside of the far one
+    // mirrored (by its own scale or a parent's): still the near face, at the point of the model the ray meets
     const PaintPlacement mirrored = PaintPlacement::of(Mat4::trs({0, 0, 0}, {0, 0, 0}, {-1, 1, 1}), {});
-    CHECK(mirrored.mirrored);
     const auto hit = raycast_painted(*canvas, mesh, mirrored, {-0.1f, 0.2f, 5}, down);
-    check_point(hit, {0.1f, 0.2f, -0.5f});
-    CHECK(hit->t == doctest::Approx(5.5f));
-    // mirrored by a parent, twice mirrored is not mirrored
-    CHECK_FALSE(PaintPlacement::of(Mat4::trs({0, 0, 0}, {0, 0, 0}, {-1, -1, 1}), {}).mirrored);
+    check_point(hit, {0.1f, 0.2f, 0.5f});
+    CHECK(hit->t == doctest::Approx(4.5f));
 
     // a double sided material is drawn from both sides, mirrored or not
     const MeshData both = two_faces(true);

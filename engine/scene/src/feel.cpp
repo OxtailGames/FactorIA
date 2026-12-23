@@ -12,6 +12,7 @@
 #include "fa/scene/camera_query.h"
 #include "fa/scene/components.h"
 #include "fa/scene/serialize.h"
+#include "fa/scene/soft_body2d.h"
 #include "fa/scene/world.h"
 
 namespace fa {
@@ -354,7 +355,9 @@ Result<void> feel_knockback(World& w, Entity e, const KnockbackOptions& o) {
 
     RigidBody2D* rb2 = w.get<RigidBody2D>(e);
     RigidBody3D* rb3 = w.get<RigidBody3D>(e);
-    const bool body2 = rb2 && rb2->type == BodyType::Dynamic;
+    SoftBody2D* soft = w.get<SoftBody2D>(e);
+    if (soft && !soft->enabled) soft = nullptr;
+    const bool body2 = soft || (rb2 && rb2->type == BodyType::Dynamic);
     const bool body3 = !body2 && rb3 && rb3->type == BodyType::Dynamic;
     Vec3 d = o.local ? local_to_world(w, e, o.direction) : o.direction;
     if (body2) d.z = 0.0f;
@@ -369,7 +372,9 @@ Result<void> feel_knockback(World& w, Entity e, const KnockbackOptions& o) {
     const float speed =
         o.speed ? *o.speed : kDefaultKnockbackSpeed * (is3d ? 1.0f : std::max(w.feel().pixelsPerMeter, 1.0f));
 
-    if (body2) {
+    if (soft) {
+        soft->velocity += Vec2{d.x * speed, d.y * speed};  // the next physics step gives it to every point
+    } else if (body2) {
         rb2->velocity = {rb2->velocity.x + d.x * speed, rb2->velocity.y + d.y * speed};
     } else if (body3) {
         rb3->velocity = rb3->velocity + d * speed;

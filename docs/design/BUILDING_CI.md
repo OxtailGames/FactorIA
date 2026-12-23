@@ -182,7 +182,8 @@ and the iOS and Android jobs run only when the change touches what they build or
 The jobs `Linux (Clang, ASan + UBSan)` and `Linux (Clang, TSan, threaded tests)` build with sanitizers and run the Debug
 suite and the threaded tests ("Sanitizers" in [BUILDING_TESTS.md](BUILDING_TESTS.md#sanitizers)), each with its own ccache. The job `Linux (Steam Runtime sniper)` builds the Linux release programs as `release.yml` does and runs them in Valve's
 sniper runtime image (`scripts/build-sniper.sh`, "Linux release" in [BUILDING_SCRIPTS.md](BUILDING_SCRIPTS.md#linux-release-scriptsbuild-snipersh)), with its own ccache. The last job,
-`CI result`, fails if any job that ran failed. It is the only check that
+`CI result`, fails if any job that ran failed or was cancelled, a job that never got a runner included (it reads the
+run's list of jobs for those). It is the only check that
 the branch protection of `main` requires, so a pull request with auto-merge on
 (`gh pr merge <n> --auto --merge`) merges itself when it passes, and GitHub then
 deletes its branch. `release.yml` is not part of `CI result`: a pull request that
@@ -228,7 +229,8 @@ timer, so a machine that slept or synced its clock mid-run lists true times.
 Each job that compiles restores a ccache and saves it again right after the build, so a run whose tests fail still
 leaves the next run a warm cache. Four rules keep that cache from shrinking, piling up or being pushed out:
 
-- The trim (`ccache --evict-older-than 7200s`, which keeps only the entries this build used) runs only after a build
+- The trim (`ccache --evict-older-than 18000s`, which keeps only the entries this build used; five hours, because a cold ASan build
+  passed two and would have dropped the objects it began with) runs only after a build
   that succeeded. A build that fails after a minute used almost nothing: trimming then would save a cache smaller than the
   one restored, and as the newest cache of the pull request it would hide `main`'s (Windows once restored 15 MB where
   `main`'s was 258 MB). Without the trim the saved cache is the restored one plus the new objects.
@@ -256,7 +258,7 @@ leaves the next run a warm cache. Four rules keep that cache from shrinking, pil
   (`FA_CI_CACHE_KEEP_REF`), least recently used first, never the ones its own round saved (the keys that end in the run id: the jobs of a round
   save one after another, and a job's cache deleted by a later job left a rerun of that job a cold build, M103). A pull
   request that loses a cache restores `main`'s in its next round and compiles only what it changed. `scripts/ci-prune-caches.sh
-  --budget-only` runs that step alone. The ASan jobs' time limit (200 minutes) still fits a cold build and a shard's
+  --budget-only` runs that step alone. The ASan jobs' time limit (320 minutes) still fits a cold build and a shard's
   tests, for a cache that expires anyway (GitHub deletes caches unused for 7 days).
 
 **Windows: the compiler is hashed by its content.** The Windows jobs that compile (`windows`, `bench-baselines`,

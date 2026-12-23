@@ -686,7 +686,8 @@ struct TextLayout {
 // target, or with 1 and 4 samples, is two entries that live side by side in Gpu's cache. Nothing is flushed when a
 // target's format changes.
 struct PipelineKey {
-    std::uint32_t bits = 0;    // which pipeline (the getter and its flags)
+    static constexpr std::uint32_t kMirrored = 0x80000000u;  // in `bits`: the clockwise front face (Gpu::MirroredDraw)
+    std::uint32_t bits = 0;                                  // which pipeline (the getter and its flags)
     std::uint32_t shader = 0;  // gpu::Shader id of a custom material program (0 = the built-in one)
     TargetFormat format{};     // what the pass the pipeline draws in writes into
     bool operator<(const PipelineKey& o) const {
@@ -2060,6 +2061,21 @@ public:
     // context stays open: it is the renderer's). Safe to call twice, and on a Gpu whose init failed.
     void shutdown();
 
+    // While one is alive, the pipelines asked for take a clockwise front face: what is drawn is mirrored (an item whose model
+    // matrix mirrors, or a camera that does, not both), so its front faces wind the other way round. The variant is made by
+    // the first such draw: a scene without a mirror makes none. Put one around the getter of a mesh draw.
+    class MirroredDraw {
+    public:
+        MirroredDraw(Gpu& gpu, bool mirrored) : gpu_(gpu), before_(gpu.mirrored_) { gpu_.mirrored_ = mirrored; }
+        ~MirroredDraw() { gpu_.mirrored_ = before_; }
+        MirroredDraw(const MirroredDraw&) = delete;
+        MirroredDraw& operator=(const MirroredDraw&) = delete;
+
+    private:
+        Gpu& gpu_;
+        bool before_;
+    };
+
     // The device every resource of the renderer is made on, between init() and shutdown(). Single-threaded: the
     // thread that ran init (gpu/device.h, THREADING).
     gpu::Device& device() {
@@ -2643,6 +2659,7 @@ private:
     };
     std::map<PipelineKey, PipelineEntry> pipelines_;
     bool layoutProbe_ = false;
+    bool mirrored_ = false;  // MirroredDraw
     gpu::VertexLayout probedLayout_{};
     std::unordered_set<std::uint32_t>
         failedComputePipelines_;      // shader ids whose compute pipeline the driver refused (one log)

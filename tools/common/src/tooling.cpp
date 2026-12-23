@@ -144,7 +144,9 @@ void register_project_commands(Engine& engine, const std::string& projectDir, bo
                 "(physics.raycats), a literal component name that is wrong, a module whose top level throws, and a "
                 "colour array that mixes 0..1 and 0..255, or that has channels over 1 (none over 8) and none in 0..1, "
                 "so it reads as "
-                "almost black (for MeshRenderer.emissive the warning points to emissiveStrength) (docs/SCRIPTING.md, "
+                "almost black (for MeshRenderer.emissive the warning points to emissiveStrength), or that is written "
+                "0..255 throughout, with the 0..1 value to write (not for emissive and light colours) "
+                "(docs/SCRIPTING.md, "
                 "\"What factoria "
                 "validate checks in a script\").";
             Engine* e = &engine;

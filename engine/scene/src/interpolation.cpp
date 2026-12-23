@@ -109,6 +109,7 @@ Transform interp_blend(const Transform& a, const Transform& b, float alpha) {
 }
 
 void InterpState::clear_poses() {
+    alpha = 1.0f;
     if (poseCount == 0) return;
     for (InterpRecord& r : records) r.hasPose = false;
     poseCount = 0;
@@ -146,6 +147,7 @@ void interp_update(World& w, double alpha, bool stepped) {
     if (!prepare(w, k)) return;
     k.stepped = stepped;
     k.alpha = float(std::clamp(alpha, 0.0, 1.0));
+    s.alpha = k.alpha;
     ++s.stamp;
     walk(w, k);
     for (std::size_t i = 0; i < s.records.size();) {  // gone, or no longer interpolated: swap-remove

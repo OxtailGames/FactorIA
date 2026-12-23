@@ -32,6 +32,7 @@
 #endif
 #include <windows.h>
 #else
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -1659,6 +1660,77 @@ Result<std::string> read_text(std::string_view path) {
     return text_of(bytes.value());
 }
 
+namespace {
+// write_bytes flushes the temporary file before it takes the target's name: after a power cut the file is the old one or
+// the new one, never an empty one. "" unless the disk itself says the bytes are lost; a file system that cannot flush, or
+// a file another program holds for a moment, does not fail the write.
+#ifdef _WIN32
+std::string flush_file(const stdfs::path& file) {
+    HANDLE h = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; attempt < 5; ++attempt) {  // an antivirus may hold the new file for a moment
+        if (attempt > 0) Sleep(10);
+        h = CreateFileW(file.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION) break;
+    }
+    if (h == INVALID_HANDLE_VALUE) return {};
+    const DWORD error = FlushFileBuffers(h) ? DWORD(ERROR_SUCCESS) : GetLastError();
+    CloseHandle(h);
+    if (error == ERROR_DISK_FULL || error == ERROR_HANDLE_DISK_FULL || error == ERROR_WRITE_FAULT ||
+        error == ERROR_IO_DEVICE)
+        return std::system_category().message(static_cast<int>(error));
+    return {};
+}
+void flush_folder(const stdfs::path&) {}  // NTFS journals the rename itself
+#elif defined(__EMSCRIPTEN__)
+// The browser's files are in memory until flush_user_dir stores them; fsync would only start an early store.
+std::string flush_file(const stdfs::path&) { return {}; }
+void flush_folder(const stdfs::path&) {}
+#else
+int open_to_flush(const stdfs::path& path) {
+    int fd;
+    do {
+        fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    } while (fd < 0 && errno == EINTR);
+    return fd;
+}
+
+std::string flush_file(const stdfs::path& file) {
+    const int fd = open_to_flush(file);
+    if (fd < 0) return {};
+    int result = -1;
+#if defined(__APPLE__) && defined(F_BARRIERFSYNC)
+    // Apple's fsync only hands the bytes to the drive, which may store the rename first. F_BARRIERFSYNC keeps that order
+    // for about 1 ms a file; F_FULLFSYNC, which also empties the drive's cache, takes about 7 ms.
+    result = ::fcntl(fd, F_BARRIERFSYNC);
+#endif
+    if (result != 0) {
+        do {
+            result = ::fsync(fd);
+        } while (result != 0 && errno == EINTR);
+    }
+    const int error = result == 0 ? 0 : errno;
+    ::close(fd);
+    if (error == EIO || error == ENOSPC || error == EDQUOT) return std::strerror(error);
+    return {};
+}
+
+// The new name reaches the disk too (best effort: some file systems refuse it, and the file is already replaced).
+void flush_folder(const stdfs::path& folder) {
+    const int fd = open_to_flush(folder);
+    if (fd < 0) return;
+    (void)::fsync(fd);
+    ::close(fd);
+}
+#endif
+
+thread_local int unflushedWrites = 0;
+}  // namespace
+
+UnflushedWrites::UnflushedWrites() { ++unflushedWrites; }
+UnflushedWrites::~UnflushedWrites() { --unflushedWrites; }
+bool UnflushedWrites::active() { return unflushedWrites > 0; }
+
 Result<void> write_bytes(std::string_view path, const void* data, std::size_t size) {
     auto n = normalize_checked(path);
     if (!n) return n.error();
@@ -1699,6 +1771,13 @@ Result<void> write_bytes(std::string_view path, const void* data, std::size_t si
             return make_error("Failed while writing '" + to_generic(full) + "'", "Is the disk full?");
         }
     }
+    // Before the permissions below: a read-only file cannot be opened to be flushed on Windows.
+    const bool flush = !UnflushedWrites::active();
+    if (const std::string lost = flush ? flush_file(osTmp) : std::string(); !lost.empty()) {
+        stdfs::remove(osTmp, ec);
+        return make_error("Failed while writing '" + to_generic(full) + "': " + lost,
+                          "Is the disk full or failing? The original file was left untouched.");
+    }
     auto existing = stdfs::status(osFull, ec);  // keep the mode (executable bit, read-only) of the file being replaced
     if (stdfs::is_regular_file(existing)) stdfs::permissions(osTmp, existing.permissions(), ec);
     replace_file(osTmp, osFull, ec);  // waits for readers of the target (Windows rules)
@@ -1709,6 +1788,7 @@ Result<void> write_bytes(std::string_view path, const void* data, std::size_t si
             "Cannot replace '" + to_generic(full) + "': " + ec.message(),
             "Is it a folder, read-only, or open in another program? The original file was left untouched.");
     }
+    if (flush) flush_folder(osFull.has_parent_path() ? osFull.parent_path() : stdfs::path("."));
     return {};
 }
 

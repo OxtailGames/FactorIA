@@ -886,7 +886,9 @@ void register_ai_commands(CommandRegistry& registry, AiCommandOptions options) {
             "asks for reviews (ai.review). A role the user turned off (roles.<role>.enabled false in ai.json) is "
             "refused "
             "too (error role_off): do that work yourself. An agent started by another agent counts one level deeper "
-            "(FACTORIA_AGENT_DEPTH); past limits.maxAgentDepth the call fails with delegation_too_deep. Example: "
+            "(FACTORIA_AGENT_DEPTH); past limits.maxAgentDepth the call fails with delegation_too_deep. costUsd is an "
+            "estimate; costNote, when present, names the models that have no listed price and were counted at the "
+            "highest one of the provider, so the figure may be far above the real cost. Example: "
             "{\"task\":\"Add a pause menu\",\"role\":\"orchestrator\",\"maxCostUsd\":2}";
         info.inputSchema = Json::parse(R"({"type":"object","properties":{
             "task":{"type":"string","description":"What the agent should do."},

@@ -529,7 +529,11 @@ TEST_CASE("ask_to_spend: below askAboveUsd it goes, an unknown price always asks
 
 TEST_CASE("review.build_to: a price that is not known always asks, whatever maxCostUsd says") {
     Fixture f;
-    for (auto& entry : f.cfg.providers) entry.second.pricing = Pricing{};
+    // Only a provider with no price table of its own leaves a price unknown: a Claude one counts at its highest.
+    for (auto& entry : f.cfg.providers) {
+        entry.second.pricing = Pricing{};
+        entry.second.kind = ProviderKind::OpenAICompatible;
+    }
     for (auto& role : f.cfg.roles) role.second.model = "unpriced-model";
     f.script_steps({100});
     auto r = f.build(Json::object({{"maxSteps", 3}, {"maxCostUsd", 0.01}}));

@@ -793,9 +793,17 @@ bool CliStreamParser::count_message(const Json& msg) {
     }
     m.seen = true;
     const std::string model = str(msg, "model");
-    const Pricing price = builtin_pricing(model).known ? builtin_pricing(model) : pricing_;
+    // The price the user set on the provider, as pricing_for does; then the one listed for the model of each message (a run
+    // may use several), then the highest one listed.
+    Pricing price = pricing_;
+    if (!price.known) price = builtin_pricing(model);
+    if (!price.known && kind_ == ProviderKind::ClaudeCode) price = highest_claude_pricing();
+    if (price.assumed && now.total() > 0 && !assumedNotes_.count(model))
+        newNote_ = assumedNotes_[model] = assumed_price_note(model, price);
     double cost = estimate_cost(now, price);
-    if (price.known) cost += static_cast<double>(write1h) * (2.0 * price.input - price.cacheWrite) / 1e6;
+    if (price.known)
+        cost += prompt_price_factor(now, price) * static_cast<double>(write1h) *
+                (2.0 * price.input - price.cacheWrite) / 1e6;
     usage_.inputTokens += now.inputTokens - m.usage.inputTokens;
     usage_.outputTokens += now.outputTokens - m.usage.outputTokens;
     usage_.cacheCreationTokens += now.cacheCreationTokens - m.usage.cacheCreationTokens;
@@ -841,6 +849,13 @@ void CliStreamParser::feed_claude(const Json& j, std::vector<AgentEvent>& out) {
         const Json* parent = child(j, "parent_tool_use_id");
         const bool fromSubAgent = parent && parent->is_string() && !parent->get<std::string>().empty();
         bool changed = msg && count_message(*msg);
+        if (!newNote_.empty()) {
+            AgentEvent note;
+            note.type = AgentEvent::Type::Info;
+            note.text = std::move(newNote_);
+            newNote_.clear();
+            out.push_back(std::move(note));
+        }
         if (const Json* u = msg ? child(*msg, "usage") : nullptr; u && u->is_object() && !fromSubAgent) {
             const u64 ctx = static_cast<u64>(num(*u, "input_tokens")) +
                             static_cast<u64>(num(*u, "cache_creation_input_tokens")) +
@@ -1313,6 +1328,7 @@ Result<CliRunResult> CliAgent::run(const CliRunRequest& req, const EventHandler&
     res.usage = parser.usage();
     res.costUsd = parser.cost_usd();
     res.costIsEstimate = parser.cost_is_estimate();
+    if (res.costIsEstimate) res.assumedPriceNotes = parser.assumed_price_notes();
     res.turns = parser.turns();
     res.sessionId = parser.session_id();
     if (pr->cancelled) {
