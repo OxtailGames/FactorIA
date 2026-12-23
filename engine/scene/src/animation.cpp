@@ -22,6 +22,7 @@
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/scene/anim3d.h"
+#include "fa/scene/anim3d_additive.h"
 #include "fa/scene/camera_query.h"
 #include "fa/scene/components.h"
 #include "fa/scene/spring_bones.h"
@@ -881,6 +882,7 @@ bool enter_state(World& w, Entity e, Animator& a, const AnimPick& how) {
     mr.fadeTail = false;
     mr.interrupt = how.interrupt;
     mr.fadeFrom = how.from;
+    if (how.kept >= 0) anim_log_transition(w, a, a.rt.layer, prev, name, how);
     anim_emit_enters(w, e, states, prev, name, how.kept, layer_of(a));
     return true;
 }
@@ -1475,6 +1477,14 @@ void remove_root_motion(const SkeletonAsset& sk, const AnimatorRuntime& rt, Root
     pose.rotation[node] = normalize(parentRot.conjugate() * yawBack * parentRot * pose.rotation[node]);
 }
 
+// True when `s` plays a clip marked additive (of a blend: any of the clips that weigh something).
+bool plays_additive(const AnimatorRuntime& rt, const AnimSource& s) {
+    if (!s.blend.def) return s.clip >= 0 && clip_ref(rt, s.clip).additive;
+    return std::any_of(s.blend.voices.begin(), s.blend.voices.end(), [&](const AnimBlendVoice& v) {
+        return v.weight > 0.0f && v.clip >= 0 && clip_ref(rt, v.clip).additive;
+    });
+}
+
 // The mix of the sources into `pose`; `layer` and `voice` are scratch. Each source starts from `under` (null: the rest
 // pose; its morph weights are not taken), `atStart` takes every clip at time 0 (the reference of an additive layer) and
 // `only` leaves the channels nobody will read as they start.
@@ -1499,12 +1509,17 @@ void compose_sources(Animator& a, Pose& pose, Pose& layer, Pose& voice, const Po
         const AnimSource& s = rt.sources[i];
         Pose& out = i == 0 ? pose : layer;
         if (i > 0) start(layer);
+        // `atStart` asks for the reference of an additive layer. That of a clip marked additive is the rest pose, which
+        // `out` already is: its keys are differences, applied as they are. A pose frozen mid-fade is its own reference,
+        // unless the fade goes into such a clip.
         if (s.frozen && rt.frozenPose.translation.size() == sk.nodes.size()) {
-            out = rt.frozenPose;
+            if (!(atStart && plays_additive(rt, rt.sources.back()))) out = rt.frozenPose;
         } else if (!s.blend.def) {
             // Also a frozen source a save left without its pose: its clip, held.
-            sample_filtered(sk, clip_ref(rt, s.clip), atStart ? 0.0f : s.time, out, only);
-            if (rootOn) remove_root_motion(sk, rt, a.rootMotion, s.root, out);
+            if (const AnimClip& clip = clip_ref(rt, s.clip); !(atStart && clip.additive)) {
+                sample_filtered(sk, clip, atStart ? 0.0f : s.time, out, only);
+                if (rootOn) remove_root_motion(sk, rt, a.rootMotion, s.root, out);
+            }
         } else {
             // The clips that weigh something, each mixed in by its share of the weight taken so far.
             float taken = 0.0f;
@@ -1512,8 +1527,10 @@ void compose_sources(Animator& a, Pose& pose, Pose& layer, Pose& voice, const Po
                 if (!(v.weight > 0.0f) || v.clip < 0) continue;
                 Pose& into = taken > 0.0f ? voice : out;
                 if (taken > 0.0f) start(voice);
-                sample_filtered(sk, clip_ref(rt, v.clip), atStart ? 0.0f : v.time, into, only);
-                if (rootOn) remove_root_motion(sk, rt, a.rootMotion, v.root, into);
+                if (const AnimClip& clip = clip_ref(rt, v.clip); !(atStart && clip.additive)) {
+                    sample_filtered(sk, clip, atStart ? 0.0f : v.time, into, only);
+                    if (rootOn) remove_root_motion(sk, rt, a.rootMotion, v.root, into);
+                }
                 taken += v.weight;
                 if (&into == &voice) blend_into(out, voice, v.weight / taken);
             }
@@ -1682,7 +1699,7 @@ void write_morph_weights(World& w, Entity e, Animator& a) {
     }
 }
 
-void animator_apply_pose(Animator& a, const Pose& pose) {
+void animator_apply_pose(Animator& a, const Pose& pose, bool derived) {
     AnimatorRuntime& rt = a.rt;
     const SkeletonAsset& sk = *rt.skeleton;
     // One buffer per thread (the palettes are built as jobs): the globals of a pose are not kept.
@@ -1705,6 +1722,7 @@ void animator_apply_pose(Animator& a, const Pose& pose) {
     rt.poseSerial = counter.fetch_add(1, std::memory_order_relaxed) + 1;
     if (rt.cutPending) ++rt.cuts;
     rt.cutPending = false;
+    if (!derived) rt.baseSerial = rt.poseSerial;
 }
 
 namespace {
@@ -2807,6 +2825,65 @@ Result<AnimLayer*> find_layer(World& w, Entity e, Animator& a, std::string_view 
 
 }  // namespace
 
+Result<Vec2> animator_aim(World& w, Entity e, Vec3 point, const AnimAim& aim, float dt) {
+    auto found = animator_of(w, e, "animator.aim");
+    if (!found) return found.error();
+    Animator& an = **found;
+    if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
+        return make_error("animator.aim: the point is not finite", "Give a world position {x, y, z} of numbers.");
+    std::string why;
+    if (clipanim::uses_clip_files(w, e, an) || !resolve_skeleton(w, e, an, &why))
+        return make_error("animator.aim: aiming is for the Animator of a skinned glTF model" +
+                          (why.empty() ? std::string() : ": " + why));
+    AnimatorRuntime& rt = an.rt;
+    if (rt.aimSkeleton != rt.skeleton || rt.aimFrom != aim.from) {
+        const Rig3D rig = make_rig3d(*rt.skeleton, 0);
+        int node = rig.find(aim.from);
+        if (node < 0) {
+            std::string_view role = aim.from;
+            if (role.starts_with("role:")) role.remove_prefix(5);
+            std::string_view side;
+            if (role.ends_with(".L") || role.ends_with(".R")) {
+                side = role.ends_with(".L") ? "l" : "r";
+                role.remove_suffix(2);
+            }
+            node = rig.find_role(role, 0, side);
+        }
+        if (node < 0)
+            return make_error(std::format("animator.aim: the model has no bone or role '{}' to aim from", aim.from),
+                              did_you_mean(aim.from, rig.bone_names()) +
+                                  " Name a bone of the model with the option `from`.");
+        rt.aimSkeleton = rt.skeleton;
+        rt.aimFrom = aim.from;
+        rt.aimOrigin = rig.rest_head(node);
+    }
+    anim_graph_ensure(w, e, an);
+    const Json& declared = an.values.is_object() && !an.values.empty() ? an.values : *anim_machine(an).params;
+    float now[2] = {0.0f, 0.0f};
+    const std::string* names[2] = {&aim.yawParam, &aim.pitchParam};
+    for (int i = 0; i < 2; ++i) {
+        const auto value = declared.is_object() ? declared.find(*names[i]) : declared.end();
+        if (!declared.is_object() || value == declared.end())
+            return make_error(std::format("animator.aim: the Animator has no parameter '{}'", *names[i]),
+                              "Give it the graph that anim3d.aim_offset wrote, or name its two parameters with the "
+                              "option `params`.");
+        if (value->is_number()) now[i] = static_cast<float>(std::clamp(value->get<double>(), -360.0, 360.0));
+    }
+    const Vec3 to = w.world_matrix(e).inverse().transform_point(point) - rt.aimOrigin;
+    float want[2];
+    aim_angles(to, want[0], want[1]);
+    // Right behind (10 degrees to each side), the yaw jumps from 180 to -180: stay on the side it is already turned to.
+    if (std::fabs(want[0]) > 170.0f && now[0] != 0.0f) want[0] = std::copysign(std::fabs(want[0]), now[0]);
+    want[0] = std::clamp(want[0], aim.yawMin, aim.yawMax);
+    want[1] = std::clamp(want[1], aim.pitchMin, aim.pitchMax);
+    const float step = aim.speed * std::max(0.0f, dt);
+    for (int i = 0; i < 2; ++i) {
+        if (aim.speed > 0.0f) want[i] = now[i] + std::clamp(want[i] - now[i], -step, step);
+        if (auto set = animator_set(w, e, *names[i], double(want[i])); !set) return set.error();
+    }
+    return Vec2{want[0], want[1]};
+}
+
 Result<void> animator_set_layer_weight(World& w, Entity e, std::string_view layer, float weight, float fadeSeconds) {
     auto an = animator_of(w, e, "animator.setLayerWeight");
     if (!an) return an.error();
@@ -2916,6 +2993,386 @@ Result<void> animator_play_layer(World& w, Entity e, std::string_view layer, std
     if (!(fade > 0.0f)) l.gain = 1.0f;
     save_layer(a, l);
     return {};
+}
+
+// ============================================================================================= describe and scrub ====
+
+namespace {
+
+// Four decimals: what is reported is the same on every machine.
+double r4(double v) { return std::isfinite(v) ? std::round(v * 1.0e4) / 1.0e4 : 0.0; }
+
+// The sources of a glTF player with what each one weighs in the pose: a source covers the ones under it by its share.
+Json describe_sources(const Animator& a) {
+    const AnimatorRuntime& rt = a.rt;
+    Json out = Json::array();
+    if (!rt.skeleton) return out;
+    const std::size_t clips = rt.skeleton->clips.size() + extra_clips(rt).size();
+    auto name_of = [&](int clip) {
+        return clip >= 0 && std::size_t(clip) < clips ? clip_ref(rt, clip).name : std::string();
+    };
+    std::vector<float> weight(rt.sources.size());
+    float left = 1.0f;
+    for (std::size_t i = rt.sources.size(); i-- > 0;) {
+        const float share = i == 0 ? 1.0f : std::clamp(source_share(rt.sources[i]), 0.0f, 1.0f);
+        weight[i] = left * share;
+        left *= 1.0f - share;
+    }
+    for (std::size_t i = 0; i < rt.sources.size(); ++i) {
+        const AnimSource& s = rt.sources[i];
+        const bool top = i + 1 == rt.sources.size();
+        Json j = Json::object({{"clip", name_of(s.clip)},
+                               {"time", r4(top && !s.blend.def ? a.time : s.time)},
+                               {"weight", r4(weight[i])},
+                               {"loop", top ? a.loop : s.loop}});
+        if (s.fadeDuration > 0.0f)
+            j["fade"] = Json::object({{"elapsed", r4(s.fadeElapsed)}, {"duration", r4(s.fadeDuration)}});
+        if (s.frozen) j["frozen"] = true;
+        if (s.blend.def) {
+            Json voices = Json::array();
+            for (const AnimBlendVoice& v : s.blend.voices)
+                if (v.weight > 0.0f)
+                    voices.push_back(
+                        Json::object({{"clip", name_of(v.clip)}, {"weight", r4(v.weight)}, {"time", r4(v.time)}}));
+            j["blend"] = Json::object({{"phase", r4(s.blend.phase)}, {"clips", std::move(voices)}});
+        }
+        out.push_back(std::move(j));
+    }
+    return out;
+}
+
+// The states `path` goes through, outermost first; a machine with `history` says what it remembers.
+Json describe_open(const Json& states, const std::string& path, const AnimMachineRuntime& m) {
+    Json out = Json::array();
+    AnimPathLevel levels[kAnimMaxDepth];
+    const int n = anim_path_levels(states, path, levels);
+    std::size_t start = 0;
+    for (int i = 0; i < n; ++i) {
+        const std::string prefix = path.substr(0, levels[i].end);
+        Json level = Json::object({{"path", prefix}, {"name", path.substr(start, levels[i].end - start)}});
+        for (const auto& [machine, left] : m.history)
+            if (machine == prefix) level["history"] = left;
+        out.push_back(std::move(level));
+        start = levels[i].end + 1;
+    }
+    return out;
+}
+
+Json describe_log(const Animator& a) {
+    std::vector<const AnimTransitionRecord*> all;
+    auto collect = [&](const AnimTransitionLog& log) {
+        for (std::size_t i = 0; i < log.size(); ++i) all.push_back(&log[i]);
+    };
+    collect(a.rt.log);
+    if (const AnimLayers* ls = a.rt.layers.get())
+        for (const AnimLayer& l : ls->list) collect(l.play.rt.log);
+    std::stable_sort(all.begin(), all.end(), [](const auto* x, const auto* y) { return x->step < y->step; });
+    Json out = Json::array();
+    for (std::size_t i = all.size() > kAnimTransitionLog ? all.size() - kAnimTransitionLog : 0; i < all.size(); ++i) {
+        const AnimTransitionRecord& r = *all[i];
+        Json j = Json::object({{"step", r.step}, {"from", r.from}, {"to", r.to}, {"reason", r.reason}});
+        if (!r.layer.empty()) j["layer"] = r.layer;
+        out.push_back(std::move(j));
+    }
+    return out;
+}
+
+void describe_gltf(const Animator& a, Json& out) {
+    out["sources"] = describe_sources(a);
+    Json layers = Json::array();
+    if (const AnimLayers* ls = a.rt.layers.get())
+        for (const AnimLayer& l : ls->list) {
+            Json j = Json::object({{"name", l.def.name},
+                                   {"mode", l.def.additive ? "additive" : "override"},
+                                   {"weight", r4(l.weight)},
+                                   {"share", r4(l.share())},
+                                   {"playing", l.live && !l.emptied}});
+            j["state"] = l.def.states.empty() ? std::string() : l.play.state;
+            j["clip"] = l.play.clip;
+            j["sources"] = describe_sources(l.play);
+            layers.push_back(std::move(j));
+        }
+    out["layers"] = std::move(layers);
+}
+
+void describe_clips(const Animator& a, Json& out) {
+    auto player = [](const ClipPlayer& p, double weight) {
+        Json sources = Json::array();
+        if (p.name.empty()) return sources;
+        const bool fading = !p.from.empty() && p.fadeDuration > 0.0f;
+        const double in = fading ? std::clamp(double(p.fadeElapsed / p.fadeDuration), 0.0, 1.0) : 1.0;
+        if (fading)
+            sources.push_back(
+                Json::object({{"clip", p.from}, {"time", r4(p.fromTime)}, {"weight", r4(weight * (1.0 - in))}}));
+        Json top = Json::object({{"clip", p.name}, {"time", r4(p.time)}, {"weight", r4(weight * in)}});
+        if (fading) top["fade"] = Json::object({{"elapsed", r4(p.fadeElapsed)}, {"duration", r4(p.fadeDuration)}});
+        sources.push_back(std::move(top));
+        return sources;
+    };
+    const ClipRuntime* rt = a.rt.clip.get();
+    out["sources"] = rt ? player(rt->main, 1.0) : Json::array();
+    Json layers = Json::array();
+    if (rt)
+        for (const ClipLayer& l : rt->layers)
+            layers.push_back(Json::object({{"name", l.name},
+                                           {"mode", l.additive ? "additive" : "override"},
+                                           {"weight", r4(l.weight)},
+                                           {"share", r4(l.weight)},
+                                           {"playing", l.started},
+                                           {"state", l.state},
+                                           {"clip", l.player.name},
+                                           {"sources", player(l.player, l.weight)}}));
+    out["layers"] = std::move(layers);
+}
+
+// Puts what is on top of `p` at `seconds`.
+void seek_top(Animator& p, float seconds) {
+    AnimatorRuntime& rt = p.rt;
+    if (rt.sources.empty()) return;
+    AnimSource& top = rt.sources.back();
+    if (top.blend.def) {
+        anim_blend_update(top.blend, p.values);
+        anim_blend_seek(top.blend, seconds, p.loop);
+        top.blend.fresh = false;
+        show_dominant(top);
+        p.time = top.time;
+    } else {
+        const float dur = clip_ref(rt, top.clip).duration;
+        float at = 0.0f;
+        if (dur > 0.0f)
+            at = p.loop && (seconds < 0.0f || seconds > dur) ? seconds - std::floor(seconds / dur) * dur
+                                                             : std::clamp(seconds, 0.0f, dur);
+        top.time = p.time = at;
+    }
+    rt.prevTime = rt.lastTime = p.time;
+}
+
+// `live` as the next Play would have it: a copy with its graph as the file and the fields are now, the values that
+// `request` gives and the start value of every other parameter.
+Animator scrub_copy(World& w, Entity e, Animator& live, const AnimatorScrub& request) {
+    // Before Play the entity itself takes the refresh: its runtime remembers what the file is wrong about, so a scrub on
+    // every frame says it once.
+    if (!live.rt.started) anim_graph_refresh(w, e, live);
+    Animator a = live;
+    if (live.rt.started) anim_graph_refresh(w, e, a);
+    if (!a.values.is_object()) a.values = Json::object();
+    for (auto it = request.values.begin(); it != request.values.end(); ++it) a.values[it.key()] = it.value();
+    const Json& params = *anim_machine(a).params;
+    if (params.is_object())
+        for (auto it = params.begin(); it != params.end(); ++it)
+            if (!a.values.contains(it.key())) a.values[it.key()] = it.value();
+    return a;
+}
+
+// The state `path` of `p`, alone (no fade) at `seconds`. `p` is a copy that no world holds: nothing is entered, so no
+// event fires.
+void scrub_player(World& w, Entity e, Animator& p, const std::string& path, const std::optional<float>& seconds) {
+    const float at = seconds ? *seconds : p.time;
+    const Json& states = *anim_machine(p).states;
+    if (!states.is_object() || states.empty()) {  // a plain clip
+        seek_top(p, at);
+        return;
+    }
+    const std::string name = anim_enter_path(w, e, p, p.rt.machine, states, path);
+    const Json* state = anim_find_state(states, name);
+    if (!state) return;
+    AnimatorRuntime& rt = p.rt;
+    rt.sources.clear();
+    rt.activeClip.clear();
+    rt.finished = false;
+    p.state = rt.machine.active = name;
+    p.playing = true;
+    apply_state(w, e, p, name, anim_state_def(*state, true), Fade(0.0f), true);
+    seek_top(p, at);
+}
+
+// What the pose leaves out as root motion is measured from the start of each clip.
+void prepare_root(World& w, Entity e, Animator& p) {
+    if (p.rootMotion == RootMotionMode::Off) return;
+    resolve_root(w, e, p);
+    if (p.rt.rootNode < 0) return;
+    for (AnimSource& s : p.rt.sources) {
+        ensure_root_start(p.rt, s.root, s.clip);
+        for (AnimBlendVoice& v : s.blend.voices) ensure_root_start(p.rt, v.root, v.clip);
+    }
+}
+
+// `a` is the copy: everything below changes it alone.
+Result<Json> scrub_gltf(World& w, Entity e, Animator& a, const AnimatorScrub& request, const std::string& state) {
+    const Json& states = *anim_machine(a).states;
+    const bool machine = states.is_object() && !states.empty();
+    if (!machine) {
+        if (a.rt.sources.empty() && !a.clip.empty()) {
+            auto played = play_clip(w, e, a, a.clip, Fade(0.0f));
+            if (!played) return played.error();
+        }
+        if (a.rt.sources.size() > 1) a.rt.sources.erase(a.rt.sources.begin(), a.rt.sources.end() - 1);
+    }
+    scrub_player(w, e, a, state, request.time);
+    prepare_root(w, e, a);
+    if (wants_layers(a)) {
+        sync_layers(w, e, a);
+        if (AnimLayers* ls = a.rt.layers.get())
+            for (AnimLayer& l : ls->list) {
+                prepare_layer(w, e, a, l);
+                const float declared =
+                    l.def.weightParam.empty() ? l.def.weight : layer_weight_param(a.values, l.def.weightParam);
+                l.weight = l.overrideWeight >= 0.0f ? l.overrideWeight : declared;
+                if (!(l.weight > 0.0f) || l.emptied) continue;
+                if (!l.live) l.gain = 1.0f;
+                Animator& p = l.play;
+                p.values = a.values;
+                if (l.once)
+                    seek_top(p, request.time ? *request.time : p.time);
+                else
+                    scrub_player(w, e, p, anim_start_state(p.states, p.state), request.time);
+                prepare_root(w, e, p);
+            }
+    }
+    build_palette(a);
+
+    Json out = Json::object(
+        {{"state", machine ? a.state : std::string()}, {"clip", a.clip}, {"time", r4(a.time)}, {"values", a.values}});
+    describe_gltf(a, out);
+    Json bones = Json::array();
+    if (!request.bones.empty()) {
+        const SkeletonAsset& sk = *a.rt.skeleton;
+        const std::vector<Mat4> globals = pose_globals(sk, a.rt.pose);
+        for (const std::string& name : request.bones) {
+            const int node = sk.find_node(name);
+            if (node < 0) {
+                std::vector<std::string> names;
+                for (const SkelNode& n : sk.nodes) names.push_back(n.name);
+                return make_error(std::format("'{}' has no bone '{}'", sk.path, name), did_you_mean(name, names));
+            }
+            const Mat4& m = globals[std::size_t(node)];
+            bones.push_back(Json::object(
+                {{"bone", name}, {"position", Json::array({r4(m.at(3, 0)), r4(m.at(3, 1)), r4(m.at(3, 2))})}}));
+        }
+    }
+    out["bones"] = std::move(bones);
+    return out;
+}
+
+// The tracks of the 2D clip `name` of `a` at `seconds`: what the clip writes then.
+Result<Json> sample_tracks(const Animator& a, const std::string& name, const std::optional<bool>& loop, float seconds,
+                           float& time) {
+    Json tracks = Json::array();
+    time = 0.0f;
+    if (name.empty()) return tracks;
+    const auto file = a.clips.is_object() ? a.clips.find(name) : a.clips.end();
+    if (file == a.clips.end() || !file->is_string()) {
+        std::vector<std::string> names;
+        for (auto it = a.clips.begin(); it != a.clips.end(); ++it) names.push_back(it.key());
+        return make_error(std::format("`clips` has no clip '{}'", name), did_you_mean(name, names));
+    }
+    auto clip = load_anim_clip(file->get<std::string>());
+    if (!clip) return clip.error();
+    const float dur = (*clip)->duration;
+    if (dur > 0.0f)
+        time = loop.value_or((*clip)->loop) && (seconds < 0.0f || seconds > dur)
+                   ? seconds - std::floor(seconds / dur) * dur
+                   : std::clamp(seconds, 0.0f, dur);
+    for (const ClipTrack& track : (*clip)->tracks) {
+        std::array<float, 4> v{};
+        const Json* raw = nullptr;
+        sample_clip_track(track, time, v, &raw);
+        Json value;
+        if (raw) {
+            value = *raw;
+        } else if (track.channels <= 1) {
+            value = r4(v[0]);
+        } else {
+            value = Json::array();
+            for (int i = 0; i < std::min(track.channels, 4); ++i) value.push_back(r4(v[std::size_t(i)]));
+        }
+        tracks.push_back(Json::object(
+            {{"path", track.path}, {"component", track.component}, {"field", track.spelled}, {"value", value}}));
+    }
+    return tracks;
+}
+
+Result<Json> scrub_clips(World& w, Entity e, Animator& a, const AnimatorScrub& request, const std::string& path) {
+    const Json& states = *anim_machine(a).states;
+    const std::string state = path.empty() ? path : anim_enter_path(w, e, a, a.rt.machine, states, path);
+    std::string name = a.clip;
+    std::optional<bool> loop = a.loop;
+    if (!state.empty()) {
+        if (const Json* s = anim_find_state(states, state)) {
+            const AnimStateDef def = anim_state_def(*s, false);
+            name = def.clip ? *def.clip : std::string();
+            loop = def.hasLoop ? std::optional<bool>(def.loop) : std::nullopt;
+        }
+    }
+    float time = 0.0f;
+    auto tracks = sample_tracks(a, name, loop, request.time ? *request.time : a.time, time);
+    if (!tracks) return tracks.error();
+    return Json::object({{"state", state}, {"clip", name}, {"time", r4(time)}, {"tracks", std::move(*tracks)}});
+}
+
+}  // namespace
+
+Result<Json> animator_describe(World& w, Entity e) {
+    auto found = animator_of(w, e, "animator.state");
+    if (!found) return found.error();
+    Animator& a = **found;
+    if (a.rt.started)
+        anim_graph_ensure(w, e, a);
+    else
+        anim_graph_refresh(w, e, a);
+    const bool flat = clipanim::uses_clip_files(w, e, a);
+    const AnimMachine m = anim_machine(a);
+    Json out = Json::object({{"entity", w.id_of(e)},
+                             {"kind", flat ? "clips" : "skeletal"},
+                             {"playing", a.playing},
+                             {"state", a.state},
+                             {"clip", a.clip},
+                             {"time", r4(a.time)},
+                             {"speed", r4(a.speed)}});
+    if (!a.graph.empty()) out["graph"] = a.graph;
+    out["open"] = describe_open(*m.states, a.state, a.rt.machine);
+    out["cycles"] = r4(a.rt.machine.cycles);
+    out["values"] = !a.values.empty() ? a.values : m.params->is_object() ? *m.params : Json::object();
+    out["triggers"] = a.rt.triggers;
+    if (flat) {
+        describe_clips(a, out);
+    } else {
+        std::string why;
+        if (!resolve_skeleton(w, e, a, &why)) out["problem"] = why;
+        describe_gltf(a, out);
+    }
+    out["transitions"] = describe_log(a);
+    return out;
+}
+
+Result<Json> animator_scrub(World& w, Entity e, const AnimatorScrub& request) {
+    auto found = animator_of(w, e, "animator.scrub");
+    if (!found) return found.error();
+    const bool flat = clipanim::uses_clip_files(w, e, **found);
+    std::string why;
+    if (!flat && !resolve_skeleton(w, e, **found, &why)) return make_error("nothing to pose: " + why);
+    Animator a = scrub_copy(w, e, **found, request);
+    const Json& states = *anim_machine(a).states;
+    const bool machine = states.is_object() && !states.empty();
+    std::string state = request.state;
+    if (!state.empty() && !(machine && anim_find_state(states, state)))
+        return make_error(std::format("the Animator has no state '{}'", state),
+                          machine ? did_you_mean(state, anim_state_paths(states))
+                                  : "It has no states: leave `state` out to scrub its clip.");
+    if (state.empty() && machine) state = anim_start_state(states, a.state);
+    for (auto it = request.values.begin(); it != request.values.end(); ++it)
+        if (!it->is_number() && !it->is_boolean())
+            return make_error(std::format("parameter '{}' is {}: parameters are numbers or booleans", it.key(),
+                                          describe_json_value(*it)));
+    Result<Json> out = Json::object();
+    if (flat)
+        out = scrub_clips(w, e, a, request, state);
+    else
+        out = scrub_gltf(w, e, a, request, state);
+    if (!out) return out.error();
+    Json result = Json::object({{"entity", w.id_of(e)}, {"kind", flat ? "clips" : "skeletal"}});
+    result.update(*out);
+    return result;
 }
 
 }  // namespace fa

@@ -30,6 +30,11 @@ struct Anim3DRigModel {
 Result<std::shared_ptr<Anim3DRigModel>> load_anim3d_rig_model(const std::string& projectDir,
                                                               const std::string& rigPath);
 
+// The pose the additive `clip` is shown over: its `additive.reference` on `model`, read from project `projectDir`. The
+// rest pose for a clip that is not additive, and when the reference cannot be used (`problem` then says why).
+Pose anim3d_reference_pose(const std::string& projectDir, const Anim3DRigModel& model, const Anim3DClip& clip,
+                           std::string* problem = nullptr);
+
 // The bind mesh of `model` skinned by `pose`, the way the renderer draws the Animator (its bounds are the posed ones).
 MeshData skin_rig_mesh(const Anim3DRigModel& model, const Pose& pose);
 

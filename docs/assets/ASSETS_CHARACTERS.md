@@ -26,10 +26,10 @@ model importers' (`importLimits`, [ASSETS_IMPORT_LIMITS.md](ASSETS_IMPORT_LIMITS
 | `<name>.<material>.material.json` | One per MToon material (see Toon materials below). |
 | `shaders/stock_toon.surface.glsl` | The stock toon shader, shared by every toon material. One that is already there is kept as it is, with a warning when it differs. |
 | `<name>.thumbnail.png` / `.jpg` | The character's portrait, when the file has one. |
-| `<name>.prefab.json` | `MeshRenderer` (with its `materials`), `MorphWeights`, `Face`, `Animator` and `SpringBones`. |
+| `<name>.prefab.json` | `MeshRenderer` (with its `materials`), `MorphWeights`, `Face`, `Animator`, `SpringBones` and `BoneConstraints`. |
 
 `details` lists `format`, `meshes`, `vertices`, `joints`, `humanoidBones` (VRM bone to node name), `morphTargets`,
-`expressions`, `springChains`, `colliders`, `toonMaterials`, `license`, `prefab`, `firstPerson` and `thumbnail`.
+`expressions`, `constraints`, `springChains`, `colliders`, `toonMaterials`, `license`, `prefab`, `firstPerson` and `thumbnail`.
 
 ### The rest pose
 
@@ -47,8 +47,12 @@ so `anim3d.retarget` matches them:
 anim3d.retarget {"path": "anim/walk.anim.json", "to": "assets/models/hero.glb", "out": "anim/hero_walk.anim.json"}
 ```
 
-The retarget copies rotations, so both rigs should rest alike. A VRM rests in a T-pose: a clip made on a rig that rests with
-its arms down keeps that difference in the arms. The jaw and the fingers have no role and do not receive clips.
+A VRM rests in a T-pose. A clip made on a rig whose arms or legs rest in another direction (arms down, an A-pose) is
+turned to match: `anim3d.retarget` points the upper arms, forearms, thighs and shins of the VRM where the source's point,
+so a raised or swung arm ends up in the same direction, and lists what it turned in `compensated` (`matchRest`: false
+copies the rotations instead; [ANIMATION_3D.md](../animation/ANIMATION_3D.md), "Retargeting"). The jaw and the fingers
+have no role: they take a clip's tracks only from bones of exactly the same name (two models of one program), and the
+rest are listed in `dropped`.
 
 Animations, cameras and lights inside the file are left out.
 
@@ -92,9 +96,18 @@ spheres and capsules. The two systems do not compute the same motion, so the num
 | hit radius | `radius` |
 
 A chain has one value of each, so joints that differ within one spring are averaged. A spring's `center`, the inside and
-plane colliders, and node constraints (roll, aim, rotation) have no equivalent and are warned about: constrained bones stay
-at rest unless a clip moves them, so the twist and roll bones of a model that relies on them do not turn with the arm or
-leg and the skin pinches more there. A model keeps up to 128 colliders, and every chain of the model tests all of them.
+plane colliders have no equivalent and are warned about. A model keeps up to 128 colliders, and every chain of the model tests all of them.
+
+### Node constraints
+
+The `roll`, `aim` and `rotation` constraints of the file's nodes (`VRMC_node_constraint`) become the prefab's
+`BoneConstraints` ([ANIMATION_3D_CONSTRAINTS.md](../animation/ANIMATION_3D_CONSTRAINTS.md)), and the constrained bones and
+their sources are joints of the model. Their axes are turned with the rest pose (an `axis` of the prefab is a direction of
+the model, and `sourceFrame` holds what the two rest rotations had between them), so a twist bone turns as the file's
+formulas turn it. Two differences: `weight` blends from the bone's own rotation and `aim` starts from it, where the format
+starts from the rest; they are the same while no clip moves the constrained bone. A constraint that cannot be used (not
+exactly one of the three, a source that is not a node or is the node itself, a wrong axis or weight, a circle, an `aim` at
+a bone below it) is warned about and left out. `details.constraints` counts the ones kept.
 
 ### First person
 
@@ -171,8 +184,9 @@ flip and impulse morphs are left out. A skin holds up to 512 joints: past that t
 their parents, and if the `SpringBones` chains alone do not fit, the chains with the least weight are left still. Vertices with spherical or dual quaternion blending blend linearly.
 
 **Retargeting.** When the upper body and both legs carry their usual names, the bones get the humanoid roles that
-`anim3d.retarget` matches. These models rest with their arms down, in an A pose, and the retarget copies rotations: a
-clip made on a rig that rests in a T-pose keeps that difference in the arms.
+`anim3d.retarget` matches. These models rest with their arms down, in an A pose: a clip made on a rig that rests in a
+T-pose is turned to match (the upper arms, forearms, thighs and shins point where the source's point; `compensated` lists
+them, `matchRest`: false copies the rotations instead; [ANIMATION_3D.md](../animation/ANIMATION_3D.md), "Retargeting").
 
 **Materials.** The lit colour is the ambient plus 0.6 of the diffuse; the shade colour comes from the bottom of the
 model's own toon ramp (a fixed shade for the program's shared ramps); an added sphere map becomes the matcap; the edge

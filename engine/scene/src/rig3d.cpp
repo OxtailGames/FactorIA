@@ -86,6 +86,7 @@ int Rig3D::find(std::string_view name) const {
 }
 
 int Rig3D::find_role(std::string_view role, int index, std::string_view side) const {
+    if (role.empty()) return -1;  // a joint without a role is not one of the joints "of role nothing"
     for (int n : bones) {
         const SkelNode& k = skeleton->nodes[std::size_t(n)];
         if (k.role == role && k.roleIndex == index && k.side == side) return n;
@@ -95,6 +96,7 @@ int Rig3D::find_role(std::string_view role, int index, std::string_view side) co
 
 std::vector<int> Rig3D::chain(std::string_view role, std::string_view side) const {
     std::vector<int> out;
+    if (role.empty()) return out;
     for (int n : bones) {
         const SkelNode& k = skeleton->nodes[std::size_t(n)];
         if (k.role == role && k.side == side) out.push_back(n);

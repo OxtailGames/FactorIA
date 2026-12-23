@@ -161,6 +161,7 @@ bool Editor::open_anim3d_clip(const std::string& rel, const std::string& rig) {
     if (ok && m.has_rig()) u.lastRig = m.rig_path();
     u.openError = ok ? std::string() : m.error();
     u.mode3d = true;
+    anim_graph_panel().shown = false;
     showAnimation_ = true;
     u.floatNext = true;
     focus_window("Animation");
@@ -263,17 +264,27 @@ void Editor::anim3d_scan_lists() {
 bool Editor::draw_animation_mode_row() {
     Anim3DUi& u = anim3d_;
     const bool was = u.mode3d;
-    if (ImGui::RadioButton("2D clips##a3m2", !u.mode3d)) u.mode3d = false;
+    AnimGraphPanel& graph = anim_graph_panel();
+    if (ImGui::RadioButton("2D clips##a3m2", !u.mode3d && !graph.shown)) u.mode3d = graph.shown = false;
     at_track("a3:mode2d");
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The clips of the selected entity's Animator (sprites, transforms, any field).");
     ImGui::SameLine();
-    if (ImGui::RadioButton("3D bone clips##a3m3", u.mode3d)) u.mode3d = true;
+    if (ImGui::RadioButton("3D bone clips##a3m3", u.mode3d && !graph.shown)) {
+        u.mode3d = true;
+        graph.shown = false;
+    }
     at_track("a3:mode3d");
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The bone clips (*.anim.json, factoria.anim3d/1) of a rigged model: posed in a 3D view, with "
                           "bone tools and IK handles.");
     if (u.mode3d && !was) u.floatNext = true;
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Graph##a3mg", graph.shown)) graph.shown = graph.floatNext = true;
+    at_track("a3:modegraph");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("The animation graph (*.animgraph.json, or the fields of an Animator) as a diagram: states, "
+                          "transitions, blend spaces, layers and masks.");
     return u.mode3d;
 }
 
@@ -380,6 +391,7 @@ void Editor::draw_animation_panel_3d() {
         if (m.is_open() && !m.error().empty()) ImGui::TextColored(kBad, "%s", m.error().c_str());
         return;
     }
+    if (!m.shown_over().empty()) ImGui::TextWrapped("Additive clip, shown over %s.", m.shown_over().c_str());
 
     // Playback: the playhead moves with the UI clock (nothing runs in the engine).
     const double dur = double(m.clip()->duration);
@@ -1176,12 +1188,13 @@ void Editor::anim3d_viewport() {
                 }
             } else if (u.dragMoved) {
                 if (kind == D::Ring) {
-                    const Quat delta = pose_delta_rotation(r3, u.livePose, node);
+                    const Quat delta = pose_delta_rotation(r3, m.keyed(u.livePose), node);
                     const Anim3DEdit e = m.set_key(u.bone, 0, u.dragTime, rotation_key_value(*clip, delta));
                     anim3d_commit(e);
                     if (e.ok) u.selection = {Key3D{u.bone, 0, key3d_ms(u.dragTime)}};
                 } else if (kind == D::Arrow) {
-                    const Vec3 t = u.livePose.translation[std::size_t(node)] - r3.rest.translation[std::size_t(node)];
+                    const Vec3 t =
+                        m.keyed(u.livePose).translation[std::size_t(node)] - r3.rest.translation[std::size_t(node)];
                     const Anim3DEdit e = m.set_key(u.bone, 1, u.dragTime, {t.x, t.y, t.z, 0});
                     anim3d_commit(e);
                     if (e.ok) u.selection = {Key3D{u.bone, 1, key3d_ms(u.dragTime)}};
@@ -1909,7 +1922,7 @@ void Editor::anim3d_inspector() {
             ImGui::TextUnformatted(u.bone.c_str());
             ImGui::TextDisabled("%d key%s in this clip", m.key_count(u.bone), m.key_count(u.bone) == 1 ? "" : "s");
             if (rig && node >= 0) {
-                const Pose pose = u.live ? u.livePose : m.pose_at(u.playhead);
+                const Pose pose = m.keyed(u.live ? u.livePose : m.pose_at(u.playhead));  // what a key holds
                 const auto v = rotation_key_value(*clip, pose_delta_rotation(rig->rig, pose, node));
                 const Vec3 t = pose.translation[std::size_t(node)] - rig->rig.rest.translation[std::size_t(node)];
                 if (clip->quat)
@@ -2456,10 +2469,16 @@ void Editor::anim3d_inspector() {
             ImGui::SetNextItemWidth(-1);
             if (ImGui::InputText("##a3_retout", &u.retargetOut)) u.retargetOutEdited = true;
             at_track("a3:retout");
+            ImGui::Checkbox("Match rest pose##a3_retrest", &u.retargetMatchRest);
+            at_track("a3:retrest");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(
+                    "Between humanoids, turns arms and legs that rest in another direction (T-pose against "
+                    "A-pose) so they point where the source's do.\nOff: the rotations are copied.");
             ImGui::BeginDisabled(u.retargetTo.empty() || u.retargetOut.empty());
             if (ImGui::Button("Retarget")) {
                 const std::string out = u.retargetOut, to = u.retargetTo;
-                const Anim3DEdit e = m.retarget(to, out, u.replaceOutput);
+                const Anim3DEdit e = m.retarget(to, out, u.replaceOutput, u.retargetMatchRest);
                 anim3d_commit(e);
                 if (e.ok) {
                     open_anim3d_clip(out, to);

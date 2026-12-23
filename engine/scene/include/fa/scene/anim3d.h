@@ -78,6 +78,12 @@ struct Anim3DClip {
     std::vector<Anim3DContact> contacts;
     std::vector<AnimMarker> markers;  // ascending in time; empty = the contacts of the feet stand for footL and footR
     Json generated = Json();  // what anim3d.generate made it from (kind and parameters), null for a hand-made clip
+    // Null for an ordinary clip. An object ({"reference": "first" | "rest" | {"clip", "time"}, "source"?}) marks an
+    // additive one: its keys are differences from a reference pose (rotation = reference * key, translation = reference +
+    // key, scale = reference + rest * (key - 1), a morph weight = reference + key), so over the rest pose it shows the
+    // differences alone. An additive Animator layer adds them as they are.
+    Json additive = Json();
+    bool is_additive() const { return additive.is_object(); }
 };
 
 // True when the JSON is a 3D bone clip (its `format` is "factoria.anim3d/1").

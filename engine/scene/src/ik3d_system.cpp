@@ -8,6 +8,7 @@
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/scene/animation.h"
+#include "fa/scene/bone_constraints.h"
 #include "fa/scene/components.h"
 #include "fa/scene/ik3d.h"
 #include "fa/scene/spring_bones.h"
@@ -562,7 +563,8 @@ void update_ik3d(World& world, float dt, const GroundRaycast& ground) {
         ik->rt.started = true;
         ik->status = status;
         // the flag is set when the Animator redraws; a Face or SpringBones added since (a static model) counts too
-        if (an->rt.needsSolvedPose || world.get<SpringBones>(e) != nullptr || world.get<Face>(e) != nullptr) {
+        if (an->rt.needsSolvedPose || world.get<SpringBones>(e) != nullptr || world.get<Face>(e) != nullptr ||
+            world.get<BoneConstraints>(e) != nullptr) {
             an->rt.solvedPose =
                 pose;  // the springs and the eyes of a Face start from the solved pose; without them nobody reads it
         } else {

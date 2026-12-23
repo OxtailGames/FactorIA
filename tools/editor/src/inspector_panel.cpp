@@ -827,6 +827,14 @@ void Editor::draw_inspector_component(Entity e, const TypeInfo& type) {
                         draw_motion_preview_button(e, id, transition);  // the preset's Preview (fx_preview.cpp)
                 }
                 if (type.name == "SpriteAnimator" && f.name == "clip") draw_animator_clips(e, id, value);
+                if (type.name == "Animator" && f.name == "graph" && value.is_string()) {
+                    const std::string graph = value.get<std::string>();
+                    if (ImGui::SmallButton("Open graph"))
+                        open_anim_graph(graph, graph.empty() ? id : std::string(), id);
+                    at_track("insp:animator:graph");
+                    ImGui::SetItemTooltip("The state machine as a diagram, in the Animation panel: this file, or the "
+                                          "Animator's own states when it names none.");
+                }
                 if (is_material_field(f.name) && value.is_string()) {
                     if (assetReportAt_ + 0.5 < time_ || assetReport_.is_null()) {
                         assetReportAt_ = time_;

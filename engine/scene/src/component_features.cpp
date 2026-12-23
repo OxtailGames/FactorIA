@@ -18,6 +18,7 @@ constexpr std::array<ComponentFeature, 39> kComponentFeatures{{
     {"Decal", Feature::Mesh3D},
     {"BoneAttachment", Feature::Mesh3D},
     {"IK3D", Feature::Mesh3D},
+    {"BoneConstraints", Feature::Mesh3D},
     {"Crowd", Feature::Mesh3D},
     {"MotionMatcher", Feature::Mesh3D},
     {"MorphWeights", Feature::Mesh3D},

@@ -74,6 +74,42 @@ void cartesian_bands(const AnimBlendDef& def, float x, float y, float* out) {
     }
 }
 
+// The two columns (or rows) of a grid around `v` and how far `v` is from the first towards the second, clamped to the
+// outer ones.
+struct GridSpan {
+    float low = 0.0f, high = 0.0f, t = 0.0f;
+    float weight(float at) const {
+        if (std::fabs(at - low) <= kSame) return 1.0f - t;
+        return std::fabs(at - high) <= kSame ? t : 0.0f;
+    }
+};
+
+GridSpan grid_span(const AnimBlendDef& def, float AnimBlendPoint::* axis, float v) {
+    float first = def.points[0].*axis, last = first;
+    for (const AnimBlendPoint& p : def.points) {
+        first = std::min(first, p.*axis);
+        last = std::max(last, p.*axis);
+    }
+    v = std::clamp(v, first, last);
+    GridSpan out{first, last, 0.0f};
+    for (const AnimBlendPoint& p : def.points) {
+        const float at = p.*axis;
+        if (at <= v) out.low = std::max(out.low, at);
+        if (at > v) out.high = std::min(out.high, at);
+    }
+    if (out.high - out.low > kSame)
+        out.t = std::clamp((v - out.low) / (out.high - out.low), 0.0f, 1.0f);
+    else
+        out.high = out.low;
+    return out;
+}
+
+void grid_cells(const AnimBlendDef& def, float x, float y, float* out) {
+    const GridSpan column = grid_span(def, &AnimBlendPoint::x, x), row = grid_span(def, &AnimBlendPoint::y, y);
+    for (std::size_t i = 0; i < std::min(def.points.size(), kMaxBlendPoints); ++i)
+        out[i] = column.weight(def.points[i].x) * row.weight(def.points[i].y);
+}
+
 void directional_bands(const AnimBlendDef& def, float x, float y, float* out) {
     const std::size_t n = std::min(def.points.size(), kMaxBlendPoints);
     Polar points[kMaxBlendPoints];
@@ -175,10 +211,11 @@ std::vector<AnimGraphIssue> read_anim_blend(const Json& blend, const std::string
         const std::string space = it->is_string() ? it->get<std::string>() : std::string();
         if (!out.twoD)
             say(pointer + "/space", "`space` is for 2d blends", "Remove it.");
-        else if (space != "cartesian" && space != "directional")
-            say(pointer + "/space", "`space` must be \"cartesian\" or \"directional\"",
-                did_you_mean(space, std::vector<std::string>{"cartesian", "directional"}));
+        else if (space != "cartesian" && space != "directional" && space != "grid")
+            say(pointer + "/space", "`space` must be \"cartesian\", \"directional\" or \"grid\"",
+                did_you_mean(space, std::vector<std::string>{"cartesian", "directional", "grid"}));
         out.directional = space == "directional";
+        out.grid = space == "grid";
     }
     if (const auto it = blend.find("sync"); it != blend.end()) {
         if (it->is_boolean())
@@ -266,6 +303,23 @@ std::vector<AnimGraphIssue> read_anim_blend(const Json& blend, const std::string
             say(pointer + "/points", "all the points of this 2d blend are on one line",
                 "Use \"type\": \"1d\", or place a point off the line.");
     }
+    if (out.grid && !duplicated) {
+        const auto missing = [&]() -> std::pair<const AnimBlendPoint*, const AnimBlendPoint*> {
+            for (const AnimBlendPoint& column : out.points)
+                for (const AnimBlendPoint& row : out.points)
+                    if (std::none_of(out.points.begin(), out.points.end(), [&](const AnimBlendPoint& p) {
+                            return std::fabs(p.x - column.x) <= kSame && std::fabs(p.y - row.y) <= kSame;
+                        }))
+                        return {&column, &row};
+            return {nullptr, nullptr};
+        }();
+        if (missing.first)
+            say(pointer + "/points",
+                std::format("`space`: \"grid\" needs a point at every crossing of its columns and rows: there is none "
+                            "at [{:g}, {:g}]",
+                            missing.first->x, missing.second->y),
+                "Add it, or use \"space\": \"cartesian\", which takes points anywhere.");
+    }
     return issues;
 }
 
@@ -295,7 +349,9 @@ void anim_blend_weights(const AnimBlendDef& def, float x, float y, float* out) {
         out[n - 1] = 1.0f;
         return;
     }
-    if (def.directional)
+    if (def.grid) {
+        grid_cells(def, x, y, out);  // sums to 1 on a full grid; a broken one falls to the floor below
+    } else if (def.directional)
         directional_bands(def, x, y, out);
     else
         cartesian_bands(def, x, y, out);

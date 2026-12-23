@@ -16,6 +16,371 @@ Describes the MotionMatcher of `entity` in the running world (a scene that has n
 |---|---|---|---|
 | `entity` | string | yes | Id or name of an entity with a MotionMatcher component. |
 
+## `animator.create` (modifies state)
+
+Write a new animation graph file, and give it to an entity's Animator.
+
+Capabilities: read, writeProject
+
+Writes the .animgraph.json `graph` with the sections given (docs/animation/ANIMATION_GRAPH.md), after the checks of `validate`. With `entity`, its Animator (added if missing) gets `graph`, and the clips its states name are checked. Result: {graph, entity?, changed, revision, warnings?, undo}. `undo` is an animator.restore call. Example: animator.create {"graph": "anim/hero.animgraph.json", "entity": "hero", "params": {"speed": 0}, "states": {"idle": {"clip": "idle"}}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `graph` | string | yes | The .animgraph.json to edit (or `entity`). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `entity` | string | no | Id or name of the entity whose Animator's own fields are edited (or `graph`). |
+| `params` | object | no | Parameters and their defaults. |
+| `states` | object | no | States by name; the first is the start state. |
+| `transitions` | array | no | Transitions, tried in order. |
+| `layers` | array | no | Layers of a glTF Animator. |
+| `masks` | object | no | Named bone masks. |
+| `markers` | object | no | Sync markers by clip. |
+| `overwrite` | boolean | no | Replace an existing file. |
+| `dryRun` | boolean | no | Check and answer, write nothing. |
+
+## `animator.extract` (modifies state)
+
+Move an Animator's inline machine to a graph file.
+
+Capabilities: read, writeProject
+
+Writes the .animgraph.json `graph` with the Animator's machine (its file, if it has one, with its own fields on top), points Animator.graph at it and empties the inline fields (a 2D Animator keeps its layers). Result: {entity, graph, changed, revision (of the file), undo}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `graph` | string | yes | The .animgraph.json to edit (or `entity`). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `entity` | string | yes | Id or name of the entity whose Animator's own fields are edited (or `graph`). |
+| `overwrite` | boolean | no | Replace an existing file. |
+| `revision` | string | no | Refused if the graph changed since this `revision` of animator.get. |
+| `dryRun` | boolean | no | Check and answer, write nothing. |
+
+## `animator.get`
+
+Read an animation graph or an Animator's machine: its parts, revision and problems.
+
+Capabilities: read
+
+Result for `graph`: {graph, revision, params, states, transitions, layers, masks, markers, layout, statePaths, issues: [{severity, pointer, message, hint}]}. For `entity`: {entity, revision, graph (its file, or ""), kind: skeletal|clips, state, clips, params, states, transitions, layers (its own fields), merged: {params, states, transitions, layers, masks} (what runs), statePaths, issues}. With `layer`, `states` and `transitions` are that layer's and `settings` its other keys. The position of a transition in `transitions` is the `index` of animator.set_transition; pass `revision` with it. Example: animator.get {"graph": "anim/hero.animgraph.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `graph` | string | no | The .animgraph.json to edit (or `entity`). Path the command reads. |
+| `entity` | string | no | Id or name of the entity whose Animator's own fields are edited (or `graph`). |
+| `layer` | string | no | A layer's name; empty: the base machine. |
+
+## `animator.inline` (modifies state)
+
+Move the graph file of an Animator into its own fields.
+
+Capabilities: read, writeProject
+
+Writes the file's machine, with the Animator's fields on top, into the Animator and clears `graph` (the file stays). Named masks are written out in each layer. Sync markers cannot be inline: refused unless `dropMarkers`. Result: {entity, changed, revision, droppedMarkers?, undo}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id or name of the entity whose Animator's own fields are edited (or `graph`). |
+| `dropMarkers` | boolean | no | Leave the sync markers behind. |
+| `revision` | string | no | Refused if the graph changed since this `revision` of animator.get. |
+| `dryRun` | boolean | no | Check and answer, write nothing. |
+
+## `animator.move_layer` (modifies state)
+
+Change the order of the layers.
+
+Capabilities: read, writeProject
+
+Moves the layer to position `toIndex`. Result: {graph|entity, layer, index, changed, revision, undo}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `graph` | string | no | The .animgraph.json to edit (or `entity`). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `entity` | string | no | Id or name of the entity whose Animator's own fields are edited (or `graph`). |
+| `layer` | string | yes | A layer's name; empty: the base machine. |
+| `toIndex` | integer | yes | Its new position. |
+| `revision` | string | no | Refused if the graph changed since this `revision` of animator.get. |
+| `dryRun` | boolean | no | Check and answer, write nothing. |
+
+## `animator.move_transition` (modifies state)
+
+Move a transition to another position (the order they are tried in).
+
+Capabilities: read, writeProject
+
+Moves the transition at `index` to `toIndex`; `revision` as in animator.remove_transition. Result: {graph|entity, layer?, index (the new one), changed, revision, undo}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `graph` | string | no | The .animgraph.json to edit (or `entity`). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `entity` | string | no | Id or name of the entity whose Animator's own fields are edited (or `graph`). |
+| `layer` | string | no | A layer's name; empty: the base machine. |
+| `machine` | string | no | Path of the sub-machine; empty: the top level. |
+| `index` | integer | yes | Its position. |
+| `toIndex` | integer | yes | Where it goes. |
+| `revision` | string | yes | Refused if the graph changed since this `revision` of animator.get. |
+| `dryRun` | boolean | no | Check and answer, write nothing. |
+
+## `animator.remove_layer` (modifies state)
+
+Remove a layer.
+
+Capabilities: read, writeProject
+
+Result: {graph|entity, layer, changed, revision, undo}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `graph` | string | no | The .animgraph.json to edit (or `entity`). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `entity` | string | no | Id or name of the entity whose Animator's own fields are edited (or `graph`). |
+| `layer` | string | yes | A layer's name; empty: the base machine. |
+| `revision` | string | no | Refused if the graph changed since this `revision` of animator.get. |
+| `dryRun` | boolean | no | Check and answer, write nothing. |
+
+## `animator.remove_param` (modifies state)
+
+Remove a parameter nothing reads.
+
+Capabilities: read, writeProject
+
+Refused, with the list, while a condition, a speed, a blend space or a layer weight reads it. Result: {graph|entity, name, changed, revision, undo}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `graph` | string | no | The .animgraph.json to edit (or `entity`). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `entity` | string | no | Id or name of the entity whose Animator's own fields are edited (or `graph`). |
+| `name` | string | yes | The parameter. |
+| `revision` | string | no | Refused if the graph changed since this `revision` of animator.get. |
+| `dryRun` | boolean | no | Check and answer, write nothing. |
+
+## `animator.remove_state` (modifies state)
+
+Remove a state (by path).
+
+Capabilities: read, writeProject
+
+Refused, with the list, while a transition, an `entry` or the start state names it; `force` removes those references too. Result: {graph|entity, layer?, state, removedTransitions, changed, revision, undo}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `graph` | string | no | The .animgraph.json to edit (or `entity`). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `entity` | string | no | Id or name of the entity whose Animator's own fields are edited (or `graph`). |
+| `layer` | string | no | A layer's name; empty: the base machine. |
+| `state` | string | yes | State path. |
+| `force` | boolean | no | Remove what names it too. |
+| `revision` | string | no | Refused if the graph changed since this `revision` of animator.get. |
+| `dryRun` | boolean | no | Check and answer, write nothing. |
+
+## `animator.remove_transition` (modifies state)
+
+Remove the transition at a position.
+
+Capabilities: read, writeProject
+
+`index` is its position in the `transitions` of animator.get and `revision` the one it returned: refused if the graph changed since. Result: {graph|entity, layer?, index, removed, changed, revision, undo}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `graph` | string | no | The .animgraph.json to edit (or `entity`). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `entity` | string | no | Id or name of the entity whose Animator's own fields are edited (or `graph`). |
+| `layer` | string | no | A layer's name; empty: the base machine. |
+| `machine` | string | no | Path of the sub-machine; empty: the top level. |
+| `index` | integer | yes | Its position. |
+| `revision` | string | yes | Refused if the graph changed since this `revision` of animator.get. |
+| `dryRun` | boolean | no | Check and answer, write nothing. |
+
+## `animator.rename_state` (modifies state)
+
+Rename a state and every reference to it in the graph.
+
+Capabilities: read, writeProject
+
+Renames the state at `state` to the name `to` (same machine): from, to and onExit of the transitions of every level, `entry`, the start state and the editor's positions follow. Scripts and scenes that name it are not rewritten: `mentions` lists the files a text search finds. Result: {graph|entity, layer?, state (the new path), references, changed, revision, mentions?, undo}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `graph` | string | no | The .animgraph.json to edit (or `entity`). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `entity` | string | no | Id or name of the entity whose Animator's own fields are edited (or `graph`). |
+| `layer` | string | no | A layer's name; empty: the base machine. |
+| `state` | string | yes | State path. |
+| `to` | string | yes | The new name. |
+| `revision` | string | no | Refused if the graph changed since this `revision` of animator.get. |
+| `dryRun` | boolean | no | Check and answer, write nothing. |
+
+## `animator.restore` (modifies state)
+
+Undo or redo an animator.* edit: put graph files and Animator fields back.
+
+Capabilities: read, writeProject
+
+Takes the `undo.args` of an animator.* command: `files` [{path, text, now}] writes each .animgraph.json whole (text null deletes it; with `now`, the SHA-256 of the text the edit left there or null for no file, a file changed since is a `conflict`), `entities` [{entity, fields}] sets those Animator fields, or [{entity, remove: true}] removes the component. All or nothing. Result: {files, entities, undo (the redo)}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `files` | array | no | [{path, text\|null, now?}], up to 16. |
+| `entities` | array | no | [{entity, fields} or {entity, remove}], up to 16. |
+
+## `animator.scrub`
+
+What an Animator would show in a state at a time: evaluated on a copy, the world does not change.
+
+Capabilities: read
+
+Evaluates the Animator of `entity` in the state `state` (default: the one that plays, else the start state) at `time` seconds, with `values` in place of its parameters. No event fires, nothing moves and the scene stays as it was, so it works in edit mode and in a paused game. The layers that weigh something are posed too. Result for a glTF model: {entity, kind: "skeletal", state, clip, time, values, sources, layers, bones: [{bone, position: [x, y, z]}]} (sources and layers as in animator.state; positions in model space). For 2D clips: {entity, kind: "clips", state, clip, time, tracks: [{path, component, field, value}]}. Example: animator.scrub {"entity": "hero", "state": "locomotion", "time": 0.3, "values": {"speed": 2}, "bones": ["hand_r"]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id or name of an entity with an Animator. |
+| `state` | string | no | A state path of its machine; empty: the one that plays. |
+| `time` | number | no | Seconds into the state's clip (it wraps when it loops). |
+| `values` | object | no | Parameters to evaluate with, e.g. {"speed": 2}. |
+| `bones` | array | no | glTF bones whose position to list. |
+
+## `animator.set` (modifies state)
+
+Set a parameter of an Animator's state machine, or go to a state.
+
+Capabilities: read, state
+
+Writes the value of a parameter (a number or a boolean) the machine reads at its next step. With `name` "state" and a state path, the machine goes there instead, without a transition. Result: {entity, name, value}. Example: animator.set {"entity": "hero", "name": "speed", "value": 3.5}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id or name of an entity with an Animator. |
+| `name` | string | yes | A parameter of the machine, or "state". |
+| `value` | any | yes | A number or boolean; a state path with name "state". |
+
+## `animator.set_layer` (modifies state)
+
+Add or change a layer.
+
+Capabilities: read, writeProject
+
+`fields` are the keys of the layer (name to rename it, clip|blend|states+transitions, state, mask, weight, mode: override|additive, space: local|model, speed, loop, sync, root): each replaces that key, null removes it. A new layer needs something to play. `index` puts it at that position (later layers cover earlier ones). Result: {graph|entity, layer, index, created, changed, revision, warnings?, undo}. Example: animator.set_layer {"graph": "anim/hero.animgraph.json", "layer": "upper", "fields": {"clip": "aim", "mask": "upperBody"}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `graph` | string | no | The .animgraph.json to edit (or `entity`). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `entity` | string | no | Id or name of the entity whose Animator's own fields are edited (or `graph`). |
+| `layer` | string | yes | A layer's name; empty: the base machine. |
+| `fields` | object | no | Keys of the layer. |
+| `replace` | boolean | no | `fields` is the whole layer. |
+| `index` | integer | no | Position among the layers. |
+| `revision` | string | no | Refused if the graph changed since this `revision` of animator.get. |
+| `dryRun` | boolean | no | Check and answer, write nothing. |
+
+## `animator.set_layout` (modifies state)
+
+Positions of the nodes of a graph's diagram (the runtime ignores them).
+
+Capabilities: read, writeProject
+
+Keeps [x, y] per node under `editor` in the graph file; a node is a state path (also "*", "entry", "exit", with the machine's path before them). null removes one, `replace` drops the others. Exports leave them out. The `revision` does not change. Result: {graph, layer?, changed, revision, undo}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `graph` | string | yes | The .animgraph.json to edit (or `entity`). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `layer` | string | no | A layer's name; empty: the base machine. |
+| `positions` | object | yes | {node: [x, y] \| null} |
+| `replace` | boolean | no | Forget the nodes not given. |
+| `revision` | string | no | Refused if the graph changed since this `revision` of animator.get. |
+| `dryRun` | boolean | no | Check and answer, write nothing. |
+
+## `animator.set_mask` (modifies state)
+
+Add, change or remove a named bone mask of a graph file.
+
+Capabilities: read, writeProject
+
+`mask` is {bones, without, children, feather, weights, morphs} or a list of bone names; null removes it (refused while a layer uses it). Result: {graph, name, changed, revision, undo}. Example: animator.set_mask {"graph": "anim/hero.animgraph.json", "name": "upperBody", "mask": {"bones": ["spine"]}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `graph` | string | yes | The .animgraph.json to edit (or `entity`). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `name` | string | yes | The mask. |
+| `mask` | any | yes | The mask, or null. |
+| `revision` | string | no | Refused if the graph changed since this `revision` of animator.get. |
+| `dryRun` | boolean | no | Check and answer, write nothing. |
+
+## `animator.set_param` (modifies state)
+
+Declare or change a parameter of a graph.
+
+Capabilities: read, writeProject
+
+Sets the default of the parameter `name` (a number or a boolean; its type follows). Result: {graph|entity, name, changed, revision, warnings?, undo}. Example: animator.set_param {"graph": "anim/hero.animgraph.json", "name": "speed", "value": 0}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `graph` | string | no | The .animgraph.json to edit (or `entity`). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `entity` | string | no | Id or name of the entity whose Animator's own fields are edited (or `graph`). |
+| `name` | string | yes | The parameter. |
+| `value` | any | yes | Its default. |
+| `revision` | string | no | Refused if the graph changed since this `revision` of animator.get. |
+| `dryRun` | boolean | no | Check and answer, write nothing. |
+
+## `animator.set_state` (modifies state)
+
+Add or change a state (by path), also one inside a sub-machine.
+
+Capabilities: read, writeProject
+
+`fields` are the keys of the state (clip, loop, speed, onEnter, onExit, blend, states, transitions, entry, history): each replaces that key, null removes it; `replace` makes `fields` the whole state. The parent states of a path must exist; a state with `states` is a machine. `first` makes it the first of its machine (the start state). Result: {graph|entity, layer?, state, created, changed, revision, warnings?, undo}. Example: animator.set_state {"graph": "anim/hero.animgraph.json", "state": "locomotion/run", "fields": {"clip": "run"}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `graph` | string | no | The .animgraph.json to edit (or `entity`). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `entity` | string | no | Id or name of the entity whose Animator's own fields are edited (or `graph`). |
+| `layer` | string | no | A layer's name; empty: the base machine. |
+| `state` | string | yes | State path, e.g. "attack" or "locomotion/run". |
+| `fields` | object | no | Keys of the state; null removes one. |
+| `replace` | boolean | no | `fields` is the whole state. |
+| `first` | boolean | no | Move it first in its machine. |
+| `revision` | string | no | Refused if the graph changed since this `revision` of animator.get. |
+| `dryRun` | boolean | no | Check and answer, write nothing. |
+
+## `animator.set_transition` (modifies state)
+
+Add a transition, or change the one at a position.
+
+Capabilities: read, writeProject
+
+Without `index` appends a transition made of `fields` (from, to, when, onFinish, fade, sync, exitTime, curve, offset, interrupt, onExit). With `index` (and `revision`) each field replaces that key of it, null removes it; `replace` makes `fields` the whole transition. `machine` is the path of a sub-machine whose transitions are meant. Order matters: the first that holds is taken. Result: {graph|entity, layer?, index, changed, revision, warnings?, undo}. Example: animator.set_transition {"graph": "anim/hero.animgraph.json", "fields": {"from": "idle", "to": "walk", "when": "speed > 0.1", "fade": 0.2}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `graph` | string | no | The .animgraph.json to edit (or `entity`). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `entity` | string | no | Id or name of the entity whose Animator's own fields are edited (or `graph`). |
+| `layer` | string | no | A layer's name; empty: the base machine. |
+| `fields` | object | yes | Keys of the transition. |
+| `machine` | string | no | Path of the sub-machine; empty: the top level. |
+| `index` | integer | no | Position of the transition to change. |
+| `replace` | boolean | no | `fields` is the whole transition. |
+| `revision` | string | no | Refused if the graph changed since this `revision` of animator.get. |
+| `dryRun` | boolean | no | Check and answer, write nothing. |
+
+## `animator.state`
+
+What an Animator is doing now: open states, weights, layers, parameters and its last transitions.
+
+Capabilities: read
+
+Describes the Animator of `entity` in the running world. Result: {entity, kind: skeletal|clips, playing, state, clip, time, speed, graph?, open: [{path, name, history?}] (the states `state` goes through, outermost first), cycles (played since the state was entered), values, triggers, sources: [{clip, time, weight, loop?, fade?: {elapsed, duration}, frozen?, blend?: {phase, clips: [{clip, weight, time}]}}] (bottom first), layers: [{name, mode: override|additive, weight, share, playing, state, clip, sources}], transitions: [{step, layer?, from, to, reason}] (the last 32, oldest first; `step` is the world's frame, `reason` the condition, onFinish, exitTime or `direct`), problem?}. Numbers are rounded to 4 decimals. An Animator that has not stepped yet (a scene in edit mode) has no sources. Example: animator.state {"entity": "hero"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id or name of an entity with an Animator. |
+
+## `animator.trigger` (modifies state)
+
+Fire a trigger of an Animator's state machine for its next step.
+
+Capabilities: read, state
+
+Makes `name` true in the `when` conditions of the next step only (a one-shot input such as "attack"). Result: {entity, name}. Example: animator.trigger {"entity": "hero", "name": "attack"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id or name of an entity with an Animator. |
+| `name` | string | yes | The name the `when` conditions read. |
+
 ## `biomes.create` (modifies state)
 
 Since 0.68.0.

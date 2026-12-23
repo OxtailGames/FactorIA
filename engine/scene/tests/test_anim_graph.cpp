@@ -611,8 +611,8 @@ TEST_CASE("schemas/animgraph.schema.json lists what the loader accepts") {
         for (auto& [k, v] : object.items()) out.insert(k);
         return out;
     };
-    CHECK(keys(schema["properties"]) ==
-          std::set<std::string>{"$schema", "format", "params", "states", "transitions", "markers", "layers", "masks"});
+    CHECK(keys(schema["properties"]) == std::set<std::string>{"$schema", "format", "params", "states", "transitions",
+                                                              "markers", "layers", "masks", "editor"});
     CHECK(keys(schema["$defs"]["layer"]["properties"]) ==
           std::set<std::string>{"name", "weight", "mode", "space", "mask", "clip", "blend", "states", "transitions",
                                 "state", "speed", "loop", "sync", "root"});

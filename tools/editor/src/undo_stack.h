@@ -3,7 +3,7 @@
 // An UndoEntry is one step. Its kind says how it is undone:
 //  - Snapshot: `data` is the whole scene as `snapshot_scene` wrote it; undoing restores it (Editor::begin_edit).
 //  - Special: `data` is an object with one `$...` key (`$clip`, `$clip3d`, `$rig2d`, `$kit`, `$image`, `$vector`, `$sound`, `$particle`,
-//    `$music`, `$modeler`) that points at a step of a document panel; the panel undoes it.
+//    `$music`, `$modeler`, `$animgraph`) that points at a step of a document panel; the panel undoes it.
 //  - Command: `forward` and `inverse` are lists of commands ({cmd, args}), in the order they are run. Undoing runs
 //    `inverse`, redoing runs `forward`; nothing stores the scene. Editor::edit_command makes them for the commands that
 //    have an inverse builder (undo_inverse.h: set_component, remove_component, spawn, destroy, set_parent, paste, bones.create);

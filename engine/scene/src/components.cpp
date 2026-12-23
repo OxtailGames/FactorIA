@@ -7,6 +7,7 @@
 
 #include "fa/core/det_math.h"
 #include "fa/core/reflect.h"
+#include "fa/scene/bone_constraints.h"
 #include "fa/scene/card_cut.h"
 #include "fa/scene/component_features.h"
 #include "fa/scene/postprocess.h"
@@ -4126,6 +4127,32 @@ static void register_ik3d(TypeRegistry& r) {
 }
 
 // Feature::Mesh3D
+static void register_bone_constraints(TypeRegistry& r) {
+    r.add<BoneConstraints>(
+         "BoneConstraints",
+         "Bones of the skinned model of the Animator on the same entity that follow other bones: forearm twist bones, "
+         "eyes, the helper bones of sleeves and shoulders (docs/animation/ANIMATION_3D_CONSTRAINTS.md). Every fixed "
+         "step they are applied to the pose of the clip and IK3D, before SpringBones. A constraint that reads a "
+         "constrained bone is solved after it. The VRM import writes this component.",
+         "3D")
+        .field("enabled", &BoneConstraints::enabled, "False draws the pose as the clip and IK3D left it.")
+        .field(
+            "constraints", &BoneConstraints::constraints,
+            "An array of {type, bone, source, ...}. type \"roll\": `bone` gets the turn `source` made since rest, only "
+            "the part of it around `axis`. \"aim\": `bone` turns by the shortest arc so that its `axis` points at "
+            "`source`. \"rotation\": `bone` gets the turn `source` made since rest. `bone` and `source` are node names "
+            "of the model (`rig.info` lists them); a bone takes one constraint. `axis` (roll, aim): \"x\", \"+y\", "
+            "\"-z\"... or "
+            "[x, y, z], in the frame the bone has at rest. `weight` 0..1 (1): how far from the bone's own rotation "
+            "towards the constrained one. `sourceFrame` (roll, rotation): a quaternion [x, y, z, w] applied to the "
+            "source's turn, for a source whose axes are laid out differently from the bone's.")
+        .field("status", &BoneConstraints::status,
+               "Runtime state: one object per entry, {type, bone, source, used}; used:false comes with `problem`.")
+        .runtime_only()
+        .read_only();
+}
+
+// Feature::Mesh3D
 static void register_bone_attachment(TypeRegistry& r) {
     r.add<BoneAttachment>(
          "BoneAttachment",
@@ -6151,6 +6178,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
     register_face_components(r);
     if (feature_on(fs, Feature::Mesh3D)) {
         register_ik3d(r);
+        register_bone_constraints(r);
         register_bone_attachment(r);
         register_crowd(r);
         register_motion_matcher(r);

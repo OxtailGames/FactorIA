@@ -13,6 +13,10 @@
       "type": "string",
       "description": "Optional schema reference for editors."
     },
+    "editor": {
+      "type": "object",
+      "description": "What the editing tools keep with the graph, such as the positions of the diagram's nodes (animator.set_layout). The runtime does not read it and exports leave it out."
+    },
     "format": {
       "const": "factoria.animgraph/1",
       "description": "File format identifier. Always \"factoria.animgraph/1\"."
@@ -289,9 +293,10 @@
         "space": {
           "enum": [
             "cartesian",
-            "directional"
+            "directional",
+            "grid"
           ],
-          "description": "2d only: gradient bands in the plane (default), or in polar coordinates for directions and speeds (strafing)."
+          "description": "2d only: gradient bands in the plane (default), in polar coordinates for directions and speeds (strafing), or bilinear over points that fill a rectangular grid (aim offsets)."
         },
         "sync": {
           "type": "boolean",

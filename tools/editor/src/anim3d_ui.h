@@ -27,6 +27,7 @@ struct Anim3DUi {
     std::vector<std::string> clipList, rigList;  // the project's 3D clips and rigs (read when a chooser opens)
     std::string generateOut, retargetOut;        // the file names the forms propose ("" = derive from the rig)
     bool generateOutEdited = false, retargetOutEdited = false;
+    bool retargetMatchRest = true;
 
     // ---- time
     double playhead = 0;

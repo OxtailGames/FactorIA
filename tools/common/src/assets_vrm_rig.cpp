@@ -7,6 +7,8 @@
 #include <set>
 
 #include "fa/core/strings.h"
+#include "fa/scene/bone_constraints.h"
+#include "fa/scene/skeleton.h"
 #include "vrm_import.h"
 
 namespace fa::vrm_detail {
@@ -551,6 +553,179 @@ Springs read_springs(VrmFile& file, std::vector<Json>& extras) {
         if (!list.empty()) b.out.component["colliders"] = std::move(list);
     }
     return std::move(b.out);
+}
+
+// --------------------------------------------------------------------------------------------- node constraints --
+
+namespace {
+
+// How a node is turned at rest in model space: its axes without their scale, mirrored back when the node mirrors (a
+// rotation seen through a mirrored frame is the same as through the frame with every axis negated).
+Quat rest_rotation(const VrmFile& file, int node) {
+    if (node < 0) return file.v1 ? Quat{} : Quat{0.0f, 1.0f, 0.0f, 0.0f};  // the model's own turn to the front
+    const Mat4& m = file.world[std::size_t(node)];
+    Vec3 x = file.turn(m.transform_dir({1, 0, 0})), y = file.turn(m.transform_dir({0, 1, 0}));
+    if (dot(cross(x, y), file.turn(m.transform_dir({0, 0, 1}))) < 0.0f) {
+        x = -x;
+        y = -y;
+    }
+    if (length_sq(x) < 1e-20f) return Quat{};
+    x = normalize(x);
+    y = y - x * dot(x, y);
+    if (length_sq(y) < 1e-20f) return Quat{};
+    y = normalize(y);
+    const Vec3 z = cross(x, y);
+    // The rotation with x, y and z as its columns (Shepperd's method).
+    const float trace = x.x + y.y + z.z;
+    Quat q;
+    if (trace > 0.0f) {
+        const float s = std::sqrt(trace + 1.0f) * 2.0f;
+        q = {(y.z - z.y) / s, (z.x - x.z) / s, (x.y - y.x) / s, 0.25f * s};
+    } else if (x.x > y.y && x.x > z.z) {
+        const float s = std::sqrt(1.0f + x.x - y.y - z.z) * 2.0f;
+        q = {0.25f * s, (y.x + x.y) / s, (z.x + x.z) / s, (y.z - z.y) / s};
+    } else if (y.y > z.z) {
+        const float s = std::sqrt(1.0f + y.y - x.x - z.z) * 2.0f;
+        q = {(y.x + x.y) / s, 0.25f * s, (z.y + y.z) / s, (z.x - x.z) / s};
+    } else {
+        const float s = std::sqrt(1.0f + z.z - x.x - y.y) * 2.0f;
+        q = {(z.x + x.z) / s, (z.y + y.z) / s, 0.25f * s, (x.y - y.x) / s};
+    }
+    return normalize(q);
+}
+
+// "X" | "Y" | "Z" (roll), "PositiveX" | "NegativeX" ... (aim).
+bool constraint_axis(const Json& j, bool signedName, Vec3& out) {
+    std::string name = text_of(j, 16);
+    float sign = 1.0f;
+    if (signedName) {
+        if (starts_with(name, "Negative"))
+            sign = -1.0f;
+        else if (!starts_with(name, "Positive"))
+            return false;
+        name.erase(0, 8);
+    }
+    if (name == "X")
+        out = {sign, 0, 0};
+    else if (name == "Y")
+        out = {0, sign, 0};
+    else if (name == "Z")
+        out = {0, 0, sign};
+    else
+        return false;
+    return true;
+}
+
+// One node's constraint as a BoneConstraints entry. "" when it was read, else what is wrong with it.
+std::string constraint_of(const VrmFile& file, const Json& extension, int node, Json& entry, int& source) {
+    const Json& constraint = at(extension, "constraint");
+    const char* type = nullptr;
+    int types = 0;
+    for (const char* key : {"roll", "aim", "rotation"})
+        if (!at(constraint, key).is_null()) {
+            type = key;
+            ++types;
+        }
+    if (types != 1 || !at(constraint, type).is_object())
+        return "`constraint` must hold one object: `roll`, `aim` or `rotation`";
+    const Json& c = at(constraint, type);
+    const std::size_t nodes = file.nodeNames.size();
+    source = index_of(at(c, "source"), nodes);
+    if (source < 0) return std::format("`{}.source` is not a node of the file", type);
+    if (source == node) return std::format("`{}.source` is the node itself", type);
+    float weight = 1.0f;
+    if (const Json& w = at(c, "weight"); !w.is_null()) {
+        const double d = w.is_number() ? w.get<double>() : -1.0;
+        if (!(d >= 0.0 && d <= 1.0)) return std::format("`{}.weight` is not a number from 0 to 1", type);
+        weight = float(d);
+    }
+    entry = Json::object(
+        {{"type", type}, {"bone", file.nodeNames[std::size_t(node)]}, {"source", file.nodeNames[std::size_t(source)]}});
+    const std::string_view kind = type;
+    if (kind != "rotation") {
+        const char* key = kind == "roll" ? "rollAxis" : "aimAxis";
+        Vec3 axis{};
+        if (!constraint_axis(at(c, key), kind == "aim", axis))
+            return std::format("`{}.{}` is missing or is not an axis", type, key);
+        // The axis of the node at rest, as a direction of the model: the frame of the bone after the import.
+        axis = file.turn(file.world[std::size_t(node)].transform_dir(axis));
+        if (length_sq(axis) < 1e-20f) return "the node has a zero scale, so its axis points nowhere";
+        entry["axis"] = triple(normalize(axis), 6);
+    }
+    if (kind != "aim") {
+        // How the source's rotation reads for this bone: between the two rest rotations (rotation), or between the two
+        // parents' (roll, which the source's turn reaches through its parent).
+        const bool roll = kind == "roll";
+        const int a = roll ? file.parents[std::size_t(node)] : node;
+        const int b = roll ? file.parents[std::size_t(source)] : source;
+        Quat frame = normalize(rest_rotation(file, a) * rest_rotation(file, b).conjugate());
+        if (frame.w < 0.0f) frame = {-frame.x, -frame.y, -frame.z, -frame.w};
+        if (frame.w < 1.0f - 1e-6f)
+            entry["sourceFrame"] =
+                Json::array({rounded(frame.x, 6), rounded(frame.y, 6), rounded(frame.z, 6), rounded(frame.w, 6)});
+    }
+    if (weight != 1.0f) entry["weight"] = rounded(weight, 6);
+    return {};
+}
+
+}  // namespace
+
+Constraints read_constraints(VrmFile& file) {
+    Constraints out;
+    const Json& nodes = at(file.gltf, "nodes");
+    const std::size_t count = file.nodeNames.size();
+    Json list = Json::array();
+    std::vector<std::pair<int, int>> pairs;  // the bone and the source of each entry of `list`
+    for (std::size_t i = 0; i < count; ++i) {
+        const Json& extension = at(at(at(nodes, i), "extensions"), "VRMC_node_constraint");
+        if (extension.is_null()) continue;
+        if (list.size() >= kMaxBoneConstraints) {
+            file.warn(std::format("Only the first {} node constraints were read.", kMaxBoneConstraints));
+            break;
+        }
+        Json entry;
+        int source = -1;
+        const std::string problem = constraint_of(file, extension, int(i), entry, source);
+        if (!problem.empty()) {
+            file.warn(std::format("The node constraint of '{}' (/nodes/{}) was left out: {}.", file.nodeNames[i], i,
+                                  problem));
+            continue;
+        }
+        list.push_back(std::move(entry));
+        pairs.emplace_back(int(i), source);
+    }
+    if (list.empty()) return out;
+
+    // What depends on the tree (circles, an aim at its own child) is the component's own check.
+    SkeletonAsset tree;
+    tree.nodes.resize(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        tree.nodes[i].name = file.nodeNames[i];
+        tree.nodes[i].parent = file.parents[i];
+        if (file.parents[i] < 0) tree.order.push_back(int(i));
+    }
+    for (std::size_t head = 0; head < tree.order.size(); ++head)
+        for (const int child : file.children[std::size_t(tree.order[head])]) tree.order.push_back(child);
+    std::vector<BoneConstraint> usable;
+    for (const BoneConstraintIssue& issue : bone_constraints_check(list, &tree, &usable)) {
+        std::string message = issue.message;
+        // The check numbers the entries it was given, which are no place in the file.
+        if (const std::size_t found = message.find(" (constraints/"); found != std::string::npos)
+            message.erase(found, message.find(')', found) + 1 - found);
+        file.warn("A node constraint was left out: " + message + ".");
+    }
+    std::vector<char> keep(list.size(), 0);
+    for (const BoneConstraint& c : usable) keep[c.index] = 1;
+    Json kept = Json::array();
+    for (std::size_t k = 0; k < list.size(); ++k) {
+        if (!keep[k]) continue;
+        kept.push_back(std::move(list[k]));
+        out.nodes.push_back(pairs[k].first);
+        out.nodes.push_back(pairs[k].second);
+    }
+    out.count = int(kept.size());
+    if (out.count > 0) out.component = Json::object({{"constraints", std::move(kept)}});
+    return out;
 }
 
 Json read_first_person(VrmFile& file, std::vector<Json>& extras) {

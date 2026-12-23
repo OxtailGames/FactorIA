@@ -1652,6 +1652,18 @@ bool Editor::command_edits_scene(const std::string& name, const Json& args) cons
     if (name.rfind("vector.", 0) == 0) return false;  // drawings are files; the Vector panel keeps its own undo steps
     if (name.rfind("feel.", 0) == 0)
         return false;  // game feel effects are a moment of the running game, not part of the scene
+    if (name.rfind("animator.", 0) == 0) {
+        // The content commands work on a graph file (`graph`) or on an Animator (`entity`); only the second is in the scene.
+        // set, trigger, scrub and state work on the running game, get only reads.
+        if (name == "animator.set" || name == "animator.trigger" || name == "animator.scrub" ||
+            name == "animator.state" || name == "animator.get")
+            return false;
+        if (!args.is_object()) return false;
+        if (args.contains("dryRun") && args["dryRun"].is_boolean() && args["dryRun"].get<bool>()) return false;
+        if (name == "animator.restore")
+            return args.contains("entities") && args["entities"].is_array() && !args["entities"].empty();
+        return args.contains("entity");
+    }
     if (name == "scene.import_ascii" && args.is_object() && args.contains("path"))
         return false;  // file mode: the world is not touched
     if (name == "ui.reset_layout_positions" && args.is_object() && args.value("dryRun", false))
@@ -1694,11 +1706,12 @@ void Editor::after_command(const std::string& name, const Json& args, const Comm
         if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly) modeler_.paint->invalidate();
     // Commands that write or delete project files: the Project panel reads the folder again (it never walks the disk per frame).
     // vfx.play and vfx.stop change the running game only (they write no file), and a game plays many of them: no rescan for those.
-    if (const CommandInfo* ci = engine_->commands().info(name);
-        ci && !ci->readOnly && name != "vfx.play" && name != "vfx.stop")
+    if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly && name != "vfx.play" &&
+                                                                name != "vfx.stop" && name != "animator.set" &&
+                                                                name != "animator.trigger")
         for (const char* prefix :
              {"fs.", "assets.", "prefab.", "material.", "image.", "vector.", "sfx.", "vfx.", "audio.", "review.pick",
-              "scene.save", "scene.format", "scene.import_ascii", "scene.ascii_edit", "model.paint."})
+              "scene.save", "scene.format", "scene.import_ascii", "scene.ascii_edit", "model.paint.", "animator."})
             if (name.rfind(prefix, 0) == 0) {
                 project_files_changed();
                 break;
@@ -2282,6 +2295,7 @@ void Editor::step_history(bool forward) {
         {"$worldmap", &Editor::worldmap_apply_undo},       // world_map_panel.cpp
         {"$voxel", &Editor::voxel_apply_undo},             // voxel_panel.cpp
         {"$level", &Editor::level_apply_undo},             // level_panel.cpp
+        {"$animgraph", &Editor::anim_graph_apply_undo},    // anim_graph_panel.cpp
     };
     if (from.back().kind == UndoEntry::Kind::Special) {
         for (const Special& sp : kSpecials) {

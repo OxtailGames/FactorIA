@@ -13,6 +13,7 @@
 // systems that solve on top of the animated pose (update_ik2d, bones2d.h), then skinning / drawing, which only read.
 #pragma once
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -38,7 +39,9 @@ void sample_clip(const SkeletonAsset& skeleton, const AnimClip& clip, float time
 Pose blend_poses(const Pose& a, const Pose& b, float weight);
 // Writes the palettes of an Animator (palette, skinPalettes) from `pose`, a pose of the skeleton the Animator plays. The Animator's own
 // update does it with the clip's pose (kept in rt.pose); update_ik3d does it again with the IK-adjusted copy.
-void animator_apply_pose(Animator& animator, const Pose& pose);
+// `derived`: the pose starts from the one written before and is computed again from it (BoneConstraints, SpringBones), so
+// rt.baseSerial keeps naming that one.
+void animator_apply_pose(Animator& animator, const Pose& pose, bool derived = false);
 // Writes the morph weights of the Animator's current pose (rt.pose.weights) into the MorphWeights of entity `e` by name, adding the
 // component the first time there is one to write. The rule: a target some playing clip drives is written every step the pose is built;
 // a target the Animator wrote at its last step that no clip drives now (a cross-fade ended, another clip started without a fade, the
@@ -93,10 +96,38 @@ Result<void> animator_trigger(World& world, Entity e, std::string_view name);
 // "duration", "loop"}] (a file that does not load has "error" instead of "duration").
 Result<Json> animator_clips(World& world, Entity e);
 
+// What the Animator is doing now (the command animator.state): the open states, what plays with its weight, the layers,
+// the parameters and the last transitions. Reads only.
+Result<Json> animator_describe(World& world, Entity e);
+
+// What animator_scrub poses.
+struct AnimatorScrub {
+    std::string state;               // a state path; "" = the one that plays, else the start state
+    std::optional<float> time;       // seconds into it; none = the time it has
+    Json values = Json::object();    // parameters that differ from the Animator's
+    std::vector<std::string> bones;  // glTF: bones whose position (model space) the result lists
+};
+// What the Animator shows at a time, evaluated on a copy of it: no event fires, the entity does not move and the world
+// stays as it was.
+Result<Json> animator_scrub(World& world, Entity e, const AnimatorScrub& request);
+
 // 2D clips only (an Animator with `clips` and no glTF model):
 // Poses the entity as clip `clip` is at `time` seconds (clamped to the clip) and leaves the Animator paused there. A
 // later play() or an assignment to `clip` plays on.
 Result<void> animator_sample(World& world, Entity e, std::string_view clip, float time);
+
+// Aim offsets (anim3d.aim_offset): the yaw and pitch from a bone of the character to a world point, put into two
+// parameters of the Animator.
+struct AnimAim {
+    float yawMin = -90.0f, yawMax = 90.0f;      // degrees the yaw stays in, positive to the character's left (+X)
+    float pitchMin = -60.0f, pitchMax = 60.0f;  // degrees the pitch stays in, positive up
+    float speed = 360.0f;                       // degrees per second the parameters move at most; 0: at once
+    std::string yawParam = "aimYaw", pitchParam = "aimPitch";
+    std::string from = "head";  // the bone or role the angles are measured from, at its rest place
+};
+// Moves the two parameters one step of `dt` seconds towards `point` and returns them (yaw, pitch). A point behind the
+// character keeps the side it was aiming at. Changes nothing when it fails.
+Result<Vec2> animator_aim(World& world, Entity e, Vec3 point, const AnimAim& aim, float dt);
 
 // Layers (2D and glTF):
 // Sets the weight (0..1) of the layer called `layer`. Weight 0 stops the layer, a rising weight starts it from its first

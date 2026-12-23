@@ -113,7 +113,8 @@ const char* kBox = R"({"format":"factoria.model/1","nodes":[
 
 // A project with a baked humanoid (assets/models/hero.rig.glb) and a "hero" entity that shows it with an Animator and optionally an IK3D.
 stdfs::path make_rig_project(testing::TempDir& tmp, const char* clips, const char* ik3d = nullptr,
-                             const char* spring = nullptr, const char* model = kBox, const char* tmpl = "humanoid") {
+                             const char* spring = nullptr, const char* model = kBox, const char* tmpl = "humanoid",
+                             const char* constraints = nullptr) {
     REQUIRE(create_project(tmp.sub("game"), "2d-empty").ok());
     const stdfs::path dir = tmp.path / "game";
     CommandRegistry registry;
@@ -130,6 +131,7 @@ stdfs::path make_rig_project(testing::TempDir& tmp, const char* clips, const cha
     hero["components"]["Animator"]["clips"] = Json::parse(clips);
     if (ik3d) hero["components"]["IK3D"] = Json::parse(ik3d);
     if (spring) hero["components"]["SpringBones"] = Json::parse(spring);
+    if (constraints) hero["components"]["BoneConstraints"] = Json::parse(constraints);
     (*scene)["entities"].push_back(hero);
     REQUIRE(save_scene_json_file((dir / "scenes/main.scene.json").string(), *scene).ok());
     return dir;
@@ -471,4 +473,30 @@ TEST_CASE("validate: a Puppet2D entry on a bone IK2D turns points at that entry'
     REQUIRE(w);
     // the message reads ".../deformations/0/bone: bone 'shin' is rotated by IK2D ...": the pointer stops before the colon
     CHECK(w->pointer == "/entities/2/components/Puppet2D/deformations/0/bone");
+}
+
+TEST_CASE("validate: BoneConstraints are checked against the model's bones, circles included") {
+    {  // the head copies the first bone of the spine
+        testing::TempDir tmp;
+        const stdfs::path dir =
+            make_rig_project(tmp, R"({})", nullptr, nullptr, kBox, "humanoid",
+                             R"({"constraints":[{"type":"rotation","bone":"head","source":"spine_1","weight":0.5}]})");
+        const ValidationReport r = validate_project(dir.string());
+        for (const auto& e : r.errors) MESSAGE(e.to_string());
+        CHECK(r.ok);
+    }
+    testing::TempDir tmp;
+    const stdfs::path dir = make_rig_project(tmp, R"({})", nullptr, nullptr, kBox, "humanoid", R"({"constraints":[
+        {"type":"rotation","bone":"head","source":"spin_1"},
+        {"type":"rotation","bone":"neck","source":"spine_1"},
+        {"type":"rotation","bone":"spine_1","source":"neck"}]})");
+    const ValidationReport r = validate_project(dir.string());
+    CHECK_FALSE(r.ok);
+    const ValidationIssue* bone = find_in(r.errors, "scenes/main.scene.json", "spin_1");
+    REQUIRE(bone);
+    CHECK(bone->pointer.find("/components/BoneConstraints/constraints/0/source") != std::string::npos);
+    CHECK(bone->hint.find("spine_1") != std::string::npos);
+    const ValidationIssue* circle = find_in(r.errors, "scenes/main.scene.json", "circle");
+    REQUIRE(circle);
+    CHECK(circle->pointer.find("/components/BoneConstraints/constraints/2") != std::string::npos);
 }

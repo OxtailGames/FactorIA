@@ -586,6 +586,8 @@ Result<void> convert_audio(ExportAssets& ea);
 // other steps, so it also covers a file they only copy; the files they re-encode (KTX2, QOA, atlas pages) never carried it.
 // (export_source.cpp)
 Result<void> strip_asset_sources(ExportAssets& ea);
+// Every shipped *.animgraph.json without its `editor` key (node positions, which the runtime does not read).
+Result<void> strip_graph_editor_data(ExportAssets& ea);
 // The built-in fonts the project names ("builtin:serif", ...): their files ship as builtin-fonts/<file> (export_fonts.cpp).
 Result<void> stage_builtin_fonts(ExportAssets& ea);
 // The names of those fonts, sorted: found in the project's scenes, prefabs, scripts, data files and factoria.json.

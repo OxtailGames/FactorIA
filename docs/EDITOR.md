@@ -22,6 +22,7 @@ The reference is split by topic (every heading keeps its name, so `docs.read edi
 - [Voxel and level panels](editor/EDITOR_MODELING.md): The Voxel panel (palette, layers, frames, viewport tools), the Level panel (brushes, groups, materials, undo) and painting on a model.
 - [Tilemap tool](editor/EDITOR_TILEMAP.md): Painting the tiles and the logic values of a Tilemap layer in the viewport.
 - [Model, particles, animation and bone tools](editor/EDITOR_ANIMATION.md): The model, particles and animation panels and the bone tools.
+- [Animation graph](editor/EDITOR_ANIMATION_GRAPH.md): The Graph tab: an animation graph as a diagram, edited and watched live.
 - [Testing the editor](editor/EDITOR_TESTING.md): The editor autotest: sections, environment variables and how to add a check.
 
 ## Opening and creating projects
