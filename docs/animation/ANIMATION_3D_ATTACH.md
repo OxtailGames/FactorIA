@@ -110,7 +110,8 @@ rig.remove_socket {"path": "assets/models/hero.rig.json", "name": "grip"}
 ## From scripts
 
 `entity.animator.boneTransform("hand_r")` gives `{position, rotation, scale}` of a bone, role or socket in the world, for a
-muzzle flash or a footprint where no entity is wanted.
+muzzle flash or a footprint where no entity is wanted. On a character with `IK3D`, the first call answers with the pose
+before IK, and so does the first step of a new attachment; from the next step on both see the solved pose.
 
 ## Related
 

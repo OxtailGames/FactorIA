@@ -824,6 +824,7 @@ void write_pose(World& world, Entity e, Animator& a) {
         rt.solvedPose.scale.clear();
     }
     animator_apply_pose(a, rt.pose);
+    rt.palettePending = false;  // newer than the clip's pose rateByDistance had skipped: nothing to catch up
     write_morph_weights(world, e, a);
 }
 

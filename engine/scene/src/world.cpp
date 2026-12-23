@@ -105,6 +105,7 @@ struct World::Impl {
         bool alive = false;
         bool pending = false;
         bool pendingTree = false;  // pending, or an ancestor is: what pending_destroy() answers (set by destroy())
+        bool onBone = false;       // boneFrames has an entry for it: most entities answer without a lookup
         Entity parent;
         std::vector<Entity> children;
         std::uint64_t revision = 0;  // World::entity_revision: a value of `revClock`, see world.h
@@ -145,7 +146,7 @@ struct World::Impl {
     std::unordered_map<std::uint32_t, std::vector<Entity>> boneDependents;
 
     const BoneFrame* bone_frame_of(Entity e) const {
-        if (boneFrames.empty()) return nullptr;
+        if (!slots[e.index].onBone) return nullptr;
         const auto it = boneFrames.find(e.bits());
         return it == boneFrames.end() ? nullptr : &it->second;
     }
@@ -161,6 +162,7 @@ struct World::Impl {
             if (d->second.empty()) boneDependents.erase(d);
         }
         boneFrames.erase(it);
+        slots[e.index].onBone = false;
         dirty_world(e);
     }
     // After the parent or the target of `e` changed: when its matrix now depends on itself, the frames on that loop are
@@ -761,7 +763,10 @@ void World::set_parent(Entity child, Entity parent, bool keepWorldTransform, int
     if (keepWorldTransform && d.bone_frame_of(child)) {
         const BoneAttachment* a = std::as_const(*this).get<BoneAttachment>(child);
         letGo = !a || !a->enabled;
-        if (letGo) d.drop_bone_frame(child);
+        if (letGo) {
+            d.drop_bone_frame(child);
+            interp_teleport(child);  // its Transform was not where it stood: nothing to blend from
+        }
     }
 
     Entity oldParent = d.slots[child.index].parent;
@@ -922,6 +927,7 @@ bool World::set_bone_frame(Entity e, const BoneFrame& frame) {
     } else {
         d.drop_bone_frame(e);
         d.boneFrames.emplace(e.bits(), frame);
+        d.slots[e.index].onBone = true;
         d.boneDependents[frame.target.index].push_back(e);
     }
     d.dirty_world(e);

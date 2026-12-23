@@ -7,6 +7,8 @@
 #include "fa/core/fs.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/bone_attachment.h"
+#include "fa/scene/components.h"
+#include "fa/scene/interpolation.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/world.h"
 #include "fa_test_paths.h"
@@ -308,6 +310,24 @@ TEST_CASE("bone attachment: keeping the world while letting go leaves the thing 
     CHECK(near(loose.translation(), held.translation()));
     CHECK(near(loose.transform_point({1, 0, 0}), held.transform_point({1, 0, 0})));
     CHECK(near(loose.transform_point({0, 1, 0}), held.transform_point({0, 1, 0})));
+}
+
+TEST_CASE("bone attachment: a thing let go inside a step is drawn where it is, not on its way from its old Transform") {
+    Fixture fx;
+    Scene s;
+    s.world.interp().enabled = true;
+    s.world.interp().snapDistance = 1000.0f;
+    s.world.add<Sprite>(s.sword);
+    s.world.get<Transform>(s.hero)->position = {3, 0, 0};
+    s.step();
+    interp_update(s.world, 1.0, true);
+    interp_begin_step(s.world);
+    s.attachment(s.sword).enabled = false;
+    s.world.set_parent(s.sword, kNullEntity, true);
+    interp_update(s.world, 0.5, true);
+    const Vec3 real = s.at(s.sword);
+    CHECK(real.x > 2.0f);
+    CHECK(near(s.world.drawn_matrix(s.sword).translation(), real));
 }
 
 TEST_CASE("sockets: parsing, names and places") {
