@@ -648,3 +648,114 @@ TEST_CASE("3d joint sixdof: no number of a joint or a mass can make a body NaN o
         }
     }
 }
+
+namespace {
+
+// A row of 0.2 m bodies, each jointed to the one before it (the first to the world at `anchor`), at the middle of the
+// gap between them.
+std::vector<Entity> add_links(World& w, const std::vector<Vec3>& at, const std::vector<JointType3D>& types,
+                              Vec3 anchor = {}) {
+    std::vector<Entity> out;
+    for (std::size_t i = 0; i < at.size(); ++i) {
+        const std::string id = "link" + std::to_string(i);
+        Entity e = add_box(w, id.c_str(), at[i], {0.2f, 0.2f, 0.2f}, true);
+        Joint3D& j = w.add<Joint3D>(e);
+        j.type = types[i];
+        j.anchor = i ? (at[i - 1] - at[i]) * 0.5f : anchor - at[i];
+        if (i) j.connected = out.back();
+        out.push_back(e);
+    }
+    return out;
+}
+
+// The fastest any of them goes, m/s, over `steps`.
+float fastest(Sim& s, const std::vector<Entity>& links, int steps) {
+    float top = 0.0f;
+    for (int i = 0; i < steps; ++i) {
+        s.run(1);
+        for (const Entity e : links) {
+            const float v = length(s.world.get<RigidBody3D>(e)->velocity);
+            REQUIRE(std::isfinite(v));
+            top = std::max(top, v);
+        }
+    }
+    return top;
+}
+
+}  // namespace
+
+TEST_CASE("3d joint: a heavy body held far from its anchor, with a child, stays where it is") {
+    for (const JointType3D type :
+         {JointType3D::Fixed, JointType3D::SixDof, JointType3D::Hinge, JointType3D::Slider}) {
+        CAPTURE(static_cast<int>(type));
+        Sim s;
+        const std::vector<Entity> links =
+            add_links(s.world, {{0, -1, 0}, {0, -2, 0}}, {type, JointType3D::Ball}, {0, 1, 0});
+        s.world.get<RigidBody3D>(links[0])->mass = 10.0f;
+        for (const Entity e : links) s.world.get<Joint3D>(e)->axis = {0, 1, 0};
+        Joint3D& top = *s.world.get<Joint3D>(links[0]);
+        if (type == JointType3D::Slider) top.useLimits = true, top.lowerLimit = top.upperLimit = 0.0f;
+        s.world.get<RigidBody3D>(links[1])->velocity = {1.0f, 0, 0};
+        fastest(s, links, 540);
+        CHECK(fastest(s, links, 60) < 0.9f);  // the child still swings, no faster than it was pushed
+        CHECK(length(s.world.world_position(links[0]) - Vec3{0, -1, 0}) < 0.1f);
+    }
+}
+
+TEST_CASE("3d joint: a long lever arm settles against limits, motors and locked axes") {
+    for (const JointType3D type :
+         {JointType3D::Hinge, JointType3D::Fixed, JointType3D::Slider, JointType3D::SixDof}) {
+        for (const int n : {1, 2, 3}) {
+            CAPTURE(static_cast<int>(type));
+            CAPTURE(n);
+            Sim s;
+            std::vector<Vec3> at;
+            for (int i = 0; i < n; ++i) at.push_back({0.6f * float(i + 1), 0, 0});
+            const std::vector<Entity> links = add_links(s.world, at, std::vector<JointType3D>(at.size(), type));
+            for (const Entity e : links) {
+                Joint3D& j = *s.world.get<Joint3D>(e);
+                if (type == JointType3D::Hinge) j.useLimits = true, j.lowerLimit = -1.0f, j.upperLimit = 0.0f;
+                if (type == JointType3D::Slider) j.axis = {0, 1, 0}, j.useLimits = true;
+                if (type == JointType3D::Slider) j.lowerLimit = j.upperLimit = 0.0f;
+            }
+            fastest(s, links, 540);
+            CHECK(fastest(s, links, 60) < 0.05f);
+            CHECK(length(s.world.world_position(links.back()) - at.back()) < 0.12f);
+        }
+    }
+    SUBCASE("a hinge motor turns the arm at its speed") {
+        Sim s;
+        const std::vector<Entity> links = add_links(s.world, {{0.6f, 0, 0}}, {JointType3D::Hinge});
+        Joint3D& j = *s.world.get<Joint3D>(links[0]);
+        j.useMotor = true;
+        j.motorSpeed = 30.0f;
+        j.maxMotorTorque = 100.0f;
+        s.run(120);
+        for (int i = 0; i < 120; ++i) {
+            s.run(1);
+            CHECK(std::fabs(s.world.get<RigidBody3D>(links[0])->angularVelocity.z) ==
+                  doctest::Approx(30.0f).epsilon(0.02));
+        }
+    }
+}
+
+TEST_CASE("3d joint: 1000 kg hanging from a 1 kg link swings down and never gains speed") {
+    for (const JointType3D type :
+         {JointType3D::Ball, JointType3D::Fixed, JointType3D::Hinge, JointType3D::SixDof}) {
+        for (const bool level : {false, true}) {
+            CAPTURE(static_cast<int>(type));
+            CAPTURE(level);
+            Sim s;
+            const Vec3 a = level ? Vec3{0.6f, 0, 0} : Vec3{0, -1, 0};
+            const std::vector<Entity> links = add_links(s.world, {a, a * 2.0f}, {type, type});
+            for (const Entity e : links) s.world.get<Joint3D>(e)->axis = {0, 0, 1};
+            s.world.get<RigidBody3D>(links[1])->mass = 1000.0f;
+            if (!level) s.world.get<RigidBody3D>(links[1])->velocity = {1.0f, 0, 1.0f};
+            const float early = fastest(s, links, 120);
+            CHECK(early < 6.0f);  // a free fall of the arm's length: 4.9 m/s
+            fastest(s, links, 360);
+            CHECK(fastest(s, links, 120) < std::max(early, 0.1f));
+            CHECK(length(s.world.world_position(links[1])) < 2.0f * length(a) + 0.5f);  // it sags, no more
+        }
+    }
+}
