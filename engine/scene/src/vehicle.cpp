@@ -553,6 +553,9 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .range(0, 1000)
         .field("downforceBalance", &Vehicle::downforceBalance, "Air: the share of the downforce on the front, 0..1.")
         .range(0, 1)
+        .field("setup", &Vehicle::setup,
+               "Setup: what vehicle.create and vehicle.apply_preset note for themselves (preset, feel and how the "
+               "model was taken apart). The simulation does not read it; {} on a vehicle made by hand.")
         .field("rpm", &Vehicle::rpm, "State: engine speed, revolutions per minute.")
         .read_only()
         .field("currentGear", &Vehicle::currentGear, "State: the gear engaged, -1 reverse, 0 neutral.")

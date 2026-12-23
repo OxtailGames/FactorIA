@@ -1,0 +1,587 @@
+// vehicle.create and vehicle.apply_preset (tools/authoring/src/vehicle_commands.cpp) on models built here: wheels found
+// by name and by shape, the split files, the entity tree and its undo, and the numbers of every preset and feel.
+#include <doctest.h>
+
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "fa/core/command.h"
+#include "fa/core/fs.h"
+#include "fa/runtime/engine.h"
+#include "fa/runtime/vehicle_presets.h"
+#include "fa/scene/vehicle.h"
+#include "fa/scene/world.h"
+#include "vehicle_fit.h"
+
+using namespace fa;
+namespace stdfs = std::filesystem;
+
+namespace {
+
+constexpr float kTurn = 6.28318530718f;
+
+struct TempProject {
+    stdfs::path dir;
+    TempProject() {
+        dir = fs::make_temp_dir("fa_vehicle_test").value();
+        std::ofstream(dir / "factoria.json", std::ios::binary) << R"({
+  "format": "factoria.project/1", "name": "Vehicle Test", "id": "com.example.vehicle",
+  "display": { "width": 320, "height": 180 }, "physics": { "fixedHz": 60 }
+})";
+    }
+    ~TempProject() {
+        std::error_code ec;
+        stdfs::remove_all(dir, ec);
+    }
+    bool has(const std::string& rel) const { return stdfs::exists(dir / rel); }
+    void write(const std::string& rel, const std::string& bytes) const {
+        stdfs::create_directories((dir / rel).parent_path());
+        std::ofstream(dir / rel, std::ios::binary) << bytes;
+    }
+};
+
+struct Fixture {
+    TempProject p;
+    Engine e;
+    Fixture() {
+        EngineConfig c;
+        c.projectDir = p.dir.generic_string();
+        c.headless = true;
+        c.hotReload = false;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
+    }
+    CommandResult call(const std::string& name, const Json& args) { return e.commands().call(name, args); }
+    Json ok(const std::string& name, const Json& args) {
+        auto r = call(name, args);
+        REQUIRE_MESSAGE(r.ok, name << ": " << r.error.dump());
+        return r.result;
+    }
+    std::string err(const std::string& name, const Json& args) {
+        auto r = call(name, args);
+        REQUIRE_FALSE_MESSAGE(r.ok, name);
+        return r.error.dump();
+    }
+    void undo(const Json& result) {
+        REQUIRE(result.contains("undo"));
+        for (const Json& c : result["undo"]) ok(c["command"].get<std::string>(), c["args"]);
+    }
+    World& world() { return e.world(); }
+    Entity find(const std::string& id) {
+        const Entity found = world().find_by_id(id);
+        REQUIRE_MESSAGE(!found.is_null(), id);
+        return found;
+    }
+    Entity child(Entity of, const std::string& name) {
+        for (Entity c : world().children(of))
+            if (world().info(c).name == name) return c;
+        FAIL("no child " << name);
+        return kNullEntity;
+    }
+    Vec3 at(Entity en) { return world().world_position(en); }
+    std::size_t entities() { return world().entities().size(); }
+};
+
+std::string base64(const std::vector<std::uint8_t>& d) {
+    static const char* t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for (std::size_t i = 0; i < d.size(); i += 3) {
+        const std::uint32_t v = (std::uint32_t(d[i]) << 16) | (i + 1 < d.size() ? std::uint32_t(d[i + 1]) << 8 : 0) |
+                                (i + 2 < d.size() ? d[i + 2] : 0);
+        out += t[(v >> 18) & 63];
+        out += t[(v >> 12) & 63];
+        out += i + 1 < d.size() ? t[(v >> 6) & 63] : '=';
+        out += i + 2 < d.size() ? t[v & 63] : '=';
+    }
+    return out;
+}
+
+// One node of a test model: a box of `size` or a wheel (a 16-sided cylinder along x) of the same, at `at`.
+struct Node {
+    std::string name;
+    bool round = false;
+    Vec3 at{}, size{1, 1, 1};
+    int parent = -1;
+};
+
+std::string gltf(const std::vector<Node>& nodes, Vec3 unit = {1, 1, 1}) {
+    std::vector<std::uint8_t> buf;
+    auto put = [&](const void* data, std::size_t n) {
+        const auto* b = static_cast<const std::uint8_t*>(data);
+        buf.insert(buf.end(), b, b + n);
+    };
+    std::vector<float> pos;
+    std::vector<std::uint16_t> idx;
+    // the box: 8 corners
+    for (int i = 0; i < 8; ++i)
+        pos.insert(pos.end(), {(i & 1) ? 0.5f : -0.5f, (i & 2) ? 0.5f : -0.5f, (i & 4) ? 0.5f : -0.5f});
+    idx = {0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5};
+    const std::size_t boxVerts = 8, boxIdx = idx.size();
+    for (int side = 0; side < 2; ++side)
+        for (int k = 0; k < 16; ++k)
+            pos.insert(pos.end(), {side ? 0.5f : -0.5f, 0.5f * std::cos(kTurn * float(k) / 16.0f),
+                                   0.5f * std::sin(kTurn * float(k) / 16.0f)});
+    for (std::uint16_t k = 0; k < 16; ++k) {
+        const std::uint16_t n = std::uint16_t((k + 1) % 16), a = k, b = n, c = std::uint16_t(16 + n),
+                            d = std::uint16_t(16 + k);
+        idx.insert(idx.end(), {a, b, c, a, c, d});
+    }
+    for (std::uint16_t k = 1; k < 15; ++k) {
+        idx.insert(idx.end(), {0, std::uint16_t(k + 1), k});
+        idx.insert(idx.end(), {16, std::uint16_t(16 + k), std::uint16_t(17 + k)});
+    }
+    const std::size_t wheelVerts = 32, wheelIdx = idx.size() - boxIdx;
+    put(pos.data(), pos.size() * sizeof(float));
+    const std::size_t indexStart = buf.size();
+    put(idx.data(), idx.size() * sizeof(std::uint16_t));
+
+    Json list = Json::array(), roots = Json::array();
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        const Node& n = nodes[i];
+        Json j = {{"name", n.name},
+                  {"translation", {n.at.x * unit.x, n.at.y * unit.y, n.at.z * unit.z}}};
+        if (n.size.x > 0.0f) {
+            j["mesh"] = n.round ? 1 : 0;
+            j["scale"] = {n.size.x * unit.x, n.size.y * unit.y, n.size.z * unit.z};
+        }
+        list.push_back(j);
+        if (n.parent < 0) roots.push_back(i);
+    }
+    for (std::size_t i = 0; i < nodes.size(); ++i)
+        if (nodes[i].parent >= 0) list[std::size_t(nodes[i].parent)]["children"].push_back(i);
+    auto mesh = [](int position, int indices, int material) {
+        const Json primitive = {
+            {"attributes", {{"POSITION", position}}}, {"indices", indices}, {"material", material}};
+        return Json::object({{"primitives", Json::array({primitive})}});
+    };
+    const Json doc = {
+        {"asset", {{"version", "2.0"}}},
+        {"scene", 0},
+        {"scenes", {{{"nodes", roots}}}},
+        {"nodes", list},
+        {"meshes", Json::array({mesh(0, 1, 0), mesh(2, 3, 1)})},
+        {"materials",
+         {{{"name", "paint"}, {"pbrMetallicRoughness", {{"baseColorFactor", {1, 0, 0, 1}}}}},
+          {{"name", "rubber"}, {"pbrMetallicRoughness", {{"baseColorFactor", {0, 0, 0, 1}}}}}}},
+        {"accessors",
+         {{{"bufferView", 0}, {"componentType", 5126}, {"count", boxVerts}, {"type", "VEC3"},
+           {"min", {-0.5, -0.5, -0.5}}, {"max", {0.5, 0.5, 0.5}}},
+          {{"bufferView", 1}, {"componentType", 5123}, {"count", boxIdx}, {"type", "SCALAR"}},
+          {{"bufferView", 0}, {"byteOffset", boxVerts * 12}, {"componentType", 5126}, {"count", wheelVerts},
+           {"type", "VEC3"}, {"min", {-0.5, -0.5, -0.5}}, {"max", {0.5, 0.5, 0.5}}},
+          {{"bufferView", 1}, {"byteOffset", boxIdx * 2}, {"componentType", 5123}, {"count", wheelIdx},
+           {"type", "SCALAR"}}}},
+        {"bufferViews",
+         {{{"buffer", 0}, {"byteOffset", 0}, {"byteLength", indexStart}, {"byteStride", 12}},
+          {{"buffer", 0}, {"byteOffset", indexStart}, {"byteLength", buf.size() - indexStart}}}},
+        {"buffers",
+         {{{"byteLength", buf.size()}, {"uri", "data:application/octet-stream;base64," + base64(buf)}}}}};
+    return doc.dump();
+}
+
+// A car in the glTF convention (front +z, so its left is +x): a body and four wheels of radius 0.3.
+std::vector<Node> car(const std::array<const char*, 4>& names = {"wheel_FL", "wheel_FR", "wheel_RL", "wheel_RR"}) {
+    return {{"body", false, {0, 0.75f, 0}, {1.7f, 0.9f, 4.0f}},
+            {names[0], true, {0.75f, 0.3f, 1.3f}, {0.2f, 0.6f, 0.6f}},
+            {names[1], true, {-0.75f, 0.3f, 1.3f}, {0.2f, 0.6f, 0.6f}},
+            {names[2], true, {0.75f, 0.3f, -1.3f}, {0.2f, 0.6f, 0.6f}},
+            {names[3], true, {-0.75f, 0.3f, -1.3f}, {0.2f, 0.6f, 0.6f}}};
+}
+
+std::vector<std::string> names_of(const Json& wheels) {
+    std::vector<std::string> out;
+    for (const Json& w : wheels) out.push_back(w["name"].get<std::string>());
+    return out;
+}
+
+Vec3 vec(const Json& j) { return {j[0].get<float>(), j[1].get<float>(), j[2].get<float>()}; }
+
+}  // namespace
+
+TEST_CASE("vehicle.create: words of part names in several languages") {
+    using namespace vehicle_fit;
+    for (const char* n : {"wheel_FL", "Wheel.001", "tyre-front-left", "TireRR", "FrontLeftWheel", "Rueda_Delantera_Izq",
+                          "llanta trasera", "roue avant gauche", "Pneu_AR", "ruota_posteriore", "roda dianteira",
+                          "Rad_VL", "Vorderrad", "whl_01", "\xE5\xB7\xA6\xE5\x89\x8D\xE8\xBD\xAE"}) {
+        CHECK_MESSAGE(says_wheel(n), n);
+        CHECK_MESSAGE(!says_not_a_wheel(n), n);
+    }
+    for (const char* n : {"body", "radiator", "hood", "Cylinder.003", "gradient"}) CHECK_MESSAGE(!says_wheel(n), n);
+    for (const char* n : {"SteeringWheel", "steering_wheel", "volante", "Lenkrad", "spare_wheel", "SpareTire",
+                          "rueda de repuesto", "roue de secours", "wheel_arch_FL", "flywheel", "Ersatzrad"})
+        CHECK_MESSAGE(says_not_a_wheel(n), n);
+    CHECK(says_caliper("BrakeCaliper_FL"));
+    for (const char* n : {"wheel_FL", "wheel_fr", "FrontLeftWheel", "rueda_delantera", "roue avant", "Vorderrad",
+                          "ruota anteriore", "roda dianteira", "Rad_VL"})
+        CHECK_MESSAGE(says_front_or_rear(n) == 1, n);
+    for (const char* n : {"wheel_RL", "wheel_rr", "RearRightWheel", "rueda_trasera", "roue arriere", "Hinterrad",
+                          "ruota posteriore", "roda traseira", "Rad_HL"})
+        CHECK_MESSAGE(says_front_or_rear(n) == -1, n);
+    for (const char* n : {"wheel", "wheel.001", "body"}) CHECK_MESSAGE(says_front_or_rear(n) == 0, n);
+}
+
+TEST_CASE("vehicle.create splits a model into a body and four wheels, and undo takes it back") {
+    Fixture f;
+    f.p.write("assets/car.gltf", gltf(car()));
+    const std::size_t before = f.entities();
+
+    const Json dry = f.ok("vehicle.create", {{"model", "assets/car.gltf"}, {"dryRun", true}});
+    CHECK(dry["mode"] == "model");
+    CHECK(dry["forward"] == "+z");
+    CHECK(dry["wheels"].size() == 4);
+    CHECK(dry["files"].size() == 5);
+    CHECK_FALSE(dry.contains("undo"));
+    CHECK(f.entities() == before);
+    CHECK_FALSE(f.p.has("assets/vehicles/car/body.glb"));
+    CHECK_FALSE(f.p.has("assets.json"));
+
+    const Json r = f.ok("vehicle.create", {{"model", "assets/car.gltf"}, {"position", {0, 0, 10}}});
+    CHECK(names_of(r["wheels"]) == std::vector<std::string>{"wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"});
+    CHECK(r["warnings"].empty());
+    CHECK(r["wheelbase"].get<double>() == doctest::Approx(2.6));
+    CHECK(r["track"].get<double>() == doctest::Approx(1.5));
+    for (const char* n : {"body", "wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"})
+        CHECK(f.p.has("assets/vehicles/car/" + std::string(n) + ".glb"));
+    CHECK(f.p.has("assets.json"));
+
+    const std::string id = r["entity"];
+    const Entity root = f.find(id);
+    const Vehicle* v = f.world().get<Vehicle>(root);
+    REQUIRE(v);
+    CHECK(v->drive == DriveLayout::Front);
+    CHECK(v->setup["preset"] == "cityCar");
+    CHECK(v->setup["feel"] == "balanced");
+    CHECK(v->setup["source"] == "assets/car.gltf");
+    const RigidBody3D* rb = f.world().get<RigidBody3D>(root);
+    REQUIRE(rb);
+    CHECK(rb->type == BodyType::Dynamic);
+    CHECK(rb->mass > 500.0f);
+
+    // It faces -z: the front left wheel is at -x, -z, on the ground at the position asked for.
+    const Entity fl = f.child(root, "wheel_fl");
+    CHECK(f.at(fl).x == doctest::Approx(-0.75));
+    CHECK(f.at(fl).y == doctest::Approx(0.3));
+    CHECK(f.at(fl).z == doctest::Approx(10 - 1.3));
+    const Wheel* w = f.world().get<Wheel>(fl);
+    REQUIRE(w);
+    CHECK(w->radius == doctest::Approx(0.3));
+    CHECK(w->width == doctest::Approx(0.2));
+    const Entity visual = f.child(root, "wheel_fl_visual");
+    CHECK(w->visual == visual);
+    CHECK(f.at(visual).x == doctest::Approx(f.at(fl).x));
+    REQUIRE(f.world().get<MeshRenderer>(visual));
+    CHECK(f.world().get<MeshRenderer>(visual)->mesh == "assets/vehicles/car/wheel_fl.glb");
+    CHECK(f.world().get<MeshRenderer>(f.child(root, "body"))->mesh == "assets/vehicles/car/body.glb");
+    CHECK_FALSE(f.world().get<MeshRenderer>(root));
+
+    // The collider leaves the wheels free: it is above their hubs and between them.
+    const Collider3D* c = f.world().get<Collider3D>(root);
+    REQUIRE(c);
+    CHECK(c->offset.y - c->size.y * 0.5f > 0.2f);
+    CHECK(c->size.x <= 1.7001f);
+    // The centre of mass is the middle of the box, so the box stops short at the far end (4 m less twice 0.26 m).
+    CHECK(c->size.z == doctest::Approx(3.48));
+    CHECK(c->offset.z == doctest::Approx(-0.26));
+
+    f.undo(r);
+    CHECK(f.entities() == before);
+}
+
+TEST_CASE("vehicle.create on an entity that shows the model keeps how it looks, and replace makes the same again") {
+    Fixture f;
+    f.p.write("assets/car.gltf", gltf(car()));
+    f.ok("scene.spawn", {{"id", "car"},
+                         {"name", "car"},
+                         {"components",
+                          {{"Transform", {{"position", {3, 0, 0}}}}, {"MeshRenderer", {{"mesh", "assets/car.gltf"}}}}}});
+    f.ok("scene.spawn", {{"id", "lamp"},
+                         {"name", "lamp"},
+                         {"parent", "car"},
+                         {"components", {{"Transform", {{"position", {0, 1, 2}}}}}}});
+    const Json before = f.ok("scene.get_entity", {{"id", "car"}})["components"];
+    const Vec3 lamp = f.at(f.find("lamp"));
+
+    const Json first = f.ok("vehicle.create", {{"entity", "car"}, {"preset", "sportsCar"}});
+    const Entity root = f.find("car");
+    CHECK(f.world().get<Transform>(root)->rotation.y == doctest::Approx(180));
+    CHECK(f.at(f.find("lamp")).z == doctest::Approx(lamp.z));
+    // The front of the model was at +z of the world and still is.
+    CHECK(f.at(f.child(root, "wheel_fl")).z == doctest::Approx(1.3));
+    CHECK(f.at(f.child(root, "wheel_fl")).x == doctest::Approx(3.75));
+    const std::size_t made = f.entities();
+
+    CHECK(f.err("vehicle.create", {{"entity", "car"}}).find("replace") != std::string::npos);
+    const Json again = f.ok("vehicle.create", {{"entity", "car"}, {"preset", "sportsCar"}, {"replace", true}});
+    CHECK(f.entities() == made);
+    CHECK(f.world().get<Transform>(root)->rotation.y == doctest::Approx(180));
+    CHECK(f.at(f.find("lamp")).z == doctest::Approx(lamp.z));
+    CHECK(f.at(f.child(root, "wheel_fl")).z == doctest::Approx(1.3));
+    CHECK(again["mass"] == first["mass"]);
+
+    f.undo(again);
+    CHECK(f.entities() == made);
+    CHECK(f.at(f.child(root, "wheel_fl")).z == doctest::Approx(1.3));
+    f.undo(first);
+    CHECK(f.entities() == made - 9);  // a body, four wheels and four visuals
+    const Json after = f.ok("scene.get_entity", {{"id", "car"}})["components"];
+    CHECK(after == before);
+    CHECK(f.at(f.find("lamp")).z == doctest::Approx(lamp.z));
+}
+
+TEST_CASE("vehicle.create leaves a spare and a steering wheel alone, and finds unnamed wheels by their shape") {
+    Fixture f;
+    auto named = car();
+    named.push_back({"spare_wheel", true, {0, 0.9f, -2.1f}, {0.2f, 0.6f, 0.6f}});
+    named.push_back({"SteeringWheel", true, {0.35f, 1.0f, 0.5f}, {0.05f, 0.36f, 0.36f}});
+    f.p.write("assets/jeep.gltf", gltf(named));
+    const Json r = f.ok("vehicle.create", {{"model", "assets/jeep.gltf"}, {"dryRun", true}});
+    CHECK(r["wheels"].size() == 4);
+    std::set<std::string> ignored;
+    for (const Json& i : r["ignored"]) ignored.insert(i["name"].get<std::string>());
+    CHECK(ignored.count("spare_wheel") == 1);
+    CHECK(ignored.count("SteeringWheel") == 1);
+
+    auto plain = car({"Cylinder", "Cylinder.001", "Cylinder.002", "Cylinder.003"});
+    plain.push_back({"Cylinder.004", true, {0, 1.3f, -1.9f}, {0.2f, 0.6f, 0.6f}});  // a spare on the roof
+    plain.push_back({"headlight_l", false, {0.6f, 0.7f, 2.0f}, {0.3f, 0.2f, 0.05f}});
+    f.p.write("assets/plain.gltf", gltf(plain));
+    const Json s = f.ok("vehicle.create", {{"model", "assets/plain.gltf"}, {"dryRun", true}});
+    CHECK(s["wheels"].size() == 4);
+    CHECK(s["forward"] == "+z");  // told by the headlight
+    CHECK(s["wheels"][0]["radius"].get<double>() == doctest::Approx(0.3));
+    CHECK(s["ignored"].size() == 1);
+}
+
+TEST_CASE("vehicle.create reads a model in centimetres that faces +x, under a parent node") {
+    Fixture f;
+    // Front +x, so its left is -z. Everything in centimetres under one node.
+    std::vector<Node> nodes = {{"Rig", false, {0, 0, 0}, {0, 0, 0}}};
+    nodes.push_back({"chassis", false, {0, 75, 0}, {400, 90, 170}, 0});
+    const std::array<std::pair<const char*, Vec3>, 4> wheels = {{{"rueda_delantera_izq", {130, 30, -75}},
+                                                                  {"rueda_delantera_der", {130, 30, 75}},
+                                                                  {"rueda_trasera_izq", {-130, 30, -75}},
+                                                                  {"rueda_trasera_der", {-130, 30, 75}}}};
+    for (const auto& [name, at] : wheels) {
+        nodes.push_back({name, false, at, {0, 0, 0}, 0});  // a group with the cylinder turned to lie along z
+        nodes.push_back({"mesh", false, {0, 0, 0}, {60, 60, 20}, int(nodes.size()) - 1});
+    }
+    // A 16-sided cylinder lies along x: turn it by swapping the scale of the mesh node with a rotation.
+    std::string model = gltf(nodes);
+    Json doc = parse_json(model).value();
+    for (Json& n : doc["nodes"])
+        if (n["name"] == "mesh") {
+            n["mesh"] = 1;
+            n["scale"] = {20, 60, 60};
+            n["rotation"] = {0, std::sqrt(0.5), 0, std::sqrt(0.5)};
+        }
+    f.p.write("assets/cm.gltf", doc.dump());
+    const std::string e = f.err("vehicle.create", {{"model", "assets/cm.gltf"}});
+    CHECK(e.find("\\\"scale\\\": 0.01") != std::string::npos);
+
+    const Json r = f.ok("vehicle.create", {{"model", "assets/cm.gltf"}, {"scale", 0.01}});
+    CHECK(r["forward"] == "+x");
+    CHECK(r["warnings"].empty());
+    REQUIRE(r["wheels"].size() == 4);
+    CHECK(names_of(r["wheels"]) == std::vector<std::string>{"wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"});
+    CHECK(r["wheels"][0]["from"][0] == "rueda_delantera_izq");
+    CHECK(vec(r["wheels"][0]["position"]).x == doctest::Approx(-0.75));
+    CHECK(vec(r["wheels"][0]["position"]).z == doctest::Approx(-1.3));
+    CHECK(r["wheels"][0]["radius"].get<double>() == doctest::Approx(0.3));
+}
+
+TEST_CASE("vehicle.create with three axles and with two wheels") {
+    Fixture f;
+    std::vector<Node> lorry = {{"cab", false, {0, 2.0f, 0}, {2.4f, 2.4f, 7.5f}}};
+    int i = 0;
+    for (float z : {2.7f, -1.35f, -2.65f})
+        for (float x : {1.0f, -1.0f})
+            lorry.push_back({"wheel" + std::to_string(++i), true, {x, 0.5f, z}, {0.4f, 1.0f, 1.0f}});
+    f.p.write("assets/lorry.gltf", gltf(lorry));
+    const Json r = f.ok("vehicle.create",
+                        {{"model", "assets/lorry.gltf"}, {"preset", "lorry"}, {"forward", "+z"}});
+    CHECK(names_of(r["wheels"]) ==
+          std::vector<std::string>{"wheel_a1l", "wheel_a1r", "wheel_a2l", "wheel_a2r", "wheel_a3l", "wheel_a3r"});
+    CHECK(r["wheels"][0]["steered"] == true);
+    CHECK(r["wheels"][0]["driven"] == false);
+    CHECK(r["wheels"][2]["driven"] == true);
+    CHECK(r["wheels"][4]["driven"] == true);
+    CHECK(r["warnings"].empty());
+    f.child(f.find(r["entity"]), "hitch");
+
+    std::vector<Node> bike = {{"frame", false, {0, 0.7f, 0}, {0.3f, 0.6f, 1.5f}},
+                              {"wheel_front", true, {0, 0.31f, 0.72f}, {0.12f, 0.62f, 0.62f}},
+                              {"wheel_rear", true, {0, 0.31f, -0.72f}, {0.18f, 0.62f, 0.62f}}};
+    f.p.write("assets/bike.gltf", gltf(bike));
+    const Json b = f.ok("vehicle.create", {{"model", "assets/bike.gltf"}, {"preset", "motorbike"}});
+    CHECK(names_of(b["wheels"]) == std::vector<std::string>{"wheel_f", "wheel_r"});
+    CHECK(b["wheels"][0]["side"] == 0);
+    CHECK(b["wheels"][1]["driven"] == true);
+    CHECK(b["track"] == 0.0);
+    CHECK(b["warnings"].empty());
+}
+
+TEST_CASE("vehicle.create from the child entities of a car: pivots, undo and replace") {
+    Fixture f;
+    f.ok("scene.spawn", {{"id", "car"}, {"name", "car"}, {"components", {{"Transform", Json::object()}}}});
+    f.ok("scene.spawn", {{"id", "hull"},
+                         {"name", "hull"},
+                         {"parent", "car"},
+                         {"components",
+                          {{"Transform", {{"position", {0, 0.75, 0}}, {"scale", {1.7, 0.9, 4}}}},
+                           {"MeshRenderer", {{"mesh", "cube"}}}}}});
+    int i = 0;
+    for (const Vec3 at : {Vec3{-0.75f, 0.3f, -1.3f}, Vec3{0.75f, 0.3f, -1.3f}, Vec3{-0.75f, 0.3f, 1.3f},
+                          Vec3{0.75f, 0.3f, 1.3f}}) {
+        const std::string id = "w" + std::to_string(++i);
+        f.ok("scene.spawn", {{"id", id},
+                             {"name", id},
+                             {"parent", "car"},
+                             {"components",
+                              {{"Transform",
+                                {{"position", {at.x, at.y, at.z}}, {"rotation", {0, 0, 90}}, {"scale", {0.6, 0.2, 0.6}}}},
+                               {"MeshRenderer", {{"mesh", "cylinder"}}}}}});
+    }
+    const std::size_t before = f.entities();
+    const Json transform = f.ok("scene.get_entity", {{"id", "w1"}})["components"]["Transform"];
+
+    const Json r = f.ok("vehicle.create", {{"entity", "car"}, {"preset", "offRoad"}});
+    CHECK(r["mode"] == "entity");
+    CHECK(r["files"].empty());
+    CHECK(r["wheels"].size() == 4);
+    const Entity car = f.find("car");
+    const Entity pivot = f.child(car, "wheel_fl_visual");
+    CHECK(f.world().parent(f.find("w1")) == pivot);
+    CHECK(f.at(f.find("w1")).x == doctest::Approx(-0.75));
+    CHECK(f.at(f.find("w1")).z == doctest::Approx(-1.3));
+    CHECK(f.world().get<MeshRenderer>(f.find("hull")));
+    CHECK(f.entities() == before + 8);
+
+    const Json again = f.ok("vehicle.create", {{"entity", "car"}, {"replace", true}});
+    CHECK(f.entities() == before + 8);
+    CHECK(f.world().parent(f.find("w1")) == f.child(car, "wheel_fl_visual"));
+    CHECK(f.at(f.find("w1")).z == doctest::Approx(-1.3));
+
+    f.undo(again);
+    CHECK(f.world().get<Vehicle>(car)->setup["preset"] == "offRoad");
+    CHECK(f.world().parent(f.find("w1")) == f.child(car, "wheel_fl_visual"));
+    f.undo(r);
+    CHECK(f.entities() == before);
+    CHECK(f.world().parent(f.find("w1")) == car);
+    CHECK_FALSE(f.world().get<Vehicle>(car));
+    CHECK_FALSE(f.world().get<RigidBody3D>(car));
+    CHECK(f.ok("scene.get_entity", {{"id", "w1"}})["components"]["Transform"] == transform);
+}
+
+TEST_CASE("vehicle.create builds every preset in every feel out of shapes, with no warning") {
+    Fixture f;
+    REQUIRE(vehicle_presets().size() == 7);
+    REQUIRE(vehicle_feels().size() == 3);
+    for (const VehiclePreset& preset : vehicle_presets())
+        for (const VehicleFeel& feel : vehicle_feels()) {
+            CAPTURE(preset.name);
+            CAPTURE(feel.name);
+            const Json r = f.ok("vehicle.create", {{"preset", preset.name}, {"feel", feel.name}});
+            CHECK(r["mode"] == "placeholder");
+            CHECK(r["warnings"].empty());
+            CHECK(r["mass"].get<double>() == doctest::Approx(preset.mass));
+            const Entity root = f.find(r["entity"]);
+            const Vehicle& v = *f.world().get<Vehicle>(root);
+            CHECK(vehicle_problems(v).empty());
+            double corner = preset.mass / double(r["wheels"].size());
+            for (const Json& row : r["wheels"]) {
+                const Wheel& w = *f.world().get<Wheel>(f.find(row["id"]));
+                CHECK(wheel_problems(w).empty());
+                // Stable at 60 Hz with a margin: spring and anti-roll bar of one corner, k dt^2 / m.
+                const double omega = 6.283185307 * w.suspensionFrequency;
+                const double step = (omega * omega + 2.0 * w.antiRoll / corner) / 3600.0;
+                CHECK(step < 0.5);
+                // The spring holds the car inside its travel at rest.
+                CHECK(9.81 / (omega * omega) < w.suspensionTravel - w.bumpStop);
+            }
+            f.undo(r);
+        }
+    CHECK(f.entities() == 0);
+}
+
+TEST_CASE("vehicle.apply_preset tunes, keeps what it is told to and reports hand edits") {
+    Fixture f;
+    const Json made = f.ok("vehicle.create", {{"preset", "cityCar"}});
+    const std::string id = made["entity"], wheel = made["wheels"][0]["id"];
+    f.ok("scene.set_component", {{"id", id}, {"component", "Vehicle"}, {"fields", {{"finalDrive", 3.0}}}});
+    f.ok("scene.set_component", {{"id", wheel}, {"component", "Wheel"}, {"fields", {{"tyreGrip", 1.4}}}});
+    const float mass = f.world().get<RigidBody3D>(f.find(id))->mass;
+    const float radius = f.world().get<Wheel>(f.find(wheel))->radius;
+
+    const Json dry = f.ok("vehicle.apply_preset", {{"entity", id}, {"preset", "sportsCar"}, {"dryRun", true}});
+    CHECK(dry["changed"].size() > 8);
+    CHECK(f.world().get<Vehicle>(f.find(id))->finalDrive == doctest::Approx(3.0));
+
+    const Json r = f.ok("vehicle.apply_preset",
+                        {{"entity", id}, {"preset", "sportsCar"}, {"keep", {"finalDrive", "Wheel.tyreGrip"}}});
+    const Vehicle& v = *f.world().get<Vehicle>(f.find(id));
+    CHECK(v.finalDrive == doctest::Approx(3.0));
+    CHECK(v.drive == DriveLayout::Rear);
+    CHECK(v.setup["preset"] == "sportsCar");
+    CHECK(v.setup["mode"] == "shapes");
+    CHECK(f.world().get<Wheel>(f.find(wheel))->tyreGrip == doctest::Approx(1.4));
+    CHECK(f.world().get<Wheel>(f.find(wheel))->tyre == "sport");
+    CHECK(f.world().get<Wheel>(f.find(wheel))->radius == radius);
+    CHECK(f.world().get<RigidBody3D>(f.find(id))->mass == mass);
+    CHECK(r["overwritten"].empty());
+    f.undo(r);
+    CHECK(f.world().get<Vehicle>(f.find(id))->drive == DriveLayout::Front);
+    CHECK(f.world().get<Wheel>(f.find(wheel))->tyre == "road");
+
+    // Without `keep` the hand edits are overwritten, and said.
+    const Json o = f.ok("vehicle.apply_preset", {{"entity", id}, {"feel", "arcade"}});
+    std::set<std::string> fields;
+    for (const Json& row : o["overwritten"]) fields.insert(row["field"].get<std::string>());
+    CHECK(fields == std::set<std::string>{"finalDrive", "tyreGrip"});
+
+    const std::string unknown = f.err("vehicle.apply_preset", {{"entity", id}, {"feel", "arcad"}});
+    CHECK(unknown.find("arcade") != std::string::npos);
+    CHECK(f.err("vehicle.apply_preset", {{"entity", id}, {"feel", "arcade"}, {"keep", {"tireGrip"}}})
+              .find("tyreGrip") != std::string::npos);
+    CHECK(f.err("vehicle.apply_preset", {{"entity", id}}).find("nothing to apply") != std::string::npos);
+}
+
+TEST_CASE("vehicle.create refuses what it cannot do, and says what is there") {
+    Fixture f;
+    f.p.write("assets/one.gltf", gltf({{"wholeCar", false, {0, 0.7f, 0}, {1.7f, 1.4f, 4}}}));
+    f.p.write("assets/car.gltf", gltf(car()));
+    const std::string single = f.err("vehicle.create", {{"model", "assets/one.gltf"}});
+    CHECK(single.find("single mesh") != std::string::npos);
+    CHECK(single.find("wholeCar") != std::string::npos);
+    CHECK(f.err("vehicle.create", {{"preset", "citycar2"}}).find("cityCar") != std::string::npos);
+    const std::string wheel = f.err("vehicle.create", {{"model", "assets/car.gltf"}, {"wheels", {"wheel_F", "body"}}});
+    CHECK(wheel.find("wheel_FL") != std::string::npos);
+    CHECK(f.err("vehicle.create", {{"model", "assets/none.gltf"}}).find("no file") != std::string::npos);
+    CHECK_FALSE(f.call("vehicle.create", {{"model", "../outside.gltf"}}).ok);
+    CHECK_FALSE(f.call("vehicle.create", {{"model", "assets/car.gltf"}, {"dir", "../outside"}}).ok);
+    f.ok("scene.spawn", {{"id", "flat"}, {"components", {{"RigidBody2D", Json::object()}}}});
+    CHECK(f.err("vehicle.create", {{"entity", "flat"}}).find("RigidBody2D") != std::string::npos);
+    CHECK(f.entities() == 1);
+    CHECK_FALSE(f.p.has("assets/vehicles"));
+
+    // A file it did not make is not written over.
+    f.p.write("assets/vehicles/car/body.glb", "mine");
+    CHECK(f.err("vehicle.create", {{"model", "assets/car.gltf"}, {"replace", true}}).find("already exists") !=
+          std::string::npos);
+    CHECK(f.entities() == 1);
+}
+
+TEST_CASE("vehicle.create names the parts it is told are wheels") {
+    Fixture f;
+    f.p.write("assets/car.gltf", gltf(car({"a", "b", "c", "d"})));
+    const Json r = f.ok("vehicle.create",
+                        {{"model", "assets/car.gltf"}, {"wheels", {"a", "b", "c", "d"}}, {"dryRun", true}});
+    CHECK(r["wheels"].size() == 4);
+    CHECK(r["wheels"][0]["from"].size() == 1);
+}

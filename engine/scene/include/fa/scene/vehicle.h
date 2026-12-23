@@ -69,6 +69,7 @@ struct Vehicle {
     float dragArea = 0.66f;
     float downforceArea = 0.0f;
     float downforceBalance = 0.5f;
+    Json setup = Json::object();  // what vehicle.create and vehicle.apply_preset note for themselves
     // State (read only, saved)
     float rpm = 0.0f;
     std::int32_t currentGear = 0;
