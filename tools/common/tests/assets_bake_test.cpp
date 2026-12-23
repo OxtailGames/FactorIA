@@ -529,7 +529,10 @@ TEST_CASE("assets.bake_sheet: a graph file does not take the Animator away from 
     REQUIRE_MESSAGE(plain.ok, plain.error.dump());
     const CommandResult graphed = bake("prefabs/graphed.prefab.json", "assets/graphed.png");
     REQUIRE_MESSAGE(graphed.ok, graphed.error.dump());
-    CHECK(read_all(p.file("assets/graphed.png")) == read_all(p.file("assets/plain.png")));
+    // the pixels: the files carry their own recipe, which names the prefab
+    const ImageDiff d = diff_images(read_png(p.file("assets/graphed.png")), read_png(p.file("assets/plain.png")), 0.0f);
+    CHECK(d.sameSize);
+    CHECK(d.maxError == 0.0);
 }
 
 TEST_CASE("assets.bake_sheet: the clip entries teach (unknown clip, no Animator, clip with call)") {
