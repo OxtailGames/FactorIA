@@ -53,6 +53,7 @@ constexpr float kManifoldGap = 0.003f;  // box-box manifold points this far abov
 constexpr int kRigidIterations = 8;     // velocity iterations of the rigid-body solver, per sub-step
 constexpr int kChainIterations = 16;    // ...for the bodies of a chain of three or more joined bodies (a rope bridge)
 constexpr float kChainDrag = 1.0f;      // ...and those bodies lose this much speed per second (1/s): a bridge settles
+constexpr float kJointMassRatio = 20.0f;  // jointed bodies: the heaviest counts as at most this many times a lighter one
 // A bone that moves or turns faster than this between two steps, and was not already about that fast the step before,
 // has jumped (a teleport, a respawn): no velocity.
 constexpr float kBoneMaxSpeed = 50.0f;   // m/s
@@ -1708,7 +1709,32 @@ void Physics3D::step(World& world, float dt) {
         for (std::size_t i = 0; i < n; ++i) {
             bodies_[i].iterations = kRigidIterations;
             bodies_[i].chainDrag = 0.0f;
+            bodies_[i].posed = false;
             if (inJoint[i] && dyn(i)) ++size[chains.find(i)];
+        }
+        for (std::size_t i = 0; i < n; ++i)
+            if (dyn(i) && size[chains.find(i)] >= 2) {
+                bodies_[i].posed = true;
+                chainsMarked_ = true;
+            }
+        // A light body cannot carry a far heavier one through a few iterations: it was flung about ever faster. Among
+        // jointed bodies, one counts as at least 1/kJointMassRatio of the heaviest (it falls no differently, it only
+        // answers the joints and the contacts as a heavier body would).
+        std::vector<float>& heaviest = S.heaviest;
+        heaviest.assign(n, 0.0f);
+        for (std::size_t i = 0; i < n; ++i)
+            if (bodies_[i].posed) {
+                float& top = heaviest[chains.find(i)];
+                top = std::max(top, bodies_[i].mass);
+            }
+        for (std::size_t i = 0; i < n; ++i) {
+            Body& b = bodies_[i];
+            if (!b.posed) continue;
+            const float least = heaviest[chains.find(i)] / kJointMassRatio;
+            if (b.mass >= least) continue;
+            const float scale = b.mass / least;
+            b.invMass *= scale;
+            b.invI = b.invI * scale;
         }
         for (std::size_t i = 0; i < n; ++i)
             if (dyn(i) && size[chains.find(i)] >= 3) {

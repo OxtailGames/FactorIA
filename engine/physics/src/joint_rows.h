@@ -40,18 +40,19 @@ inline Vec3 finite_vec(Vec3 v) {
             bounded_signed(v.z, kJointMaxLength)};
 }
 
-// How fast a one-sided row may approach (err > 0, still inside the limit) or must return (err < 0). The position error of
-// a chain is removed by correct_joints, so its rows only stop the motion.
-inline float limit_bound(float err, float h, bool chain) {
+// How fast a one-sided row may approach (err > 0, still inside the limit) or must return (err < 0). An error removed by
+// correct_joints (`posed`) is not put into the velocity: the row only stops the motion.
+inline float limit_bound(float err, float h, bool posed) {
     if (err > 0.0f) return err / h;
-    return chain ? 0.0f : std::max(kJointBeta * err / h, -kJointMaxBias);
+    return posed ? 0.0f : std::max(kJointBeta * err / h, -kJointMaxBias);
 }
 
-// A joint of a chain (three or more jointed dynamic bodies, see kChainIterations): its anchors are brought together by
-// moving the bodies, not through the velocity.
+// A joint among two or more jointed dynamic bodies: what it is off is removed by moving and turning the bodies, not
+// through the velocity. Several joints are solved only roughly in a step, and a correction speed left in the velocity is
+// then added again and again: a rigid arm of two links swung ever harder.
 template <class B>
-bool in_chain(const B& a, const B* b) {
-    return a.chainDrag > 0.0f || (b && b->chainDrag > 0.0f);
+bool by_position(const B& a, const B* b) {
+    return a.posed || (b && b->posed);
 }
 
 inline float wrap_pi(float a) {

@@ -422,7 +422,8 @@ private:
         bool jointed = false;       // has a Joint3D: always a rotating rigid body
         bool startChecked = false;  // the start-overlap check ran for this body
         float carry = 0.0f;         // fraction of a sub-step's move left undone because of too many impacts
-        float chainDrag = 0.0f;     // > 0 for a body of a joint chain (the joint code reads it as that mark)
+        float chainDrag = 0.0f;     // > 0 for a body of a joint chain (three or more jointed dynamic bodies)
+        bool posed = false;         // jointed to another dynamic body: joint errors are removed by position (by_position)
         float jointDrag = 1.0f;     // RigidBody3D.chainDrag: the extra velocity damping (1/s) of that body in a chain
         int iterations = 8;         // solver iterations per sub-step for the constraints of this body
         bool navObstacle = false;   // Collider3D.navObstacle: blocks NavMesh3D cells instead of being baked into them
@@ -609,6 +610,7 @@ private:
         std::unordered_set<std::uint64_t> joinTargets;  // sync: bodies another entity's Joint3D is attached to
         UnionFind chains, islands;
         std::vector<int> chainSize, carrier;
+        std::vector<float> heaviest;  // per group of jointed dynamic bodies, at its root
         std::vector<char> inJoint, charCarried, inScope, loaded, isMover, isSpecial, supported, hold, ready;
         std::vector<std::size_t> carriable, riders, toiBodies, movers, special, groupOf, root;
         std::vector<std::size_t> boneBodies;  // the bodies on bones that take a velocity in this step
@@ -843,6 +845,15 @@ private:
         }
         void solve(const float* rhs, float* x) const;
     };
+    // A motor, limit or spring row solved while the joint's block (Rows6) stays as it is: `lin` and `ang` are the
+    // impulse of one unit on the row together with what the block has to push back (`c` of each of its rows), and `k` the
+    // rate that unit gives. Solved against the bare row instead, a long lever arm made the row and the block undo each
+    // other sub-step after sub-step, ever harder.
+    struct HeldRow {
+        Vec3 lin, ang;
+        float c[6]{};
+        float k = 1.0f;
+    };
     struct Dof {
         JointMotion3D motion = JointMotion3D::Locked;
         float lower = 0.0f, upper = 0.0f;
@@ -904,9 +915,9 @@ private:
         float swingImp = 0.0f, twistLowImp = 0.0f, twistUpImp = 0.0f, rodImp = 0.0f, springImp = 0.0f;
         // Per sub-step cache (prepare_joints).
         Vec3 rA, rB, pBias, kinv[3], aw, t1, t2, fixBias;
-        float k1 = 1.0f, k2 = 1.0f, kAxis = 1.0f;
+        float kAxis = 1.0f;
         Vec3 n, s;  // slider / distance: the row's direction and B's lever arm
-        float kp11 = 1.0f, kp12 = 0.0f, kp22 = 1.0f, kLin = 1.0f, lengthError = 0.0f;
+        float kLin = 1.0f, lengthError = 0.0f;
         Soft soft{};
         Vec3 swingJ, twistU;
         float swingGap = 0.0f, swingK = 1.0f, twistCos = 1.0f, twistK = 1.0f;
@@ -932,7 +943,9 @@ private:
         // Breaking and the reaction: the impulses of a step, summed over its sub-steps (on A).
         float breakForce = 0.0f, breakTorque = 0.0f;
         bool broken = false;                            // Joint3D.broken when last seen
-        Rows6 lock;                                     // sixDof: the locked axes, solved together
+        Rows6 lock;                                     // the rows held exactly (hinge, slider, fixed, sixDof locks)
+        HeldRow axisRow;                                // hinge, slider, distance: the motor and limit row
+        HeldRow held[6];                                // sixDof: the rows of the axes that are not locked
         int lockAxis[6]{};                              // the axis (0..5) of each of its rows
         Vec3 corrP{}, corrL{}, carriedP{}, carriedL{};  // the correction part of the impulse, now and a step ago
         bool measured = false;                          // solved in this step
@@ -955,11 +968,16 @@ private:
     static void read_sixdof(JointState& j, const Joint3D& jt);
     static void build_sixdof_frame(JointState& j, const Joint3D& jt);
     static void prepare_sixdof(JointState& j, const Body& A, const Body* B, float h);
+    static void sixdof_angles(JointState& j, const Body& A, const Vec3* RB, DofRow* turns);
     static void warm_sixdof(JointState& j, Body& A, Body* B);
     void solve_sixdof(JointState& j, Body& A, Body* B, float h);
     static void prepare_drive(JointState& j, const Body& A, const Body* B, float h);
     static void solve_drive(JointState& j, Body& A, Body* B, float h);
     static void factor_rows(Rows6& rows, const Body& A, const Body* B, Vec3 leverA, Vec3 leverB);
+    static HeldRow hold_row(const Rows6& rows, const Body& A, const Body* B, Vec3 leverA, Vec3 leverB, Vec3 lin,
+                            Vec3 ang);
+    // Applies `impulse` to a held row and writes what the block pushed back into the joint's accumulated impulses.
+    static void push_held(JointState& j, Body& A, Body* B, Vec3 leverB, const HeldRow& row, float impulse);
     static void correction_impulse(const JointState& j, const Body& A, const Body* B, float h, Vec3& P, Vec3& L);
     void bound_joint_speeds();
     void measure_joints(float h);  // adds the impulses of the sub-step that has ended to the step's reaction
@@ -967,9 +985,13 @@ private:
     static Vec3 joint_velocity(const JointState& j, const Body& A, const Body* B);
     static void push_pair(const JointState& j, Body& A, Body* B, Vec3 impulse);
     void solve_slider(JointState& j, Body& A, Body* B, float h);
+    static void solve_block(const JointState& j, Body& A, Body* B, Vec3 leverB, const float* target, float* x);
+    static void lock_errors(JointState& j, const Body& A, const Body* B, Rows6& rows, float* off);
+    static void correct_locked(const JointState& j, Body& A, Body* B, Vec3 rA, Vec3 rB, Vec3 move, const Rows6& turns,
+                               const float* off, float h);
     // lower <= value <= upper along n: a slider's position, a distance joint's length, a translation of a sixDof.
-    void solve_length_limits(const JointState& j, Body& A, Body* B, float h, Vec3 n, float k, float value, float lower,
-                             float upper, float& lowImp, float& upImp);
+    void solve_length_limits(JointState& j, Body& A, Body* B, float h, Vec3 n, const HeldRow& row, float value,
+                             float lower, float upper, float& lowImp, float& upImp);
     void solve_distance(JointState& j, Body& A, Body* B, float h);
     static void push_at(Body& b, Vec3 r, Vec3 impulse);  // impulse at offset r from the centre
     static void push_ang(Body& b, Vec3 L);               // pure angular impulse
