@@ -9,6 +9,7 @@
 #include <limits>
 #include <set>
 #include <span>
+#include <unordered_map>
 
 #include "fa/core/deprecation.h"
 #include "fa/core/features.h"
@@ -109,6 +110,41 @@ struct PendingRef {
     std::string pointer;
 };
 
+// The ids a prefab file uses for its own entities mean those of the instance being loaded, not whatever entity of the
+// scene already has that id (a second instance of a jointed prefab). So before an instance is created, every node of the
+// file gets a key "<mark>scope<mark>id" and every entity field that names one of those ids holds that key instead.
+constexpr char kPrefabMark = '\x1f';
+
+void collect_node_ids(const Json& node, std::set<std::string>& ids) {
+    if (node.contains("id") && node["id"].is_string()) ids.insert(node["id"].get<std::string>());
+    if (node.contains("children") && node["children"].is_array())
+        for (const Json& c : node["children"]) collect_node_ids(c, ids);
+}
+
+void scope_prefab_refs(Json& node, const std::set<std::string>& ids, const std::string& scope) {
+    if (!node.is_object()) return;
+    if (node.contains("id") && node["id"].is_string()) {
+        const std::string key = scope + node["id"].get<std::string>();
+        node[key] = true;
+    }
+    if (node.contains("components") && node["components"].is_object()) {
+        for (auto c = node["components"].begin(); c != node["components"].end(); ++c) {
+            const TypeInfo* type = TypeRegistry::global().find_ci(c.key());
+            if (!type || !c->is_object()) continue;
+            for (auto v = c->begin(); v != c->end(); ++v) {
+                if (!v->is_string() || ids.count(v->get<std::string>()) == 0) continue;
+                for (const FieldInfo& f : type->fields)
+                    if (f.kind == FieldKind::Entity && iequals(f.name, v.key())) {
+                        *v = scope + v->get<std::string>();
+                        break;
+                    }
+            }
+        }
+    }
+    if (node.contains("children") && node["children"].is_array())
+        for (Json& c : node["children"]) scope_prefab_refs(c, ids, scope);
+}
+
 class Loader {
 public:
     Loader(World& w, LoadReport& r, std::string source) : world_(w), report_(r), source_(std::move(source)) {}
@@ -148,6 +184,8 @@ private:
     std::string source_;
     std::string note_;  // appended to hints while inside a prefab-expanded entity
     std::vector<PendingRef> pending_;
+    int prefabScopes_ = 0;                                 // prefab instances expanded so far
+    std::unordered_map<std::string, Entity> prefabNodes_;  // scope_prefab_refs key -> the entity created for the node
     bool deferMissing_ =
         false;  // a reference to an id that does not exist yet is a warning and goes to report_.deferred
     std::vector<std::string> prefabStack_;
@@ -316,7 +354,15 @@ void Loader::resolve_one(const PendingRef& ref) {
     if (!world_.alive(ref.owner)) return;
     void* obj = world_.get(ref.owner, *ref.type);
     if (!obj) return;
-    const Json& v = ref.value;
+    Json v = ref.value;
+    Entity own = kNullEntity;  // the entity of the same prefab instance that the prefab file names
+    if (v.is_string() && !v.get_ref<const std::string&>().empty() &&
+        v.get_ref<const std::string&>()[0] == kPrefabMark) {
+        const std::string key = v.get<std::string>();
+        if (const auto it = prefabNodes_.find(key); it != prefabNodes_.end() && world_.alive(it->second))
+            own = it->second;
+        v = key.substr(key.find(kPrefabMark, 1) + 1);
+    }
     if (!v.is_string()) {
         error(ref.pointer,
               "Field '" + ref.field->name + "' must be the string id of an entity (or null), got " +
@@ -324,7 +370,7 @@ void Loader::resolve_one(const PendingRef& ref) {
               "Example: \"" + ref.field->name + "\": \"player\". Ids are listed by scene.list_entities.");
         return;
     }
-    Entity target = world_.find_by_id(v.get_ref<const std::string&>());
+    Entity target = own.is_null() ? world_.find_by_id(v.get_ref<const std::string&>()) : own;
     if (target.is_null()) {
         std::vector<std::string> ids;
         for (Entity x : world_.entities()) ids.push_back(world_.id_of(x));
@@ -514,6 +560,10 @@ bool Loader::expand_prefab(const Json& j, const std::string& ptr, Json& out) {
         return false;
     }
     Json merged = pj["entity"];
+    std::set<std::string> ids;
+    collect_node_ids(merged, ids);
+    // Before the overrides and the instance's own keys: what they name are ids of the scene.
+    scope_prefab_refs(merged, ids, std::string(1, kPrefabMark) + std::to_string(++prefabScopes_) + kPrefabMark);
     if (j.contains("overrides") && !apply_child_overrides(merged, j["overrides"], ptr + "/overrides", path)) {
         // errors are reported; keep expanding so every problem of the file shows up at once
     }
@@ -588,6 +638,10 @@ Entity Loader::load_entity(const Json& jIn, Entity parent, const std::string& pt
     // Unknown keys
     for (auto it = j.begin(); it != j.end(); ++it) {
         const std::string& key = it.key();
+        if (!key.empty() && key[0] == kPrefabMark) {
+            prefabNodes_[key] = e;
+            continue;
+        }
         const auto& valid = entity_keys();
         if (std::find(valid.begin(), valid.end(), key) != valid.end()) continue;
         if (key == "$schema" || key == "$prefab" || key == "$fromPrefab" || key == "_comment" || key == "comment" ||
@@ -1417,12 +1471,6 @@ Entity instantiate_prefab(World& world, std::string_view prefabPath, Entity pare
 }
 
 namespace {
-void collect_node_ids(const Json& node, std::set<std::string>& ids) {
-    if (node.contains("id") && node["id"].is_string()) ids.insert(node["id"].get<std::string>());
-    if (node.contains("children") && node["children"].is_array())
-        for (const Json& c : node["children"]) collect_node_ids(c, ids);
-}
-
 // Joint3D.reference is a pose relative to the connected body. To the world, or to a body outside the prefab, it would be
 // wrong in an instance placed or turned elsewhere, so the prefab leaves it out and the instance takes its own pose.
 void drop_outside_joint_references(Json& node, const std::set<std::string>& ids) {

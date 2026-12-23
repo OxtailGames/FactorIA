@@ -2333,12 +2333,12 @@ struct Ragdoll {
     Json getUpClips = Json::array();
     std::string resumeState;  // Animator.state written when getting up ends ("" = left as it is)
     bool autoGetUp = false;
-    float settleSpeed = 0.15f;  // m/s: the pelvis is slow under this
-    float settleTime = 1.0f;    // seconds (counted in steps) it has to stay slow to be settled
-    float blendTime = 0.35f;    // seconds of the blends into and out of the get-up clip
-    Vec3 impulse{0, 0, 0};      // N*s given at the next step it is physical, then cleared
-    std::string impulseBone;    // the bone `impulse` hits ("" = all of it)
-    bool settled = false;       // runtime: physical and at rest for settleTime
+    float settleSpeed = 0.15f;       // m/s: the pelvis is slow under this
+    float settleTime = 1.0f;         // seconds (counted in steps) it has to stay slow to be settled
+    float blendTime = 0.5f;          // seconds of the blends into and out of the get-up clip
+    Vec3 impulse{0, 0, 0};           // N*s given at the next step it is physical, then cleared
+    std::string impulseBone;         // the bone `impulse` hits ("" = all of it)
+    bool settled = false;            // runtime: physical and at rest for settleTime
     Json progress = Json::object();  // engine state that is saved with the scene: not for writing
     ArrayF32 fromPose;               // engine state: the pose a get-up started from (translation, rotation per node)
     ArrayF32 anchor;                 // engine state: the entity's world matrix when the bodies were last placed
@@ -2844,7 +2844,7 @@ struct SceneSettings {
     Color tint2D{1.0f, 1.0f, 1.0f, 1.0f};  // M109: multiplied into every world-space 2D visual (white = no change)
     Vec2 gravity2D{0, -980};               // world units/s^2 (pixels for 2D)
     Vec3 gravity3D{0, -9.81f, 0};          // m/s^2
-    std::int32_t ragdollBudget = 16;       // ragdolls that keep simulating; beyond it resting ones freeze (0 = no limit)
+    std::int32_t ragdollBudget = 16;  // ragdolls that keep simulating; beyond it resting ones freeze (0 = no limit)
     Color fogColor{0.5f, 0.6f, 0.7f, 1.0f};
     float fogDensity = 0.0f;                      // 0 = no fog
     Color skyColor{0.45f, 0.62f, 0.85f, 1.0f};    // 3D background gradient top (used when a perspective camera clears)

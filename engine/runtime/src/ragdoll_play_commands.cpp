@@ -35,9 +35,9 @@ Vec3 read_impulse(const Json& a) {
 
 Json reply(const World& world, Entity e) {
     const Ragdoll* r = world.get<Ragdoll>(e);
-    const char* state = !r || r->state == RagdollState::Animated  ? "animated"
-                        : r->state == RagdollState::Ragdoll       ? "ragdoll"
-                                                                  : "gettingUp";
+    const char* state = !r || r->state == RagdollState::Animated ? "animated"
+                        : r->state == RagdollState::Ragdoll      ? "ragdoll"
+                                                                 : "gettingUp";
     return Json{{"entity", world.id_of(e)}, {"state", state}};
 }
 
@@ -47,7 +47,8 @@ void register_ragdoll_play_commands(Engine&, Engine::Impl& I) {
     I.commands.add(
         {"ragdoll.activate", "Make a character with a Ragdoll go limp, with an optional shove.",
          "Its bodies leave their bones with the pose and the speed they have, in the next fixed step, and its model "
-         "follows them. `impulse` (N*s, world axes) is shared by the bodies as one change of speed, or goes to the body "
+         "follows them. `impulse` (N*s, world axes) is shared by the bodies as one change of speed, or goes to the "
+         "body "
          "of `bone` only. Animated root motion, IK3D and the character controller of that character stop until it has "
          "got up; ragdoll.recover gets it up. The same as `ragdoll.activate(entity, opts)` in a script. The entity "
          "needs the Ragdoll component and bodies: ragdoll.create makes both. Example: ragdoll.activate "
@@ -61,7 +62,8 @@ void register_ragdoll_play_commands(Engine&, Engine::Impl& I) {
             const Entity e = need_entity(I.world, a, "entity");
             const std::string bone = a.contains("bone") && a["bone"].is_string() ? a["bone"].get<std::string>() : "";
             auto r = ragdoll_activate(I.world, e, read_impulse(a), bone);
-            if (!r.ok()) throw CommandError("invalid_argument", "ragdoll.activate: " + r.error().message, r.error().hint);
+            if (!r.ok())
+                throw CommandError("invalid_argument", "ragdoll.activate: " + r.error().message, r.error().hint);
             return reply(I.world, e);
         });
     I.commands.add(
@@ -77,7 +79,8 @@ void register_ragdoll_play_commands(Engine&, Engine::Impl& I) {
         [&I](const Json& a) {
             const Entity e = need_entity(I.world, a, "entity");
             auto r = ragdoll_recover(I.world, e);
-            if (!r.ok()) throw CommandError("invalid_argument", "ragdoll.recover: " + r.error().message, r.error().hint);
+            if (!r.ok())
+                throw CommandError("invalid_argument", "ragdoll.recover: " + r.error().message, r.error().hint);
             return reply(I.world, e);
         });
     declare_command_capabilities(I.commands, {{"ragdoll.activate", capability_sets::changes_state()},

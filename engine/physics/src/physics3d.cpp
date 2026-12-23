@@ -114,6 +114,13 @@ bool is_turned(const Vec3* r) {
            std::fabs(r[1].z) > kAlignedEps || std::fabs(r[2].x) > kAlignedEps || std::fabs(r[2].y) > kAlignedEps;
 }
 
+// The collider offset in world axes. A half turn leaves the basis along the axes (is_turned says no, a box looks the
+// same) but points the offset the other way.
+Vec3 turned_offset(const Vec3* r, Vec3 local) {
+    const bool straight = !is_turned(r) && r[0].x > 0.0f && r[1].y > 0.0f && r[2].z > 0.0f;
+    return straight ? local : frame_to_world(r, local);
+}
+
 // Unit quaternion <-> basis columns (the columns of Mat4::from_quat).
 void axes_of(Quat q, Vec3* ax) {
     const float xx = q.x * q.x, yy = q.y * q.y, zz = q.z * q.z, xy = q.x * q.y, xz = q.x * q.z, yz = q.y * q.z;
@@ -312,8 +319,7 @@ void Physics3D::wake_touching(std::uint64_t seq) {
 bool Physics3D::filters_pass(const Body& a, const Body& b) {
     if (!a.noCollide.empty() && std::find(a.noCollide.begin(), a.noCollide.end(), b.seq) != a.noCollide.end())
         return false;
-    if (a.group != 0 && a.group == b.group && !(a.dollPart && b.dollPart && a.doll != b.doll))
-        return false;
+    if (a.group != 0 && a.group == b.group && !(a.dollPart && b.dollPart && a.doll != b.doll)) return false;
     if (a.doll != 0 && a.doll == b.doll && a.dollPart != b.dollPart) return false;
     return (category_bits(a.layer) & mask_bits(b.mask)) != 0 && (category_bits(b.layer) & mask_bits(a.mask)) != 0;
 }
@@ -1095,7 +1101,7 @@ void Physics3D::sync(World& world) {
             const bool turned = is_turned(r);
             const Vec3 off = cc ? cc->center : col->offset;
             b.localOffset = off * pose.scale;
-            b.offset = turned ? frame_to_world(r, b.localOffset) : b.localOffset;
+            b.offset = turned_offset(r, b.localOffset);
             b.rotated = kind != Body::Kind::Sphere && turned;
             for (int i = 0; i < 3; ++i) {
                 b.ax[i] = b.rotated ? r[i] : kIdentityAxes[i];
@@ -1141,7 +1147,7 @@ void Physics3D::sync(World& world) {
                 const Ragdoll& ragdoll = *std::as_const(world).get<Ragdoll>(owner);
                 b.doll = owner.bits();
                 b.dollPart = world.parent(e) == owner && rb && std::as_const(world).get<BoneAttachment>(e) && col &&
-                                col->noCollideGroup.starts_with("ragdoll:");
+                             col->noCollideGroup.starts_with("ragdoll:");
                 if (b.dollPart && ragdoll.selfCollision) b.group = 0;
                 // A character gone limp has no capsule: its bodies are what is there.
                 const bool hull = (e == owner || e == ragdoll_character_root(world, owner)) && !b.trigger;
@@ -1356,7 +1362,7 @@ void Physics3D::refresh_frame(Body& b) {
         b.ax[i] = b.rotated ? r[i] : kIdentityAxes[i];
         b.rot[i] = r[i];
     }
-    b.offset = turned ? frame_to_world(r, b.localOffset) : b.localOffset;
+    b.offset = turned_offset(r, b.localOffset);
     if (b.offset != oldOffset) b.originDirty = true;  // the entity origin hangs off the (offset) collider centre
 }
 

@@ -20,8 +20,8 @@ class World;
 // whose noCollideGroup starts with "ragdoll:".
 struct RagdollBody {
     Entity body;
-    int node = -1;                    // the node of the skeleton it is on
-    Mat4 attach = Mat4::identity();   // body = entity * node * attach
+    int node = -1;                   // the node of the skeleton it is on
+    Mat4 attach = Mat4::identity();  // body = entity * node * attach
 };
 
 struct RagdollBodies {

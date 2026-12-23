@@ -15,9 +15,12 @@ namespace fa {
 
 namespace {
 
-constexpr int kRestSteps = 15;       // slow for this long, a ragdoll is at rest for the budget
-constexpr float kRestSpeed = 0.5f;   // m/s: no body of it is faster then
-constexpr int kMostSteps = 1000000;  // of a settle interval
+constexpr int kRestSteps = 15;          // slow for this long, a ragdoll is at rest for the budget
+constexpr float kRestSpeed = 0.5f;      // m/s: no body of it is faster then
+constexpr int kMostSteps = 1000000;     // of a settle interval
+constexpr float kStillDrift = 0.05f;    // m: a body that stays this near where it was is lying still
+constexpr int kStillSteps = 30;         // steps, however short settleTime is: more than a body at the top of a throw
+constexpr float kTrembleSpin = 360.0f;  // deg/s: a body turning faster than this is really moving
 
 // What the system keeps in Ragdoll.progress while the character is not animated: saved and hashed with the scene.
 struct Progress {
@@ -25,6 +28,8 @@ struct Progress {
     std::string id;                                 // the entity it was written for (a copy starts its own)
     std::int64_t order = 0;                         // when it went physical, against the other ragdolls
     int slow = 0;                                   // steps the pelvis has been slow
+    int calm = 0;                                   // steps every body has stayed where `at` says
+    std::vector<Vec3> at;                           // where the bodies were when `calm` started
     float follow = 0.0f;                            // how far under the pelvis the entity is kept while there is room
     DVec3 origin;                                   // World::origin() when `anchor` was written
     bool waiting = false;                           // it could not stand up: it tries again
@@ -66,6 +71,14 @@ Progress read_progress(const Json& j) {
     p.id = text(j, "id");
     p.order = std::int64_t(number(j, "order", 0.0, 1e15));
     p.slow = int(number(j, "slow", 0.0, kMostSteps));
+    p.calm = int(number(j, "calm", 0.0, kMostSteps));
+    if (const auto a = j.find("at"); a != j.end() && a->is_array() && a->size() % 3 == 0 && a->size() <= 3 * 512) {
+        auto part = [&](std::size_t i) {
+            const double v = (*a)[i].is_number() ? (*a)[i].get<double>() : 0.0;
+            return std::isfinite(v) ? float(std::clamp(v, -1e9, 1e9)) : 0.0f;
+        };
+        for (std::size_t i = 0; i < a->size(); i += 3) p.at.push_back({part(i), part(i + 1), part(i + 2)});
+    }
     p.follow = float(number(j, "follow", 0.0, 1e6));
     if (const auto o = j.find("origin"); o != j.end() && o->is_array() && o->size() == 3) {
         auto at = [&](std::size_t i) { return (*o)[i].is_number() ? (*o)[i].get<double>() : 0.0; };
@@ -85,8 +98,15 @@ Json write_progress(const Progress& p) {
               {"id", p.id},
               {"order", p.order},
               {"slow", p.slow},
+              {"calm", p.calm},
               {"follow", p.follow},
               {"origin", Json::array({p.origin.x, p.origin.y, p.origin.z})}};
+    if (!p.at.empty()) {
+        Json at = Json::array();
+        for (const Vec3& v : p.at)
+            for (const float part : {v.x, v.y, v.z}) at.push_back(part);
+        j["at"] = std::move(at);
+    }
     if (p.waiting) {
         j["waiting"] = true;
         j["retry"] = p.retry;
@@ -115,9 +135,8 @@ void emit(World& world, Entity e, RagdollState state, RagdollState previous, con
 // The entities with a Ragdoll, in the order of their ids: the same after a load as before the save.
 std::vector<Entity> ragdolls(World& world) {
     std::vector<Entity> out = world.entities_with<Ragdoll>();
-    std::erase_if(out, [&](Entity e) {
-        return !world.alive(e) || world.pending_destroy(e) || !world.active_in_hierarchy(e);
-    });
+    std::erase_if(
+        out, [&](Entity e) { return !world.alive(e) || world.pending_destroy(e) || !world.active_in_hierarchy(e); });
     std::sort(out.begin(), out.end(), [&](Entity a, Entity b) { return world.id_of(a) < world.id_of(b); });
     return out;
 }
@@ -277,8 +296,7 @@ void give_impulse(World& world, Ragdoll& r, const RagdollBodies& bodies) {
                     mass += std::max(rb->mass, 1e-4f);
         for (std::size_t i = 0; mass > 0.0f && i < bodies.list.size(); ++i)
             if (only < 0 || std::size_t(only) == i)
-                if (RigidBody3D* rb = world.get<RigidBody3D>(bodies.list[i].body);
-                    rb && rb->type == BodyType::Dynamic)
+                if (RigidBody3D* rb = world.get<RigidBody3D>(bodies.list[i].body); rb && rb->type == BodyType::Dynamic)
                     rb->velocity += j / mass;
     }
     r.impulse = {};
@@ -312,12 +330,49 @@ void follow_pelvis(World& world, Physics& physics, Entity e, const Progress& p, 
     move_keeping_bodies(world, e, root, bodies, to - world.world_position(root));
 }
 
-void count_rest(World& world, Ragdoll& r, Progress& p, const RagdollBodies& bodies, float dt) {
+bool bodies_sleeping(const Physics& physics, const RagdollBodies& bodies) {
+    return std::all_of(bodies.list.begin(), bodies.list.end(),
+                       [&](const RagdollBody& b) { return physics.sleeping3d(b.body); });
+}
+
+// Every body is slower than `speed` and barely turns.
+// Every body is near where it was when the window started, and none moves fast.
+bool lies_still(const World& world, const RagdollBodies& bodies, const std::vector<Vec3>& at) {
+    if (at.size() != bodies.list.size()) return false;
+    for (std::size_t i = 0; i < at.size(); ++i) {
+        const RigidBody3D* rb = world.get<RigidBody3D>(bodies.list[i].body);
+        if (!rb || length(rb->velocity) >= kRestSpeed || length(rb->angularVelocity) >= kTrembleSpin) return false;
+        if (length(world.world_position(bodies.list[i].body) - at[i]) > kStillDrift) return false;
+    }
+    return true;
+}
+
+// Counts how long it has been at rest. A heavy head on a light neck can tremble on the floor for ever, too much for the
+// solver's own sleep: bodies that all stay where they are for the settle time are put to sleep (never without gravity,
+// where a slow drift is real motion).
+void count_rest(World& world, Physics& physics, Ragdoll& r, Progress& p, const RagdollBodies& bodies, float dt) {
     const RigidBody3D* rb = std::as_const(world).get<RigidBody3D>(bodies.list[std::size_t(bodies.pelvis)].body);
     const float time = std::isfinite(r.settleTime) ? std::clamp(r.settleTime, 0.0f, 60.0f) : 1.0f;
     const int steps = std::clamp(int(std::min(time / std::max(dt, 1e-6f), float(kMostSteps)) + 0.5f), 1, kMostSteps);
     p.slow = rb && length(rb->velocity) < r.settleSpeed ? std::min(p.slow + 1, steps) : 0;
     r.settled = p.slow >= steps;
+    if (length(world.settings().gravity3D) < 1.0f || bodies_sleeping(physics, bodies)) {
+        p.calm = 0;
+        p.at.clear();
+        return;
+    }
+    if (!lies_still(world, bodies, p.at)) {
+        p.calm = 0;
+        p.at.clear();
+        for (const RagdollBody& b : bodies.list) p.at.push_back(world.world_position(b.body));
+        return;
+    }
+    const int window = std::max(steps, kStillSteps);
+    p.calm = std::min(p.calm + 1, window);
+    if (p.calm < window) return;
+    std::vector<Entity> all;
+    for (const RagdollBody& b : bodies.list) all.push_back(b.body);
+    physics.put_to_sleep3d(world, all);
 }
 
 int retry_steps(const Ragdoll& r, float dt) {
@@ -374,7 +429,8 @@ struct GetUp {
 };
 
 // The get-up clip whose first pose is nearest to how the body lies, and the turn about +Y that brings it there. Compared
-// by the joints that have a body, from the pelvis, in the world.
+// by the joints that have a body, from the pelvis, in the world, each weighted with the mass of its body: the trunk and
+// the thighs say whether it lies on its front or its back, wherever the hands ended up.
 GetUp nearest_clip(World& world, Entity e, const Ragdoll& r, const Animator& a, const RagdollBodies& bodies,
                    const std::vector<Mat4>& lying) {
     const SkeletonAsset& sk = *a.rt.skeleton;
@@ -389,6 +445,11 @@ GetUp nearest_clip(World& world, Entity e, const Ragdoll& r, const Animator& a, 
     auto from_pelvis = [&](const std::vector<Mat4>& g, int n) {
         return toWorld.transform_dir(g[std::size_t(n)].translation() - g[std::size_t(pelvis)].translation());
     };
+    std::vector<float> weight;
+    for (const RagdollBody& b : bodies.list) {
+        const RigidBody3D* rb = std::as_const(world).get<RigidBody3D>(b.body);
+        weight.push_back(rb && std::isfinite(rb->mass) ? std::clamp(rb->mass, 1e-4f, 1e6f) : 1e-4f);
+    }
     GetUp best;
     for (const std::string& name : names) {
         const AnimClip* clip = animator_clip(a, name);
@@ -402,16 +463,16 @@ GetUp nearest_clip(World& world, Entity e, const Ragdoll& r, const Animator& a, 
         sample_clip(sk, *clip, 0.0f, first);
         const std::vector<Mat4> g = pose_globals(sk, first);
         float along = 0.0f, across = 0.0f;
-        for (const RagdollBody& b : bodies.list) {
-            const Vec3 p = from_pelvis(lying, b.node), q = from_pelvis(g, b.node);
-            along += p.x * q.x + p.z * q.z;
-            across += p.x * q.z - p.z * q.x;
+        for (std::size_t i = 0; i < bodies.list.size(); ++i) {
+            const Vec3 p = from_pelvis(lying, bodies.list[i].node), q = from_pelvis(g, bodies.list[i].node);
+            along += weight[i] * (p.x * q.x + p.z * q.z);
+            across += weight[i] * (p.x * q.z - p.z * q.x);
         }
         const float yaw = det::atan2(across, along), c = det::cos(yaw), s = det::sin(yaw);
         float miss = 0.0f;
-        for (const RagdollBody& b : bodies.list) {
-            const Vec3 p = from_pelvis(lying, b.node), q = from_pelvis(g, b.node);
-            miss += length_sq(p - Vec3{c * q.x + s * q.z, q.y, -s * q.x + c * q.z});
+        for (std::size_t i = 0; i < bodies.list.size(); ++i) {
+            const Vec3 p = from_pelvis(lying, bodies.list[i].node), q = from_pelvis(g, bodies.list[i].node);
+            miss += weight[i] * length_sq(p - Vec3{c * q.x + s * q.z, q.y, -s * q.x + c * q.z});
         }
         if (!best.clip || miss < best.miss) best = {clip, name, yaw, miss};
     }
@@ -458,8 +519,8 @@ void stand_up(World& world, Entity e, Ragdoll& r, Progress& p, Animator& a, cons
     const Mat4 before = world.world_matrix(e);
     if (up.yaw != 0.0f)
         if (Transform* t = world.get<Transform>(root)) {
-            const Quat turned = Quat{0.0f, det::sin(up.yaw * 0.5f), 0.0f, det::cos(up.yaw * 0.5f)} *
-                                world_rotation(world, root);
+            const Quat turned =
+                Quat{0.0f, det::sin(up.yaw * 0.5f), 0.0f, det::cos(up.yaw * 0.5f)} * world_rotation(world, root);
             const Entity parent = world.parent(root);
             const Quat above = parent.is_null() ? Quat{} : world_rotation(world, parent);
             t->rotation = normalize(above.conjugate() * turned).to_euler_deg();
@@ -555,11 +616,6 @@ void rise(World& world, Entity e, Ragdoll& r, Progress& p, Animator& a, float dt
         p = {};
         emit(world, e, RagdollState::Animated, RagdollState::GettingUp);
     }
-}
-
-bool bodies_sleeping(const Physics& physics, const RagdollBodies& bodies) {
-    return std::all_of(bodies.list.begin(), bodies.list.end(),
-                       [&](const RagdollBody& b) { return physics.sleeping3d(b.body); });
 }
 
 // Over SceneSettings.ragdollBudget, the oldest ragdolls at rest sleep at once: by age and rest, never by camera or clock.
@@ -686,7 +742,7 @@ void ragdoll_update(World& world, Physics& physics, float dt) {
         if (bodies.list.empty()) continue;
         const bool asleep = bodies_sleeping(physics, bodies);
         if (!asleep) follow_pelvis(world, physics, e, p, bodies);
-        count_rest(world, r, p, bodies, dt);
+        count_rest(world, physics, r, p, bodies, dt);
         bool attempt = r.state == RagdollState::GettingUp;
         const bool asked = attempt && !p.waiting;
         if (!attempt && p.waiting) attempt = --p.retry <= 0;

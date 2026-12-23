@@ -2725,3 +2725,16 @@ TEST_CASE("3d rigid: boxes have no rolling resistance of their own; angularDampi
     CHECK(spin_after_a_second(1.0f, 0.0f) == doctest::Approx(100.0f * std::exp(-1.0f)).epsilon(0.02));
     CHECK(spin_after_a_second(1.0f, 10.0f) == doctest::Approx(100.0f * std::exp(-1.0f)).epsilon(0.02));
 }
+
+TEST_CASE("a half turn takes a 3D collider's offset with it") {
+    // Turned 180 degrees about an axis the basis stays along the axes; the offset still points the other way.
+    Sim s;
+    no_gravity(s);
+    const Entity e = add_static_sphere3(s.world, "hung", {0, 10, 0}, 0.5f);
+    s.world.get<Collider3D>(e)->offset = {0, 3, 0};
+    s.world.get<Transform>(e)->rotation = {180, 0, 0};
+    s.run(1);
+    const auto below = s.physics.raycast3d(s.world, {0, 0, 0}, {0, 1, 0}, 100.0f);
+    REQUIRE(below.has_value());
+    CHECK(std::fabs(below->point.y - 6.5f) < 0.01f);
+}

@@ -98,9 +98,9 @@ Result<void> ragdoll_activate(World& world, Entity e, Vec3 impulse, std::string_
     if (!bone.empty() && bodies->find(bone) < 0) {
         std::vector<std::string> names;
         for (const RagdollBody& b : bodies->list) names.push_back(bodies->skeleton->nodes[std::size_t(b.node)].name);
-        return make_error(std::format("ragdoll.activate: no body of '{}' is on or above the bone '{}'", world.id_of(e),
-                                      bone),
-                          did_you_mean(bone, names));
+        return make_error(
+            std::format("ragdoll.activate: no body of '{}' is on or above the bone '{}'", world.id_of(e), bone),
+            did_you_mean(bone, names));
     }
     Ragdoll& r = *world.get<Ragdoll>(e);
     r.state = RagdollState::Ragdoll;
@@ -114,9 +114,9 @@ Result<void> ragdoll_recover(World& world, Entity e) {
     if (!bodies) return bodies.error();
     Ragdoll& r = *world.get<Ragdoll>(e);
     if (r.state == RagdollState::Animated)
-        return make_error(std::format("ragdoll.recover: '{}' is animated, there is nothing to get up from",
-                                      world.id_of(e)),
-                          "Let it fall first: ragdoll.activate, or Ragdoll.state = \"ragdoll\".");
+        return make_error(
+            std::format("ragdoll.recover: '{}' is animated, there is nothing to get up from", world.id_of(e)),
+            "Let it fall first: ragdoll.activate, or Ragdoll.state = \"ragdoll\".");
     r.state = RagdollState::GettingUp;
     return {};
 }
