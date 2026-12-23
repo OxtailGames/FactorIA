@@ -4849,11 +4849,12 @@ static void register_physics3d(TypeRegistry& r) {
                "its rotation relative to the connected body, counted from the reference pose ([0, 0, 0] = that "
                "pose). Needs motorHertz and maxMotorTorque. It may be written every step.")
         .field("motorHertz", &Joint3D::motorHertz,
-               "ball, sixDof: stiffness of the orientation motor in cycles per second towards targetRotation, "
-               "whatever the inertia; 0 (default) = no motor. 2..8 suits a limb.")
+               "hinge, ball, sixDof: stiffness of the orientation motor in cycles per second towards targetRotation, "
+               "whatever the inertia; 0 (default) = no motor. 2..8 suits a limb. A hinge only turns about its axis, "
+               "so only that part of targetRotation counts.")
         .range(0, 1000)
         .field("motorDampingRatio", &Joint3D::motorDampingRatio,
-               "ball, sixDof: damping ratio of the orientation motor: 1 (default) = reaches the target without "
+               "hinge, ball, sixDof: damping ratio of the orientation motor: 1 (default) = reaches the target without "
                "overshooting, below 1 = springy.")
         .range(0, 1000)
         .field(
@@ -4936,7 +4937,33 @@ static void register_physics3d(TypeRegistry& r) {
         .field("settled", &Ragdoll::settled, "Runtime: physical and slow for settleTime. Do not write it.")
         .field("progress", &Ragdoll::progress, "Engine state saved with the scene. Do not write it.")
         .field("fromPose", &Ragdoll::fromPose, "Engine state: the pose a get-up started from. Do not write it.")
-        .field("anchor", &Ragdoll::anchor, "Engine state: where the character was when the bodies were placed.");
+        .field("anchor", &Ragdoll::anchor, "Engine state: where the character was when the bodies were placed.")
+        .field("power", &Ragdoll::power,
+               "Muscles, 0..1: how hard the joints of the physical bodies (all of them when `state` is ragdoll, else "
+               "those of `physicalFrom`) pull towards the animation's pose. 0 (default) = limp, 1 = holds the "
+               "animation. The torque follows the mass and length each joint carries, so the same number suits a child "
+               "and a giant. It is written to Joint3D.targetRotation, motorHertz and maxMotorTorque, which are given "
+               "back when the muscles let go.")
+        .range(0, 1)
+        .field("strengths", &Ragdoll::strengths,
+               "Factor of `power` per bone, for that bone and everything below it (the nearest one wins): "
+               "{\"spine_2\": 1, \"arm_upper_l\": 0.3}. Bone names or rig roles; 0..4, 1 where nothing is said.")
+        .field("balance", &Ragdoll::balance,
+               "0..1: how hard a physical pelvis is pulled to where the animation has it, weight included, so a "
+               "powered body can stand and walk. 0 (default) = no pull, it falls.")
+        .range(0, 1)
+        .field("physicalFrom", &Ragdoll::physicalFrom,
+               "Partial ragdoll: bone names or rig roles. While `state` is animated, the bodies of these bones and of "
+               "everything below are physical, moved by `power`; the rest stay on their bones and the character goes "
+               "on walking. [\"arm_upper_l\", \"arm_upper_r\"] = the arms, [\"spine_1\"] = above the hips, "
+               "[\"root\"] (the pelvis) = all of it. Empty (default) = none.")
+        .field("fallImpulse", &Ragdoll::fallImpulse,
+               "N*s: a ragdoll.hit with at least this impulse makes the whole character go limp. 0 (default) = no hit "
+               "does.")
+        .range(0, 1e9)
+        .field("reactions", &Ragdoll::reactions,
+               "Engine state saved with the scene: the hits and grabs in flight and what the muscles replaced. Do not "
+               "write it.");
 
     r.add<CharacterController3D>(
          "CharacterController3D",

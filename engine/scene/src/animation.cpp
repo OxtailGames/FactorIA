@@ -2501,7 +2501,7 @@ bool rate_allows_pose(Animator& a, bool wanted) {
     AnimatorRuntime& rt = a.rt;
     // Something hangs from a bone (BoneAttachment) or a script asks where one is: the pose reaches the simulation, which must not
     // depend on the camera.
-    if (!a.rateByDistance || rt.boneTarget || rt.boneQueried || rt.ragdollPose) {
+    if (!a.rateByDistance || rt.boneTarget || rt.boneQueried || rt.ragdollPose || rt.ragdollPartial) {
         const bool owed = rt.palettePending;
         rt.palettePending = false;
         rt.rateSkipped = 0;
@@ -2628,7 +2628,8 @@ void update_animators(World& world, float dt) {
             }
         } else {
             const bool changed = update_one(world, e, a, dt);
-            if (a.rt.ragdollPose && !world.get<Ragdoll>(e)) a.rt.ragdollPose = false;  // the component was removed
+            if ((a.rt.ragdollPose || a.rt.ragdollPartial) && !world.get<Ragdoll>(e))
+                a.rt.ragdollPose = a.rt.ragdollPartial = false;  // the component was removed
             // A MotionMatcher that posed the character last step writes over this one too: its pose is not built twice.
             const bool matched =
                 std::exchange(a.rt.matched, false) && !a.palette.empty() && world.get<MotionMatcher>(e) != nullptr;
@@ -2637,7 +2638,7 @@ void update_animators(World& world, float dt) {
             // (a BoneAttachment reads the solved pose too)
             a.rt.needsSolvedPose = world.get<SpringBones>(e) != nullptr || world.get<Face>(e) != nullptr ||
                                    ((a.rt.boneTarget || a.rt.boneQueried) && world.get<IK3D>(e) != nullptr) ||
-                                   a.rt.ragdollPose;  // bones without a body keep this pose (Ragdoll)
+                                   a.rt.ragdollPose || a.rt.ragdollPartial;  // bones without a body keep this pose
             if (matched) return;
             posed.push_back(e);
             nodes += a.rt.skeleton->nodes.size();

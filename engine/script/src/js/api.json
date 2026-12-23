@@ -4290,7 +4290,7 @@
     {
      "kind": "interface",
      "name": "RagdollAPI",
-     "doc": "Going limp and getting up, for a character with a Ragdoll component and its bodies (ragdoll.create makes both; docs/animation/ANIMATION_RAGDOLL.md). The same as the ragdoll.activate and ragdoll.recover commands. The change happens in the next fixed step, which emits the event ragdoll.state {id, state, previous, clip?, blocked?}.",
+     "doc": "Going limp, getting up, being hit and being held, for a character with a Ragdoll component and its bodies (ragdoll.create makes both; docs/animation/ANIMATION_RAGDOLL.md). The same as the ragdoll.* commands. The change happens in the next fixed step, which emits the event ragdoll.state {id, state, previous, clip?, blocked?}.",
      "members": [
       {
        "sig": "activate(entity: Entity | string, options?: { impulse?: Vec3Like; bone?: string }): string",
@@ -4298,7 +4298,19 @@
       },
       {
        "sig": "recover(entity: Entity | string): string",
-       "doc": "Gets a limp character up, with the get-up clip nearest to how it lies. Returns the Ragdoll.state (\"gettingUp\"); without ground under it or room to stand it goes back to \"ragdoll\" in that step and tries again. Throws when the character is not limp."
+       "doc": "Gets a limp character up, with the get-up clip nearest to how it lies. Returns the Ragdoll.state (\"gettingUp\"); without ground under it or room to stand it goes back to \"ragdoll\" in that step and tries again. Every hold of grab() is let go as soon as it is asked. Throws when the character is not limp."
+      },
+      {
+       "sig": "hit(entity: Entity | string, options: { impulse: Vec3Like; bone?: string; point?: Vec3Like; duration?: number; strength?: number }): { state: string; bone: string; knockedDown: boolean; ignored: boolean }",
+       "doc": "A blow: the struck bone and below goes physical, takes `impulse` (newton seconds; with `point` it spins too), is left with `strength` of its muscles (0.1) and returns to the animation over `duration` seconds (0.6). `entity` is the character or the body a raycast hit. At least Ragdoll.fallImpulse knocks it down; a lighter blow is `ignored` while it gets up."
+      },
+      {
+       "sig": "grab(entity: Entity | string, options: { to: Vec3Like | Entity | string; bone?: string; breakForce?: number; strength?: number }): { state: string; joint: string }",
+       "doc": "Holds a bone with a joint to a world point or an entity (a crate or hook without a joint of its own is tied both ways; a hand is followed). Call it again with a new `to` to drag. Held by the pelvis it goes limp. `breakForce` (newtons) lets go by itself. Every end of a hold sends the event ragdoll.released {id, bone, broken}; moving it does not. `joint` is the id of the entity with the Joint3D."
+      },
+      {
+       "sig": "release(entity: Entity | string, options?: { bone?: string }): number",
+       "doc": "Lets go of the hold on `bone`, or of all of them. The part blends back into the animation over Ragdoll.blendTime. Returns how many holds there were."
       }
      ]
     },
@@ -6164,7 +6176,7 @@
      "kind": "const",
      "name": "ragdoll",
      "type": "RagdollAPI",
-     "doc": "Ragdolls: make a character go limp, with a shove, and get it up."
+     "doc": "Ragdolls: make a character go limp, with a shove, get it up, hit it and drag it around."
     },
     {
      "kind": "const",

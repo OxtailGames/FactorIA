@@ -480,6 +480,8 @@ keeps aiming while the hips turn.
 `Animator.clips`. Then `ragdoll.activate(hero, { impulse: [0, 60, -150] })` in a script and `ragdoll.recover(hero)` (or
 `Ragdoll.autoGetUp`); `world.on("ragdoll.state", ...)` says when. While limp move nothing yourself: the entity follows the
 pelvis (`docs_read {"name":"animation-ragdoll"}`).
+A blow that does not knock it down is `ragdoll.hit(raycastHit.entity, { point, impulse })`; dragging or carrying a body is
+`ragdoll.grab` and `ragdoll.release`; loose arms on a walking character are `Ragdoll.physicalFrom` with `power`.
 
 **Aim at a target, breathe, flinch** (additive layers, which add a change over any stance). Do not write aim or hit poses
 by hand. `anim3d.aim_offset {"rig": "assets/models/hero.rig.glb"}` writes the aim poses and their layer and returns the

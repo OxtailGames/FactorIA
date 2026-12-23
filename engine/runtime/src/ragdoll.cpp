@@ -10,6 +10,7 @@
 #include "fa/scene/animation.h"
 #include "fa/scene/bone_attachment.h"
 #include "fa/scene/ragdoll.h"
+#include "ragdoll_internal.h"
 
 namespace fa {
 
@@ -133,16 +134,22 @@ void emit(World& world, Entity e, RagdollState state, RagdollState previous, con
 }
 
 // The entities with a Ragdoll, in the order of their ids: the same after a load as before the save.
-std::vector<Entity> ragdolls(World& world) {
+std::vector<Entity> ragdolls(World& world, bool active = true) {
     std::vector<Entity> out = world.entities_with<Ragdoll>();
-    std::erase_if(
-        out, [&](Entity e) { return !world.alive(e) || world.pending_destroy(e) || !world.active_in_hierarchy(e); });
+    std::erase_if(out, [&](Entity e) {
+        return !world.alive(e) || world.pending_destroy(e) || world.active_in_hierarchy(e) != active;
+    });
     std::sort(out.begin(), out.end(), [&](Entity a, Entity b) { return world.id_of(a) < world.id_of(b); });
     return out;
 }
 
+}  // namespace
+
+namespace ragdoll_detail {
+
 Vec3 column(const Mat4& m, int c) { return {m.at(c, 0), m.at(c, 1), m.at(c, 2)}; }
 
+namespace {
 Quat quat_of_axes(Vec3 x, Vec3 y, Vec3 z) {
     const float trace = x.x + y.y + z.z;
     if (trace > 0.0f) {
@@ -161,7 +168,8 @@ Quat quat_of_axes(Vec3 x, Vec3 y, Vec3 z) {
     return normalize(Quat{(z.x + x.z) / s, (z.y + y.z) / s, 0.25f * s, (x.y - y.x) / s});
 }
 
-// The rotation of a matrix whose axes are scaled by `scale` (a negative component mirrors that axis).
+}  // namespace
+
 Quat rotation_of(const Mat4& m, Vec3 scale) {
     auto unscaled = [](Vec3 v, float s) { return std::fabs(s) > 1e-6f ? v / s : v; };
     const Vec3 x = normalize(unscaled(column(m, 0), scale.x));
@@ -170,8 +178,7 @@ Quat rotation_of(const Mat4& m, Vec3 scale) {
     return quat_of_axes(x, y, cross(x, y));
 }
 
-Quat world_rotation(const World& world, Entity e) {
-    const Mat4 m = world.world_matrix(e);
+Quat rotation_of(const Mat4& m) {
     return rotation_of(m, {length(column(m, 0)), length(column(m, 1)), length(column(m, 2))});
 }
 
@@ -183,20 +190,23 @@ bool whole(const Pose& p, std::size_t nodes) {
     return p.translation.size() == nodes && p.rotation.size() == nodes && p.scale.size() == nodes;
 }
 
-// The pose the Animator composed from its clips (before IK and whatever else), or the rest pose before its first.
 Pose animated_pose(const Animator& a) {
     return whole(a.rt.pose, a.rt.skeleton->nodes.size()) ? a.rt.pose : rest_pose(*a.rt.skeleton);
 }
 
+namespace {
 Mat4 local_of(const Pose& p, int n) {
     return Mat4::translate(p.translation[std::size_t(n)]) * Mat4::from_quat(p.rotation[std::size_t(n)]) *
            Mat4::scale(p.scale[std::size_t(n)]);
 }
 
-// The pose the bodies hold: a bone with a body is where the body is, the others keep their local pose of the animation.
-Pose pose_of_bodies(const World& world, Entity e, const Animator& a, const RagdollBodies& bodies) {
-    const SkeletonAsset& sk = *a.rt.skeleton;
-    Pose out = animated_pose(a);
+}  // namespace
+
+// A bone with a body is where the body is, the others keep their local pose of the animation.
+Pose pose_of_bodies(const World& world, Entity e, const Pose& base, const RagdollBodies& bodies,
+                    const std::vector<float>* weights) {
+    const SkeletonAsset& sk = *bodies.skeleton;
+    Pose out = base;
     const Mat4 toModel = world.world_matrix(e).inverse();
     std::vector<int> on(sk.nodes.size(), -1);
     for (std::size_t i = 0; i < bodies.list.size(); ++i)
@@ -205,11 +215,16 @@ Pose pose_of_bodies(const World& world, Entity e, const Animator& a, const Ragdo
     for (int n : sk.order) {
         const int parent = sk.nodes[std::size_t(n)].parent;
         const Mat4 above = parent < 0 ? Mat4::identity() : globals[std::size_t(parent)];
-        if (const int i = on[std::size_t(n)]; i >= 0) {
+        const int i = on[std::size_t(n)];
+        const float w = i < 0 ? 0.0f : (weights ? (*weights)[std::size_t(i)] : 1.0f);
+        if (w > 0.0f) {
             const RagdollBody& b = bodies.list[std::size_t(i)];
             const Mat4 local = above.inverse() * (toModel * world.world_matrix(b.body) * b.attach.inverse());
-            out.translation[std::size_t(n)] = local.translation();
-            out.rotation[std::size_t(n)] = rotation_of(local, out.scale[std::size_t(n)]);
+            Vec3& at = out.translation[std::size_t(n)];
+            Quat& turn = out.rotation[std::size_t(n)];
+            const Quat of_body = rotation_of(local, out.scale[std::size_t(n)]);
+            at = w >= 1.0f ? local.translation() : at + (local.translation() - at) * w;
+            turn = w >= 1.0f ? of_body : slerp(turn, of_body, w);
         }
         globals[std::size_t(n)] = above * local_of(out, n);
     }
@@ -223,40 +238,30 @@ void show(Animator& a, const Pose& pose) {
     a.rt.palettePending = false;
 }
 
-void write_anchor(World& world, Entity e, Ragdoll& r, Progress& p) {
+void write_anchor(World& world, Entity e, Ragdoll& r, DVec3& origin, std::string& id) {
     const Mat4 m = world.world_matrix(e);
     r.anchor.assign(m.data(), 16);
-    p.origin = world.origin();
-    p.id = world.id_of(e);
+    origin = world.origin();
+    id = world.id_of(e);
 }
 
 // Whether something other than the ragdoll moved the character since write_anchor (a script, a parent that moves). `was` is
 // where the anchor says it was, in today's origin.
-bool moved_from_anchor(World& world, Entity e, const Ragdoll& r, const Progress& p, Mat4& was) {
-    if (p.id != world.id_of(e) || r.anchor.size() != 16) return false;
+bool moved_from_anchor(World& world, Entity e, const Ragdoll& r, const DVec3& taken, const std::string& id, Mat4& was) {
+    if (id != world.id_of(e) || r.anchor.size() != 16) return false;
     was = Mat4::identity();
     for (int c = 0; c < 4; ++c)
         for (int row = 0; row < 4; ++row) was.at(c, row) = r.anchor[std::size_t(c * 4 + row)];
     const DVec3 origin = world.origin();
-    was.at(3, 0) += float(p.origin.x - origin.x);
-    was.at(3, 1) += float(p.origin.y - origin.y);
-    was.at(3, 2) += float(p.origin.z - origin.z);
+    was.at(3, 0) += float(taken.x - origin.x);
+    was.at(3, 1) += float(taken.y - origin.y);
+    was.at(3, 2) += float(taken.z - origin.z);
     const Mat4 now = world.world_matrix(e);
     bool moved = false;
     for (int c = 0; c < 4; ++c)
         for (int row = 0; row < 3; ++row)
             moved = moved || std::fabs(was.at(c, row) - now.at(c, row)) > (c == 3 ? 1e-4f : 1e-5f);
     return moved;
-}
-
-// While physical the bodies are independent of the character: what moved it did not move them.
-void keep_bodies(World& world, Entity e, const Ragdoll& r, const Progress& p, const RagdollBodies& bodies) {
-    Mat4 was;
-    if (!moved_from_anchor(world, e, r, p, was)) return;
-    const Mat4 back = world.world_matrix(e).inverse() * was;
-    for (const RagdollBody& b : bodies.list)
-        if (const Transform* t = std::as_const(world).get<Transform>(b.body))
-            set_local(world, b.body, back * Mat4::trs(t->position, t->rotation, t->scale));
 }
 
 void release(World& world, Entity e, const RagdollBodies& bodies) {
@@ -274,6 +279,25 @@ void release(World& world, Entity e, const RagdollBodies& bodies) {
 void hold(World& world, const RagdollBodies& bodies) {
     for (const RagdollBody& b : bodies.list)
         if (BoneAttachment* att = world.get<BoneAttachment>(b.body)) att->enabled = true;
+}
+
+}  // namespace ragdoll_detail
+
+using namespace ragdoll_detail;
+
+namespace {
+
+// While physical the bodies are independent of the character: what moved it did not move them.
+void keep_bodies(World& world, Entity e, const Ragdoll& r, const Progress& p, const RagdollBodies& bodies) {
+    Mat4 was;
+    if (!moved_from_anchor(world, e, r, p.origin, p.id, was)) return;
+    const Mat4 back = world.world_matrix(e).inverse() * was;
+    auto stay = [&](Entity body) {
+        if (const Transform* t = std::as_const(world).get<Transform>(body))
+            set_local(world, body, back * Mat4::trs(t->position, t->rotation, t->scale));
+    };
+    for (const RagdollBody& b : bodies.list) stay(b.body);
+    for (const Entity helper : grab_helpers(world, e)) stay(helper);
 }
 
 void forget(Ragdoll& r, Animator* a) {
@@ -316,6 +340,8 @@ void move_keeping_bodies(World& world, Entity e, Entity root, const RagdollBodie
     const Vec3 local = world.world_matrix(e).inverse().transform_dir(delta);
     for (const RagdollBody& b : bodies.list)
         if (Transform* t = world.get<Transform>(b.body)) t->position = t->position - local;
+    for (const Entity helper : grab_helpers(world, e))
+        if (Transform* t = world.get<Transform>(helper)) t->position = t->position - local;
 }
 
 RaycastOptions around(World& world, Entity root) {
@@ -511,7 +537,7 @@ Pose unpack(const Ragdoll& r, const Pose& like) {
 // Turns and places the character as it lies, on `floor`, and starts the blend from the pose of the bodies.
 void stand_up(World& world, Entity e, Ragdoll& r, Progress& p, Animator& a, const RagdollBodies& bodies, float floor) {
     const SkeletonAsset& sk = *a.rt.skeleton;
-    Pose lying = pose_of_bodies(world, e, a, bodies);
+    Pose lying = pose_of_bodies(world, e, animated_pose(a), bodies);
     const std::vector<Mat4> was = pose_globals(sk, lying);
     const GetUp up = nearest_clip(world, e, r, a, bodies, was);
     Pose target = up.clip ? rest_pose(sk) : animated_pose(a);
@@ -524,10 +550,10 @@ void stand_up(World& world, Entity e, Ragdoll& r, Progress& p, Animator& a, cons
     const Mat4 before = world.world_matrix(e);
     if (up.yaw != 0.0f)
         if (Transform* t = world.get<Transform>(root)) {
-            const Quat turned =
-                Quat{0.0f, det::sin(up.yaw * 0.5f), 0.0f, det::cos(up.yaw * 0.5f)} * world_rotation(world, root);
+            const Quat turned = Quat{0.0f, det::sin(up.yaw * 0.5f), 0.0f, det::cos(up.yaw * 0.5f)} *
+                                rotation_of(world.world_matrix(root));
             const Entity parent = world.parent(root);
-            const Quat above = parent.is_null() ? Quat{} : world_rotation(world, parent);
+            const Quat above = parent.is_null() ? Quat{} : rotation_of(world.world_matrix(parent));
             t->rotation = normalize(above.conjugate() * turned).to_euler_deg();
         }
     const CharacterController3D* cc = std::as_const(world).get<CharacterController3D>(root);
@@ -667,18 +693,36 @@ bool possible() {
 
 }  // namespace
 
-void ragdoll_apply(World& world, Physics& physics) {
+void ragdoll_let_go(World& world, Entity e) {
+    Ragdoll* r = world.get<Ragdoll>(e);
+    if (!r || r->reactions.empty()) return;
+    const bool partial = read_progress(r->progress).applied == RagdollState::Animated;
+    muscles_stop(world, e, *r, world.get<Animator>(e));
+    if (!partial) return;
+    hold(world, ragdoll_bodies(world, e));
+    r->anchor.assign(nullptr, 0);
+}
+
+void ragdoll_apply(World& world, Physics& physics, float dt) {
     (void)physics;
     if (!possible() || world.count<Ragdoll>() == 0) return;
+    // A character made inactive lets go of everything: nothing runs for it until it is back.
+    for (Entity e : ragdolls(world, false))
+        if (!world.get<Ragdoll>(e)->reactions.empty()) ragdoll_let_go(world, e);
     const std::vector<Entity> all = ragdolls(world);
     std::int64_t latest = 0;
     for (Entity e : all) latest = std::max(latest, read_progress(world.get<Ragdoll>(e)->progress).order);
     for (Entity e : all) {
         Ragdoll& r = *world.get<Ragdoll>(e);
+        clean_reactions(world, e, r);
         Progress p = read_progress(r.progress);
         Animator* a = world.get<Animator>(e);
         if (r.state == RagdollState::Animated) {
-            if (p.applied == RagdollState::Animated) continue;
+            if (p.applied == RagdollState::Animated) {
+                if (a) muscles_apply(world, e, r, *a, p.applied, dt);
+                continue;
+            }
+            muscles_stop(world, e, r, a);
             const RagdollBodies bodies = ragdoll_bodies(world, e);
             hold(world, bodies);
             update_bone_attachments(world);
@@ -715,7 +759,7 @@ void ragdoll_apply(World& world, Physics& physics) {
                                           world.world_position(root).y);
             r.settled = false;
             r.fromPose.assign(nullptr, 0);
-            write_anchor(world, e, r, p);
+            write_anchor(world, e, r, p.origin, p.id);
             emit(world, e, RagdollState::Ragdoll, previous);
         } else if (r.state == RagdollState::GettingUp && p.applied == RagdollState::Animated) {
             forget(r, a);  // nothing to get up from
@@ -724,6 +768,7 @@ void ragdoll_apply(World& world, Physics& physics) {
         if (p.applied == RagdollState::Ragdoll) {
             keep_bodies(world, e, r, p, bodies);
             give_impulse(world, r, bodies);
+            muscles_apply(world, e, r, *a, p.applied, dt);
         }
         save(r, p);
     }
@@ -734,8 +779,13 @@ void ragdoll_update(World& world, Physics& physics, float dt) {
     const std::vector<Entity> all = ragdolls(world);
     for (Entity e : all) {
         Ragdoll& r = *world.get<Ragdoll>(e);
+        clean_reactions(world, e, r);
         Progress p = read_progress(r.progress);
         Animator* a = world.get<Animator>(e);
+        if (p.applied == RagdollState::Animated && r.state == RagdollState::Animated) {
+            if (a && a->rt.skeleton) muscles_update(world, physics, e, r, *a, p.applied, dt);
+            continue;
+        }
         if (p.applied == RagdollState::Animated || r.state == RagdollState::Animated || !a || !a->rt.skeleton) continue;
         a->rt.ragdollPose = true;
         if (p.applied == RagdollState::GettingUp) {
@@ -747,15 +797,18 @@ void ragdoll_update(World& world, Physics& physics, float dt) {
         if (bodies.list.empty()) continue;
         const bool asleep = bodies_sleeping(physics, bodies);
         // Asleep it is already there, unless something moved the character.
-        if (Mat4 was; !asleep || moved_from_anchor(world, e, r, p, was)) follow_pelvis(world, physics, e, p, bodies);
+        if (Mat4 was; !asleep || moved_from_anchor(world, e, r, p.origin, p.id, was))
+            follow_pelvis(world, physics, e, p, bodies);
         count_rest(world, physics, r, p, bodies, dt);
         bool attempt = r.state == RagdollState::GettingUp;
         const bool asked = attempt && !p.waiting;
-        if (!attempt && p.waiting) attempt = --p.retry <= 0;
-        if (!attempt && !p.waiting) attempt = r.autoGetUp && r.settled;
+        // Held, the retry waits too: standing up would tear it from the hand.
+        if (!attempt && p.waiting && !held_by_grab(r)) attempt = --p.retry <= 0;
+        if (!attempt && !p.waiting) attempt = r.autoGetUp && r.settled && !held_by_grab(r);
         if (attempt) {
             const char* why = "";
             if (const auto floor = standing_ground(world, physics, e, *a->rt.skeleton, bodies, why)) {
+                muscles_stop(world, e, r, a);
                 stand_up(world, e, r, p, *a, bodies, *floor);
                 save(r, p);
                 continue;
@@ -766,8 +819,10 @@ void ragdoll_update(World& world, Physics& physics, float dt) {
             p.retry = retry_steps(r, dt);
             if (asked || !told) emit(world, e, RagdollState::Ragdoll, RagdollState::Ragdoll, {}, why);
         }
-        if (!asleep || a->rt.baseSerial != a->rt.ragdollSerial) show(*a, pose_of_bodies(world, e, *a, bodies));
-        write_anchor(world, e, r, p);
+        muscles_update(world, physics, e, r, *a, p.applied, dt);
+        if (!asleep || a->rt.baseSerial != a->rt.ragdollSerial)
+            show(*a, pose_of_bodies(world, e, animated_pose(*a), bodies));
+        write_anchor(world, e, r, p.origin, p.id);
         save(r, p);
     }
     keep_budget(world, physics, all);

@@ -336,6 +336,15 @@ void Physics3D::prepare_drive(JointState& j, const Body& A, const Body* B, float
         if (B) r += inv_inertia_mul(*B, u);
         return r;
     };
+    if (j.type == JointType3D::Hinge) {  // one row, about the axis: the rest of the turning is the hinge's own
+        const Vec3 a = frame_to_world(A.rot, j.axisA);
+        const float k = dot(a, kmul(a));
+        j.driveError = a * dot(j.driveError, a);
+        for (int i = 0; i < 3; ++i) j.driveKinv[i] = k > 1e-9f ? a * (a[i] / k) : Vec3{};
+        j.driveImp = a * dot(j.driveImp, a);
+        j.driveSoft = make_soft(j.motorHertz, j.motorRatio, h);
+        return;
+    }
     const Vec3 c0 = kmul({1, 0, 0}), c1 = kmul({0, 1, 0}), c2 = kmul({0, 0, 1});
     const float det = dot(c0, cross(c1, c2));
     if (solvable(c0, c1, c2, det)) {
@@ -517,7 +526,7 @@ void Physics3D::measure_joints(float h, bool first, bool last) {
         switch (j.type) {
             case JointType3D::Hinge:
                 P = -j.pImp;
-                L = j.aImp + j.aw * (j.lowImp + j.upImp + j.motorImp);
+                L = j.aImp + j.aw * (j.lowImp + j.upImp + j.motorImp) + j.driveImp;
                 break;
             case JointType3D::Ball:
                 P = -j.pImp;
