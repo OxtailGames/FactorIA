@@ -136,8 +136,9 @@ struct Params {
 // Poses the rig at `u` (0..1 of the clip) and time `t`; `pose` starts as the rest pose.
 using PoseFn = std::function<void(float u, float t, Pose& pose)>;
 
-// Samples `posing` at `fps` over `duration` and keys every bone that moved (rotations as Euler degrees relative to rest).
-Anim3DClip build_clip(const Rig3D& rig, float duration, float fps, bool loop, const PoseFn& posing);
+// Samples `posing` at `fps` over `duration` and keys every bone that moved (rotations relative to rest, as Euler degrees,
+// or with `quat` as quaternions, for a clip whose bones pass near 90 degrees of pitch).
+Anim3DClip build_clip(const Rig3D& rig, float duration, float fps, bool loop, const PoseFn& posing, bool quat = false);
 
 void set_euler(Pose& pose, int node, Vec3 e);
 // Points `node` along `dir` (model space) by turning it from its rest direction.
@@ -168,6 +169,7 @@ Json catalog_param(const char* name, const char* doc, Json def, Json lo = Json()
 void append_kinds_core(std::vector<GenKind>& out);       // walk, run, trot, gallop, idle, swing, hit
 void append_kinds_actions_a(std::vector<GenKind>& out);  // anim3d_gen_actions_a.cpp
 void append_kinds_actions_b(std::vector<GenKind>& out);  // anim3d_gen_actions_b.cpp
+void append_kinds_getup(std::vector<GenKind>& out);      // anim3d_gen_getup.cpp
 
 // Every kind, built once.
 const std::vector<GenKind>& gen_kinds();

@@ -59,6 +59,7 @@ Result<Body> make_body(const Rig3D& rig, const char* kind) {
         if (l.a < 0 || l.b < 0 || l.c < 0) return;
         if (sk.nodes[std::size_t(l.b)].parent != l.a || sk.nodes[std::size_t(l.c)].parent != l.b) return;
         l.front = front;
+        l.left = side == "l";
         l.poleSign = front ? -1.0f : 1.0f;
         l.restFoot = rig.rest_head(l.c);
         l.len = length(rig.rest_head(l.b) - rig.rest_head(l.a)) + length(l.restFoot - rig.rest_head(l.b));

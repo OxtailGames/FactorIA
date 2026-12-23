@@ -164,7 +164,7 @@ presentation state: a replay hash does not include it. The cone is the one of th
 | Command | What it does |
 |---|---|
 | `anim3d.generators {}` | The catalog of generators with every parameter's doc, default and range. |
-| `anim3d.generate {rig, kind, params?, out?, overwrite?}` | Makes a clip for a rig (`.rig.glb` or `.rig.json`): `kind` is `walk`, `run`, `trot`, `gallop`, `idle`, `swing`, `hit`, `jump`, `attack`, `crouch`, `death`, `fall`, `wave`, `climb`, `sit`, `turn` or `push` (17 kinds in all, `anim3d.generators` lists them); `out` defaults to `anim/<rig>_<kind>.anim.json`. Returns the contacts and the Animator snippet. |
+| `anim3d.generate {rig, kind, params?, out?, overwrite?}` | Makes a clip for a rig (`.rig.glb` or `.rig.json`): `kind` is `walk`, `run`, `trot`, `gallop`, `idle`, `swing`, `hit`, `jump`, `attack`, `crouch`, `death`, `fall`, `wave`, `climb`, `sit`, `turn`, `push`, `get_up_front` or `get_up_back` (19 kinds in all, `anim3d.generators` lists them); `out` defaults to `anim/<rig>_<kind>.anim.json`. Returns the contacts and the Animator snippet. |
 | `anim3d.create {path, duration, loop?, rotation?, rig?, doc?, overwrite?}` | An empty clip, to fill with `anim3d.set_keys`. |
 | `anim3d.set_keys {path, bone, channel?, keys, duration?, rig?}` | Adds or replaces keys (within 1e-4 s of an existing key replaces it) of one bone's channel; with `rig` the bone must exist. The whole clip is checked before it is written, so a refused edit leaves the file untouched. |
 | `anim3d.remove_track {path, bone, channel?}` | Removes the track of that channel, or every track of the bone without `channel`. |
@@ -352,6 +352,8 @@ error with "did you mean", and the clip's `generated` records the kind and every
 | `sit` | humanoid, bird, quadruped | Lowers onto a seat `height` high in `lowering` seconds and holds `hold` seconds, breathing. The feet stay where they are and the hips slide back over them (hips end 0.1 x leg above the seat); a humanoid puts its hands on its knees, a quadruped sits on its haunches, a bird folds its wings and settles. Event `seated` (`event`) when it reaches the seat; plays once. |
 | `turn` | humanoid, bird, quadruped | An in-place turn by `angle` degrees (positive to the character's left, negative to the right, 5 or more) in `duration` seconds: the body yaws while each foot steps twice, half the angle each time, with contacts while they stand. `generated.yaw` is the angle turned, so the game can turn the entity by it when the clip ends. |
 | `push` | humanoid, quadruped | Leans into a push (`lean`): a humanoid with the hands forward at chest height, a quadruped with its head down; the legs drive with a slow step (`stride`, `period`). A loop; `groundSpeed` is the speed the entity moves at. |
+| `get_up_front` | humanoid, bird, quadruped | Gets up and plays once. A humanoid lying face down brings its hands under its shoulders, pushes up to hands and knees, plants the `side` foot and stands. A quadruped or a bird lying on its **left** side rolls onto its chest and rises, front legs first. |
+| `get_up_back` | humanoid, bird, quadruped | The other way up. A humanoid lying on its back sits up, leans on a hand, draws a foot under the body and stands. For a quadruped or a bird it is the **right** side. |
 
 A gait is built from foot paths, not from joint angles: each foot stands still on the ground in stance (relative to the ground it
 moves back at the walking speed), lifts, passes the body and lands one `strideLength` further; the pelvis follows a bounce curve
@@ -361,7 +363,19 @@ move at for the feet to stand still on the floor. Stride, cadence and duty (the 
 feet leave the ground, a run) default to values proportional to the leg length of the rig, so a giant and a dwarf each get a fitting
 stride. The arms swing against the legs (`armSwing`, `elbowBend`), the torso leans and twists (`lean`, `twist`), the hips sway
 (`hipSway`) and the tail follows (`tailSwing`). A `footstep` event (`footstepEvent`, empty = none) is sent when a foot lands, with
-`data.bone`. Errors say what the rig lacks (legs, spine, tail) and which template has it. `jump`, `attack`, `crouch`, `wave` and `sit` plant the feet with the same solver as a gait, so a foot named in `contacts` stays where it rests while the contact lasts; `death` writes no contacts, because the body tips over. `climb`, `turn` and `push` write contacts too: in `climb` and `push` a planted limb slides back in the clip at `generated.climbSpeed` (up the wall) or `groundSpeed` (along the ground), which is the speed the entity moves at, and in `turn` a foot stands still between its two steps while the body yaws. The kinds are made for the templates the table names; any other template gets an error that names the ones that can.
+`data.bone`. Errors say what the rig lacks (legs, spine, tail) and which template has it. `jump`, `attack`, `crouch`, `wave` and `sit` plant the feet with the same solver as a gait, so a foot named in `contacts` stays where it rests while the contact lasts; `death` writes no contacts, because the body tips over. `climb`, `turn` and `push` write contacts too: in `climb` and `push` a planted limb slides back in the clip at `generated.climbSpeed` (up the wall) or `groundSpeed` (along the ground), which is the speed the entity moves at, and in `turn` a foot stands still between its two steps while the body yaws. The get-up kinds write contacts for every foot and hand while it carries weight. The kinds are made for the templates the table names; any other template gets an error that names the ones that can.
+
+**Getting up.** `get_up_front` and `get_up_back` are made to follow a body that has come to rest on the ground. Each starts in a
+resting pose (lowest bones `lieHeight` above y = 0, limbs loose and unequal), holds it still for 0.12 s so that a pose can be
+matched into it, and ends at 0.9 of the clip in the first pose of the rig's `idle`, with the root where the entity is; the event
+(`up` by default) is at that point. Play them with `Animator.rootMotion` off: the clip moves the hips from where they lie to over
+the feet, and the entity stands still. The hips do not lie over the entity: `generated.lyingHips` is their place in the first pose,
+in the space of the model. To start from a body at rest, turn the entity as the body lies (a humanoid face down has its head
+toward the entity's +Z and on its back toward -Z; a quadruped or a bird on its side toward +Z in both clips) and put it at
+`the hips of the body - the entity's rotation x its scale x lyingHips`. Unlike the other generated clips these keep
+quaternion keys (`"rotation": "quat"`): `anim3d.set_keys` takes four numbers for a rotation of theirs, and the joint `limits` of
+`anim.check` do not apply. `side` picks the leading
+side, `arms` how much the arms help and `duration` the length (2.8 s for a humanoid, 2.4 s for a quadruped or a bird).
 
 Example: `factoria call anim3d.generate '{"rig":"assets/models/hero.rig.glb","kind":"walk","params":{"strideLength":1.6}}'`
 writes `anim/hero_walk.anim.json` (the default `out` is `anim/<rig file name without .rig.glb>_<kind>.anim.json`).
