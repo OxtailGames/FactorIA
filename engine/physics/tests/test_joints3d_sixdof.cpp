@@ -818,10 +818,15 @@ TEST_CASE("3d joint break: a scene saved on the way breaks at the same step when
         REQUIRE(a.broken.empty());
         Sim b;
         save_and_load(a.world, b.world);
+        const Entity copy = b.world.find("rod");
         int ofA = 0, ofB = 0;
         for (int step = 1; step <= 60; ++step) {
             a.run(1);
             b.run(1);
+            // Without the correction of the step before, the loaded joint would read some newtons under.
+            if (step == 1)
+                CHECK(length(b.world.get<Joint3D>(copy)->reactionForce) ==
+                      doctest::Approx(length(a.world.get<Joint3D>(rod)->reactionForce)).epsilon(0.02));
             if (!ofA && !a.broken.empty()) ofA = step;
             if (!ofB && !b.broken.empty()) ofB = step;
         }

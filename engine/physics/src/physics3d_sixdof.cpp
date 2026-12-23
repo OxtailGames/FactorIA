@@ -431,8 +431,66 @@ void Physics3D::correction_impulse(const JointState& j, const Body& A, const Bod
     }
 }
 
+// The correction a loaded joint was pulling with when its scene was saved. It is not saved, but the velocities are: a
+// joint solved on its own leaves along its locked directions exactly the velocity its correction asked for.
+void Physics3D::carried_from_velocity(JointState& j, const Body& A, const Body* B) {
+    const Vec3* RB = B ? B->rot : kIdentityAxes;
+    const bool point = j.type == JointType3D::Hinge || j.type == JointType3D::Ball || j.type == JointType3D::Fixed;
+    const Vec3 rA = frame_to_world(A.rot, j.anchorA);
+    const Vec3 rB = B ? frame_to_world(RB, j.anchorB) : Vec3{};
+    const Vec3 d = A.center + rA - (B ? B->center + rB : j.anchorB);
+    const Vec3 leverB = point ? rB : rB + d;
+    const Vec3 v =
+        A.vel + cross(A.angVel * kDegToRad, rA) - (B ? B->vel + cross(B->angVel * kDegToRad, leverB) : Vec3{});
+    const Vec3 w = (A.angVel - (B ? B->angVel : Vec3{})) * kDegToRad;
+    Rows6 rows;
+    float target[6] = {};
+    auto linear = [&](Vec3 dir) {
+        if (rows.n < 6) target[rows.n] = dot(v, dir);
+        rows.add(dir, {});
+    };
+    auto angular = [&](Vec3 dir) {
+        if (rows.n < 6) target[rows.n] = dot(w, dir);
+        rows.add({}, dir);
+    };
+    const Vec3 axis = normalize(frame_to_world(A.rot, j.axisA));
+    const Vec3 t1 = normalize(cross(axis, std::fabs(axis.x) < 0.7f ? Vec3{1, 0, 0} : Vec3{0, 1, 0}));
+    const Vec3 t2 = cross(axis, t1);
+    if (point)
+        for (int i = 0; i < 3; ++i) linear(kIdentityAxes[i]);
+    if (j.type == JointType3D::Fixed || j.type == JointType3D::Slider)
+        for (int i = 0; i < 3; ++i) angular(kIdentityAxes[i]);
+    if (j.type == JointType3D::Hinge) {
+        angular(t1);
+        angular(t2);
+    } else if (j.type == JointType3D::Slider) {
+        linear(t1);
+        linear(t2);
+    } else if (j.type == JointType3D::Distance && !j.spring && !j.useLimits && length_sq(d) > 1e-12f) {
+        linear(normalize(d));
+    } else if (j.type == JointType3D::SixDof) {
+        DofRow turns[3];
+        sixdof_angles(j, A, RB, turns);
+        for (int i = 0; i < 6; ++i) {
+            if (j.dof[std::size_t(i)].motion != JointMotion3D::Locked) continue;
+            if (i < 3)
+                linear(B ? frame_to_world(RB, j.refAxis[i]) : j.refAxis[i]);
+            else if (length_sq(turns[i - 3].dir) > 1e-6f)
+                angular(turns[i - 3].dir);
+        }
+    }
+    float x[6] = {};
+    factor_rows(rows, A, B, rA, leverB);
+    rows.solve(target, x);
+    j.carriedP = j.carriedL = {};
+    for (int i = 0; i < rows.n; ++i) {
+        j.carriedP += rows.lin[i] * x[i];
+        j.carriedL += rows.ang[i] * x[i];
+    }
+}
+
 // The accumulated impulses at the end of a sub-step are all the joint did in it (the warm start applied the old ones).
-void Physics3D::measure_joints(float h, bool last) {
+void Physics3D::measure_joints(float h, bool first, bool last) {
     for (JointState* jp : jointOrder_) {
         JointState& j = *jp;
         if (!j.active || !j.live) continue;
@@ -463,8 +521,13 @@ void Physics3D::measure_joints(float h, bool last) {
         }
         j.sumP += P;
         j.sumL += L + j.dampImp;
+        const Body& A = bodies_[j.ia];
+        const Body* B = j.hasB ? &bodies_[j.ib] : nullptr;
+        // A joint jointed to another dynamic body corrects positions, never velocities: there is nothing to carry.
+        if (first && j.restored && by_position(A, B)) j.carriedP = j.carriedL = {};
+        j.restored = false;
         // Only what the step ends with is asked for (finish_reaction).
-        if (last) correction_impulse(j, bodies_[j.ia], j.hasB ? &bodies_[j.ib] : nullptr, h, j.corrP, j.corrL);
+        if (last) correction_impulse(j, A, B, h, j.corrP, j.corrL);
         j.measured = true;
     }
 }

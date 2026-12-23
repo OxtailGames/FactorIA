@@ -499,6 +499,8 @@ void Physics3D::sync_joints(World& world, std::uint64_t stamp, const std::vector
             const bool saved = !edited && record_matches(*jt);
             build_joint(j, a, b, *jt);
             if (saved) apply_reference(j, a, b, *jt);
+            j.restored = saved;
+            if (saved) carried_from_velocity(j, a, b);
             write_record(j, *jt);
             j.seenRecord = jt->reference;
             j.seenBody = jt->referenceBody;

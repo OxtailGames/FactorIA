@@ -951,6 +951,7 @@ private:
         HeldRow held[6];                                // sixDof: the rows of the axes that are not locked
         int lockAxis[6]{};                              // the axis (0..5) of each of its rows
         Vec3 corrP{}, corrL{}, carriedP{}, carriedL{};  // the correction part of the impulse, now and a step ago
+        bool restored = false;                          // built from a saved reference and not measured yet
         bool measured = false;                          // solved in this step
         Vec3 sumP, sumL, dampImp;
     };
@@ -981,9 +982,10 @@ private:
                             Vec3 ang);
     // Applies `impulse` to a held row and writes what the block pushed back into the joint's accumulated impulses.
     static void push_held(JointState& j, Body& A, Body* B, Vec3 leverB, const HeldRow& row, float impulse);
+    void carried_from_velocity(JointState& j, const Body& A, const Body* B);
     static void correction_impulse(const JointState& j, const Body& A, const Body* B, float h, Vec3& P, Vec3& L);
     void bound_joint_speeds();
-    void measure_joints(float h, bool last);  // adds the impulses of the sub-step that has ended to the step's reaction
+    void measure_joints(float h, bool first, bool last);  // adds the ended sub-step's impulses to the step's reaction
     void finish_reaction(World& world, JointState& j, Joint3D& jt, float dt);
     static Vec3 joint_velocity(const JointState& j, const Body& A, const Body* B);
     static void push_pair(const JointState& j, Body& A, Body* B, Vec3 impulse);

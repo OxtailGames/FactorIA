@@ -2589,7 +2589,7 @@ void Physics3D::step(World& world, float dt) {
         }
         iterate(held, true);  // after the motion: the relax pass of the contacts, the simple pairs and the joints
         bound_joint_speeds();
-        measure_joints(h, s + 1 == subs);
+        measure_joints(h, s == 0, s + 1 == subs);
         {  // settling: a slow rotating body pressed against another dynamic body loses speed (a capsule rolling on a pile
             // has no other brake). A body alone on the ground keeps its motion: a puck, a ball rolling down a gentle slope,
             // a spin. (Damping those too made the pit of 1000 never sleep: what settles a pile is its own contacts.)
