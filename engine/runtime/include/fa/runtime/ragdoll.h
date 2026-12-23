@@ -16,4 +16,9 @@ void ragdoll_apply(World& world, Physics& physics, float dt);
 // step already multiplied by the time scale.
 void ragdoll_update(World& world, Physics& physics, float dt);
 
+// `e` is about to be destroyed, to lose its Ragdoll or has been made inactive: its grabs end (the lent joints go, the
+// helpers are destroyed, ragdoll.released is sent), joints and bodies get back what the muscles took and the parts of
+// a partial ragdoll are held again. Nothing for an entity whose Ragdoll.reactions is empty.
+void ragdoll_let_go(World& world, Entity e);
+
 }  // namespace fa

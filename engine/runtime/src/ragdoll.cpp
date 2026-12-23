@@ -134,10 +134,11 @@ void emit(World& world, Entity e, RagdollState state, RagdollState previous, con
 }
 
 // The entities with a Ragdoll, in the order of their ids: the same after a load as before the save.
-std::vector<Entity> ragdolls(World& world) {
+std::vector<Entity> ragdolls(World& world, bool active = true) {
     std::vector<Entity> out = world.entities_with<Ragdoll>();
-    std::erase_if(
-        out, [&](Entity e) { return !world.alive(e) || world.pending_destroy(e) || !world.active_in_hierarchy(e); });
+    std::erase_if(out, [&](Entity e) {
+        return !world.alive(e) || world.pending_destroy(e) || world.active_in_hierarchy(e) != active;
+    });
     std::sort(out.begin(), out.end(), [&](Entity a, Entity b) { return world.id_of(a) < world.id_of(b); });
     return out;
 }
@@ -692,14 +693,28 @@ bool possible() {
 
 }  // namespace
 
+void ragdoll_let_go(World& world, Entity e) {
+    Ragdoll* r = world.get<Ragdoll>(e);
+    if (!r || r->reactions.empty()) return;
+    const bool partial = read_progress(r->progress).applied == RagdollState::Animated;
+    muscles_stop(world, e, *r, world.get<Animator>(e));
+    if (!partial) return;
+    hold(world, ragdoll_bodies(world, e));
+    r->anchor.assign(nullptr, 0);
+}
+
 void ragdoll_apply(World& world, Physics& physics, float dt) {
     (void)physics;
     if (!possible() || world.count<Ragdoll>() == 0) return;
+    // A character made inactive lets go of everything: nothing runs for it until it is back.
+    for (Entity e : ragdolls(world, false))
+        if (!world.get<Ragdoll>(e)->reactions.empty()) ragdoll_let_go(world, e);
     const std::vector<Entity> all = ragdolls(world);
     std::int64_t latest = 0;
     for (Entity e : all) latest = std::max(latest, read_progress(world.get<Ragdoll>(e)->progress).order);
     for (Entity e : all) {
         Ragdoll& r = *world.get<Ragdoll>(e);
+        clean_reactions(world, e, r);
         Progress p = read_progress(r.progress);
         Animator* a = world.get<Animator>(e);
         if (r.state == RagdollState::Animated) {
@@ -764,6 +779,7 @@ void ragdoll_update(World& world, Physics& physics, float dt) {
     const std::vector<Entity> all = ragdolls(world);
     for (Entity e : all) {
         Ragdoll& r = *world.get<Ragdoll>(e);
+        clean_reactions(world, e, r);
         Progress p = read_progress(r.progress);
         Animator* a = world.get<Animator>(e);
         if (p.applied == RagdollState::Animated && r.state == RagdollState::Animated) {
@@ -786,7 +802,8 @@ void ragdoll_update(World& world, Physics& physics, float dt) {
         count_rest(world, physics, r, p, bodies, dt);
         bool attempt = r.state == RagdollState::GettingUp;
         const bool asked = attempt && !p.waiting;
-        if (!attempt && p.waiting) attempt = --p.retry <= 0;
+        // Held, the retry waits too: standing up would tear it from the hand.
+        if (!attempt && p.waiting && !held_by_grab(r)) attempt = --p.retry <= 0;
         if (!attempt && !p.waiting) attempt = r.autoGetUp && r.settled && !held_by_grab(r);
         if (attempt) {
             const char* why = "";

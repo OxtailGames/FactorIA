@@ -1900,6 +1900,17 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             I.world.on_component_removed(*t, [&I](Entity e) { release_lip_sync(I.world, e); }));
     if (const TypeInfo* t = World::type_of_or_null<Face>())
         I.removalObservers.push_back(I.world.on_component_removed(*t, [&I](Entity e) { release_face(I.world, e); }));
+    // A character destroyed or without its Ragdoll lets go first: a joint it lent to another body would stay.
+    if (const TypeInfo* t = World::type_of_or_null<Ragdoll>()) {
+        I.removalObservers.push_back(I.world.on_component_removed(*t, [&I](Entity e) {
+            ragdoll_let_go(I.world, e);
+            if (Animator* a = I.world.get<Animator>(e)) {
+                a->rt.ragdollPose = a->rt.ragdollPartial = false;
+                a->rt.palettePending = true;
+            }
+        }));
+        I.removalObservers.push_back(I.world.on_destroy([&I](Entity e) { ragdoll_let_go(I.world, e); }));
+    }
     I.lipSyncHooks.track = [&I](const std::string& path, std::string& error) -> std::shared_ptr<const VisemeTrack> {
         auto it = I.visemeTracks.find(path);
         if (it == I.visemeTracks.end()) {

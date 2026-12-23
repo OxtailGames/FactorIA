@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <limits>
 
 #include "fa/core/strings.h"
 #include "fa/scene/animation.h"
@@ -90,6 +91,102 @@ Result<RagdollBodies> need_ragdoll(World& world, Entity e, const char* what) {
     return bodies;
 }
 
+constexpr double kFarthest = 1e15;      // world coordinates: beyond it float maths means nothing
+constexpr double kMostPush = 1e9;       // what the commands accept in a vector
+constexpr std::size_t kMostFree = 512;  // bodies of one character
+
+bool finite_number(const Json& v) { return v.is_number() && std::isfinite(v.get<double>()); }
+
+bool has_string(const Json& record, const char* key) {
+    const auto it = record.find(key);
+    return it != record.end() && it->is_string();
+}
+
+// The first `count` elements of `list` are finite numbers within +-most. One outside is rubbish, not a great push: the
+// commands refuse it too.
+bool numbers_within(const Json& list, std::size_t count, double most) {
+    for (std::size_t i = 0; i < count; ++i)
+        if (!finite_number(list[i]) || std::fabs(list[i].get<double>()) > most) return false;
+    return true;
+}
+
+// No `key`, or a finite number brought inside [low, high]. A value already there is not rewritten.
+bool number_or_none(Json& record, const char* key, double low, double high) {
+    const auto it = record.find(key);
+    if (it == record.end()) return true;
+    if (!finite_number(*it)) return false;
+    if (const double x = it->get<double>(); x < low || x > high) *it = std::clamp(x, low, high);
+    return true;
+}
+
+bool vector_or_none(Json& record, const char* key, double most) {
+    const auto it = record.find(key);
+    return it == record.end() || (it->is_array() && it->size() == 3 && numbers_within(*it, 3, most));
+}
+
+void drop_grab(World& world, const Json& grab) {
+    const Entity joint = world.find_by_id(grab.value("joint", std::string()));
+    if (joint.is_null() || !world.alive(joint)) return;
+    if (grab.value("own", false))
+        world.remove<Joint3D>(joint);  // the body is the game's: only the joint was ours
+    else
+        world.destroy(joint);
+}
+
+// Ends every hold on `bone`, or every one with "". Returns how many there were.
+int end_grabs(World& world, Entity e, Ragdoll& r, const std::string& bone) {
+    if (!r.reactions.contains("grabs")) return 0;
+    Json& grabs = r.reactions["grabs"];
+    int count = 0;
+    for (std::size_t i = 0; i < grabs.size();) {
+        if (!bone.empty() && grabs[i].value("bone", std::string()) != bone) {
+            ++i;
+            continue;
+        }
+        end_grab(world, e, grabs[i]);
+        grabs.erase(grabs.begin() + std::ptrdiff_t(i));
+        ++count;
+    }
+    if (grabs.empty()) r.reactions.erase("grabs");
+    return count;
+}
+
+// A duplicate or a prefab of a held character carries its records, and a copy of each helper. The joints of the records
+// are the original's: they are forgotten untouched, and the copied helpers, which no record names, go.
+void disown(World& world, Entity e, Ragdoll& r) {
+    const World& seen = world;
+    auto another = [&](Entity body) {
+        const Entity of = body.is_null() ? Entity{} : seen.parent(body);
+        return !of.is_null() && of != e && seen.get<Ragdoll>(of);
+    };
+    std::vector<std::string> mine;
+    if (const auto grabs = r.reactions.find("grabs"); grabs != r.reactions.end()) {
+        for (std::size_t i = 0; i < grabs->size();) {
+            const std::string id = (*grabs)[i]["joint"].get<std::string>();
+            const Entity joint = seen.find_by_id(id);
+            const Joint3D* jt = joint.is_null() ? nullptr : seen.get<Joint3D>(joint);
+            if ((*grabs)[i]["own"].get<bool>() ? jt && another(jt->connected) : another(joint)) {
+                grabs->erase(grabs->begin() + std::ptrdiff_t(i));
+                continue;
+            }
+            mine.push_back(id);
+            ++i;
+        }
+        if (grabs->empty()) r.reactions.erase("grabs");
+    }
+    std::vector<Entity> stray;
+    for (Entity c : seen.children(e)) {
+        const Collider3D* col = seen.get<Collider3D>(c);
+        const RigidBody3D* rb = seen.get<RigidBody3D>(c);
+        const Joint3D* jt = seen.get<Joint3D>(c);
+        if (col && col->noCollideGroup == "grab" && rb && rb->type == BodyType::Kinematic && jt &&
+            !jt->connected.is_null() && seen.parent(jt->connected) == e &&
+            std::find(mine.begin(), mine.end(), seen.id_of(c)) == mine.end())
+            stray.push_back(c);
+    }
+    for (Entity c : stray) world.destroy(c);
+}
+
 std::string bone_of(const RagdollBodies& bodies, int body) {
     return bodies.skeleton->nodes[std::size_t(bodies.list[std::size_t(body)].node)].name;
 }
@@ -154,7 +251,7 @@ Result<RagdollHitResult> ragdoll_hit(World& world, Entity e, const RagdollHit& h
         }
     }
     Ragdoll& r = *world.get<Ragdoll>(e);
-    clean_reactions(r);
+    clean_reactions(world, e, r);
     RagdollHitResult out;
     out.bone = bone_of(*bodies, struck);
     out.knockedDown = r.fallImpulse > 0.0f && length(hit.impulse) >= r.fallImpulse;
@@ -206,7 +303,7 @@ Result<Entity> ragdoll_grab(World& world, Entity e, const RagdollGrab& grab) {
     const bool loose = other && other->type == BodyType::Dynamic && std::as_const(world).get<Collider3D>(grab.to) &&
                        !std::as_const(world).get<Joint3D>(grab.to);
 
-    clean_reactions(r);
+    clean_reactions(world, e, r);
     Json& grabs = list_of(r, "grabs");
     for (std::size_t i = 0; i < grabs.size(); ++i) {
         Json& g = grabs[i];
@@ -270,52 +367,89 @@ Result<Entity> ragdoll_grab(World& world, Entity e, const RagdollGrab& grab) {
     return joint;
 }
 
-void clean_reactions(Ragdoll& r) {
+void clean_reactions(World& world, Entity e, Ragdoll& r) {
     if (!r.reactions.is_object()) {
         r.reactions = Json::object();
         return;
     }
-    auto is = [](const Json& record, const char* key, bool (Json::*of)() const noexcept) {
-        const auto it = record.find(key);
-        return it != record.end() && ((*it).*of)();
-    };
-    auto list = [&](const char* key, auto&& good) {
+    if (r.reactions.empty()) return;
+    for (auto it = r.reactions.begin(); it != r.reactions.end();) {
+        const std::string& key = it.key();
+        if (key == "free" || key == "hits" || key == "grabs" || key == "muscles" || key == "at" || key == "aim" ||
+            key == "calm")
+            ++it;
+        else
+            it = r.reactions.erase(it);
+    }
+    const bool had_grabs = r.reactions.contains("grabs");
+    auto list = [&](const char* key, std::size_t most, auto&& good) {
         const auto it = r.reactions.find(key);
         if (it == r.reactions.end()) return;
         if (it->is_array())
             for (std::size_t i = 0; i < it->size();) {
-                if (i < kRagdollMostHits * 4 && good((*it)[i]))
+                if (i < most && good((*it)[i]))
                     ++i;
                 else
                     it->erase(it->begin() + std::ptrdiff_t(i));
             }
         if (!it->is_array() || it->empty()) r.reactions.erase(key);
     };
-    list("free", [](const Json& name) { return name.is_string(); });
-    list("hits", [&](const Json& h) { return h.is_object() && is(h, "bone", &Json::is_string); });
-    list("grabs", [&](const Json& g) {
-        return g.is_object() && is(g, "bone", &Json::is_string) && is(g, "joint", &Json::is_string) &&
-               is(g, "to", &Json::is_string) && is(g, "own", &Json::is_boolean);
+    list("free", kMostFree, [](const Json& name) { return name.is_string(); });
+    list("hits", kRagdollMostHits * 4, [](Json& h) {
+        return h.is_object() && has_string(h, "bone") && number_or_none(h, "t", 0.0, 1000.0) &&
+               number_or_none(h, "time", 0.0, 60.0) && number_or_none(h, "fade", 0.0, 10.0) &&
+               number_or_none(h, "strength", 0.0, 1.0) && vector_or_none(h, "impulse", kMostPush) &&
+               vector_or_none(h, "point", kMostPush);
+    });
+    list("grabs", kRagdollMostHits * 4, [](Json& g) {
+        if (!g.is_object() || !has_string(g, "bone") || !has_string(g, "joint") || !has_string(g, "to")) return false;
+        const auto own = g.find("own");
+        if (own == g.end() || !own->is_boolean()) return false;
+        // A hold on a point needs the point.
+        if (g["to"].get<std::string>().empty() && !g.contains("point")) return false;
+        return number_or_none(g, "strength", 0.0, 1.0) && vector_or_none(g, "point", kFarthest);
     });
     if (const auto m = r.reactions.find("muscles"); m != r.reactions.end()) {
-        bool good = m->is_object();
-        if (good)
-            for (const auto& item : m->items()) {
-                good = good && item.value().is_array() && item.value().size() == 7;
+        if (m->is_object())
+            for (auto it = m->begin(); it != m->end();) {
+                Json& was = it.value();
+                bool good = was.is_array() && was.size() == 7;
+                good = good && numbers_within(was, 7, double(std::numeric_limits<float>::max()));
                 if (good)
-                    for (const Json& v : item.value()) good = good && v.is_number();
+                    ++it;
+                else
+                    it = m->erase(it);
             }
-        if (!good) r.reactions.erase("muscles");
+        if (!m->is_object() || m->empty()) r.reactions.erase("muscles");
     }
+    if (const auto at = r.reactions.find("at"); at != r.reactions.end()) {
+        bool good = at->is_array() && at->size() == 4 && (*at)[3].is_string() && numbers_within(*at, 3, kFarthest);
+        // A copy (a duplicate, a prefab) brings where the pelvis of the character it was made from was wanted.
+        const bool mine = good && (*at)[3].get<std::string>() == world.id_of(e);
+        if (!good) r.reactions.erase("at");
+        if (good && !mine) {
+            r.reactions.erase("at");
+            r.reactions.erase("aim");
+            r.reactions.erase("calm");
+        }
+    }
+    if (const auto aim = r.reactions.find("aim"); aim != r.reactions.end())
+        if (!aim->is_array() || aim->size() != 3 || !numbers_within(*aim, 3, kFarthest)) r.reactions.erase("aim");
+    if (const auto calm = r.reactions.find("calm"); calm != r.reactions.end()) {
+        if (!finite_number(*calm))
+            r.reactions.erase("calm");
+        else if (const double x = calm->get<double>(); !calm->is_number_integer() || x < 0.0 || x > 1000.0)
+            *calm = int(std::clamp(x, 0.0, 1000.0));
+    }
+    if (had_grabs) disown(world, e, r);
 }
 
-void drop_grab(World& world, const Json& grab) {
+void end_grab(World& world, Entity e, const Json& grab) {
     const Entity joint = world.find_by_id(grab.value("joint", std::string()));
-    if (joint.is_null() || !world.alive(joint)) return;
-    if (grab.value("own", false))
-        world.remove<Joint3D>(joint);  // the body is the game's: only the joint was ours
-    else
-        world.destroy(joint);
+    const Joint3D* jt = joint.is_null() ? nullptr : std::as_const(world).get<Joint3D>(joint);
+    Json data{{"id", world.id_of(e)}, {"bone", grab.value("bone", std::string())}, {"broken", jt && jt->broken}};
+    world.events().game.push_back(GameEvent{"ragdoll.released", std::move(data), e});
+    drop_grab(world, grab);
 }
 
 Result<int> ragdoll_release(World& world, Entity e, std::string_view bone) {
@@ -328,20 +462,8 @@ Result<int> ragdoll_release(World& world, Entity e, std::string_view bone) {
         only = bone_of(*bodies, i);
     }
     Ragdoll& r = *world.get<Ragdoll>(e);
-    clean_reactions(r);
-    if (!r.reactions.contains("grabs")) return 0;
-    Json& grabs = list_of(r, "grabs");
-    int count = 0;
-    for (std::size_t i = 0; i < grabs.size();) {
-        if (!only.empty() && grabs[i].value("bone", std::string()) != only) {
-            ++i;
-            continue;
-        }
-        drop_grab(world, grabs[i]);
-        grabs.erase(grabs.begin() + std::ptrdiff_t(i));
-        ++count;
-    }
-    return count;
+    clean_reactions(world, e, r);
+    return end_grabs(world, e, r, only);
 }
 
 Result<void> ragdoll_activate(World& world, Entity e, Vec3 impulse, std::string_view bone) {
@@ -365,6 +487,9 @@ Result<void> ragdoll_recover(World& world, Entity e) {
         return make_error(
             std::format("ragdoll.recover: '{}' is animated, there is nothing to get up from", world.id_of(e)),
             "Let it fall first: ragdoll.activate, or Ragdoll.state = \"ragdoll\".");
+    // Asked to get up it lets go now, also when there turns out to be no room and it has to try again.
+    clean_reactions(world, e, r);
+    end_grabs(world, e, r, {});
     r.state = RagdollState::GettingUp;
     return {};
 }

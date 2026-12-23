@@ -79,10 +79,13 @@ struct RagdollGrab {
 Result<Entity> ragdoll_grab(World& world, Entity e, const RagdollGrab& grab);
 // The hits in flight (and the grabs) one character keeps at most.
 inline constexpr std::size_t kRagdollMostHits = 32;
-// A scene file may hold anything in Ragdoll.reactions: what is not of the shape the engine writes is dropped.
-void clean_reactions(Ragdoll& r);
-// Takes away the joint of one record of Ragdoll.reactions.grabs (the entity made for it, or the Joint3D lent).
-void drop_grab(World& world, const Json& grab);
+// A scene file may hold anything in Ragdoll.reactions: what is not of the shape the engine writes is dropped and numbers
+// are brought into range. So are the records a copy of a character (a duplicate, a prefab) carries about the joints of
+// the one it was made from. Call it before reading `reactions`.
+void clean_reactions(World& world, Entity e, Ragdoll& r);
+// Ends one record of Ragdoll.reactions.grabs: takes away its joint (the entity made for it, or the Joint3D lent) and
+// sends ragdoll.released {id, bone, broken}. The record stays for the caller to erase.
+void end_grab(World& world, Entity e, const Json& grab);
 // Lets go of `bone`, or of everything with "". Returns how many grabs there were.
 Result<int> ragdoll_release(World& world, Entity e, std::string_view bone = {});
 

@@ -42,7 +42,7 @@ Vec3 triple(const Json& j, std::size_t from = 0) {
     Vec3 out{};
     if (!j.is_array() || j.size() < from + 3) return out;
     for (std::size_t i = 0; i < 3; ++i)
-        if (j[from + i].is_number()) (&out.x)[i] = float(j[from + i].get<double>());
+        if (j[from + i].is_number()) out[int(i)] = float(j[from + i].get<double>());
     return out;
 }
 
@@ -91,6 +91,7 @@ struct Part {
     float weight = 0.0f;  // how much of the bone the body gives (the rest is the animation)
     float muscle = 0.0f;  // the strength of its joint
     float yield = 1.0f;   // what a hit left of it (and of the balance)
+    bool struck = false;  // a hit covers it
 };
 
 std::vector<Part> parts_of(const World& world, Entity e, Ragdoll& r, const RagdollBodies& bodies,
@@ -169,6 +170,7 @@ std::vector<Part> parts_of(const World& world, Entity e, Ragdoll& r, const Ragdo
         if (!out[i].wanted) out[i] = {true, weight[i], strength[i], 1.0f};  // held by the animation until now
         out[i].muscle *= yield[i];
         out[i].yield = yield[i];
+        out[i].struck = true;
     }
     return out;
 }
@@ -215,12 +217,31 @@ void restore_joint(World& world, Ragdoll& r, const std::string& bone, Entity bod
     if (r.reactions["muscles"].empty()) r.reactions.erase("muscles");
 }
 
+// The body at the top of what `i` hangs from: up the joints until one is missing or broken.
+std::size_t top_of(const World& world, const RagdollBodies& bodies, std::size_t i) {
+    for (std::size_t guard = 0; guard < bodies.list.size(); ++guard) {
+        const Joint3D* jt = world.get<Joint3D>(bodies.list[i].body);
+        if (!jt || jt->broken) break;
+        std::size_t k = 0;
+        while (k < bodies.list.size() && bodies.list[k].body != jt->connected) ++k;
+        if (k == bodies.list.size()) break;
+        i = k;
+    }
+    return i;
+}
+
+// Whether a broken joint cut the part `i` is on off the rest.
+bool severed(const World& world, const RagdollBodies& bodies, std::size_t i) {
+    const Joint3D* jt = world.get<Joint3D>(bodies.list[top_of(world, bodies, i)].body);
+    return jt && jt->broken;
+}
+
 // Whether the joints above a body lead to one that the animation holds.
 bool anchored(const World& world, const RagdollBodies& bodies, std::size_t i) {
     for (std::size_t guard = 0; guard <= bodies.list.size(); ++guard) {
         if (!is_free(world, bodies.list[i])) return true;
         const Joint3D* jt = world.get<Joint3D>(bodies.list[i].body);
-        if (!jt) return false;
+        if (!jt || jt->broken) return false;
         std::size_t k = 0;
         while (k < bodies.list.size() && bodies.list[k].body != jt->connected) ++k;
         if (k == bodies.list.size()) return false;
@@ -254,7 +275,9 @@ void drive(World& world, Entity e, Ragdoll& r, const RagdollBodies& bodies, cons
         for (std::size_t k = 0; k < bodies.list.size(); ++k)
             if (bodies.list[k].body == jc->connected) parent = k;
         const float m = parts[i].muscle;
-        if (parent == bodies.list.size() || !is_free(world, b) || !(m > 1e-3f)) {
+        const bool motor =
+            jc->type == JointType3D::Ball || jc->type == JointType3D::Hinge || jc->type == JointType3D::SixDof;
+        if (parent == bodies.list.size() || jc->broken || !motor || !is_free(world, b) || !(m > 1e-3f)) {
             restore_joint(world, r, bone, b.body);
             continue;
         }
@@ -263,8 +286,10 @@ void drive(World& world, Entity e, Ragdoll& r, const RagdollBodies& bodies, cons
 
         float carried = 0.0f;
         Vec3 weighted{};
-        for (const RagdollBody& c : bodies.list) {
-            if (!under(sk, c.node, b.node)) continue;
+        const std::size_t top = top_of(world, bodies, i);
+        for (std::size_t k = 0; k < bodies.list.size(); ++k) {
+            const RagdollBody& c = bodies.list[k];
+            if (!under(sk, c.node, b.node) || top_of(world, bodies, k) != top) continue;  // past a broken joint
             const RigidBody3D* rb = std::as_const(world).get<RigidBody3D>(c.body);
             const float mass = rb ? std::max(rb->mass, 1e-4f) : 0.0f;
             carried += mass;
@@ -307,8 +332,7 @@ void balance(World& world, Physics& physics, Entity e, Ragdoll& r, const Ragdoll
     const std::size_t pelvis = std::size_t(bodies.pelvis);
     float pull = std::isfinite(r.balance) ? std::clamp(r.balance, 0.0f, 1.0f) : 0.0f;
     // A blow to the pelvis staggers: the pull is what the hit leaves, then all of it.
-    if (parts[pelvis].yield < 1.0f || (member(r.reactions, "hits") && parts[pelvis].wanted))
-        pull = std::max(pull, parts[pelvis].yield);
+    if (parts[pelvis].struck) pull = std::max(pull, parts[pelvis].yield);
     const RagdollBody& p = bodies.list[pelvis];
     const RigidBody3D* prb = std::as_const(world).get<RigidBody3D>(p.body);
     if (!(pull > 0.0f) || !prb || !is_free(world, p) || !(dt > 0.0f)) {
@@ -337,7 +361,7 @@ void balance(World& world, Physics& physics, Entity e, Ragdoll& r, const Ragdoll
     std::vector<Entity> physical;
     bool asleep = true, quiet = true;
     for (std::size_t i = 0; i < bodies.list.size(); ++i) {
-        if (!is_free(world, bodies.list[i])) continue;
+        if (!is_free(world, bodies.list[i]) || severed(world, bodies, i)) continue;
         physical.push_back(bodies.list[i].body);
         asleep = asleep && physics.sleeping3d(bodies.list[i].body);
         const RigidBody3D* rb = std::as_const(world).get<RigidBody3D>(bodies.list[i].body);
@@ -386,9 +410,13 @@ void strike(World& world, const RagdollBodies& bodies, Json& hit) {
     std::vector<Entity> struck;
     float mass = 0.0f;
     Vec3 centre{};
-    for (const RagdollBody& b : bodies.list) {
+    std::size_t piece = bodies.list.size();  // the blow does not cross a broken joint
+    for (std::size_t i = 0; i < bodies.list.size(); ++i) {
+        const RagdollBody& b = bodies.list[i];
         const RigidBody3D* rb = std::as_const(world).get<RigidBody3D>(b.body);
         if (top < 0 || !rb || !is_free(world, b) || !under(*bodies.skeleton, b.node, top)) continue;
+        if (piece == bodies.list.size()) piece = top_of(world, bodies, i);
+        if (top_of(world, bodies, i) != piece) continue;
         struck.push_back(b.body);
         mass += std::max(rb->mass, 1e-4f);
         centre += world.world_position(b.body) * std::max(rb->mass, 1e-4f);
@@ -426,9 +454,7 @@ void follow_grabs(World& world, Entity e, Ragdoll& r, float dt) {
         const std::string to = g.value("to", std::string());
         const Entity target = to.empty() ? Entity{} : world.find_by_id(to);
         if (!jt || jt->broken || (!to.empty() && target.is_null())) {
-            Json data{{"id", world.id_of(e)}, {"bone", g.value("bone", std::string())}, {"broken", jt && jt->broken}};
-            world.events().game.push_back(GameEvent{"ragdoll.released", std::move(data), e});
-            drop_grab(world, g);
+            end_grab(world, e, g);
             grabs.erase(grabs.begin() + std::ptrdiff_t(i));
             continue;
         }
@@ -484,7 +510,7 @@ std::vector<Entity> grab_helpers(const World& world, Entity e) {
 }
 
 void muscles_apply(World& world, Entity e, Ragdoll& r, Animator& a, RagdollState physical, float dt) {
-    clean_reactions(r);
+    clean_reactions(world, e, r);
     if (!muscles_wanted(r, physical)) {
         a.rt.ragdollPartial = false;
         return;
@@ -537,7 +563,7 @@ void muscles_apply(World& world, Entity e, Ragdoll& r, Animator& a, RagdollState
 
 void muscles_update(World& world, Physics& physics, Entity e, Ragdoll& r, Animator& a, RagdollState physical,
                     float dt) {
-    clean_reactions(r);
+    clean_reactions(world, e, r);
     if (!muscles_wanted(r, physical)) {
         a.rt.ragdollPartial = false;
         return;
@@ -603,10 +629,10 @@ void muscles_update(World& world, Physics& physics, Entity e, Ragdoll& r, Animat
 
 void muscles_stop(World& world, Entity e, Ragdoll& r, Animator* a) {
     if (a) a->rt.ragdollPartial = false;
-    clean_reactions(r);
+    clean_reactions(world, e, r);
     if (r.reactions.empty()) return;
     if (const Json* grabs = member(r.reactions, "grabs"))
-        for (const Json& g : *grabs) drop_grab(world, g);
+        for (const Json& g : *grabs) end_grab(world, e, g);
     const RagdollBodies bodies = ragdoll_bodies(world, e);
     for (std::size_t i = 0; i < bodies.list.size(); ++i) {
         restore_joint(world, r, bone_name(bodies, i), bodies.list[i].body);

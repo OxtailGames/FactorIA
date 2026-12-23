@@ -647,6 +647,15 @@ Entity body_on(Rag& r, Entity e, const std::string& bone) {
     return bodies.list[std::size_t(i)].body;
 }
 
+// Where the clip has one bone, whatever the bodies do.
+Vec3 clip_bone_at(World& w, Entity e, const std::string& bone) {
+    const Animator& a = *w.get<Animator>(e);
+    const int n = find_bone_node(*a.rt.skeleton, bone);
+    REQUIRE_MESSAGE(n >= 0, bone);
+    const Pose& p = a.rt.pose.translation.empty() ? rest_pose(*a.rt.skeleton) : a.rt.pose;
+    return w.world_matrix(e).transform_point(pose_globals(*a.rt.skeleton, p)[std::size_t(n)].translation());
+}
+
 void set_ragdoll(Rag& r, Entity e, const Json& fields) {
     r.run("scene.set_component", {{"id", r.world().id_of(e)}, {"component", "Ragdoll"}, {"fields", fields}});
 }
@@ -936,11 +945,16 @@ TEST_CASE("powered ragdolls of another size recover from hits and follow") {
         set_ragdoll(r, hero, {{"physicalFrom", Json::array()}});
         r.engine.step(30);
         const float mass = scale * scale * scale;
-        const std::vector<Vec3> was = joints(r.world(), hero);
-        hit(r, hero, "arm_lower_l", {0, 0, -10.0f * mass * scale});
-        r.engine.step(10);
-        CHECK(length(bone_at(r.world(), hero, "hand_l") - clip_joints(r.world(), hero)[0]) > 0.0f);
-        r.engine.step(50);
+        auto off = [&] { return length(bone_at(r.world(), hero, "hand_l") - clip_bone_at(r.world(), hero, "hand_l")); };
+        CHECK(off() < 0.005f * scale);
+        hit(r, hero, "arm_upper_l", {0, 0, -12.0f * mass * scale});
+        float moved = 0.0f;
+        for (int i = 0; i < 20; ++i) {
+            r.engine.step(1);
+            moved = std::max(moved, off());
+        }
+        CHECK_MESSAGE(moved > 0.05f * scale, "the hit moved the hand " << moved << " m from the walk");
+        r.engine.step(40);
         check_recovered(r, hero);
     }
 }
@@ -1072,7 +1086,9 @@ TEST_CASE("ragdoll.hit, grab and release teach, take a body for the entity, and 
     CHECK(doll(r, hero).reactions.at("hits").size() == 1);
     CHECK(grab_entities(r) == 1);
     const Json freed = r.run("script.eval", {{"code", "ragdoll.release('hero')"}});
-    CHECK(freed.dump().find('1') != std::string::npos);
+    CHECK(freed.at("value") == 1);
+    r.engine.step(1);
+    CHECK(grab_entities(r) == 0);
 
     // Strong enough, a hit knocks it down.
     set_ragdoll(r, hero, {{"fallImpulse", 50.0}});
@@ -1087,4 +1103,225 @@ TEST_CASE("ragdoll.hit, grab and release teach, take a body for the entity, and 
     r.run("scene.spawn", {{"name", "wide"},
                           {"components", {{"Transform", {{"scale", {2, 1, 1}}}}, {"Animator", {{"model", r.glb}}}}}});
     CHECK(r.refusal({{"entity", "wide"}}).find("every axis") != std::string::npos);
+}
+
+namespace {
+
+void add_crate(Rag& r, Entity e, const std::string& bone) {
+    const Vec3 at = bone_at(r.world(), e, bone);
+    r.run("scene.spawn", {{"name", "crate"},
+                          {"components",
+                           {{"Transform", {{"position", {at.x, at.y, at.z}}}},
+                            {"RigidBody3D", {{"mass", 2}}},
+                            {"Collider3D", {{"size", {0.2, 0.2, 0.2}}}}}}});
+}
+
+void listen_released(Rag& r) {
+    r.run("script.eval", {{"code", "globalThis.freed = []; world.on('ragdoll.released', e => freed.push(e))"}});
+}
+
+int released(Rag& r) { return r.run("script.eval", {{"code", "freed.length"}}).at("value").get<int>(); }
+
+// A powered character holding a crate that had no joint in one hand, and a point in the other.
+Entity add_holder(Rag& r) {
+    add_floor(r);
+    const Entity hero = add_doll(r, "hero");
+    r.engine.step(2);
+    set_ragdoll(r, hero, {{"physicalFrom", {"spine_1"}}, {"power", 1.0}});
+    add_crate(r, hero, "hand_r");
+    r.run("ragdoll.grab", {{"entity", "hero"}, {"bone", "hand_r"}, {"to", "crate"}});
+    const Vec3 hand = bone_at(r.world(), hero, "hand_l");
+    r.run("ragdoll.grab", {{"entity", "hero"}, {"bone", "hand_l"}, {"to", {hand.x, hand.y + 0.2f, hand.z}}});
+    r.engine.step(20);
+    return hero;
+}
+
+void check_as_created(Rag& r, const std::vector<Entity>& bodies) {
+    for (Entity b : bodies) {
+        CHECK(r.world().get<BoneAttachment>(b)->enabled);
+        CHECK(r.world().get<RigidBody3D>(b)->gravityScale == 1.0f);
+        if (const Joint3D* j = r.world().get<Joint3D>(b)) CHECK(j->motorHertz == 0.0f);
+    }
+}
+
+}  // namespace
+
+TEST_CASE("only a hit that covers the pelvis pulls it to the animation") {
+    Rag r(kPersonModel, "humanoid");
+    add_floor(r);
+    const Entity hero = add_doll(r, "hero");
+    r.engine.step(2);
+    set_ragdoll(r, hero, {{"physicalFrom", {"root"}}, {"power", 0.0}, {"balance", 0.0}});
+    r.engine.step(180);
+    const Entity pelvis = body_on(r, hero, "root");
+    REQUIRE(r.world().world_position(pelvis).y < 0.5f);
+    hit(r, hero, "arm_lower_l", {0, 0, -3});
+    float highest = 0.0f;
+    for (int i = 0; i < 30; ++i) {
+        r.engine.step(1);
+        CHECK_FALSE(doll(r, hero).reactions.contains("aim"));
+        highest = std::max(highest, r.world().world_position(pelvis).y);
+    }
+    CHECK(highest < 0.5f);
+    hit(r, hero, "root", {0, 0, -1});
+    r.engine.step(5);
+    CHECK(doll(r, hero).reactions.contains("aim"));
+}
+
+TEST_CASE("past a broken joint a part falls, whatever the power") {
+    Rag r(kPersonModel, "humanoid");
+    add_floor(r);
+    const Entity hero = add_doll(r, "hero");
+    r.engine.step(2);
+    set_ragdoll(r, hero, {{"physicalFrom", {"spine_1"}}, {"power", 1.0}});
+    r.engine.step(60);
+    const Entity forearm = body_on(r, hero, "arm_lower_l");
+    const Entity hand = body_on(r, hero, "hand_l");
+    REQUIRE(r.world().world_position(forearm).y > 1.0f);
+    r.world().get<Joint3D>(forearm)->broken = true;
+    r.engine.step(120);
+    CHECK(r.world().world_position(forearm).y < 0.3f);
+    CHECK(r.world().world_position(hand).y < 0.3f);
+    CHECK(r.world().get<RigidBody3D>(forearm)->gravityScale == 1.0f);
+    CHECK(r.world().get<Joint3D>(forearm)->motorHertz == 0.0f);
+    CHECK(r.world().world_position(body_on(r, hero, "arm_upper_l")).y > 1.0f);
+}
+
+TEST_CASE("asked to get up a ragdoll lets go at once, and held again it does not try") {
+    Rag r(kPersonModel, "humanoid");
+    add_floor(r);
+    const Entity hero = add_doll(r, "hero");
+    r.engine.step(2);
+    knock_down(r, hero, "head", {0, 0, 25.0f});
+    const Vec3 pelvis = r.world().world_position(body_on(r, hero, "root"));
+    r.run("scene.spawn",
+          {{"name", "roof"},
+           {"components",
+            {{"Transform", {{"position", {pelvis.x, 0.9, pelvis.z}}}}, {"Collider3D", {{"size", {4, 0.2, 4}}}}}}});
+    auto grab_hand = [&] {
+        const Vec3 hand = r.world().world_position(body_on(r, hero, "hand_r"));
+        r.run("ragdoll.grab", {{"entity", "hero"}, {"bone", "hand_r"}, {"to", {hand.x, hand.y, hand.z}}});
+    };
+    listen_released(r);
+    grab_hand();
+    r.engine.step(5);
+    r.run("ragdoll.recover", {{"entity", "hero"}});
+    r.engine.step(5);
+    CHECK(grab_entities(r) == 0);
+    CHECK(released(r) == 1);
+    REQUIRE(doll(r, hero).state == RagdollState::Ragdoll);
+    REQUIRE(doll(r, hero).progress.value("waiting", false));
+
+    grab_hand();
+    r.engine.step(2);
+    const int retry = doll(r, hero).progress.value("retry", -1);
+    r.run("scene.destroy", {{"id", "roof"}});
+    r.engine.step(180);
+    CHECK(doll(r, hero).state == RagdollState::Ragdoll);
+    CHECK(doll(r, hero).progress.value("retry", -1) == retry);
+    CHECK(grab_entities(r) == 1);
+    r.run("ragdoll.release", {{"entity", "hero"}});
+    r.engine.step(2);
+    CHECK(released(r) == 2);
+    CHECK(step_until(r, hero, RagdollState::GettingUp, 180) > 0);
+    CHECK(step_until(r, hero, RagdollState::Animated, 900) > 0);
+}
+
+TEST_CASE("rubbish in Ragdoll.reactions is dropped, not obeyed") {
+    Rag r(kPersonModel, "humanoid");
+    add_floor(r);
+    const Entity hero = add_doll(r, "hero");
+    r.engine.step(2);
+    set_ragdoll(r, hero, {{"physicalFrom", {"root"}}, {"power", 1.0}, {"balance", 1.0}});
+    r.engine.step(2);
+    const std::string rubbish[] = {
+        R"({"free":3,"hits":"x","grabs":4,"muscles":5,"at":6,"aim":7,"calm":"y","other":true})",
+        R"({"free":[1,"head",null],"hits":[1,{"bone":5},{"bone":"head","t":"x","time":1e300,"fade":-5,)"
+        R"("strength":1e99,"impulse":["a",1,2],"point":[1]}]})",
+        R"({"hits":[{"bone":"head","t":0,"time":1,"fade":1,"strength":1,"impulse":[1e300,0,0]}]})",
+        R"({"grabs":[null,{"bone":3},{"bone":"head","joint":5,"to":7,"own":"x","point":"no","strength":1e99}]})",
+        R"({"muscles":{"head":[1,2],"spine_1":["a",0,0,0,0,0,1],"arm_lower_l":[1e300,0,0,0,0,0,1e300],"x":7}})",
+        R"({"at":[1,"x",2,5],"aim":["a",1,2],"calm":1e300})",
+        R"({"at":[1e300,0,0,"x"],"aim":[1e300,0,0],"calm":-1e300})",
+        R"({"at":[1,2,3],"aim":[1]})",
+    };
+    for (const std::string& bad : rubbish) {
+        CAPTURE(bad);
+        set_ragdoll(r, hero, {{"reactions", parse_json(bad, "reactions").value()}});
+        REQUIRE_NOTHROW(r.engine.step(3));
+        for (Entity b : bodies_of(r, hero)) CHECK(length(r.world().world_position(b)) < 100.0f);
+        set_ragdoll(r, hero, {{"reactions", parse_json(bad, "reactions").value()}});
+        r.run("ragdoll.release", {{"entity", "hero"}});
+        set_ragdoll(r, hero, {{"reactions", parse_json(bad, "reactions").value()}});
+        r.run("ragdoll.hit", {{"entity", "hero"}, {"bone", "head"}, {"impulse", {0, 0, -1}}});
+        REQUIRE_NOTHROW(r.engine.step(3));
+    }
+}
+
+TEST_CASE("a character that goes away lets go of what it holds first") {
+    for (const std::string way : {"destroyed", "without its Ragdoll", "inactive"}) {
+        for (const bool loaded : {false, true}) {
+            CAPTURE(way);
+            CAPTURE(loaded);
+            Rag r(kPersonModel, "humanoid");
+            Entity hero = add_holder(r);
+            if (loaded) {
+                r.run("scene.save", {{"path", "scenes/held.scene.json"}});
+                r.run("scene.load", {{"path", "scenes/held.scene.json"}});
+                hero = named(r, "hero");
+            }
+            const Entity crate = named(r, "crate");
+            REQUIRE(r.world().get<Joint3D>(crate) != nullptr);
+            REQUIRE(grab_entities(r) == 1);
+            const std::vector<Entity> bodies = bodies_of(r, hero);
+            listen_released(r);
+            if (way == "destroyed")
+                r.run("scene.destroy", {{"id", "hero"}});
+            else if (way == "inactive")
+                r.world().set_active(hero, false);
+            else
+                r.run("scene.remove_component", {{"id", "hero"}, {"component", "Ragdoll"}});
+            r.engine.step(3);
+            CHECK(r.world().get<Joint3D>(crate) == nullptr);
+            CHECK(grab_entities(r) == 0);
+            CHECK(released(r) == 2);
+            if (way != "destroyed") check_as_created(r, bodies);
+        }
+    }
+}
+
+TEST_CASE("a copy of a character that holds something takes none of its holds") {
+    for (const bool prefab : {false, true}) {
+        CAPTURE(prefab);
+        Rag r(kPersonModel, "humanoid");
+        const Entity hero = add_holder(r);
+        const Entity crate = named(r, "crate");
+        const Entity hand = body_on(r, hero, "hand_r");
+        if (prefab) {
+            r.run("prefab.save", {{"id", "hero"}, {"path", "prefabs/holder.prefab.json"}});
+            r.run("scene.spawn", {{"prefab", "prefabs/holder.prefab.json"}, {"name", "hero copy"}});
+        } else {
+            const Json copied = r.run("scene.copy_entities", {{"ids", {r.world().id_of(hero)}}});
+            r.run("scene.paste_entities",
+                  {{"text", copied.at("text")}, {"keepParents", true}, {"nameSuffix", " copy"}});
+        }
+        const Entity twin = named(r, "hero copy");
+        r.run("scene.set_component",
+              {{"id", r.world().id_of(twin)}, {"component", "Transform"}, {"fields", {{"position", {4, 0, 0}}}}});
+        r.engine.step(5);
+        CHECK_FALSE(doll(r, twin).reactions.contains("grabs"));
+        CHECK(grab_entities(r) == 1);
+        REQUIRE(r.world().get<Joint3D>(crate) != nullptr);
+        CHECK(r.world().get<Joint3D>(crate)->connected == hand);
+        CHECK(r.run("ragdoll.release", {{"entity", r.world().id_of(twin)}}).at("released") == 0);
+        set_ragdoll(r, twin, {{"physicalFrom", Json::array()}});
+        r.engine.step(40);
+        check_recovered(r, twin);
+        check_as_created(r, bodies_of(r, twin));
+        r.run("scene.destroy", {{"id", r.world().id_of(twin)}});
+        r.engine.step(3);
+        CHECK(r.world().get<Joint3D>(crate) != nullptr);
+        CHECK(grab_entities(r) == 1);
+        CHECK(doll(r, hero).reactions.at("grabs").size() == 2);
+    }
 }
