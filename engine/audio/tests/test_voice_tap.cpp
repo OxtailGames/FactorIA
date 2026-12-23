@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -150,6 +151,13 @@ TEST_CASE("voice tap ring: a writer and a reader thread; every copy the reader a
     while (!readerUp.load(std::memory_order_acquire)) std::this_thread::yield();
     std::uint32_t next = 0;
     for (int b = 0; b < kBlocks; ++b) write_counted(*tap, next, 256);
+    // The blocks above take a few milliseconds: on a loaded machine the reader may not have run at all meanwhile. Keep
+    // writing, leaving it the core, until it has a copy.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (accepted.load() == 0 && std::chrono::steady_clock::now() < deadline) {
+        write_counted(*tap, next, 256);
+        std::this_thread::yield();
+    }
     done.store(true, std::memory_order_release);
     reader.join();
 
