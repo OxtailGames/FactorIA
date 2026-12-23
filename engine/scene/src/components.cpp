@@ -4626,20 +4626,27 @@ static void register_physics3d(TypeRegistry& r) {
          "Joint3D",
          "Joins this entity's RigidBody3D to another body or to the world: a hinge (door, pendulum, wheel), a "
          "ball joint (rope link, ragdoll shoulder, with a swing cone and a twist range), a fixed joint (welds the "
-         "two bodies), a slider (piston, drawer, lift) or a distance joint (rod, rope, spring). Solved together "
+         "two bodies), a slider (piston, drawer, lift), a distance joint (rod, rope, spring) or a sixDof joint "
+         "(each of three translations and three rotations locked, free or limited). Solved together "
          "with the contacts. Put it on the body that moves; set `connected` to the other entity (empty = the "
          "world). A jointed dynamic body is always a rotating rigid body. Bodies joined together fall asleep "
-         "together once the whole chain is at rest (a motor keeps its bodies awake), so a settled rope bridge "
-         "costs nothing. A chain of three or more jointed bodies is solved with extra iterations, so planks "
-         "of any width hang still without heavy damping. The joint holds the pose the bodies have when it is "
+         "together once the whole chain is at rest (a speed motor keeps its bodies awake), so a settled rope "
+         "bridge costs nothing. With breakForce or breakTorque it breaks under load. A chain of three or more jointed "
+         "bodies is solved with extra iterations, so planks "
+         "of any width hang still without heavy damping, and jointed bodies of very different masses with more still. "
+         "A body held by a joint moves no faster than 1000 m/s and turns no faster than 1000 rad/s. "
+         "The joint holds the pose the bodies have when it is "
          "first simulated (autoAnchor); limits are measured from that pose, which is saved in `reference`, so a "
          "scene saved with a door half open loads with the same limits.",
          "Physics")
-        .enum_field("type", &Joint3D::type, {"hinge", "ball", "fixed", "slider", "distance"},
+        .enum_field("type", &Joint3D::type, {"hinge", "ball", "fixed", "slider", "distance", "sixDof"},
                     "hinge: rotation about `axis` only. ball: free rotation about the anchor point (swingLimit and "
                     "the twist limits bound it). fixed: no relative movement at all. slider: movement along `axis` "
                     "only, no rotation. distance: the two anchor points are kept a length apart (rigid, between "
-                    "limits, or on a spring); the bodies turn freely.")
+                    "limits, or on a spring); the bodies turn freely. sixDof: each translation (linearX, linearY, "
+                    "linearZ) and rotation (angularX, angularY, angularZ) about the joint's own axes is locked, free "
+                    "or limited, each with an optional motor and spring. Its axes: Z is `axis`, X is `swingAxis`, "
+                    "Y = Z x X (with the defaults, this entity's local axes).")
         .field("connected", &Joint3D::connected,
                "The other body's entity id. Empty (leave it out, null or \"\") = the world: the anchor point stays "
                "where it is. The entity needs a RigidBody3D (any type) or a Collider3D.")
@@ -4656,7 +4663,8 @@ static void register_physics3d(TypeRegistry& r) {
             "A distance joint ignores it (its two points are apart by design).")
         .field("axis", &Joint3D::axis,
                "[x, y, z] in THIS entity's local space (normalized): the hinge's rotation axis, the slider's direction "
-               "of movement, the ball joint's twist axis and the centre of its swing cone.")
+               "of movement, the ball joint's twist axis and the centre of its swing cone, a sixDof joint's Z axis "
+               "(its twist axis).")
         .field("useLimits", &Joint3D::useLimits,
                "hinge, slider, distance: keep the value between lowerLimit and upperLimit. A ball joint has its own "
                "swing and twist limits and ignores this.")
@@ -4680,7 +4688,8 @@ static void register_physics3d(TypeRegistry& r) {
         .field("swingAxis", &Joint3D::swingAxis,
                "ball, elliptical cone: the direction [x, y, z] in THIS entity's local space that swingLimit turns "
                "about; only its part perpendicular to `axis` counts. [0, 0, 0] (default) = the engine picks one, so "
-               "set it when swingLimit2 differs from swingLimit.")
+               "set it when swingLimit2 differs from swingLimit. sixDof: the joint's X axis ([0, 0, 0] = this "
+               "entity's +X when `axis` is [0, 0, 1]).")
         .field("twistLowerLimit", &Joint3D::twistLowerLimit,
                "ball: lowest twist about `axis` in degrees from the reference pose. -180 (default) = no lower limit.")
         .range(-180, 180)
@@ -4709,13 +4718,15 @@ static void register_physics3d(TypeRegistry& r) {
                "for a hinge, meters/second for a slider.")
         .field("maxMotorTorque", &Joint3D::maxMotorTorque,
                "The most the motor may apply: newton-meters for a hinge, newtons for a slider (more than mass * 9.81 "
-               "to lift a body).")
+               "to lift a body), newton-meters for the orientation motor of a ball or sixDof joint (motorHertz); "
+               "0 = no motor.")
         .range(0, 1000000)
         .field("collideConnected", &Joint3D::collideConnected,
                "false (default): the two joined bodies do not collide with each other. true: they do.")
         .field("damping", &Joint3D::damping,
                "Resistance to the two bodies turning relative to each other, per second: each physics sub-step the "
-               "relative angular velocity (about the axis for a hinge, every axis for a ball or distance joint) is "
+               "relative angular velocity (about the axis for a hinge, every axis for a ball, distance or sixDof "
+               "joint) is "
                "divided by 1 + damping * dt. 0 (default) = free; 1 takes the swing out of a door in a few seconds; "
                "2..5 stops a rope-bridge plank ringing. A chain of 3+ bodies already settles without it.")
         .range(0, 1000)
@@ -4732,12 +4743,14 @@ static void register_physics3d(TypeRegistry& r) {
                "as a difference.")
         .field("referenceBody", &Joint3D::referenceBody,
                "Written by the engine: the `connected` entity `reference` was taken against.")
-        .field("angle", &Joint3D::angle, "Runtime: the current hinge angle in degrees, relative to the reference pose.")
+        .field("angle", &Joint3D::angle,
+               "Runtime: the current hinge angle in degrees, relative to the reference pose; a sixDof joint's twist "
+               "about its Z axis (about X or Y when that is the only axis it turns about). 0 for the other types.")
         .runtime_only()
         .read_only()
         .field("translation", &Joint3D::translation,
                "Runtime, read only: a slider's position along `axis` in meters (the value the limits bound), or a "
-               "distance joint's current length.")
+               "distance joint's current length. 0 for the other types.")
         .runtime_only()
         .read_only()
         .field(
@@ -4745,7 +4758,105 @@ static void register_physics3d(TypeRegistry& r) {
             "Runtime, read only: true while a motor (useMotor with a non-zero motorSpeed) cannot move the joint: the "
             "relative speed stayed below a tenth of motorSpeed for a quarter of a second, e.g. a gate pushing against "
             "a wall, or a maxMotorTorque too low for the load. False when the joint simply reached its limit. "
-            "Scripts read it to open another way or raise the torque.")
+            "Scripts read it to open another way or raise the torque. hinge and slider only.")
+        .runtime_only()
+        .read_only()
+        .enum_field("linearX", &Joint3D::linearX, {"locked", "free", "limited"},
+                    "sixDof: movement along the joint's X axis. locked (default), free, or limited to "
+                    "linearLower.x .. linearUpper.x.")
+        .enum_field("linearY", &Joint3D::linearY, {"locked", "free", "limited"},
+                    "sixDof: movement along the joint's Y axis: locked, free, or limited to the y of linearLower and "
+                    "linearUpper.")
+        .enum_field("linearZ", &Joint3D::linearZ, {"locked", "free", "limited"},
+                    "sixDof: movement along the joint's Z axis (`axis`): locked, free, or limited to the z of "
+                    "linearLower and linearUpper.")
+        .enum_field("angularX", &Joint3D::angularX, {"locked", "free", "limited"},
+                    "sixDof: swing about the joint's X axis: locked, free, or limited to angularLower.x .. "
+                    "angularUpper.x degrees. With angularY and angularZ locked it turns as a hinge does, full turns "
+                    "included; with another one unlocked a swing stays within 180 degrees.")
+        .enum_field("angularY", &Joint3D::angularY, {"locked", "free", "limited"},
+                    "sixDof: swing about the joint's Y axis: locked, free, or limited to the y of angularLower and "
+                    "angularUpper. Alone, as angularX, it turns as a hinge does.")
+        .enum_field("angularZ", &Joint3D::angularZ, {"locked", "free", "limited"},
+                    "sixDof: twist about the joint's Z axis (`axis`): locked, free, or limited to the z of "
+                    "angularLower and angularUpper.")
+        .field("linearLower", &Joint3D::linearLower,
+               "sixDof: lowest position in meters of each limited translation [x, y, z], from the reference pose.")
+        .field("linearUpper", &Joint3D::linearUpper,
+               "sixDof: highest position in meters of each limited translation [x, y, z].")
+        .field("angularLower", &Joint3D::angularLower,
+               "sixDof: lowest angle in degrees of each limited rotation [x, y, z], from the reference pose (-179 to "
+               "179). X and Y are the two components of the swing of the Z axis, Z is the twist about it.")
+        .field("angularUpper", &Joint3D::angularUpper,
+               "sixDof: highest angle in degrees of each limited rotation [x, y, z] (-179 to 179).")
+        .field("linearMotorSpeed", &Joint3D::linearMotorSpeed,
+               "sixDof: target speed in meters/second of this body along each joint axis [x, y, z]. Only the axes "
+               "with a linearMotorForce have a motor.")
+        .field("linearMotorForce", &Joint3D::linearMotorForce,
+               "sixDof: the most force in newtons each translation motor [x, y, z] may apply; 0 (default) = no motor "
+               "on that axis. A speed of 0 with a force is a brake.")
+        .field("angularMotorSpeed", &Joint3D::angularMotorSpeed,
+               "sixDof: target speed in degrees/second of this body about each joint axis [x, y, z]. Only the axes "
+               "with an angularMotorTorque have a motor.")
+        .field("angularMotorTorque", &Joint3D::angularMotorTorque,
+               "sixDof: the most torque in newton-meters each rotation motor [x, y, z] may apply; 0 (default) = no "
+               "motor on that axis. A speed of 0 with a torque is a brake.")
+        .field("linearSpringHertz", &Joint3D::linearSpringHertz,
+               "sixDof: stiffness in cycles per second of the spring of each translation [x, y, z] towards "
+               "linearSpringRest, whatever the mass; 0 (default) = no spring on that axis.")
+        .field("linearSpringDamping", &Joint3D::linearSpringDamping,
+               "sixDof: damping ratio of each translation spring [x, y, z]: 0 = bounces on, 1 (default) = returns "
+               "without overshooting.")
+        .field("linearSpringRest", &Joint3D::linearSpringRest,
+               "sixDof: the position in meters each translation spring [x, y, z] pulls towards.")
+        .field("angularSpringHertz", &Joint3D::angularSpringHertz,
+               "sixDof: stiffness in cycles per second of the spring of each rotation [x, y, z] towards "
+               "angularSpringRest, whatever the inertia; 0 (default) = no spring on that axis.")
+        .field("angularSpringDamping", &Joint3D::angularSpringDamping,
+               "sixDof: damping ratio of each rotation spring [x, y, z]: 0 = swings on, 1 (default) = returns without "
+               "overshooting.")
+        .field("angularSpringRest", &Joint3D::angularSpringRest,
+               "sixDof: the angle in degrees each rotation spring [x, y, z] pulls towards.")
+        .field("targetRotation", &Joint3D::targetRotation,
+               "ball, sixDof: the orientation motor's target as euler degrees [x, y, z] in this entity's local axes: "
+               "its rotation relative to the connected body, counted from the reference pose ([0, 0, 0] = that "
+               "pose). Needs motorHertz and maxMotorTorque. It may be written every step.")
+        .field("motorHertz", &Joint3D::motorHertz,
+               "ball, sixDof: stiffness of the orientation motor in cycles per second towards targetRotation, "
+               "whatever the inertia; 0 (default) = no motor. 2..8 suits a limb.")
+        .range(0, 1000)
+        .field("motorDampingRatio", &Joint3D::motorDampingRatio,
+               "ball, sixDof: damping ratio of the orientation motor: 1 (default) = reaches the target without "
+               "overshooting, below 1 = springy.")
+        .range(0, 1000)
+        .field(
+            "breakForce", &Joint3D::breakForce,
+            "The joint breaks when the force it applies, in newtons averaged over one physics step, goes over "
+            "this: `broken` becomes true and the event \"joint.broken\" is sent. 0 (default) = never. A hanging "
+            "mass pulls with mass * 9.81. The push that brings drifted anchors back together is not counted. A joint "
+            "just made or loaded (or made again by broken = false) does not break in its first 0.2 s of simulation, "
+            "neither by breakForce nor by breakTorque, while the solver finds its load; changing its fields does "
+            "not start that time again.")
+        .range(0, 1000000000)
+        .field("breakTorque", &Joint3D::breakTorque,
+               "The joint breaks when the torque it applies about the joint point (locked and limited rotations, "
+               "motors, springs, damping), in newton-meters averaged over one physics step, goes over this; 0 "
+               "(default) = never.")
+        .range(0, 1000000000)
+        .field("broken", &Joint3D::broken,
+               "true = the joint does nothing and the two bodies collide with each other again. Set by the engine "
+               "when breakForce or breakTorque is passed (saved with the scene); a script may set it to let go "
+               "without the event. Back to false the joint is made again as when the scene loads: with autoAnchor at "
+               "the point where the bodies are now, with angles still counted from `reference` (set reference to [] "
+               "to join them as they are now).")
+        .field("reactionForce", &Joint3D::reactionForce,
+               "Runtime: the force [x, y, z] in newtons (world axes) the joint applied to this body, averaged over "
+               "the last physics step; kept while the bodies sleep, 0 once broken.")
+        .runtime_only()
+        .read_only()
+        .field("reactionTorque", &Joint3D::reactionTorque,
+               "Runtime: the torque [x, y, z] in newton-meters (world axes, about the joint point) the joint applied "
+               "to this body, averaged over the last physics step.")
         .runtime_only()
         .read_only();
 

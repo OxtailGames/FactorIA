@@ -2607,8 +2607,10 @@ struct Heightfield3D {
 
 // Joins this entity's RigidBody3D to another body (or to the world). Solved with the 3D contacts. A jointed dynamic body
 // is always a rotating rigid body (lockRotation and rollWithMotion are ignored). Bodies joined together fall asleep
-// together once the whole chain is at rest (never while a motor drives one of the joints).
-enum class JointType3D : std::int32_t { Hinge, Ball, Fixed, Slider, Distance };
+// together once the whole chain is at rest (never while a speed motor drives one of the joints).
+enum class JointType3D : std::int32_t { Hinge, Ball, Fixed, Slider, Distance, SixDof };
+// What a sixDof joint allows along or about one of its axes.
+enum class JointMotion3D : std::int32_t { Locked, Free, Limited };
 struct Joint3D {
     JointType3D type = JointType3D::Hinge;
     Entity connected;      // the other body; empty (null or "") = the world (a fixed point)
@@ -2639,6 +2641,38 @@ struct Joint3D {
     float angle = 0.0f;               // runtime: current hinge angle in degrees (read only)
     float translation = 0.0f;         // runtime: slider position / distance length in meters (read only)
     bool stalled = false;             // runtime: the motor cannot move the joint (something blocks it); read only
+    // sixDof. Its axes: Z is `axis`, X is the part of `swingAxis` across it, Y = Z x X (with the defaults, the entity's
+    // own axes). The Vec3 fields hold one value per joint axis.
+    JointMotion3D linearX = JointMotion3D::Locked;
+    JointMotion3D linearY = JointMotion3D::Locked;
+    JointMotion3D linearZ = JointMotion3D::Locked;
+    JointMotion3D angularX = JointMotion3D::Locked;
+    JointMotion3D angularY = JointMotion3D::Locked;
+    JointMotion3D angularZ = JointMotion3D::Locked;
+    Vec3 linearLower{-0.5f, -0.5f, -0.5f};  // meters, limited axes
+    Vec3 linearUpper{0.5f, 0.5f, 0.5f};
+    Vec3 angularLower{-45, -45, -45};  // degrees, limited axes
+    Vec3 angularUpper{45, 45, 45};
+    Vec3 linearMotorSpeed{0, 0, 0};      // m/s
+    Vec3 linearMotorForce{0, 0, 0};      // N; 0 = no motor on that axis
+    Vec3 angularMotorSpeed{0, 0, 0};     // degrees/second
+    Vec3 angularMotorTorque{0, 0, 0};    // N*m; 0 = no motor on that axis
+    Vec3 linearSpringHertz{0, 0, 0};     // cycles/second; 0 = no spring on that axis
+    Vec3 linearSpringDamping{1, 1, 1};   // damping ratio
+    Vec3 linearSpringRest{0, 0, 0};      // meters
+    Vec3 angularSpringHertz{0, 0, 0};    // cycles/second; 0 = no spring on that axis
+    Vec3 angularSpringDamping{1, 1, 1};  // damping ratio
+    Vec3 angularSpringRest{0, 0, 0};     // degrees
+    // ball and sixDof: the orientation motor.
+    Vec3 targetRotation{0, 0, 0};    // euler degrees, this body's rotation from the reference pose (its local axes)
+    float motorHertz = 0.0f;         // stiffness in cycles per second; 0 = no motor
+    float motorDampingRatio = 1.0f;  // 1 = reaches the target without overshooting
+    // Breaking.
+    float breakForce = 0.0f;       // N; the joint breaks over it; 0 = never
+    float breakTorque = 0.0f;      // N*m; 0 = never
+    bool broken = false;           // saved: the joint does nothing
+    Vec3 reactionForce{0, 0, 0};   // runtime: N, on this body, world axes; read only
+    Vec3 reactionTorque{0, 0, 0};  // runtime: N*m, on this body about the joint point, world axes; read only
 };
 
 // Kinematic capsule that moves and slides: walks along floors, up steps and slopes, stops at walls, pushes dynamic

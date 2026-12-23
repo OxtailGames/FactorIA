@@ -170,7 +170,8 @@ public:
 private:
     // A field the simulation writes, left out when the diff is for the prefab file (PrefabDiffOptions).
     bool skipped(const TypeInfo& t, const FieldInfo& f) const {
-        return opt_.skipSimulationState && t.name == "Joint3D" && (f.name == "reference" || f.name == "referenceBody");
+        return opt_.skipSimulationState && t.name == "Joint3D" &&
+               (f.name == "reference" || f.name == "referenceBody" || f.name == "broken");
     }
     PrefabDiff inexpressible() {
         PrefabDiff out;

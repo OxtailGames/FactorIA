@@ -33,7 +33,7 @@ namespace {
 constexpr float kDt = 1.0f / 60.0f;
 
 // The hash every platform is expected to produce (SHA-256 of the replay, first 16 hex digits).
-constexpr const char* kReferenceHash = "bbe9c4c3679697c0";
+constexpr const char* kReferenceHash = "d9a166b678a2c77a";
 
 struct PlatformHash {
     const char* key;   // "<platform>-<arch>", see platform_key()
