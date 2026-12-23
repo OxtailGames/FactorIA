@@ -51,7 +51,8 @@ A VRM rests in a T-pose. A clip made on a rig whose arms or legs rest in another
 turned to match: `anim3d.retarget` points the upper arms, forearms, thighs and shins of the VRM where the source's point,
 so a raised or swung arm ends up in the same direction, and lists what it turned in `compensated` (`matchRest`: false
 copies the rotations instead; [ANIMATION_3D.md](../animation/ANIMATION_3D.md), "Retargeting"). The jaw and the fingers
-have no role and do not receive clips.
+have no role: they take a clip's tracks only from bones of exactly the same name (two models of one program), and the
+rest are listed in `dropped`.
 
 Animations, cameras and lights inside the file are left out.
 

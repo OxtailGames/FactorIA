@@ -2,12 +2,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <compare>
 #include <cstdint>
 #include <format>
 #include <map>
 #include <optional>
 #include <set>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "fa/core/det_math.h"
 #include "fa/core/strings.h"
@@ -42,6 +45,34 @@ float leg_length(const Rig3D& rig, bool& found) {
     }
     const int root = rig.find_role("root", 0, "");
     return root >= 0 ? std::max(rig.rest_head(root).y, 0.0f) : 0.0f;
+}
+
+// The bones a track may be shared between, in order: the bones of a role and side (a spine, a tail), and for a chain of
+// swinging bones only the strand the bone is on (every strand of every chain has the role "chain").
+struct ChainKey {
+    std::string role, side, chain;
+    int strand = 0;
+    auto operator<=>(const ChainKey&) const = default;
+};
+ChainKey chain_key(const SkelNode& n) {
+    if (n.role != "chain") return {n.role, n.side, {}, 0};
+    return {n.role, n.side, n.chain, n.chainIndex};
+}
+std::vector<int> bones_of(const Rig3D& rig, const ChainKey& key) {
+    std::vector<int> out = rig.chain(key.role, key.side);
+    std::erase_if(out, [&](int n) { return chain_key(rig.node(n)) != key; });
+    return out;
+}
+
+// The bone of `to` that plays the part of `n`: the one with its role, index and side. Bones without a role (fingers, twist
+// bones) and bones of a chain go to the one of the same name first, and without a role to no other.
+int counterpart(const Rig3D& to, const SkelNode& n) {
+    if (!n.role.empty() && n.role != "chain") return to.find_role(n.role, n.roleIndex, n.side);
+    const ChainKey key = chain_key(n);
+    if (const int same = to.find(n.name); same >= 0 && chain_key(to.node(same)) == key) return same;
+    for (const int b : bones_of(to, key))
+        if (to.node(b).roleIndex == n.roleIndex) return b;
+    return -1;
 }
 
 std::string role_label(const SkelNode& n) { return n.role + (n.side.empty() ? "" : "_" + n.side); }
@@ -288,15 +319,11 @@ Result<RetargetResult> retarget_anim3d(const Anim3DClip& clip, const Rig3D& from
     out.groundSpeed = clip.groundSpeed * scale;
     out.groundHeading = clip.groundHeading;
 
-    auto dst_of = [&](int srcNode) -> int {
-        const SkelNode& n = fsk.nodes[std::size_t(srcNode)];
-        return to.find_role(n.role, n.roleIndex, n.side);
-    };
+    auto dst_of = [&](int srcNode) -> int { return counterpart(to, fsk.nodes[std::size_t(srcNode)]); };
 
     // Group the tracks by source bone.
     std::set<std::string> droppedSet, resampledSet;
-    std::map<std::pair<std::string, std::string>, std::vector<std::size_t>>
-        chainsToResample;  // (role, side) -> track indices
+    std::map<ChainKey, std::vector<std::size_t>> chainsToResample;  // -> track indices
     for (std::size_t i = 0; i < clip.tracks.size(); ++i) {
         const Anim3DTrack& tr = clip.tracks[i];
         if (tr.channel ==
@@ -311,8 +338,8 @@ Result<RetargetResult> retarget_anim3d(const Anim3DClip& clip, const Rig3D& from
         }
         const SkelNode& sNode = fsk.nodes[std::size_t(sn)];
         const int dn = dst_of(sn);
-        const auto srcChain = from.chain(sNode.role, sNode.side);
-        const auto dstChain = to.chain(sNode.role, sNode.side);
+        const ChainKey key = chain_key(sNode);
+        const auto srcChain = bones_of(from, key), dstChain = bones_of(to, key);
         if (dn >= 0 && srcChain.size() == dstChain.size()) {
             Anim3DTrack t = tr;
             t.bone = tsk.nodes[std::size_t(dn)].name;
@@ -320,19 +347,19 @@ Result<RetargetResult> retarget_anim3d(const Anim3DClip& clip, const Rig3D& from
                 float k = scale;
                 if (sNode.role != "root" && from.length[std::size_t(sn)] > 1e-5f && to.length[std::size_t(dn)] > 1e-5f)
                     k = to.length[std::size_t(dn)] / from.length[std::size_t(sn)];
-                for (ClipKey& key : t.keys)
-                    for (int c = 0; c < 3; ++c) key.value[std::size_t(c)] *= k;
-                for (ClipKey& key : t.keys)
+                for (ClipKey& ck : t.keys)
+                    for (int c = 0; c < 3; ++c) ck.value[std::size_t(c)] *= k;
+                for (ClipKey& ck : t.keys)
                     for (int c = 0; c < 3; ++c) {
-                        key.inTan[std::size_t(c)] *= k;
-                        key.outTan[std::size_t(c)] *= k;
+                        ck.inTan[std::size_t(c)] *= k;
+                        ck.outTan[std::size_t(c)] *= k;
                     }
             }
             if (match.any() && !compensate_track(t, clip, tsk, match, dn, fps, budget)) return too_long_to_resample();
             out.tracks.push_back(std::move(t));
             ++res.mapped;
         } else if (!dstChain.empty() && tr.channel == Anim3DChannel::Rotation) {
-            chainsToResample[{sNode.role, sNode.side}].push_back(i);
+            chainsToResample[key].push_back(i);
             resampledSet.insert(role_label(sNode));
         } else {
             droppedSet.insert(tr.bone);
@@ -340,8 +367,7 @@ Result<RetargetResult> retarget_anim3d(const Anim3DClip& clip, const Rig3D& from
     }
     // Chains with another bone count: the total bend, shared evenly.
     for (const auto& [key, indices] : chainsToResample) {
-        const auto srcChain = from.chain(key.first, key.second);
-        const auto dstChain = to.chain(key.first, key.second);
+        const auto srcChain = bones_of(from, key), dstChain = bones_of(to, key);
         std::vector<const Anim3DTrack*> byBone(srcChain.size(), nullptr);
         std::set<float> times;
         for (std::size_t i : indices) {
@@ -415,7 +441,7 @@ Result<RetargetResult> retarget_anim3d(const Anim3DClip& clip, const Rig3D& from
         }
         for (Anim3DTrack& t : made) out.tracks.push_back(std::move(t));
         ++res.mapped;
-        res.resampled.push_back(key.first + (key.second.empty() ? "" : "_" + key.second) +
+        res.resampled.push_back((key.chain.empty() ? key.role : key.chain) + (key.side.empty() ? "" : "_" + key.side) +
                                 std::format(" ({} bones -> {})", srcChain.size(), dstChain.size()));
     }
     res.dropped.assign(droppedSet.begin(), droppedSet.end());

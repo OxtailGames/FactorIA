@@ -396,6 +396,8 @@ humanoid with other proportions (or a bird, or the legs of a quadruped). `from` 
 - A chain with a different number of bones (`spine_1..3` against `spine_1..2`, a longer tail) keeps its total bend: the source's
   rotations are composed and shared evenly; the keys of such a chain become linear keys at the union of the source key times
   (`resampled` lists the roles).
+- A bone without a role (fingers, twist bones of an imported model) goes to the bone of the same name, and a bone of a chain (hair,
+  a cape) to its own strand of the chain of the same name.
 - A bone with no counterpart (a tail on a rig without one, toes) is `dropped` and listed; the target's bones the clip does not move
   rest (with the constant turn of rest matching where needed).
 - The root translation, the `groundSpeed` and the feet are scaled by the ratio of the leg lengths (hip to ankle), or by `scale`.

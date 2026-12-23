@@ -4,7 +4,10 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <format>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "fa/core/features.h"
 #include "fa/core/fs.h"
@@ -1350,6 +1353,79 @@ const Anim3DTrack* rotation_of(const Anim3DClip& c, const char* bone) {
 }
 
 }  // namespace
+
+TEST_CASE("anim3d_retarget: bones without a role and strands of a chain keep to their own counterpart") {
+    // Two models of one program: fingers without a role, and two strands of hair that share role, index and side.
+    const auto skeleton = [](std::vector<std::string> fingers, int segments) {
+        SkeletonAsset sk = *person()->sk;
+        const int hand = person()->node("hand_l"), head = person()->node("head");
+        const auto add = [&](SkelNode n) {
+            sk.nodes.push_back(std::move(n));
+            sk.skins[0].joints.push_back(int(sk.nodes.size()) - 1);
+            sk.skins[0].inverseBind.push_back(sk.skins[0].inverseBind.front());
+        };
+        for (const std::string& name : fingers) {
+            SkelNode n;
+            n.name = name;
+            n.parent = hand;
+            add(n);
+        }
+        for (int strand = 0; strand < 2; ++strand)
+            for (int k = 1; k <= segments; ++k) {
+                SkelNode n;
+                n.name = std::format("hair{}_{}", strand + 1, k);
+                n.parent = k == 1 ? head : int(sk.nodes.size()) - 1;
+                n.role = "chain";
+                n.roleIndex = k;
+                n.chain = "hair";
+                n.chainIndex = strand;
+                add(n);
+            }
+        return sk;
+    };
+    Anim3DClip clip;
+    clip.duration = 1.0f;
+    clip.quat = true;
+    float angle = 10.0f;
+    for (const char* bone : {"index_l", "thumb_l", "hair1_1", "hair1_2", "hair2_1", "hair2_2"}) {
+        Anim3DTrack t;
+        t.bone = bone;
+        t.channel = Anim3DChannel::Rotation;
+        t.keys = {rkey(0, {angle, 0, 0}, true)};
+        clip.tracks.push_back(t);
+        angle += 10.0f;
+    }
+    const auto turn = [](const Anim3DClip& c, const char* bone) {
+        const Anim3DTrack* t = rotation_of(c, bone);
+        if (!t) return -1.0f;
+        const auto& v = t->keys.front().value;
+        return rotation_angle_deg(Quat{v[0], v[1], v[2], v[3]});
+    };
+    const SkeletonAsset source = skeleton({"index_l", "thumb_l"}, 2);
+    const Rig3D from = make_rig3d(source);
+    CHECK(from.find_role("", 0, "") == -1);
+    CHECK(from.chain("").empty());
+
+    // The same bones in another order, plus one the clip does not know.
+    const SkeletonAsset same = skeleton({"ring_l", "thumb_l", "index_l"}, 2);
+    auto r = retarget_anim3d(clip, from, make_rig3d(same));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? std::string() : r.error().to_string()));
+    CHECK(r->clip.tracks.size() == 6);
+    CHECK(r->dropped.empty());
+    CHECK(turn(r->clip, "index_l") == doctest::Approx(10.0f).epsilon(0.01));
+    CHECK(turn(r->clip, "thumb_l") == doctest::Approx(20.0f).epsilon(0.01));
+    CHECK(turn(r->clip, "hair1_2") == doctest::Approx(40.0f).epsilon(0.01));
+    CHECK(turn(r->clip, "hair2_1") == doctest::Approx(50.0f).epsilon(0.01));
+
+    // Other finger names are dropped, and each strand shares out its own bend.
+    const SkeletonAsset other = skeleton({"f_1", "f_2"}, 1);
+    auto o = retarget_anim3d(clip, from, make_rig3d(other));
+    REQUIRE_MESSAGE(o.ok(), (o.ok() ? std::string() : o.error().to_string()));
+    CHECK(o->clip.tracks.size() == 2);
+    CHECK(o->dropped == std::vector<std::string>{"index_l", "thumb_l"});
+    CHECK(turn(o->clip, "hair1_1") == doctest::Approx(70.0f).epsilon(0.01));
+    CHECK(turn(o->clip, "hair2_1") == doctest::Approx(110.0f).epsilon(0.01));
+}
 
 TEST_CASE("anim3d_retarget: a T-pose clip and an A-pose clip keep the arms' directions on the other rig") {
     const Baked& t = *person();

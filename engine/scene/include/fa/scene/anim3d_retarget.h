@@ -17,7 +17,9 @@
 //   * A chain whose bone count differs (spine_1..3 against spine_1..2, a longer tail) keeps its TOTAL bend: the source bones' rotations
 //     are composed and shared evenly between the target's bones. The keys of such a chain become linear keys at the union of the source
 //     key times.
-//   * A bone with no counterpart (a tail on a rig without one, fingers, toes) is dropped, and the result lists it. The target's bones
+//   * A bone with no counterpart (a tail on a rig without one, toes) is dropped, and the result lists it. A bone without a
+//     role (fingers, twist bones) goes to the bone of the same name, a bone of a chain (hair, cape) to its own strand of the chain of
+//     the same name. The target's bones
 //     that the clip does not move rest (unless matchRest gives them a constant turn).
 //   * The root's translation, the ground speed and the feet are scaled by the ratio of the leg lengths (hip to ankle; the height of the
 //     root when a rig has no legs), or by `scale` when given.
