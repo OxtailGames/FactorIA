@@ -265,6 +265,7 @@ TEST_CASE("anim graph: a `when` that cannot be read says where and what was expe
     CHECK(only("sped > 1").message.find("Did you mean 'speed'?") != std::string::npos);
     CHECK_FALSE(only("sped > 1").warning);
     CHECK(only("speed > 1 and grounded").message.find("'&&'") != std::string::npos);
+    CHECK(only("speed > 1 and speed < 3").message.find("not the words and, or") != std::string::npos);
     CHECK(only("speed > 1 & grounded").message.find("expected '&&'") != std::string::npos);
     CHECK(only("speed = 1").message.find("expected '=='") != std::string::npos);
     CHECK(only("grunded").warning);  // may be a trigger

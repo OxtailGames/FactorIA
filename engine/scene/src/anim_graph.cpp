@@ -71,6 +71,10 @@ bool plain_condition(const std::string& expr, const Json& values, const std::vec
 
 // ================================================================================================= the parser ==========
 
+bool contains(const std::vector<std::string>& list, const std::string& value) {
+    return std::find(list.begin(), list.end(), value) != list.end();
+}
+
 constexpr int kMaxConditionDepth = 64;  // nested '(' and '!'
 
 // 1-based column of byte `at`, counted in characters (UTF-8 continuation bytes do not count).
@@ -235,7 +239,13 @@ private:
             node.kind = Kind::Compare;
             if (!operand(node.rhs)) return -1;
             skip_space();
-            if (comparison_ahead()) return fail(pos_, "'&&', '||' or the end (comparisons cannot be chained)");
+            if (comparison_ahead()) {
+                // "a > 1 and b < 2": the right side swallowed the word, so the word is what to point out.
+                const std::vector<std::string> words = split(node.rhs.text, ' ', true);
+                if (words.size() > 1 && (contains(words, "and") || contains(words, "or")))
+                    return fail(pos_, "'&&' or '||' between comparisons (not the words and, or)");
+                return fail(pos_, "'&&', '||' or the end (comparisons cannot be chained)");
+            }
         }
         return add(std::move(node));
     }
@@ -334,10 +344,6 @@ std::vector<std::string> keys_of(const Json& object) {
     if (object.is_object())
         for (auto it = object.begin(); it != object.end(); ++it) out.push_back(it.key());
     return out;
-}
-
-bool contains(const std::vector<std::string>& list, const std::string& value) {
-    return std::find(list.begin(), list.end(), value) != list.end();
 }
 
 }  // namespace

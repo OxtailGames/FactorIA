@@ -21,7 +21,8 @@ const char* kGraph = R"({"format":"factoria.animgraph/1","params":{"speed":0},
   "states":{"idle":{"clip":"walk"},"walk":{"clip":"walk"}},
   "transitions":[{"from":"idle","to":"walk","when":"speed > 1"},{"from":"walk","to":"idle","when":"speed < 1"}]})";
 
-const ValidationIssue* at(const std::vector<ValidationIssue>& list, const std::string& file, const std::string& pointer) {
+const ValidationIssue* at(const std::vector<ValidationIssue>& list, const std::string& file,
+                          const std::string& pointer) {
     for (const ValidationIssue& i : list)
         if (i.file == file && i.pointer.ends_with(pointer)) return &i;
     return nullptr;
