@@ -167,6 +167,25 @@ TEST_CASE("commands that only write files do not count as scene edits") {
     CHECK_FALSE(ed.command_edits_scene("ui.reset_layout_positions", Json::parse(R"({"dryRun":true})")));
     CHECK(ed.command_edits_scene("ui.reset_layout_positions", Json::parse(R"({"dryRun":false})")));
     CHECK(ed.command_edits_scene("ui.reset_layout_positions", Json::object()));
+    // animator.*: a graph file is not the scene, an Animator of an entity is; the running game's commands edit nothing
+    const Json file = Json::parse(R"({"graph":"anim/hero.animgraph.json"})");
+    const Json entity = Json::parse(R"({"entity":"hero"})");
+    for (const char* name :
+         {"animator.create", "animator.set_state", "animator.remove_state", "animator.set_transition",
+          "animator.set_layer", "animator.set_param", "animator.set_layout"}) {
+        CHECK_FALSE_MESSAGE(ed.command_edits_scene(name, file), name);
+        CHECK_MESSAGE(ed.command_edits_scene(name, entity), name);
+    }
+    CHECK(ed.command_edits_scene("animator.extract", entity));
+    CHECK(ed.command_edits_scene("animator.inline", entity));
+    CHECK(ed.command_edits_scene("animator.create",
+                                 Json::parse(R"({"graph":"anim/hero.animgraph.json","entity":"hero"})")));
+    CHECK_FALSE(ed.command_edits_scene("animator.set_state", Json::parse(R"({"entity":"hero","dryRun":true})")));
+    for (const char* name : {"animator.set", "animator.trigger", "animator.scrub", "animator.state", "animator.get"})
+        CHECK_FALSE_MESSAGE(ed.command_edits_scene(name, entity), name);
+    CHECK_FALSE(ed.command_edits_scene("animator.restore",
+                                       Json::parse(R"({"files":[{"path":"anim/hero.animgraph.json","text":null}]})")));
+    CHECK(ed.command_edits_scene("animator.restore", Json::parse(R"({"entities":[{"entity":"hero","remove":true}]})")));
 }
 
 // The AI reads these registrations (api.components) and writes through the same patch_component call as scene.set_component.

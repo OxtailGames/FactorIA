@@ -576,7 +576,8 @@ Json check_animation_graph(Engine::Impl& I, const Json& args) {
             Json fix = layer.empty() ? g.owner("states", state.substr(0, state.find('/'))) : g.owner("layers", layer);
             if (!layer.empty()) fix["layer"] = layer;
             fix["state"] = state;
-            out.push_back(finding("unreachable_state", "warning", state, message,
+            const std::string part = layer.empty() ? state : "layer " + layer + ": " + state;
+            out.push_back(finding("unreachable_state", "warning", part, message,
                                   "Give it a transition (animator.set_transition), or remove it.",
                                   Fix{"animator.remove_state", std::move(fix)}));
             continue;

@@ -200,7 +200,12 @@ TEST_CASE("animator.create writes the graph and gives it to the entity, and undo
     CHECK(got["statePaths"] == Json::array({"idle", "move", "move/walk", "move/run", "attack"}));
     CHECK(got["transitions"].size() == 5);
     CHECK(got["layers"][0]["name"] == "arms");
+    const std::size_t inAll = 5 + got["layers"][0]["states"].size();
+    CHECK(got["layers"][0]["states"].size() > 0);
+    CHECK(got["stateCount"] == inAll);  // the same whichever layer is asked for
+    CHECK(game.ok("animator.get", {{"graph", kGraph}, {"layer", "arms"}})["stateCount"] == inAll);
     const Json ofEntity = game.ok("animator.get", {{"entity", "hero"}});
+    CHECK(ofEntity["stateCount"] == inAll);
     CHECK(ofEntity["kind"] == "skeletal");
     CHECK(ofEntity["states"].empty());
     CHECK(ofEntity["merged"]["states"].contains("move"));
@@ -292,6 +297,12 @@ TEST_CASE("animator transitions are changed by position under a revision, and a 
     const std::string stale =
         game.no("animator.move_transition", g({{"index", 0}, {"toIndex", 2}, {"revision", revision}}));
     CHECK(has(stale, "conflict"));
+
+    // The refusal of a condition that does not parse ends its sentence once.
+    const std::string unreadable =
+        game.no("animator.set_transition", g({{"fields", {{"from", "idle"}, {"to", "move"}, {"when", "speed >"}}}}));
+    CHECK(has(unreadable, "true or false."));
+    CHECK_FALSE(has(unreadable, ".."));
 
     const Json moved =
         game.ok("animator.move_transition", g({{"index", 0}, {"toIndex", 2}, {"revision", changed["revision"]}}));
@@ -667,6 +678,17 @@ TEST_CASE("anim.check finds what is wrong with a graph and gives a command that 
     CHECK_FALSE(finding(again, "param_never_set"));
     CHECK_FALSE(finding(again, "unreachable_state"));
     CHECK(game.file(kGraph)["states"]["move"]["blend"]["points"][0]["at"] == Json::array({0.0, 1.5}));
+
+    // A state of a layer that nothing reaches says its layer.
+    game.ok(
+        "animator.create",
+        {{"graph", "anim/layered.animgraph.json"},
+         {"states", {{"idle", clip_state("idle")}}},
+         {"layers", Json::array({Json{{"name", "arms"},
+                                      {"states", {{"rest", clip_state("idle")}, {"lost", clip_state("idle")}}}}})}});
+    const Json layered = game.ok("anim.check", {{"graph", "anim/layered.animgraph.json"}});
+    REQUIRE(finding(layered, "unreachable_state"));
+    CHECK((*finding(layered, "unreachable_state"))["part"] == "layer arms: lost");
 
     // A clean graph has no findings, and a broken file is a finding.
     game.ok("animator.create", {{"graph", "anim/clean.animgraph.json"}, {"states", {{"idle", clip_state("idle")}}}});

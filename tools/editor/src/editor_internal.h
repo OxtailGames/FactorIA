@@ -69,6 +69,7 @@
 #include "ai_runs.h"
 #include "ai_usage.h"
 #include "anim3d_ui.h"
+#include "anim_graph_ui.h"
 #include "anim_ui.h"
 #include "foliage_ui.h"
 #include "tilemap_ui.h"
@@ -788,6 +789,12 @@ public:
     double anim3d_snap(double t) const;
     Vec2 anim3d_time_point(double t) const;  // the ruler at time t (the autotest scrubs by it)
     Anim3DUi anim3d_;
+    // The "Graph" tab of the Animation panel (anim_graph_panel.cpp).
+    friend class AnimGraphPanel;
+    AnimGraphPanel& anim_graph_panel();
+    bool open_anim_graph(const std::string& graph, const std::string& entity, const std::string& live = "");
+    void anim_graph_apply_undo(const Json& entry, bool forward);
+    std::unique_ptr<AnimGraphPanel> animGraph_;
     // Image panel (image_panel.cpp, image_canvas.cpp; View > Image, or a double click on a *.image.json in the Project panel): the layered
     // image document as a canvas with brushes, selections and a transform, a layer list with an inspector, adjustments and effects, a
     // palette bar and a frame strip. The rules are in image_model.h: every edit it keeps is an image.* command, so the Console and the
@@ -2674,6 +2681,7 @@ public:
     void at_section_G(AtScript& at);
     void at_section_H(AtScript& at);
     void at_section_DV(AtScript& at);  // autotest_devices.cpp: the Devices panel
+    void at_section_AG(AtScript& at);  // autotest_anim_graph.cpp
     void at_section_I(AtScript& at);
     void at_section_J(AtScript& at);
     void at_section_K(AtScript& at);
