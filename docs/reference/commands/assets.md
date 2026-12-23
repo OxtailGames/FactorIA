@@ -4067,6 +4067,28 @@ Records a chain in the document's `chains` and fits the rig again: `segments` bo
 | `bake` | boolean | no | Bake the skinned .glb after writing. Default true. |
 | `overwrite` | boolean | no | Replace a .glb that no rig document baked. Default false. |
 
+## `rig.add_socket` (modifies state)
+
+Not released yet (on main after 0.77.0).
+
+Add a named place on a skinned model (a grip on a hand, a slot on the back) for things to hang from with a BoneAttachment.
+
+Capabilities: read, writeProject
+
+A socket is `name`, the `bone` it moves with (a bone name, or a rig role with side such as hand_r) and an `offset`, `rotation` (degrees) and `scale` from the bone. `path` a .rig.json: the socket goes into the document's `sockets` and the .glb is baked again with it (a node that is no joint). `path` a .glb/.gltf made elsewhere: it goes into the import settings of the file in assets.json. A wrong bone lists the close ones. Example: {"path":"assets/models/hero.rig.json","name":"grip","bone":"hand_r","offset":[0,-0.05,0],"rotation":[90,0,0]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | A rig document (assets/....rig.json: the socket is baked into its .glb) or a glTF model (assets/....glb or .gltf: the socket is kept in its import settings in assets.json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `name` | string | yes | What the socket is called (lowercase letters, digits, underscores). |
+| `bone` | string | yes | The bone it moves with, e.g. hand_r (rig.info lists them). |
+| `offset` | array | no | From the bone, in its frame, model units. Default [0,0,0]. |
+| `rotation` | array | no | Degrees, as Transform.rotation. Default [0,0,0]. |
+| `scale` | array | no | Default [1,1,1]. |
+| `replace` | boolean | no | Move the socket of this name when there is one. Default false. |
+| `bake` | boolean | no | A rig document: bake the skinned .glb after writing. Default true. |
+| `overwrite` | boolean | no | A rig document: replace a .glb that no rig document baked. Default false. |
+
 ## `rig.bake` (modifies state)
 
 Since 0.16.0.
@@ -4141,11 +4163,11 @@ Reads `path` (*.rig.json), applies the changes you give, checks the document as 
 
 Since 0.16.0.
 
-Check a rig document and fit it to its model without writing anything: every issue with its fix, the bones, where each joint came from and what the fit noticed.
+Check a rig document and fit it to its model without writing anything: every issue with its fix, the bones, where each joint came from and what the fit noticed. Of a .glb/.gltf: the sockets, bones and roles a BoneAttachment may name.
 
 Capabilities: read
 
-Reads `path` (*.rig.json). A document with mistakes returns valid false and ALL its issues, each with the JSON pointer, what is wrong and the fix (a bone or part name that does not exist gets a "did you mean"). A valid one returns where it bakes to and whether that .glb is fresh or stale, and (unless fit is false) the fit: for each bone its head and tail in the model's space and where they came from (override = the document's landmarks, part = a model part named for the bone, geometry = measured from the mesh, proportion = an ESTIMATE from the template's default proportions), which model parts each bone follows (`matched`), the parts no bone looked at (`unusedParts`) and the warnings. A fit that cannot be made returns state failed with the reason. Example: {"path":"assets/models/hero.rig.json"}
+Reads `path` (*.rig.json). A document with mistakes returns valid false and ALL its issues, each with the JSON pointer, what is wrong and the fix (a bone or part name that does not exist gets a "did you mean"). A valid one returns where it bakes to and whether that .glb is fresh or stale, and (unless fit is false) the fit: for each bone its head and tail in the model's space and where they came from (override = the document's landmarks, part = a model part named for the bone, geometry = measured from the mesh, proportion = an ESTIMATE from the template's default proportions), which model parts each bone follows (`matched`), the parts no bone looked at (`unusedParts`) and the warnings. A fit that cannot be made returns state failed with the reason. With the path of a model (.glb/.gltf) instead: `sockets` (name, `from` file or assets.json), `bones` and `roles`. Example: {"path":"assets/models/hero.rig.json"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -4168,6 +4190,23 @@ Takes the chain called `name` out of the document's `chains` (rig.info lists the
 | `name` | string | yes | The chain's name (rig.info lists the chains). |
 | `bake` | boolean | no | Bake the skinned .glb after writing. Default true. |
 | `overwrite` | boolean | no | Replace a .glb that no rig document baked. Default false. |
+
+## `rig.remove_socket` (modifies state)
+
+Not released yet (on main after 0.77.0).
+
+Remove a socket that rig.add_socket added to a rig document or to a model's import settings.
+
+Capabilities: read, writeProject
+
+Takes the socket called `name` out of the .rig.json (and bakes again) or out of the import settings of the .glb/.gltf. A wrong name lists the sockets there are. Example: {"path":"assets/models/hero.rig.json","name":"grip"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | A rig document (assets/....rig.json: the socket is baked into its .glb) or a glTF model (assets/....glb or .gltf: the socket is kept in its import settings in assets.json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `name` | string | yes | The socket's name (rig.info lists them). |
+| `bake` | boolean | no | A rig document: bake the skinned .glb after writing. Default true. |
+| `overwrite` | boolean | no | A rig document: replace a .glb that no rig document baked. Default false. |
 
 ## `rig.templates`
 

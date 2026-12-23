@@ -132,7 +132,7 @@ List the 2D clips of an entity's Animator (or of a clip file): tracks, events, l
 
 Capabilities: read
 
-With `entity`: its Animator's state (`clip`, `time`, `playing`, `state`, `speed`, `loop`), its `layers` and every clip of Animator.clips as {name, file, duration, loop, tracks: [{index, path, component, field, keys, first, last, stepped}], events: [{t, name}], problems}; `problems` lists tracks that name no part of this entity, and a clip file that does not load has `error` and `issues` instead. With `path`: the same description of one clip file (no entity). With neither: every Animator that plays clip files in the scene. `full: true` adds `source`, the whole file, for editors. The track `index` is what the anim.* editing commands accept as `track`. Example: anim.list {"entity":"hero"}
+With `entity`: its Animator's state (`clip`, `time`, `playing`, `state`, `speed`, `loop`), its `layers`, its `graph` file when it names one, and every clip of Animator.clips as {name, file, duration, loop, tracks: [{index, path, component, field, keys, first, last, stepped}], events: [{t, name}], problems}; `problems` lists tracks that name no part of this entity, and a clip file that does not load has `error` and `issues` instead. With `path`: the same description of one clip file (no entity). With neither: every Animator that plays clip files in the scene. `full: true` adds `source`, the whole file, for editors. The track `index` is what the anim.* editing commands accept as `track`. Example: anim.list {"entity":"hero"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|

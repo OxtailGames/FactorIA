@@ -6,6 +6,28 @@ Older versions, one file per minor version with its patch releases: [0.76](chang
 
 ## Unreleased
 
+- **Animation graph files and a fuller `when`.** The Animator's state machine can live in a `*.animgraph.json` file that
+  several entities share (`Animator.graph`); inline `params`, `states` and `transitions` add to it or replace by name,
+  and saving the file changes the running game. Conditions take `||`, `!` and parentheses besides `&&`, and glTF clips,
+  2D clips and 2D layers run the same machine. `validate` now reports what a machine gets wrong without running it: a
+  state or clip that does not exist, a transition that can never fire, a `when` it cannot read (with the column) and
+  states nothing leads to. One expression changes meaning: `!!x` now means `x` (before, it held whatever `x` was).
+- **Blend spaces and phase sync in the 3D Animator.** A state can `blend` clips by one parameter (1d) or two (2d,
+  cartesian or directional) instead of playing one `clip`. With `sync` the clips share one phase, measured between sync
+  markers (`markers` in 3D clip files and graph files; a clip's foot contacts count when it has none), and a transition
+  with `sync` starts its target at the same phase. Events come from the heaviest clip (`"blend": "all"` on an event for
+  every clip that weighs), root motion is the weighted sum, `Animator.blendWeights` shows the mix and
+  `Animator.blendState` keeps it across a save. `validate` checks blends. 2D clips have no blend spaces yet.
+- **Cross-fades of the 3D Animator keep each side's `loop`.** The clip that fades out used to take the `loop` of the state
+  entered, so a walk froze at its end under a jump that plays once. A recorded replay that fades between states of
+  different `loop` can differ from the one recorded before.
+- Things on bones: the `BoneAttachment` component keeps an entity (a sword, a hat, a hit box) on a bone, rig role or
+  socket of a skinned model, through clips, root motion, IK and spring bones, with its own offset, rotation and scale.
+  Sockets are named places of a model (`rig.add_socket`, `rig.remove_socket`), stored in `.rig.json` or in the model's
+  import settings; `rig.info` also reads `.glb` and `.gltf` files. Scripts read `entity.animator.boneTransform(name)`.
+  The editor adds "Attach to bone..." to the Hierarchy, a bone picker to the Inspector, and the gizmo moves what is held
+  (docs/animation/ANIMATION_3D_ATTACH.md).
+
 ## 0.77.0
 
 Models and motions straight from other programs, read by the engine itself and by nothing else: FBX, Alembic, USD, VRM

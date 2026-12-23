@@ -842,10 +842,11 @@ Plays animation clips: the skeletal clips of a skinned glTF model (the model of 
 | `rateByDistance` | bool | `false` | true = a character far from the camera or out of its view rebuilds its pose less often: every step up to the graphics preset's animationFullRateDistance, every 2nd step up to animationBakedDistance, every 4th beyond it, and not at all while it is outside the view. The clip time, the events and the state machine always run every step, so what the game sees (events, state, time) is the same with it on or off; only the drawn pose is older. Default false: every step, as before. Needs a camera and the project's graphics preset (graphics.preset); without them nothing is skipped. Caveats: the rate follows the first rendering camera only, so a shadow cast by a character outside that camera's view, a reflection, a second camera (a minimap, a mirror, a render target) and game code that reads the bones or the palette see the pose of its last allowed rebuild (it can be older, and the cone is the first camera's: a character out of its view is not rebuilt at all). The cone also depends on the size of the game target (the window): which characters are rebuilt can change when the window is resized. Leave this off for a character those must see exact. (since 0.70.0) |
 | `fade` | float | `0.2` | Cross-fade seconds used when `clip` is changed by assignment (play() takes its own). Range 0.0..60.0. |
 | `params` | json | `{}` | State machine parameters and their start values, an object such as {"speed": 0, "grounded": true}. Numbers and booleans. Scripts change them with animator.set(name, value); transitions read them. |
-| `states` | json | `{}` | State machine states, an object name -> {clip, loop (default true), speed (default 1), onEnter}. `onEnter` is the name of a game event sent when the state starts (world.on). Example: {"idle": {"clip": "Idle"}, "run": {"clip": "Run", "onEnter": "started_running"}}. |
-| `transitions` | json | `[]` | State machine transitions, an array checked in order every step; the first that matches fires. Each: {from (a state, or "*"/omitted = any), to, when, fade (seconds, default 0.2), onFinish}. `when` is conditions joined by "&&": `speed > 0.1`, `grounded`, `!grounded`, `hp <= 0` (operators > >= < <= == !=). A parameter set with animator.trigger(name) is true for one step. onFinish: true fires when the current non-looping clip ended (alone or together with `when`). |
+| `states` | json | `{}` | State machine states, an object name -> {clip, loop (default true), speed (default 1), onEnter}. `onEnter` is the name of a game event sent when the state starts (world.on). A glTF Animator's state may have `blend` instead of `clip`, a mix of clips by one or two parameters (docs/animation/ANIMATION_GRAPH.md, "Blend states"). Example: {"idle": {"clip": "Idle"}, "run": {"clip": "Run", "onEnter": "started_running"}}. |
+| `transitions` | json | `[]` | State machine transitions, an array checked in order every step; the first that matches fires. Each: {from (a state, or "*"/omitted = any), to, when, fade (seconds, default 0.2), onFinish, sync (the new state starts at the phase of the old one)}. `when` is an expression over `params` and trigger names: comparisons (> >= < <= == !=), !, &&, \|\| and parentheses, such as `speed > 0.1`, `!grounded && vy < -4`, `jump \|\| (hp <= 0 && !dead)`. A trigger set with animator.trigger(name) is true for one step where its name stands alone. onFinish: true fires when the current non-looping clip ended (alone or together with `when`). |
+| `graph` | asset (animgraph) | `""` | A *.animgraph.json file (format factoria.animgraph/1) with the state machine: params, states and transitions, so several Animators share one. `params`, `states` and `transitions` set here add to it, or replace what has the same name (a transition: the same from and to). Empty = only the fields here. docs/animation/ANIMATION_GRAPH.md. (not released yet, on main after 0.77.0) |
 | `layers` | json | `[]` | 2D clips only: layers played at the same time as the main clip, an array of {name, clip \| states (with transitions and state, like the Animator's own), weight (0..1, default 1), mode ("override" blends toward the layer's pose, "additive" adds the layer's change from its first pose; default override), mask (paths such as ["body/arm_l"]: the layer drives only the parts under them; empty = all), speed (default 1), loop}. Layers apply in order over the main clip. A layer at weight 0 is not playing; it starts from its first pose when its weight rises. Example: [{"name": "arms", "clip": "shoot", "mask": ["body/arm_l"]}]. (since 0.7.0) |
-| `events` | json | `[]` | Clip events, an array of {clip, time, name?, feel?}: when the clip's time passes `time` (seconds) the game event `name` is sent once per loop, with data {id, clip, time}; listen with world.on(name, fn). `feel` (one action object or an array, the form of `feel.do(action)`: shake, hitStop, flash, knockback or push, squash, spawn, sound; docs/GAME_FEEL.md, "Effects as data") runs game feel actions on this entity at the same moment. An event needs `name` or `feel`. Example: [{"clip": "Walk", "time": 0.3, "name": "footstep"}, {"clip": "Attack", "time": 0.2, "feel": {"action": "hitStop", "duration": 0.06}}]. |
+| `events` | json | `[]` | Clip events, an array of {clip, time, name?, feel?, blend?}: when the clip's time passes `time` (seconds) the game event `name` is sent once per loop, with data {id, clip, time}; listen with world.on(name, fn). `feel` (one action object or an array, the form of `feel.do(action)`: shake, hitStop, flash, knockback or push, squash, spawn, sound; docs/GAME_FEEL.md, "Effects as data") runs game feel actions on this entity at the same moment. An event needs `name` or `feel`. In a blend state only the heaviest clip fires, unless the event has "blend": "all" (any clip that weighs more than 0.01). Example: [{"clip": "Walk", "time": 0.3, "name": "footstep"}, {"clip": "Attack", "time": 0.2, "feel": {"action": "hitStop", "duration": 0.06}}]. |
 | `state` | string | `""` | State machine: the state the animator is in (the start state when set in the scene; empty = the first state of `states`). Updated as transitions fire. |
 | `rootMotion` | enum: off \| planar \| full | `"off"` | What the movement of the clip's root bone does to the entity (glTF models and 3D bone clips). off (default): nothing, the clip plays in place or the root moves the mesh away from the entity. planar: the root's x, z movement and its turn around Y move and turn the entity, and the visible pose keeps the root where the clip starts on those axes. full: the same with y too (a jump, a climb). The movement of each fixed step goes to the CharacterController3D (walls and slopes stop it), to the velocity of a dynamic RigidBody3D, or to the Transform (docs/animation/ANIMATION_3D_MOTION.md, "Root motion"). Read the last step in rootDelta and rootYawDelta. (since 0.70.0) |
 | `rootBone` | string | `""` | Root motion: the bone the movement is taken from, by name. Empty (default) = the rig's root bone (the hips of every rig.bake rig), else a bone called hips or pelvis, else the first joint of the skin. An unknown name is logged once and no root motion happens. (since 0.70.0) |
@@ -853,6 +854,8 @@ Plays animation clips: the skeletal clips of a skinned glTF model (the model of 
 | `values` | json | `{}` | Runtime state: current value of every state machine parameter. Runtime-only (not saved). |
 | `rootDelta` | vec3 | `[0.0,0.0,0.0]` | Runtime state, read only, overwritten every step: the movement root motion took from the clip in the last fixed step, in the entity's own frame (+Z = forward, +X = left of a rig.bake character) and in model units, before the entity's scale. Zero while rootMotion is off, the clip is paused or the last step followed a seek. Runtime-only (not saved). (since 0.70.0) |
 | `rootYawDelta` | float | `0.0` | Runtime state, read only, overwritten every step: the turn around Y root motion took from the clip in the last fixed step, degrees (positive turns the forward axis towards +X). Runtime-only (not saved). (since 0.70.0) |
+| `blendWeights` | json | `{}` | Runtime state, read only, overwritten every step: while a blend state plays, the weight (0 to 1, sum 1) of each of its clips, such as {"Walk": 0.25, "Run": 0.75}. Empty otherwise. Runtime-only (not saved). (not released yet, on main after 0.77.0) |
+| `blendState` | json | `{}` | Runtime state the engine keeps of a blend state and of a cross-fade from or into one: the shared phase, the clip times and the fade. Empty when no blend plays. To resume after a save, keep it with state, clip, time, speed, loop, values and playing, and write them all back before the first step; do not edit it. Runtime-only (not saved). (not released yet, on main after 0.77.0) |
 
 ## Animation
 
@@ -920,6 +923,22 @@ Since 0.16.0.
 | `maxPelvisDrop` | float | `0.4` | Foot placement: the most the pelvis goes down, in model units. A leg that cannot reach stretches straight. Range 0.0..10.0. |
 | `maxPelvisRise` | float | `0.15` | Foot placement: the most the pelvis goes up, in model units. Range 0.0..10.0. |
 | `status` | json | `[]` | Runtime state: one object per solver, {name, type, active, ...}: twoBone adds reached and error (distance of the end to the target, model units), lookAt clamped, yaw and pitch (degrees turned), foot contact (0 in the air, 1 planted), lift (ground offset, model units), reached and error. A solver with problem:true did not parse. Read-only. Runtime-only (not saved). |
+
+### BoneAttachment
+
+Not released yet (on main after 0.77.0).
+
+Keeps the entity on a bone of a skinned model: a sword in a hand, a hat on a head, a lamp on a belt (docs/animation/ANIMATION_3D_ATTACH.md). While it applies, the entity's world matrix is the target's, times the bone as it is drawn (after clips, IK3D, Face and SpringBones), times `offset` / `rotation` / `scale`. The Transform is not used and never written; rendering, physics, raycasts, sound, lights, particles, cameras, picking and children see the attached place. Colliders follow with one fixed step of delay, and a dynamic Rigidbody acts as kinematic while attached. Example: {"bone": "hand_r", "offset": [0, 0.05, 0]}.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `target` | entity |  | Entity with the skinned model (an Animator, or a MeshRenderer with a .gltf/.glb). Empty = the nearest ancestor with an Animator. |
+| `bone` | string | `""` | Where to attach: a socket (rig.add_socket, or any node of the glTF), a bone (node) name, or a rig role with its side ("hand_r", "head", "spine_2"). A name the model does not have is logged once and the entity stays at its parent. |
+| `offset` | vec3 | `[0.0,0.0,0.0]` | Position from the bone, along the bone's own axes, in its units. |
+| `rotation` | vec3 | `[0.0,0.0,0.0]` | Degrees from the bone's orientation, as Transform.rotation. |
+| `scale` | vec3 | `[1.0,1.0,1.0]` | Size of the entity, as Transform.scale. |
+| `inheritScale` | bool | `true` | true: a scaled target or bone resizes the entity with it. false: the entity keeps the size `scale` says; its place still follows the scaled bone. |
+| `enabled` | bool | `true` | false: not attached; the entity is where its Transform says. |
 
 ### Crowd
 
@@ -3230,7 +3249,7 @@ List the 2D clips of an entity's Animator (or of a clip file): tracks, events, l
 
 Capabilities: read
 
-With `entity`: its Animator's state (`clip`, `time`, `playing`, `state`, `speed`, `loop`), its `layers` and every clip of Animator.clips as {name, file, duration, loop, tracks: [{index, path, component, field, keys, first, last, stepped}], events: [{t, name}], problems}; `problems` lists tracks that name no part of this entity, and a clip file that does not load has `error` and `issues` instead. With `path`: the same description of one clip file (no entity). With neither: every Animator that plays clip files in the scene. `full: true` adds `source`, the whole file, for editors. The track `index` is what the anim.* editing commands accept as `track`. Example: anim.list {"entity":"hero"}
+With `entity`: its Animator's state (`clip`, `time`, `playing`, `state`, `speed`, `loop`), its `layers`, its `graph` file when it names one, and every clip of Animator.clips as {name, file, duration, loop, tracks: [{index, path, component, field, keys, first, last, stepped}], events: [{t, name}], problems}; `problems` lists tracks that name no part of this entity, and a clip file that does not load has `error` and `issues` instead. With `path`: the same description of one clip file (no entity). With neither: every Animator that plays clip files in the scene. `full: true` adds `source`, the whole file, for editors. The track `index` is what the anim.* editing commands accept as `track`. Example: anim.list {"entity":"hero"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -13003,6 +13022,28 @@ Records a chain in the document's `chains` and fits the rig again: `segments` bo
 | `bake` | boolean | no | Bake the skinned .glb after writing. Default true. |
 | `overwrite` | boolean | no | Replace a .glb that no rig document baked. Default false. |
 
+### `rig.add_socket` (modifies state)
+
+Not released yet (on main after 0.77.0).
+
+Add a named place on a skinned model (a grip on a hand, a slot on the back) for things to hang from with a BoneAttachment.
+
+Capabilities: read, writeProject
+
+A socket is `name`, the `bone` it moves with (a bone name, or a rig role with side such as hand_r) and an `offset`, `rotation` (degrees) and `scale` from the bone. `path` a .rig.json: the socket goes into the document's `sockets` and the .glb is baked again with it (a node that is no joint). `path` a .glb/.gltf made elsewhere: it goes into the import settings of the file in assets.json. A wrong bone lists the close ones. Example: {"path":"assets/models/hero.rig.json","name":"grip","bone":"hand_r","offset":[0,-0.05,0],"rotation":[90,0,0]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | A rig document (assets/....rig.json: the socket is baked into its .glb) or a glTF model (assets/....glb or .gltf: the socket is kept in its import settings in assets.json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `name` | string | yes | What the socket is called (lowercase letters, digits, underscores). |
+| `bone` | string | yes | The bone it moves with, e.g. hand_r (rig.info lists them). |
+| `offset` | array | no | From the bone, in its frame, model units. Default [0,0,0]. |
+| `rotation` | array | no | Degrees, as Transform.rotation. Default [0,0,0]. |
+| `scale` | array | no | Default [1,1,1]. |
+| `replace` | boolean | no | Move the socket of this name when there is one. Default false. |
+| `bake` | boolean | no | A rig document: bake the skinned .glb after writing. Default true. |
+| `overwrite` | boolean | no | A rig document: replace a .glb that no rig document baked. Default false. |
+
 ### `rig.bake` (modifies state)
 
 Since 0.16.0.
@@ -13077,11 +13118,11 @@ Reads `path` (*.rig.json), applies the changes you give, checks the document as 
 
 Since 0.16.0.
 
-Check a rig document and fit it to its model without writing anything: every issue with its fix, the bones, where each joint came from and what the fit noticed.
+Check a rig document and fit it to its model without writing anything: every issue with its fix, the bones, where each joint came from and what the fit noticed. Of a .glb/.gltf: the sockets, bones and roles a BoneAttachment may name.
 
 Capabilities: read
 
-Reads `path` (*.rig.json). A document with mistakes returns valid false and ALL its issues, each with the JSON pointer, what is wrong and the fix (a bone or part name that does not exist gets a "did you mean"). A valid one returns where it bakes to and whether that .glb is fresh or stale, and (unless fit is false) the fit: for each bone its head and tail in the model's space and where they came from (override = the document's landmarks, part = a model part named for the bone, geometry = measured from the mesh, proportion = an ESTIMATE from the template's default proportions), which model parts each bone follows (`matched`), the parts no bone looked at (`unusedParts`) and the warnings. A fit that cannot be made returns state failed with the reason. Example: {"path":"assets/models/hero.rig.json"}
+Reads `path` (*.rig.json). A document with mistakes returns valid false and ALL its issues, each with the JSON pointer, what is wrong and the fix (a bone or part name that does not exist gets a "did you mean"). A valid one returns where it bakes to and whether that .glb is fresh or stale, and (unless fit is false) the fit: for each bone its head and tail in the model's space and where they came from (override = the document's landmarks, part = a model part named for the bone, geometry = measured from the mesh, proportion = an ESTIMATE from the template's default proportions), which model parts each bone follows (`matched`), the parts no bone looked at (`unusedParts`) and the warnings. A fit that cannot be made returns state failed with the reason. With the path of a model (.glb/.gltf) instead: `sockets` (name, `from` file or assets.json), `bones` and `roles`. Example: {"path":"assets/models/hero.rig.json"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -13104,6 +13145,23 @@ Takes the chain called `name` out of the document's `chains` (rig.info lists the
 | `name` | string | yes | The chain's name (rig.info lists the chains). |
 | `bake` | boolean | no | Bake the skinned .glb after writing. Default true. |
 | `overwrite` | boolean | no | Replace a .glb that no rig document baked. Default false. |
+
+### `rig.remove_socket` (modifies state)
+
+Not released yet (on main after 0.77.0).
+
+Remove a socket that rig.add_socket added to a rig document or to a model's import settings.
+
+Capabilities: read, writeProject
+
+Takes the socket called `name` out of the .rig.json (and bakes again) or out of the import settings of the .glb/.gltf. A wrong name lists the sockets there are. Example: {"path":"assets/models/hero.rig.json","name":"grip"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | A rig document (assets/....rig.json: the socket is baked into its .glb) or a glTF model (assets/....glb or .gltf: the socket is kept in its import settings in assets.json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `name` | string | yes | The socket's name (rig.info lists them). |
+| `bake` | boolean | no | A rig document: bake the skinned .glb after writing. Default true. |
+| `overwrite` | boolean | no | A rig document: replace a .glb that no rig document baked. Default false. |
 
 ### `rig.templates`
 
@@ -24508,6 +24566,11 @@ declare module "factoria" {
      */
     setLayerWeight(layer: string, weight: number): void;
     /**
+     * 3D models: where a bone, rig role (hand_r) or socket of the model is in the world in the pose of this step (rotation in degrees, as Transform.rotation). Throws with the close names when the model has no such place. From the first call on the pose of this character is built every step, whatever rateByDistance says; IK3D joins from the next step. To keep an entity there, use the BoneAttachment component.
+     * @since unreleased
+     */
+    boneTransform(name: string): { position: Vec3; rotation: Vec3; scale: Vec3 };
+    /**
      * 2D clips only: makes the layer called `layer` play `clip` (a key of `clips`), cross-fading over `fadeSeconds` (default: the component's `fade`). A layer that runs its own `states` cannot be driven this way.
      * @since 0.7.0
      */
@@ -28455,22 +28518,27 @@ declare module "factoria" {
      */
     params: any;
     /**
-     * State machine states, an object name -> {clip, loop (default true), speed (default 1), onEnter}. `onEnter` is the name of a game event sent when the state starts (world.on). Example: {"idle": {"clip": "Idle"}, "run": {"clip": "Run", "onEnter": "started_running"}}. Returns a plain-object COPY; assign a new value to write.
+     * State machine states, an object name -> {clip, loop (default true), speed (default 1), onEnter}. `onEnter` is the name of a game event sent when the state starts (world.on). A glTF Animator's state may have `blend` instead of `clip`, a mix of clips by one or two parameters (docs/animation/ANIMATION_GRAPH.md, "Blend states"). Example: {"idle": {"clip": "Idle"}, "run": {"clip": "Run", "onEnter": "started_running"}}. Returns a plain-object COPY; assign a new value to write.
      * @since 0.2.0
      */
     states: any;
     /**
-     * State machine transitions, an array checked in order every step; the first that matches fires. Each: {from (a state, or "*"/omitted = any), to, when, fade (seconds, default 0.2), onFinish}. `when` is conditions joined by "&&": `speed > 0.1`, `grounded`, `!grounded`, `hp <= 0` (operators > >= < <= == !=). A parameter set with animator.trigger(name) is true for one step. onFinish: true fires when the current non-looping clip ended (alone or together with `when`). Returns a plain-object COPY; assign a new value to write.
+     * State machine transitions, an array checked in order every step; the first that matches fires. Each: {from (a state, or "*"/omitted = any), to, when, fade (seconds, default 0.2), onFinish, sync (the new state starts at the phase of the old one)}. `when` is an expression over `params` and trigger names: comparisons (> >= < <= == !=), !, &&, || and parentheses, such as `speed > 0.1`, `!grounded && vy < -4`, `jump || (hp <= 0 && !dead)`. A trigger set with animator.trigger(name) is true for one step where its name stands alone. onFinish: true fires when the current non-looping clip ended (alone or together with `when`). Returns a plain-object COPY; assign a new value to write.
      * @since 0.2.0
      */
     transitions: any;
+    /**
+     * A *.animgraph.json file (format factoria.animgraph/1) with the state machine: params, states and transitions, so several Animators share one. `params`, `states` and `transitions` set here add to it, or replace what has the same name (a transition: the same from and to). Empty = only the fields here. docs/animation/ANIMATION_GRAPH.md. (asset path: animgraph)
+     * @since unreleased
+     */
+    graph: string;
     /**
      * 2D clips only: layers played at the same time as the main clip, an array of {name, clip | states (with transitions and state, like the Animator's own), weight (0..1, default 1), mode ("override" blends toward the layer's pose, "additive" adds the layer's change from its first pose; default override), mask (paths such as ["body/arm_l"]: the layer drives only the parts under them; empty = all), speed (default 1), loop}. Layers apply in order over the main clip. A layer at weight 0 is not playing; it starts from its first pose when its weight rises. Example: [{"name": "arms", "clip": "shoot", "mask": ["body/arm_l"]}]. Returns a plain-object COPY; assign a new value to write.
      * @since 0.7.0
      */
     layers: any;
     /**
-     * Clip events, an array of {clip, time, name?, feel?}: when the clip's time passes `time` (seconds) the game event `name` is sent once per loop, with data {id, clip, time}; listen with world.on(name, fn). `feel` (one action object or an array, the form of `feel.do(action)`: shake, hitStop, flash, knockback or push, squash, spawn, sound; docs/GAME_FEEL.md, "Effects as data") runs game feel actions on this entity at the same moment. An event needs `name` or `feel`. Example: [{"clip": "Walk", "time": 0.3, "name": "footstep"}, {"clip": "Attack", "time": 0.2, "feel": {"action": "hitStop", "duration": 0.06}}]. Returns a plain-object COPY; assign a new value to write.
+     * Clip events, an array of {clip, time, name?, feel?, blend?}: when the clip's time passes `time` (seconds) the game event `name` is sent once per loop, with data {id, clip, time}; listen with world.on(name, fn). `feel` (one action object or an array, the form of `feel.do(action)`: shake, hitStop, flash, knockback or push, squash, spawn, sound; docs/GAME_FEEL.md, "Effects as data") runs game feel actions on this entity at the same moment. An event needs `name` or `feel`. In a blend state only the heaviest clip fires, unless the event has "blend": "all" (any clip that weighs more than 0.01). Example: [{"clip": "Walk", "time": 0.3, "name": "footstep"}, {"clip": "Attack", "time": 0.2, "feel": {"action": "hitStop", "duration": 0.06}}]. Returns a plain-object COPY; assign a new value to write.
      * @since 0.2.0
      */
     events: any;
@@ -28510,6 +28578,16 @@ declare module "factoria" {
      * @since 0.70.0
      */
     rootYawDelta: number;
+    /**
+     * Runtime state, read only, overwritten every step: while a blend state plays, the weight (0 to 1, sum 1) of each of its clips, such as {"Walk": 0.25, "Run": 0.75}. Empty otherwise. Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    blendWeights: any;
+    /**
+     * Runtime state the engine keeps of a blend state and of a cross-fade from or into one: the shared phase, the clip times and the fade. Empty when no blend plays. To resume after a save, keep it with state, clip, time, speed, loop, values and playing, and write them all back before the first step; do not edit it. Returns a plain-object COPY; assign a new value to write.
+     * @since unreleased
+     */
+    blendState: any;
   }
   /**
    * Makes a face speak: it turns the visemes (mouth shapes: sil PP FF TH DD kk CH SS nn RR aa E I O U) of a voice into the mouth of the entity. `visemes` is a *.visemes.json made by audio.visemes (or by hand); the shapes cross-fade as a person's mouth does (at most three at once) and are written every fixed step, after the Animator and before the Puppet2D, to the first target the entity has: the morph targets of its MorphWeights (viseme_aa... when the face has them, else the jawOpen, mouthRound, smile... channels), the mouth parameters of its Puppet2D (mouthOpen, mouthSmile, mouthRound), or the frame of its SpriteAnimator (`frames`). With `source` naming an entity that has an AudioSource, playing that sound starts the track; `time` then follows the engine clock since it started, so the same run always gives the same mouth. `mode` live reads the voice that is playing instead (a sound with no track; presentation only, it can differ between runs). Write `playing` to start or stop it from a script. Face on the same entity keeps the rest of the face (eyes, brows, mood) away from the mouth while a voice speaks. docs/animation/ANIMATION_FACES.md.
@@ -28719,6 +28797,53 @@ declare module "factoria" {
      * @since 0.16.0
      */
     readonly status: any;
+  }
+  /**
+   * Keeps the entity on a bone of a skinned model: a sword in a hand, a hat on a head, a lamp on a belt (docs/animation/ANIMATION_3D_ATTACH.md). While it applies, the entity's world matrix is the target's, times the bone as it is drawn (after clips, IK3D, Face and SpringBones), times `offset` / `rotation` / `scale`. The Transform is not used and never written; rendering, physics, raycasts, sound, lights, particles, cameras, picking and children see the attached place. Colliders follow with one fixed step of delay, and a dynamic Rigidbody acts as kinematic while attached. Example: {"bone": "hand_r", "offset": [0, 0.05, 0]}.
+   * 
+   * Category: 3D
+   * @since unreleased
+   */
+  export interface BoneAttachmentComponent {
+    /**
+     * Entity with the skinned model (an Animator, or a MeshRenderer with a .gltf/.glb). Empty = the nearest ancestor with an Animator.
+     * @since unreleased
+     */
+    get target(): Entity | null;
+    set target(value: EntityLike);
+    /**
+     * Where to attach: a socket (rig.add_socket, or any node of the glTF), a bone (node) name, or a rig role with its side ("hand_r", "head", "spine_2"). A name the model does not have is logged once and the entity stays at its parent.
+     * @since unreleased
+     */
+    bone: string;
+    /**
+     * Position from the bone, along the bone's own axes, in its units.
+     * @since unreleased
+     */
+    get offset(): Vec3;
+    set offset(value: Vec3Like);
+    /**
+     * Degrees from the bone's orientation, as Transform.rotation.
+     * @since unreleased
+     */
+    get rotation(): Vec3;
+    set rotation(value: Vec3Like);
+    /**
+     * Size of the entity, as Transform.scale.
+     * @since unreleased
+     */
+    get scale(): Vec3;
+    set scale(value: Vec3Like);
+    /**
+     * true: a scaled target or bone resizes the entity with it. false: the entity keeps the size `scale` says; its place still follows the scaled bone.
+     * @since unreleased
+     */
+    inheritScale: boolean;
+    /**
+     * false: not attached; the entity is where its Transform says.
+     * @since unreleased
+     */
+    enabled: boolean;
   }
   /**
    * A crowd of up to 100000 agents that walk to a goal and steer around each other, drawn as instances of one skinned model (docs/NAVIGATION.md, "Crowds"). This is the configuration only: the agents are runtime data (not entities, not bodies, not saved with the scene: a loaded scene spawns them again from `count`). `count` agents appear inside `spawnArea` when the scene starts; `crowd.spawn`, `crowd.clear`, `crowd.set_goal` and `crowd.info` (a script calls them with fa.call) change and read them later. They walk the flow field of a navigation grid built from the static colliders inside `bounds` and steer around each other. Each agent picks the idle, walk or run clip of `clips` by its speed, with its own phase, and is drawn by distance as a real skinned character, a frame of a baked clip or a card of the animated impostor.
@@ -35292,6 +35417,7 @@ declare module "factoria" {
     LipSync: LipSyncComponent;
     Face: FaceComponent;
     IK3D: IK3DComponent;
+    BoneAttachment: BoneAttachmentComponent;
     Crowd: CrowdComponent;
     MotionMatcher: MotionMatcherComponent;
     MorphWeights: MorphWeightsComponent;
@@ -35393,10 +35519,11 @@ declare module "factoria" {
     ReflectionProbe: { mode?: "baked" | "realtime"; boxSize?: Vec3Like; boxOffset?: Vec3Like; blendDistance?: number; importance?: number; resolution?: number; nearPlane?: number; farPlane?: number; clear?: "sky" | "color"; clearColor?: ColorLike; showTags?: any; hideTags?: any; update?: "everyFrame" | "timeSliced" | "onDemand"; bakedMap?: string; intensity?: number; boxProjection?: boolean };
     LightProbeGroup: { size?: Vec3Like; spacing?: number; offset?: Vec3Like; grid?: boolean; points?: any; showGizmo?: boolean };
     RealtimeGI: { size?: Vec3Like; offset?: Vec3Like; spacing?: number; probesPerFrame?: number; resolution?: number; intensity?: number; bounce?: number; hysteresis?: number; nearExclusion?: number; maxDistance?: number; backfaceTolerance?: number; raysPerProbe?: number; rtProbesPerFrame?: number; showTags?: any; hideTags?: any };
-    Animator: { model?: string; clip?: string; clips?: any; speed?: number; loop?: boolean; playing?: boolean; rateByDistance?: boolean; fade?: number; params?: any; states?: any; transitions?: any; layers?: any; events?: any; state?: string; rootMotion?: "off" | "planar" | "full"; rootBone?: string; time?: number; values?: any; rootDelta?: Vec3Like; rootYawDelta?: number };
+    Animator: { model?: string; clip?: string; clips?: any; speed?: number; loop?: boolean; playing?: boolean; rateByDistance?: boolean; fade?: number; params?: any; states?: any; transitions?: any; graph?: string; layers?: any; events?: any; state?: string; rootMotion?: "off" | "planar" | "full"; rootBone?: string; time?: number; values?: any; rootDelta?: Vec3Like; rootYawDelta?: number; blendWeights?: any; blendState?: any };
     LipSync: { visemes?: string; source?: EntityLike; mode?: "track" | "live"; target?: "auto" | "morph" | "puppet2d" | "sprite"; weight?: number; smoothing?: number; frames?: any; playing?: boolean; time?: number };
     Face: { lookAt?: EntityLike; lookOrigin?: EntityLike; lookPoint?: Vec3Like; lookAtPoint?: boolean; lookWeight?: number; lookYawLimit?: number; lookPitchLimit?: number; blink?: boolean; blinkInterval?: Vec2Like; blinkDuration?: number; mood?: string; moodWeight?: number; moodBlend?: number; moods?: string };
     IK3D: { enabled?: boolean; weight?: number; solvers?: any; pelvis?: string; rayUp?: number; rayDown?: number; groundMask?: number; pelvisSmooth?: number; maxPelvisDrop?: number; maxPelvisRise?: number };
+    BoneAttachment: { target?: EntityLike; bone?: string; offset?: Vec3Like; rotation?: Vec3Like; scale?: Vec3Like; inheritScale?: boolean; enabled?: boolean };
     Crowd: { model?: string; clips?: any; impostor?: string; count?: number; spawnArea?: any; goal?: Vec3Like; goals?: any; bounds?: any; cellSize?: number; speed?: number; maxSpeed?: number; radius?: number; avoidance?: number; neighbourRadius?: number; maxNeighbours?: number; seed?: number; tint?: number };
     MotionMatcher: { database?: string; weights?: any; searchInterval?: number; blendTime?: number; footLock?: boolean; followController?: boolean; desiredVelocity?: Vec3Like; desiredFacing?: number; mirror?: boolean };
     MorphWeights: { names?: any; weights?: Float32Array };
