@@ -488,6 +488,42 @@ TEST_CASE("ragdoll.create reads the bone names of another program, or says which
     CHECK(forced["joints"].size() == 2);
 }
 
+TEST_CASE("ragdoll.create gives a pelvis bone with a side no body") {
+    for (const char* name : {"DEF-pelvis.L", "DEF-pelvis.R", "pelvis_l", "spinebase_l"}) {
+        CAPTURE(std::string(name));
+        const NamedBone b = bone_from_name(name);
+        CHECK(b.role.empty());
+        CHECK(b.helper);
+    }
+    Json model = parse_json(kPersonModel, "model").value();
+    for (const double x : {-0.2, 0.2})
+        model["nodes"].push_back({{"op", "box"},
+                                  {"size", {0.1, 0.1, 0.1}},
+                                  {"position", {x, 0.95, 0}},
+                                  {"part", x < 0 ? "half_a" : "half_b"}});
+    Rag r(model.dump().c_str(), "humanoid");
+    for (const char* part : {"half_a", "half_b"})
+        r.ok("rig.add_chain",
+             {{"path", "assets/models/c.rig.json"}, {"part", part}, {"from", "root"}, {"segments", 1}});
+    // Named as the rig of another program names them: the two halves of the pelvis beside the pelvis itself.
+    int halves = 0;
+    rename_bones(r.file(r.glb), r.file("assets/models/halves.glb"), [&](const std::string& bone) {
+        if (bone.find("half") != std::string::npos) return std::string(halves++ == 0 ? "DEF-pelvis.L" : "DEF-pelvis.R");
+        return mixamo(bone);
+    });
+    REQUIRE(halves == 2);
+    r.spawn("assets/models/halves.glb");
+    const Json got = r.run("ragdoll.create", {{"entity", "hero"}, {"mass", 75}});
+    INFO(got.dump());
+    CHECK(got["bodies"].size() == 18);
+    CHECK(body_of(got, "DEF-pelvis.L") == nullptr);
+    CHECK(body_of(got, "DEF-pelvis.R") == nullptr);
+    int roots = 0;
+    for (const Json& b : got["bodies"]) roots += b["role"] == "root" ? 1 : 0;
+    CHECK(roots == 1);
+    CHECK(got["totalMass"].get<double>() == doctest::Approx(75.0).epsilon(0.01));
+}
+
 TEST_CASE("ragdoll.create leaves hair without bodies unless asked, and gives it little mass") {
     CHECK(bone_limits(Creature::Chain, "chain").body);
     CHECK(bone_limits(Creature::Chain, "chain").massShare == 1.0f);
@@ -534,6 +570,10 @@ TEST_CASE("ragdoll.create tells the shoulders and hips of other skeletons apart"
     CHECK(role("lowerleg.L") == "shin/l");
     CHECK(role("L_Hip") == "thigh/l");
     CHECK(role("Pelvis") == "root/");
+    // Capitals in a row are one word.
+    CHECK(role("DEF-thigh.L") == "thigh/l");
+    CHECK(role("ORG-spine_02") == "spine/");
+    CHECK(role("LArm") == "arm_upper/l");
 
     // The names of a body model, and of a depth camera (no collar bones there).
     const std::map<std::string, std::string> collared = {
@@ -714,6 +754,51 @@ TEST_CASE("ragdoll.create replace keeps what hangs from a body") {
         check_still();
         r.engine.step(1);
         check_still();
+        for (const Json& line : got["undo"]) r.run(line["command"].get<std::string>(), line["args"]);
+        CHECK(r.saved() == one);
+    }
+}
+
+TEST_CASE("ragdoll.create replace names the new bodies wherever the old ones were named") {
+    Rag r(kPersonModel, "humanoid");
+    r.spawn(r.glb);
+    r.run("ragdoll.create", {{"entity", "hero"}});
+    // A lantern tied to a hand, a rope tied to a foot and a joint the user put on a body.
+    auto id_of = [&](const char* name) { return r.world().id_of(r.world().find(name)); };
+    auto tie = [&](const char* name, const char* body) {
+        const std::string to = id_of(body);
+        r.run("scene.spawn", {{"name", name},
+                              {"components",
+                               {{"Transform", {{"position", {1.0, 1.0, 0.0}}}},
+                                {"RigidBody3D", {{"type", "dynamic"}}},
+                                {"Collider3D", {{"shape", "sphere"}, {"radius", 0.1}}},
+                                {"Joint3D", {{"type", "ball"}, {"connected", to}, {"referenceBody", to}}}}}});
+    };
+    tie("lantern", "ragdoll_hand_r");
+    tie("rope", "ragdoll_foot_l");
+    r.run("scene.spawn",
+          {{"name", "post"},
+           {"components",
+            {{"RigidBody3D", {{"type", "static"}}}, {"Collider3D", {{"shape", "sphere"}, {"radius", 0.1}}}}}});
+    r.run("scene.set_component",
+          {{"id", "ragdoll_root"}, {"component", "Joint3D"}, {"fields", {{"connected", id_of("post")}}}});
+    const std::string one = r.saved();
+    auto joint = [&](const char* id) { return r.world().get<Joint3D>(r.world().find(id)); };
+    for (const bool hands : {true, false}) {
+        CAPTURE(hands);
+        Json args = {{"entity", "hero"}, {"replace", true}};
+        if (!hands) args["bones"] = {{"hand", "skip"}};
+        const Json got = r.run("ragdoll.create", args);
+        INFO(got.dump());
+        const std::string warnings = got["warnings"].dump();
+        CHECK(warnings.find("'post'") != std::string::npos);
+        CHECK(joint("rope")->connected == r.world().find("ragdoll_foot_l"));
+        CHECK(joint("rope")->referenceBody == r.world().find("ragdoll_foot_l"));
+        CHECK(r.world().alive(joint("rope")->connected));
+        if (hands)
+            CHECK(joint("lantern")->connected == r.world().find("ragdoll_hand_r"));
+        else
+            CHECK(warnings.find("lantern") != std::string::npos);
         for (const Json& line : got["undo"]) r.run(line["command"].get<std::string>(), line["args"]);
         CHECK(r.saved() == one);
     }

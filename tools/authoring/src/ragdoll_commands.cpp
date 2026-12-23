@@ -18,6 +18,7 @@
 #include "fa/scene/animation.h"
 #include "fa/scene/bone_attachment.h"
 #include "fa/scene/bone_limits.h"
+#include "fa/scene/components.h"
 #include "fa/scene/rig3d.h"
 #include "fa/scene/skeleton.h"
 #include "fa/scene/world.h"
@@ -713,7 +714,41 @@ struct Hung {
     Json transform;         // as it was, to put back exactly
 };
 
-// Destroys the old bodies and spawns the new ones, moving what hangs from them; all or nothing.
+// "'post'", or the id of an entity without a name: what a warning calls it.
+std::string called(const World& w, Entity e) {
+    const std::string& name = w.info(e).name;
+    return "'" + (name.empty() ? w.id_of(e) : name) + "'";
+}
+
+// A field somewhere in the scene that names an old body: it names the new body of the same bone afterwards.
+struct Pointer {
+    std::string owner, component, field, body, bone;
+    std::string ownerCalled, bodyCalled;  // as a warning names them
+    bool set = false;                     // it names a new body now
+};
+
+// Every Entity field outside the old bodies that names one of them (a Joint3D tied to a hand, a script's target).
+std::vector<Pointer> pointers_to(const World& w, const std::vector<Entity>& old) {
+    std::vector<Pointer> out;
+    if (old.empty()) return out;
+    for (Entity e : w.entities()) {
+        if (w.pending_destroy(e) || std::ranges::find(old, e) != old.end()) continue;
+        for (const TypeInfo* type : TypeRegistry::global().all()) {
+            const void* obj = w.get(e, *type);
+            if (!obj) continue;
+            for (const FieldInfo& f : type->fields) {
+                if (f.kind != FieldKind::Entity || !f.serialized || f.readOnly) continue;
+                const Entity to = *static_cast<const Entity*>(f.ptr(obj));
+                if (std::ranges::find(old, to) == old.end()) continue;
+                out.push_back({w.id_of(e), type->name, f.name, w.id_of(to), w.get<BoneAttachment>(to)->bone,
+                               called(w, e), called(w, to)});
+            }
+        }
+    }
+    return out;
+}
+
+// Destroys the old bodies and spawns the new ones, moving what hangs from them and what names them; all or nothing.
 void swap_bodies(Engine::Impl& I, Entity e, const std::vector<Entity>& old, const Plan& plan, std::vector<Json>& specs,
                  Json& out) {
     const std::string id = I.world.id_of(e);
@@ -733,6 +768,20 @@ void swap_bodies(Engine::Impl& I, Entity e, const std::vector<Entity>& old, cons
             hung.push_back(std::move(h));
         }
     }
+    std::vector<Pointer> pointers = pointers_to(I.world, old);
+    // A joint the user put on a body ties that body to something else: it goes with the body it is on.
+    for (Entity c : old) {
+        const Joint3D* joint = I.world.get<Joint3D>(c);
+        if (joint && !joint->connected.is_null() && I.world.alive(joint->connected) &&
+            std::ranges::find(old, joint->connected) == old.end())
+            out["warnings"].push_back("the Joint3D of " + called(I.world, c) + " to " +
+                                      called(I.world, joint->connected) +
+                                      " is not carried over: add it to the new body");
+    }
+    auto name_it = [](const Pointer& p, const std::string& body) {
+        return line("scene.set_component",
+                    {{"id", p.owner}, {"component", p.component}, {"fields", {{p.field, body}}}});
+    };
     auto move = [](const std::string& what, const std::string& to, bool keepWorld) {
         return Json{{"id", what}, {"parent", to}, {"keepWorldTransform", keepWorld}};
     };
@@ -752,6 +801,8 @@ void swap_bodies(Engine::Impl& I, Entity e, const std::vector<Entity>& old, cons
                 calls.push_back(
                     line("scene.set_component", {{"id", h.id}, {"component", "Transform"}, {"fields", h.transform}}));
         }
+        for (const Pointer& p : pointers)
+            if (saved.is_object()) calls.push_back(name_it(p, p.body));
         return calls;
     };
     auto call = [&](const Json& c) { return run(I, c["command"].get_ref<const std::string&>().c_str(), c["args"]); };
@@ -786,6 +837,18 @@ void swap_bodies(Engine::Impl& I, Entity e, const std::vector<Entity>& old, cons
                 kept.push_back({{"id", h.id}, {"parent", to != byBone.end() ? to->second : id}});
             }
             out["kept"] = std::move(kept);
+        }
+        for (Pointer& p : pointers) {
+            const auto to = byBone.find(p.bone);
+            if (to == byBone.end()) {
+                out["warnings"].push_back(p.component + "." + p.field + " of " + p.ownerCalled + " named " +
+                                          p.bodyCalled + ", and bone '" + p.bone +
+                                          "' has no body now: it names nothing");
+                continue;
+            }
+            const Json c = name_it(p, to->second);
+            run(I, "scene.set_component", c["args"]);
+            p.set = true;
         }
     } catch (const CommandError&) {  // all or nothing: the scene goes back to what it held
         hung.resize(std::min(hung.size(), lifted));

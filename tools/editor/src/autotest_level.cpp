@@ -177,6 +177,12 @@ void Editor::at_section_L1(AtScript& at) {
                  "level.kit_fit without apply:scene writes no scene, so it is no scene edit");
         at_check(command_edits_scene("level.kit_fit", Json::object({{"apply", "scene"}})),
                  "level.kit_fit with apply:scene is a scene edit");
+        // What only says what it would make leaves no Undo step either.
+        at_check(!command_edits_scene("ragdoll.create", Json::object({{"entity", "hero"}, {"dryRun", true}})),
+                 "ragdoll.create with dryRun is no scene edit");
+        at_check(command_edits_scene("ragdoll.create", Json::object({{"entity", "hero"}})) &&
+                     command_edits_scene("ragdoll.create", Json::object({{"entity", "hero"}, {"dryRun", false}})),
+                 "ragdoll.create that makes the bodies is a scene edit");
         (void)m;
     });
     step(1, [this, project_file] {

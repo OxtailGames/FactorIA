@@ -3,6 +3,7 @@
 #include "fa/scene/bone_limits.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 #include "rig_templates.h"
@@ -112,9 +113,21 @@ JointFrame joint_frame(const BoneLimits& limits, Vec3 bone, Vec3 parent, Vec3 fl
     return f;
 }
 
+// A run of capitals is one word ("DEF-thigh.L" is "def", "thigh", "l"), and its last one starts the next when a small
+// letter follows ("LArm" is "l", "arm"): rig_detail::name_tokens alone splits at every capital.
+static std::string joined_capitals(std::string_view name) {
+    std::string out(name);
+    auto upper = [&](std::size_t i) { return std::isupper(static_cast<unsigned char>(name[i])) != 0; };
+    for (std::size_t i = 1; i < name.size(); ++i) {
+        const bool starts = i + 1 < name.size() && std::islower(static_cast<unsigned char>(name[i + 1])) != 0;
+        if (upper(i) && upper(i - 1) && !starts) out[i] = char(std::tolower(static_cast<unsigned char>(name[i])));
+    }
+    return out;
+}
+
 NamedBone bone_from_name(std::string_view name) {
     char side = 0;
-    const std::vector<std::string> words = rig_detail::name_tokens(std::string(name), &side);
+    const std::vector<std::string> words = rig_detail::name_tokens(joined_capitals(name), &side);
     NamedBone out;
     if (side) out.side = std::string(1, side);
 
@@ -185,6 +198,11 @@ NamedBone bone_from_name(std::string_view name) {
         out.role = std::string(w.role);
         out.word = joined;
         if (joined == "hip" && side) out.role = "thigh";  // "L_Hip" is the joint the thigh turns at
+        // There is one pelvis: a bone of it with a side ("DEF-pelvis.L") only deforms one half, beside the real one.
+        if (out.role == "root" && side) {
+            out.role.clear();
+            out.helper = true;
+        }
         break;
     }
     return out;
