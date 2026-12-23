@@ -826,8 +826,8 @@ TEST_CASE("wheels: a sleeping car keeps its anti-roll partners when the set of w
         } else if (other) {
             park(other, -20.0f);  // awake and settling, its wheels before b's in the list
         }
-        const Car b = *std::find_if(s.cars.begin(), s.cars.end(),
-                                    [&](const Car& c) { return c.chassis == s.world.find("b"); });
+        const Car b =
+            *std::find_if(s.cars.begin(), s.cars.end(), [&](const Car& c) { return c.chassis == s.world.find("b"); });
         s.step();
         REQUIRE(s.physics.sleeping3d(b.chassis));
         const Entity box = add_box(s.world, "box", {0.7f, 2.0f, -1.0f}, {0.5f, 0.5f, 0.5f}, true);
