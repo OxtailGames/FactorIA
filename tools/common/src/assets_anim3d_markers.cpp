@@ -27,40 +27,7 @@ namespace {
 constexpr const char* kSyncName = "anim3d.sync_markers";
 constexpr const char* kMirrorName = "anim3d.mirror";
 constexpr const char* kSpaceName = "anim3d.blend_space";
-constexpr const char* kGraphSuffix = ".animgraph.json";
 constexpr std::size_t kMaxMarkers = 256;
-
-std::string graph_path_arg(const char* command, const Json& a, const char* key) {
-    const char* hint = "Animation graph files end in .animgraph.json, e.g. \"anim/hero_locomotion.animgraph.json\".";
-    if (!a[key].is_string() || a[key].get<std::string>().empty())
-        fail("invalid_argument", std::string(command) + ": `" + key + "` must be the path of a graph file.", hint);
-    auto norm = fs::normalize_checked(a[key].get<std::string>());
-    if (!norm.ok() || norm->empty() || !ends_with(to_lower(*norm), kGraphSuffix))
-        fail("invalid_argument",
-             std::string(command) + ": `" + key + "` '" + a[key].get<std::string>() +
-                 "' is not a .animgraph.json file inside the project.",
-             hint);
-    return *norm;
-}
-
-// The graph file as it is (null: there is none). One that exists and cannot be read is never replaced: its undo would
-// delete it.
-Json graph_before(const char* command, const std::string& projectDir, const std::string& rel) {
-    std::error_code ec;
-    if (!stdfs::exists(project_file(projectDir, rel), ec)) return nullptr;
-    Json before = clip_before(projectDir, rel);
-    if (!before.is_object())
-        fail("invalid_document", std::string(command) + ": '" + rel + "' exists and is not a JSON object.",
-             "Fix or delete the file, or give another path.");
-    return before;
-}
-
-std::string first_graph_error(const Json& graph) {
-    AnimGraphAsset asset;
-    for (const AnimGraphIssue& issue : parse_anim_graph(graph, asset))
-        if (!issue.warning) return issue.pointer + ": " + issue.message + " " + issue.hint;
-    return "";
-}
 
 // The average length of the legs of a rig (thigh to foot along the shin), 0 when it has none.
 double leg_length(const Rig3D& rig) {
@@ -615,49 +582,6 @@ void measure_clip(const Anim3DClip& clip, const Rig3D& rig, bool idle, double& s
         direction = clip.groundHeading;
     }
     if (direction < 0) direction += 360.0;
-}
-
-// Puts back the clips a call had written when a later file of it fails, newest first, and throws that failure again with
-// what could not be put back. An entry without `provenance` is the file that was being written: its record did not change.
-[[noreturn]] void take_back(const std::string& projectDir, const Json& done, const CommandError& why) {
-    std::string left;
-    for (std::size_t i = done.size(); i-- > 0;) {
-        const Json& d = done[i];
-        const std::string path = d["path"].get<std::string>();
-        const stdfs::path file = project_write_file(projectDir, path);
-        std::error_code ec;
-        std::string err;
-        bool ok = true;
-        // The file that could not be written (open in another program) still holds what it had: leave it alone.
-        const bool untouched =
-            !d.contains("provenance") && !d["before"].is_null() && clip_before(projectDir, path) == d["before"];
-        if (untouched) continue;
-        if (!d["before"].is_null())
-            ok = tooling_detail::write_file(file, dump_json(d["before"]), &err);
-        else if (stdfs::is_regular_file(file, ec))
-            ok = stdfs::remove(file, ec);
-        if (d.contains("provenance")) {
-            ProjectRootGuard root(projectDir);
-            ok = assets::update_entry(path,
-                                      [&](Json& e) {
-                                          if (d["provenance"].is_object())
-                                              e["provenance"] = d["provenance"];
-                                          else
-                                              e.erase("provenance");
-                                      })
-                     .ok() &&
-                 ok;
-        }
-        if (!ok) left += (left.empty() ? "" : ", ") + path;
-    }
-    clear_anim3d_cache();
-    throw CommandError(why.code,
-                       std::string(why.what()) +
-                           (left.empty() ? std::string(" Nothing of this call was left written.")
-                                         : " These were written and could not be put back, so delete or restore them "
-                                           "by hand: " +
-                                               left + "."),
-                       why.hint, why.data);
 }
 
 Json anim3d_blend_space_command(const std::string& projectDir, const Json& a) {

@@ -10,6 +10,7 @@
 #include "fa/core/math.h"
 #include "fa/core/strings.h"
 #include "fa/scene/anim3d_clean.h"
+#include "fa/scene/anim_blend.h"
 
 namespace fa {
 
@@ -110,8 +111,7 @@ Result<AdditiveResult> make_additive_anim3d(const Anim3DClip& clip, const Rig3D&
     if (reference.rotation.size() != sk.nodes.size() || rig.rest.rotation.size() != sk.nodes.size())
         return make_error("the reference pose is not of this skeleton", "Sample it from a clip of the same rig.");
     if (const std::vector<ClipIssue> issues = check_anim3d_rig(clip, rig); !issues.empty())
-        return make_error(std::format("{} {} (and {} more)", issues[0].pointer, issues[0].message, issues.size() - 1),
-                          issues[0].hint);
+        return make_error(issues[0].pointer + " " + issues[0].message, issues[0].hint);
     const double frames = std::ceil(double(clip.duration) * double(options.fps));
     if (!(frames <= kMaxAdditiveFrames) || (frames + 1.0) * double(rig.bones.size()) > kMaxAdditiveSamples)
         return make_error(std::format("{} s at {} fps on {} bones is too much to resample", clip.duration, options.fps,
@@ -311,6 +311,13 @@ Result<AimOffsetResult> make_aim_offset(const Rig3D& rig, const AimOffsetOptions
     if (options.columns < 2 || options.columns > 9 || options.rows < 2 || options.rows > 9)
         return make_error(std::format("{} x {} poses: each side takes 2 to 9", options.columns, options.rows),
                           "5 x 3 is the usual grid.");
+    if (std::size_t(options.columns) * std::size_t(options.rows) > kMaxBlendPoints)
+        return make_error(std::format("{} x {} poses: a blend takes {} at most", options.columns, options.rows,
+                                      kMaxBlendPoints),
+                          "5 x 3 is the usual grid.");
+    if ((options.yawMax - options.yawMin) / float(options.columns - 1) < 1.0f ||
+        (options.pitchMax - options.pitchMin) / float(options.rows - 1) < 1.0f)
+        return make_error("the poses would be less than a degree apart", "Widen the range or ask for fewer poses.");
     const SkeletonAsset& sk = *rig.skeleton;
     AimOffsetResult res;
 
