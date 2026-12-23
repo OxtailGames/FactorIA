@@ -74,8 +74,7 @@ std::vector<std::uint8_t> skinned_triangle(const std::vector<Set>& sets) {
     for (std::size_t i = 0; i < sets.size(); ++i) {
         const Set& s = sets[i];
         if (s.hasJoints)
-            attributes["JOINTS_" + std::to_string(i)] =
-                add(s.joints.data(), sizeof(s.joints), 5123, "VEC4", kVertices);
+            attributes["JOINTS_" + std::to_string(i)] = add(s.joints.data(), sizeof(s.joints), 5123, "VEC4", kVertices);
         if (s.hasWeights)
             attributes["WEIGHTS_" + std::to_string(i)] =
                 add(s.weights.data(), std::size_t(s.weightCount) * 16, 5126, "VEC4", s.weightCount);
@@ -88,17 +87,18 @@ std::vector<std::uint8_t> skinned_triangle(const std::vector<Set>& sets) {
     }
     Json sceneNodes = Json::array();
     for (int i = 0; i <= kJoints; ++i) sceneNodes.push_back(i);
-    Json j = Json::object({{"asset", Json::object({{"version", "2.0"}})},
-                           {"scene", 0},
-                           {"scenes", Json::array({Json::object({{"nodes", sceneNodes}})})},
-                           {"nodes", nodes},
-                           {"skins", Json::array({Json::object({{"joints", joints}})})},
-                           {"meshes", Json::array({Json::object({{"primitives", Json::array({Json::object(
-                                                                                    {{"attributes", attributes}})})}})})},
-                           {"bufferViews", views},
-                           {"accessors", accessors}});
-    j["buffers"] = Json::array({Json::object(
-        {{"byteLength", bin.size()}, {"uri", "data:application/octet-stream;base64," + base64(bin)}})});
+    Json j = Json::object(
+        {{"asset", Json::object({{"version", "2.0"}})},
+         {"scene", 0},
+         {"scenes", Json::array({Json::object({{"nodes", sceneNodes}})})},
+         {"nodes", nodes},
+         {"skins", Json::array({Json::object({{"joints", joints}})})},
+         {"meshes",
+          Json::array({Json::object({{"primitives", Json::array({Json::object({{"attributes", attributes}})})}})})},
+         {"bufferViews", views},
+         {"accessors", accessors}});
+    j["buffers"] = Json::array(
+        {Json::object({{"byteLength", bin.size()}, {"uri", "data:application/octet-stream;base64," + base64(bin)}})});
     const std::string text = j.dump();
     return std::vector<std::uint8_t>(text.begin(), text.end());
 }
@@ -211,18 +211,14 @@ TEST_CASE("skin influences: hostile second sets give safe weights and never read
     Set b;
     for (int v = 0; v < kVertices; ++v) b.vertex(v, {{4, 0.25f}, {5, 0.25f}, {6, 0.25f}, {7, 0.25f}});
 
-    SUBCASE("WEIGHTS_1 without JOINTS_1") {
-        b.hasJoints = false;
-    }
-    SUBCASE("JOINTS_1 without WEIGHTS_1") {
-        b.hasWeights = false;
-    }
-    SUBCASE("a WEIGHTS_1 shorter than the positions") {
-        b.weightCount = 1;
-    }
+    SUBCASE("WEIGHTS_1 without JOINTS_1") { b.hasJoints = false; }
+    SUBCASE("JOINTS_1 without WEIGHTS_1") { b.hasWeights = false; }
+    SUBCASE("a WEIGHTS_1 shorter than the positions") { b.weightCount = 1; }
     SUBCASE("NaN, infinite, negative and huge weights") {
-        b.vertex(0, {{4, std::numeric_limits<float>::quiet_NaN()}, {5, std::numeric_limits<float>::infinity()},
-                     {6, -1.0f}, {7, 3e38f}});
+        b.vertex(0, {{4, std::numeric_limits<float>::quiet_NaN()},
+                     {5, std::numeric_limits<float>::infinity()},
+                     {6, -1.0f},
+                     {7, 3e38f}});
         a.vertex(1, {{0, std::numeric_limits<float>::quiet_NaN()}, {1, 0.0f}, {2, 0.0f}, {3, 0.0f}});
         sets[0] = a;
     }

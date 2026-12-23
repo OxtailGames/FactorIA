@@ -22,7 +22,7 @@ namespace {
 // One source mesh: the vertices of a primitive, of a glTF primitive or of one submesh of a procedural mesh.
 struct BakeSource {
     std::vector<Vec3> positions, normals;
-    std::vector<SkinVertex> skin;           // empty: not skinned, or skinned by skinWide
+    std::vector<SkinVertex> skin;          // empty: not skinned, or skinned by skinWide
     std::vector<SkinVertexWide> skinWide;  // a part with a vertex of more than four joints
     int skinIndex = 0;
     std::shared_ptr<const MorphData> morph;

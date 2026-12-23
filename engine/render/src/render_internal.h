@@ -516,7 +516,7 @@ struct GeoAnim {
 
 struct SubMesh {
     gpu::Buffer vb{};
-    gpu::Buffer skinVb{};  // SkinVertex per vertex when the part belongs to a skinned glTF node; else id 0
+    gpu::Buffer skinVb{};   // SkinVertex per vertex when the part belongs to a skinned glTF node; else id 0
     bool skinWide = false;  // skinVb holds SkinVertexWide: some vertex of the part follows more than four joints
     gpu::Buffer
         uv1Vb{};  // TEXCOORD_1 (two floats per vertex) when the glTF primitive has it, else id 0 (a material's "uv1")
@@ -684,10 +684,12 @@ struct PreparedPart {
     std::vector<std::uint32_t> idx;
     SubMesh material;  // the material and bounds fields (no GPU handles, no texture pointers yet)
     PreparedTextureRef base, metalRough, normal, occlusion, emissive;
-    std::vector<SkinVertex> skin;           // empty: not skinned, or skinned by skinWide
+    std::vector<SkinVertex> skin;          // empty: not skinned, or skinned by skinWide
     std::vector<SkinVertexWide> skinWide;  // a skinned part with a vertex of more than four joints
     bool skinned() const { return !skin.empty() || !skinWide.empty(); }
-    std::size_t skin_bytes() const { return skin.size() * sizeof(SkinVertex) + skinWide.size() * sizeof(SkinVertexWide); }
+    std::size_t skin_bytes() const {
+        return skin.size() * sizeof(SkinVertex) + skinWide.size() * sizeof(SkinVertexWide);
+    }
     std::vector<float> uv1;             // TEXCOORD_1, two floats per vertex; empty: the primitive has none
     std::vector<std::uint32_t> color1;  // COLOR_1 packed as MeshVertex::color; empty: the primitive has none
     int skinIndex = -1;
@@ -2257,8 +2259,8 @@ public:
     gpu::Pipeline mesh_pipeline(bool blended, bool doubleSided, int skin = 0, gpu::Shader shader = {},
                                 MeshExtras extras = {}, bool glass = false, bool lod = false, bool a2c = false,
                                 bool morph = false, bool hull = false) {
-        return mesh_pipeline(scene_target_format(), blended, doubleSided, skin, shader, extras, glass, lod, a2c,
-                             morph, hull);
+        return mesh_pipeline(scene_target_format(), blended, doubleSided, skin, shader, extras, glass, lod, a2c, morph,
+                             hull);
     }
     // The built-in morph program of a draw (made on first use, kept when the driver rejects it) and whether it works.
     gpu::Shader mesh_morph_shader(bool skinned, bool lod);
@@ -2352,11 +2354,10 @@ public:
     // `morph`: the built-in program's morph target variant (no `shader`; ask prepass_morph_ready() / gbuffer_morph_ready() first).
     // `wind`: the built-in program's wind variant (no `shader`, not skinned, no `morph`; ask prepass_wind_ready() / gbuffer_wind_ready()
     // first): its vertex layout adds the wind channel (uv1's place, kUv1Buffer) after the instance matrix.
-    gpu::Pipeline prepass_pipeline(const TargetFormat& format, bool doubleSided, int skin = 0,
-                                   gpu::Shader shader = {}, MeshExtras extras = {}, bool cullFront = false,
-                                   bool lod = false, bool gbuffer = false, bool morph = false, bool wind = false);
-    gpu::Pipeline prepass_pipeline(bool doubleSided, int skin = 0, gpu::Shader shader = {},
-                                   MeshExtras extras = {}) {
+    gpu::Pipeline prepass_pipeline(const TargetFormat& format, bool doubleSided, int skin = 0, gpu::Shader shader = {},
+                                   MeshExtras extras = {}, bool cullFront = false, bool lod = false,
+                                   bool gbuffer = false, bool morph = false, bool wind = false);
+    gpu::Pipeline prepass_pipeline(bool doubleSided, int skin = 0, gpu::Shader shader = {}, MeshExtras extras = {}) {
         return prepass_pipeline(prepass_target_format(), doubleSided, skin, shader, extras);
     }
     // The subsurface pass (M73.5, mesh_common.glsl fs_sss): the diffuse light of the meshes that scatter into colour 0 (rgb light, a = linear

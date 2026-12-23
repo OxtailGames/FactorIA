@@ -76,14 +76,16 @@ Cylinder cylinder() {
             c.normals.insert(c.normals.end(), {x, 0.0f, z});
             std::array<float, kJoints> w{};
             float sum = 0;
-            for (int j = 0; j < kJoints; ++j) sum += w[std::size_t(j)] = 1.0f / (1.0f + 5.0f * std::fabs(y - float(j) * kStep));
+            for (int j = 0; j < kJoints; ++j)
+                sum += w[std::size_t(j)] = 1.0f / (1.0f + 5.0f * std::fabs(y - float(j) * kStep));
             for (const float v : w) c.weights.push_back(v / sum);
         }
     }
     for (int r = 0; r + 1 < kRings; ++r)
         for (int s = 0; s < kSegments; ++s) {
             const auto at = [&](int ring, int seg) { return std::uint16_t(ring * kSegments + seg % kSegments); };
-            c.indices.insert(c.indices.end(), {at(r, s), at(r + 1, s), at(r + 1, s + 1), at(r, s), at(r + 1, s + 1), at(r, s + 1)});
+            c.indices.insert(c.indices.end(),
+                             {at(r, s), at(r + 1, s), at(r + 1, s + 1), at(r, s), at(r + 1, s + 1), at(r, s + 1)});
         }
     return c;
 }
@@ -109,9 +111,9 @@ struct Gltf {
     }
     std::string text(Json root) {
         root["asset"] = {{"version", "2.0"}};
-        root["buffers"] = Json::array({{{"byteLength", bytes.size()},
-                                        {"uri", "data:application/octet-stream;base64," +
-                                                    base64_encode(bytes.data(), bytes.size())}}});
+        root["buffers"] = Json::array(
+            {{{"byteLength", bytes.size()},
+              {"uri", "data:application/octet-stream;base64," + base64_encode(bytes.data(), bytes.size())}}});
         root["bufferViews"] = views;
         root["accessors"] = accessors;
         return root.dump();
@@ -174,14 +176,15 @@ void write_skinned(const char* path, const Cylinder& c) {
         skinJoints.push_back(j + 1);
         if (j > 0) channels.push_back({{"sampler", 0}, {"target", {{"node", j + 1}, {"path", "rotation"}}}});
     }
-    Json root = {{"scene", 0},
-                 {"scenes", Json::array({{{"nodes", Json::array({0, 1})}}})},
-                 {"nodes", nodes},
-                 {"meshes", Json::array({{{"primitives", Json::array({{{"attributes", attributes}, {"indices", indices}}})}}})},
-                 {"skins", Json::array({{{"joints", skinJoints}, {"inverseBindMatrices", inverseBind}}})},
-                 {"animations", Json::array({{{"name", "Bend"},
-                                              {"samplers", Json::array({{{"input", input}, {"output", output}}})},
-                                              {"channels", channels}}})}};
+    Json root = {
+        {"scene", 0},
+        {"scenes", Json::array({{{"nodes", Json::array({0, 1})}}})},
+        {"nodes", nodes},
+        {"meshes", Json::array({{{"primitives", Json::array({{{"attributes", attributes}, {"indices", indices}}})}}})},
+        {"skins", Json::array({{{"joints", skinJoints}, {"inverseBindMatrices", inverseBind}}})},
+        {"animations", Json::array({{{"name", "Bend"},
+                                     {"samplers", Json::array({{{"input", input}, {"output", output}}})},
+                                     {"channels", channels}}})}};
     REQUIRE(fs::write_text(path, g.text(root)).ok());
 }
 
@@ -209,7 +212,8 @@ void write_posed(const char* path, const Cylinder& c, const char* rig, float sec
             const int j = order[std::size_t(k)];
             const float share = w[j] / sum;
             at = at + palette[std::size_t(j)].transform_point(p) * share;
-            normal = normal + (palette[std::size_t(j)].transform_point(n) - palette[std::size_t(j)].transform_point({})) * share;
+            normal = normal +
+                     (palette[std::size_t(j)].transform_point(n) - palette[std::size_t(j)].transform_point({})) * share;
         }
         normal = normalize(normal);
         out.positions[v * 3] = at.x, out.positions[v * 3 + 1] = at.y, out.positions[v * 3 + 2] = at.z;
@@ -221,10 +225,11 @@ void write_posed(const char* path, const Cylinder& c, const char* rig, float sec
     g.accessors[std::size_t(pos)]["max"] = bounds_of(out.positions, true);
     const Json attributes = {{"POSITION", pos}, {"NORMAL", g.add(out.normals, 5126, "VEC3", 3)}};
     const int indices = g.add(out.indices, 5123, "SCALAR", 1);
-    Json root = {{"scene", 0},
-                 {"scenes", Json::array({{{"nodes", Json::array({0})}}})},
-                 {"nodes", Json::array({{{"mesh", 0}}})},
-                 {"meshes", Json::array({{{"primitives", Json::array({{{"attributes", attributes}, {"indices", indices}}})}}})}};
+    Json root = {
+        {"scene", 0},
+        {"scenes", Json::array({{{"nodes", Json::array({0})}}})},
+        {"nodes", Json::array({{{"mesh", 0}}})},
+        {"meshes", Json::array({{{"primitives", Json::array({{{"attributes", attributes}, {"indices", indices}}})}}})}};
     REQUIRE(fs::write_text(path, g.text(root)).ok());
 }
 

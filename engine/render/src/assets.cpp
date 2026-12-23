@@ -792,8 +792,7 @@ public:
         for (PreparedPart& part : p.parts) {
             // A skinned part of a scene that is ray traced is also read by the skinning kernel (rt_skin.glsl): its vertices and weights are
             // storage buffers too.
-            const bool skinStorage =
-                assets_.accelInput_ && part.skinned() && assets_.gpu_.device().features().compute;
+            const bool skinStorage = assets_.accelInput_ && part.skinned() && assets_.gpu_.device().features().compute;
             // A part with morph targets is read by it too (the morph blend of the ray tracing scene, M108.1): its vertices only.
             const bool vbStorage = skinStorage || (assets_.accelInput_ && part.morph && part.morph->targets > 0 &&
                                                    assets_.gpu_.device().features().compute);
@@ -827,8 +826,8 @@ public:
                 sm.skinWide = !part.skinWide.empty();
                 const void* data = sm.skinWide ? static_cast<const void*>(part.skinWide.data())
                                                : static_cast<const void*>(part.skin.data());
-                sm.skinVb = make_data_buffer(assets_.gpu_.device(), data, part.skin_bytes(), "skin", false, false,
-                                             skinStorage);
+                sm.skinVb =
+                    make_data_buffer(assets_.gpu_.device(), data, part.skin_bytes(), "skin", false, false, skinStorage);
                 sm.skin = part.skinIndex;
                 sm.skinJoints = part.skinJoints;
                 bytes += part.skin_bytes();

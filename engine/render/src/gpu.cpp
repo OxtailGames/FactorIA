@@ -99,7 +99,8 @@ void set_skin_layout(gpu::PipelineDesc& d, int jointsAttr, int weightsAttr, bool
     d.layout.attrs[jointsAttr].offset = 0;
     d.layout.attrs[weightsAttr].format = gpu::VertexFormat::Uint4;
     d.layout.attrs[weightsAttr].bufferIndex = 2;
-    d.layout.attrs[weightsAttr].offset = wide ? int(offsetof(SkinVertexWide, weights)) : int(offsetof(SkinVertex, weights));
+    d.layout.attrs[weightsAttr].offset =
+        wide ? int(offsetof(SkinVertexWide, weights)) : int(offsetof(SkinVertex, weights));
 }
 // The bit of a PipelineKey that tells the SkinVertexWide layout apart from the SkinVertex one.
 constexpr std::uint32_t kWideSkinKey = 0x40000000u;

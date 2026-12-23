@@ -568,8 +568,8 @@ Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std
             const std::size_t dropped = read_skin_vertices(sv, jnt, wgt, node.skin->joints_count);
             if (dropped > 0)
                 FA_WARN("animation",
-                        "'{}': {} vertices of node '{}' follow more than {} joints; the {} heaviest of each are kept", path,
-                        dropped, node.name ? node.name : "", kSkinMaxInfluences, kSkinMaxInfluences);
+                        "'{}': {} vertices of node '{}' follow more than {} joints; the {} heaviest of each are kept",
+                        path, dropped, node.name ? node.name : "", kSkinMaxInfluences, kSkinMaxInfluences);
             out.skinVertices.push_back(std::move(sv));
         }
     }
