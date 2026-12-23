@@ -1683,7 +1683,11 @@ void Physics3D::step(World& world, float dt) {
             if (it == index_.end()) continue;
             ib = it->second;
         }
-        jlinks.push_back({ia->second, ib, jp->useMotor && jp->type != JointType3D::Distance});  // (no motor there)
+        // A speed motor is at work; an orientation motor until it has rested for as long as a body takes to fall asleep.
+        const bool motor =
+            (jp->useMotor && jp->type != JointType3D::Distance && jp->type != JointType3D::SixDof) || jp->speedDriven ||
+            (jp->driveOn && jp->restTime < kTimeToSleep);
+        jlinks.push_back({ia->second, ib, motor});
     }
     if (!jlinks.empty() || chainsMarked_) {  // a chain of three or more jointed dynamic bodies gets more solver
                                              // iterations (a rope bridge settles); without joints nothing to reset
@@ -2558,6 +2562,7 @@ void Physics3D::step(World& world, float dt) {
             for (std::size_t i : toiBodies) inScope[i] = 0;
         }
         iterate(held, true);  // after the motion: the relax pass of the contacts, the simple pairs and the joints
+        measure_joints();
         {  // settling: a slow rotating body pressed against another dynamic body loses speed (a capsule rolling on a pile
             // has no other brake). A body alone on the ground keeps its motion: a puck, a ball rolling down a gentle slope,
             // a spin. (Damping those too made the pit of 1000 never sleep: what settles a pile is its own contacts.)

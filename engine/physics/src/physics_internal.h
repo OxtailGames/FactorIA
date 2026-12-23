@@ -2,6 +2,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -828,6 +829,26 @@ private:
     ImpactMap impacts_;
 
     // ---- joints (physics3d_joints.cpp)
+    // One axis of a sixDof joint as read from the component (angles in radians).
+    struct Dof {
+        JointMotion3D motion = JointMotion3D::Locked;
+        float lower = 0.0f, upper = 0.0f;
+        float speed = 0.0f, maxForce = 0.0f;              // motor; maxForce 0 = none
+        float hertz = 0.0f, ratio = 0.0f, rest = 0.0f;  // spring; hertz 0 = none
+        bool operator==(const Dof&) const = default;
+    };
+    // Its row in the current sub-step and its accumulated impulses.
+    struct DofRow {
+        Vec3 dir;            // world: the direction of the row (B's joint axis, or the angular Jacobian)
+        float value = 0.0f;  // position (m) or angle (rad)
+        float rate = 1.0f;   // what a unit of angle rate is along `dir` (twist: cos(swing / 2))
+        float k = 1.0f;
+        Soft soft{};
+    };
+    struct DofImpulse {
+        float lock = 0.0f, low = 0.0f, up = 0.0f, motor = 0.0f, spring = 0.0f;
+        float total() const { return lock + low + up + motor + spring; }
+    };
     struct JointState {
         Entity e, conn;
         std::uint64_t seqA = 0, seqB = 0;  // seqB 0 = the world
@@ -879,6 +900,26 @@ private:
         bool hasB = false;
         std::string problem;  // why the joint is inactive or what in it cannot work ("" = none)
         std::uint64_t seen = 0;
+        // sixDof: its three translations and three rotations, its axes in this body's frame and in the reference pose
+        // in B's frame, what the owner's scale does to each translation, and where each one is.
+        std::array<Dof, 6> dof{};
+        std::array<DofRow, 6> row{};
+        std::array<DofImpulse, 6> dofImp{};
+        Vec3 frame[3], refAxis[3];
+        Vec3 slide{1.0f, 1.0f, 1.0f}, position;
+        bool speedDriven = false;  // a speed motor of an axis is driving
+        // The orientation motor (ball, sixDof).
+        Quat target, wokeTarget;
+        float motorHertz = 0.0f, motorRatio = 0.0f;
+        bool driveOn = false;
+        Vec3 driveImp, driveError, driveKinv[3];
+        Soft driveSoft{};
+        float restTime = 0.0f;  // seconds the orientation motor has been where it can get
+        // Breaking and the reaction: the impulses of a step, summed over its sub-steps (on A).
+        float breakForce = 0.0f, breakTorque = 0.0f;
+        bool broken = false;    // Joint3D.broken when last seen
+        bool measured = false;  // solved in this step
+        Vec3 sumP, sumL, dampImp;
     };
     std::map<std::uint64_t, JointState> joints_;  // by owner entity bits (lookup only: never iterate it to solve)
     // "No body" in the body-index links of a step's joints and islands: the joint holds to the world.
@@ -893,10 +934,22 @@ private:
     static void apply_reference(JointState& j, const Body& a, const Body* b, const Joint3D& jt);
     static void write_record(JointState& j, const Joint3D& jt);
     static void prepare_ball(JointState& j, const Body& A, const Body* B);
+    // physics3d_sixdof.cpp: the sixDof joint, the orientation motor, the reaction of a step and breaking.
+    static void read_sixdof(JointState& j, const Joint3D& jt);
+    static void build_sixdof_frame(JointState& j, const Joint3D& jt);
+    static void prepare_sixdof(JointState& j, const Body& A, const Body* B, float h);
+    static void warm_sixdof(JointState& j, Body& A, Body* B);
+    void solve_sixdof(JointState& j, Body& A, Body* B, float h);
+    static void prepare_drive(JointState& j, const Body& A, const Body* B, float h);
+    static void solve_drive(JointState& j, Body& A, Body* B, float h);
+    void measure_joints();  // adds the impulses of the sub-step that has ended to the step's reaction
+    void finish_reaction(World& world, JointState& j, Joint3D& jt, float dt);
     static Vec3 joint_velocity(const JointState& j, const Body& A, const Body* B);
     static void push_pair(const JointState& j, Body& A, Body* B, Vec3 impulse);
     void solve_slider(JointState& j, Body& A, Body* B, float h);
-    void solve_length_limits(JointState& j, Body& A, Body* B, float h);
+    // lower <= value <= upper along n: a slider's position, a distance joint's length, a translation of a sixDof.
+    void solve_length_limits(const JointState& j, Body& A, Body* B, float h, Vec3 n, float k, float value, float lower,
+                             float upper, float& lowImp, float& upImp);
     void solve_distance(JointState& j, Body& A, Body* B, float h);
     static void push_at(Body& b, Vec3 r, Vec3 impulse);  // impulse at offset r from the centre
     static void push_ang(Body& b, Vec3 L);               // pure angular impulse

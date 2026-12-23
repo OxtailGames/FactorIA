@@ -1,4 +1,5 @@
-// Joint3D: hinge, ball, fixed, slider and distance joints solved with the same sequential impulses as the contacts. Each
+// Joint3D: hinge, ball, fixed, slider, distance and sixDof joints solved with the same sequential impulses as the
+// contacts (the sixDof rows, the orientation motor and breaking are in physics3d_sixdof.cpp). Each
 // sub-step the joint is linearised at the current poses (prepare_joints), the impulses of the previous sub-step are
 // re-applied (warm start) and solve_joints runs one Gauss-Seidel pass per iteration of the rigid-body solver. A position
 // error is fed back as a velocity (Baumgarte, kBeta / h), so a pendulum neither drifts nor gains energy.
@@ -15,47 +16,25 @@
 #include <format>
 
 #include "fa/core/log.h"
+#include "joint_rows.h"
 #include "physics_internal.h"
 
 namespace fa::detail {
 
 namespace {
-constexpr float kBeta = 0.2f;        // fraction of a position error removed per sub-step
-constexpr float kMaxBias = 10.0f;    // fastest correction of a position error (m/s, rad/s)
-constexpr float kMaxLimit = 179.0f;  // degrees: the widest swing or twist limit that is not "free" (180)
-
 // Joint3D.reference: [version, type, axis (3), anchor (3), connectedAnchor (3), autoAnchor, rotation of this body in the
 // connected one's frame (x, y, z, w), value (hinge angle or ball twist in radians, slider position in meters), rest
 // length of a distance joint]. The slider position and the length are counted in the owner's scale, so they follow an
-// instance that is scaled.
+// instance that is scaled. A sixDof joint adds the positions of its three translations and its swingAxis.
 constexpr std::size_t kRecord = 18;
+constexpr std::size_t kRecordSixDof = 24;
 constexpr float kRecordVersion = 1.0f;
-
-// A joint of a chain (three or more jointed dynamic bodies, see kChainIterations): its anchors are brought together by
-// moving the bodies, not through the velocity.
-template <class B>
-bool in_chain(const B& a, const B* b) {
-    return a.chainDrag > 0.0f || (b && b->chainDrag > 0.0f);
-}
+constexpr std::size_t record_size(JointType3D type) { return type == JointType3D::SixDof ? kRecordSixDof : kRecord; }
 
 Vec3 any_perpendicular(Vec3 a) {
     const Vec3 pick = std::fabs(a.x) < 0.6f ? Vec3{1, 0, 0} : (std::fabs(a.y) < 0.6f ? Vec3{0, 1, 0} : Vec3{0, 0, 1});
     return normalize(cross(a, pick));
 }
-
-float wrap_pi(float a) {
-    a = std::fmod(a + kPi, kTau);
-    if (a < 0.0f) a += kTau;
-    return a - kPi;
-}
-
-// Can a point constraint's matrix (columns c0, c1, c2) be inverted? Relative to its own size, which is about 1 / mass on
-// the diagonal: an absolute limit let go of every body over some ten tonnes.
-bool solvable(Vec3 c0, Vec3 c1, Vec3 c2, float det) { return std::fabs(det) > 1e-9f * c0.x * c1.y * c2.z; }
-float finite_or(float v, float fallback) { return std::isfinite(v) ? v : fallback; }
-// What a joint is made of, with 0 for a number that is not finite: a NaN would make NaN velocities, and compares
-// different from itself, which would rebuild the joint every step and keep its bodies awake.
-Vec3 finite_vec(Vec3 v) { return {finite_or(v.x, 0.0f), finite_or(v.y, 0.0f), finite_or(v.z, 0.0f)}; }
 
 Vec3 joint_axis(const Joint3D& jt) {
     Vec3 axis = normalize(jt.axis);
@@ -66,14 +45,7 @@ Vec3 joint_axis(const Joint3D& jt) {
 // A swing or twist limit in degrees as radians; 180 and more = free (pi).
 float cone_radians(float deg) {
     if (!(deg < 180.0f)) return kPi;
-    return radians(clamp(deg, 0.0f, kMaxLimit));
-}
-
-// How fast a one-sided row may approach (err > 0, still inside the limit) or must return (err < 0). The position error of
-// a chain is removed by correct_joints, so its rows only stop the motion.
-float limit_bound(float err, float h, bool chain) {
-    if (err > 0.0f) return err / h;
-    return chain ? 0.0f : std::max(kBeta * err / h, -kMaxBias);
+    return radians(clamp(deg, 0.0f, kJointMaxLimit));
 }
 
 bool close_to(float a, float b) { return std::fabs(a - b) <= 1e-4f * std::max(1.0f, std::fabs(a)); }
@@ -81,14 +53,16 @@ bool close_to(const float* a, Vec3 b) { return close_to(a[0], b.x) && close_to(a
 
 // Whether Joint3D.reference was taken with the settings the component has now.
 bool record_matches(const Joint3D& jt) {
-    if (jt.reference.size() != kRecord) return false;
+    const std::size_t size = record_size(jt.type);
+    if (jt.reference.size() != size) return false;
     const float* r = jt.reference.cdata();
-    for (std::size_t i = 0; i < kRecord; ++i)
+    for (std::size_t i = 0; i < size; ++i)
         if (!std::isfinite(r[i])) return false;
     if (r[0] != kRecordVersion || r[1] != static_cast<float>(jt.type) || jt.referenceBody != jt.connected) return false;
     if (!close_to(r + 2, finite_vec(jt.axis)) || !close_to(r + 5, finite_vec(jt.anchor)) ||
         (r[11] != 0.0f) != jt.autoAnchor)
         return false;
+    if (jt.type == JointType3D::SixDof && !close_to(r + 21, finite_vec(jt.swingAxis))) return false;
     // connectedAnchor only counts in a body's frame: a world point moves with the floating origin.
     const bool usesAnchor = !jt.autoAnchor || jt.type == JointType3D::Distance;
     if (usesAnchor && !jt.connected.is_null() && !close_to(r + 8, finite_vec(jt.connectedAnchor))) return false;
@@ -102,25 +76,6 @@ void Physics3D::push_at(Body& b, Vec3 r, Vec3 impulse) {
     b.angVel += inv_inertia_mul(b, cross(r, impulse)) * kRadToDeg;
 }
 void Physics3D::push_ang(Body& b, Vec3 L) { b.angVel += inv_inertia_mul(b, L) * kRadToDeg; }
-
-// The rotation of A in B's frame (B = the world when there is none).
-static Quat relative_rotation(const Vec3* RA, const Vec3* RB) {
-    const Vec3 c[3] = {world_to_frame(RB, RA[0]), world_to_frame(RB, RA[1]), world_to_frame(RB, RA[2])};
-    return quat_of(c);
-}
-
-// The twist of A about its axis since the reference pose (swing-twist decomposition): continuous, so a limit near half a
-// turn holds. With no limit on either side (`free`) it stays in (-pi, pi], or a limit set later would unwind every turn
-// made before.
-static float twist_angle(Quat ref, const Vec3* RA, const Vec3* RB, Vec3 axisA, float previous, bool free) {
-    Quat q = ref.conjugate() * relative_rotation(RA, RB);
-    if (q.w < 0.0f) q = {-q.x, -q.y, -q.z, -q.w};
-    const float s = dot(Vec3{q.x, q.y, q.z}, axisA);
-    if (s * s + q.w * q.w < 1e-6f) return previous;  // swung half a turn: the twist is undefined there
-    const float twist = 2.0f * det::atan2(s, q.w);
-    if (free) return -wrap_pi(-twist);
-    return previous + wrap_pi(twist - previous);
-}
 
 // Joint state from the poses the bodies have now: the anchors in each body's local frame (relative to its centre), the
 // hinge axis and a reference vector (angle 0), the relative rotation of a fixed joint.
@@ -164,6 +119,17 @@ void Physics3D::build_joint(JointState& j, const Body& a, const Body* b, const J
     j.lowImp = j.upImp = j.motorImp = 0.0f;
     j.swingImp = j.twistLowImp = j.twistUpImp = j.rodImp = j.springImp = 0.0f;
     j.n = {};
+    j.dofImp = {};
+    j.driveImp = {};
+    if (jt.type == JointType3D::SixDof) {
+        build_sixdof_frame(j, jt);
+        for (int i = 0; i < 3; ++i) {
+            const Vec3 fw = frame_to_world(a.rot, j.frame[i]);
+            j.refAxis[i] = b ? world_to_frame(b->rot, fw) : fw;
+            j.slide[i] = usable(length(scaleA * j.frame[i]));
+            j.position[i] = dot(d, fw);
+        }
+    }
 }
 
 // Replaces what build_joint took from the present pose with the saved reference pose.
@@ -177,6 +143,21 @@ void Physics3D::apply_reference(JointState& j, const Body& a, const Body* b, con
     j.restLength = r[17] * j.lengthScale;
     if (jt.type == JointType3D::Hinge || jt.type == JointType3D::Ball) {
         j.angle = r[16];  // the turn the hinge or twist was on: the pose alone cannot tell 200 degrees from -160
+    } else if (jt.type == JointType3D::SixDof) {
+        j.angle = r[16];  // the twist
+        for (int i = 0; i < 3; ++i) j.refAxis[i] = j.rest.rotate(j.frame[i]);
+        if (!jt.autoAnchor) return;
+        // As for a slider: the zero of each translation that is not locked is where it was.
+        const Vec3 d = a.center + frame_to_world(a.rot, j.anchorA) -
+                       (b ? b->center + frame_to_world(b->rot, j.anchorB) : j.anchorB);
+        Vec3 shift{};
+        for (int i = 0; i < 3; ++i) {
+            if (j.dof[std::size_t(i)].motion == JointMotion3D::Locked) continue;
+            const Vec3 n = b ? frame_to_world(b->rot, j.refAxis[i]) : j.refAxis[i];
+            j.position[i] = r[18 + i] * j.slide[i];
+            shift += j.refAxis[i] * (j.position[i] - dot(d, n));
+        }
+        j.anchorB -= shift;
     } else if (jt.type == JointType3D::Slider && jt.autoAnchor) {
         // The bodies are where they are; the zero of the slide is where it was: move B's point back along the axis
         // (anchorB and axisB are both in B's frame).
@@ -202,14 +183,20 @@ void Physics3D::write_record(JointState& j, const Joint3D& jt) {
                 j.rest.x,       j.rest.y,
                 j.rest.z,       j.rest.w,
                 value,          j.restLength / j.lengthScale};
+    if (j.type == JointType3D::SixDof) {
+        const Vec3 swing = finite_vec(jt.swingAxis);
+        for (int i = 0; i < 3; ++i) j.record.push_back(j.position[i] / j.slide[i]);
+        j.record.insert(j.record.end(), {swing.x, swing.y, swing.z});
+    }
 }
 
 // What cannot work in the settings of a joint that is still simulated ("" = nothing).
 static std::string setting_problem(const Joint3D& jt, const std::string& id) {
     const bool ball = jt.type == JointType3D::Ball;
     const bool distance = jt.type == JointType3D::Distance;
+    const bool sixDof = jt.type == JointType3D::SixDof;
     const bool linear = distance || jt.type == JointType3D::Slider;
-    const bool usesAxis = jt.type == JointType3D::Hinge || jt.type == JointType3D::Slider ||
+    const bool usesAxis = sixDof || jt.type == JointType3D::Hinge || jt.type == JointType3D::Slider ||
                           (ball && (jt.swingLimit < 180.0f || (jt.swingLimit2 > 0.0f && jt.swingLimit2 < 180.0f) ||
                                     jt.twistLowerLimit > -180.0f || jt.twistUpperLimit < 180.0f));
     auto text = [&](const char* what) { return std::format("entity '{}': {}", id, what); };
@@ -243,7 +230,43 @@ static std::string setting_problem(const Joint3D& jt, const std::string& id) {
     for (float v : numbers)
         if (!std::isfinite(v))
             return text("a Joint3D value is not a finite number (a script divided by zero?). Set it to a number.");
-    if (jt.useLimits && !ball && jt.type != JointType3D::Fixed) {
+    const Vec3 vectors[] = {jt.linearLower,        jt.linearUpper,        jt.angularLower,        jt.angularUpper,
+                            jt.linearMotorSpeed,   jt.linearMotorForce,   jt.angularMotorSpeed,   jt.angularMotorTorque,
+                            jt.linearSpringHertz,  jt.linearSpringDamping, jt.linearSpringRest,   jt.angularSpringHertz,
+                            jt.angularSpringDamping, jt.angularSpringRest, jt.targetRotation};
+    for (const Vec3& v : vectors)
+        if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
+            return text("a Joint3D value is not a finite number (a script divided by zero?). Set it to a number.");
+    for (float v : {jt.motorHertz, jt.motorDampingRatio, jt.breakForce, jt.breakTorque})
+        if (!std::isfinite(v))
+            return text("a Joint3D value is not a finite number (a script divided by zero?). Set it to a number.");
+    if (jt.motorHertz > 0.0f && !ball && !sixDof)
+        return text("Joint3D.motorHertz (the orientation motor) only works on ball and sixDof joints. Set type to "
+                    "\"ball\" or motorHertz to 0 (a hinge has useMotor and motorSpeed).");
+    if (sixDof) {
+        const JointMotion3D motions[] = {jt.linearX,  jt.linearY,  jt.linearZ,
+                                         jt.angularX, jt.angularY, jt.angularZ};
+        static constexpr const char* kNames[] = {"linearX", "linearY", "linearZ", "angularX", "angularY", "angularZ"};
+        for (int i = 0; i < 6; ++i) {
+            const bool turn = i >= 3;
+            const int c = i % 3;
+            const Vec3& lower = turn ? jt.angularLower : jt.linearLower;
+            const Vec3& upper = turn ? jt.angularUpper : jt.linearUpper;
+            const float force = turn ? jt.angularMotorTorque[c] : jt.linearMotorForce[c];
+            const float hertz = turn ? jt.angularSpringHertz[c] : jt.linearSpringHertz[c];
+            if (motions[i] == JointMotion3D::Limited && lower[c] > upper[c])
+                return text(std::format("Joint3D.{0}Lower.{1} is above {0}Upper.{1}, so the two are swapped. Set the "
+                                        "lower limit <= the upper one.",
+                                        turn ? "angular" : "linear", "xyz"[c])
+                                .c_str());
+            if (motions[i] == JointMotion3D::Locked && (force > 0.0f || hertz > 0.0f))
+                return text(std::format("Joint3D.{} is \"locked\", so the motor and spring of that axis do nothing. "
+                                        "Set it to \"free\" or \"limited\", or take them out.",
+                                        kNames[i])
+                                .c_str());
+        }
+    }
+    if (jt.useLimits && !ball && !sixDof && jt.type != JointType3D::Fixed) {
         if (distance && jt.upperLimit < 0.0f)
             return text("Joint3D.upperLimit is below 0 on a distance joint: a length cannot be negative, so 0 is used. "
                         "Set upperLimit to the longest length in meters.");
@@ -288,6 +311,22 @@ void Physics3D::sync_joints(World& world, std::uint64_t stamp, const std::vector
         }
         Body& a = bodies_[ita->second];
         const Body* b = nullptr;
+        j.measured = false;
+        j.sumP = j.sumL = {};
+        const auto wake_both = [&]() {
+            wake(a);
+            if (auto it = index_.find(jt->connected.bits()); it != index_.end()) wake(bodies_[it->second]);
+        };
+        if (jt->broken) {
+            // It does nothing. Whole again, it is made as when a scene loads (from `reference`).
+            if (j.built) wake_both();
+            j.broken = true;
+            j.built = false;
+            if (Joint3D* w = world.get<Joint3D>(e)) w->reactionForce = w->reactionTorque = {};
+            continue;
+        }
+        if (j.broken) wake_both();
+        j.broken = false;
         if (!jt->connected.is_null()) {
             if (jt->connected == e) {
                 j.problem =
@@ -323,7 +362,8 @@ void Physics3D::sync_joints(World& world, std::uint64_t stamp, const std::vector
         const Vec3 axis = finite_vec(jt->axis), swingAxis = finite_vec(jt->swingAxis);
         const bool edited =
             j.built && (j.type != jt->type || j.conn != jt->connected || j.sigAnchor != anchor ||
-                        j.sigConnAnchor != connectedAnchor || j.sigAxis != axis || j.sigAuto != jt->autoAnchor);
+                        j.sigConnAnchor != connectedAnchor || j.sigAxis != axis || j.sigAuto != jt->autoAnchor ||
+                        (jt->type == JointType3D::SixDof && j.sigSwingAxis != swingAxis));
         const bool replaced = j.built && (jt->referenceBody != j.seenBody || !(jt->reference == j.seenRecord));
         const bool changed = !j.built || edited || replaced || j.seqA != a.seq || j.seqB != (b ? b->seq : 0);
         j.seqA = a.seq;
@@ -345,20 +385,43 @@ void Physics3D::sync_joints(World& world, std::uint64_t stamp, const std::vector
         const float swing2 = jt->swingLimit2 > 0.0f ? cone_radians(jt->swingLimit2) : swing1;
         const float twistA = finite_or(jt->twistLowerLimit, -180.0f), twistB = finite_or(jt->twistUpperLimit, 180.0f);
         const float twistMin = std::min(twistA, twistB), twistMax = std::max(twistA, twistB);
-        const float twistLower = twistMin > -180.0f ? radians(clamp(twistMin, -kMaxLimit, kMaxLimit)) : -kPi;
-        const float twistUpper = twistMax < 180.0f ? radians(clamp(twistMax, -kMaxLimit, kMaxLimit)) : kPi;
+        const float twistLower =
+            twistMin > -180.0f ? radians(clamp(twistMin, -kJointMaxLimit, kJointMaxLimit)) : -kPi;
+        const float twistUpper = twistMax < 180.0f ? radians(clamp(twistMax, -kJointMaxLimit, kJointMaxLimit)) : kPi;
         const float wantedLength = std::max(finite_or(jt->length, 0.0f), 0.0f);
         const float hertz = std::max(finite_or(jt->springHertz, 0.0f), 0.0f);
         const float ratio = std::max(finite_or(jt->dampingRatio, 0.0f), 0.0f);
+        const float motorHertz = std::max(finite_or(jt->motorHertz, 0.0f), 0.0f);
+        const float motorRatio = std::max(finite_or(jt->motorDampingRatio, 0.0f), 0.0f);
+        const float breakForce = std::max(finite_or(jt->breakForce, 0.0f), 0.0f);
+        const float breakTorque = std::max(finite_or(jt->breakTorque, 0.0f), 0.0f);
+        const Quat target = Quat::from_euler_deg(finite_vec(jt->targetRotation));
+        const std::array<Dof, 6> previousDof = j.dof;
+        read_sixdof(j, *jt);
+        // The target may be written every step: it wakes the bodies only when it has turned from the one that last did.
+        const Quat turned = j.wokeTarget.conjugate() * target;
+        const bool retarget =
+            length(Vec3{turned.x, turned.y, turned.z}) > 0.0005f && motorHertz > 0.0f && maxTorque > 0.0f;
         if (j.built &&
             (replaced || j.useLimits != jt->useLimits || j.lower != lower || j.upper != upper ||
              j.useMotor != jt->useMotor || j.motorSpeed != motorSpeed || j.maxTorque != maxTorque ||
              j.damping != damping || j.swing1 != swing1 || j.swing2 != swing2 || j.twistLower != twistLower ||
              j.twistUpper != twistUpper || j.wantedLength != wantedLength || j.spring != jt->enableSpring ||
-             j.hertz != hertz || j.ratio != ratio || j.sigSwingAxis != swingAxis)) {
+             j.hertz != hertz || j.ratio != ratio || j.sigSwingAxis != swingAxis || j.motorHertz != motorHertz ||
+             j.motorRatio != motorRatio || j.breakForce != breakForce || j.breakTorque != breakTorque ||
+             (jt->type == JointType3D::SixDof && j.dof != previousDof) || retarget)) {
             wake(a);
             if (b) wake(bodies_[index_[jt->connected.bits()]]);
+            j.restTime = 0.0f;
+            j.wokeTarget = target;
         }
+        j.target = target;
+        j.motorHertz = motorHertz;
+        j.motorRatio = motorRatio;
+        j.breakForce = breakForce;
+        j.breakTorque = breakTorque;
+        j.driveOn = (jt->type == JointType3D::Ball || jt->type == JointType3D::SixDof) && motorHertz > 0.0f &&
+                    maxTorque > 0.0f;
         j.damping = damping;
         j.conn = jt->connected;
         j.type = jt->type;
@@ -378,6 +441,8 @@ void Physics3D::sync_joints(World& world, std::uint64_t stamp, const std::vector
         j.ratio = ratio;
         j.sigSwingAxis = swingAxis;
         if (changed) {
+            j.wokeTarget = target;
+            j.restTime = 0.0f;
             const bool saved = !edited && record_matches(*jt);
             build_joint(j, a, b, *jt);
             if (saved) apply_reference(j, a, b, *jt);
@@ -461,7 +526,20 @@ void Physics3D::correct_joints(float h) {
             const Vec3 rA = frame_to_world(A.rot, j.anchorA);
             Vec3 rB = B ? frame_to_world(B->rot, j.anchorB) : Vec3{};
             Vec3 err = (B ? B->center + rB : j.anchorB) - (A.center + rA);
-            if (j.type == JointType3D::Slider) {
+            if (j.type == JointType3D::SixDof) {
+                // The same for each axis: what a locked one is off, what a limited one is past, is an error.
+                const Vec3 d = -err;
+                Vec3 on{};
+                for (int i = 0; i < 3; ++i) {
+                    const Dof& dof = j.dof[std::size_t(i)];
+                    if (dof.motion == JointMotion3D::Locked) continue;
+                    const Vec3 n = B ? frame_to_world(B->rot, j.refAxis[i]) : j.refAxis[i];
+                    const float x = dot(d, n);
+                    on += n * (dof.motion == JointMotion3D::Limited ? clamp(x, dof.lower, dof.upper) : x);
+                }
+                err = on - d;
+                rB += on;
+            } else if (j.type == JointType3D::Slider) {
                 // Free along the axis (inside the limits): only what is off the rail, or past a limit, is an error.
                 const Vec3 n = B ? frame_to_world(B->rot, j.axisB) : j.axisB;
                 const Vec3 d = -err;
@@ -480,7 +558,7 @@ void Physics3D::correct_joints(float h) {
             }
             const float el = length(err);
             if (el < 1e-6f) continue;
-            const float cap = kMaxBias * h;  // never more than a bias-limited step
+            const float cap = kJointMaxBias * h;  // never more than a bias-limited step
             Vec3 want = -err;
             if (el > cap) want = want * (cap / el);
             const float im = A.invMass + (B ? B->invMass : 0.0f);
@@ -545,16 +623,17 @@ bool Physics3D::prepare_joints(float h) {
         j.rB = B ? frame_to_world(RB, j.anchorB) : Vec3{};
         const bool chain = in_chain(A, B);
         const float im = A.invMass + (B ? B->invMass : 0.0f);
-        const bool point = j.type != JointType3D::Slider && j.type != JointType3D::Distance;
+        const bool sixDof = j.type == JointType3D::SixDof;
+        const bool point = !sixDof && j.type != JointType3D::Slider && j.type != JointType3D::Distance;
         if (point) {
             if (chain) {
                 // the error of a chain's joints was already removed by correct_joints, not through the velocity
                 j.pBias = {};
             } else {
                 const Vec3 pA = A.center + j.rA, pB = B ? B->center + j.rB : j.anchorB;
-                Vec3 bias = (pB - pA) * (-kBeta / h);
+                Vec3 bias = (pB - pA) * (-kJointBeta / h);
                 const float bl = length(bias);
-                if (bl > kMaxBias) bias = bias * (kMaxBias / bl);
+                if (bl > kJointMaxBias) bias = bias * (kJointMaxBias / bl);
                 j.pBias = bias;
             }
             auto kmul = [&](Vec3 x) {
@@ -606,7 +685,13 @@ bool Physics3D::prepare_joints(float h) {
             j.kAxis = ang_k({0, 0, 1});
         } else if (j.type == JointType3D::Ball) {
             prepare_ball(j, A, B);
+        } else if (sixDof) {
+            prepare_sixdof(j, A, B, h);
         }
+        if (j.driveOn)
+            prepare_drive(j, A, B, h);
+        else
+            j.driveImp = {};
         if (j.type == JointType3D::Slider) {
             const Vec3 n = B ? frame_to_world(RB, j.axisB) : j.axisB;  // the rail belongs to the connected body
             const Vec3 d = A.center + j.rA - (B ? B->center + j.rB : j.anchorB);
@@ -621,9 +706,9 @@ bool Physics3D::prepare_joints(float h) {
             j.kLin = std::max(lin_k(n, n), 1e-9f);
             Vec3 bias{};
             if (!chain) {
-                bias = (d - n * j.translation) * (-kBeta / h);
+                bias = (d - n * j.translation) * (-kJointBeta / h);
                 const float bl = length(bias);
-                if (bl > kMaxBias) bias = bias * (kMaxBias / bl);
+                if (bl > kJointMaxBias) bias = bias * (kJointMaxBias / bl);
             }
             j.pBias = bias;
             j.pImp = j.pImp - n * dot(j.pImp, n);
@@ -640,7 +725,7 @@ bool Physics3D::prepare_joints(float h) {
             j.kLin = std::max(lin_k(j.n, j.n), 1e-9f);
             const float rest = j.wantedLength > 0.0f ? j.wantedLength : j.restLength;
             j.lengthError = len - rest;
-            j.pBias = {chain ? 0.0f : clamp(-kBeta / h * j.lengthError, -kMaxBias, kMaxBias), 0, 0};
+            j.pBias = {chain ? 0.0f : clamp(-kJointBeta / h * j.lengthError, -kJointMaxBias, kJointMaxBias), 0, 0};
             if (j.spring) j.soft = make_soft(j.hertz, j.ratio, h);
         }
         // Warm start, of the rows the settings have now only: a row that was switched off is not solved again, so its old
@@ -649,7 +734,9 @@ bool Physics3D::prepare_joints(float h) {
         if (!j.useLimits) j.lowImp = j.upImp = 0.0f;
         if (!(j.twistLower > -kPi)) j.twistLowImp = 0.0f;
         if (!(j.twistUpper < kPi)) j.twistUpImp = 0.0f;
-        if (point) {
+        if (sixDof) {
+            warm_sixdof(j, A, B);
+        } else if (point) {
             push_at(A, j.rA, -j.pImp);
             if (B) push_at(*B, j.rB, j.pImp);
         } else {
@@ -670,11 +757,12 @@ bool Physics3D::prepare_joints(float h) {
         } else if (j.type == JointType3D::Fixed || j.type == JointType3D::Slider) {
             L = j.aImp;
         } else if (j.type == JointType3D::Ball) {
-            L = j.swingJ * j.swingImp + j.twistU * (j.twistLowImp + j.twistUpImp);
+            L = j.swingJ * j.swingImp + j.twistU * (j.twistLowImp + j.twistUpImp) + j.driveImp;
         }
         push_ang(A, L);
         if (B) push_ang(*B, -L);
         // Damping: the relative turning loses a fraction per sub-step (an implicit step: stable for any value).
+        j.dampImp = {};
         if (j.damping > 0.0f && j.type != JointType3D::Fixed && j.type != JointType3D::Slider) {
             const float keep = 1.0f / (1.0f + h * j.damping);
             auto relw = [&]() { return (A.angVel - (B ? B->angVel : Vec3{})) * kDegToRad; };
@@ -683,6 +771,7 @@ bool Physics3D::prepare_joints(float h) {
                 const float Ld = -dot(relw(), dir) * (1.0f - keep) / j.kAxis;
                 push_ang(A, dir * Ld);
                 if (B) push_ang(*B, dir * -Ld);
+                j.dampImp = dir * Ld;
             } else {
                 for (int i = 0; i < 3; ++i) {
                     Vec3 dir{};
@@ -690,6 +779,7 @@ bool Physics3D::prepare_joints(float h) {
                     const float Ld = -relw()[i] * (1.0f - keep) / ang_k(dir);
                     push_ang(A, dir * Ld);
                     if (B) push_ang(*B, dir * -Ld);
+                    j.dampImp += dir * Ld;
                 }
             }
         }
@@ -759,6 +849,10 @@ void Physics3D::solve_joints(float h, int iteration) {
             if (B) push_ang(*B, -L);
         };
         auto wr = [&]() { return (A.angVel - (B ? B->angVel : Vec3{})) * kDegToRad; };
+        if (j.type == JointType3D::SixDof) {
+            solve_sixdof(j, A, B, h);
+            continue;
+        }
         // Point: the two anchors move together.
         if (j.type != JointType3D::Slider && j.type != JointType3D::Distance) {
             const Vec3 vA = A.vel + cross(A.angVel * kDegToRad, j.rA);
@@ -770,7 +864,7 @@ void Physics3D::solve_joints(float h, int iteration) {
             if (B) push_at(*B, j.rB, P);
         }
         if (j.type == JointType3D::Hinge) {
-            const float gain = kBeta / h;
+            const float gain = kJointBeta / h;
             const Vec3 ts[2] = {j.t1, j.t2};
             const float ks[2] = {j.k1, j.k2};
             for (int i = 0; i < 2; ++i) {
@@ -779,32 +873,18 @@ void Physics3D::solve_joints(float h, int iteration) {
                 j.aImp[i] += L;
                 apply_ang(ts[i] * L);
             }
-            if (j.useMotor) {
-                const float L = (j.motorSpeed - dot(wr(), j.aw)) / j.kAxis;
-                const float cap = j.maxTorque * h;
-                const float next = clamp(j.motorImp + L, -cap, cap);
-                apply_ang(j.aw * (next - j.motorImp));
-                j.motorImp = next;
-            }
+            auto along = [&](float L) { apply_ang(j.aw * L); };
+            if (j.useMotor)
+                solve_motor_row(j.motorImp, j.motorSpeed, dot(wr(), j.aw), j.kAxis, j.maxTorque * h, along);
             if (j.useLimits) {
                 const float lowErr = j.angle - j.lower, upErr = j.upper - j.angle;
-                {
-                    const float bound = lowErr > 0.0f ? -lowErr / h : -kBeta * lowErr / h;
-                    const float L = (bound - dot(wr(), j.aw)) / j.kAxis;
-                    const float next = std::max(j.lowImp + L, 0.0f);
-                    apply_ang(j.aw * (next - j.lowImp));
-                    j.lowImp = next;
-                }
-                {
-                    const float bound = upErr > 0.0f ? upErr / h : kBeta * upErr / h;
-                    const float L = (bound - dot(wr(), j.aw)) / j.kAxis;
-                    const float next = std::min(j.upImp + L, 0.0f);
-                    apply_ang(j.aw * (next - j.upImp));
-                    j.upImp = next;
-                }
+                const float low = lowErr > 0.0f ? -lowErr / h : -kJointBeta * lowErr / h;
+                solve_lower_row(j.lowImp, low, dot(wr(), j.aw), j.kAxis, along);
+                const float up = upErr > 0.0f ? upErr / h : kJointBeta * upErr / h;
+                solve_upper_row(j.upImp, up, dot(wr(), j.aw), j.kAxis, along);
             }
         } else if (j.type == JointType3D::Fixed || j.type == JointType3D::Slider) {
-            const float gain = kBeta / h;
+            const float gain = kJointBeta / h;
             for (int i = 0; i < 3; ++i) {
                 const float k = (i == 0 ? j.k1 : (i == 1 ? j.k2 : j.kAxis));
                 const float target = gain * j.fixBias[i];
@@ -816,31 +896,21 @@ void Physics3D::solve_joints(float h, int iteration) {
             }
             if (j.type == JointType3D::Slider) solve_slider(j, A, B, h);
         } else if (j.type == JointType3D::Ball) {
+            if (j.driveOn) solve_drive(j, A, B, h);  // before the limits, which win over it
             // Chains have no position pass for angles: the error of an angular limit goes through the velocity.
             if (j.twistOn) {
                 const float c = j.twistCos;
-                if (j.twistLower > -kPi) {
-                    const float bound = -limit_bound(j.angle - j.twistLower, h, false) * c;
-                    const float L = (bound - dot(wr(), j.twistU)) / j.twistK;
-                    const float next = std::max(j.twistLowImp + L, 0.0f);
-                    apply_ang(j.twistU * (next - j.twistLowImp));
-                    j.twistLowImp = next;
-                }
-                if (j.twistUpper < kPi) {
-                    const float bound = limit_bound(j.twistUpper - j.angle, h, false) * c;
-                    const float L = (bound - dot(wr(), j.twistU)) / j.twistK;
-                    const float next = std::min(j.twistUpImp + L, 0.0f);
-                    apply_ang(j.twistU * (next - j.twistUpImp));
-                    j.twistUpImp = next;
-                }
+                auto twist = [&](float L) { apply_ang(j.twistU * L); };
+                if (j.twistLower > -kPi)
+                    solve_lower_row(j.twistLowImp, -limit_bound(j.angle - j.twistLower, h, false) * c,
+                                    dot(wr(), j.twistU), j.twistK, twist);
+                if (j.twistUpper < kPi)
+                    solve_upper_row(j.twistUpImp, limit_bound(j.twistUpper - j.angle, h, false) * c,
+                                    dot(wr(), j.twistU), j.twistK, twist);
             }
-            if (j.swingOn) {
-                const float bound = limit_bound(j.swingGap, h, false);
-                const float L = (bound - dot(wr(), j.swingJ)) / j.swingK;
-                const float next = std::min(j.swingImp + L, 0.0f);
-                apply_ang(j.swingJ * (next - j.swingImp));
-                j.swingImp = next;
-            }
+            if (j.swingOn)
+                solve_upper_row(j.swingImp, limit_bound(j.swingGap, h, false), dot(wr(), j.swingJ), j.swingK,
+                                [&](float L) { apply_ang(j.swingJ * L); });
         } else if (j.type == JointType3D::Distance) {
             solve_distance(j, A, B, h);
         }
@@ -869,38 +939,23 @@ void Physics3D::solve_slider(JointState& j, Body& A, Body* B, float h) {
         j.pImp += P;
         push_pair(j, A, B, P);
     }
-    if (j.useMotor) {
-        const float L = (j.motorSpeed - dot(joint_velocity(j, A, B), j.n)) / j.kLin;
-        const float cap = j.maxTorque * h;
-        const float next = clamp(j.motorImp + L, -cap, cap);
-        push_pair(j, A, B, j.n * (next - j.motorImp));
-        j.motorImp = next;
-    } else {
+    if (j.useMotor)
+        solve_motor_row(j.motorImp, j.motorSpeed, dot(joint_velocity(j, A, B), j.n), j.kLin, j.maxTorque * h,
+                        [&](float L) { push_pair(j, A, B, j.n * L); });
+    else
         j.motorImp = 0.0f;
-    }
     if (j.useLimits)
-        solve_length_limits(j, A, B, h);
+        solve_length_limits(j, A, B, h, j.n, j.kLin, j.translation, j.lower, j.upper, j.lowImp, j.upImp);
     else
         j.lowImp = j.upImp = 0.0f;
 }
 
-// lower <= translation <= upper along j.n (a slider's position, a distance joint's length).
-void Physics3D::solve_length_limits(JointState& j, Body& A, Body* B, float h) {
+void Physics3D::solve_length_limits(const JointState& j, Body& A, Body* B, float h, Vec3 n, float k, float value,
+                                    float lower, float upper, float& lowImp, float& upImp) {
     const bool chain = in_chain(A, B);
-    {
-        const float bound = -limit_bound(j.translation - j.lower, h, chain);
-        const float L = (bound - dot(joint_velocity(j, A, B), j.n)) / j.kLin;
-        const float next = std::max(j.lowImp + L, 0.0f);
-        push_pair(j, A, B, j.n * (next - j.lowImp));
-        j.lowImp = next;
-    }
-    {
-        const float bound = limit_bound(j.upper - j.translation, h, chain);
-        const float L = (bound - dot(joint_velocity(j, A, B), j.n)) / j.kLin;
-        const float next = std::min(j.upImp + L, 0.0f);
-        push_pair(j, A, B, j.n * (next - j.upImp));
-        j.upImp = next;
-    }
+    auto along = [&](float L) { push_pair(j, A, B, n * L); };
+    solve_lower_row(lowImp, -limit_bound(value - lower, h, chain), dot(joint_velocity(j, A, B), n), k, along);
+    solve_upper_row(upImp, limit_bound(upper - value, h, chain), dot(joint_velocity(j, A, B), n), k, along);
 }
 
 void Physics3D::solve_distance(JointState& j, Body& A, Body* B, float h) {
@@ -917,7 +972,8 @@ void Physics3D::solve_distance(JointState& j, Body& A, Body* B, float h) {
         j.rodImp += L;
         push_pair(j, A, B, j.n * L);
     }
-    if (j.useLimits) solve_length_limits(j, A, B, h);
+    if (j.useLimits)
+        solve_length_limits(j, A, B, h, j.n, j.kLin, j.translation, j.lower, j.upper, j.lowImp, j.upImp);
 }
 
 void Physics3D::finish_joints(World& world, float dt) {
@@ -949,6 +1005,17 @@ void Physics3D::finish_joints(World& world, float dt) {
             rate = dot(v, n);
         } else if (j.type == JointType3D::Distance) {
             j.translation = length(d);
+        } else if (j.type == JointType3D::SixDof) {
+            const bool free = j.dof[5].motion == JointMotion3D::Free;
+            j.angle = twist_angle(j.rest, A.rot, RB, j.axisA, j.angle, free);
+            for (int i = 0; i < 3; ++i) j.position[i] = dot(d, B ? frame_to_world(RB, j.refAxis[i]) : j.refAxis[i]);
+        }
+        // Is the orientation motor where it can get? Within half a degree of its target, or no longer moving.
+        if (j.driveOn && j.measured) {
+            const Quat q = relative_rotation(A.rot, RB) * (j.rest * j.target).conjugate();
+            const Vec3 w = (A.angVel - (B ? B->angVel : Vec3{})) * kDegToRad;
+            const bool arrived = length(Vec3{q.x, q.y, q.z}) <= 0.005f || length(w) <= 0.01f;
+            j.restTime = arrived ? j.restTime + dt : 0.0f;
         }
         // Stalled: the motor pushes but the joint does not move (a wall in the way, too little torque). A joint that
         // reached its limit has arrived, it is not stalled. The sleeping chain keeps its last verdict (motors keep
@@ -971,17 +1038,20 @@ void Physics3D::finish_joints(World& world, float dt) {
             j.stallTime = 0.0f;
         }
         if (Joint3D* jt = world.get<Joint3D>(j.e)) {
-            jt->angle = j.type == JointType3D::Hinge ? degrees(j.angle) : 0.0f;
+            jt->angle = j.type == JointType3D::Hinge || j.type == JointType3D::SixDof ? degrees(j.angle) : 0.0f;
             jt->translation = j.type == JointType3D::Slider || j.type == JointType3D::Distance ? j.translation : 0.0f;
             jt->stalled = j.stallTime >= 0.25f;
             // The reference pose, saved with the scene. Only here, in a step: an editor that only looks changes nothing.
-            if (j.record.size() == kRecord) {
+            if (j.record.size() == record_size(j.type)) {
                 j.record[16] = j.type == JointType3D::Slider ? j.translation / j.slideScale : j.angle;
+                if (j.type == JointType3D::SixDof)
+                    for (int i = 0; i < 3; ++i) j.record[std::size_t(18 + i)] = j.position[i] / j.slide[i];
                 jt->reference.assign(j.record.data(), j.record.size());
                 jt->referenceBody = j.conn;
                 j.seenRecord = jt->reference;  // (assigning equal contents is no change)
                 j.seenBody = j.conn;
             }
+            if (j.measured) finish_reaction(world, j, *jt, dt);
         }
     }
 }
