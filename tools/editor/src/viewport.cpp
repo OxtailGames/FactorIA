@@ -427,6 +427,7 @@ void Editor::draw_viewport() {
     soft_tool_keys();
     voxel_tool_keys();
     level_tool_keys();
+    jointHover_.clear();
     if (play_ != PlayState::Playing) {
         bool onHandle = false;
         if (bone_tools_active()) {  // a bone tool owns the clicks: no gizmo handles meanwhile
@@ -484,7 +485,9 @@ void Editor::draw_viewport() {
             gizmoHover_ = {};
             onHandle = soft_tool_frame(*r, imgMin, sz, hovered);
         } else {
-            onHandle = gizmo_frame(*r, imgMin, sz, hovered);
+            // A joint's handle wins over the gizmo's: an anchor often sits at the body's origin, under the free move square.
+            const bool onJoint = joints_frame(*r, imgMin, sz, hovered);
+            onHandle = gizmo_frame(*r, imgMin, sz, hovered && !onJoint) || onJoint;
         }
         // A click on an entity selects it (Ctrl/Cmd toggles it, Shift adds it); a press on empty space starts a marquee, which a
         // release without a drag turns into the old "click on nothing" (clears the selection unless Ctrl or Shift is held).
@@ -520,7 +523,8 @@ void Editor::draw_viewport() {
         }
         if (hovered && gizmoHover_)
             ImGui::SetItemTooltip("Drag to %s (hold Ctrl to snap, Esc cancels)", gizmo_mode_name(gizmoMode_));
-        else if (hovered && !marquee_.active && !(onHandle && scene_paint_active()))  // (never over the brush)
+        else if (hovered && !marquee_.active && jointHover_.empty() &&
+                 !(onHandle && scene_paint_active()))  // (never over the brush)
             ImGui::SetItemTooltip(
                 "Click: select (point at something for the AI)\nCtrl+click: add or remove one, Shift+click: "
                 "add one\nDrag on empty space: select what the rectangle covers\nQ / W / E / R: select "
@@ -528,6 +532,7 @@ void Editor::draw_viewport() {
     } else {
         marquee_ = Marquee{};
         gizmo_end_drag(false);
+        joint_end_drag(false);
         gizmoShapes_.clear();
         if (vpFocused_)
             dl->AddRect(imgMin, ImVec2(imgMin.x + sz.x, imgMin.y + sz.y), IM_COL32(80, 220, 255, 255), 0, 0, 2.0f);
@@ -756,6 +761,7 @@ void Editor::draw_viewport() {
     spline_tool_draw(dl, *r, imgMin, sz);
     soft_tool_draw(dl, *r, imgMin, sz);
     gizmo_draw(dl);
+    joints_draw(dl, *r, imgMin, sz);  // over the gizmo: where the two overlap, the joint's handle is the one that takes
     if (marquee_.active) {
         dl->AddRectFilled(marquee_.start, marquee_.now, IM_COL32(80, 160, 255, 40));
         dl->AddRect(marquee_.start, marquee_.now, IM_COL32(120, 190, 255, 230), 0.0f, 0, 1.0f);

@@ -426,6 +426,28 @@ public:
         std::vector<Vec3> points{};  // Polyline: the closed outline of a soft body, world units, counter-clockwise
     };
     std::vector<DebugShape> debug_shapes(const World& world) const;
+    // The frames of one Joint3D in world space, for tools that draw or edit it: the same reference pose, anchors and
+    // limits the solver uses. Lengths in meters, angles in degrees.
+    struct JointFrame3D {
+        JointType3D type = JointType3D::Hinge;
+        Vec3 anchor, connectedAnchor;  // the point on this body, and on the connected one (or in the world)
+        Vec3 axis;                     // hinge, ball: the axis as this body carries it now (unit)
+        Vec3 referenceAxis;            // the axis as the connected body carries it: a slider's rail, a cone's centre
+        Vec3 zero;                     // unit, across referenceAxis: where an angle (or twist) of 0 points
+        Vec3 swing1, swing2;           // ball: the axes of the swing rotations limited by swingLimit and by swingLimit2
+        float angle = 0.0f;            // hinge: the angle; ball: the twist
+        float translation = 0.0f;      // slider: the position along the rail; distance: the length now
+        float length = 0.0f;           // distance: the length held without limits
+        bool useLimits = false;
+        float lower = 0.0f, upper = 0.0f;  // hinge (degrees), slider and distance (meters), the smaller one first
+        float swingLimit1 = 180.0f, swingLimit2 = 180.0f;  // ball; 180 = free
+        float twistLower = -180.0f, twistUpper = 180.0f;   // ball; -180 and 180 = free
+        std::string problem;                               // "" = none; the joint_problems3d() message of the joint
+    };
+    // Nothing when the entity has no Joint3D or the build has no 3D physics. Poses are the Transforms of now; the
+    // problem is as of the last sync() or step(), so sync first after editing a scene that is not being stepped.
+    // Changes nothing.
+    std::optional<JointFrame3D> joint_frame3d(const World& world, Entity e) const;
 
     struct Impl;
 
