@@ -186,7 +186,8 @@ struct Pmd {
             m.type = type == 0 ? -1 : 1;
             model.morphs.push_back(std::move(m));
         }
-        if (stray) model.warnings.push_back("Some morph offsets name a vertex their base morph lacks and were dropped.");
+        if (stray)
+            model.warnings.push_back("Some morph offsets name a vertex their base morph lacks and were dropped.");
     }
 
     void rest() {

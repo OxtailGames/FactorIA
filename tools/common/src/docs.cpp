@@ -228,7 +228,8 @@ const std::vector<DocManifestEntry>& manifest() {
          "sprite.generate: creatures, fish, ships, plants, faces and creature_parts (a 2D rig's parts) from a seed.",
          aud({kGameAi, kUser})},
         {"assets-characters",
-         "Ready-made characters (.vrm, .pmx, .pmd) and .vmd motions: rest pose, expressions, spring bones, toon, licence.",
+         "Ready-made characters (.vrm, .pmx, .pmd) and .vmd motions: rest pose, expressions, spring bones, toon, "
+         "licence.",
          aud({kGameAi, kUser})},
         {"assets-geometry-cache",
          "Alembic (.abc) files imported as an animated model or a .fageo geometry cache, and the .fageo format.",

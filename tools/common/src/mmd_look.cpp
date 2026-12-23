@@ -33,8 +33,8 @@ constexpr float kEdgeWidth = 0.0015f;
 struct Picture {
     int image = -1;  // in Look::images, -1 = not usable
     std::string path;
-    float cut = 0.0f;   // the share of pixels under half alpha
-    float soft = 0.0f;  // the share of pixels neither opaque nor gone
+    float cut = 0.0f;          // the share of pixels under half alpha
+    float soft = 0.0f;         // the share of pixels neither opaque nor gone
     Color bottom{1, 1, 1, 1};  // the middle of the last row: the shade of a toon ramp
 };
 
@@ -46,7 +46,7 @@ struct Builder {
     const std::string& file;
     const ImportLimits& limits;
     Look out;
-    std::map<std::string, Picture> read;  // by the name the model gives, lower case with '/'
+    std::map<std::string, Picture> read;    // by the name the model gives, lower case with '/'
     std::map<std::string, Picture> byFile;  // by the file found
     std::uint64_t bytes = 0;
     Error failed{};
@@ -255,8 +255,7 @@ Result<Look> read_look(const Model& model, const stdfs::path& folder, const std:
         b.out.warnings.push_back(std::format("{} materials multiply a sphere map (.sph): the toon material only adds "
                                              "one, so it was left out.",
                                              multiply));
-    if (second)
-        b.out.warnings.push_back(std::format("{} materials use a second texture: it was left out.", second));
+    if (second) b.out.warnings.push_back(std::format("{} materials use a second texture: it was left out.", second));
     return std::move(b.out);
 }
 

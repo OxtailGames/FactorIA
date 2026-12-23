@@ -63,7 +63,7 @@ struct Bone {
     bool appendRotate = false, appendTranslate = false, appendLocal = false;
     int ikTarget = -1;  // the bone the chain brings to this one; -1 = not an IK bone
     int ikLoops = 0;
-    float ikLimit = 0.0f;  // radians a link turns in one step, at most
+    float ikLimit = 0.0f;       // radians a link turns in one step, at most
     std::vector<IkLink> links;  // from the target's parent towards the root
 };
 
@@ -94,7 +94,7 @@ struct RigidBody {
     int bone = -1;
     int group = 0;
     int mask = 0;
-    int shape = 0;  // 0 sphere, 1 box, 2 capsule
+    int shape = 0;                  // 0 sphere, 1 box, 2 capsule
     Vec3 size, position, rotation;  // position and rotation in model space
     float mass = 0.0f, moveDamping = 0.0f, turnDamping = 0.0f, restitution = 0.0f, friction = 0.0f;
     int mode = 0;  // 0 follows its bone, 1 simulated, 2 simulated and kept at the bone
@@ -117,7 +117,7 @@ struct Model {
     std::vector<Morph> morphs;
     std::vector<RigidBody> bodies;
     std::vector<Joint> joints;
-    std::size_t replacedText = 0;  // bytes that were no text
+    std::size_t replacedText = 0;    // bytes that were no text
     std::size_t sdef = 0, qdef = 0;  // vertices whose blending was approximated by linear blending
     std::size_t softBodies = 0;
     std::vector<std::string> warnings;

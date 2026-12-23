@@ -39,8 +39,9 @@ Result<void> finish_model(Model& m, std::string_view file, std::size_t badNumber
     const int morphs = int(m.morphs.size());
     for (std::size_t i = 0; i < m.indices.size(); ++i)
         if (m.indices[i] >= m.vertices.size())
-            return make_error(std::format("{}: triangle {} names vertex {} of {}.", file, i / 3, m.indices[i], vertices),
-                              "The file is damaged: export the model again.");
+            return make_error(
+                std::format("{}: triangle {} names vertex {} of {}.", file, i / 3, m.indices[i], vertices),
+                "The file is damaged: export the model again.");
     std::size_t dropped = 0;
     auto bone_ref = [&](int& b) {
         if (b >= -1 && b < bones) return;
@@ -85,17 +86,15 @@ Result<void> finish_model(Model& m, std::string_view file, std::size_t badNumber
         for (const int p : path) state[std::size_t(p)] = 2;
     }
     for (Morph& morph : m.morphs) {
-        dropped += std::erase_if(morph.vertices, [&](const VertexOffset& o) {
-            return o.vertex < 0 || o.vertex >= vertices;
-        });
+        dropped +=
+            std::erase_if(morph.vertices, [&](const VertexOffset& o) { return o.vertex < 0 || o.vertex >= vertices; });
         dropped += std::erase_if(morph.group, [&](const GroupEntry& e) { return e.morph < 0 || e.morph >= morphs; });
         dropped += std::erase_if(morph.bones, [&](const BoneOffset& o) { return o.bone < 0 || o.bone >= bones; });
     }
     for (RigidBody& body : m.bodies) bone_ref(body.bone);
     const int bodies = int(m.bodies.size());
-    dropped += std::erase_if(m.joints, [&](const Joint& j) {
-        return j.a < 0 || j.a >= bodies || j.b < 0 || j.b >= bodies;
-    });
+    dropped +=
+        std::erase_if(m.joints, [&](const Joint& j) { return j.a < 0 || j.a >= bodies || j.b < 0 || j.b >= bodies; });
 
     if (dropped)
         m.warnings.push_back(std::format("{} references to bones, vertices, morphs or bodies the model does not have "

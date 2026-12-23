@@ -172,7 +172,7 @@ struct Pmx {
                 b.appendSource = r.index(boneSize);
                 b.appendRatio = r.f32();
             }
-            if (flags & 0x0400) r.vec3();  // a fixed axis
+            if (flags & 0x0400) r.vec3();     // a fixed axis
             if (flags & 0x0800) r.bytes(24);  // local axes
             if (flags & 0x2000) r.i32();      // an external parent
             if (flags & 0x0020) {
@@ -195,8 +195,8 @@ struct Pmx {
                     if (b.links.size() < kMaxIkLinks) b.links.push_back(l);
                 }
                 if (std::size_t(links) > kMaxIkLinks)
-                    model.warnings.push_back(std::format("IK bone {}: only its first {} links were kept.", i,
-                                                         kMaxIkLinks));
+                    model.warnings.push_back(
+                        std::format("IK bone {}: only its first {} links were kept.", i, kMaxIkLinks));
             }
             model.bones.push_back(std::move(b));
         }
@@ -212,9 +212,9 @@ struct Pmx {
             r.u8();  // the panel it is listed in
             m.type = r.u8();
             const std::int32_t offsets = r.i32();
-            const std::array<int, 11> sizes{morphSize + 4,     vertexSize + 12,   boneSize + 28,   vertexSize + 16,
-                                            vertexSize + 16,   vertexSize + 16,   vertexSize + 16, vertexSize + 16,
-                                            materialSize + 113, morphSize + 4,    bodySize + 25};
+            const std::array<int, 11> sizes{morphSize + 4,      vertexSize + 12, boneSize + 28,   vertexSize + 16,
+                                            vertexSize + 16,    vertexSize + 16, vertexSize + 16, vertexSize + 16,
+                                            materialSize + 113, morphSize + 4,   bodySize + 25};
             if (r.ok() && m.type > 10) {
                 failed = make_error(std::format("{}: morph {} is of the unknown type {}.", file, i, m.type),
                                     "The file is damaged or newer than PMX 2.1.");
@@ -313,8 +313,8 @@ struct Pmx {
         if (r.bytes(4) != "PMX ") return false;
         const float version = r.f32();
         if (version != 2.0f && version != 2.1f) {
-            failed = make_error(std::format("{}: PMX version {} is not read.", file, version),
-                                "Save it as PMX 2.0 or 2.1.");
+            failed =
+                make_error(std::format("{}: PMX version {} is not read.", file, version), "Save it as PMX 2.0 or 2.1.");
             return false;
         }
         model.format = version == 2.0f ? "pmx 2.0" : "pmx 2.1";
