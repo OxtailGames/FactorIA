@@ -12,6 +12,7 @@
 #include "fa/scene/anim3d.h"
 #include "fa/scene/anim3d_motion_db.h"
 #include "fa/scene/anim_blend.h"
+#include "fa/scene/bone_constraints.h"
 #include "fa/scene/bones2d.h"
 #include "fa/scene/anim_clip.h"
 #include "fa/scene/anim_graph.h"
@@ -771,6 +772,42 @@ void check_spring_bones(const std::string& file, const World& world, const Json&
         }
         for (const SpringIssue& i : spring_bones_check(sb->chains, sb->colliders, skeleton.get()))
             report.errors.push_back({file, base + i.pointer, "SpringBones on " + who + ": " + i.message, i.hint});
+    }
+}
+
+void check_bone_constraints(const std::string& file, const World& world, const Json& source, ValidationReport& report,
+                            const ImportLimits& limits) {
+    std::map<std::string, std::string> pointers;
+    if (source.is_object()) {
+        if (source.contains("entities") && source["entities"].is_array()) {
+            int i = 0;
+            for (const Json& e : source["entities"]) collect_pointers(e, "/entities/" + std::to_string(i++), pointers);
+        }
+        if (source.contains("entity")) collect_pointers(source["entity"], "/entity", pointers);
+    }
+    for (Entity e : world.entities_with(TypeRegistry::global().of<BoneConstraints>())) {
+        const BoneConstraints* bc = world.get<BoneConstraints>(e);
+        if (!bc) continue;
+        auto at = pointers.find(world.id_of(e));
+        const std::string base = (at == pointers.end() ? std::string() : at->second) + "/components/BoneConstraints";
+        const std::string who = "'" + world.id_of(e) + "'";
+        const Animator* an = world.get<Animator>(e);
+        const std::string model = an ? animator_model(world, e, *an) : std::string();
+        if (!an || model.empty()) {
+            report.errors.push_back(
+                {file, base,
+                 "BoneConstraints on " + who + " needs an Animator on the same entity that plays a skinned model.",
+                 "Add an Animator and a MeshRenderer with the model, or remove the BoneConstraints."});
+            continue;
+        }
+        std::shared_ptr<const SkeletonAsset> skeleton;
+        if (fs::exists(model)) {
+            auto sk = load_skeleton(model, limits);
+            if (sk.ok()) skeleton = *sk;
+        }
+        for (const BoneConstraintIssue& i : bone_constraints_check(bc->constraints, skeleton.get()))
+            report.errors.push_back(
+                {file, base + "/constraints" + i.pointer, "BoneConstraints on " + who + ": " + i.message, i.hint});
     }
 }
 

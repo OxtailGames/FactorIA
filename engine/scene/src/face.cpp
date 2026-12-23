@@ -514,7 +514,7 @@ void update_face_eyes(World& world, float dt) {
         params.pitchLimit = lim.pitch;
         params.weight = has ? clamp01(f.lookWeight, 1.0f) : 0.0f;
         params.maxTurn = radians(kEyeTurnSpeed) * step;
-        bool changed = an->rt.poseSerial != rt.eyeSerial;  // somebody rewrote the palettes since: they lost the eyes
+        bool changed = an->rt.baseSerial != rt.eyeSerial;  // somebody rewrote the palettes since: they lost the eyes
         for (int i = 0; i < 2; ++i) {
             const std::int32_t node = rt.eyeNode[std::size_t(i)];
             if (node < 0 || std::size_t(node) >= count) continue;
@@ -529,7 +529,7 @@ void update_face_eyes(World& world, float dt) {
         }
         if (!changed) return;
         animator_apply_pose(*an, solved);
-        rt.eyeSerial = an->rt.poseSerial;
+        rt.eyeSerial = an->rt.baseSerial;
     });
 }
 

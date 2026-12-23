@@ -4,8 +4,9 @@ Part of [Animation](../ANIMATION.md): 3D bone clips, 3D IK, generators, retarget
 
 Pages: this one (the clips, IK, morph targets, spring bones, generators, retargeting, cleaning, previews and checks),
 [ANIMATION_3D_BLEND.md](ANIMATION_3D_BLEND.md) (sync markers, generated blends, mirrored clips and strafes),
-[ANIMATION_3D_MOTION.md](ANIMATION_3D_MOTION.md) (root motion, the motion database and motion matching) and
-[ANIMATION_3D_ATTACH.md](ANIMATION_3D_ATTACH.md) (things on bones and sockets).
+[ANIMATION_3D_MOTION.md](ANIMATION_3D_MOTION.md) (root motion, the motion database and motion matching),
+[ANIMATION_3D_ATTACH.md](ANIMATION_3D_ATTACH.md) (things on bones and sockets) and
+[ANIMATION_3D_CONSTRAINTS.md](ANIMATION_3D_CONSTRAINTS.md) (bones that follow other bones: twist bones, eyes, helpers).
 
 ## 3D bone clips
 
@@ -292,9 +293,9 @@ to add one.
 | `colliders` | `[{bone, offset, radius, tail?}]`: what the chains stay out of. A sphere fixed to `bone`, centred `offset` from the bone's head in the bone's own frame, radius in model units. With `tail` (a second point, read like `offset`) it is a capsule: the same radius all along the segment from `offset` to `tail`, for a neck, the spine or a leg under a skirt. The editor draws the colliders of the selected entity (View > Show colliders). |
 | `status` | Runtime, one object per chain `{name, bones, active}`; `active` is false while the chain hangs still and nothing moves. |
 
-**What the step does.** Every fixed step, after `update_ik3d` (the order in `engine.cpp` is clips, IK3D, spring bones, drawing), each
-strand starts from the pose the animation and IK3D solved (the Animator keeps it as `rt.solvedPose`, so the springs never change what
-the clip or IK made) and is simulated as a string of particles, one per bone tail, in world space:
+**What the step does.** Every fixed step, after `update_ik3d` (the order in `engine.cpp` is clips, IK3D, [bone constraints](ANIMATION_3D_CONSTRAINTS.md),
+spring bones, drawing), each strand starts from the pose the animation, IK3D and the constraints made (the Animator keeps what IK
+solved as `rt.solvedPose`, so the springs never change what the clip or IK made) and is simulated as a string of particles, one per bone tail, in world space:
 
 1. the particle keeps its speed minus `damping`, falls with `gravity`, and is pulled back to where the animated pose puts it (the
    `stiffness` spring; at 1 it is placed there);

@@ -18,7 +18,7 @@ a headless run, a replay and the test runner see exactly what a player sees.
 
 ## Pages
 
-This page has the overview and the Animator component with its state machine. The rest is on twelve pages (`docs.read animation-graph`, `animation-graph-commands`, `animation-2d`, `animation-3d`, `animation-3d-layers`, `animation-3d-blend`, `animation-3d-motion`, `animation-3d-attach`, `animation-tweens`, `animation-timeline`, `animation-kits`, `animation-faces`; a heading is found on its page by itself):
+This page has the overview and the Animator component with its state machine. The rest is on thirteen pages (`docs.read animation-graph`, `animation-graph-commands`, `animation-2d`, `animation-3d`, `animation-3d-layers`, `animation-3d-blend`, `animation-3d-motion`, `animation-3d-attach`, `animation-3d-constraints`, `animation-tweens`, `animation-timeline`, `animation-kits`, `animation-faces`; a heading is found on its page by itself):
 
 - [Animation graphs](animation/ANIMATION_GRAPH.md): the grammar of `when`, `*.animgraph.json` files shared by several entities (`Animator.graph`), how they merge with the inline fields, what `validate` checks.
 - [Animation graphs with commands](animation/ANIMATION_GRAPH_COMMANDS.md): `animator.*` builds and edits a machine with undo, shows what it does while the game runs, the findings of `anim.check`, and a locomotion and combat recipe.
@@ -28,6 +28,7 @@ This page has the overview and the Animator component with its state machine. Th
 - [Sync markers and generated blends](animation/ANIMATION_3D_BLEND.md): `footL`/`footR` markers of 3D clips, `anim3d.sync_markers`, `anim3d.blend_space`, mirrored clips and strafes.
 - [Root motion and motion matching](animation/ANIMATION_3D_MOTION.md): a clip that moves its entity, the motion database `anim3d.motion_db` and the `MotionMatcher` that drives a character from a wanted velocity.
 - [Things on bones and sockets](animation/ANIMATION_3D_ATTACH.md): `BoneAttachment` (a sword in a hand, a hat on a head) and the named places of a model, `rig.add_socket`.
+- [Bone constraints](animation/ANIMATION_3D_CONSTRAINTS.md): `BoneConstraints`, twist bones, eyes and helper bones that follow other bones (`roll`, `aim`, `rotation`).
 - [Tweens and examples](animation/ANIMATION_TWEENS.md): `tween()` and `ease`, two worked examples, what is not there yet.
 - [Timelines](animation/ANIMATION_TIMELINE.md): `*.timeline.json` documents and the Timeline component: property, animation, card, fade, sound, music, event and command tracks on one clock.
 - [Character kits](animation/ANIMATION_KITS.md): `*.kit.json`, a character made of layers (body, hair, hat...) with colour ramps and rules such as "a helmet hides the hair", in sprite-sheet or rig form.

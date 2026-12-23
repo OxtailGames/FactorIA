@@ -1692,7 +1692,7 @@ void write_morph_weights(World& w, Entity e, Animator& a) {
     }
 }
 
-void animator_apply_pose(Animator& a, const Pose& pose) {
+void animator_apply_pose(Animator& a, const Pose& pose, bool derived) {
     AnimatorRuntime& rt = a.rt;
     const SkeletonAsset& sk = *rt.skeleton;
     // One buffer per thread (the palettes are built as jobs): the globals of a pose are not kept.
@@ -1713,6 +1713,7 @@ void animator_apply_pose(Animator& a, const Pose& pose) {
     static std::atomic<std::uint64_t> counter{
         0};  // shared: a reset runtime or a re-added Animator never repeats a number
     rt.poseSerial = counter.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (!derived) rt.baseSerial = rt.poseSerial;
 }
 
 namespace {
