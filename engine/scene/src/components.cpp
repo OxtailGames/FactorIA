@@ -4606,17 +4606,21 @@ static void register_physics3d(TypeRegistry& r) {
     r.add<Joint3D>(
          "Joint3D",
          "Joins this entity's RigidBody3D to another body or to the world: a hinge (door, pendulum, wheel), a "
-         "ball joint (rope link, ragdoll shoulder) or a fixed joint (welds the two bodies). Solved together "
-         "with the contacts. Put it on the body that swings; set `connected` to the other entity (empty = the "
+         "ball joint (rope link, ragdoll shoulder, with a swing cone and a twist range), a fixed joint (welds the "
+         "two bodies), a slider (piston, drawer, lift) or a distance joint (rod, rope, spring). Solved together "
+         "with the contacts. Put it on the body that moves; set `connected` to the other entity (empty = the "
          "world). A jointed dynamic body is always a rotating rigid body. Bodies joined together fall asleep "
          "together once the whole chain is at rest (a motor keeps its bodies awake), so a settled rope bridge "
          "costs nothing. A chain of three or more jointed bodies is solved with extra iterations, so planks "
          "of any width hang still without heavy damping. The joint holds the pose the bodies have when it is "
-         "created (autoAnchor); hinge limits are angles relative to that pose.",
+         "first simulated (autoAnchor); limits are measured from that pose, which is saved in `reference`, so a "
+         "scene saved with a door half open loads with the same limits.",
          "Physics")
-        .enum_field("type", &Joint3D::type, {"hinge", "ball", "fixed"},
-                    "hinge: rotation about `axis` only. ball: free rotation about the anchor point. fixed: no relative "
-                    "movement at all.")
+        .enum_field("type", &Joint3D::type, {"hinge", "ball", "fixed", "slider", "distance"},
+                    "hinge: rotation about `axis` only. ball: free rotation about the anchor point (swingLimit and "
+                    "the twist limits bound it). fixed: no relative movement at all. slider: movement along `axis` "
+                    "only, no rotation. distance: the two anchor points are kept a length apart (rigid, between "
+                    "limits, or on a spring); the bodies turn freely.")
         .field("connected", &Joint3D::connected,
                "The other body's entity id. Empty (leave it out, null or \"\") = the world: the anchor point stays "
                "where it is. The entity needs a RigidBody3D (any type) or a Collider3D.")
@@ -4625,41 +4629,98 @@ static void register_physics3d(TypeRegistry& r) {
                "the door's hinge edge.")
         .field("connectedAnchor", &Joint3D::connectedAnchor,
                "Joint point in the connected entity's local space, or a world position when `connected` is empty. "
-               "Ignored while autoAnchor is true.")
+               "Ignored while autoAnchor is true, except by a distance joint, which always uses it.")
         .field(
             "autoAnchor", &Joint3D::autoAnchor,
             "true (default): connectedAnchor is computed from `anchor` when the joint is created, so the bodies stay "
-            "joined exactly where they are. false: use connectedAnchor as given (the bodies are pulled together).")
-        .field("axis", &Joint3D::axis, "hinge: the rotation axis [x, y, z] in THIS entity's local space (normalized).")
-        .field("useLimits", &Joint3D::useLimits, "hinge: keep the angle between lowerLimit and upperLimit.")
+            "joined exactly where they are. false: use connectedAnchor as given (the bodies are pulled together). "
+            "A distance joint ignores it (its two points are apart by design).")
+        .field("axis", &Joint3D::axis,
+               "[x, y, z] in THIS entity's local space (normalized): the hinge's rotation axis, the slider's direction "
+               "of movement, the ball joint's twist axis and the centre of its swing cone.")
+        .field("useLimits", &Joint3D::useLimits,
+               "hinge, slider, distance: keep the value between lowerLimit and upperLimit. A ball joint has its own "
+               "swing and twist limits and ignores this.")
         .field("lowerLimit", &Joint3D::lowerLimit,
-               "hinge: lowest angle in degrees, relative to the pose the joint was created in (0 there).")
-        .range(-360, 360)
-        .field("upperLimit", &Joint3D::upperLimit, "hinge: highest angle in degrees (same reference).")
-        .range(-360, 360)
-        .field("useMotor", &Joint3D::useMotor, "hinge: drive the joint at motorSpeed (a wheel, an opening door).")
-        .field(
-            "motorSpeed", &Joint3D::motorSpeed,
-            "hinge motor: target speed in degrees/second of this body relative to the connected one, about the axis.")
+               "hinge: lowest angle in degrees, relative to the reference pose (0 there). slider: lowest position in "
+               "meters along `axis` (0 in the reference pose, or at connectedAnchor when autoAnchor is false). "
+               "distance: shortest length in meters (below 0 counts as 0).")
+        .range(-100000, 100000)
+        .field("upperLimit", &Joint3D::upperLimit,
+               "hinge: highest angle in degrees. slider: highest position in meters. distance: longest length in "
+               "meters.")
+        .range(-100000, 100000)
+        .field("swingLimit", &Joint3D::swingLimit,
+               "ball: the most `axis` may lean away from where it pointed in the reference pose, in degrees: a cone. "
+               "Turning about `swingAxis` when swingLimit2 differs. 180 (default) = free; other values go up to 179.")
+        .range(0, 180)
+        .field("swingLimit2", &Joint3D::swingLimit2,
+               "ball: the cone's half angle for turning about axis x swingAxis, making it elliptical (a shoulder or "
+               "hip goes further one way than the other). 0 (default) = the same as swingLimit.")
+        .range(0, 180)
+        .field("swingAxis", &Joint3D::swingAxis,
+               "ball, elliptical cone: the direction [x, y, z] in THIS entity's local space that swingLimit turns "
+               "about; only its part perpendicular to `axis` counts. [0, 0, 0] (default) = the engine picks one, so "
+               "set it when swingLimit2 differs from swingLimit.")
+        .field("twistLowerLimit", &Joint3D::twistLowerLimit,
+               "ball: lowest twist about `axis` in degrees from the reference pose. -180 (default) = no lower limit.")
+        .range(-180, 180)
+        .field("twistUpperLimit", &Joint3D::twistUpperLimit,
+               "ball: highest twist about `axis` in degrees from the reference pose. 180 (default) = no upper limit.")
+        .range(-180, 180)
+        .field("length", &Joint3D::length,
+               "distance: the rest length in meters between the two anchor points. 0 (default) = the length they are "
+               "apart when the joint is first simulated. Without a spring and with useLimits on, only the limits "
+               "count (a rope).")
+        .range(0, 100000)
+        .field("enableSpring", &Joint3D::enableSpring,
+               "distance: hold `length` with a spring (springHertz, dampingRatio) instead of rigidly; useLimits still "
+               "bounds how far it stretches.")
+        .field("springHertz", &Joint3D::springHertz,
+               "distance spring: stiffness in cycles per second (1 = one bounce a second, whatever the mass; 4..8 is "
+               "a stiff suspension). 0 = the spring does nothing.")
+        .range(0, 1000)
+        .field("dampingRatio", &Joint3D::dampingRatio,
+               "distance spring: 0 = bounces forever, 1 = returns without overshooting; 0.2..0.7 suits a vehicle.")
+        .range(0, 1000)
+        .field("useMotor", &Joint3D::useMotor,
+               "hinge, slider: drive the joint at motorSpeed (a wheel, an opening door, a lift).")
+        .field("motorSpeed", &Joint3D::motorSpeed,
+               "Motor target speed of this body relative to the connected one, about or along `axis`: degrees/second "
+               "for a hinge, meters/second for a slider.")
         .field("maxMotorTorque", &Joint3D::maxMotorTorque,
-               "hinge motor: the most torque in newton-meters the motor may apply; a heavy or loaded body needs more.")
+               "The most the motor may apply: newton-meters for a hinge, newtons for a slider (more than mass * 9.81 "
+               "to lift a body).")
         .range(0, 1000000)
         .field("collideConnected", &Joint3D::collideConnected,
                "false (default): the two joined bodies do not collide with each other. true: they do.")
         .field("damping", &Joint3D::damping,
                "Resistance to the two bodies turning relative to each other, per second: each physics sub-step the "
-               "relative angular velocity (about the axis for a hinge, every axis for a ball joint) is divided by "
-               "1 + damping * dt. 0 (default) = free; 1 takes the swing out of a door in a few seconds; 2..5 stops a "
-               "rope-bridge plank ringing. A chain of 3+ bodies already settles without it.")
+               "relative angular velocity (about the axis for a hinge, every axis for a ball or distance joint) is "
+               "divided by 1 + damping * dt. 0 (default) = free; 1 takes the swing out of a door in a few seconds; "
+               "2..5 stops a rope-bridge plank ringing. A chain of 3+ bodies already settles without it.")
         .range(0, 1000)
-        .field("angle", &Joint3D::angle, "Runtime: the current hinge angle in degrees, relative to the creation pose.")
+        .field("reference", &Joint3D::reference,
+               "Written by the engine the first time the joint is simulated: the pose limits and angles are measured "
+               "from (18 numbers, not meant to be edited). It is saved with the scene. Changing type, connected, axis, "
+               "anchor or autoAnchor takes it again from the pose then; set it to [] to do that yourself after moving "
+               "or turning a body by hand. A prefab made from an entity leaves it out for a joint to the world or "
+               "to a body outside the prefab, so each instance takes its own.")
+        .field("referenceBody", &Joint3D::referenceBody,
+               "Written by the engine: the `connected` entity `reference` was taken against.")
+        .field("angle", &Joint3D::angle, "Runtime: the current hinge angle in degrees, relative to the reference pose.")
+        .runtime_only()
+        .read_only()
+        .field("translation", &Joint3D::translation,
+               "Runtime, read only: a slider's position along `axis` in meters (the value the limits bound), or a "
+               "distance joint's current length.")
         .runtime_only()
         .read_only()
         .field(
             "stalled", &Joint3D::stalled,
-            "Runtime, read only: true while a motor (useMotor with a non-zero motorSpeed) cannot turn the joint: the "
+            "Runtime, read only: true while a motor (useMotor with a non-zero motorSpeed) cannot move the joint: the "
             "relative speed stayed below a tenth of motorSpeed for a quarter of a second, e.g. a gate pushing against "
-            "a wall, or a maxMotorTorque too low for the load. False when the hinge simply reached its limit. "
+            "a wall, or a maxMotorTorque too low for the load. False when the joint simply reached its limit. "
             "Scripts read it to open another way or raise the torque.")
         .runtime_only()
         .read_only();

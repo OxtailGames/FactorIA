@@ -92,13 +92,19 @@
 //     under their bounds (GJK per triangle like a mesh; a contact on an edge or corner only counts if its normal lies
 //     between the normals of the triangles that meet there, so nothing bumps at the seams; a body under the surface of
 //     a solid cell, up to 8 m deep, is pushed up). Boxes and hulls get low-corner manifolds probed onto the surface. Rays walk the grid cell by cell (3D DDA).
-//   * 3D JOINTS (Joint3D on an entity with RigidBody3D + Collider3D): Hinge, Ball or Fixed between that body and
-//     Joint3D.connected (empty = the world). Anchors are local points (autoAnchor derives the connected one from the
-//     current pose); a hinge has an axis, optional limits (degrees, relative to the pose the joint was created in) and an
-//     optional motor (degrees/s, torque limit). A point constraint (3x3 effective-mass inverse, Baumgarte feedback; in a
-//     chain the error is removed by moving the bodies instead) plus angular rows are solved in the same sequential-impulse
-//     loop as the contacts, linearised and warm started each sub-step, so a pendulum keeps its physical period.
-//     Joint3D.angle (degrees) is written back. Bodies that are part of a joint always turn (rotating rigid bodies) and
+//   * 3D JOINTS (Joint3D on an entity with RigidBody3D + Collider3D): Hinge, Ball, Fixed, Slider or Distance between
+//     that body and Joint3D.connected (empty = the world). Anchors are local points (autoAnchor derives the connected
+//     one from the current pose; a distance joint always uses both as given). A hinge has an axis, optional limits
+//     (degrees) and an optional motor (degrees/s, torque limit); a ball an optional swing cone (round or elliptical)
+//     and twist range; a slider moves along its axis only, with limits (m) and a motor (m/s, force limit); a distance
+//     joint is a rod, a rope (its limits) or a spring (hertz, damping ratio) between its two points. Hinge, ball and
+//     fixed use a point constraint (3x3 effective-mass inverse, Baumgarte feedback; in a chain the error is removed by
+//     moving the bodies instead) plus angular rows, slider and distance their own linear rows, all in the same
+//     sequential-impulse loop as the contacts, linearised and warm started each sub-step, so a pendulum keeps its
+//     physical period. Angles, twist, slide positions and rest lengths are measured from the REFERENCE POSE, the one
+//     the bodies had when the joint was first simulated: it is written into Joint3D.reference (relative values only),
+//     so a saved scene loads with the same limits. Joint3D.angle (degrees) and Joint3D.translation (m) are written
+//     back. Bodies that are part of a joint always turn (rotating rigid bodies) and
 //     sleep as a group (JOINT ISLANDS); collideConnected=false (default) stops the pair from colliding. Jointed bodies are processed in creation order => deterministic. A joint that cannot be built (no body,
 //     itself, a connected entity without a body) is a teaching problem like a bad mesh collider.
 //   * NAVIGATION (NavMesh3D, nav.h): the STATIC 3D colliders inside the component's box (no RigidBody3D or a static one,
@@ -157,8 +163,8 @@
 //     or more jointed dynamic bodies is solved with 16 iterations per sub-step instead of 8, its point error is removed by
 //     moving the bodies (never through the velocity: Baumgarte pumped energy into a taut bridge) and the bodies lose 1 /s
 //     of their speed on top of RigidBody3D damping, so a bridge hangs still and sleeps within seconds. Joint3D.damping
-//     (1/s) adds friction to the relative turning of any hinge or ball; Joint3D.stalled reads true when a motor pushes
-//     for 0.25 s without the joint turning.
+//     (1/s) adds friction to the relative turning of a hinge, ball or distance joint; Joint3D.stalled reads true when
+//     a motor pushes for 0.25 s without the joint moving.
 //     Continuous collision is solved per island (bodies linked by joints or by shapes close enough to touch within the
 //     sub-step): an impact in one island no longer stops the bodies of the others, so unrelated groups move the same
 //     with or without each other.
@@ -348,6 +354,9 @@ public:
     // Problems found in the 3D colliders / joints / controllers (one teaching message each), e.g. a Mesh collider on a
     // dynamic body. The bodies concerned are ignored. Messages are also logged once and listed in debug_state.
     std::vector<std::string> problems3d() const;
+    // The Joint3D messages among them, after a step or start_overlaps3d: joints that are not simulated (no body, a dead
+    // `connected`) and settings that cannot work (a zero axis, swapped limits), which `factoria validate` reports.
+    std::vector<std::string> joint_problems3d() const;
     // The dynamic bodies that overlap a static collider (deeper than 1 cm) at their current pose, after syncing the
     // bodies; nothing is simulated or logged. `factoria validate` calls it for every scene; step() logs the same
     // warning once for each body on the first step it exists.

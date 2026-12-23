@@ -2544,7 +2544,7 @@ struct Heightfield3D {
 // Joins this entity's RigidBody3D to another body (or to the world). Solved with the 3D contacts. A jointed dynamic body
 // is always a rotating rigid body (lockRotation and rollWithMotion are ignored). Bodies joined together fall asleep
 // together once the whole chain is at rest (never while a motor drives one of the joints).
-enum class JointType3D : std::int32_t { Hinge, Ball, Fixed };
+enum class JointType3D : std::int32_t { Hinge, Ball, Fixed, Slider, Distance };
 struct Joint3D {
     JointType3D type = JointType3D::Hinge;
     Entity connected;      // the other body; empty (null or "") = the world (a fixed point)
@@ -2552,17 +2552,29 @@ struct Joint3D {
     Vec3 connectedAnchor{
         0, 0, 0};            // joint point in the connected entity's local space (the world, when `connected` is empty)
     bool autoAnchor = true;  // compute connectedAnchor so that the joint holds exactly where the bodies are
-    Vec3 axis{0, 0, 1};      // hinge axis in this entity's local space
-    bool useLimits = false;  // hinge: keep the angle within [lowerLimit, upperLimit]
-    float lowerLimit = -45.0f;  // degrees, relative to the pose the joint was created in
+    Vec3 axis{0, 0, 1};      // hinge / slider axis and ball twist axis in this entity's local space
+    bool useLimits = false;  // hinge, slider, distance: keep the value within [lowerLimit, upperLimit]
+    float lowerLimit = -45.0f;  // hinge: degrees; slider: meters; distance: shortest length in meters
     float upperLimit = 45.0f;
-    bool useMotor = false;          // hinge: drive the angle at motorSpeed
-    float motorSpeed = 0.0f;        // degrees/second of this body relative to the connected one, about the axis
-    float maxMotorTorque = 10.0f;   // N*m the motor may apply
-    bool collideConnected = false;  // false: the two joined bodies do not collide with each other
-    float damping = 0.0f;           // resistance to the relative turning of the two bodies (1/s); 0 = free
-    float angle = 0.0f;             // runtime: current hinge angle in degrees (read only)
-    bool stalled = false;           // runtime: the motor cannot turn the joint (something blocks it); read only
+    float swingLimit = 180.0f;        // ball: cone half angle about `swingAxis`, degrees; 180 = free
+    float swingLimit2 = 0.0f;         // ball: cone half angle about axis x swingAxis; 0 = the same as swingLimit
+    Vec3 swingAxis{0, 0, 0};          // ball: direction swingLimit turns about; zero = chosen by the engine
+    float twistLowerLimit = -180.0f;  // ball: lowest twist about `axis`, degrees; -180 = free
+    float twistUpperLimit = 180.0f;   // ball: highest twist about `axis`, degrees; 180 = free
+    float length = 0.0f;              // distance: rest length in meters; 0 = the length when first simulated
+    bool enableSpring = false;        // distance: a spring towards `length` instead of a rigid rod
+    float springHertz = 0.0f;         // spring stiffness in cycles per second
+    float dampingRatio = 0.0f;        // 0 = bounces forever, 1 = no overshoot
+    bool useMotor = false;            // hinge, slider: drive at motorSpeed
+    float motorSpeed = 0.0f;          // hinge: degrees/second; slider: meters/second
+    float maxMotorTorque = 10.0f;     // hinge: N*m; slider: N
+    bool collideConnected = false;    // false: the two joined bodies do not collide with each other
+    float damping = 0.0f;             // resistance to the relative turning of the two bodies (1/s); 0 = free
+    ArrayF32 reference;               // the pose the joint measures from, written by the engine; [] = take it again
+    Entity referenceBody;             // `connected` when `reference` was taken
+    float angle = 0.0f;               // runtime: current hinge angle in degrees (read only)
+    float translation = 0.0f;         // runtime: slider position / distance length in meters (read only)
+    bool stalled = false;             // runtime: the motor cannot move the joint (something blocks it); read only
 };
 
 // Kinematic capsule that moves and slides: walks along floors, up steps and slopes, stops at walls, pushes dynamic

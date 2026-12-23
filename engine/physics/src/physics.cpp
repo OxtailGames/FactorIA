@@ -183,6 +183,11 @@ std::vector<std::string> Physics::problems3d() const {
         if (auto* p3 = impl_->p3d.get()) return p3->problems();
     return {};
 }
+std::vector<std::string> Physics::joint_problems3d() const {
+    if constexpr (physics3d_possible())
+        if (auto* p3 = impl_->p3d.get()) return p3->joint_problems();
+    return {};
+}
 std::vector<StartOverlap> Physics::start_overlaps3d(World& world) {
     if constexpr (physics3d_possible())
         if (auto* p3 = impl_->p3d.get()) {
