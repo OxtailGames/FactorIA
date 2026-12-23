@@ -363,6 +363,11 @@ through the `Animator` component, on the entity that has the model's `MeshRender
                        { "from": "run", "to": "idle", "when": "speed <= 0.1" } ] } } }
 ```
 
+Build and change the machine with commands rather than by writing JSON: `animator.create`, `set_state`,
+`set_transition`, `set_layer` (all with undo and `dryRun`, refused when the result would not validate), then
+`animator.state` for what plays and why, and `anim.check {"entity": "hero"}` for what is wrong, each finding with a
+command that mends it. A tested locomotion and combat recipe: `docs_read {"name":"animation-graph-commands"}`.
+
 ```js
 hero.animator.set("speed", Math.abs(vx));                       // the state machine does the rest
 hero.animator.play("Attack", 0.1);                                // or drive clips by hand: cross-fade 0.1 s
@@ -475,6 +480,15 @@ keeps aiming while the hips turn.
 `Animator.clips`. Then `ragdoll.activate(hero, { impulse: [0, 60, -150] })` in a script and `ragdoll.recover(hero)` (or
 `Ragdoll.autoGetUp`); `world.on("ragdoll.state", ...)` says when. While limp move nothing yourself: the entity follows the
 pelvis (`docs_read {"name":"animation-ragdoll"}`).
+A blow that does not knock it down is `ragdoll.hit(raycastHit.entity, { point, impulse })`; dragging or carrying a body is
+`ragdoll.grab` and `ragdoll.release`; loose arms on a walking character are `Ragdoll.physicalFrom` with `power`.
+
+**Aim at a target, breathe, flinch** (additive layers, which add a change over any stance). Do not write aim or hit poses
+by hand. `anim3d.aim_offset {"rig": "assets/models/hero.rig.glb"}` writes the aim poses and their layer and returns the
+`Animator`'s `graph` and `clips`; then call `this.entity.animator.aim(target.position)` every step. For small motions,
+`anim3d.generate` with `kind` `breathe`, `flinch`, `recoil` or `lean` makes an additive clip, and
+`anim3d.make_additive {"clip": "anim/hero_wave.anim.json"}` turns a clip you have into one. Play them with
+`{ "name": "extra", "mode": "additive" }` in `layers` and `playLayer("extra", "flinch", { once: true })`.
 
 ### 9.25.2 Building a character in parts, and animating it with commands
 

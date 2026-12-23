@@ -215,6 +215,10 @@ const std::vector<DocManifestEntry>& manifest() {
         {"animation-ragdoll",
          "Animation pages: ragdoll.create, the bodies, joint limits and hit boxes of a skinned character.",
          aud({kGameAi})},
+        {"animation-3d-constraints",
+         "Animation pages: bone constraints (BoneConstraints): twist bones, eyes and helper bones that follow other "
+         "bones.",
+         aud({kGameAi})},
         {"animation-tweens", "Animation pages: tween() and ease, two worked examples, what is not there yet.",
          aud({kGameAi})},
         {"animation-timeline",
@@ -227,6 +231,10 @@ const std::vector<DocManifestEntry>& manifest() {
         {"animation-graph",
          "Animation pages: the Animator's state machine, the `when` grammar and *.animgraph.json files "
          "(Animator.graph).",
+         aud({kGameAi})},
+        {"animation-graph-commands",
+         "Animation pages: animator.* (build and watch a state machine with commands), anim.check of a graph, a "
+         "recipe.",
          aud({kGameAi})},
         {"assets", "Generate, import and ship textures, models, sounds and other assets.", aud({kGameAi, kUser})},
         {"assets-generate", "Assets without a provider: house style, sounds, materials and SVG pictures.",
@@ -310,6 +318,9 @@ const std::vector<DocManifestEntry>& manifest() {
         {"editor-modeling", "Editor pages: the Voxel panel and the Level panel, the editor's two modeling documents.",
          aud({kUser, kEngineDev})},
         {"editor-animation", "Editor pages: the model, particles and animation panels and the bone tools.",
+         aud({kUser, kEngineDev})},
+        {"editor-animation-graph",
+         "Editor pages: the Graph tab, an animation graph as a diagram, edited and watched live.",
          aud({kUser, kEngineDev})},
         {"editor-testing", "Editor pages: testing the editor, the autotest sections and how to add a check.",
          aud({kUser, kEngineDev})},

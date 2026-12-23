@@ -1845,6 +1845,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
             validate_detail::check_animator_graphs(rel, world, j, namedGraphs, c.report, c.importLimits);
             validate_detail::check_ik3d(rel, world, j, c.report, c.importLimits);
             validate_detail::check_spring_bones(rel, world, j, c.report, c.importLimits);
+            validate_detail::check_bone_constraints(rel, world, j, c.report, c.importLimits);
             validate_detail::check_puppet2d(rel, world, j, c.report);
             if (j.is_object() && j.contains("settings"))
                 check_component_assets(c, rel, "/settings", "SceneSettings", j["settings"]);
@@ -1896,6 +1897,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
                                                        c.importLimits);
                 validate_detail::check_ik3d(rel, prefabWorld, parsed.value(), c.report, c.importLimits);
                 validate_detail::check_spring_bones(rel, prefabWorld, parsed.value(), c.report, c.importLimits);
+                validate_detail::check_bone_constraints(rel, prefabWorld, parsed.value(), c.report, c.importLimits);
                 validate_detail::check_puppet2d(rel, prefabWorld, parsed.value(), c.report);
                 check_vehicles(c, rel, prefabWorld, true);
                 // The prefab's own parts that repeat another prefab (the root is the prefab itself, not a copy).

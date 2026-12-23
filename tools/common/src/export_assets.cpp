@@ -65,6 +65,7 @@ Result<void> prepare_game_assets(Project& p, const std::string& platform, std::v
     if (auto r = convert_audio(ea); !r.ok()) return r;
     if (auto r = stage_builtin_fonts(ea); !r.ok()) return r;
     if (auto r = strip_asset_sources(ea); !r.ok()) return r;
+    if (auto r = strip_graph_editor_data(ea); !r.ok()) return r;
 
     if (liveIndex) {
         const stdfs::path index = ea.cacheDir / std::string(live::kAssetIndexFile);

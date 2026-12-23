@@ -856,6 +856,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
         register_ragdoll_play_commands(engine, I);  // ragdoll.activate, ragdoll.recover
     if (feature_on(fs, Feature::Mesh3D))
         register_motion_debug_commands(engine, I);  // anim3d.motion_debug (a MotionMatcher poses a 3D model)
+    register_animator_commands(engine, I);          // animator.state, .set, .trigger, .scrub
     register_dialogue_commands(engine, I);          // dialogue.start, .advance, .choose, ...; fills Impl::dialogueHost
     register_data_commands(engine, I);              // data.list, data.get, data.query; fills Impl::dataFilesChanged
     register_vfx_commands(engine, I);               // vfx.play, vfx.stop, vfx.list; fills Impl::vfxHost

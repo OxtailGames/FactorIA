@@ -114,7 +114,11 @@ public:
     const std::string& projectDir() const { return projectDir_; }
 
     // ---- the pose -------------------------------------------------------------------------------------------------
-    Pose pose_at(double t) const;           // the clip sampled at t (the rig's rest pose when there is no rig)
+    Pose pose_at(double t) const;  // the clip sampled at t (the rig's rest pose when there is no rig)
+    // An additive clip is shown over its reference: what that is ("" for an ordinary clip), and the pose its keys hold
+    // for a `shown` one (the pose itself for an ordinary clip).
+    const std::string& shown_over() const { return over_; }
+    Pose keyed(const Pose& shown) const;
     MeshData skin(const Pose& pose) const;  // the bind mesh skinned by a pose
     std::vector<Anim3DBoneRow> rows() const;
     int node_of(const std::string& bone) const;  // -1 when the rig has no such joint
@@ -182,7 +186,8 @@ public:
     Anim3DEdit remove_event(int index);
     Anim3DEdit set_clip(const Json& changes);  // any of duration, loop, groundSpeed, doc
     Anim3DEdit generate(const std::string& kind, const Json& params, const std::string& out, bool overwrite = false);
-    Anim3DEdit retarget(const std::string& toRig, const std::string& out, bool overwrite = false);
+    Anim3DEdit retarget(const std::string& toRig, const std::string& out, bool overwrite = false,
+                        bool matchRest = true);
     // Any other command, with the clip's `path` (and the rig) put in; for the panel's one-off calls.
     Anim3DEdit run(const std::string& command, Json args);
 
@@ -202,6 +207,8 @@ private:
     std::shared_ptr<const Anim3DClip> clip_;
     std::shared_ptr<Anim3DRigModel> rig_;
     Anim3DBinding binding_;
+    Pose under_;  // the reference pose of an additive clip on rig_
+    std::string over_;
     std::uint64_t revision_ = 0;
     std::filesystem::file_time_type mtime_{};
     std::uintmax_t size_ = 0;

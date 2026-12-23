@@ -38,6 +38,27 @@ void drop_unused_copies(const stdfs::path& folder, const std::set<stdfs::path>& 
 }
 }  // namespace
 
+Result<void> strip_graph_editor_data(ExportAssets& ea) {
+    const std::vector<std::string> candidates = ea.files;  // replace() does not add to it for a file it has
+    for (const std::string& path : candidates) {
+        if (!ends_with(to_lower(path), ".animgraph.json")) continue;
+        const auto staged = ea.project.staged.find(path);
+        const stdfs::path from =
+            staged != ea.project.staged.end() ? staged->second : ea.project.dir / fs::path_from_utf8(path);
+        const auto text = read_file(from);
+        if (!text) continue;  // the copy that follows reports a file that cannot be read
+        auto json = parse_json(starts_with(*text, "\xEF\xBB\xBF") ? text->substr(3) : *text, path);
+        if (!json.ok() || !json->is_object() || !json->contains("editor")) continue;
+        json->erase("editor");
+        const std::string out = dump_json(*json);
+        const stdfs::path cached = ea.cacheDir / "no-editor" / (sha256_hex(out) + ".json");
+        std::string why;
+        if (!write_file(cached, out, &why)) return err("export: " + why);
+        ea.replace(path, path, cached);
+    }
+    return {};
+}
+
 Result<void> strip_asset_sources(ExportAssets& ea) {
     const stdfs::path folder = ea.cacheDir / "no-source";
     std::set<stdfs::path> used;  // names in `folder` this export ships from

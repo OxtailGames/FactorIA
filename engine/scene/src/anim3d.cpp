@@ -89,6 +89,62 @@ Json floats_json(const std::array<float, 4>& v, int n) {
     return a;
 }
 
+// `additive`: {"reference": "first" | "rest" | {"clip": path, "time": seconds}, "source": path}; `out` is it normalized.
+void parse_additive(Parser& p, const Json& j, Json& out) {
+    const char* example = "Write {\"reference\": \"rest\"} (anim3d.make_additive writes it).";
+    if (!j.is_object()) {
+        p.err("/additive", "additive must be an object, got " + describe_json_value(j), example);
+        return;
+    }
+    p.unknown_keys(j, "/additive", {"reference", "source"});
+    Json made = Json::object();
+    auto it = j.find("reference");
+    if (it == j.end()) {
+        p.err("/additive/reference", "missing `reference`, the pose the differences were taken from", example);
+        return;
+    }
+    if (it->is_string()) {
+        const std::string v = it->get<std::string>();
+        if (v != "first" && v != "rest") {
+            const std::string meant = did_you_mean(v, std::vector<std::string>{"first", "rest"});
+            p.err("/additive/reference",
+                  "reference is " + describe_json_value(*it) + ", not \"first\", \"rest\" or {clip, time}",
+                  meant.empty() ? example : meant);
+            return;
+        }
+        made["reference"] = v;
+    } else if (it->is_object()) {
+        p.unknown_keys(*it, "/additive/reference", {"clip", "time"});
+        const auto clip = it->find("clip");
+        if (clip == it->end() || !clip->is_string() || clip->get<std::string>().empty()) {
+            p.err("/additive/reference/clip", "a reference pose needs `clip`, the clip file it is taken from",
+                  "Write {\"clip\": \"anim/hero_idle.anim.json\", \"time\": 0}.");
+            return;
+        }
+        float time = 0.0f;
+        if (const auto t = it->find("time"); t != it->end() && (!read_number(*t, time) || time < 0.0f)) {
+            p.err("/additive/reference/time",
+                  "time must be a number of seconds, 0 or more, got " + describe_json_value(*t),
+                  "The second of `clip` the pose is taken at.");
+            return;
+        }
+        made["reference"] = Json::object({{"clip", *clip}, {"time", num(time)}});
+    } else {
+        p.err("/additive/reference",
+              "reference must be \"first\", \"rest\" or {clip, time}, got " + describe_json_value(*it), example);
+        return;
+    }
+    if (const auto source = j.find("source"); source != j.end()) {
+        if (!source->is_string() || source->get<std::string>().empty()) {
+            p.err("/additive/source", "source must be the path of a clip file, got " + describe_json_value(*source),
+                  "The clip the differences were taken of; leave it out when there is none.");
+            return;
+        }
+        made["source"] = *source;
+    }
+    out = std::move(made);
+}
+
 }  // namespace
 
 Result<std::shared_ptr<const Anim3DClip>> parse_anim3d(const Json& json, std::string_view fileView,
@@ -114,7 +170,7 @@ Result<std::shared_ptr<const Anim3DClip>> parse_anim3d(const Json& json, std::st
     }
     p.unknown_keys(json, "",
                    {"$schema", "format", "doc", "rig", "template", "duration", "loop", "rotation", "groundSpeed",
-                    "groundHeading", "tracks", "events", "contacts", "markers", "generated"});
+                    "groundHeading", "tracks", "events", "contacts", "markers", "generated", "additive"});
     if (auto it = json.find("format"); it == json.end() || !it->is_string() || it->get<std::string>() != kAnim3DFormat)
         p.err("/format",
               it == json.end() ? "missing `format`"
@@ -176,6 +232,7 @@ Result<std::shared_ptr<const Anim3DClip>> parse_anim3d(const Json& json, std::st
         else
             clip->generated = *it;
     }
+    if (auto it = json.find("additive"); it != json.end()) parse_additive(p, *it, clip->additive);
 
     // ---- tracks
     auto tit = json.find("tracks");
@@ -574,6 +631,7 @@ Json anim3d_to_json(const Anim3DClip& c) {
         for (const AnimMarker& m : c.markers) ms.push_back({{"name", m.name}, {"time", num(m.time)}});
         j["markers"] = ms;
     }
+    if (c.additive.is_object()) j["additive"] = c.additive;
     if (c.generated.is_object()) j["generated"] = c.generated;
     return j;
 }
@@ -929,6 +987,7 @@ AnimClip anim3d_to_anim_clip(const Anim3DClip& clip, const Anim3DBinding& bindin
     out.name = name;
     out.duration = clip.duration;
     out.loop = clip.loop ? 1 : 0;
+    out.additive = clip.is_additive();
     for (const ClipEvent& e : clip.events) out.events.push_back({e.t, e.name, e.data, e.feel, e.allBlend});
     out.markers = clip.markers.empty() ? anim3d_contact_markers(clip, &sk) : clip.markers;
     for (std::size_t ti = 0; ti < clip.tracks.size() && ti < binding.node.size(); ++ti) {

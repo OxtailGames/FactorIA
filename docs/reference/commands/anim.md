@@ -49,11 +49,12 @@ Capabilities: read, state
 
 Checks clips and returns {checked, findings, ok, samples, notes}. Each finding is {kind, severity, clip, track?, part?, message, hint}: it names the track or part and says how to fix it. Kinds: `no_change` (a track whose keys all hold one value), `loop_jump` (a looping clip whose last pose differs from its first), `unknown_part` (a track that names no part of the entity, or a part without the component), `leaves_view` (a part that is in the camera view in some poses and completely outside it in others), `ik_out_of_reach` (an IK2D whose target cannot be reached in some poses), `foot_skate` (3D clips: a planted foot slides; a warning from 5% of the leg's length, an error from 25%; the hint is an anim3d.clean call), `sync_markers` (3D clips: two markers at one moment, a looping clip with one foot marked and not the other, a mark outside its limb's plants) and `invalid_clip` (the file does not load). `syncMarkers` lists what each 3D clip plays with: {from: clip, contacts or none, markers}. A 3D bone clip is checked for no_change, loop_jump, bones the rig lacks (unknown_part), foot_skate and sync_markers; the rig is `rig`, else the clip's own, else the entity's Animator `model` or mesh (without one a note says so); it is never posed.
 
- A 2D clip with `path` alone gets only the first two; with `entity` it is also posed `samples` times (the entity is put back) and all of the Animator's clips are checked unless `clip` names one. Example: anim.check {"entity":"hero"} or anim.check {"path":"anim/hero_walk.anim.json"}
+ A 2D clip with `path` alone gets only the first two; with `entity` it is also posed `samples` times (the entity is put back) and all of the Animator's clips are checked unless `clip` names one. With `graph` (a .animgraph.json), or `entity` alone and a state machine or graph file, the graph is checked too: graph_error and graph_warning (what `validate` says), unreachable_state, param_never_set (a text search of the project's files), foreign_clip (a clip of another skeleton), blend_hole, blend_speed (a point far from its clip's ground speed), mask_empty and sync_no_markers; `fix` {command, args} is a call that mends it. Example: anim.check {"entity":"hero"} or anim.check {"path":"anim/hero_walk.anim.json"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `entity` | string | no | Entity with the Animator whose clips to check (id or name). |
+| `graph` | string | no | A .animgraph.json to check. Path the command reads. |
 | `path` | string | no | One clip file to check (with `entity`: checked against that entity). |
 | `clip` | string | no | With `entity`: check only this clip of Animator.clips. |
 | `rig` | string | no | For a 3D clip: the baked rig (.rig.glb) it is for; default the clip's own `rig`, then the entity's Animator model or mesh. |
@@ -376,9 +377,35 @@ The event {t, name?, data?, feel?} reaches world.on(name, fn) and entity.animato
 | `feel` | any | no | Game feel action(s) to run, each {action: shake\|hitStop\|flash\|knockback\|push\|squash\|spawn\|sound, ...options}; on set_event they replace the old ones, null or [] removes them. |
 | `extendDuration` | boolean | no | Lengthen the clip when t is past its end. |
 
+## `anim3d.aim_offset` (modifies state)
+
+Since 0.78.0.
+
+Make the poses of an aim offset (a rig turning its spine, neck and arms by yaw and pitch) and the animation graph layer that blends them.
+
+Capabilities: read, writeProject
+
+Writes one additive pose clip per yaw and pitch of a grid and a layer into the graph file `out` (default anim/<rig>_<layer>.animgraph.json; an existing graph keeps everything else): a 2d grid blend on an additive model-space layer, read from two parameters in degrees (aimYaw positive to the character's left, aimPitch positive up). Result: `animator` {model, graph, clips} for the entity, `poses`, `shares` (the part of the angle each bone takes) and `notes`. In a script, entity.animator.aim(point, {yaw, pitch}) sets the parameters. Docs: docs/animation/ANIMATION_3D_LAYERS.md.
+
+Along every chain of the chosen `bones` the shares add up to the whole angle, so the head (spine, neck, head) and the hands (spine, arm) both turn by it. `yaw` and `pitch` are the range of the grid, a number for both sides or [min, max] (default [-90, 90] and [-60, 60]); `poses` is [columns, rows] (default [5, 3]; 2 to 9 on each side and at most 64 poses). dryRun: true only reports. Example: {"rig": "assets/models/hero.rig.glb"} The result carries `undo`: {command: "anim3d.restore", args} puts a file back as it was (`undos` when there are several), which is how the editor undoes it.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `rig` | string | no | The baked rig: a .rig.glb or the .rig.json that bakes it. Path the command reads. |
+| `model` | string | no | The same as `rig`, by the name the Animator uses. Path the command reads. |
+| `yaw` | any | no | A number (both sides) or [min, max], degrees. |
+| `pitch` | any | no | A number (both sides) or [min, max], degrees. |
+| `bones` | array | no | Bones or roles that turn (default spine, neck, head, arm_upper). |
+| `poses` | array | no | [columns of yaw, rows of pitch], default [5, 3]. |
+| `out` | string | no | The graph file that gets the layer (.animgraph.json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `layer` | string | no | The layer's name, also in the clip names (default "aim"). |
+| `params` | array | no | The yaw and pitch parameters (default aimYaw, aimPitch). |
+| `dryRun` | boolean | no | Only report what would be written. |
+| `overwrite` | boolean | no | Replace the pose clips and the layer if they exist. |
+
 ## `anim3d.blend_space` (modifies state)
 
-Not released yet (on main after 0.77.0).
+Since 0.78.0.
 
 Make a walk/jog/run (or eight-way strafe) blend for a rig: the clips, their sync markers and the animation graph.
 
@@ -461,14 +488,14 @@ Generate a 3D bone clip for a baked rig from parameters: walk and run (stride, c
 
 Capabilities: read, writeProject
 
-Writes `out` (default anim/<rig>_<kind>.anim.json), an ordinary 3D clip you can then edit key by key (anim3d.set_keys). `kind`: walk, run (biped legs; walk also fits a quadruped), trot, gallop (a quadruped's four legs), idle (spine breathing, a little sway), swing (the bones of a tail or chain swinging with a phase delay), hit (a reaction that recoils and settles) and the whole-body actions (anim3d.generators lists them all). `params` are the kind's own (anim3d.generators lists them with ranges; an unknown name is an error with 'did you mean'). A gait is solved with the rig's own proportions: each foot follows a path that stands still on the ground in stance (the clip's `contacts` say when) and the clip's `groundSpeed` is the speed to move the entity at so the planted feet do not slide. The clip records the kind and every parameter used in `generated`, so the same call writes the same bits. A rig that lacks what the kind needs (legs, spine, tail) is an error that says which template has it. Refuses to replace a file unless `overwrite`.
+Writes `out` (default anim/<rig>_<kind>.anim.json), an ordinary 3D clip you can then edit key by key (anim3d.set_keys). `kind`: walk, run (biped legs; walk also fits a quadruped), trot, gallop (a quadruped's four legs), idle (spine breathing, a little sway), swing (the bones of a tail or chain swinging with a phase delay), hit (a reaction that recoils and settles), the whole-body actions and the additive ones to layer over another clip (breathe, flinch, recoil, lean; the clip is marked `additive`). anim3d.generators lists them all. `params` are the kind's own (anim3d.generators lists them with ranges; an unknown name is an error with 'did you mean'). A gait is solved with the rig's own proportions: each foot follows a path that stands still on the ground in stance (the clip's `contacts` say when) and the clip's `groundSpeed` is the speed to move the entity at so the planted feet do not slide. A rig that lacks what the kind needs (legs, spine, tail) is an error that says which template has it. Refuses to replace a file unless `overwrite`.
 
-A gait with a `direction` steps that way and records it as `groundHeading`. `markers` also writes the footL and footR sync markers into the clip (anim3d.sync_markers). Example: {"rig":"assets/models/hero.rig.glb","kind":"walk","params":{"strideLength":1.2,"cadence":1.0},"out":"anim/hero_walk.anim.json"} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
+The clip records the kind and every parameter used in `generated`, so the same call writes the same bits. A gait with a `direction` steps that way and records it as `groundHeading`. `markers` also writes the footL and footR sync markers into the clip (anim3d.sync_markers). Example: {"rig":"assets/models/hero.rig.glb","kind":"walk","params":{"strideLength":1.2,"cadence":1.0},"out":"anim/hero_walk.anim.json"} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `rig` | string | yes | The baked rig: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative. Path the command reads. |
-| `kind` | string ["walk","run","trot","gallop","idle","swing","hit","jump","attack","crouch","death","fall","wave","climb","sit","turn","push"] | yes | What to generate. |
+| `kind` | string ["walk","run","trot","gallop","idle","swing","hit","jump","attack","crouch","death","fall","wave","climb","sit","turn","push","breathe","flinch","recoil","lean"] | yes | What to generate. |
 | `params` | object | no | The kind's parameters (anim3d.generators lists them): strideLength, cadence, bounce, armSwing, fps... |
 | `out` | string | no | Where to write the clip (ending in .anim.json). Default anim/<rig name>_<kind>.anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `markers` | boolean | no | Write the sync markers footL and footR where each foot lands (a gait), so they can be seen and edited. Default false: a clip without markers plays with those its contacts stand for anyway. |
@@ -499,9 +526,33 @@ Reads the clip with the loader's own rules, so a file the game could not play co
 | `path` | string | no | The 3D clip file, project-relative, ending in .anim.json. Path the command reads. |
 | `rig` | string | no | The baked rig: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative. Path the command reads. |
 
+## `anim3d.make_additive` (modifies state)
+
+Since 0.78.0.
+
+Turn a 3D clip into an additive one (its differences from a reference pose) to layer over other clips; writes a new file.
+
+Capabilities: read, writeProject
+
+Writes a new `factoria.anim3d/1` clip marked `additive` and leaves `clip` alone. `reference` is what the differences are taken from: "first" (default, the clip's first frame), "rest" (the bind pose) or {clip, time} (a frame of another clip, e.g. the idle it will play over). Playing the result on an additive layer over the reference gives the original again. `out` defaults to <clip>_additive.anim.json. Result: `report` {bones, keys, maxRotationError (degrees), maxTranslationError, maxScaleError, maxWeightError} and `notes`; dryRun: true reports without writing. Docs: docs/animation/ANIMATION_3D_LAYERS.md.
+
+The keys are reduced while rotations stay within `tolerance` degrees and translations within `translationTolerance` units, measured on a grid of `fps` frames per second. The recipe is recorded, so assets.regenerate makes it again. Example: {"clip": "anim/hero_hit.anim.json"} The result carries `undo`: {command: "anim3d.restore", args} puts a file back as it was (`undos` when there are several), which is how the editor undoes it.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `clip` | string | yes | The 3D clip to take the differences of (.anim.json). Path the command reads. |
+| `reference` | any | no | "first" (default), "rest" or {clip, time}. |
+| `out` | string | no | Where to write the additive clip (ending in .anim.json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `rig` | string | no | The baked rig whose bones the clip drives (default: the clip's own). Path the command reads. |
+| `tolerance` | number | no | Degrees a rotation may be off after key reduction (default 0.25). |
+| `translationTolerance` | number | no | Model units a translation may be off (default 0.001). |
+| `fps` | number | no | Frames per second of the work grid (default 60). |
+| `dryRun` | boolean | no | Only report what would be written. |
+| `overwrite` | boolean | no | Replace the file at `out` if it exists. |
+
 ## `anim3d.mirror` (modifies state)
 
-Not released yet (on main after 0.77.0).
+Since 0.78.0.
 
 Mirror a whole 3D clip left to right (bones, contacts, footL/footR markers, travel direction).
 
@@ -715,7 +766,7 @@ Carry a 3D clip from one baked rig to another (other proportions, a different te
 
 Capabilities: read, writeProject
 
-Bones are matched by (role, index, side). Rotations are copied (every rig.bake bone rests with an identity rotation), a chain with a different bone count keeps its total bend, a bone the target lacks is dropped and listed in `dropped`, a bone the clip does not move rests. Root translation, ground speed and feet are scaled by the ratio of the leg lengths (hip to ankle) or `scale`; with `plantFeet` (default) the legs the clip has contacts for are solved again with the two-bone solver so planted feet stay planted on the new proportions (`planted`); a foot the new legs cannot reach stretches straight and is reported in `notes`. `from` defaults to the rig recorded in the clip. Result: {path, scale, mapped, dropped, resampled, planted, notes}. Example: {"path":"anim/hero_walk.anim.json","to":"assets/models/guard.rig.glb","out":"anim/guard_walk.anim.json"} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
+Bones are matched by (role, index, side). Rotations are copied (every rig.bake bone rests with an identity rotation); between two humanoids whose arms or legs rest in another direction (T-pose against A-pose), `matchRest` (default) turns arm_upper, arm_lower, thigh and shin so that they point where the source's point (the hand follows, the foot stays flat; a difference under 1 degree is none) and lists them in `compensated`. A chain with a different bone count keeps its total bend, a bone the target lacks is dropped (`dropped`), a bone the clip does not move rests. Root translation, ground speed and feet are scaled by the ratio of the leg lengths (hip to ankle) or `scale`; with `plantFeet` (default) the legs with contacts are solved again so planted feet stay planted (`planted`); a foot out of reach stretches straight and is in `notes`. `from` defaults to the rig recorded in the clip. Result: {path, scale, mapped, dropped, resampled, planted, compensated: [{bone, degrees}], notes}. Example: {"path":"anim/hero_walk.anim.json","to":"assets/models/guard.rig.glb","out":"anim/guard_walk.anim.json"} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -724,8 +775,9 @@ Bones are matched by (role, index, side). Rotations are copied (every rig.bake b
 | `to` | string | yes | The rig to carry the clip to. Path the command reads. |
 | `out` | string | yes | Where to write the retargeted clip (ending in .anim.json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `plantFeet` | boolean | no | Solve the legs with a contact again so planted feet stay planted (default true). |
+| `matchRest` | boolean | no | Between humanoids, turn the arms and legs that rest in another direction (T-pose against A-pose) so the motion points the same way; false copies the rotations (default true). |
 | `scale` | number | no | Factor for root motion, ground speed and feet; 0 (default) = the ratio of the leg lengths. |
-| `fps` | number | no | Keys per second of the legs solved again (default 30). |
+| `fps` | number | no | Keys per second of the legs solved again and of the Euler tracks that `matchRest` resamples (default 30). |
 | `overwrite` | boolean | no | Replace the file at `out` if it exists. |
 
 ## `anim3d.set_clip` (modifies state)
@@ -805,7 +857,7 @@ Edits one track (`bone` + `channel`, made when it does not exist; a `weights` tr
 
 ## `anim3d.sync_markers` (modifies state)
 
-Not released yet (on main after 0.77.0).
+Since 0.78.0.
 
 Find or set the sync markers (footL, footR: when each foot lands) that keep the clips of a synced blend in step.
 

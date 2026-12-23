@@ -694,6 +694,7 @@ Result<ImportOutput> import_vrm_bytes(const std::vector<std::uint8_t>& bytes, co
     Springs springs = read_springs(file, extras);
     const std::vector<Expression> expressions = read_expressions(file);
     const Json firstPerson = read_first_person(file, extras);
+    const Constraints constraints = read_constraints(file);
 
     // One skin for the model: the joints of every skin of the file, then the bones only the rig or the springs need.
     std::vector<int> joints;
@@ -744,6 +745,7 @@ Result<ImportOutput> import_vrm_bytes(const std::vector<std::uint8_t>& bytes, co
     }
     for (const auto& [name, node] : bones) joint(node);
     for (const int node : springs.nodes) joint(node);
+    for (const int node : constraints.nodes) joint(node);
 
     GltfScene scene;
     scene.nodes.resize(nodes);
@@ -838,13 +840,6 @@ Result<ImportOutput> import_vrm_bytes(const std::vector<std::uint8_t>& bytes, co
     if (data->animations_count)
         file.warn("The animations in the file were not carried over (a VRM does not use them).");
     if (data->cameras_count || data->lights_count) file.warn("The cameras and lights in the file were left out.");
-    std::size_t constraints = 0;
-    for (std::size_t i = 0; i < nodes; ++i)
-        constraints += at(at(at(at(file.gltf, "nodes"), i), "extensions"), "VRMC_node_constraint").is_object() ? 1 : 0;
-    if (constraints)
-        file.warn(std::format("{} node constraints (roll, aim, rotation) have no equivalent here: those bones stay at "
-                              "rest unless a clip moves them.",
-                              constraints));
 
     GltfSceneOptions writeOptions;
     writeOptions.limits = request.limits;
@@ -869,6 +864,7 @@ Result<ImportOutput> import_vrm_bytes(const std::vector<std::uint8_t>& bytes, co
         components["Face"] = Json::object(
             {{"lookYawLimit", rounded(look.yawLimit, 3)}, {"lookPitchLimit", rounded(look.pitchLimit, 3)}});
     components["Animator"] = Json::object();
+    if (!constraints.component.is_null()) components["BoneConstraints"] = constraints.component;
     if (!springs.component.is_null()) components["SpringBones"] = springs.component;
     const std::string shownName = text_of(at(at(file.vrm, "meta"), file.v1 ? "name" : "title"), 80);
     const Json prefab = Json::object(
@@ -887,6 +883,7 @@ Result<ImportOutput> import_vrm_bytes(const std::vector<std::uint8_t>& bytes, co
                                 {"humanoidBones", std::move(humanoid)},
                                 {"morphTargets", morphNames},
                                 {"expressions", expressionList},
+                                {"constraints", constraints.count},
                                 {"springChains", springs.chains},
                                 {"colliders", springs.colliders},
                                 {"toonMaterials", materials->assignment.size()},

@@ -159,6 +159,7 @@ void register_anim3d_extra_commands(CommandRegistry& registry, const std::string
     register_anim3d_clean_command(registry, projectDir);
     register_anim3d_motion_db_commands(registry, projectDir);
     register_anim3d_marker_commands(registry, projectDir);
+    register_anim3d_additive_commands(registry, projectDir);
     const std::string kUndoNote = " The result carries `undo`: {command: \"anim3d.restore\", args} puts the whole clip "
                                   "file back as it was, which "
                                   "is how the editor undoes it.";

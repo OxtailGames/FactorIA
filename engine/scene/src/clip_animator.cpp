@@ -809,6 +809,7 @@ bool enter_state(World& w, Entity e, Animator& a, ClipRuntime& rt, const AnimPic
     mr.fadeTail = false;
     mr.interrupt = how.interrupt;
     mr.fadeFrom = how.from;
+    if (how.kept >= 0) anim_log_transition(w, a, std::string(), prev, name, how);
     anim_emit_enters(w, e, states, prev, name, how.kept, nullptr);
     return true;
 }
@@ -973,6 +974,7 @@ bool enter_layer_state(World& w, Entity e, Animator& a, ClipRuntime& rt, ClipLay
     L.machine.fadeTail = false;
     L.machine.interrupt = how.interrupt;
     L.machine.fadeFrom = how.from;
+    if (how.kept >= 0) anim_log_transition(w, a, L.name, prev, name, how);
     anim_emit_enters(w, e, states, prev, name, how.kept, &L.name);
     return true;
 }

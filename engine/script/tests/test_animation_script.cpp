@@ -306,3 +306,45 @@ TEST_CASE("entity.animator.boneTransform and BoneAttachment from scripts, and le
     }
     CHECK(h.scripts.errors().empty());
 }
+
+TEST_CASE("entity.animator.aim: the two parameters of an aim offset from a world point, limited and smoothed") {
+    TestHost h("anim_aim_js");
+    h.file("assets/models/rig.gltf", read_all("engine/render/tests/data/skinned_two_bone.gltf"));
+    REQUIRE(h.start());
+    ev(h, R"(globalThis.hero = world.spawn({ id: 'hero', components: { MeshRenderer: { mesh: 'assets/models/rig.gltf' },
+            Animator: { clip: 'Slide', params: { aimYaw: 0, aimPitch: 0 } } } });
+        globalThis.at = (x, y, z, o) => hero.animator.aim({ x, y, z }, { from: 'Tip', speed: 0, ...o });
+        globalThis.tip = hero.animator.boneTransform('Tip').position;)");
+    h.step_frames(1);
+    const double up = num(h, "tip.y");
+    ev(h, "globalThis.y = " + std::to_string(up));
+    CHECK(num(h, "at(5, y, 5).yaw") == doctest::Approx(45.0).epsilon(0.001));
+    CHECK(num(h, "hero.animator.get('aimYaw')") == doctest::Approx(45.0).epsilon(0.001));
+    CHECK(num(h, "hero.animator.get('aimPitch')") == doctest::Approx(0.0).epsilon(0.001));
+    CHECK(num(h, "at(0, y + 5, 5).pitch") == doctest::Approx(45.0).epsilon(0.001));
+    CHECK(num(h, "at(-5, y, 0).yaw") == doctest::Approx(-90.0).epsilon(0.001));
+    CHECK(num(h, "at(0, y + 50, 1).pitch") == 60.0);  // the default limit
+    CHECK(num(h, "at(5, y, 5, { yaw: [-10, 20] }).yaw") == 20.0);
+    // Right behind, it stays on the side it is turned to instead of swinging across.
+    CHECK(num(h, "at(-0.01, y, -5).yaw") == 90.0);
+    ev(h, "hero.animator.set('aimYaw', -20)");
+    CHECK(num(h, "at(0.01, y, -5).yaw") == -90.0);
+    // Behind but clearly to one side (140 degrees), it turns to the side the point is on.
+    ev(h, "hero.animator.set('aimYaw', -5)");
+    CHECK(num(h, "at(6.43, y, -7.66).yaw") == 90.0);
+    ev(h, "hero.animator.set('aimYaw', 5)");
+    CHECK(num(h, "at(-6.43, y, -7.66).yaw") == -90.0);
+    // One fixed step of `speed` degrees per second a call.
+    ev(h, "hero.animator.set('aimYaw', 0)");
+    CHECK(num(h, "at(5, y, 5, { speed: 60 }).yaw") == doctest::Approx(1.0).epsilon(0.001));
+    CHECK(num(h, "at(5, y, 5, { speed: 60 }).yaw") == doctest::Approx(2.0).epsilon(0.001));
+    // The angles are in the character's own frame.
+    ev(h, "hero.get('Transform').rotation.y = 90");
+    CHECK(num(h, "at(5, y, 0).yaw") == doctest::Approx(0.0).epsilon(0.001));
+    CHECK(ev_err(h, "at(1, 1, 1, { yawn: 5 })").find("yaw") != std::string::npos);
+    CHECK(ev_err(h, "at(1, 1, 1, { from: 'Tipp' })").find("Tip") != std::string::npos);
+    CHECK(ev_err(h, "at(1, 1, 1, { params: ['aimYaw', 'aimPich'] })").find("aimPich") != std::string::npos);
+    CHECK(ev_err(h, "at(1, 1, 1, { speed: -1 })").find("speed") != std::string::npos);
+    CHECK(ev_err(h, "hero.animator.aim(3)").find("point") != std::string::npos);
+    CHECK(h.scripts.errors().empty());
+}

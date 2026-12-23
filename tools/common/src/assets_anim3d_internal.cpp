@@ -9,9 +9,11 @@
 #include <span>
 
 #include "assets_shots.h"
+#include "fa/scene/anim3d_additive.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/strings.h"
 #include "fa/scene/anim3d_motion_db.h"
+#include "fa/scene/anim_graph.h"
 #include "fa/scene/gltf_mesh.h"
 #include "fa/scene/rig3d.h"
 #include "fa/scene/skeleton.h"
@@ -248,6 +250,82 @@ Json undo_restore(const std::string& rel, const Json& before, const Json& proven
         {{"command", "anim3d.restore"}, {"args", obj({{"path", rel}, {"clip", before}, {"provenance", provenance}})}});
 }
 
+// ---- graph files -------------------------------------------------------------------------------------------------------------------------
+std::string graph_path_arg(const char* command, const Json& a, const char* key) {
+    const char* hint = "Animation graph files end in .animgraph.json, e.g. \"anim/hero_locomotion.animgraph.json\".";
+    if (!a[key].is_string() || a[key].get<std::string>().empty())
+        fail("invalid_argument", std::string(command) + ": `" + key + "` must be the path of a graph file.", hint);
+    auto norm = fs::normalize_checked(a[key].get<std::string>());
+    if (!norm.ok() || norm->empty() || !ends_with(to_lower(*norm), kGraphSuffix))
+        fail("invalid_argument",
+             std::string(command) + ": `" + key + "` '" + a[key].get<std::string>() +
+                 "' is not a .animgraph.json file inside the project.",
+             hint);
+    return *norm;
+}
+
+// The graph file as it is (null: there is none). One that exists and cannot be read is never replaced: its undo would
+// delete it.
+Json graph_before(const char* command, const std::string& projectDir, const std::string& rel) {
+    std::error_code ec;
+    if (!stdfs::exists(project_file(projectDir, rel), ec)) return nullptr;
+    Json before = clip_before(projectDir, rel);
+    if (!before.is_object())
+        fail("invalid_document", std::string(command) + ": '" + rel + "' exists and is not a JSON object.",
+             "Fix or delete the file, or give another path.");
+    return before;
+}
+
+std::string first_graph_error(const Json& graph) {
+    AnimGraphAsset asset;
+    for (const AnimGraphIssue& issue : parse_anim_graph(graph, asset))
+        if (!issue.warning) return issue.pointer + ": " + issue.message + " " + issue.hint;
+    return "";
+}
+
+// Puts back the clips a call had written when a later file of it fails, newest first, and throws that failure again with
+// what could not be put back. An entry without `provenance` is the file that was being written: its record did not change.
+[[noreturn]] void take_back(const std::string& projectDir, const Json& done, const CommandError& why) {
+    std::string left;
+    for (std::size_t i = done.size(); i-- > 0;) {
+        const Json& d = done[i];
+        const std::string path = d["path"].get<std::string>();
+        const stdfs::path file = project_write_file(projectDir, path);
+        std::error_code ec;
+        std::string err;
+        bool ok = true;
+        // The file that could not be written (open in another program) still holds what it had: leave it alone.
+        const bool untouched =
+            !d.contains("provenance") && !d["before"].is_null() && clip_before(projectDir, path) == d["before"];
+        if (untouched) continue;
+        if (!d["before"].is_null())
+            ok = tooling_detail::write_file(file, dump_json(d["before"]), &err);
+        else if (stdfs::is_regular_file(file, ec))
+            ok = stdfs::remove(file, ec);
+        if (d.contains("provenance")) {
+            ProjectRootGuard root(projectDir);
+            ok = assets::update_entry(path,
+                                      [&](Json& e) {
+                                          if (d["provenance"].is_object())
+                                              e["provenance"] = d["provenance"];
+                                          else
+                                              e.erase("provenance");
+                                      })
+                     .ok() &&
+                 ok;
+        }
+        if (!ok) left += (left.empty() ? "" : ", ") + path;
+    }
+    clear_anim3d_cache();
+    throw CommandError(why.code,
+                       std::string(why.what()) +
+                           (left.empty() ? std::string(" Nothing of this call was left written.")
+                                         : " These were written and could not be put back, so delete or restore them "
+                                           "by hand: " +
+                                               left + "."),
+                       why.hint, why.data);
+}
+
 // ---- rigs ---------------------------------------------------------------------------------------------------------------------------------
 
 RigHold load_rig_arg(const char* command, const std::string& projectDir, const std::string& arg, const char* key) {
@@ -353,6 +431,7 @@ Json clip_summary(const Anim3DClip& c) {
                     {"contacts", c.contacts.size()},
                     {"markers", c.markers.size()}});
     if (c.groundHeading != 0.0f) out["groundHeading"] = round_to(c.groundHeading, 4);
+    if (c.is_additive()) out["additive"] = c.additive;
     return out;
 }
 
@@ -498,7 +577,7 @@ int anim3d_spring_steps(const Anim3DClip& clip, const Anim3DSpringPreview& sprin
 
 Anim3DFilmstrip draw_anim3d_filmstrip(const Anim3DRigModel& model, const Anim3DClip& clip, const std::string& title,
                                       int frames, const std::vector<double>& yaws, int cell, double pitch,
-                                      const Anim3DSpringPreview* springs) {
+                                      const Anim3DSpringPreview* springs, const Pose* under) {
     Anim3DFilmstrip out;
     const SkeletonAsset& sk = *model.skeleton;
     const Anim3DBinding binding = bind_anim3d(clip, sk);
@@ -507,31 +586,34 @@ Anim3DFilmstrip draw_anim3d_filmstrip(const Anim3DRigModel& model, const Anim3DC
     std::vector<float>& times = out.times;
     std::vector<Pose> poses(std::size_t(std::max(frames, 0)));
     for (int i = 0; i < frames; ++i) times.push_back(frame_time(clip, i, frames));
+    const auto clip_pose = [&](float t) {
+        Pose pose = model.rig.rest;
+        sample_anim3d(clip, binding, sk, t, pose);
+        if (!under) return pose;
+        Pose over = *under;
+        add_pose_difference(model.rig.rest, pose, over);
+        return over;
+    };
     if (springs) {
         // One simulation through the clip: the chains are put on the pose at time 0 and held there for `settle` seconds, then the
         // clip runs at the fixed step and each frame keeps the swung pose of the step nearest to its time.
         SpringBones sb = springs->settings;
         sb.rt = {};
         const Mat4 standing = Mat4::identity();
-        Pose first = model.rig.rest;
-        sample_anim3d(clip, binding, sk, 0.0f, first);
+        const Pose first = clip_pose(0.0f);
         const int settleSteps = int(std::ceil(double(std::clamp(springs->settle, 0.0f, 3600.0f)) * 60.0));
         for (int s = 0; s < settleSteps; ++s) spring_bones_step_pose(sb, model.skeleton, first, standing, kSpringStep);
         int lastStep = 0;
         for (float t : times) lastStep = std::max(lastStep, spring_step_of(t));
         for (int s = 0; s <= lastStep; ++s) {
-            Pose solved = model.rig.rest;
-            sample_anim3d(clip, binding, sk, std::min(float(s) * kSpringStep, clip.duration), solved);
+            const Pose solved = clip_pose(std::min(float(s) * kSpringStep, clip.duration));
             const Pose& swung = spring_bones_step_pose(sb, model.skeleton, solved, standing, kSpringStep);
             for (int i = 0; i < frames; ++i)
                 if (spring_step_of(times[std::size_t(i)]) == s) poses[std::size_t(i)] = swung;
         }
         out.springs = sb.status;
     } else {
-        for (int i = 0; i < frames; ++i) {
-            poses[std::size_t(i)] = model.rig.rest;
-            sample_anim3d(clip, binding, sk, times[std::size_t(i)], poses[std::size_t(i)]);
-        }
+        for (int i = 0; i < frames; ++i) poses[std::size_t(i)] = clip_pose(times[std::size_t(i)]);
     }
     for (const Pose& pose : poses) posed.push_back(skin_rig_mesh(model, pose));
     // One framing for every pose, so the motion reads across the strip: centred on the first pose horizontally, the sphere that holds them all.

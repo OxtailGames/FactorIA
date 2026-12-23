@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <format>
 #include <map>
 #include <memory>
 #include <set>
@@ -898,14 +899,18 @@ Json ragdoll_create(Engine::Impl& I, const Json& a) {
                     length(world.transform_dir({0, 0, 1}))};
     if (!(size.x > 1e-6f && size.y > 1e-6f && size.z > 1e-6f))
         refuse("'" + id + "' has a world scale of 0, so its bodies would have no size", "Set Transform.scale first.");
+    if (std::max({size.x, size.y, size.z}) > 1.01f * std::min({size.x, size.y, size.z}))
+        refuse(std::format("'{}' is not scaled the same on every axis ({:.3g}, {:.3g}, {:.3g}): the capsules of its "
+                           "bodies would not fit it",
+                           id, size.x, size.y, size.z),
+               "Give its Transform.scale (and its parents') one value on x, y and z; to make a model wider or taller, "
+               "change the model file.");
 
     const Model model = load_model(I.world, e);
     Plan plan;
     choose_bodies(model, a, plan);
     fit_bodies(model, plan);
 
-    if (std::max({size.x, size.y, size.z}) > 1.01f * std::min({size.x, size.y, size.z}))
-        plan.warnings.push_back("'" + id + "' is not scaled the same on every axis: the capsules keep one radius");
     const Animator* animator = std::as_const(I.world).get<Animator>(e);
     if (!animator)
         plan.warnings.push_back("'" + id +

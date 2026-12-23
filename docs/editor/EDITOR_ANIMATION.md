@@ -140,6 +140,8 @@ at the macOS CI window size too (`FA_EDITOR_AUTOTEST_SIZE=1024x642`). It is in t
 
 ## Animation panel
 
+Its **Graph** tab, the diagram of an animation graph, has its own page: [Animation graph](EDITOR_ANIMATION_GRAPH.md).
+
 View > Animation (a tab next to Console; the View menu reopens it) edits the 2D clips of an entity's `Animator`
 (`*.anim.json`, [ANIMATION.md](../ANIMATION.md), "2D clips"). Select the entity that has the Animator, or any part below it: the
 panel edits the nearest `Animator` up the tree and keeps it while you select other parts of the same character. An entity with

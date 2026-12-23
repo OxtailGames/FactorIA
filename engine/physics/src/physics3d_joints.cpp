@@ -325,9 +325,9 @@ static std::string setting_problem(const Joint3D& jt, const std::string& id) {
     for (float v : {jt.motorHertz, jt.motorDampingRatio, jt.breakForce, jt.breakTorque})
         if (!std::isfinite(v))
             return text("a Joint3D value is not a finite number (a script divided by zero?). Set it to a number.");
-    if (jt.motorHertz > 0.0f && !ball && !sixDof)
-        return text("Joint3D.motorHertz (the orientation motor) only works on ball and sixDof joints. Set type to "
-                    "\"ball\" or motorHertz to 0 (a hinge has useMotor and motorSpeed).");
+    if (jt.motorHertz > 0.0f && !ball && !sixDof && jt.type != JointType3D::Hinge)
+        return text("Joint3D.motorHertz (the orientation motor) only works on hinge, ball and sixDof joints. Set type "
+                    "to one of them or motorHertz to 0.");
     if (sixDof) {
         const JointMotion3D motions[] = {jt.linearX, jt.linearY, jt.linearZ, jt.angularX, jt.angularY, jt.angularZ};
         static constexpr const char* kNames[] = {"linearX", "linearY", "linearZ", "angularX", "angularY", "angularZ"};
@@ -493,7 +493,8 @@ void Physics3D::sync_joints(World& world, std::uint64_t stamp, const std::vector
         j.breakForce = breakForce;
         j.breakTorque = breakTorque;
         j.driveOn =
-            (jt->type == JointType3D::Ball || jt->type == JointType3D::SixDof) && motorHertz > 0.0f && maxTorque > 0.0f;
+            (jt->type == JointType3D::Ball || jt->type == JointType3D::SixDof || jt->type == JointType3D::Hinge) &&
+            motorHertz > 0.0f && maxTorque > 0.0f;
         j.damping = damping;
         j.conn = jt->connected;
         j.type = jt->type;
@@ -1000,7 +1001,7 @@ bool Physics3D::prepare_joints(float h) {
         if (j.type == JointType3D::Hinge) {
             // Kept in world space (a basis across the axis jumps as the axis swings), flattened onto the present one.
             j.aImp = j.aImp - j.aw * dot(j.aImp, j.aw);
-            L = j.aImp + j.aw * (j.lowImp + j.upImp + j.motorImp);
+            L = j.aImp + j.aw * (j.lowImp + j.upImp + j.motorImp) + j.driveImp;
         } else if (j.type == JointType3D::Fixed || j.type == JointType3D::Slider) {
             L = j.aImp;
         } else if (j.type == JointType3D::Ball) {
@@ -1129,6 +1130,7 @@ void Physics3D::solve_joints(float h, int iteration) {
         if (j.type == JointType3D::Hinge) {
             auto along = [&](float L) { push_held(j, A, B, j.rB, j.axisRow, L); };
             const float k = j.axisRow.k;
+            if (j.driveOn) solve_drive(j, A, B, h);  // before the limits, which win over it
             if (j.useMotor && k > 0.0f)
                 solve_motor_row(j.motorImp, j.motorSpeed, dot(wr(), j.aw), k, j.maxTorque * h, along);
             if (j.useLimits && k > 0.0f) {
@@ -1302,7 +1304,8 @@ void Physics3D::finish_joints(World& world, float dt) {
         if (j.driveOn && j.measured) {
             const Quat q = relative_rotation(A.rot, RB) * (j.rest * j.target).conjugate();
             const Vec3 w = (A.angVel - (B ? B->angVel : Vec3{})) * kDegToRad;
-            const float off = length(Vec3{q.x, q.y, q.z});
+            const float off = j.type == JointType3D::Hinge ? std::fabs(dot(Vec3{q.x, q.y, q.z}, j.axisB))
+                                                           : length(Vec3{q.x, q.y, q.z});
             // Not moving is slow AND no nearer or further than when the count began: a soft motor far from its target
             // creeps there more slowly than any speed one would call still.
             if (off <= 0.005f || (length(w) <= 0.01f && std::fabs(off - j.restError) <= 5e-5f)) {

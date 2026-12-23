@@ -754,6 +754,10 @@
       const o = typeof options === "object" && options !== null ? { fade: this.component.fade, ...options } : options;
       N.animCall(this.$h, "layerPlay", String(layer), String(clip), o);
     }
+    aim(point, options) {
+      const r = N.animCall(this.$h, "aim", point, options);
+      return { yaw: r[0], pitch: r[1] };
+    }
     set(name, value) { N.animCall(this.$h, "set", String(name), value); }
     get(name) {
       const c = this.component, v = c.values;
@@ -3646,8 +3650,9 @@
     },
   };
 
-  // ragdoll.activate(entity, { impulse, bone }) / recover(entity): the ragdoll.* commands (docs/animation/ANIMATION_RAGDOLL.md).
-  // Each returns the Ragdoll.state it left ("ragdoll" or "gettingUp").
+  // ragdoll.activate / recover / hit / grab / release: the ragdoll.* commands (docs/animation/ANIMATION_RAGDOLL.md).
+  // activate and recover return the Ragdoll.state they left; hit { state, bone, knockedDown, ignored }; grab { state,
+  // joint }; release how many holds it took away.
   const ragdollEntity = (entity, fn) => {
     if (!(entity instanceof Entity) && !(typeof entity === "string" && entity))
       throw new Error(`ragdoll.${fn}(entity, ...): entity is the Entity with a Ragdoll component (or its id), but got ${inspect(entity)}`);
@@ -3664,6 +3669,34 @@
     },
     recover(entity) {
       return fa.call("ragdoll.recover", { entity: ragdollEntity(entity, "recover") }).state;
+    },
+    hit(entity, options) {
+      if (!isObj(options) || options instanceof Entity)
+        throw new Error(`ragdoll.hit(entity, options): options is an object like { bone: "head", impulse: [0, 0, -20] }, but got ${inspect(options)}`);
+      const args = { entity: ragdollEntity(entity, "hit"), impulse: vecArr(options.impulse, 3, "ragdoll.hit(entity, { impulse }) `impulse`") };
+      if (options.bone !== undefined && options.bone !== null) args.bone = String(options.bone);
+      if (options.point !== undefined && options.point !== null) args.point = vecArr(options.point, 3, "ragdoll.hit(entity, { point }) `point`");
+      for (const key of ["duration", "strength"])
+        if (options[key] !== undefined && options[key] !== null) args[key] = options[key];
+      const { entity: id, ...out } = fa.call("ragdoll.hit", args);
+      return out;
+    },
+    grab(entity, options) {
+      if (!isObj(options) || options instanceof Entity || options.to === undefined || options.to === null)
+        throw new Error(`ragdoll.grab(entity, options): options is an object like { bone: "hand_r", to: [0, 1.5, 0] } (to: a point or an Entity), but got ${inspect(options)}`);
+      const to = options.to instanceof Entity || typeof options.to === "string" ? plain(options.to)
+        : vecArr(options.to, 3, "ragdoll.grab(entity, { to }) `to`");
+      const args = { entity: ragdollEntity(entity, "grab"), to };
+      if (options.bone !== undefined && options.bone !== null) args.bone = String(options.bone);
+      for (const key of ["breakForce", "strength"])
+        if (options[key] !== undefined && options[key] !== null) args[key] = options[key];
+      const { entity: id, ...out } = fa.call("ragdoll.grab", args);
+      return out;
+    },
+    release(entity, options = {}) {
+      const args = { entity: ragdollEntity(entity, "release") };
+      if (isObj(options) && options.bone !== undefined && options.bone !== null) args.bone = String(options.bone);
+      return fa.call("ragdoll.release", args).released;
     },
   };
 

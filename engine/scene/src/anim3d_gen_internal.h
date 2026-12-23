@@ -170,6 +170,7 @@ void append_kinds_core(std::vector<GenKind>& out);       // walk, run, trot, gal
 void append_kinds_actions_a(std::vector<GenKind>& out);  // anim3d_gen_actions_a.cpp
 void append_kinds_actions_b(std::vector<GenKind>& out);  // anim3d_gen_actions_b.cpp
 void append_kinds_getup(std::vector<GenKind>& out);      // anim3d_gen_getup.cpp
+void append_kinds_additive(std::vector<GenKind>& out);   // anim3d_gen_additive.cpp: breathe, flinch, recoil, lean
 
 // Every kind, built once.
 const std::vector<GenKind>& gen_kinds();

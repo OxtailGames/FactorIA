@@ -983,6 +983,13 @@ Json ik3d_key_command(const std::string& projectDir, const Json& a) {
     const auto clip = parse_clip_or_fail(before, rel);
     const RigHold rig = rig_for_clip("ik3d.key", projectDir, a, *clip);
     const double time = time_arg("ik3d.key", a, *clip);
+    if (clip->is_additive() && clip->additive.value("reference", Json()) != "rest")
+        fail("invalid_argument",
+             "ik3d.key: '" + rel +
+                 "' is additive over another pose than the rest one, so IK would be solved on its "
+                 "differences alone, not on the pose it shows.",
+             "Edit the clip it was made from (`additive.source`) and run anim3d.make_additive again, or key it with "
+             "anim3d.set_keys.");
     const std::string interp = interp_arg("ik3d.key", a, "interp", false);
     const float ground = float(number_arg("ik3d.key", a, "groundHeight", 0.0, -1000.0, 1000.0,
                                           "The height of the flat ground a `foot` solver stands on."));
@@ -1080,7 +1087,8 @@ Json anim3d_generate_command(const std::string& projectDir, const Json& a) {
 }
 
 Json anim3d_retarget_command(const std::string& projectDir, const Json& a) {
-    check_arg_keys("anim3d.retarget", a, "", {"path", "from", "to", "out", "plantFeet", "scale", "fps", "overwrite"});
+    check_arg_keys("anim3d.retarget", a, "",
+                   {"path", "from", "to", "out", "plantFeet", "matchRest", "scale", "fps", "overwrite"});
     const std::string rel = clip_path_arg("anim3d.retarget", a, "path");
     const auto clip = read_clip(projectDir, rel);
     std::string fromArg;
@@ -1101,11 +1109,12 @@ Json anim3d_retarget_command(const std::string& projectDir, const Json& a) {
     check_can_write("anim3d.retarget", projectDir, out, tooling_detail::arg_bool(a, "overwrite", false));
     RetargetOptions options;
     options.plantFeet = tooling_detail::arg_bool(a, "plantFeet", true);
+    options.matchRest = tooling_detail::arg_bool(a, "matchRest", true);
     options.scale = float(
         number_arg("anim3d.retarget", a, "scale", 0.0, 0.0, 100.0,
                    "0 = the ratio of the leg lengths; else the factor for root motion, ground speed and the feet."));
-    options.fps =
-        float(number_arg("anim3d.retarget", a, "fps", 30.0, 4.0, 120.0, "Keys per second of the legs solved again."));
+    options.fps = float(number_arg("anim3d.retarget", a, "fps", 30.0, 4.0, 120.0,
+                                   "Keys per second of the legs solved again and of the Euler tracks resampled."));
     auto made = retarget_anim3d(*clip, from.rig, to.rig, options);
     if (!made.ok()) fail("failed", "anim3d.retarget: " + made.error().message, made.error().hint);
     RetargetResult result = std::move(*made);
@@ -1131,6 +1140,10 @@ Json anim3d_retarget_command(const std::string& projectDir, const Json& a) {
     r["dropped"] = string_list(result.dropped);
     r["resampled"] = string_list(result.resampled);
     r["planted"] = string_list(result.planted);
+    Json compensated = Json::array();
+    for (const RetargetCompensation& c : result.compensated)
+        compensated.push_back(Json::object({{"bone", c.bone}, {"degrees", round_to(c.degrees, 1)}}));
+    r["compensated"] = std::move(compensated);
     r["notes"] = string_list(result.notes);
     Json steps = Json::array();
     steps.push_back(animator_snippet(stem_of(out), out, to.path));
@@ -1269,8 +1282,11 @@ Json anim3d_preview_command(const std::string& projectDir, const Json& a) {
                              steps, clip->duration, springs->settle, kMaxSpringPreviewSteps),
                  "Preview a shorter clip (anim3d.set_clip changes its duration), or lower `settle`.");
     }
-    const Anim3DFilmstrip strip =
-        draw_anim3d_filmstrip(*model, *clip, rel, frames, yaws, cell, pitch, springs ? &*springs : nullptr);
+    std::string referenceProblem;
+    std::optional<Pose> under;  // an additive clip is drawn over its reference, not alone
+    if (clip->is_additive()) under = anim3d_reference_pose(projectDir, *model, *clip, &referenceProblem);
+    const Anim3DFilmstrip strip = draw_anim3d_filmstrip(*model, *clip, rel, frames, yaws, cell, pitch,
+                                                        springs ? &*springs : nullptr, under ? &*under : nullptr);
     const std::vector<float>& times = strip.times;
     const int columns = strip.columns, rows = strip.rows;
     const bool several = yaws.size() > 1;
@@ -1290,6 +1306,8 @@ Json anim3d_preview_command(const std::string& projectDir, const Json& a) {
                              {"columns", columns},
                              {"rows", rows}});
     if (!strip.missing.empty()) result["missingBones"] = string_list(strip.missing);
+    if (!referenceProblem.empty())
+        result["warnings"] = Json::array({"Drawn over the rest pose: " + referenceProblem + "."});
     if (springs)
         result["springs"] = obj({{"chains", strip.springs},
                                  {"settle", round_to(springs->settle, 3)},
@@ -1575,15 +1593,16 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
             "Writes `out` (default anim/<rig>_<kind>.anim.json), an ordinary 3D clip you can then edit key "
             "by key (anim3d.set_keys). `kind`: walk, run (biped legs; walk also fits a quadruped), trot, "
             "gallop (a quadruped's four legs), idle (spine breathing, a little sway), swing (the bones of a "
-            "tail or chain swinging with a phase delay), hit (a reaction that recoils and settles) and the "
-            "whole-body actions (anim3d.generators lists them all). `params` "
+            "tail or chain swinging with a phase delay), hit (a reaction that recoils and settles), the "
+            "whole-body actions and the additive ones to layer over another clip (breathe, flinch, recoil, lean; "
+            "the clip is marked `additive`). anim3d.generators lists them all. `params` "
             "are the kind's own (anim3d.generators lists them with ranges; an unknown name is an error with "
             "'did you mean'). A gait is solved with the rig's own proportions: each foot follows a path that "
             "stands still on the ground in stance (the clip's `contacts` say when) and the clip's "
-            "`groundSpeed` is the speed to move the entity at so the planted feet do not slide. The clip "
-            "records the kind and every parameter used in `generated`, so the same call writes the same "
-            "bits. A rig that lacks what the kind needs (legs, spine, tail) is an error that says which "
+            "`groundSpeed` is the speed to move the entity at so the planted feet do not slide. A rig that lacks what "
+            "the kind needs (legs, spine, tail) is an error that says which "
             "template has it. Refuses to replace a file unless `overwrite`." FA_COMMAND_DETAILS
+            "The clip records the kind and every parameter used in `generated`, so the same call writes the same bits. "
             "A gait with a `direction` steps that way and records it as `groundHeading`. `markers` also writes the "
             "footL and footR sync markers into the clip (anim3d.sync_markers). Example: "
             "{\"rig\":\"assets/models/"
@@ -1620,18 +1639,21 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
         info.readOnly = false;
         info.summary = "Carry a 3D clip from one baked rig to another (other proportions, a different template) by "
                        "bone role, index and side; root motion and feet are scaled and planted feet stay planted.";
-        info.description = "Bones are matched by (role, index, side). Rotations are copied (every rig.bake bone rests "
-                           "with an identity rotation), a chain with a different bone count keeps its total bend, a "
-                           "bone the target lacks is dropped and listed in `dropped`, a bone the clip does not "
-                           "move rests. Root translation, ground speed and feet are scaled by the ratio of the leg "
-                           "lengths (hip to ankle) or `scale`; with `plantFeet` (default) the legs the clip has "
-                           "contacts for are solved again with the two-bone solver so planted feet stay planted on "
-                           "the new proportions (`planted`); a foot the new legs cannot reach stretches straight and "
-                           "is reported in `notes`. `from` defaults to the rig recorded in the clip. Result: {path, "
-                           "scale, mapped, dropped, resampled, planted, notes}. "
-                           "Example: "
-                           "{\"path\":\"anim/hero_walk.anim.json\",\"to\":\"assets/models/"
-                           "guard.rig.glb\",\"out\":\"anim/guard_walk.anim.json\"}";
+        info.description =
+            "Bones are matched by (role, index, side). Rotations are copied (every rig.bake bone rests "
+            "with an identity rotation); between two humanoids whose arms or legs rest in another "
+            "direction (T-pose against A-pose), `matchRest` (default) turns arm_upper, arm_lower, thigh "
+            "and shin so that they point where the source's point (the hand follows, the foot stays "
+            "flat; a difference under 1 degree is none) and lists them in `compensated`. A chain with a "
+            "different bone count keeps its total bend, a bone the target lacks is dropped (`dropped`), a "
+            "bone the clip does not move rests. Root translation, ground speed and feet are scaled "
+            "by the ratio of the leg lengths (hip to ankle) or `scale`; with `plantFeet` (default) "
+            "the legs with contacts are solved again so planted feet stay planted (`planted`); a foot "
+            "out of reach stretches straight and is in `notes`. `from` defaults to the rig recorded in "
+            "the clip. Result: {path, scale, mapped, dropped, resampled, planted, compensated: [{bone, "
+            "degrees}], notes}. Example: "
+            "{\"path\":\"anim/hero_walk.anim.json\",\"to\":\"assets/models/"
+            "guard.rig.glb\",\"out\":\"anim/guard_walk.anim.json\"}";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"additionalProperties", false},
@@ -1644,11 +1666,17 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
                    {"out", path_property("write", "Where to write the retargeted clip (ending in .anim.json).")},
                    {"plantFeet",
                     bool_prop("Solve the legs with a contact again so planted feet stay planted (default true).")},
+                   {"matchRest",
+                    bool_prop(
+                        "Between humanoids, turn the arms and legs that rest in another direction (T-pose against "
+                        "A-pose) so the motion points the same way; false copies the rotations (default true).")},
                    {"scale",
                     num_prop(
                         "Factor for root motion, ground speed and feet; 0 (default) = the ratio of the leg lengths.", 0,
                         100)},
-                   {"fps", num_prop("Keys per second of the legs solved again (default 30).", 4, 120)},
+                   {"fps", num_prop("Keys per second of the legs solved again and of the Euler tracks that "
+                                    "`matchRest` resamples (default 30).",
+                                    4, 120)},
                    {"overwrite", bool_prop("Replace the file at `out` if it exists.")}})}});
         info.description += kUndoNote;
         registry.add(info, [projectDir](const Json& args) {
@@ -2151,6 +2179,38 @@ Result<std::shared_ptr<Anim3DRigModel>> load_anim3d_rig_model(const std::string&
     } catch (const CommandError& e) {
         return Error{e.what(), e.hint};
     }
+}
+
+Pose anim3d_reference_pose(const std::string& projectDir, const Anim3DRigModel& model, const Anim3DClip& clip,
+                           std::string* problem) {
+    Pose pose = model.rig.rest;
+    if (!clip.is_additive()) return pose;
+    const Json reference = clip.additive.value("reference", Json("rest"));
+    std::string path;
+    double time = 0.0;
+    if (reference.is_object()) {
+        path = reference.value("clip", std::string());
+        time = reference.value("time", 0.0);
+    } else if (reference == "first") {
+        path = clip.additive.value("source", std::string());
+        if (path.empty() && problem) *problem = "the clip names no `additive.source`, whose first frame it is over";
+    }
+    if (path.empty()) return pose;
+    std::string why;
+    try {
+        const auto source = assets_detail::read_clip(projectDir, path);
+        const std::vector<ClipIssue> issues = check_anim3d_rig(*source, model.rig);
+        if (source->is_additive())
+            why = "it is additive itself, so it holds no pose";
+        else if (!issues.empty())
+            why = issues[0].message;
+        else
+            sample_anim3d(*source, bind_anim3d(*source, *model.skeleton), *model.skeleton, float(time), pose);
+    } catch (const CommandError& e) {
+        why = e.what();
+    }
+    if (!why.empty() && problem) *problem = "the reference clip " + path + " cannot be used: " + why;
+    return pose;
 }
 
 }  // namespace fa

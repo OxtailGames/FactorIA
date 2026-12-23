@@ -526,8 +526,8 @@ public:
     // Called right before World::remove(e, type) (remove<T>, the commands, undo) takes a `type` component off an entity that
     // stays alive, while the component and the entity's other components are still intact: a system that took something from
     // them gives it back here (LipSync and Face, see Engine). Not called when the entity is destroyed, for a component that is
-    // not there, or for the components a clear() drops. The callback must not add or remove components. Returns an id for
-    // remove_observer.
+    // not there, or for the components a clear() drops. The callback must not add components, nor remove any of `e` or of
+    // `type` (Ragdoll takes back a joint it lent to another entity). Returns an id for remove_observer.
     int on_component_removed(const TypeInfo& type, EntityCallback cb);
     void remove_observer(int id);  // either kind of observer
 
