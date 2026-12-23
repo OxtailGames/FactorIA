@@ -56,6 +56,49 @@ Older versions, one file per minor version with its patch releases: [0.76](chang
   against those of every platform, phones included. `assets.optimize_skin`, or the `skin` setting
   of `assets.import`, reduces influences and drops the joints nothing uses, and lists what it keeps and why. The 3D
   animation panel filters its bone list and stays quick with hundreds of bones.
+- **Layers with bone masks in the 3D Animator.** A glTF scene that had `layers` on its Animator, ignored until now, shows
+  them from this version. A layer plays a clip, a blend or a state machine of its own on the bones of a mask (by name,
+  with `*`, or by rig role, with `without`, per-bone `weights` and `feather`; a graph file may name `masks`), over the
+  base of the Animator or the pose of a MotionMatcher: `override` or `additive`, in `local` or `model` space, with its
+  own events, `weight` as a number or a parameter, `sync` with the base and `root` motion. Layers are saved and hashed.
+  Scripts: `animator.playLayer(layer, clip, {fade, fadeOut, once})` and `setLayerWeight(layer, weight, {fade})` work on
+  glTF models; `validate` checks masks against the model's bones. `Crowd` agents take no layers.
+- **Additive 3D clips and aim offsets.** A 3D clip file marked `"additive"` holds differences and is layered over any
+  stance by a layer with `mode: additive`. `anim3d.make_additive` turns a clip into its differences from a chosen pose
+  (a new file, `dryRun`, stated error, undo), `anim3d.generate` gains the additive kinds `breathe`, `flinch`, `recoil`
+  and `lean`, and `anim3d.aim_offset` writes the aim poses of a rig with the graph layer that blends them;
+  `entity.animator.aim(point)` drives it from a script. 2D blend spaces gain `"space": "grid"` (bilinear over a full
+  grid). The other animation tools keep the mark or say why they cannot use such a clip, previews draw it over its
+  reference, and `validate` warns when one is played as an ordinary pose.
+- Animation graphs can be built, changed and watched with commands. `animator.create`, `get`, `set_param`, `remove_param`,
+  `set_state`, `remove_state`, `rename_state`, `set_transition`, `remove_transition`, `move_transition`, `set_layer`,
+  `remove_layer`, `move_layer`, `set_mask`, `set_layout`, `extract` and `inline` edit a `*.animgraph.json` file or an
+  Animator's own fields with undo and `dryRun`; an edit that would not validate writes nothing, and renaming a state
+  follows every reference. `animator.state`, `set`, `trigger` and `scrub` show and drive the machine of a running game,
+  with the last 32 transitions and why each was taken. `anim.check` also checks a graph (`graph`, or `entity`): states
+  nothing reaches, parameters nobody sets, clips of another skeleton, gaps and wrong speeds in blend spaces, masks that
+  touch no bone and synced clips without common markers, with the command that fixes each. Graph files take an `editor`
+  key that games ignore and exports leave out.
+  (docs/animation/ANIMATION_GRAPH_COMMANDS.md)
+- The editor's Animation panel has a **Graph** tab: an animation graph (a `*.animgraph.json` or an Animator's inline
+  fields, 2D and 3D) as a diagram of states, blend spaces, machines and transitions, edited by dragging and by an
+  inspector (conditions with their errors and completion, fades, blend spaces with draggable points, layers and bone
+  masks), with one Undo step per edit, `anim.check` findings on the nodes with their fixes, and the running machine
+  watched and scrubbed live (docs/editor/EDITOR_ANIMATION_GRAPH.md).
+- **`anim3d.retarget` between rigs that rest in different poses.** Between two humanoids (rig.bake, imported VRM or MMD)
+  whose arms or legs rest in another direction, such as a T-pose and an A-pose, the retarget now turns the upper arms,
+  forearms, thighs and shins so that they point where the source's point, instead of copying the rotations and keeping the
+  difference. The hand follows its arm, the foot stays flat, the result lists what was turned (`compensated`), and
+  `matchRest: false` (a checkbox "Match rest pose" in the Animation panel) keeps the plain copy. Rigs with equal rest
+  poses give the same clip as before. Regenerating a clip retargeted before between rigs that rest differently now gives
+  the turned result.
+- **`anim3d.retarget` and bones without a role.** The fingers and twist bones of an imported model have no role, and their
+  tracks could land on an unrelated bone of the target (or fail with a repeated track). They now go to the bone of the same
+  name, or are listed in `dropped`; the strands of hair and capes keep to their own strand in the same way.
+- Bone constraints: a new component, `BoneConstraints`, makes bones of a skinned model follow others (`roll` takes a twist
+  about an axis, `aim` points an axis at a bone, `rotation` copies a turn), solved after `IK3D` and before `SpringBones` and
+  checked by `factoria validate`. `assets.import` turns the node constraints of a VRM into it, so forearm twist bones and
+  helper bones move instead of staying at rest (docs/animation/ANIMATION_3D_CONSTRAINTS.md).
 
 ## 0.77.0
 
