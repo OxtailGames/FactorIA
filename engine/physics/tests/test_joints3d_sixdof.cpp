@@ -809,8 +809,9 @@ TEST_CASE("3d joint break: a scene saved on the way breaks at the same step when
         Joint3D& j = *a.world.get<Joint3D>(rod);
         j.angularZ = JointMotion3D::Free;
         j.breakForce = 2.0f * kG;
-        const int before = 12;
-        a.run(before);
+        // The loaded copy does not break in its first 0.2 s (12 steps): the save is early enough for the break to come
+        // later than that.
+        a.run(8);
         REQUIRE(a.broken.empty());
         Sim b;
         save_and_load(a.world, b.world);
@@ -872,6 +873,9 @@ TEST_CASE("3d joint break: a joint asleep breaks when its breakForce is lowered 
 TEST_CASE("3d joint break: a chain saved at rest just under its breakForce holds when loaded") {
     // Two 1 kg rods welded end to end, sticking out of a wall: the first joint holds both, 19.6 N.
     Sim a;
+    // A static floor made before the chain: the chain's bodies are not the first of the world.
+    Entity floor = add_box(a.world, "floor", {0, -5.0f, 0}, {10.0f, 1.0f, 10.0f}, true);
+    a.world.get<RigidBody3D>(floor)->type = BodyType::Static;
     Entity first = add_rod(a.world, JointType3D::Fixed);
     Entity second = add_box(a.world, "tip", {1.5f, 0, 0}, {1.0f, 0.1f, 0.1f}, true);
     Joint3D& j = a.world.add<Joint3D>(second);

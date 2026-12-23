@@ -29,6 +29,7 @@ namespace {
 constexpr std::size_t kRecord = 18;
 constexpr std::size_t kRecordSixDof = 24;
 constexpr float kRecordVersion = 1.0f;
+constexpr float kBreakGrace = 0.2f;  // seconds of simulation a joint just made or loaded does not break in
 constexpr std::size_t record_size(JointType3D type) { return type == JointType3D::SixDof ? kRecordSixDof : kRecord; }
 
 Vec3 any_perpendicular(Vec3 a) {
@@ -502,6 +503,8 @@ void Physics3D::sync_joints(World& world, std::uint64_t stamp, const std::vector
         j.ratio = ratio;
         j.sigSwingAxis = swingAxis;
         if (changed) {
+            // Made or loaded, not rebuilt by an edit: a while in which it does not break.
+            if (!j.built) j.settling = kBreakGrace;
             j.wokeTarget = target;
             j.restTime = 0.0f;
             const bool saved = !edited && record_matches(*jt);

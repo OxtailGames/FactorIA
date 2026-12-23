@@ -953,6 +953,7 @@ private:
         Vec3 corrP{}, corrL{}, carriedP{}, carriedL{};  // the correction part of the impulse, now and a step ago
         bool fresh = false;                             // built and not measured yet
         bool measured = false;                          // solved in this step
+        float settling = 0.0f;                          // seconds of simulation left in which it does not break
         Vec3 sumP, sumL, dampImp;
     };
     std::map<std::uint64_t, JointState> joints_;  // by owner entity bits (lookup only: never iterate it to solve)

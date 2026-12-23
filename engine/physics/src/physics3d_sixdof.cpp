@@ -556,6 +556,12 @@ void Physics3D::finish_reaction(World& world, JointState& j, Joint3D& jt, float 
     jt.reactionTorque = (j.sumL - (j.corrL - j.carriedL)) * per;
     j.carriedP = j.corrP;
     j.carriedL = j.corrL;
+    // Just made or loaded: the solver has not found its load yet, and what it takes meanwhile can be far above it.
+    // Counted in steps of the simulation; half a step keeps the rounding of the subtraction out of the count.
+    if (j.settling > 0.5f * dt) {
+        j.settling -= dt;
+        return;
+    }
     const float force = length(jt.reactionForce), torque = length(jt.reactionTorque);
     if (!(j.breakForce > 0.0f && force > j.breakForce) && !(j.breakTorque > 0.0f && torque > j.breakTorque)) return;
     jt.broken = true;
