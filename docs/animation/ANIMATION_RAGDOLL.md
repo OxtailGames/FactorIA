@@ -89,6 +89,10 @@ from the lying pose into the nearest clip, plays it, and blends over `blendTime`
 It needs ground under the pelvis and room to stand above it. Without them it stays limp (`state` reads `ragdoll`), tries
 again every `settleTime`, and the event `ragdoll.state` says why (`blocked: "air"` or `"room"`).
 
+A joint that breaks (`Joint3D.breakForce` or `breakTorque`; the command sets neither) stays
+`broken`, which is saved: getting up puts the bodies back on their bones, and the next fall comes apart there again. To
+mend it, set `Joint3D.broken` to false while the character is animated.
+
 The blend goes between bone rotations, so a limb far from where the clip starts can pass through the floor for a moment.
 Play get-up clips with `Animator.rootMotion` off. `Ragdoll.state = "animated"` snaps back at once, with no blend.
 

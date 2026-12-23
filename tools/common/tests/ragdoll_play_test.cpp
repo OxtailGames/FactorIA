@@ -232,8 +232,12 @@ TEST_CASE("a ragdoll gets up from its front and from its back without a jump") {
         const Entity hero = add_doll(r, "hero");
         add_get_ups(r, hero);
         r.engine.step(5);
-        // The character faces +z: a push forwards on the head lays it on its front.
-        knock_down(r, hero, "head", {0, 0, front ? 25.0f : -25.0f});
+        // The character faces +z: a push forwards on the head lays it on its front. A gentle one folds it at the waist
+        // and rolls it over onto its back, so the forward one is hard.
+        knock_down(r, hero, "head", {0, 0, front ? 40.0f : -25.0f});
+        const float headAhead =
+            r.world().world_position(bodies_of(r, hero)[5]).z - r.world().world_position(bodies_of(r, hero).front()).z;
+        CHECK((front ? headAhead : -headAhead) > 0.3f);
         float low = 0.0f, high = 0.0f;
         bounds(joints(r.world(), hero), low, high);
         CHECK(high < 0.8f);
@@ -351,6 +355,25 @@ TEST_CASE("Ragdoll.state can be written back to animated at any time") {
     CHECK(held(r, hero) == int(bodies_of(r, hero).size()));
     CHECK(farthest_step(standing, joints(r.world(), hero)) < 0.001f);
     CHECK(doll(r, hero).progress.empty());
+}
+
+TEST_CASE("a broken ragdoll joint stays broken through getting up and falling again") {
+    Rag r(kPersonModel, "humanoid");
+    add_floor(r);
+    const Entity hero = add_doll(r, "hero");
+    r.engine.step(2);
+    const Entity last = bodies_of(r, hero).back();
+    REQUIRE(r.world().get<Joint3D>(last) != nullptr);
+    r.world().get<Joint3D>(last)->broken = true;
+    knock_down(r, hero, "", {0, 20, -60});
+    CHECK(r.world().get<Joint3D>(last)->broken);
+    r.run("ragdoll.recover", {{"entity", "hero"}});
+    REQUIRE(step_until(r, hero, RagdollState::Animated, 900) > 0);
+    CHECK(held(r, hero) == int(bodies_of(r, hero).size()));
+    CHECK(r.world().get<Joint3D>(last)->broken);
+    r.run("ragdoll.activate", {{"entity", "hero"}});
+    r.engine.step(10);
+    CHECK(r.world().get<Joint3D>(last)->broken);
 }
 
 TEST_CASE("a ragdoll saved while it falls or gets up goes on after loading") {
@@ -499,6 +522,9 @@ TEST_CASE("a limp ragdoll ignores what moves its character, and the floating ori
     const Entity hero = named(r, "hero");
     r.engine.step(2);
     knock_down(r, hero, "head", {0, 0, 30.0f});
+    // A settled pelvis may still have a limb on its way down: what moves then is not the character's doing.
+    for (int i = 0; i < 600 && sleepers(r, hero) < int(bodies_of(r, hero).size()); ++i) r.engine.step(1);
+    REQUIRE(sleepers(r, hero) == int(bodies_of(r, hero).size()));
     const std::vector<Vec3> lying = joints(r.world(), hero);
     for (int i = 0; i < 20; ++i) {
         r.world().get<Transform>(named(r, "cart"))->position.x += 0.1f;
