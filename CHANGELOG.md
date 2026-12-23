@@ -6,6 +6,64 @@ Older versions, one file per minor version with its patch releases: [0.77](chang
 
 ## Unreleased
 
+- **Ragdolls in one command.** `ragdoll.create` gives a character with a skeleton (a `rig.create` one, or one with the
+  bone names of another program) a body per bone that matters: capsules and boxes fitted to its vertices, joints with
+  the limits of each role (knees and elbows do not bend backwards), masses, and a `BoneAttachment` so they follow the
+  animation as hit boxes until they are let go. Hair, capes and skirts are left without bodies unless asked, and
+  `replace` keeps what you hung from the old bodies. Everything it makes is ordinary entities you can edit.
+- Ragdolls: the `Ragdoll` component takes a skinned character over with physics and brings it back. `ragdoll.activate`
+  (command and script function, with an optional impulse) lets its bodies go with the pose and speed of the animation;
+  the model follows them and the entity follows the pelvis. `ragdoll.recover` (or `autoGetUp`) places the character as
+  it lies and blends into the nearest get-up clip. Event `ragdoll.state`. `ragdoll.create` adds the component.
+  Ragdolls at rest sleep, and the scene setting `ragdollBudget` (16) bounds how many keep simulating.
+- Fixed: a `Joint3D` inside a prefab that names another entity of the prefab now joins the one of its own instance; in
+  a second instance it used to join the first instance's.
+- Fixed: a 3D collider with an offset on a body turned exactly half a turn had its offset left unturned.
+- **More 3D joints.** `Joint3D` gains two types: `slider` (movement along `axis` with limits and a motor: lifts,
+  pistons, sliding doors) and `distance` (a rod, a rope or a spring with `springHertz` and `dampingRatio`), with the
+  read-only `translation`. A `ball` joint can now be bounded by a swing cone, round or elliptical (`swingLimit`,
+  `swingLimit2`, `swingAxis`), and a twist range (`twistLowerLimit`, `twistUpperLimit`); both are off by default.
+- **3D joint limits survive a save.** A scene saved with a hinge bent loaded with its limits shifted (they were
+  measured from the pose at load). The pose a joint measures from is now written into `Joint3D.reference` the first
+  time it is simulated and saved with the scene. Scenes without it behave as before.
+- `factoria validate` now reports 3D joints that cannot work (no body, a dead `connected`, a zero axis, swapped
+  limits, a spring without a frequency).
+- **A 3D hinge whose motor or limits are switched off lets go.** Turning `useMotor` or `useLimits` off kept applying
+  the last push of that motor or limit, so an arm stayed held up. A `Joint3D` anchor or axis that is not a finite
+  number now counts as 0 (it made the body's position NaN).
+- **3D joints hold heavy bodies.** A hinge, ball or fixed joint did nothing on bodies of some tens of tonnes: the test
+  for "cannot be solved" was an absolute number, and is now relative to the masses.
+- **Six-axis 3D joints.** `Joint3D` gains the type `sixDof`: each of three translations and three rotations about the
+  joint's own axes is locked, free or limited, with an optional motor and spring per axis.
+- **Orientation motors.** A `ball` or `sixDof` joint pulls towards `targetRotation` with `motorHertz`,
+  `motorDampingRatio` and `maxMotorTorque`; a script may move the target every step, and a body at its target sleeps.
+- **3D joints break.** `breakForce` and `breakTorque` break a joint under load: `broken` becomes true and is saved,
+  and the event `joint.broken` is sent. The read-only `reactionForce` and `reactionTorque` show what a joint is
+  holding. A joint just made or loaded does not break in its first 0.2 s of simulation.
+- **Fixed: 3D joints under long levers and heavy loads.** A `fixed`, `hinge` or `slider` joint with its anchor far
+  from the body's centre (with another body jointed to it) shook ever harder, and a heavy load under a light link
+  could fling the bodies apart; they now settle. Jointed bodies of very different masses get more solver iterations.
+- **3D physics on bones.** A `RigidBody3D` on an entity held by a `BoneAttachment` now has the linear and angular
+  velocity of its bone instead of zero: it pushes what it hits with the speed of the swing, and a dynamic body keeps
+  that velocity when the attachment is switched off. A teleport (`entity.teleport()`), a clip change or stop with no
+  fade, a long seek of `Animator.time`, a pause (`time.scale` 0), a floating origin shift and a sudden jump above 50
+  m/s do not count as movement. A character standing on the body of a bone is carried, and its view is not turned by
+  the bone. Scenes with 3D bodies on bones can play differently from before; other scenes are unchanged.
+- **Self-collision groups and chain drag.** Colliders with the same `Collider3D.noCollideGroup` do not collide with
+  each other (queries still find them), so the hit boxes of a ragdoll can overlap at the joints.
+  `RigidBody3D.chainDrag` sets the extra drag of a body in a chain of three or more joints (default 1 as before, 0 for
+  none).
+- A dynamic 3D body whose entity has a parent no longer loses precision in its rotation step after step.
+- Editor: 3D joints show in the viewport (anchors, axis, a hinge's arc and present angle, a ball's swing cone and
+  twist fan, a slider's rail, a distance joint's lengths; broken joints in the warning colour) for the selection, or
+  for every joint with View > Show joints. Drag the anchors, a hinge's limits, the cone's opening and a slider's
+  stops: one undo step per drag, Ctrl/Cmd snaps, Esc cancels. New `Physics::joint_frame3d` gives a joint's frames as
+  the solver sees them.
+- `anim3d.generate` has two new kinds, `get_up_front` and `get_up_back`: a humanoid gets up from lying face down or on
+  its back, a quadruped or bird from its left or right side. The clip starts in a still resting pose on the ground and
+  ends in the first pose of `idle`, with `side`, `arms`, `duration` and `lieHeight` parameters and contacts for the
+  planted feet and hands.
+
 ## 0.78.0
 
 The animation system grows up: state machines in files that several entities share, with machines inside states, blend spaces
