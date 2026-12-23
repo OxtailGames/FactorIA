@@ -727,11 +727,24 @@ Json remove_state(Engine::Impl& I, const Json& args) {
                "Pass `force: true` to remove those references with it; nothing was written.");
     }
     (*parent)["states"].erase(name);
+    Json extra = Json::object({{"state", path}, {"removedTransitions", removed}});
     if (parts.size() > 1 && (*parent)["states"].empty()) {
         parent->erase("states");
         parent->erase("transitions");
         parent->erase("entry");
         parent->erase("history");
+    } else if (parts.size() > 1) {
+        // A machine needs a last choice without `when`: the first state left, when the removed one was it.
+        Json& machine = *parent;
+        const std::string first = (*parent)["states"].begin().key();
+        const auto entry = machine.find("entry");
+        if (entry == machine.end()) {
+            machine["entry"] = first;
+            extra["entry"] = first;
+        } else if (entry->is_array() && !entry->empty() && entry->back().is_object() && entry->back().contains("when")) {
+            entry->push_back(Json::object({{"to", first}}));
+            extra["entry"] = first;
+        }
     }
     // Positions of the editor view.
     if (!t.inlined() && doc.contains("editor") && doc["editor"].is_object() && doc["editor"].contains("layout")) {
@@ -740,7 +753,7 @@ Json remove_state(Engine::Impl& I, const Json& args) {
             for (const std::string& node : keys_of(layouts[layer]))
                 if (within(node, path)) layouts[layer].erase(node);
     }
-    return commit(I, t, doc, args, Json::object({{"state", path}, {"removedTransitions", removed}}));
+    return commit(I, t, doc, args, std::move(extra));
 }
 
 Json rename_state(Engine::Impl& I, const Json& args) {

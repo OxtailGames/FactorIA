@@ -93,14 +93,27 @@ struct Graph {
     Json params, states, transitions, layers;  // what runs
     Json masks, markers;
     Json target = Json::object();  // {graph} or {entity}
+    std::string file;              // the graph file ("" = none, or it does not exist)
     std::vector<Node> nodes;
+
+    // The target of the command that changes `name` of `section`: the graph file, unless the Animator's own fields
+    // (or the file alone, when that is what is checked) are what define it.
+    Json owner(const char* section, const std::string& name) const {
+        if (!target.contains("entity") || file.empty()) return target;
+        const Json& own = member(got, section);
+        if (own.is_object() && own.contains(name)) return target;
+        if (own.is_array())
+            for (const Json& layer : own)
+                if (text_of(layer, "name") == name) return target;
+        return Json::object({{"graph", file}});
+    }
 
     std::string where(const Node& n) const {
         return n.layer.empty() ? n.path : "layer " + n.layer + (n.path.empty() ? "" : ": " + n.path);
     }
     // The command that gives `n` another blend.
     Fix set_blend(const Node& n, Json blend) const {
-        Json args = target;
+        Json args = n.layer.empty() ? owner("states", n.path.substr(0, n.path.find('/'))) : owner("layers", n.layer);
         if (!n.layer.empty()) args["layer"] = n.layer;
         const Json fields = Json::object({{"blend", std::move(blend)}});
         if (n.path.empty()) {
@@ -182,7 +195,7 @@ void check_params(Engine::Impl& I, const Graph& g, const Character& c, Json& out
             if (const Animator* a = I.world.get<Animator>(e); a && a->values.is_object() && a->values.contains(name))
                 set = true;
         if (set) continue;
-        Json args = g.target;
+        Json args = g.owner("params", name);
         args["name"] = name;
         const bool used = read.contains(name);
         out.push_back(finding(
@@ -357,8 +370,9 @@ void check_masks(const Graph& g, const Character& c, Json& out) {
         Json bones = Json::array();
         if (!c.skeleton->skins.empty() && !c.skeleton->skins.front().joints.empty())
             bones.push_back(c.skeleton->nodes[std::size_t(c.skeleton->skins.front().joints.front())].name);
-        Json args = g.target;
         const std::string layerName = text_of(layer, "name");
+        Json args = name.empty() ? g.owner("layers", layerName) : g.owner("masks", name);
+        if (!args.contains("graph")) args = g.owner("layers", layerName);
         Fix fix;
         if (args.contains("graph") && !name.empty()) {
             args["name"] = name;
@@ -531,6 +545,7 @@ Json check_animation_graph(Engine::Impl& I, const Json& args) {
                 c.model = model;
             }
     }
+    if (!file.empty() && fs::exists(file)) g.file = file;
 
     Json out = Json::array();
     if (entity && !file.empty() && !fs::exists(file)) {
@@ -546,11 +561,13 @@ Json check_animation_graph(Engine::Impl& I, const Json& args) {
         constexpr std::string_view kUnreached = "no transition leads from the start state to '";
         if (message.starts_with(kUnreached)) {
             const std::string state = message.substr(kUnreached.size(), message.rfind('\'') - kUnreached.size());
-            Json fix = g.target;
-            if (pointer.starts_with("/layers/") && g.got["layers"].is_array()) {
+            std::string layer;
+            if (pointer.starts_with("/layers/") && g.layers.is_array()) {
                 const std::size_t at = std::size_t(std::strtoul(pointer.c_str() + 8, nullptr, 10));
-                if (at < g.got["layers"].size()) fix["layer"] = text_of(g.got["layers"][at], "name");
+                if (at < g.layers.size()) layer = text_of(g.layers[at], "name");
             }
+            Json fix = layer.empty() ? g.owner("states", state.substr(0, state.find('/'))) : g.owner("layers", layer);
+            if (!layer.empty()) fix["layer"] = layer;
             fix["state"] = state;
             out.push_back(finding("unreachable_state", "warning", state, message,
                                   "Give it a transition (animator.set_transition), or remove it.",
