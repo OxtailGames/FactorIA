@@ -114,8 +114,8 @@ std::vector<int> choose_joints(const Model& model, Skinning& skinning, const std
 }
 
 struct Offsets {
-    std::map<int, Vec3> vertices;       // vertex -> offset in the file's space
-    std::map<int, BoneOffset> bones;    // bone -> what a morph does to it
+    std::map<int, Vec3> vertices;     // vertex -> offset in the file's space
+    std::map<int, BoneOffset> bones;  // bone -> what a morph does to it
 };
 
 // A morph with the morphs it groups, each times its weight. `work` bounds the offsets added over the whole model.
@@ -161,10 +161,8 @@ Json rig_extras(const Model& model, const std::vector<std::string>& nodes, doubl
     Json bones = Json::array();
     for (std::size_t i = 0; i < model.bones.size(); ++i) {
         const Bone& b = model.bones[i];
-        Json j = Json::object({{"name", nodes[i]},
-                               {"original", b.name},
-                               {"position", triple(b.position)},
-                               {"parent", b.parent}});
+        Json j = Json::object(
+            {{"name", nodes[i]}, {"original", b.name}, {"position", triple(b.position)}, {"parent", b.parent}});
         if (b.layer) j["layer"] = b.layer;
         if (b.afterPhysics) j["afterPhysics"] = true;
         if (b.translatable) j["translatable"] = true;
@@ -231,14 +229,24 @@ Result<ImportOutput> build_model(const Model& model, const ImportRequest& reques
         GltfSceneNode& n = scene.nodes[i];
         n.name = nodes[i];
         n.parent = b.parent;
-        n.translation = b.parent < 0 ? convert.point(b.position)
-                                     : convert.point(b.position) - convert.point(model.bones[std::size_t(b.parent)].position);
+        n.translation = b.parent < 0
+                            ? convert.point(b.position)
+                            : convert.point(b.position) - convert.point(model.bones[std::size_t(b.parent)].position);
         n.extras = std::move(extras[i]);
     }
 
     Skinning skinning = skin_of(model);
     std::set<int> needed;
     for (const auto& [role, bone] : humanoid) needed.insert(bone);
+    std::vector<Json> chainExtras(model.bones.size());
+    Physics physics = read_physics(model, nodes, needed, float(scale), chainExtras);
+    for (const int bone : physics.bones) {
+        Json& e = scene.nodes[std::size_t(bone)].extras;
+        if (!e.is_object()) e = Json::object();
+        e.update(chainExtras[std::size_t(bone)]);
+        needed.insert(bone);
+    }
+    warnings.insert(warnings.end(), physics.warnings.begin(), physics.warnings.end());
     const std::vector<int> joints = choose_joints(model, skinning, needed, warnings);
     std::vector<int> slot(model.bones.size(), -1);
     for (std::size_t j = 0; j < joints.size(); ++j) slot[std::size_t(joints[j])] = int(j);
@@ -291,9 +299,8 @@ Result<ImportOutput> build_model(const Model& model, const ImportRequest& reques
     // Morphs: vertex and group morphs become targets, the named expressions first so that a cap keeps them.
     std::vector<int> order;
     for (std::size_t i = 0; i < model.morphs.size(); ++i) order.push_back(int(i));
-    std::stable_partition(order.begin(), order.end(), [&](int i) {
-        return !known_morph_name(model.morphs[std::size_t(i)].name).empty();
-    });
+    std::stable_partition(order.begin(), order.end(),
+                          [&](int i) { return !known_morph_name(model.morphs[std::size_t(i)].name).empty(); });
     std::map<std::string, int> morphUsed;
     std::vector<std::string> morphNames;
     Json boneMorphs = Json::array(), morphList = Json::array();
@@ -317,12 +324,11 @@ Result<ImportOutput> build_model(const Model& model, const ImportRequest& reques
         if (!offsets.bones.empty()) {
             Json list = Json::array();
             for (const auto& [bone, o] : offsets.bones)
-                list.push_back(Json::object({{"bone", bone},
-                                             {"translation", triple(o.translation)},
-                                             {"rotation", Json::array({rounded(o.rotation.x, 6),
-                                                                       rounded(o.rotation.y, 6),
-                                                                       rounded(o.rotation.z, 6),
-                                                                       rounded(o.rotation.w, 6)})}}));
+                list.push_back(
+                    Json::object({{"bone", bone},
+                                  {"translation", triple(o.translation)},
+                                  {"rotation", Json::array({rounded(o.rotation.x, 6), rounded(o.rotation.y, 6),
+                                                            rounded(o.rotation.z, 6), rounded(o.rotation.w, 6)})}}));
             boneMorphs.push_back(Json::object({{"name", name}, {"original", m.name}, {"bones", std::move(list)}}));
         }
         if (offsets.vertices.empty()) continue;
@@ -354,6 +360,7 @@ Result<ImportOutput> build_model(const Model& model, const ImportRequest& reques
     rig["morphs"] = morphList;
     rig["boneMorphs"] = boneMorphs;
     Json meshExtras = Json::object({{kRigExtras, std::move(rig)}});
+    if (!physics.raw.is_null()) meshExtras["factoriaMmdPhysics"] = physics.raw;
 
     GltfSceneNode& drawn = scene.nodes.back();
     drawn.name = meshNode;
@@ -366,8 +373,7 @@ Result<ImportOutput> build_model(const Model& model, const ImportRequest& reques
         skin.joints = joints;
         for (const int b : joints)
             skin.inverseBind.push_back(Mat4::translate(convert.point(model.bones[std::size_t(b)].position) * -1.0f));
-        if (!humanoid.empty())
-            skin.extras = Json::object({{"factoriaRig", Json::object({{"template", "humanoid"}})}});
+        if (!humanoid.empty()) skin.extras = Json::object({{"factoriaRig", Json::object({{"template", "humanoid"}})}});
         scene.skins.push_back(std::move(skin));
     }
     scene.meshes.push_back(std::move(mesh));
@@ -383,15 +389,16 @@ Result<ImportOutput> build_model(const Model& model, const ImportRequest& reques
     out.files.push_back({request.dest, std::move(written->bytes)});
     for (OutFile& f : look->files) out.files.push_back(std::move(f));
 
-    Json components = Json::object({{"Transform", Json::object()},
-                                    {"MeshRenderer", Json::object({{"mesh", request.dest}})}});
+    Json components =
+        Json::object({{"Transform", Json::object()}, {"MeshRenderer", Json::object({{"mesh", request.dest}})}});
     if (!look->assignment.empty()) components["MeshRenderer"]["materials"] = look->assignment;
     if (!morphNames.empty()) components["MorphWeights"] = Json::object({{"names", morphNames}});
     if (!morphNames.empty() || eyes) components["Face"] = Json::object();
     components["Animator"] = Json::object();
+    if (!physics.component.is_null()) components["SpringBones"] = physics.component;
     const std::string shown = !model.name.empty() ? model.name : stem;
-    const Json prefab = Json::object({{"format", "factoria.prefab/1"},
-                                      {"entity", Json::object({{"name", shown}, {"components", components}})}});
+    const Json prefab = Json::object(
+        {{"format", "factoria.prefab/1"}, {"entity", Json::object({{"name", shown}, {"components", components}})}});
     const std::string prefabPath = dir + stem + ".prefab.json";
     const std::string text = prefab.dump(2) + "\n";
     out.files.push_back({prefabPath, std::vector<std::uint8_t>(text.begin(), text.end())});
@@ -406,18 +413,18 @@ Result<ImportOutput> build_model(const Model& model, const ImportRequest& reques
                                        "flip, {} impulse.",
                                        uv, material, flip, impulse));
     if (over)
-        warnings.push_back(std::format("A mesh holds up to {} morph targets: {} more morphs were left out.",
-                                       kMorphMaxTargets, over));
-    if (skipped)
-        warnings.push_back(std::format("{} group morphs add up to too much work and were left out.", skipped));
+        warnings.push_back(
+            std::format("A mesh holds up to {} morph targets: {} more morphs were left out.", kMorphMaxTargets, over));
+    if (skipped) warnings.push_back(std::format("{} group morphs add up to too much work and were left out.", skipped));
     if (edgeScaled)
-        warnings.push_back(std::format("{} vertices scale the outline width, which the toon material does not.",
-                                       edgeScaled));
+        warnings.push_back(
+            std::format("{} vertices scale the outline width, which the toon material does not.", edgeScaled));
     if (model.softBodies) warnings.push_back(std::format("{} soft bodies were not read.", model.softBodies));
     if (humanoid.empty() && !model.bones.empty())
         warnings.push_back("The bones are not those of a humanoid by their usual names: no roles for anim3d.retarget.");
-    warnings.push_back("The model's licence is undetermined: the format states none. Read the author's notes before you "
-                       "publish it (many models may not be redistributed) and record it in assets.json.");
+    warnings.push_back(
+        "The model's licence is undetermined: the format states none. Read the author's notes before you "
+        "publish it (many models may not be redistributed) and record it in assets.json.");
 
     Json bones = Json::object();
     for (const auto& [role, bone] : humanoid) bones[role] = nodes[std::size_t(bone)];
@@ -433,6 +440,8 @@ Result<ImportOutput> build_model(const Model& model, const ImportRequest& reques
                                 {"humanoidBones", std::move(bones)},
                                 {"ikChains", chains},
                                 {"morphTargets", morphNames},
+                                {"springChains", physics.chains},
+                                {"colliders", physics.colliders},
                                 {"boneMorphs", boneMorphs.size()},
                                 {"originalNames", std::move(renamed)},
                                 {"toonMaterials", look->assignment.size()},
@@ -446,8 +455,8 @@ Result<ImportOutput> build_model(const Model& model, const ImportRequest& reques
     if (!look->missing.empty()) out.details["missingTextures"] = look->missing;
     const std::vector<std::string> readmes = read_me_files(folder);
     if (!readmes.empty()) out.details["readmeFiles"] = readmes;
-    out.provenance = Json::object(
-        {{"license", "undetermined: an MMD model states no licence; see the author's notes"}});
+    out.provenance =
+        Json::object({{"license", "undetermined: an MMD model states no licence; see the author's notes"}});
     out.warnings = std::move(warnings);
     out.warnings.insert(out.warnings.end(), written->warnings.begin(), written->warnings.end());
     out.nextSteps = assets_detail::default_next_steps(request.dest);

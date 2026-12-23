@@ -2,6 +2,7 @@
 // mmd_look.cpp) and what a .vmd import reads back from a model it made (docs/assets/ASSETS_CHARACTERS.md, "MMD").
 #pragma once
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -29,5 +30,22 @@ struct Look {
 // `folder` is the model's own (empty = no file is read); `dir` and `stem` name the files that go next to the .glb.
 Result<Look> read_look(const Model& model, const assets_detail::stdfs::path& folder, const std::string& dir,
                        const std::string& stem, const std::string& file, const ImportLimits& limits);
+
+}  // namespace fa::mmd
+
+namespace fa::mmd {
+
+// The rigid bodies and joints as far as SpringBones can play them (mmd_physics.cpp): an approximation.
+struct Physics {
+    Json component;          // SpringBones; null when nothing hangs
+    Json raw;                // the bodies and joints as the file has them, for the mesh node's extras; null if none
+    std::vector<int> bones;  // the bones of the chains: joints of the skin whether or not they have weights
+    std::size_t chains = 0, colliders = 0;
+    std::vector<std::string> warnings;
+};
+// `extras` (one per bone) get {chain, chainIndex, axis, length} on the bones of each chain; `keep` are bones that never
+// swing (the humanoid's). `nodes` are the bones' node names, `scale` metres per unit.
+Physics read_physics(const Model& model, const std::vector<std::string>& nodes, const std::set<int>& keep, float scale,
+                     std::vector<Json>& extras);
 
 }  // namespace fa::mmd

@@ -386,3 +386,67 @@ TEST_CASE("mmd: counts that the file cannot hold, limits, cycles and references 
     broken.indices[0] = 200;
     CHECK_FALSE(read(write_pmx(broken)).ok());
 }
+
+TEST_CASE("mmd: what hangs by rigid bodies becomes SpringBones, the raw values kept") {
+    mmd::Model model = mmd_character();
+    auto bone = [&](const char* name, int parent, Vec3 at) {
+        mmd::Bone b;
+        b.name = name;
+        b.parent = parent;
+        b.position = at;
+        model.bones.push_back(b);
+    };
+    bone("hair1", 4, {0, 17, 1});      // 14
+    bone("hair2", 14, {0, 15, 2});     // 15
+    bone("hair_tip", 15, {0, 13, 2});  // 16
+    auto body = [&](int on, int mode, int shape, Vec3 size, Vec3 at) {
+        mmd::RigidBody b;
+        b.name = "body";
+        b.bone = on;
+        b.mode = mode;
+        b.shape = shape;
+        b.size = size;
+        b.position = at;
+        b.moveDamping = 0.5f;
+        model.bodies.push_back(b);
+    };
+    body(4, 0, 0, {1.5f, 0, 0}, {0, 17, 0});       // the head: a sphere
+    body(14, 1, 2, {0.25f, 2, 0}, {0, 16, 1.5f});  // the hair
+    body(15, 1, 0, {0.25f, 0, 0}, {0, 14, 2});
+    body(1, 0, 2, {0.5f, 2, 0}, {0, 10, 0});  // the hips: a capsule
+    mmd::Joint joint;
+    joint.a = 0;
+    joint.b = 1;
+    joint.rotationMin = {-0.5f, 0, 0};
+    joint.rotationMax = {0.5f, 0, 0};
+    model.joints.push_back(joint);
+
+    for (const bool pmd : {false, true}) {
+        CAPTURE(pmd);
+        AssetsProject p;
+        const Json r =
+            import_file(p, model_folder(p, pmd ? "hero.pmd" : "hero.pmx", pmd ? write_pmd(model) : write_pmx(model)));
+        CHECK(r["details"]["springChains"] == 1);
+        CHECK(r["details"]["colliders"] == 2);
+        CHECK(said(r["warnings"], "approximation"));
+        const Json prefab = parse_json(read_all(p.file("assets/models/hero.prefab.json")), "prefab").value();
+        const Json& springs = prefab.at("entity").at("components").at("SpringBones");
+        CAPTURE(springs.dump());
+        CHECK(springs.at("chains").at(0).at("root") == "hair1");
+        CHECK(springs.at("chains").at(0).at("radius").get<double>() == doctest::Approx(0.02));
+        const Json& head = springs.at("colliders").at(0);
+        CHECK(head.at("bone") == "head");
+        CHECK(head.at("radius").get<double>() == doctest::Approx(0.12));
+        CHECK(head.at("offset").at(1).get<double>() == doctest::Approx(0.08));
+        // The capsule lies along the body's own Y.
+        const Json& hips = springs.at("colliders").at(1);
+        CHECK(hips.at("offset").at(1).get<double>() == doctest::Approx(-0.16));
+        CHECK(hips.at("tail").at(1).get<double>() == doctest::Approx(0.0));
+
+        const Glb g = read_glb(read_all(p.file("assets/models/hero.glb")));
+        const std::string glb = read_all(p.file("assets/models/hero.glb"));
+        CHECK(glb.find("factoriaMmdPhysics") != std::string::npos);
+        CHECK(g.node("hair2").extras.data != nullptr);
+        CHECK(std::string(g.node("hair2").extras.data).find("\"chain\":\"hair1\"") != std::string::npos);
+    }
+}
