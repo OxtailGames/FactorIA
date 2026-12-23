@@ -193,23 +193,19 @@ Quat twist_about(Quat q, Vec3 axis) {
     return dot(t, t) > 1e-12f ? normalize(t) : Quat{};
 }
 
-// Position and rotation of `node` in model space, walking up to the root (the math of refresh_frame).
+// Position and rotation of `node` in model space, walking down from the root. The position takes the scale of every bone
+// above, as pose_globals does; the rotation takes none.
 void global_of(const SkeletonAsset& sk, const Pose& pose, int node, std::vector<int>& path, Vec3& pos, Quat& rot) {
     path.clear();
     for (int n = node; n >= 0; n = sk.nodes[std::size_t(n)].parent) path.push_back(n);
-    pos = {};
+    Mat4 above;
     rot = {};
     for (std::size_t k = path.size(); k-- > 0;) {
         const std::size_t u = std::size_t(path[k]);
-        const int p = sk.nodes[u].parent;
-        if (p < 0) {
-            pos = pose.translation[u];
-            rot = pose.rotation[u];
-        } else {
-            const Vec3 s = pose.scale[std::size_t(p)], t = pose.translation[u];
-            pos = pos + rot.rotate(Vec3{t.x * s.x, t.y * s.y, t.z * s.z});
-            rot = normalize(rot * pose.rotation[u]);
-        }
+        if (k == 0) pos = above.transform_point(pose.translation[u]);
+        above = above * Mat4::translate(pose.translation[u]) * Mat4::from_quat(pose.rotation[u]) *
+                Mat4::scale(pose.scale[u]);
+        rot = normalize(rot * pose.rotation[u]);
     }
 }
 
@@ -244,6 +240,11 @@ void build_layout(const std::string& entity, BoneConstraints& bc, const std::sha
             bc.status.push_back(std::move(s));
         }
     }
+    // Said once: a script that moves a `weight` every step builds this again every step.
+    std::string wrong;
+    for (const BoneConstraintIssue& issue : issues) wrong += issue.pointer + '\n';
+    if (wrong == rt.reported) return;
+    rt.reported = std::move(wrong);
     constexpr std::size_t kLogged = 8;
     for (std::size_t i = 0; i < issues.size() && i < kLogged; ++i)
         FA_WARN("animation", "BoneConstraints on '{}': constraints{}: {}. {}", entity, issues[i].pointer,
@@ -433,7 +434,8 @@ void update_bone_constraints(World& world) {
         }
         if (!wanted || rt.layout.empty()) {
             // Give the pose back (a still Animator would keep the constrained palettes).
-            if (rt.started && (changed || bone_constraints_pose(*bc, *an, springs))) animator_apply_pose(*an, base);
+            if (rt.started && (changed || bone_constraints_pose(*bc, *an, springs)))
+                animator_apply_pose(*an, base, true);
             rt.started = false;
             continue;
         }
@@ -442,7 +444,7 @@ void update_bone_constraints(World& world) {
         if (!changed && bone_constraints_pose(*bc, *an, springs)) continue;
         rt.pose = base;
         apply_bone_constraints(sk, rt.layout, rt.pose);
-        animator_apply_pose(*an, rt.pose);
+        animator_apply_pose(*an, rt.pose, true);
         rt.serial = an->rt.poseSerial;
         rt.started = true;
     }

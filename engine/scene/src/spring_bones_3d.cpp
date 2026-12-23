@@ -567,7 +567,7 @@ void make_layout(const std::string& owner, SpringBones& sb, const std::shared_pt
 
 // Draws the solved pose again (the springs are off or have nothing to move) and forgets the state.
 void release(Animator& an, const Pose& solved, SpringBones& sb) {
-    if (sb.rt.started) animator_apply_pose(an, solved);
+    if (sb.rt.started) animator_apply_pose(an, solved, true);
     const bool warned = sb.rt.warned;
     sb.rt = {};
     sb.rt.warned = warned;
@@ -718,7 +718,7 @@ void step_entity(World& world, Entity e, SpringBones& sb, Animator& an, float dt
 
     bool moved = false, settled = true;
     if (!simulate_strands(rt, sk, solved, toWorld, dt, moved, settled)) return;
-    animator_apply_pose(an, rt.pose);
+    animator_apply_pose(an, rt.pose, true);
     rt.serial = an.rt.poseSerial;
     rt.input = input;
     const bool wasAsleep = rt.asleep;

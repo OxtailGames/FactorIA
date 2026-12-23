@@ -17,7 +17,7 @@ goes on the entity that has the `Animator` of the skinned model (one per model),
   { "type": "rotation", "bone": "eye_r", "source": "eye_l" } ] }
 ```
 
-The bone names above are an example. `bone` and `source` are node names of the model or its rig names (`hand_l`); `rig.info`
+The bone names above are an example. `bone` and `source` are the names of the model's nodes, as `rig.info`
 of a `.glb` lists them.
 
 | Type | Keys | What `bone` does |

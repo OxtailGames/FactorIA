@@ -52,6 +52,7 @@ struct BoneConstraintsRuntime {
     Json source;                                    // the `constraints` it was made from
     std::vector<BoneConstraint> layout;             // the usable entries, in the order they are solved
     bool built = false;
+    std::string reported;      // which entries were wrong in the last warning: the same ones are not logged again
     bool started = false;      // the palettes were written with the constraints
     Pose pose;                 // the pose of the step with the constraints applied
     std::uint64_t serial = 0;  // AnimatorRuntime::poseSerial after this system's own write

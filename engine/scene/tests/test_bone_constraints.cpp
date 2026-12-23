@@ -10,11 +10,13 @@
 #include <vector>
 
 #include "fa/core/features.h"
+#include "fa/core/log.h"
 #include "fa/core/reflect.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/bone_attachment.h"
 #include "fa/scene/bone_constraints.h"
 #include "fa/scene/components.h"
+#include "fa/scene/face.h"
 #include "fa/scene/ik3d.h"
 #include "fa/scene/spring_bones.h"
 #include "fa/scene/state_hash.h"
@@ -172,6 +174,17 @@ TEST_CASE("bone constraints: aim turns the axis to the source by the shortest ar
     CHECK(same(m.drawn(kHead), about({0, 1, 0}, 22.5f)));
 }
 
+TEST_CASE("bone constraints: aim takes the scale of every bone above, not only the parent's") {
+    NEEDS_3D();
+    // armature (scaled 0.1) > hips > eye; the target hangs from the armature itself.
+    Model m(skeleton({{"armature", -1}, {"hips", 0, {0, 10, 0}}, {"eye", 1, {0, 10, 0}}, {"target", 0, {20, 20, 0}}}),
+            R"([{"type":"aim","bone":"eye","source":"target","axis":"z"}])");
+    m.an().rt.pose.scale[0] = {0.1f, 0.1f, 0.1f};
+    m.pose(1, Quat{});
+    m.step();
+    CHECK(same(m.drawn(2), about({0, 1, 0}, 90)));  // the target stands level with the eye, to its +X
+}
+
 TEST_CASE("bone constraints: a rest that is not identity, and a source frame") {
     NEEDS_3D();
     const Quat restBone = about({0, 0, 1}, 90), restSource = about({0, 1, 0}, 30);
@@ -323,6 +336,45 @@ TEST_CASE("bone constraints: SpringBones start from the constrained pose and sti
     CHECK(std::fabs(m.an().palette.at(3).translation().x) < 0.01f);
 }
 
+TEST_CASE("bone constraints: a still model whose Face turns its eyes is not written again, nor under SpringBones") {
+    NEEDS_3D();
+    const char* const constraints = R"([{"type":"roll","bone":"twist","source":"hand","axis":"x"}])";
+    for (const bool springs : {false, true}) {
+        CAPTURE(springs);
+        const std::shared_ptr<SkeletonAsset> sk = body();
+        sk->nodes[kMarker].chain = "tail";
+        sk->nodes[kMarker].axis = {0, 0, 1};
+        sk->nodes[kMarker].length = 0.3f;
+        Model m(sk, constraints);
+        const Entity target = m.world.create("target", "target");
+        m.world.add<Transform>(target).position = {3, 2, 5};
+        m.world.add<Face>(m.e).lookAt = target;
+        if (springs) {
+            SpringBones& sb = m.world.add<SpringBones>(m.e);
+            sb.stiffness = 1.0f;
+            sb.gravity = {0, 0, 0};
+        }
+        const auto step = [&] {
+            update_face(m.world, kStep, {});
+            update_face_eyes(m.world, kStep);
+            m.step();
+            update_spring_bones(m.world, kStep);
+        };
+        for (int i = 0; i < 180; ++i) step();
+        REQUIRE(m.world.get<Face>(m.e)->rt.eyesDriven);
+        if (springs) REQUIRE(m.world.get<SpringBones>(m.e)->rt.asleep);
+        const std::uint64_t serial = m.an().rt.poseSerial;
+        for (int i = 0; i < 20; ++i) step();
+        CHECK(m.an().rt.poseSerial == serial);
+        // The eyes are still drawn, and a new pose of the clip gets them and the constraint again.
+        CHECK_FALSE(same(m.drawn(kEyeR), Quat{}));
+        m.pose(kHand, about({1, 0, 0}, 40));
+        step();
+        CHECK(same(m.drawn(kTwist), about({1, 0, 0}, 40)));
+        CHECK_FALSE(same(m.drawn(kEyeR), Quat{}));
+    }
+}
+
 TEST_CASE("bone constraints: nothing is carried from step to step, and the pose is given back") {
     NEEDS_3D();
     Model m(body(), R"([{"type":"roll","bone":"twist","source":"hand","axis":"x","weight":0.5}])");
@@ -424,6 +476,21 @@ TEST_CASE("bone constraints: hostile constraints teach and never break") {
     m.bc().constraints = "no";
     m.step();
     CHECK(m.bc().status.empty());
+}
+
+TEST_CASE("bone constraints: a wrong entry is said once while another entry is animated") {
+    NEEDS_3D();
+    Model m(body(), R"([{"type":"roll","bone":"twist","source":"hand","axis":"x"},
+                        {"type":"roll","bone":"no such bone","source":"hand","axis":"x"}])");
+    const std::uint64_t before = log_last_seq();
+    for (int i = 0; i < 10; ++i) {
+        m.bc().constraints[0]["weight"] = 0.1 * i;
+        m.step();
+    }
+    int said = 0;
+    for (const LogEntry& entry : recent_logs(4096, LogLevel::Warn, before))
+        said += entry.message.find("/1/bone") != std::string::npos;
+    CHECK(said == 1);
 }
 
 TEST_CASE("bone constraints: the component is registered with documented fields") {

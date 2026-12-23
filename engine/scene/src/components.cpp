@@ -4141,7 +4141,8 @@ static void register_bone_constraints(TypeRegistry& r) {
             "An array of {type, bone, source, ...}. type \"roll\": `bone` gets the turn `source` made since rest, only "
             "the part of it around `axis`. \"aim\": `bone` turns by the shortest arc so that its `axis` points at "
             "`source`. \"rotation\": `bone` gets the turn `source` made since rest. `bone` and `source` are node names "
-            "or canonical rig names; a bone takes one constraint. `axis` (roll, aim): \"x\", \"+y\", \"-z\"... or "
+            "of the model (`rig.info` lists them); a bone takes one constraint. `axis` (roll, aim): \"x\", \"+y\", "
+            "\"-z\"... or "
             "[x, y, z], in the frame the bone has at rest. `weight` 0..1 (1): how far from the bone's own rotation "
             "towards the constrained one. `sourceFrame` (roll, rotation): a quaternion [x, y, z, w] applied to the "
             "source's turn, for a source whose axes are laid out differently from the bone's.")

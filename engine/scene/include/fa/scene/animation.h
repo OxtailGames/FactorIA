@@ -35,7 +35,9 @@ void sample_clip(const SkeletonAsset& skeleton, const AnimClip& clip, float time
 Pose blend_poses(const Pose& a, const Pose& b, float weight);
 // Writes the palettes of an Animator (palette, skinPalettes) from `pose`, a pose of the skeleton the Animator plays. The Animator's own
 // update does it with the clip's pose (kept in rt.pose); update_ik3d does it again with the IK-adjusted copy.
-void animator_apply_pose(Animator& animator, const Pose& pose);
+// `derived`: the pose starts from the one written before and is computed again from it (BoneConstraints, SpringBones), so
+// rt.baseSerial keeps naming that one.
+void animator_apply_pose(Animator& animator, const Pose& pose, bool derived = false);
 // Writes the morph weights of the Animator's current pose (rt.pose.weights) into the MorphWeights of entity `e` by name, adding the
 // component the first time there is one to write. The rule: a target some playing clip drives is written every step the pose is built;
 // a target the Animator wrote at its last step that no clip drives now (a cross-fade ended, another clip started without a fade, the

@@ -2022,6 +2022,9 @@ struct AnimatorRuntime {
     // never repeats, not even after the runtime was reset or the component added again. A system that rewrites the palettes every
     // step (SpringBones) sees that another writer (a rebuilt clip pose, IK3D) replaced its palettes when the number is not the one it left.
     std::uint64_t poseSerial = 0;
+    // The last write that was not derived (animator_apply_pose): the pose BoneConstraints and SpringBones put theirs on top of.
+    // A system whose pose they start from (the eyes of a Face) looks here: a write on top of its own kept what it did.
+    std::uint64_t baseSerial = 0;
     // ---- Root motion (Animator.rootMotion, animation.h). The extraction runs in the sequential part of the step, the pose jobs only read.
     // The root bone: -2 = not resolved, -1 = the model has none, else the node; `rootChain` runs from the top-most ancestor to it.
     // `rootNodeKey` (the rootBone text) and `rootNodeFor` (the skeleton) are what it was resolved for: a change resolves it again.
@@ -2272,7 +2275,7 @@ struct FaceRuntime {
     std::array<std::int32_t, 2> eyeNode{-1, -1};
     std::array<Quat, 2> eyeTurn{};
     std::array<Quat, 2> eyeApplied{};  // the rotation last written to each eye bone
-    std::uint64_t eyeSerial = 0;       // Animator poseSerial after this system's own write
+    std::uint64_t eyeSerial = 0;       // Animator baseSerial after this system's own write
     bool eyesDriven = false;           // an eye bone is driven (lookX and lookY are not written to morph targets)
     bool warned = false;               // "nothing to drive" or a bad mood was already logged
 };
