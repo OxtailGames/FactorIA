@@ -42,6 +42,7 @@
 #include "fa/scene/camera_query.h"
 #include "fa/scene/feel.h"
 #include "fa/scene/animation.h"
+#include "fa/scene/bone_attachment.h"
 #include "fa/scene/sprite_animator.h"
 #include "fa/scene/bounds.h"
 #include "fa/scene/localize.h"
@@ -1749,7 +1750,9 @@ NATIVE(isTouching) {  // (entity, x, y, z, tolerance)
 }
 
 // Animator calls of entity.animator: (entity, method, a, b). Methods: play(clip, fade), stop, set(name, value),
-// trigger(name), sample(clip, time), layerWeight(layer, weight), layerPlay(layer, clip, fade), clips. Returns the clips for "clips", nothing else; failures throw a teaching Error.
+// trigger(name), sample(clip, time), layerWeight(layer, weight), layerPlay(layer, clip, fade), boneTransform(name), clips.
+// Returns the clips for "clips" and [position, rotation, scale] as nine numbers for "boneTransform", nothing else; failures
+// throw a teaching Error.
 NATIVE(animCall) {
     SETUP;
     ENTITY(e, 0);
@@ -1771,6 +1774,13 @@ NATIVE(animCall) {
     } else if (m == "layerPlay") {
         r = animator_play_layer(W, e, arg_str(ctx, argc, argv, 2), arg_str(ctx, argc, argv, 3),
                                 static_cast<float>(arg_num(ctx, argc, argv, 4, 0.2)));
+    } else if (m == "boneTransform") {
+        auto at = bone_world_matrix(W, e, arg_str(ctx, argc, argv, 2));
+        if (!at) return throw_err(ctx, at.error().to_string());
+        Vec3 position, rotation, scale;
+        decompose_trs(*at, position, rotation, scale);
+        return array_of(ctx, {position.x, position.y, position.z, rotation.x, rotation.y, rotation.z, scale.x, scale.y,
+                              scale.z});
     } else if (m == "clips") {
         auto c = animator_clips(W, e);
         if (!c) return throw_err(ctx, c.error().to_string());

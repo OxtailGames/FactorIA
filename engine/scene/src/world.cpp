@@ -1055,4 +1055,6 @@ void World::remove_observer(int id) {
     r.erase(std::remove_if(r.begin(), r.end(), [&](const auto& p) { return p.id == id; }), r.end());
 }
 
+void decompose_trs(const Mat4& m, Vec3& position, Vec3& eulerDeg, Vec3& scale) { decompose(m, position, eulerDeg, scale); }
+
 }  // namespace fa

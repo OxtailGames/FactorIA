@@ -64,7 +64,10 @@ Entity bone_attachment_target(const World& world, Entity e, const BoneAttachment
 // nothing was posed yet (the model is drawn at rest).
 const Pose* animator_final_pose(const World& world, Entity e);
 
-// Where the place `name` of the model of `e` is in the world, as it is drawn now. The errors list the names (did you mean).
+// Splits a TRS matrix into position, euler degrees (as Transform.rotation) and scale (defined in world.cpp).
+void decompose_trs(const Mat4& m, Vec3& position, Vec3& eulerDeg, Vec3& scale);
+
+// Where the place `name` of the model of `e` is in the world in the pose of this step. The errors list the names (did you mean).
 // Asking makes the Animator build its pose every step from then on, whatever rateByDistance says.
 Result<Mat4> bone_world_matrix(World& world, Entity e, std::string_view name);
 

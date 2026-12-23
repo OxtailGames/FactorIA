@@ -760,6 +760,10 @@
       throw new Error(`the Animator has no parameter '${name}'${closest(name, Object.keys(p)) ? `; did you mean '${closest(name, Object.keys(p))}'?` : "; declare it in the Animator's params"}`);
     }
     trigger(name) { N.animCall(this.$h, "trigger", String(name)); }
+    boneTransform(name) {
+      const t = N.animCall(this.$h, "boneTransform", String(name));
+      return { position: new Vec3(t[0], t[1], t[2]), rotation: new Vec3(t[3], t[4], t[5]), scale: new Vec3(t[6], t[7], t[8]) };
+    }
     get clips() { return N.animCall(this.$h, "clips").map((c) => c.name); }
     duration(clip) {
       const c = N.animCall(this.$h, "clips").find((x) => x.name === clip);
