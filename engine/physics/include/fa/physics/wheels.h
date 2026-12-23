@@ -40,18 +40,18 @@ struct WheelConstraint {
     Entity chassis;  // the entity with the RigidBody3D
     // The centre of the wheel with the suspension fully compressed, from the chassis entity's position.
     Vec3 anchor;
-    Vec3 up{0.0f, 1.0f, 0.0f};       // the suspension axis: the wheel travels from the anchor along -up
+    Vec3 up{0.0f, 1.0f, 0.0f};        // the suspension axis: the wheel travels from the anchor along -up
     Vec3 forward{0.0f, 0.0f, -1.0f};  // where the wheel rolls (turned by the steering)
-    float restLength = 0.18f;        // m from the anchor to the wheel's centre with the spring fully extended
+    float restLength = 0.18f;         // m from the anchor to the wheel's centre with the spring fully extended
     float radius = 0.32f;
     // Ray: a line down the suspension axis. Sphere: a ball of `radius` swept down it, which rounds off edges and kerbs.
     WheelCast cast = WheelCast::Ray;
     // Spring, bump and rebound damping, travel and bump stop (suspension_setup makes one from a frequency). The force at
     // `compression` m from fully extended is suspension_force's; its sag field is not used.
     Suspension suspension;
-    Entity antiRollPartner;         // the other wheel of the axle (of the same chassis), or null
+    Entity antiRollPartner;          // the other wheel of the axle (of the same chassis), or null
     float antiRollStiffness = 0.0f;  // N per m of difference in compression between the two
-    float driveTorque = 0.0f;       // Nm, positive drives forwards
+    float driveTorque = 0.0f;        // Nm, positive drives forwards
     // Nm >= 0, against the spin whichever way it goes: the brakes, and any drag that stops at standstill.
     float brakeTorque = 0.0f;
     float inertia = 1.0f;       // kg m^2 about the axle

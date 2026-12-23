@@ -113,8 +113,7 @@ Car& add_car(Sim& s, const CarSetup& k) {
     RigidBody3D& rb = *s.world.get<RigidBody3D>(car.chassis);
     rb.mass = k.mass;
     rb.centerOfMass = k.com;
-    const Suspension spring =
-        suspension_setup(k.frequency, k.damping, k.damping, kTravel, 0.02f, k.mass / 4.0f);
+    const Suspension spring = suspension_setup(k.frequency, k.damping, k.damping, kTravel, 0.02f, k.mass / 4.0f);
     int i = 0;
     for (const float z : {-kHalfBase, kHalfBase})
         for (const float x : {-kHalfTrack, kHalfTrack}) {
@@ -189,7 +188,8 @@ TEST_CASE("wheels: a car bounces at the suspension's frequency and dies down at 
     for (int i = 1; i < 240 && peaks.size() < 4; ++i) {
         s.step();
         const float y = s.position(c.chassis).y - rest;
-        if (i > 2 && last > before && last >= y && last > 0.0f) {  // a crest, refined by a parabola through three samples
+        if (i > 2 && last > before && last >= y &&
+            last > 0.0f) {  // a crest, refined by a parabola through three samples
             const float den = before - 2.0f * last + y;
             const float shift = den != 0.0f ? 0.5f * (before - y) / den : 0.0f;
             peaks.push_back(last - 0.25f * (before - y) * shift);
@@ -449,8 +449,8 @@ TEST_CASE("wheels: a chain with a wheeled body has no chain drag") {
         s.world.settings().gravity3D = {};
         std::vector<Entity> chain;
         for (int i = 0; i < 3; ++i) {
-            chain.push_back(add_box(s.world, "link" + std::to_string(i), {0.0f, 5.0f, float(i) * 1.5f},
-                                    {0.5f, 0.5f, 1.0f}, true));
+            chain.push_back(
+                add_box(s.world, "link" + std::to_string(i), {0.0f, 5.0f, float(i) * 1.5f}, {0.5f, 0.5f, 1.0f}, true));
             s.world.get<RigidBody3D>(chain.back())->velocity = {0.0f, 0.0f, -4.0f};
         }
         for (int i = 1; i < 3; ++i) {

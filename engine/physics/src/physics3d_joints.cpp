@@ -235,8 +235,8 @@ void Physics3D::apply_reference(JointState& j, const Body& a, const Body* b, con
         for (int i = 0; i < 3; ++i) j.refAxis[i] = j.rest.rotate(j.frame[i]);
         if (!jt.autoAnchor) return;
         // As for a slider: the zero of each translation that is not locked is where it was.
-        const Vec3 d = a.com() + frame_to_world(a.rot, j.anchorA) -
-                       (b ? b->com() + frame_to_world(b->rot, j.anchorB) : j.anchorB);
+        const Vec3 d =
+            a.com() + frame_to_world(a.rot, j.anchorA) - (b ? b->com() + frame_to_world(b->rot, j.anchorB) : j.anchorB);
         Vec3 shift{};
         for (int i = 0; i < 3; ++i) {
             if (j.dof[std::size_t(i)].motion == JointMotion3D::Locked) continue;
@@ -249,8 +249,8 @@ void Physics3D::apply_reference(JointState& j, const Body& a, const Body* b, con
         // The bodies are where they are; the zero of the slide is where it was: move B's point back along the axis
         // (anchorB and axisB are both in B's frame).
         const Vec3 n = b ? frame_to_world(b->rot, j.axisB) : j.axisB;
-        const Vec3 d = a.com() + frame_to_world(a.rot, j.anchorA) -
-                       (b ? b->com() + frame_to_world(b->rot, j.anchorB) : j.anchorB);
+        const Vec3 d =
+            a.com() + frame_to_world(a.rot, j.anchorA) - (b ? b->com() + frame_to_world(b->rot, j.anchorB) : j.anchorB);
         const float slid = r[16] * j.slideScale;
         j.anchorB -= j.axisB * (slid - dot(d, n));
         j.translation = slid;

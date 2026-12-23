@@ -1027,7 +1027,7 @@ private:
         std::string key;           // the wheel entity's id: the solve order
         Entity entity, chassisEntity;
         WheelState out;
-        std::size_t input = 0;  // its entry in wheelInput_
+        std::size_t input = 0;                                               // its entry in wheelInput_
         std::size_t chassis = kNoBody, partner = kNoBody, ground = kNoBody;  // partner: an index in wheels_
         int siblings = 1;                                                    // wheels of the same chassis
         bool usable = false, cast = false, hit = false, live = false;

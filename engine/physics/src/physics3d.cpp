@@ -1276,7 +1276,7 @@ void Physics3D::wake_near_voxel_edit(const Body& volume, const VoxelEdit& edit) 
         box.hi = max(box.hi, w);
     }
     box = aabb_grow(box, 0.1f);  // a resting body hovers a hair above the surface; the contact margin reaches further
-    wheels_wake_near(box);  // (a vehicle's wheels stand on the ground with the chassis well above it)
+    wheels_wake_near(box);       // (a vehicle's wheels stand on the ground with the chassis well above it)
     std::vector<std::uint32_t> near;
     query_candidates(box, near);
     for (const std::uint32_t k : near) {
@@ -1398,7 +1398,7 @@ void Physics3D::refresh_frame(Body& b) {
     }
     b.offset = turned_offset(r, b.localOffset);
     if (b.offset != oldOffset) b.originDirty = true;  // the entity origin hangs off the (offset) collider centre
-    if (b.hasCom) {  // it turns about its centre of mass, which stays where it is
+    if (b.hasCom) {                                   // it turns about its centre of mass, which stays where it is
         const Vec3 comW = turned_offset(r, b.localCom);
         b.center += b.comW - comW;
         b.comW = comW;
@@ -2513,7 +2513,7 @@ void Physics3D::step(World& world, float dt) {
             if (b.angDamping + drag > 0.0f) b.angVel *= 1.0f / (1.0f + h * (b.angDamping + drag));
             const bool uneven = b.kind == Body::Kind::Sphere && b.inertiaScale != Vec3{1, 1, 1};
             if (b.rotDyn && (b.kind != Body::Kind::Sphere || uneven) &&
-                b.angVel != Vec3{}) {  // a box turning in the air precesses like a real one
+                b.angVel != Vec3{}) {                    // a box turning in the air precesses like a real one
                 const Vec3* ax = uneven ? b.rot : b.ax;  // (see inv_inertia_mul)
                 const Vec3 w = world_to_frame(ax, b.angVel * kDegToRad);
                 const Vec3 turned = gyroscopic_step(w, {1.0f / b.invI.x, 1.0f / b.invI.y, 1.0f / b.invI.z}, h);

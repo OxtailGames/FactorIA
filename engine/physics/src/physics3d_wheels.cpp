@@ -13,12 +13,12 @@ namespace {
 constexpr float kDeg = 3.14159265358979323846f / 180.0f;  // radians per degree
 constexpr float kInvDeg = 180.0f / 3.14159265358979323846f;
 constexpr int kWheelIterations = 8;
-constexpr float kMinGroundCos = 0.3f;   // a surface further than this from facing up the suspension axis is a wall
-constexpr float kStickSpeed = 0.2f;     // m/s of ground speed below which friction is static: no slip, no creep
-constexpr float kMaxPushSpeed = 3.0f;   // m/s the suspension may push apart: a kerb or a deep landing does not launch
-constexpr float kMaxSpin = 1e4f;        // rad/s
-constexpr float kWheelRest = 0.05f;     // m/s of tyre surface below which a wheel is at rest
-constexpr float kCastMargin = 0.02f;    // m past the full extension the cast looks
+constexpr float kMinGroundCos = 0.3f;  // a surface further than this from facing up the suspension axis is a wall
+constexpr float kStickSpeed = 0.2f;    // m/s of ground speed below which friction is static: no slip, no creep
+constexpr float kMaxPushSpeed = 3.0f;  // m/s the suspension may push apart: a kerb or a deep landing does not launch
+constexpr float kMaxSpin = 1e4f;       // rad/s
+constexpr float kWheelRest = 0.05f;    // m/s of tyre surface below which a wheel is at rest
+constexpr float kCastMargin = 0.02f;   // m past the full extension the cast looks
 
 // `v` towards 0 by at most `step`, never past it.
 float toward_zero(float v, float step) { return v > 0.0f ? std::max(v - step, 0.0f) : std::min(v + step, 0.0f); }
@@ -80,9 +80,7 @@ bool input_changed(const WheelConstraint& a, const WheelConstraint& b) {
            !same_curve(a.tyre.lateral, b.tyre.lateral);
 }
 
-float friction_at(const std::vector<Vec2>& curve, float slip) {
-    return bounded(tyre_curve_at(curve, slip), 100.0f);
-}
+float friction_at(const std::vector<Vec2>& curve, float slip) { return bounded(tyre_curve_at(curve, slip), 100.0f); }
 
 // Friction per unit of slip at the start of a curve.
 float initial_slope(const std::vector<Vec2>& curve) {
@@ -338,8 +336,8 @@ void Physics3D::wheels_prepare(const World& world, Vec3 gravity, float dt, float
             const Vec3 origin = a.center - a.offset + frame_to_world(a.rot, in.anchor) + up * in.radius;
             const float height = dot(origin - w.planePoint, n);
             // How far down the axis the wheel's centre is when it touches the ground's plane.
-            const float centre = in.cast == WheelCast::Sphere ? (height - in.radius) / facing
-                                                              : height / facing - in.radius;
+            const float centre =
+                in.cast == WheelCast::Sphere ? (height - in.radius) / facing : height / facing - in.radius;
             const float x = std::min(in.restLength + in.radius - centre, in.restLength + 2.0f * in.radius);
             if (x > 0.0f && std::isfinite(x)) {
                 w.x = x;
@@ -444,8 +442,8 @@ void Physics3D::wheels_solve(float h) {
             const float load = w.lambdaN / h;
             float press = w.lambdaN;
             if (in.nominalLoad > 0.0f)
-                press *= clamp(1.0f - bounded(in.tyre.loadSensitivity, 100.0f) * (load / in.nominalLoad - 1.0f), 0.5f,
-                               1.5f);
+                press *=
+                    clamp(1.0f - bounded(in.tyre.loadSensitivity, 100.0f) * (load / in.nominalLoad - 1.0f), 0.5f, 1.5f);
             const float brake = in.brakeTorque * h;
             float lambdaF = 0.0f, lambdaS = 0.0f;
             if (press > 0.0f && w.kf > 1e-12f) {
@@ -457,8 +455,8 @@ void Physics3D::wheels_solve(float h) {
                 const float hold = lambdaF * r - inertia * w.omegaFree;
                 if (std::fabs(hold) > brake) {
                     const float beta = hold > 0.0f ? brake : -brake;
-                    lambdaF = (w.kf * w.lambdaF - v + r * (w.omegaFree + beta / inertia)) /
-                              (w.kf + r * r / inertia + softF);
+                    lambdaF =
+                        (w.kf * w.lambdaF - v + r * (w.omegaFree + beta / inertia)) / (w.kf + r * r / inertia + softF);
                 }
                 lambdaS = (w.ks * w.lambdaS - dot(rel, w.s)) / (w.ks + softS);
                 const float maxF = press * w.muLong, maxS = press * w.muLat;
