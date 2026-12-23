@@ -66,6 +66,19 @@ Json raw_values(const Model& model) {
 
 }  // namespace
 
+std::vector<int> roots_of(const Model& model, const std::vector<char>& marked) {
+    std::vector<char> seen(model.bones.size(), 0);
+    std::vector<int> roots;
+    for (std::size_t i = 0; i < marked.size(); ++i) {
+        if (!marked[i]) continue;
+        for (int b = int(i); b >= 0 && !seen[std::size_t(b)]; b = model.bones[std::size_t(b)].parent) {
+            seen[std::size_t(b)] = 1;
+            if (model.bones[std::size_t(b)].parent < 0) roots.push_back(b);
+        }
+    }
+    return roots;
+}
+
 Physics read_physics(const Model& model, const std::vector<std::string>& nodes, const std::set<int>& keep,
                      const std::vector<double>& weight, float scale, std::vector<Json>& extras) {
     Physics out;
@@ -126,12 +139,14 @@ Physics read_physics(const Model& model, const std::vector<std::string>& nodes, 
     }
 
     // The joints the skin has whatever happens, and what each chain adds to them.
-    std::vector<char> fixed(bones, 0);
-    std::size_t joints = 0;
+    std::vector<char> fixed(bones, 0), weighted(bones, 0);
     for (std::size_t i = 0; i < bones; ++i) {
-        fixed[i] = keep.count(int(i)) || (weight[i] > 0.0 && model.bones[i].parent < 0) ? 1 : 0;
-        joints += std::size_t(fixed[i]);
+        fixed[i] = keep.count(int(i)) ? 1 : 0;
+        weighted[i] = weight[i] > 0.0 ? 1 : 0;
     }
+    // A root takes the weight of the bones under it that do not fit (choose_joints).
+    for (const int root : roots_of(model, weighted)) fixed[std::size_t(root)] = 1;
+    std::size_t joints = std::size_t(std::count(fixed.begin(), fixed.end(), char(1)));
     std::vector<std::size_t> adds(paths.size(), 0);
     std::vector<double> held_weight(paths.size(), 0.0);
     for (std::size_t p = 0; p < paths.size(); ++p)

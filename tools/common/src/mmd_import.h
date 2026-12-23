@@ -54,6 +54,9 @@ struct Physics {
 // swing (the humanoid's). `nodes` are the bones' node names, `scale` metres per unit. Every bone of a chain is a joint of
 // the skin: when those and the ones `keep` and `weight` (the skin weight of each bone) hold pass the renderer's count,
 // the chains with the least weight are left still.
+// The bones without a parent that are, or have below them, a marked bone.
+std::vector<int> roots_of(const Model& model, const std::vector<char>& marked);
+
 Physics read_physics(const Model& model, const std::vector<std::string>& nodes, const std::set<int>& keep,
                      const std::vector<double>& weight, float scale, std::vector<Json>& extras);
 

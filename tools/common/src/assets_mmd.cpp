@@ -90,6 +90,11 @@ std::vector<int> choose_joints(const Model& model, Skinning& skinning, const std
             ++count;
         }
     if (count > std::size_t(kSkinMaxJoints)) {
+        // The roots become joints, so that there is always one above to take the weight.
+        for (const int root : roots_of(model, joint)) {
+            count += joint[std::size_t(root)] ? 0u : 1u;
+            joint[std::size_t(root)] = 1;
+        }
         std::vector<std::pair<double, int>> spare;
         for (int b = 0; b < bones; ++b)
             if (joint[std::size_t(b)] && !needed.count(b) && model.bones[std::size_t(b)].parent >= 0)
@@ -382,6 +387,17 @@ Result<ImportOutput> build_model(const Model& model, const ImportRequest& reques
             skin.inverseBind.push_back(Mat4::translate(convert.point(model.bones[std::size_t(b)].position) * -1.0f));
         if (!humanoid.empty()) skin.extras = Json::object({{"factoriaRig", Json::object({{"template", "humanoid"}})}});
         scene.skins.push_back(std::move(skin));
+        // glTF wants a skin's joints in one tree, and an MMD model may have several: they hang from one node then.
+        std::vector<char> isJoint(model.bones.size(), 0);
+        for (const int b : joints) isJoint[std::size_t(b)] = 1;
+        if (roots_of(model, isJoint).size() > 1) {
+            const int armature = int(scene.nodes.size());
+            for (std::size_t i = 0; i < model.bones.size(); ++i)
+                if (model.bones[i].parent < 0) scene.nodes[i].parent = armature;
+            GltfSceneNode top;
+            top.name = unique_name("Armature", used);
+            scene.nodes.push_back(std::move(top));  // `drawn` is not valid after this
+        }
     }
     scene.meshes.push_back(std::move(mesh));
     scene.materials = std::move(look->materials);

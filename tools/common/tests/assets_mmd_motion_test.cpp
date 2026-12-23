@@ -466,6 +466,35 @@ TEST_CASE("mmd motion: a motion of the face alone leaves the legs without tracks
     CHECK(track(clip_of(p), "knee_l", "rotation") != nullptr);
 }
 
+TEST_CASE("mmd motion: an IK chain that only another chain moves is solved too") {
+    mmd::Model model = mmd_character();
+    auto bone = [&](const char* name, int parent, Vec3 at) {
+        mmd::Bone b;
+        b.name = name;
+        b.parent = parent;
+        b.position = at;
+        model.bones.push_back(b);
+        return int(model.bones.size()) - 1;
+    };
+    // The toe's goal stays where it is, on no other bone, while the leg's one lifts the ankle.
+    const int toe = bone("左つま先", 7, {1, 0, -1});
+    const int goal = bone("左つま先ＩＫ", -1, {1, 0, -1});
+    mmd::IkLink ankle;
+    ankle.bone = 7;
+    model.bones[std::size_t(goal)].ikTarget = toe;
+    model.bones[std::size_t(goal)].ikLoops = 10;
+    model.bones[std::size_t(goal)].ikLimit = 1.0f;
+    model.bones[std::size_t(goal)].links = {ankle};
+
+    AssetsProject p;
+    import_model(p, model);
+    VmdFile f;
+    f.bones = {{"左足ＩＫ", 0}, {"左足ＩＫ", 15, {0, 3, 0}}};
+    import_motion(p, f);
+    CHECK(track(clip_of(p), "knee_l", "rotation") != nullptr);
+    CHECK(track(clip_of(p), "ankle_l", "rotation") != nullptr);
+}
+
 TEST_CASE("mmd: scale is above 0 and model is for a motion alone") {
     AssetsProject p;
     import_model(p);

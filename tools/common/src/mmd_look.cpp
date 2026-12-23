@@ -161,7 +161,9 @@ struct Builder {
         const std::string short_name = std::format("{}_{}{}", stem, out.images.size(), jpeg ? ".jpg" : ".png");
         p.path = dir + short_name;
         p.image = int(out.images.size());
-        out.images.push_back({clean_name(fs::path_to_utf8(found->stem())), {}, short_name});
+        // The name as the model writes it: the disk's spelling depends on the system.
+        const std::string written = name.substr(name.rfind('/') + 1);
+        out.images.push_back({clean_name(fs::path_to_utf8(fs::path_from_utf8(written).stem())), {}, short_name});
         out.files.push_back({p.path, std::move(kept)});
         byFile[real] = p;
         return p;

@@ -454,39 +454,51 @@ Result<ImportOutput> model_clip(const Motion& m, const Rig& rig, const ImportReq
     for (std::size_t i = 0; i < rig.boneMorphs.size(); ++i)
         if (boneMorphKeys[i])
             for (const BoneOffset& o : rig.boneMorphs[i].bones) moving[std::size_t(o.bone)] = 1;
-    // What takes from a moving bone moves too, along the whole chain of those that take.
-    const auto spread = [&] {
-        for (std::size_t i = 0; i < bones; ++i) {
-            std::vector<std::size_t> path;
-            std::size_t b = i;
-            while (!moving[b] && rig.bones[b].appendSource >= 0 && path.size() <= bones) {
-                path.push_back(b);
-                b = std::size_t(rig.bones[b].appendSource);
-            }
-            if (moving[b])
-                for (const std::size_t p : path) moving[p] = 1;
-        }
-    };
-    spread();
-    // An IK chain is solved only when the motion moves its bone, its target, a link or a bone above one of them: a
-    // motion of the face alone leaves the legs without tracks.
-    const auto carried = [&](int b) {
-        for (std::size_t steps = 0; b >= 0 && steps <= bones; ++steps, b = rig.bones[std::size_t(b)].parent)
-            if (moving[std::size_t(b)]) return true;
-        return false;
-    };
-    std::vector<char> driven(bones, 0);
+    // What takes from a moving bone moves too, along the whole chain of those that take. An IK chain is solved only when
+    // the motion moves its bone, its target, a link or a bone above one of them (a motion of the face alone leaves the
+    // legs without tracks); its links move then, which may bring in another chain.
+    std::vector<std::vector<std::size_t>> takers(bones), children(bones), chainsOf(bones);
     for (std::size_t i = 0; i < bones; ++i) {
         const Bone& b = rig.bones[i];
+        if (b.appendSource >= 0) takers[std::size_t(b.appendSource)].push_back(i);
+        if (b.parent >= 0) children[std::size_t(b.parent)].push_back(i);
         if (b.ikTarget < 0) continue;
-        bool any = carried(int(i)) || carried(b.ikTarget);
-        for (const IkLink& l : b.links) any = any || carried(l.bone);
-        driven[i] = any ? 1 : 0;
+        chainsOf[i].push_back(i);
+        chainsOf[std::size_t(b.ikTarget)].push_back(i);
+        for (const IkLink& l : b.links) chainsOf[std::size_t(l.bone)].push_back(i);
     }
+    std::vector<char> driven(bones, 0), carried(bones, 0);
+    std::vector<std::size_t> pending, reached;
     for (std::size_t i = 0; i < bones; ++i)
-        if (driven[i])
-            for (const IkLink& l : rig.bones[i].links) moving[std::size_t(l.bone)] = 1;
-    spread();
+        if (moving[i]) pending.push_back(i);
+    const auto move = [&](std::size_t b) {
+        if (moving[b]) return;
+        moving[b] = 1;
+        pending.push_back(b);
+    };
+    while (!pending.empty()) {
+        const std::size_t from = pending.back();
+        pending.pop_back();
+        for (const std::size_t t : takers[from]) move(t);
+        if (!carried[from]) {
+            carried[from] = 1;
+            reached.push_back(from);
+        }
+        while (!reached.empty()) {
+            const std::size_t at = reached.back();
+            reached.pop_back();
+            for (const std::size_t c : chainsOf[at]) {
+                if (driven[c]) continue;
+                driven[c] = 1;
+                for (const IkLink& l : rig.bones[c].links) move(std::size_t(l.bone));
+            }
+            for (const std::size_t c : children[at])
+                if (!carried[c]) {
+                    carried[c] = 1;
+                    reached.push_back(c);
+                }
+        }
+    }
     std::vector<std::size_t> kept;
     for (std::size_t i = 0; i < bones; ++i)
         if (moving[i]) kept.push_back(i);

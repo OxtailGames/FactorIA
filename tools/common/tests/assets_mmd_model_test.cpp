@@ -4,6 +4,7 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -199,6 +200,11 @@ TEST_CASE("mmd pmx: toon materials, pictures found without case, provenance and 
     AssetsProject p;
     const Json r = import_file(p, model_folder(p, "hero.pmx", write_pmx(mmd_character())));
     CHECK(r["details"]["toonMaterials"] == 2);
+    // The picture is face.png on the disk: its name is the model's spelling, the same on every system.
+    const Glb g = read_glb(read_all(p.file("assets/models/hero.glb")));
+    REQUIRE(g.data->images_count > 0);
+    REQUIRE(g.data->images[0].name);
+    CHECK(std::string(g.data->images[0].name) == "Face");
 
     const Json face = parse_json(read_all(p.file("assets/models/hero.material0.material.json")), "face").value();
     const Json body = parse_json(read_all(p.file("assets/models/hero.material1.material.json")), "body").value();
@@ -549,6 +555,55 @@ TEST_CASE("mmd: chains that do not fit in a skin's joints are left still, those 
     for (const Json& c : prefab.at("entity").at("components").at("SpringBones").at("chains"))
         sprung.push_back(c.at("root").get<std::string>());
     CHECK(sprung == std::vector<std::string>{"c1_0", "c2_0", "c4_0", "c5_0", "c6_0"});
+}
+
+TEST_CASE("mmd: over a skin's joints, no weight is lost where every bone above is without weights") {
+    mmd::Model model = mmd_character();
+    const int holder = add_bone(model, "holder", -1, {0, 0, 0});
+    for (int k = 0; k < 600; ++k) {
+        const int bone = add_bone(model, "gem" + std::to_string(k), holder, {0.01f * float(k), 1, 0});
+        mmd::Vertex v = model.vertices[0];
+        v.bones = {bone, -1, -1, -1};
+        v.weights = {1, 0, 0, 0};
+        model.vertices.push_back(v);
+        const std::uint32_t at = std::uint32_t(model.vertices.size()) - 1;
+        model.indices.insert(model.indices.end(), {at, 1, 2});
+        model.materials.back().indexCount += 3;
+    }
+    PmxOptions wide;
+    wide.indexSize = 2;
+
+    AssetsProject p;
+    const Json r = import_file(p, model_folder(p, "hero.pmx", write_pmx(model, wide)));
+    CHECK(r["details"]["joints"].get<int>() <= kSkinMaxJoints);
+    CHECK(said(r["warnings"], "handed it to their parents"));
+    const Glb g = read_glb(read_all(p.file("assets/models/hero.glb")));
+    const std::vector<float> weights = g.attribute(cgltf_attribute_type_weights, 1);
+    REQUIRE(weights.size() >= 600 * 4);
+    std::size_t lost = 0;
+    for (std::size_t i = 0; i + 3 < weights.size(); i += 4)
+        lost += std::abs(weights[i] + weights[i + 1] + weights[i + 2] + weights[i + 3] - 1.0f) > 0.01f ? 1u : 0u;
+    CHECK(lost == 0);
+}
+
+TEST_CASE("mmd: a model with weights in several trees of bones has them under one node, each where it was") {
+    mmd::Model model = mmd_character();
+    const int prop = add_bone(model, "prop", -1, {3, 2, 0});
+    mmd::Vertex v = model.vertices[0];
+    v.bones = {prop, -1, -1, -1};
+    v.weights = {1, 0, 0, 0};
+    model.vertices.push_back(v);
+    model.indices.insert(model.indices.end(), {4, 1, 2});
+    model.materials.back().indexCount += 3;
+
+    AssetsProject p;
+    import_file(p, model_folder(p, "hero.pmx", write_pmx(model)));
+    const Glb g = read_glb(read_all(p.file("assets/models/hero.glb")));
+    REQUIRE(g.node("prop").parent != nullptr);
+    CHECK(std::string(g.node("prop").parent->name) == "Armature");
+    CHECK(g.node("leg_ik_l").parent == g.node("prop").parent);
+    near3(g.world("prop"), {0.24f, 0.16f, 0.0f});
+    near3(g.world("head"), {0.0f, 1.28f, 0.0f});
 }
 
 #ifdef __APPLE__
