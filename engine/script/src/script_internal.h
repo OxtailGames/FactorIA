@@ -26,7 +26,9 @@
 #include "fa/scene/serialize.h"
 #include "fa/script/script.h"
 #include "fa/services/platform.h"
+#include "script_arena.h"
 #include "script_clock.h"
+#include "script_nav.h"
 #include "script_storage.h"
 
 namespace fa {
@@ -122,6 +124,12 @@ struct ScriptSystem::Impl {
         caseFixed;  // the same names -> the component they mean, so a repeat skips the search
     JSRuntime* rt = nullptr;
     JSContext* ctx = nullptr;
+    // The snapshot prototype (script_snapshot.h): the heap in an arena of ours, off unless asked for. The arena and the
+    // nav handles are declared before the JsVal members, so those are destroyed first.
+    bool useArena = false;
+    std::unique_ptr<ScriptArena> arena;
+    std::unique_ptr<NavRegistry> navRegistry;  // only with the arena
+    std::uint64_t runtimeSerial = 0;          // tells the images of one runtime from another's
     int observerId = -1;
     bool initialized = false;
 

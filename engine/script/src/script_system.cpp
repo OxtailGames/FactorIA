@@ -1,7 +1,9 @@
 // ScriptSystem: public API + runtime/module/error plumbing. Behaviours live in script_behaviours.cpp, natives in
 // script_natives.cpp, tools/tests/eval in script_tools.cpp, API description in script_api.cpp.
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <sstream>
@@ -1264,12 +1266,6 @@ bool ScriptSystem::Impl::init(ScriptHost& h, std::string* error) {
     wfcJobIds.clear();
     assembleJobIds.clear();
     ensure_builtin_components();
-    rt = JS_NewRuntime();
-    if (!rt) {
-        if (error) *error = "failed to create the JavaScript runtime";
-        return false;
-    }
-    reserve_class_ids(rt);
     // runtime.scriptMemoryMB and runtime.scriptFrameBudgetMs: a number or a number per platform (load_project checked the file;
     // a value out of range here, from a host that did not, is pulled into the range).
     Json proj = h.project_settings();
@@ -1304,6 +1300,24 @@ bool ScriptSystem::Impl::init(ScriptHost& h, std::string* error) {
     }
     // In 64 bits and saturated: a 32-bit size_t (the web build) cannot hold more than 4095 MB.
     const std::uint64_t memoryBytes = static_cast<std::uint64_t>(memoryLimitMB * 1024.0 * 1024.0);
+    // The snapshot prototype: the whole runtime (JSRuntime included) in an arena of ours when asked (script_snapshot.h).
+    const char* arenaEnv = std::getenv("FA_SCRIPT_ARENA");
+    if (useArena || (arenaEnv && std::string_view(arenaEnv) == "1")) {
+        // Room for the cap's fragmentation; only address space until it is used.
+        const std::uint64_t reserve = memoryBytes + memoryBytes / 2 + (16u << 20);
+        arena = ScriptArena::create(static_cast<std::size_t>(std::min<std::uint64_t>(reserve, SIZE_MAX / 2)));
+        if (arena) {
+            navRegistry = std::make_unique<NavRegistry>();
+            static std::atomic<std::uint64_t> serials{0};
+            runtimeSerial = ++serials;
+        }
+    }
+    rt = arena ? JS_NewRuntime2(&ScriptArena::functions(), arena.get()) : JS_NewRuntime();
+    if (!rt) {
+        if (error) *error = "failed to create the JavaScript runtime";
+        return false;
+    }
+    reserve_class_ids(rt);
     JS_SetMemoryLimit(rt, static_cast<size_t>(std::min<std::uint64_t>(memoryBytes, SIZE_MAX)));
     JS_SetMaxStackSize(rt, script_stack_budget());  // this thread runs the runtime; JS_NewRuntime took its stack top
     JS_SetInterruptHandler(rt, interrupt_cb, this);
@@ -1483,6 +1497,8 @@ void ScriptSystem::Impl::shutdown() {
     ctx = nullptr;
     if (rt) JS_FreeRuntime(rt);
     rt = nullptr;
+    arena.reset();
+    navRegistry.reset();
     initialized = false;
 }
 

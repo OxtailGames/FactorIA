@@ -1,0 +1,17 @@
+// A range of address space reserved once and committed as it grows, for the script heap arena (script_arena.h): the range
+// never moves, so an image of the heap can be copied back to the same addresses. One file per platform family.
+#pragma once
+
+#include <cstddef>
+
+namespace fa::vmem {
+
+// Reserves `bytes` of address space (no memory behind them yet). nullptr when the system refuses.
+void* reserve(std::size_t bytes);
+// Makes [base + from, base + to) readable and writable. False when the system has no memory for it.
+bool commit(void* base, std::size_t from, std::size_t to);
+void release(void* base, std::size_t bytes);
+// The granularity commit() rounds to.
+std::size_t page_size();
+
+}  // namespace fa::vmem

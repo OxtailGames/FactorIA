@@ -538,6 +538,8 @@ struct SkippedTool {
 
 class ScriptDebugger;
 
+struct ScriptSnapshotAccess;
+
 class ScriptSystem {
 public:
     ScriptSystem();
@@ -794,6 +796,7 @@ public:
     struct Impl;
 
 private:
+    friend struct ScriptSnapshotAccess;  // the snapshot prototype (src/script_snapshot.h)
     std::unique_ptr<Impl> impl_;
 };
 

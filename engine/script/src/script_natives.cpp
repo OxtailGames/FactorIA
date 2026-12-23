@@ -4641,12 +4641,12 @@ NATIVE(navFindTilePath) {  // ({ tilemap | grid, from, to, costs?, diagonals?, m
 // ---- reusable tile grids and flow fields (nav.createGrid / nav.flowField in factoria.js) ----------------------------
 // One JS object class holds either a cost grid or a flow field (which keeps its grid alive). The finalizer frees them, so a
 // script never has to release anything.
-struct NavHandle {
-    std::shared_ptr<NavCostGrid> grid;
-    std::shared_ptr<NavFlowField> field;
-};
 void nav_handle_finalizer(JSRuntime*, JSValue val) {
-    delete static_cast<NavHandle*>(JS_GetOpaque(val, g_navHandleClass));
+    auto* h = static_cast<NavHandle*>(JS_GetOpaque(val, g_navHandleClass));
+    if (h && h->registry)
+        h->registry->live.erase(h);  // a snapshot may still hold it
+    else
+        delete h;
 }
 
 NavHandle* nav_handle(JSContext* ctx, JSValueConst v, bool wantField, JSValue* exc) {
@@ -4672,6 +4672,10 @@ JSValue nav_new_handle(JSContext* ctx, NavHandle* h) {
         return obj;
     }
     JS_SetOpaque(obj, h);
+    if (NavRegistry* registry = impl_of(ctx)->navRegistry.get()) {
+        h->registry = registry;
+        registry->live.emplace(h, std::shared_ptr<NavHandle>(h));
+    }
     return obj;
 }
 
@@ -4691,7 +4695,7 @@ NATIVE(navGridNew) {  // (width, height, costs | undefined, originX, originY, ce
         }
         g->assign(costs);
     }
-    return nav_new_handle(ctx, new NavHandle{std::move(g), nullptr});
+    return nav_new_handle(ctx, new NavHandle{std::move(g), nullptr, nullptr});
 }
 NATIVE(navGridSet) {  // (grid, col, row, cost) -> false when the cell is off the map
     SETUP;
@@ -4811,7 +4815,7 @@ NATIVE(navFlowNew) {  // (grid, goals [c0, r0, c1, r1, ...], diagonals) -> flow 
         goals.push_back({static_cast<int>(std::floor(dc)), static_cast<int>(std::floor(dr))});
     }
     auto f = std::make_shared<NavFlowField>(h->grid, std::move(goals), arg_bool(ctx, argc, argv, 2));
-    return nav_new_handle(ctx, new NavHandle{h->grid, std::move(f)});
+    return nav_new_handle(ctx, new NavHandle{h->grid, std::move(f), nullptr});
 }
 NATIVE(navFlowDist) {  // (field, col, row) -> cost to the nearest goal, Infinity when none can be reached
     SETUP;
