@@ -143,6 +143,9 @@ additive `model` space layer with a [2d `grid` blend](ANIMATION_GRAPH.md#blend-s
 `head`, `arm_upper`) share the angle: along each chain they add up to all of it, so the head and the hands turn by the
 whole angle. Put the returned `animator.graph` and `animator.clips` on the entity's `Animator`.
 
+`assets.regenerate` on one of the poses runs the whole command again: it writes every pose and the layer's `mode`, `space` and
+`blend` anew, over what was changed by hand (the layer's other keys stay).
+
 ```js fragment
 update() {
   this.entity.animator.aim(world.find("target").position);   // every step: sets aimYaw and aimPitch
@@ -153,8 +156,8 @@ update() {
 bone `from` (default `head`, where it rests) in the entity's frame, limits them to `yaw` (default 90 on each side) and
 `pitch` (default 60), moves the parameters towards them by at most `speed` degrees a second (default 360, a fixed step a
 call; 0 = at once), and returns `{ yaw, pitch }`. It sets the parameters `params` (default
-`["aimYaw", "aimPitch"]`), which the Animator or its graph must declare. A point right behind keeps the side already turned to instead of
-swinging across. `yaw` and `pitch` take a number for both sides or `[min, max]`; use the range the poses were made for.
+`["aimYaw", "aimPitch"]`), which the Animator or its graph must declare. A point right behind (within 10 degrees)
+keeps the side already turned to instead of swinging across. `yaw` and `pitch` take a number for both sides or `[min, max]`; use the range the poses were made for.
 
 ## From scripts
 
