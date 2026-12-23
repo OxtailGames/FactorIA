@@ -26,7 +26,8 @@ export default class RagdollYard extends Behaviour {
     /** The body a drag holds and how far along the pointer's ray it is. */
     this.held = null;
     this.world.on("ragdoll.state", (d) => {
-      if (d.state === "ragdoll") this.falls++;
+      // A get-up with no room starts the fall again: the same fall, not another one.
+      if (d.state === "ragdoll" && d.previous !== "ragdoll") this.falls++;
       if (d.state === "animated" && d.previous === "gettingUp") this.gotUp++;
       this.report();
     });

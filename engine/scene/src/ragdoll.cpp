@@ -154,9 +154,14 @@ int end_grabs(World& world, Entity e, Ragdoll& r, const std::string& bone) {
 // A duplicate or a prefab of a held character carries its records, and a copy of each helper. The joints of the records
 // are the original's, or the game's when another entity has the name: they are forgotten untouched and in silence, and
 // the copied helpers, which no record names, go. `fresh` (the component was just made: loaded, pasted or brought back by
-// an undo) also forgets a record whose joint is not there, since this character never had that hold.
+// an undo) also forgets a record whose joint is not there or ties nothing of this character, which never had that hold.
+// One that made its holds keeps them until they are released, whatever the game did since with the body that is held.
 void disown(World& world, Entity e, Ragdoll& r, bool fresh) {
     const World& seen = world;
+    auto another = [&](Entity body) {
+        const Entity of = body.is_null() || !seen.alive(body) ? Entity{} : seen.parent(body);
+        return !of.is_null() && of != e && seen.get<Ragdoll>(of);
+    };
     std::vector<std::string> mine;
     if (const auto grabs = r.reactions.find("grabs"); grabs != r.reactions.end()) {
         for (std::size_t i = 0; i < grabs->size();) {
@@ -167,10 +172,13 @@ void disown(World& world, Entity e, Ragdoll& r, bool fresh) {
                 if (seen.id_of(c) == id) joint = c;
             const Joint3D* jt = joint.is_null() ? nullptr : seen.get<Joint3D>(joint);
             // Ours is a joint tied to a body of this character (a body destroyed since included), or a helper under it.
+            const bool own = (*grabs)[i]["own"].get<bool>();
             bool others = false;
             if (!jt)
                 others = fresh;
-            else if ((*grabs)[i]["own"].get<bool>())
+            else if (!fresh)
+                others = another(own ? jt->connected : joint);
+            else if (own)
                 others = jt->connected.is_null() || (seen.alive(jt->connected) && seen.parent(jt->connected) != e);
             else
                 others = seen.parent(joint) != e;

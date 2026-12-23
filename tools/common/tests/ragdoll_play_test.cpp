@@ -1052,7 +1052,9 @@ TEST_CASE("ragdoll replay hash: a powered ragdoll falling gives the committed va
     }
     CHECK(r.world().world_position(body_on(r, hero, "root")).y < 0.5f);  // it did fall
     const std::string got = fall.finish_hex().substr(0, 16);
-    INFO("ragdoll replay on ", FA_PLATFORM_NAME, ": ", got, " (made ", made.finish_hex().substr(0, 16), ")");
+    const std::string first = made.finish_hex().substr(0, 16);
+    // In the log of every platform, so that a difference says whether the character was already made otherwise.
+    MESSAGE("ragdoll replay on ", FA_PLATFORM_NAME, ": ", got, " (made ", first, ")");
     CHECK(got == "1fc4d981c81742df");
 }
 
@@ -1357,6 +1359,24 @@ TEST_CASE("a copy of a character that holds something takes none of its holds") 
         CHECK(grab_entities(r) == 1);
         CHECK(doll(r, hero).reactions.at("grabs").size() == 2);
     }
+}
+
+TEST_CASE("a body taken off the character while it is held is released as the others are") {
+    Rag r(kPersonModel, "humanoid");
+    const Entity hero = add_holder(r);
+    const Entity crate = named(r, "crate");
+    const Entity hand = body_on(r, hero, "hand_r");
+    REQUIRE(r.world().get<Joint3D>(crate)->connected == hand);
+    listen_released(r);
+    r.world().set_parent(hand, Entity{}, true);
+    r.engine.step(5);
+    CHECK(doll(r, hero).reactions.at("grabs").size() == 2);
+    CHECK(released(r) == 0);
+    CHECK(r.run("ragdoll.release", {{"entity", "hero"}}).at("released") == 2);
+    r.engine.step(2);
+    CHECK(released(r) == 2);
+    CHECK(r.world().get<Joint3D>(crate) == nullptr);
+    CHECK(grab_entities(r) == 0);
 }
 
 TEST_CASE("a copy made where the original is not sends nothing and leaves a joint of the game's own") {

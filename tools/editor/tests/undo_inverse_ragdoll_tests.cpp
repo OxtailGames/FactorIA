@@ -50,6 +50,14 @@ TEST_CASE("undo inverse: destroying a character that holds something brings its 
     CHECK(jt->type == JointType3D::Ball);
     CHECK(w.parent(jt->connected) == hero);
     CHECK(grabs() == 2);
+
+    r.run("scene.destroy", args);  // the redo
+    r.engine.step(2);
+    CHECK(released() == 4);
+    CHECK(w.get<Joint3D>(w.find("crate")) == nullptr);
+    for (const UndoCommand& c : plan->inverse) r.run(c.cmd, c.args);
+    r.engine.step(5);
+    CHECK(released() == 4);
     CHECK(r.run("ragdoll.release", {{"entity", "hero"}}).at("released") == 2);
     CHECK(w.get<Joint3D>(w.find("crate")) == nullptr);
 }
