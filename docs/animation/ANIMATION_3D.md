@@ -10,7 +10,8 @@ Pages: this one (the clips, IK, morph targets, spring bones, generators, retarge
 A skinned model made by `rig.bake` ([RIGGING.md](../RIGGING.md)) is animated with the same `*.anim.json` files, whose `format` is
 `factoria.anim3d/1` (`schemas/anim3d.schema.json`). A 2D clip drives fields of entities; a 3D clip drives the **bones** of the
 skin, each named by its canonical name (`thigh_l`, `spine_2`, `root`). The keys (`t`, `value`, `interp`, `in`, `out`), the easings
-and the events are the ones of the 2D clips.
+and the events are the ones of the 2D clips. An imported model keeps up to 8 joints a vertex
+([ASSETS_IMPORT.md](../assets/ASSETS_IMPORT.md), "Skin weights"); `rig.bake` writes 4.
 
 ```json
 { "format": "factoria.anim3d/1",

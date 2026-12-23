@@ -95,7 +95,7 @@ void parse_rig_skin(const Json& json, RigSkinSettings& out, std::vector<RigIssue
         if (!number_in(*it, 1, 4) || !it->is_number_integer())
             err("/skin/maxInfluences",
                 "maxInfluences must be a whole number from 1 to 4, got " + describe_json_value(*it),
-                "A vertex follows at most 4 bones (the renderer's JOINTS_0 / WEIGHTS_0).");
+                "A vertex of a rig follows at most 4 bones (what rig.skin writes: JOINTS_0 / WEIGHTS_0).");
         else
             out.maxInfluences = it->get<int>();
     }

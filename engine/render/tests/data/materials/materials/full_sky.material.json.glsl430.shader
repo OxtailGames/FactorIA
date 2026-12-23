@@ -1,7 +1,7 @@
 {
   "format": "factoria.shader/1",
   "engine": "0.74.0",
-  "template": "50d091fd4a76ee35e08c15e561729fc32f0cacbc4428500d111393de0e66b165",
+  "template": "a867b3615e65129c6def80c336308a2a0d77a52d7fb574ab80ee8c20c4ac9d36",
   "slang": "glsl430",
   "params": [],
   "textures": [],
@@ -153,7 +153,7 @@
       }
     },
     "mesh_skin": {
-      "vs": "#version 430\n\nuniform vec4 fa_skin[1];\nuniform vec4 fa_mesh_vs_params[16];\nlayout(binding = 0) uniform sampler2D fa_pal_tex_fa_pal_smp;\n\nlayout(location = 7) in vec4 fa_inst_m2;\nlayout(location = 0) in vec3 fa_position;\nlayout(location = 0) out vec3 v_pos;\nlayout(location = 1) out vec3 v_normal;\nlayout(location = 1) in vec3 fa_normal;\nlayout(location = 5) in vec4 fa_inst_m0;\nlayout(location = 6) in vec4 fa_inst_m1;\nlayout(location = 8) in vec4 fa_inst_m3;\nlayout(location = 9) in vec4 fa_joints;\nlayout(location = 10) in vec4 fa_weights;\nlayout(location = 2) in vec2 fa_texcoord0;\nlayout(location = 3) in vec4 fa_tangent;\nlayout(location = 4) in vec4 fa_color;\nvec3 fa_inst_tint;\nmat4 fa_model;\n\nvec3 fa_decode_tint(float enc)\n{\n    if (enc < 0.5)\n    {\n        return vec3(1.0);\n    }\n    int _57 = 16777215 - clamp(int(enc), 0, 16777215);\n    return vec3(float((_57 >> 16) & 255), float((_57 >> 8) & 255), float(_57 & 255)) * vec3(0.0039215688593685626983642578125);\n}\n\nvoid fa_inst_begin()\n{\n    float param = fa_inst_m2.w;\n    fa_inst_tint = fa_decode_tint(param);\n}\n\nvec4 fa_pal_texel(int t)\n{\n    return texelFetch(fa_pal_tex_fa_pal_smp, ivec2(t & 1023, t >> 10), 0);\n}\n\nmat4 fa_skin_matrix(vec4 joints, vec4 weights, inout int base)\n{\n    if (base < 0)\n    {\n        return mat4(vec4(1.0, 0.0, 0.0, 0.0), vec4(0.0, 1.0, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0));\n    }\n    base += int(fa_skin[0].x);\n    vec4 r0 = vec4(0.0);\n    vec4 r1 = vec4(0.0);\n    vec4 r2 = vec4(0.0);\n    for (int i = 0; i < 4; i++)\n    {\n        int _152 = base + ((int((joints[i] * 255.0) + 0.5) + ((weights[i] < 0.0) ? 256 : 0)) * 3);\n        float _157 = abs(weights[i]);\n        int param = _152;\n        r0 += (fa_pal_texel(param) * _157);\n        int param_1 = _152 + 1;\n        r1 += (fa_pal_texel(param_1) * _157);\n        int param_2 = _152 + 2;\n        r2 += (fa_pal_texel(param_2) * _157);\n    }\n    return mat4(vec4(r0.x, r1.x, r2.x, 0.0), vec4(r0.y, r1.y, r2.y, 0.0), vec4(r0.z, r1.z, r2.z, 0.0), vec4(r0.w, r1.w, r2.w, 1.0));\n}\n\nvec3 fa_world_position(vec3 p)\n{\n    return (fa_model * vec4(p, 1.0)).xyz;\n}\n\nvec3 fa_world_direction(vec3 n)\n{\n    vec3 _275 = cross(fa_model[1].xyz, fa_model[2].xyz);\n    return normalize((((_275 * n.x) + (cross(fa_model[2].xyz, fa_model[0].xyz) * n.y)) + (cross(fa_model[0].xyz, fa_model[1].xyz) * n.z)) * ((dot(fa_model[0].xyz, _275) < 0.0) ? (-1.0) : 1.0));\n}\n\nvoid fa_user_main()\n{\n    vec3 param = fa_position;\n    vec3 _310 = fa_world_position(param);\n    v_pos = _310;\n    vec3 param_1 = fa_normal;\n    v_normal = fa_world_direction(param_1);\n    gl_Position = mat4(fa_mesh_vs_params[0], fa_mesh_vs_params[1], fa_mesh_vs_params[2], fa_mesh_vs_params[3]) * vec4(_310, 1.0);\n}\n\nvoid main()\n{\n    fa_inst_tint = vec3(1.0);\n    fa_inst_begin();\n    vec4 param = fa_joints;\n    vec4 param_1 = fa_weights;\n    int param_2 = int(fa_inst_m0.w);\n    mat4 _396 = fa_skin_matrix(param, param_1, param_2);\n    fa_model = mat4(vec4(fa_inst_m0.xyz, 0.0), vec4(fa_inst_m1.xyz, 0.0), vec4(fa_inst_m2.xyz, 0.0), vec4(fa_inst_m3.xyz, 1.0)) * _396;\n    fa_user_main();\n}\n\n",
+      "vs": "#version 430\n\nuniform vec4 fa_skin[2];\nuniform vec4 fa_mesh_vs_params[16];\nlayout(binding = 0) uniform sampler2D fa_pal_tex_fa_pal_smp;\n\nlayout(location = 7) in vec4 fa_inst_m2;\nlayout(location = 0) in vec3 fa_position;\nlayout(location = 0) out vec3 v_pos;\nlayout(location = 1) out vec3 v_normal;\nlayout(location = 1) in vec3 fa_normal;\nlayout(location = 5) in vec4 fa_inst_m0;\nlayout(location = 6) in vec4 fa_inst_m1;\nlayout(location = 8) in vec4 fa_inst_m3;\nlayout(location = 9) in uvec4 fa_joints;\nlayout(location = 10) in uvec4 fa_weights;\nlayout(location = 2) in vec2 fa_texcoord0;\nlayout(location = 3) in vec4 fa_tangent;\nlayout(location = 4) in vec4 fa_color;\nvec3 fa_inst_tint;\nmat4 fa_model;\n\nvec3 fa_decode_tint(float enc)\n{\n    if (enc < 0.5)\n    {\n        return vec3(1.0);\n    }\n    int _66 = 16777215 - clamp(int(enc), 0, 16777215);\n    return vec3(float((_66 >> 16) & 255), float((_66 >> 8) & 255), float(_66 & 255)) * vec3(0.0039215688593685626983642578125);\n}\n\nvoid fa_inst_begin()\n{\n    float param = fa_inst_m2.w;\n    fa_inst_tint = fa_decode_tint(param);\n}\n\nvec4 fa_pal_texel(int t)\n{\n    return texelFetch(fa_pal_tex_fa_pal_smp, ivec2(t & 1023, t >> 10), 0);\n}\n\nfloat fa_skin_wide(uvec4 joints, uvec4 weights, int i, out int joint)\n{\n    uint _116 = uint(i & 1) * 16u;\n    joint = int((joints[i >> 1] >> _116) & 65535u);\n    return float((weights[i >> 1] >> _116) & 65535u) * 1.525902189314365386962890625e-05;\n}\n\nmat4 fa_skin_matrix(uvec4 joints, uvec4 weights, inout int base)\n{\n    if (base < 0)\n    {\n        return mat4(vec4(1.0, 0.0, 0.0, 0.0), vec4(0.0, 1.0, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0));\n    }\n    base += int(fa_skin[0].x);\n    vec4 r0 = vec4(0.0);\n    vec4 r1 = vec4(0.0);\n    vec4 r2 = vec4(0.0);\n    int _167 = int(fa_skin[1].x);\n    if (_167 == 0)\n    {\n        for (int i = 0; i < 4; i++)\n        {\n            float _185 = uintBitsToFloat(weights[i]);\n            int _199 = base + ((int(joints[i]) + ((_185 < 0.0) ? 256 : 0)) * 3);\n            float _202 = abs(_185);\n            int param = _199;\n            r0 += (fa_pal_texel(param) * _202);\n            int param_1 = _199 + 1;\n            r1 += (fa_pal_texel(param_1) * _202);\n            int param_2 = _199 + 2;\n            r2 += (fa_pal_texel(param_2) * _202);\n        }\n    }\n    else\n    {\n        float total = 0.0;\n        int param_6;\n        for (int i_1 = 0; i_1 < 8; i_1++)\n        {\n            if (i_1 >= _167)\n            {\n                break;\n            }\n            uvec4 param_3 = joints;\n            uvec4 param_4 = weights;\n            int param_5 = i_1;\n            float _254 = fa_skin_wide(param_3, param_4, param_5, param_6);\n            if (_254 == 0.0)\n            {\n                break;\n            }\n            int _265 = base + (param_6 * 3);\n            total += _254;\n            int param_7 = _265;\n            r0 += (fa_pal_texel(param_7) * _254);\n            int param_8 = _265 + 1;\n            r1 += (fa_pal_texel(param_8) * _254);\n            int param_9 = _265 + 2;\n            r2 += (fa_pal_texel(param_9) * _254);\n        }\n        if ((_167 < 8) && (total > 0.0))\n        {\n            vec4 _303 = vec4(total);\n            r0 /= _303;\n            r1 /= _303;\n            r2 /= _303;\n        }\n    }\n    return mat4(vec4(r0.x, r1.x, r2.x, 0.0), vec4(r0.y, r1.y, r2.y, 0.0), vec4(r0.z, r1.z, r2.z, 0.0), vec4(r0.w, r1.w, r2.w, 1.0));\n}\n\nvec3 fa_world_position(vec3 p)\n{\n    return (fa_model * vec4(p, 1.0)).xyz;\n}\n\nvec3 fa_world_direction(vec3 n)\n{\n    vec3 _403 = cross(fa_model[1].xyz, fa_model[2].xyz);\n    return normalize((((_403 * n.x) + (cross(fa_model[2].xyz, fa_model[0].xyz) * n.y)) + (cross(fa_model[0].xyz, fa_model[1].xyz) * n.z)) * ((dot(fa_model[0].xyz, _403) < 0.0) ? (-1.0) : 1.0));\n}\n\nvoid fa_user_main()\n{\n    vec3 param = fa_position;\n    vec3 _438 = fa_world_position(param);\n    v_pos = _438;\n    vec3 param_1 = fa_normal;\n    v_normal = fa_world_direction(param_1);\n    gl_Position = mat4(fa_mesh_vs_params[0], fa_mesh_vs_params[1], fa_mesh_vs_params[2], fa_mesh_vs_params[3]) * vec4(_438, 1.0);\n}\n\nvoid main()\n{\n    fa_inst_tint = vec3(1.0);\n    fa_inst_begin();\n    uvec4 param = fa_joints;\n    uvec4 param_1 = fa_weights;\n    int param_2 = int(fa_inst_m0.w);\n    mat4 _525 = fa_skin_matrix(param, param_1, param_2);\n    fa_model = mat4(vec4(fa_inst_m0.xyz, 0.0), vec4(fa_inst_m1.xyz, 0.0), vec4(fa_inst_m2.xyz, 0.0), vec4(fa_inst_m3.xyz, 1.0)) * _525;\n    fa_user_main();\n}\n\n",
       "reflection": {
         "vertex_func": {
           "entry_point": "main"
@@ -218,14 +218,14 @@
           },
           {
             "slot": 9,
-            "type": "vec4",
-            "base_type": "Float",
+            "type": "uvec4",
+            "base_type": "UInt",
             "glsl_name": "fa_joints"
           },
           {
             "slot": 10,
-            "type": "vec4",
-            "base_type": "Float",
+            "type": "uvec4",
+            "base_type": "UInt",
             "glsl_name": "fa_weights"
           }
         ],
@@ -233,13 +233,13 @@
           {
             "slot": 3,
             "stage": "vertex",
-            "size": 16,
+            "size": 32,
             "struct_name": "fa_skin",
-            "inst_name": "_113",
+            "inst_name": "_151",
             "glsl_uniforms": [
               {
                 "type": "vec4",
-                "array_count": 1,
+                "array_count": 2,
                 "offset": 0,
                 "glsl_name": "fa_skin"
               }
@@ -250,7 +250,7 @@
             "stage": "vertex",
             "size": 256,
             "struct_name": "fa_mesh_vs_params",
-            "inst_name": "_325",
+            "inst_name": "_453",
             "glsl_uniforms": [
               {
                 "type": "vec4",

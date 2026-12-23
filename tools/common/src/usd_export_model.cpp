@@ -309,11 +309,11 @@ Result<Model> read_model(const std::string& path, const ImportLimits& limits) {
                 for (const SkinVertices& sv : sk.skinVertices) {
                     if (sv.node != int(n) || sv.primitive != int(pi) || sv.rigid) continue;
                     if (sv.joints.size() * 3 != p.geometry.positions.size()) continue;
-                    p.influences = 4;
+                    p.influences = sv.influence_count();
                     for (std::size_t v = 0; v < sv.joints.size(); ++v)
-                        for (int k = 0; k < 4; ++k) {
-                            p.joints.push_back(sv.joints[v][std::size_t(k)]);
-                            p.weights.push_back(sv.weights[v][std::size_t(k)]);
+                        for (int k = 0; k < p.influences; ++k) {
+                            p.joints.push_back(sv.joint(v, k));
+                            p.weights.push_back(sv.weight(v, k));
                         }
                 }
                 if (p.influences > 0) node.skin = skin;

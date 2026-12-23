@@ -340,7 +340,7 @@ run while `time.scale` is 0. Headless runs animate exactly as windowed ones.
 The result is `Animator::skinPalettes` (`components.h`): per skin of the model, one skinning matrix per joint, in the glTF's
 model space (`jointGlobal * inverseBindMatrix`); `Animator::palette` is the first one. Entities without a skin or rigid
 part keep empty palettes. `skeleton.h` reads the rig (`load_skeleton`: nodes, skins, clips, and the
-`JOINTS_0`/`WEIGHTS_0` of every skinned primitive) and `animation.h` samples clips (`sample_clip`, `blend_poses`,
+`JOINTS_n`/`WEIGHTS_n` of every skinned primitive) and `animation.h` samples clips (`sample_clip`, `blend_poses`,
 `skin_palette`), both testable without a GPU. LINEAR, STEP and CUBICSPLINE samplers are supported; morph-target weights
 are not read yet (the targets themselves are imported with the model: `MorphWeights`).
 

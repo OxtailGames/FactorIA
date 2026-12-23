@@ -73,7 +73,7 @@ its arcs is ignored. A layer with another `timeCodesPerSecond` is re-timed to th
   they are, other formats converted to PNG, UDIM tiles not read. A texture that is not found is listed in
   `details.missingTextures`. A material without a preview surface shows the mesh's `displayColor`.
 - **Skeletons** (`Skeleton`, `SkelAnimation`, `BlendShape`): a skinned mesh gets a root node of its own. A vertex keeps
-  its 4 strongest joints, with a warning when it had more; a skin or a mesh over what the renderer draws (joints, morph
+  its 8 strongest joints ("Skin weights" in [ASSETS_IMPORT.md](ASSETS_IMPORT.md)), with a warning when it had more; a skin or a mesh over what the renderer draws (joints, morph
   targets) is imported whole and reported.
 - **Animation**: one clip, named after the file, with the animated transforms (sampled at every whole time code between
   their first and last key; rotations turn at an even speed between two samples), the skeletons' `translations`,

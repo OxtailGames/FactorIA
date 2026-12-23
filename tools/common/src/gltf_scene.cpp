@@ -619,7 +619,7 @@ private:
     std::set<std::string> extensions_;
     std::map<std::string, int> times_;  // the bytes of a time list -> its accessor
     std::string current_, over_;
-    // Per mesh: four joints and weights per vertex of the source mesh.
+    // Per mesh: kSkinMaxInfluences (8) joints and weights per vertex of the source mesh, the strongest first.
     std::vector<std::uint16_t> joints_;
     std::vector<float> weights_;
     double lostSum_ = 0.0, lostMax_ = 0.0;
@@ -631,8 +631,9 @@ void Writer::prepare_skinning(const GltfSceneMesh& m, const std::string& at) {
     weights_.clear();
     if (m.joints.empty()) return;
     const std::size_t n = m.data.vertex_count(), width = std::size_t(m.influences);
-    joints_.assign(n * 4, 0);
-    weights_.assign(n * 4, 0.0f);
+    constexpr std::size_t most = std::size_t(kSkinMaxInfluences);
+    joints_.assign(n * most, 0);
+    weights_.assign(n * most, 0.0f);
     std::vector<std::pair<std::uint32_t, double>> list;
     std::size_t reduced = 0, unweighted = 0;
     for (std::size_t v = 0; v < n; ++v) {
@@ -650,13 +651,13 @@ void Writer::prepare_skinning(const GltfSceneMesh& m, const std::string& at) {
         list.resize(count);
         if (list.empty()) {
             ++unweighted;
-            weights_[v * 4] = 1.0f;
+            weights_[v * most] = 1.0f;
             continue;
         }
         std::sort(list.begin(), list.end(), [](const auto& a, const auto& b) {
             return a.second != b.second ? a.second > b.second : a.first < b.first;
         });
-        const std::size_t kept = std::min<std::size_t>(4, list.size());
+        const std::size_t kept = std::min(most, list.size());
         double keptSum = 0.0, lost = 0.0;
         for (std::size_t k = 0; k < list.size(); ++k) (k < kept ? keptSum : lost) += list[k].second;
         if (kept < list.size()) {
@@ -667,19 +668,19 @@ void Writer::prepare_skinning(const GltfSceneMesh& m, const std::string& at) {
         }
         float rest = 0.0f;
         for (std::size_t k = 0; k < kept; ++k) {
-            joints_[v * 4 + k] = std::uint16_t(list[k].first);
+            joints_[v * most + k] = std::uint16_t(list[k].first);
             if (k == 0) continue;
-            weights_[v * 4 + k] = static_cast<float>(list[k].second / keptSum);
-            rest += weights_[v * 4 + k];
-            if (weights_[v * 4 + k] == 0.0f) joints_[v * 4 + k] = 0;
+            weights_[v * most + k] = static_cast<float>(list[k].second / keptSum);
+            rest += weights_[v * most + k];
+            if (weights_[v * most + k] == 0.0f) joints_[v * most + k] = 0;
         }
-        weights_[v * 4] = 1.0f - rest;
+        weights_[v * most] = 1.0f - rest;
     }
     out_.reducedVertices += reduced;
     out_.unweightedVertices += unweighted;
     if (reduced > 0)
-        warn(std::format("{}: {} vertices had more than 4 joints; the 4 strongest were kept and renormalised", at,
-                         reduced));
+        warn(std::format("{}: {} vertices had more than {} joints; the {} strongest were kept and renormalised", at,
+                         reduced, most, most));
     if (unweighted > 0) warn(std::format("{}: {} vertices had no weight and follow the first joint", at, unweighted));
 }
 
@@ -740,17 +741,29 @@ Json Writer::primitive_vertices(const GltfSceneMesh& m, const std::vector<std::u
     if (!d.colors.empty()) a["COLOR_0"] = floats(gather(d.colors, 4), 4, "VEC4", kArrayBuffer, false);
     if (!d.windData.empty()) a["COLOR_1"] = floats(gather(d.windData, 4), 4, "VEC4", kArrayBuffer, false);
     if (!joints_.empty()) {
-        std::vector<std::uint16_t> j16(n * 4);
-        for (std::size_t i = 0; i < n; ++i)
-            std::copy_n(joints_.data() + std::size_t(used[i]) * 4, 4, j16.data() + i * 4);
-        if (std::all_of(j16.begin(), j16.end(), [](std::uint16_t j) { return j < 256; })) {
-            std::vector<std::uint8_t> j8(j16.size());
-            std::transform(j16.begin(), j16.end(), j8.begin(), [](std::uint16_t j) { return std::uint8_t(j); });
-            a["JOINTS_0"] = accessor(j8.data(), j8.size(), kArrayBuffer, kUByte, n, "VEC4");
-        } else {
-            a["JOINTS_0"] = accessor(j16.data(), j16.size() * 2, kArrayBuffer, kUShort, n, "VEC4");
+        // One set of four (JOINTS_n, WEIGHTS_n), and the second only when a vertex written here follows more than four joints.
+        constexpr std::size_t most = std::size_t(kSkinMaxInfluences);
+        bool second = false;
+        for (std::size_t i = 0; i < n && !second; ++i)
+            for (std::size_t k = 4; k < most; ++k) second = second || weights_[std::size_t(used[i]) * most + k] > 0.0f;
+        for (std::size_t set = 0; set < (second ? 2u : 1u); ++set) {
+            std::vector<std::uint16_t> j16(n * 4);
+            part.resize(n * 4);
+            for (std::size_t i = 0; i < n; ++i) {
+                const std::size_t from = std::size_t(used[i]) * most + set * 4;
+                std::copy_n(joints_.data() + from, 4, j16.data() + i * 4);
+                std::copy_n(weights_.data() + from, 4, part.data() + i * 4);
+            }
+            const std::string index = std::to_string(set);
+            if (std::all_of(j16.begin(), j16.end(), [](std::uint16_t j) { return j < 256; })) {
+                std::vector<std::uint8_t> j8(j16.size());
+                std::transform(j16.begin(), j16.end(), j8.begin(), [](std::uint16_t j) { return std::uint8_t(j); });
+                a["JOINTS_" + index] = accessor(j8.data(), j8.size(), kArrayBuffer, kUByte, n, "VEC4");
+            } else {
+                a["JOINTS_" + index] = accessor(j16.data(), j16.size() * 2, kArrayBuffer, kUShort, n, "VEC4");
+            }
+            a["WEIGHTS_" + index] = floats(part, 4, "VEC4", kArrayBuffer, false);
         }
-        a["WEIGHTS_0"] = floats(gather(weights_, 4), 4, "VEC4", kArrayBuffer, false);
     }
     targets = Json::array();
     for (const MeshMorphTarget& t : m.morphs.targets) {
