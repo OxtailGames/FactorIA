@@ -105,13 +105,6 @@ bool record_matches(const Joint3D& jt) {
 }
 }  // namespace
 
-// An impulse at offset r from the body's centre, and a pure angular impulse.
-void Physics3D::push_at(Body& b, Vec3 r, Vec3 impulse) {
-    b.vel += impulse * b.invMass;
-    b.angVel += inv_inertia_mul(b, cross(r, impulse)) * kRadToDeg;
-}
-void Physics3D::push_ang(Body& b, Vec3 L) { b.angVel += inv_inertia_mul(b, L) * kRadToDeg; }
-
 // What a joint carries over to start the next solve with.
 void Physics3D::drop_impulses(JointState& j) {
     j.pImp = j.aImp = {};

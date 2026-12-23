@@ -1398,12 +1398,6 @@ Vec3 Physics3D::point_velocity(const Body& b, Vec3 r) {
     return b.rotDyn ? b.vel + cross(b.angVel * kDegToRad, r) : b.vel;
 }
 
-// World inverse inertia times v: R * diag(invI) * R^T * v. Zero for bodies contacts cannot turn.
-Vec3 Physics3D::inv_inertia_mul(const Body& b, Vec3 v) {
-    if (!b.rotDyn) return {};
-    return frame_to_world(b.ax, world_to_frame(b.ax, v) * b.invI);
-}
-
 // Original torque-free solver for one pair: one contact point, no angular terms (spheres, locked boxes, kinematic).
 void Physics3D::solve_pair(Body& a, Body& b, const Contact& c, float, float& impact, bool carried, bool positional) {
     const float ia = a.invMass, ib = b.invMass, sum = ia + ib;

@@ -681,7 +681,12 @@ private:
     static void refresh_frame(Body& b);
     static void turn_by(Body& b, Vec3 radians);  // rotate the orientation directly (position-level correction)
     static void integrate_orient(Body& b, float seconds);
-    static Vec3 inv_inertia_mul(const Body& b, Vec3 v);
+    // World inverse inertia times v: R * diag(invI) * R^T * v. Zero for bodies contacts cannot turn. Inline, as the two
+    // pushes below: the joint solver calls them for every row of every iteration, from three source files.
+    static Vec3 inv_inertia_mul(const Body& b, Vec3 v) {
+        if (!b.rotDyn) return {};
+        return frame_to_world(b.ax, world_to_frame(b.ax, v) * b.invI);
+    }
     static Vec3 point_velocity(const Body& b, Vec3 r);
     void solve_pair(Body& a, Body& b, const Contact& c, float h, float& impact, bool carried, bool positional);
     static bool build_rigid_contact(const Body& a, const Body& b, std::size_t ia, std::size_t ib, const Contact& c,
@@ -1012,8 +1017,11 @@ private:
     void solve_length_limits(JointState& j, Body& A, Body* B, float h, Vec3 n, const HeldRow& row, float value,
                              float lower, float upper, float& lowImp, float& upImp);
     void solve_distance(JointState& j, Body& A, Body* B, float h);
-    static void push_at(Body& b, Vec3 r, Vec3 impulse);  // impulse at offset r from the centre
-    static void push_ang(Body& b, Vec3 L);               // pure angular impulse
+    static void push_at(Body& b, Vec3 r, Vec3 impulse) {  // impulse at offset r from the centre
+        b.vel += impulse * b.invMass;
+        b.angVel += inv_inertia_mul(b, cross(r, impulse)) * kRadToDeg;
+    }
+    static void push_ang(Body& b, Vec3 L) { b.angVel += inv_inertia_mul(b, L) * kRadToDeg; }  // pure angular impulse
 
     // ---- shapes of meshes, shared by every collider of the same mesh
     std::map<std::string, std::shared_ptr<ShapeData>> shapes_;
