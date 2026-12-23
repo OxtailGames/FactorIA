@@ -375,6 +375,22 @@ have different joint counts (they are different models in practice). A character
 palette image (1M texels, 349 000 joints, fewer on a GPU with a small texture limit; 3 texels a joint) is drawn in its
 bind pose with one warning: use models with fewer joints before drawing fewer characters.
 
+### 9.25.5 Put a sword in the hand
+
+A thing held by a skinned 3D model is a child of the character with a `BoneAttachment`; do not move it from a script.
+
+```
+rig.info {"path": "assets/models/hero.glb"}                       // bones, rig roles and sockets it has
+rig.add_socket {"path": "assets/models/hero.glb", "name": "grip", "bone": "hand_r", "offset": [0, -0.05, 0]}
+scene.set_parent {"id": "sword", "parent": "hero"}
+scene.set_component {"id": "sword", "component": "BoneAttachment", "fields": {"bone": "grip"}}
+game.screenshot                                                   // look; then adjust offset and rotation
+```
+
+It follows clips, fades, root motion, IK and spring bones; the entity's children and its collider follow too (colliders
+one step behind). `Transform` is not used while attached: place it with `offset`, `rotation`, `scale`. To drop it, set
+`enabled` to false and take it out of the character. Full reference: `docs_read {"name":"animation-3d-attach"}`.
+
 ### 9.25.2 Building a character in parts, and animating it with commands
 
 A 2D character made of separate parts (head, body, arms, legs) animates better than a flat sheet and you can fix one pose

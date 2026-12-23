@@ -18,7 +18,7 @@ a headless run, a replay and the test runner see exactly what a player sees.
 
 ## Pages
 
-This page has the overview and the Animator component with its state machine. The rest is on eight pages (`docs.read animation-graph`, `animation-2d`, `animation-3d`, `animation-3d-motion`, `animation-tweens`, `animation-timeline`, `animation-kits`, `animation-faces`; a heading is found on its page by itself):
+This page has the overview and the Animator component with its state machine. The rest is on nine pages (`docs.read animation-graph`, `animation-2d`, `animation-3d`, `animation-3d-motion`, `animation-3d-attach`, `animation-tweens`, `animation-timeline`, `animation-kits`, `animation-faces`; a heading is found on its page by itself):
 
 - [Animation graphs](animation/ANIMATION_GRAPH.md): the grammar of `when`, `*.animgraph.json` files shared by several entities (`Animator.graph`), how they merge with the inline fields, what `validate` checks.
 - [2D animation](animation/ANIMATION_2D.md): `*.anim.json` clips, SpriteAnimator sprite sheets, rigid parts, Bone2D, SpriteSkin and IK2D.

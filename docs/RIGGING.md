@@ -47,6 +47,7 @@ vertex carries up to four bones with normalised weights, computed from the docum
 | `rig.info {path, fit?}` | Validity with ALL issues (JSON pointer, what is wrong, fix, "did you mean"), the output, whether the `.glb` is fresh, and the fit. Read-only. |
 | `rig.add_chain {path, part, from?, segments?, count?, name?, mirror?, bake?, overwrite?}` | Records a chain of swinging bones along a model part (hair, a cape, a skirt, ears), fits and bakes again; see "Secondary chains". Writes nothing when a name is wrong or the fit fails. |
 | `rig.remove_chain {path, name, bake?, overwrite?}` | Takes a chain out of the document, fits and bakes again. |
+| `rig.add_socket {path, name, bone, offset?, rotation?, scale?}`, `rig.remove_socket {path, name}` | Named places things are attached to (a grip in a hand): in the document's `sockets`, or in the import settings of a `.glb` or `.gltf` from elsewhere ([Things on bones and sockets](animation/ANIMATION_3D_ATTACH.md#sockets)). |
 | `rig.bake {path?, force?, dryRun?, overwrite?, mergeParts?}` | Bakes the documents whose `.glb` is missing or stale (one with `path`; `force` also the fresh ones), with provenance and a recipe in `assets.json`. `mergeParts` welds the parts that share a material into one submesh (see "The `.glb`"). |
 
 The `skin3d.*` commands (below) change the document's `skin` section and look at the weights.

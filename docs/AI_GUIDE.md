@@ -69,6 +69,7 @@ Read a section with `docs_read {"name":"ai-guide","heading":"<title>"}` (CLI: `f
 - 9.25.4 Rig and animate a drawn character [recipes-ui-assets]
 - 9.25.3 Hair [recipes-ui-assets]
 - 9.25.1 Analytics with consent and remote config [recipes-ui-assets]
+- 9.25.5 Put a sword in the hand [recipes-ui-assets]
 - 9.26 2D production: flipped tiles, 9-slice, lights, parallax, joints [recipes-production]
 - 9.27 Enemies that think and find their way: `bt` plus `nav.findTilePath` [recipes-production]
 - 9.28 Local multiplayer: one player per pad or key block [recipes-production]

@@ -14,7 +14,8 @@ scene.set_component {"id": "sword", "component": "BoneAttachment", "fields": {"b
 `bone` takes a bone name of the model, a rig role with its side (`hand_r`, `spine_2`, `head`: `role[_index][_side]`,
 [RIGGING.md](../RIGGING.md)) or a socket (below). `rig.info {"path": "assets/models/hero.glb"}` lists all three. Then
 put the sword where it belongs in the hand with `offset`, `rotation` and `scale`, in the frame of the bone; in the editor,
-drag it with the gizmo.
+drag it with the gizmo. `scale` takes the place of `Transform.scale`: copy it over if the thing was not at size 1 (the
+editor's "Attach to bone..." does).
 
 | Field | What it is |
 |---|---|
@@ -41,6 +42,10 @@ drag it with the gizmo.
   was destroyed: the entity stays at its parent.
 - **Every step, whatever `rateByDistance` says.** A character with something attached to it builds its pose every fixed
   step, so what the thing touches does not depend on where the camera is, and a run with no graphics gets the same state.
+- **A model written again while the game runs** (hot reload): an `Animator` keeps the skeleton it loaded until the scene is
+  loaded again, and what is attached stays on what is drawn. A socket added to the file is picked up.
+- **Prefabs.** Entity ids in `target` are kept as written, not remapped per instance. For a character and its sword in one
+  prefab, leave `target` empty: each sword then hangs from its own character.
 
 ## Colliders, triggers and bodies
 
@@ -67,9 +72,14 @@ Picking it up again is `setParent(hero)` and `enabled = true`.
 
 ## In the editor
 
-Outside Play a thing hangs from the model's rest pose, or from the previewed pose while a clip is previewed. The gizmo edits
-`offset` and `rotation` (one undo per drag), the Inspector offers the bones, roles and sockets of the target, and the
-Hierarchy has "Attach to bone...".
+Outside Play a thing hangs where the model is drawn: its rest pose, since the edit view does not play skinned clips (the
+Animation panel's 3D preview is a view of its own), or the pose that stepped frames left (`game.step`).
+
+- **Hierarchy**, right-click an entity, **Attach to bone...**: pick the character and the bone, role or socket. It makes
+  the entity a child of the character and adds the component, as one undo step.
+- **Gizmo**: Move and Rotate on an attached entity write `offset` and `rotation`, Scale writes `scale`; `Transform` stays
+  as it is. One undo step per drag.
+- **Inspector**: `bone` is a list, with a filter, of the sockets, bones and rig roles of the target.
 
 ## Sockets
 
@@ -83,8 +93,8 @@ rig.add_socket {"path": "assets/models/knight.glb", "name": "back", "bone": "spi
 rig.remove_socket {"path": "assets/models/hero.rig.json", "name": "grip"}
 ```
 
-- **A rig document** (`*.rig.json`): the socket goes into its `sockets` list (at most 64) and `rig.bake` writes it into the
-  `.glb` as a node under the bone, with no joint and the extras `{"socket": true}`.
+- **A rig document** (`*.rig.json`): the socket goes into its `sockets` list (at most 64) and the rig is baked again: the
+  `.glb` has it as a node under the bone, with no joint and the extras `{"socket": true}`.
 - **A model from elsewhere** (`.glb`, `.gltf`): the socket goes into the file's import settings in `assets.json`
   (`"import": {"sockets": [...]}`); the file is not written. These win over a node of the same name.
 - **Nodes of the file** work too: any node of a glTF can be named in `bone`, so sockets made in a modelling tool (empty
