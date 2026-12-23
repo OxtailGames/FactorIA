@@ -226,8 +226,9 @@ assets_import {"source":"C:/art/hero.aseprite","license":"CC-BY 4.0","author":"A
   glTF are copied. Not read: `.blend`, WebP, GIF, SVG (`assets_rasterize_svg` makes the PNG). The full list is in `docs_read {"name":"assets"}`.
 - **Crowds of one deforming thing** (flags, grass, fish): record the motion once with
   `model_bake_cache {"entity":"Flag","duration":2,"path":"assets/flag.fageo"}` (skin, morphs, spring bones, procedural
-  meshes; the open scene is not touched) and give each copy a `GeometryCache` with its own `time`. A cache of 32 MB of
-  frames or less plays from the GPU and the copies draw instanced (`GeometryCache.playback`).
+  meshes; the open scene is not touched) and give each copy a `GeometryCache` with its own `time`. Tracks of 32 MB of
+  frames or less together play from the GPU and the copies draw instanced (`GeometryCache.playback`); all of them share
+  512 MB (128 MB on phones and the web) and what does not fit streams.
 - **Check a sheet before wiring it in.** `assets_preview_sheet {"path":"assets/art/coin_spin.png","clip":"spin","onion":true}` draws the labelled grid (frame numbers, cell edges, pivot) and warns about empty frames, ink on the edge of a cell and a loop that jumps; play the clip by name with `SpriteAnimator {"clip":"spin"}`.
 - **Read `nextSteps` and `warnings`.** They hold the `Sprite` and `SpriteAnimator` fields to use for a sheet (columns,
   rows, first and last frame, fps), the size of a model, and what could not be carried over (the direction of a tag, blend

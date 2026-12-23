@@ -1,11 +1,13 @@
 #include "geo_cache_draw.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <format>
 
 #include "fa/core/fs.h"
+#include "fa/core/jobs.h"
 #include "fa/core/log.h"
 #include "morph.h"
 
@@ -18,6 +20,10 @@ constexpr int kAhead = 4;  // frames asked from the workers ahead of the one on 
 constexpr int kMinImageWidth = kMorphMinWidth;
 // Builds another world may go without drawing before its instances are freed (an editor preview, a capture).
 constexpr std::uint64_t kForeignGraceBuilds = 600;
+// What a job reads of a track that goes to the GPU, and what one frame copies of its upload: a frame of the game never
+// waits for the whole of either. Without workers the job runs on the main thread, so it takes less.
+constexpr std::uint64_t kBakeChunk = 4u << 20, kBakeChunkInline = 1u << 20;
+constexpr std::uint64_t kUploadChunk = 8u << 20;
 // A longer step between two drawn frames is a jump, not motion: the velocities say nothing about it.
 constexpr double kMaxMotionSeconds = 0.25;
 
@@ -126,6 +132,7 @@ void GeoCacheMeshes::destroy(Instance& in) {
         destroy_buffers(*k);
         byId_.erase(k->id);
         k->baked.reset();
+        k->wanted.reset();
     }
     in.tracks.clear();
     in.cache.reset();
@@ -137,6 +144,7 @@ void GeoCacheMeshes::clear() {
     byId_.clear();
     for (auto& [key, b] : baked_) destroy_baked(*b);
     baked_.clear();
+    overTotal_.clear();
     plans_.clear();
     stream_.clear();
     library_.clear();
@@ -165,7 +173,7 @@ void GeoCacheMeshes::sweep(const World* world, std::uint64_t build) {
         it = instances_.erase(it);
     }
     forget_unused(gone);
-    drop_unused_baked();
+    drop_unused_baked(build);
 }
 
 void GeoCacheMeshes::reload(const std::string& path) {
@@ -264,95 +272,86 @@ const GeoCacheAnimPlan& GeoCacheMeshes::plan(const std::shared_ptr<const GeoCach
     return p.plan;
 }
 
-std::shared_ptr<GeoCacheMeshes::Baked> GeoCacheMeshes::bake(const std::shared_ptr<const GeoCache>& cache,
-                                                            std::size_t track, bool tangents) {
-    std::shared_ptr<Baked>& slot = baked_[{cache.get(), {track, tangents}}];
-    if (!slot) {
-        // One that cannot be made stays here without slots, so it is tried (and reported) once.
-        slot = std::make_shared<Baked>();
-        slot->cache = cache;
-        if (!make_baked(*slot, track, plan(cache, track, tangents), tangents)) destroy_baked(*slot);
-    }
-    return slot->slots.empty() ? nullptr : slot;
-}
-
-bool GeoCacheMeshes::make_baked(Baked& b, std::size_t track, const GeoCacheAnimPlan& anim, bool tangents) {
-    const GeoCache& cache = *b.cache;
-    const GeoCacheTrackInfo& t = cache.info().tracks[track];
-    gpu::Device& device = gpu_.device();
-    const auto no = [&](const std::string& why) {
-        FA_WARN("geocache", "'{}', track '{}' cannot play from the GPU: {}. It streams.", cache.path(), t.name, why);
-        return false;
-    };
-    if (!device.pixel_format_caps(gpu::PixelFormat::Rgba32F).sample)
-        return no("this GPU cannot sample 32-bit float textures in the vertex stage");
-    const int side = device.limits().maxImageSize2d > 0 ? device.limits().maxImageSize2d : 4096;
-    const std::size_t targets = anim.targetFrame.size();
-    const std::uint64_t stride = tangents ? 3 : 2;
-    const std::uint64_t texels = std::uint64_t(targets) * t.maxVertices * stride;
-    if (texels == 0 || texels > std::uint64_t(side) * std::uint64_t(side))
-        return no(std::format("its {} frames of {} vertices do not fit the largest image this GPU makes ({}x{})",
-                              targets, t.maxVertices, side, side));
-    int width = std::min(kMinImageWidth, side);
-    while (width < side && (texels + std::uint64_t(width) - 1) / std::uint64_t(width) > std::uint64_t(side)) width *= 2;
-    width = std::min(width, side);
-    const std::uint64_t rows = (texels + std::uint64_t(width) - 1) / std::uint64_t(width);
-    if (rows > std::uint64_t(side)) return no("its frames do not fit the largest image this GPU makes");
-
-    std::vector<float> deltas(static_cast<std::size_t>(rows) * static_cast<std::size_t>(width) * 4, 0.0f);
-    std::vector<MeshVertex> base;
+struct GeoCacheMeshes::BakeData {
+    std::shared_ptr<const GeoCache> cache;
+    std::size_t track = 0;
+    GeoCacheAnimPlan anim;
+    bool tangents = false;
+    std::size_t floats = 0;  // of the delta image
+    std::atomic<bool> cancelled{false};
+    // Filled by read(), one call at a time; the main thread looks between calls.
+    std::size_t next = 0;  // stored frames read
+    std::vector<float> deltas;
+    std::vector<MeshVertex> base;  // the vertices of the first stored frame
     std::vector<std::uint32_t> indices;
     std::vector<GeoCacheSubmesh> submeshes;
     bool hasUvs = false;
+    std::string error;
+    // Scratch.
     GeoCacheFrame frame;
-    std::size_t n = 0;
-    for (std::size_t k = 0; k < targets; ++k) {
-        const std::size_t f = anim.targetFrame[k];
-        const auto read = cache.read_frame(track, f, frame);
-        if (!read) return no(read.error().message);
-        ++reads_;
-        const Linear linear(cache.frame(track, f).transform);
-        if (k == 0) {
-            n = frame.positions.size();
-            if (n == 0 || n > t.maxVertices) return no("it has no vertices");
-        } else if (frame.positions.size() != n) {
-            return no("its vertex count changes between frames");
+    std::vector<MeshVertex> vertices;
+    std::vector<Vec3> normals;
+
+    // Reads up to `count` more stored frames. Any thread.
+    void read(std::size_t count);
+};
+
+void GeoCacheMeshes::BakeData::read(std::size_t count) {
+    const GeoCacheTrackInfo& t = cache->info().tracks[track];
+    const std::size_t stride = tangents ? 3 : 2;
+    const std::size_t end = next + std::min(count, anim.targetFrame.size() - next);
+    deltas.resize(floats);  // here and not on the main thread: zeroing hundreds of MB takes a while
+    for (; next < end && error.empty() && !cancelled.load(std::memory_order_relaxed); ++next) {
+        const std::size_t k = next, f = anim.targetFrame[k];
+        const auto got = cache->read_frame(track, f, frame);
+        if (!got) {
+            error = got.error().message;
+            return;
         }
-        const Mat4& m = cache.frame(track, f).transform;
+        const Mat4& m = cache->frame(track, f).transform;
+        const Linear linear(m);
+        const std::size_t n = frame.positions.size();
+        if (k == 0 && (n == 0 || n > t.maxVertices)) error = "it has no vertices";
+        if (k != 0 && n != base.size()) error = "its vertex count changes between frames";
+        if (!error.empty()) return;
         const bool hasNormals = frame.normals.size() == n;
-        vertices_.resize(n);
+        vertices.resize(n);
         for (std::size_t i = 0; i < n; ++i) {
             const Vec3 p = m.transform_point(frame.positions[i]);
             const Vec3 normal = hasNormals ? linear.normal(frame.normals[i]) : Vec3{0, 0, 1};
-            vertices_[i] = {p.x, p.y, p.z, normal.x, normal.y, normal.z, 0.0f, 0.0f};
+            vertices[i] = {p.x, p.y, p.z, normal.x, normal.y, normal.z, 0.0f, 0.0f};
         }
         if (k == 0) {
             indices = frame.indices;
             if (anim.mirrored)
                 for (std::size_t i = 0; i + 2 < indices.size(); i += 3) std::swap(indices[i + 1], indices[i + 2]);
+            if (indices.empty()) {
+                error = "it has no triangles";
+                return;
+            }
             submeshes = frame.submeshes;
             hasUvs = frame.uvs.size() == n;
         }
         // The UVs and colors are the same in every frame (the plan), and the tangents follow them.
         for (std::size_t i = 0; i < n; ++i) {
             if (hasUvs && frame.uvs.size() == n) {
-                vertices_[i].u = frame.uvs[i].x;
-                vertices_[i].v = frame.uvs[i].y;
+                vertices[i].u = frame.uvs[i].x;
+                vertices[i].v = frame.uvs[i].y;
             }
             if (frame.colors.size() == n * 4) {
                 const float* c = frame.colors.data() + i * 4;
-                vertices_[i].color = pack_vertex_color(c[0], c[1], c[2], c[3]);
+                vertices[i].color = pack_vertex_color(c[0], c[1], c[2], c[3]);
             }
         }
-        if (!hasNormals) set_face_normals(vertices_, indices, normals_);
+        if (!hasNormals) set_face_normals(vertices, indices, normals);
         if (tangents)
-            generate_tangents(vertices_, indices);
+            generate_tangents(vertices, indices);
         else
-            any_tangents(vertices_);
-        if (k == 0) base = vertices_;
+            any_tangents(vertices);
+        if (k == 0) base = vertices;
         for (std::size_t i = 0; i < n; ++i) {
-            const MeshVertex &v = vertices_[i], &v0 = base[i];
-            float* out = deltas.data() + (k * n + i) * static_cast<std::size_t>(stride) * 4;
+            const MeshVertex &v = vertices[i], &v0 = base[i];
+            float* out = deltas.data() + (k * n + i) * stride * 4;
             out[0] = v.px - v0.px;
             out[1] = v.py - v0.py;
             out[2] = v.pz - v0.pz;
@@ -366,74 +365,257 @@ bool GeoCacheMeshes::make_baked(Baked& b, std::size_t track, const GeoCacheAnimP
             }
         }
     }
-    if (indices.empty()) return no("it has no triangles");
+}
+
+std::shared_ptr<GeoCacheMeshes::Baked> GeoCacheMeshes::bake(const std::shared_ptr<const GeoCache>& cache,
+                                                            std::size_t track, bool tangents, bool mustSay) {
+    const TrackKey key{cache.get(), {track, tangents}};
+    if (const auto it = baked_.find(key); it != baked_.end()) return it->second->failed ? nullptr : it->second;
+    const GeoCacheTrackInfo& t = cache->info().tracks[track];
+    const std::uint64_t need = plan(cache, track, tangents).bytes + std::uint64_t(t.maxVertices) * sizeof(MeshVertex) +
+                               std::uint64_t(t.maxIndices) * sizeof(std::uint32_t);
+    if (!make_room(need)) {
+        // Frames of the file as it was still take room while other entities have them: nothing to say until they go.
+        const bool stale = std::any_of(baked_.begin(), baked_.end(), [&](const auto& kv) {
+            return kv.second->cache != cache && kv.second->cache && kv.second->cache->path() == cache->path();
+        });
+        if (mustSay && !stale && overTotal_.insert(key).second)
+            FA_WARN("geocache",
+                    "'{}', track '{}' cannot play from the GPU: the tracks held there leave no room for its {} MB in "
+                    "the {} MB they may take together. It streams.",
+                    cache->path(), t.name, (need >> 20) + 1, total_ >> 20);
+        return nullptr;
+    }
+    // One that cannot be made stays here without slots, so it is tried (and reported) once.
+    const std::shared_ptr<Baked> made = baked_.emplace(key, std::make_shared<Baked>()).first->second;
+    made->cache = cache;
+    made->anim = plan(cache, track, tangents);
+    made->track = track;
+    made->reserved = need;
+    return start_baked(*made, track, tangents) ? made : nullptr;
+}
+
+bool GeoCacheMeshes::make_room(std::uint64_t need) {
+    std::uint64_t held = 0, unused = 0;
+    for (const auto& [key, b] : baked_) {
+        held += b->reserved;
+        if (b.use_count() == 1) unused += b->reserved;
+    }
+    if (need > total_ || held - unused > total_ - need) return false;
+    while (held > total_ - need) {
+        auto oldest = baked_.end();
+        for (auto it = baked_.begin(); it != baked_.end(); ++it)
+            if (it->second.use_count() == 1 && it->second->reserved > 0 &&
+                (oldest == baked_.end() || it->second->used < oldest->second->used))
+                oldest = it;
+        if (oldest == baked_.end()) return false;
+        held -= oldest->second->reserved;
+        destroy_baked(*oldest->second);
+        baked_.erase(oldest);
+    }
+    return true;
+}
+
+void GeoCacheMeshes::refuse_baked(Baked& b, const std::string& why) {
+    const std::size_t track = b.data ? b.data->track : 0;
+    FA_WARN("geocache", "'{}', track '{}' cannot play from the GPU: {}. It streams.", b.cache->path(),
+            b.cache->info().tracks[track].name, why);
+    destroy_baked(b);
+    b.reserved = 0;
+    b.failed = true;
+}
+
+bool GeoCacheMeshes::start_baked(Baked& b, std::size_t track, bool tangents) {
+    const GeoCacheTrackInfo& t = b.cache->info().tracks[track];
+    gpu::Device& device = gpu_.device();
+    b.data = std::make_shared<BakeData>();
+    b.data->cache = b.cache;
+    b.data->track = track;
+    b.data->anim = b.anim;
+    b.data->tangents = tangents;
+    if (!device.pixel_format_caps(gpu::PixelFormat::Rgba32F).sample) {
+        refuse_baked(b, "this GPU cannot sample 32-bit float textures in the vertex stage");
+        return false;
+    }
+    const int side = device.limits().maxImageSize2d > 0 ? device.limits().maxImageSize2d : 4096;
+    const std::size_t targets = b.anim.targetFrame.size();
+    const std::uint64_t stride = tangents ? 3 : 2;
+    const std::uint64_t texels = std::uint64_t(targets) * t.maxVertices * stride;
+    if (texels == 0 || texels > std::uint64_t(side) * std::uint64_t(side)) {
+        refuse_baked(b, std::format("its {} frames of {} vertices do not fit the largest image this GPU makes ({}x{})",
+                                    targets, t.maxVertices, side, side));
+        return false;
+    }
+    int width = std::min(kMinImageWidth, side);
+    while (width < side && (texels + std::uint64_t(width) - 1) / std::uint64_t(width) > std::uint64_t(side)) width *= 2;
+    width = std::min(width, side);
+    const std::uint64_t rows = (texels + std::uint64_t(width) - 1) / std::uint64_t(width);
+    if (rows > std::uint64_t(side)) {
+        refuse_baked(b, "its frames do not fit the largest image this GPU makes");
+        return false;
+    }
+    b.width = width;
+    b.height = static_cast<int>(rows);
+    b.flags = kMorphFlagNormals | (tangents ? kMorphFlagTangents : 0);
+    b.data->floats = static_cast<std::size_t>(rows) * static_cast<std::size_t>(width) * 4;
+    return true;
+}
+
+void GeoCacheMeshes::step_baked(Baked& b) {
+    if (!b.data) return;  // ready, or it cannot be
+    BakeData& d = *b.data;
+    const std::size_t targets = d.anim.targetFrame.size();
+    if (wait_) {
+        (void)jobs::wait(b.job);
+        reads_ += targets - d.next;
+        d.read(targets);  // what is left, and all of it when the pool dropped a job
+    } else {
+        const std::uint64_t tag = gpu_.frame() + 1;
+        if (b.stepped == tag || !b.job.done()) return;
+        b.stepped = tag;
+    }
+    if (!d.error.empty()) return refuse_baked(b, d.error);
+    if (d.next < targets) {
+        const std::uint64_t chunk = jobs::worker_count() > 0 ? kBakeChunk : kBakeChunkInline;
+        const std::uint64_t perFrame = std::max<std::uint64_t>(1, d.floats * sizeof(float) / targets);
+        const std::size_t count = static_cast<std::size_t>(std::max<std::uint64_t>(1, chunk / perFrame));
+        reads_ += std::min(count, targets - d.next);
+        b.job = jobs::submit("geocache.bake", [data = b.data, count] { data->read(count); });
+        return;
+    }
+    upload_baked(b);
+}
+
+void GeoCacheMeshes::upload_baked(Baked& b) {
+    BakeData& d = *b.data;
+    gpu::Device& device = gpu_.device();
+    const std::size_t rowBytes = static_cast<std::size_t>(b.width) * 4 * sizeof(float);
+    const int stageRows = std::max(1, static_cast<int>(kUploadChunk / rowBytes));
+    const bool canCopy = gpu_.commands().pass_state() == gpu::PassState::None;
+    // An upload begun over several frames that has to end now: made again in one go.
+    if (b.stage.id && (wait_ || !canCopy)) {
+        device.destroy_image(b.image);
+        device.destroy_buffer(b.stage);
+        b.image = {};
+        b.stage = {};
+    }
+    if (!b.image.id) {
+        if (!wait_ && canCopy && b.height > stageRows) {
+            gpu::BufferDesc sd;
+            sd.size = static_cast<std::size_t>(stageRows) * rowBytes;
+            sd.usage.stagingBuffer = true;
+            sd.usage.writeTransient = true;
+            sd.usage.copySrc = true;
+            sd.label = "geocache-anim-staging";
+            b.stage = device.make_buffer(sd);
+            b.row = 0;
+        }
+        gpu::ImageDesc id;
+        id.width = b.width;
+        id.height = b.height;
+        id.pixelFormat = gpu::PixelFormat::Rgba32F;
+        if (b.stage.id)
+            id.usage.copyDst = true;
+        else
+            id.data.mipLevels[0] = gpu::Range{d.deltas.data(), d.deltas.size() * sizeof(float)};
+        id.label = "geocache-anim";
+        b.image = device.make_image(id);
+        if (!b.image.id || device.state(b.image) != gpu::ResourceState::Valid)
+            return refuse_baked(b, "the GPU could not make its texture");
+    }
+    if (b.stage.id) {
+        const int rows = std::min(stageRows, b.height - b.row);
+        gpu_.begin_transient_writes();
+        gpu::BufferWrite w;
+        w.buffer = b.stage;
+        w.data = gpu::Range{d.deltas.data() + static_cast<std::size_t>(b.row) * static_cast<std::size_t>(b.width) * 4,
+                            static_cast<std::size_t>(rows) * rowBytes};
+        gpu_.commands().write_buffer(w);
+        gpu::BufferImageCopy c;
+        c.src = b.stage;
+        c.bytesPerRow = static_cast<int>(rowBytes);
+        c.bytesPerSlice = static_cast<int>(rowBytes) * rows;
+        c.dst.image = b.image;
+        c.dst.y = b.row;
+        c.size.width = b.width;
+        c.size.height = rows;
+        gpu_.commands().copy_buffer_to_image(c);
+        b.row += rows;
+        if (b.row < b.height) return;
+        device.destroy_buffer(b.stage);
+        b.stage = {};
+    }
 
     gpu::BufferDesc bd;
-    bd.size = base.size() * sizeof(MeshVertex);
+    bd.size = d.base.size() * sizeof(MeshVertex);
     bd.usage.vertexBuffer = true;
-    bd.data = gpu::Range{base.data(), bd.size};
+    bd.data = gpu::Range{d.base.data(), bd.size};
     bd.label = "geocache-anim-vb";
     b.vb = device.make_buffer(bd);
     bd = {};
-    bd.size = indices.size() * sizeof(std::uint32_t);
+    bd.size = d.indices.size() * sizeof(std::uint32_t);
     bd.usage.indexBuffer = true;
-    bd.data = gpu::Range{indices.data(), bd.size};
+    bd.data = gpu::Range{d.indices.data(), bd.size};
     bd.label = "geocache-anim-ib";
     b.ib = device.make_buffer(bd);
-    gpu::ImageDesc id;
-    id.width = width;
-    id.height = static_cast<int>(rows);
-    id.pixelFormat = gpu::PixelFormat::Rgba32F;
-    id.data.mipLevels[0] = gpu::Range{deltas.data(), deltas.size() * sizeof(float)};
-    id.label = "geocache-anim";
-    b.image = device.make_image(id);
-    if (!b.vb.id || !b.ib.id || !b.image.id || device.state(b.image) != gpu::ResourceState::Valid)
-        return no("the GPU could not make its buffers");
     gpu::ViewDesc vd;
     vd.texture.image = b.image;
     vd.label = "geocache-anim";
     b.view = device.make_view(vd);
+    if (!b.vb.id || !b.ib.id || !b.view.id) return refuse_baked(b, "the GPU could not make its buffers");
 
+    const GeoCacheTrackInfo& t = b.cache->info().tracks[d.track];
+    const std::size_t n = d.base.size();
     b.vertices = static_cast<int>(n);
-    b.width = width;
-    b.flags = kMorphFlagNormals | (tangents ? kMorphFlagTangents : 0);
-    b.indices = indices.size();
-    b.bytes = deltas.size() * sizeof(float) + base.size() * sizeof(MeshVertex) + indices.size() * sizeof(std::uint32_t);
+    b.indices = d.indices.size();
+    b.bytes = d.deltas.size() * sizeof(float) + n * sizeof(MeshVertex) + d.indices.size() * sizeof(std::uint32_t);
     const std::uint32_t key = ++nextId_;
     for (std::size_t m = 0; m < t.materials.size(); ++m) {
         b.slots.push_back(std::make_unique<MeshAsset>());
         MeshAsset& mesh = *b.slots.back();
         mesh.key = std::format("geocache-gpu:{}:{}", key, m);
-        set_slot_parts(mesh, t, m, submeshes, b.vb, b.ib, n, hasUvs, t.boundsMin, t.boundsMax);
+        set_slot_parts(mesh, t, m, d.submeshes, b.vb, b.ib, n, d.hasUvs, t.boundsMin, t.boundsMax);
         for (SubMesh& part : mesh.parts) {
             part.morphView = b.view;
             part.morphTexWidth = b.width;
         }
     }
-    return true;
+    b.data.reset();
+    b.job = {};
 }
 
 void GeoCacheMeshes::destroy_baked(Baked& b) {
     for (const std::unique_ptr<MeshAsset>& m : b.slots)
         if (release_) release_(m.get());
     b.slots.clear();
+    if (b.data) b.data->cancelled.store(true, std::memory_order_relaxed);  // a read in flight stops at its next frame
+    b.data.reset();
+    b.job = {};
     gpu::Device& device = gpu_.device();
     if (b.view.id) device.destroy_view(b.view);
     if (b.image.id) device.destroy_image(b.image);
     if (b.vb.id) device.destroy_buffer(b.vb);
     if (b.ib.id) device.destroy_buffer(b.ib);
+    if (b.stage.id) device.destroy_buffer(b.stage);
     b.view = {};
     b.image = {};
-    b.vb = b.ib = {};
+    b.vb = b.ib = b.stage = {};
     b.bytes = 0;
 }
 
-// What no track plays any more; a failed one stays while its cache is in use, so it is not tried again.
-void GeoCacheMeshes::drop_unused_baked() {
+// What no track has played for `keep_` builds, so that an effect that comes and goes is not read again, and at once what
+// is of a file that changed. A failed one stays while its cache is in use, so it is not tried again.
+void GeoCacheMeshes::drop_unused_baked(std::uint64_t build) {
     for (auto it = baked_.begin(); it != baked_.end();) {
-        const bool cacheUsed = std::any_of(instances_.begin(), instances_.end(),
-                                           [&](const auto& kv) { return kv.second.cache == it->second->cache; });
-        if (it->second.use_count() == 1 && (!it->second->slots.empty() || !cacheUsed)) {
+        const Baked& b = *it->second;
+        bool drop = false;
+        if (b.failed) {
+            drop = std::none_of(instances_.begin(), instances_.end(),
+                                [&](const auto& kv) { return kv.second.cache == b.cache; });
+        } else if (it->second.use_count() == 1) {
+            drop = build - b.used > keep_ || !library_.holds(*b.cache);
+        }
+        if (drop) {
             destroy_baked(*it->second);
             it = baked_.erase(it);
         } else {
@@ -465,15 +647,15 @@ void GeoCacheMeshes::leave_gpu(Track& k) {
     k.visible = false;
 }
 
-void GeoCacheMeshes::pose_baked(Track& k, std::size_t track, const GeometryCache& gc, const GeoCacheSample& sample) {
+void GeoCacheMeshes::pose_baked(Track& k, const GeometryCache& gc, const GeoCacheSample& sample) {
     const GeoCache& cache = *k.baked->cache;
-    const GeoCacheAnimPlan& anim = plans_.at({&cache, {track, (k.baked->flags & kMorphFlagTangents) != 0}}).plan;
+    const GeoCacheAnimPlan& anim = k.baked->anim;
     const bool blends = gc.interpolate && sample.frame1 != sample.frame0 && sample.alpha > 0.0f;
     const std::size_t next = blends ? sample.frame1 : sample.frame0;
     GeoAnim::Pose pose{static_cast<std::int32_t>(anim.frameTarget[sample.frame0]),
                        static_cast<std::int32_t>(anim.frameTarget[next]), blends ? sample.alpha : 0.0f};
     if (pose.a == pose.b) pose.alpha = 0.0f;
-    const GeoCacheFrameRef &ra = cache.frame(track, sample.frame0), &rb = cache.frame(track, next);
+    const GeoCacheFrameRef &ra = cache.frame(k.baked->track, sample.frame0), &rb = cache.frame(k.baked->track, next);
     k.anim.now = pose;
     k.anim.vertices = k.baked->vertices;
     k.anim.width = k.baked->width;
@@ -715,6 +897,8 @@ void GeoCacheMeshes::update(const World& world, Entity e, const GeometryCache& g
             }
             k->stale = true;
             k->pending.reset();  // its frames are of the cache before
+            k->wanted.reset();   // ... and so is what it has on the GPU, which now makes room for the new one
+            if (k->baked) leave_gpu(*k);
         }
     }
     if (!in.cache) return;
@@ -723,29 +907,46 @@ void GeoCacheMeshes::update(const World& world, Entity e, const GeometryCache& g
     const double time = cache_time(info, gc.time);
     const GeoCacheSample sample = in.cache->sample(time);
     const bool tangents = !gc.normalMap.empty() || !gc.material.empty() || !gc.materials.empty();
+    const auto plays = [&](std::size_t t) { return gc.track.empty() || info.tracks[t].name == gc.track; };
+    // "auto" decides for the entity as a whole: what the tracks it plays would take together.
+    bool gpu = canSampleFrames && gc.playback != GeometryCachePlayback::Stream;
+    if (opened && gpu && gc.playback == GeometryCachePlayback::Auto) {
+        std::uint64_t bytes = 0;
+        for (std::size_t t = 0; t < info.tracks.size() && bytes <= kGeoCacheAutoAnimBytes; ++t) {
+            if (!plays(t)) continue;
+            const GeoCacheAnimPlan& anim = plan(in.cache, t, tangents);
+            if (anim.refusal.empty()) bytes += anim.bytes;  // each is at most kGeoCacheMaxAnimBytes
+        }
+        gpu = bytes <= kGeoCacheAutoAnimBytes;
+    }
     for (std::size_t t = 0; t < info.tracks.size() && t < in.tracks.size(); ++t) {
         Track& k = *in.tracks[t];
-        if (!gc.track.empty() && info.tracks[t].name != gc.track) {
+        if (!plays(t)) {
+            k.wanted.reset();
             k.behind = false;
             continue;
         }
         if (opened) {  // a file that no longer opens keeps what is built
-            std::shared_ptr<Baked> baked;
-            if (canSampleFrames && gc.playback != GeometryCachePlayback::Stream) {
-                const GeoCacheAnimPlan& anim = plan(in.cache, t, tangents);
-                if (anim.refusal.empty() &&
-                    (gc.playback == GeometryCachePlayback::Gpu || anim.bytes <= kGeoCacheAutoAnimBytes))
-                    baked = bake(in.cache, t, tangents);
+            k.wanted = gpu && plan(in.cache, t, tangents).refusal.empty()
+                           ? bake(in.cache, t, tangents, gc.playback == GeometryCachePlayback::Gpu)
+                           : nullptr;
+            if (k.wanted) {
+                k.wanted->used = build;
+                step_baked(*k.wanted);
             }
-            if (baked) {
+            // Streamed until the whole of it is there.
+            if (k.wanted && !k.wanted->slots.empty()) {
                 if (!k.baked) leave_streaming(k);
-                k.baked = std::move(baked);
-                pose_baked(k, t, gc, sample);
+                if (k.baked != k.wanted) k.anim = {};
+                k.baked = k.wanted;
+                pose_baked(k, gc, sample);
             } else {
                 if (k.baked) leave_gpu(k);
                 build_track(k, in.cache, t, gc, sample, time, tangents);
                 prefetch(k, in.cache, t, gc, sample);
             }
+        } else if (k.baked) {
+            pose_baked(k, gc, sample);  // what is on the GPU needs the file no more
         }
         if (k.baked) {
             if (!k.visible) continue;
@@ -849,6 +1050,7 @@ GeoCacheStats GeoCacheMeshes::stats() const {
             s.triangles += k->indexCount / 3;
         }
     for (const auto& [key, b] : baked_) {
+        if (b->data) ++s.loadingAnimations;
         if (b->slots.empty()) continue;
         ++s.vertexAnimations;
         s.vertexAnimationBytes += b->bytes;

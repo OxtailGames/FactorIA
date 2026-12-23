@@ -38,6 +38,10 @@ std::shared_ptr<const GeoCache> GeoCacheLibrary::get(const std::string& path) {
     return caches_.emplace(key, opened ? *opened : nullptr).first->second;
 }
 
+bool GeoCacheLibrary::holds(const GeoCache& cache) const {
+    return std::any_of(caches_.begin(), caches_.end(), [&](const auto& kv) { return kv.second.get() == &cache; });
+}
+
 void GeoCacheLibrary::forget(std::string_view path) {
     if (const auto it = caches_.find(path); it != caches_.end()) caches_.erase(it);
 }

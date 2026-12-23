@@ -387,11 +387,18 @@ void RenderScene::add_geometry_caches(World& world, Assets& assets, Entity scope
     if (!store) return;
     const bool wholeWorld = scopeRoot == kNullEntity;
     if (wholeWorld) store->begin_build();
-    // Frames on the GPU are read by the morph variant of the draw's program: a material without one streams.
+    // Frames on the GPU are read by the morph variant of the draw's program: a material streams when a program of its own
+    // (the main one, a shadow one, a prepass one) has none, or that pass would draw the first frame.
+    const auto morphs = [](const MaterialAsset& m) {
+        for (const int slot : {kProgMesh, kProgShadow, kProgPrepass})
+            if ((slot == kProgMesh || m.programs[slot].shader.id) && !(m.morphHave >> (slot - kProgMesh) & 1u))
+                return false;
+        return true;
+    };
     const auto samples = [&](const std::string& path) {
         if (path.empty()) return true;
         const MaterialAsset* m = assets.material(path);
-        return !m || m->kind != MaterialKind::Mesh || (m->ok && !m->full && m->buffers.empty() && m->morphHave != 0);
+        return !m || m->kind != MaterialKind::Mesh || (m->ok && !m->full && m->buffers.empty() && morphs(*m));
     };
     if (any)
         world.each<GeometryCache>([&](Entity e, GeometryCache& gc) {

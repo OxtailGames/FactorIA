@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -37,8 +38,10 @@ struct GeoCacheStats {
     std::uint64_t frameBytes = 0, peakFrameBytes = 0;
     std::uint64_t reads = 0;    // frames asked from a file
     std::uint64_t uploads = 0;  // times a track's vertices were written to the GPU
-    // Tracks whose frames are all on the GPU (GeometryCache.playback), each held once however many entities play it.
+    // Tracks whose frames are all on the GPU (GeometryCache.playback), each held once however many entities play it, and
+    // the ones kept for a while after the last of them stopped.
     std::size_t vertexAnimations = 0;
+    std::size_t loadingAnimations = 0;       // tracks on their way there: they stream meanwhile
     std::uint64_t vertexAnimationBytes = 0;  // their textures and buffers, part of gpuBytes
 };
 
@@ -51,6 +54,9 @@ public:
     virtual ~GeoCacheMeshes() { GeoCacheMeshes::clear(); }
     GeoCacheMeshes(const GeoCacheMeshes&) = delete;
     GeoCacheMeshes& operator=(const GeoCacheMeshes&) = delete;
+
+    // The most bytes of tracks held on the GPU (kGeoCacheTotalAnimBytes), and the builds one nobody plays is kept for.
+    void set_anim_limits(std::uint64_t total, std::uint64_t keepBuilds) { total_ = total, keep_ = keepBuilds; }
 
     // True (the default): a build waits for the frame it asks for, so what is drawn is exact. False (a game window): it
     // never waits and shows the last frame that is ready, which follows the one asked for as soon as a worker has read it.
@@ -94,6 +100,9 @@ private:
         GeoFrameStream::Request a, b;
         bool superseded = false;  // something newer was shown since: these are not shown any more
     };
+    // The frames of a track as they are read for the GPU (geo_cache_draw.cpp): filled by a job at a time, which holds
+    // it, so a Baked or the player may go while one runs.
+    struct BakeData;
     // A track with every frame on the GPU: the vertices of the first one and, in an image, what every stored frame
     // adds to them (positions, normals, tangents), as morph targets. Shared by the entities that play it.
     struct Baked {
@@ -101,9 +110,19 @@ private:
         gpu::Buffer vb{}, ib{};
         gpu::Image image{};
         gpu::View view{};
-        std::vector<std::unique_ptr<MeshAsset>> slots;  // none: it could not be made, the track streams
-        int vertices = 0, width = 0, flags = 0;
+        std::vector<std::unique_ptr<MeshAsset>> slots;  // none: it is not on the GPU (yet), the track streams
+        GeoCacheAnimPlan anim;
+        std::size_t track = 0;
+        int vertices = 0, width = 0, height = 0, flags = 0;
         std::uint64_t indices = 0, bytes = 0;
+        std::uint64_t reserved = 0;      // counted against the total from the first ask
+        std::uint64_t used = 0;          // the last build that asked for it
+        std::shared_ptr<BakeData> data;  // set while it is read and uploaded
+        jobs::Handle job;                // the read of `data` in flight
+        std::uint64_t stepped = 0;       // Gpu::frame() + 1 of the last step without wait
+        gpu::Buffer stage{};             // an upload spread over frames goes through it
+        int row = 0;                     // ... and this many rows of the image are written
+        bool failed = false;             // it cannot be made: tried (and reported) once
     };
     using TrackKey = std::pair<const GeoCache*, std::pair<std::size_t, bool>>;  // cache, track, with tangents
     struct Plan {
@@ -138,6 +157,7 @@ private:
         bool behind = false;             // the last build could not show the frame it asked for
         std::ptrdiff_t asked = -1;       // the cache frame of the last build, for reading ahead
         std::shared_ptr<Baked> baked;    // set: it plays from the GPU, as `anim` says, and has no buffers of its own
+        std::shared_ptr<Baked> wanted;   // the one of the GPU it asked for last, ready or not
         GeoAnim anim;
     };
     struct Instance {
@@ -163,15 +183,23 @@ private:
     void destroy(Instance& in);
     // The plan of a track (geometry_cache_anim_plan), kept while its cache is in use.
     const GeoCacheAnimPlan& plan(const std::shared_ptr<const GeoCache>& cache, std::size_t track, bool tangents);
-    // The frames of a track on the GPU, made at the first ask; null when this device cannot (said once).
-    std::shared_ptr<Baked> bake(const std::shared_ptr<const GeoCache>& cache, std::size_t track, bool tangents);
-    bool make_baked(Baked& b, std::size_t track, const GeoCacheAnimPlan& plan, bool tangents);
+    // The GPU copy of a track, started at the first ask and not ready until step_baked has finished it. Null when this
+    // device cannot make it and when it does not fit in the total (`mustSay`: the component asked for "gpu").
+    std::shared_ptr<Baked> bake(const std::shared_ptr<const GeoCache>& cache, std::size_t track, bool tangents,
+                                bool mustSay);
+    bool start_baked(Baked& b, std::size_t track, bool tangents);
+    // Without wait, at most once a frame: a few frames read by a worker, or a part of the upload. With wait, all of it.
+    void step_baked(Baked& b);
+    void upload_baked(Baked& b);
+    void refuse_baked(Baked& b, const std::string& why);
+    // Frees unused ones, the longest unused first, until `need` more bytes fit in the total; false when they cannot.
+    bool make_room(std::uint64_t need);
     void destroy_baked(Baked& b);
-    void drop_unused_baked();
+    void drop_unused_baked(std::uint64_t build);
     // Frees what the streamed path holds for `k` / puts `k` on `baked` at `sample`.
     void leave_streaming(Track& k);
     void leave_gpu(Track& k);
-    void pose_baked(Track& k, std::size_t track, const GeometryCache& gc, const GeoCacheSample& sample);
+    void pose_baked(Track& k, const GeometryCache& gc, const GeoCacheSample& sample);
     void forget_unused(const std::vector<std::shared_ptr<const GeoCache>>& caches);
 
     Gpu& gpu_;
@@ -182,6 +210,8 @@ private:
     std::unordered_map<std::uint32_t, Track*> byId_;
     std::map<TrackKey, Plan> plans_;
     std::map<TrackKey, std::shared_ptr<Baked>> baked_;
+    std::set<TrackKey> overTotal_;  // the ones asked as "gpu" that did not fit, said once
+    std::uint64_t total_ = kGeoCacheTotalAnimBytes, keep_ = 600;
     std::uint32_t nextId_ = 0;
     bool wait_ = true;
     std::uint64_t uploads_ = 0;

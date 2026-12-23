@@ -9,6 +9,10 @@
 #include <string_view>
 #include <vector>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 #include "fa/core/math.h"
 #include "fa/scene/components.h"
 #include "fa/scene/components_world.h"
@@ -23,7 +27,8 @@ class GeoCacheLibrary {
 public:
     // The cache of `path`; null when it does not open (logged once, until forget()).
     std::shared_ptr<const GeoCache> get(const std::string& path);
-    void forget(std::string_view path);  // the file changed: opened again on its next use
+    void forget(std::string_view path);       // the file changed: opened again on its next use
+    bool holds(const GeoCache& cache) const;  // it is what get() answers for its path
     void clear() { caches_.clear(); }
 
 private:
@@ -50,10 +55,18 @@ std::vector<WorldProblem> geometry_cache_problems(const GeometryCache& c);
 std::uint64_t geo_cache_frame_bytes(const GeoCacheTrackInfo& t);
 
 // Playing from the GPU (GeometryCache.playback): every frame of a track is a set of deltas in one texture, the vertex
-// stage blends two of them. A track whose texture takes more than the first limit streams under `auto`, and one over
-// the second under `gpu` too.
+// stage blends two of them. Under `auto` the tracks an entity plays stream when their textures take more than the first
+// limit together; a track over the second streams under `gpu` too; and the third is all that the tracks held on the GPU
+// may take (textures and buffers): one that does not fit in it streams.
 inline constexpr std::uint64_t kGeoCacheAutoAnimBytes = 32u << 20;
 inline constexpr std::uint64_t kGeoCacheMaxAnimBytes = 256u << 20;
+inline constexpr std::uint64_t kGeoCacheTotalAnimBytesDesktop = 512u << 20;
+inline constexpr std::uint64_t kGeoCacheTotalAnimBytesMobile = 128u << 20;  // Android, iOS and the web
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__) || (defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
+inline constexpr std::uint64_t kGeoCacheTotalAnimBytes = kGeoCacheTotalAnimBytesMobile;
+#else
+inline constexpr std::uint64_t kGeoCacheTotalAnimBytes = kGeoCacheTotalAnimBytesDesktop;
+#endif
 
 struct GeoCacheAnimPlan {
     std::string refusal;                     // empty = the track can play from the GPU; else why not, a clause

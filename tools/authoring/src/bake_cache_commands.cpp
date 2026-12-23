@@ -291,6 +291,7 @@ struct Survey {
     std::vector<std::unique_ptr<Subject>> subjects;
     std::map<std::string, std::size_t> byId;
     std::set<std::string> neverShown;  // entity ids with a MeshRenderer that stayed inactive: no track
+    std::size_t shown = 0;             // subjects that draw: each one is a track of the file
     Rgba maxColor{0, 0, 0, 0};
     std::set<float> metallic, roughness;
     MeshRenderer first;  // the renderer the replacement's texture, material and shadows come from
@@ -309,8 +310,9 @@ bool scene_has_wind(const World& w) {
 
 // The visuals an entity can have that are not a mesh of a MeshRenderer.
 void note_other_visuals(const World& w, Entity e, std::set<std::string>& warnings) {
-    static const char* const kOther[] = {"Sprite",  "Text",      "ParticleEmitter", "Tilemap", "VoxelVolume",
-                                         "Water2D", "Terrain3D", "Foliage",         "Crowd",   "Billboard"};
+    static const char* const kOther[] = {"Sprite",      "Text",      "ParticleEmitter", "Tilemap",
+                                         "VoxelVolume", "Water2D",   "Terrain3D",       "Foliage",
+                                         "Crowd",       "Billboard", "Shells"};
     for (const TypeInfo* t : w.components_of(e))
         for (const char* other : kOther)
             if (t->name == other)
@@ -475,6 +477,10 @@ Survey survey_copy(Copy& copy, const Request& req, const Json& args, const Impor
                                    "'" + subject.name + "' sways in the wind, which the vertex shader does.",
                                    "Set windStrength and sceneWind to 0 to record the still plant, or keep it as a "
                                    "MeshRenderer.");
+            if (model.wind_data() && mr.material.empty() && (mr.windStrength > 0.0f || mr.sceneWind > 0.0f))
+                s.warnings.insert(std::format("'{}': its sway in the wind (windStrength, sceneWind) is not part of the "
+                                              "cache, which stands as recorded when the scene's wind changes.",
+                                              subject.name));
             std::vector<std::string>& materials = subject.materials;
             const std::vector<Rgba> colors = submesh_colors(mr, model, linear);
             for (const Rgba& c : colors)
@@ -507,6 +513,11 @@ Survey survey_copy(Copy& copy, const Request& req, const Json& args, const Impor
                     throw CommandError("too_large", "'" + subject.name + "' has too many materials.",
                                        "Record it from fewer meshes.");
                 subject.shown = true;
+                if (std::uint64_t(++s.shown) * std::uint64_t(req.frames) > fmt::kMaxTrackFrames)
+                    throw CommandError("too_large",
+                                       std::format("{} meshes times {} frames is more than a cache holds ({}).",
+                                                   s.shown, req.frames, fmt::kMaxTrackFrames),
+                                       "Lower `fps` or `duration`, or record smaller subtrees.");
             } else {
                 Posed names{model, {}, {}, {}, {1, 1}, {}};
                 if (!assign_slots(names, materials, true))
@@ -536,11 +547,6 @@ Survey survey_copy(Copy& copy, const Request& req, const Json& args, const Impor
                                        names.empty() ? std::string("nothing") : join(names, ", ")),
                            "Record an entity with a MeshRenderer, or a parent of one with \"children\": true.");
     }
-    if (std::uint64_t(s.subjects.size()) * std::uint64_t(req.frames) > fmt::kMaxTrackFrames)
-        throw CommandError("too_large",
-                           std::format("{} meshes times {} frames is more than a cache holds ({}).", s.subjects.size(),
-                                       req.frames, fmt::kMaxTrackFrames),
-                           "Lower `fps` or `duration`, or record smaller subtrees.");
     return s;
 }
 
@@ -658,6 +664,36 @@ Json replace_with_cache(Engine::Impl& I, const Json& args, const Request& req, c
                 {"cache", req.path}};
 }
 
+// `replace` deactivates the recorded entity and with it everything under it: what only the root was recorded of would
+// go unseen with it, so what draws, lights or collides there is named first.
+void check_replaceable(const World& w, Entity root) {
+    static const char* const kLost[] = {"MeshRenderer", "GeometryCache", "Light", "Collider2D", "Collider3D"};
+    std::vector<std::string> lost;
+    std::size_t more = 0;
+    std::vector<Entity> below = w.children(root);
+    for (std::size_t i = 0; i < below.size(); ++i) {
+        const Entity e = below[i];
+        for (const Entity child : w.children(e)) below.push_back(child);
+        std::vector<std::string> has;
+        for (const TypeInfo* t : w.components_of(e))
+            if (std::find(std::begin(kLost), std::end(kLost), t->name) != std::end(kLost)) has.push_back(t->name);
+        if (has.empty()) continue;
+        if (lost.size() == 8)
+            ++more;
+        else
+            lost.push_back(
+                std::format("'{}' ({})", w.info(e).name.empty() ? w.id_of(e) : w.info(e).name, join(has, ", ")));
+    }
+    if (lost.empty()) return;
+    throw CommandError(
+        "invalid_argument",
+        std::format("/replace: with \"children\": false only the entity itself is recorded, and deactivating it would "
+                    "also take what is under it: {}{}.",
+                    join(lost, ", "), more ? std::format(" and {} more", more) : std::string()),
+        "Pass \"children\": true to record the meshes, move what is to stay with scene.set_parent, or drop `replace` "
+        "and add the GeometryCache yourself (the result gives its fields).");
+}
+
 Request parse_request(const Json& args, double fixedDt) {
     Request r;
     r.entity = string_arg(args, "entity");
@@ -674,6 +710,11 @@ Request parse_request(const Json& args, double fixedDt) {
     r.fps = int(std::llround(number_arg(args, "fps", std::min(30, r.hz), 1.0, double(r.hz))));
     r.precision = static_cast<float>(number_arg(args, "precision", 0.0001, fmt::kMinPrecision, fmt::kMaxPrecision));
     r.frames = int(std::floor(r.duration * double(r.fps) + 1e-6)) + 1;
+    if (std::uint64_t(r.frames) > fmt::kMaxFrames)
+        bad("/duration",
+            std::format("{} s at {} frames per second is {} frames, more than a cache holds ({}).", r.duration, r.fps,
+                        r.frames, fmt::kMaxFrames),
+            "Lower `fps` or `duration`.");
     if (r.replace && !r.scene.empty())
         bad("/replace", "it changes the open scene, and `scene` records another one.",
             "Drop `replace`, or drop `scene` and open that scene first.");
@@ -707,6 +748,7 @@ Json bake_cache(Engine& engine, Engine::Impl& I, const Json& args) {
     std::string entityName = req.entity;
     if (req.scene.empty()) {
         const Entity e = need_entity(I.world, args, "entity");  // the teaching error before any simulation
+        if (req.replace && !req.children) check_replaceable(I.world, e);
         entityName = I.world.info(e).name.empty() ? I.world.id_of(e) : I.world.info(e).name;
         SaveSceneOptions options;
         options.skipSpawned = true;  // the copy's scripts spawn them again

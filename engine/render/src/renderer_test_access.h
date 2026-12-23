@@ -91,6 +91,9 @@ struct RendererTestAccess {
     static std::uint64_t geo_cache_reads(Renderer& r);
     static std::uint64_t geo_cache_uploads(Renderer& r);
     static std::uint64_t geo_cache_animations(Renderer& r);  // tracks with every frame on the GPU
+    static std::uint64_t geo_cache_loading(Renderer& r);     // ... and on their way there
+    // The most bytes they may take together, and the builds one nobody plays is kept for.
+    static void geo_cache_anim_limits(Renderer& r, std::uint64_t total, std::uint64_t keepBuilds);
     static bool geo_cache_bounds(Renderer& r, const World& world, Entity e, Vec3& lo, Vec3& hi);
     static render::Gpu* gpu(Renderer& r);
     // M109-W4b: the ocean's FFT detail (renderer_ocean_fft.h): its state, and the switch that makes the frames behave as on a GPU without compute shaders.

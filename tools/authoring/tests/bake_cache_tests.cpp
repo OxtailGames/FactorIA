@@ -59,13 +59,15 @@ export default class Spin extends Behaviour {
 struct Rig {
     stdfs::path dir;
     Engine e;
-    explicit Rig(const std::string& name) {
+    explicit Rig(const std::string& name, int fixedHz = 60) {
         authoring::install();
         dir = fs::make_temp_dir("fa_bake_cache_" + name).value();
         stdfs::create_directories(dir / "scenes");
         stdfs::create_directories(dir / "scripts");
         stdfs::create_directories(dir / "assets");
-        std::ofstream(dir / "factoria.json", std::ios::binary) << kProject;
+        std::string project = kProject;
+        project.replace(project.find("\"fixedHz\": 60"), 13, "\"fixedHz\": " + std::to_string(fixedHz));
+        std::ofstream(dir / "factoria.json", std::ios::binary) << project;
         std::ofstream(dir / "scenes/main.scene.json", std::ios::binary) << kScene;
         std::ofstream(dir / "scripts/spin.js", std::ios::binary) << kSpin;
         stdfs::copy_file(fs::path_from_utf8(FA_REPO_ROOT) / "engine/render/tests/data/skinned_two_bone_uv.gltf",
@@ -257,4 +259,126 @@ TEST_CASE("bake_cache: what cannot be recorded says why") {
     w.get<MeshRenderer>(w.find("spinner"))->instances = 4;
     CHECK(fail({{"entity", "Spinner"}, {"duration", 1}}).find("instances") != std::string::npos);
     CHECK_FALSE(stdfs::exists(r.dir / "assets/spinner.fageo"));
+}
+
+namespace {
+
+// Writes a scene of one camera and `entity`, for `model.bake_cache` to record with `scene`.
+void write_scene(const Rig& r, const char* entity) {
+    std::ofstream(r.dir / "scenes/other.scene.json", std::ios::binary)
+        << R"({"format":"factoria.scene/1","entities":[{"id":"cam","name":"Camera","components":{"Camera":{}}},)"
+        << entity << "]}";
+}
+
+// A quad of side 1 in XY whose target "up" moves its two top corners up by 1.
+const char* kMorphQuad = R"({
+  "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+  "meshes": [{"extras": {"targetNames": ["up"]},
+              "primitives": [{"attributes": {"POSITION": 0}, "indices": 2, "targets": [{"POSITION": 1}]}]}],
+  "buffers": [{"byteLength": 108, "uri": "data:application/octet-stream;base64,AAAAvwAAAL8AAAAAAAAAPwAAAL8AAAAAAAAAPwAAAD8AAAAAAAAAvwAAAD8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAAABAAIAAAACAAMA"}],
+  "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 48}, {"buffer": 0, "byteOffset": 48, "byteLength": 48},
+                  {"buffer": 0, "byteOffset": 96, "byteLength": 12}],
+  "accessors": [
+    {"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3", "min": [-0.5, -0.5, 0], "max": [0.5, 0.5, 0]},
+    {"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC3", "min": [0, 0, 0], "max": [0, 1, 0]},
+    {"bufferView": 2, "componentType": 5123, "count": 6, "type": "SCALAR"}]
+})";
+
+}  // namespace
+
+TEST_CASE("bake_cache: a morph target whose weight grows moves the corners it names by that weight") {
+    Rig r("morph");
+    std::ofstream(r.dir / "assets/morph.gltf", std::ios::binary) << kMorphQuad;
+    std::ofstream(r.dir / "scripts/open.js", std::ios::binary) << R"JS(
+import { Behaviour } from "factoria";
+export default class Open extends Behaviour {
+  onUpdate(dt) { this.t = (this.t || 0) + dt; this.entity.get("MorphWeights").weights = [this.t]; }
+}
+)JS";
+    write_scene(r, R"({"id":"face","name":"Face","components":{"MeshRenderer":{"mesh":"assets/morph.gltf"},
+        "MorphWeights":{"names":["up"],"weights":[0]},"Script":{"path":"scripts/open.js"}}})");
+    r.bake({{"entity", "Face"}, {"scene", "scenes/other.scene.json"}, {"duration", 1}, {"fps", 10}});
+    Cache c("assets/face.fageo");
+    const std::vector<Vec3> start = c.at(0);
+    REQUIRE(start.size() == 4);
+    // A tenth of a second a frame: the weight grows by 0.1, and the two top corners by as much.
+    for (std::size_t f : {3u, 10u}) {
+        const std::vector<Vec3> now = c.at(f);
+        REQUIRE(now.size() == 4);
+        for (std::size_t v = 0; v < 4; ++v)
+            check_near(now[v], {start[v].x, start[v].y + (v >= 2 ? 0.1f * float(f) : 0.0f), 0.0f}, 1e-3f);
+    }
+}
+
+TEST_CASE("bake_cache: a spring bone pulled sideways is recorded where the chain comes to rest") {
+    Rig r("spring");
+    write_scene(r, R"({"id":"tail","name":"Tail","components":{"MeshRenderer":{"mesh":"assets/rig.gltf"},
+        "Animator":{},"SpringBones":{"chains":[{"root":"Root"}],"stiffness":0,"damping":0.2,"gravity":[400,0,0]}}})");
+    r.bake({{"entity", "Tail"}, {"scene", "scenes/other.scene.json"}, {"start", 3}, {"duration", 0.2}, {"fps", 10}});
+    Cache c("assets/tail.fageo");
+    const std::vector<Vec3> now = c.at(2);
+    REQUIRE(now.size() == 12);
+    // The chain points up at rest and is pulled to +X: a quarter turn about Z at the root, so (x, y) goes to (y, -x).
+    for (std::size_t v = 0; v < 12; ++v) {
+        const float ring = float(v / 4), x = (v % 4 == 0 || v % 4 == 3) ? -0.25f : 0.25f,
+                    z = v % 4 < 2 ? -0.25f : 0.25f;
+        check_near(now[v], {ring, -x, z}, 0.02f);
+    }
+}
+
+TEST_CASE("bake_cache: a procedural mesh a script changes is recorded frame by frame") {
+    Rig r("procedural");
+    std::ofstream(r.dir / "scripts/grow.js", std::ios::binary) << R"JS(
+import { Behaviour, mesh } from "factoria";
+const quad = (w) => [0,0,0, w,0,0, w,1,0, 0,1,0];
+export default class Grow extends Behaviour {
+  onStart() {
+    this.t = 0;
+    this.quad = mesh.create({ positions: quad(1), indices: [0,1,2, 0,2,3] });
+    this.entity.get("MeshRenderer").mesh = this.quad.id;
+  }
+  onUpdate(dt) { this.t += dt; this.quad.update({ positions: quad(1 + this.t) }); }
+}
+)JS";
+    write_scene(r, R"({"id":"bar","name":"Bar","components":{"MeshRenderer":{},"Script":{"path":"scripts/grow.js"}}})");
+    r.bake({{"entity", "Bar"}, {"scene", "scenes/other.scene.json"}, {"duration", 1}, {"fps", 10}});
+    Cache c("assets/bar.fageo");
+    const std::vector<Vec3> start = c.at(0);
+    REQUIRE(start.size() == 4);
+    for (std::size_t f : {3u, 10u}) {
+        const std::vector<Vec3> now = c.at(f);
+        REQUIRE(now.size() == 4);
+        for (std::size_t v = 0; v < 4; ++v) {
+            const float grown = (v == 1 || v == 2) ? 0.1f * float(f) : 0.0f;
+            check_near(now[v], {start[v].x + grown, start[v].y, 0.0f}, 1e-3f);
+        }
+    }
+}
+
+TEST_CASE("bake_cache: replace with children false refuses to take what it did not record with the entity") {
+    Rig r("lost");
+    write_scene(r, R"({"id":"a","name":"Body","components":{"MeshRenderer":{}},"children":[
+        {"id":"b","name":"Lamp","components":{"Light":{}},"children":[
+        {"id":"c","name":"Hat","components":{"MeshRenderer":{},"Collider3D":{}}}]}]})");
+    REQUIRE(r.e.commands().call("scene.load", {{"path", "scenes/other.scene.json"}}).ok);
+    r.e.step(1);
+    World& w = r.e.world();
+    auto res = r.e.commands().call("model.bake_cache",
+                                   {{"entity", "Body"}, {"duration", 0.1}, {"children", false}, {"replace", true}});
+    CHECK_FALSE(res.ok);
+    const std::string said = res.error.dump();
+    CHECK(said.find("/replace") != std::string::npos);
+    CHECK(said.find("'Lamp' (Light)") != std::string::npos);
+    CHECK(said.find("'Hat' (MeshRenderer, Collider3D)") != std::string::npos);
+    CHECK(said.find("scene.set_parent") != std::string::npos);
+    CHECK(w.active_in_hierarchy(w.find("a")));
+    CHECK_FALSE(stdfs::exists(r.dir / "assets/body.fageo"));
+}
+
+TEST_CASE("bake_cache: more frames than a file holds is said before anything runs") {
+    Rig r("long", 1000);
+    auto res = r.e.commands().call(
+        "model.bake_cache", {{"entity", "spinner"}, {"duration", 600}, {"fps", 1000}, {"path", "assets/l.fageo"}});
+    CHECK_FALSE(res.ok);
+    CHECK(res.error.dump().find("/duration") != std::string::npos);
 }

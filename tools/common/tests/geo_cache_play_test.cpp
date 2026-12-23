@@ -71,7 +71,8 @@ GeoCacheMesh sheet(int n, float phase, Vec3 offset = {}, float half = 0.6f) {
 
 // One track "sheet" with the slot "cloth": frame k of `frames` at k * `step` seconds.
 void write_cache(const std::string& path, const std::vector<GeoCacheMesh>& frames, double step,
-                 std::vector<Mat4> transforms = {Mat4::identity()}, std::vector<bool> visible = {true}) {
+                 std::vector<Mat4> transforms = {Mat4::identity()}, std::vector<bool> visible = {true},
+                 std::size_t copies = 1) {
     std::stringstream out(std::ios::in | std::ios::out | std::ios::binary);
     GeoCacheWriter writer(out);
     std::vector<double> times;
@@ -81,12 +82,15 @@ void write_cache(const std::string& path, const std::vector<GeoCacheMesh>& frame
     track.materials = {"cloth"};
     track.transforms = std::move(transforms);
     track.visible = std::move(visible);
-    const auto begun = writer.begin(times, {track}, 1e-4f);
+    std::vector<GeoCacheTrackDesc> tracks(copies, track);  // "sheet", "sheet1", ... with the same frames
+    for (std::size_t c = 1; c < copies; ++c) tracks[c].name += std::to_string(c);
+    const auto begun = writer.begin(times, tracks, 1e-4f);
     REQUIRE_MESSAGE(begun.ok(), begun.error().message);
-    for (std::size_t k = 0; k < frames.size(); ++k) {
-        const auto added = writer.add(0, k, frames[k]);
-        REQUIRE_MESSAGE(added.ok(), added.error().message);
-    }
+    for (std::size_t k = 0; k < frames.size(); ++k)
+        for (std::size_t c = 0; c < copies; ++c) {
+            const auto added = writer.add(c, k, frames[k]);
+            REQUIRE_MESSAGE(added.ok(), added.error().message);
+        }
     const auto done = writer.finish();
     REQUIRE_MESSAGE(done.ok(), done.error().message);
     const std::string bytes = out.str();
@@ -128,6 +132,30 @@ struct Errors {
     std::vector<std::string> lines() const {
         std::lock_guard<std::mutex> lk(shared->mu);
         return shared->lines;
+    }
+};
+
+// The warnings logged while it lives.
+struct Warnings {
+    struct Lines {
+        std::mutex mu;
+        std::vector<std::string> lines;
+    };
+    std::shared_ptr<Lines> shared = std::make_shared<Lines>();
+    int id;
+    Warnings()
+        : id(add_log_sink([l = shared](const LogEntry& e) {
+              if (e.level != LogLevel::Warn) return;
+              std::lock_guard<std::mutex> lk(l->mu);
+              l->lines.push_back(e.message);
+          })) {}
+    ~Warnings() { remove_log_sink(id); }
+    Warnings(const Warnings&) = delete;
+    Warnings& operator=(const Warnings&) = delete;
+    int count(const std::string& text) const {
+        std::lock_guard<std::mutex> lk(shared->mu);
+        return int(std::count_if(shared->lines.begin(), shared->lines.end(),
+                                 [&](const std::string& l) { return l.find(text) != std::string::npos; }));
     }
 };
 
@@ -902,6 +930,13 @@ TEST_CASE("geometry cache on the GPU: the frames are in memory, so losing the fi
     }
     CHECK(RendererTestAccess::geo_cache_reads(stage.renderer) == reads);
     CHECK(errors.lines().empty());
+    stage.renderer.reload_asset("assets/long.fageo");  // what a watcher does when it sees the file go
+    for (const int frame : {5, 2}) {
+        v.world.get<GeometryCache>(e)->time = at_frame(frame);
+        stage.render(v.world);
+        CHECK(on_screen(stage, v.world, e) == frame);
+    }
+    CHECK(RendererTestAccess::geo_cache_animations(stage.renderer) == 1);
 }
 
 TEST_CASE("geometry cache on the GPU: a file replaced while it plays is taken up") {
@@ -920,9 +955,171 @@ TEST_CASE("geometry cache on the GPU: a file replaced while it plays is taken up
     CHECK(on_screen(stage, v.world, e) == 32);
     CHECK(RendererTestAccess::geo_cache_animations(stage.renderer) == 1);  // the one of the file before is gone
     CHECK(errors.lines().empty());
+    // An effect that goes and comes back reads nothing again.
+    const std::uint64_t reads = RendererTestAccess::geo_cache_reads(stage.renderer);
+    const GeometryCache was = *v.world.get<GeometryCache>(e);
     v.world.remove<GeometryCache>(e);
+    for (int i = 0; i < 20; ++i) stage.render(v.world);
+    CHECK(RendererTestAccess::geo_cache_animations(stage.renderer) == 1);
+    v.world.add<GeometryCache>(e) = was;
+    stage.render(v.world);
+    CHECK(on_screen(stage, v.world, e) == 32);
+    CHECK(RendererTestAccess::geo_cache_reads(stage.renderer) == reads);
+    // ... and after the builds it is kept for, it goes.
+    RendererTestAccess::geo_cache_anim_limits(stage.renderer, kGeoCacheTotalAnimBytes, 3);
+    v.world.remove<GeometryCache>(e);
+    for (int i = 0; i < 2; ++i) stage.render(v.world);
+    CHECK(RendererTestAccess::geo_cache_animations(stage.renderer) == 1);
+    for (int i = 0; i < 4; ++i) stage.render(v.world);
+    CHECK(RendererTestAccess::geo_cache_animations(stage.renderer) == 0);
+}
+
+TEST_CASE("geometry cache on the GPU: all the tracks share one budget, and what does not fit streams") {
+    for (const GeometryCachePlayback how : {GeometryCachePlayback::Gpu, GeometryCachePlayback::Auto}) {
+        INFO("gpu: " << (how == GeometryCachePlayback::Gpu));
+        Stage stage;
+        write_cache("assets/one.fageo", march(8), 0.1);
+        write_cache("assets/two.fageo", march(8, 20), 0.1);
+        View v;
+        v.playback = how;
+        const Entity one = v.cache("assets/one.fageo", at_frame(1));
+        const Entity two = v.cache("assets/two.fageo", at_frame(1));
+        for (const Entity e : {one, two}) v.world.get<GeometryCache>(e)->interpolate = false;
+        stage.render(v.world);  // makes the renderer's caches, which take the limits
+        RendererTestAccess::geo_cache_anim_limits(stage.renderer, 0, 0);
+        stage.renderer.reload_asset("assets/one.fageo");
+        stage.renderer.reload_asset("assets/two.fageo");
+        RendererTestAccess::geo_cache_anim_limits(stage.renderer, 10000, 0);  // one of them is 8 KB and a bit
+        Warnings warnings;
+        for (int i = 0; i < 4; ++i) {
+            stage.render(v.world);
+            CHECK(RendererTestAccess::geo_cache_animations(stage.renderer) == 1);
+            CHECK(on_screen(stage, v.world, one) == 1);
+            CHECK(on_screen(stage, v.world, two) == 21);
+        }
+        CHECK(warnings.count("leave no room") == (how == GeometryCachePlayback::Gpu ? 1 : 0));
+        // The first goes and makes room for the second.
+        v.world.remove<GeometryCache>(one);
+        stage.render(v.world);
+        stage.render(v.world);
+        CHECK(RendererTestAccess::geo_cache_animations(stage.renderer) == 1);
+        const std::uint64_t reads = RendererTestAccess::geo_cache_reads(stage.renderer);
+        v.world.get<GeometryCache>(two)->time = at_frame(5);
+        stage.render(v.world);
+        CHECK(on_screen(stage, v.world, two) == 25);
+        CHECK(RendererTestAccess::geo_cache_reads(stage.renderer) == reads);  // from the GPU: nothing is read
+    }
+}
+
+TEST_CASE("geometry cache on the GPU: auto counts together the tracks an entity plays") {
+    Stage stage;
+    // Two tracks of 17 MB of frames each.
+    write_cache("assets/two.fageo", {sheet(419, 0), sheet(419, 1), sheet(419, 2)}, 0.1, {Mat4::identity()}, {true}, 2);
+    View v;
+    const Entity e = v.cache("assets/two.fageo");
     stage.render(v.world);
     CHECK(RendererTestAccess::geo_cache_animations(stage.renderer) == 0);
+    v.world.get<GeometryCache>(e)->track = "sheet1";
+    stage.render(v.world);
+    CHECK(RendererTestAccess::geo_cache_animations(stage.renderer) == 1);
+}
+
+TEST_CASE("geometry cache on the GPU: the box an entity is picked by is the box of what is drawn") {
+    Stage stage;
+    write_cache("assets/march.fageo", march(8), 0.1);
+    View v;
+    v.playback = GeometryCachePlayback::Gpu;
+    const Entity e = v.cache("assets/march.fageo");
+    auto opened = GeoCache::open("assets/march.fageo");
+    REQUIRE(opened.ok());
+    for (const bool interpolate : {true, false})
+        for (const float time : {0.0f, 0.13f, 0.4f, 0.69f}) {
+            INFO("time " << time << ", interpolate " << interpolate);
+            GeometryCache& c = *v.world.get<GeometryCache>(e);
+            c.interpolate = interpolate;
+            c.time = time;
+            stage.render(v.world);
+            REQUIRE(RendererTestAccess::geo_cache_animations(stage.renderer) == 1);
+            Vec3 lo, hi, pickLo, pickHi;
+            REQUIRE(RendererTestAccess::geo_cache_bounds(stage.renderer, v.world, e, lo, hi));
+            REQUIRE(geometry_cache_bounds(c, **opened, pickLo, pickHi));
+            CHECK(pickLo.x == doctest::Approx(lo.x));
+            CHECK(pickLo.y == doctest::Approx(lo.y));
+            CHECK(pickHi.x == doctest::Approx(hi.x));
+            CHECK(pickHi.y == doctest::Approx(hi.y));
+        }
+}
+
+TEST_CASE("geometry cache on the GPU: a read in flight outlives what asked for it") {
+    ReadsBetweenFrames reads;  // a read runs at jobs::end_frame(), so each step below happens while one is waiting
+    auto stage = std::make_unique<Stage>();
+    write_cache("assets/march.fageo", march(8), 0.1);
+    Errors errors;
+    auto v = std::make_unique<View>();
+    v->playback = GeometryCachePlayback::Gpu;
+    const Entity e = v->cache("assets/march.fageo", at_frame(2));
+    v->world.get<GeometryCache>(e)->interpolate = false;
+    stage->renderer.set_geometry_cache_wait(false);
+    const auto start = [&] {
+        stage->render(v->world);
+        REQUIRE(on_screen(*stage, v->world, e) >= 0);  // it streams meanwhile
+        REQUIRE(RendererTestAccess::geo_cache_loading(stage->renderer) == 1);
+        REQUIRE(RendererTestAccess::geo_cache_animations(stage->renderer) == 0);
+    };
+    const auto finish = [&](int frame) {
+        for (int i = 0; i < 4; ++i) {
+            jobs::end_frame();
+            stage->render(v->world);
+        }
+        CHECK(on_screen(*stage, v->world, e) == frame);
+        CHECK(RendererTestAccess::geo_cache_animations(stage->renderer) == 1);
+        CHECK(RendererTestAccess::geo_cache_loading(stage->renderer) == 0);
+    };
+
+    start();  // the file is read again under the read of what it was
+    write_cache("assets/march.fageo", march(8, 30), 0.1);
+    stage->renderer.reload_asset("assets/march.fageo");
+    finish(32);
+
+    stage->renderer.clear_asset_cache();  // everything unloaded
+    start();
+    stage->renderer.clear_asset_cache();
+    jobs::end_frame();
+    start();
+    finish(32);
+
+    stage->renderer.clear_asset_cache();  // the entity goes, and nothing is kept for later
+    start();
+    RendererTestAccess::geo_cache_anim_limits(stage->renderer, kGeoCacheTotalAnimBytes, 0);
+    v->world.remove<GeometryCache>(e);
+    stage->render(v->world);
+    CHECK(RendererTestAccess::geo_cache_loading(stage->renderer) == 0);
+    jobs::end_frame();
+    auto& again = v->world.add<GeometryCache>(e);
+    again.cache = "assets/march.fageo";
+    again.time = at_frame(2);
+    again.interpolate = false;
+    again.playback = GeometryCachePlayback::Gpu;
+    start();
+
+    v = std::make_unique<View>();  // the world goes; the renderer drops what was of it after some hundreds of pictures
+    for (int i = 0; i < 605; ++i) {
+        stage->renderer.begin_frame();
+        stage->renderer.render_world(v->world, 0);
+        stage->renderer.end_frame();
+        stage->gpu.end_frame();
+        jobs::end_frame();
+    }
+    CHECK(RendererTestAccess::geo_cache_loading(stage->renderer) == 0);
+    CHECK(RendererTestAccess::geo_cache_animations(stage->renderer) == 0);
+
+    const Entity last = v->cache("assets/march.fageo");
+    v->world.get<GeometryCache>(last)->playback = GeometryCachePlayback::Gpu;
+    stage->render(v->world);
+    REQUIRE(RendererTestAccess::geo_cache_loading(stage->renderer) == 1);
+    stage.reset();  // the renderer closes with the read still to run
+    jobs::end_frame();
+    CHECK(errors.lines().empty());
 }
 
 TEST_CASE("geometry cache on the GPU: entities at their own times draw together, as they do streamed") {
@@ -954,7 +1151,8 @@ TEST_CASE("geometry cache on the GPU: entities at their own times draw together,
         }
         check_same(drawn[1], drawn[0]);
         CHECK(calls[1] <= calls[0] - 8);  // one instanced draw where there were nine
-        CHECK(RendererTestAccess::geo_cache_animations(stage.renderer) == 1);
+        // One with tangents and one without; the one of the loop before is kept a while.
+        CHECK(RendererTestAccess::geo_cache_animations(stage.renderer) == (*normalMap ? 2 : 1));
     }
 }
 

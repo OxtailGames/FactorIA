@@ -3811,14 +3811,17 @@ static void register_geometry_cache(TypeRegistry& r) {
                "each frame until the next.")
         .field("castShadows", &GeometryCache::castShadows, "Cast shadows from shadow-casting lights.")
         .field("receiveShadows", &GeometryCache::receiveShadows, "Receive shadows from shadow-casting lights.")
-        .enum_field("playback", &GeometryCache::playback, {"auto", "stream", "gpu"},
-                    "Where the frames are while it plays. stream = read from the file as they are needed, the vertices "
-                    "made on the CPU: any cache, any length. gpu = every frame in a texture, sampled by the vertex "
-                    "shader: no CPU work per frame and entities of one cache at different times draw instanced; needs "
-                    "a track whose topology, UVs and vertex colors do not change and fits 256 MB, no Shells and "
-                    "no full-shader or compute-buffer material (otherwise it streams). auto = gpu when the track takes "
-                    "32 MB or less, else stream. assets.inspect says which "
-                    "each track gets and why.");
+        .enum_field(
+            "playback", &GeometryCache::playback, {"auto", "stream", "gpu"},
+            "Where the frames are while it plays. stream = read from the file as they are needed, the vertices "
+            "made on the CPU: any cache, any length. gpu = every frame in a texture, sampled by the vertex "
+            "shader: no CPU work per frame and entities of one cache at different times draw instanced; needs "
+            "a track whose topology, UVs and vertex colors do not change and fits 256 MB, no Shells and "
+            "no full-shader or compute-buffer material (otherwise it streams), and room in what all the tracks "
+            "held on the GPU may take together (512 MB, 128 MB on Android, iOS and the web). auto = gpu when "
+            "the tracks the entity plays take 32 MB or less together, else stream. In a running game the frames "
+            "are read on the workers while the track streams, then it changes over. assets.inspect says which "
+            "each track gets and why.");
 }
 
 static void register_morph_weights(TypeRegistry& r) {

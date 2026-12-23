@@ -144,13 +144,15 @@ vectors, picking and culling are the same both ways.
 
 | `playback` | What it does |
 |---|---|
-| `auto` (default) | `gpu` for a track whose frames take 32 MB or less, `stream` for the rest. |
+| `auto` (default) | `gpu` when the frames of the tracks the entity plays take 32 MB or less together, else `stream`. |
 | `stream` | Frames are read and decoded as they play, as above. Any cache, of any length. |
 | `gpu` | Every frame is in one texture, and the vertex stage blends the two around `time`. A track that cannot, streams. |
 
 From the GPU nothing is read and no vertex is touched on the CPU while it plays, and the entities that play the same
 track with the same material are drawn in one instanced call, each at its own `time`: a field of flags, grass or fish.
-The price is memory, and that all the frames of a track are read at once the first time it is drawn.
+The price is memory, and reading all the frames of a track once. A running game never stops a frame for that: the
+track streams while its frames are read and decoded on the job system's workers, the image is uploaded a piece per frame,
+and then it changes over. Screenshots, tests and offline capture wait, so their frames are exact.
 
 A track plays from the GPU when:
 
@@ -158,7 +160,13 @@ A track plays from the GPU when:
   only;
 - its frames take 256 MB or less: 32 bytes per vertex and frame, 48 when the component has a `normalMap`, `material` or `materials`
   (frames with the same vertices and transform are stored once);
-- the entity has no `Shells`, and no material of it is a `"mode": "full"` shader or reads compute buffers.
+- the entity has no `Shells`, and no material of it is a `"mode": "full"` shader or reads compute buffers;
+- there is room for it: all the tracks held on the GPU, of every cache, take 512 MB at most (128 MB on Android, iOS and
+  the web), textures and buffers together. They get it in the order they are first drawn; one that does not fit streams
+  until there is room, and under `gpu` the log says so once.
+
+The frames stay on the GPU for about 600 frames after the last entity that plays the track is gone, so an effect that
+comes and goes does not read the file again; they are dropped earlier to make room for another track.
 
 `assets.inspect` gives, for each track, `playback`: what `auto` takes (`auto`), whether `gpu` is possible
 (`gpuAllowed`), the size of its frames (`gpuFrameBytes`, without tangents) and why not (`reason`). `factoria validate`
@@ -179,8 +187,10 @@ It simulates a **copy** of the open scene (or of the file `scene`), so the open 
 seconds, then writes one frame every `1/fps` s for `duration` seconds, both ends included. The entity and everything
 under it are recorded (`children: false` = it alone), one track for each entity with a `MeshRenderer`, placed relative
 to where the recorded entity started. The answer's `component` holds the `GeometryCache` fields that draw the cache like
-the recorded entities; `replace: true` also adds such an entity and deactivates the recorded one. The file records in
-`assets.json` what it was made from.
+the recorded entities; `replace: true` also adds such an entity and deactivates the recorded one. With
+`children: false` it is refused when a child has a mesh, a light or a collider, since deactivating the entity would take
+them away: record them too, or move them out with `scene.set_parent` first. The file records in `assets.json` what it was
+made from.
 
 The same scene gives the same bytes. Frames are written one at a time, so only one frame of the meshes is in memory, and a
 cancelled or failed recording leaves nothing.
