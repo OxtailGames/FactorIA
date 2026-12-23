@@ -80,13 +80,81 @@ of the model, with a suggestion, and a mask that leaves every bone at 0.
 
 - **override**: the bone goes from what is below to the layer's pose by `weight` x mask weight (rotations by the short
   arc). A channel the clip does not have keeps what is below.
-- **additive**: what the layer's clip changes from its first frame is added on top, scaled by the weight: rotations are
-  turned by the change, translations, scales and morph weights get the difference. It is meant for breathing, leaning, a
-  hit. `validate` notes it: a clip authored as a difference gives a cleaner result than an ordinary one.
+- **additive**: a change is added on top, scaled by the weight: rotations are turned by it, translations, scales and
+  morph weights get the difference. A clip marked [`additive`](#additive-clips) holds the change in its keys, which are
+  applied as they are. Of an ordinary clip the change is what it differs from its own first frame; `validate` notes it.
 - **space `local`**: each bone's rotation is mixed relative to its parent, so the layer turns with the body below.
 - **space `model`**: rotations are mixed in the model's space, so a torso that aims keeps pointing where the clip says
   while the hips below it turn. The layer's picture is its clip over the rest pose: a masked bone the clip does not turn
   takes its rest rotation there. Translations and scales are mixed in local space.
+
+## Additive clips
+
+A 3D clip file with an `additive` key holds differences, not poses: a rotation key is turned on top of a reference pose,
+a translation or morph weight key is added to it, and a scale key is a factor of the bone's rest scale whose distance
+from 1 is added. The clip alone, over the rest pose, shows the differences and nothing else.
+
+```json
+"additive": { "reference": { "clip": "anim/hero_idle.anim.json", "time": 0 }, "source": "anim/hero_wave.anim.json" }
+```
+
+`reference` records the pose the differences were taken from: `"rest"`, `"first"` (the first frame of `source`, the
+ordinary clip it was made from) or `{ "clip", "time" }`. The game does not read it: an additive layer adds the keys over
+whatever is below. Play such a clip on a layer with `"mode": "additive"`. As the base or on an override layer it shows
+only its differences over the rest pose, which `validate` warns about.
+
+```sh
+factoria call anim3d.make_additive '{"clip": "anim/hero_wave.anim.json", "reference": {"clip": "anim/hero_idle.anim.json", "time": 0}}'
+```
+
+`anim3d.make_additive` writes a new clip (default `<clip>_additive.anim.json`) and never changes the original.
+`reference` is `"first"` (default), `"rest"` or `{clip, time}`. The keys are reduced to `tolerance` degrees (0.25) and
+`translationTolerance` model units (0.001), and `report` gives the largest error of reference plus result against the
+original. It has `dryRun`, records its provenance and returns `undo`.
+
+The kinds `breathe`, `flinch`, `recoil` and `lean` of [`anim3d.generate`](ANIMATION_3D.md#generators) make additive clips
+without a source.
+
+What the other tools do with an additive clip:
+
+| Tool | With an additive clip |
+|---|---|
+| `anim3d.preview`, `anim3d.clean`'s pictures, the editor's 3D animation panel | draw it over its reference (the rest pose, with a warning, when the reference cannot be read). Keys written in the panel are stored as differences |
+| `set_clip`, `set_keys`, `move_keys`, `remove_keys` and the other edits | keep the mark; the values they read and write are differences |
+| `anim3d.retarget`, `anim3d.mirror` | keep the mark. A `first` or `{clip, time}` reference becomes `rest`, with a note: the pose it named is not the new rig's or side's |
+| `anim3d.clean` | cleans the differences; refuses `lockFeet`, `rootOverFeet` and `detectContacts` |
+| `anim3d.sync_markers` | needs `markers` or contacts given: it cannot find steps in differences |
+| `anim3d.blend_space`, `anim3d.motion_db` | refuse it: they need poses |
+| `ik3d.key` | takes it only when `reference` is `rest` |
+
+## Aim offsets
+
+An aim offset is a grid of additive poses, blended by the yaw and pitch of what the character aims at and layered over
+whatever it is doing.
+
+```sh
+factoria call anim3d.aim_offset '{"rig": "assets/models/hero.rig.glb", "yaw": [-90, 90], "pitch": [-60, 60]}'
+```
+
+It needs a rig with bone roles ([RIGGING.md](../RIGGING.md)) and writes one pose clip per point (`poses`, default 5 x 3)
+and a layer `aim` into the graph `out` (default `anim/<rig>_aim.animgraph.json`; an existing graph keeps the rest): an
+additive `model` space layer with a [2d `grid` blend](ANIMATION_GRAPH.md#blend-states) over the parameters `aimYaw` and
+`aimPitch`, in degrees. Yaw is positive to the character's left and pitch positive up. `bones` (default `spine`, `neck`,
+`head`, `arm_upper`) share the angle: along each chain they add up to all of it, so the head and the hands turn by the
+whole angle. Put the returned `animator.graph` and `animator.clips` on the entity's `Animator`.
+
+```js
+update() {
+  this.entity.animator.aim(world.find("target").position);   // every step: sets aimYaw and aimPitch
+}
+```
+
+`animator.aim(point, { yaw, pitch, speed, from, params })` computes the two angles of a world point as seen from the
+bone `from` (default `head`, where it rests) in the entity's frame, limits them to `yaw` (default 90 on each side) and
+`pitch` (default 60), moves the parameters towards them by at most `speed` degrees a second (default 360, a fixed step a
+call; 0 = at once), and returns `{ yaw, pitch }`. It sets the parameters `params` (default
+`["aimYaw", "aimPitch"]`), which the Animator or its graph must declare. A point right behind keeps the side already turned to instead of
+swinging across. `yaw` and `pitch` take a number for both sides or `[min, max]`; use the range the poses were made for.
 
 ## From scripts
 

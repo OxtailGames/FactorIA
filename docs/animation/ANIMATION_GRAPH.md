@@ -181,13 +181,15 @@ A state of a skinned glTF `Animator` has a `clip` or a `blend`, which mixes seve
 | --- | --- |
 | `type` | `"1d"` or `"2d"` |
 | `x`, `y` | the parameters that give the position (`y`: 2d only). A boolean counts 1/0, a missing or non-finite value 0 |
-| `space` | 2d: `"cartesian"` (default) or `"directional"` (angle and length, for movement in every direction) |
+| `space` | 2d: `"cartesian"` (default), `"directional"` (angle and length, for movement in every direction) or `"grid"` (bilinear between the points of a full grid, for aim offsets) |
 | `sync` | `true`: the clips share one phase (default `false`: each runs at its own time) |
 | `points` | 1 to 64 of `{ "clip", "at", "speed" }`: `at` is a number (1d) or `[x, y]` (2d), `speed` is 0.01 to 100 |
 
 The weights are never negative, add up to 1, change without jumps and are exactly 1 at a point. 1d mixes the two points
 around the position and holds the first or last one beyond the ends; its points are written by ascending `at`. 2d uses
-gradient bands, so points can be anywhere, but not all on one line. One point is that clip.
+gradient bands, so points can be anywhere, but not all on one line. `grid` instead needs a point at every crossing of its
+x and y values (an error names the missing one), blends the four around the position and holds the edge beyond them. One
+point is that clip.
 
 ### Phase and sync markers
 

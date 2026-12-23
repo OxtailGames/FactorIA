@@ -470,6 +470,13 @@ hero.animator.on("anim.finished", (e) => { if (e.layer === "hands") ammo = 30; }
 `rig.info` lists the bones to name in `mask` (or their roles, `role:arm_upper.L`). Add `"space": "model"` for a torso that
 keeps aiming while the hips turn.
 
+**Aim at a target, breathe, flinch** (additive layers, which add a change over any stance). Do not write aim or hit poses
+by hand. `anim3d.aim_offset {"rig": "assets/models/hero.rig.glb"}` writes the aim poses and their layer and returns the
+`Animator`'s `graph` and `clips`; then call `this.entity.animator.aim(target.position)` every step. For small motions,
+`anim3d.generate` with `kind` `breathe`, `flinch`, `recoil` or `lean` makes an additive clip, and
+`anim3d.make_additive {"clip": "anim/hero_wave.anim.json"}` turns a clip you have into one. Play them with
+`{ "name": "extra", "mode": "additive" }` in `layers` and `playLayer("extra", "flinch", { once: true })`.
+
 ### 9.25.2 Building a character in parts, and animating it with commands
 
 A 2D character made of separate parts (head, body, arms, legs) animates better than a flat sheet and you can fix one pose
