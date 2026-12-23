@@ -15,6 +15,7 @@
 #include "fa/physics/physics.h"
 #include "fa/physics/wheels.h"
 #include "fa/scene/serialize.h"
+#include "fa/scene/voxel_volume.h"
 
 using namespace fa;
 
@@ -40,6 +41,7 @@ struct CarSetup {
     Vec3 rotation{0.0f, 0.0f, 0.0f};
     WheelCast cast = WheelCast::Ray;
     std::string name = "car";
+    float antiRollFront = 0.0f, antiRollRear = 0.0f;  // N/m
 };
 
 struct Car {
@@ -52,7 +54,11 @@ struct Sim {
     Physics physics;
     std::vector<Car> cars;
     std::vector<WheelConstraint> handed;
-    Sim() { physics.init(PhysicsSettings{}); }
+    explicit Sim(int subSteps = PhysicsSettings{}.subSteps) {
+        PhysicsSettings settings;
+        settings.subSteps = subSteps;
+        physics.init(settings);
+    }
     void step() {
         world.events().clear();
         handed.clear();
@@ -129,6 +135,12 @@ Car& add_car(Sim& s, const CarSetup& k) {
             w.tyre = flat_tyre(k.mu);
             car.wheels.push_back(w);
         }
+    for (std::size_t w = 0; w < car.wheels.size(); ++w) {
+        const float bar = w < 2 ? k.antiRollFront : k.antiRollRear;
+        if (bar <= 0.0f) continue;
+        car.wheels[w].antiRollPartner = car.wheels[w ^ 1].wheel;
+        car.wheels[w].antiRollStiffness = bar;
+    }
     s.cars.push_back(car);
     return s.cars.back();
 }
@@ -476,33 +488,68 @@ TEST_CASE("wheels: a chain with a wheeled body has no chain drag") {
 }
 
 TEST_CASE("wheels: the same run whatever the job threads, and whatever order the wheels come in") {
+    // More awake bodies than the pair scan's threshold for jobs (256), with crates for some of them to run into.
+    constexpr int kColumns = 15, kRows = 18;
     auto run = [](int threads, bool reversed) {
-        const bool pool = threads >= 0;
-        if (pool) REQUIRE(jobs::start(threads == 0 ? jobs::Settings::inline_jobs() : jobs::Settings::threads(threads)));
+        REQUIRE(jobs::start(threads == 0 ? jobs::Settings::inline_jobs() : jobs::Settings::threads(threads)));
         Sha256 hash;
+        auto add = [&](const auto& value) { hash.update(&value, sizeof value); };
         {
             Sim s;
             add_floor(s);
-            add_box(s.world, "crate", {0.8f, 0.3f, -9.0f}, {1.0f, 0.6f, 1.0f}, true);
-            CarSetup k;
-            add_car(s, k);
-            if (reversed) std::reverse(s.cars[0].wheels.begin(), s.cars[0].wheels.end());
-            for (WheelConstraint& w : s.cars[0].wheels) w.driveTorque = 250.0f;
-            for (int i = 0; i < 240; ++i) {
-                s.step();
-                for (const char* id : {"car", "crate"}) {
-                    const Vec3 p = s.position(s.world.find(id));
-                    hash.update(&p, sizeof p);
+            for (int i = 0; i < kColumns * kRows; ++i) {
+                CarSetup k;
+                k.name = "car" + std::to_string(1000 + i);
+                k.at.x = static_cast<float>(i % kColumns) * 3.0f;
+                k.at.z = static_cast<float>(i / kColumns) * 6.0f;
+                k.antiRollFront = k.antiRollRear = 15000.0f;
+                k.cast = i % 2 ? WheelCast::Sphere : WheelCast::Ray;
+                Car& c = add_car(s, k);
+                for (WheelConstraint& w : c.wheels) w.driveTorque = 150.0f + static_cast<float>(i % 7) * 50.0f;
+                if (i % 9 == 0)
+                    add_box(s.world, "crate" + std::to_string(i), {k.at.x + 0.8f, 0.2f, k.at.z - 3.0f},
+                            {0.6f, 0.4f, 0.6f}, true);
+            }
+            for (int i = 0; i < 90; ++i) {
+                s.handed.clear();
+                for (const Car& c : s.cars) s.handed.insert(s.handed.end(), c.wheels.begin(), c.wheels.end());
+                if (reversed) std::reverse(s.handed.begin(), s.handed.end());
+                s.world.events().clear();
+                s.physics.set_wheels(s.handed);
+                s.physics.step(s.world, kDt);
+                std::size_t wheel = 0;  // the states come in id order, which is the order the cars were made in
+                const std::vector<WheelState>& states = s.physics.wheel_states();
+                REQUIRE(states.size() == s.cars.size() * 4);
+                for (Car& c : s.cars)
+                    for (WheelConstraint& w : c.wheels) w.angularSpeed = states[wheel++].angularSpeed;
+                s.world.advance_clock(kDt);
+                s.world.flush();
+                for (const Car& c : s.cars) {
+                    add(s.position(c.chassis));
+                    add(s.world.get<Transform>(c.chassis)->rotation);
+                }
+                for (const WheelState& st : states) {
+                    add(st.grounded);
+                    add(st.point);
+                    add(st.normal);
+                    add(st.compression);
+                    add(st.load);
+                    add(st.slipRatio);
+                    add(st.slipAngle);
+                    add(st.angularSpeed);
+                    add(st.longitudinal);
+                    add(st.lateral);
+                    add(st.force);
                 }
             }
         }
-        if (pool) jobs::stop();
+        jobs::stop();
         return hash.finish_hex();
     };
     const std::string once = run(0, false);
     CHECK(run(1, false) == once);
     CHECK(run(8, false) == once);
-    CHECK(run(0, true) == once);
+    CHECK(run(8, true) == once);
 }
 
 TEST_CASE("wheels: a car saved at 30 m/s goes on after loading") {
@@ -751,5 +798,224 @@ TEST_CASE("wheels: kerbs, seams of a heightfield, a rebase, a teleport and a dis
         s.world.set_active(c.chassis, true);
         s.run(3.0f);
         CHECK(s.state(c.wheels[0].wheel)->grounded);
+    }
+}
+
+TEST_CASE("wheels: a sleeping car keeps its anti-roll partners when the set of wheels changes") {
+    // Car "b" is compared with a run where the other car never existed. A box dropped on it wakes it inside a step,
+    // when its wheels have not been looked at since it fell asleep and the list has been made again.
+    auto run = [](const char* other, bool destroyed) {
+        Sim s;
+        add_floor(s);
+        CarSetup k;
+        k.antiRollFront = k.antiRollRear = 30000.0f;
+        auto park = [&](const std::string& name, float x) {
+            k.name = name;
+            k.at.x = x;
+            brake(add_car(s, k), 2000.0f);
+        };
+        if (other && destroyed) park(other, -20.0f);
+        park("b", 0.0f);
+        s.run(8.0f);
+        for (const Car& c : s.cars) REQUIRE(s.physics.sleeping3d(c.chassis));
+        if (other && destroyed) {
+            for (const WheelConstraint& w : s.cars[0].wheels) s.world.destroy(w.wheel);
+            s.world.destroy(s.cars[0].chassis);
+            s.world.flush();
+            s.cars.erase(s.cars.begin());
+        } else if (other) {
+            park(other, -20.0f);  // awake and settling, its wheels before b's in the list
+        }
+        const Car b = *std::find_if(s.cars.begin(), s.cars.end(),
+                                    [&](const Car& c) { return c.chassis == s.world.find("b"); });
+        s.step();
+        REQUIRE(s.physics.sleeping3d(b.chassis));
+        const Entity box = add_box(s.world, "box", {0.7f, 2.0f, -1.0f}, {0.5f, 0.5f, 0.5f}, true);
+        s.world.get<RigidBody3D>(box)->mass = 200.0f;
+        bool woke = false;
+        std::vector<float> seen;
+        for (int i = 0; i < 90; ++i) {
+            s.step();
+            woke = woke || !s.physics.sleeping3d(b.chassis);
+            const Vec3 p = s.position(b.chassis), v = s.velocity(b.chassis);
+            const Vec3 r = s.world.get<Transform>(b.chassis)->rotation;
+            seen.insert(seen.end(), {p.x, p.y, p.z, r.x, r.y, r.z, v.x, v.y, v.z});
+            for (const WheelConstraint& w : b.wheels) {
+                const WheelState& st = *s.state(w.wheel);
+                seen.insert(seen.end(), {st.compression, st.load, st.angularSpeed, st.force.x, st.force.y, st.force.z});
+            }
+        }
+        CHECK(woke);
+        for (const float f : seen) REQUIRE(std::isfinite(f));
+        return seen;
+    };
+    const std::vector<float> alone = run(nullptr, false);
+    SUBCASE("the car before it in the list is destroyed") { CHECK(run("a", true) == alone); }
+    SUBCASE("a car that sorts before it is added") { CHECK(run("a", false) == alone); }
+}
+
+namespace {
+
+enum class WalledGround { Mesh, LowMesh, Heightfield, Voxels };
+
+// Flat ground at y = 0 with, when `wall`, a side along the right wheels made of the same collider.
+void add_walled_ground(World& world, WalledGround kind, bool wall) {
+    const Entity e = world.create("ground", "ground");
+    if (kind == WalledGround::Mesh || kind == WalledGround::LowMesh) {
+        // The low one's top is under the ball's centre: the ball swept down meets its edge first, near its equator.
+        const float x = kind == WalledGround::Mesh ? 1.0f : 0.8f + 0.34f;
+        const float height = kind == WalledGround::Mesh ? 3.0f : 0.4f;
+        MeshInput in;
+        in.positions = {-10, 0, -10, -10, 0, 10, 10, 0, 10, 10, 0, -10};
+        in.indices = {0, 1, 2, 0, 2, 3};
+        if (wall) {
+            in.positions.insert(in.positions.end(), {x, 0, -10, x, height, -10, x, height, 10, x, 0, 10});
+            in.indices.insert(in.indices.end(), {4, 5, 6, 4, 6, 7});
+        }
+        in.hasIndices = true;
+        auto mesh = world.meshes().create(in);
+        REQUIRE(mesh.ok());
+        Collider3D& c = world.add<Collider3D>(e);
+        c.shape = ColliderShape3D::Mesh;
+        c.mesh = mesh.value();
+    } else if (kind == WalledGround::Heightfield) {
+        world.add<Collider3D>(e).shape = ColliderShape3D::Heightfield;
+        Heightfield3D& h = world.add<Heightfield3D>(e);
+        h.rows = h.columns = 21;
+        h.cellSize = {1.0f, 1.0f};
+        std::vector<float> heights(21 * 21, 0.0f);
+        if (wall)  // from x = 1 up 5 m over one cell
+            for (std::size_t i = 0; i < heights.size(); ++i)
+                if (i % 21 >= 12) heights[i] = 5.0f;
+        h.heights.assign(heights.data(), heights.size());
+    } else {
+        world.get<Transform>(e)->position = {-10.0f, -1.0f, -10.0f};
+        VoxelVolume& v = world.add<VoxelVolume>(e);
+        v.voxelSize = 0.5f;
+        v.collision = true;
+        REQUIRE(voxel_volume_create(v, {40, 8, 40}).ok());
+        REQUIRE(voxel_volume_box(v, {0, 0, 0}, {39, 1, 39}, 1).ok());
+        if (wall) REQUIRE(voxel_volume_box(v, {22, 2, 0}, {22, 7, 39}, 1).ok());  // from x = 1
+    }
+}
+
+}  // namespace
+
+TEST_CASE("wheels: a sphere pressed against a wall of the floor's own collider still finds the floor") {
+    for (const WalledGround kind :
+         {WalledGround::Mesh, WalledGround::LowMesh, WalledGround::Heightfield, WalledGround::Voxels}) {
+        CAPTURE(static_cast<int>(kind));
+        std::vector<float> loads[2];
+        Vec3 rest[2];
+        for (const int wall : {0, 1}) {
+            Sim s;
+            add_walled_ground(s.world, kind, wall != 0);
+            CarSetup k;
+            k.cast = WheelCast::Sphere;
+            const Car& c = add_car(s, k);
+            s.step();
+            for (const WheelConstraint& w : c.wheels) CHECK(s.state(w.wheel)->grounded);  // from the first cast
+            for (int i = 0; i < 300; ++i) {
+                s.physics.apply_force(s.world, c.chassis, {});  // kept awake
+                s.step();
+            }
+            rest[wall] = {s.axis(c.chassis, {0.0f, 1.0f, 0.0f}).x, s.position(c.chassis).y, 0.0f};
+            for (const WheelConstraint& w : c.wheels) {
+                const WheelState* st = s.state(w.wheel);
+                REQUIRE(st);
+                CHECK(st->grounded);
+                CHECK(st->normal.y == doctest::Approx(1.0f));
+                loads[wall].push_back(st->load);
+            }
+        }
+        for (std::size_t i = 0; i < 4; ++i) CHECK(loads[1][i] == doctest::Approx(loads[0][i]).epsilon(0.03));
+        CHECK(std::fabs(rest[1].x - rest[0].x) < 0.005f);  // no lean
+        CHECK(std::fabs(rest[1].y - rest[0].y) < 0.01f);   // and no sag
+    }
+}
+
+TEST_CASE("wheels: an anti-roll bar lessens the lean and moves load across its axle") {
+    struct Run {
+        float lean, front, rear;  // the up axis towards +x, and the right wheel's load over the left's per axle
+        float loads[4], compression[4];
+    };
+    auto run = [](float barFront, float barRear, float push) {
+        Sim s;
+        add_floor(s);
+        CarSetup k;
+        k.antiRollFront = barFront;
+        k.antiRollRear = barRear;
+        const Car& c = add_car(s, k);
+        for (int i = 0; i < 360; ++i) {
+            s.physics.apply_force(s.world, c.chassis, {kMass * kG * push, 0.0f, 0.0f});
+            s.step();
+        }
+        Run r{};
+        for (std::size_t i = 0; i < 4; ++i) {
+            r.loads[i] = s.state(c.wheels[i].wheel)->load;
+            r.compression[i] = s.state(c.wheels[i].wheel)->compression;
+        }
+        r.lean = s.axis(c.chassis, {0.0f, 1.0f, 0.0f}).x;
+        r.front = r.loads[1] - r.loads[0];
+        r.rear = r.loads[3] - r.loads[2];
+        return r;
+    };
+    constexpr float kBar = 25000.0f, kPush = 0.3f;
+    const Run still = run(0.0f, 0.0f, 0.0f), stillBars = run(kBar, kBar, 0.0f);
+    for (std::size_t i = 0; i < 4; ++i) {  // both wheels of an axle alike: the bar adds nothing
+        CHECK(stillBars.loads[i] == doctest::Approx(still.loads[i]).epsilon(1e-3));
+        CHECK(stillBars.compression[i] == doctest::Approx(still.compression[i]).epsilon(1e-3));
+    }
+    const Run none = run(0.0f, 0.0f, kPush), both = run(kBar, kBar, kPush), front = run(kBar, 0.0f, kPush);
+    MESSAGE("lean " << none.lean << " / " << both.lean << " with bars; transfer front, rear " << none.front << ", "
+                    << none.rear << " / front bar only " << front.front << ", " << front.rear);
+    CHECK(none.lean > 0.02f);  // pushed to +x, the body rolls that way and the right wheels carry more
+    CHECK(both.lean > 0.0f);
+    CHECK(both.lean < none.lean * 0.6f);
+    CHECK(none.front > 500.0f);
+    CHECK(none.rear > 500.0f);
+    CHECK(front.front > none.front * 1.15f);  // the stiffer axle takes more of the transfer, the other less
+    CHECK(front.rear < none.rear * 0.85f);
+    // Over the two axles, what the moment about the contacts asks for: the push and the body's weight shifted by the
+    // lean, both at the centre of mass's height. So the bars move less load in all, leaning less.
+    for (const Run* r : {&none, &both, &front}) {
+        const float expected = 2.0f * kMass * kG * (kPush + r->lean) * (kRide + kRadius) / (2.0f * kHalfTrack);
+        CHECK(r->front + r->rear == doctest::Approx(expected).epsilon(0.02));
+    }
+}
+
+TEST_CASE("wheels: a spring too stiff for the step is softened without a fall in the force at the bump stop") {
+    // One step of 1/30 with no sub-steps and no gravity, at rest at each height: the load is the spring's force.
+    auto force_at = [](float stiffness, float bar, float height) {
+        Sim s(1);
+        s.world.settings().gravity3D = {};
+        add_floor(s);
+        CarSetup k;
+        k.at.y = height;
+        k.antiRollFront = k.antiRollRear = bar;
+        Car& c = add_car(s, k);
+        for (WheelConstraint& w : c.wheels) {
+            w.anchor.y = -0.4f;
+            w.suspension = {stiffness, 0.0f, 0.0f, kTravel, 0.05f, 0.0f};
+        }
+        s.handed = c.wheels;
+        s.physics.set_wheels(s.handed);
+        s.physics.step(s.world, 1.0f / 30.0f);
+        return s.physics.wheel_states().front().load;
+    };
+    for (const float bar : {0.0f, 40000.0f}) {
+        for (float stiffness = 2000.0f; stiffness < 2e8f; stiffness *= 2.0f) {
+            float last = 0.0f;
+            for (int i = 0; i <= 56; ++i) {  // compression 0.01 to 0.29 m, the stop from 0.15
+                const float compression = 0.01f + 0.005f * static_cast<float>(i);
+                const float force = force_at(stiffness, bar, 0.95f - compression);
+                CAPTURE(stiffness);
+                CAPTURE(bar);
+                CAPTURE(compression);
+                REQUIRE(force >= last * 0.999f);
+                last = force;
+            }
+            CHECK(last > 0.0f);
+        }
     }
 }

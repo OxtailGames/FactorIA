@@ -205,6 +205,10 @@ void Physics3D::wheels_begin(const World& world) {
         if (w.chassis != kNoBody && bodies_[w.chassis].asleep) continue;
         std::swap(w.in, w.next);
         w.omega = w.in.angularSpeed;
+    }
+    // Every wheel, asleep ones too: a vehicle woken later in this step is solved with these, and a set that changed has
+    // moved the wheels in the list. From `in`, which a sleeping wheel keeps as it fell asleep with it.
+    for (Wheel3D& w : wheels_) {
         w.siblings = w.chassis == kNoBody ? 1 : static_cast<int>(bodies_[w.chassis].wheels);
         w.partner = kNoBody;
         const std::pair<std::uint64_t, std::size_t> wanted{w.in.antiRollPartner.bits(), 0};
@@ -248,16 +252,24 @@ void Physics3D::cast_wheel(const World& world, Wheel3D& w, float dt) {
         if (entity_or_ancestor_is(world, b.e, w.chassisEntity)) continue;
         float t = 0.0f;
         Vec3 p, n;
+        // A ball gets only the deepest contact of a body. When that one is a wall, the floor of the same body (a track
+        // mesh with its sides) is found by a ray down the axis, told as the ball's travel `t` onto that surface.
+        auto floor_under = [&] {
+            float at = 0.0f;
+            if (!ray_vs_body(b, origin, down, length3 + in.radius / kMinGroundCos, at, n)) return false;
+            const float facing = dot(n, up);
+            if (facing < kMinGroundCos) return false;
+            t = at - in.radius / facing;
+            p = origin + down * at;
+            return t <= length3;
+        };
         if (!ball) {
             if (!ray_vs_body(b, origin, down, length3, t, n)) continue;
             p = origin + down * t;
         } else {
             Contact c = collide(b, probe, 0.0f);  // normal: collider -> ball
-            if (c.hit && c.depth >= 0.0f) {
-                const float facing = dot(c.normal, up);
-                if (facing < kMinGroundCos) continue;
-                t = -c.depth / facing;
-            } else {
+            const bool touching = c.hit && c.depth >= 0.0f;
+            if (!touching) {
                 float at = 0.0f;
                 if (!sweep(probe, down * length3, {}, b, {}, at)) continue;
                 probe.center = origin + down * (length3 * at);
@@ -266,8 +278,14 @@ void Physics3D::cast_wheel(const World& world, Wheel3D& w, float dt) {
                 if (!c.hit) continue;
                 t = length3 * at;
             }
-            p = c.point;
-            n = c.normal;
+            const float facing = dot(c.normal, up);
+            if (facing >= kMinGroundCos) {
+                if (touching) t = -c.depth / facing;
+                p = c.point;
+                n = c.normal;
+            } else if (!floor_under()) {
+                continue;
+            }
         }
         if (dot(n, up) < kMinGroundCos) continue;
         if (found == kNoBody || t < best) {
@@ -377,23 +395,24 @@ void Physics3D::wheels_prepare(const World& world, Vec3 gravity, float dt, float
         w.kf = rolls ? wheel_mass(w, w.f) : 0.0f;
         w.ks = rolls ? wheel_mass(w, w.s) : 0.0f;
 
-        // Spring, bump stop and anti-roll bar.
+        // Spring, anti-roll bar and bump stop. A spring and bar too stiff for the step are softened rather than left to
+        // blow up, and the stop then adds only the stiffness that is left: the force has no step where the stop begins
+        // and never falls as the wheel goes up.
         const Suspension& s = in.suspension;
+        const float limit = w.kn > 1e-12f ? 1.0f / (h * h * w.kn * static_cast<float>(w.siblings)) : 0.0f;
         float force = s.stiffness * w.x, stiffness = s.stiffness;
-        const float stop = w.x - (s.travel - s.bumpStop);
-        if (stop > 0.0f) {
-            force += 5.0f * s.stiffness * stop;
-            stiffness *= 6.0f;
-        }
         if (w.partner != kNoBody && in.antiRollStiffness > 0.0f) {
             const Wheel3D& other = wheels_[w.partner];
             force += in.antiRollStiffness * (w.x - (other.live ? other.x : 0.0f));
             stiffness += in.antiRollStiffness;
         }
+        if (stiffness > limit && stiffness > 0.0f) {
+            force *= limit / stiffness;
+            stiffness = limit;
+        }
+        const float stop = w.x - (s.travel - s.bumpStop);
+        if (stop > 0.0f) force += std::min(5.0f * s.stiffness, std::max(0.0f, limit - stiffness)) * stop;
         force = std::max(force, 0.0f);
-        // A spring too stiff for the step is softened rather than left to blow up.
-        const float limit = w.kn > 1e-12f ? 1.0f / (h * h * w.kn * static_cast<float>(w.siblings)) : 0.0f;
-        if (stiffness > limit && stiffness > 0.0f) force *= limit / stiffness;
         w.spring = h * force;
         w.damping = h * (closing > 0.0f ? s.bumpDamping : s.reboundDamping);
 

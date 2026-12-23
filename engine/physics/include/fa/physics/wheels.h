@@ -10,10 +10,12 @@
 //  - The chassis is a dynamic RigidBody3D; a disabled, static or kinematic one gets no wheels. The forces act at the
 //    contact point, so braking pitches the chassis and cornering rolls it about its centre of mass
 //    (RigidBody3D.centerOfMass). A dynamic body under a wheel takes the opposite impulses; the velocity of a moving or
-//    kinematic ground counts.
+//    kinematic ground counts. A kinematic platform moved by writing its Transform does not carry a vehicle: move it
+//    with RigidBody3D.velocity.
 //  - The cast starts `radius` above the anchor, so a wheel that landed a little inside the ground still finds it. It
 //    ignores triggers, the chassis with its child entities, and what the chassis does not collide with (layers, masks,
-//    noCollideGroup). A surface steeper than about 72 degrees to the suspension axis is a wall, not ground. The ground is
+//    noCollideGroup). A surface steeper than about 72 degrees to the suspension axis is a wall, not ground; a sphere that
+//    presses a wall looks for the floor of that same collider with a ray down the axis. The ground is
 //    cast once per step: at speed a wheel can pass over a kerb shorter than what it travels in one step.
 //  - A chassis that nothing drives sleeps, and its wheels do not wake it. A changed input (torque, steering, anchor,
 //    suspension), a wheel added or removed, a push, or ground that moved, woke or was edited does.
