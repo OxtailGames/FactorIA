@@ -292,7 +292,9 @@ bool Loader::apply_component(Entity e, const TypeInfo& type, const Json& fieldsI
                 warn(fptr, std::move(text),
                      "The field keeps working until it is removed (the component's page in docs/reference says what to "
                      "use).");
-        if (f->readOnly) {
+        // A read-only field that is saved (a Vehicle's rpm and gear) is state save_scene wrote: it loads back. Scripts
+        // and commands still cannot set it.
+        if (f->readOnly && !f->serialized) {
             error(fptr, "Field '" + type.name + "." + f->name + "' is read-only",
                   "Remove it; the engine maintains this value.");
             continue;

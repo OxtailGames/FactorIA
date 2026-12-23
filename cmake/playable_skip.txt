@@ -21,6 +21,8 @@ file: test_image_exr.cpp
 # ---- engine scene (engine/scene/tests)
 # test_anim_layers.cpp: layers of the 3D Animator: every case but the mask ones poses a glTF rig (Feature::Mesh3D)
 file: test_anim_layers.cpp
+# test_vehicle.cpp: every case but the Terrain one builds a Vehicle and its Wheels, which are Feature::Physics3D
+file: test_vehicle.cpp
 # billboard_component_tests.cpp: the Billboard is a 3D component (Feature::Mesh3D)
 file: billboard_component_tests.cpp
 # test_bone_attachment.cpp: BoneAttachment is a skeleton component (Feature::Mesh3D) and every scene of the file hangs from a glTF rig
