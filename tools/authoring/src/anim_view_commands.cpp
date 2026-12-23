@@ -544,18 +544,16 @@ void check_anim3d_markers(const std::string& label, const std::string& file, con
                                                 markers[i - 1].name, markers[i].name, round3(markers[i].time)));
             break;
         }
-    if (clip.loop)
-        for (const char* limb : {"foot", "hand"}) {
-            const auto has = [&](const char* side) {
-                return std::any_of(markers.begin(), markers.end(),
-                                   [&](const AnimMarker& m) { return m.name == std::string(limb) + side; });
-            };
-            if (has("L") != has("R"))
-                report(std::string(limb) + (has("L") ? "R" : "L"),
-                       std::format("The clip loops and has {0}{1} markers but no {0}{2}: a walk or run needs both "
-                                   "to stay in step with the other clips of a blend.",
-                                   limb, has("L") ? "L" : "R", has("L") ? "R" : "L"));
-        }
+    // Feet only: one hand alone is a normal thing to mark.
+    const auto has = [&](const char* name) {
+        return std::any_of(markers.begin(), markers.end(), [&](const AnimMarker& m) { return m.name == name; });
+    };
+    if (clip.loop && has("footL") != has("footR")) {
+        const char *there = has("footL") ? "footL" : "footR", *missing = has("footL") ? "footR" : "footL";
+        report(missing, std::format("The clip loops and has {} markers but no {}: a walk or run needs both to stay in "
+                                    "step with the other clips of a blend.",
+                                    there, missing));
+    }
     if (clip.markers.empty()) return;  // derived from the contacts: they fit by construction
     // A written mark of a limb that has plants falls inside one of them.
     for (const AnimMarker& m : clip.markers) {
@@ -1048,7 +1046,8 @@ void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
          "`ik_out_of_reach` (an IK2D whose target cannot be reached in some poses), `foot_skate` (3D clips: a planted "
          "foot "
          "slides; a warning from 5% of the leg's length, an error from 25%; the hint is an anim3d.clean call), "
-         "`sync_markers` (3D clips: two markers at one moment, a looping clip with a left but no right mark, a mark "
+         "`sync_markers` (3D clips: two markers at one moment, a looping clip with one foot marked and not the other, "
+         "a mark "
          "outside its limb's plants) and "
          "`invalid_clip` (the file does not load). `syncMarkers` lists what each 3D clip plays with: {from: clip, "
          "contacts or none, markers}. A 3D bone clip is checked for no_change, loop_jump, bones the rig lacks "

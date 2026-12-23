@@ -451,10 +451,12 @@ Json restore_graph(const std::string& projectDir, const Json& a) {
         clear_anim_graph_cache();
         return obj({{"path", rel}, {"deleted", true}, {"undo", undo_restore(rel, before, nullptr)}});
     }
-    AnimGraphAsset asset;
-    for (const AnimGraphIssue& issue : parse_anim_graph(doc, asset))
-        if (!issue.warning)
-            fail("invalid_argument", "anim3d.restore: /clip" + issue.pointer + ": " + issue.message, issue.hint);
+    // Only that it is a graph: the document it goes back to may have had errors before the edit that is being undone.
+    if (!doc.is_object() || !doc.contains("format") || doc["format"] != kAnimGraphFormat)
+        fail("invalid_argument",
+             std::string("anim3d.restore: `clip` is not an animation graph (its `format` must be \"") +
+                 kAnimGraphFormat + "\").",
+             "Pass the whole `clip` the undo returned, or null to delete the file.");
     write_graph_file(projectDir, rel, doc);
     return obj({{"path", rel}, {"restored", true}, {"undo", undo_restore(rel, before, nullptr)}});
 }
@@ -470,7 +472,7 @@ Json anim3d_restore_command(const std::string& projectDir, const Json& a) {
     if (!a.contains("clip"))
         fail("invalid_argument",
              "anim3d.restore: give `clip`, the whole document to write, or null to delete the file.",
-             "Every writing anim3d.* command returns the call that undoes it as `undo`.");
+             "Every writing anim3d.* command returns the call that undoes it as `undo` (anim3d.blend_space: `undos`).");
     if (isGraph) return restore_graph(projectDir, a);
     const std::string rel =
         isDb ? motion_db_path_arg("anim3d.restore", a, "path") : clip_path_arg("anim3d.restore", a, "path");
@@ -1764,7 +1766,8 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
             "Put a 3D clip file back to a whole document, or delete it: the undo and redo of the anim3d.* edits.";
         info.description =
             "Every writing anim3d.* command returns `undo` = {command: \"anim3d.restore\", args: {path, clip, "
-            "provenance}}; calling it writes `clip` (the whole previous document, checked with the loader's rules) or, "
+            "provenance}} (anim3d.blend_space returns `undos`, one per file); calling it writes `clip` (the whole "
+            "previous document, checked with the loader's rules) or, "
             "when `clip` is null, deletes the file and its record in assets.json (the undo of a "
             "command that created it). `provenance` is the record the clip had in assets.json (the recipe included): "
             "restoring writes it back exactly (it needs `origin` and `date`), null removes it; with `clip: null` it is "
@@ -1773,7 +1776,7 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
             "{\"path\":\"anim/hero_walk.anim.json\",\"clip\":null} A path ending in .motiondb.json puts back a "
             "motion database (anim3d.motion_db's undo) the same way: `clip` is the whole database document; one "
             "ending in .animgraph.json puts back an animation graph (anim3d.blend_space, anim3d.sync_markers), which "
-            "has no record in assets.json.";
+            "has no record in assets.json and of which only `format` is checked.";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"additionalProperties", false},

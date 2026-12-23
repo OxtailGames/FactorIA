@@ -8,6 +8,7 @@
 #include <set>
 
 #include "assets_anim3d_internal.h"
+#include "fa/core/asset_manifest.h"
 #include "fa/core/det_math.h"
 #include "fa/core/strings.h"
 #include "fa/scene/anim_blend.h"
@@ -304,7 +305,9 @@ Json anim3d_sync_markers_command(const std::string& projectDir, const Json& a) {
             if (hasRig) worstSlide = double(foot_skate(*source, rig.rig).worstSlide);
         } else {
             from = "detected";
-            auto cleaned = clean_anim3d(*source, rig.rig, options);
+            // A cycle whose root travels is read standing still, so its feet go round across the seam.
+            const std::optional<Anim3DClip> still = anim3d_in_place(*source, *rig.skeleton, options.fps);
+            auto cleaned = clean_anim3d(still ? *still : *source, rig.rig, options);
             if (!cleaned.ok())
                 fail("failed", std::string(kSyncName) + ": " + cleaned.error().message, cleaned.error().hint);
             contacts = cleaned->clip.contacts;
@@ -403,11 +406,13 @@ Json anim3d_sync_markers_command(const std::string& projectDir, const Json& a) {
             if (graph.contains("markers") && graph["markers"].contains(clipName))
                 for (const Json& m : graph["markers"][clipName])
                     old.push_back({float(m["time"].get<double>()), m["name"].get<std::string>()});
-            if (!given) result = merge_markers(std::move(old), markers, limbs);
+            if (!given) result = nothing ? std::move(old) : merge_markers(std::move(old), markers, limbs);
         }
         note_coinciding(result);
         r["markerList"] = marker_list(result);
-        r["block"] = obj({{"markers", Json::object({{clipName, marker_array(result)}})}});
+        // Nothing found and nothing there: an empty list in the block would only look like a result.
+        if (!nothing || !result.empty())
+            r["block"] = obj({{"markers", Json::object({{clipName, marker_array(result)}})}});
         if (nothing) {
             steps.push_back("Nothing was written: give `markers` by hand, or other thresholds.");
         } else if (graphRel.empty()) {
@@ -612,6 +617,45 @@ void measure_clip(const Anim3DClip& clip, const Rig3D& rig, bool idle, double& s
     if (direction < 0) direction += 360.0;
 }
 
+// Puts back the clips a call had written when a later file of it fails, newest first, and throws that failure again with
+// what could not be put back. An entry without `provenance` is the file that was being written: its record did not change.
+[[noreturn]] void take_back(const std::string& projectDir, const Json& done, const CommandError& why) {
+    std::string left;
+    for (std::size_t i = done.size(); i-- > 0;) {
+        const Json& d = done[i];
+        const std::string path = d["path"].get<std::string>();
+        const stdfs::path file = project_write_file(projectDir, path);
+        std::error_code ec;
+        std::string err;
+        bool ok = true;
+        if (!d["before"].is_null())
+            ok = tooling_detail::write_file(file, dump_json(d["before"]), &err);
+        else if (stdfs::is_regular_file(file, ec))
+            ok = stdfs::remove(file, ec);
+        if (d.contains("provenance")) {
+            ProjectRootGuard root(projectDir);
+            ok = assets::update_entry(path,
+                                      [&](Json& e) {
+                                          if (d["provenance"].is_object())
+                                              e["provenance"] = d["provenance"];
+                                          else
+                                              e.erase("provenance");
+                                      })
+                     .ok() &&
+                 ok;
+        }
+        if (!ok) left += (left.empty() ? "" : ", ") + path;
+    }
+    clear_anim3d_cache();
+    throw CommandError(why.code,
+                       std::string(why.what()) +
+                           (left.empty() ? std::string(" Nothing of this call was left written.")
+                                         : " These were written and could not be put back, so delete or restore them "
+                                           "by hand: " +
+                                               left + "."),
+                       why.hint, why.data);
+}
+
 Json anim3d_blend_space_command(const std::string& projectDir, const Json& a) {
     check_arg_keys(kSpaceName, a, "", {"rig", "speeds", "directions", "out", "overwrite"});
     const std::vector<double> directions = directions_arg(a);
@@ -699,7 +743,7 @@ Json anim3d_blend_space_command(const std::string& projectDir, const Json& a) {
             if (!clip->rig.empty() && clip->rig != rig.path)
                 notes.push_back("'" + p.path + "' was made for " + clip->rig + ", and is used as it is.");
             if (std::fabs(p.speed - p.asked) > 0.05 * std::max(p.asked, 0.1) ||
-                (p.gait && std::fabs(p.direction - p.askedDirection) > 1.0))
+                (p.gait && std::fabs(std::remainder(p.direction - p.askedDirection, 360.0)) > 1.0))
                 notes.push_back(std::format("'{}' exists and is used as it is: it goes at {:.3f} units per second "
                                             "towards {:.0f} degrees, not at {:.3f} towards {:.0f} (overwrite: true "
                                             "makes it again).",
@@ -768,22 +812,30 @@ Json anim3d_blend_space_command(const std::string& projectDir, const Json& a) {
 
     Json undos = Json::array();
     Json written = Json::array();
-    for (const Point& p : points) {
-        if (p.reused) continue;
-        const char* kind = p.gait ? p.gait->kind : "idle";
-        const Json before = clip_before(projectDir, p.path);
-        const Json recorded = made_clip_provenance(
-            projectDir, "anim3d.generate",
-            Json::object({{"rig", rig.path}, {"kind", kind}, {"params", p.params}, {"out", p.path}, {"markers", true}}),
-            {rig.path}, "Generated from " + rig.path + ": " + kind + ".");
-        const Json prevProv = write_clip_json(projectDir, p.path, p.json, recorded);
-        undos.push_back(undo_restore(p.path, before, prevProv));
-        written.push_back(p.path);
-    }
-    if (graphOld != graph) {
-        write_graph_file(projectDir, graphRel, graph);
-        undos.push_back(undo_restore(graphRel, graphOld, nullptr));
-        written.push_back(graphRel);
+    Json done = Json::array();  // what take_back() needs, should a later file fail
+    try {
+        for (const Point& p : points) {
+            if (p.reused) continue;
+            const char* kind = p.gait ? p.gait->kind : "idle";
+            const Json before = clip_before(projectDir, p.path);
+            const Json recorded = made_clip_provenance(
+                projectDir, "anim3d.generate",
+                Json::object(
+                    {{"rig", rig.path}, {"kind", kind}, {"params", p.params}, {"out", p.path}, {"markers", true}}),
+                {rig.path}, "Generated from " + rig.path + ": " + kind + ".");
+            done.push_back(obj({{"path", p.path}, {"before", before}}));
+            const Json prevProv = write_clip_json(projectDir, p.path, p.json, recorded);
+            done.back()["provenance"] = prevProv;
+            undos.push_back(undo_restore(p.path, before, prevProv));
+            written.push_back(p.path);
+        }
+        if (graphOld != graph) {
+            write_graph_file(projectDir, graphRel, graph);
+            undos.push_back(undo_restore(graphRel, graphOld, nullptr));
+            written.push_back(graphRel);
+        }
+    } catch (const CommandError& error) {
+        take_back(projectDir, done, error);
     }
 
     Json outPoints = Json::array();

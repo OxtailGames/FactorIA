@@ -56,6 +56,12 @@ std::string rig_document_of(const std::string& projectDir, const std::string& ri
     return !doc.empty() && stdfs::exists(stdfs::path(projectDir) / doc, ec) ? doc : std::string();
 }
 
+// Said when the last marker a clip had of its own is gone and its foot contacts take over again.
+void note_derived_markers(const Anim3DModel& m, Anim3DUi& u) {
+    if (m.markers_derived() && !m.markers().empty())
+        u.status = "No markers of its own now: the foot contacts stand for footL and footR.";
+}
+
 Anim3DEdit edit_of(const std::string& command, const CommandResult& r) {
     Anim3DEdit e;
     if (!r.ok) {
@@ -400,6 +406,7 @@ void Editor::draw_animation_panel_3d() {
                 marks.erase(marks.begin() + u.selectedMarker);
                 anim3d_commit(m.set_markers(marks));
                 u.selectedMarker = -1;
+                note_derived_markers(m, u);
             }
         }
     }
@@ -2243,8 +2250,10 @@ void Editor::anim3d_inspector() {
             if (ImGui::Selectable(
                     (std::format("{:.3f}  {}", double(marks[i].time), marks[i].name) + "##a3_mk" + std::to_string(i))
                         .c_str(),
-                    int(i) == u.selectedMarker))
+                    int(i) == u.selectedMarker)) {
                 u.selectedMarker = int(i);
+                u.selection.clear();  // Delete takes what was picked last: the marker, not the keys
+            }
             at_track("a3:marker:" + std::to_string(i));
         }
         if (marks.empty()) ImGui::TextDisabled("None. Detect them, or Add.");
@@ -2278,6 +2287,7 @@ void Editor::anim3d_inspector() {
                 next.erase(next.begin() + u.selectedMarker);
                 anim3d_commit(m.set_markers(next));
                 u.selectedMarker = -1;
+                note_derived_markers(m, u);
             }
             at_track("a3:marker:remove");
         }
@@ -2295,6 +2305,7 @@ void Editor::anim3d_inspector() {
             const Anim3DEdit e = m.set_markers(next);
             anim3d_commit(e);
             u.selectedMarker = e.ok ? marker_index(m.markers(), u.markerName, t) : -1;
+            u.selection.clear();
         }
         at_track("a3:marker:add");
         ImGui::BeginDisabled(!m.has_rig());

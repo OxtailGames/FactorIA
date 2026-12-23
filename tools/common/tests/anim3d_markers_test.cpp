@@ -5,12 +5,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <set>
 
 #include "asset_test_helpers.h"
 #include "fa/core/fs.h"
+#include "fa/scene/anim3d.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/skeleton.h"
@@ -85,7 +88,226 @@ struct ProjectRoot {
     ~ProjectRoot() { fs::set_project_root(saved); }
 };
 
+// The generated walk as an animation that travels: from `shift` of its length (a part of it) for `length` of it, the
+// hips moving forward with the ground under the feet, so a planted foot stays where it is and the pose does not close.
+Anim3DClip travelling(const Anim3DClip& walk, float shift, float length) {
+    Anim3DClip out = walk;
+    out.duration = walk.duration * length;
+    out.loop = false;
+    out.quat = true;
+    out.groundSpeed = 0;
+    out.tracks.clear();
+    out.contacts.clear();
+    out.markers.clear();
+    out.events.clear();
+    const int frames = static_cast<int>(std::lround(30.0f * length));
+    bool moved = false;
+    for (const Anim3DTrack& track : walk.tracks) {
+        if (track.channel != Anim3DChannel::Rotation && track.channel != Anim3DChannel::Translation) continue;
+        Anim3DTrack made;
+        made.bone = track.bone;
+        made.channel = track.channel;
+        const bool carries = track.bone == "root" && track.channel == Anim3DChannel::Translation;
+        moved = moved || carries;
+        for (int i = 0; i <= frames; ++i) {
+            ClipKey key;
+            key.t = out.duration * float(i) / float(frames);
+            key.interp = ClipInterp::Linear;
+            key.value = sample_anim3d_track(track, walk.quat, std::fmod(walk.duration * shift + key.t, walk.duration));
+            if (track.channel == Anim3DChannel::Rotation && !walk.quat) {
+                const Quat q = Quat::from_euler_deg({key.value[0], key.value[1], key.value[2]});
+                key.value = {q.x, q.y, q.z, q.w};
+            }
+            if (carries) key.value[2] += walk.groundSpeed * key.t;
+            made.keys.push_back(key);
+        }
+        out.tracks.push_back(std::move(made));
+    }
+    if (!moved) {  // hips that never leave their place in the clip still travel
+        Anim3DTrack made;
+        made.bone = "root";
+        made.channel = Anim3DChannel::Translation;
+        for (int i = 0; i <= frames; ++i) {
+            ClipKey key;
+            key.t = out.duration * float(i) / float(frames);
+            key.interp = ClipInterp::Linear;
+            key.value = {0, 0, walk.groundSpeed * key.t, 0};
+            made.keys.push_back(key);
+        }
+        out.tracks.push_back(std::move(made));
+    }
+    return out;
+}
+
+// The .glb `bytes` with `clip` as one more animation called `name`.
+std::string with_animation(const std::string& bytes, const Anim3DClip& clip, const std::string& name) {
+    const auto u32 = [&](std::size_t at) {
+        std::uint32_t v = 0;
+        std::memcpy(&v, bytes.data() + at, 4);
+        return v;
+    };
+    const std::size_t jsonSize = u32(12);
+    Json doc = Json::parse(bytes.substr(20, jsonSize));
+    std::string bin = bytes.substr(28 + jsonSize, u32(20 + jsonSize));
+    const auto accessor = [&](const std::vector<float>& values, const char* type, std::size_t count) {
+        Json view = {{"buffer", 0}, {"byteOffset", bin.size()}, {"byteLength", values.size() * 4}};
+        doc["bufferViews"].push_back(std::move(view));
+        bin.append(reinterpret_cast<const char*>(values.data()), values.size() * 4);
+        Json made = {
+            {"bufferView", doc["bufferViews"].size() - 1}, {"componentType", 5126}, {"count", count}, {"type", type}};
+        if (std::string_view(type) == "SCALAR") {
+            made["min"] = Json::array({values.front()});
+            made["max"] = Json::array({values.back()});
+        }
+        doc["accessors"].push_back(std::move(made));
+        return doc["accessors"].size() - 1;
+    };
+    Json animation = {{"name", name}, {"samplers", Json::array()}, {"channels", Json::array()}};
+    for (const Anim3DTrack& track : clip.tracks) {
+        std::size_t node = 0;
+        while (node < doc["nodes"].size() && doc["nodes"][node].value("name", "") != track.bone) ++node;
+        INFO(track.bone);
+        REQUIRE(node < doc["nodes"].size());
+        const bool turns = track.channel == Anim3DChannel::Rotation;
+        const Json rest = doc["nodes"][node].value("translation", Json::array({0, 0, 0}));
+        std::vector<float> times, values;
+        for (const ClipKey& key : track.keys) {
+            times.push_back(key.t);
+            for (std::size_t c = 0; c < (turns ? 4u : 3u); ++c)
+                values.push_back(key.value[c] + (turns ? 0.0f : rest[c].get<float>()));
+        }
+        const std::size_t in = accessor(times, "SCALAR", times.size());
+        const std::size_t out = accessor(values, turns ? "VEC4" : "VEC3", times.size());
+        animation["samplers"].push_back({{"input", in}, {"output", out}, {"interpolation", "LINEAR"}});
+        animation["channels"].push_back({{"sampler", animation["samplers"].size() - 1},
+                                         {"target", {{"node", node}, {"path", turns ? "rotation" : "translation"}}}});
+    }
+    doc["animations"].push_back(std::move(animation));
+    doc["buffers"][0]["byteLength"] = bin.size();
+    std::string json = doc.dump();
+    json.resize((json.size() + 3) / 4 * 4, ' ');
+    bin.resize((bin.size() + 3) / 4 * 4, '\0');
+    std::string out = "glTF";
+    const auto put = [&](std::size_t v) {
+        const auto w = static_cast<std::uint32_t>(v);
+        out.append(reinterpret_cast<const char*>(&w), 4);
+    };
+    put(2);
+    put(28 + json.size() + bin.size());
+    put(json.size());
+    out += "JSON" + json;
+    put(bin.size());
+    out.append("BIN\0", 4);
+    return out + bin;
+}
+
+// The hero playing the graph anim3d.blend_space wrote, and how far its feet go in each fixed step.
+struct Playing {
+    ProjectRoot root;
+    World world;
+    Entity entity;
+    std::shared_ptr<const SkeletonAsset> skeleton;
+    int feet[2] = {-1, -1};
+    Vec3 previous[2];
+
+    Playing(const std::string& dir, const Json& clips) : root(dir) {
+        entity = world.create("hero", "hero");
+        world.add<MeshRenderer>(entity).mesh = kRig;
+        const Json fields = {{"graph", kGraph}, {"clips", clips}};
+        REQUIRE(object_patch_from_json(*TypeRegistry::global().find("Animator"), &world.add<Animator>(entity), fields)
+                    .ok());
+        auto loaded = load_skeleton(kRig);
+        REQUIRE(loaded.ok());
+        skeleton = *loaded;
+        for (std::size_t i = 0; i < skeleton->nodes.size(); ++i) {
+            if (skeleton->nodes[i].name == "foot_l") feet[0] = int(i);
+            if (skeleton->nodes[i].name == "foot_r") feet[1] = int(i);
+        }
+        REQUIRE(feet[0] >= 0);
+        REQUIRE(feet[1] >= 0);
+        update_animators(world, 1.0f / 60.0f);  // the Animator starts
+        REQUIRE(world.get<Animator>(entity)->state == "locomotion");
+    }
+    void set(const char* param, double value) { REQUIRE(animator_set(world, entity, param, value).ok()); }
+    double step() {
+        world.events().clear();
+        update_animators(world, 1.0f / 60.0f);
+        world.advance_clock(1.0f / 60.0f);
+        world.flush();
+        const std::vector<Mat4> globals = pose_globals(*skeleton, world.get<Animator>(entity)->rt.pose);
+        double moved = 0;
+        for (int side = 0; side < 2; ++side) {
+            const Vec3 at = globals[std::size_t(feet[side])].transform_point({0, 0, 0});
+            moved = std::max(moved, double(length(at - previous[side])));
+            previous[side] = at;
+        }
+        return moved;
+    }
+};
+
+// A scene that uses the graph, so the names it gives are checked against the Animator's clips too, and what validate
+// says about them (the bare project has its own complaints, no AGENTS.md and no tests; none is about the blend).
+std::string complaints_about_blend(const MarkerProject& p, const Json& blend) {
+    write_all(p.file("factoria.json"), R"({"format":"factoria.project/1","name":"Blend","id":"com.example.blend",)"
+                                       R"("mainScene":"scenes/main.scene.json"})");
+    const Json scene = {
+        {"format", "factoria.scene/1"},
+        {"entities", Json::array({{{"name", "hero"},
+                                   {"components",
+                                    {{"MeshRenderer", {{"mesh", kRig}}},
+                                     {"Animator", {{"graph", kGraph}, {"clips", blend["animator"]["clips"]}}}}}}})}};
+    write_all(p.file("scenes/main.scene.json"), scene.dump(2));
+    const ValidationReport report = validate_project(p.dir);
+    CHECK(report.scenesChecked == 1);
+    std::string out;
+    for (const auto* list : {&report.errors, &report.warnings})
+        for (const ValidationIssue& issue : *list)
+            if (has(issue.file, "anim") || has(issue.file, "scenes/")) out += issue.to_string() + "\n";
+    return out;
+}
+
 }  // namespace
+
+TEST_CASE("anim3d.sync_markers reads a walk that travels as a cycle, and a part of one as no cycle") {
+    MarkerProject p;
+    p.generate(kWalk, "walk");
+    const Json doc = p.doc(kWalk);
+    const auto walk = parse_anim3d(doc, kWalk);
+    REQUIRE(walk.ok());
+    const double d = double((*walk)->duration);
+    const double shift = 0.05;  // starts with both feet down: footL has just landed, footR has not left yet
+
+    // The whole cycle, as a .glb animation and as a clip file that says it does not loop.
+    const Anim3DClip cycle = travelling(**walk, float(shift), 1.0f);
+    write_all(p.file("assets/models/walking.rig.glb"), with_animation(read_all(p.file(kRig)), cycle, "Travel"));
+    write_all(p.file("anim/travel.anim.json"), anim3d_to_json(cycle).dump(2));
+    const Json asGltf = {{"path", "assets/models/walking.rig.glb"}, {"clip", "Travel"}, {"dryRun", true}};
+    const Json asFile = {{"path", "anim/travel.anim.json"}, {"detect", true}, {"dryRun", true}};
+    for (const Json& args : {asGltf, asFile}) {
+        const Json r = p.ok("anim3d.sync_markers", args);
+        INFO(args.dump(), " ", r.dump());
+        const Json list = r.contains("markerList") ? r["markerList"] : Json::array();
+        for (const char* side : {"footL", "footR"}) {
+            std::vector<double> expected = times_of(doc["markers"], side);
+            for (double& t : expected) t = std::fmod(t - shift * d + d, d);
+            REQUIRE(expected.size() == 1);
+            CHECK(same_times(expected, times_of(list, side), d, 1.0 / 30.0));
+        }
+        REQUIRE(times_of(list, "footL").size() == 1);
+        REQUIRE(times_of(list, "footR").size() == 1);
+        CHECK(std::fabs(times_of(list, "footL")[0] - times_of(list, "footR")[0]) ==
+              doctest::Approx(0.5 * d).epsilon(0.1));
+    }
+
+    // Seven tenths of it is no cycle: footL is down from the first frame and did not land there.
+    const Anim3DClip part = travelling(**walk, float(shift), 0.7f);
+    write_all(p.file("assets/models/walking.rig.glb"), with_animation(read_all(p.file(kRig)), part, "Travel"));
+    const Json r = p.ok("anim3d.sync_markers", asGltf);
+    INFO(r.dump());
+    CHECK(times_of(r["markerList"], "footL").empty());
+    REQUIRE(times_of(r["markerList"], "footR").size() == 1);
+    CHECK(times_of(r["markerList"], "footR")[0] == doctest::Approx(0.45 * d).epsilon(0.08));
+}
 
 TEST_CASE("anim3d.sync_markers finds the plants of generated clips within a frame of the generator's own") {
     MarkerProject p;
@@ -225,19 +447,8 @@ TEST_CASE("anim3d.sync_markers on an animation of a .glb gives the graph's marke
 
 TEST_CASE("anim3d.blend_space writes clips and a graph that validates, and never replaces another one") {
     MarkerProject p;
-    write_all(p.file("factoria.json"), R"({"format":"factoria.project/1","name":"Blend","id":"com.example.blend",)"
-                                       R"("mainScene":"scenes/main.scene.json"})");
-
     const Json r = p.ok("anim3d.blend_space", {{"rig", kRig}});
     INFO(r.dump());
-    // A scene that uses it, so the names the graph gives are checked against the Animator's clips too.
-    const Json scene = {
-        {"format", "factoria.scene/1"},
-        {"entities", Json::array({{{"name", "hero"},
-                                   {"components",
-                                    {{"MeshRenderer", {{"mesh", kRig}}},
-                                     {"Animator", {{"graph", kGraph}, {"clips", r["animator"]["clips"]}}}}}}})}};
-    write_all(p.file("scenes/main.scene.json"), scene.dump(2));
     CHECK(r["type"] == "1d");
     REQUIRE(r["points"].size() == 4);  // idle, walk, jog, run
     double last = -1;
@@ -247,17 +458,7 @@ TEST_CASE("anim3d.blend_space writes clips and a graph that validates, and never
     }
     const Json graph = p.doc(kGraph);
     CHECK(graph["states"]["locomotion"]["blend"]["points"].size() == 4);
-    const ValidationReport report = validate_project(p.dir);
-    // The bare project has its own complaints (no AGENTS.md, no tests); none is about the blend.
-    CHECK(report.scenesChecked == 1);
-    auto about_blend = [](const std::vector<ValidationIssue>& issues) {
-        std::string out;
-        for (const ValidationIssue& issue : issues)
-            if (has(issue.file, "anim") || has(issue.file, "scenes/")) out += issue.to_string() + "\n";
-        return out;
-    };
-    CHECK(about_blend(report.errors) == "");
-    CHECK(about_blend(report.warnings) == "");
+    CHECK(complaints_about_blend(p, r) == "");
 
     // The same call again reuses what is there; a graph that differs is not replaced unasked.
     const std::string before = read_all(p.file(kGraph));
@@ -270,6 +471,47 @@ TEST_CASE("anim3d.blend_space writes clips and a graph that validates, and never
     for (const Json& undo : r["undos"]) p.ok("anim3d.restore", undo["args"]);
     CHECK_FALSE(p.exists(kGraph));
     CHECK_FALSE(p.exists(kWalk));
+
+    // A graph that already had an error is replaced on request and its undo brings it back as it was.
+    const Json broken = Json::parse(R"({"format":"factoria.animgraph/1","states":{"a":{}}})");
+    write_all(p.file(kGraph), broken.dump(2));
+    const Json replaced = p.ok("anim3d.blend_space", {{"rig", kRig}, {"overwrite", true}});
+    for (const Json& undo : replaced["undos"]) p.ok("anim3d.restore", undo["args"]);
+    CHECK(p.doc(kGraph) == broken);
+}
+
+TEST_CASE("anim3d.blend_space takes back the clips it wrote when a later file cannot be written") {
+    MarkerProject p;
+    std::filesystem::create_directories(p.file("anim/hero_run.anim.json"));  // the last clip has nowhere to go
+    const std::string error = p.error("anim3d.blend_space", {{"rig", kRig}, {"overwrite", true}});
+    INFO(error);
+    CHECK(has(error, "hero_run"));
+    CHECK(has(error, "Nothing of this call was left written."));
+    CHECK_FALSE(p.exists(kWalk));
+    CHECK_FALSE(p.exists("anim/hero_idle.anim.json"));
+    CHECK_FALSE(p.exists(kGraph));
+    CHECK(std::filesystem::is_directory(p.file("anim/hero_run.anim.json")));
+    if (p.exists("assets.json")) CHECK_FALSE(has(read_all(p.file("assets.json")), "anim/hero_walk.anim.json"));
+}
+
+TEST_CASE("anim3d.sync_markers that finds nothing answers with the markers the graph has") {
+    MarkerProject p;
+    p.generate("anim/hero_idle.anim.json", "idle");
+    const auto idle = parse_anim3d(p.doc("anim/hero_idle.anim.json"), "anim/hero_idle.anim.json");
+    REQUIRE(idle.ok());
+    write_all(p.file("assets/models/idle.rig.glb"),
+              with_animation(read_all(p.file(kRig)), travelling(**idle, 0.0f, 1.0f), "Idle"));
+    const Json old = Json::parse(R"([{"name":"footL","time":0.1},{"name":"footR","time":0.6}])");
+    const Json graph = {
+        {"format", "factoria.animgraph/1"}, {"states", {{"idle", {{"clip", "Idle"}}}}}, {"markers", {{"Idle", old}}}};
+    write_all(p.file(kGraph), graph.dump(2));
+    const Json r =
+        p.ok("anim3d.sync_markers", {{"path", "assets/models/idle.rig.glb"}, {"clip", "Idle"}, {"graph", kGraph}});
+    INFO(r.dump());
+    CHECK(r["written"] == false);
+    CHECK(r["markerList"].size() == 2);
+    CHECK(r["block"]["markers"]["Idle"].size() == 2);
+    CHECK(p.doc(kGraph) == graph);
 }
 
 TEST_CASE("anim3d.blend_space with directions writes a 2D blend of strafes") {
@@ -281,6 +523,33 @@ TEST_CASE("anim3d.blend_space with directions writes a 2D blend of strafes") {
     std::set<std::string> clips;
     for (const Json& point : r["points"]) clips.insert(point["clip"].get<std::string>());
     CHECK(clips.size() == 9);
+    CHECK(complaints_about_blend(p, r) == "");
+    {
+        Playing hero(p.dir, r["animator"]["clips"]);
+        const double speed = 1.2, turn = 6.283185307179586;
+        auto head = [&](double angle) {  // 0 forward, a quarter turn to the right
+            hero.set("moveX", speed * std::sin(angle));
+            hero.set("moveY", speed * std::cos(angle));
+        };
+        // The furthest a foot goes in one step holding each of the eight ways: what turning may not exceed by much.
+        double steady = 0;
+        for (int way = 0; way < 8; ++way) {
+            head(turn * way / 8.0);
+            for (int i = 0; i < 90; ++i) hero.step();
+            for (int i = 0; i < 90; ++i) steady = std::max(steady, hero.step());
+        }
+        CHECK(steady > 0.01);
+        head(0);
+        for (int i = 0; i < 90; ++i) hero.step();
+        double worst = 0, worstAt = 0;
+        for (int i = 0; i <= 960; ++i) {  // once round in sixteen seconds
+            const double angle = turn * i / 960.0;
+            head(angle);
+            if (const double moved = hero.step(); moved > worst) worst = moved, worstAt = angle;
+        }
+        INFO("worst step ", worst, " at angle ", worstAt, ", steady ", steady);
+        CHECK(worst <= steady * 1.5);
+    }
     CHECK(has(p.error("anim3d.blend_space", {{"rig", kRig}, {"speeds", {-1}}}), "speeds"));
     CHECK(has(p.error("anim3d.blend_space", {{"rig", kRig}, {"speeds", Json::array()}}), "speeds"));
     CHECK(has(p.error("anim3d.blend_space", {{"rig", kRig}, {"directions", {0, 400}}}), "directions"));
@@ -291,42 +560,11 @@ TEST_CASE("the generated walk and run blend plays from standing to running witho
     MarkerProject p;
     const Json r = p.ok("anim3d.blend_space", {{"rig", kRig}});
     const double run = r["points"].back()["speed"].get<double>();
-    const ProjectRoot root(p.dir);
-
-    World w;
-    const Entity e = w.create("hero", "hero");
-    w.add<MeshRenderer>(e).mesh = kRig;
-    const Json fields = {{"graph", kGraph}, {"clips", r["animator"]["clips"]}};
-    REQUIRE(object_patch_from_json(*TypeRegistry::global().find("Animator"), &w.add<Animator>(e), fields).ok());
-    auto skeleton = load_skeleton(kRig);
-    REQUIRE(skeleton.ok());
-    const SkeletonAsset& sk = **skeleton;
-    int feet[2] = {-1, -1};
-    for (std::size_t i = 0; i < sk.nodes.size(); ++i) {
-        if (sk.nodes[i].name == "foot_l") feet[0] = int(i);
-        if (sk.nodes[i].name == "foot_r") feet[1] = int(i);
-    }
-    REQUIRE(feet[0] >= 0);
-    REQUIRE(feet[1] >= 0);
-
-    Vec3 previous[2];
+    Playing hero(p.dir, r["animator"]["clips"]);
     auto step = [&](double speed) {
-        REQUIRE(animator_set(w, e, "speed", speed).ok());
-        w.events().clear();
-        update_animators(w, 1.0f / 60.0f);
-        w.advance_clock(1.0f / 60.0f);
-        w.flush();
-        const std::vector<Mat4> globals = pose_globals(sk, w.get<Animator>(e)->rt.pose);
-        double moved = 0;
-        for (int side = 0; side < 2; ++side) {
-            const Vec3 at = globals[std::size_t(feet[side])].transform_point({0, 0, 0});
-            moved = std::max(moved, double(length(at - previous[side])));
-            previous[side] = at;
-        }
-        return moved;
+        hero.set("speed", speed);
+        return hero.step();
     };
-    update_animators(w, 1.0f / 60.0f);  // the Animator starts
-    REQUIRE(w.get<Animator>(e)->state == "locomotion");
     // How far a foot goes in one frame at full speed: what no frame of the way there may exceed by much.
     for (int i = 0; i < 120; ++i) step(run);
     double running = 0;

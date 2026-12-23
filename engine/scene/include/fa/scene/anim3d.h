@@ -26,6 +26,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -111,8 +112,17 @@ AnimClip anim3d_to_anim_clip(const Anim3DClip& clip, const Anim3DBinding& bindin
 // moves the opposite way at `groundSpeed`.
 Vec3 anim3d_ground_direction(const Anim3DClip& clip);
 
+// True when the clip goes round: it loops, or its pose ends as it began once the travel and the turn of the hips over the
+// ground are left out. A walk whose root moves forward does not loop as written, and its feet still cycle.
+bool anim3d_is_cycle(const Anim3DClip& clip, const SkeletonAsset* skeleton);
+// The copy the plants of such a cycle are detected from: every bone track sampled at `fps`, the hips' travel and turn
+// over the ground taken out frame by frame, the last key equal to the first, `loop` set, and `groundSpeed` and
+// `groundHeading` those of the travel. None when the clip needs no copy (not a cycle, or it loops where it stands).
+std::optional<Anim3DClip> anim3d_in_place(const Anim3DClip& clip, const SkeletonAsset& skeleton, float fps);
+
 // The markers the contacts stand for: for each limb role (`foot`: footL, footR; `hand`: handL, handR) the moment each of
-// its stances starts. A limb that rests through the whole clip marks no step. `skeleton` (null: none) says which bones
+// its stances starts. A limb that rests through the whole clip marks no step, and in a clip that is no cycle
+// (anim3d_is_cycle) neither does one already planted at time 0: it did not land there. `skeleton` (null: none) says which bones
 // those are; without rig roles the bone's name does (`foot_l`). A clip without `markers` plays with those of `foot`.
 std::vector<AnimMarker> anim3d_contact_markers(const Anim3DClip& clip, const SkeletonAsset* skeleton,
                                                const std::vector<std::string>& limbs = {"foot"});

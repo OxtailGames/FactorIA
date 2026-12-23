@@ -16,7 +16,7 @@ A sync marker is a named moment of a clip. In a walk or a run, `footL` and `foot
 A clip with `contacts` and no `markers` has `footL` and `footR` where each foot lands, so a generated gait is marked
 already. `anim.list` gives `markers` and `markersFrom` (`clip`, `contacts` or `none`) for each 3D clip, `anim3d.info`
 the written list (`markerList`), and `anim.check` adds `syncMarkers` to its result and warns (kind `sync_markers`) about
-two markers at the same moment, a looping clip with one side only, and a written mark away from the plant its limb has in
+two markers at the same moment, a looping clip with one foot marked and not the other, and a written mark away from the plant its limb has in
 `contacts`.
 
 ## `anim3d.sync_markers`
@@ -45,6 +45,11 @@ different counts or a foot slides a twentieth of a leg. When nothing is found, n
 from the frame the foot touches down to the frame it leaves. Detection looks at the feet, and at the fore legs of a
 quadruped.
 
+A clip goes round, for this, when it loops or when its pose ends as it began once the travel and the turn of the hips
+over the ground are left out: a walk whose root moves forward (a glTF animation with root motion, say) is detected
+standing in place, across its seam. In a clip that does not go round (an attack, a start), a foot that is already planted
+at time 0 gets no mark, since it did not land there. `anim3d.clean` itself treats these clips as before.
+
 A `.glb` is never edited: the result has `block`, the `{"markers": {clip: [...]}}` of a graph file, and with `graph` it is
 written into that file. Every write returns `undo`.
 
@@ -68,7 +73,7 @@ It makes the clips that are missing (`anim/<rig>_<name>.anim.json`) with `anim3d
 Each point stands at the speed its clip really goes: its root motion, else its `groundSpeed` and `groundHeading`. A clip
 that exists is used as it is and measured (a note says when it goes elsewhere than asked), unless `overwrite`. A graph
 that exists and differs is not replaced without `overwrite`. Nothing is written unless every clip can be made and the
-graph is valid.
+graph is valid; if a file then cannot be written, the clips this call had written are put back and the error says so.
 
 The result's `animator` is the component to put on the entity, `{model, graph, clips}`; `undos` has one `anim3d.restore`
 call per file written. From a script:
