@@ -844,7 +844,7 @@ Plays animation clips: the skeletal clips of a skinned glTF model (the model of 
 | `params` | json | `{}` | State machine parameters and their start values, an object such as {"speed": 0, "grounded": true}. Numbers and booleans. Scripts change them with animator.set(name, value); transitions read them. |
 | `states` | json | `{}` | State machine states, an object name -> {clip, loop (default true), speed (default 1; a number, a parameter name or {param, scale, min, max}), onEnter, onExit}. `onEnter` and `onExit` are the names of game events sent when the state starts and ends (world.on). A glTF Animator's state may have `blend` instead of `clip`, a mix of clips by one or two parameters (docs/animation/ANIMATION_GRAPH.md, "Blend states"). A state with `states`, `entry` and `transitions` instead of `clip` is a machine of its own ("Substates"). Example: {"idle": {"clip": "Idle"}, "run": {"clip": "Run", "onEnter": "started_running"}}. |
 | `transitions` | json | `[]` | State machine transitions, an array checked in order every step; the first that matches fires. Each: {from (a state, or "*"/omitted = any), to, when, fade (seconds, default 0.2, or {time, curve, from: "frozen"}), onFinish, sync (the new state starts at the phase of the old one), exitTime (cycles the state has to play first), offset (cycles the new one starts at), curve, interrupt (none, source, destination or any)}. `when` is an expression over `params` and trigger names: comparisons (> >= < <= == !=), !, &&, \|\| and parentheses, such as `speed > 0.1`, `!grounded && vy < -4`, `jump \|\| (hp <= 0 && !dead)`. A trigger set with animator.trigger(name) is true for one step where its name stands alone. onFinish: true fires when the current non-looping clip ended (alone or together with `when`). |
-| `graph` | asset (animgraph) | `""` | A *.animgraph.json file (format factoria.animgraph/1) with the state machine: params, states and transitions, so several Animators share one. `params`, `states` and `transitions` set here add to it, or replace what has the same name (a transition: the same from and to). Empty = only the fields here. docs/animation/ANIMATION_GRAPH.md. (not released yet, on main after 0.77.0) |
+| `graph` | asset (animgraph) | `""` | A *.animgraph.json file (format factoria.animgraph/1) with the state machine: params, states and transitions, so several Animators share one. `params`, `states` and `transitions` set here add to it, or replace what has the same name (a transition: the same from and to). Empty = only the fields here. docs/animation/ANIMATION_GRAPH.md. (since 0.78.0) |
 | `layers` | json | `[]` | Layers played at the same time as the main clip (2D clips and glTF models), an array of {name, clip \| states (with transitions and state, like the Animator's own), weight (0..1, default 1), mode ("override" blends toward the layer's pose, "additive" adds the layer's change from its first pose; default override), mask, speed (default 1), loop}. Layers apply in order over the main clip. A layer at weight 0 is not playing; it starts from its first pose when its weight rises. In 2D, mask lists paths (the layer drives only the parts under them; none = all). With a glTF model, mask is {bones, without, weights, children, feather, morphs} or a named one of the graph file, weight may name a parameter, and a layer may also have blend, space ("local" or "model"), sync ("base" or a layer) and root (docs/animation/ANIMATION_3D_LAYERS.md). Example: [{"name": "upper", "clip": "Aim", "mask": {"bones": ["spine*"]}}]. (since 0.7.0) |
 | `events` | json | `[]` | Clip events, an array of {clip, time, name?, feel?, blend?}: when the clip's time passes `time` (seconds) the game event `name` is sent once per loop, with data {id, clip, time}; listen with world.on(name, fn). `feel` (one action object or an array, the form of `feel.do(action)`: shake, hitStop, flash, knockback or push, squash, spawn, sound; docs/GAME_FEEL.md, "Effects as data") runs game feel actions on this entity at the same moment. An event needs `name` or `feel`. In a blend state only the heaviest clip fires, unless the event has "blend": "all" (any clip that weighs more than 0.01). Example: [{"clip": "Walk", "time": 0.3, "name": "footstep"}, {"clip": "Attack", "time": 0.2, "feel": {"action": "hitStop", "duration": 0.06}}]. |
 | `state` | string | `""` | State machine: the state the animator is in (the start state when set in the scene; empty = the first state of `states`), as a path inside machines ("locomotion/run"). Updated as transitions fire; assigning another one goes there without a fade. |
@@ -854,8 +854,8 @@ Plays animation clips: the skeletal clips of a skinned glTF model (the model of 
 | `values` | json | `{}` | Runtime state: current value of every state machine parameter. Runtime-only (not saved). |
 | `rootDelta` | vec3 | `[0.0,0.0,0.0]` | Runtime state, read only, overwritten every step: the movement root motion took from the clip in the last fixed step, in the entity's own frame (+Z = forward, +X = left of a rig.bake character) and in model units, before the entity's scale. Zero while rootMotion is off, the clip is paused or the last step followed a seek. Runtime-only (not saved). (since 0.70.0) |
 | `rootYawDelta` | float | `0.0` | Runtime state, read only, overwritten every step: the turn around Y root motion took from the clip in the last fixed step, degrees (positive turns the forward axis towards +X). Runtime-only (not saved). (since 0.70.0) |
-| `blendWeights` | json | `{}` | Runtime state, read only, overwritten every step: while a blend state plays, the weight (0 to 1, sum 1) of each of its clips, such as {"Walk": 0.25, "Run": 0.75}. Empty otherwise. Runtime-only (not saved). (not released yet, on main after 0.77.0) |
-| `blendState` | json | `{}` | Runtime state the engine keeps of a blend state, of a cross-fade from or into one (the shared phase, the clip times and the fade), of what a state machine remembers (cycles for `exitTime`, history, a fade with a rule of its own) and of the layers of a glTF Animator (`layerMachines`: the state, times, weight and fade of each). Empty when there is none of that. To resume after a save, keep it with state, clip, time, speed, loop, values and playing, and write them all back before the first step; do not edit it. Runtime-only (not saved). (not released yet, on main after 0.77.0) |
+| `blendWeights` | json | `{}` | Runtime state, read only, overwritten every step: while a blend state plays, the weight (0 to 1, sum 1) of each of its clips, such as {"Walk": 0.25, "Run": 0.75}. Empty otherwise. Runtime-only (not saved). (since 0.78.0) |
+| `blendState` | json | `{}` | Runtime state the engine keeps of a blend state, of a cross-fade from or into one (the shared phase, the clip times and the fade), of what a state machine remembers (cycles for `exitTime`, history, a fade with a rule of its own) and of the layers of a glTF Animator (`layerMachines`: the state, times, weight and fade of each). Empty when there is none of that. To resume after a save, keep it with state, clip, time, speed, loop, values and playing, and write them all back before the first step; do not edit it. Runtime-only (not saved). (since 0.78.0) |
 
 ## Animation
 
@@ -924,9 +924,21 @@ Since 0.16.0.
 | `maxPelvisRise` | float | `0.15` | Foot placement: the most the pelvis goes up, in model units. Range 0.0..10.0. |
 | `status` | json | `[]` | Runtime state: one object per solver, {name, type, active, ...}: twoBone adds reached and error (distance of the end to the target, model units), lookAt clamped, yaw and pitch (degrees turned), foot contact (0 in the air, 1 planted), lift (ground offset, model units), reached and error. A solver with problem:true did not parse. Read-only. Runtime-only (not saved). |
 
+### BoneConstraints
+
+Since 0.78.0.
+
+Bones of the skinned model of the Animator on the same entity that follow other bones: forearm twist bones, eyes, the helper bones of sleeves and shoulders (docs/animation/ANIMATION_3D_CONSTRAINTS.md). Every fixed step they are applied to the pose of the clip and IK3D, before SpringBones. A constraint that reads a constrained bone is solved after it. The VRM import writes this component.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `true` | False draws the pose as the clip and IK3D left it. |
+| `constraints` | json | `[]` | An array of {type, bone, source, ...}. type "roll": `bone` gets the turn `source` made since rest, only the part of it around `axis`. "aim": `bone` turns by the shortest arc so that its `axis` points at `source`. "rotation": `bone` gets the turn `source` made since rest. `bone` and `source` are node names of the model (`rig.info` lists them); a bone takes one constraint. `axis` (roll, aim): "x", "+y", "-z"... or [x, y, z], in the frame the bone has at rest. `weight` 0..1 (1): how far from the bone's own rotation towards the constrained one. `sourceFrame` (roll, rotation): a quaternion [x, y, z, w] applied to the source's turn, for a source whose axes are laid out differently from the bone's. |
+| `status` | json | `[]` | Runtime state: one object per entry, {type, bone, source, used}; used:false comes with `problem`. Read-only. Runtime-only (not saved). |
+
 ### BoneAttachment
 
-Not released yet (on main after 0.77.0).
+Since 0.78.0.
 
 Keeps the entity on a bone of a skinned model: a sword in a hand, a hat on a head, a lamp on a belt (docs/animation/ANIMATION_3D_ATTACH.md). While it applies, the entity's world matrix is the target's, times the bone as it is drawn (after clips, IK3D, Face and SpringBones), times `offset` / `rotation` / `scale`. The Transform is not used and never written; rendering, physics, raycasts, sound, lights, particles, cameras, picking and children see the attached place. Colliders follow with one fixed step of delay, and a dynamic Rigidbody acts as kinematic while attached. Example: {"bone": "hand_r", "offset": [0, 0.05, 0]}.
 
@@ -3496,6 +3508,8 @@ The event {t, name?, data?, feel?} reaches world.on(name, fn) and entity.animato
 
 ### `anim3d.aim_offset` (modifies state)
 
+Since 0.78.0.
+
 Make the poses of an aim offset (a rig turning its spine, neck and arms by yaw and pitch) and the animation graph layer that blends them.
 
 Capabilities: read, writeProject
@@ -3520,7 +3534,7 @@ Along every chain of the chosen `bones` the shares add up to the whole angle, so
 
 ### `anim3d.blend_space` (modifies state)
 
-Not released yet (on main after 0.77.0).
+Since 0.78.0.
 
 Make a walk/jog/run (or eight-way strafe) blend for a rig: the clips, their sync markers and the animation graph.
 
@@ -3643,6 +3657,8 @@ Reads the clip with the loader's own rules, so a file the game could not play co
 
 ### `anim3d.make_additive` (modifies state)
 
+Since 0.78.0.
+
 Turn a 3D clip into an additive one (its differences from a reference pose) to layer over other clips; writes a new file.
 
 Capabilities: read, writeProject
@@ -3665,7 +3681,7 @@ The keys are reduced while rotations stay within `tolerance` degrees and transla
 
 ### `anim3d.mirror` (modifies state)
 
-Not released yet (on main after 0.77.0).
+Since 0.78.0.
 
 Mirror a whole 3D clip left to right (bones, contacts, footL/footR markers, travel direction).
 
@@ -3897,7 +3913,7 @@ Carry a 3D clip from one baked rig to another (other proportions, a different te
 
 Capabilities: read, writeProject
 
-Bones are matched by (role, index, side). Rotations are copied (every rig.bake bone rests with an identity rotation), a chain with a different bone count keeps its total bend, a bone the target lacks is dropped and listed in `dropped`, a bone the clip does not move rests. Root translation, ground speed and feet are scaled by the ratio of the leg lengths (hip to ankle) or `scale`; with `plantFeet` (default) the legs the clip has contacts for are solved again with the two-bone solver so planted feet stay planted on the new proportions (`planted`); a foot the new legs cannot reach stretches straight and is reported in `notes`. `from` defaults to the rig recorded in the clip. Result: {path, scale, mapped, dropped, resampled, planted, notes}. Example: {"path":"anim/hero_walk.anim.json","to":"assets/models/guard.rig.glb","out":"anim/guard_walk.anim.json"} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
+Bones are matched by (role, index, side). Rotations are copied (every rig.bake bone rests with an identity rotation); between two humanoids whose arms or legs rest in another direction (T-pose against A-pose), `matchRest` (default) turns arm_upper, arm_lower, thigh and shin so that they point where the source's point (the hand follows, the foot stays flat; a difference under 1 degree is none) and lists them in `compensated`. A chain with a different bone count keeps its total bend, a bone the target lacks is dropped (`dropped`), a bone the clip does not move rests. Root translation, ground speed and feet are scaled by the ratio of the leg lengths (hip to ankle) or `scale`; with `plantFeet` (default) the legs with contacts are solved again so planted feet stay planted (`planted`); a foot out of reach stretches straight and is in `notes`. `from` defaults to the rig recorded in the clip. Result: {path, scale, mapped, dropped, resampled, planted, compensated: [{bone, degrees}], notes}. Example: {"path":"anim/hero_walk.anim.json","to":"assets/models/guard.rig.glb","out":"anim/guard_walk.anim.json"} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -3906,8 +3922,9 @@ Bones are matched by (role, index, side). Rotations are copied (every rig.bake b
 | `to` | string | yes | The rig to carry the clip to. Path the command reads. |
 | `out` | string | yes | Where to write the retargeted clip (ending in .anim.json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `plantFeet` | boolean | no | Solve the legs with a contact again so planted feet stay planted (default true). |
+| `matchRest` | boolean | no | Between humanoids, turn the arms and legs that rest in another direction (T-pose against A-pose) so the motion points the same way; false copies the rotations (default true). |
 | `scale` | number | no | Factor for root motion, ground speed and feet; 0 (default) = the ratio of the leg lengths. |
-| `fps` | number | no | Keys per second of the legs solved again (default 30). |
+| `fps` | number | no | Keys per second of the legs solved again and of the Euler tracks that `matchRest` resamples (default 30). |
 | `overwrite` | boolean | no | Replace the file at `out` if it exists. |
 
 ### `anim3d.set_clip` (modifies state)
@@ -3987,7 +4004,7 @@ Edits one track (`bone` + `channel`, made when it does not exist; a `weights` tr
 
 ### `anim3d.sync_markers` (modifies state)
 
-Not released yet (on main after 0.77.0).
+Since 0.78.0.
 
 Find or set the sync markers (footL, footR: when each foot lands) that keep the clips of a synced blend in step.
 
@@ -4015,6 +4032,8 @@ Found markers replace only those of `limbs` (default ["foot"]: footL and footR; 
 
 ### `animator.create` (modifies state)
 
+Since 0.78.0.
+
 Write a new animation graph file, and give it to an entity's Animator.
 
 Capabilities: read, writeProject
@@ -4036,6 +4055,8 @@ Writes the .animgraph.json `graph` with the sections given (docs/animation/ANIMA
 
 ### `animator.extract` (modifies state)
 
+Since 0.78.0.
+
 Move an Animator's inline machine to a graph file.
 
 Capabilities: read, writeProject
@@ -4052,11 +4073,13 @@ Writes the .animgraph.json `graph` with the Animator's machine (its file, if it 
 
 ### `animator.get`
 
+Since 0.78.0.
+
 Read an animation graph or an Animator's machine: its parts, revision and problems.
 
 Capabilities: read
 
-Result for `graph`: {graph, revision, params, states, transitions, layers, masks, markers, layout, statePaths, issues: [{severity, pointer, message, hint}]}. For `entity`: {entity, revision, graph (its file, or ""), kind: skeletal|clips, state, clips, params, states, transitions, layers (its own fields), merged: {params, states, transitions, layers, masks} (what runs), statePaths, issues}. With `layer`, `states` and `transitions` are that layer's and `settings` its other keys. The position of a transition in `transitions` is the `index` of animator.set_transition; pass `revision` with it. Example: animator.get {"graph": "anim/hero.animgraph.json"}
+Result for `graph`: {graph, revision, params, states, transitions, layers, masks, markers, layout, statePaths, stateCount (of every layer), issues: [{severity, pointer, message, hint}]}. For `entity`: {entity, revision, graph (its file, or ""), kind: skeletal|clips, state, clips, params, states, transitions, layers (its own fields), merged: {params, states, transitions, layers, masks} (what runs), statePaths, stateCount, issues}. With `layer`, `states` and `transitions` are that layer's and `settings` its other keys. The position of a transition in `transitions` is the `index` of animator.set_transition; pass `revision` with it. Example: animator.get {"graph": "anim/hero.animgraph.json"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -4065,6 +4088,8 @@ Result for `graph`: {graph, revision, params, states, transitions, layers, masks
 | `layer` | string | no | A layer's name; empty: the base machine. |
 
 ### `animator.inline` (modifies state)
+
+Since 0.78.0.
 
 Move the graph file of an Animator into its own fields.
 
@@ -4080,6 +4105,8 @@ Writes the file's machine, with the Animator's fields on top, into the Animator 
 | `dryRun` | boolean | no | Check and answer, write nothing. |
 
 ### `animator.move_layer` (modifies state)
+
+Since 0.78.0.
 
 Change the order of the layers.
 
@@ -4097,6 +4124,8 @@ Moves the layer to position `toIndex`. Result: {graph|entity, layer, index, chan
 | `dryRun` | boolean | no | Check and answer, write nothing. |
 
 ### `animator.move_transition` (modifies state)
+
+Since 0.78.0.
 
 Move a transition to another position (the order they are tried in).
 
@@ -4117,6 +4146,8 @@ Moves the transition at `index` to `toIndex`; `revision` as in animator.remove_t
 
 ### `animator.remove_layer` (modifies state)
 
+Since 0.78.0.
+
 Remove a layer.
 
 Capabilities: read, writeProject
@@ -4133,6 +4164,8 @@ Result: {graph|entity, layer, changed, revision, undo}.
 
 ### `animator.remove_param` (modifies state)
 
+Since 0.78.0.
+
 Remove a parameter nothing reads.
 
 Capabilities: read, writeProject
@@ -4148,6 +4181,8 @@ Refused, with the list, while a condition, a speed, a blend space or a layer wei
 | `dryRun` | boolean | no | Check and answer, write nothing. |
 
 ### `animator.remove_state` (modifies state)
+
+Since 0.78.0.
 
 Remove a state (by path).
 
@@ -4167,6 +4202,8 @@ Refused, with the list, while a transition, an `entry` or the start state names 
 
 ### `animator.remove_transition` (modifies state)
 
+Since 0.78.0.
+
 Remove the transition at a position.
 
 Capabilities: read, writeProject
@@ -4184,6 +4221,8 @@ Capabilities: read, writeProject
 | `dryRun` | boolean | no | Check and answer, write nothing. |
 
 ### `animator.rename_state` (modifies state)
+
+Since 0.78.0.
 
 Rename a state and every reference to it in the graph.
 
@@ -4203,6 +4242,8 @@ Renames the state at `state` to the name `to` (same machine): from, to and onExi
 
 ### `animator.restore` (modifies state)
 
+Since 0.78.0.
+
 Undo or redo an animator.* edit: put graph files and Animator fields back.
 
 Capabilities: read, writeProject
@@ -4215,6 +4256,8 @@ Takes the `undo.args` of an animator.* command: `files` [{path, text, now}] writ
 | `entities` | array | no | [{entity, fields} or {entity, remove}], up to 16. |
 
 ### `animator.scrub`
+
+Since 0.78.0.
 
 What an Animator would show in a state at a time: evaluated on a copy, the world does not change.
 
@@ -4232,6 +4275,8 @@ Evaluates the Animator of `entity` in the state `state` (default: the one that p
 
 ### `animator.set` (modifies state)
 
+Since 0.78.0.
+
 Set a parameter of an Animator's state machine, or go to a state.
 
 Capabilities: read, state
@@ -4245,6 +4290,8 @@ Writes the value of a parameter (a number or a boolean) the machine reads at its
 | `value` | any | yes | A number or boolean; a state path with name "state". |
 
 ### `animator.set_layer` (modifies state)
+
+Since 0.78.0.
 
 Add or change a layer.
 
@@ -4265,6 +4312,8 @@ Capabilities: read, writeProject
 
 ### `animator.set_layout` (modifies state)
 
+Since 0.78.0.
+
 Positions of the nodes of a graph's diagram (the runtime ignores them).
 
 Capabilities: read, writeProject
@@ -4282,6 +4331,8 @@ Keeps [x, y] per node under `editor` in the graph file; a node is a state path (
 
 ### `animator.set_mask` (modifies state)
 
+Since 0.78.0.
+
 Add, change or remove a named bone mask of a graph file.
 
 Capabilities: read, writeProject
@@ -4297,6 +4348,8 @@ Capabilities: read, writeProject
 | `dryRun` | boolean | no | Check and answer, write nothing. |
 
 ### `animator.set_param` (modifies state)
+
+Since 0.78.0.
 
 Declare or change a parameter of a graph.
 
@@ -4314,6 +4367,8 @@ Sets the default of the parameter `name` (a number or a boolean; its type follow
 | `dryRun` | boolean | no | Check and answer, write nothing. |
 
 ### `animator.set_state` (modifies state)
+
+Since 0.78.0.
 
 Add or change a state (by path), also one inside a sub-machine.
 
@@ -4335,6 +4390,8 @@ Capabilities: read, writeProject
 
 ### `animator.set_transition` (modifies state)
 
+Since 0.78.0.
+
 Add a transition, or change the one at a position.
 
 Capabilities: read, writeProject
@@ -4355,6 +4412,8 @@ Without `index` appends a transition made of `fields` (from, to, when, onFinish,
 
 ### `animator.state`
 
+Since 0.78.0.
+
 What an Animator is doing now: open states, weights, layers, parameters and its last transitions.
 
 Capabilities: read
@@ -4366,6 +4425,8 @@ Describes the Animator of `entity` in the running world. Result: {entity, kind: 
 | `entity` | string | yes | Id or name of an entity with an Animator. |
 
 ### `animator.trigger` (modifies state)
+
+Since 0.78.0.
 
 Fire a trigger of an Animator's state machine for its next step.
 
@@ -5214,7 +5275,7 @@ Reads every texture and glTF model of the project (or `folder`) and, for each pl
 
 ### `assets.optimize_skin` (modifies state)
 
-Not released yet (on main after 0.77.0).
+Since 0.78.0.
 
 Make a .glb or .gltf's skin cost less: keep each vertex's heaviest joints (maxInfluences) and drop the joints no vertex follows and nothing names (pruneJoints), with a report of what stays and why.
 
@@ -13527,7 +13588,7 @@ Records a chain in the document's `chains` and fits the rig again: `segments` bo
 
 ### `rig.add_socket` (modifies state)
 
-Not released yet (on main after 0.77.0).
+Since 0.78.0.
 
 Add a named place on a skinned model (a grip on a hand, a slot on the back) for things to hang from with a BoneAttachment.
 
@@ -13651,7 +13712,7 @@ Takes the chain called `name` out of the document's `chains` (rig.info lists the
 
 ### `rig.remove_socket` (modifies state)
 
-Not released yet (on main after 0.77.0).
+Since 0.78.0.
 
 Remove a socket that rig.add_socket added to a rig document or to a model's import settings.
 
@@ -25070,11 +25131,12 @@ declare module "factoria" {
     setLayerWeight(layer: string, weight: number, options?: { fade?: number }): void;
     /**
      * 3D models: points an aim offset (anim3d.aim_offset) at a world position. Sets the parameters `params` (default ["aimYaw", "aimPitch"]) to the yaw and pitch, in degrees, from the bone or role `from` (default "head", at its rest place) to `point`, kept within `yaw` (default 90, or [min, max]) and `pitch` (default 60), and returns them. They move at most `speed` degrees per second (default 360; 0: at once) of one fixed step per call, so call it in every fixed update while aiming. Yaw is positive to the character's left, pitch up; a point right behind keeps the side it was turned to.
+     * @since 0.78.0
      */
     aim(point: { x: number; y: number; z: number }, options?: { yaw?: number | [number, number]; pitch?: number | [number, number]; speed?: number; params?: [string, string]; from?: string }): { yaw: number; pitch: number };
     /**
      * 3D models: where a bone, rig role (hand_r) or socket of the model is in the world in the pose of this step (rotation in degrees, as Transform.rotation). Throws with the close names when the model has no such place. From the first call on the pose of this character is built every step, whatever rateByDistance says; IK3D joins from the next step. To keep an entity there, use the BoneAttachment component.
-     * @since unreleased
+     * @since 0.78.0
      */
     boneTransform(name: string): { position: Vec3; rotation: Vec3; scale: Vec3 };
     /**
@@ -29036,7 +29098,7 @@ declare module "factoria" {
     transitions: any;
     /**
      * A *.animgraph.json file (format factoria.animgraph/1) with the state machine: params, states and transitions, so several Animators share one. `params`, `states` and `transitions` set here add to it, or replace what has the same name (a transition: the same from and to). Empty = only the fields here. docs/animation/ANIMATION_GRAPH.md. (asset path: animgraph)
-     * @since unreleased
+     * @since 0.78.0
      */
     graph: string;
     /**
@@ -29087,12 +29149,12 @@ declare module "factoria" {
     rootYawDelta: number;
     /**
      * Runtime state, read only, overwritten every step: while a blend state plays, the weight (0 to 1, sum 1) of each of its clips, such as {"Walk": 0.25, "Run": 0.75}. Empty otherwise. Returns a plain-object COPY; assign a new value to write.
-     * @since unreleased
+     * @since 0.78.0
      */
     blendWeights: any;
     /**
      * Runtime state the engine keeps of a blend state, of a cross-fade from or into one (the shared phase, the clip times and the fade), of what a state machine remembers (cycles for `exitTime`, history, a fade with a rule of its own) and of the layers of a glTF Animator (`layerMachines`: the state, times, weight and fade of each). Empty when there is none of that. To resume after a save, keep it with state, clip, time, speed, loop, values and playing, and write them all back before the first step; do not edit it. Returns a plain-object COPY; assign a new value to write.
-     * @since unreleased
+     * @since 0.78.0
      */
     blendState: any;
   }
@@ -29306,49 +29368,72 @@ declare module "factoria" {
     readonly status: any;
   }
   /**
+   * Bones of the skinned model of the Animator on the same entity that follow other bones: forearm twist bones, eyes, the helper bones of sleeves and shoulders (docs/animation/ANIMATION_3D_CONSTRAINTS.md). Every fixed step they are applied to the pose of the clip and IK3D, before SpringBones. A constraint that reads a constrained bone is solved after it. The VRM import writes this component.
+   * 
+   * Category: 3D
+   * @since 0.78.0
+   */
+  export interface BoneConstraintsComponent {
+    /**
+     * False draws the pose as the clip and IK3D left it.
+     * @since 0.78.0
+     */
+    enabled: boolean;
+    /**
+     * An array of {type, bone, source, ...}. type "roll": `bone` gets the turn `source` made since rest, only the part of it around `axis`. "aim": `bone` turns by the shortest arc so that its `axis` points at `source`. "rotation": `bone` gets the turn `source` made since rest. `bone` and `source` are node names of the model (`rig.info` lists them); a bone takes one constraint. `axis` (roll, aim): "x", "+y", "-z"... or [x, y, z], in the frame the bone has at rest. `weight` 0..1 (1): how far from the bone's own rotation towards the constrained one. `sourceFrame` (roll, rotation): a quaternion [x, y, z, w] applied to the source's turn, for a source whose axes are laid out differently from the bone's. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.78.0
+     */
+    constraints: any;
+    /**
+     * Runtime state: one object per entry, {type, bone, source, used}; used:false comes with `problem`. Read-only. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.78.0
+     */
+    readonly status: any;
+  }
+  /**
    * Keeps the entity on a bone of a skinned model: a sword in a hand, a hat on a head, a lamp on a belt (docs/animation/ANIMATION_3D_ATTACH.md). While it applies, the entity's world matrix is the target's, times the bone as it is drawn (after clips, IK3D, Face and SpringBones), times `offset` / `rotation` / `scale`. The Transform is not used and never written; rendering, physics, raycasts, sound, lights, particles, cameras, picking and children see the attached place. Colliders follow with one fixed step of delay, and a dynamic Rigidbody acts as kinematic while attached. Example: {"bone": "hand_r", "offset": [0, 0.05, 0]}.
    * 
    * Category: 3D
-   * @since unreleased
+   * @since 0.78.0
    */
   export interface BoneAttachmentComponent {
     /**
      * Entity with the skinned model (an Animator, or a MeshRenderer with a .gltf/.glb). Empty = the nearest ancestor with an Animator.
-     * @since unreleased
+     * @since 0.78.0
      */
     get target(): Entity | null;
     set target(value: EntityLike);
     /**
      * Where to attach: a socket (rig.add_socket, or any node of the glTF), a bone (node) name, or a rig role with its side ("hand_r", "head", "spine_2"). A name the model does not have is logged once and the entity stays at its parent.
-     * @since unreleased
+     * @since 0.78.0
      */
     bone: string;
     /**
      * Position from the bone, along the bone's own axes, in its units.
-     * @since unreleased
+     * @since 0.78.0
      */
     get offset(): Vec3;
     set offset(value: Vec3Like);
     /**
      * Degrees from the bone's orientation, as Transform.rotation.
-     * @since unreleased
+     * @since 0.78.0
      */
     get rotation(): Vec3;
     set rotation(value: Vec3Like);
     /**
      * Size of the entity, as Transform.scale.
-     * @since unreleased
+     * @since 0.78.0
      */
     get scale(): Vec3;
     set scale(value: Vec3Like);
     /**
      * true: a scaled target or bone resizes the entity with it. false: the entity keeps the size `scale` says; its place still follows the scaled bone.
-     * @since unreleased
+     * @since 0.78.0
      */
     inheritScale: boolean;
     /**
      * false: not attached; the entity is where its Transform says.
-     * @since unreleased
+     * @since 0.78.0
      */
     enabled: boolean;
   }
@@ -35924,6 +36009,7 @@ declare module "factoria" {
     LipSync: LipSyncComponent;
     Face: FaceComponent;
     IK3D: IK3DComponent;
+    BoneConstraints: BoneConstraintsComponent;
     BoneAttachment: BoneAttachmentComponent;
     Crowd: CrowdComponent;
     MotionMatcher: MotionMatcherComponent;
@@ -36030,6 +36116,7 @@ declare module "factoria" {
     LipSync: { visemes?: string; source?: EntityLike; mode?: "track" | "live"; target?: "auto" | "morph" | "puppet2d" | "sprite"; weight?: number; smoothing?: number; frames?: any; playing?: boolean; time?: number };
     Face: { lookAt?: EntityLike; lookOrigin?: EntityLike; lookPoint?: Vec3Like; lookAtPoint?: boolean; lookWeight?: number; lookYawLimit?: number; lookPitchLimit?: number; blink?: boolean; blinkInterval?: Vec2Like; blinkDuration?: number; mood?: string; moodWeight?: number; moodBlend?: number; moods?: string };
     IK3D: { enabled?: boolean; weight?: number; solvers?: any; pelvis?: string; rayUp?: number; rayDown?: number; groundMask?: number; pelvisSmooth?: number; maxPelvisDrop?: number; maxPelvisRise?: number };
+    BoneConstraints: { enabled?: boolean; constraints?: any };
     BoneAttachment: { target?: EntityLike; bone?: string; offset?: Vec3Like; rotation?: Vec3Like; scale?: Vec3Like; inheritScale?: boolean; enabled?: boolean };
     Crowd: { model?: string; clips?: any; impostor?: string; count?: number; spawnArea?: any; goal?: Vec3Like; goals?: any; bounds?: any; cellSize?: number; speed?: number; maxSpeed?: number; radius?: number; avoidance?: number; neighbourRadius?: number; maxNeighbours?: number; seed?: number; tint?: number };
     MotionMatcher: { database?: string; weights?: any; searchInterval?: number; blendTime?: number; footLock?: boolean; followController?: boolean; desiredVelocity?: Vec3Like; desiredFacing?: number; mirror?: boolean };

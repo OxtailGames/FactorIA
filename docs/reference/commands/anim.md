@@ -379,6 +379,8 @@ The event {t, name?, data?, feel?} reaches world.on(name, fn) and entity.animato
 
 ## `anim3d.aim_offset` (modifies state)
 
+Since 0.78.0.
+
 Make the poses of an aim offset (a rig turning its spine, neck and arms by yaw and pitch) and the animation graph layer that blends them.
 
 Capabilities: read, writeProject
@@ -403,7 +405,7 @@ Along every chain of the chosen `bones` the shares add up to the whole angle, so
 
 ## `anim3d.blend_space` (modifies state)
 
-Not released yet (on main after 0.77.0).
+Since 0.78.0.
 
 Make a walk/jog/run (or eight-way strafe) blend for a rig: the clips, their sync markers and the animation graph.
 
@@ -526,6 +528,8 @@ Reads the clip with the loader's own rules, so a file the game could not play co
 
 ## `anim3d.make_additive` (modifies state)
 
+Since 0.78.0.
+
 Turn a 3D clip into an additive one (its differences from a reference pose) to layer over other clips; writes a new file.
 
 Capabilities: read, writeProject
@@ -548,7 +552,7 @@ The keys are reduced while rotations stay within `tolerance` degrees and transla
 
 ## `anim3d.mirror` (modifies state)
 
-Not released yet (on main after 0.77.0).
+Since 0.78.0.
 
 Mirror a whole 3D clip left to right (bones, contacts, footL/footR markers, travel direction).
 
@@ -762,7 +766,7 @@ Carry a 3D clip from one baked rig to another (other proportions, a different te
 
 Capabilities: read, writeProject
 
-Bones are matched by (role, index, side). Rotations are copied (every rig.bake bone rests with an identity rotation), a chain with a different bone count keeps its total bend, a bone the target lacks is dropped and listed in `dropped`, a bone the clip does not move rests. Root translation, ground speed and feet are scaled by the ratio of the leg lengths (hip to ankle) or `scale`; with `plantFeet` (default) the legs the clip has contacts for are solved again with the two-bone solver so planted feet stay planted on the new proportions (`planted`); a foot the new legs cannot reach stretches straight and is reported in `notes`. `from` defaults to the rig recorded in the clip. Result: {path, scale, mapped, dropped, resampled, planted, notes}. Example: {"path":"anim/hero_walk.anim.json","to":"assets/models/guard.rig.glb","out":"anim/guard_walk.anim.json"} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
+Bones are matched by (role, index, side). Rotations are copied (every rig.bake bone rests with an identity rotation); between two humanoids whose arms or legs rest in another direction (T-pose against A-pose), `matchRest` (default) turns arm_upper, arm_lower, thigh and shin so that they point where the source's point (the hand follows, the foot stays flat; a difference under 1 degree is none) and lists them in `compensated`. A chain with a different bone count keeps its total bend, a bone the target lacks is dropped (`dropped`), a bone the clip does not move rests. Root translation, ground speed and feet are scaled by the ratio of the leg lengths (hip to ankle) or `scale`; with `plantFeet` (default) the legs with contacts are solved again so planted feet stay planted (`planted`); a foot out of reach stretches straight and is in `notes`. `from` defaults to the rig recorded in the clip. Result: {path, scale, mapped, dropped, resampled, planted, compensated: [{bone, degrees}], notes}. Example: {"path":"anim/hero_walk.anim.json","to":"assets/models/guard.rig.glb","out":"anim/guard_walk.anim.json"} The result carries `undo`: {command: "anim3d.restore", args} puts the whole clip file back as it was (or deletes a file this call created), which is how the editor undoes it.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -771,8 +775,9 @@ Bones are matched by (role, index, side). Rotations are copied (every rig.bake b
 | `to` | string | yes | The rig to carry the clip to. Path the command reads. |
 | `out` | string | yes | Where to write the retargeted clip (ending in .anim.json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `plantFeet` | boolean | no | Solve the legs with a contact again so planted feet stay planted (default true). |
+| `matchRest` | boolean | no | Between humanoids, turn the arms and legs that rest in another direction (T-pose against A-pose) so the motion points the same way; false copies the rotations (default true). |
 | `scale` | number | no | Factor for root motion, ground speed and feet; 0 (default) = the ratio of the leg lengths. |
-| `fps` | number | no | Keys per second of the legs solved again (default 30). |
+| `fps` | number | no | Keys per second of the legs solved again and of the Euler tracks that `matchRest` resamples (default 30). |
 | `overwrite` | boolean | no | Replace the file at `out` if it exists. |
 
 ## `anim3d.set_clip` (modifies state)
@@ -852,7 +857,7 @@ Edits one track (`bone` + `channel`, made when it does not exist; a `weights` tr
 
 ## `anim3d.sync_markers` (modifies state)
 
-Not released yet (on main after 0.77.0).
+Since 0.78.0.
 
 Find or set the sync markers (footL, footR: when each foot lands) that keep the clips of a synced blend in step.
 

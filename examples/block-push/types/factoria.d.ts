@@ -6714,11 +6714,12 @@ declare module "factoria" {
     setLayerWeight(layer: string, weight: number, options?: { fade?: number }): void;
     /**
      * 3D models: points an aim offset (anim3d.aim_offset) at a world position. Sets the parameters `params` (default ["aimYaw", "aimPitch"]) to the yaw and pitch, in degrees, from the bone or role `from` (default "head", at its rest place) to `point`, kept within `yaw` (default 90, or [min, max]) and `pitch` (default 60), and returns them. They move at most `speed` degrees per second (default 360; 0: at once) of one fixed step per call, so call it in every fixed update while aiming. Yaw is positive to the character's left, pitch up; a point right behind keeps the side it was turned to.
+     * @since 0.78.0
      */
     aim(point: { x: number; y: number; z: number }, options?: { yaw?: number | [number, number]; pitch?: number | [number, number]; speed?: number; params?: [string, string]; from?: string }): { yaw: number; pitch: number };
     /**
      * 3D models: where a bone, rig role (hand_r) or socket of the model is in the world in the pose of this step (rotation in degrees, as Transform.rotation). Throws with the close names when the model has no such place. From the first call on the pose of this character is built every step, whatever rateByDistance says; IK3D joins from the next step. To keep an entity there, use the BoneAttachment component.
-     * @since unreleased
+     * @since 0.78.0
      */
     boneTransform(name: string): { position: Vec3; rotation: Vec3; scale: Vec3 };
     /**
@@ -10680,7 +10681,7 @@ declare module "factoria" {
     transitions: any;
     /**
      * A *.animgraph.json file (format factoria.animgraph/1) with the state machine: params, states and transitions, so several Animators share one. `params`, `states` and `transitions` set here add to it, or replace what has the same name (a transition: the same from and to). Empty = only the fields here. docs/animation/ANIMATION_GRAPH.md. (asset path: animgraph)
-     * @since unreleased
+     * @since 0.78.0
      */
     graph: string;
     /**
@@ -10731,12 +10732,12 @@ declare module "factoria" {
     rootYawDelta: number;
     /**
      * Runtime state, read only, overwritten every step: while a blend state plays, the weight (0 to 1, sum 1) of each of its clips, such as {"Walk": 0.25, "Run": 0.75}. Empty otherwise. Returns a plain-object COPY; assign a new value to write.
-     * @since unreleased
+     * @since 0.78.0
      */
     blendWeights: any;
     /**
      * Runtime state the engine keeps of a blend state, of a cross-fade from or into one (the shared phase, the clip times and the fade), of what a state machine remembers (cycles for `exitTime`, history, a fade with a rule of its own) and of the layers of a glTF Animator (`layerMachines`: the state, times, weight and fade of each). Empty when there is none of that. To resume after a save, keep it with state, clip, time, speed, loop, values and playing, and write them all back before the first step; do not edit it. Returns a plain-object COPY; assign a new value to write.
-     * @since unreleased
+     * @since 0.78.0
      */
     blendState: any;
   }
@@ -10950,49 +10951,72 @@ declare module "factoria" {
     readonly status: any;
   }
   /**
+   * Bones of the skinned model of the Animator on the same entity that follow other bones: forearm twist bones, eyes, the helper bones of sleeves and shoulders (docs/animation/ANIMATION_3D_CONSTRAINTS.md). Every fixed step they are applied to the pose of the clip and IK3D, before SpringBones. A constraint that reads a constrained bone is solved after it. The VRM import writes this component.
+   * 
+   * Category: 3D
+   * @since 0.78.0
+   */
+  export interface BoneConstraintsComponent {
+    /**
+     * False draws the pose as the clip and IK3D left it.
+     * @since 0.78.0
+     */
+    enabled: boolean;
+    /**
+     * An array of {type, bone, source, ...}. type "roll": `bone` gets the turn `source` made since rest, only the part of it around `axis`. "aim": `bone` turns by the shortest arc so that its `axis` points at `source`. "rotation": `bone` gets the turn `source` made since rest. `bone` and `source` are node names of the model (`rig.info` lists them); a bone takes one constraint. `axis` (roll, aim): "x", "+y", "-z"... or [x, y, z], in the frame the bone has at rest. `weight` 0..1 (1): how far from the bone's own rotation towards the constrained one. `sourceFrame` (roll, rotation): a quaternion [x, y, z, w] applied to the source's turn, for a source whose axes are laid out differently from the bone's. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.78.0
+     */
+    constraints: any;
+    /**
+     * Runtime state: one object per entry, {type, bone, source, used}; used:false comes with `problem`. Read-only. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.78.0
+     */
+    readonly status: any;
+  }
+  /**
    * Keeps the entity on a bone of a skinned model: a sword in a hand, a hat on a head, a lamp on a belt (docs/animation/ANIMATION_3D_ATTACH.md). While it applies, the entity's world matrix is the target's, times the bone as it is drawn (after clips, IK3D, Face and SpringBones), times `offset` / `rotation` / `scale`. The Transform is not used and never written; rendering, physics, raycasts, sound, lights, particles, cameras, picking and children see the attached place. Colliders follow with one fixed step of delay, and a dynamic Rigidbody acts as kinematic while attached. Example: {"bone": "hand_r", "offset": [0, 0.05, 0]}.
    * 
    * Category: 3D
-   * @since unreleased
+   * @since 0.78.0
    */
   export interface BoneAttachmentComponent {
     /**
      * Entity with the skinned model (an Animator, or a MeshRenderer with a .gltf/.glb). Empty = the nearest ancestor with an Animator.
-     * @since unreleased
+     * @since 0.78.0
      */
     get target(): Entity | null;
     set target(value: EntityLike);
     /**
      * Where to attach: a socket (rig.add_socket, or any node of the glTF), a bone (node) name, or a rig role with its side ("hand_r", "head", "spine_2"). A name the model does not have is logged once and the entity stays at its parent.
-     * @since unreleased
+     * @since 0.78.0
      */
     bone: string;
     /**
      * Position from the bone, along the bone's own axes, in its units.
-     * @since unreleased
+     * @since 0.78.0
      */
     get offset(): Vec3;
     set offset(value: Vec3Like);
     /**
      * Degrees from the bone's orientation, as Transform.rotation.
-     * @since unreleased
+     * @since 0.78.0
      */
     get rotation(): Vec3;
     set rotation(value: Vec3Like);
     /**
      * Size of the entity, as Transform.scale.
-     * @since unreleased
+     * @since 0.78.0
      */
     get scale(): Vec3;
     set scale(value: Vec3Like);
     /**
      * true: a scaled target or bone resizes the entity with it. false: the entity keeps the size `scale` says; its place still follows the scaled bone.
-     * @since unreleased
+     * @since 0.78.0
      */
     inheritScale: boolean;
     /**
      * false: not attached; the entity is where its Transform says.
-     * @since unreleased
+     * @since 0.78.0
      */
     enabled: boolean;
   }
@@ -17568,6 +17592,7 @@ declare module "factoria" {
     LipSync: LipSyncComponent;
     Face: FaceComponent;
     IK3D: IK3DComponent;
+    BoneConstraints: BoneConstraintsComponent;
     BoneAttachment: BoneAttachmentComponent;
     Crowd: CrowdComponent;
     MotionMatcher: MotionMatcherComponent;
@@ -17674,6 +17699,7 @@ declare module "factoria" {
     LipSync: { visemes?: string; source?: EntityLike; mode?: "track" | "live"; target?: "auto" | "morph" | "puppet2d" | "sprite"; weight?: number; smoothing?: number; frames?: any; playing?: boolean; time?: number };
     Face: { lookAt?: EntityLike; lookOrigin?: EntityLike; lookPoint?: Vec3Like; lookAtPoint?: boolean; lookWeight?: number; lookYawLimit?: number; lookPitchLimit?: number; blink?: boolean; blinkInterval?: Vec2Like; blinkDuration?: number; mood?: string; moodWeight?: number; moodBlend?: number; moods?: string };
     IK3D: { enabled?: boolean; weight?: number; solvers?: any; pelvis?: string; rayUp?: number; rayDown?: number; groundMask?: number; pelvisSmooth?: number; maxPelvisDrop?: number; maxPelvisRise?: number };
+    BoneConstraints: { enabled?: boolean; constraints?: any };
     BoneAttachment: { target?: EntityLike; bone?: string; offset?: Vec3Like; rotation?: Vec3Like; scale?: Vec3Like; inheritScale?: boolean; enabled?: boolean };
     Crowd: { model?: string; clips?: any; impostor?: string; count?: number; spawnArea?: any; goal?: Vec3Like; goals?: any; bounds?: any; cellSize?: number; speed?: number; maxSpeed?: number; radius?: number; avoidance?: number; neighbourRadius?: number; maxNeighbours?: number; seed?: number; tint?: number };
     MotionMatcher: { database?: string; weights?: any; searchInterval?: number; blendTime?: number; footLock?: boolean; followController?: boolean; desiredVelocity?: Vec3Like; desiredFacing?: number; mirror?: boolean };

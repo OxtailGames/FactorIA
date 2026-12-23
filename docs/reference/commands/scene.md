@@ -18,6 +18,8 @@ Describes the MotionMatcher of `entity` in the running world (a scene that has n
 
 ## `animator.create` (modifies state)
 
+Since 0.78.0.
+
 Write a new animation graph file, and give it to an entity's Animator.
 
 Capabilities: read, writeProject
@@ -39,6 +41,8 @@ Writes the .animgraph.json `graph` with the sections given (docs/animation/ANIMA
 
 ## `animator.extract` (modifies state)
 
+Since 0.78.0.
+
 Move an Animator's inline machine to a graph file.
 
 Capabilities: read, writeProject
@@ -55,11 +59,13 @@ Writes the .animgraph.json `graph` with the Animator's machine (its file, if it 
 
 ## `animator.get`
 
+Since 0.78.0.
+
 Read an animation graph or an Animator's machine: its parts, revision and problems.
 
 Capabilities: read
 
-Result for `graph`: {graph, revision, params, states, transitions, layers, masks, markers, layout, statePaths, issues: [{severity, pointer, message, hint}]}. For `entity`: {entity, revision, graph (its file, or ""), kind: skeletal|clips, state, clips, params, states, transitions, layers (its own fields), merged: {params, states, transitions, layers, masks} (what runs), statePaths, issues}. With `layer`, `states` and `transitions` are that layer's and `settings` its other keys. The position of a transition in `transitions` is the `index` of animator.set_transition; pass `revision` with it. Example: animator.get {"graph": "anim/hero.animgraph.json"}
+Result for `graph`: {graph, revision, params, states, transitions, layers, masks, markers, layout, statePaths, stateCount (of every layer), issues: [{severity, pointer, message, hint}]}. For `entity`: {entity, revision, graph (its file, or ""), kind: skeletal|clips, state, clips, params, states, transitions, layers (its own fields), merged: {params, states, transitions, layers, masks} (what runs), statePaths, stateCount, issues}. With `layer`, `states` and `transitions` are that layer's and `settings` its other keys. The position of a transition in `transitions` is the `index` of animator.set_transition; pass `revision` with it. Example: animator.get {"graph": "anim/hero.animgraph.json"}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -68,6 +74,8 @@ Result for `graph`: {graph, revision, params, states, transitions, layers, masks
 | `layer` | string | no | A layer's name; empty: the base machine. |
 
 ## `animator.inline` (modifies state)
+
+Since 0.78.0.
 
 Move the graph file of an Animator into its own fields.
 
@@ -83,6 +91,8 @@ Writes the file's machine, with the Animator's fields on top, into the Animator 
 | `dryRun` | boolean | no | Check and answer, write nothing. |
 
 ## `animator.move_layer` (modifies state)
+
+Since 0.78.0.
 
 Change the order of the layers.
 
@@ -100,6 +110,8 @@ Moves the layer to position `toIndex`. Result: {graph|entity, layer, index, chan
 | `dryRun` | boolean | no | Check and answer, write nothing. |
 
 ## `animator.move_transition` (modifies state)
+
+Since 0.78.0.
 
 Move a transition to another position (the order they are tried in).
 
@@ -120,6 +132,8 @@ Moves the transition at `index` to `toIndex`; `revision` as in animator.remove_t
 
 ## `animator.remove_layer` (modifies state)
 
+Since 0.78.0.
+
 Remove a layer.
 
 Capabilities: read, writeProject
@@ -136,6 +150,8 @@ Result: {graph|entity, layer, changed, revision, undo}.
 
 ## `animator.remove_param` (modifies state)
 
+Since 0.78.0.
+
 Remove a parameter nothing reads.
 
 Capabilities: read, writeProject
@@ -151,6 +167,8 @@ Refused, with the list, while a condition, a speed, a blend space or a layer wei
 | `dryRun` | boolean | no | Check and answer, write nothing. |
 
 ## `animator.remove_state` (modifies state)
+
+Since 0.78.0.
 
 Remove a state (by path).
 
@@ -170,6 +188,8 @@ Refused, with the list, while a transition, an `entry` or the start state names 
 
 ## `animator.remove_transition` (modifies state)
 
+Since 0.78.0.
+
 Remove the transition at a position.
 
 Capabilities: read, writeProject
@@ -187,6 +207,8 @@ Capabilities: read, writeProject
 | `dryRun` | boolean | no | Check and answer, write nothing. |
 
 ## `animator.rename_state` (modifies state)
+
+Since 0.78.0.
 
 Rename a state and every reference to it in the graph.
 
@@ -206,6 +228,8 @@ Renames the state at `state` to the name `to` (same machine): from, to and onExi
 
 ## `animator.restore` (modifies state)
 
+Since 0.78.0.
+
 Undo or redo an animator.* edit: put graph files and Animator fields back.
 
 Capabilities: read, writeProject
@@ -218,6 +242,8 @@ Takes the `undo.args` of an animator.* command: `files` [{path, text, now}] writ
 | `entities` | array | no | [{entity, fields} or {entity, remove}], up to 16. |
 
 ## `animator.scrub`
+
+Since 0.78.0.
 
 What an Animator would show in a state at a time: evaluated on a copy, the world does not change.
 
@@ -235,6 +261,8 @@ Evaluates the Animator of `entity` in the state `state` (default: the one that p
 
 ## `animator.set` (modifies state)
 
+Since 0.78.0.
+
 Set a parameter of an Animator's state machine, or go to a state.
 
 Capabilities: read, state
@@ -248,6 +276,8 @@ Writes the value of a parameter (a number or a boolean) the machine reads at its
 | `value` | any | yes | A number or boolean; a state path with name "state". |
 
 ## `animator.set_layer` (modifies state)
+
+Since 0.78.0.
 
 Add or change a layer.
 
@@ -268,6 +298,8 @@ Capabilities: read, writeProject
 
 ## `animator.set_layout` (modifies state)
 
+Since 0.78.0.
+
 Positions of the nodes of a graph's diagram (the runtime ignores them).
 
 Capabilities: read, writeProject
@@ -285,6 +317,8 @@ Keeps [x, y] per node under `editor` in the graph file; a node is a state path (
 
 ## `animator.set_mask` (modifies state)
 
+Since 0.78.0.
+
 Add, change or remove a named bone mask of a graph file.
 
 Capabilities: read, writeProject
@@ -300,6 +334,8 @@ Capabilities: read, writeProject
 | `dryRun` | boolean | no | Check and answer, write nothing. |
 
 ## `animator.set_param` (modifies state)
+
+Since 0.78.0.
 
 Declare or change a parameter of a graph.
 
@@ -317,6 +353,8 @@ Sets the default of the parameter `name` (a number or a boolean; its type follow
 | `dryRun` | boolean | no | Check and answer, write nothing. |
 
 ## `animator.set_state` (modifies state)
+
+Since 0.78.0.
 
 Add or change a state (by path), also one inside a sub-machine.
 
@@ -338,6 +376,8 @@ Capabilities: read, writeProject
 
 ## `animator.set_transition` (modifies state)
 
+Since 0.78.0.
+
 Add a transition, or change the one at a position.
 
 Capabilities: read, writeProject
@@ -358,6 +398,8 @@ Without `index` appends a transition made of `fields` (from, to, when, onFinish,
 
 ## `animator.state`
 
+Since 0.78.0.
+
 What an Animator is doing now: open states, weights, layers, parameters and its last transitions.
 
 Capabilities: read
@@ -369,6 +411,8 @@ Describes the Animator of `entity` in the running world. Result: {entity, kind: 
 | `entity` | string | yes | Id or name of an entity with an Animator. |
 
 ## `animator.trigger` (modifies state)
+
+Since 0.78.0.
 
 Fire a trigger of an Animator's state machine for its next step.
 
