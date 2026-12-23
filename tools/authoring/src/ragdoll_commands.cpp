@@ -788,11 +788,13 @@ void swap_bodies(Engine::Impl& I, Entity e, const std::vector<Entity>& old, cons
 
     Json saved;
     std::vector<std::string> made;
+    bool added = false;  // the Ragdoll component
     // The calls that take back what was done so far.
     auto take_back = [&] {
         Json calls = Json::array();
         for (const Hung& h : hung) calls.push_back(line("scene.set_parent", move(h.id, id, false)));
         for (const std::string& m : made) calls.push_back(line("scene.destroy", {{"id", m}}));
+        if (added) calls.push_back(line("scene.remove_component", {{"id", id}, {"component", "Ragdoll"}}));
         if (saved.is_object())
             calls.push_back(line("scene.paste_entities", {{"text", saved["text"]}, {"keepParents", true}}));
         for (const Hung& h : hung) {
@@ -827,6 +829,14 @@ void swap_bodies(Engine::Impl& I, Entity e, const std::vector<Entity>& old, cons
             made.push_back(run(I, "scene.spawn", specs[i])["id"].get<std::string>());
             out["bodies"][i]["id"] = made.back();
             byBone[plan.bones[plan.bodies[i].bone].name] = made.back();
+        }
+        // What makes the character able to go limp; one it already has keeps its settings.
+        if (!std::as_const(I.world).get<Ragdoll>(e)) {
+            const Animator* animator = std::as_const(I.world).get<Animator>(e);
+            Json fields = Json::object();
+            if (animator && !animator->state.empty()) fields["resumeState"] = animator->state;
+            run(I, "scene.set_component", {{"id", id}, {"component", "Ragdoll"}, {"fields", fields}});
+            added = true;
         }
         if (!hung.empty()) {
             update_bone_attachments(I.world);
@@ -871,6 +881,10 @@ Json ragdoll_create(Engine::Impl& I, const Json& a) {
                    "Leave it out to have it from the size.");
     }
     const std::vector<Entity> old = own_bodies(I.world, e);
+    if (const Ragdoll* r = std::as_const(I.world).get<Ragdoll>(e);
+        r && r->state != RagdollState::Animated && !old.empty() && !dryRun)
+        refuse("'" + id + "' is limp or getting up: its bodies cannot be swapped now",
+               "Set Ragdoll.state to \"animated\" (or let it get up) and run it again.");
     if (!old.empty() && !replace && !dryRun)
         refuse("'" + id + "' already has a ragdoll (" + std::to_string(old.size()) + " bodies)",
                "Pass \"replace\": true to make it again: only the bodies this command made are swapped.");
@@ -892,10 +906,11 @@ Json ragdoll_create(Engine::Impl& I, const Json& a) {
 
     if (std::max({size.x, size.y, size.z}) > 1.01f * std::min({size.x, size.y, size.z}))
         plan.warnings.push_back("'" + id + "' is not scaled the same on every axis: the capsules keep one radius");
-    if (I.world.get<CharacterController3D>(e))
+    const Animator* animator = std::as_const(I.world).get<Animator>(e);
+    if (!animator)
         plan.warnings.push_back("'" + id +
-                                "' has a CharacterController3D, which collides with these bodies too: put "
-                                "them on a Collider3D.layer that its mask leaves out");
+                                "' has no Animator, so its bodies are hit boxes only and it cannot go limp: "
+                                "add an Animator with its model");
 
     // Masses: what was asked, or the fitted volumes in the world as flesh.
     double volume = 0.0, shares = 0.0;
@@ -1038,9 +1053,9 @@ void register_ragdoll_commands(Engine&, Engine::Impl& I) {
          "Adds one child entity per bone that matters, named ragdoll_<bone>, with RigidBody3D, a capsule or box "
          "Collider3D fitted to the vertices the bone moves, a Joint3D to the body above it with the limits of its role "
          "(knees and elbows are hinges that do not bend backwards) and a BoneAttachment, so the bodies follow the "
-         "animation as kinematic hit boxes; disable a BoneAttachment and that body falls. They do not collide with "
-         "each "
-         "other. A rig.create skeleton is read by its roles; other skeletons by their bone names. Chain bones (hair, a "
+         "animation as kinematic hit boxes. They do not collide with each other. The entity also gets a Ragdoll "
+         "component (one it has keeps its settings), so ragdoll.activate makes it go limp and ragdoll.recover gets "
+         "it up. A rig.create skeleton is read by its roles; other skeletons by their bone names. Chain bones (hair, a "
          "cape, a skirt) get no body unless `bones` asks for one. `bones` overrides by "
          "role or bone name: \"skip\", \"box\" or \"capsule\". Without `mass` it comes from the size. A second run "
          "needs `replace`, which keeps what you hung from the old bodies (`kept`). The result lists bodies, joints, "

@@ -3646,6 +3646,27 @@
     },
   };
 
+  // ragdoll.activate(entity, { impulse, bone }) / recover(entity): the ragdoll.* commands (docs/animation/ANIMATION_RAGDOLL.md).
+  // Each returns the Ragdoll.state it left ("ragdoll" or "gettingUp").
+  const ragdollEntity = (entity, fn) => {
+    if (!(entity instanceof Entity) && !(typeof entity === "string" && entity))
+      throw new Error(`ragdoll.${fn}(entity, ...): entity is the Entity with a Ragdoll component (or its id), but got ${inspect(entity)}`);
+    return plain(entity);
+  };
+  const ragdoll = {
+    activate(entity, options = {}) {
+      if (!isObj(options) || options instanceof Entity)
+        throw new Error(`ragdoll.activate(entity, options): options is an object like { impulse: [0, 60, -150], bone: "spine_02" }, but got ${inspect(options)}`);
+      const args = { entity: ragdollEntity(entity, "activate") };
+      if (options.impulse !== undefined && options.impulse !== null) args.impulse = vecArr(options.impulse, 3, "ragdoll.activate(entity, { impulse }) `impulse`");
+      if (options.bone !== undefined && options.bone !== null) args.bone = String(options.bone);
+      return fa.call("ragdoll.activate", args).state;
+    },
+    recover(entity) {
+      return fa.call("ragdoll.recover", { entity: ragdollEntity(entity, "recover") }).state;
+    },
+  };
+
   // data.table("items").get("sword") / rows() / query({ where, sort, limit }) / find(column, value) / column(name) / ids() / has(id) / count,
   // data.get("items", "sword", "price"), data.tables(): the data tables of the project (*.table.json, docs/DATA_TABLES.md) through the
   // data.* commands. A row is a plain object {column: value} in column order, computed columns evaluated; every call reads the table as it
@@ -5476,7 +5497,7 @@
 
   const factoria = {
     Behaviour, Entity, feel, world, input, audio, physics, nav, time, camera, debug, scene, tilemap: tilemapApi, level: levelApi, game, screen, storage, rng, fa,
-    vec2, vec3, color, Vec2, Vec3, Color, math, session, ToolError, didYouMean, particles, vfx, timeline, voxel, data, dialogue, ui, assets, plugins, platform, http, websocket, analytics, remoteConfig, i18n,
+    vec2, vec3, color, Vec2, Vec3, Color, math, session, ToolError, didYouMean, particles, vfx, timeline, voxel, ragdoll, data, dialogue, ui, assets, plugins, platform, http, websocket, analytics, remoteConfig, i18n,
     window: windowApi, clipboard: clipboardApi, playable: playableApi, render, mesh, tween, ease, cancelTweens, bt,
   };
   // Read checks (development runs): every plain-object namespace; classes, functions and the plugins Proxy are left as they are.
