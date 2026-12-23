@@ -332,6 +332,10 @@ TEST_CASE("vehicle: what is wrong between entities") {
     CHECK(mentions(check(world), "car", "rolls over", false));
     world.get<Collider3D>(car.body)->offset = {0, 0, 0};
     CHECK(check(world).empty());
+    // The same with the body's own centre of mass.
+    world.get<RigidBody3D>(car.body)->centerOfMass = {0, 1.4f, 0};
+    CHECK(mentions(check(world), "car", "rolls over", false));
+    world.get<RigidBody3D>(car.body)->centerOfMass = {0, 0, 0};
 
     world.get<Collider3D>(car.body)->surface = "gravle";
     std::vector<VehicleSceneProblem> p = check(world);

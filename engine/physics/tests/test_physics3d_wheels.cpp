@@ -570,3 +570,101 @@ TEST_CASE("wheels: hostile values give no NaN and no flying car") {
         }
     }
 }
+
+TEST_CASE("3d centre of mass: a free body turns about it") {
+    Sim s;
+    const Entity e = add_box(s.world, "e", {0.0f, 5.0f, 0.0f}, {1.0f, 1.0f, 1.0f}, true);
+    RigidBody3D& rb = *s.world.get<RigidBody3D>(e);
+    rb.gravityScale = 0.0f;
+    rb.centerOfMass = {0.5f, 0.0f, 0.0f};
+    rb.angularVelocity = {0.0f, 0.0f, 90.0f};
+    s.run(1.0f);
+    // A quarter turn about (0.5, 5, 0): the entity goes from its left to under it.
+    CHECK(s.position(e).x == doctest::Approx(0.5f).epsilon(0.01));
+    CHECK(s.position(e).y == doctest::Approx(4.5f).epsilon(0.01));
+    CHECK(length(s.velocity(e)) < 1e-3f);
+
+    // A force at the centre of mass pushes without turning; at the collider's centre it turns too.
+    const Entity f = add_box(s.world, "f", {10.0f, 5.0f, 0.0f}, {1.0f, 1.0f, 1.0f}, true);
+    s.world.get<RigidBody3D>(f)->gravityScale = 0.0f;
+    s.world.get<RigidBody3D>(f)->centerOfMass = {0.5f, 0.0f, 0.0f};
+    s.step();
+    s.physics.apply_force_at_point(s.world, f, {0.0f, 100.0f, 0.0f}, {10.5f, 5.0f, 0.0f});
+    s.step();
+    CHECK(std::fabs(s.world.get<RigidBody3D>(f)->angularVelocity.z) < 1e-4f);
+    s.physics.apply_force_at_point(s.world, f, {0.0f, 100.0f, 0.0f}, {10.0f, 5.0f, 0.0f});
+    s.step();
+    CHECK(s.world.get<RigidBody3D>(f)->angularVelocity.z < -1.0f);
+}
+
+TEST_CASE("3d centre of mass: outside its base a box tips over, inside it rests and sleeps") {
+    Sim s;
+    add_floor(s);
+    const Entity outside = add_box(s.world, "outside", {0.0f, 0.5f, 0.0f}, {1.0f, 1.0f, 1.0f}, true);
+    const Entity inside = add_box(s.world, "inside", {5.0f, 0.5f, 0.0f}, {1.0f, 1.0f, 1.0f}, true);
+    s.world.get<RigidBody3D>(outside)->centerOfMass = {0.8f, 0.0f, 0.0f};
+    s.world.get<RigidBody3D>(inside)->centerOfMass = {0.3f, -0.3f, 0.0f};
+    s.run(4.0f);
+    CHECK(s.axis(outside, {0.0f, 1.0f, 0.0f}).y < 0.1f);
+    CHECK(s.axis(inside, {0.0f, 1.0f, 0.0f}).y > 0.999f);
+    CHECK(s.position(inside).y == doctest::Approx(0.5f).epsilon(0.01));
+    CHECK(s.physics.sleeping3d(inside));
+}
+
+TEST_CASE("3d centre of mass: a joint's anchor stays where it is, also when the centre of mass moves") {
+    Sim s;
+    const Entity e = add_box(s.world, "e", {0.0f, 5.0f, 0.0f}, {0.4f, 0.4f, 0.4f}, true);
+    s.world.get<RigidBody3D>(e)->centerOfMass = {1.0f, 0.0f, 0.0f};
+    Joint3D& joint = s.world.add<Joint3D>(e);
+    joint.type = JointType3D::Hinge;
+    joint.axis = {0.0f, 0.0f, 1.0f};
+    s.run(0.35f);
+    CHECK(length(s.position(e) - Vec3{0.0f, 5.0f, 0.0f}) < 0.01f);
+    CHECK(s.axis(e, {1.0f, 0.0f, 0.0f}).y < -0.3f);  // it swings down like a pendulum
+    s.world.get<RigidBody3D>(e)->centerOfMass = {0.5f, 0.0f, 0.0f};
+    s.run(1.0f);
+    CHECK(length(s.position(e) - Vec3{0.0f, 5.0f, 0.0f}) < 0.02f);
+}
+
+TEST_CASE("3d inertiaScale: multiplies the inertia about each of the body's own axes") {
+    Sim s;
+    const Entity plain = add_box(s.world, "plain", {0.0f, 5.0f, 0.0f}, {1.0f, 1.0f, 1.0f}, true);
+    const Entity heavy = add_box(s.world, "heavy", {5.0f, 5.0f, 0.0f}, {1.0f, 1.0f, 1.0f}, true);
+    // A sphere lying on its side: its own y axis is the world's z.
+    const Entity ball = add_box(s.world, "ball", {10.0f, 5.0f, 0.0f}, {1.0f, 1.0f, 1.0f}, true, {90.0f, 0.0f, 0.0f});
+    s.world.get<Collider3D>(ball)->shape = ColliderShape3D::Sphere;
+    s.world.get<RigidBody3D>(heavy)->inertiaScale = {1.0f, 2.0f, 1.0f};
+    s.world.get<RigidBody3D>(ball)->inertiaScale = {1.0f, 4.0f, 1.0f};
+    s.world.get<RigidBody3D>(ball)->rollWithMotion = false;  // a rigid sphere, which torques turn
+    for (const Entity e : {plain, heavy, ball}) {
+        s.world.get<RigidBody3D>(e)->gravityScale = 0.0f;
+        s.world.get<RigidBody3D>(e)->angularDamping = 0.0f;
+    }
+    s.step();
+    for (int i = 0; i < 30; ++i) {
+        for (const Entity e : {plain, heavy}) s.physics.apply_torque(s.world, e, {0.0f, 1.0f, 0.0f});
+        s.physics.apply_torque(s.world, ball, {0.0f, 0.0f, 1.0f});
+        s.step();
+    }
+    const float free = s.world.get<RigidBody3D>(plain)->angularVelocity.y;
+    CHECK(free > 1.0f);
+    CHECK(s.world.get<RigidBody3D>(heavy)->angularVelocity.y == doctest::Approx(free / 2.0f).epsilon(0.01));
+    // Solid sphere (2/5 m r^2 = 0.1) against the cube (m s^2 / 6), then four times that about its own y.
+    CHECK(s.world.get<RigidBody3D>(ball)->angularVelocity.z ==
+          doctest::Approx(free * (1.0f / 6.0f) / 0.1f / 4.0f).epsilon(0.01));
+}
+
+TEST_CASE("wheels: Physics::sleeping answers for 2D bodies too") {
+    Sim s;
+    const Entity floor = s.world.create("floor2d", "floor2d");
+    s.world.add<Collider2D>(floor).size = {1000.0f, 20.0f};
+    const Entity box = s.world.create("box2d", "box2d");
+    s.world.get<Transform>(box)->position = {0.0f, 20.0f, 0.0f};
+    s.world.add<Collider2D>(box).size = {20.0f, 20.0f};
+    s.world.add<RigidBody2D>(box);
+    s.step();
+    CHECK_FALSE(s.physics.sleeping(box));
+    s.run(3.0f);
+    CHECK(s.physics.sleeping(box));
+    CHECK_FALSE(s.physics.sleeping(floor));
+}
