@@ -212,6 +212,10 @@ const std::vector<DocManifestEntry>& manifest() {
         {"animation-kits",
          "Animation pages: character kits (*.kit.json), a character of layers with colour ramps and hides rules.",
          aud({kGameAi})},
+        {"animation-graph",
+         "Animation pages: the Animator's state machine, the `when` grammar and *.animgraph.json files "
+         "(Animator.graph).",
+         aud({kGameAi})},
         {"assets", "Generate, import and ship textures, models, sounds and other assets.", aud({kGameAi, kUser})},
         {"assets-generate", "Assets without a provider: house style, sounds, materials and SVG pictures.",
          aud({kGameAi, kUser})},

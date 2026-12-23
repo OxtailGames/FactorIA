@@ -41,7 +41,7 @@ struct AnimCondition {
     // A text that does not parse keeps the result the engine always gave it: split at "&&", each term `name`, `!name` or
     // `a op b`, an unknown name counting as 0.
     bool valid = true;
-    int column = 0;         // of the first syntax error, 1-based
+    int column = 0;        // of the first syntax error, 1-based
     std::string expected;  // what was expected there
 };
 
@@ -96,8 +96,8 @@ struct AnimGraphCheck {
     const Json* params = nullptr;          // the inline fields of the Animator or of a layer (null: none)
     const Json* states = nullptr;
     const Json* transitions = nullptr;
-    const Json* values = nullptr;  // more parameter names the conditions may use
-    std::string state;             // the start state asked for ("" = the first one)
+    const Json* values = nullptr;                     // more parameter names the conditions may use
+    std::string state;                                // the start state asked for ("" = the first one)
     const std::vector<std::string>* clips = nullptr;  // the clips a state may name (null: not known)
 };
 

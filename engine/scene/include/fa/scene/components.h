@@ -1842,8 +1842,8 @@ enum class RootMotionMode : std::int32_t { Off, Planar, Full };
 
 // One clip the glTF Animator is mixing (AnimatorRuntime::sources).
 struct AnimSource {
-    int clip = -1;                                  // the model's animations first, then AnimatorRuntime::extraClips
-    float time = 0.0f;                              // seconds into it
+    int clip = -1;      // the model's animations first, then AnimatorRuntime::extraClips
+    float time = 0.0f;  // seconds into it
     bool loop = true;
     float weight = 1.0f;                            // over the sources under it, before its fade
     float fadeElapsed = 0.0f, fadeDuration = 0.0f;  // fading in over the sources under it (0: not fading)
@@ -1865,10 +1865,10 @@ struct AnimGraphRuntime {
     std::string path;                            // the `graph` it was built for
     std::shared_ptr<const AnimGraphAsset> file;  // the last one that loaded
     bool built = false;
-    int sincePoll = 0;                                    // steps since the last look at the file
-    Json fromParams, fromStates, fromTransitions;         // the inline fields it was merged from
-    Json params, states, transitions;                     // the merged machine
-    std::string problem;                                  // the load error already said
+    int sincePoll = 0;                             // steps since the last look at the file
+    Json fromParams, fromStates, fromTransitions;  // the inline fields it was merged from
+    Json params, states, transitions;              // the merged machine
+    std::string problem;                           // the load error already said
 };
 
 // What the animation system (animation.h) keeps per Animator at run time. Never serialized; copying an Animator copies it.
@@ -1887,7 +1887,7 @@ struct AnimatorRuntime {
         -1.0f;  // time of the previous step, the start of the window of events to fire (-1: the clip just started)
     float lastTime = 0.0f;  // value `time` had after the last update (a different value means a script seeked)
     bool finished = false;  // a non-looping clip reached its end (transitions with onFinish)
-    std::vector<std::string> triggers;  // trigger() calls, true for one update
+    std::vector<std::string> triggers;        // trigger() calls, true for one update
     std::vector<std::string> conditionsSeen;  // `when` texts already looked at for a warning (anim_graph.h)
     AnimGraphRuntime graph;                   // Animator.graph
     ClipRuntimeBox clip;  // *.anim.json clips: bindings, driven fields, layers (empty while the Animator plays a glTF)

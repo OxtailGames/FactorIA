@@ -444,8 +444,9 @@ void unknown_keys(Issues& out, bool inFile, const std::string& pointer, const Js
                   const std::vector<std::string>& valid, const char* what) {
     for (auto it = object.begin(); it != object.end(); ++it)
         if (!contains(valid, it.key()))
-            problem(out, inFile, pointer + "/" + pointer_key(it.key()), std::format("unknown key '{}' in {}", it.key(), what),
-                    did_you_mean(it.key(), valid), !inFile);  // the inline fields have always ignored them
+            problem(out, inFile, pointer + "/" + pointer_key(it.key()),
+                    std::format("unknown key '{}' in {}", it.key(), what), did_you_mean(it.key(), valid),
+                    !inFile);  // the inline fields have always ignored them
 }
 
 // The types of one machine's three parts (null = none). `what` of a wrong value says what it does at run time.
@@ -666,7 +667,8 @@ std::vector<AnimGraphIssue> check_anim_graph(const AnimGraphCheck& in) {
     const std::vector<std::string> names = keys_of(states);
 
     auto in_file_state = [&](const std::string& name) {
-        return fileStates && fileStates->contains(name) && !(in.states && in.states->is_object() && in.states->contains(name));
+        return fileStates && fileStates->contains(name) &&
+               !(in.states && in.states->is_object() && in.states->contains(name));
     };
     for (const std::string& name : names) {
         const Json& state = states[name];
@@ -750,8 +752,7 @@ void merge_anim_graph(const AnimGraphAsset* file, const Json& params, const Json
 }
 
 AnimMachine anim_machine(const Animator& a) {
-    if (!a.graph.empty() && a.rt.graph.built)
-        return {&a.rt.graph.params, &a.rt.graph.states, &a.rt.graph.transitions};
+    if (!a.graph.empty() && a.rt.graph.built) return {&a.rt.graph.params, &a.rt.graph.states, &a.rt.graph.transitions};
     return {&a.params, &a.states, &a.transitions};
 }
 

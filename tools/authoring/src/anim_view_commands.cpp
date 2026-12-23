@@ -627,8 +627,8 @@ void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
         {"anim.list",
          "List the 2D clips of an entity's Animator (or of a clip file): tracks, events, layers and the current state. "
          "CLI, editor, MCP only (not in the exported player).",
-         "With `entity`: its Animator's state (`clip`, `time`, `playing`, `state`, `speed`, `loop`), its `layers` and "
-         "every clip of "
+         "With `entity`: its Animator's state (`clip`, `time`, `playing`, `state`, `speed`, `loop`), its `layers`, its "
+         "`graph` file when it names one, and every clip of "
          "Animator.clips as {name, file, duration, loop, tracks: [{index, path, component, field, keys, first, last, "
          "stepped}], "
          "events: [{t, name}], problems}; `problems` lists tracks that name no part of this entity, and a clip file "
@@ -678,6 +678,7 @@ void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
                     }
                 j["clips"] = clips;
                 j["layers"] = an.layers;
+                if (!an.graph.empty()) j["graph"] = an.graph;
                 return j;
             };
             if (a.contains("entity")) {

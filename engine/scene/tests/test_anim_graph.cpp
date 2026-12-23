@@ -153,14 +153,51 @@ const char* kClips = R"({"clips":{"a":"a.anim.json","b":"b.anim.json","c":"c.ani
 TEST_CASE("anim graph: a `when` that was valid before the parser gives the same result") {
     const Json values = Json::parse(R"({"a":true,"b":false,"speed":1.5,"hp":3,"neg":-2,"zero":0,"my speed":4})");
     const std::vector<std::string> triggers{"hit"};
-    const std::vector<std::string> terms{
-        "a",           "!a",          "b",           "!b",           "! a",        "hit",         "!hit",
-        "nope",        "!nope",       "true",        "false",        "!false",     "zero",        "speed>=1",
-        "speed < 1",   "hp == 3",     "hp!=3",       "neg>-3",       "-1 < neg",   "speed > 1e0", ".5<speed",
-        "a == true",   "speed == hp", "nope > -1",   "my speed > 3", "hit == 0",   "speed > = 1", "!speed >= 1",
-        "a!b",         "a = b",       "a & b",       "speed >",      "> 1",        "",            "  ",
-        "1",           "0",           "speed => 1",  "hp > 1 > 0",   "a or b",     "!",           "speed >= nope",
-        "nan",         "inf > 1",     "0x10 == 16"};
+    const std::vector<std::string> terms{"a",
+                                         "!a",
+                                         "b",
+                                         "!b",
+                                         "! a",
+                                         "hit",
+                                         "!hit",
+                                         "nope",
+                                         "!nope",
+                                         "true",
+                                         "false",
+                                         "!false",
+                                         "zero",
+                                         "speed>=1",
+                                         "speed < 1",
+                                         "hp == 3",
+                                         "hp!=3",
+                                         "neg>-3",
+                                         "-1 < neg",
+                                         "speed > 1e0",
+                                         ".5<speed",
+                                         "a == true",
+                                         "speed == hp",
+                                         "nope > -1",
+                                         "my speed > 3",
+                                         "hit == 0",
+                                         "speed > = 1",
+                                         "!speed >= 1",
+                                         "a!b",
+                                         "a = b",
+                                         "a & b",
+                                         "speed >",
+                                         "> 1",
+                                         "",
+                                         "  ",
+                                         "1",
+                                         "0",
+                                         "speed => 1",
+                                         "hp > 1 > 0",
+                                         "a or b",
+                                         "!",
+                                         "speed >= nope",
+                                         "nan",
+                                         "inf > 1",
+                                         "0x10 == 16"};
     int compared = 0;
     for (const std::string& x : terms)
         for (const std::string& y : terms)
@@ -199,10 +236,10 @@ TEST_CASE("anim graph: a `when` that cannot be read says where and what was expe
         int column;
         const char* expected;
     };
-    for (const Bad& bad : {Bad{"speed >", 8, "a parameter"}, Bad{"(a", 3, "')'"}, Bad{"a && (b || )", 12, "a parameter"},
-                           Bad{"a ||", 5, "a parameter"}, Bad{"a > 1 > 0", 7, "chained"},
-                           Bad{"!a > 1", 2, "'(' after '!'"}, Bad{"(a) > 1", 5, "parentheses"},
-                           Bad{"a) || b", 2, "'&&'"}, Bad{"", 1, "a parameter"}}) {
+    for (const Bad& bad :
+         {Bad{"speed >", 8, "a parameter"}, Bad{"(a", 3, "')'"}, Bad{"a && (b || )", 12, "a parameter"},
+          Bad{"a ||", 5, "a parameter"}, Bad{"a > 1 > 0", 7, "chained"}, Bad{"!a > 1", 2, "'(' after '!'"},
+          Bad{"(a) > 1", 5, "parentheses"}, Bad{"a) || b", 2, "'&&'"}, Bad{"", 1, "a parameter"}}) {
         INFO(bad.when);
         const auto c = compile_anim_condition(bad.when);
         CHECK_FALSE(c->valid);

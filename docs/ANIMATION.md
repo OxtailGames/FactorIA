@@ -18,8 +18,9 @@ a headless run, a replay and the test runner see exactly what a player sees.
 
 ## Pages
 
-This page has the overview and the Animator component with its state machine. The rest is on seven pages (`docs.read animation-2d`, `animation-3d`, `animation-3d-motion`, `animation-tweens`, `animation-timeline`, `animation-kits`, `animation-faces`; a heading is found on its page by itself):
+This page has the overview and the Animator component with its state machine. The rest is on eight pages (`docs.read animation-graph`, `animation-2d`, `animation-3d`, `animation-3d-motion`, `animation-tweens`, `animation-timeline`, `animation-kits`, `animation-faces`; a heading is found on its page by itself):
 
+- [Animation graphs](animation/ANIMATION_GRAPH.md): the grammar of `when`, `*.animgraph.json` files shared by several entities (`Animator.graph`), how they merge with the inline fields, what `validate` checks.
 - [2D animation](animation/ANIMATION_2D.md): `*.anim.json` clips, SpriteAnimator sprite sheets, rigid parts, Bone2D, SpriteSkin and IK2D.
 - [3D animation](animation/ANIMATION_3D.md): 3D bone clips, 3D IK, generators, retargeting and previews.
 - [Root motion and motion matching](animation/ANIMATION_3D_MOTION.md): a clip that moves its entity, the motion database `anim3d.motion_db` and the `MotionMatcher` that drives a character from a wanted velocity.
@@ -86,7 +87,8 @@ event fires (shake, hit-stop, flash, push, squash, spawn, sound: [GAME_FEEL.md](
 ### State machine
 
 A data-driven state machine is built into the component: parameters, states (a clip each) and transitions. No script is
-needed to walk, run and jump; the script only sets parameters.
+needed to walk, run and jump; the script only sets parameters. The same machine drives glTF clips, 2D clips and 2D
+layers, and can live in a file several entities share ([Animation graphs](animation/ANIMATION_GRAPH.md)).
 
 ```json
 "Animator": {
@@ -119,8 +121,9 @@ Rules, all checked in the fixed step:
   true, `speed` default 1) and sends the game event named by its `onEnter`, with `{ id, state, from }`.
 - `transitions` are tried in order and the first that matches fires. `from` is a state name; leave it out or write `"*"`
   for any state. A transition to the state you are already in is ignored.
-- `when` is conditions joined by `&&`: `speed > 0.1`, `grounded`, `!grounded`, `hp <= 0`, `state == 2`. Operators:
-  `> >= < <= == !=`. A bare name is true for a non-zero number, `true`, or a `trigger()` this step. Booleans count as 1/0.
+- `when` is an expression: `speed > 0.1 && (grounded || !falling)`, `hp <= 0`. Operators: `> >= < <= == !=`, `!`,
+  `&&`, `||` and parentheses. A bare name is true for a non-zero number, `true`, or a `trigger()` this step. Booleans
+  count as 1/0. The grammar and its errors: [Animation graphs](animation/ANIMATION_GRAPH.md), "The `when` grammar".
 - `onFinish: true` fires when the current non-looping clip has ended (alone, or together with `when`). A transition needs a
   `when` or `onFinish`; one without would fire every step and is skipped.
 - `fade` is the cross-fade in seconds (default 0.2).

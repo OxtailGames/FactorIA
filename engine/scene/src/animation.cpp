@@ -465,8 +465,7 @@ bool enter_state(World& w, Entity e, Animator& a, const std::string& name, float
     a.state = name;
     const AnimStateDef def = anim_state_def(*it, true);
     apply_state(w, e, a, name, def, fade, true);
-    if (def.onEnter && !def.onEnter->empty())
-        emit(w, *def.onEnter, e, Json::object({{"state", name}, {"from", prev}}));
+    if (def.onEnter && !def.onEnter->empty()) emit(w, *def.onEnter, e, Json::object({{"state", name}, {"from", prev}}));
     return true;
 }
 
@@ -928,8 +927,8 @@ bool update_one(World& w, Entity e, Animator& a, float dt) {
                 AnimSource& s = rt.sources[i];
                 RootDelta travel;
                 if (i + 1 < rt.sources.size() || !rt.finished)
-                    travel = root_travel(*rt.skeleton, clip_ref(rt, s.clip), rt.rootChain, s.root.yaw, s.time, step,
-                                         s.loop);
+                    travel =
+                        root_travel(*rt.skeleton, clip_ref(rt, s.clip), rt.rootChain, s.root.yaw, s.time, step, s.loop);
                 s.travel = travel.d;
                 s.travelYaw = travel.yaw;
             }
