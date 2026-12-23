@@ -26,6 +26,14 @@ void register_map_import_commands(
 
 void register_anim_commands(Engine& engine,
                             Engine::Impl& impl);  // anim_commands.cpp (+ anim_view_commands.cpp): anim.*
+void register_animator_authoring_commands(Engine& engine,
+                                          Engine::Impl& impl);  // animator_commands.cpp: animator.create, .set_state, ...
+// The project files (scripts, scenes, prefabs, timelines) that write `word` as a string (anim_graph_check.cpp): a text
+// search, so it says what mentions a name, not what uses it.
+std::vector<std::string> project_files_quoting(const std::string& word);
+Json animator_graph_get(Engine::Impl& impl, const Json& args);  // animator_commands.cpp: animator.get
+// anim_graph_check.cpp: anim.check's findings for {graph} or {entity}, each with a `fix` command where there is one.
+Json check_animation_graph(Engine::Impl& impl, const Json& args);
 void register_timeline_authoring_commands(
     Engine& engine,
     Engine::Impl& impl);  // timeline_commands.cpp: timeline.create, timeline.add_track, timeline.check, ...
