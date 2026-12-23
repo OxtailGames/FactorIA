@@ -24,7 +24,8 @@ struct ToonProject {
     stdfs::path file(const char* rel) const { return dir.path / rel; }
     void image(const char* rel) {
         stdfs::create_directories(file(rel).parent_path());
-        stdfs::copy_file(stdfs::path(FA_REPO_ROOT) / "engine/render/tests/data/materials/textures/white.png", file(rel));
+        stdfs::copy_file(stdfs::path(FA_REPO_ROOT) / "engine/render/tests/data/materials/textures/white.png",
+                         file(rel));
     }
 };
 

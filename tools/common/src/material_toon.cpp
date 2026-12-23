@@ -105,8 +105,9 @@ Result<Json> toon_material_document(const ToonSpec& spec) {
         for (const char* key : {kMaterialOutlineWidth, kMaterialOutlineColor, kMaterialOutlineMask}) {
             const bool texture = std::string_view(key) == kMaterialOutlineMask;
             if ((texture ? spec.textures : spec.params).contains(key))
-                return make_error(std::format("/{}/{}: there is no outline for it.", texture ? "textures" : "params", key),
-                                  "Set `outline` to \"world\" or \"screen\", or remove it.");
+                return make_error(
+                    std::format("/{}/{}: there is no outline for it.", texture ? "textures" : "params", key),
+                    "Set `outline` to \"world\" or \"screen\", or remove it.");
         }
 
     Json params = Json::object();
@@ -203,7 +204,8 @@ Json toon_command(const std::string& projectDir, const Json& args) {
     const stdfs::path shaderFile = project_write_file(projectDir, spec.shader);
     std::error_code ec;
     if (!overwrite && stdfs::exists(materialFile, ec))
-        fail("exists", "'" + path + "' already exists.", "Pass overwrite: true to replace it, or choose another `path`.");
+        fail("exists", "'" + path + "' already exists.",
+             "Pass overwrite: true to replace it, or choose another `path`.");
 
     // A shader already there is the project's (it may be edited): it is kept.
     Json written = Json::array();
@@ -225,15 +227,13 @@ Json toon_command(const std::string& projectDir, const Json& args) {
         fail("invalid_argument", parsed.errors.front().pointer + ": " + parsed.errors.front().message,
              parsed.errors.front().hint);
     }
-    if (!tooling_detail::write_file(materialFile, dump_json(*document, JsonFormat{}) + "\n", &err))
-        fail("failed", err);
+    if (!tooling_detail::write_file(materialFile, dump_json(*document, JsonFormat{}) + "\n", &err)) fail("failed", err);
     written.push_back(path);
 
     Json result = Json::object({{"path", path}, {"shader", spec.shader}, {"written", written}});
     if (!warnings.empty()) result["warnings"] = warnings;
-    result["nextSteps"] = Json::array(
-        {"Give it to an entity: MeshRenderer.material = \"" + path +
-         "\", or one per part of the model in MeshRenderer.materials."});
+    result["nextSteps"] = Json::array({"Give it to an entity: MeshRenderer.material = \"" + path +
+                                       "\", or one per part of the model in MeshRenderer.materials."});
     return result;
 }
 
@@ -245,7 +245,8 @@ void register_toon_material_command(CommandRegistry& registry, const std::string
     info.category = "material";
     info.summary = "Write a toon material (two tones, rim, matcap, outline) with FactorIA's stock toon shader.";
     info.description =
-        "Writes `path` (.material.json) and, unless it is there, the snippet `shader`. The surface colour, normal map and "
+        "Writes `path` (.material.json) and, unless it is there, the snippet `shader`. The surface colour, normal map "
+        "and "
         "emission come from the model and the MeshRenderer as with any material. Returns {path, shader, written, "
         "warnings?, nextSteps}. Example: {\"path\": \"materials/hero.material.json\", \"outline\": \"screen\", "
         "\"params\": {\"shadingToony\": 0.95}}" FA_COMMAND_DETAILS

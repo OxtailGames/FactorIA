@@ -86,10 +86,10 @@ TEST_CASE("toon: the shade texture, the matcap and the rim add their colours whe
     const int y = rim.height / 2;
     CHECK(rim.pixel(rim.width / 2 - 36, y).r > 0.4f);  // the silhouette
     CHECK(rim.pixel(rim.width / 2 - 8, y).r < 0.2f);   // near the middle, facing the camera
-    const Image masked = Toon(Json::object({{"rimColor", Json::array({1, 0, 0, 1})},
-                                            {"rimPower", 1.0},
-                                            {"rimTex", "textures/black.png"}}))
-                             .render();
+    const Image masked =
+        Toon(Json::object(
+                 {{"rimColor", Json::array({1, 0, 0, 1})}, {"rimPower", 1.0}, {"rimTex", "textures/black.png"}}))
+            .render();
     CHECK(masked.pixel(masked.width / 2 - 36, y).r < 0.15f);
 }
 
