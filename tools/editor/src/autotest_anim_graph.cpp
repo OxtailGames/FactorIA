@@ -16,6 +16,12 @@ using namespace at_support;
 void Editor::at_section_AG(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
     // ------------------------------------------------------------------------------------------ AG. The animation graph tab
+    // the tab works through these commands: without them every wait below would run out its time, past the entry's limit
+    for (const char* name : {"animator.get", "animator.restore", "anim.check"})
+        if (!engine_->commands().has(name)) {
+            step(1, [this, name] { at_check(false, std::string("the command ") + name + " is registered"); });
+            return;
+        }
     struct Ag {
         std::size_t undo = 0;
         std::string before;  // the graph file before an edit
