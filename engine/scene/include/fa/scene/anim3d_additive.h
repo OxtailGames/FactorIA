@@ -22,6 +22,10 @@ namespace fa {
 // local space does at weight 1.
 void add_pose_difference(const Pose& rest, const Pose& sampled, Pose& pose);
 
+// The inverse: the pose over `rest` (what an additive clip keys) that add_pose_difference puts onto `reference` to give
+// `shown`.
+Pose pose_difference(const Pose& rest, const Pose& reference, const Pose& shown);
+
 struct AdditiveOptions {
     float fps = 60.0f;       // frames per second of the work grid; also the finest key spacing of the result
     float tolerance = 0.25f;  // degrees a rotation may differ from the frames after key reduction (0 = every frame)

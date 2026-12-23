@@ -9,6 +9,7 @@
 #include <span>
 
 #include "assets_shots.h"
+#include "fa/scene/anim3d_additive.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/strings.h"
 #include "fa/scene/anim3d_motion_db.h"
@@ -430,6 +431,7 @@ Json clip_summary(const Anim3DClip& c) {
                     {"contacts", c.contacts.size()},
                     {"markers", c.markers.size()}});
     if (c.groundHeading != 0.0f) out["groundHeading"] = round_to(c.groundHeading, 4);
+    if (c.is_additive()) out["additive"] = c.additive;
     return out;
 }
 
@@ -575,7 +577,7 @@ int anim3d_spring_steps(const Anim3DClip& clip, const Anim3DSpringPreview& sprin
 
 Anim3DFilmstrip draw_anim3d_filmstrip(const Anim3DRigModel& model, const Anim3DClip& clip, const std::string& title,
                                       int frames, const std::vector<double>& yaws, int cell, double pitch,
-                                      const Anim3DSpringPreview* springs) {
+                                      const Anim3DSpringPreview* springs, const Pose* under) {
     Anim3DFilmstrip out;
     const SkeletonAsset& sk = *model.skeleton;
     const Anim3DBinding binding = bind_anim3d(clip, sk);
@@ -584,31 +586,34 @@ Anim3DFilmstrip draw_anim3d_filmstrip(const Anim3DRigModel& model, const Anim3DC
     std::vector<float>& times = out.times;
     std::vector<Pose> poses(std::size_t(std::max(frames, 0)));
     for (int i = 0; i < frames; ++i) times.push_back(frame_time(clip, i, frames));
+    const auto clip_pose = [&](float t) {
+        Pose pose = model.rig.rest;
+        sample_anim3d(clip, binding, sk, t, pose);
+        if (!under) return pose;
+        Pose over = *under;
+        add_pose_difference(model.rig.rest, pose, over);
+        return over;
+    };
     if (springs) {
         // One simulation through the clip: the chains are put on the pose at time 0 and held there for `settle` seconds, then the
         // clip runs at the fixed step and each frame keeps the swung pose of the step nearest to its time.
         SpringBones sb = springs->settings;
         sb.rt = {};
         const Mat4 standing = Mat4::identity();
-        Pose first = model.rig.rest;
-        sample_anim3d(clip, binding, sk, 0.0f, first);
+        const Pose first = clip_pose(0.0f);
         const int settleSteps = int(std::ceil(double(std::clamp(springs->settle, 0.0f, 3600.0f)) * 60.0));
         for (int s = 0; s < settleSteps; ++s) spring_bones_step_pose(sb, model.skeleton, first, standing, kSpringStep);
         int lastStep = 0;
         for (float t : times) lastStep = std::max(lastStep, spring_step_of(t));
         for (int s = 0; s <= lastStep; ++s) {
-            Pose solved = model.rig.rest;
-            sample_anim3d(clip, binding, sk, std::min(float(s) * kSpringStep, clip.duration), solved);
+            const Pose solved = clip_pose(std::min(float(s) * kSpringStep, clip.duration));
             const Pose& swung = spring_bones_step_pose(sb, model.skeleton, solved, standing, kSpringStep);
             for (int i = 0; i < frames; ++i)
                 if (spring_step_of(times[std::size_t(i)]) == s) poses[std::size_t(i)] = swung;
         }
         out.springs = sb.status;
     } else {
-        for (int i = 0; i < frames; ++i) {
-            poses[std::size_t(i)] = model.rig.rest;
-            sample_anim3d(clip, binding, sk, times[std::size_t(i)], poses[std::size_t(i)]);
-        }
+        for (int i = 0; i < frames; ++i) poses[std::size_t(i)] = clip_pose(times[std::size_t(i)]);
     }
     for (const Pose& pose : poses) posed.push_back(skin_rig_mesh(model, pose));
     // One framing for every pose, so the motion reads across the strip: centred on the first pose horizontally, the sphere that holds them all.

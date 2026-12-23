@@ -238,9 +238,13 @@ Json anim3d_clean_command(const std::string& projectDir, const Json& a) {
     try {
         const std::shared_ptr<Anim3DRigModel> model = rig_model_arg(kName, projectDir, rig.path, "rig");
         const std::vector<double> yaws{yaw};
-        const Anim3DFilmstrip top = draw_anim3d_filmstrip(*model, *source, "before: " + rel, frames, yaws, cell, 10);
+        std::optional<Pose> under;  // both are drawn over the reference of an additive clip
+        if (source->is_additive()) under = anim3d_reference_pose(projectDir, *model, *source);
+        const Pose* over = under ? &*under : nullptr;
+        const Anim3DFilmstrip top =
+            draw_anim3d_filmstrip(*model, *source, "before: " + rel, frames, yaws, cell, 10, nullptr, over);
         const Anim3DFilmstrip bottom =
-            draw_anim3d_filmstrip(*model, result.clip, "after: " + out, frames, yaws, cell, 10);
+            draw_anim3d_filmstrip(*model, result.clip, "after: " + out, frames, yaws, cell, 10, nullptr, over);
         sheet = stack_sheets(top.image, bottom.image);
         times = bottom.times;
     } catch (const CommandError& e) {

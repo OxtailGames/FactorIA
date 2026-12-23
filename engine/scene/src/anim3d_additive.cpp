@@ -28,6 +28,22 @@ void add_pose_difference(const Pose& rest, const Pose& sampled, Pose& pose) {
     }
 }
 
+Pose pose_difference(const Pose& rest, const Pose& reference, const Pose& shown) {
+    Pose out = rest;
+    const std::size_t n = std::min({rest.rotation.size(), reference.rotation.size(), shown.rotation.size()});
+    for (std::size_t i = 0; i < n; ++i) {
+        out.translation[i] = rest.translation[i] + (shown.translation[i] - reference.translation[i]);
+        out.scale[i] = rest.scale[i] + (shown.scale[i] - reference.scale[i]);
+        const Quat change = normalize(reference.rotation[i].conjugate() * shown.rotation[i]);
+        out.rotation[i] = normalize(rest.rotation[i] * change);
+    }
+    for (const auto& [name, value] : shown.weights) {
+        const float* under = reference.find_weight(name);
+        out.set_weight(name, value - (under ? *under : 0.0f));
+    }
+    return out;
+}
+
 void aim_angles(Vec3 d, float& yaw, float& pitch) {
     const float flat = std::sqrt(d.x * d.x + d.z * d.z);
     // A point straight above, below or on the origin has no heading: keep looking forward.

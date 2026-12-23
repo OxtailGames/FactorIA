@@ -302,6 +302,11 @@ Result<MotionDb> build_motion_db(const SkeletonAsset& skeleton, const std::vecto
             return problem(std::format("build_motion_db: clips[{}] ('{}') was not loaded", i, src.path),
                            "Check that the clip file exists and reads (anim3d.info on it), then build the database "
                            "again with anim3d.motion_db.");
+        if (src.clip->is_additive())
+            return problem(std::format("build_motion_db: the clip '{}' (clips[{}]) is additive: its keys are "
+                                       "differences, not poses to match",
+                                       src.path, i),
+                           "Give the clip it was made from, and keep the additive one for a layer.");
         std::string lower = src.path;
         for (char& ch : lower)
             if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');

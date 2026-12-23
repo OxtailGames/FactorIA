@@ -255,6 +255,11 @@ Json anim3d_sync_markers_command(const std::string& projectDir, const Json& a) {
         source = std::make_shared<const Anim3DClip>(std::move(made->clip));
     }
     const double duration = source->duration;
+    if (!given && source->is_additive() && (detect || source->contacts.empty()))
+        fail("invalid_argument",
+             std::string(kSyncName) + ": /path: '" + rel + "' is additive: its keys are differences, so there are no "
+             "feet to find plants in.",
+             "Mark the clip it was made from and make it again with anim3d.make_additive, or give `markers` by hand.");
     if (hasRig && !given) check_limbs(limbs, *rig.skeleton);
 
     // The markers asked for.
@@ -269,7 +274,7 @@ Json anim3d_sync_markers_command(const std::string& projectDir, const Json& a) {
     } else {
         if (!detect && !source->contacts.empty()) {
             from = "contacts";
-            if (hasRig) worstSlide = double(foot_skate(*source, rig.rig).worstSlide);
+            if (hasRig && !source->is_additive()) worstSlide = double(foot_skate(*source, rig.rig).worstSlide);
         } else {
             from = "detected";
             // A cycle whose root travels is read standing still, so its feet go round across the seam.
@@ -666,6 +671,11 @@ Json anim3d_blend_space_command(const std::string& projectDir, const Json& a) {
         const bool exists = stdfs::exists(project_file(projectDir, p.path), ec);
         if (exists && !overwrite) {
             const auto clip = read_clip(projectDir, p.path);
+            if (clip->is_additive())
+                fail("invalid_argument",
+                     std::string(kSpaceName) + ": '" + p.path + "' is additive: its keys are differences, which a "
+                     "locomotion blend cannot play.",
+                     "Pass overwrite: true to make the gait again, or move that clip elsewhere.");
             p.reused = true;
             measure_clip(*clip, rig.rig, p.gait == nullptr, p.speed, p.direction);
             if (!clip->rig.empty() && clip->rig != rig.path)

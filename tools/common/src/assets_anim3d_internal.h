@@ -129,9 +129,10 @@ struct Anim3DFilmstrip {
 // labelled with its time and the contact bones on the ground; `title` heads the sheet (the clip's path, say). `frames` is 2 or more,
 // `cell` the pixels per side of a pose, `pitch` degrees above the horizon.
 // With `springs` the chains of the model are simulated with the engine's own step from time 0 (after the settling) through the last
-// pose, and each pose is drawn swung; the same inputs give the same bytes.
+// pose, and each pose is drawn swung; the same inputs give the same bytes. With `under`, `clip` is additive and every
+// pose is what it adds onto that one.
 Anim3DFilmstrip draw_anim3d_filmstrip(const Anim3DRigModel& model, const Anim3DClip& clip, const std::string& title,
                                       int frames, const std::vector<double>& yaws, int cell, double pitch,
-                                      const Anim3DSpringPreview* springs = nullptr);
+                                      const Anim3DSpringPreview* springs = nullptr, const Pose* under = nullptr);
 
 }  // namespace fa::assets_detail

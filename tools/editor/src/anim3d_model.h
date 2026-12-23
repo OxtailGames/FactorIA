@@ -115,6 +115,10 @@ public:
 
     // ---- the pose -------------------------------------------------------------------------------------------------
     Pose pose_at(double t) const;           // the clip sampled at t (the rig's rest pose when there is no rig)
+    // An additive clip is shown over its reference: what that is ("" for an ordinary clip), and the pose its keys hold
+    // for a `shown` one (the pose itself for an ordinary clip).
+    const std::string& shown_over() const { return over_; }
+    Pose keyed(const Pose& shown) const;
     MeshData skin(const Pose& pose) const;  // the bind mesh skinned by a pose
     std::vector<Anim3DBoneRow> rows() const;
     int node_of(const std::string& bone) const;  // -1 when the rig has no such joint
@@ -202,6 +206,8 @@ private:
     std::shared_ptr<const Anim3DClip> clip_;
     std::shared_ptr<Anim3DRigModel> rig_;
     Anim3DBinding binding_;
+    Pose under_;  // the reference pose of an additive clip on rig_
+    std::string over_;
     std::uint64_t revision_ = 0;
     std::filesystem::file_time_type mtime_{};
     std::uintmax_t size_ = 0;
