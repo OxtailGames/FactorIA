@@ -18,6 +18,7 @@
 #include <unordered_map>
 
 #include "fa/scene/model_kernel.h"
+#include "fa/scene/skeleton.h"
 #include "fbx_scene.h"
 
 namespace fa::fbx {
@@ -25,7 +26,6 @@ namespace fa::fbx {
 namespace {
 
 constexpr std::size_t kNone = ~std::size_t(0);
-constexpr int kBonesKept = 128;  // bones without weights are listed as joints only up to the renderer's joints
 
 D3 cross(D3 a, D3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
 double dot(D3 a, D3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
@@ -356,7 +356,7 @@ std::optional<SkinData> read_skin(Importer& im, const Object& geometry, int mesh
     std::vector<int> others;
     for (std::size_t i = 0; i < im.models.size(); ++i)
         if (under[i] && im.models[i].object->subclass == "LimbNode" && !jointOf.count(int(i))) others.push_back(int(i));
-    if (out.skin.joints.size() + others.size() <= std::size_t(kBonesKept))
+    if (out.skin.joints.size() + others.size() <= std::size_t(kSkinMaxJoints))
         for (const int bone : others) {
             DMat inverse;
             if (bind_global(bone).inverse(inverse)) add_joint(bone, inverse);

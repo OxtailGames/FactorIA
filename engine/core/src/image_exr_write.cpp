@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <cfloat>
+#include <cmath>
 #include <format>
 #include <new>
 
@@ -78,7 +79,7 @@ void put_line(Bytes& raw, const ImageF& image, int y, ExrPixelType type) {
         for (int x = 0; x < image.width; ++x) {
             const float* p = image.at(x, y);
             float v = p[k];
-            if (components == 4 && k < 3) v *= p[3] == p[3] ? p[3] : 0.0f;  // stored multiplied by the alpha
+            if (components == 4 && k < 3) v *= std::isnan(p[3]) ? 0.0f : p[3];  // stored multiplied by the alpha
             if (type == ExrPixelType::Half) {
                 const std::uint16_t half = exr::float_to_half(v);
                 raw.push_back(std::uint8_t(half));

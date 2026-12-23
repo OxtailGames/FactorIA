@@ -892,7 +892,7 @@ Result<ImageF> decode(const Plan& plan, const std::uint8_t* data, std::size_t si
     const bool straight = out.channels == 4 && s.a >= 0;
     for (std::size_t p = 0; p < out.data.size(); p += std::size_t(out.channels)) {
         float* v = &out.data[p];
-        for (int k = 0; k < out.channels; ++k) v[k] = v[k] == v[k] ? std::clamp(v[k], -1e30f, 1e30f) : 0.0f;
+        for (int k = 0; k < out.channels; ++k) v[k] = std::isnan(v[k]) ? 0.0f : std::clamp(v[k], -1e30f, 1e30f);
         if (plan.colour) {
             const Vector c = matrix_times(*plan.colour, Vector{v[0], v[1], v[2]});
             for (std::size_t k = 0; k < 3; ++k) v[k] = float(std::clamp(c[k], -1e30, 1e30));
