@@ -229,11 +229,13 @@
 
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/physics/nav.h"
+#include "fa/physics/wheels.h"
 #include "fa/scene/world.h"
 
 namespace fa {
@@ -414,7 +416,7 @@ public:
     // body that does not turn (lockRotation, a sphere with rollWithMotion, a character) only gets the push. 2D: the same as
     // apply_force (x, y; the point is ignored, there is no torque). Static, kinematic and disabled bodies ignore it.
     void apply_force_at_point(World& world, Entity e, Vec3 force, Vec3 worldPoint);
-    // A torque in newton-metres about the centre, world axes (right-handed: +y turns counter-clockwise seen from above), applied like
+    // A torque in newton-metres about the centre of mass (RigidBody3D.centerOfMass), world axes (right-handed: +y turns counter-clockwise seen from above), applied like
     // apply_force_at_point and added to the same per-step accumulator. 3D bodies that turn (see above) only; 2D bodies ignore it.
     void apply_torque(World& world, Entity e, Vec3 torque);
     void set_velocity(World& world, Entity e, Vec3 velocity);
@@ -431,6 +433,12 @@ public:
     bool is_touching3d(World& world, Entity e, Vec3 direction, float tolerance = 0.05f);
     // Whether the entity's dynamic 3D body is asleep (at rest, costing no solver work). False for anything else.
     bool sleeping3d(Entity e) const;
+    // The same for a dynamic body of either dimension.
+    bool sleeping(Entity e) const;
+    // The wheels of the next step(), as constraints on their chassis bodies (fa/physics/wheels.h, 3D only). Hand them
+    // over before every step: a step with no call before it has none. wheel_states() is what that step did with them.
+    void set_wheels(std::span<const WheelConstraint> wheels);
+    const std::vector<WheelState>& wheel_states() const;
     // Puts the awake dynamic 3D bodies among `entities` to sleep at once, with no velocity and as one group: what wakes a
     // body that fell asleep by itself wakes them too. (The ragdoll budget, SceneSettings.ragdollBudget.)
     void put_to_sleep3d(World& world, const std::vector<Entity>& entities);

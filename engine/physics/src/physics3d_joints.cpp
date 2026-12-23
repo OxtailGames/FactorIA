@@ -170,10 +170,13 @@ void Physics3D::build_joint(JointState& j, const Body& a, const Body* b, const J
     const Vec3 anchor = finite_vec(jt.anchor), connectedAnchor = finite_vec(jt.connectedAnchor);
     const Vec3 anchorW = originA + frame_to_world(a.rot, anchor * scaleA);
     const bool autoAnchor = jt.autoAnchor && jt.type != JointType3D::Distance;
-    j.anchorA = anchor * scaleA - a.localOffset;
+    // Anchors are counted from the centre of mass, which is what the body turns about.
+    j.comA = a.localCom;
+    j.comB = b ? b->localCom : Vec3{};
+    j.anchorA = anchor * scaleA - a.localOffset - a.localCom;
     if (b) {
-        j.anchorB =
-            autoAnchor ? world_to_frame(b->rot, anchorW - b->center) : connectedAnchor * b->localScale - b->localOffset;
+        j.anchorB = autoAnchor ? world_to_frame(b->rot, anchorW - b->com())
+                               : connectedAnchor * b->localScale - b->localOffset - b->localCom;
     } else {
         j.anchorB = autoAnchor ? anchorW : connectedAnchor;
     }
@@ -190,7 +193,7 @@ void Physics3D::build_joint(JointState& j, const Body& a, const Body* b, const J
     }
     j.rest = relative_rotation(a.rot, b ? b->rot : kIdentityAxes);
     const Vec3 d =
-        a.center + frame_to_world(a.rot, j.anchorA) - (b ? b->center + frame_to_world(b->rot, j.anchorB) : j.anchorB);
+        a.com() + frame_to_world(a.rot, j.anchorA) - (b ? b->com() + frame_to_world(b->rot, j.anchorB) : j.anchorB);
     j.restLength = length(d);
     // Exactly 1 for an entity that is not scaled.
     auto usable = [](float s) { return std::isfinite(s) && s > 1e-6f ? s : 1.0f; };
@@ -232,8 +235,8 @@ void Physics3D::apply_reference(JointState& j, const Body& a, const Body* b, con
         for (int i = 0; i < 3; ++i) j.refAxis[i] = j.rest.rotate(j.frame[i]);
         if (!jt.autoAnchor) return;
         // As for a slider: the zero of each translation that is not locked is where it was.
-        const Vec3 d = a.center + frame_to_world(a.rot, j.anchorA) -
-                       (b ? b->center + frame_to_world(b->rot, j.anchorB) : j.anchorB);
+        const Vec3 d = a.com() + frame_to_world(a.rot, j.anchorA) -
+                       (b ? b->com() + frame_to_world(b->rot, j.anchorB) : j.anchorB);
         Vec3 shift{};
         for (int i = 0; i < 3; ++i) {
             if (j.dof[std::size_t(i)].motion == JointMotion3D::Locked) continue;
@@ -246,8 +249,8 @@ void Physics3D::apply_reference(JointState& j, const Body& a, const Body* b, con
         // The bodies are where they are; the zero of the slide is where it was: move B's point back along the axis
         // (anchorB and axisB are both in B's frame).
         const Vec3 n = b ? frame_to_world(b->rot, j.axisB) : j.axisB;
-        const Vec3 d = a.center + frame_to_world(a.rot, j.anchorA) -
-                       (b ? b->center + frame_to_world(b->rot, j.anchorB) : j.anchorB);
+        const Vec3 d = a.com() + frame_to_world(a.rot, j.anchorA) -
+                       (b ? b->com() + frame_to_world(b->rot, j.anchorB) : j.anchorB);
         const float slid = r[16] * j.slideScale;
         j.anchorB -= j.axisB * (slid - dot(d, n));
         j.translation = slid;
@@ -530,6 +533,9 @@ void Physics3D::sync_joints(World& world, std::uint64_t stamp, const std::vector
             j.sigAuto = jt->autoAnchor;
             j.built = true;
         }
+        // A centre of mass moved by gameplay leaves the anchors where they are on the bodies.
+        if (a.localCom != j.comA) j.anchorA += j.comA - a.localCom, j.comA = a.localCom;
+        if (b && b->localCom != j.comB) j.anchorB += j.comB - b->localCom, j.comB = b->localCom;
         // The elliptical cone's first direction: in this body's frame, then carried by the connected one.
         j.swingB = j.rest.rotate(swing_axis(*jt, j.axisA));
         j.problem = setting_problem(*jt, world.id_of(e));
@@ -565,8 +571,13 @@ std::optional<Physics::JointFrame3D> Physics3D::joint_frame(const World& world, 
         Body body;
         for (int i = 0; i < 3; ++i) body.rot[i] = pose.axis[i];
         body.localScale = pose.scale;
-        if (auto it = index_.find(of.bits()); it != index_.end()) body.localOffset = bodies_[it->second].localOffset;
+        if (auto it = index_.find(of.bits()); it != index_.end()) {
+            body.localOffset = bodies_[it->second].localOffset;
+            body.localCom = bodies_[it->second].localCom;
+            body.hasCom = bodies_[it->second].hasCom;
+        }
         body.offset = frame_to_world(body.rot, body.localOffset);
+        body.comW = frame_to_world(body.rot, body.localCom);
         body.center = pose.position + body.offset;
         return body;
     };
@@ -595,8 +606,8 @@ std::optional<Physics::JointFrame3D> Physics3D::joint_frame(const World& world, 
     const JointLimits limits = limits_of(*jt);
     Physics::JointFrame3D f;
     f.type = jt->type;
-    f.anchor = a.center + frame_to_world(a.rot, j.anchorA);
-    f.connectedAnchor = b ? b->center + frame_to_world(RB, j.anchorB) : j.anchorB;
+    f.anchor = a.com() + frame_to_world(a.rot, j.anchorA);
+    f.connectedAnchor = b ? b->com() + frame_to_world(RB, j.anchorB) : j.anchorB;
     f.axis = normalize(frame_to_world(a.rot, j.axisA));
     f.referenceAxis = normalize(frame_to_world(RB, j.axisB));
     const Vec3 zero = frame_to_world(RB, j.refB);
@@ -658,7 +669,7 @@ void Physics3D::correct_joints(float h) {
             if (!by_position(A, B)) continue;
             const Vec3 rA = frame_to_world(A.rot, j.anchorA);
             Vec3 rB = B ? frame_to_world(B->rot, j.anchorB) : Vec3{};
-            Vec3 err = (B ? B->center + rB : j.anchorB) - (A.center + rA);
+            Vec3 err = (B ? B->com() + rB : j.anchorB) - (A.com() + rA);
             if (j.type == JointType3D::SixDof) {
                 // The same for each axis: what a locked one is off, what a limited one is past, is an error.
                 const Vec3 d = -err;
@@ -861,7 +872,7 @@ bool Physics3D::prepare_joints(float h) {
                 // the error was already removed by correct_joints, not through the velocity
                 j.pBias = {};
             } else {
-                const Vec3 pA = A.center + j.rA, pB = B ? B->center + j.rB : j.anchorB;
+                const Vec3 pA = A.com() + j.rA, pB = B ? B->com() + j.rB : j.anchorB;
                 Vec3 bias = (pB - pA) * (-kJointBeta / h);
                 const float bl = length(bias);
                 if (bl > kJointMaxBias) bias = bias * (kJointMaxBias / bl);
@@ -934,7 +945,7 @@ bool Physics3D::prepare_joints(float h) {
             j.driveImp = {};
         if (j.type == JointType3D::Slider) {
             const Vec3 n = B ? frame_to_world(RB, j.axisB) : j.axisB;  // the rail belongs to the connected body
-            const Vec3 d = A.center + j.rA - (B ? B->center + j.rB : j.anchorB);
+            const Vec3 d = A.com() + j.rA - (B ? B->com() + j.rB : j.anchorB);
             j.n = n;
             j.s = j.rB + d;  // B's lever to where A is
             j.translation = dot(d, n);
@@ -956,7 +967,7 @@ bool Physics3D::prepare_joints(float h) {
             j.pBias = bias;
             j.pImp = j.pImp - n * dot(j.pImp, n);
         } else if (j.type == JointType3D::Distance) {
-            const Vec3 d = A.center + j.rA - (B ? B->center + j.rB : j.anchorB);
+            const Vec3 d = A.com() + j.rA - (B ? B->com() + j.rB : j.anchorB);
             const float len = length(d);
             // Both points together: keep the direction the joint had (or any, at the start).
             if (len > 1e-6f)
@@ -1276,7 +1287,7 @@ void Physics3D::finish_joints(World& world, float dt) {
         const Vec3* RB = B ? B->rot : kIdentityAxes;
         const Vec3 rA = frame_to_world(A.rot, j.anchorA);
         const Vec3 rB = B ? frame_to_world(RB, j.anchorB) : Vec3{};
-        const Vec3 d = A.center + rA - (B ? B->center + rB : j.anchorB);
+        const Vec3 d = A.com() + rA - (B ? B->com() + rB : j.anchorB);
         float position = 0.0f, rate = 0.0f;  // what the motor drives, and how fast it moves
         if (j.type == JointType3D::Hinge) {
             j.angle = hinge_angle(A.rot, RB, j.axisA, j.refA, j.refB, B != nullptr, j.angle);

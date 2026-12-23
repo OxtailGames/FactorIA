@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -14,6 +15,7 @@
 #include "box2d/box2d.h"
 #include "broadphase3d.h"
 #include "fa/physics/physics.h"
+#include "fa/physics/wheels.h"
 #include "fa/scene/tilemap.h"
 #include "heightfield3d.h"
 #include "nav_grid.h"
@@ -89,6 +91,7 @@ public:
     bool is_grounded(World& world, Entity e, float tolerance) { return is_touching(world, e, {0, -1}, tolerance); }
     bool is_touching(World& world, Entity e, Vec2 dir, float tolerance);
     bool has_body(Entity e) const { return bodies_.count(e.bits()) != 0 || soft_.has(e); }
+    bool sleeping(Entity e) const;
     static bool pre_solve(b2ShapeId a, b2ShapeId b, b2Manifold* m, void* ctx);
     void debug_state(const World& world, Json& out) const;
     void debug_shapes(const World& world, std::vector<Physics::DebugShape>& out) const;
@@ -363,6 +366,8 @@ public:
     void apply_force(World& world, Entity e, Vec3 force);
     void apply_force_at_point(World& world, Entity e, Vec3 force, Vec3 worldPoint);
     void apply_torque(World& world, Entity e, Vec3 torque);
+    void set_wheels(std::span<const WheelConstraint> wheels);  // physics3d_wheels.cpp
+    const std::vector<WheelState>& wheel_states() const;
     void set_velocity(World& world, Entity e, Vec3 velocity);
     bool has_body(Entity e) const { return index_.count(e.bits()) != 0; }
     // Character controller: moves the capsule by `delta` with move-and-slide (see physics3d_character.cpp).
@@ -461,6 +466,13 @@ private:
         Vec3 localOffset;      // collider offset (scaled, in the entity's own axes)
         Vec3 offset;           // collider offset in world axes (scaled, rotated with the entity)
         Vec3 center;           // collider center (world)
+        // RigidBody3D.centerOfMass of a body physics turns: the offset of its centre of mass from `center`, in the
+        // entity's own axes (scaled) and in world axes. Both zero otherwise, and then com() is `center` itself.
+        Vec3 localCom, comW;
+        bool hasCom = false;
+        Vec3 inertiaScale{1, 1, 1};  // RigidBody3D.inertiaScale, as used
+        std::uint32_t wheels = 0;    // wheel constraints that have this body as their chassis in this step
+        Vec3 com() const { return hasCom ? center + comW : center; }
         Vec3 vel;
         Vec3 force;
         Vec3 torque;  // N*m about the centre, world axes; applied (and cleared) by the next step like `force`
@@ -505,6 +517,7 @@ private:
             float segHalf;
             Vec3 gscale;
             const ShapeData* data;
+            Vec3 com, inertiaScale;
             // Sizes come from the world matrix, whose column lengths wobble in the last bits when a body turns a hair:
             // that is not an edit. Compare them with a tolerance, everything else exactly.
             bool operator==(const Sig& o) const {
@@ -519,7 +532,7 @@ private:
                        near(offset, o.offset) && ax[0] == o.ax[0] && ax[1] == o.ax[1] && ax[2] == o.ax[2] &&
                        layer == o.layer && mask == o.mask && group == o.group && kind == o.kind &&
                        std::fabs(segHalf - o.segHalf) <= 1e-5f * std::max(1.0f, segHalf) && near(gscale, o.gscale) &&
-                       data == o.data;
+                       data == o.data && near(com, o.com) && inertiaScale == o.inertiaScale;
             }
         };
         Sig sig() const {
@@ -541,7 +554,9 @@ private:
                     kind,
                     segHalf,
                     gscale,
-                    data.get()};
+                    data.get(),
+                    localCom,
+                    inertiaScale};
         }
     };
     struct Contact {
@@ -660,6 +675,8 @@ private:
     static Core core_of(const Body& b);
     static void aabb(const Body& b, Vec3& lo, Vec3& hi);
     static float bound_radius(const Body& b);
+    // The same for a body that turns: about its centre of mass, which swings the shape a little further.
+    static float turning_bound(const Body& b) { return bound_radius(b) + 2.0f * length(b.comW); }
     static float min_half_extent(const Body& b);
     static bool ray_vs_body(const Body& b, Vec3 origin, Vec3 d, float limit, float& tOut, Vec3& nOut);
     static bool ray_candidate(const World& world, const Body& b, const RaycastOptions& opt, std::uint64_t qmask);
@@ -675,7 +692,8 @@ private:
     static bool sweep(Body& mover, Vec3 disp, Vec3 moverSpin, Body& target, Vec3 targetSpin, float& tHit);
     // How far the far end of a box travels when it turns by `spin` (rad, world axes): |spin| times its bounding radius.
     static float turning_reach(const Body& b, Vec3 spin) {
-        return b.kind != Body::Kind::Sphere ? length(spin) * bound_radius(b) : 0.0f;
+        // (about a centre of mass off the collider's centre, the far end travels further)
+        return b.kind != Body::Kind::Sphere || b.hasCom ? length(spin) * (bound_radius(b) + length(b.comW)) : 0.0f;
     }
     static bool filters_pass(const Body& a, const Body& b);
     static void refresh_frame(Body& b);
@@ -889,6 +907,7 @@ private:
         Entity e, conn;
         std::uint64_t seqA = 0, seqB = 0;  // seqB 0 = the world
         std::size_t ia = 0, ib = 0;        // body indices for the current step
+        Vec3 comA, comB;                   // the localCom of each body the anchors are counted from
         bool active = false;               // both bodies exist and the settings are usable
         JointType3D type = JointType3D::Hinge;
         bool useLimits = false, useMotor = false;
@@ -1001,6 +1020,51 @@ private:
     void bound_joint_speeds();
     void measure_joints(float h, bool first, bool last);  // adds the ended sub-step's impulses to the step's reaction
     void finish_reaction(World& world, JointState& j, Joint3D& jt, float dt);
+
+    // ---- wheels (physics3d_wheels.cpp; fa/physics/wheels.h)
+    struct Wheel3D {
+        WheelConstraint in, next;  // what is simulated, and what was handed over for the coming step
+        std::string key;           // the wheel entity's id: the solve order
+        Entity entity, chassisEntity;
+        WheelState out;
+        std::size_t input = 0;  // its entry in wheelInput_
+        std::size_t chassis = kNoBody, partner = kNoBody, ground = kNoBody;  // partner: an index in wheels_
+        int siblings = 1;                                                    // wheels of the same chassis
+        bool usable = false, cast = false, hit = false, live = false;
+        Vec3 planePoint, planeNormal;  // of the ground the step's cast found
+        Vec3 ra, rb, n, f, s;          // lever arms from the two centres of mass, and the contact frame
+        // The sub-step's rows: compression, spring and damper impulse per step, inverse masses, accumulated impulses.
+        float x = 0.0f, spring = 0.0f, damping = 0.0f, kn = 0.0f, kf = 0.0f, ks = 0.0f;
+        float lambdaN = 0.0f, lambdaF = 0.0f, lambdaS = 0.0f;
+        float muLong = 0.0f, muLat = 0.0f, slopeLong = 1.0f, slopeLat = 1.0f, vgf = 0.0f, vgs = 0.0f;
+        float omega = 0.0f, omegaFree = 0.0f;
+        Entity warmGround;
+        Vec3 sumForce;
+        float sumLoad = 0.0f, sumLong = 0.0f, sumLat = 0.0f;
+        Vec3 groundCenter;  // the ground's pose when the wheel last stood on it: a change wakes the vehicle
+        Vec3 groundRot[3];
+    };
+    std::vector<WheelConstraint> wheelInput_;
+    bool wheelsHanded_ = false;
+    std::vector<Wheel3D> wheels_;  // in id order
+    std::vector<WheelState> wheelStates_;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> wheelSeen_;    // (wheel, chassis) of wheelInput_ last step
+    std::vector<std::pair<std::uint64_t, std::size_t>> wheelByEntity_;  // sorted: wheel entity -> index in wheels_
+    std::vector<std::uint64_t> wheeledBodies_;                          // entity bits of the bodies with `wheels` > 0
+    std::vector<std::uint32_t> wheelNear_;                              // the bodies a cast looks at
+    void adopt_wheels(const World& world);
+    void wheels_begin(const World& world);
+    void cast_wheel(const World& world, Wheel3D& w, float dt);
+    Vec3 ground_velocity(std::size_t ground, Vec3 point) const;
+    float wheel_mass(const Wheel3D& w, Vec3 direction) const;
+    void wheel_push(const Wheel3D& w, Vec3 impulse);
+    void wheels_prepare(const World& world, Vec3 gravity, float dt, float h);
+    void wheels_solve(float h);
+    void wheels_sleep_links(float restSpeed);
+    void wheels_end(float dt);
+    void wheels_wake_near(const Aabb3& box);
+    void wheels_origin_shifted(Vec3 offset);
+    void wheels_reset();
     static Vec3 joint_velocity(const JointState& j, const Body& A, const Body* B);
     static void push_pair(const JointState& j, Body& A, Body* B, Vec3 impulse);
     void solve_slider(JointState& j, Body& A, Body* B, float h);

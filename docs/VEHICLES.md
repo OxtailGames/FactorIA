@@ -130,6 +130,6 @@ cover. Neither adds grip to a surface that has less, except rain on loose ground
 - A torque or tyre curve out of order, gears that do not descend, shift speeds that never shift.
 - A suspension that sags past its travel, or too stiff for the physics step: `(2 * pi * f / physics.fixedHz)^2` over
   0.5.
-- A vehicle so tall for its track that it rolls over before it slides hard (under 0.5 g). The centre of mass is taken at
-  `Collider3D.offset`.
+- A vehicle so tall for its track that it rolls over before it slides hard (under 0.5 g). The centre of mass is the centre
+  of the `Collider3D` plus `RigidBody3D.centerOfMass`.
 - A surface name that does not exist.

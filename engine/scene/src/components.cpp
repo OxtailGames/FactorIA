@@ -4503,7 +4503,17 @@ static void register_physics3d(TypeRegistry& r) {
                "jointed dynamic bodies, so that a rope bridge settles. Such a body falls and swings slower than a free "
                "one (at about 10 m/s at most with 1). 0 turns it off: use it for ragdolls and chains that must swing "
                "or fall at full speed. Default 1; no effect outside such a chain.")
-        .range(0, 1000);
+        .range(0, 1000)
+        .field("centerOfMass", &RigidBody3D::centerOfMass,
+               "Where the centre of mass is, as an offset from the centre of the Collider3D on the entity's own axes, "
+               "multiplied by Transform.scale (like the collider's offset). 0,0,0 (default) is the centre of the "
+               "collider. A dynamic body turns about it: forces, contacts and joints act around it. Lower it to keep a "
+               "vehicle from rolling over. linearVelocity is the velocity of this point. No effect on a body physics "
+               "does not turn (kinematic, static, a character, lockRotation without joints, a rollWithMotion sphere).")
+        .field("inertiaScale", &RigidBody3D::inertiaScale,
+               "Multiplies the inertia about each of the body's own axes (x, y, z), which the collider and the mass "
+               "give: 2 takes twice the torque to spin up about that axis. Default 1,1,1; each is limited to "
+               "0.001..1000.");
 
     r.add<Collider3D>(
          "Collider3D",
