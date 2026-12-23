@@ -54,9 +54,11 @@ expected and the parameter names, and `validate` reports it as an error with the
 ```
 
 The states name clips of the entity that plays them: the glTF's animations and the keys of `Animator.clips` for a skinned
-model, the keys of `Animator.clips` for 2D clips. The file holds no clips of its own, and the layers of a 2D Animator
-keep their `states` and `transitions` inline. In the file every transition needs a `to`, and a section with nothing in it
-is left out (`null` is refused).
+model, the keys of `Animator.clips` for 2D clips. The file holds no clips of its own. In the file every transition needs
+a `to`, and a section with nothing in it is left out (`null` is refused).
+
+The file may also hold `layers` and named `masks`, for skinned models ([Layers and bone masks](ANIMATION_3D_LAYERS.md));
+a 2D Animator keeps its layers inline.
 
 ### The file and the inline fields
 

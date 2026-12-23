@@ -26,6 +26,8 @@
 #include "fa/scene/ik3d.h"
 #include "fa/scene/rig3d.h"
 
+#include "anim_layers_runtime.h"
+
 namespace fa {
 
 // ============================================================================================================ the search ===
@@ -1165,6 +1167,12 @@ void step_one(World& world, Entity e, MotionMatcher& m, Animator& a, float dt) {
     } else {
         rt.foot = {};
     }
+    const ClipInfo& playing = cache->clips[db.entries[std::size_t(rt.entry)].clip];
+    a.rt.matched = true;
+    a.rt.matchedLoop = playing.loop;
+    a.rt.matchedTime = rt.clipTime;
+    a.rt.matchedDuration = playing.duration;
+    anim_apply_layers(a, a.rt.pose);  // the Animator's layers go over the matched pose as they do over its clips
     write_pose(world, e, a);
 
     // The movement goes to the entity as the movement of an Animator with root motion: apply_root_motion hands it over.
@@ -1174,6 +1182,7 @@ void step_one(World& world, Entity e, MotionMatcher& m, Animator& a, float dt) {
         a.rootDelta = moved ? step.d : Vec3{0, 0, 0};
         a.rootYawDelta = moved ? degrees(step.yaw) : 0.0f;
         a.rt.rootPending = moved;
+        if (dt > 0.0f) anim_layers_root(a);  // a layer with `root` replaces the matched movement too
     }
 }
 

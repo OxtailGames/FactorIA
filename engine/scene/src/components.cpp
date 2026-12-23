@@ -3722,15 +3722,16 @@ static void register_animator(TypeRegistry& r) {
             "docs/animation/ANIMATION_GRAPH.md.")
         .field(
             "layers", &Animator::layers,
-            "2D clips only: layers played at the same time as the main clip, an array of {name, clip | states (with "
-            "transitions and state, like the Animator's own), weight (0..1, default 1), mode (\"override\" blends "
-            "toward the "
-            "layer's pose, \"additive\" adds the layer's change from its first pose; default override), mask (paths "
-            "such as "
-            "[\"body/arm_l\"]: the layer drives only the parts under them; empty = all), speed (default 1), loop}. "
-            "Layers apply in order over the main clip. A layer at weight 0 is not playing; it starts from its first "
-            "pose "
-            "when its weight rises. Example: [{\"name\": \"arms\", \"clip\": \"shoot\", \"mask\": [\"body/arm_l\"]}].")
+            "Layers played at the same time as the main clip (2D clips and glTF models), an array of {name, clip | "
+            "states (with transitions and state, like the Animator's own), weight (0..1, default 1), mode "
+            "(\"override\" blends toward the layer's pose, \"additive\" adds the layer's change from its first pose; "
+            "default override), mask, speed (default 1), loop}. Layers apply in order over the main clip. A layer at "
+            "weight 0 is not playing; it starts from its first pose when its weight rises. In 2D, mask lists paths "
+            "(the layer drives only the parts under them; none = all). With a glTF model, mask is {bones, without, "
+            "weights, children, feather, morphs} or a named one of the graph file, weight may name a parameter, and a "
+            "layer may also have blend, space (\"local\" or \"model\"), sync (\"base\" or a layer) and root "
+            "(docs/animation/ANIMATION_3D_LAYERS.md). Example: [{\"name\": \"upper\", \"clip\": \"Aim\", \"mask\": "
+            "{\"bones\": [\"spine*\"]}}].")
         .field("events", &Animator::events,
                "Clip events, an array of {clip, time, name?, feel?, blend?}: when the clip's time passes `time` "
                "(seconds) the game event "
@@ -3792,8 +3793,9 @@ static void register_animator(TypeRegistry& r) {
         .field(
             "blendState", &Animator::blendState,
             "Runtime state the engine keeps of a blend state, of a cross-fade from or into one (the shared phase, the "
-            "clip times and the fade) and of what a state machine remembers (cycles for `exitTime`, history, a fade "
-            "with a rule of its own). Empty when there is none of that. To resume after a save, keep it with state, "
+            "clip times and the fade), of what a state machine remembers (cycles for `exitTime`, history, a fade "
+            "with a rule of its own) and of the layers of a glTF Animator (`layerMachines`: the state, times, weight "
+            "and fade of each). Empty when there is none of that. To resume after a save, keep it with state, "
             "clip, time, speed, loop, values and playing, and write them all back before the first step; do not edit "
             "it.")
         .runtime_only();

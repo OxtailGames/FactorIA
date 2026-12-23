@@ -52,8 +52,8 @@ and the events are the ones of the 2D clips. An imported model keeps up to 8 joi
   state change, the end of a fade, `animator.stop()`). Stop it with `animator.stop()` to release its targets to 0. If the game
   removed the entity's `MorphWeights`, a release adds nothing back; only a clip that drives weights adds the component again.
   All meshes of the model share the entity's one `MorphWeights`: the same target name on two meshes is one weight. A non-finite
-  weight is written as 0. The Animator's layers and masks are for 2D clips,
-  so 3D clips have none. Importing a glTF animation as a 3D clip (`anim3d.clean` with a glTF animation name) converts its weight channels into
+  weight is written as 0. [Layers](ANIMATION_3D_LAYERS.md#masks) say in
+  their mask which targets they drive. Importing a glTF animation as a 3D clip (`anim3d.clean` with a glTF animation name) converts its weight channels into
   `weights` tracks (CUBICSPLINE keeps the key values, linear); `anim3d.retarget` and the cleaning keep the `weights` tracks as they are.
 - **`contacts`** say when a bone rests on the ground (`from`/`to` in seconds; `from > to` wraps through the end of a looping clip).
   `groundSpeed` is the speed in model units per second at which the ground moves under the feet in stance. The generators write
