@@ -132,6 +132,26 @@ TEST_CASE("fs: writes replace the file atomically through a temporary file that 
     CHECK(names_in(p.dir / "scenes") == std::vector<std::string>{"a.scene.json"});
 }
 
+TEST_CASE("fs: UnflushedWrites covers its scope and its thread, and the write stays whole") {
+    TempProject p;
+    CHECK_FALSE(fs::UnflushedWrites::active());
+    {
+        const fs::UnflushedWrites outer;
+        {
+            const fs::UnflushedWrites inner;
+        }
+        CHECK(fs::UnflushedWrites::active());
+        bool other = true;
+        std::thread([&] { other = fs::UnflushedWrites::active(); }).join();
+        CHECK_FALSE(other);
+        REQUIRE(fs::write_text("cache/a.bin", "old").ok());
+        REQUIRE(fs::write_text("cache/a.bin", "new").ok());
+        CHECK(fs::read_text("cache/a.bin").value() == "new");
+        CHECK(names_in(p.dir / "cache") == std::vector<std::string>{"a.bin"});
+    }
+    CHECK_FALSE(fs::UnflushedWrites::active());
+}
+
 TEST_CASE("fs: a write replaces a file another thread is reading (Windows refuses while it is open)") {
     RulesScope rules(true);  // the reader below waits for the writer's first refused attempt, so a refusal must happen
     TempProject p;

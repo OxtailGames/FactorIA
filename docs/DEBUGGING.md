@@ -407,6 +407,9 @@ factoria call --project games/x play.auto '{"seconds":120,"seed":7}'
 factoria call --project games/x play.report '{}'
 ```
 
+With `device` the bot plays the game that is open on a linked phone or simulator instead, in real time and not repeatably;
+the session is written here just the same ([LIVE_EDITS.md](LIVE_EDITS.md#playauto-on-a-device)).
+
 | Argument | Meaning |
 |---|---|
 | `scene` | Scene to start in (default: the main scene). Wrong names say "did you mean". |

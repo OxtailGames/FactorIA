@@ -10,6 +10,10 @@ Capabilities: read
 
 Cleared by scene.load, scene.reload and script.reload. Example: script.errors {}
 
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
+
 ## `script.eval` (modifies state)
 
 Evaluate JavaScript in the running game context (REPL) and return the value, or call an exported function of a module.
@@ -24,6 +28,7 @@ The last expression is returned as JSON. Example: script.eval {"code":"world.fin
 | `module` | string | no | Project path of a script module to import (scripts/game/rules.js); use with `call`. |
 | `call` | string | no | Name of the exported function of `module` to call ("default" for the default export). |
 | `args` | array | no | Arguments (JSON values) for the call. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ## `script.reload` (modifies state)
 

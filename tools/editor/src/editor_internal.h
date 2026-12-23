@@ -80,7 +80,10 @@
 #include "dialogue_ui.h"
 #include "viewport_view.h"
 #include "editor_tools.h"
+#include "device_call.h"
+#include "devices_model.h"
 #include "export_job.h"
+#include "fa/tooling/live_host.h"
 #include "phone_model.h"
 #include "postfx_ui.h"
 #include "auto_play_job.h"
@@ -110,6 +113,7 @@
 #include "selection.h"
 #include "setup_job.h"
 #include "undo_stack.h"
+#include "soft_body_ui.h"
 #include "spline_ui.h"
 #include "voxel_ui.h"
 #include "level_ui.h"
@@ -410,6 +414,8 @@ public:
     set_window_title(const std::string& title);  // the OS window's title (editor_window_title); windowTitle_ keeps it
     void focus_window(const char* name) { pendingFocus_ = name; }
     void run_console_line(const std::string& line);
+    void console_print(const CommandResult& r);
+    void console_poll_device();  // the answers of the commands typed with `device`
     // Commands typed in the Console or called by the AI go through these two hooks (editor_app.cpp):
     // command_edits_scene() is false for commands that only write FILES (prefab.save, scene.format, scene.ascii_edit,
     // scene.import_ascii with `path`) and for the feel.* effects (a moment of the running game), so they neither take an undo snapshot nor mark the scene dirty; after_command() reloads
@@ -1393,6 +1399,20 @@ public:
     bool spline_write(const std::string& id, const std::string& key, const Json& points, std::string* err);
     std::string spline_edit_key(const std::string& id, const char* what);
     SplineUi spline_;
+    // Soft body tool (soft_body_tool.cpp; View > Soft body tool): move, add and remove the points of the selected SoftBody2D's
+    // outline in the viewport. Every change is a scene.set_component through edit_command (one gesture, one undo step).
+    void draw_soft_tool_panel();
+    bool
+    soft_tool_active();  // the panel is open, "Edit points" is on, play is stopped and the selection has a SoftBody2D
+    bool soft_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true when the click was taken
+    void soft_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    void soft_tool_keys();  // P toggles the tool, W / E / R / Q hand the viewport back to the gizmos
+    void soft_tool_end_drag(bool cancel);
+    SoftToolStart soft_tool_state(Entity e);
+    bool soft_tool_write(const SoftToolStart& start, const std::vector<Vec2>& points, const std::string& key);
+    bool soft_tool_step(Entity e, const std::optional<std::vector<Vec2>>& points, const char* what);
+    void soft_tool_delete_point(Entity e);
+    SoftBodyUi softTool_;
     // Project panel (project_browser_panel.cpp): the project's files; drag them onto Inspector asset fields and the Viewport.
     void draw_project_panel();
     void draw_project_tile(const BrowserFile& f, ImVec2 size, const MeaningHit* hit = nullptr);
@@ -1428,7 +1448,9 @@ public:
     void draw_hierarchy_panel();
     void draw_inspector_panel();
     void draw_hierarchy_node(Entity e, const std::string& filter);
-    void hierarchy_spawn(const std::string& parentId, const std::string& name);
+    void hierarchy_spawn(const std::string& parentId, const std::string& name, const Json& components = Json::object());
+    void hierarchy_soft_body_menu(
+        const std::string& parentId);      // "Create soft body": jelly, slime, balloon and tyre with no asset
     void hierarchy_duplicate_selection();  // one copy of every selected entity (and its children), one undo step
     // Copy, Cut and Paste of entities (entity_clipboard.cpp). Copy puts the selected entities and their children on the system
     // clipboard as scene.copy_entities text and returns whether it did; Cut is a Copy and a delete (one undo step); Paste
@@ -1559,6 +1581,10 @@ public:
     void poll_export();            // every frame, window open or not: takes a finished export's report
     void refresh_export_status();  // plan_export for every platform
     void reset_export_state();     // project switch: waits for a running export, forgets settings and report
+
+    // Devices panel (devices_panel.cpp; View > Devices): project.live and "Run on this device" (devices_model.h).
+    void draw_devices_panel();   // every frame, shown or not: takes a finished run's result
+    void reset_devices_state();  // project switch: cancels what runs and stops project.live
 
     // Play on Phone window (phone_panel.cpp; File > Play on Phone...): the web server of project.serve_web for the Wi-Fi, its address as
     // a QR code, what to check when the phone cannot open it. The server itself is web_server() (fa/tooling/serve_web.h).
@@ -1916,7 +1942,7 @@ public:
     bool showDialogue_ = false;
     bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showScenePaint_ = false,
          showFoliageTool_ = false, showTilemapTool_ = false, showSplineTool_ = false, showWorldMap_ = false,
-         showVoxel_ = false, showLevel_ = false;
+         showVoxel_ = false, showLevel_ = false, showSoftTool_ = false;
     bool showLevelGen_ = false;
     bool showDressup_ = false;
     DressupUi dressup_;
@@ -2074,6 +2100,12 @@ public:
     std::optional<ExportOutcome> exportLast_;  // the last export's report (or error), shown under the buttons
     ProjectExportSettings exportSaved_;  // what factoria.json says now (the Android row's format), read with the rows
     std::string exportSavedError_;       // why it could not be read ("" = fine)
+
+    // Devices panel
+    bool showDevices_ = false, devicesLan_ = false;
+    DevicesModel devices_;
+    DeviceConsoleCalls deviceConsole_;          // the Console's commands that wait for a device
+    std::optional<DeployOutcome> devicesLast_;  // the last "Run on this device", shown under the lists
 
     // Play on Phone window
     bool showPhone_ = false, phoneFocus_ = false;
@@ -2632,6 +2664,7 @@ public:
     void at_section_F(AtScript& at);
     void at_section_G(AtScript& at);
     void at_section_H(AtScript& at);
+    void at_section_DV(AtScript& at);  // autotest_devices.cpp: the Devices panel
     void at_section_I(AtScript& at);
     void at_section_J(AtScript& at);
     void at_section_K(AtScript& at);
@@ -2696,6 +2729,7 @@ public:
     void at_section_D3(AtScript& at);  // autotest_dialogue.cpp
     void at_section_U3(AtScript& at);  // autotest_fx_preview.cpp: the Inspector's UiMotion and Text reveal previews
     void at_section_SP(AtScript& at);  // autotest_spline.cpp: the spline tool
+    void at_section_SB(AtScript& at);  // autotest_softbody.cpp: soft bodies (the outline tool, Create soft body)
     void at_section_WM(AtScript& at);  // autotest_world_map.cpp: the World Map panel
     void at_section_L1(AtScript& at);  // autotest_level.cpp: the Level panel and its undo
     void at_section_L2(AtScript& at);  // autotest_level.cpp: the Level tool (draw, drag, clip, hollow, hidden groups)
@@ -2833,6 +2867,8 @@ void maximize_window();
 std::string open_in_file_manager(const std::string& dir);
 // Shows one file in the file manager, selected where the system can (Finder, Explorer); on Linux its folder opens.
 std::string reveal_in_file_manager(const std::string& path);
+// Opens a picture file in the system's viewer without waiting for it. Returns "" or what went wrong.
+std::string open_picture(const std::string& path);
 const char* file_manager_name();
 // Opens an https:// address in the default browser without waiting. Returns "" or what went wrong.
 std::string open_url(const std::string& url);

@@ -98,6 +98,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [NavMesh3D](components/physics.md#navmesh3d): A navigation mesh for path finding on 3D ground. _Since 0.3.0._
 - [RigidBody2D](components/physics.md#rigidbody2d): Puts the entity under 2D physics (Box2D).
 - [RigidBody3D](components/physics.md#rigidbody3d): Simple 3D physics body for arcade games (spheres, oriented boxes, capsules and convex hulls; a triangle-mesh collider is for static level geometry only).
+- [SoftBody2D](components/physics.md#softbody2d): A soft 2D body: a closed outline of points that falls, squashes, pushes rigid bodies and is pushed by them, rests on colliders and tilemaps and collides with other soft bodies (jelly, slime, a balloon, a tyre). _Since 0.75.0._
 
 ### [Scene](components/scene.md)
 
@@ -730,6 +731,8 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`checkpoint.list`](commands/project.md#checkpointlist): List the project's checkpoints, newest first. _Since 0.2.0._
 - [`checkpoint.read`](commands/project.md#checkpointread): Read one file as it was at a checkpoint (text inline; a binary as base64 or into a file) without restoring anything. _Since 0.4.0._
 - [`checkpoint.restore`](commands/project.md#checkpointrestore-modifies-state): Put the project's files back as they were at a checkpoint (the user's Revert); ask the user before calling it. _Since 0.2.0._
+- [`devices.deploy`](commands/project.md#devicesdeploy-modifies-state): Run the game on a phone, an emulator or a simulator, linked to project.live: one call builds the development app, installs it and launches it. _Since 0.76.0._
+- [`devices.list`](commands/project.md#deviceslist): The devices linked to project.live, what each one last applied and its script errors. _Since 0.76.0._
 - [`perf.baseline`](commands/project.md#perfbaseline-modifies-state): Measure the game and write or refresh THIS runner's entry in its performance budget file (perf.json). _Since 0.2.0._
 - [`perf.check`](commands/project.md#perfcheck): Measure the game and fail when it costs more than its performance budget (perf.json) allows on this runner. _Since 0.2.0._
 - [`perf.measure`](commands/project.md#perfmeasure): Run the game headless for N frames and report its cost: CPU time per frame, peak memory, draw calls, entities, triangles, lights, texture memory. _Since 0.2.0._
@@ -745,6 +748,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`project.graphics`](commands/project.md#projectgraphics-modifies-state): Reads or writes the graphics preset, the upscaler, the dynamic resolution, the low-latency mode, the frame generation, the ray tracing, the path tracer, the low resolution and the display screen a game starts with, in factoria.json. _Since 0.36.0._
 - [`project.info`](commands/project.md#projectinfo): Show the project settings, input actions, current scene, scenes and scripts.
 - [`project.keys`](commands/project.md#projectkeys-modifies-state): The release keys of this project (pack key and pack-signing key): where they are, make the missing ones, write them as CI variables. _Since 0.43.0._
+- [`project.live`](commands/project.md#projectlive-modifies-state): Send changed scripts, scenes and assets to a game that is running in a development player, without restarting it. _Since 0.76.0._
 - [`project.new_ci_workflow`](commands/project.md#projectnew_ci_workflow-modifies-state): Write a GitHub Actions workflow that validates, tests and exports the game on every push. _Since 0.2.0._
 - [`project.new_plugin`](commands/project.md#projectnew_plugin-modifies-state): Create a native plugin (C/C++) for this game and declare it in factoria.json. _Since 0.1.6._
 - [`project.package_examples`](commands/project.md#projectpackage_examples-modifies-state): Zip every example game of examples/ and write examples-manifest.json, the files a release publishes. _Since 0.30.0._
@@ -855,6 +859,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`skin.auto_weights`](commands/scene.md#skinauto_weights-modifies-state): Write the skin's automatic weights out as explicit ones, to paint over with skin.set_weights. _Since 0.7.0._
 - [`skin.bind`](commands/scene.md#skinbind-modifies-state): Skin a Sprite to bones: add the SpriteSkin, name its bones and bind it at the pose they have now. _Since 0.7.0._
 - [`skin.set_weights`](commands/scene.md#skinset_weights-modifies-state): Paint the bone weights of chosen vertices: set, add or smooth. _Since 0.7.0._
+- [`softbody.outline_from_sprite`](commands/scene.md#softbodyoutline_from_sprite-modifies-state): Trace a SoftBody2D outline around the opaque pixels of the entity's Sprite. _Since 0.75.0._
 - [`spline.connect`](commands/scene.md#splineconnect-modifies-state): Join the ends of 2 to 6 splines at one point and add the junction that fills the gap. _Since 0.65.0._
 - [`spline.info`](commands/scene.md#splineinfo): The length, shape and bounds of the Spline on an entity. _Since 0.65.0._
 - [`spline.nearest`](commands/scene.md#splinenearest): The point of a Spline nearest to a point. _Since 0.65.0._

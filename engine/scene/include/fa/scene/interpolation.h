@@ -64,6 +64,13 @@ public:
         const InterpRecord& r = records[slots[e.index] - 1];
         return r.hasPose && r.bits == e.bits() ? &r.pose : nullptr;
     }
+    // How far from the step before the latest one to the latest `e` is drawn this frame (1 = the latest): for what is
+    // kept in two copies outside the Transform (the points of a soft body).
+    float blend(Entity e) const {
+        if (alpha >= 1.0f || e.index >= slots.size() || slots[e.index] == 0) return 1.0f;
+        return records[slots[e.index] - 1].bits == e.bits() ? alpha : 1.0f;
+    }
+    float alpha = 1.0f;  // of the last update walk; 1 once the poses are cleared
     void clear_poses();  // no blending (a paused game, alpha 1)
     void clear_scene();  // World::clear(): forget every record, keep the settings
 };

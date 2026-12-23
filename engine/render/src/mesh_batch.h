@@ -72,6 +72,14 @@ inline std::uint64_t layout_of(const std::uint64_t cached, const Animator* a) {
     return cached ? cached : skin_layout_key(a);
 }
 
+// Whether `m` mirrors: its 3x3 has a negative determinant (an odd number of negative scales, its own or a parent's). What it
+// places has its triangles wound the other way round on screen.
+inline bool mirrors(const Mat4& m) {
+    const Vec3 x{m.at(0, 0), m.at(0, 1), m.at(0, 2)}, y{m.at(1, 0), m.at(1, 1), m.at(1, 2)},
+        z{m.at(2, 0), m.at(2, 1), m.at(2, 2)};
+    return dot(cross(x, y), z) < 0.0f;
+}
+
 // One MeshRenderer entity, gathered for this frame.
 struct MeshItem {
     MeshAsset* mesh = nullptr;
@@ -122,9 +130,6 @@ struct MeshItem {
     std::uint64_t sortKey = 0;  // SortKeyTable: the order of the material fields as one integer (valid when `keyed`)
     bool keyed = false;         // sortKey is set; an unkeyed item is ordered by the comparator (build_batches)
     bool noCull = false;        // never frustum-culled: a mesh material with buffers and no MeshRenderer.instanceBounds
-    // The model matrix mirrors the mesh (mirrors()), so its winding on the screen is the other one. Set only for a material with
-    // "outline", whose hull then culls the other side; such items never share a draw with the ones that are not mirrored.
-    bool mirrored = false;
     // The LOD cross-fade of the item (M75.1, lod_fade_amount): 0 = none, +a = a level fading in, -a = a level fading out; the shader
     // dithers with it (mesh_common.glsl fa_lod_dither). Items with different values never share a draw; the shadow pass ignores it.
     float lodFade = 0.0f;
@@ -155,10 +160,18 @@ struct MeshItem {
     // data (the layer's share of the height). Not a mesh of the scene (renderStats.meshes does not count it); never in the G-buffer or the ray
     // tracing scene.
     bool shell = false;
+    // mirrors(model), set by build_batches. A batch holds one sign, so its draw can take the pipeline of the other winding.
+    bool mirrored = false;
     // M76: where the previous model matrix of this item is, in the rows fill_prev_models made (DrawContext::prevRows), for a camera that
     // asks for the velocity image; build_batches copies that row next to the item's instance.
     std::uint32_t prevIdx = 0;
 };
+
+// Whether the triangles of `item` wind the other way round on a camera with this view: one of the two mirrors, not both. The card of
+// an impostor is built on the axes of the camera, so it always winds as a plain mesh.
+inline bool winds_backwards(const MeshItem& item, const Mat4& view) {
+    return !item.impostor && item.mirrored != mirrors(view);
+}
 
 // The glTF base color factor of a part, or the MeshRenderer.materialColors entry for its material name.
 // `authored` is set when the colour comes from materialColors (picked by eye, sRGB) rather than from the model (glTF: linear).
@@ -178,14 +191,6 @@ inline Color part_base_color(const MeshRenderer& mr, const SubMesh& part, bool* 
         }
     }
     return part.baseColor;
-}
-
-// The determinant of the model matrix's 3x3 is negative (a scale with one or three negative axes).
-inline bool mirrors(const Mat4& m) {
-    const float det = m.at(0, 0) * (m.at(1, 1) * m.at(2, 2) - m.at(2, 1) * m.at(1, 2)) -
-                      m.at(1, 0) * (m.at(0, 1) * m.at(2, 2) - m.at(2, 1) * m.at(0, 2)) +
-                      m.at(2, 0) * (m.at(0, 1) * m.at(1, 2) - m.at(1, 1) * m.at(0, 2));
-    return det < 0.0f;
 }
 
 // The path of the material a part is drawn with: MeshRenderer.materials by the part's material name, else MeshRenderer.material.

@@ -2742,7 +2742,6 @@ void Renderer::Impl::cull_and_batch(DrawContext& ctx) {
             list->end());
     }
     if (ctx.collectPrev) fill_prev_models(ctx);
-    for (MeshItem& m : opaque) m.mirrored = m.material && m.material->ok && m.material->outline && mirrors(m.model);
     build_batches(opaque, true, opaqueBatches, mainMats, shadowMats, &ctx.shadowRuns,
                   ctx.collectPrev ? &ctx.prevMats : nullptr, &ctx.prevRows);
     build_batches(blended, false, blendedBatches, mainMats, shadowMats, &ctx.shadowRuns);
@@ -5030,6 +5029,9 @@ void Renderer::Impl::shadow_views(DrawContext& ctx, gpu::CommandList& cl, int vi
                                                                         pd.mat != nullptr, skinned, morphed);
                     const bool wind = windLvl > 0 && gpu.shadow_wind_ready() && !gpu.wind_failed();
                     u.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
+                    // A light's view never mirrors. The engine's shadow program culls nothing and does not ask which side it
+                    // draws; a material's own may (gl_FrontFacing).
+                    const render::Gpu::MirroredDraw winding(gpu, prog && rep.mirrored);
                     cl.set_pipeline(prog ? gpu.shadow_pipeline(skinned, prog->shader, true, pd.mat->extras())
                                          : gpu.shadow_pipeline(skinned, {}, false, {}, morphed, wind));
                     gpu::Bindings b;
@@ -5539,13 +5541,14 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
             // A material with "outline": the hull of the main pass is here too, or fog, depth of field, SSAO and TAA would give its
             // pixels the depth and the motion of what is behind.
             const bool outlined = !backFaces && !water && custom && pd0.mat->outline;
+            const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
             for (int pass = 0; pass < (outlined ? 2 : 1); ++pass) {
                 const bool hull = pass == 1;
                 vu.fa_wind_b[2] = hull ? 1.0f : 0.0f;
                 const bool doubleSided = !hull && (part.doubleSided || (pd0.mat && pd0.mat->doubleSided));
                 cl.set_pipeline(gpu.prepass_pipeline(
                     pd.format, doubleSided, skinned, custom ? custom->shader : gpu::Shader{},
-                    custom ? pd0.mat->extras() : MeshExtras{}, hull ? !mi.mirrored : backFaces, mi.lodFade != 0.0f,
+                    custom ? pd0.mat->extras() : MeshExtras{}, hull || backFaces, mi.lodFade != 0.0f,
                     false, morphed, wind));  // the engine's program of a fading draw: with the dither
                 gpu::Bindings b;
                 b.vertexBuffers[0] = part.vb;
@@ -5661,6 +5664,7 @@ void Renderer::Impl::gbuffer_pass(DrawContext& ctx, const Target& albedo, const 
                 custom ? 0 : wind_level(quality.vegetationQuality, mi, part, pd0.mat != nullptr, skinned, morphed);
             const bool wind = windLvl > 0 && gpu.gbuffer_wind_ready() && !gpu.wind_failed();
             vu.fa_wind_a[3] = wind ? float(windLvl) : 0.0f;
+            const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
             const gpu::Pipeline pipe =
                 gpu.prepass_pipeline(pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided), skinned,
                                      custom ? custom->shader : gpu::Shader{}, custom ? mat->extras() : MeshExtras{},
@@ -5782,6 +5786,7 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
                 const MaterialProgram* prog = &gpu.debug_view_program(skinned, morphed);
                 PartDraw bind = pd0;
                 bind.mat = nullptr;  // the engine's program has no material textures
+                const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
                 const gpu::Pipeline pipe = gpu.debug_view_pipeline(
                     pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided), skinned, additive, morphed);
                 if (!pipe.id) continue;
@@ -5917,6 +5922,7 @@ void Renderer::Impl::sss_draw_pass(DrawContext& ctx, const Target& a, const Targ
             const int morphBase = mi.lm.mesh ? -1 : ctx.morph_base(mi, part);
             const bool morphed = morphBase >= 0 && gpu.sss_morph_ready(skinned);
             const MaterialProgram& prog = gpu.sss_program(skinned, morphed);
+            const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
             const gpu::Pipeline pipe = gpu.sss_pipeline(part.doubleSided, skinned, morphed);
             if (!pipe.id) continue;
             cl.set_pipeline(pipe);
@@ -6647,6 +6653,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                 }
                 const MeshBufferUse mbu = resolve_mesh_buffers(*assets, compute, mi);  // mesh_buffer_draw.h
                 if (mbu.skip) continue;
+                const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
                 bool anyDrawn = false;  // a material with buffers that has no program for this mesh draws nothing
                 for (const SubMesh& part : drawParts) {
                     const bool skinned = mi.anim && part.skinVb.id;
@@ -6725,14 +6732,14 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                             cl.set_pipeline(
                                 gpu.full_pipeline(pd.mat->passes[pass], skinned, prog->shader, pd.mat->extras()));
                         else
-                            // The hull culls the near side; a mirrored model's winding is reversed, so it culls the other one.
+                            // The hull culls the near side (`winding` turns it over for a mirrored model).
                             cl.set_pipeline(gpu.mesh_pipeline(
                                 isBlend, !hull && (part.doubleSided || (pd.mat && pd.mat->doubleSided)), skinned,
                                 prog ? prog->shader : gpu::Shader{}, pd.mat ? pd.mat->extras() : MeshExtras{},
                                 isBlend && mesh_is_transmissive(mr, *mi.mesh, mi.material), mi.lodFade != 0.0f,
                                 // the engine's program of a fading draw: the one with the dither; a clip part: alpha to coverage on a
                                 // multisampled target
-                                pd.clip && gpu.scene_a2c(isBlend), morphed, hull && !mi.mirrored));
+                                pd.clip && gpu.scene_a2c(isBlend), morphed, hull));
                         gpu::Bindings b;
                         b.vertexBuffers[0] = part.vb;
                         b.vertexBuffers[1] = mainInst;

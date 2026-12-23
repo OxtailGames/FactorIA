@@ -1,6 +1,7 @@
 #include "fa/core/fs.h"
 #include "fa/ai/types.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -213,21 +214,106 @@ ContextSplit estimate_context(const ChatRequest& req) {
     return c;
 }
 
-// Prices are USD per 1M tokens for prompts <= 100K tokens (estimates only).
+namespace {
+
+// USD per 1M tokens, from https://platform.claude.com/docs/en/about-claude/pricing (read 2026-12-22); cacheWrite is the
+// 5-minute write. `version` is major * 10 + minor. Estimates only.
+struct ClaudePrice {
+    std::string_view family;
+    int version;
+    double input, output, cacheRead, cacheWrite;
+    u64 longPromptAbove = 0;
+    double longPromptFactor = 1;
+};
+constexpr ClaudePrice kClaudePrices[] = {
+    {"fable", 52, 8, 40, 0.20, 10},     {"fable", 51, 10, 50, 0.25, 12.5},
+    {"fable", 50, 10, 50, 1.0, 12.5},   {"mythos", 52, 8, 40, 0.20, 10},
+    {"mythos", 51, 10, 50, 0.25, 12.5}, {"mythos", 50, 10, 50, 1.0, 12.5},
+    {"opus", 56, 4, 20, 0.20, 5},       {"opus", 55, 4, 20, 0.20, 5},
+    {"opus", 50, 5, 25, 0.50, 6.25},    {"opus", 48, 5, 25, 0.50, 6.25},
+    {"opus", 47, 5, 25, 0.50, 6.25},    {"opus", 46, 5, 25, 0.50, 6.25},
+    {"opus", 45, 5, 25, 0.50, 6.25},    {"opus", 41, 15, 75, 1.50, 18.75},
+    {"opus", 40, 15, 75, 1.50, 18.75},  {"sonnet", 56, 2, 10, 0.10, 2.5},
+    {"sonnet", 55, 2, 10, 0.10, 2.5},   {"sonnet", 50, 2, 10, 0.20, 2.5},
+    {"sonnet", 46, 3, 15, 0.30, 3.75},  {"sonnet", 45, 3, 15, 0.30, 3.75},
+    {"sonnet", 40, 3, 15, 0.30, 3.75},  {"haiku", 55, 0.10, 0.50, 0.01, 0.125, 100000, 5},
+    {"haiku", 45, 1, 5, 0.10, 1.25},
+};
+
+Pricing to_pricing(const ClaudePrice& c) {
+    Pricing p{c.input, c.output, c.cacheRead, c.cacheWrite, true};
+    p.longPromptAbove = c.longPromptAbove;
+    p.longPromptFactor = c.longPromptFactor;
+    return p;
+}
+
+// The highest of each price in the rows of one family ("" = every row), assumed.
+Pricing highest_of(std::string_view family) {
+    Pricing p;
+    for (const ClaudePrice& c : kClaudePrices) {
+        if (!family.empty() && c.family != family) continue;
+        p.input = std::max(p.input, c.input);
+        p.output = std::max(p.output, c.output);
+        p.cacheRead = std::max(p.cacheRead, c.cacheRead);
+        p.cacheWrite = std::max(p.cacheWrite, c.cacheWrite);
+    }
+    p.known = p.assumed = true;
+    return p;
+}
+
+// The version written right after the family name: "-5-5", "-4.5", "-5", "-4-20250514" (a date is not a minor
+// version). 0 when there is none.
+int version_after(std::string_view model, std::size_t at) {
+    auto digits = [&](std::size_t from) {
+        std::size_t n = 0;
+        while (from + n < model.size() && model[from + n] >= '0' && model[from + n] <= '9') ++n;
+        return n;
+    };
+    if (at >= model.size() || model[at] != '-' || digits(at + 1) != 1) return 0;
+    const int major = model[at + 1] - '0';
+    int minor = 0;
+    const std::size_t next = at + 2;
+    if (next < model.size() && (model[next] == '-' || model[next] == '.') && digits(next + 1) == 1)
+        minor = model[next + 1] - '0';
+    return major * 10 + minor;
+}
+
+}  // namespace
+
 Pricing builtin_pricing(std::string_view model) {
-    auto has = [&](std::string_view s) { return model.find(s) != std::string_view::npos; };
-    if (has("opus-5")) return {4.0, 20.0, 0.20, 5.0, true};
-    if (has("sonnet-5")) return {2.0, 10.0, 0.20, 2.5, true};
-    if (has("haiku-5")) return {0.10, 0.50, 0.01, 0.125, true};
+    const std::string_view bare = model.substr(0, model.find('['));  // "sonnet[1m]" is "sonnet"
+    for (const ClaudePrice& c : kClaudePrices) {
+        if (bare == c.family) return highest_of(c.family);
+        const std::size_t at = model.find(c.family);
+        if (at != std::string_view::npos && version_after(model, at + c.family.size()) == c.version)
+            return to_pricing(c);
+    }
     return {};
+}
+
+Pricing highest_claude_pricing() { return highest_of({}); }
+
+double prompt_price_factor(const Usage& u, const Pricing& p) {
+    const u64 prompt = u.inputTokens + u.cacheReadTokens + u.cacheCreationTokens;
+    return p.longPromptAbove > 0 && prompt > p.longPromptAbove ? p.longPromptFactor : 1.0;
 }
 
 double estimate_cost(const Usage& u, const Pricing& p) {
     if (!p.known) return 0;
-    return (static_cast<double>(u.inputTokens) * p.input + static_cast<double>(u.outputTokens) * p.output +
+    return prompt_price_factor(u, p) *
+           (static_cast<double>(u.inputTokens) * p.input + static_cast<double>(u.outputTokens) * p.output +
             static_cast<double>(u.cacheReadTokens) * p.cacheRead +
             static_cast<double>(u.cacheCreationTokens) * p.cacheWrite) /
            1e6;
+}
+
+std::string assumed_price_note(std::string_view model, const Pricing& p) {
+    char rates[64];
+    std::snprintf(rates, sizeof rates, "$%g input / $%g output", p.input, p.output);
+    return "No price is listed for the model '" + std::string(model) +
+           "', so its cost is an estimate at the highest listed price (" + rates +
+           " per million tokens) and may be far above the real one; set \"pricing\" on the provider in "
+           "~/.factoria/ai.json for its price.";
 }
 
 }  // namespace fa::ai

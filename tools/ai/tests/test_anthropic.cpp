@@ -389,9 +389,82 @@ TEST_CASE("pricing and cost estimates") {
     u.outputTokens = 100'000;
     u.cacheReadTokens = 1'000'000;
     CHECK(estimate_cost(u, builtin_pricing("claude-opus-5-5")) == doctest::Approx(4.0 + 2.0 + 0.2));
-    CHECK(estimate_cost(u, builtin_pricing("claude-sonnet-5-5")) == doctest::Approx(2.0 + 1.0 + 0.2));
-    CHECK(estimate_cost(u, builtin_pricing("claude-haiku-5-5")) == doctest::Approx(0.1 + 0.05 + 0.01));
+    CHECK(estimate_cost(u, builtin_pricing("claude-sonnet-5-5")) == doctest::Approx(2.0 + 1.0 + 0.1));
+    // Haiku 5.5: a prompt over 100,000 tokens (2 million here) costs five times as much
+    CHECK(estimate_cost(u, builtin_pricing("claude-haiku-5-5")) == doctest::Approx(5 * (0.1 + 0.05 + 0.01)));
     CHECK(estimate_cost(u, builtin_pricing("gpt-whatever")) == 0.0);
+}
+
+TEST_CASE("pricing: each model version has its own price, and Haiku 5.5 charges more above 100,000 input tokens") {
+    struct Row {
+        const char* model;
+        double input, output, cacheRead, cacheWrite;
+    };
+    const Row rows[] = {{"claude-fable-5-2", 8, 40, 0.20, 10},
+                        {"claude-fable-5-1", 10, 50, 0.25, 12.5},
+                        {"claude-mythos-5", 10, 50, 1.0, 12.5},
+                        {"claude-opus-5-6", 4, 20, 0.20, 5},
+                        {"claude-opus-5", 5, 25, 0.50, 6.25},
+                        {"claude-opus-5[1m]", 5, 25, 0.50, 6.25},
+                        {"claude-opus-4-8", 5, 25, 0.50, 6.25},
+                        {"claude-opus-4-1-20250805", 15, 75, 1.50, 18.75},
+                        {"claude-opus-4-20250514", 15, 75, 1.50, 18.75},
+                        {"claude-sonnet-5-6", 2, 10, 0.10, 2.5},
+                        {"claude-sonnet-5", 2, 10, 0.20, 2.5},
+                        {"anthropic/claude-sonnet-4.5", 3, 15, 0.30, 3.75},
+                        {"us.anthropic.claude-sonnet-4-5-20250929-v1:0", 3, 15, 0.30, 3.75},
+                        {"claude-haiku-4-5-20251001", 1, 5, 0.10, 1.25},
+                        {"claude-haiku-5-5", 0.10, 0.50, 0.01, 0.125}};
+    for (const Row& r : rows) {
+        INFO(r.model);
+        const Pricing p = builtin_pricing(r.model);
+        CHECK(p.known);
+        CHECK_FALSE(p.assumed);
+        CHECK(p.input == doctest::Approx(r.input));
+        CHECK(p.output == doctest::Approx(r.output));
+        CHECK(p.cacheRead == doctest::Approx(r.cacheRead));
+        CHECK(p.cacheWrite == doctest::Approx(r.cacheWrite));
+    }
+    // Versions the table does not list are not guessed from a shorter one
+    for (const char* model : {"claude-opus-6", "claude-opus-5-7", "claude-3-opus-20240229", "my-model", ""}) {
+        INFO(model);
+        CHECK_FALSE(builtin_pricing(model).known);
+    }
+
+    const Pricing haiku = builtin_pricing("claude-haiku-5-5");
+    Usage u;
+    u.inputTokens = 40'000;
+    u.cacheReadTokens = 40'000;
+    u.cacheCreationTokens = 20'000;  // 100,000 in all: not over
+    CHECK(estimate_cost(u, haiku) == doctest::Approx((40000 * 0.10 + 40000 * 0.01 + 20000 * 0.125) / 1e6));
+    u.inputTokens += 1;
+    CHECK(estimate_cost(u, haiku) == doctest::Approx((40001 * 0.50 + 40000 * 0.05 + 20000 * 0.625) / 1e6));
+}
+
+TEST_CASE("pricing: a Claude provider's unlisted model counts at the highest price, marked as assumed") {
+    const AiConfig cfg = default_config();
+    const ProviderConfig& api = *cfg.provider("anthropic");
+    for (const char* model : {"claude-opus-9", "my-model"}) {
+        INFO(model);
+        const Pricing p = pricing_for(api, model);
+        CHECK(p.known);
+        CHECK(p.assumed);
+        CHECK(p.input == doctest::Approx(15));
+        CHECK(p.output == doctest::Approx(75));
+        CHECK(p.cacheRead == doctest::Approx(1.5));
+        CHECK(p.cacheWrite == doctest::Approx(18.75));
+        CHECK(assumed_price_note(model, p).find("estimate") != std::string::npos);
+    }
+    // A bare family name (Claude Code's aliases): the highest of the family
+    const Pricing alias = pricing_for(*cfg.provider("claude-code"), "sonnet");
+    CHECK(alias.assumed);
+    CHECK(alias.input == doctest::Approx(3));
+    // The provider's own price wins; a provider with no price table stays unknown
+    ProviderConfig mine = api;
+    mine.pricing = Pricing{1, 2, 0.1, 1.25, true};
+    CHECK(pricing_for(mine, "claude-opus-9").input == doctest::Approx(1));
+    CHECK_FALSE(pricing_for(mine, "claude-opus-9").assumed);
+    CHECK_FALSE(pricing_for(*cfg.provider("openai"), "some-model").known);
 }
 
 TEST_CASE("anthropic request: pictures attached to the user message come first, the question after them") {

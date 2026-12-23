@@ -132,7 +132,7 @@ Stackable effects of the engine's own sprite shader on the Sprite (or Tilemap) o
 | `innerOutlineWidth` | float | `0.0` | Inner outline: width in texture pixels of a line inside the silhouette, along its edge and along the edge of the sprite's region (a sprite whose image fills the region gets a border). 0 = none. At most 64. Range 0.0..64.0. |
 | `innerOutlineColor` | color | `[1.0,1.0,1.0,1.0]` | Colour of the inner outline; its alpha is the line's opacity. |
 | `flashAmount` | float | `0.0` | Hit flash: how far the colour of every pixel moves towards flashColor, 0 (none) to 1 (flat flashColor); the alpha of the picture is kept. Separate from the `flash` of the game-feel helpers, and the two stack. Range 0.0..1.0. |
-| `flashColor` | color | `[1.0,1.0,1.0,1.0]` | Colour of the hit flash (its alpha is ignored; values above 1 give a bright HDR flash). |
+| `flashColor` | color | `[1.0,1.0,1.0,1.0]` | Colour of the hit flash (its alpha is ignored). |
 | `shineProgress` | float | `0.0` | Shine: where the bright band is on its sweep across the picture, 0 (just before the first edge) to 1 (just past the last). The shine is drawn only while this is strictly between 0 and 1, so animate it from 0 to 1 for one sweep and the value 0 (default) draws nothing. Range 0.0..1.0. |
 | `shineWidth` | float | `0.25` | Shine: width of the band as a fraction of the picture along the sweep, 0 to 1. 0 = no shine. Range 0.0..1.0. |
 | `shineAngle` | float | `30.0` | Shine: direction the band travels, in degrees in the sprite's own axes (0 = to the right, 90 = upwards); the band is perpendicular to it. |
@@ -776,7 +776,7 @@ Captures the scene around this entity into a small map (an octahedral image: the
 | `nearPlane` | float | `0.1` | Metres, 0.01..100: the nearest distance the capture draws. Default 0.1. Range 0.01..100.0. |
 | `farPlane` | float | `100.0` | Metres, 0.1..100000: the farthest distance the capture draws; farther than this the capture shows `clear`. Default 100. Range 0.1..100000.0. |
 | `clear` | enum: sky \| color | `"sky"` | What the capture shows where no mesh is drawn: sky (default, the scene's sky) or color (clearColor). |
-| `clearColor` | color | `[0.0,0.0,0.0,1.0]` | The colour of the empty space with clear color (alpha is ignored; values above 1 are allowed, an HDR colour). Default black. |
+| `clearColor` | color | `[0.0,0.0,0.0,1.0]` | The colour of the empty space with clear color (alpha is ignored). Default black. |
 | `showTags` | json | `[]` | Culling mask, the allow list: an array of tag names, default [] = capture everything. When it is not empty the capture draws only the entities that have one of these tags or a parent that does (as Camera.showTags). |
 | `hideTags` | json | `[]` | Culling mask, the deny list: an entity with one of these tags (or a parent that has) is not in the capture (as Camera.hideTags). Default []. |
 | `update` | enum: everyFrame \| timeSliced \| onDemand | `"timeSliced"` | Only for mode realtime. A capture is six cube faces and the filtering, and all realtime probes together draw at most the renderer's face budget a frame (2 by default), so a capture takes several frames. everyFrame: a new capture starts as soon as the last one is done, before the probes of the other kinds (use it for one or two probes). timeSliced (default): the probes take turns, the more important and the longest ago captured first. onDemand: captured when the probe appears and then only when the command render.probe_refresh asks for it. |
@@ -1069,6 +1069,40 @@ A Box2D joint on this entity's body: revolute (a hinge / pendulum / wheel axle),
 | `reactionTorque` | float | `0.0` | Runtime: the torque the joint applied last step. Read-only. Runtime-only (not saved). |
 | `angle` | float | `0.0` | Runtime: revolute and weld: the current joint angle in degrees (0 = the pose at creation). Read-only. Runtime-only (not saved). |
 | `translation` | float | `0.0` | Runtime: prismatic: the current slide position; distance: the current length, in world units. Read-only. Runtime-only (not saved). |
+
+### SoftBody2D
+
+Since 0.75.0.
+
+A soft 2D body: a closed outline of points that falls, squashes, pushes rigid bodies and is pushed by them, rests on colliders and tilemaps and collides with other soft bodies (jelly, slime, a balloon, a tyre). It is simulated in the 2D physics step; do not add a RigidBody2D or a Collider2D to the same entity. The Transform follows the centre of the points and the outline's rotation. See docs/SOFT_BODIES_2D.md.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `enabled` | bool | `true` | false = not simulated, not found by queries, no contacts; the component and its shape stay. |
+| `preset` | enum: jelly \| slime \| balloon \| tyre | `"jelly"` | The material: jelly (wobbles and springs back), slime (soft, sticky, keeps dents), balloon (round, bouncy, holds its area) or tyre (firm, keeps its shape, grippy). A material field written with 0 or more wins over the preset's value. |
+| `shape` | enum: circle \| box \| capsule \| polygon | `"circle"` | The outline: circle (radius), box (size), capsule (size, vertical) or polygon (points). |
+| `radius` | float | `32.0` | circle: radius in world units. |
+| `size` | vec2 | `[64.0,64.0]` | box/capsule: [width, height] in world units (capsule is vertical). |
+| `pointCount` | int | `24` | circle/box/capsule: how many points the outline has. More points bend more finely and cost more. Range 8..64. |
+| `points` | arrayF32 | `[]` | polygon: [x0, y0, x1, y1, ...] in the entity's local space, in order around the outline, 3 to 64 points. The outline is centred on the entity: only its shape matters. Put points along long sides. |
+| `stiffness` | float | `-1.0` | How strongly the outline keeps the length of its sides, 0..1. Below 0 = the preset's value. Range -1.0..1.0. |
+| `shapeStiffness` | float | `-1.0` | How strongly the body pulls back to its shape, 0..1; 0 = only sides and area hold it. Below 0 = the preset's value. Range -1.0..1.0. |
+| `pressure` | float | `-1.0` | How strongly the body keeps its area, 0..1; 0 = it can be flattened freely. Below 0 = the preset's value. Range -1.0..1.0. |
+| `inflation` | float | `-1.0` | The area the pressure holds, as a multiple of the outline's area: above 1 = blown up like a balloon, 0.25..3. Below 0 = the preset's value. Range -1.0..3.0. |
+| `damping` | float | `-1.0` | How fast the wobble dies out, per second; it does not slow the body as a whole. Below 0 = the preset's value. Range -1.0..30.0. |
+| `plasticity` | float | `-1.0` | How much of a deep deformation stays as a dent, 0..1; 0 = it springs back. Below 0 = the preset's value. Range -1.0..1.0. |
+| `dentLimit` | float | `0.35` | The furthest a dent moves a point from the authored outline, as a share of the body's mean radius. Range 0.0..1.0. |
+| `friction` | float | `-1.0` | Surface friction; 0 = ice, 1 = grippy. Below 0 = the preset's value. Range -1.0..10.0. |
+| `bounciness` | float | `-1.0` | Bounce of a hit, as Collider2D.restitution: 0 = none, 1 = all. Below 0 = the preset's value. Range -1.0..1.0. |
+| `density` | float | `1.0` | Mass per area, as Collider2D.density; mass = density * outline area. A dynamic rigid body and this one trade momentum by their masses: raise it to carry or stop heavy things. Range 0.01..10000.0. |
+| `gravityScale` | float | `1.0` | Multiplier on world gravity. 0 = floats, negative = falls upwards. Range -100.0..100.0. |
+| `linearDamping` | float | `0.0` | Air resistance for movement; 0 = none, higher slows faster. Range 0.0..1000.0. |
+| `fixedRotation` | bool | `false` | true = the body keeps the Transform's rotation: it deforms but does not roll (a player character). |
+| `allowSleep` | bool | `true` | true = a body at rest stops being simulated until something touches it, moves it or takes its support. |
+| `layer` | int | `0` | Collision category of this body, 0..31 (as Collider2D.layer). Range 0..31. |
+| `mask` | int | `-1` | Bitmask of layers this body collides with. -1 = all layers (bit i = layer i). |
+| `velocity` | vec2 | `[0.0,0.0]` | Velocity of the centre [x, y] in world units per second. Read/write: a write changes the speed of every point before the next physics step and keeps the wobble. |
+| `dents` | arrayF32 | `[]` | Written by the simulation when plasticity bends the outline: [dx0, dy0, ...] per point, empty without dents. Their mean is taken out (dents never move the body). Saved with the scene; write [] to repair the body. |
 
 ### RigidBody3D
 
@@ -2931,7 +2965,7 @@ Run an AI agent on a task in the current project (blocks until it finishes).
 
 Capabilities: read, writeProject, network, process, spend
 
-Uses the provider/model mapped to `role` in ~/.factoria/ai.json with this project's AI settings laid over it (the project's .factoria/ai/settings.json, once the user accepted it; ai.settings.get says what the project runs with) (default role orchestrator). CLI providers (claude-code, codex) run their own loop with the FactorIA MCP server attached; API providers run the built-in tool loop. An orchestrator that is itself a CLI agent delegates with this tool: role "worker" (code), "fast" (small edits), "artist" (all the art) or "audio" (all the sound) and a self-contained task; the result's finalText is the sub-agent's report. The roles artCritic and reviewer are refused here: only the user asks for reviews (ai.review). A role the user turned off (roles.<role>.enabled false in ai.json) is refused too (error role_off): do that work yourself. An agent started by another agent counts one level deeper (FACTORIA_AGENT_DEPTH); past limits.maxAgentDepth the call fails with delegation_too_deep. Example: {"task":"Add a pause menu","role":"orchestrator","maxCostUsd":2}
+Uses the provider/model mapped to `role` in ~/.factoria/ai.json with this project's AI settings laid over it (the project's .factoria/ai/settings.json, once the user accepted it; ai.settings.get says what the project runs with) (default role orchestrator). CLI providers (claude-code, codex) run their own loop with the FactorIA MCP server attached; API providers run the built-in tool loop. An orchestrator that is itself a CLI agent delegates with this tool: role "worker" (code), "fast" (small edits), "artist" (all the art) or "audio" (all the sound) and a self-contained task; the result's finalText is the sub-agent's report. The roles artCritic and reviewer are refused here: only the user asks for reviews (ai.review). A role the user turned off (roles.<role>.enabled false in ai.json) is refused too (error role_off): do that work yourself. An agent started by another agent counts one level deeper (FACTORIA_AGENT_DEPTH); past limits.maxAgentDepth the call fails with delegation_too_deep. costUsd is an estimate; costNote, when present, names the models that have no listed price and were counted at the highest one of the provider, so the figure may be far above the real cost. Example: {"task":"Add a pause menu","role":"orchestrator","maxCostUsd":2}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -5171,6 +5205,7 @@ Every play request is logged: audio.play and audio.music from scripts, AudioSour
 | `after` | integer | no | Only entries with seq greater than this. Default 0. |
 | `path` | string | no | Only this clip: a project-relative path or a file name like "jump.wav". |
 | `max` | integer | no | Return at most this many (the newest). Default 200. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `audio.music` (modifies state)
 
@@ -6126,6 +6161,37 @@ Rules: D01 ended broken; D02 ended stuck; D03 script errors; D04 problem marks (
 | `session` | string | no | One session folder name from play.sessions. Cannot be combined with sessions or last. |
 | `sessions` | array | no | Session folder names to grade together (a set of play.auto runs, to find too easy and too hard). |
 | `last` | integer | no | Grade this many of the newest sessions. Default (when no session is picked): 1, the latest. Cannot be combined with session or sessions. |
+
+## project
+
+### `devices.deploy` (modifies state)
+
+Since 0.76.0.
+
+Run the game on a phone, an emulator or a simulator, linked to project.live: one call builds the development app, installs it and launches it.
+
+Capabilities: read, writeProject, network, process
+
+Starts project.live when it is off, exports the development app (project.export with live) into build/live, builds it, installs it, gives it the pairing, launches it and waits until it connects. Android (adb): installs with `install -r`, writes the pairing into the app's private folder and sets `adb reverse`, which is set again when the device comes back after a cable is pulled. iOS: a booted simulator, or with lan an iPhone (devicectl; needs a signing team). Returns {device, deviceName, platform, lan, entry (the link, as in devices.list), steps[], warnings[]}.
+
+Only the chosen device is touched: nothing is uninstalled or cleared and no emulator or simulator is started. A first build compiles the engine when there are no prebuilt players, which takes many minutes; `factoria setup android` installs the Android tools. After this, edits reach the running game by themselves (scripts, scenes and assets): deploy again only after a change to factoria.json or native settings, and many commands then take `device` to run in that game. Needs a process that stays alive (the editor, `factoria mcp`, `factoria session`), except with dryRun. Details: docs_read {"name":"live-edits"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `device` | string | no | Which attached device: an adb serial, a UDID or an iOS device's name. Left out: the only one attached. |
+| `platform` | string ["android","ios"] | no | Only devices of this platform. Left out: whatever the chosen device is. |
+| `lan` | boolean | no | The device reaches this computer over the network. An iPhone needs it; an Android device without it uses the cable. true needs the publish capability. Default false. |
+| `dryRun` | boolean | no | Check what the export checks and return the steps, without asking any device for anything (needs platform). Default false. |
+
+### `devices.list`
+
+Since 0.76.0.
+
+The devices linked to project.live, what each one last applied and its script errors.
+
+Capabilities: read
+
+Returns {running, devices[{id, name, platform, scene, state ("upToDate" or "sending"), lastResult {seq, files, scene ("patched", "reloaded" or ""), reason, entities {spawned, changed, destroyed}, notes[]}, scriptErrors[{file, line, column, message, seq (the last batch the game had applied when it happened)}]}], notSent[{path, reason}] (assets a linked device does not get: over 128 MB, or an app older than this link), restartNeeded (factoria.json changed), problems[] (files that were not sent or not taken, and why)}. Without a running server it returns {running:false, devices:[]}. A device started by devices.deploy also has ref (its id there). attached[{id, name, platform, kind ("device", "emulator" or "simulator"), state ("ready", "unauthorized", "offline", "noPermissions" or "unpaired")}] lists the Android devices and emulators (adb), booted iOS simulators and iPhones (xcrun) that are attached and not linked, and attachedProblems[] a missing adb and the queries that failed; a caller without the process capability gets neither. The command does not wait for adb and xcrun: they are asked on a thread of their own and the answer is kept 5 s. The first call says attachedPending: true with an empty list, and a list older than 5 s comes with attachedAgeSeconds while a new one is asked: call again a moment later.
 
 ## assets
 
@@ -7267,6 +7333,7 @@ A `position` over that mesh reaches the widget under it through the mesh's UVs, 
 | `world` | array | no | World position [x, y] or [x, y, z], projected through the main camera (needs a renderer). |
 | `button` | string ["left","right","middle"] | no | Mouse button. Default "left". |
 | `hold` | integer | no | Frames the button stays down before the release (1 = a tap). Default 1. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `game.input` (modifies state)
 
@@ -7290,6 +7357,7 @@ Names may be input actions from factoria.json, key names (Space, A, Left...) or 
 | `touch` | any | no | {id?: number (default 1), position?: [x,y] design pixels, down?: bool (default true)}, or an array of those for several fingers. |
 | `back` | boolean | no | true: press the system Back button (Android). |
 | `frames` | integer | no | Frames to step after applying the input, like game.step (works while paused). Default 0. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `game.logs`
 
@@ -7304,6 +7372,7 @@ Each line has `wallTime`, the computer's local time when it was logged (ISO 8601
 | `minLevel` | string ["trace","debug","info","warn","error"] | no |  Default "info". |
 | `after` | integer | no | Only entries with seq greater than this. Default 0. |
 | `max` | integer | no |  Default 100. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `game.pause` (modifies state)
 
@@ -7312,6 +7381,10 @@ Pause the simulation (frame() stops simulating; game.step still works).
 Capabilities: read, state
 
 Example: game.pause {}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `game.render_stats`
 
@@ -7325,6 +7398,10 @@ Draws a frame first when none was drawn since the last change (a headless run or
 
 sprites counts each Sprite and each SpriteStack drawn (a stack once); stacks counts the SpriteStack entities drawn and stackSlices their slices (quads), all summed over the cameras. lights and lightsDropped count the 3D lights of the main pass (at most 1024, 32 of them directional; lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view, lightClusters the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list and lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out (over 256 per view, or a texture that is unreadable or does not fit the atlas) and decalClusterClipped the decal-list entries lost to the 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out; contactShadowLights the lights whose contact-shadow ray (Light.contactShadowLength, SceneSettings.contactShadows) the meshes marched, counted once for each camera that drew them: 0 when no camera could make the depth prepass; subsurfaceCameras the cameras that scattered the light of MeshRenderer.subsurface and subsurfaceDraws the draw calls of the scattering meshes: 0 when no mesh scatters or the GPU cannot, see render.supports); lights2d and lights2dDropped count the Light2D lights (at most 256: the ones that reach the camera view are kept first), lights2dShadowed those with a shadow (castShadows, at most 256); sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made (at most 8 per camera; 0 when nothing reads it). terrainTiles counts the Terrain tiles drawn in the main pass (after the level of detail and the culling) and terrainTriangles their triangles (also in triangles; tiles are not counted in meshes). lodCrossFades counts the meshes drawn in the main view as one level of a dithered LOD cross-fade, summed over the cameras (a fading entity counts two; probe and GI captures do not count; MeshRenderer.lodCrossFade, LodGroup.crossFade). hlodProxies counts the HLOD proxy meshes drawn in the main view, summed over the cameras (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; one fading out counts too; and the proxy of a streamed cell that is not loaded, StreamedWorld.hlodDistance). occluders (the Occluders rasterised), occlusionTests (the meshes tested against them) and meshesOccluded (the ones hidden behind them and left out of the main pass, also in meshesCulled) count the CPU occlusion culling of docs/BIG_WORLDS_LOD.md: 0 when no enabled Occluder is in the scene. impostors counts the cards (MeshRenderer.impostor beyond impostorDistance, docs/BIG_WORLDS_LOD.md) drawn in the main pass, 0 when none is. portalsVisited (the distinct open OcclusionPortals the camera's walk went through, summed over the cameras) and meshesCulledByArea (the meshes left out of the main pass because no chain of open portals leads from the camera's area to theirs, also in meshesCulled) count the area and portal culling: 0 when no enabled OcclusionArea is in the scene. foliageInstances counts the instances of Foliage drawn in the main pass (not in meshes) and foliageInstancesCulled the ones left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too): both 0 with no Foliage (docs/BIG_WORLDS_TERRAIN.md). crowdFull, crowdBaked and crowdImpostors count the agents of every Crowd the main camera handed to the frame in each tier (a Full agent beyond the 256 nearest in view, or one with no clip to pose, counts as baked; an Impostor agent of a Crowd with no usable impostor atlas counts as baked), summed over the cameras and before the frustum culling: the first two are also in meshes, the cards also in impostors. crowdDropped counts the agents left out (past QualityLimits.maxCrowdAgents, where the nearest stay, or of a Crowd whose model or clips cannot be drawn) and crowdDrawCalls the draw calls of batches that start with a crowd agent (also in drawCalls): all 0 with no Crowd (docs/animation/ANIMATION_3D.md, "Many characters of one model"). geometryCaches counts the entities that play a GeometryCache, geometryCacheVertices the vertices of the frames they hold and geometryCacheBytes their GPU buffers plus the decoded frames waiting in memory. views counts the CameraViews drawn. width and height are the size in pixels the game is drawn at (design size * window.renderScale * the upscaler quality's scale; the HUD and a screenshot are at the design size). Same as game.renderStats() in tests. Needs graphics. Example: game.render_stats {}
 
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
+
 ### `game.resume` (modifies state)
 
 Resume the simulation after game.pause.
@@ -7332,6 +7409,10 @@ Resume the simulation after game.pause.
 Capabilities: read, state
 
 Example: game.resume {}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `game.rumble` (modifies state)
 
@@ -7385,6 +7466,7 @@ A PNG holds 8 bits, at most paper white. In a window on an HDR display the frame
 | `columns` | integer | no | Filmstrip: tiles per row (default: the grid closest to square). |
 | `simulate` | string ["none","greyscale","protanopia","deuteranopia","tritanopia"] | no | Convert the picture to what a colour-blind viewer sees (Machado 2009, severity 1.0, linear light) to check that things read without colour. The player's view is unchanged. Default "none". |
 | `forceTouch` | boolean | no | true: show the touch interface (the touch-only TouchStick and TouchButton) before the picture; false: the real last input. Only for this call: the previous setting is restored afterwards (ui.force_touch keeps it). |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `game.screenshot_diff` (modifies state)
 
@@ -7422,6 +7504,7 @@ Filters: entities (ids), components (names to include), includeDefaults, maxEnti
 | `components` | array | no | Only these components per entity. |
 | `includeDefaults` | boolean | no |  Default false. |
 | `maxEntities` | integer | no |  Default 200. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `game.state_hash`
 
@@ -7439,6 +7522,7 @@ Two runs that simulate the same thing give the same hash; any difference (a floa
 | `includeRuntime` | boolean | no | Hash the fields that are not saved to scenes too (velocities, timers). Default true. |
 | `maxEntities` | integer | no | How many entities perEntity lists. Default 200. |
 | `components` | array | no | Hash only the components of these types (names as in the component list, e.g. ["Sprite","SpriteAnimator"]); the particles, the clock and the random generator are left out. Default: everything. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `game.step` (modifies state)
 
@@ -7453,6 +7537,7 @@ Each frame is exactly 1/fixedHz seconds. `press` holds actions/keys down and `re
 | `frames` | integer | no | Number of frames. Default 1. |
 | `press` | array | no | Actions/keys to press first. |
 | `release` | array | no | Actions/keys to release first. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `graphics.backend` (modifies state)
 
@@ -11571,6 +11656,8 @@ Run this after you build a feature and BEFORE you ask the user to play: it plays
 
 The run ends with `ended`: "won" or "lost" (the hook returned { end } or the game called game.phase(name, { ends })), "timeout" (the seconds passed), "quit" (the game quit), "stuck" (nothing moved and nothing changed for stuckSeconds, or a menu has nobody to press it), "broken" (a script raised errors every second for 3 seconds, something pulled by gravity fell out of the world, a position became NaN, or scripts/autoplay.js could not be loaded) or "aborted" (a real-time safety net of 800 seconds, far above any normal run). Each problem becomes a mark with its `kind`, the `step`, a screenshot and a one-line note. The session is written to .factoria/sessions/<name>/ with "source": "auto" next to the editor's: session.json (perf, spikes, warnings, errors, marks, `phases` = the scenes and the game.phase("boss") marks with their game time and a screenshot, `score`, `ended`, `endedWhy`, `notes`, `scriptErrors`, `auto`), input.json (the bot's input in the replay format) and the pictures. Returns {session, dir, ended, endedWhy, score, gameSeconds, steps, frames, bot ("hook" or "explorer"), seed, speed, phases, problems, scriptErrors, warningsAndErrorsLogged, notes, avgFrameMs, maxFrameMs, screenshots, endScreenshot, replay, next, and with closeUps: closeUps (the count), endCloseUps} and the picture of the end ($image). Read the details with play.report {session}; replay the problem with the `replay` command (factoria run --headless --input ... --seed ...). Without a GPU the numbers, phases and marks are complete and `notes` says there are no pictures (a Linux machine without a display needs Mesa's EGL, llvmpipe). From the editor or any process that already uses the graphics card the command runs `factoria call play.auto` in a child process. The result never depends on how fast the machine is.
 
+With `device` the bot plays the game open on a linked device, in real time (`speed` is 1): from what it shows, or from the start of its scene with `restart`, until it ends, `seconds` of game time pass or the call is cancelled. The session is written on this computer; its run is not repeatable and has no replay command (docs/LIVE_EDITS.md, "Commands on a device").
+
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `scene` | string | no | Project-relative scene to start in (default: the project's mainScene). |
@@ -11581,6 +11668,8 @@ The run ends with `ended`: "won" or "lost" (the hook returned { end } or the gam
 | `bot` | string ["auto","hook","explorer"] | no | auto: scripts/autoplay.js when the project has one, else the generic explorer. hook: the file is required (error without it). explorer: ignore the file and press the declared actions in seeded patterns. Default "auto". |
 | `screenshots` | boolean | no | Take a screenshot per phase, per problem and at the end (needs a GPU; without one the session says so in its notes). false: numbers only, a little faster. Default true. |
 | `closeUps` | boolean | no | true: next to each picture, a crop of every character on screen so an artist or art critic sees them at a readable size: the player (tag, id or name player), entities tagged enemy, character or npc, and entities with a CharacterController3D; only those whose bounds are inside the view, at most 8 per picture, nearest the screen centre first. Each crop is padded 15%, at least 64 px, drawn again at 256 px on its longest side (sharp, nearest-neighbour above 4x zoom) and saved as <picture stem>-close-<n>.png; the picture's entry (phase, problem, endCloseUps) lists closeUps [{entity, name, tags, rect [x,y,w,h] in design pixels, picture}]. The crops have a budget of their own (160 per run; the notes say when it is reached). Needs screenshots (an error with screenshots false). Default false. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
+| `restart` | boolean | no | With `device` only: load the scene again and seed the world with `seed` before the bot starts; without it the run starts from what the game shows now. Default false. |
 
 ### `play.best_window` (modifies state)
 
@@ -11970,6 +12059,7 @@ Validates the project and writes a fresh <out>/<game-slug>-<platform>/ folder, r
 | `out` | string | no | Parent folder of the export, relative to the project folder and inside it (an absolute path only from the command line). Default: build/export. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `format` | string ["apk","aab","gradle","appimage","msix","folder"] | no | Windows: msix also writes <slug>-windows.msix next to the export folder, the Microsoft Store package (any host; identity in export.windows.msix); folder (the default unless export.windows.format says otherwise) writes only the folder. Android: apk (an installable app, the default unless export.android.format says otherwise), aab (the Google Play bundle) or gradle (only the Gradle project, nothing is built and no JDK or SDK is needed); apk and aab run Gradle and need a JDK 17+ and the Android SDK. Linux: appimage also builds <slug>-x86_64.AppImage, the whole game as one file (needs Linux x86_64 or WSL, and `setup.install` component appimage once). Other platforms ignore it. |
 | `release` | boolean | no | Android: build the release APK/AAB (signed with export.android.signing and the keystore passwords from FACTORIA_ANDROID_KEYSTORE_PASSWORD / FACTORIA_ANDROID_KEY_PASSWORD or ~/.factoria/export.json; without a keystore it is an error, see allowDebugKey). Desktop (linux, windows, macos): the game ships as ONE archive, game.pak, instead of the game/ folder, with the scripts compiled to bytecode unless export.scriptBytecode is false in factoria.json. iOS: only changes the build commands of the iOS script. Default false. |
+| `live` | boolean | no | android and ios only, never with release: export the development app, the player with the live link to this computer (project.live), so changed scripts, scenes and assets arrive in the running game (docs/LIVE_EDITS.md). Same app id as the normal debug export; Android draws with OpenGL and gets the INTERNET permission, iOS gets NSLocalNetworkUsageDescription. devices.deploy does the export, installs it and pairs it in one call. Default false. |
 | `allowDebugKey` | boolean | no | Android release build without a keystore (no export.android.signing in factoria.json): sign with the debug key instead of failing. Fine for trying the build on your own device; Google Play rejects such an app, so never upload it. Create a real keystore for the store (keytool -genkeypair, or the editor's Platform settings > Android). Default false. |
 | `player` | string | no | The player to bundle, an absolute path or one relative to the project folder; the CLI flag is --player. Desktop (linux, windows, macos): the factoria_player binary, e.g. one built for another OS. Web: the folder with factoria_player.js and factoria_player.wasm, or factoria_player.js. Default: the player next to this factoria for its own platform, or the one `factoria setup players` downloaded for another. Path the command reads. |
 | `singleFile` | boolean | no | Web only: write ONE html file, <slug>-web/<slug>.html, with the player's JavaScript, the wasm (deflated), the icon and the game inlined (as base64), that runs offline from a double click (file://) in a browser with no server. No zip, no loose files besides FACTORIA_NOTICES.txt. Refused with an error that says how to fix it when the page would be over singleFileMaxMb, or when the web player needs a server (a threaded build with shared memory needs cross-origin isolation headers, which a file cannot have). The CLI flag is --single-file. Default false. |
@@ -12058,6 +12148,24 @@ exportEnv writes outside the project, owner-only, and never overwrites a file. T
 |---|---|---|---|
 | `action` | string ["status","create","exportEnv"] | no | status: report the keys without a secret (default). create: make the keys that are missing. exportEnv: make the missing keys and write FACTORIA_PACK_KEY and FACTORIA_PACK_SIGNING_SEED to `file` (command line only). |
 | `file` | string | no | exportEnv only: the file to write, an absolute path (or relative to the current folder) OUTSIDE the project. It must not exist; it is made readable by its owner only. Put it in your CI's secret store, then delete it. |
+
+### `project.live` (modifies state)
+
+Since 0.76.0.
+
+Send changed scripts, scenes and assets to a game that is running in a development player, without restarting it.
+
+Capabilities: read, writeProject, network
+
+Starts a server inside this process that development players (factoria_player_dev) connect to, and watches the project: a changed script reloads (behaviours are made again, entities and components stay), a changed scene arrives as a patch (what the game moved and the edit did not touch keeps its value), or the scene is loaded again when a patch cannot say the change, and tables, locales and prefab files reload. A changed texture, model, sound, font, material or shader (compiled here for the device's graphics API) is read again by the running game; a file the device cannot read keeps the old one and says why in problems[]. Returns {running, lan, port, urls[], pairingFile, devices[], notSent[{path, reason}], restartNeeded, problems[]}. Start the player with `factoria_player_dev <project> --live <pairingFile>`.
+
+The player dials the computer (it never listens). It listens on 127.0.0.1 unless `lan` is true. Both sides prove they hold the token in the pairing file before anything else is accepted; the token stays the same for the project and is never in a result or a log: give the device the file. The traffic is not encrypted, only authenticated: use lan on a network you trust. The server lives in the process that runs it (the editor, `factoria mcp`, `factoria session`); a one-shot `factoria call` cannot run it. The device's log and script errors come back to this log with category "device". Calling it again returns the current status; it restarts the server (and drops the devices) only for a `lan` or `port` other than the running one. Details: docs_read {"name":"live-edits"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `lan` | boolean | no | Listen on every network interface so a phone or another computer on the same network can connect. false: only this computer (127.0.0.1, also a USB device through `adb reverse`). Left out: what the running server has, else false. true needs the publish capability. |
+| `port` | integer | no | The TCP port. Left out or 0: the running server's; without one, the one the pairing file had when it is free, else any free port. |
+| `stop` | boolean | no | Stop the server and close its connections. Cannot be combined with the other arguments. Default false. |
 
 ### `project.new_ci_workflow` (modifies state)
 
@@ -12214,7 +12322,7 @@ Capabilities: read
 
 Run after every batch of edits. Returns {ok, errors[], warnings[], notes[], scenesChecked, scriptsChecked, materialsChecked}; each issue has file, JSON pointer, message and a fix hint. Example: {}
 
-Checks every *.scene.json and *.prefab.json of the project, wherever it is kept (scenes/, prefabs/, levels/...; folders starting with '.', node_modules and a top-level build/ are skipped, like scene.format). Loads every scene, and every prefab on its own, into a temporary world, so it does not disturb a running game; anything the loader refuses is an error with the JSON pointer, e.g. an unknown field or a value outside a field's range ("Field 'sides': value 200 is outside the allowed range 3..64"; the offending field keeps its default, nothing is clamped). Scene and prefab files whose whitespace differs from what scene.save writes are valid: they give ONE entry in `notes` (informational, not a warning; optional fix: scene.format). The result has `ok`, `errors`, `warnings`, `notes`, `scenesChecked`, `scriptsChecked`, `materialsChecked`. It reports a .json that a script imports and that is not valid JSON once, as that file with line and column. Warns about a scene entity that repeats a prefab's components inline instead of being an instance of it (the copy does not follow later changes of the prefab; the hint gives the {id, prefab, differences} entry that replaces it), and about an instance that also saves two or more components with the prefab's own values. It looks at the entities of scenes (children included) and at the parts of prefab files; it lists the first 5 copies of a file and counts the rest in one more warning. Warns about Script.props keys that do not exist on the behaviour, and about behaviour methods that look like misspelled lifecycle hooks (update() or onupdate() instead of onUpdate()), and about a class field that shadows a Behaviour method (on, after, every, world). Reports, as file:line:column, a name imported from "factoria" that does not exist, a member the engine's objects lack (physics.raycats), a literal component name that is wrong, a module whose top level throws, and a colour array that mixes 0..1 and 0..255, or that has channels over 1 (none over 8) and none in 0..1, so it reads as almost black (for MeshRenderer.emissive the warning points to emissiveStrength) (docs/SCRIPTING.md, "What factoria validate checks in a script").
+Checks every *.scene.json and *.prefab.json of the project, wherever it is kept (scenes/, prefabs/, levels/...; folders starting with '.', node_modules and a top-level build/ are skipped, like scene.format). Loads every scene, and every prefab on its own, into a temporary world, so it does not disturb a running game; anything the loader refuses is an error with the JSON pointer, e.g. an unknown field or a value outside a field's range ("Field 'sides': value 200 is outside the allowed range 3..64"; the offending field keeps its default, nothing is clamped). Scene and prefab files whose whitespace differs from what scene.save writes are valid: they give ONE entry in `notes` (informational, not a warning; optional fix: scene.format). The result has `ok`, `errors`, `warnings`, `notes`, `scenesChecked`, `scriptsChecked`, `materialsChecked`. It reports a .json that a script imports and that is not valid JSON once, as that file with line and column. Warns about a scene entity that repeats a prefab's components inline instead of being an instance of it (the copy does not follow later changes of the prefab; the hint gives the {id, prefab, differences} entry that replaces it), and about an instance that also saves two or more components with the prefab's own values. It looks at the entities of scenes (children included) and at the parts of prefab files; it lists the first 5 copies of a file and counts the rest in one more warning. Warns about Script.props keys that do not exist on the behaviour, and about behaviour methods that look like misspelled lifecycle hooks (update() or onupdate() instead of onUpdate()), and about a class field that shadows a Behaviour method (on, after, every, world). Reports, as file:line:column, a name imported from "factoria" that does not exist, a member the engine's objects lack (physics.raycats), a literal component name that is wrong, a module whose top level throws, and a colour array that mixes 0..1 and 0..255, or that has channels over 1 (none over 8) and none in 0..1, so it reads as almost black (for MeshRenderer.emissive the warning points to emissiveStrength), or that is written 0..255 throughout, with the 0..1 value to write (not for emissive and light colours) (docs/SCRIPTING.md, "What factoria validate checks in a script").
 
 ## publish
 
@@ -12417,6 +12525,7 @@ Returns the frame graph of the last frame the renderer drew and what each of its
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `profileFrames` | integer | no | GPU times need the profiler: when it is off and the backend can time the GPU, switch it on for this call and draw the current state up to this many times, stopping as soon as GPU times arrive; then put it back. 0 = read what is there (gpuMs -1 unless the profiler is already on). Default 8. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `render.gi2d_field` (modifies state)
 
@@ -12544,6 +12653,10 @@ Capabilities: read
 The window's swapchain switches to HDR when SceneSettings.hdrOutput is "auto", the display the window is on can show HDR and the renderer writes that encoding (docs/RENDERING.md, "HDR output"); this command says what happened and why. Returns {hdrActive, encoding, swapchainFormat, requested, paperWhiteNits, maxNits, headroom, status, display}. Example: render.output {}
 
 `encoding` is "sdr" (8-bit sRGB), "edr" (macOS and iOS: 16-bit float in extended linear sRGB, 1.0 = the display's white), "scRGB" (Windows: 16-bit float, linear, 1.0 = 80 nits) or "hdr10" (Windows: 10-bit ST 2084 PQ in Rec.2020). Only the tonemap of a PostProcess goes above paper white; while the picture stays within it (no exposure or tonemap, a colour filter, an 8-bit GPU) `status` says so. `swapchainFormat` is "BGRA8", "RGBA16F" or "RGB10A2" ("" without a window or before the first frame). `requested`: the current scene's hdrOutput is auto. `headroom`: how many times brighter than paper white the output can go now (the screen's current EDR headroom; maxNits / paperWhiteNits in scRGB and HDR10; 1 in sdr), rounded to 2 decimals. `status`: one sentence, what is shown or why the window stays in the standard range (hdrOutput off, Windows' HDR switch off, a screen without EDR, the editor, a platform without HDR output). `display`: {known, hdr, name, offers: [encodings], maxNits, minNits, maxFullFrameNits, maxHeadroom, headroom, why}; nits are 0 where the platform does not report them (macOS, iOS), headrooms are 1 outside Apple. The answer is the one of the last frame the window presented (the display is asked once per frame: moving the window to another monitor or switching HDR in the OS settings shows on the next one). Headless runs, graphics=false, Linux, Android and the web answer sdr with display.known false or the platform's reason. The same answer is Renderer::output_info() in C++.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `render.path_tracer` (modifies state)
 
@@ -12693,6 +12806,7 @@ Answers from the renderer's table per backend (GL, GLES3, WebGL2, D3D11, Metal, 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `feature` | string | no | One feature name (floatTargets, r11g11b10, sampledDepth, computeShaders, float32Targets, linearColor, hdrOutput, a lighting feature of M73 such as cascadedShadows, or a post effect such as bloom or ssao). Omitted: every feature. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `render.upscaler` (modifies state)
 
@@ -13198,6 +13312,7 @@ Destruction is applied immediately when called outside a frame. With `expectedRe
 | `diff` | boolean | no | true = the result also carries `diff`: what this call changed, in the shape of scene.diff (entities added, removed, changed; field changes as JSON pointers with before and after). Default: no diff. |
 | `id` | string | yes | Entity id (or name). |
 | `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is destroyed and the call fails with stale_revision. Omitted: no check. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `scene.diff`
 
@@ -13267,6 +13382,7 @@ Accepts the entity id or its name. `revision` is the entity's edit revision: a n
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `id` | string | yes | Entity id (or name). |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `scene.import_ascii` (modifies state)
 
@@ -13332,6 +13448,7 @@ Filters: name (substring, case-insensitive), tag (exact), component (name). limi
 | `tag` | string | no | Only entities having this tag. |
 | `component` | string | no | Only entities having this component, e.g. RigidBody2D. |
 | `limit` | integer | no | Maximum entities returned. Default 100. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `scene.load` (modifies state)
 
@@ -13458,6 +13575,7 @@ Capabilities: read, state
 | `fields` | object | no | Field name -> value. |
 | `merge` | boolean | no | true = read `fields` as an RFC 7386 JSON merge-patch: objects (Script.props) merge into the current value recursively, null deletes a key (or resets a plain field to its default). false = every given field is replaced as a whole. Default false. |
 | `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is written and the call fails with stale_revision (the hint has the current component). Omitted: no check. Not for SceneSettings. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `scene.set_parent` (modifies state)
 
@@ -13501,6 +13619,7 @@ Either pass entity JSON ({name, id?, tags?, components:{...}}) or {prefab, posit
 | `id` | string | no |  |
 | `tags` | array | no |  |
 | `components` | object | no | Component name -> field object. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ## screen
 
@@ -13532,6 +13651,10 @@ Capabilities: read
 
 Cleared by scene.load, scene.reload and script.reload. Example: script.errors {}
 
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
+
 ### `script.eval` (modifies state)
 
 Evaluate JavaScript in the running game context (REPL) and return the value, or call an exported function of a module.
@@ -13546,6 +13669,7 @@ The last expression is returned as JSON. Example: script.eval {"code":"world.fin
 | `module` | string | no | Project path of a script module to import (scripts/game/rules.js); use with `call`. |
 | `call` | string | no | Name of the exported function of `module` to call ("default" for the default export). |
 | `args` | array | no | Arguments (JSON values) for the call. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `script.reload` (modifies state)
 
@@ -14165,6 +14289,26 @@ Moves the weights of each vertex towards the average of the vertices that share 
 | `overwrite` | boolean | no | Replace a .glb that no rig document baked. Default false. |
 | `iterations` | integer | no | Passes, 1 to 50 (default 1). |
 | `strength` | number | no | How far each pass moves a vertex to its neighbours' average, 0 to 1 (default 0.5). |
+
+## scene
+
+### `softbody.outline_from_sprite` (modifies state)
+
+Since 0.75.0.
+
+Trace a SoftBody2D outline around the opaque pixels of the entity's Sprite.
+
+Capabilities: read, state
+
+Writes SoftBody2D.points (shape polygon) from the alpha of what the Sprite shows (its region or animator frame, with flipX / flipY, size and pivot), adding a SoftBody2D (preset jelly) when the entity has none. The outline covers every pixel with alpha >= `alpha`, holes filled, with `points` points spread along it. The entity moves to the centre of the outline and Sprite.pivot and the children are moved back, so nothing moves on screen; dents are cleared. An empty picture or one in several separate parts is an error. Result: {entity, points, centre: [x, y] (where the new origin was in the old local space), added?}. Example: softbody.outline_from_sprite {"entity":"blob","points":20}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The Sprite entity (id or name). |
+| `points` | integer | no | Points of the outline. Default 24. |
+| `alpha` | integer | no | A pixel belongs to the body when its alpha (0..255) is at least this. Default 128. |
+
+## assets
 
 ### `spline.bake_mesh` (modifies state)
 
@@ -15636,6 +15780,7 @@ Returns {focused, hovered, tooltip, widgets: [{id, kind, rect: [x, y, w, h], foc
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `within` | string | no | Entity id of a widget: list only it and the widgets under it (its children, their children...), in the same order. An id that is no listed widget is an error that suggests the widget ids. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `ui.stop_speaking` (modifies state)
 
@@ -17614,6 +17759,10 @@ Read what the world streaming is doing: loads in flight, budget, cells loaded.
 Capabilities: read
 
 Returns {enabled, world, cellsTotal, cellsLoaded, cellsLoading (jobs started and not applied yet), cellsQueued, cellsUnloading, inFlight, waitingToApply (read and parsed, not added to the world yet), anchors (enabled StreamingAnchor entities, and the camera with cameraLoadRadius), loadsStarted, loadsCancelled, cellsApplied, unloadsDone, bytesLoaded, appliedThisFrame, unloadedThisFrame, unitsThisFrame (the BackgroundLoader units of the last frame), maxLoadsInFlight, maxAppliesPerFrame, hlodDistance (StreamedWorld.hlodDistance, 0 = no proxies), hlodProxiesLoading (proxy models being read, at most 4), hlodProxiesReady (prepared, shown or not), hlodProxiesShown (proxy entities in the world), hlodProxiesFailed (could not be read; each is tried again after 120 fixed ticks while its cell is in range), hlodProxyLoadsStarted (proxy reads started since the scene loaded), budget: {mode: "units" (exact, the same on every machine) | "timed", units | ms}, pending: [ids of the cells loading, then the queued ones, in the order they will be applied], lastError}. A game or a test waits until the cells around the player are in (pending empty and cellsUnloading 0). Read-only. Example: world.stream_status {}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ## scene
 
@@ -25770,7 +25919,7 @@ declare module "factoria" {
      */
     flashAmount: number;
     /**
-     * Colour of the hit flash (its alpha is ignored; values above 1 give a bright HDR flash).
+     * Colour of the hit flash (its alpha is ignored).
      * @since 0.60.0
      */
     get flashColor(): Color;
@@ -28092,7 +28241,7 @@ declare module "factoria" {
      */
     clear: "sky" | "color";
     /**
-     * The colour of the empty space with clear color (alpha is ignored; values above 1 are allowed, an HDR colour). Default black.
+     * The colour of the empty space with clear color (alpha is ignored). Default black.
      * @since 0.33.0
      */
     get clearColor(): Color;
@@ -29056,6 +29205,143 @@ declare module "factoria" {
      * @since 0.2.0
      */
     readonly translation: number;
+  }
+  /**
+   * A soft 2D body: a closed outline of points that falls, squashes, pushes rigid bodies and is pushed by them, rests on colliders and tilemaps and collides with other soft bodies (jelly, slime, a balloon, a tyre). It is simulated in the 2D physics step; do not add a RigidBody2D or a Collider2D to the same entity. The Transform follows the centre of the points and the outline's rotation. See docs/SOFT_BODIES_2D.md.
+   * 
+   * Category: Physics
+   * @since 0.75.0
+   */
+  export interface SoftBody2DComponent {
+    /**
+     * false = not simulated, not found by queries, no contacts; the component and its shape stay.
+     * @since 0.75.0
+     */
+    enabled: boolean;
+    /**
+     * The material: jelly (wobbles and springs back), slime (soft, sticky, keeps dents), balloon (round, bouncy, holds its area) or tyre (firm, keeps its shape, grippy). A material field written with 0 or more wins over the preset's value.
+     * @since 0.75.0
+     */
+    preset: "jelly" | "slime" | "balloon" | "tyre";
+    /**
+     * The outline: circle (radius), box (size), capsule (size, vertical) or polygon (points).
+     * @since 0.75.0
+     */
+    shape: "circle" | "box" | "capsule" | "polygon";
+    /**
+     * circle: radius in world units.
+     * @since 0.75.0
+     */
+    radius: number;
+    /**
+     * box/capsule: [width, height] in world units (capsule is vertical).
+     * @since 0.75.0
+     */
+    get size(): Vec2;
+    set size(value: Vec2Like);
+    /**
+     * circle/box/capsule: how many points the outline has. More points bend more finely and cost more.
+     * @since 0.75.0
+     */
+    pointCount: number;
+    /**
+     * polygon: [x0, y0, x1, y1, ...] in the entity's local space, in order around the outline, 3 to 64 points. The outline is centred on the entity: only its shape matters. Put points along long sides. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * @since 0.75.0
+     */
+    get points(): Float32Array;
+    set points(value: Float32Array | readonly number[]);
+    /**
+     * How strongly the outline keeps the length of its sides, 0..1. Below 0 = the preset's value.
+     * @since 0.75.0
+     */
+    stiffness: number;
+    /**
+     * How strongly the body pulls back to its shape, 0..1; 0 = only sides and area hold it. Below 0 = the preset's value.
+     * @since 0.75.0
+     */
+    shapeStiffness: number;
+    /**
+     * How strongly the body keeps its area, 0..1; 0 = it can be flattened freely. Below 0 = the preset's value.
+     * @since 0.75.0
+     */
+    pressure: number;
+    /**
+     * The area the pressure holds, as a multiple of the outline's area: above 1 = blown up like a balloon, 0.25..3. Below 0 = the preset's value.
+     * @since 0.75.0
+     */
+    inflation: number;
+    /**
+     * How fast the wobble dies out, per second; it does not slow the body as a whole. Below 0 = the preset's value.
+     * @since 0.75.0
+     */
+    damping: number;
+    /**
+     * How much of a deep deformation stays as a dent, 0..1; 0 = it springs back. Below 0 = the preset's value.
+     * @since 0.75.0
+     */
+    plasticity: number;
+    /**
+     * The furthest a dent moves a point from the authored outline, as a share of the body's mean radius.
+     * @since 0.75.0
+     */
+    dentLimit: number;
+    /**
+     * Surface friction; 0 = ice, 1 = grippy. Below 0 = the preset's value.
+     * @since 0.75.0
+     */
+    friction: number;
+    /**
+     * Bounce of a hit, as Collider2D.restitution: 0 = none, 1 = all. Below 0 = the preset's value.
+     * @since 0.75.0
+     */
+    bounciness: number;
+    /**
+     * Mass per area, as Collider2D.density; mass = density * outline area. A dynamic rigid body and this one trade momentum by their masses: raise it to carry or stop heavy things.
+     * @since 0.75.0
+     */
+    density: number;
+    /**
+     * Multiplier on world gravity. 0 = floats, negative = falls upwards.
+     * @since 0.75.0
+     */
+    gravityScale: number;
+    /**
+     * Air resistance for movement; 0 = none, higher slows faster.
+     * @since 0.75.0
+     */
+    linearDamping: number;
+    /**
+     * true = the body keeps the Transform's rotation: it deforms but does not roll (a player character).
+     * @since 0.75.0
+     */
+    fixedRotation: boolean;
+    /**
+     * true = a body at rest stops being simulated until something touches it, moves it or takes its support.
+     * @since 0.75.0
+     */
+    allowSleep: boolean;
+    /**
+     * Collision category of this body, 0..31 (as Collider2D.layer).
+     * @since 0.75.0
+     */
+    layer: number;
+    /**
+     * Bitmask of layers this body collides with. -1 = all layers (bit i = layer i).
+     * @since 0.75.0
+     */
+    mask: number;
+    /**
+     * Velocity of the centre [x, y] in world units per second. Read/write: a write changes the speed of every point before the next physics step and keeps the wobble.
+     * @since 0.75.0
+     */
+    get velocity(): Vec2;
+    set velocity(value: Vec2Like);
+    /**
+     * Written by the simulation when plasticity bends the outline: [dx0, dy0, ...] per point, empty without dents. Their mean is taken out (dents never move the body). Saved with the scene; write [] to repair the body. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     * @since 0.75.0
+     */
+    get dents(): Float32Array;
+    set dents(value: Float32Array | readonly number[]);
   }
   /**
    * Simple 3D physics body for arcade games (spheres, oriented boxes, capsules and convex hulls; a triangle-mesh collider is for static level geometry only). Pair it with a Collider3D; add a Joint3D to hinge it to the world or to another body. A capsule body with lockRotation is a simple physics character (for a controller that slides, climbs steps and checks slopes use CharacterController3D instead). Gravity comes from scene settings (gravity3D). Fast bodies are swept against every solid collider (continuous collision, automatic). A dynamic BOX is a rigid body: collisions and friction apply torque at the contact points (inertia from its size and mass), so it tips over a ledge, tumbles and settles on a face; set lockRotation for a character or an upright crate. A sphere is an arcade rolling ball by default (rollWithMotion = true: spun to match its motion, contacts never turn it); with rollWithMotion = false it is a rigid body too: friction at the contact point spins it, so it rolls down slopes and a glancing hit spins it. A tumbling box precesses like a real one. A dynamic body whose fastest point stays under 5 cm/s for half a second falls asleep together with the bodies it touches (no cost, no events); in a pile of 64 or more bodies up to one in 64 may still creep, slower than 0.3 m/s, and the pile sleeps anyway. It wakes when touched by something moving, when gameplay writes its position, rotation or velocity, applies a force, places a static or kinematic body on it, or when what it rests on goes away. A slow rotating body pressed against another dynamic body loses speed (1/s below 0.5 m/s), so a capsule rolling on a pile comes to rest; a body alone on the ground keeps its motion.
@@ -35013,6 +35299,7 @@ declare module "factoria" {
     RigidBody2D: RigidBody2DComponent;
     Collider2D: Collider2DComponent;
     Joint2D: Joint2DComponent;
+    SoftBody2D: SoftBody2DComponent;
     RigidBody3D: RigidBody3DComponent;
     Collider3D: Collider3DComponent;
     Heightfield3D: Heightfield3DComponent;
@@ -35117,6 +35404,7 @@ declare module "factoria" {
     RigidBody2D: { type?: "static" | "dynamic" | "kinematic"; gravityScale?: number; linearDamping?: number; angularDamping?: number; fixedRotation?: boolean; bullet?: boolean; velocity?: Vec2Like; angularVelocity?: number };
     Collider2D: { shape?: "box" | "circle" | "capsule"; size?: Vec2Like; radius?: number; offset?: Vec2Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; density?: number; layer?: number; mask?: number; oneWay?: boolean };
     Joint2D: { type?: "revolute" | "distance" | "prismatic" | "weld"; connected?: EntityLike; anchor?: Vec2Like; connectedAnchor?: Vec2Like; axis?: Vec2Like; collideConnected?: boolean; length?: number; enableLimit?: boolean; lowerLimit?: number; upperLimit?: number; enableMotor?: boolean; motorSpeed?: number; maxMotorTorque?: number; enableSpring?: boolean; springHertz?: number; dampingRatio?: number };
+    SoftBody2D: { enabled?: boolean; preset?: "jelly" | "slime" | "balloon" | "tyre"; shape?: "circle" | "box" | "capsule" | "polygon"; radius?: number; size?: Vec2Like; pointCount?: number; points?: Float32Array; stiffness?: number; shapeStiffness?: number; pressure?: number; inflation?: number; damping?: number; plasticity?: number; dentLimit?: number; friction?: number; bounciness?: number; density?: number; gravityScale?: number; linearDamping?: number; fixedRotation?: boolean; allowSleep?: boolean; layer?: number; mask?: number; velocity?: Vec2Like; dents?: Float32Array };
     RigidBody3D: { type?: "static" | "dynamic" | "kinematic"; mass?: number; gravityScale?: number; linearDamping?: number; velocity?: Vec3Like; angularVelocity?: Vec3Like; rollWithMotion?: boolean; rollingFriction?: number; angularDamping?: number; lockRotation?: boolean };
     Collider3D: { shape?: "box" | "sphere" | "capsule" | "convex" | "mesh" | "heightfield"; size?: Vec3Like; radius?: number; height?: number; mesh?: string; offset?: Vec3Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; layer?: number; mask?: number; navObstacle?: boolean; navWalkable?: boolean };
     Heightfield3D: { rows?: number; columns?: number; cellSize?: Vec2Like; heightScale?: number; heightOffset?: number; heights?: Float32Array; holes?: Uint8Array };

@@ -897,6 +897,7 @@ Destruction is applied immediately when called outside a frame. With `expectedRe
 | `diff` | boolean | no | true = the result also carries `diff`: what this call changed, in the shape of scene.diff (entities added, removed, changed; field changes as JSON pointers with before and after). Default: no diff. |
 | `id` | string | yes | Entity id (or name). |
 | `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is destroyed and the call fails with stale_revision. Omitted: no check. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ## `scene.diff`
 
@@ -966,6 +967,7 @@ Accepts the entity id or its name. `revision` is the entity's edit revision: a n
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `id` | string | yes | Entity id (or name). |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ## `scene.import_ascii` (modifies state)
 
@@ -1031,6 +1033,7 @@ Filters: name (substring, case-insensitive), tag (exact), component (name). limi
 | `tag` | string | no | Only entities having this tag. |
 | `component` | string | no | Only entities having this component, e.g. RigidBody2D. |
 | `limit` | integer | no | Maximum entities returned. Default 100. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ## `scene.load` (modifies state)
 
@@ -1157,6 +1160,7 @@ Capabilities: read, state
 | `fields` | object | no | Field name -> value. |
 | `merge` | boolean | no | true = read `fields` as an RFC 7386 JSON merge-patch: objects (Script.props) merge into the current value recursively, null deletes a key (or resets a plain field to its default). false = every given field is replaced as a whole. Default false. |
 | `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is written and the call fails with stale_revision (the hint has the current component). Omitted: no check. Not for SceneSettings. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ## `scene.set_parent` (modifies state)
 
@@ -1200,6 +1204,7 @@ Either pass entity JSON ({name, id?, tags?, components:{...}}) or {prefab, posit
 | `id` | string | no |  |
 | `tags` | array | no |  |
 | `components` | object | no | Component name -> field object. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ## `skin.auto_weights` (modifies state)
 
@@ -1249,6 +1254,22 @@ Capabilities: read, state
 | `bone` | any | no | Bone index in SpriteSkin.bones, or the bone's name or id. Not needed for smooth. |
 | `weight` | number | no | set: the new weight 0..1. add: the amount to add (may be negative). smooth: how far toward the neighbours' average, 0..1 (default 0.5). |
 | `mode` | string ["set","add","smooth"] | no | How the weight is applied. Default "set". |
+
+## `softbody.outline_from_sprite` (modifies state)
+
+Since 0.75.0.
+
+Trace a SoftBody2D outline around the opaque pixels of the entity's Sprite.
+
+Capabilities: read, state
+
+Writes SoftBody2D.points (shape polygon) from the alpha of what the Sprite shows (its region or animator frame, with flipX / flipY, size and pivot), adding a SoftBody2D (preset jelly) when the entity has none. The outline covers every pixel with alpha >= `alpha`, holes filled, with `points` points spread along it. The entity moves to the centre of the outline and Sprite.pivot and the children are moved back, so nothing moves on screen; dents are cleared. An empty picture or one in several separate parts is an error. Result: {entity, points, centre: [x, y] (where the new origin was in the old local space), added?}. Example: softbody.outline_from_sprite {"entity":"blob","points":20}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The Sprite entity (id or name). |
+| `points` | integer | no | Points of the outline. Default 24. |
+| `alpha` | integer | no | A pixel belongs to the body when its alpha (0..255) is at least this. Default 128. |
 
 ## `spline.connect` (modifies state)
 

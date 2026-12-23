@@ -208,6 +208,35 @@ TEST_CASE("templates: scripts, tools and test files load on the minimal host") {
     }
 }
 
+TEST_CASE("a SoftBody2D gets the 2D collision callbacks and scripts can push it") {
+    TestHost h("softbody");
+    h.file("scripts/blob.js", R"(
+import { Behaviour, physics } from "factoria";
+globalThis.L = [];
+export default class Blob extends Behaviour {
+  onCollisionEnter(o, info) { L.push("hit:" + o.id + ":" + (info.normal.y < -0.5)); }  // from me to the other
+  onTriggerEnter(o) { L.push("trig:" + o.id); }
+}
+)");
+    Json ents = Json::array();
+    ents.push_back(Json::parse(
+        R"({"id":"ground","components":{"Transform":{"position":[0,-100,0]},"Collider2D":{"size":[1000,20]}}})"));
+    ents.push_back(Json::parse(
+        R"({"id":"blob","components":{"Transform":{"position":[0,0,0]},"SoftBody2D":{"radius":20},"Script":{"path":"scripts/blob.js"}}})"));
+    ents.push_back(Json::parse(
+        R"({"id":"zone","components":{"Transform":{"position":[0,-60,0]},"Collider2D":{"size":[100,10],"isTrigger":true}}})"));
+    h.file("scenes/main.scene.json", scene_with(ents).dump());
+    REQUIRE(h.start());
+    REQUIRE(h.load_scene_now("scenes/main.scene.json").empty());
+    h.step_frames(90);
+    CHECK(h.scripts.errors().empty());
+    auto log = h.scripts.eval("L.join(' ')");
+    REQUIRE(log.ok());
+    const std::string text = log->dump();
+    CHECK(text.find("trig:zone") != std::string::npos);
+    CHECK(text.find("hit:ground:true") != std::string::npos);
+}
+
 TEST_CASE("events, timers, collisions, input, raycast") {
     TestHost h("events");
     h.file("scripts/b.js", R"(
@@ -287,6 +316,43 @@ TEST_CASE("errors are recorded once, runaway scripts are stopped") {
     }
     CHECK(tooLong == 1);
     CHECK(typeErr == 1);
+}
+
+TEST_CASE("a reloaded script takes its errors with it, and the next ones are numbered on") {
+    TestHost h("errs-reload");
+    const auto broken = [&](const char* body) {
+        h.file("scripts/e.js", std::string("import { Behaviour } from 'factoria';\nexport default class E extends "
+                                           "Behaviour {\n  onUpdate() { ") +
+                                   body + " }\n}\n");
+    };
+    broken("this.nothing.x = 1;");
+    h.file("scripts/other.js", "import { Behaviour } from 'factoria';\nexport default class O extends Behaviour {\n  "
+                               "onStart() { this.gone.y = 1; }\n}\n");
+    Json ents = Json::array();
+    ents.push_back(Json::parse(R"({"id":"a","components":{"Script":{"path":"scripts/e.js"}}})"));
+    ents.push_back(Json::parse(R"({"id":"b","components":{"Script":{"path":"scripts/other.js"}}})"));
+    h.file("scenes/main.scene.json", scene_with(ents).dump());
+    REQUIRE(h.start());
+    h.load_scene_now("scenes/main.scene.json");
+    h.step_frames(3);
+    REQUIRE(h.scripts.errors().size() == 2);
+    const std::uint64_t last = std::max(h.scripts.errors()[0].serial, h.scripts.errors()[1].serial);
+
+    broken("this.still.x = 1;");
+    h.scripts.reload_module("scripts/e.js");
+    h.step_frames(3);
+    // The other script's stays; the old one of the reloaded file is gone, and the new one comes after both.
+    int kept = 0, fresh = 0;
+    for (const ScriptError& e : h.scripts.errors()) {
+        if (e.file == "scripts/other.js") ++kept;
+        if (e.file == "scripts/e.js") {
+            ++fresh;
+            CHECK(e.message.find("undefined") != std::string::npos);
+            CHECK(e.serial > last);
+        }
+    }
+    CHECK(kept >= 1);
+    CHECK(fresh == 1);
 }
 
 TEST_CASE(

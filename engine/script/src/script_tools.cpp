@@ -562,6 +562,10 @@ void Impl::reload_module(std::string_view modulePath) {
     std::string path = *norm;
     loggedKeys.clear();
     std::vector<std::string> affected = bump_module_versions(path);
+    // What the old code of these files reported no longer holds, and must not fill the list for good.
+    std::erase_if(errors, [&](const ScriptError& e) {
+        return std::find(affected.begin(), affected.end(), e.file) != affected.end();
+    });
     bool toolsAffected = false;
     for (const auto& p : affected)
         if (p.rfind("tools/", 0) == 0) toolsAffected = true;

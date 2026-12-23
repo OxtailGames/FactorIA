@@ -82,6 +82,8 @@ struct CliRunResult {
     double costUsd = 0;  // when the CLI reports it. Claude Code reports the running total of a resumed session.
     bool costIsEstimate =
         false;  // the CLI never reported a total (cancelled, crashed): costUsd is the engine's estimate
+    // model -> why its part of that estimate is at an assumed price (assumed_price_note); empty when costUsd is the CLI's.
+    std::map<std::string, std::string> assumedPriceNotes;
     int exitCode = 0;
     int turns = 0;
     std::string sessionId;
@@ -215,6 +217,8 @@ public:
     // the price table until the `result` brings the CLI's own totals, which replace them.
     double cost_usd() const { return costUsd_; }
     bool cost_is_estimate() const { return !costFinal_; }
+    // model -> note, for the models of the stream counted at an assumed price.
+    const std::map<std::string, std::string>& assumed_price_notes() const { return assumedNotes_; }
     // The price of a model that has none in the table (ProviderConfig::pricing); the model of each message is looked up first.
     void set_pricing(Pricing p) { pricing_ = p; }
     bool saw_result() const { return sawResult_; }
@@ -232,6 +236,8 @@ private:
     double costUsd_ = 0;
     bool costFinal_ = false;  // costUsd_ is the CLI's total
     Pricing pricing_;
+    std::map<std::string, std::string> assumedNotes_;
+    std::string newNote_;  // one to show: feed_claude turns it into an Info event
     struct MessageUsage {
         Usage usage;
         u64 cacheWrite1h = 0;

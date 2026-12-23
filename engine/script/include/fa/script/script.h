@@ -451,7 +451,8 @@ struct ScriptError {
     int column = 0;
     std::string message;
     std::string stack;
-    std::string entityId;  // behaviour's entity, if any
+    std::string entityId;      // behaviour's entity, if any
+    std::uint64_t serial = 0;  // 1, 2, 3... in the order errors() took them in; never reused
     std::string to_string() const;
 };
 

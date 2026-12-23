@@ -11,6 +11,7 @@
 #include "export_internal.h"
 #include "fa/core/build_info.h"
 #include "fa/core/integrity.h"
+#include "fa/live/protocol.h"
 #include "fa/core/pack.h"
 #include "fa/script/bytecode.h"
 #include "fa/tooling/icons.h"
@@ -112,8 +113,13 @@ Result<void> check_player_build(const ExportOptions& o, const stdfs::path& playe
         }
     }
     const std::string mine = build_fingerprint();
-    if (mine == "unknown") return {};
     auto data = read_file(player);
+    // The development player (the one with the live link: its protocol's name is in the binary) never goes into a release.
+    if (o.release && data && data->find(live::kProtocol) != std::string::npos)
+        return err("export: '" + generic(player) +
+                       "' is the development player (it has the live link), which never goes into a release export",
+                   "pass the normal player (factoria_player) with --player or --mobile-dir, or leave release out");
+    if (mine == "unknown") return {};
     if (!data || !looks_like_executable(std::string(data->substr(0, 4)))) return {};
     const std::string theirs = find_build_fingerprint(*data);
     if (theirs == mine || theirs == "unknown") return {};

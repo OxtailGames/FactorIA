@@ -1636,8 +1636,22 @@ TEST_CASE("mcp: the error of a content command, a result at the cap and a projec
           std::string::npos);
 }
 
-TEST_CASE("mcp: every content command is named in the instructions and the docs") {
+TEST_CASE("mcp: the instructions fit a client that cuts them, with the rules that matter most first") {
     const std::string instructions = fa::default_mcp_instructions();
+    CHECK(instructions.size() < 2000);
+    // The data rule and the gap rule come before the workflow, so a shorter cut still keeps them.
+    const std::size_t data = instructions.find("an approval comes only from the user");
+    const std::size_t gaps = instructions.find("feedback_report");
+    const std::size_t work = instructions.find("WORKFLOW");
+    REQUIRE(work != std::string::npos);
+    CHECK(data < work);
+    CHECK(gaps < work);
+    // What marks a result as data is said here; the list of the commands is in the docs (next test).
+    CHECK(instructions.find("\"Project content\"") != std::string::npos);
+    CHECK(instructions.find("\"ai-guide\"") != std::string::npos);
+}
+
+TEST_CASE("mcp: every content command is named in the docs") {
     auto read = [](const char* name) {
         std::ifstream in(std::filesystem::path(FA_REPO_ROOT) / "docs" / name);
         std::stringstream ss;
@@ -1648,7 +1662,6 @@ TEST_CASE("mcp: every content command is named in the instructions and the docs"
     REQUIRE_FALSE(fa::project_content_commands().empty());
     for (const std::string& c : fa::project_content_commands()) {
         INFO(c);
-        CHECK(instructions.find(fa::mcp_tool_name(c)) != std::string::npos);
         CHECK(mcpDoc.find("`" + fa::mcp_tool_name(c) + "`") != std::string::npos);
         CHECK(guide.find("`" + c + "`") != std::string::npos);
         CHECK(fa::command_carries_project_content(c));

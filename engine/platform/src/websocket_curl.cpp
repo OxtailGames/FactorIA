@@ -178,6 +178,7 @@ public:
     }
 
     std::size_t poll(std::vector<WebSocketEvent>& out) { return queue_->drain(out); }
+    std::uint64_t bytes_received() const { return received_; }
 
 private:
     static ws::SessionOptions make_options(std::size_t max) {
@@ -571,6 +572,7 @@ private:
                     break;
                 }
                 if (r == 0) break;
+                received_ += got;
                 {
                     std::lock_guard<std::mutex> lock(mutex_);
                     session_.feed(buf.data(), got, events);
@@ -641,6 +643,7 @@ private:
     std::string outgoing_;  // queued behind inflight_
     std::size_t sent_ = 0;  // bytes of inflight_ written
     std::atomic<WebSocketState> state_{WebSocketState::Connecting};
+    std::atomic<std::uint64_t> received_{0};
     std::atomic<bool> stop_{false}, abort_{false};
     bool dead_ = false;  // the queue ended under the thread (push answered false); only the thread reads and writes it
     Clock::time_point closeAsked_;
@@ -666,6 +669,7 @@ public:
     Result<void> close(int code, std::string_view reason) override { return core_->close(code, reason); }
     std::size_t buffered_amount() const override { return core_->buffered_amount(); }
     std::size_t poll(std::vector<WebSocketEvent>& out) override { return core_->poll(out); }
+    std::uint64_t bytes_received() const override { return core_->bytes_received(); }
 
 private:
     std::shared_ptr<Core> core_;

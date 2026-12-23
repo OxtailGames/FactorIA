@@ -821,10 +821,19 @@ static Result<void> check_playable_features_of(const Project& p, const stdfs::pa
     return result;
 }
 
-// Gradle's working folders in an Android export (relative, forward slashes): the Gradle daemon, alive for 15 minutes after
-// a build (platforms/android/gradle.properties), keeps files in them open, which on Windows stops a delete; they also
-// make the next build incremental. An export over an Android export keeps them, and the report does not list them.
-bool gradle_working_dir(const std::string& rel) {
+// The folders of an export that the build of the app works in (relative, forward slashes). An export over such an export
+// keeps them, and the report does not list them.
+//   Gradle (Android): the Gradle daemon, alive for 15 minutes after a build (platforms/android/gradle.properties), keeps
+//     files in them open, which on Windows stops a delete; they also make the next build incremental.
+//   Xcode (the iOS development app only, `live`): ./build_ios.sh builds in build/, and keeping it spares "Run again" a
+//     build of the whole engine. Any other iOS export starts clean.
+enum class BuildFolders { None, Gradle, Xcode };
+BuildFolders build_folders(const std::string& platform, bool live) {
+    if (platform == "android") return BuildFolders::Gradle;
+    return platform == "ios" && live ? BuildFolders::Xcode : BuildFolders::None;
+}
+bool build_working_dir(BuildFolders kept, const std::string& rel) {
+    if (kept != BuildFolders::Gradle) return kept == BuildFolders::Xcode && rel == "build";
     if (rel == ".gradle" || rel == ".kotlin" || rel == "build" || rel == "app/build") return true;
     if (rel.rfind("plugins/", 0) != 0) return false;
     const std::size_t slash = rel.find('/', 8);  // plugins/<name>/build
@@ -845,10 +854,34 @@ bool held_while_running(const std::string& rel) {
     return rel.find('/') == std::string::npos && ext.empty();                // a Linux player at the top
 }
 
-// Deletes the previous export in `outRoot`; an Android one keeps Gradle's working folders (and the folders around them).
-void remove_output(const stdfs::path& outRoot, bool keepGradle, std::error_code& ec) {
+// What a kept Xcode build folder must not carry over: the CMake cache (an option this export no longer passes, such as
+// a removed plugin, would stay set), the project made from it, and the apps already assembled (Xcode leaves in a bundle
+// the files it no longer copies). The object files stay, and Xcode puts the app together again.
+void remove_stale_xcode_output(const stdfs::path& build, std::error_code& ec) {
+    std::vector<stdfs::path> stale = {build / "CMakeCache.txt", build / "FactorIA.xcodeproj"};
+    // build/<config>/*.app with the downloaded engine; build/player/<config>/*.app when it is built from source.
+    std::error_code lec;
+    for (stdfs::recursive_directory_iterator it(os_path(build), lec), end; !lec && it != end; it.increment(lec)) {
+        std::error_code tec;
+        if (!it->is_directory(tec) || tec) continue;
+        if (it->path().extension() == ".app") {
+            stale.push_back(it->path());
+            it.disable_recursion_pending();
+        } else if (it.depth() >= 3) {
+            it.disable_recursion_pending();
+        }
+    }
+    for (const stdfs::path& path : stale) {
+        std::error_code rec;
+        fs::remove_tree(path, rec);
+        if (rec && !ec) ec = rec;
+    }
+}
+
+// Deletes the previous export in `outRoot`, keeping the build's working folders (and the folders around them).
+void remove_output(const stdfs::path& outRoot, BuildFolders kept, std::error_code& ec) {
     ec.clear();
-    if (!keepGradle) {
+    if (kept == BuildFolders::None) {
         fs::remove_tree(outRoot, ec);
         return;
     }
@@ -869,8 +902,11 @@ void remove_output(const stdfs::path& outRoot, bool keepGradle, std::error_code&
             const stdfs::path path = dir / name;
             std::error_code tec;
             const bool folder = stdfs::is_directory(stdfs::symlink_status(os_path(path), tec));
-            if (folder && gradle_working_dir(rel)) continue;
-            if (folder && holds_gradle_working_dir(rel)) {
+            if (folder && build_working_dir(kept, rel)) continue;
+            // The marker stays beside a kept build/, so that an export that fails now does not leave a folder the next
+            // one refuses to replace.
+            if (kept == BuildFolders::Xcode && rel == kExportMarkerFile) continue;
+            if (folder && kept == BuildFolders::Gradle && holds_gradle_working_dir(rel)) {
                 clear(path, rel);  // the folder itself stays
                 continue;
             }
@@ -880,17 +916,18 @@ void remove_output(const stdfs::path& outRoot, bool keepGradle, std::error_code&
         }
     };
     clear(outRoot, "");
+    if (kept == BuildFolders::Xcode) remove_stale_xcode_output(outRoot / "build", ec);
 }
 
-// The files of an export, relative to its root. An Android export that ran Gradle holds thousands of build products too
-// (.gradle/, build/, app/build/, plugins/<name>/build/): they are not part of the export and are left out.
-std::vector<std::string> list_files(const stdfs::path& root, bool skipGradleOutput) {
+// The files of an export, relative to its root. A build that ran in it (Gradle: .gradle/, build/, app/build/,
+// plugins/<name>/build/; Xcode: build/) left thousands of products: they are not part of the export and are left out.
+std::vector<std::string> list_files(const stdfs::path& root, BuildFolders kept) {
     std::vector<std::string> out;
     std::error_code ec;
     const stdfs::path osRoot = os_path(root);
     for (stdfs::recursive_directory_iterator it(osRoot, ec), end; !ec && it != end; it.increment(ec)) {
         const std::string rel = generic(it->path().lexically_relative(osRoot));
-        if (skipGradleOutput && it->is_directory(ec) && gradle_working_dir(rel)) {
+        if (kept != BuildFolders::None && it->is_directory(ec) && build_working_dir(kept, rel)) {
             it.disable_recursion_pending();
             continue;
         }
@@ -1138,6 +1175,15 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false, b
     if (options.singleFile && plan.platform != "web")
         return err("export: /singleFile applies to the web platform only (this export is for " + plan.platform + ")",
                    "pass platform \"web\" with singleFile, or leave singleFile out");
+    // A live export is the development app of a phone (docs/LIVE_EDITS.md): both contradictions stop before any work.
+    if (options.live && plan.platform != "android" && plan.platform != "ios")
+        return err("export: /live applies to android and ios only (this export is for " + plan.platform + ")",
+                   "on a computer run the development player on the project: factoria_player_dev <project> --live "
+                   "<project>/.factoria/live-pairing.json (project.live writes that file; docs/LIVE_EDITS.md)");
+    if (options.live && options.release)
+        return err("export: /live with /release: a release export never carries the live link, with or without "
+                   "export.protect",
+                   "leave release out for a development app, or leave live out for the build you publish");
     auto project = load_and_validate(options, plan.platform, plan.warnings);
     if (!project.ok()) return project.error();
     plan.project = std::move(project.value());
@@ -1194,8 +1240,28 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false, b
         plan.mobile = std::move(setup.value());
         if (plan.mobile
                 .prebuilt) {  // the engine compiled from source is this checkout's; prebuilt libraries have a fingerprint
-            std::vector<stdfs::path> libs;
-            if (plan.platform == "android")
+            std::vector<stdfs::path> libs;  // the ones with a build fingerprint
+            if (options.live) {
+                std::vector<stdfs::path> needed;
+                if (plan.platform == "android")
+                    for (const char* abi : kAndroidAbis)
+                        needed.push_back(plan.mobile.libs / "jniLibs" / abi / kAndroidDevLib);
+                else
+                    for (const char* slice : kIosSlices)
+                        for (const char* lib : kIosDevLibs)
+                            needed.push_back(plan.mobile.libs / slice / kIosDevDir / lib);
+                for (const stdfs::path& lib : needed) {
+                    std::error_code missing;
+                    if (!stdfs::is_regular_file(os_path(lib), missing))
+                        return err("export: the prebuilt players in '" + generic(plan.mobile.libs) +
+                                       "' have no development player, which a live export needs (missing " +
+                                       generic(lib) + ")",
+                                   "use the mobile libraries of this FactorIA version (`factoria setup players`), or "
+                                   "--engine-root <FactorIA checkout> to build them from source");
+                    // libfa_live.a, the second iOS archive, carries no fingerprint of its own.
+                    if (lib.filename() != stdfs::path(kIosDevLibs[1])) libs.push_back(lib);
+                }
+            } else if (plan.platform == "android")
                 for (const char* abi : kAndroidAbis) {
                     libs.push_back(plan.mobile.libs / "jniLibs" / abi / "libfactoria_player.so");
                     if (p.settings.android.vulkanPlayer && android_vulkan_libs_present(plan.mobile.libs))
@@ -1536,6 +1602,8 @@ Json ExportPlan::to_json() const {
     Json j = Json::object();
     j["platform"] = platform;
     j["outputDir"] = outputDir;
+    if (live) j["live"] = true;
+    if (!appId.empty()) j["appId"] = appId;
     if (!mode.empty()) j["mode"] = mode;
     if (!format.empty()) j["format"] = format;
     if (!artifact.empty()) j["artifact"] = artifact;
@@ -1583,8 +1651,10 @@ Result<SecretScanResult> scan_project_for_secrets(const std::string& projectDir,
 static ExportPlan export_plan_of(const ExportOptions& requested, const Plan& plan) {
     const ExportOptions options = effective_options(requested);
     ExportPlan out;
+    out.live = options.live;
     out.platform = plan.playable ? "playable" : plan.platform;
     out.outputDir = generic(plan.outRoot);
+    if (options.live) out.appId = plan.project.id;  // live is android and ios only
     if (plan.platform == "android" || plan.platform == "ios")
         out.mode = plan.mobile.prebuilt ? "prebuilt" : "source";
     else if (plan.platform == "web") {
@@ -1632,6 +1702,7 @@ Result<ExportPlan> plan_export_with_scan(const ExportOptions& options, SecretSca
 }
 
 Result<ExportReport> export_project(const ExportOptions& requested) {
+    const fs::UnflushedWrites remade;  // the output and its caches are made again by the next export
     const ExportOptions options = effective_options(requested);
     auto planned = make_plan(requested, true);  // every check first: a failed one leaves the previous export in place
     if (!planned.ok()) return planned.error();
@@ -1679,11 +1750,11 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
     if (ec) return err("export: cannot create output directory '" + generic(plan.outParent) + "': " + ec.message());
     // Always a fresh <slug>-<platform> folder; the plan checked that an export wrote it. On Windows a game running from it
     // holds its exe, its libraries and its pack open, and a delete would stop half-way: look first, and delete nothing
-    // then. An Android export keeps Gradle's working folders (the daemon holds files in them; gradle_working_dir).
-    const bool keepGradle = platform == "android";
-    const auto probed = [keepGradle](const stdfs::path& rel, bool folder) {
+    // then. An Android export and an iOS development app keep their build's working folders (build_folders).
+    const BuildFolders kept = build_folders(platform, options.live);
+    const auto probed = [kept](const stdfs::path& rel, bool folder) {
         const std::string r = fs::path_to_utf8(rel);
-        return folder ? !(keepGradle && gradle_working_dir(r)) : held_while_running(r);
+        return folder ? !build_working_dir(kept, r) : held_while_running(r);
     };
     bool markLost = false;
     const stdfs::path busy = fs::find_file_in_use(outRoot, probed, 100000, &markLost);
@@ -1698,7 +1769,7 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
                    "Windows does not let a program delete or replace a file that is open, and the export replaces that "
                    "folder. "
                    "Nothing was deleted: the previous export is as it was.");
-    remove_output(outRoot, keepGradle, ec);
+    remove_output(outRoot, kept, ec);
     if (ec) {
         const bool held = fs::is_sharing_violation(ec) && ec != std::errc::permission_denied;
         return err(
@@ -1735,23 +1806,23 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
     const std::vector<std::string> projectFiles = files;  // before the asset steps swap files for their converted forms
     const SetupContext thisMachine;
     if (auto assetsReady = prepare_game_assets(p, platform, files, report, options.setup ? *options.setup : thisMachine,
-                                               options.vulkan);
+                                               options.vulkan, options.live);
         !assetsReady.ok()) {
-        remove_output(outRoot, keepGradle, ec);
+        remove_output(outRoot, kept, ec);
         return assetsReady.error();
     }
 
     // The storage secret goes into the player slot of a protected release export, so the factoria.json that ships has none.
     if (storage_secret_leaves_pack(options, p)) {
         if (auto stripped = stage_storage_secret_strip(p, platform); !stripped.ok()) {
-            remove_output(outRoot, keepGradle, ec);
+            remove_output(outRoot, kept, ec);
             return stripped.error();
         }
     }
 
     // export.steam as the export resolved it goes into the pack's factoria.json (after the strip above: it adds to that copy).
     if (auto steam = stage_steam_settings(p, platform); !steam.ok()) {
-        remove_output(outRoot, keepGradle, ec);
+        remove_output(outRoot, kept, ec);
         return steam.error();
     }
 
@@ -1766,7 +1837,7 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
         if (platform == "android") {
             auto prepared = prepare_protection(options, p, report);
             if (!prepared.ok()) {
-                remove_output(outRoot, keepGradle, ec);
+                remove_output(outRoot, kept, ec);
                 return prepared.error();
             }
             androidProtection = std::move(prepared.value());
@@ -1801,9 +1872,14 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
     if (r.ok() && platform == "android")
         r = build_android(options, p, plan.mobile, plan.android, outRoot, report, keepOutput);
     if (!r.ok()) {
-        if (!keepOutput) remove_output(outRoot, keepGradle, ec);
+        if (!keepOutput) remove_output(outRoot, kept, ec);
         return r.error();
     }
+    if (options.live)
+        report.nextSteps.insert(
+            report.nextSteps.begin(),
+            "This is the development app, with the live link (docs/LIVE_EDITS.md): `devices.deploy` "
+            "installs it and gives it the pairing of project.live. Never publish it.");
     if (platform == "macos") {  // last: the signature seals every file of the bundle, the notices too
         const std::string app = fs_safe_name(p.name) + ".app";
         if (std::string why = sign_app_ad_hoc(outRoot / app); !why.empty()) {
@@ -1824,7 +1900,7 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
     for (std::string& w : embedScope.warnings) report.warnings.push_back(std::move(w));
     embedScope.warnings.clear();
     report.outputDir = generic(outRoot);
-    report.files = list_files(outRoot, platform == "android");
+    report.files = list_files(outRoot, kept);
     if (plan.playable)
         if (auto strict = playable_strict_error(options, report))
             return *strict;  // the files stay: the message says so
@@ -1946,6 +2022,7 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         "out":{"type":"string","x-fa-path":"write","description":"Parent folder of the export, relative to the project folder and inside it (an absolute path only from the command line). Default: build/export."},
         "format":{"type":"string","enum":["apk","aab","gradle","appimage","msix","folder"],"description":"Windows: msix also writes <slug>-windows.msix next to the export folder, the Microsoft Store package (any host; identity in export.windows.msix); folder (the default unless export.windows.format says otherwise) writes only the folder. Android: apk (an installable app, the default unless export.android.format says otherwise), aab (the Google Play bundle) or gradle (only the Gradle project, nothing is built and no JDK or SDK is needed); apk and aab run Gradle and need a JDK 17+ and the Android SDK. Linux: appimage also builds <slug>-x86_64.AppImage, the whole game as one file (needs Linux x86_64 or WSL, and `setup.install` component appimage once). Other platforms ignore it."},
         "release":{"type":"boolean","description":"Android: build the release APK/AAB (signed with export.android.signing and the keystore passwords from FACTORIA_ANDROID_KEYSTORE_PASSWORD / FACTORIA_ANDROID_KEY_PASSWORD or ~/.factoria/export.json; without a keystore it is an error, see allowDebugKey). Desktop (linux, windows, macos): the game ships as ONE archive, game.pak, instead of the game/ folder, with the scripts compiled to bytecode unless export.scriptBytecode is false in factoria.json. iOS: only changes the build commands of the iOS script.","default":false},
+        "live":{"type":"boolean","description":"android and ios only, never with release: export the development app, the player with the live link to this computer (project.live), so changed scripts, scenes and assets arrive in the running game (docs/LIVE_EDITS.md). Same app id as the normal debug export; Android draws with OpenGL and gets the INTERNET permission, iOS gets NSLocalNetworkUsageDescription. devices.deploy does the export, installs it and pairs it in one call.","default":false},
         "allowDebugKey":{"type":"boolean","description":"Android release build without a keystore (no export.android.signing in factoria.json): sign with the debug key instead of failing. Fine for trying the build on your own device; Google Play rejects such an app, so never upload it. Create a real keystore for the store (keytool -genkeypair, or the editor's Platform settings > Android).","default":false},
         "player":{"type":"string","x-fa-path":"read","description":"The player to bundle, an absolute path or one relative to the project folder; the CLI flag is --player. Desktop (linux, windows, macos): the factoria_player binary, e.g. one built for another OS. Web: the folder with factoria_player.js and factoria_player.wasm, or factoria_player.js. Default: the player next to this factoria for its own platform, or the one `factoria setup players` downloaded for another."},
         "singleFile":{"type":"boolean","description":"Web only: write ONE html file, <slug>-web/<slug>.html, with the player's JavaScript, the wasm (deflated), the icon and the game inlined (as base64), that runs offline from a double click (file://) in a browser with no server. No zip, no loose files besides FACTORIA_NOTICES.txt. Refused with an error that says how to fix it when the page would be over singleFileMaxMb, or when the web player needs a server (a threaded build with shared memory needs cross-origin isolation headers, which a file cannot have). The CLI flag is --single-file.","default":false},
@@ -1987,6 +2064,7 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
             throw CommandError("invalid_argument", "Unknown format '" + o.format + "'.",
                                did_you_mean(o.format, all_export_formats()));
         o.release = tooling_detail::arg_bool(args, "release", false);
+        o.live = tooling_detail::arg_bool(args, "live", false);
         o.singleFile = tooling_detail::arg_bool(args, "singleFile", false);
         o.network = tooling_detail::arg_string(args, "network", false);
         o.storeUrl = tooling_detail::arg_string(args, "storeUrl", false);

@@ -31,6 +31,7 @@
 #include "editor_internal.h"
 #include "fa/ai/commands.h"
 #include "fa/ai/project_settings.h"
+#include "fa/live/protocol.h"
 #include "fa/mcp/server.h"
 #include "fa/tooling/play_auto.h"
 #include "imgui_internal.h"
@@ -422,20 +423,29 @@ std::shared_ptr<CommandRegistry> Editor::make_proxy_registry(AiRun& run) {
         // A critic's or reviewer's run (its MCP endpoint included) holds only the commands that observe and play: the capability set
         // of those roles has to allow the PNGs of game.screenshot, so the set alone would not keep scene.save out.
         if (ai::is_review_role(run.role) && !ai::is_read_only_tool(info)) continue;
+        // With `device` a command waits for a linked game, so it runs here too. The handler is copied now: the agent
+        // thread never reads the engine's registry.
+        const CommandHandler onDevice =
+            live::is_device_command(name) ? engine_->commands().handler(name) : CommandHandler();
         if (name == "play.auto") {
             // A run plays for minutes in a `factoria` child process and touches no engine state of the editor, so it runs right here on
             // the agent thread: through the queue it would hold the UI thread for the whole run (the window frozen, Stop and closing
             // unable to end it). The run's cancel flag kills the child when the person presses Stop.
-            reg->add(info, [this, r, dir = projectDir_](const Json& args) -> Json {
+            reg->add(info, [this, r, name, onDevice, dir = projectDir_](const Json& args) -> Json {
                 struct Listed {  // the Play sessions window reads the folder again, whether the run ended well or not
                     std::atomic<bool>& flag;
                     ~Listed() { flag = true; }
                 } listed{playSessionsOutside_};
+                if (onDevice &&
+                    command_runs_on_device(name, args))  // no child: the link to the device is this process's
+                    return run_waiting_for_device(onDevice, args, r->cancel);
                 return play_auto_in_child(dir, args, &r->cancel);
             });
             continue;
         }
-        reg->add(info, [this, r, name](const Json& args) -> Json {
+        reg->add(info, [this, r, name, onDevice](const Json& args) -> Json {
+            if (onDevice && command_runs_on_device(name, args))
+                return run_waiting_for_device(onDevice, args, r->cancel);
             // The run's chat id tags the job: the main thread knows which chat each command belongs to (ai_note_command).
             CommandResult res = queue_.call(name, args, &r->cancel, r->chatId);
             if (!res.ok) {

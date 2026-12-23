@@ -5,6 +5,7 @@
 #include <format>
 
 #include "fa/scene/particle_store.h"
+#include "fa/scene/soft_body2d.h"
 #include "fa/scene/world.h"
 
 namespace fa {
@@ -139,6 +140,19 @@ void World::rebase(Vec3 offset) {
     each<Joint3D>([&](Entity, Joint3D& j) { shift_joint3d(j, offset); });
     each<NavLink3D>([&](Entity, NavLink3D& l) { l.end -= offset; });
     each<LightProbeGroup>([&](Entity, LightProbeGroup& g) { shift_points(g.points, offset); });
+    // A soft body's points are world positions: they move as its entity did (lastPos too, or it would look teleported).
+    each<SoftBody2D>([&](Entity e, SoftBody2D& soft) {
+        Entity root = e;
+        while (!parent(root).is_null()) root = parent(root);
+        if (!follows_floating_origin(*this, root)) return;
+        const Vec3 d = root_shift(*this, root, offset);
+        const Vec2 d2{d.x, d.y};
+        for (std::vector<Vec2>* points : {&soft.rt.points, &soft.rt.previous})
+            for (Vec2& p : *points) p -= d2;
+        soft.rt.center -= d2;
+        soft.rt.previousCenter -= d2;
+        soft.rt.lastPos -= d;
+    });
     // 3. What the world keeps between frames: particles, queued feel actions.
     particles_->shift(*this, offset);
     feel_.shift(offset);

@@ -626,8 +626,8 @@ TEST_CASE("model.texture: removing the section takes the bake's layers and masks
     for (const std::string& rel : {base, rough}) {
         CAPTURE(rel);
         const std::string text = read_all(t.p.file(rel));
-        for (const Json& l : parse_json(text, "d").value()["layers"])
-            CHECK_FALSE(l["name"].get<std::string>().starts_with("model: "));
+        const Json layers = parse_json(text, "d").value()["layers"];
+        for (const Json& l : layers) CHECK_FALSE(l["name"].get<std::string>().starts_with("model: "));
         CHECK(text.find("crate.mask_") == std::string::npos);
         CHECK(image_bake_status(t.p.dir, rel).state == ImageBakeState::Fresh);
     }

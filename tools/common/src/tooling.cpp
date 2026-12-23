@@ -9,6 +9,7 @@
 #include "fa/tooling/crypto_sign.h"
 #include "fa/tooling/ios_sim.h"
 #include "fa/tooling/level_texture.h"
+#include "fa/tooling/live_host.h"
 #include "fa/tooling/material_graph.h"
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/menu_kit.h"
@@ -31,6 +32,7 @@
 #include "fa/tooling/validator.h"
 #include "fa/tooling/ui_lint.h"
 #include "fa/tooling/video_check.h"
+#include "live_internal.h"
 #include "toon_material.h"
 #include "usd_export.h"
 
@@ -54,6 +56,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_export_commands(registry, projectDir);
     register_project_keys_commands(registry, projectDir);
     register_serve_web_commands(registry, projectDir);
+    register_live_commands(registry, projectDir);
     register_validator_commands(registry, projectDir);
     register_publish_commands(registry, projectDir);
     register_ios_sim_commands(registry, projectDir);
@@ -148,7 +151,9 @@ void register_project_commands(Engine& engine, const std::string& projectDir, bo
                 "(physics.raycats), a literal component name that is wrong, a module whose top level throws, and a "
                 "colour array that mixes 0..1 and 0..255, or that has channels over 1 (none over 8) and none in 0..1, "
                 "so it reads as "
-                "almost black (for MeshRenderer.emissive the warning points to emissiveStrength) (docs/SCRIPTING.md, "
+                "almost black (for MeshRenderer.emissive the warning points to emissiveStrength), or that is written "
+                "0..255 throughout, with the 0..1 value to write (not for emissive and light colours) "
+                "(docs/SCRIPTING.md, "
                 "\"What factoria "
                 "validate checks in a script\").";
             Engine* e = &engine;
@@ -234,6 +239,7 @@ void register_project_commands(Engine& engine, const std::string& projectDir, bo
     // `factoria mcp` without a project calls it with an absolute folder), so it is declared writeProject, not writeAnywhere.
     declare_command_capabilities(registry, {{"project.templates", capability_sets::reads()},
                                             {"project.create", capability_sets::writes_project()}});
+    if (!projectDir.empty()) register_device_commands(registry, projectDir);  // after the commands it wraps
 }
 
 }  // namespace fa

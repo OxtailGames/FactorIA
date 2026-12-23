@@ -672,6 +672,7 @@ void GraphPreview::finish(Slot& s, Renderer* renderer) {
         s.nodeErrors = map_compile_errors(job->issues, job->lineNodes);
         return;
     }
+    const fs::UnflushedWrites remade;  // written after every edit, on this thread
     auto a = fs::write_text(abs_path(projectDir_, s.liveSnippet), job->snippet);
     auto b = fs::write_text(abs_path(projectDir_, s.liveMaterial), job->liveText);
     if (!a.ok() || !b.ok()) {

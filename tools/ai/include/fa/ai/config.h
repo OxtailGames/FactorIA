@@ -103,6 +103,10 @@ struct ProviderConfig {
     double timeoutSeconds = 600;
 };
 
+// The price of `model` on this provider: its "pricing", else the built-in table, else, on a Claude provider (anthropic,
+// claude-code), the table's highest price with `assumed` set, else unknown (there is no table for the others).
+Pricing pricing_for(const ProviderConfig& provider, std::string_view model);
+
 // The "assetPricing" object of ai.json for `p` (see the schema); {} when there is nothing to say. The built-in providers' prices are
 // written only when the user changed them.
 Json asset_pricing_to_json(const AssetPricing& p);

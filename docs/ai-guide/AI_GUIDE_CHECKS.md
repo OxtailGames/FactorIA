@@ -114,6 +114,8 @@ extension): [DEBUGGING.md](../DEBUGGING.md).
 
 Inside `script.eval`, the globals are the `"factoria"` names: `world`, `input`, `time`, `session`, `physics`, `rng` and the rest. `game` there is the game object (`game.paused`, `game.project`, `game.screenSize`), not the test object: `game.world` and `game.time` do not exist in scripts.
 
+To check a change on a phone, an emulator or a simulator, keep one process alive (`factoria mcp`, `factoria session` or the editor) and call `devices_deploy` once; from then on every file you save reaches the running app, and `game_state`, `game_logs`, `script_errors`, `game_screenshot`, `game_step`, `game_input`, `scene_get_entity`, `scene_set_component`, `script_eval` and `play_auto` take `"device": "any"` (or an id of `devices_list`) to run in that game. After a save, wait until `devices_list` says the device is `upToDate` and look at its `scriptErrors` and `problems` before you judge the picture. The list of commands and what differs: `docs_read {"name":"live-edits"}`.
+
 ### 11.2 Input replays
 
 `factoria run --headless --frames N --input replay.json --state-out state.json --json` drives a headless run from a file. Frames are 0-based. An entry is applied before its frame is simulated. A screenshot listed for frame N is taken after frame N was simulated. Each entry may hold:
@@ -211,7 +213,7 @@ editor the user can start the same run from **Play > Let the AI play**; it appea
 - Reading raw keys in gameplay. Declare an action in `factoria.json` and read the action.
 - Using `Date.now()` or `new Date()` (the real clock) or `Math.random` (it works, drawing from `rng`, but write `rng`).
   Use `rng`, `dt` and `game.today()`.
-- Mixing colour scales. `[255, 128, 0, 255]` is read as 0..255 because a channel is over 1, so `[255, 255, 255, 1]` has an alpha of 1/255 and `[1, 1, 1, 255]` is black; use 0..1 for every channel, or `"#rrggbb"`. `factoria validate` warns about a mixed array (JSON pointer, both readings).
+- Mixing colour scales. `[255, 128, 0, 255]` is read as 0..255 because a channel is over 1, so `[255, 255, 255, 1]` has an alpha of 1/255 and `[1, 1, 1, 255]` is black; use 0..1 for every channel, or `"#rrggbb"`. `factoria validate` warns about a mixed array (JSON pointer, both readings) and about one written 0..255 throughout (with the 0..1 value to write).
 - Misspelling what a script imports or calls: a wrong name in `import { Behaviour } from "factoria"`, `physics.raycats`, `entity.get("Transfrom")`, a `fa.call("project.<tool>")` in a game script (tools are not exported), or a top level that throws. `factoria validate` reports each with `file:line:column` and a "did you mean" (docs/SCRIPTING.md, "What `factoria validate` checks in a script"); run it after every script edit.
 - Keeping your own data on an entity (`entity.hp = 3`) and reading it before it is written. In `test`, `run` and the editor reading a member an `Entity`, `input`, `world`, `expect(...)` or another namespace does not have throws (`'input' has no 'axs'. Did you mean 'axis'?`); the exported player gives `undefined` instead, so fix it where it throws. Keep state in the Behaviour (`this.hp`) or in a component's fields (docs/SCRIPTING.md, "Reading a member that does not exist").
 - Writing a component name in the wrong case (`entity.get("transform")`). It works and logs one warning with the exact name; write `"Transform"`.

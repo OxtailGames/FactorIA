@@ -7,6 +7,7 @@
 #include "fa/core/json.h"
 #include "fa/core/reflect.h"
 #include "fa/scene/particle_store.h"
+#include "fa/scene/soft_body2d.h"
 #include "fa/scene/world.h"
 
 namespace fa {
@@ -206,6 +207,24 @@ StateHash world_state_hash(const World& world, const StateHashOptions& options) 
                 all.f32(p.random);
                 all.u8(p.group);
             }
+        }
+        // Soft bodies too (SoftBody2D.rt): the points and their velocities, the rest shape as dented, and what decides
+        // when a body sleeps or is put right. `previous` follows from the step before.
+        for (Entity e : world.entities()) {
+            const SoftBody2D* soft = world.get<SoftBody2D>(e);
+            if (!soft || soft->rt.points.empty()) continue;
+            const SoftBody2DRuntime& rt = soft->rt;
+            all.u64(e.bits());
+            all.u64(std::uint64_t(rt.points.size()));
+            for (const std::vector<Vec2>* v : {&rt.points, &rt.velocities, &rt.plastic})
+                for (const Vec2& p : *v) {
+                    all.f32(p.x);
+                    all.f32(p.y);
+                }
+            all.f32(rt.angle);
+            all.f32(rt.stillTime);
+            all.u32(std::uint32_t(rt.tangledSteps));
+            all.u8(rt.asleep ? 1 : 0);
         }
         // The crowd agents are simulation state too (Crowd.rt is not reflected, so not in the loop above): position, velocity, facing,
         // phase, clip, tint, walking speed, stuck time and arrival of each live agent, in slot order. The tier is how it is drawn, not what

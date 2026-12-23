@@ -664,6 +664,14 @@ static void read_pricing(const Json& j, Pricing& p) {
     p.known = true;
 }
 
+Pricing pricing_for(const ProviderConfig& provider, std::string_view model) {
+    if (provider.pricing.known) return provider.pricing;
+    if (const Pricing listed = builtin_pricing(model); listed.known) return listed;
+    if (provider.kind == ProviderKind::Anthropic || provider.kind == ProviderKind::ClaudeCode)
+        return highest_claude_pricing();
+    return {};
+}
+
 // "assetPricing": the schema has checked the shape. A number for the image is the price of any size and quality.
 static AssetPricing read_asset_pricing(const Json& j) {
     AssetPricing p;

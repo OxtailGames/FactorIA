@@ -20,9 +20,6 @@ namespace fa::editor {
 struct PaintPlacement {
     Mat4 world, inverse;
     Vec3 offset{};
-    // The world matrix mirrors (an odd number of negative scales): the renderer culls by winding, so a one-sided surface
-    // shows where it faces AWAY from the camera (the model is seen inside out).
-    bool mirrored = false;
     bool flat = false;  // a scale of zero: nothing to hit
 
     static PaintPlacement of(const Mat4& world, Vec3 offset);
@@ -34,8 +31,8 @@ struct ScenePaintHit {
     float t = 0;   // along the world ray, in the units of its direction
 };
 
-// The surface of `mesh` (the canvas's) that the viewport shows along the world ray: the nearest one, and for a mirrored
-// entity the nearest that is drawn.
+// The surface of `mesh` (the canvas's) that the viewport shows along the world ray: the nearest one that is drawn (a
+// one-sided surface from its front, under a mirrored entity too).
 std::optional<ScenePaintHit> raycast_painted(const PaintCanvas& canvas, const MeshData& mesh,
                                              const PaintPlacement& placement, Vec3 origin, Vec3 direction);
 

@@ -12,10 +12,10 @@
 
 #include "fa/core/features.h"
 #include "fa/scene/chart.h"
+#include "fa/scene/nine_slice.h"
 #include "fa/scene/text_field_view.h"
 #include "fa/scene/ui_rect.h"
 #include "frame.h"
-#include "nine_slice.h"
 #include "sprite_fx.h"
 
 namespace fa::render {

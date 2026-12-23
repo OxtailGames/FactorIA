@@ -182,7 +182,8 @@ and the iOS and Android jobs run only when the change touches what they build or
 The jobs `Linux (Clang, ASan + UBSan)` and `Linux (Clang, TSan, threaded tests)` build with sanitizers and run the Debug
 suite and the threaded tests ("Sanitizers" in [BUILDING_TESTS.md](BUILDING_TESTS.md#sanitizers)), each with its own ccache. The job `Linux (Steam Runtime sniper)` builds the Linux release programs as `release.yml` does and runs them in Valve's
 sniper runtime image (`scripts/build-sniper.sh`, "Linux release" in [BUILDING_SCRIPTS.md](BUILDING_SCRIPTS.md#linux-release-scriptsbuild-snipersh)), with its own ccache. The last job,
-`CI result`, fails if any job that ran failed. It is the only check that
+`CI result`, fails if any job that ran failed or was cancelled, a job that never got a runner included (it reads the
+run's list of jobs for those). It is the only check that
 the branch protection of `main` requires, so a pull request with auto-merge on
 (`gh pr merge <n> --auto --merge`) merges itself when it passes, and GitHub then
 deletes its branch. `release.yml` is not part of `CI result`: a pull request that

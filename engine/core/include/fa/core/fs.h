@@ -285,8 +285,21 @@ Result<FileView> read_view(std::string_view path);
 // a geometry cache): same paths, pack, errors and disk_reads as read_bytes. A pack decodes only the blocks that hold
 // them. A loose file is opened and closed by every call, so it can be replaced between two. Safe from any thread.
 Result<std::vector<std::uint8_t>> read_range(std::string_view path, std::uint64_t offset, std::uint64_t size);
+// write_bytes and write_text replace the file in one step: the bytes go to a temporary file next to it, which is flushed to
+// disk and then takes its name (on POSIX the folder is flushed too). A reader, a crash or a power cut sees the old file or
+// the new one. About 1 ms a file on a Mac's disk.
 Result<void> write_text(std::string_view path, std::string_view text);  // creates parent dirs
 Result<void> write_bytes(std::string_view path, const void* data, std::size_t size);
+// While one is alive, the writes of ITS THREAD skip the flush (they still replace the file in one step). For files that can
+// be made again: caches, an export, a preview. Never for what a person or a game made.
+class UnflushedWrites {
+public:
+    UnflushedWrites();
+    ~UnflushedWrites();
+    UnflushedWrites(const UnflushedWrites&) = delete;
+    UnflushedWrites& operator=(const UnflushedWrites&) = delete;
+    static bool active();  // on this thread
+};
 bool exists(std::string_view path);
 bool is_directory(std::string_view path);
 std::int64_t file_size(std::string_view path);  // bytes; -1 if missing or not a file

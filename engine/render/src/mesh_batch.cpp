@@ -59,7 +59,7 @@ auto material_key(const MeshItem& a, bool main = true) {
         r.unlit, r.receiveShadows, r.uvScale.x, r.uvScale.y, r.normalScale, layout_of(a.skinLayout, a.anim), a.material,
         a.paramsHash, a.colorsHash, a.flash.r, a.flash.g, a.flash.b, a.flash.a,
         alone_in_batch(fields_of(a)) ? a.entity.bits() : std::uint64_t(0), decal_recv(r), subsurface_of(r),
-        main ? a.probeKey : std::uint64_t(0), main ? a.lodFade : 0.0f, a.foliage, weather_response_of(r));
+        main ? a.probeKey : std::uint64_t(0), main ? a.lodFade : 0.0f, a.foliage, weather_response_of(r), a.mirrored);
 }
 
 // The order of the batches: the same values, with each asset by its name (path or key) and a skinned item by its
@@ -92,8 +92,8 @@ auto order_key(const MeshItem& a) {
         order_float(r.uvScale.x), order_float(r.uvScale.y), order_float(r.normalScale),
         alone_in_batch(fields_of(a)) ? a.entity.bits() : std::uint64_t(0), layout_of(a.skinLayout, a.anim),
         name_of(a.material), a.paramsHash, a.colorsHash, order_float(a.flash.r), order_float(a.flash.g),
-        order_float(a.flash.b), order_float(a.flash.a), decal_recv(r), subsurface_of(r), a.probeKey,
-        order_float(a.lodFade), a.foliage, order_float(weather_response_of(r)), a.mirrored);
+        order_float(a.flash.b), order_float(a.flash.a), decal_recv(r), subsurface_of(r), a.probeKey, a.mirrored,
+        order_float(a.lodFade), a.foliage, order_float(weather_response_of(r)));
 }
 
 // Items that can share one instanced draw have the same mesh, textures and every MeshRenderer value the shader reads.
@@ -128,25 +128,25 @@ void build_batches(std::vector<MeshItem>& items, bool sortByMaterial, std::vecto
     std::vector<ShadowRun> discarded;
     std::vector<ShadowRun>& runs = runsOut ? *runsOut : discarded;
     const std::size_t firstNewBatch = batches.size();
+    for (MeshItem& m : items) m.mirrored = mirrors(m.model);
     if (sortByMaterial) {
         const bool allKeyed = std::all_of(items.begin(), items.end(), [](const MeshItem& m) { return m.keyed; });
         if (allKeyed) {
-            // A stable sort of (key, lod fade, mirrored, index): equal keys are equal items except for a LOD cross-fade and a mirrored
-            // hull, which the key does not hold, so they break the tie (items that share them stay together and share a batch).
+            // A stable sort of (key, mirrored, lod fade, index): equal keys are equal items except for the sign of the model matrix and
+            // a LOD cross-fade, which the key does not hold, so these break the tie (items that agree stay together and share a batch).
             struct Entry {
                 std::uint64_t key;
-                float fade;
                 bool mirrored;
+                float fade;
                 std::uint32_t index;
             };
             std::vector<Entry> order(items.size());
             for (std::size_t i = 0; i < items.size(); ++i)
-                order[i] = {items[i].sortKey, items[i].lodFade, items[i].mirrored, std::uint32_t(i)};
+                order[i] = {items[i].sortKey, items[i].mirrored, items[i].lodFade, std::uint32_t(i)};
             rjobs::stable_sort(
                 "render.sort_meshes", order,
                 [](const Entry& a, const Entry& b) {
-                    if (a.key != b.key) return a.key < b.key;
-                    return a.fade != b.fade ? a.fade < b.fade : a.mirrored < b.mirrored;
+                    return std::tie(a.key, a.mirrored, a.fade) < std::tie(b.key, b.mirrored, b.fade);
                 },
                 kParallelSortItems, kSortGrain);
             std::vector<MeshItem> sorted;
@@ -158,8 +158,7 @@ void build_batches(std::vector<MeshItem>& items, bool sortByMaterial, std::vecto
         }
     }
     for (std::size_t i = 0; i < items.size(); ++i) {
-        if (batches.empty() || !same_material(items[batches.back().rep], items[i]) ||
-            items[batches.back().rep].mirrored != items[i].mirrored) {
+        if (batches.empty() || !same_material(items[batches.back().rep], items[i])) {
             MeshBatch b;
             b.rep = i;
             b.mainFirst = std::uint32_t(mainMats.size());

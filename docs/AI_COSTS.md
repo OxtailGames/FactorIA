@@ -2,7 +2,7 @@
 
 Making a game with an AI costs tokens, and tokens cost money or plan quota. This guide says what a whole game cost in a
 real run (measured, not guessed), what makes a run cheap or dear, how to put a ceiling on it and where to see what was
-spent. Model prices are the ones FactorIA carries (**as of 2026-10-20**, the table in [AI_PROVIDERS.md](AI_PROVIDERS.md#costs)) and
+spent. Model prices are the ones FactorIA carries (**as of 2026-12-22**, the table in [AI_PROVIDERS.md](AI_PROVIDERS.md#costs)) and
 asset prices are in section 4 ("Asset generation", looked up 2026-11-06); they change, so your provider's invoice is what counts.
 
 ## 1. What costs money
@@ -15,12 +15,13 @@ billed in four kinds of tokens:
 | input | new text the model reads this step | $2 |
 | output | what the model writes (text, tool calls, thinking) | $10 |
 | cache write | the context stored so the next step can reuse it | $2.50 (5-minute cache); $4 (1-hour cache) |
-| cache read | the stored context read again | $0.20 |
+| cache read | the stored context read again | $0.10 |
 
-(Opus 5.5 is $4 input / $20 output / $0.20 cache read; Haiku 5.5 is $0.10 / $0.50 / $0.01. A cache write costs 1.25 times
+(Opus 5.5 is $4 input / $20 output / $0.20 cache read; Haiku 5.5 is $0.10 / $0.50 / $0.01 up to 100,000
+input tokens and five times as much above. A cache write costs 1.25 times
 the input price for a 5-minute cache and twice the input price for a 1-hour cache; Claude Code writes the 1-hour kind, and
-the live estimate prices each kind as the message reports it (`cache_creation.ephemeral_1h_input_tokens`). The engine's
-table is for prompts up to 100K tokens; see section 2 for why that matters.)
+the live estimate prices each kind as the message reports it (`cache_creation.ephemeral_1h_input_tokens`). A model the
+table does not list counts at the highest listed price, marked as an estimate ([AI_PROVIDERS.md](AI_PROVIDERS.md#costs)).)
 
 You pay for tokens in one of two ways:
 
@@ -53,33 +54,34 @@ numbers are:
 
 | Package | Steps | Minutes | Average context per step | Cache read | Cache write | Output (est.) | Cost at API rates |
 |---|---|---|---|---|---|---|---|
-| P1 core game, English and Spanish, menu kit | 105 | 34 | 244k | 25.2M | 398k | 55k | $6.58 |
-| P2 save slots, level select | 37 | 12 | 96k | 3.4M | 129k | 25k | $1.25 |
-| P3 achievements, stats, leaderboards, shop | 65 | 22 | 133k | 8.4M | 199k | 37k | $2.55 |
-| P4 accessibility and assist options | 79 | 22 | 131k | 10.1M | 191k | 32k | $2.82 |
-| P5 shipping setup | 83 | 16 | 135k | 11.0M | 205k | 27k | $2.98 |
-| P6 German and Arabic, final pass | 97 | 23 | 165k | 15.8M | 267k | 46k | $4.28 |
-| **Total** | **466** | | | **73.9M** | **1.39M** | **222k** | **$20.47** |
+| P1 core game, English and Spanish, menu kit | 105 | 34 | 244k | 25.2M | 398k | 55k | $4.06 |
+| P2 save slots, level select | 37 | 12 | 96k | 3.4M | 129k | 25k | $0.91 |
+| P3 achievements, stats, leaderboards, shop | 65 | 22 | 133k | 8.4M | 199k | 37k | $1.71 |
+| P4 accessibility and assist options | 79 | 22 | 131k | 10.1M | 191k | 32k | $1.81 |
+| P5 shipping setup | 83 | 16 | 135k | 11.0M | 205k | 27k | $1.88 |
+| P6 German and Arabic, final pass | 97 | 23 | 165k | 15.8M | 267k | 46k | $2.70 |
+| **Total** | **466** | | | **73.9M** | **1.39M** | **222k** | **$13.07** |
 
 P2 to P5 ran at the same time, so the wall-clock time of the whole game was about 90 minutes.
 
 What the table says:
 
-- **A whole finished game cost about $20 at API rates, in 466 steps.** About 72% of that is cache reads ($14.77), 17%
-  cache writes ($3.47) and 11% output (about $2.22); fresh input is nothing. The AI mostly *reads*.
+- **A whole finished game cost about $13 at API rates, in 466 steps** (the token counts of the runs at today's Sonnet 5.5
+  prices). About 56% of that is cache reads ($7.39), 27% cache writes ($3.47) and 17% output (about $2.22); fresh input is
+  nothing. The AI mostly *reads*.
 - **Output is an estimate, and the totals are a floor.** Claude Code's transcripts do not record the final output
   count of a step (they keep the count from the start of the stream, a few tokens) and do not store thinking at all,
   although thinking is billed as output. So output is estimated from what the model wrote (tool calls and text) at 3.75
   characters per token (3.5 to 4 moves the total by about $0.1) and thinking is not counted. The real figure is higher.
-- **A step costs about $0.03 to $0.06 (est.)**, and a package $1 to $6 (30 to 105 steps). The first package, which makes
+- **A step costs about $0.02 to $0.04 (est.)**, and a package $1 to $4 (37 to 105 steps). The first package, which makes
   the game from nothing, costs the most because its context grows to a quarter of a million tokens.
-- **The prompt limit of the price table is exceeded.** The engine's prices are for prompts up to 100K tokens; P1 averaged 244k
-  per step and P6 165k. If your provider charges more above 100K, the real API price of these runs is higher than the
-  figures here. Together with the uncounted thinking, treat them as a floor for API billing and as a size comparison for plans.
+- **Prompts were long**: P1 averaged 244k per step and P6 165k. Sonnet has one price for any size (Haiku 5.5 does not: above
+  100,000 input tokens it costs five times as much). With the uncounted thinking, treat the figures as a floor for API
+  billing and as a size comparison for plans.
 - Per kind of task (from these six packages, and from simple arithmetic on them, not a promise): a **new feature that
-  touches one system** (saves, a shop, accessibility options) is 40 to 80 steps and $1 to $3; **a whole new game core**
-  is about 100 steps and $6; a **small fix** that needs a look, one edit and one test run is a handful of steps, a few cents
-  to a few tens of cents (steps x context x $0.20 per million, plus one cache write). A level or a content-only change
+  touches one system** (saves, a shop, accessibility options) is 40 to 80 steps and $1 to $2; **a whole new game core**
+  is about 100 steps and $4; a **small fix** that needs a look, one edit and one test run is a handful of steps, a few cents
+  to a few tens of cents (steps x context x $0.10 per million, plus one cache write). A level or a content-only change
   falls in between and depends on how much the AI must read first.
 
 The jam-sized examples (`sky-hopper`, `neon-swarm`, `gem-roller`, `block-push`) were built by sessions whose transcripts
@@ -97,8 +99,8 @@ are empty in these files, so thinking is missing from the result.
 
 ## 3. What drives the cost
 
-**Context size times number of steps.** Each step sends the whole conversation again. The cache makes that 10 times cheaper
-than new input ($0.20 against $2 per million for Sonnet) but it is not free, and it is where almost all the money goes. A task
+**Context size times number of steps.** Each step sends the whole conversation again. The cache makes that 20 times cheaper
+than new input ($0.10 against $2 per million for Sonnet 5.5) but it is not free, and it is where almost all the money goes. A task
 that takes twice the steps in a context twice as large costs four times as much.
 
 - **Long chats.** A chat that has been going for hours carries everything said so far in every step. Open a new chat tab for
@@ -530,7 +532,7 @@ One run is one sample: the same brief gives different numbers on another day.
 
 ## Short version
 
-- A finished game of Lantern Keep's size was about 470 steps and $20 at API rates (a floor), with Sonnet workers; most of it is
+- A finished game of Lantern Keep's size was about 470 steps and $13 at API rates (a floor), with Sonnet workers; most of it is
   re-reading context.
 - Keep chats short, one task per tab; let the orchestrator delegate; screenshots only where needed.
 - Set `limits.maxCostUsd` and `maxTurns` for API runs, and watch Session and Week for subscription runs.

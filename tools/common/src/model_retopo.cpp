@@ -119,13 +119,16 @@ double working_triangles(const Soup& s, double edge) {
     return sum;
 }
 
+// By the bits too: std::sort leaves equal keys in an order that differs between standard libraries.
+bool edge_order(const EdgeBits& a, const EdgeBits& b) { return a.key != b.key ? a.key < b.key : a.bits < b.bits; }
+
 // Every constraint side of the working mesh once, as (edge, bits).
 std::vector<EdgeBits> constraint_edges(const DMesh& m) {
     std::vector<EdgeBits> out;
     for (const Tri& t : m.t)
         for (std::size_t k = 0; k < 3; ++k)
             if (t.f[k]) out.push_back({edge_key(t.v[k], t.v[(k + 1) % 3]), t.f[k]});
-    std::sort(out.begin(), out.end(), [](const EdgeBits& a, const EdgeBits& b) { return a.key < b.key; });
+    std::sort(out.begin(), out.end(), edge_order);
     out.erase(std::unique(out.begin(), out.end(), [](const EdgeBits& a, const EdgeBits& b) { return a.key == b.key; }),
               out.end());
     return out;
@@ -247,8 +250,7 @@ void mirror(PolyMesh& mesh, int axis, double at, const ClosestTree& original,
         if (onPlane[a] && onPlane[b]) continue;
         mesh.features.push_back({edge_key(other[a], other[b]), e.bits});
     }
-    std::sort(mesh.features.begin(), mesh.features.end(),
-              [](const EdgeBits& a, const EdgeBits& b) { return a.key < b.key; });
+    std::sort(mesh.features.begin(), mesh.features.end(), edge_order);
 }
 
 // Drops the vertices no face uses.
@@ -270,8 +272,7 @@ void compact(PolyMesh& mesh) {
         const std::uint32_t a = map[std::uint32_t(e.key >> 32)], b = map[std::uint32_t(e.key)];
         if (a != kNone && b != kNone) out.features.push_back({edge_key(a, b), e.bits});
     }
-    std::sort(out.features.begin(), out.features.end(),
-              [](const EdgeBits& a, const EdgeBits& b) { return a.key < b.key; });
+    std::sort(out.features.begin(), out.features.end(), edge_order);
     out.faces = std::move(mesh.faces);
     mesh = std::move(out);
 }

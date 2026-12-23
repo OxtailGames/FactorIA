@@ -32,6 +32,7 @@
 #endif
 #include <windows.h>
 #else
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -48,7 +49,24 @@
 namespace stdfs = std::filesystem;
 
 namespace fa::fs {
+
+std::atomic<detail::Overlay*> detail::g_overlay{nullptr};
+
 namespace {
+
+// What the memory overlay says about `normalized`: Kind::None without one, for the price of one atomic load.
+detail::Overlay::Hit overlay_find(const std::string& normalized) {
+    const detail::Overlay* o = detail::g_overlay.load(std::memory_order_acquire);
+    if (!o || is_absolute(normalized)) return {};
+    return o->find(normalized);
+}
+using OverlayKind = detail::Overlay::Kind;
+
+// The overlay answers for this path: what was read ahead of the files below it no longer counts.
+bool overlaid(const std::string& normalized) {
+    const OverlayKind kind = overlay_find(normalized).kind;
+    return kind == OverlayKind::File || kind == OverlayKind::Deleted;
+}
 
 struct FsState {
     std::mutex mutex;
@@ -639,7 +657,28 @@ stdfs::path os_path(const stdfs::path& p) {
 #endif
 }
 
+namespace {
+// The overlay's name of a file or folder on disk: project-relative, "" when there is no overlay or it is not below the
+// project.
+std::string overlay_name(const stdfs::path& onDisk) {
+    if (!detail::g_overlay.load(std::memory_order_acquire)) return {};
+    const std::string rel = path_to_utf8(onDisk.lexically_relative(project_root()));
+    if (rel.empty() || rel == "." || rel == ".." || rel.starts_with("../")) return {};
+    return rel;
+}
+
+std::uintmax_t remove_tree_on_disk(const stdfs::path& dir, std::error_code& ec);
+}  // namespace
+
 std::uintmax_t remove_tree(const stdfs::path& dir, std::error_code& ec) {
+    const std::uintmax_t removed = remove_tree_on_disk(dir, ec);
+    if (const std::string name = ec ? std::string() : overlay_name(dir); !name.empty())
+        if (detail::Overlay* o = detail::g_overlay.load(std::memory_order_acquire)) o->removed_below(name);
+    return removed;
+}
+
+namespace {
+std::uintmax_t remove_tree_on_disk(const stdfs::path& dir, std::error_code& ec) {
     if (dir.empty()) {  // never the working directory (an empty path made by a caller that did not check)
         ec = std::make_error_code(std::errc::invalid_argument);
         return 0;
@@ -693,6 +732,7 @@ std::uintmax_t remove_tree(const stdfs::path& dir, std::error_code& ec) {
     if (!ec) forget_deleted(dir);  // the emulation: what was open with delete shared went with it
     return removed;
 }
+}  // namespace
 
 bool file_in_use(const stdfs::path& file, bool* markLost) {
     if (markLost) *markLost = false;
@@ -863,6 +903,10 @@ bool remove_file(const stdfs::path& file, std::error_code& ec) {
         retry_pause(i);
         attempt();
     }
+    // Also when the disk has no such file: one the overlay alone holds is deleted there.
+    if (const std::string name = ec ? std::string() : overlay_name(file); !name.empty())
+        if (detail::Overlay* o = detail::g_overlay.load(std::memory_order_acquire); o && o->removed(name))
+            removed = true;
     return removed;
 }
 
@@ -1439,7 +1483,7 @@ Result<std::vector<std::uint8_t>> read_bytes_source(std::string_view path);
 Result<std::vector<std::uint8_t>> read_bytes(std::string_view path) {
     auto n = normalize_checked(path);
     if (!n) return n.error();
-    {
+    if (!overlaid(n.value())) {
         std::unique_lock<std::mutex> lock(state().mutex);
         auto it = state().warm.find(n.value());
         if (it != state().warm.end()) {
@@ -1553,9 +1597,18 @@ Result<std::vector<std::uint8_t>> read_bytes_source(std::string_view path) {
     return r;
 }
 
+Error overlay_deleted(std::string_view path) {
+    return make_error("File not found: '" + std::string(path) + "' was deleted by the live link",
+                      "It was removed on the computer; restore it there.");
+}
+
 Result<std::vector<std::uint8_t>> read_bytes_untraced(std::string_view path) {
     auto n = normalize_checked(path);
     if (!n) return n.error();
+    if (const auto hit = overlay_find(n.value()); hit.kind == OverlayKind::File)
+        return *hit.bytes;
+    else if (hit.kind == OverlayKind::Deleted)
+        return overlay_deleted(path);
     if (auto pack = pack_for(n.value())) {
         if (!pack->contains(n.value()) && !pack->is_directory(n.value())) return pack->not_found(path, n.value());
         return report_tamper(pack->read(n.value()));  // a directory gets its own error from the pack
@@ -1609,6 +1662,12 @@ std::string_view FileView::text() const {
 Result<FileView> read_view(std::string_view path) {
     auto n = normalize_checked(path);
     if (!n) return n.error();
+    const auto hit = overlay_find(n.value());
+    if (hit.kind == OverlayKind::Deleted) return overlay_deleted(path);
+    if (hit.kind == OverlayKind::File) {  // shared, not copied
+        LoadTrace::file_used(n.value());
+        return FileView(hit.bytes, hit.bytes->data(), hit.bytes->size(), true);
+    }
     {
         std::unique_lock<std::mutex> lock(state().mutex);
         auto it = state().warm.find(n.value());
@@ -1713,10 +1772,82 @@ Result<std::string> read_text(std::string_view path) {
     return text_of(bytes.value());
 }
 
+namespace {
+// write_bytes flushes the temporary file before it takes the target's name: after a power cut the file is the old one or
+// the new one, never an empty one. "" unless the disk itself says the bytes are lost; a file system that cannot flush, or
+// a file another program holds for a moment, does not fail the write.
+#ifdef _WIN32
+std::string flush_file(const stdfs::path& file) {
+    HANDLE h = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; attempt < 5; ++attempt) {  // an antivirus may hold the new file for a moment
+        if (attempt > 0) Sleep(10);
+        h = CreateFileW(file.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION) break;
+    }
+    if (h == INVALID_HANDLE_VALUE) return {};
+    const DWORD error = FlushFileBuffers(h) ? DWORD(ERROR_SUCCESS) : GetLastError();
+    CloseHandle(h);
+    if (error == ERROR_DISK_FULL || error == ERROR_HANDLE_DISK_FULL || error == ERROR_WRITE_FAULT ||
+        error == ERROR_IO_DEVICE)
+        return std::system_category().message(static_cast<int>(error));
+    return {};
+}
+void flush_folder(const stdfs::path&) {}  // NTFS journals the rename itself
+#elif defined(__EMSCRIPTEN__)
+// The browser's files are in memory until flush_user_dir stores them; fsync would only start an early store.
+std::string flush_file(const stdfs::path&) { return {}; }
+void flush_folder(const stdfs::path&) {}
+#else
+int open_to_flush(const stdfs::path& path) {
+    int fd;
+    do {
+        fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    } while (fd < 0 && errno == EINTR);
+    return fd;
+}
+
+std::string flush_file(const stdfs::path& file) {
+    const int fd = open_to_flush(file);
+    if (fd < 0) return {};
+    int result = -1;
+#if defined(__APPLE__) && defined(F_BARRIERFSYNC)
+    // Apple's fsync only hands the bytes to the drive, which may store the rename first. F_BARRIERFSYNC keeps that order
+    // for about 1 ms a file; F_FULLFSYNC, which also empties the drive's cache, takes about 7 ms.
+    result = ::fcntl(fd, F_BARRIERFSYNC);
+#endif
+    if (result != 0) {
+        do {
+            result = ::fsync(fd);
+        } while (result != 0 && errno == EINTR);
+    }
+    const int error = result == 0 ? 0 : errno;
+    ::close(fd);
+    if (error == EIO || error == ENOSPC || error == EDQUOT) return std::strerror(error);
+    return {};
+}
+
+// The new name reaches the disk too (best effort: some file systems refuse it, and the file is already replaced).
+void flush_folder(const stdfs::path& folder) {
+    const int fd = open_to_flush(folder);
+    if (fd < 0) return;
+    (void)::fsync(fd);
+    ::close(fd);
+}
+#endif
+
+thread_local int unflushedWrites = 0;
+}  // namespace
+
+UnflushedWrites::UnflushedWrites() { ++unflushedWrites; }
+UnflushedWrites::~UnflushedWrites() { --unflushedWrites; }
+bool UnflushedWrites::active() { return unflushedWrites > 0; }
+
 Result<void> write_bytes(std::string_view path, const void* data, std::size_t size) {
     auto n = normalize_checked(path);
     if (!n) return n.error();
     stdfs::path full = resolve(path);
+    const std::string held = overlay_name(full);  // before a link is followed
     std::error_code ec;
     if (full.has_parent_path()) stdfs::create_directories(os_path(full.parent_path()), ec);
     if (ec) {
@@ -1753,6 +1884,13 @@ Result<void> write_bytes(std::string_view path, const void* data, std::size_t si
             return make_error("Failed while writing '" + to_generic(full) + "'", "Is the disk full?");
         }
     }
+    // Before the permissions below: a read-only file cannot be opened to be flushed on Windows.
+    const bool flush = !UnflushedWrites::active();
+    if (const std::string lost = flush ? flush_file(osTmp) : std::string(); !lost.empty()) {
+        stdfs::remove(osTmp, ec);
+        return make_error("Failed while writing '" + to_generic(full) + "': " + lost,
+                          "Is the disk full or failing? The original file was left untouched.");
+    }
     auto existing = stdfs::status(osFull, ec);  // keep the mode (executable bit, read-only) of the file being replaced
     if (stdfs::is_regular_file(existing)) stdfs::permissions(osTmp, existing.permissions(), ec);
     replace_file(osTmp, osFull, ec);  // waits for readers of the target (Windows rules)
@@ -1763,6 +1901,9 @@ Result<void> write_bytes(std::string_view path, const void* data, std::size_t si
             "Cannot replace '" + to_generic(full) + "': " + ec.message(),
             "Is it a folder, read-only, or open in another program? The original file was left untouched.");
     }
+    if (flush) flush_folder(osFull.has_parent_path() ? osFull.parent_path() : stdfs::path("."));
+    if (!held.empty())
+        if (detail::Overlay* o = detail::g_overlay.load(std::memory_order_acquire)) o->wrote(held, data, size);
     return {};
 }
 
@@ -1773,6 +1914,8 @@ Result<void> write_text(std::string_view path, std::string_view text) {
 bool exists(std::string_view path) {
     auto n = normalize_checked(path);
     if (!n) return false;
+    if (const OverlayKind kind = overlay_find(n.value()).kind; kind != OverlayKind::None)
+        return kind != OverlayKind::Deleted;
     if (auto pack = pack_for(n.value())) return pack->contains(n.value()) || pack->is_directory(n.value());
     if (use_assets(n.value())) {
 #ifdef __ANDROID__
@@ -1786,6 +1929,8 @@ bool exists(std::string_view path) {
 bool is_directory(std::string_view path) {
     auto n = normalize_checked(path);
     if (!n) return false;
+    if (const OverlayKind kind = overlay_find(n.value()).kind; kind != OverlayKind::None)
+        return kind == OverlayKind::Folder;
     if (auto pack = pack_for(n.value())) return pack->is_directory(n.value());
     if (use_assets(n.value())) {
 #ifdef __ANDROID__
@@ -1799,6 +1944,10 @@ bool is_directory(std::string_view path) {
 std::int64_t file_size(std::string_view path) {
     auto n = normalize_checked(path);
     if (!n) return -1;
+    if (const auto hit = overlay_find(n.value()); hit.kind == OverlayKind::File)
+        return std::int64_t(hit.bytes->size());
+    else if (hit.kind == OverlayKind::Deleted)
+        return -1;
     if (auto pack = pack_for(n.value())) return pack->size_of(n.value());
     if (use_assets(n.value())) {
 #ifdef __ANDROID__
@@ -1837,13 +1986,24 @@ std::int64_t host_modified_time(const stdfs::path& file) {
     return ns;
 }
 
+namespace {
+// modified_time without the overlay.
+std::int64_t modified_below(std::string_view path, const std::string& normalized) {
+    if (auto pack = pack_for(normalized))
+        return pack->contains(normalized) || pack->is_directory(normalized) ? pack->modified_time() : -1;
+    if (use_assets(normalized)) return -1;
+    return host_modified_time(resolve(path));
+}
+}  // namespace
+
 std::int64_t modified_time(std::string_view path) {
     auto n = normalize_checked(path);
     if (!n) return -1;
-    if (auto pack = pack_for(n.value()))
-        return pack->contains(n.value()) || pack->is_directory(n.value()) ? pack->modified_time() : -1;
-    if (use_assets(n.value())) return -1;
-    return host_modified_time(resolve(path));
+    const auto hit = overlay_find(n.value());
+    if (hit.kind == OverlayKind::File) return hit.modified;
+    if (hit.kind == OverlayKind::Deleted) return -1;
+    const std::int64_t below = modified_below(path, n.value());
+    return hit.kind == OverlayKind::Folder ? std::max(below, hit.modified) : below;
 }
 
 namespace {
@@ -1938,20 +2098,24 @@ std::vector<std::string> list(std::string_view dir, bool recursive, std::string_
     if (!wantExt.empty() && wantExt[0] != '.') wantExt.insert(0, ".");
     auto accept = [&](const std::string& p) { return wantExt.empty() || extension(p) == wantExt; };
 
+    bool listed = false;
     if (auto pack = pack_for(prefix)) {
         for (std::string& p : pack->list(prefix, recursive))
             if (accept(p)) out.push_back(std::move(p));
-        return out;  // the pack's index is already sorted
+        listed = true;  // the pack's index is already sorted
     }
-    if (use_assets(prefix)) {
+    if (!listed && use_assets(prefix)) {
 #ifdef __ANDROID__
         for (std::string& p : detail::android_list(prefix, recursive))
             if (accept(p)) out.push_back(std::move(p));
         std::sort(out.begin(), out.end());
-        return out;
+        listed = true;
 #endif
     }
-    return list_disk(resolve(dir), prefix, recursive, wantExt, SIZE_MAX, nullptr);
+    if (!listed) out = list_disk(resolve(dir), prefix, recursive, wantExt, SIZE_MAX, nullptr);
+    if (const detail::Overlay* o = detail::g_overlay.load(std::memory_order_acquire); o && !is_absolute(prefix))
+        o->merge_list(prefix, recursive, wantExt, out);
+    return out;
 }
 
 std::vector<std::string> list_folder(const stdfs::path& root, std::string_view dir, bool recursive,

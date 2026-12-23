@@ -24,6 +24,10 @@ the asset browser, tools) are left out of a Play's trace, and work handed to ano
 `LoadTrace::current_owner()` with it (the music loader does; the M70.3 loader will, per job). `script/bytecode.h` compiles scripts
 for the pack; the module loader reads a compiled script from the same `.js` path.
 
+In front of all three sources lies a **memory overlay** (`core/fs_overlay.h`): files put or marked deleted in memory,
+read by the same functions from any thread. Only the development player's live link fills it
+([LIVE_EDITS.md](../LIVE_EDITS.md)); while it is empty a read costs one atomic load more.
+
 `fs::cache_dir()` / `fs::set_cache_dir()` is the per-user folder for files the engine can always rebuild (the shader
 cache, [in the rendering page](ARCHITECTURE_RENDERING.md#start-up-order-and-the-shader-cache)); the game folder and the save folder never hold them.
 
@@ -77,6 +81,14 @@ that may be read uses `fs::replace_file` / `fs::remove_file` (they wait for read
 `std::filesystem::rename` / `remove`; a change detector uses `fs::modified_time` / `host_modified_time` instead of
 `std::filesystem::last_write_time`, and still reads once more after a change (a time that did not move does not prove the
 file did not change). With the mode off, the registry costs one atomic load per call.
+
+**Writes are atomic and flushed.** `fs::write_bytes` / `write_text` write a temporary file next to the target, flush it to
+disk, and only then rename it over the target (on POSIX the folder is flushed after), so after a power cut the file is the old
+one or the new one, never empty. Linux and Android use `fsync`; macOS and iOS `F_BARRIERFSYNC`, which keeps the order of
+data and rename for about 1 ms a file (`F_FULLFSYNC`, which also empties the drive's cache, takes about 7 ms: too slow for
+every write); Windows `FlushFileBuffers`; the web build flushes nothing (`flush_user_dir` stores its files).
+Files that can be made again (an export, the live files of the graph preview) are written under
+`fs::UnflushedWrites`, which skips the flush for its thread and keeps the atomic replace.
 
 **Private files** (`core/private_file.h`): `fs::write_private(path, bytes)` writes a file only its owner can open (secrets: the
 AI config with a key, the feedback admin token) and `fs::make_private(path)` restricts a file another program made (the Android

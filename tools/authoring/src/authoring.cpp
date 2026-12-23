@@ -21,8 +21,9 @@ void register_authoring_commands(Engine& engine) {
     register_scene_clipboard_commands(engine, impl);  // scene.copy_entities, scene.paste_entities
 
     // animation, rigs
-    register_anim_commands(engine, impl);   // anim.create_clip, anim.set_keys, anim.list, anim.check, ...
-    register_bones_commands(engine, impl);  // bones.create, skin.bind, skin.auto_weights, skin.set_weights
+    register_anim_commands(engine, impl);       // anim.create_clip, anim.set_keys, anim.list, anim.check, ...
+    register_bones_commands(engine, impl);      // bones.create, skin.bind, skin.auto_weights, skin.set_weights
+    register_soft_body_commands(engine, impl);  // softbody.outline_from_sprite
     register_timeline_authoring_commands(
         engine,
         impl);  // timeline.create, timeline.add_track, timeline.set_keys, timeline.check, ...

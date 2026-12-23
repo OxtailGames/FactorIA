@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fa/core/fs.h"
@@ -514,4 +515,26 @@ TEST_CASE("gltf limits: a particle emitter's mesh shape is read again when the l
     w.particles().update(w, 1.0f / 60.0f);
     REQUIRE(w.particles().find(e) != nullptr);
     CHECK(w.particles().find(e)->mesh != nullptr);  // raised: read again
+}
+
+TEST_CASE("gltf: a data: picture that is only base64 padding is skipped, a short one is read whole") {
+    auto with_picture = [](const char* base64) {
+        Json doc = mesh_doc(3, 3, 1);
+        doc["images"] = Json::array({Json{{"uri", std::string("data:image/png;base64,") + base64}}});
+        doc["textures"] = Json::array({Json{{"source", 0}}});
+        doc["materials"] = Json::array({Json{{"pbrMetallicRoughness", {{"baseColorTexture", {{"index", 0}}}}}}});
+        doc["meshes"][0]["primitives"][0]["material"] = 0;
+        return make_glb(doc, 36);
+    };
+    // Sizes computed from the text: nothing to read ("==" used to wrap to nearly SIZE_MAX), then 0, 2 and 3 bytes.
+    const std::pair<const char*, std::size_t> cases[] = {{"==", 0}, {"=", 0}, {"", 0}, {"AQI=", 2}, {"AQID", 3}};
+    for (const auto& [text, bytes] : cases) {
+        INFO("base64 '" << text << "'");
+        auto mesh = read_gltf_mesh_bytes(with_picture(text), "picture.glb");
+        std::string err = mesh.ok() ? std::string() : mesh.error().to_string();
+        INFO(err);
+        REQUIRE(mesh.ok());
+        REQUIRE(mesh->embedded.size() == (bytes ? 1u : 0u));
+        if (bytes) CHECK(mesh->embedded[0].bytes.size() == bytes);
+    }
 }
