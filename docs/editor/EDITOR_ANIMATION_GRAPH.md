@@ -3,7 +3,7 @@ Part of [EDITOR.md](../EDITOR.md): The Graph tab of the Animation panel.
 # Editor: animation graph
 
 The **Graph** tab of the Animation panel shows an animation graph as a diagram and edits it. It works on a `*.animgraph.json` file or on the inline
-`states` / `transitions` / `layers` of an Animator, for 2D and 3D animators alike ([ANIMATION_3D.md](../ANIMATION_3D.md)). Every edit runs the
+`states` / `transitions` / `layers` of an Animator, for 2D and 3D animators alike ([the graph format](../animation/ANIMATION_GRAPH.md)). Every edit runs the
 `animator.*` command an AI would call and is one step of the editor's Undo, so a person and an AI can take turns on the same file.
 
 ## Opening a graph

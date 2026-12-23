@@ -65,9 +65,10 @@ void Editor::at_section_AG(AtScript& at) {
         write_file(project_file(scenePath_), kFixtureScene);
         reload_scene_from_disk();
         for (const char* name : {"idle", "walk", "run", "jump"})
-            write_file(project_file("anim/ag_" + std::string(name) + ".anim.json"),
-                       R"({"format":"factoria.anim/1","duration":0.8,"loop":true,"tracks":[{"component":"Transform",)"
-                       R"("field":"rotation.z","keys":[{"t":0,"value":0},{"t":0.4,"value":20},{"t":0.8,"value":0}]}]})");
+            write_file(
+                project_file("anim/ag_" + std::string(name) + ".anim.json"),
+                R"({"format":"factoria.anim/1","duration":0.8,"loop":true,"tracks":[{"component":"Transform",)"
+                R"("field":"rotation.z","keys":[{"t":0,"value":0},{"t":0.4,"value":20},{"t":0.8,"value":0}]}]})");
         write_file(project_file(rel), R"({
   "format": "factoria.animgraph/1",
   "params": { "speed": 0, "grounded": true },
@@ -94,12 +95,12 @@ void Editor::at_section_AG(AtScript& at) {
                                          {"jump", "anim/ag_jump.anim.json"}});
         const CommandResult r = edit_command(
             "at:aggaurd", "scene.spawn",
-            Json::object({{"id", "ag_guard"},
-                          {"name", "Guard"},
-                          {"components",
-                           Json::object({{"Transform", Json::object({{"position", Json::array({200, 100, 0})}})},
-                                         {"Sprite", Json::object({{"size", Json::array({60, 60})}})},
-                                         {"Animator", Json::object({{"graph", rel}, {"clips", clips}})}})}}),
+            Json::object(
+                {{"id", "ag_guard"},
+                 {"name", "Guard"},
+                 {"components", Json::object({{"Transform", Json::object({{"position", Json::array({200, 100, 0})}})},
+                                              {"Sprite", Json::object({{"size", Json::array({60, 60})}})},
+                                              {"Animator", Json::object({{"graph", rel}, {"clips", clips}})}})}}),
             &err);
         at_check(r.ok, "a Guard whose Animator uses a graph file was spawned: " + err);
         project_files_changed();
@@ -246,9 +247,7 @@ void Editor::at_section_AG(AtScript& at) {
         panel().show_tab(AnimGraphPanel::Tab::Check);
     });
     wait_until([this] { return at_visible("ag:mark:orphan") && at_visible("ag:finding:show0"); });
-    step(2, [this, panel] {
-        at_check(!panel().findings().empty(), "anim.check finds the state nothing reaches");
-    });
+    step(2, [this, panel] { at_check(!panel().findings().empty(), "anim.check finds the state nothing reaches"); });
     snap("ag_check.png");
     // ---- the running game
     step(2, [this, panel] {
