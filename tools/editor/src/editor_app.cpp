@@ -824,6 +824,7 @@ bool Editor::boot(const std::string& dirIn) {
             cfg.liveClock = true;
         }
         engine_ = std::make_unique<Engine>();
+        jointSynced_ = {};  // the new physics has synced nothing
         GfxEnvironment env = app_gfx_environment();
         std::string err;
         if (!engine_->init(cfg, &env, &err)) {

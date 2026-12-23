@@ -104,6 +104,10 @@ public:
     // increment, no allocation. A caller that writes component memory itself on behalf of an edit calls bump_revision(e).
     std::uint64_t entity_revision(Entity e) const;
     void bump_revision(Entity e);
+    // The last edit revision the world handed out: it moves when an entity is created and when any entity_revision() moves,
+    // not when one is destroyed (entity_count() does). With scene_generation() it keys a cache of something read from the
+    // whole scene, without walking it.
+    std::uint64_t revision() const;
     std::size_t entity_count() const;
     std::size_t index_bound()
         const;  // highest Entity::index ever allocated + 1 (freed indices stay counted): the size of a table indexed by Entity::index

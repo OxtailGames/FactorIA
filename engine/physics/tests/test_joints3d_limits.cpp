@@ -731,6 +731,121 @@ TEST_CASE("3d joint limits: a prefab instanced twice as big keeps its slider and
     CHECK(big.world.get<Joint3D>(bigWeight)->translation == doctest::Approx(4.0f).epsilon(0.02));
 }
 
+TEST_CASE("3d joint frames: a hinge's zero, angle and anchors are the solver's, stepped, loaded and edited") {
+    Sim s;
+    Entity rod = add_rod(s.world, -45.0f, 45.0f);
+    s.physics.sync(s.world);
+    auto f = s.physics.joint_frame3d(s.world, rod);
+    REQUIRE(f.has_value());
+    CHECK(f->problem.empty());
+    CHECK(f->angle == doctest::Approx(0.0f));
+    CHECK(length(f->anchor) < 1e-4f);
+    CHECK(length(f->connectedAnchor) < 1e-4f);
+    CHECK(length(f->axis - Vec3{0, 0, 1}) < 1e-4f);
+    CHECK(length(f->referenceAxis - Vec3{0, 0, 1}) < 1e-4f);
+    CHECK(length(f->zero) == doctest::Approx(1.0f));
+    CHECK(std::fabs(dot(f->zero, f->referenceAxis)) < 1e-4f);
+    CHECK(f->lower == doctest::Approx(-45.0f));
+    CHECK(f->upper == doctest::Approx(45.0f));
+    CHECK(s.world.get<Joint3D>(rod)->reference.size() == 0);  // looking takes no reference pose
+    const Vec3 zero = f->zero;
+
+    s.run(180);
+    f = s.physics.joint_frame3d(s.world, rod);
+    REQUIRE(f.has_value());
+    CHECK(f->angle == doctest::Approx(rod_angle(s.world, rod)).epsilon(0.03));
+    CHECK(f->angle == doctest::Approx(-45.0f).epsilon(0.03));
+    CHECK(length(f->zero - zero) < 1e-3f);
+
+    // Loaded bent and only looked at: the saved reference pose, not the present one.
+    Sim loaded;
+    save_and_load(s.world, loaded.world);
+    const Entity again = loaded.world.find_by_id("rod");
+    loaded.physics.sync(loaded.world);
+    f = loaded.physics.joint_frame3d(loaded.world, again);
+    REQUIRE(f.has_value());
+    CHECK(f->angle == doctest::Approx(-45.0f).epsilon(0.03));
+    CHECK(length(f->zero - zero) < 1e-3f);
+
+    // A limit edited (a drag of its handle) moves neither the reference nor the angle.
+    const ArrayF32 reference = loaded.world.get<Joint3D>(again)->reference;
+    loaded.world.get<Joint3D>(again)->lowerLimit = -80.0f;
+    loaded.physics.sync(loaded.world);
+    f = loaded.physics.joint_frame3d(loaded.world, again);
+    CHECK(f->lower == doctest::Approx(-80.0f));
+    CHECK(f->angle == doctest::Approx(-45.0f).epsilon(0.03));
+    CHECK(length(f->zero - zero) < 1e-3f);
+    CHECK(loaded.world.get<Joint3D>(again)->reference == reference);
+
+    // Given the wrong way round they are read swapped.
+    loaded.world.get<Joint3D>(again)->lowerLimit = 70.0f;
+    loaded.physics.sync(loaded.world);
+    f = loaded.physics.joint_frame3d(loaded.world, again);
+    CHECK(f->lower == doctest::Approx(45.0f));
+    CHECK(f->upper == doctest::Approx(70.0f));
+    CHECK_FALSE(f->problem.empty());
+
+    CHECK_FALSE(s.physics.joint_frame3d(s.world, s.world.create("plain", "plain")).has_value());
+}
+
+TEST_CASE("3d joint frames: a ball's cone, a slider's rail, a distance joint's length and a broken joint") {
+    Sim s;
+    const Entity ball = add_box(s.world, "ball", {0, -1, 0}, {0.2f, 0.2f, 0.2f}, true);
+    Joint3D& b = s.world.add<Joint3D>(ball);
+    b.type = JointType3D::Ball;
+    b.anchor = {0, 1, 0};
+    b.axis = {0, -1, 0};
+    b.swingAxis = {1, 0, 0};
+    b.swingLimit = 30.0f;
+    b.swingLimit2 = 60.0f;
+    b.twistLowerLimit = -20.0f;
+    const Entity slider = add_box(s.world, "slider", {3, 0, 0}, {0.2f, 0.2f, 0.2f}, true);
+    Joint3D& sl = s.world.add<Joint3D>(slider);
+    sl.type = JointType3D::Slider;
+    sl.axis = {1, 0, 0};
+    sl.useLimits = true;
+    sl.lowerLimit = -0.5f;
+    sl.upperLimit = 1.5f;
+    const Entity weight = add_box(s.world, "weight", {6, -2, 0}, {0.2f, 0.2f, 0.2f}, true);
+    Joint3D& d = s.world.add<Joint3D>(weight);
+    d.type = JointType3D::Distance;
+    d.connectedAnchor = {6, 0, 0};
+    const Entity bare = s.world.create("bare", "bare");
+    s.world.get<Transform>(bare)->position = {12, 0, 0};
+    s.world.add<Joint3D>(bare).anchor = {0, 1, 0};
+    s.physics.sync(s.world);
+
+    auto f = s.physics.joint_frame3d(s.world, ball);
+    REQUIRE(f.has_value());
+    CHECK(length(f->anchor) < 1e-4f);
+    CHECK(length(f->referenceAxis - Vec3{0, -1, 0}) < 1e-4f);
+    CHECK(length(f->swing1 - Vec3{1, 0, 0}) < 1e-4f);
+    CHECK(length(f->swing2 - cross(Vec3{0, -1, 0}, Vec3{1, 0, 0})) < 1e-4f);
+    CHECK(f->swingLimit1 == doctest::Approx(30.0f));
+    CHECK(f->swingLimit2 == doctest::Approx(60.0f));
+    CHECK(f->twistLower == doctest::Approx(-20.0f));
+    CHECK(f->twistUpper == doctest::Approx(180.0f));
+
+    f = s.physics.joint_frame3d(s.world, slider);
+    REQUIRE(f.has_value());
+    CHECK(length(f->referenceAxis - Vec3{1, 0, 0}) < 1e-4f);
+    CHECK(f->translation == doctest::Approx(0.0f));
+    CHECK(f->lower == doctest::Approx(-0.5f));
+    CHECK(f->upper == doctest::Approx(1.5f));
+
+    f = s.physics.joint_frame3d(s.world, weight);
+    REQUIRE(f.has_value());
+    CHECK(length(f->anchor - Vec3{6, -2, 0}) < 1e-4f);
+    CHECK(length(f->connectedAnchor - Vec3{6, 0, 0}) < 1e-4f);
+    CHECK(f->translation == doctest::Approx(2.0f));
+    CHECK(f->length == doctest::Approx(2.0f));
+
+    f = s.physics.joint_frame3d(s.world, bare);
+    REQUIRE(f.has_value());
+    CHECK(length(f->anchor - Vec3{12, 1, 0}) < 1e-4f);
+    CHECK(f->problem.find("RigidBody3D") != std::string::npos);
+}
+
 TEST_CASE("3d joints: a hinge, a ball and a fixed joint hold a body of a hundred tonnes") {
     for (JointType3D type : {JointType3D::Hinge, JointType3D::Ball, JointType3D::Fixed}) {
         CAPTURE(static_cast<int>(type));

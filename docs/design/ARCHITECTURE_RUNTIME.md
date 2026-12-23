@@ -32,6 +32,9 @@ Skeletal animation is GPU-free and lives in `fa_scene`, so simulation and tests 
   (`fa_skin_layout.x`), not from a program variant, so there are no extra shaders; only the pipelines differ.
 - `animation.h` samples clips into a `Pose`, blends poses and builds the skinning palette. `update_animators(world, dt)` runs
   every `Animator`: state machine, clip time, cross-fade, clip events (pushed to `world.events().game`), then the palette.
+- **Layers** (`fa/scene/anim_layers.h`, `anim_layers_runtime.h`): each is a hidden `Animator` stepped by the same code as
+  the base, with the parent's parameters and triggers lent to it. Its pose is mixed over the base (or over a matched pose)
+  when the pose is built, a job that reads only what the step left in the Animator. Without layers nothing changes.
 - **When it runs:** the runtime calls it once per FIXED step, after `physics.step` and before `scripts.dispatch_events`, with
   `fixedDt * time.scale` (not at all while the scale is 0). Events therefore reach `world.on` in the step that produced them and
   headless runs are deterministic. The variable-rate render step never advances animation.

@@ -311,4 +311,10 @@ std::vector<Physics::DebugShape> Physics::debug_shapes(const World& world) const
     return out;
 }
 
+std::optional<Physics::JointFrame3D> Physics::joint_frame3d(const World& world, Entity e) const {
+    if constexpr (physics3d_possible())
+        if (auto* p3 = impl_->p3d.get()) return p3->joint_frame(world, e);
+    return std::nullopt;
+}
+
 }  // namespace fa

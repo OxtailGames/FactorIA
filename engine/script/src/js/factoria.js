@@ -749,8 +749,11 @@
     play(clip, fadeSeconds = this.component.fade) { N.animCall(this.$h, "play", String(clip), fadeSeconds); }
     stop() { N.animCall(this.$h, "stop"); }
     sample(clip, time) { N.animCall(this.$h, "sample", String(clip), time); }
-    setLayerWeight(layer, weight) { N.animCall(this.$h, "layerWeight", String(layer), weight); }
-    playLayer(layer, clip, fadeSeconds = this.component.fade) { N.animCall(this.$h, "layerPlay", String(layer), String(clip), fadeSeconds); }
+    setLayerWeight(layer, weight, options) { N.animCall(this.$h, "layerWeight", String(layer), weight, options); }
+    playLayer(layer, clip, options = this.component.fade) {
+      const o = typeof options === "object" && options !== null ? { fade: this.component.fade, ...options } : options;
+      N.animCall(this.$h, "layerPlay", String(layer), String(clip), o);
+    }
     set(name, value) { N.animCall(this.$h, "set", String(name), value); }
     get(name) {
       const c = this.component, v = c.values;

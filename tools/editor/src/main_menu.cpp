@@ -301,6 +301,7 @@ menu::MainMenu Editor::build_main_menu(bool native) {
              "*.level.json in the Project panel to open it"));
     view.push_back(menu::separator());
     view.push_back(toggle("Show colliders", showColliders_));
+    view.push_back(toggle("Show joints", showJoints_));
     view.push_back(
         with(toggle("Show light probes", showProbes_), "",
              "Draws the probes of every LightProbeGroup in the 3D viewport (a sphere coloured by the light it "
