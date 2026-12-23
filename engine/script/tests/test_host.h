@@ -14,6 +14,7 @@
 #include "fa/platform/input.h"
 #include "fa/platform/websocket.h"
 #include "fa/scene/animation.h"
+#include "fa/scene/bone_attachment.h"
 #include "fa/scene/localize.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/video.h"
@@ -224,6 +225,7 @@ struct TestHost : ScriptHost {
             scripts.fixed_update(dt);
             ph.step(w, dt);
             update_animators(w, dt);
+            update_bone_attachments(w);
             update_videos(w, dt);
             scripts.dispatch_events();
             scripts.update(dt);

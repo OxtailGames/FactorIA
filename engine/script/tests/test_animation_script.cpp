@@ -232,3 +232,27 @@ TEST_CASE("entity.animator: keyframed 2D clips, sample, layers and their errors 
     ev(h, "e.animator.playLayer('p', 'swing', 0)");
     CHECK(h.scripts.errors().empty());
 }
+
+TEST_CASE("entity.animator.boneTransform and BoneAttachment from scripts, and letting go of what is held") {
+    TestHost h("anim_bone_js");
+    h.file("assets/models/rig.gltf", read_all("engine/render/tests/data/skinned_two_bone.gltf"));
+    REQUIRE(h.start());
+    ev(h, R"(globalThis.hero = world.spawn({ id: 'hero', components: { MeshRenderer: { mesh: 'assets/models/rig.gltf' },
+            Animator: { clip: 'Bend', loop: false } } });
+        globalThis.sword = world.spawn({ id: 'sword', components: { BoneAttachment: { bone: 'Tip', offset: [0, 1, 0] } } },
+            { parent: hero });)");
+    h.step_frames(90);  // past the end of Bend: the Tip stays turned 90 degrees
+    CHECK(num(h, "hero.animator.boneTransform('Tip').position.y") == doctest::Approx(1.0));
+    CHECK(num(h, "hero.animator.boneTransform('Tip').rotation.z") == doctest::Approx(90.0).epsilon(0.001));
+    CHECK(num(h, "hero.animator.boneTransform('Tip').scale.x") == doctest::Approx(1.0));
+    CHECK(num(h, "sword.worldPosition.x") == doctest::Approx(-1.0).epsilon(0.001));
+    CHECK(num(h, "sword.worldPosition.y") == doctest::Approx(1.0).epsilon(0.001));
+    CHECK(ev_err(h, "hero.animator.boneTransform('Tpi')").find("Tip") != std::string::npos);
+
+    ev(h, "const at = sword.worldPosition; sword.get('BoneAttachment').enabled = false; sword.setParent(null); "
+          "sword.worldPosition = at;");
+    h.step_frames(2);
+    CHECK(num(h, "sword.worldPosition.x") == doctest::Approx(-1.0).epsilon(0.001));
+    CHECK(num(h, "sword.position.x") == doctest::Approx(-1.0).epsilon(0.001));
+    CHECK(h.scripts.errors().empty());
+}

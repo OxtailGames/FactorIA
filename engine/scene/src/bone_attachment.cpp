@@ -105,9 +105,9 @@ std::string no_place(const SkeletonAsset& skeleton, const std::vector<ModelSocke
                      const std::string& path) {
     for (const ModelSocket& s : sockets)
         if (s.name == name)
-            return std::format("the socket '{}' of '{}' hangs from the bone '{}', which the model does not have.{}", name,
+            return std::format("the socket '{}' of '{}' hangs from the bone '{}', which the model does not have. {}", name,
                                path, s.bone, did_you_mean(s.bone, attach_names(skeleton, {}).all()));
-    return std::format("'{}' has no bone, rig role or socket '{}'.{}", path, name,
+    return std::format("'{}' has no bone, rig role or socket '{}'. {}", path, name,
                        did_you_mean(name, attach_names(skeleton, sockets).all()));
 }
 
