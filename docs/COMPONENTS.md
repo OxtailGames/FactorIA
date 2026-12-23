@@ -5157,6 +5157,7 @@ Every play request is logged: audio.play and audio.music from scripts, AudioSour
 | `after` | integer | no | Only entries with seq greater than this. Default 0. |
 | `path` | string | no | Only this clip: a project-relative path or a file name like "jump.wav". |
 | `max` | integer | no | Return at most this many (the newest). Default 200. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `audio.music` (modifies state)
 
@@ -6112,6 +6113,37 @@ Rules: D01 ended broken; D02 ended stuck; D03 script errors; D04 problem marks (
 | `session` | string | no | One session folder name from play.sessions. Cannot be combined with sessions or last. |
 | `sessions` | array | no | Session folder names to grade together (a set of play.auto runs, to find too easy and too hard). |
 | `last` | integer | no | Grade this many of the newest sessions. Default (when no session is picked): 1, the latest. Cannot be combined with session or sessions. |
+
+## project
+
+### `devices.deploy` (modifies state)
+
+Since 0.76.0.
+
+Run the game on a phone, an emulator or a simulator, linked to project.live: one call builds the development app, installs it and launches it.
+
+Capabilities: read, writeProject, network, process
+
+Starts project.live when it is off, exports the development app (project.export with live) into build/live, builds it, installs it, gives it the pairing, launches it and waits until it connects. Android (adb): installs with `install -r`, writes the pairing into the app's private folder and sets `adb reverse`, which is set again when the device comes back after a cable is pulled. iOS: a booted simulator, or with lan an iPhone (devicectl; needs a signing team). Returns {device, deviceName, platform, lan, entry (the link, as in devices.list), steps[], warnings[]}.
+
+Only the chosen device is touched: nothing is uninstalled or cleared and no emulator or simulator is started. A first build compiles the engine when there are no prebuilt players, which takes many minutes; `factoria setup android` installs the Android tools. After this, edits reach the running game by themselves (scripts, scenes and assets): deploy again only after a change to factoria.json or native settings, and many commands then take `device` to run in that game. Needs a process that stays alive (the editor, `factoria mcp`, `factoria session`), except with dryRun. Details: docs_read {"name":"live-edits"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `device` | string | no | Which attached device: an adb serial, a UDID or an iOS device's name. Left out: the only one attached. |
+| `platform` | string ["android","ios"] | no | Only devices of this platform. Left out: whatever the chosen device is. |
+| `lan` | boolean | no | The device reaches this computer over the network. An iPhone needs it; an Android device without it uses the cable. true needs the publish capability. Default false. |
+| `dryRun` | boolean | no | Check what the export checks and return the steps, without asking any device for anything (needs platform). Default false. |
+
+### `devices.list`
+
+Since 0.76.0.
+
+The devices linked to project.live, what each one last applied and its script errors.
+
+Capabilities: read
+
+Returns {running, devices[{id, name, platform, scene, state ("upToDate" or "sending"), lastResult {seq, files, scene ("patched", "reloaded" or ""), reason, entities {spawned, changed, destroyed}, notes[]}, scriptErrors[{file, line, column, message, seq (the last batch the game had applied when it happened)}]}], notSent[{path, reason}] (assets a linked device does not get: over 128 MB, or an app older than this link), restartNeeded (factoria.json changed), problems[] (files that were not sent or not taken, and why)}. Without a running server it returns {running:false, devices:[]}. A device started by devices.deploy also has ref (its id there). attached[{id, name, platform, kind ("device", "emulator" or "simulator"), state ("ready", "unauthorized", "offline", "noPermissions" or "unpaired")}] lists the Android devices and emulators (adb), booted iOS simulators and iPhones (xcrun) that are attached and not linked, and attachedProblems[] a missing adb and the queries that failed; a caller without the process capability gets neither. The command does not wait for adb and xcrun: they are asked on a thread of their own and the answer is kept 5 s. The first call says attachedPending: true with an empty list, and a list older than 5 s comes with attachedAgeSeconds while a new one is asked: call again a moment later.
 
 ## assets
 
@@ -7253,6 +7285,7 @@ A `position` over that mesh reaches the widget under it through the mesh's UVs, 
 | `world` | array | no | World position [x, y] or [x, y, z], projected through the main camera (needs a renderer). |
 | `button` | string ["left","right","middle"] | no | Mouse button. Default "left". |
 | `hold` | integer | no | Frames the button stays down before the release (1 = a tap). Default 1. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `game.input` (modifies state)
 
@@ -7276,6 +7309,7 @@ Names may be input actions from factoria.json, key names (Space, A, Left...) or 
 | `touch` | any | no | {id?: number (default 1), position?: [x,y] design pixels, down?: bool (default true)}, or an array of those for several fingers. |
 | `back` | boolean | no | true: press the system Back button (Android). |
 | `frames` | integer | no | Frames to step after applying the input, like game.step (works while paused). Default 0. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `game.logs`
 
@@ -7290,6 +7324,7 @@ Each line has `wallTime`, the computer's local time when it was logged (ISO 8601
 | `minLevel` | string ["trace","debug","info","warn","error"] | no |  Default "info". |
 | `after` | integer | no | Only entries with seq greater than this. Default 0. |
 | `max` | integer | no |  Default 100. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `game.pause` (modifies state)
 
@@ -7298,6 +7333,10 @@ Pause the simulation (frame() stops simulating; game.step still works).
 Capabilities: read, state
 
 Example: game.pause {}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `game.render_stats`
 
@@ -7311,6 +7350,10 @@ Draws a frame first when none was drawn since the last change (a headless run or
 
 sprites counts each Sprite and each SpriteStack drawn (a stack once); stacks counts the SpriteStack entities drawn and stackSlices their slices (quads), all summed over the cameras. lights and lightsDropped count the 3D lights of the main pass (at most 1024, 32 of them directional; lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view, lightClusters the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list and lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out (over 256 per view, or a texture that is unreadable or does not fit the atlas) and decalClusterClipped the decal-list entries lost to the 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out; contactShadowLights the lights whose contact-shadow ray (Light.contactShadowLength, SceneSettings.contactShadows) the meshes marched, counted once for each camera that drew them: 0 when no camera could make the depth prepass; subsurfaceCameras the cameras that scattered the light of MeshRenderer.subsurface and subsurfaceDraws the draw calls of the scattering meshes: 0 when no mesh scatters or the GPU cannot, see render.supports); lights2d and lights2dDropped count the Light2D lights (at most 256: the ones that reach the camera view are kept first), lights2dShadowed those with a shadow (castShadows, at most 256); sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made (at most 8 per camera; 0 when nothing reads it). terrainTiles counts the Terrain tiles drawn in the main pass (after the level of detail and the culling) and terrainTriangles their triangles (also in triangles; tiles are not counted in meshes). lodCrossFades counts the meshes drawn in the main view as one level of a dithered LOD cross-fade, summed over the cameras (a fading entity counts two; probe and GI captures do not count; MeshRenderer.lodCrossFade, LodGroup.crossFade). hlodProxies counts the HLOD proxy meshes drawn in the main view, summed over the cameras (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; one fading out counts too; and the proxy of a streamed cell that is not loaded, StreamedWorld.hlodDistance). occluders (the Occluders rasterised), occlusionTests (the meshes tested against them) and meshesOccluded (the ones hidden behind them and left out of the main pass, also in meshesCulled) count the CPU occlusion culling of docs/BIG_WORLDS_LOD.md: 0 when no enabled Occluder is in the scene. impostors counts the cards (MeshRenderer.impostor beyond impostorDistance, docs/BIG_WORLDS_LOD.md) drawn in the main pass, 0 when none is. portalsVisited (the distinct open OcclusionPortals the camera's walk went through, summed over the cameras) and meshesCulledByArea (the meshes left out of the main pass because no chain of open portals leads from the camera's area to theirs, also in meshesCulled) count the area and portal culling: 0 when no enabled OcclusionArea is in the scene. foliageInstances counts the instances of Foliage drawn in the main pass (not in meshes) and foliageInstancesCulled the ones left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too): both 0 with no Foliage (docs/BIG_WORLDS_TERRAIN.md). crowdFull, crowdBaked and crowdImpostors count the agents of every Crowd the main camera handed to the frame in each tier (a Full agent beyond the 256 nearest in view, or one with no clip to pose, counts as baked; an Impostor agent of a Crowd with no usable impostor atlas counts as baked), summed over the cameras and before the frustum culling: the first two are also in meshes, the cards also in impostors. crowdDropped counts the agents left out (past QualityLimits.maxCrowdAgents, where the nearest stay, or of a Crowd whose model or clips cannot be drawn) and crowdDrawCalls the draw calls of batches that start with a crowd agent (also in drawCalls): all 0 with no Crowd (docs/animation/ANIMATION_3D.md, "Many characters of one model"). views counts the CameraViews drawn. width and height are the size in pixels the game is drawn at (design size * window.renderScale * the upscaler quality's scale; the HUD and a screenshot are at the design size). Same as game.renderStats() in tests. Needs graphics. Example: game.render_stats {}
 
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
+
 ### `game.resume` (modifies state)
 
 Resume the simulation after game.pause.
@@ -7318,6 +7361,10 @@ Resume the simulation after game.pause.
 Capabilities: read, state
 
 Example: game.resume {}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `game.rumble` (modifies state)
 
@@ -7370,6 +7417,7 @@ A PNG holds 8 bits, at most paper white. In a window on an HDR display the frame
 | `columns` | integer | no | Filmstrip: tiles per row (default: the grid closest to square). |
 | `simulate` | string ["none","greyscale","protanopia","deuteranopia","tritanopia"] | no | Convert the picture to what a colour-blind viewer sees (Machado 2009, severity 1.0, linear light) to check that things read without colour. The player's view is unchanged. Default "none". |
 | `forceTouch` | boolean | no | true: show the touch interface (the touch-only TouchStick and TouchButton) before the picture; false: the real last input. Only for this call: the previous setting is restored afterwards (ui.force_touch keeps it). |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `game.screenshot_diff` (modifies state)
 
@@ -7407,6 +7455,7 @@ Filters: entities (ids), components (names to include), includeDefaults, maxEnti
 | `components` | array | no | Only these components per entity. |
 | `includeDefaults` | boolean | no |  Default false. |
 | `maxEntities` | integer | no |  Default 200. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `game.state_hash`
 
@@ -7424,6 +7473,7 @@ Two runs that simulate the same thing give the same hash; any difference (a floa
 | `includeRuntime` | boolean | no | Hash the fields that are not saved to scenes too (velocities, timers). Default true. |
 | `maxEntities` | integer | no | How many entities perEntity lists. Default 200. |
 | `components` | array | no | Hash only the components of these types (names as in the component list, e.g. ["Sprite","SpriteAnimator"]); the particles, the clock and the random generator are left out. Default: everything. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `game.step` (modifies state)
 
@@ -7438,6 +7488,7 @@ Each frame is exactly 1/fixedHz seconds. `press` holds actions/keys down and `re
 | `frames` | integer | no | Number of frames. Default 1. |
 | `press` | array | no | Actions/keys to press first. |
 | `release` | array | no | Actions/keys to release first. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `graphics.backend` (modifies state)
 
@@ -11505,6 +11556,8 @@ Run this after you build a feature and BEFORE you ask the user to play: it plays
 
 The run ends with `ended`: "won" or "lost" (the hook returned { end } or the game called game.phase(name, { ends })), "timeout" (the seconds passed), "quit" (the game quit), "stuck" (nothing moved and nothing changed for stuckSeconds, or a menu has nobody to press it), "broken" (a script raised errors every second for 3 seconds, something pulled by gravity fell out of the world, a position became NaN, or scripts/autoplay.js could not be loaded) or "aborted" (a real-time safety net of 800 seconds, far above any normal run). Each problem becomes a mark with its `kind`, the `step`, a screenshot and a one-line note. The session is written to .factoria/sessions/<name>/ with "source": "auto" next to the editor's: session.json (perf, spikes, warnings, errors, marks, `phases` = the scenes and the game.phase("boss") marks with their game time and a screenshot, `score`, `ended`, `endedWhy`, `notes`, `scriptErrors`, `auto`), input.json (the bot's input in the replay format) and the pictures. Returns {session, dir, ended, endedWhy, score, gameSeconds, steps, frames, bot ("hook" or "explorer"), seed, speed, phases, problems, scriptErrors, warningsAndErrorsLogged, notes, avgFrameMs, maxFrameMs, screenshots, endScreenshot, replay, next, and with closeUps: closeUps (the count), endCloseUps} and the picture of the end ($image). Read the details with play.report {session}; replay the problem with the `replay` command (factoria run --headless --input ... --seed ...). Without a GPU the numbers, phases and marks are complete and `notes` says there are no pictures (a Linux machine without a display needs Mesa's EGL, llvmpipe). From the editor or any process that already uses the graphics card the command runs `factoria call play.auto` in a child process. The result never depends on how fast the machine is.
 
+With `device` the bot plays the game open on a linked device, in real time (`speed` is 1): from what it shows, or from the start of its scene with `restart`, until it ends, `seconds` of game time pass or the call is cancelled. The session is written on this computer; its run is not repeatable and has no replay command (docs/LIVE_EDITS.md, "Commands on a device").
+
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `scene` | string | no | Project-relative scene to start in (default: the project's mainScene). |
@@ -11515,6 +11568,8 @@ The run ends with `ended`: "won" or "lost" (the hook returned { end } or the gam
 | `bot` | string ["auto","hook","explorer"] | no | auto: scripts/autoplay.js when the project has one, else the generic explorer. hook: the file is required (error without it). explorer: ignore the file and press the declared actions in seeded patterns. Default "auto". |
 | `screenshots` | boolean | no | Take a screenshot per phase, per problem and at the end (needs a GPU; without one the session says so in its notes). false: numbers only, a little faster. Default true. |
 | `closeUps` | boolean | no | true: next to each picture, a crop of every character on screen so an artist or art critic sees them at a readable size: the player (tag, id or name player), entities tagged enemy, character or npc, and entities with a CharacterController3D; only those whose bounds are inside the view, at most 8 per picture, nearest the screen centre first. Each crop is padded 15%, at least 64 px, drawn again at 256 px on its longest side (sharp, nearest-neighbour above 4x zoom) and saved as <picture stem>-close-<n>.png; the picture's entry (phase, problem, endCloseUps) lists closeUps [{entity, name, tags, rect [x,y,w,h] in design pixels, picture}]. The crops have a budget of their own (160 per run; the notes say when it is reached). Needs screenshots (an error with screenshots false). Default false. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
+| `restart` | boolean | no | With `device` only: load the scene again and seed the world with `seed` before the bot starts; without it the run starts from what the game shows now. Default false. |
 
 ### `play.best_window` (modifies state)
 
@@ -11903,6 +11958,7 @@ Validates the project and writes a fresh <out>/<game-slug>-<platform>/ folder, r
 | `out` | string | no | Parent folder of the export, relative to the project folder and inside it (an absolute path only from the command line). Default: build/export. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `format` | string ["apk","aab","gradle","appimage","msix","folder"] | no | Windows: msix also writes <slug>-windows.msix next to the export folder, the Microsoft Store package (any host; identity in export.windows.msix); folder (the default unless export.windows.format says otherwise) writes only the folder. Android: apk (an installable app, the default unless export.android.format says otherwise), aab (the Google Play bundle) or gradle (only the Gradle project, nothing is built and no JDK or SDK is needed); apk and aab run Gradle and need a JDK 17+ and the Android SDK. Linux: appimage also builds <slug>-x86_64.AppImage, the whole game as one file (needs Linux x86_64 or WSL, and `setup.install` component appimage once). Other platforms ignore it. |
 | `release` | boolean | no | Android: build the release APK/AAB (signed with export.android.signing and the keystore passwords from FACTORIA_ANDROID_KEYSTORE_PASSWORD / FACTORIA_ANDROID_KEY_PASSWORD or ~/.factoria/export.json; without a keystore it is an error, see allowDebugKey). Desktop (linux, windows, macos): the game ships as ONE archive, game.pak, instead of the game/ folder, with the scripts compiled to bytecode unless export.scriptBytecode is false in factoria.json. iOS: only changes the build commands of the iOS script. Default false. |
+| `live` | boolean | no | android and ios only, never with release: export the development app, the player with the live link to this computer (project.live), so changed scripts, scenes and assets arrive in the running game (docs/LIVE_EDITS.md). Same app id as the normal debug export; Android draws with OpenGL and gets the INTERNET permission, iOS gets NSLocalNetworkUsageDescription. devices.deploy does the export, installs it and pairs it in one call. Default false. |
 | `allowDebugKey` | boolean | no | Android release build without a keystore (no export.android.signing in factoria.json): sign with the debug key instead of failing. Fine for trying the build on your own device; Google Play rejects such an app, so never upload it. Create a real keystore for the store (keytool -genkeypair, or the editor's Platform settings > Android). Default false. |
 | `player` | string | no | The player to bundle, an absolute path or one relative to the project folder; the CLI flag is --player. Desktop (linux, windows, macos): the factoria_player binary, e.g. one built for another OS. Web: the folder with factoria_player.js and factoria_player.wasm, or factoria_player.js. Default: the player next to this factoria for its own platform, or the one `factoria setup players` downloaded for another. Path the command reads. |
 | `singleFile` | boolean | no | Web only: write ONE html file, <slug>-web/<slug>.html, with the player's JavaScript, the wasm (deflated), the icon and the game inlined (as base64), that runs offline from a double click (file://) in a browser with no server. No zip, no loose files besides FACTORIA_NOTICES.txt. Refused with an error that says how to fix it when the page would be over singleFileMaxMb, or when the web player needs a server (a threaded build with shared memory needs cross-origin isolation headers, which a file cannot have). The CLI flag is --single-file. Default false. |
@@ -11991,6 +12047,24 @@ exportEnv writes outside the project, owner-only, and never overwrites a file. T
 |---|---|---|---|
 | `action` | string ["status","create","exportEnv"] | no | status: report the keys without a secret (default). create: make the keys that are missing. exportEnv: make the missing keys and write FACTORIA_PACK_KEY and FACTORIA_PACK_SIGNING_SEED to `file` (command line only). |
 | `file` | string | no | exportEnv only: the file to write, an absolute path (or relative to the current folder) OUTSIDE the project. It must not exist; it is made readable by its owner only. Put it in your CI's secret store, then delete it. |
+
+### `project.live` (modifies state)
+
+Since 0.76.0.
+
+Send changed scripts, scenes and assets to a game that is running in a development player, without restarting it.
+
+Capabilities: read, writeProject, network
+
+Starts a server inside this process that development players (factoria_player_dev) connect to, and watches the project: a changed script reloads (behaviours are made again, entities and components stay), a changed scene arrives as a patch (what the game moved and the edit did not touch keeps its value), or the scene is loaded again when a patch cannot say the change, and tables, locales and prefab files reload. A changed texture, model, sound, font, material or shader (compiled here for the device's graphics API) is read again by the running game; a file the device cannot read keeps the old one and says why in problems[]. Returns {running, lan, port, urls[], pairingFile, devices[], notSent[{path, reason}], restartNeeded, problems[]}. Start the player with `factoria_player_dev <project> --live <pairingFile>`.
+
+The player dials the computer (it never listens). It listens on 127.0.0.1 unless `lan` is true. Both sides prove they hold the token in the pairing file before anything else is accepted; the token stays the same for the project and is never in a result or a log: give the device the file. The traffic is not encrypted, only authenticated: use lan on a network you trust. The server lives in the process that runs it (the editor, `factoria mcp`, `factoria session`); a one-shot `factoria call` cannot run it. The device's log and script errors come back to this log with category "device". Calling it again returns the current status; it restarts the server (and drops the devices) only for a `lan` or `port` other than the running one. Details: docs_read {"name":"live-edits"}.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `lan` | boolean | no | Listen on every network interface so a phone or another computer on the same network can connect. false: only this computer (127.0.0.1, also a USB device through `adb reverse`). Left out: what the running server has, else false. true needs the publish capability. |
+| `port` | integer | no | The TCP port. Left out or 0: the running server's; without one, the one the pairing file had when it is free, else any free port. |
+| `stop` | boolean | no | Stop the server and close its connections. Cannot be combined with the other arguments. Default false. |
 
 ### `project.new_ci_workflow` (modifies state)
 
@@ -12350,6 +12424,7 @@ Returns the frame graph of the last frame the renderer drew and what each of its
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `profileFrames` | integer | no | GPU times need the profiler: when it is off and the backend can time the GPU, switch it on for this call and draw the current state up to this many times, stopping as soon as GPU times arrive; then put it back. 0 = read what is there (gpuMs -1 unless the profiler is already on). Default 8. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `render.gi2d_field` (modifies state)
 
@@ -12477,6 +12552,10 @@ Capabilities: read
 The window's swapchain switches to HDR when SceneSettings.hdrOutput is "auto", the display the window is on can show HDR and the renderer writes that encoding (docs/RENDERING.md, "HDR output"); this command says what happened and why. Returns {hdrActive, encoding, swapchainFormat, requested, paperWhiteNits, maxNits, headroom, status, display}. Example: render.output {}
 
 `encoding` is "sdr" (8-bit sRGB), "edr" (macOS and iOS: 16-bit float in extended linear sRGB, 1.0 = the display's white), "scRGB" (Windows: 16-bit float, linear, 1.0 = 80 nits) or "hdr10" (Windows: 10-bit ST 2084 PQ in Rec.2020). Only the tonemap of a PostProcess goes above paper white; while the picture stays within it (no exposure or tonemap, a colour filter, an 8-bit GPU) `status` says so. `swapchainFormat` is "BGRA8", "RGBA16F" or "RGB10A2" ("" without a window or before the first frame). `requested`: the current scene's hdrOutput is auto. `headroom`: how many times brighter than paper white the output can go now (the screen's current EDR headroom; maxNits / paperWhiteNits in scRGB and HDR10; 1 in sdr), rounded to 2 decimals. `status`: one sentence, what is shown or why the window stays in the standard range (hdrOutput off, Windows' HDR switch off, a screen without EDR, the editor, a platform without HDR output). `display`: {known, hdr, name, offers: [encodings], maxNits, minNits, maxFullFrameNits, maxHeadroom, headroom, why}; nits are 0 where the platform does not report them (macOS, iOS), headrooms are 1 outside Apple. The answer is the one of the last frame the window presented (the display is asked once per frame: moving the window to another monitor or switching HDR in the OS settings shows on the next one). Headless runs, graphics=false, Linux, Android and the web answer sdr with display.known false or the platform's reason. The same answer is Renderer::output_info() in C++.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `render.path_tracer` (modifies state)
 
@@ -12625,6 +12704,7 @@ Answers from the renderer's table per backend (GL, GLES3, WebGL2, D3D11, Metal, 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `feature` | string | no | One feature name (floatTargets, r11g11b10, sampledDepth, computeShaders, float32Targets, linearColor, hdrOutput, a lighting feature of M73 such as cascadedShadows, or a post effect such as bloom or ssao). Omitted: every feature. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `render.upscaler` (modifies state)
 
@@ -13130,6 +13210,7 @@ Destruction is applied immediately when called outside a frame. With `expectedRe
 | `diff` | boolean | no | true = the result also carries `diff`: what this call changed, in the shape of scene.diff (entities added, removed, changed; field changes as JSON pointers with before and after). Default: no diff. |
 | `id` | string | yes | Entity id (or name). |
 | `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is destroyed and the call fails with stale_revision. Omitted: no check. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `scene.diff`
 
@@ -13181,6 +13262,7 @@ Accepts the entity id or its name. `revision` is the entity's edit revision: a n
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `id` | string | yes | Entity id (or name). |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `scene.import_ascii` (modifies state)
 
@@ -13246,6 +13328,7 @@ Filters: name (substring, case-insensitive), tag (exact), component (name). limi
 | `tag` | string | no | Only entities having this tag. |
 | `component` | string | no | Only entities having this component, e.g. RigidBody2D. |
 | `limit` | integer | no | Maximum entities returned. Default 100. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `scene.load` (modifies state)
 
@@ -13372,6 +13455,7 @@ Capabilities: read, state
 | `fields` | object | no | Field name -> value. |
 | `merge` | boolean | no | true = read `fields` as an RFC 7386 JSON merge-patch: objects (Script.props) merge into the current value recursively, null deletes a key (or resets a plain field to its default). false = every given field is replaced as a whole. Default false. |
 | `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is written and the call fails with stale_revision (the hint has the current component). Omitted: no check. Not for SceneSettings. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `scene.set_parent` (modifies state)
 
@@ -13415,6 +13499,7 @@ Either pass entity JSON ({name, id?, tags?, components:{...}}) or {prefab, posit
 | `id` | string | no |  |
 | `tags` | array | no |  |
 | `components` | object | no | Component name -> field object. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ## screen
 
@@ -13446,6 +13531,10 @@ Capabilities: read
 
 Cleared by scene.load, scene.reload and script.reload. Example: script.errors {}
 
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
+
 ### `script.eval` (modifies state)
 
 Evaluate JavaScript in the running game context (REPL) and return the value, or call an exported function of a module.
@@ -13460,6 +13549,7 @@ The last expression is returned as JSON. Example: script.eval {"code":"world.fin
 | `module` | string | no | Project path of a script module to import (scripts/game/rules.js); use with `call`. |
 | `call` | string | no | Name of the exported function of `module` to call ("default" for the default export). |
 | `args` | array | no | Arguments (JSON values) for the call. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `script.reload` (modifies state)
 
@@ -15570,6 +15660,7 @@ Returns {focused, hovered, tooltip, widgets: [{id, kind, rect: [x, y, w, h], foc
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `within` | string | no | Entity id of a widget: list only it and the widgets under it (its children, their children...), in the same order. An id that is no listed widget is an error that suggests the widget ids. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ### `ui.stop_speaking` (modifies state)
 
@@ -17548,6 +17639,10 @@ Read what the world streaming is doing: loads in flight, budget, cells loaded.
 Capabilities: read
 
 Returns {enabled, world, cellsTotal, cellsLoaded, cellsLoading (jobs started and not applied yet), cellsQueued, cellsUnloading, inFlight, waitingToApply (read and parsed, not added to the world yet), anchors (enabled StreamingAnchor entities, and the camera with cameraLoadRadius), loadsStarted, loadsCancelled, cellsApplied, unloadsDone, bytesLoaded, appliedThisFrame, unloadedThisFrame, unitsThisFrame (the BackgroundLoader units of the last frame), maxLoadsInFlight, maxAppliesPerFrame, hlodDistance (StreamedWorld.hlodDistance, 0 = no proxies), hlodProxiesLoading (proxy models being read, at most 4), hlodProxiesReady (prepared, shown or not), hlodProxiesShown (proxy entities in the world), hlodProxiesFailed (could not be read; each is tried again after 120 fixed ticks while its cell is in range), hlodProxyLoadsStarted (proxy reads started since the scene loaded), budget: {mode: "units" (exact, the same on every machine) | "timed", units | ms}, pending: [ids of the cells loading, then the queued ones, in the order they will be applied], lastError}. A game or a test waits until the cells around the player are in (pending empty and cellsUnloading 0). Read-only. Example: world.stream_status {}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ## scene
 

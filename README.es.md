@@ -1,10 +1,10 @@
-<!-- follows README.md sha256:64578ee70ddebe8e -->
+<!-- follows README.md sha256:01a1ecc0ac1497cd -->
 # FactorIA
 
 [English](README.md) | **Español**
 
 > La versión en inglés es la referencia: si esta traducción difiere de ella, prevalece la versión en inglés. Traducción
-> del [README en inglés](README.md), al día en la versión 0.75.
+> del [README en inglés](README.md), al día en la versión 0.76.
 
 Motor de juegos 2D/3D en C++20, hecho para que las IAs puedan crear juegos.
 
@@ -32,7 +32,7 @@ Se compila para Windows, macOS, Linux, iOS y Android desde un único código fue
 
 ## Estado
 
-Versión 0.75 (CHANGELOG.md dice qué añadió cada versión). Los módulos del motor, la CLI `factoria`, el servidor MCP, el
+Versión 0.76 (CHANGELOG.md dice qué añadió cada versión). Los módulos del motor, la CLI `factoria`, el servidor MCP, el
 centro de IA y el editor funcionan, y los 11 juegos de ejemplo de `examples/` (contados el 2026-11-09) los crearon agentes
 de IA a través de la interfaz pública; sus tests se ejecutan con la batería de tests en una compilación Release
 (`ctest -L example`). Seis son juegos de referencia: Lantern Keep (un plataformas 2D con menús, ranuras de guardado,
@@ -161,6 +161,7 @@ Empieza por las tres primeras; la guía para IAs es lo primero que lee un agente
 - [docs/reference/README.md](docs/reference/README.md): referencia navegable de la API, una página por componente y por categoría de comandos (generada).
 - [docs/COMPONENTS.md](docs/COMPONENTS.md): todos los componentes y campos en un archivo (generado, 1,8 MB, no va en el binario: `docs.components` lo sirve componente a componente).
 - [docs/DEBUGGING.md](docs/DEBUGGING.md): depurar scripts: puntos de interrupción y ejecución paso a paso en VS Code (F5), `script.trace` para las IAs.
+- [docs/LIVE_EDITS.md](docs/LIVE_EDITS.md): cambiar un script, una escena o un recurso y verlo en un juego que ya está en marcha, y manejar ese juego desde tus herramientas (`project.live`, el player de desarrollo).
 - [docs/ENGINE_FEEDBACK.md](docs/ENGINE_FEEDBACK.md): cómo anotan las IAs lo que le falta al motor.
 - [docs/SKILLS.md](docs/SKILLS.md): Agent Skills: guías por tema que una IA carga cuando el trabajo las pide.
 - [docs/HOOKS.md](docs/HOOKS.md): hooks: programas o módulos JavaScript que se ejecutan antes y después de las llamadas a herramientas de la IA y de los comandos del motor, con cualquier proveedor.

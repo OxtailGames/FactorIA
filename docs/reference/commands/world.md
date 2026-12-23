@@ -549,3 +549,7 @@ Capabilities: read
 
 Returns {enabled, world, cellsTotal, cellsLoaded, cellsLoading (jobs started and not applied yet), cellsQueued, cellsUnloading, inFlight, waitingToApply (read and parsed, not added to the world yet), anchors (enabled StreamingAnchor entities, and the camera with cameraLoadRadius), loadsStarted, loadsCancelled, cellsApplied, unloadsDone, bytesLoaded, appliedThisFrame, unloadedThisFrame, unitsThisFrame (the BackgroundLoader units of the last frame), maxLoadsInFlight, maxAppliesPerFrame, hlodDistance (StreamedWorld.hlodDistance, 0 = no proxies), hlodProxiesLoading (proxy models being read, at most 4), hlodProxiesReady (prepared, shown or not), hlodProxiesShown (proxy entities in the world), hlodProxiesFailed (could not be read; each is tried again after 120 fixed ticks while its cell is in range), hlodProxyLoadsStarted (proxy reads started since the scene loaded), budget: {mode: "units" (exact, the same on every machine) | "timed", units | ms}, pending: [ids of the cells loading, then the queued ones, in the order they will be applied], lastError}. A game or a test waits until the cells around the player are in (pending empty and cellsUnloading 0). Read-only. Example: world.stream_status {}
 
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
+

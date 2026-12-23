@@ -335,8 +335,12 @@ void register_play_session_commands(Engine&, Engine::Impl& I) {
             const std::string absDir = fs::path_to_utf8(fs::resolve(rel));  // UTF-8: it goes into JSON
             out["session"] = name;
             out["replay"] = absDir + "/input.json";
-            if (out.contains("auto") && out["auto"].is_object() && out["auto"].contains("replay") &&
-                out["auto"]["replay"].is_string())
+            const auto run = out.find("auto");
+            if (run != out.end() && run->is_object() && run->value("device", Json()) == true)
+                out["replayHow"] = "Played on a device: the run is not repeatable and has no replay command. Its "
+                                   "pictures, marks and logs are what there is to look at.";
+            else if (out.contains("auto") && out["auto"].is_object() && out["auto"].contains("replay") &&
+                     out["auto"]["replay"].is_string())
                 out["replayHow"] =
                     "Deterministic replay of the bot's input: " + out["auto"]["replay"].get<std::string>() +
                     " (add --screenshot <frame> to look at a frame). Frame numbers match the marks and spikes.";

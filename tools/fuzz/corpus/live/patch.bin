@@ -1,0 +1,1 @@
+{"settings": {"gravity2D": [0, -5]}, "spawn": [{"parent": "a", "index": 0, "entity": {"id": "d", "components": {"Transform": {}}}}], "change": [{"id": "b", "name": "B", "tags": ["x"], "active": false, "parent": null, "index": 1, "set": {"Transform": {"position": [3, 4, 0]}, "Sprite": {}}, "remove": ["Camera"]}], "destroy": ["c"]}

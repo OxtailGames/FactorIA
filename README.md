@@ -28,7 +28,7 @@ It builds for Windows, macOS, Linux, iOS and Android from a single codebase.
 
 ## Status
 
-Version 0.75 (CHANGELOG.md says what each version added). The engine modules, the `factoria` CLI, the MCP server, the AI
+Version 0.76 (CHANGELOG.md says what each version added). The engine modules, the `factoria` CLI, the MCP server, the AI
 hub and the editor work, and the 11 example games in `examples/` (counted on 2026-11-09) were built by AI agents through
 the public interface; their tests run with the test suite on a Release build (`ctest -L example`). Six are reference
 games: Lantern Keep (a 2D platformer with menus, save slots, store services, accessibility options and four languages),
@@ -152,6 +152,7 @@ Start with the first three; the AI guide is what an agent reads first.
 - [docs/reference/README.md](docs/reference/README.md): browsable API reference, one page per component and command category (generated).
 - [docs/COMPONENTS.md](docs/COMPONENTS.md): every component and field in one file (generated, 1.8 MB, not in the binary: `docs.components` serves it per component).
 - [docs/DEBUGGING.md](docs/DEBUGGING.md): debug scripts: breakpoints and stepping in VS Code (F5), `script.trace` for AIs.
+- [docs/LIVE_EDITS.md](docs/LIVE_EDITS.md): change a script, a scene or an asset and see it in a game that is already running, and drive that game from your tools (`project.live`, the development player).
 - [docs/ENGINE_FEEDBACK.md](docs/ENGINE_FEEDBACK.md): how AIs record what the engine is missing.
 - [docs/SKILLS.md](docs/SKILLS.md): Agent Skills: topic guides an AI loads when the work needs them.
 - [docs/HOOKS.md](docs/HOOKS.md): hooks: programs or JavaScript modules that run before and after the AI's tool calls and the engine's commands, for every provider.

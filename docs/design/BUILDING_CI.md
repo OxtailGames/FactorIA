@@ -259,7 +259,7 @@ leaves the next run a warm cache. Four rules keep that cache from shrinking, pil
   save one after another, and a job's cache deleted by a later job left a rerun of that job a cold build, M103). A pull
   request that loses a cache restores `main`'s in its next round and compiles only what it changed. `scripts/ci-prune-caches.sh
   --budget-only` runs that step alone. The ASan jobs' time limit (320 minutes) still fits a cold build and a shard's
-  tests, for a cache that expires anyway (GitHub deletes caches unused for 7 days).
+  tests, and the APK job's (200) a cold CLI and player for two ABIs, for a cache that expires anyway (GitHub deletes caches unused for 7 days).
 
 **Windows: the compiler is hashed by its content.** The Windows jobs that compile (`windows`, `bench-baselines`,
 `perf-baselines`, and `package` of `release.yml`) run ccache as `cl.exe` (`CLToolPath`, `UseMultiToolTask`) and also

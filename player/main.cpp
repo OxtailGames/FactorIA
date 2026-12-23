@@ -46,6 +46,9 @@
 #include "fa/runtime/engine.h"
 #include "fa/runtime/gpu_backend_choice.h"
 #include "fa/runtime/project.h"
+#if defined(FA_PLAYER_LIVE)
+#include "live/dev_link.h"  // factoria_player_dev only
+#endif
 #if defined(FA_PLAYER_VULKAN_VARIANT)
 // The Vulkan player of Linux and Android (player/CMakeLists.txt, docs/RENDERING.md "Two players on Linux and Android").
 #include <cstdlib>
@@ -559,6 +562,13 @@ void print_usage() {
         "factoria_player [projectDir | game.pak] [--scene <scene path>] [--fullscreen] [--frames N]\n"
         "                [--input <replay.json>] [--dump-state <file>] [--screenshot <file>] [--persist-storage]\n"
         "                [--version] [--help]\n"
+#if defined(FA_PLAYER_LIVE)
+        "                [--live <pairing file>] [--headless]\n"
+        "  --live F    the development player: the pairing file of the computer (`project.live` writes it in the "
+        "project's\n"
+        "              .factoria folder, the default). Its changes to scripts and scenes reach the running game.\n"
+        "  --headless  no window: run at 60 frames a second, until --frames or game.quit()\n"
+#endif
         "  projectDir  folder containing factoria.json, or a game.pak (default: ./game next to the executable, else\n"
         "              ./game.pak next to it, else the current directory). Only the game next to the executable is\n"
         "              trusted: for a folder or pack given here, native plugins stay closed and tools and tests that\n"
@@ -603,6 +613,10 @@ int main(int argc, char** argv) {
     int frames = 0;
     std::string inputArg, dumpStateArg, screenshotArg;
     bool persistStorage = false;
+#if defined(FA_PLAYER_LIVE)
+    std::string liveArg;
+    bool headlessLive = false;
+#endif
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--help" || a == "-h") {
@@ -615,6 +629,16 @@ int main(int argc, char** argv) {
             fullscreen = true;
         } else if (a == "--persist-storage") {
             persistStorage = true;
+#if defined(FA_PLAYER_LIVE)
+        } else if (a == "--headless") {
+            headlessLive = true;
+        } else if (a == "--live" || a.rfind("--live=", 0) == 0) {
+            liveArg = a == "--live" ? (i + 1 < argc ? argv[++i] : "") : a.substr(7);
+            if (liveArg.empty()) {
+                std::fprintf(stderr, "error: --live needs the pairing file, e.g. --live .factoria/live-pairing.json\n");
+                return 2;
+            }
+#endif
         } else if (a == "--scene") {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "error: --scene needs a value, e.g. --scene scenes/main.scene.json\n");
@@ -667,6 +691,13 @@ int main(int argc, char** argv) {
                              "state.json --screenshot last.png\n");
         return 2;
     }
+#if defined(FA_PLAYER_LIVE)
+    if (checkRun && (headlessLive || !liveArg.empty())) {
+        std::fprintf(stderr, "error: --input, --dump-state and --screenshot run a recorded, repeatable run, which the "
+                             "live link would change: leave out --live and --headless.\n");
+        return 2;
+    }
+#endif
     if (persistStorage && !checkRun) {
         std::fprintf(
             stderr,
@@ -944,6 +975,25 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "warning: no screenshot was written to %s\n", ho.screenshotPattern.c_str());
         return code == 0 ? 0 : (code == 2 ? 2 : 1);
     }
+#if defined(FA_PLAYER_LIVE)
+    if (!checkRun) {
+        player_live::Options live;
+        // Next to the game: the project's folder, or the folder of the pack it runs.
+        live.pairingFile = !liveArg.empty() ? stdfs::path(liveArg)
+                                            : (packFile.empty() ? projectDir : packFile.parent_path()) / ".factoria" /
+                                                  "live-pairing.json";
+        live.headless = headlessLive;
+        live.frames = frames;
+        if (releasePack) {
+            live.refused = "this is a release build";
+        } else if (!packFile.empty()) {
+            auto pack = fa::PackReader::open(packFile);
+            if (!pack.ok() || pack.value()->is_encrypted() || pack.value()->is_release())
+                live.refused = "the game pack is encrypted or a release build";
+        }
+        return player_live::run(cfg, fullscreen, live);
+    }
+#endif
     fa::AppDesc desc = fa::make_app_desc(cfg);  // == what run_windowed() does
     if (fullscreen) desc.fullscreen = true;
     return fa::run_app(desc);
@@ -1279,6 +1329,7 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
 #endif
     fa::fs::set_android_asset_manager(activity->assetManager);
     bool guarded = false;
+    [[maybe_unused]] bool packMounted = false;  // the game is in a game.pak (a release export)
     {
         // A release export carries ONE game.pak (stored uncompressed in the APK). A player whose slot holds keys (a
         // protected export) runs only that pack and never loose assets; without keys, a game.pak opens as far as it
@@ -1288,6 +1339,7 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
         ApkPack apk = open_apk_pack(activity->assetManager, packOptions);
         wipe_pack_options(packOptions);
         if (apk.present) {
+            packMounted = true;
             fa::Result<void> mounted =
                 apk.reader.ok() ? fa::fs::mount_pack(apk.reader.value()) : fa::Result<void>(apk.reader.error());
             if (!mounted.ok()) {
@@ -1371,8 +1423,24 @@ extern "C" sapp_desc sokol_main(int, char*[]) {
     if (const char* orientation = std::getenv("FA_ORIENTATION"); orientation && *orientation)
         fa_player_ios_request_orientation(orientation);
 #endif
+#if defined(FA_PLAYER_LIVE)
+    // The development app (`factoria export --live`, docs/LIVE_EDITS.md). The computer puts the pairing file in the
+    // app's private folder; a game.pak is a release export, which is never linked.
+    player_live::Options liveOptions;
+#if defined(__ANDROID__)
+    if (activity->internalDataPath)
+        liveOptions.pairingFile = stdfs::path(activity->internalDataPath) / fa::live::kDevicePairingFile;
+#else
+    liveOptions.pairingFile = stdfs::path(fa_player_ios_documents_dir()) / fa::live::kDevicePairingFile;
+#endif
+    if (packMounted) liveOptions.refused = "this app carries a game.pak (a release export)";
+    const player_live::AppLink live(liveOptions, cfg.projectDir);  // before make_app_desc: it holds the game's files
+#endif
     static fa::AppDesc desc;  // to_sapp_desc copies it, keep alive anyway
     desc = fa::make_app_desc(cfg);
+#if defined(FA_PLAYER_LIVE)
+    live.attach(desc);
+#endif
 #if defined(__ANDROID__)
     // A block is checked when it is read: a changed one that something loads later ends the game here (with a dialog,
     // which needs the UI thread free: the game runs on its own thread from here on; sokol_main itself runs on the UI

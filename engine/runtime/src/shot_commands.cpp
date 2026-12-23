@@ -16,6 +16,7 @@
 #include "fa/core/strings.h"
 #include "fa/platform/hdr_output.h"
 #include "fa/render/renderer.h"
+#include "fa/runtime/screenshot_sink.h"
 #include "fa/scene/bounds.h"
 #include "fa/scene/camera_mask.h"
 #include "fa/scene/ui_rect.h"
@@ -322,14 +323,16 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                                          : temporary
                                              ? ".factoria/screenshots/frame_" + std::to_string(I.frame) + kind + ".png"
                                              : given;
-                auto saved = save_png(img, path);
-                if (!saved.ok())
+                if (std::vector<std::uint8_t>* sink = screenshot_sink()) {
+                    *sink = encode_png(img);  // the caller takes the bytes: nothing is written
+                } else if (auto saved = save_png(img, path); !saved.ok()) {
                     throw CommandError("unavailable", saved.error().message,
                                        !saved.error().hint.empty() ? saved.error().hint
                                        : !keep.empty() ? "Close the program that has '" + path +
                                                              "' open (a picture viewer holds it on Windows), or "
                                                              "keep the picture under another `keep` name."
                                                        : "Check the path is inside a writable folder.");
+                }
                 const std::string abs = abs_path(path);
                 if (!keep.empty()) prune_kept_screenshots(fs::project_root(), "keep_" + keep + ".png");
                 Json j = Json::object();

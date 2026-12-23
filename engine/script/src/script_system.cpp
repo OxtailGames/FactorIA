@@ -699,7 +699,10 @@ void ScriptSystem::Impl::record_error(ScriptError e, const std::string& where) {
     if (!e.stack.empty()) text += "\n" + e.stack;
     log(LogLevel::Error, "script", text);
     if (debugger) debugger->impl().on_error(e);
-    if (errors.size() < 500) errors.push_back(std::move(e));
+    if (errors.size() < 500) {
+        e.serial = ++errorSerial;
+        errors.push_back(std::move(e));
+    }
 }
 
 void ScriptSystem::Impl::report_pending_exception(const std::string& entityId, const std::string& where) {

@@ -194,6 +194,7 @@ bool StreamCore::open_connection() {
 }
 
 void StreamCore::feed(const void* data, std::size_t size, Ending& ending) {
+    received_ += size;
     std::vector<ws::Event> events;
     {
         std::lock_guard<std::mutex> lock(mutex_);

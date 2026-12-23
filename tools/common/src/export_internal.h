@@ -142,6 +142,12 @@ inline constexpr const char* kIosSlices[] = {"iphoneos", "iphonesimulator"};
 inline constexpr const char* kIosMarkerLib =
     "libfactoria_player_main.a";  // the player's own archive, next to the engine ones
 
+// The development player of a live export (docs/LIVE_EDITS.md) in the prebuilt players: <libs>/jniLibs/<abi>/
+// kAndroidDevLib, and on iOS <libs>/<slice>/kIosDevDir/ holds kIosDevLibs, linked instead of kIosMarkerLib.
+inline constexpr const char* kAndroidDevLib = "libfactoria_player_dev.so";
+inline constexpr const char* kIosDevDir = "dev";
+inline constexpr const char* kIosDevLibs[] = {"libfactoria_player_main_dev.a", "libfa_live.a"};
+
 // The native libraries of an Android export and the one its launcher activity loads. With the Vulkan variant
 // (export.android.vulkanPlayer, and in prebuilt mode only when every ABI has it) the launcher loads
 // libfactoria_player_vulkan.so and the GL player runs in factoria.engine.GlActivity (process ":gl") when Vulkan cannot
@@ -151,7 +157,8 @@ struct AndroidPlayerLibs {
     std::vector<std::string> libs;  // "libfactoria_player.so" (+ "libfactoria_player_vulkan.so")
     bool vulkan = false;
 };
-AndroidPlayerLibs android_player_libs(bool vulkan);
+// `live`: the development player alone (OpenGL only), whatever `vulkan` says.
+AndroidPlayerLibs android_player_libs(bool vulkan, bool live = false);
 inline constexpr const char* kAndroidVulkanLib = "libfactoria_player_vulkan.so";
 // Every ABI of a prebuilt players folder has the Vulkan variant (<libs>/jniLibs/<abi>/kAndroidVulkanLib).
 bool android_vulkan_libs_present(const stdfs::path& libs);
@@ -456,6 +463,7 @@ Result<void> build_appimage(const ExportOptions& o, const Project& p, const AppI
 struct AndroidPlan {
     std::string format;  // "apk" | "aab" | "gradle"
     bool release = false;
+    bool live = false;           // ExportOptions::live
     AndroidToolchain toolchain;  // JDK + SDK (found for every format: the SDK also goes to local.properties)
     // The CMake of a source-mode build: the SDK's pinned version when it is installed, else the newest CMake 3.24+ of the SDK,
     // else a CMake of this computer (cmakeDir -> cmake.dir in local.properties). cmakeVersion goes to factoria.cmakeVersion.
@@ -558,8 +566,10 @@ struct ExportAssets {
 };
 
 // Runs the asset steps on `files` (what collect_game_files found) and records the converted files in p.staged.
+// `liveIndex` (a live export): adds fa-live-assets.json, the hashes of the assets as the project has them.
 Result<void> prepare_game_assets(Project& p, const std::string& platform, std::vector<std::string>& files,
-                                 ExportReport& report, const SetupContext& setup, bool vulkan = false);
+                                 ExportReport& report, const SetupContext& setup, bool vulkan = false,
+                                 bool liveIndex = false);
 
 // Custom materials (export_shaders.cpp): every shipped *.material.json gets <material>.json.<slang>.shader for each dialect
 // of the platform, and the snippets they name are not shipped. A material that does not compile fails the export.

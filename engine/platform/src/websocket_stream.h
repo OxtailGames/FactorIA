@@ -14,6 +14,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -65,6 +66,7 @@ public:
     Result<void> close(int code, std::string_view reason);
     std::size_t buffered_amount() const;
     std::size_t poll(std::vector<WebSocketEvent>& out);
+    std::uint64_t bytes_received() const { return received_; }
 
 protected:
     // The connection's thread: connect, handshake, then read and write until the end.
@@ -118,6 +120,7 @@ protected:
     ws::Session session_;
     std::string outgoing_;  // bytes taken from the session, from sent_ on not yet written
     std::size_t sent_ = 0;
+    std::atomic<std::uint64_t> received_{0};
     std::atomic<WebSocketState> state_{WebSocketState::Connecting};
     std::atomic<bool> stop_{false}, abort_{false};
     std::atomic<bool> dead_{false};  // the queue ended under the thread (push answered false)
@@ -140,6 +143,7 @@ public:
     Result<void> close(int code, std::string_view reason) override { return core_->close(code, reason); }
     std::size_t buffered_amount() const override { return core_->buffered_amount(); }
     std::size_t poll(std::vector<WebSocketEvent>& out) override { return core_->poll(out); }
+    std::uint64_t bytes_received() const override { return core_->bytes_received(); }
 
 private:
     std::shared_ptr<StreamCore> core_;

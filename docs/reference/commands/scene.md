@@ -897,6 +897,7 @@ Destruction is applied immediately when called outside a frame. With `expectedRe
 | `diff` | boolean | no | true = the result also carries `diff`: what this call changed, in the shape of scene.diff (entities added, removed, changed; field changes as JSON pointers with before and after). Default: no diff. |
 | `id` | string | yes | Entity id (or name). |
 | `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is destroyed and the call fails with stale_revision. Omitted: no check. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ## `scene.diff`
 
@@ -948,6 +949,7 @@ Accepts the entity id or its name. `revision` is the entity's edit revision: a n
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `id` | string | yes | Entity id (or name). |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ## `scene.import_ascii` (modifies state)
 
@@ -1013,6 +1015,7 @@ Filters: name (substring, case-insensitive), tag (exact), component (name). limi
 | `tag` | string | no | Only entities having this tag. |
 | `component` | string | no | Only entities having this component, e.g. RigidBody2D. |
 | `limit` | integer | no | Maximum entities returned. Default 100. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ## `scene.load` (modifies state)
 
@@ -1139,6 +1142,7 @@ Capabilities: read, state
 | `fields` | object | no | Field name -> value. |
 | `merge` | boolean | no | true = read `fields` as an RFC 7386 JSON merge-patch: objects (Script.props) merge into the current value recursively, null deletes a key (or resets a plain field to its default). false = every given field is replaced as a whole. Default false. |
 | `expectedRevision` | integer | no | The entity's `revision` from scene.get_entity. Given and different from its current one: nothing is written and the call fails with stale_revision (the hint has the current component). Omitted: no check. Not for SceneSettings. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ## `scene.set_parent` (modifies state)
 
@@ -1182,6 +1186,7 @@ Either pass entity JSON ({name, id?, tags?, components:{...}}) or {prefab, posit
 | `id` | string | no |  |
 | `tags` | array | no |  |
 | `components` | object | no | Component name -> field object. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ## `skin.auto_weights` (modifies state)
 

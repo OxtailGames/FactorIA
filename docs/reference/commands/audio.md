@@ -53,6 +53,7 @@ Every play request is logged: audio.play and audio.music from scripts, AudioSour
 | `after` | integer | no | Only entries with seq greater than this. Default 0. |
 | `path` | string | no | Only this clip: a project-relative path or a file name like "jump.wav". |
 | `max` | integer | no | Return at most this many (the newest). Default 200. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ## `audio.music` (modifies state)
 

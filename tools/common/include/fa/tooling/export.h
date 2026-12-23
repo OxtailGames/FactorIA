@@ -102,6 +102,8 @@ struct ExportOptions {
     bool vulkan = false;   // windows, linux, android: custom materials also ship their spirv_vk twin (SPIR-V, shaders.h
     // kShaderDialectVulkan) next to the platform's own. Nothing in the player reads it before the
     // Vulkan backend (M77), so it is off; the other platforms ship no SPIR-V either way
+    bool live = false;  // android, ios: the development app, with the live link to this computer (devices.deploy,
+                        // docs/LIVE_EDITS.md). Never with release
     bool allowDebugKey =
         false;  // android release without a keystore: sign with the debug key (fine to try on a device,
                 // Google Play rejects it) instead of failing
@@ -301,6 +303,8 @@ struct ExportPlan {
     AndroidToolchain toolchain;  // android apk/aab: the JDK and SDK the build would use, and where each was found
                                  // (problems stays empty: a missing one is the plan's error); else empty
     std::string player;  // desktop: the factoria_player that is copied into the export; web: its factoria_player.js
+    bool live = false;   // ExportOptions::live; in the JSON only when true
+    std::string appId;   // android/ios with live: the application / bundle id ("id" of factoria.json); in the JSON too
     std::vector<std::string> warnings;  // non-fatal problems found so far (the export's report repeats them)
     Json to_json() const;
 };

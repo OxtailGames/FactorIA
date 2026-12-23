@@ -38,6 +38,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <map>
 #include <memory>
@@ -181,6 +182,10 @@ public:
     virtual std::size_t buffered_amount() const = 0;
     // Appends the events queued since the last call to `out`, in order; returns how many.
     virtual std::size_t poll(std::vector<WebSocketEvent>& out) = 0;
+    // Bytes that arrived from the server so far, counted as they come in, before their message is whole: a caller that
+    // watches for silence tells a long message on a slow line from a peer that stopped. 0 when the client cannot know (the
+    // browser).
+    virtual std::uint64_t bytes_received() const { return 0; }
 };
 
 // One platform's WebSocket stack.
@@ -256,6 +261,8 @@ public:
         void close(int code = 1000, std::string reason = {});
         // The connection breaks with no close frame: Error then Close 1006, wasClean false.
         void drop(std::string message = "the connection was lost");
+        // Part of a message that is still on its way: only bytes_received() grows.
+        void trickle(std::size_t bytes);
         // When true (default) a close() of the game is answered at once: Close event with the same code. When false the
         // game stays Closing until the test calls close().
         bool autoCloseReply = true;

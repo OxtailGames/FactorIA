@@ -5,7 +5,7 @@ if(POLICY CMP0141)
 endif()
 
 project(FactorIA
-    VERSION 0.75.0
+    VERSION 0.76.0
     DESCRIPTION "AI-native 2D/3D game engine"
     LANGUAGES C CXX)
 
@@ -177,6 +177,7 @@ add_subdirectory(engine/ui)         # fa_ui        game UI: layout, focus and na
 add_subdirectory(engine/services)   # fa_services  platform services: achievements, purchases, cloud saves; the fake backend
 add_subdirectory(engine/script)     # fa_script    QuickJS gameplay scripting + test runner
 add_subdirectory(engine/runtime)    # fa_runtime   Engine: ties everything, game loop, commands
+add_subdirectory(engine/live)       # fa_live      the live link of development players (the shipped ones never link it)
 add_subdirectory(player)            # factoria_player: minimal shipping runtime for games
 
 # The Steam backend plugin (platforms/plugins/steam/) is built and run against a mock of the Steamworks library.
@@ -236,6 +237,10 @@ endif()
 fa_check_not_linked(factoria_player fa_authoring)
 fa_check_not_linked(factoria_player_main fa_authoring)
 fa_check_not_linked(factoria_player_vulkan fa_authoring)  # when FA_PLAYER_VULKAN builds it
+# Nor the live link: only factoria_player_dev connects to a computer (docs/LIVE_EDITS.md).
+fa_check_not_linked(factoria_player fa_live)
+fa_check_not_linked(factoria_player_main fa_live)
+fa_check_not_linked(factoria_player_vulkan fa_live)
 
 # fa_check_not_linked itself: a configure-only project where a target reaches the forbidden library directly, through a
 # chain and inside generator expressions must fail with the message (cmake/tests/check_not_linked_test.cmake).

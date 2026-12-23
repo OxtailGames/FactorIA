@@ -184,6 +184,7 @@ Returns {focused, hovered, tooltip, widgets: [{id, kind, rect: [x, y, w, h], foc
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `within` | string | no | Entity id of a widget: list only it and the widgets under it (its children, their children...), in the same order. An id that is no listed widget is an error that suggests the widget ids. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 
 ## `ui.stop_speaking` (modifies state)
 

@@ -103,6 +103,13 @@ its last mip level, so the renderer creates all images through `make_image` (`en
 sets `GL_TEXTURE_MAX_LEVEL`. Without it the emulator showed a black window while the log looked healthy; that is why
 the smoke tests also check the screenshot.
 
+## Working on the game on a phone
+
+The editor's View > Devices, or `devices.deploy` from an AI (`factoria mcp`) or a `factoria session`, builds a
+development app, installs it and links it to this computer: from then on a saved script or scene changes the game on the
+phone, with no new build ([LIVE_EDITS.md](LIVE_EDITS.md)). `factoria call` cannot do it (it ends with the command, and
+the link with it).
+
 ## Pages
 
 - [Android](mobile/MOBILE_ANDROID.md): Android: SDK, build, plugins, signing and release.

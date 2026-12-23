@@ -56,8 +56,9 @@ PLATFORM_IMAGE="$SNIPER_REGISTRY/platform:$SNIPER_TAG"
 PRESET=linux-sniper
 OUT="build/$PRESET"
 # factoria_player_vulkan: the Vulkan variant of the player (FA_PLAYER_VULKAN, on by default on Linux), which runs
-# factoria_player where Vulkan cannot start.
-PROGRAMS=("$OUT/tools/cli/factoria" "$OUT/player/factoria_player" "$OUT/player/factoria_player_vulkan")
+# factoria_player where Vulkan cannot start. factoria_player_dev: the development player (docs/LIVE_EDITS.md).
+PROGRAMS=("$OUT/tools/cli/factoria" "$OUT/player/factoria_player" "$OUT/player/factoria_player_vulkan"
+    "$OUT/player/factoria_player_dev")
 # The SDK image has GCC 10 by default, which has no std::format; GCC 14 is installed next to it.
 CC_NAME=gcc-14
 CXX_NAME=g++-14
@@ -145,10 +146,10 @@ inside_check() {
 
 inside_smoke() {
     cd "$ROOT"
-    local fa="$ROOT/${PROGRAMS[0]}" player="$ROOT/${PROGRAMS[1]}" vulkan="$ROOT/${PROGRAMS[2]}"
-    local f missing tmp out version player_version vulkan_version
+    local fa="$ROOT/${PROGRAMS[0]}" player="$ROOT/${PROGRAMS[1]}" vulkan="$ROOT/${PROGRAMS[2]}" dev="$ROOT/${PROGRAMS[3]}"
+    local f missing tmp out version player_version vulkan_version dev_version
     echo "==> $(. /etc/os-release && echo "$PRETTY_NAME $BUILD_ID"), glibc $(ldd --version | head -n 1 | sed 's/.* //')"
-    for f in "$fa" "$player" "$vulkan"; do
+    for f in "$fa" "$player" "$vulkan" "$dev"; do
         [[ -x "$f" ]] || die "$f does not exist: run ./scripts/build-sniper.sh build first"
         missing="$(ldd "$f" | grep 'not found' || true)"
         if [[ -n "$missing" ]]; then
@@ -175,6 +176,10 @@ inside_smoke() {
     echo "$vulkan_version"
     [[ "$vulkan_version" == "$player_version" ]] ||
         { fail_msg "factoria_player_vulkan says '$vulkan_version', factoria_player '$player_version'"; exit 1; }
+    dev_version="$("$dev" --version)"
+    echo "$dev_version"
+    [[ "$dev_version" == "$player_version" ]] ||
+        { fail_msg "factoria_player_dev says '$dev_version', factoria_player '$player_version'"; exit 1; }
 
     "$fa" new "$tmp/game" --template 2d-empty
     # The run succeeds without a GPU too when no frame is drawn, so the screenshot proves a GPU context worked.
