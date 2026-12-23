@@ -1,6 +1,8 @@
 fa_add_module(physics
     DEPS fa_core fa_scene
     PRIVATE_DEPS fa_ext_box2d)
+# src/b2_image.cpp reads Box2D's world through its internal headers (snapshot prototype).
+target_include_directories(fa_physics PRIVATE ${FA_ROOT}/external/box2d/src)
 fa_add_tests(physics)
 # The cross-platform replay hash on its own, so CI prints it: `ctest -R physics_determinism -V` (test_determinism.cpp).
 if(TARGET fa_test_physics)
