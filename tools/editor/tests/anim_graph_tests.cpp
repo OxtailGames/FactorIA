@@ -286,6 +286,31 @@ TEST_CASE("animation graph edits: one command, one undo, the revision goes along
     CHECK(o.project.file() == after);
 }
 
+TEST_CASE("animation graph edits: undo of merged moves, and undo after somebody else wrote the file") {
+    Opened o;
+    const std::string before = o.project.file();
+    AnimGraphEdit first = o.model.move_nodes({{"idle", Vec2{10, 20}}});
+    REQUIRE_MESSAGE(first.ok, first.error);
+    const AnimGraphEdit second = o.model.move_nodes({{"idle", Vec2{30, 40}}});
+    REQUIRE_MESSAGE(second.ok, second.error);
+    anim_merge_undo(first.undo, second.undo);
+    SUBCASE("the merged step goes back to before the first") {
+        const AnimGraphEdit back = o.model.restore(first.undo);
+        CHECK_MESSAGE(back.ok, back.error);
+        CHECK(o.project.file() == before);
+    }
+    SUBCASE("a file written since is not overwritten") {
+        Json graph = Json::parse(o.project.file());
+        graph["params"]["extra"] = 1;
+        std::ofstream(o.project.dir / "a.animgraph.json", std::ios::binary) << graph.dump(2);
+        const std::string theirs = o.project.file();
+        const AnimGraphEdit back = o.model.restore(first.undo);
+        CHECK_FALSE(back.ok);
+        CHECK_MESSAGE(back.error.find("changed outside") != std::string::npos, back.error);
+        CHECK(o.project.file() == theirs);
+    }
+}
+
 TEST_CASE("animation graph edits: several calls are one step, and a refusal takes them back") {
     Opened o;
     const std::string before = o.project.file();

@@ -222,8 +222,7 @@ bool AnimGraphPanel::open(const std::string& graph, const std::string& entity, c
     floatNext = true;
     ed_.showAnimation_ = true;
     ed_.focus_window("Animation");
-    fileTime_ = {};
-    fileSize_ = 0;
+    remember_file();
     nextPoll_ = 0;
     checkWanted_ = ok;
     checkAt_ = ed_.time_ + 0.2;
@@ -262,8 +261,7 @@ bool AnimGraphPanel::commit(const AnimGraphEdit& edit) {
 }
 
 void AnimGraphPanel::after_change() {
-    fileTime_ = {};  // our own write: the next look at the file only remembers it
-    fileSize_ = 0;
+    remember_file();  // our own write is not a change to read again
     checkWanted_ = true;
     checkAt_ = ed_.time_ + 0.5;
     ed_.project_files_changed();
@@ -284,30 +282,42 @@ void AnimGraphPanel::apply_undo(const Json& entry, bool forward) {
     after_change();
 }
 
+// Stamped as soon as the panel has read the file, so that a write from outside right after is still seen as one.
+void AnimGraphPanel::remember_file() {
+    fileTime_ = {};
+    fileSize_ = 0;
+    file_changed();
+}
+
+bool AnimGraphPanel::file_changed() {
+    if (model_->graph().empty()) return false;
+    namespace stdfs = std::filesystem;
+    const stdfs::path file = fs::path_from_utf8(ed_.projectDir_) / fs::path_from_utf8(model_->graph());
+    std::error_code ec;
+    const auto time = stdfs::last_write_time(file, ec);
+    if (ec) return false;
+    const std::uintmax_t size = stdfs::file_size(file, ec);
+    if (ec) return false;
+    const stdfs::perms perms = stdfs::status(file, ec).permissions();
+    readOnly_ = !ec && (perms & stdfs::perms::owner_write) == stdfs::perms::none;
+    const bool changed = fileSize_ != 0 && (time != fileTime_ || size != fileSize_);
+    fileTime_ = time;
+    fileSize_ = size;
+    return changed;
+}
+
 void AnimGraphPanel::poll_file() {
     AnimGraphModel& m = *model_;
     if (ed_.time_ < nextPoll_) return;
     nextPoll_ = ed_.time_ + 0.5;
     if (!m.graph().empty()) {
-        namespace stdfs = std::filesystem;
-        const stdfs::path file = fs::path_from_utf8(ed_.projectDir_) / fs::path_from_utf8(m.graph());
-        std::error_code ec;
-        const auto time = stdfs::last_write_time(file, ec);
-        if (ec) return;
-        const std::uintmax_t size = stdfs::file_size(file, ec);
-        if (ec) return;
-        const stdfs::perms perms = stdfs::status(file, ec).permissions();
-        readOnly_ = !ec && (perms & stdfs::perms::owner_write) == stdfs::perms::none;
-        const bool known = fileSize_ != 0;
-        if (known && (time != fileTime_ || size != fileSize_)) {
+        if (file_changed()) {
             m.reload();
             drop_stale_selection();
             status_ = "The file changed on disk: read again.";
             checkWanted_ = true;
             checkAt_ = ed_.time_ + 0.5;
         }
-        fileTime_ = time;
-        fileSize_ = size;
     } else if (!ImGui::GetIO().WantTextInput && ed_.play_ == PlayState::Edit) {
         // An Animator's inline fields: the Inspector or a tool may have changed them.
         readOnly_ = false;
@@ -737,6 +747,8 @@ void AnimGraphPanel::draw_edges(ImDrawList& dl) {
         for (std::size_t k = 0; k < e.path.size(); ++k) {
             Vec2 p = e.path[k];
             const bool first = k == 0, last = k + 1 == e.path.size();
+            // while an end of a bowed arrow is dragged it is a straight line; the drop lays it out again
+            if ((movesA || movesB) && e.from != e.to && !first && !last) continue;
             if ((movesA && (first || e.from == e.to)) || (movesB && (last || e.from == e.to))) {
                 p.x += dragDelta_.x;
                 p.y += dragDelta_.y;
@@ -2911,33 +2923,43 @@ void AnimGraphPanel::draw_side() {
         errors + warnings > 0 ? std::format("Check {}###agchecktab", errors + warnings) : "Check###agchecktab";
     if (tab(Tab::Selection, "Edit", "ag:tab:sel", "What is selected, or the level on screen.")) {
         ImGui::BeginChild("##agsel");
+        ImGui::PushTextWrapPos(0.0f);
         ImGui::BeginDisabled(!blocked().empty());
         draw_selection_tab();
         ImGui::EndDisabled();
+        ImGui::PopTextWrapPos();
         ImGui::EndChild();
         ImGui::EndTabItem();
     }
     if (tab(Tab::Parameters, "Params", "ag:tab:params", "The parameters conditions read; triggers while running.")) {
         ImGui::BeginChild("##agpar");
+        ImGui::PushTextWrapPos(0.0f);
         draw_params_tab();
+        ImGui::PopTextWrapPos();
         ImGui::EndChild();
         ImGui::EndTabItem();
     }
     if (tab(Tab::Layers, "Layers", "ag:tab:layers", "Layers over the base, and their bone masks.")) {
         ImGui::BeginChild("##aglay");
+        ImGui::PushTextWrapPos(0.0f);
         draw_layers_tab();
+        ImGui::PopTextWrapPos();
         ImGui::EndChild();
         ImGui::EndTabItem();
     }
     if (tab(Tab::Check, check.c_str(), "ag:tab:check", "What anim.check found.")) {
         ImGui::BeginChild("##agchk");
+        ImGui::PushTextWrapPos(0.0f);
         draw_check_tab();
+        ImGui::PopTextWrapPos();
         ImGui::EndChild();
         ImGui::EndTabItem();
     }
     if (tab(Tab::Live, "Live", "ag:tab:live", "The running machine, and scrubbing a state.")) {
         ImGui::BeginChild("##aglive");
+        ImGui::PushTextWrapPos(0.0f);
         draw_live_tab();
+        ImGui::PopTextWrapPos();
         ImGui::EndChild();
         ImGui::EndTabItem();
     }

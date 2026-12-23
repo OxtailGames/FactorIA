@@ -68,6 +68,8 @@ private:
     std::string blocked() const;  // why nothing can be edited now ("" = it can)
     bool commit(const AnimGraphEdit& edit);
     void after_change();
+    void remember_file();
+    bool file_changed();  // since the last look; also keeps readOnly_
     void poll_file();
     void poll_live();
     void forget_selection();

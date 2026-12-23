@@ -142,7 +142,7 @@ void Editor::at_section_AG(AtScript& at) {
     step(4, [this, file, parsed, g] {
         at_check(undo_depth() == g->undo + 1, "moving a node is one undo step");
         const Json j = parsed();
-        at_check(j.is_object() && j.contains("layout") && j["layout"].contains("idle"),
+        at_check(j.is_object() && j.contains("editor") && j["editor"]["layout"][""].contains("idle"),
                  "...and the position is saved in the file's layout");
         undo();
         at_check(file() == g->before, "Undo puts the file back exactly");
@@ -288,7 +288,7 @@ void Editor::at_section_AG(AtScript& at) {
     step(2, [panel] { panel().fit(); });
     wait_until([this] { return at_visible("ag:node:outside") && !at_visible("ag:node:orphan"); });
     // ---- 200 states
-    step(2, [this, panel, project_file, big] {
+    step(2, [this, project_file, big] {
         Json states = Json::object(), transitions = Json::array();
         for (int i = 0; i < 200; ++i) {
             states["s" + std::to_string(i)] = Json::object({{"clip", "idle"}});
@@ -297,28 +297,60 @@ void Editor::at_section_AG(AtScript& at) {
                                                     {"to", "s" + std::to_string(i)},
                                                     {"when", "speed > " + std::to_string(i)}}));
         }
+        // a grid, so that the whole graph fits the canvas and every node and arrow is drawn
+        Json layout = Json::object();
+        for (int i = 0; i < 200; ++i)
+            layout["s" + std::to_string(i)] = Json::array({(i % 10) * 300, (i / 10) * 96});
+        layout["entry"] = Json::array({-200, 0});
+        layout["*"] = Json::array({-200, 96});
         const Json doc = Json::object({{"format", "factoria.animgraph/1"},
                                        {"params", Json::object({{"speed", 0}})},
                                        {"states", states},
-                                       {"transitions", transitions}});
+                                       {"transitions", transitions},
+                                       {"editor", Json::object({{"layout", Json::object({{"", layout}})}})}});
         write_file(project_file(big), doc.dump(1) + "\n");
         at_check(open_anim_graph(big, ""), "a graph of 200 states opens");
-        panel().fit();
     });
-    wait_until([panel] { return panel().drawn_nodes() >= 200; });
-    for (int i = 0; i < 40; ++i)
-        step(1, [panel, g] {
-            g->worstMs = std::max(g->worstMs, panel().draw_ms());
-            g->bestMs = std::min(g->bestMs, panel().draw_ms());
+    const auto measure = [this, &step, panel, g](const char* what) {
+        step(3, [g] {
+            g->worstMs = 0;
+            g->bestMs = 1e30;
         });
-    step(2, [this, panel, g] {
-        atLog_.push_back(std::format("AG: canvas of 200 states, {} nodes drawn: best {:.2f} ms, worst {:.2f} ms",
-                                     panel().drawn_nodes(), g->bestMs, g->worstMs));
-        FA_INFO("autotest", "{}", atLog_.back());
-        // the goal is 2 ms in a Release build; a safety net far above it, so a loaded Debug runner passes
-        at_check(g->bestMs < 25.0, "drawing 200 states is quick (best " + std::to_string(g->bestMs) + " ms)");
-    });
+        for (int i = 0; i < 40; ++i)
+            step(1, [panel, g] {
+                g->worstMs = std::max(g->worstMs, panel().draw_ms());
+                g->bestMs = std::min(g->bestMs, panel().draw_ms());
+            });
+        step(2, [this, panel, g, what] {
+            atLog_.push_back(std::format("AG: canvas of 200 states {}, {} nodes drawn: best {:.2f} ms, worst {:.2f} ms",
+                                         what, panel().drawn_nodes(), g->bestMs, g->worstMs));
+            FA_INFO("autotest", "{}", atLog_.back());
+            // the goal is 2 ms in a Release build; a safety net far above it, so a loaded Debug runner passes
+            at_check(g->bestMs < 25.0, "drawing 200 states is quick (best " + std::to_string(g->bestMs) + " ms)");
+        });
+    };
+    wait_until([panel] { return panel().drawn_nodes() >= 200; });
+    measure("fitted");
     snap("ag_200.png");
+    // zoomed in with the wheel, where the names and conditions are written
+    step(2, [this] {
+        const auto it = atWidgets_.find("ag:canvas");
+        if (it != atWidgets_.end()) inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, it->second);
+    });
+    for (int i = 0; i < 12; ++i)
+        step(2, [this] {
+            const auto it = atWidgets_.find("ag:canvas");
+            if (it == atWidgets_.end()) return;
+            sapp_event ev{};
+            ev.type = SAPP_EVENTTYPE_MOUSE_SCROLL;
+            ev.mouse_x = it->second.x * dpi_;
+            ev.mouse_y = it->second.y * dpi_;
+            ev.scroll_y = 1.0f;
+            on_event(&ev);
+        });
+    measure("zoomed in");
+    step(2, [this, panel] { at_check(panel().zoom() > 0.55f, "the wheel zooms in far enough to read the names"); });
+    snap("ag_200_zoom.png");
     step(2, [this] {
         anim_graph_panel().shown = false;
         select_id("");
