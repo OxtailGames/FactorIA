@@ -200,7 +200,12 @@ TEST_CASE("animator.create writes the graph and gives it to the entity, and undo
     CHECK(got["statePaths"] == Json::array({"idle", "move", "move/walk", "move/run", "attack"}));
     CHECK(got["transitions"].size() == 5);
     CHECK(got["layers"][0]["name"] == "arms");
+    const std::size_t inAll = 5 + got["layers"][0]["states"].size();
+    CHECK(got["layers"][0]["states"].size() > 0);
+    CHECK(got["stateCount"] == inAll);  // the same whichever layer is asked for
+    CHECK(game.ok("animator.get", {{"graph", kGraph}, {"layer", "arms"}})["stateCount"] == inAll);
     const Json ofEntity = game.ok("animator.get", {{"entity", "hero"}});
+    CHECK(ofEntity["stateCount"] == inAll);
     CHECK(ofEntity["kind"] == "skeletal");
     CHECK(ofEntity["states"].empty());
     CHECK(ofEntity["merged"]["states"].contains("move"));

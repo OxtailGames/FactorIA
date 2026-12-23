@@ -1200,6 +1200,9 @@ Json get(Engine::Impl& I, const Json& args) {
                                       {"masks", t.file ? object(t.file->masks) : Json::object()}});
     }
     out["statePaths"] = state_paths(t, t.doc, layer);
+    std::size_t states = state_paths(t, t.doc, "").size();
+    for (const std::string& name : layer_names(t, t.doc)) states += state_paths(t, t.doc, name).size();
+    out["stateCount"] = states;
     out["issues"] = found_json(judge(t, t.doc), 100);
     return out;
 }
@@ -1614,9 +1617,11 @@ void register_animator_authoring_commands(Engine& /*engine*/, Engine::Impl& I) {
     I.commands.add(
         {"animator.get", "Read an animation graph or an Animator's machine: its parts, revision and problems.",
          "Result for `graph`: {graph, revision, params, states, transitions, layers, masks, markers, layout, "
-         "statePaths, issues: [{severity, pointer, message, hint}]}. For `entity`: {entity, revision, graph (its "
+         "statePaths, stateCount (of every layer), issues: [{severity, pointer, message, hint}]}. For `entity`: "
+         "{entity, revision, graph (its "
          "file, or \"\"), kind: skeletal|clips, state, clips, params, states, transitions, layers (its own fields), "
-         "merged: {params, states, transitions, layers, masks} (what runs), statePaths, issues}. With `layer`, "
+         "merged: {params, states, transitions, layers, masks} (what runs), statePaths, stateCount, issues}. With "
+         "`layer`, "
          "`states` and `transitions` are that layer's and `settings` its other keys. The position of a transition in "
          "`transitions` is the `index` of animator.set_transition; pass `revision` with it. Example: animator.get "
          "{\"graph\": \"anim/hero.animgraph.json\"}",

@@ -266,7 +266,9 @@ bool AnimGraphPanel::commit(const AnimGraphEdit& edit) {
     if (!edit.ok) {
         status_ = edit.error;
         ed_.notify(edit.error, 2);
-        remember_file();  // the model has just read it again: the next look must not replace the error
+        // The next look at the file must not replace the error, so what somebody wrote meanwhile is read now.
+        if (file_changed()) model_->reload();
+        remember_file();
         drop_stale_selection();
         return false;
     }
@@ -301,6 +303,8 @@ void AnimGraphPanel::apply_undo(const Json& entry, bool forward) {
         status_ = std::string("Could not ") + (forward ? "redo" : "undo") +
                   " a graph edit, so that step was dropped: " + e.error;
         ed_.notify(status_, 2);
+        remember_file();  // the model has just read it again
+        drop_stale_selection();
         return;
     }
     mark_scene(entry["$animgraph"]);
@@ -495,6 +499,12 @@ void AnimGraphPanel::drop_stale_selection() {
     if (transition_ >= count || !equal(all[std::size_t(transition_)])) {
         int now = only(equal);
         if (now < 0) now = transition_ < count && alike(all[std::size_t(transition_)]) ? transition_ : only(alike);
+        // An undo of its condition or its timing: still the same arrow while no other joins the same two states.
+        if (now < 0)
+            now = only([&](const Json& t) {
+                return get(t, "from") == get(transitionWas_, "from") && get(t, "to") == get(transitionWas_, "to") &&
+                       get(t, "onExit") == get(transitionWas_, "onExit");
+            });
         transition_ = now;
     }
     stamp_selection();
@@ -3143,11 +3153,8 @@ void AnimGraphPanel::draw() {
 }
 
 bool AnimGraphPanel::big_graph() const {
-    int states = 0;
-    std::set<std::string> clips;
-    collect_states(get(model_->doc(), "states"), 0, states, clips);
-    for (const Json& layer : get(model_->doc(), "layers")) collect_states(get(layer, "states"), 0, states, clips);
-    return states > kMaxAutoCheckStates;
+    const Json& states = get(model_->doc(), "stateCount");  // of every layer, whichever is on screen
+    return states.is_number() && states.get<double>() > kMaxAutoCheckStates;
 }
 
 // ---------------------------------------------------------------------------------------------------------- the Editor --
