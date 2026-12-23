@@ -3031,10 +3031,12 @@ Json describe_open(const Json& states, const std::string& path, const AnimMachin
 
 Json describe_log(const Animator& a) {
     std::vector<const AnimTransitionRecord*> all;
-    for (const AnimTransitionRecord& r : a.rt.log) all.push_back(&r);
+    auto collect = [&](const AnimTransitionLog& log) {
+        for (std::size_t i = 0; i < log.size(); ++i) all.push_back(&log[i]);
+    };
+    collect(a.rt.log);
     if (const AnimLayers* ls = a.rt.layers.get())
-        for (const AnimLayer& l : ls->list)
-            for (const AnimTransitionRecord& r : l.play.rt.log) all.push_back(&r);
+        for (const AnimLayer& l : ls->list) collect(l.play.rt.log);
     std::stable_sort(all.begin(), all.end(), [](const auto* x, const auto* y) { return x->step < y->step; });
     Json out = Json::array();
     for (std::size_t i = all.size() > kAnimTransitionLog ? all.size() - kAnimTransitionLog : 0; i < all.size(); ++i) {

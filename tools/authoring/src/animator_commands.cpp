@@ -1238,6 +1238,7 @@ Json create(Engine::Impl& I, const Json& args) {
 Json extract(Engine::Impl& I, const Json& args) {
     if (str_arg(args, "entity").empty())
         refuse("animator.extract: `entity` is missing.", "The entity whose inline machine goes to a file.");
+    graph_path(str_arg(args, "graph"), "animator.extract");  // a bad path is said before the entity is read
     Json asEntity = args;
     asEntity.erase("graph");
     Target t = load_target(I, asEntity, "animator.extract");

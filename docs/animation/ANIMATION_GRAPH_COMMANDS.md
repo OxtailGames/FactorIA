@@ -3,8 +3,8 @@
 `animator.*` builds and changes a state machine without writing JSON by hand, and shows what it does while the game
 runs. The format itself is in [Animation graphs](ANIMATION_GRAPH.md) and [Layers and bone masks](ANIMATION_3D_LAYERS.md).
 The authoring commands are in the editor, `factoria call` and MCP only; `animator.state`, `.set`, `.trigger` and
-`.scrub` are part of the runtime. Every command's arguments are in the [command reference](../reference/README.md) and
-`engine.describe_command`.
+`.scrub` are part of the runtime. `engine.describe_command` gives every command's arguments, and so does the
+[command reference](../reference/README.md) (repository only, not in the binary).
 
 ## What a command edits
 

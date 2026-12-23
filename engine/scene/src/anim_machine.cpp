@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <iterator>
 
 #include "fa/core/log.h"
 #include "fa/scene/anim_clip.h"
@@ -409,23 +410,46 @@ std::string anim_enter_path(const World& w, Entity e, Animator& a, const AnimMac
 
 void anim_log_transition(const World& w, Animator& a, const std::string& layer, const std::string& from,
                          const std::string& to, const AnimPick& how) {
-    std::string reason;
-    auto add = [&](std::string part) {
-        if (!reason.empty()) reason += ", ";
-        reason += part;
-    };
-    if (how.cause) {
-        if (const std::string* when = text_at(*how.cause, "when"); when && !when->empty()) add("when " + *when);
-        if (flag_at(*how.cause, "onFinish")) add("onFinish");
-        if (const auto t = how.cause->find("exitTime"); t != how.cause->end() && t->is_number())
-            add("exitTime " + t->dump());
-        if (how.exited) add("exit");
-    } else {
-        reason = "direct";
+    AnimTransitionLog& log = a.rt.log;
+    if (log.slots.empty()) {
+        log.slots.resize(kAnimTransitionLog);
+        for (AnimTransitionRecord& slot : log.slots) {
+            // past what a std::string holds without allocating: a sub-machine path, a `when` of a few comparisons
+            slot.from.reserve(48);
+            slot.to.reserve(48);
+            slot.reason.reserve(96);
+        }
     }
-    std::vector<AnimTransitionRecord>& log = a.rt.log;
-    if (log.size() >= kAnimTransitionLog) log.erase(log.begin());
-    log.push_back({w.frame(), layer, from, to, std::move(reason)});
+    AnimTransitionRecord& slot = log.slots[log.taken++ % log.slots.size()];
+    slot.step = w.frame();
+    slot.layer = layer;
+    slot.from = from;
+    slot.to = to;
+    std::string& reason = slot.reason;
+    reason.clear();
+    auto separate = [&] {
+        if (!reason.empty()) reason += ", ";
+    };
+    if (!how.cause) {
+        reason += "direct";
+        return;
+    }
+    if (const std::string* when = text_at(*how.cause, "when"); when && !when->empty()) {
+        reason += "when ";
+        reason += *when;
+    }
+    if (flag_at(*how.cause, "onFinish")) {
+        separate();
+        reason += "onFinish";
+    }
+    if (const auto t = how.cause->find("exitTime"); t != how.cause->end() && t->is_number()) {
+        separate();
+        std::format_to(std::back_inserter(reason), "exitTime {}", t->get<double>());
+    }
+    if (how.exited) {
+        separate();
+        reason += "exit";
+    }
 }
 
 void anim_record_history(const Json& states, const std::string& path, AnimMachineRuntime& m) {
