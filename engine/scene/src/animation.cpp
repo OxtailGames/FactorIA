@@ -243,6 +243,9 @@ std::vector<Mat4> skin_palette(const SkeletonAsset& sk, const Pose& pose, int sk
 
 namespace {
 
+// A written `time` that moves more than this is a jump of the pose, not a move (BoneAttachment velocities).
+constexpr float kSeekCut = 0.1f;
+
 void emit(World& w, const std::string& name, Entity source, Json data) {
     data["id"] = w.id_of(source);
     w.events().game.push_back(GameEvent{name, std::move(data), source});
@@ -1758,6 +1761,15 @@ bool update_one(World& w, Entity e, Animator& a, float dt) {
             }
         }
         if (a.time != rt.lastTime) {  // a script seeked: no events for the jump
+            // A long one (the shorter way round a loop) is a cut for the bodies on bones too; a script that moves the
+            // time by hand every step is not.
+            float jump = std::fabs(a.time - rt.lastTime);
+            const int playing = current_clip(rt);
+            if (const float length = playing >= 0 ? clip_ref(rt, playing).duration : 0.0f; a.loop && length > 0.0f) {
+                jump = std::fmod(jump, length);
+                jump = std::min(jump, length - jump);
+            }
+            if (jump > kSeekCut) rt.cutPending = true;
             if (!rt.sources.empty() && rt.sources.back().blend.def) {
                 AnimSource& top = rt.sources.back();
                 anim_blend_seek(top.blend, a.time, a.loop);

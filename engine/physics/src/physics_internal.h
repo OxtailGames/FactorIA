@@ -340,6 +340,7 @@ public:
     void init(const PhysicsSettings& s) { settings_ = s; }
     void reset();
     void step(World& world, float dt);
+    void skip_step() { skipped_ = true; }  // see Physics::skip_step
     std::optional<RaycastHit> raycast(World& world, Vec3 origin, Vec3 dir, float maxDistance,
                                       const RaycastOptions& opt);
     std::vector<RaycastHit> raycast_all(World& world, Vec3 origin, Vec3 dir, float maxDistance,
@@ -475,10 +476,11 @@ private:
         int proxy = Broadphase3D::kNone;  // its leaf in Physics3D::bp_ (enabled bodies with a shape only)
         // On a bone (BoneAttachment): the animation places it, and it takes its velocity from the poses of two steps.
         bool held = false;
-        std::uint64_t heldStep = 0;   // the step `heldCenter`, `heldQuat` and `heldStamp` are of (0 = none)
-        std::uint64_t heldStamp = 0;  // what makes a change of pose a jump (see bone_stamp)
-        Vec3 heldCenter;              // the collider's centre at that step's pose
-        Quat heldQuat;                // and its orientation
+        std::uint64_t heldStep = 0;    // the step `heldCenter`, `heldQuat` and `heldStamp` are of (0 = none)
+        std::uint64_t heldStamp = 0;   // what makes a change of pose a jump (see bone_stamp)
+        Vec3 heldCenter;               // the collider's centre at that step's pose
+        Quat heldQuat;                 // and its orientation
+        Vec3 heldRawVel, heldRawSpin;  // the last speeds measured, also the ones taken for a jump
         // What a sleeping body's neighbours depend on: when any of it changes (a platform resized, disabled, made dynamic...)
         // the body and the bodies that touched it wake up.
         struct Sig {
@@ -959,6 +961,7 @@ private:
                b.type == BodyType::Static && !b.navWalkable;
     }
     float lastDt_ = 1.0f / 60.0f;  // the last step's dt (character pushes turn a move into a speed)
+    bool skipped_ = false;         // skip_step() since the last step: the last poses of the bone bodies are too old
     CharacterMoveResult move_character_body(World& world, Body& b, Vec3 delta);
 };
 

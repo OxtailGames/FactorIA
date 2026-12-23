@@ -96,6 +96,7 @@ struct Hero {
         prepare_bone_attachments(w);
         w.events().clear();
         sim.physics.step(w, dt);
+        for (const CollisionEvent& e : w.events().collisions) sim.events.push_back(e);
         update_animators(w, dt);
         update_bone_attachments(w);
         w.flush();
@@ -278,15 +279,106 @@ TEST_CASE("3d ragdoll: a teleport, a cut to another clip and an origin shift are
         h.step();
         CHECK(length(h.velocity()) == doctest::Approx(1.5708f).epsilon(0.02));
     }
-    SUBCASE("a paused step") {
+    SUBCASE("what moved during a pause is not") {
         Hero h;
         h.bend();
         h.steps(10);
         h.step(0.0f);
+        h.world().get<Transform>(h.hero)->position.x += 0.2f;  // 12 m/s if it counted
         h.step(0.0f);
-        h.step();  // the move since the last step that ran, over that step's time
+        h.step();
+        CHECK(length(h.velocity()) == 0.0f);
+        h.step();
         CHECK(length(h.velocity()) == doctest::Approx(1.5708f).epsilon(0.02));
     }
+    SUBCASE("the time scale back at 1 does not multiply what a follower moved") {
+        Hero h;
+        h.steps(3);
+        for (int i = 0; i < 5; ++i) {
+            h.world().get<Transform>(h.hero)->position.x += 6.0f * 0.2f * kDt;
+            h.step(0.2f * kDt);
+        }
+        CHECK(h.velocity().x == doctest::Approx(6.0f).epsilon(0.01));
+        h.world().get<Transform>(h.hero)->position.x += 6.0f * kDt;  // moved for this step, before it
+        h.step();
+        CHECK(h.velocity().x == doctest::Approx(6.0f).epsilon(0.01));
+    }
+    SUBCASE("a long seek of the animator is not, a time moved by hand every step is") {
+        Hero h;
+        h.bend();
+        h.steps(31);
+        Animator& a = *h.world().get<Animator>(h.hero);
+        const std::uint32_t cuts = a.rt.cuts;
+        a.time = 0.05f;  // back about 40 degrees: under the speed limit, so only the cut can tell
+        const Vec3 before = pos_of(h.world(), h.hand);
+        float fastest = 0.0f;
+        for (int i = 0; i < 3; ++i) {
+            h.step();
+            fastest = std::max(fastest, length(h.velocity()));
+            a.playing = false;
+        }
+        CHECK(length(pos_of(h.world(), h.hand) - before) > 0.5f);
+        CHECK(fastest < 5.0f);
+        CHECK(a.rt.cuts == cuts + 1);
+        for (int i = 0; i < 20; ++i) {
+            a.time += kDt;
+            h.step();
+        }
+        CHECK(length(h.velocity()) == doctest::Approx(1.5708f).epsilon(0.01));
+        CHECK(a.rt.cuts == cuts + 1);
+        // Round a loop it is the shorter way that counts.
+        a.loop = true;
+        a.time = 0.98f;
+        h.step();
+        const std::uint32_t atTheEnd = a.rt.cuts;
+        a.time = 0.03f;
+        h.step();
+        CHECK(a.rt.cuts == atTheEnd);
+    }
+    SUBCASE("a steady move above the limit is a move") {
+        Hero h;
+        h.steps(3);
+        for (int i = 0; i < 4; ++i) {
+            h.world().get<Transform>(h.hero)->position.x += 100.0f * kDt;
+            h.step();
+            if (i == 0) CHECK(length(h.velocity()) == 0.0f);  // the first step of it cannot be told from a jump
+        }
+        CHECK(h.velocity().x == doctest::Approx(100.0f).epsilon(0.01));
+    }
+    SUBCASE("a jump of 20 m is zero for its step only") {
+        Hero h;
+        h.steps(3);
+        h.world().get<Transform>(h.hero)->position.x += 20.0f;
+        h.step();
+        CHECK(length(h.velocity()) == 0.0f);
+        h.world().get<Transform>(h.hero)->position.x += 0.1f;
+        h.step();
+        CHECK(h.velocity().x == doctest::Approx(6.0f).epsilon(0.01));
+    }
+}
+
+TEST_CASE("3d ragdoll: a character on a swinging hitbox is carried but its view is not turned") {
+    Hero h(BodyType::Kinematic);
+    World& w = h.world();
+    w.get<BoneAttachment>(h.hand)->offset = {0, -1, 0};  // on the pivot: the box turns where it is
+    Collider3D& c = *w.get<Collider3D>(h.hand);
+    c.shape = ColliderShape3D::Box;
+    c.size = {4.0f, 0.4f, 4.0f};
+    const Entity walker = w.create("walker", "walker");
+    w.get<Transform>(walker)->position = {1.0f, 1.15f, 0};
+    w.add<CharacterController3D>(walker);
+    float vy = 0.0f;
+    auto frame = [&](float turn) {
+        auto r = h.sim.physics.move_character(w, walker, {0, vy * kDt, 0});
+        REQUIRE(r.has_value());
+        vy = r->isGrounded ? -0.5f : vy - 9.81f * kDt;
+        w.get<Transform>(h.hero)->rotation.y += turn;
+        h.step();
+    };
+    for (int i = 0; i < 40; ++i) frame(0.0f);
+    for (int i = 0; i < 30; ++i) frame(1.5f);  // 45 degrees in half a second
+    CHECK(std::fabs(pos_of(w, walker).z) > 0.5f);
+    CHECK(w.get<Transform>(walker)->rotation.y == 0.0f);
 }
 
 TEST_CASE("3d ragdoll: a fast body on a bone pushes what it passes through within one step") {
@@ -346,10 +438,13 @@ struct Pool {
     ~Pool() { jobs::stop(); }
 };
 
-// 150 three-link chains with their own group and no chain drag, falling in a heap, and the positions they end at.
+// 150 three-link chains with their own group and no chain drag, falling in a heap while a character swings a hitbox
+// through it, and the positions they end at.
 std::vector<Vec3> drop_dolls(int threads) {
     Pool pool(threads);
-    Sim s;
+    Hero h(BodyType::Kinematic, 0.5f);
+    Sim& s = h.sim;
+    s.world.get<Transform>(h.hero)->position = {-1.5f, 0, 2.5f};
     add_box(s.world, "floor", {0, -0.5f, 0}, {60, 1, 60}, false);
     std::vector<Entity> all;
     for (int d = 0; d < 150; ++d) {
@@ -370,7 +465,13 @@ std::vector<Vec3> drop_dolls(int threads) {
             all.push_back(e);
         }
     }
-    s.run(60);
+    h.bend();
+    for (int i = 0; i < 60; ++i) {
+        s.world.get<Transform>(h.hero)->position.x += 0.08f;
+        h.step();
+    }
+    CHECK(std::any_of(s.events.begin(), s.events.end(),
+                      [&](const CollisionEvent& e) { return e.a == h.hand || e.b == h.hand; }));
     std::vector<Vec3> out;
     for (const Entity e : all) out.push_back(pos_of(s.world, e));
     return out;
