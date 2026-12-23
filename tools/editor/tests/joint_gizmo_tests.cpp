@@ -125,3 +125,35 @@ TEST_CASE("joint gizmo: a dragged limit stays on its side, a dragged cone stays 
     CHECK(joint_dragged_swing(30.0f, -30.0f, 0.0f, 1.0f) == doctest::Approx(1.0f));
     CHECK(joint_dragged_swing(170.0f, 6.0f, 15.0f, 0.0f) == doctest::Approx(179.0f));
 }
+
+TEST_CASE("joint gizmo: a sixDof draws a rail or an arc for each degree of freedom that is not locked") {
+    JointFrame f = frame_of(JointType3D::SixDof);
+    f.axes = {Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}};
+    for (int i = 0; i < 6; ++i) CHECK(joint_sixdof_line(f, i, 1.0f).empty());  // all locked
+
+    f.motion = {JointMotion3D::Limited, JointMotion3D::Free,    JointMotion3D::Locked,
+                JointMotion3D::Limited, JointMotion3D::Locked, JointMotion3D::Free};
+    f.dofLower = {-1.0f, 0.0f, 0.0f, -30.0f, 0.0f, 0.0f};
+    f.dofUpper = {2.0f, 0.0f, 0.0f, 90.0f, 0.0f, 0.0f};
+    f.anchor = {0.5f, 0.25f, 0.0f};
+    const auto stops = joint_sixdof_line(f, 0, 1.0f);
+    REQUIRE(stops.size() == 2);
+    CHECK(near_p(stops[0], {-1, 0, 0}));
+    CHECK(near_p(stops[1], {2, 0, 0}));
+    const auto free = joint_sixdof_line(f, 1, 1.0f);  // two radii to each side of where it is
+    REQUIRE(free.size() == 2);
+    CHECK(near_p(free[0], {0, -1.75f, 0}));
+    CHECK(near_p(free[1], {0, 2.25f, 0}));
+    CHECK(joint_sixdof_line(f, 2, 1.0f).empty());
+    const auto swing = joint_sixdof_line(f, 3, 1.0f);  // about X, from where Z was
+    REQUIRE(swing.size() == 25);
+    CHECK(near_p(swing.front(), {0, 0.5f, 0.8660254f}));
+    CHECK(near_p(swing.back(), {0, -1, 0}));
+    CHECK(joint_sixdof_line(f, 4, 1.0f).empty());
+    const auto twist = joint_sixdof_line(f, 5, 1.0f);  // about Z, at this body's anchor, a whole turn
+    REQUIRE(twist.size() == 73);
+    CHECK(near_p(twist.front(), f.anchor + Vec3{0.6f, 0, 0}));
+    CHECK(near_p(twist.back(), twist.front()));
+    // No limit handles: only the two anchors.
+    CHECK(names(joint_handles(f, 1.0f, true, true)) == "connectedAnchor anchor ");
+}

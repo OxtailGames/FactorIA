@@ -2378,6 +2378,7 @@ struct Ragdoll {
     float fallImpulse = 0.0f;           // N*s: a hit this strong makes it go limp; 0 = none does
     Json reactions = Json::object();    // engine state that is saved with the scene: hits, grabs, muscles
     std::string warnedBones;            // runtime: the bone names already reported as unknown
+    bool holdsSeen = false;             // runtime: the holds of `reactions` were looked at once since it was made
 };
 
 // 3D inverse kinematics on the skinned model of the Animator on the same entity (docs/ANIMATION.md, "3D IK"): after the
