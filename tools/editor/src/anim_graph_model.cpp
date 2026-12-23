@@ -946,12 +946,12 @@ AnimGraphEdit AnimGraphModel::paste(const std::string& text, Vec2 at, std::vecto
     for (auto it = states.begin(); it != states.end(); ++it)
         b.call("animator.set_state", Json::object({{"state", state_path(names[it.key()])}, {"fields", it.value()}}));
     for (const Json& t : array_of(clip, "transitions")) {
-        const char* left = text_of(t, "onExit").empty() ? "from" : "onExit";
-        const auto from = names.find(text_of(t, left));
+        const char* origin = text_of(t, "onExit").empty() ? "from" : "onExit";
+        const auto from = names.find(text_of(t, origin));
         const auto to = names.find(text_of(t, "to"));
         if (from == names.end() || to == names.end()) continue;
         Json fields = t;
-        fields[left] = from->second;
+        fields[origin] = from->second;
         fields["to"] = to->second;
         Json args = Json::object({{"fields", fields}});
         if (!machine.empty()) args["machine"] = machine;

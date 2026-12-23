@@ -1639,23 +1639,21 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
         info.readOnly = false;
         info.summary = "Carry a 3D clip from one baked rig to another (other proportions, a different template) by "
                        "bone role, index and side; root motion and feet are scaled and planted feet stay planted.";
-        info.description = "Bones are matched by (role, index, side). Rotations are copied (every rig.bake bone rests "
-                           "with an identity rotation); between two humanoids whose arms or legs rest in another "
-                           "direction (T-pose against A-pose), `matchRest` (default) turns arm_upper, arm_lower, thigh "
-                           "and shin so that they point where the source's point (the hand follows, the foot stays "
-                           "flat; a difference under 1 degree is none) and lists them in `compensated`. A chain with a "
-                           "different bone count keeps its total bend, a "
-                           "bone the target lacks is dropped and listed in `dropped`, a bone the clip does not "
-                           "move rests (a constant turn when `matchRest` needs one). Root translation, ground speed "
-                           "and feet are scaled by the ratio of the leg "
-                           "lengths (hip to ankle) or `scale`; with `plantFeet` (default) the legs the clip has "
-                           "contacts for are solved again with the two-bone solver so planted feet stay planted on "
-                           "the new proportions (`planted`); a foot the new legs cannot reach stretches straight and "
-                           "is reported in `notes`. `from` defaults to the rig recorded in the clip. Result: {path, "
-                           "scale, mapped, dropped, resampled, planted, compensated: [{bone, degrees}], notes}. "
-                           "Example: "
-                           "{\"path\":\"anim/hero_walk.anim.json\",\"to\":\"assets/models/"
-                           "guard.rig.glb\",\"out\":\"anim/guard_walk.anim.json\"}";
+        info.description =
+            "Bones are matched by (role, index, side). Rotations are copied (every rig.bake bone rests "
+            "with an identity rotation); between two humanoids whose arms or legs rest in another "
+            "direction (T-pose against A-pose), `matchRest` (default) turns arm_upper, arm_lower, thigh "
+            "and shin so that they point where the source's point (the hand follows, the foot stays "
+            "flat; a difference under 1 degree is none) and lists them in `compensated`. A chain with a "
+            "different bone count keeps its total bend, a bone the target lacks is dropped (`dropped`), a "
+            "bone the clip does not move rests. Root translation, ground speed and feet are scaled "
+            "by the ratio of the leg lengths (hip to ankle) or `scale`; with `plantFeet` (default) "
+            "the legs with contacts are solved again so planted feet stay planted (`planted`); a foot "
+            "out of reach stretches straight and is in `notes`. `from` defaults to the rig recorded in "
+            "the clip. Result: {path, scale, mapped, dropped, resampled, planted, compensated: [{bone, "
+            "degrees}], notes}. Example: "
+            "{\"path\":\"anim/hero_walk.anim.json\",\"to\":\"assets/models/"
+            "guard.rig.glb\",\"out\":\"anim/guard_walk.anim.json\"}";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"additionalProperties", false},
