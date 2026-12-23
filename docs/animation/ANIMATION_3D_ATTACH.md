@@ -25,7 +25,7 @@ editor's "Attach to bone..." does).
 | `rotation` | Degrees, as `Transform.rotation`. |
 | `scale` | Scale. |
 | `inheritScale` | `true` (default): the scale of the model and its bones reaches the thing. `false`: it keeps its own size, at the same place. |
-| `enabled` | `false`: it goes back to being an ordinary child of its parent. |
+| `enabled` | `false`: it goes back to being an ordinary child of its parent, where its `Transform` says (to drop it where it is, see below). |
 
 ## How it behaves
 
@@ -36,6 +36,12 @@ editor's "Attach to bone..." does).
   `worldPosition`) gets the attached place, and the entity's children follow it.
 - **The same step.** The place is taken after the clips, root motion, IK3D, the eyes of a `Face` and `SpringBones`, so a
   thing on a hand moved by IK is where the hand is drawn.
+- **When it takes.** The places are taken at the start of every fixed step, before the physics, and again after the poses.
+  What a script or an event handler attaches, lets go or spawns is in place for the physics that follows, the same at any
+  frame rate.
+- **A disabled character** takes what hangs from it with it, as a disabled parent does its children, also when `target`
+  names it and it is not the parent: while the target (or an ancestor of it) is disabled, the attached entity is not active
+  in the hierarchy (not drawn, not colliding, its scripts paused). Its own `active` is not written.
 - **Chains.** A thing attached to something that is attached (a charm on a sword with its own skeleton) resolves in the same
   step. A loop (A on B, B on A) is one warning, and the one that would close it stays at its parent.
 - **Problems are warnings, once.** No such bone or socket (with the closest names), no model to hang from, a `target` that
@@ -62,13 +68,13 @@ the previous step.
 ## Dropping what is held
 
 ```js
-const at = sword.worldPosition;                  // read it while it is still attached
 sword.get("BoneAttachment").enabled = false;
-sword.setParent(null);
-sword.worldPosition = at;                        // takes effect at the end of this step
+sword.setParent(null, true);     // stays where it is: the same place, turn and size in the world
 ```
 
-Picking it up again is `setParent(hero)` and `enabled = true`.
+Both lines in the same callback. `setParent` with `true` (keep the world), on an entity whose attachment was just disabled
+or removed, writes its `Transform` from where it hangs (also when the parent does not change: `target` attachments).
+Picking it up again is `setParent(hero)` and `enabled = true`; `offset`, `rotation` and `scale` are still there.
 
 ## In the editor
 
@@ -79,7 +85,8 @@ Animation panel's 3D preview is a view of its own), or the pose that stepped fra
   the entity a child of the character and adds the component, as one undo step.
 - **Gizmo**: Move and Rotate on an attached entity write `offset` and `rotation`, Scale writes `scale`; `Transform` stays
   as it is. One undo step per drag.
-- **Inspector**: `bone` is a list, with a filter, of the sockets, bones and rig roles of the target.
+- **Inspector**: `bone` is a list, with a filter, of the sockets, bones and rig roles of the target. The `Transform`
+  section of an attached entity says it is not used.
 
 ## Sockets
 
@@ -96,7 +103,7 @@ rig.remove_socket {"path": "assets/models/hero.rig.json", "name": "grip"}
 - **A rig document** (`*.rig.json`): the socket goes into its `sockets` list (at most 64) and the rig is baked again: the
   `.glb` has it as a node under the bone, with no joint and the extras `{"socket": true}`.
 - **A model from elsewhere** (`.glb`, `.gltf`): the socket goes into the file's import settings in `assets.json`
-  (`"import": {"sockets": [...]}`); the file is not written. These win over a node of the same name.
+  (`"import": {"sockets": [...]}`); the file is not written. These win over a node of the same name (the name of a joint is refused).
 - **Nodes of the file** work too: any node of a glTF can be named in `bone`, so sockets made in a modelling tool (empty
   nodes under a bone) need nothing else.
 

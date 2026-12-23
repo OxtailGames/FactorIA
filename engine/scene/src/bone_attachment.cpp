@@ -355,15 +355,23 @@ void update_bone_attachments(World& world) {
 
 void prepare_bone_attachments(World& world) {
     if (!feature_on(player_features(), Feature::Mesh3D)) return;
-    world.each<Animator>([](Entity, Animator& a) { a.rt.boneTarget = false; });
+    std::vector<Entity>& targets = world.bone_targets();
+    // Nothing uses the component and nothing did: a step of such a world costs these three tests.
+    if (targets.empty() && world.count<BoneAttachment>() == 0 && world.bone_frame_entities().empty()) return;
+    for (const Entity t : targets)
+        if (Animator* an = world.get<Animator>(t)) an->rt.boneTarget = false;
+    targets.clear();
     world.each<BoneAttachment>([&](Entity e, BoneAttachment& a) {
         if (!a.enabled) return;
         if (const Entity target = bone_attachment_target(world, e, a); !target.is_null())
             if (Animator* an = world.get<Animator>(target)) {
                 an->rt.boneTarget = true;
                 if (world.get<IK3D>(target)) an->rt.needsSolvedPose = true;  // IK3D keeps what it solves for us
+                targets.push_back(target);
             }
     });
+    // A pose rateByDistance had skipped is built now: where the bone is must not depend on the camera.
+    for (const Entity t : targets) animator_catch_up(world, t);
     update_bone_attachments(world);
 }
 

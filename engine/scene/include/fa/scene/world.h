@@ -110,7 +110,8 @@ public:
     std::vector<Entity> entities() const;  // alive entities, creation order
     void clear();                          // destroy everything immediately, reset settings
 
-    // Active = EntityInfo.active and all ancestors active. Answered from the hierarchy cache (see world_matrix).
+    // Active = EntityInfo.active and all ancestors active. Answered from the hierarchy cache (see world_matrix). What hangs
+    // from a bone (below) also needs what it hangs from to be active.
     bool active_in_hierarchy(Entity e) const;
     void set_active(Entity e, bool active);
 
@@ -324,6 +325,8 @@ public:
     std::vector<Entity> bone_frame_entities() const;  // the attached entities, sorted
     // The entity whose world matrix the one of `e` is built from: the target while attached, else the parent.
     Entity transform_parent(Entity e) const;
+    // The Animators prepare_bone_attachments told to pose every step (so that the next call can take that back).
+    std::vector<Entity>& bone_targets() { return boneTargets_; }
 
     // The UI layout's placement of a laid-out child (Panel / ScrollList children, ui.h): where the slot is, as an offset in UI
     // units in the parent's layout space, kept OUT of Transform.position (the author's own offset from the slot). It is
@@ -565,6 +568,7 @@ private:
     Rng rng_;
     FeelState feel_;
     InterpState interp_;
+    std::vector<Entity> boneTargets_;
     ImportLimits importLimits_;
     std::uint64_t importLimitsGeneration_ = 0;
     EdgeInsets safeInsets_;

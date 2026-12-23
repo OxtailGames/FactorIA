@@ -1,6 +1,7 @@
 #include "fa/scene/world.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -8,6 +9,7 @@
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 
 #include "component_pool.h"
 #include "fa/core/log.h"
@@ -73,8 +75,15 @@ Mat4 compose_bone_frame(const Mat4& target, const World::BoneFrame& f, const Fee
     if (f.inheritScale) return bone * Mat4::trs(offset, rotation, scale);
     // The place keeps the bone's scale (the hand of a giant is far from its wrist); the axes lose it.
     Mat4 m = bone * Mat4::trs(offset, rotation, {1.0f, 1.0f, 1.0f});
-    Vec3 x{m.at(0, 0), m.at(0, 1), m.at(0, 2)}, y{m.at(1, 0), m.at(1, 1), m.at(1, 2)};
-    const Vec3 z{m.at(2, 0), m.at(2, 1), m.at(2, 2)};
+    Vec3 x{m.at(0, 0), m.at(0, 1), m.at(0, 2)}, y{m.at(1, 0), m.at(1, 1), m.at(1, 2)},
+        z{m.at(2, 0), m.at(2, 1), m.at(2, 2)};
+    // A bone scaled to nothing (to hide a hand) has no axes to keep: the turn is then the target's, without the bone's.
+    if (length(x) < kEpsilon || length(y) < kEpsilon || length(z) < kEpsilon) {
+        const Mat4 t = target * Mat4::trs(offset, rotation, {1.0f, 1.0f, 1.0f});
+        x = {t.at(0, 0), t.at(0, 1), t.at(0, 2)};
+        y = {t.at(1, 0), t.at(1, 1), t.at(1, 2)};
+        z = {t.at(2, 0), t.at(2, 1), t.at(2, 2)};
+    }
     const bool mirrored = dot(cross(x, y), z) < 0.0f;
     x = normalize(x);
     y = normalize(y - x * dot(x, y));
@@ -305,6 +314,23 @@ struct World::Impl {
         }
         return value;
     }
+
+    // What hangs from a bone of something disabled is disabled too, like the children of a disabled parent. Outside the
+    // cache: the chain of `e` and the chains of the targets of the attachments on it, each target looked at once (targets
+    // and parents together may loop, which the places alone cannot).
+    bool targets_active(Entity e) const {
+        std::array<Entity, 32> todo{e};
+        std::size_t count = 1;
+        for (std::size_t next = 0; next < count; ++next)
+            for (Entity x = todo[next]; !x.is_null(); x = slots[x.index].parent) {
+                const BoneFrame* f = bone_frame_of(x);
+                if (!f || !alive(f->target)) continue;
+                if (!active_cached(f->target)) return false;
+                const auto end = todo.begin() + std::ptrdiff_t(count);
+                if (count < todo.size() && std::find(todo.begin(), end, f->target) == end) todo[count++] = f->target;
+            }
+        return true;
+    }
 };
 
 World::World()
@@ -503,7 +529,9 @@ void World::set_origin(const DVec3& origin) {
         for (const auto& [id, cb] : originObservers_) cb(change);
 }
 
-bool World::active_in_hierarchy(Entity e) const { return alive(e) && impl_->active_cached(e); }
+bool World::active_in_hierarchy(Entity e) const {
+    return alive(e) && impl_->active_cached(e) && (impl_->boneFrames.empty() || impl_->targets_active(e));
+}
 
 void World::set_active(Entity e, bool active) {
     if (!alive(e)) return;
@@ -727,6 +755,14 @@ void World::set_parent(Entity child, Entity parent, bool keepWorldTransform, int
     }
     Mat4 oldWorld;
     if (keepWorldTransform) oldWorld = world_matrix(child);
+    // Being let go (its BoneAttachment disabled or removed, the place on the bone not yet dropped): "keep the world" keeps
+    // the place it has on the bone, so the frame goes now and the Transform takes it over, whatever the parent.
+    bool letGo = false;
+    if (keepWorldTransform && d.bone_frame_of(child)) {
+        const BoneAttachment* a = std::as_const(*this).get<BoneAttachment>(child);
+        letGo = !a || !a->enabled;
+        if (letGo) d.drop_bone_frame(child);
+    }
 
     Entity oldParent = d.slots[child.index].parent;
     std::ptrdiff_t oldPos = -1;  // where the child stood among its old parent's children
@@ -754,7 +790,8 @@ void World::set_parent(Entity child, Entity parent, bool keepWorldTransform, int
     // Only a move to ANOTHER parent changes where the child is. Re-inserting under the same parent (reordering the
     // children of a Panel, scene.set_parent with an index) leaves the layout offset and the Transform alone: the world
     // does not change.
-    if (oldParent == parent) return;
+    if (oldParent == parent && !letGo) return;
+    if (letGo) bump_revision(child);
     // The layout's placement belongs to the old parent: drop it now, so world_position is not stale until the next
     // layout pass (a new Panel parent gives the child a new offset on that pass). With keepWorldTransform the world
     // matrix computed above held the placement too, so the whole of it goes into the local position below.

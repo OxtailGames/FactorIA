@@ -756,6 +756,19 @@ TEST_CASE("rig.add_socket: a model keeps its sockets in the import settings of a
     REQUIRE_FALSE(missing.ok);
     CHECK(missing.error.value("code", std::string()) == "not_found");
 
+    const CommandResult joint = p.call("rig.add_socket", {{"path", kGlb}, {"name", "head"}, {"bone", "hand_r"}});
+    REQUIRE_FALSE(joint.ok);
+    CHECK(joint.error.dump().find("is the name of a bone") != std::string::npos);
+    // A node that is no joint (an empty of a modelling tool) does not keep its name from a socket: the socket wins.
+    std::string other =
+        read_all(std::filesystem::path(FA_REPO_ROOT) / "engine/render/tests/data/skinned_two_bone.gltf");
+    const std::size_t column = other.find("\"Column\"");
+    REQUIRE(column != std::string::npos);
+    write_all(p.file("assets/models/crate.gltf"), other.replace(column, 8, "\"crate\""));
+    const Json over =
+        p.ok("rig.add_socket", {{"path", "assets/models/crate.gltf"}, {"name", "crate"}, {"bone", "Tip"}});
+    CHECK(over["sockets"] == Json::array({"crate"}));
+
     const Json added = p.ok("rig.add_socket", {{"path", kGlb}, {"name", "back"}, {"bone", "spine_1"}});
     CHECK(added["sockets"] == Json::array({"back"}));
     CHECK(read_all(p.file(kGlb)) == glb);  // the file is not written

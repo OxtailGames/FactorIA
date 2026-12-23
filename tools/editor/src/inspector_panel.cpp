@@ -734,6 +734,13 @@ void Editor::draw_inspector_component(Entity e, const TypeInfo& type) {
     }
     if (open) {
         if (type.name == "Transform") {
+            if (w.bone_frame(e) != nullptr) {
+                ImGui::TextDisabled("Not used while on a bone");
+                at_track("insp:onbone");
+                tooltip(
+                    "A BoneAttachment places this entity: move it with the attachment's offset, rotation and scale. "
+                    "The Transform takes over again when it is let go.");
+            }
             const Vec2 slot = w.ui_layout_offset(e);
             if (slot.x != 0.0f || slot.y != 0.0f) {  // a Panel or ScrollList places this entity (ui_rect.h)
                 ImGui::TextDisabled("Placed by its parent's layout");

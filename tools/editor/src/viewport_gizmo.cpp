@@ -361,6 +361,11 @@ bool Editor::gizmo_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) 
                 const Entity me = w.find_by_id(mid);
                 const Transform* mt = me.is_null() ? nullptr : w.get<Transform>(me);
                 if (!mt) continue;
+                // What hangs from a bone of a selected entity (or of something under one) goes with it: not moved twice.
+                bool carried = false;
+                for (Entity p = w.transform_parent(me); !p.is_null() && !carried; p = w.transform_parent(p))
+                    carried = selection_peek().contains(w.id_of(p));
+                if (carried) continue;
                 GizmoDrag::Member m;
                 m.id = mid;
                 const GizmoEdit medit = gizmo_edit_of(w, me, *mt);

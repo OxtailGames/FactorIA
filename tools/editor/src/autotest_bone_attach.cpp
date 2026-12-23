@@ -1,6 +1,7 @@
 // Section BA: things on bones (BoneAttachment). A sword is attached to a socket from the Hierarchy, dragged with the gizmo
 // (which writes the attachment's offset and rotation, never its Transform), moved to another bone with the Inspector's picker,
 // and every one of those is one undo step.
+#include <cmath>
 #include <filesystem>
 
 #include "autotest_common.h"
@@ -90,7 +91,8 @@ void Editor::at_section_BA(AtScript& at) {
           {"id":"ba_camera","components":{"Transform":{"position":[0,1.3,3.5]},
             "Camera":{"projection":"perspective","fov":60,"primary":true}}},
           {"id":"ba_sun","components":{"Transform":{"rotation":[-50,30,0]},"Light":{"intensity":0.8}}},
-          {"id":"ba_hero","components":{"Transform":{},"MeshRenderer":{"mesh":"assets/at-attach/hero.rig.glb"},"Animator":{}}},
+          {"id":"ba_hero","components":{"Transform":{"scale":[1.25,1.25,1.25]},
+            "MeshRenderer":{"mesh":"assets/at-attach/hero.rig.glb"},"Animator":{}}},
           {"id":"ba_sword","components":{"Transform":{"position":[0.8,0.3,0],"scale":[0.1,0.5,0.1]},
             "MeshRenderer":{}}}]})");
         reload_scene_from_disk();
@@ -119,10 +121,16 @@ void Editor::at_section_BA(AtScript& at) {
         at_check(a && a->bone == "grip" && a->target.is_null(),
                  "(BA) Attach to bone... named the socket and left the target to the parent");
         at_check(world().id_of(world().parent(sword())) == "ba_hero", "(BA) it hangs under the character now");
-        at_check(a && length(a->scale - Vec3{0.1f, 0.5f, 0.1f}) < 1e-6f, "(BA) ...keeping the size the sword had");
+        // The hero is at scale 1.25: the sword's scale under it is its own divided by that.
+        at_check(a && length(a->scale - Vec3{0.08f, 0.4f, 0.08f}) < 1e-6f, "(BA) ...keeping the size the sword had");
+        at_check(std::fabs(length(world().world_matrix(sword()).transform_dir({0, 1, 0})) - 0.5f) < 1e-4f,
+                 "(BA) ...on screen too, under a scaled character");
         at_check(undo_depth() == seen->undo + 1, "(BA) attaching is one undo step");
         on_the_bone("(a socket, in the rest pose while editing)");
     });
+
+    step(1, [this] { inspScrollTo_ = "Transform"; });
+    wait_until([this] { return at_visible("insp:onbone"); });  // the Inspector says the Transform does nothing here
 
     // The gizmo moves the offset.
     auto drag_handle = [this, &step, &wait_until, seen](const std::string& handle, float dx, float dy) {
@@ -201,6 +209,27 @@ void Editor::at_section_BA(AtScript& at) {
                      world().bone_frame(sword()) == nullptr,
                  "(BA) Undo of Attach to bone... takes the component and the parent back");
         gizmoMode_ = GizmoMode::Move;
+    });
+
+    // A group drag of a character and of what hangs from it by `target` (not its child): moved once, with the character.
+    auto charm = [this] { return world().find_by_id("ba_charm"); };
+    step(3, [this, charm] {
+        const CommandResult r =
+            engine_->commands().call("scene.spawn", Json::parse(R"({"id":"ba_charm","components":{"Transform":{},
+                "BoneAttachment":{"target":"ba_hero","bone":"head"}}})"));
+        at_check(r.ok && !charm().is_null(), "(BA) a charm hung by `target`");
+        selection_.set({"ba_charm", "ba_hero"}, "ba_hero");
+    });
+    step(3, [this, seen, charm] {
+        seen->world = world().world_position(charm());
+        seen->position = world().world_position(world().find_by_id("ba_hero"));
+    });
+    drag_handle("move:y", 0.0f, -40.0f);
+    step(2, [this, seen, charm] {
+        const Vec3 moved = world().world_position(world().find_by_id("ba_hero")) - seen->position;
+        const Vec3 carried = world().world_position(charm()) - seen->world;
+        at_check(moved.y > 0.02f, "(BA) the group drag moved the character");
+        at_check(length(carried - moved) < 1e-3f, "(BA) ...and what hangs from it moved once, with it");
     });
 }
 

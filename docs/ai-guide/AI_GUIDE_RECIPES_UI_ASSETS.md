@@ -386,8 +386,9 @@ game.screenshot                                                   // look; then 
 ```
 
 It follows clips, fades, root motion, IK and spring bones; the entity's children and its collider follow too (colliders
-one step behind). `Transform` is not used while attached: place it with `offset`, `rotation`, `scale`. To drop it, set
-`enabled` to false and take it out of the character. Full reference: `docs_read {"name":"animation-3d-attach"}`.
+one step behind). `Transform` is not used while attached: place it with `offset`, `rotation`, `scale`. To drop it in
+play, in one callback: `sword.get("BoneAttachment").enabled = false; sword.setParent(null, true);` (it stays where it
+was). Full reference: `docs_read {"name":"animation-3d-attach"}`.
 
 ### 9.25.2 Building a character in parts, and animating it with commands
 

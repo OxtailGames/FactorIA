@@ -995,6 +995,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         // frame with no step waits for the next (fa/platform/input.h, "TWO VIEWS").
         Input::FixedScope fixedInput(input);
         interp_begin_step(world);  // the pose now is the "before" pose of this step (render interpolation)
+        // BoneAttachment: what was attached, let go or spawned since the last step takes its place before anything below reads
+        // the world, so a step sees the same whether a frame was drawn before it or not.
+        prepare_bone_attachments(world);
         // A SplineMesh edited since the last step: its mesh and colliders now.
         if (player_features().has(Feature::Mesh3D)) {
             update_spline_meshes(world, splineMeshes, false);
@@ -1020,8 +1023,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         // time.scale (game.paused = 0) slows or freezes the simulation, not only the scripts.
         const double scale = scripts.time_scale();
         if (scale > 0.0) {
-            // BoneAttachment: what hangs from a bone takes its place before the bodies move (the bone as the last step posed it),
-            // and the Animators it hangs from are told to pose this step whatever their rateByDistance says.
+            // BoneAttachment again, for what the scripts just attached or let go: before the bodies move (the bone as the last
+            // step posed it), with the Animators it hangs from told to pose this step whatever their rateByDistance says.
             prepare_bone_attachments(world);
             // Entities that follow a Spline (SplineFollower): their next place is set before the bodies move.
             update_spline_followers(world, splines, fixedDt * scale);

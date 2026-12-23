@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <functional>
 #include <set>
 
 #include "assets_internal.h"
@@ -762,18 +763,11 @@ Json model_socket_settings(const std::string& projectDir, const std::string& rel
     return it != settings.end() && it->is_array() ? *it : Json::array();
 }
 
-void write_model_sockets(const std::string& projectDir, const std::string& rel, const Json& sockets) {
-    require_usable_manifest(projectDir);
-    ProjectRootGuard root(projectDir);
-    auto r = assets::update_entry(rel, [&](Json& e) {
-        if (!e.contains("import") || !e["import"].is_object()) e["import"] = Json::object();
-        if (sockets.empty())
-            e["import"].erase("sockets");
-        else
-            e["import"]["sockets"] = sockets;
-        if (e["import"].empty()) e.erase("import");
-    });
-    if (!r.ok()) fail("failed", "Cannot write assets.json: " + r.error().message, r.error().hint);
+// Is the node a joint of one of the model's skins?
+bool is_joint(const SkeletonAsset& skeleton, int node) {
+    for (const SkelSkin& skin : skeleton.skins)
+        if (std::find(skin.joints.begin(), skin.joints.end(), node) != skin.joints.end()) return true;
+    return false;
 }
 
 std::string socket_name_of(const Json& socket) {
@@ -790,6 +784,29 @@ std::size_t find_socket(const Json& sockets, const std::string& name) {
 std::vector<std::string> socket_names(const Json& sockets) {
     std::vector<std::string> names;
     for (const Json& s : sockets) names.push_back(socket_name_of(s));
+    return names;
+}
+
+// Changes the `sockets` of the model's import settings: read, edited by `change` and written in one update of assets.json.
+// What `change` refuses (it throws) writes nothing. Returns the names of the sockets left.
+std::vector<std::string> edit_model_sockets(const std::string& projectDir, const std::string& rel,
+                                            const std::function<void(Json& sockets)>& change) {
+    require_usable_manifest(projectDir);
+    ProjectRootGuard root(projectDir);
+    std::vector<std::string> names;
+    auto r = assets::update_entry(rel, [&](Json& e) {
+        if (!e.contains("import") || !e["import"].is_object()) e["import"] = Json::object();
+        const auto have = e["import"].find("sockets");
+        Json sockets = have != e["import"].end() && have->is_array() ? *have : Json::array();
+        change(sockets);
+        names = socket_names(sockets);
+        if (sockets.empty())
+            e["import"].erase("sockets");
+        else
+            e["import"]["sockets"] = sockets;
+        if (e["import"].empty()) e.erase("import");
+    });
+    if (!r.ok()) fail("failed", "Cannot write assets.json: " + r.error().message, r.error().hint);
     return names;
 }
 
@@ -859,25 +876,26 @@ Json rig_add_socket_command(const std::string& projectDir, const Json& a) {
     if (find_bone_node(*skeleton, bone) < 0)
         fail("invalid_argument", "rig.add_socket: '" + rel + "' has no bone or rig role '" + bone + "'.",
              did_you_mean(bone, attach_names(*skeleton, {}).all()));
-    if (const int node = find_bone_node(*skeleton, name); node >= 0 && !skeleton->nodes[std::size_t(node)].socket)
+    // Only a joint's name is taken: over any other node of that name the import settings win.
+    if (const int node = find_bone_node(*skeleton, name); node >= 0 && is_joint(*skeleton, node))
         fail("invalid_argument", "rig.add_socket: '" + name + "' is the name of a bone of '" + rel + "'.",
              "Give the socket a name of its own, e.g. \"" + name + "_socket\".");
-    Json sockets = model_socket_settings(projectDir, rel);
-    const std::size_t at = find_socket(sockets, name);
-    if (at < sockets.size()) {
-        if (!replace) fail("exists", exists, existsHint);
-        sockets[at] = socket;
-    } else {
-        if (sockets.size() >= kRigMaxSockets)
-            fail("too_large",
-                 std::format("rig.add_socket: a model may have at most {} sockets.", std::size_t(kRigMaxSockets)),
-                 "Remove the ones nothing hangs from (rig.remove_socket).");
-        sockets.push_back(socket);
-    }
-    write_model_sockets(projectDir, rel, sockets);
+    const std::vector<std::string> names = edit_model_sockets(projectDir, rel, [&](Json& sockets) {
+        const std::size_t at = find_socket(sockets, name);
+        if (at < sockets.size()) {
+            if (!replace) fail("exists", exists, existsHint);
+            sockets[at] = socket;
+        } else {
+            if (sockets.size() >= kRigMaxSockets)
+                fail("too_large",
+                     std::format("rig.add_socket: a model may have at most {} sockets.", std::size_t(kRigMaxSockets)),
+                     "Remove the ones nothing hangs from (rig.remove_socket).");
+            sockets.push_back(socket);
+        }
+    });
     return Json::object({{"path", rel},
                          {"socket", socket},
-                         {"sockets", socket_names(sockets)},
+                         {"sockets", names},
                          {"written", true},
                          {"nextSteps", Json::array({attach_snippet(name)})}});
 }
@@ -912,16 +930,15 @@ Json rig_remove_socket_command(const std::string& projectDir, const Json& a) {
         return result;
     }
 
-    Json sockets = model_socket_settings(projectDir, rel);
-    const std::size_t at = find_socket(sockets, name);
-    if (at == sockets.size())
-        missing(
-            sockets,
-            "assets.json lists no socket for it. A socket that is a node of the model file goes away where the file "
-            "is made (a rig.bake'd model: rig.remove_socket on its .rig.json).");
-    sockets.erase(sockets.begin() + std::ptrdiff_t(at));
-    write_model_sockets(projectDir, rel, sockets);
-    return Json::object({{"path", rel}, {"removed", name}, {"sockets", socket_names(sockets)}, {"written", true}});
+    const std::vector<std::string> left = edit_model_sockets(projectDir, rel, [&](Json& sockets) {
+        const std::size_t at = find_socket(sockets, name);
+        if (at == sockets.size())
+            missing(sockets,
+                    "assets.json lists no socket for it. A socket that is a node of the model file goes away where the "
+                    "file is made (a rig.bake'd model: rig.remove_socket on its .rig.json).");
+        sockets.erase(sockets.begin() + std::ptrdiff_t(at));
+    });
+    return Json::object({{"path", rel}, {"removed", name}, {"sockets", left}, {"written", true}});
 }
 
 // rig.info of a model file: the places a BoneAttachment may name.

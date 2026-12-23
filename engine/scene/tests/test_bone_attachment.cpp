@@ -245,6 +245,71 @@ TEST_CASE("bone attachment: a far character builds its pose every step for what 
     CHECK(bad.error().to_string().find("Tip") != std::string::npos);
 }
 
+TEST_CASE("bone attachment: a disabled target takes what hangs from it, parent or not") {
+    Fixture fx;
+    Scene s;
+    const Entity room = s.world.create("room", "room");
+    s.world.set_parent(s.hero, room, false);
+    s.world.set_parent(s.sword, kNullEntity, false);
+    s.attachment(s.sword).target = s.hero;
+    const Entity gem = s.world.create("gem", "gem");
+    s.world.set_parent(gem, s.sword, false);
+    s.step();
+    REQUIRE(s.world.bone_frame(s.sword) != nullptr);
+    CHECK(s.world.active_in_hierarchy(gem));
+
+    // Read at once, with no step in between: the target, then an ancestor of it.
+    for (const Entity off : {s.hero, room}) {
+        s.world.set_active(off, false);
+        CHECK_FALSE(s.world.active_in_hierarchy(s.sword));
+        CHECK_FALSE(s.world.active_in_hierarchy(gem));
+        CHECK(s.world.info(s.sword).active);  // its own flag is not written
+        s.step();
+        CHECK_FALSE(s.world.active_in_hierarchy(s.sword));
+        s.world.set_active(off, true);
+        CHECK(s.world.active_in_hierarchy(gem));
+    }
+
+    // Let go, it is its own again.
+    s.attachment(s.sword).enabled = false;
+    s.step();
+    s.world.set_active(s.hero, false);
+    CHECK(s.world.active_in_hierarchy(s.sword));
+}
+
+TEST_CASE("bone attachment: a bone scaled to nothing leaves a thing that keeps its own size at that size") {
+    Fixture fx;
+    Scene s;
+    World::BoneFrame f;
+    f.target = s.hero;
+    f.bone = Mat4::trs({0, 1, 0}, {0, 0, 0}, {0, 0, 0});  // a hand a clip hides
+    f.scale = {2, 2, 2};
+    f.inheritScale = false;
+    REQUIRE(s.world.set_bone_frame(s.sword, f));
+    const Mat4 m = s.world.world_matrix(s.sword);
+    CHECK(near(m.translation(), {0, 1, 0}));
+    CHECK(near(m.transform_point({1, 0, 0}), {2, 1, 0}));
+    CHECK(near(m.transform_point({0, 0, 1}), {0, 1, 2}));
+}
+
+TEST_CASE("bone attachment: keeping the world while letting go leaves the thing where it was") {
+    Fixture fx;
+    Scene s;
+    s.world.get<Transform>(s.hero)->position = {3, 0, 0};
+    s.world.get<Transform>(s.hero)->scale = {2, 2, 2};
+    s.attachment(s.sword).rotation = {0, 0, 90};
+    s.step();
+    const Mat4 held = s.world.world_matrix(s.sword);
+    s.attachment(s.sword).enabled = false;
+    s.world.set_parent(s.sword, kNullEntity, true);  // no step in between
+    CHECK(s.world.bone_frame(s.sword) == nullptr);
+    s.step();
+    const Mat4 loose = s.world.world_matrix(s.sword);
+    CHECK(near(loose.translation(), held.translation()));
+    CHECK(near(loose.transform_point({1, 0, 0}), held.transform_point({1, 0, 0})));
+    CHECK(near(loose.transform_point({0, 1, 0}), held.transform_point({0, 1, 0})));
+}
+
 TEST_CASE("sockets: parsing, names and places") {
     Fixture fx;
     std::vector<std::string> problems;

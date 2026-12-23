@@ -561,13 +561,14 @@ void Editor::attach_to_bone(const std::string& id, const std::string& hostId, co
     for (Entity p = under ? w.parent(e) : host; !p.is_null() && nearest.is_null(); p = w.parent(p))
         if (w.has<Animator>(p)) nearest = p;
     Json fields = Json::object({{"bone", bone}, {"target", nearest == host ? "" : hostId}, {"enabled", true}});
-    // A new attachment keeps the size the thing had: its Transform stops placing it from here on.
-    if (const Transform* t = w.get<Transform>(e); t && !w.has<BoneAttachment>(e))
-        fields["scale"] = Json::array({t->scale.x, t->scale.y, t->scale.z});
     std::string err;
     CommandResult r;
     r.ok = true;
     if (!under) r = edit_command(key, "scene.set_parent", Json::object({{"id", id}, {"parent", hostId}}), &err);
+    // A new attachment keeps the size the thing had: its Transform stops placing it from here on. Read after the move, which
+    // rewrites the scale to be the one under the character.
+    if (const Transform* t = w.get<Transform>(e); r.ok && t && !w.has<BoneAttachment>(e))
+        fields["scale"] = Json::array({t->scale.x, t->scale.y, t->scale.z});
     if (r.ok)
         r = edit_command(key, "scene.set_component",
                          Json::object({{"id", id}, {"component", "BoneAttachment"}, {"fields", fields}}), &err);

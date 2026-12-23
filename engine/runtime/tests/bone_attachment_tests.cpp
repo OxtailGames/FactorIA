@@ -47,6 +47,7 @@ struct Project {
         stdfs::remove_all(dir, ec);
     }
     void write(const char* rel, const std::string& text) const {
+        stdfs::create_directories((dir / rel).parent_path());
         std::ofstream(dir / rel, std::ios::binary | std::ios::trunc) << text;
     }
     void start(Engine& e) const {
@@ -62,6 +63,11 @@ struct Project {
 };
 
 const char* kCamera = R"({"id":"cam","components":{"Transform":{"position":[0,1,5]},"Camera":{}}})";
+
+// rateByDistance needs a perspective camera. Looking down -Z from z = -4000 it has everything behind it.
+const char* kEye =
+    R"({"id":"cam","components":{"Transform":{"position":[0,1,5]},"Camera":{"projection":"perspective"}}})";
+constexpr float kNear = 5.0f, kAway = -4000.0f;
 
 std::string hero(const std::string& animator, const std::string& children) {
     return R"({"id":"hero","components":{"Transform":{"position":[2,0,0],"rotation":[0,30,0]},
@@ -218,12 +224,24 @@ TEST_CASE("bone attachment engine: a model file written again while it runs, and
 
 namespace {
 
+std::string state_hash(Engine& e) {
+    auto r = e.commands().call("game.state_hash", Json::object());
+    REQUIRE(r.ok);
+    return r.result["hash"].get<std::string>();
+}
+
 // The state hash and where the sword is, after 40 steps with the camera `camera` units away.
 std::pair<std::string, Vec3> run(const char* threads, float camera) {
-    const Project p(R"({"id":"cam","components":{"Transform":{"position":[0,1,5]},"Camera":{}}},)" +
+    // Poses go to the job threads from 512 nodes on: 200 more animators of the three-node model.
+    std::string crowd;
+    for (int i = 0; i < 200; ++i)
+        crowd += R"(,{"id":"a)" + std::to_string(i) +
+                 R"(","components":{"Transform":{},"Animator":{"model":"assets/rig.gltf","clip":"Bend"}}})";
+    const Project p(std::string(kEye) + "," +
                     hero(R"("clip":"Bend","rateByDistance":true)",
                          held("sword", R"(,"Collider3D":{"size":[0.3,0.3,0.3],"isTrigger":true})") + "," +
-                             held("charm", R"(,"ParticleEmitter":{})")));
+                             held("charm", R"(,"ParticleEmitter":{})")) +
+                    crowd);
     const char* old = std::getenv("FA_JOB_THREADS");
     const std::string kept = old ? old : "";
 #ifdef _WIN32
@@ -235,13 +253,12 @@ std::pair<std::string, Vec3> run(const char* threads, float camera) {
     {
         Engine e;
         p.start(e);
+        CHECK((jobs::worker_count() > 0) == (std::string(threads) != "0"));
         e.world().set_world_position(e.world().find("cam"), {0, 1, camera});
         for (int i = 0; i < 40; ++i) e.step(1);
         out.second = e.world().world_position(e.world().find("sword"));
         e.world().set_world_position(e.world().find("cam"), {0, 1, 5});  // the camera itself is state
-        auto r = e.commands().call("game.state_hash", Json::object());
-        REQUIRE(r.ok);
-        out.first = r.result["hash"].get<std::string>();
+        out.first = state_hash(e);
         e.shutdown();
     }
 #ifdef _WIN32
@@ -259,9 +276,90 @@ std::pair<std::string, Vec3> run(const char* threads, float camera) {
 
 TEST_CASE("bone attachment engine: the same state with 0, 1 and 3 job threads, near the camera and far from it") {
     if (no_mesh3d()) return;
-    const auto base = run("0", 5.0f);
-    for (const char* threads : {"1", "3"}) CHECK(run(threads, 5.0f).first == base.first);
-    const auto far = run("0", 4000.0f);
+    const auto base = run("0", kNear);
+    for (const char* threads : {"1", "3"}) CHECK(run(threads, kNear).first == base.first);
+    const auto far = run("0", kAway);
     CHECK(length(far.second - base.second) < 1e-5f);
     CHECK(far.first == base.first);
+}
+
+// A static trigger with the script, and a body that falls into it from `height`: its onTriggerEnter is an event of the
+// physics of a step, so the handler runs at the end of that step, after everything else.
+std::string event_maker(const char* height) {
+    return std::string(R"(,{"id":"zone","components":{"Transform":{"position":[-10,0,0]},
+        "Collider3D":{"size":[2,2,2],"isTrigger":true},"Script":{"path":"scripts/game.js"}}},
+        {"id":"probe","components":{"Transform":{"position":[-10,)") +
+           height + R"(,0]},"Collider3D":{"size":[0.2,0.2,0.2]},"RigidBody3D":{"type":"dynamic"}}})";
+}
+
+TEST_CASE("bone attachment engine: what an event handler attaches, lets go or spawns is the same at any frame rate") {
+    if (no_mesh3d() || !player_features().has(Feature::Physics3D)) return;
+    const std::string body = R"("Collider3D":{"size":[0.2,0.2,0.2]},"RigidBody3D":{"type":"dynamic"})";
+    const Project p(std::string(kCamera) + "," + hero(R"("clip":"Bend","loop":false)", held("sword", "," + body)) +
+                    R"(,{"id":"ball","components":{"Transform":{"position":[5,3,0]},)" + body + "}}" +
+                    event_maker("0"));  // inside the zone from the start: the event of step 1
+    p.write("assets/charm.prefab.json", R"({"format":"factoria.prefab/1","entity":{"id":"charm","components":{
+        "Transform":{},"BoneAttachment":{"target":"hero","bone":"Tip","offset":[0,2,0]},)" +
+                                            body + "}}}");
+    p.write("scripts/game.js", R"JS(
+import { Behaviour, world } from 'factoria';
+export default class Game extends Behaviour {
+  onTriggerEnter() {
+    world.find('ball').add('BoneAttachment', { target: 'hero', bone: 'Tip', offset: [0, 1, 0] });
+    world.find('sword').get('BoneAttachment').enabled = false;
+    world.spawnPrefab('assets/charm.prefab.json');
+  }
+}
+)JS");
+    // The same 30 steps, two or one in each frame: step 2 comes in the same frame as the event, or after a drawn one.
+    const auto play = [&](int stepsPerFrame) {
+        Engine e;
+        p.start(e);
+        for (int i = 0; i < 30 / stepsPerFrame; ++i) e.frame(stepsPerFrame / 60.0 * (1.0 + 1e-3));
+        CHECK(e.world().bone_frame(e.world().find("ball")) != nullptr);
+        CHECK(e.world().bone_frame(e.world().find("sword")) == nullptr);
+        CHECK(e.world().bone_frame(e.world().find("charm")) != nullptr);
+        std::string hash = state_hash(e);
+        e.shutdown();
+        return hash;
+    };
+    CHECK(play(2) == play(1));
+}
+
+TEST_CASE("bone attachment engine: attaching to a far character that skips poses takes the pose of now") {
+    if (no_mesh3d() || !player_features().has(Feature::Physics3D)) return;
+    const Project p(std::string(kEye) + "," + hero(R"("clip":"Bend","loop":false,"rateByDistance":true)", "") +
+                    R"(,{"id":"ball","components":{"Transform":{}}},{"id":"seen","components":{"Transform":{}}})" +
+                    event_maker("2.4"));  // falls in after about half a second
+    p.write("scripts/game.js", R"JS(
+import { Behaviour, world } from 'factoria';
+export default class Game extends Behaviour {
+  grabbed = false;
+  read = false;
+  onTriggerEnter() {
+    this.grabbed = true;
+    world.find('ball').add('BoneAttachment', { target: 'hero', bone: 'Tip', offset: [0, 1, 0] });
+  }
+  onFixedUpdate() {
+    // The first read of the thing, before the animation of the step it is read in.
+    if (this.grabbed && !this.read) {
+      this.read = true;
+      world.find('seen').position = world.find('ball').worldPosition;
+    }
+  }
+}
+)JS");
+    const auto play = [&](float camera) {
+        Engine e;
+        p.start(e);
+        e.world().set_world_position(e.world().find("cam"), {0, 1, camera});
+        e.step(50);
+        const Vec3 seen = e.world().world_position(e.world().find("seen"));
+        e.shutdown();
+        return seen;
+    };
+    const Vec3 near = play(kNear);
+    CHECK(length(near) > 0.1f);                  // the event came
+    CHECK(length(near - Vec3{2, 2, 0}) > 0.1f);  // and the hand had moved from its first pose
+    CHECK(length(play(kAway) - near) < 1e-5f);
 }
