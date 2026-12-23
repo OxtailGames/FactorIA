@@ -605,6 +605,7 @@ private:
     using PairList = std::vector<std::pair<PairKey, PairState>>;
     // The vectors a step reuses so a step allocates nothing. They only grow: after a scene of thousands of bodies they
     // keep that capacity until the physics world is destroyed (docs/PERFORMANCE.md, "Physics on jobs").
+    struct JointState;
     struct StepScratch {
         std::vector<JointLink> jlinks;
         std::unordered_set<std::uint64_t> joinTargets;  // sync: bodies another entity's Joint3D is attached to
@@ -618,6 +619,9 @@ private:
         std::vector<float> reach, fastest, speeds;
         std::vector<int> size, restless;
         std::vector<RigidContact> rigid, held;
+        std::vector<RigidContact*> passContacts;  // iterate: what still has iterations left, in the lists' order
+        std::vector<JointState*> passJoints;
+        std::vector<char> capped;
         std::vector<std::uint64_t> playGroups;
         std::vector<std::vector<std::size_t>> groups;  // the islands of a sub-step (the first `groupCount` are in use)
         std::vector<std::vector<RigidHit>> hitParts;
@@ -963,7 +967,7 @@ private:
     void sync_joints(World& world, std::uint64_t stamp, const std::vector<Entity>& ents);
     void correct_joints(float h);  // position pass: move/turn the bodies so the joint anchors meet (no velocity added)
     bool prepare_joints(float h);  // false when no joint is active
-    void solve_joints(float h, int iteration);
+    void solve_joints(float h, int iteration);  // one pass over sc_.passJoints
     void finish_joints(World& world, float dt);
     static void drop_impulses(JointState& j);
     static void build_joint(JointState& j, const Body& a, const Body* b, const Joint3D& jt);

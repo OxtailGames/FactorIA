@@ -1002,6 +1002,36 @@ TEST_CASE("3d joint: 1000 kg on a 1 kg link gains no energy in 20 s") {
     }
 }
 
+TEST_CASE("3d joint: a chain thrown past the speed cap is slowed and settles again, whole") {
+    Sim s;
+    Entity previous = add_box(s.world, "post", {0, 0, 0}, {0.2f, 0.2f, 0.2f}, false);
+    for (int i = 0; i < 5; ++i) {
+        const std::string id = "link" + std::to_string(i);
+        Entity e = add_box(s.world, id.c_str(), {0, -0.5f - float(i), 0}, {0.1f, 0.9f, 0.1f}, true);
+        s.world.get<RigidBody3D>(e)->angularDamping = 2.0f;
+        s.world.get<RigidBody3D>(e)->linearDamping = 1.0f;
+        Joint3D& j = s.world.add<Joint3D>(e);
+        j.type = JointType3D::Ball;
+        j.connected = previous;
+        j.anchor = {0, 0.5f, 0};
+        previous = e;
+    }
+    s.run(10);
+    s.world.get<RigidBody3D>(s.world.find("link2"))->velocity = {50000.0f, 0, 0};
+    for (int i = 0; i < 1800; ++i) {
+        s.run(1);
+        for (int k = 0; k < 5; ++k) {
+            const Entity e = s.world.find("link" + std::to_string(k));
+            REQUIRE(length(s.world.get<RigidBody3D>(e)->velocity) <= 1000.5f);  // false for a NaN too
+        }
+    }
+    for (int k = 0; k < 5; ++k) {
+        const Entity e = s.world.find("link" + std::to_string(k));
+        CHECK(length(s.world.get<RigidBody3D>(e)->velocity) < 0.5f);
+        CHECK(length(s.world.get<Transform>(e)->position - Vec3{0, -0.5f - float(k), 0}) < 0.2f);
+    }
+}
+
 TEST_CASE("3d joint sixdof: a swing limit of half a degree holds at half a degree") {
     Sim s;
     Entity rod = add_box(s.world, "rod", {0, 0, 0.5f}, {0.1f, 0.1f, 1.0f}, true);

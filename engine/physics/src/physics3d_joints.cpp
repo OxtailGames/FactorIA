@@ -123,7 +123,7 @@ void Physics3D::drop_impulses(JointState& j) {
 
 // Faster than this a sub-step turns or moves a jointed body so far that the rows, linear in the step, feed on their own
 // error (a motor asked for 10 km/s reached infinity in two steps). Whatever the numbers, no joint passes it on: the body
-// is slowed, and its joint forgets the impulses that took it there, which would only grow as the next steps' start.
+// is slowed, and its joints forget the impulses that took it there, which would only grow as the next steps' start.
 void Physics3D::bound_joint_speeds() {
     auto bound = [](Vec3& v, float most) {
         const float size = length(v);
@@ -131,14 +131,22 @@ void Physics3D::bound_joint_speeds() {
         v = std::isfinite(size) ? v * (most / size) : Vec3{};
         return true;
     };
-    for (JointState* j : jointOrder_) {
+    std::vector<char>& capped =
+        sc_.capped;  // the joints of a body share it: all of them forget, not the first to see it
+    capped.assign(bodies_.size(), 0);
+    bool any = false;
+    for (const JointState* j : jointOrder_) {
         if (!j->active || !j->live) continue;
-        for (Body* b : {&bodies_[j->ia], j->hasB ? &bodies_[j->ib] : nullptr}) {
-            if (!b) continue;
-            const bool fast = bound(b->vel, kJointMaxSpeed);
-            if (bound(b->angVel, kJointMaxSpeed * kRadToDeg) || fast) drop_impulses(*j);
+        for (const std::size_t i : {j->ia, j->hasB ? j->ib : j->ia}) {
+            const bool fast = bound(bodies_[i].vel, kJointMaxSpeed);
+            if (!bound(bodies_[i].angVel, kJointMaxSpeed * kRadToDeg) && !fast) continue;
+            capped[i] = 1;
+            any = true;
         }
     }
+    if (!any) return;
+    for (JointState* j : jointOrder_)
+        if (j->active && j->live && (capped[j->ia] || (j->hasB && capped[j->ib]))) drop_impulses(*j);
 }
 
 // Hinge angle: rotation of A relative to B about the axis, continuous (unwrapped against the previous value).
@@ -1075,11 +1083,10 @@ void Physics3D::prepare_ball(JointState& j, const Body& A, const Body* B) {
 }
 
 void Physics3D::solve_joints(float h, int iteration) {
-    const std::size_t count = jointOrder_.size();
+    const std::size_t count = sc_.passJoints.size();
     for (std::size_t oi = 0; oi < count; ++oi) {
         // Sweeps alternate direction (symmetric Gauss-Seidel): a chain's news travels both ways in two iterations.
-        JointState& j = *jointOrder_[(iteration & 1) ? count - 1 - oi : oi];
-        if (!j.active || !j.live) continue;
+        JointState& j = *sc_.passJoints[(iteration & 1) ? count - 1 - oi : oi];
         Body& A = bodies_[j.ia];
         Body* B = j.hasB ? &bodies_[j.ib] : nullptr;
         if (iteration >= std::max(A.iterations, B ? B->iterations : 0)) continue;  // this chain has had its iterations

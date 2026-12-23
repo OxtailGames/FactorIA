@@ -2251,7 +2251,22 @@ void Physics3D::step(World& world, float dt) {
             for (const JointState* jp : jointOrder_)
                 if (jp->active && jp->live)
                     iterations = std::max(iterations, budget(jp->ia, jp->hasB ? jp->ib : jp->ia));
+        std::vector<RigidContact*>& contacts = sc_.passContacts;
+        std::vector<JointState*>& joints = sc_.passJoints;
+        contacts.clear();
+        joints.clear();
+        for (RigidContact& rc : list) contacts.push_back(&rc);
+        if (jointsOn)
+            for (JointState* jp : jointOrder_)
+                if (jp->active && jp->live) joints.push_back(jp);
         for (int it = 0; it < iterations; ++it) {
+            // One group may ask for hundreds of passes: those that are done leave the lists (at 1, 2, 4, 8... passes), so
+            // the rest of the world is not walked in each of them.
+            if ((it & (it - 1)) == 0 && it > 0) {
+                std::erase_if(contacts, [&](const RigidContact* rc) { return it >= budget(rc->ia, rc->ib); });
+                std::erase_if(joints,
+                              [&](const JointState* j) { return it >= budget(j->ia, j->hasB ? j->ib : j->ia); });
+            }
             if (it < kIterations) {
                 cover_tight();  // the rigid contacts and the joints of the last iteration moved bodies
                 for_pairs_live([&](std::size_t i, std::size_t k) {
@@ -2276,8 +2291,8 @@ void Physics3D::step(World& world, float dt) {
                     }
                 });
             }
-            for (std::size_t ri = 0; ri < list.size(); ++ri) {
-                RigidContact& rc = list[(it & 1) ? list.size() - 1 - ri : ri];
+            for (std::size_t ri = 0; ri < contacts.size(); ++ri) {
+                RigidContact& rc = *contacts[(it & 1) ? contacts.size() - 1 - ri : ri];
                 if (it >= budget(rc.ia, rc.ib)) continue;
                 solve_manifold(bodies_, rc, positional ? 2 : 0, h, soft, softStatic);
             }
