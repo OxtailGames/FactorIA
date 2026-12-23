@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "fa/core/image.h"
+#include "fa/scene/gltf_compress.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/gltf_mesh.h"
 #include "fa/scene/gltf_validate.h"
@@ -492,6 +493,26 @@ TEST_CASE("gltf scene: non-indexed geometry, large indices and more than four jo
     CHECK(skeleton->skinVertices[0].wide());
     CHECK(skeleton->skinVertices[0].joint(0, 4) == 1);
     CHECK(skeleton->skinVertices[0].weight(0, 5) == doctest::Approx(0.04f));
+
+    // Quantized as an export writes it: both sets become bytes that add up to 255, and the reader gets them back.
+    GltfCompressOptions quantize;
+    quantize.quantize = true;
+    quantize.compress = true;
+    quantize.path = "assets/models/eight.glb";
+    auto small =
+        compress_glb(std::string_view(reinterpret_cast<const char*>(file.bytes.data()), file.bytes.size()), quantize);
+    REQUIRE(small.ok());
+    CHECK(small->quantized);
+    auto packed =
+        parse_skeleton(std::vector<std::uint8_t>(small->bytes.begin(), small->bytes.end()), "assets/models/eight.glb");
+    REQUIRE(packed.ok());
+    REQUIRE(!packed->skinVertices.empty());
+    CHECK(packed->skinVertices[0].wide());
+    float total = 0;
+    for (int k = 0; k < 8; ++k) total += packed->skinVertices[0].weight(0, k);
+    CHECK(total == doctest::Approx(1.0f));
+    CHECK(packed->skinVertices[0].joint(0, 4) == 1);
+    CHECK(packed->skinVertices[0].weight(0, 5) == doctest::Approx(0.04f).epsilon(0.15));  // a step is 1/255
 
     // Ten joints: the eight heaviest are written; the two of 0.03 are dropped.
     bind({0.2f, 0.15f, 0.14f, 0.12f, 0.11f, 0.1f, 0.05f, 0.03f, 0.07f, 0.03f});
