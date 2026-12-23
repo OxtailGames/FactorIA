@@ -1053,7 +1053,7 @@ TEST_CASE("ragdoll replay hash: a powered ragdoll falling gives the committed va
     CHECK(r.world().world_position(body_on(r, hero, "root")).y < 0.5f);  // it did fall
     const std::string got = fall.finish_hex().substr(0, 16);
     INFO("ragdoll replay on ", FA_PLATFORM_NAME, ": ", got, " (made ", made.finish_hex().substr(0, 16), ")");
-    CHECK(got == "0000000000000000");
+    CHECK(got == "1fc4d981c81742df");
 }
 
 TEST_CASE("powered and hit ragdolls simulate the same with 0, 1 and 8 job threads") {

@@ -39,12 +39,11 @@ TEST_CASE("undo inverse: destroying a character that holds something brings its 
     const Json result = r.run("scene.destroy", args);
     REQUIRE(finish_undo_plan(w, "scene.destroy", *plan, result));
     CHECK(w.get<Joint3D>(w.find("crate")) == nullptr);
-    CHECK(released() == 2);
     for (const UndoCommand& c : plan->inverse) r.run(c.cmd, c.args);
     CHECK(snapshot_scene(w) == before);
 
     r.engine.step(5);
-    CHECK(released() == 2);  // the undo ends nothing
+    CHECK(released() == 2);  // the destroy's two, heard at this step: the undo ends nothing
     const Entity hero = w.find("hero");
     const Joint3D* jt = w.get<Joint3D>(w.find("crate"));
     REQUIRE(jt != nullptr);

@@ -161,7 +161,10 @@ void disown(World& world, Entity e, Ragdoll& r, bool fresh) {
     if (const auto grabs = r.reactions.find("grabs"); grabs != r.reactions.end()) {
         for (std::size_t i = 0; i < grabs->size();) {
             const std::string id = (*grabs)[i]["joint"].get<std::string>();
-            const Entity joint = seen.find_by_id(id);
+            // A character being destroyed has freed its ids already, its helpers' too: they are found among its children.
+            Entity joint = seen.find_by_id(id);
+            for (Entity c : seen.children(e))
+                if (seen.id_of(c) == id) joint = c;
             const Joint3D* jt = joint.is_null() ? nullptr : seen.get<Joint3D>(joint);
             // Ours is a joint tied to a body of this character (a body destroyed since included), or a helper under it.
             bool others = false;
