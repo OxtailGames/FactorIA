@@ -110,9 +110,10 @@ struct PendingRef {
     std::string pointer;
 };
 
-// The ids a prefab file uses for its own entities mean those of the instance being loaded, not whatever entity of the
-// scene already has that id (a second instance of a jointed prefab). So before an instance is created, every node of the
-// file gets a key "<mark>scope<mark>id" and every entity field that names one of those ids holds that key instead.
+// A Joint3D of a prefab file that names an entity of the same file means the one of the instance being loaded, not
+// whatever entity of the scene already has that id (the second instance of a ragdoll). So before an instance is created,
+// every node of the file gets a key "<mark>scope<mark>id" and such a joint holds that key instead. The other entity
+// fields keep the id as written.
 constexpr char kPrefabMark = '\x1f';
 
 void collect_node_ids(const Json& node, std::set<std::string>& ids) {
@@ -121,7 +122,7 @@ void collect_node_ids(const Json& node, std::set<std::string>& ids) {
         for (const Json& c : node["children"]) collect_node_ids(c, ids);
 }
 
-void scope_prefab_refs(Json& node, const std::set<std::string>& ids, const std::string& scope) {
+void scope_prefab_joints(Json& node, const std::set<std::string>& ids, const std::string& scope) {
     if (!node.is_object()) return;
     if (node.contains("id") && node["id"].is_string()) {
         const std::string key = scope + node["id"].get<std::string>();
@@ -129,20 +130,15 @@ void scope_prefab_refs(Json& node, const std::set<std::string>& ids, const std::
     }
     if (node.contains("components") && node["components"].is_object()) {
         for (auto c = node["components"].begin(); c != node["components"].end(); ++c) {
-            const TypeInfo* type = TypeRegistry::global().find_ci(c.key());
-            if (!type || !c->is_object()) continue;
+            if (!iequals(c.key(), "Joint3D") || !c->is_object()) continue;
             for (auto v = c->begin(); v != c->end(); ++v) {
-                if (!v->is_string() || ids.count(v->get<std::string>()) == 0) continue;
-                for (const FieldInfo& f : type->fields)
-                    if (f.kind == FieldKind::Entity && iequals(f.name, v.key())) {
-                        *v = scope + v->get<std::string>();
-                        break;
-                    }
+                if (!iequals(v.key(), "connected") && !iequals(v.key(), "referenceBody")) continue;
+                if (v->is_string() && ids.count(v->get<std::string>()) != 0) *v = scope + v->get<std::string>();
             }
         }
     }
     if (node.contains("children") && node["children"].is_array())
-        for (Json& c : node["children"]) scope_prefab_refs(c, ids, scope);
+        for (Json& c : node["children"]) scope_prefab_joints(c, ids, scope);
 }
 
 class Loader {
@@ -185,7 +181,7 @@ private:
     std::string note_;  // appended to hints while inside a prefab-expanded entity
     std::vector<PendingRef> pending_;
     int prefabScopes_ = 0;                                 // prefab instances expanded so far
-    std::unordered_map<std::string, Entity> prefabNodes_;  // scope_prefab_refs key -> the entity created for the node
+    std::unordered_map<std::string, Entity> prefabNodes_;  // scope_prefab_joints key -> the entity created for the node
     bool deferMissing_ =
         false;  // a reference to an id that does not exist yet is a warning and goes to report_.deferred
     std::vector<std::string> prefabStack_;
@@ -563,7 +559,7 @@ bool Loader::expand_prefab(const Json& j, const std::string& ptr, Json& out) {
     std::set<std::string> ids;
     collect_node_ids(merged, ids);
     // Before the overrides and the instance's own keys: what they name are ids of the scene.
-    scope_prefab_refs(merged, ids, std::string(1, kPrefabMark) + std::to_string(++prefabScopes_) + kPrefabMark);
+    scope_prefab_joints(merged, ids, std::string(1, kPrefabMark) + std::to_string(++prefabScopes_) + kPrefabMark);
     if (j.contains("overrides") && !apply_child_overrides(merged, j["overrides"], ptr + "/overrides", path)) {
         // errors are reported; keep expanding so every problem of the file shows up at once
     }

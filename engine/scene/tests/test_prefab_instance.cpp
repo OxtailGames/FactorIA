@@ -434,7 +434,7 @@ TEST_CASE("prefab instances: what the simulation wrote is saved with the scene a
     CHECK_FALSE(d.list[0].fileValue.contains("referenceBody"));
 }
 
-TEST_CASE("the references inside a prefab name the entities of their own instance") {
+TEST_CASE("the joints inside a prefab join the entities of their own instance") {
     TempProject tp;
     // "tail" is jointed to "head", a child to the root; a second instance finds both ids taken.
     REQUIRE(fs::write_text("prefabs/rope.prefab.json", R"({"format":"factoria.prefab/1","entity":{"id":"head",
