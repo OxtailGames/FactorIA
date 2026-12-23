@@ -12,6 +12,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/scene/retro3d.h"
+#include "fa/scene/shells.h"
 #include "fa/scene/sprite_animator.h"
 #include "color_space.h"
 #include "morph.h"
@@ -386,11 +387,28 @@ void RenderScene::add_geometry_caches(World& world, Assets& assets, Entity scope
     if (!store) return;
     const bool wholeWorld = scopeRoot == kNullEntity;
     if (wholeWorld) store->begin_build();
+    // Frames on the GPU are read by the morph variant of the draw's program: a material streams when a program of its own
+    // (the main one, a shadow one, a prepass one) has none, or that pass would draw the first frame.
+    const auto morphs = [](const MaterialAsset& m) {
+        for (const int slot : {kProgMesh, kProgShadow, kProgPrepass})
+            if ((slot == kProgMesh || m.programs[slot].shader.id) && !(m.morphHave >> (slot - kProgMesh) & 1u))
+                return false;
+        return true;
+    };
+    const auto samples = [&](const std::string& path) {
+        if (path.empty()) return true;
+        const MaterialAsset* m = assets.material(path);
+        return !m || m->kind != MaterialKind::Mesh || (m->ok && !m->full && m->buffers.empty() && morphs(*m));
+    };
     if (any)
         world.each<GeometryCache>([&](Entity e, GeometryCache& gc) {
             if (!entity_active_in_scope(world, scopeRoot, e)) return;
             geoDraws_.clear();
-            store->update(world, e, gc, voxelBuild_, geoDraws_);
+            bool gpu = gc.playback != GeometryCachePlayback::Stream && !world.get<Shells>(e) && samples(gc.material);
+            if (gc.materials.is_object())
+                for (const Json& value : gc.materials)
+                    if (gpu && value.is_string()) gpu = samples(value.get<std::string>());
+            store->update(world, e, gc, voxelBuild_, geoDraws_, gpu);
             for (const GeoCacheDraw& d : geoDraws_) {
                 MeshRenderer& mr = geoRenderers_.emplace_back();
                 mr.material = gc.material;
@@ -409,6 +427,7 @@ void RenderScene::add_geometry_caches(World& world, Assets& assets, Entity scope
                 sm.entity = e;
                 sm.geo = d.mesh;
                 sm.geoMoves = d.moves;
+                sm.geoAnim = d.anim;
                 sm.streamProxy = std::as_const(world).info(e).streamedProxy;
             }
         });
@@ -574,7 +593,10 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
                 mixed ^= mixed >> 32;
                 sm.paramsHash = std::size_t(mixed ? mixed : 1);
             }
-            if (sm.geo) {
+            if (sm.geoAnim) {  // the box of the two frames it blends; `sm.mesh` holds those of the whole track
+                sm.bmin = sm.geoAnim->lo;
+                sm.bmax = sm.geoAnim->hi;
+            } else if (sm.geo) {
                 // Its vertices are already in place: no skin or morph targets of the entity apply to them. `morph` marks the
                 // ones that move, which get their motion vectors as a morph target (GeoCacheMeshes::motion).
                 sm.bmin = sm.mesh->bmin;
@@ -585,7 +607,7 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
                 mesh_cull_bounds(*sm.mesh, world.get<Animator>(sm.entity), sm.bmin, sm.bmax, sm.anim, sm.morphW,
                                  &sm.morph);
             }
-            if (sm.anim || sm.morph) sm.lm = {};  // a deformed mesh: its baked light would not follow it
+            if (sm.anim || sm.morph || sm.geoAnim) sm.lm = {};  // a deformed mesh: its baked light would not follow it
             if (probes && mr.receiveGI && !mr.unlit && !sm.lm.mesh &&
                 (!sm.material || (sm.material->ok && !sm.material->full && sm.material->buffers.empty()))) {
                 // A mesh without a lightmap (a moving object, lightmapScale 0, a skinned mesh) receives the baked probes at the centre of its

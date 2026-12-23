@@ -523,8 +523,17 @@ layout(binding=31) uniform texture2D fa_morph_tex;
 vec4 fa_morph_texel(int t, int width) {
     return texelFetch(sampler2D(fa_morph_tex, fa_pal_smp), ivec2(t % width, t / width), 0);
 }
-void fa_morph_blend(inout vec3 position, inout vec3 normal, inout vec4 tangent, bool shading) {
+// A GeometryCache that plays from the GPU is a morphed mesh whose entities draw instanced, each at its own time:
+// fa_skin_info.y (and .z) = -2 says the header texel is in the INSTANCE data, where the palettes of a skinned instance
+// are. The vertex shader's main sets these two from it before anything reads them.
+int fa_anim_header = -1;
+int fa_anim_prev = -1;
+int fa_morph_header() {
     int h = int(fa_skin_info.y);
+    return h == -2 ? fa_anim_header : h;
+}
+void fa_morph_blend(inout vec3 position, inout vec3 normal, inout vec4 tangent, bool shading) {
+    int h = fa_morph_header();
     if (h < 0) return;
     vec4 info = fa_pal_texel(h);
     int count = min(int(info.x), 64);
@@ -551,6 +560,11 @@ void fa_morph_blend(inout vec3 position, inout vec3 normal, inout vec4 tangent, 
     position += dp;
     normal += dn;
     tangent.xyz += dt;
+    // A geometry cache's picture is the streamed one's, which makes unit vectors of the blend of two frames.
+    if (shading && int(fa_skin_info.y) == -2) {
+        normal *= inversesqrt(max(dot(normal, normal), 1e-20));
+        if ((flags & 2) != 0) tangent.xyz *= inversesqrt(max(dot(tangent.xyz, tangent.xyz), 1e-20));
+    }
 }
 void fa_morph(inout vec3 position, inout vec3 normal, inout vec4 tangent) {
     fa_morph_blend(position, normal, tangent, true);

@@ -39,6 +39,7 @@ void register_authoring_commands(Engine& engine) {
     register_vfx_review_commands(engine, impl);    // vfx.check, vfx.budget, vfx.filmstrip
     register_crowd_budget_commands(engine, impl);  // crowd.budget
     register_mesh_commands(engine, impl);  // mesh.create, mesh.update, mesh.destroy, mesh.save, mesh.list, mesh.info
+    register_bake_cache_commands(engine, impl);  // model.bake_cache
     // reflection probes
     register_probe_commands(engine, impl);  // probe.bake
     // lightmaps

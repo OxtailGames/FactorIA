@@ -1,6 +1,6 @@
 // Geometry caches (.fageo): meshes whose vertices are stored for every frame (simulations, cloth, fluids, anything a
 // skeleton cannot describe). This is the reader the games ship; the files are written by assets.import
-// (tools/common/src/geo_cache_write.cpp). The format is in docs/assets/ASSETS_GEOMETRY_CACHE.md, "The .fageo format".
+// (tools/authoring/src/geo_cache_write.cpp). The format is in docs/assets/ASSETS_GEOMETRY_CACHE.md, "The .fageo format".
 //
 // open() reads the header, the frame table and the chunk table only. Every frame is compressed on its own, so any frame
 // is read without the others, and read_frame() may be called from any number of threads at once (each call reads its

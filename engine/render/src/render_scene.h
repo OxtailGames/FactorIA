@@ -179,6 +179,7 @@ struct SceneMesh {
     // component, and `geo` the slot's mesh. geoMoves: its vertices can differ from the frame before's.
     MeshAsset* geo = nullptr;
     bool geoMoves = false;
+    GeoAnim* geoAnim = nullptr;  // the track plays from the GPU: `geo` is shared by every entity of the cache
     // A piece of a VoxelVolume chunk (M107.3e), where `model` is the matrix of the whole volume. voxelDist: the sort distance of the piece is
     // the one to voxelCentre (the middle of the chunk, in the volume's local space), not to the entity's origin, so two blended chunks of one
     // volume sort apart. The LOD level is picked by the distance to the volume's box voxelMin..voxelMax (local space; 0 inside it).

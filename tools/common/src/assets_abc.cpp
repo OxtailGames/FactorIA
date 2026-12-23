@@ -1,6 +1,6 @@
 // Alembic (.abc, Ogawa) import (docs/assets/ASSETS_GEOMETRY_CACHE.md): a file whose meshes never deform becomes a .glb
 // with an animation clip, one whose meshes deform (or appear and vanish) becomes a .fageo geometry cache. abc_archive.h
-// reads the container, abc_scene.h what the objects mean, geo_cache_write.h writes the cache.
+// reads the container, abc_scene.h what the objects mean, fa/authoring/geo_cache_write.h writes the cache.
 //
 // The format's front faces are clockwise, so the corners of every face are turned the other way round; positions are
 // never mirrored.
@@ -31,7 +31,7 @@
 #include "fa/core/strings.h"
 #include "fa/scene/model_kernel.h"
 #include "fa/tooling/gltf_scene.h"
-#include "geo_cache_write.h"
+#include "fa/authoring/geo_cache_write.h"
 #include "util.h"
 
 namespace fa::assets_detail {

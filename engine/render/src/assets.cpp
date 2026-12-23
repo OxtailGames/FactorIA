@@ -3125,7 +3125,9 @@ Json Assets::report() const {
                                             {"triangles", g.triangles},
                                             {"gpuBytes", g.gpuBytes},
                                             {"frameBytes", g.frameBytes},
-                                            {"peakFrameBytes", g.peakFrameBytes}});
+                                            {"peakFrameBytes", g.peakFrameBytes},
+                                            {"vertexAnimations", g.vertexAnimations},
+                                            {"vertexAnimationBytes", g.vertexAnimationBytes}});
     }
     return j;
 }

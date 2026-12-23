@@ -34,8 +34,9 @@ vec3 fa_morph_offset(int h) {
 // no previous header. Applied first (right of the model and the skin matrix), as the blend is.
 mat4 fa_morph_prev_shift() {
     int hp = int(fa_skin_info.z);
+    if (hp == -2) hp = fa_anim_prev;
     if (hp < 0) return mat4(1.0);
-    vec3 d = fa_morph_offset(hp) - fa_morph_offset(int(fa_skin_info.y));
+    vec3 d = fa_morph_offset(hp) - fa_morph_offset(fa_morph_header());
     return mat4(vec4(1.0, 0.0, 0.0, 0.0), vec4(0.0, 1.0, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(d, 1.0));
 }
 @end
@@ -62,6 +63,7 @@ layout(location=8) in vec4 fa_inst_m3;
 @include_block fa_extra_attrs
 
 void main() {
+    fa_anim_header = FA_INST_SKIN_BASE;  // a geometry cache on the GPU (fa_morph_common)
     fa_inst_begin();
     vec3 p = fa_position;
     vec3 n = fa_normal;
@@ -138,6 +140,7 @@ out vec2 fa_uv;
 out vec4 fa_vertex_color;
 #endif
 void main() {
+    fa_anim_header = FA_INST_SKIN_BASE;  // a geometry cache on the GPU (fa_morph_common)
     mat4 model = FA_INST_MODEL;
     vec3 p = fa_position;
 #if defined(FA_HAS_VERTEX) || defined(FA_ALPHA_CLIP)
@@ -254,6 +257,8 @@ mat4 fa_prev_model() { return mat4(1.0); }
 #define FA_HAS_PREV false
 #endif
 void main() {
+    fa_anim_header = FA_INST_SKIN_BASE;  // a geometry cache on the GPU (fa_morph_common)
+    fa_anim_prev = FA_INST_PREV_BASE;
     fa_inst_begin();
     vec3 p = fa_position;
     vec3 n = fa_normal;
