@@ -485,6 +485,7 @@ Result<void> play_clip(World& w, Entity e, Animator& a, std::string_view clip, f
         rt.sources.push_back(old);
     } else {
         rt.sources.clear();
+        rt.cutPending = true;
     }
     rt.sources.push_back(next);
     rt.activeClip = a.clip = std::string(clip);
@@ -585,6 +586,7 @@ bool apply_blend(World& w, Entity e, Animator& a, const std::string& name, const
         rt.sources.push_back(std::move(old));
     } else {
         rt.sources.clear();
+        rt.cutPending = true;
     }
     rt.sources.push_back(std::move(next));
     show_dominant(rt.sources.back());
@@ -1214,6 +1216,8 @@ void animator_apply_pose(Animator& a, const Pose& pose) {
     static std::atomic<std::uint64_t> counter{
         0};  // shared: a reset runtime or a re-added Animator never repeats a number
     rt.poseSerial = counter.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (rt.cutPending) ++rt.cuts;
+    rt.cutPending = false;
 }
 
 namespace {
@@ -1462,6 +1466,7 @@ bool update_one(World& w, Entity e, Animator& a, float dt) {
             if (a.clip.empty()) {
                 rt.activeClip.clear();
                 rt.sources.clear();
+                rt.cutPending = true;
                 a.time = rt.lastTime = 0.0f;
             } else {
                 auto r = play_clip(w, e, a, a.clip, a.fade);
@@ -1729,6 +1734,7 @@ Result<void> animator_stop(World& w, Entity e) {
     a->clip.clear();
     a->rt.activeClip.clear();
     a->rt.sources.clear();
+    a->rt.cutPending = true;
     a->time = a->rt.lastTime = 0.0f;
     a->playing = false;
     publish_blend(*a);

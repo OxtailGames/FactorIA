@@ -1,0 +1,388 @@
+// What a ragdoll needs from the 3D solver: a group whose bodies do not collide with each other, chain drag that can be
+// turned off, velocities for the bodies on bones (BoneAttachment) and a parented body whose rotation does not drift.
+#include <doctest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <format>
+#include <string>
+#include <vector>
+
+#include "fa/core/fs.h"
+#include "fa/core/jobs.h"
+#include "fa/physics/physics.h"
+#include "fa/scene/animation.h"
+#include "fa/scene/bone_attachment.h"
+#include "fa/scene/components.h"
+#include "fa/scene/serialize.h"
+#include "fa/scene/world.h"
+#include "fa_test_paths.h"
+
+using namespace fa;
+
+namespace {
+
+constexpr float kDt = 1.0f / 60.0f;
+
+struct Sim {
+    World world;
+    Physics physics;
+    std::vector<CollisionEvent> events;
+    Sim() {
+        ensure_builtin_components();
+        physics.init(PhysicsSettings{});
+    }
+    void run(int steps) {
+        for (int i = 0; i < steps; ++i) {
+            world.events().clear();
+            physics.step(world, kDt);
+            for (const CollisionEvent& e : world.events().collisions) events.push_back(e);
+            world.advance_clock(kDt);
+            world.flush();
+        }
+    }
+};
+
+Entity add_box(World& w, const std::string& id, Vec3 pos, Vec3 size, bool dynamic) {
+    Entity e = w.create(id, id);
+    w.get<Transform>(e)->position = pos;
+    w.add<Collider3D>(e).size = size;
+    if (dynamic) w.add<RigidBody3D>(e);
+    return e;
+}
+
+Entity add_ball(World& w, const std::string& id, Vec3 pos, float radius) {
+    Entity e = w.create(id, id);
+    w.get<Transform>(e)->position = pos;
+    Collider3D& c = w.add<Collider3D>(e);
+    c.shape = ColliderShape3D::Sphere;
+    c.radius = radius;
+    w.add<RigidBody3D>(e).gravityScale = 0.0f;
+    return e;
+}
+
+Vec3 pos_of(World& w, Entity e) { return w.world_position(e); }
+Vec3 vel_of(World& w, Entity e) { return w.get<RigidBody3D>(e)->velocity; }
+
+// A skinned character (bones Root and Tip at y = 1; clip Bend turns Tip 0 -> 90 degrees about Z in 1 s) with a sphere
+// hitbox 1 m above the Tip, stepped in the engine's order.
+struct Hero {
+    std::filesystem::path oldRoot = fs::project_root();
+    Sim sim;
+    Entity hero, hand;
+    explicit Hero(BodyType type = BodyType::Dynamic, float radius = 0.1f) {
+        fs::set_project_root(FA_REPO_ROOT);
+        World& w = sim.world;
+        hero = w.create("hero", "hero");
+        w.add<MeshRenderer>(hero).mesh = "engine/render/tests/data/skinned_two_bone.gltf";
+        w.add<Animator>(hero).loop = false;
+        hand = w.create("hand", "hand");
+        w.set_parent(hand, hero, false);
+        BoneAttachment& a = w.add<BoneAttachment>(hand);
+        a.bone = "Tip";
+        a.offset = {0.0f, 1.0f, 0.0f};
+        Collider3D& c = w.add<Collider3D>(hand);
+        c.shape = ColliderShape3D::Sphere;
+        c.radius = radius;
+        w.add<RigidBody3D>(hand).type = type;
+    }
+    ~Hero() { fs::set_project_root(oldRoot); }
+    World& world() { return sim.world; }
+    void step(float dt = kDt) {
+        World& w = sim.world;
+        prepare_bone_attachments(w);
+        sim.physics.sync(w);
+        prepare_bone_attachments(w);
+        w.events().clear();
+        sim.physics.step(w, dt);
+        update_animators(w, dt);
+        update_bone_attachments(w);
+        w.flush();
+    }
+    void steps(int n) {
+        for (int i = 0; i < n; ++i) step();
+    }
+    void bend() { REQUIRE(animator_play(sim.world, hero, "Bend", 0.0f).ok()); }
+    Vec3 velocity() { return vel_of(sim.world, hand); }
+    Vec3 spin() { return sim.world.get<RigidBody3D>(hand)->angularVelocity; }
+    // Lets go of the hitbox where it is: its Transform takes the pose, then the attachment is switched off.
+    void release() {
+        World& w = sim.world;
+        w.set_world_position(hand, w.world_position(hand));
+        w.get<BoneAttachment>(hand)->enabled = false;
+    }
+};
+
+float rotation_between(const Mat4& a, const Mat4& b) {  // degrees between two rotations with unit columns
+    float trace = 0.0f;
+    for (int c = 0; c < 3; ++c)
+        trace += a.m[c * 4] * b.m[c * 4] + a.m[c * 4 + 1] * b.m[c * 4 + 1] + a.m[c * 4 + 2] * b.m[c * 4 + 2];
+    return degrees(std::acos(std::clamp((trace - 1.0f) * 0.5f, -1.0f, 1.0f)));
+}
+
+}  // namespace
+
+TEST_CASE("3d ragdoll: colliders of one noCollideGroup pass through each other and nothing else does") {
+    Sim s;
+    add_box(s.world, "floor", {0, -0.5f, 0}, {20, 1, 20}, false);
+    const Entity a = add_box(s.world, "a", {0, 0.5f, 0}, {1, 1, 1}, true);
+    const Entity b = add_box(s.world, "b", {0.4f, 0.5f, 0}, {1, 1, 1}, true);
+    s.world.get<Collider3D>(a)->noCollideGroup = "doll";
+    s.world.get<Collider3D>(b)->noCollideGroup = "doll";
+    s.run(60);
+    CHECK(pos_of(s.world, a).x == doctest::Approx(0.0f).epsilon(0.01));
+    CHECK(pos_of(s.world, b).x == doctest::Approx(0.4f).epsilon(0.01));
+    CHECK(pos_of(s.world, a).y == doctest::Approx(0.5f).epsilon(0.02));  // the floor still holds them
+    for (const CollisionEvent& e : s.events) CHECK((s.world.id_of(e.a) == "floor" || s.world.id_of(e.b) == "floor"));
+
+    // Queries still see both.
+    const auto hits = s.physics.raycast3d_all(s.world, {-5, 0.5f, 0}, {1, 0, 0}, 20.0f);
+    CHECK(hits.size() == 2);
+    CHECK(s.physics.overlap_sphere3d(s.world, {0.2f, 0.5f, 0}, 0.1f).size() == 2);
+
+    // Another group collides: the two are pushed apart, although they were at rest.
+    s.world.get<Collider3D>(b)->noCollideGroup = "other";
+    s.run(60);
+    CHECK(pos_of(s.world, b).x - pos_of(s.world, a).x > 0.9f);
+}
+
+TEST_CASE("3d ragdoll: chainDrag 0 lets a chain of three fall at full speed") {
+    auto fall = [](float drag) {
+        Sim s;
+        std::vector<Entity> links;
+        for (int i = 0; i < 3; ++i) {
+            const Entity e = add_box(s.world, std::format("link{}", i), {float(i), 100, 0}, {0.8f, 0.2f, 0.2f}, true);
+            s.world.get<RigidBody3D>(e)->chainDrag = drag;
+            if (i > 0) {
+                Joint3D& j = s.world.add<Joint3D>(e);
+                j.connected = links.back();
+                j.anchor = {-0.5f, 0, 0};
+            }
+            links.push_back(e);
+        }
+        s.run(120);
+        return vel_of(s.world, links[1]).y;
+    };
+    CHECK(fall(0.0f) == doctest::Approx(-9.81f * 2.0f).epsilon(0.01));
+    const float dragged = fall(1.0f);  // the default: v = g / drag * (1 - e^(-drag * t))
+    CHECK(dragged < -7.5f);
+    CHECK(dragged > -9.0f);
+    Sim s;
+    CHECK(s.world.add<RigidBody3D>(s.world.create("x", "x")).chainDrag == 1.0f);
+}
+
+TEST_CASE("3d ragdoll: a body on a bone has the velocity of its bone") {
+    Hero h;
+    h.bend();
+    h.step();
+    CHECK(length(h.velocity()) == 0.0f);  // no pose before this one
+    h.steps(20);
+    // The point 1 m above the Tip turns at 90 degrees per second about +Z: 1.571 m/s along the circle.
+    CHECK(length(h.velocity()) == doctest::Approx(1.5708f).epsilon(0.01));
+    CHECK(h.velocity().x < -1.0f);
+    CHECK(h.spin().z == doctest::Approx(90.0f).epsilon(0.01));
+    CHECK(std::fabs(h.spin().x) < 0.1f);
+    // It stays on its bone: the velocity does not carry it away.
+    const float a = radians(90.0f * 20.0f * kDt);  // the pose the last step saw
+    CHECK(length(pos_of(h.world(), h.hand) - Vec3{-std::sin(a), 1.0f + std::cos(a), 0}) < 0.05f);
+    // The clip ends and holds: no speed.
+    h.steps(60);
+    CHECK(length(h.velocity()) < 1e-4f);
+    CHECK(length(h.spin()) < 1e-2f);
+}
+
+TEST_CASE("3d ragdoll: a released body keeps the bone's velocity, a kinematic one stops") {
+    for (const BodyType type : {BodyType::Dynamic, BodyType::Kinematic}) {
+        CAPTURE(int(type));
+        Hero h(type);
+        h.world().get<RigidBody3D>(h.hand)->gravityScale = 0.0f;
+        h.bend();
+        h.steps(20);
+        h.release();
+        h.step();
+        const Vec3 v = h.velocity(), at = pos_of(h.world(), h.hand);
+        h.steps(10);
+        if (type == BodyType::Dynamic) {
+            CHECK(length(v) == doctest::Approx(1.5708f).epsilon(0.01));
+            CHECK(length(h.velocity() - v) < 1e-3f);
+            CHECK(length(pos_of(h.world(), h.hand) - (at + v * (10 * kDt))) < 1e-3f);
+            CHECK(h.spin().z == doctest::Approx(90.0f).epsilon(0.02));
+        } else {
+            CHECK(length(v) == 0.0f);
+            CHECK(length(pos_of(h.world(), h.hand) - at) < 1e-5f);
+        }
+    }
+}
+
+TEST_CASE("3d ragdoll: a teleport, a cut to another clip and an origin shift are not velocities") {
+    SUBCASE("moving the character is") {
+        Hero h;
+        h.steps(3);
+        for (int i = 0; i < 5; ++i) {
+            h.world().get<Transform>(h.hero)->position.x += 0.1f;
+            h.step();
+        }
+        CHECK(h.velocity().x == doctest::Approx(6.0f).epsilon(0.01));
+    }
+    SUBCASE("entity.teleport() marks a move as a jump") {
+        Hero h;
+        h.steps(3);
+        h.world().get<Transform>(h.hero)->position.x += 0.5f;
+        h.world().interp_teleport(h.hero);
+        h.step();
+        CHECK(length(h.velocity()) == 0.0f);
+        CHECK(pos_of(h.world(), h.hand).x == doctest::Approx(0.5f));
+    }
+    SUBCASE("a jump too fast to be a move") {
+        Hero h;
+        h.steps(3);
+        h.world().get<Transform>(h.hero)->position.x += 5.0f;
+        h.step();
+        CHECK(length(h.velocity()) == 0.0f);
+    }
+    SUBCASE("a turn too fast to be a move") {
+        Hero h;
+        h.world().get<BoneAttachment>(h.hand)->offset = {0, -1, 0};  // on the pivot: only its turn changes
+        h.steps(3);
+        h.world().get<Transform>(h.hero)->rotation.y += 170.0f;
+        h.step();
+        CHECK(length(h.spin()) == 0.0f);
+    }
+    SUBCASE("an animator stopped or switched with no fade") {
+        for (const bool stop : {true, false}) {
+            CAPTURE(stop);
+            Hero h;
+            h.bend();
+            h.steps(31);  // about 45 degrees: the jump back is under the speed limit, so only the cut can tell
+            const Vec3 before = pos_of(h.world(), h.hand);
+            if (stop)
+                REQUIRE(animator_stop(h.world(), h.hero).ok());
+            else
+                REQUIRE(animator_play(h.world(), h.hero, "Spline", 0.0f).ok());
+            float fastest = 0.0f;
+            for (int i = 0; i < 3; ++i) {
+                h.step();
+                fastest = std::max(fastest, length(h.velocity()));
+            }
+            CHECK(length(pos_of(h.world(), h.hand) - before) > 0.1f);  // it did jump
+            CHECK(fastest < 5.0f);
+        }
+    }
+    SUBCASE("a floating origin shift") {
+        Hero h;
+        h.bend();
+        h.steps(20);
+        h.world().rebase({256, 0, 0});
+        h.sim.physics.origin_shifted(h.world(), {256, 0, 0});
+        h.step();
+        CHECK(length(h.velocity()) == doctest::Approx(1.5708f).epsilon(0.02));
+    }
+    SUBCASE("a paused step") {
+        Hero h;
+        h.bend();
+        h.steps(10);
+        h.step(0.0f);
+        h.step(0.0f);
+        h.step();  // the move since the last step that ran, over that step's time
+        CHECK(length(h.velocity()) == doctest::Approx(1.5708f).epsilon(0.02));
+    }
+}
+
+TEST_CASE("3d ragdoll: a fast body on a bone pushes what it passes through within one step") {
+    Hero h;
+    const Entity ball = add_ball(h.world(), "ball", {1.75f, 2.0f, 0}, 0.1f);
+    h.steps(3);
+    for (int i = 0; i < 6; ++i) {  // 30 m/s: the hand is at x = 1.5, then at 2.0: never drawn on the ball
+        h.world().get<Transform>(h.hero)->position.x += 0.5f;
+        h.step();
+    }
+    CHECK(vel_of(h.world(), ball).x > 20.0f);
+    CHECK(pos_of(h.world(), ball).x > pos_of(h.world(), h.hand).x);
+}
+
+TEST_CASE("3d ragdoll: a dynamic body with a turned parent spins like one without for 10000 steps") {
+    Sim s;
+    s.world.settings().gravity3D = {0, 0, 0};
+    const Entity parent = s.world.create("parent", "parent");
+    s.world.get<Transform>(parent)->rotation = {37, 20, -15};
+    const Entity child = s.world.create("child", "child"), free = s.world.create("free", "free");
+    s.world.set_parent(child, parent, false);
+    s.world.set_world_position(child, {10, 0, 0});
+    s.world.get<Transform>(free)->position = {-10, 0, 0};
+    for (const Entity e : {child, free}) {
+        s.world.add<Collider3D>(e);  // a cube: no axis is unstable, so two equal spins stay equal
+        s.world.add<RigidBody3D>(e);
+    }
+    // Both start with the same world rotation.
+    s.world.get<Transform>(free)->rotation = s.world.get<Transform>(parent)->rotation;
+    for (const Entity e : {child, free}) s.world.get<RigidBody3D>(e)->angularVelocity = {200, 90, 45};
+    float worst = 0.0f;
+    for (int i = 0; i < 100; ++i) {
+        s.run(100);
+        worst = std::max(worst, rotation_between(s.world.world_matrix(child), s.world.world_matrix(free)));
+    }
+    MESSAGE("worst angle between the two: " << worst << " deg");
+    CHECK(worst < 0.1f);
+
+    // The parent turns: the child's orientation follows it.
+    const Mat4 before = s.world.world_matrix(child);
+    s.world.get<RigidBody3D>(child)->angularVelocity = {0, 0, 0};
+    s.run(1);
+    const Mat4 still = s.world.world_matrix(child);
+    s.world.get<Transform>(parent)->rotation.y += 90.0f;
+    s.run(1);
+    CHECK(rotation_between(s.world.world_matrix(child), still) > 45.0f);
+    CHECK(rotation_between(before, still) < 5.0f);
+}
+
+namespace {
+
+struct Pool {
+    explicit Pool(int threads) {
+        const jobs::Settings s = threads < 0 ? jobs::Settings::inline_jobs() : jobs::Settings::threads(threads);
+        REQUIRE(jobs::start(s));
+    }
+    ~Pool() { jobs::stop(); }
+};
+
+// 150 three-link chains with their own group and no chain drag, falling in a heap, and the positions they end at.
+std::vector<Vec3> drop_dolls(int threads) {
+    Pool pool(threads);
+    Sim s;
+    add_box(s.world, "floor", {0, -0.5f, 0}, {60, 1, 60}, false);
+    std::vector<Entity> all;
+    for (int d = 0; d < 150; ++d) {
+        Entity last;
+        for (int i = 0; i < 3; ++i) {
+            const Entity e = add_box(s.world, std::format("d{}_{}", d, i),
+                                     {float(d % 6) * 0.9f, 0.3f + float(d / 36) * 0.5f, float(d / 6 % 6) + float(i) * 0.4f},
+                                     {0.2f, 0.2f, 0.5f}, true);
+            s.world.get<RigidBody3D>(e)->chainDrag = 0.0f;
+            s.world.get<Collider3D>(e)->noCollideGroup = std::format("doll{}", d);
+            if (i > 0) {
+                Joint3D& j = s.world.add<Joint3D>(e);
+                j.connected = last;
+                j.anchor = {0, 0, -0.2f};
+            }
+            last = e;
+            all.push_back(e);
+        }
+    }
+    s.run(60);
+    std::vector<Vec3> out;
+    for (const Entity e : all) out.push_back(pos_of(s.world, e));
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("3d ragdoll: a heap of grouped chains is the same inline and with 1 and 8 job threads") {
+    const std::vector<Vec3> inline_ = drop_dolls(-1);
+    for (const int threads : {1, 8}) {
+        CAPTURE(threads);
+        const std::vector<Vec3> got = drop_dolls(threads);
+        REQUIRE(got.size() == inline_.size());
+        CHECK(std::memcmp(got.data(), inline_.data(), got.size() * sizeof(Vec3)) == 0);
+    }
+}

@@ -62,6 +62,15 @@ do not expect contact to the millimetre with a fast swing (use a sweep from the 
 A dynamic `RigidBody3D` or `RigidBody2D` on an attached entity is driven by the bone (kinematic) while attached: it pushes
 others, nothing pushes it. Detach it and it falls.
 
+A `RigidBody3D` on an attached entity also has the bone's linear and angular velocity, taken from the last two poses. A fist
+or a kicking foot pushes with the speed of the swing, and a dynamic body released from the attachment keeps that velocity
+(write its `Transform` from where it hangs first, see below). It counts as no movement, so the velocity is zero, on the
+first step attached, after `entity.teleport()`, on a clip change or stop with no fade, when the attachment's `bone`,
+`offset` or `rotation` is changed, and above 50 m/s or 15 turns a second. A collider with no `RigidBody3D` has no velocity.
+
+For a ragdoll, give the hit boxes of one character the same `Collider3D.noCollideGroup` (for example the character's id):
+they overlap at the joints and then do not push each other apart. Other bodies, raycasts and overlaps still find them.
+
 An `IK3D` target, a `SpringBones` collider or a `Face` look target that is itself attached to a bone is read where it was in
 the previous step.
 

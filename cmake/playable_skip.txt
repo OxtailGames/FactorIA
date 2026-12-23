@@ -280,6 +280,8 @@ file: test_physics3d_alloc.cpp
 file: test_physics3d_asleep.cpp
 # test_physics3d_integration.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: test_physics3d_integration.cpp
+# test_physics3d_ragdoll.cpp: builds 3D physics bodies and skeletal rigs, which the playable profile leaves out
+file: test_physics3d_ragdoll.cpp
 # test_physics3d_scale.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: test_physics3d_scale.cpp
 # test_physics3d_shapes.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type

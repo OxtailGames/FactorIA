@@ -1954,6 +1954,10 @@ struct AnimatorRuntime {
     // never repeats, not even after the runtime was reset or the component added again. A system that rewrites the palettes every
     // step (SpringBones) sees that another writer (a rebuilt clip pose, IK3D) replaced its palettes when the number is not the one it left.
     std::uint64_t poseSerial = 0;
+    // Poses that jumped from the one before: a clip started with no fade, or a stop. `cutPending` until the palettes of the
+    // new pose are written. Physics gives a body on a bone no velocity for such a step.
+    std::uint32_t cuts = 0;
+    bool cutPending = false;
     // ---- Root motion (Animator.rootMotion, animation.h). The extraction runs in the sequential part of the step, the pose jobs only read.
     // The root bone: -2 = not resolved, -1 = the model has none, else the node; `rootChain` runs from the top-most ancestor to it.
     // `rootNodeKey` (the rootBone text) and `rootNodeFor` (the skeleton) are what it was resolved for: a change resolves it again.
@@ -2504,6 +2508,7 @@ struct RigidBody3D {
     float rollingFriction = 0.02f;  // rollWithMotion spheres: rolling resistance instead of sliding friction (>= 0)
     float angularDamping = 0.0f;    // rotation drag (>= 0): angularVelocity decays by 1 / (1 + dt * damping) per step
     bool lockRotation = false;      // contacts never spin the body (characters, upright crates, sliding balls)
+    float chainDrag = 1.0f;         // extra damping (1/s) of a dynamic body in a chain of 3+ jointed bodies; 0 = off
 };
 
 // Box and Sphere are the primitive shapes; Capsule is a segment along the entity's local Y plus a radius; Convex is the
@@ -2523,8 +2528,9 @@ struct Collider3D {
     float restitution = 0.0f;
     std::int32_t layer = 0;
     std::int32_t mask = -1;
-    bool navObstacle = false;  // left out of the NavMesh3D bake; blocks the cells it covers while it is there
-    bool navWalkable = false;  // left out of the NavMesh3D bake; its top surface is walkable wherever it is NOW
+    bool navObstacle = false;    // left out of the NavMesh3D bake; blocks the cells it covers while it is there
+    bool navWalkable = false;    // left out of the NavMesh3D bake; its top surface is walkable wherever it is NOW
+    std::string noCollideGroup;  // colliders with the same non-empty value do not collide with each other
 };
 
 // The samples of a heightfield collider (terrain): a Collider3D with shape "heightfield" on the same entity collides with
