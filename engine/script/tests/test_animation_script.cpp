@@ -329,6 +329,11 @@ TEST_CASE("entity.animator.aim: the two parameters of an aim offset from a world
     CHECK(num(h, "at(-0.01, y, -5).yaw") == 90.0);
     ev(h, "hero.animator.set('aimYaw', -20)");
     CHECK(num(h, "at(0.01, y, -5).yaw") == -90.0);
+    // Behind but clearly to one side (140 degrees), it turns to the side the point is on.
+    ev(h, "hero.animator.set('aimYaw', -5)");
+    CHECK(num(h, "at(6.43, y, -7.66).yaw") == 90.0);
+    ev(h, "hero.animator.set('aimYaw', 5)");
+    CHECK(num(h, "at(-6.43, y, -7.66).yaw") == -90.0);
     // One fixed step of `speed` degrees per second a call.
     ev(h, "hero.animator.set('aimYaw', 0)");
     CHECK(num(h, "at(5, y, 5, { speed: 60 }).yaw") == doctest::Approx(1.0).epsilon(0.001));

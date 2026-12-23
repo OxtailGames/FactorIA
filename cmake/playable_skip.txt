@@ -578,3 +578,6 @@ file: buoyancy_tests.cpp
 file: voxel_runtime_tests.cpp
 # geo_cache_play_test.cpp: draws GeometryCache, a 3D component (Feature::Mesh3D)
 file: geo_cache_play_test.cpp
+# test_anim3d_additive.cpp, test_animation_script.cpp: the cases that animate a glTF model (the playable profile has no 3D models)
+case: anim additive: an aim offset turns the head and the hands to the parameters
+case: entity.animator.aim: the two parameters of an aim offset from a world point, limited and smoothed

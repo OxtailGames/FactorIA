@@ -2842,8 +2842,8 @@ Result<Vec2> animator_aim(World& w, Entity e, Vec3 point, const AnimAim& aim, fl
     const Vec3 to = w.world_matrix(e).inverse().transform_point(point) - rt.aimOrigin;
     float want[2];
     aim_angles(to, want[0], want[1]);
-    // Right behind, the yaw jumps from 180 to -180: stay on the side it is already turned to.
-    if (std::fabs(want[0]) > 135.0f && now[0] != 0.0f) want[0] = std::copysign(std::fabs(want[0]), now[0]);
+    // Right behind (10 degrees to each side), the yaw jumps from 180 to -180: stay on the side it is already turned to.
+    if (std::fabs(want[0]) > 170.0f && now[0] != 0.0f) want[0] = std::copysign(std::fabs(want[0]), now[0]);
     want[0] = std::clamp(want[0], aim.yawMin, aim.yawMax);
     want[1] = std::clamp(want[1], aim.pitchMin, aim.pitchMax);
     const float step = aim.speed * std::max(0.0f, dt);
