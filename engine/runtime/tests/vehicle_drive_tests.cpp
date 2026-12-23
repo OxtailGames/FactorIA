@@ -562,6 +562,40 @@ TEST_CASE("vehicle: the script facade drives, reads and teleports") {
     CHECK(d.pos().x == doctest::Approx(50.0f).epsilon(0.02));
 }
 
+TEST_CASE("vehicle: braking in a sideways slide does not put an automatic in reverse") {
+    Drive d({ground_node(), car_node(Car{})});
+    d.seconds(1.0f);
+    d.body().velocity = {20.0f, 0.0f, 0.0f};  // the car looks along -Z
+    d.car().brake = 1.0f;
+    int sliding = 0;
+    while (d.ground_speed() > 2.0f && sliding < 600) {
+        d.step();
+        ++sliding;
+        REQUIRE(d.car().currentGear != -1);
+    }
+    CHECK(sliding > 20);
+    CHECK(sliding < 600);
+}
+
+TEST_CASE("vehicle: upright keeps the heading under parents turned about different axes") {
+    Json car = car_node(Car{});
+    Json inner =
+        Json::object({{"id", "inner"},
+                      {"components", Json::object({{"Transform", Json::object({{"rotation", vec(0, 90, 0)}})}})},
+                      {"children", Json::array({car})}});
+    Json outer =
+        Json::object({{"id", "outer"},
+                      {"components", Json::object({{"Transform", Json::object({{"rotation", vec(40, 0, 0)}})}})},
+                      {"children", Json::array({inner})}});
+    Drive d({ground_node(), outer});
+    d.call("vehicle.set", {{"entity", "car"}, {"position", Json::array({0, 1, 0})}, {"yaw", 30}});
+    CHECK(d.up().y == doctest::Approx(1.0f).epsilon(0.001));
+    const Mat4 m = d.world().world_matrix(d.find("car"));
+    const Vec3 forward = m.transform_point({0, 0, -1}) - m.transform_point({0, 0, 0});
+    CHECK(forward.x == doctest::Approx(-0.5f).epsilon(0.01));
+    CHECK(forward.z == doctest::Approx(-0.866f).epsilon(0.01));
+}
+
 TEST_CASE("vehicle: input actions drive it, and vehicle.set says which inputs a device overwrites") {
     Car spec;
     spec.vehicle = Json::object(
@@ -594,6 +628,11 @@ TEST_CASE("vehicle: commands explain what is wrong, and change nothing when they
         d.fail("vehicle.set", {{"entity", "car"}, {"throttle", 1}, {"position", Json::array({1})}}).find("/position") !=
         std::string::npos);
     CHECK(d.car().throttle == 0.0f);
+    CHECK(d.fail("vehicle.set", {{"entity", "car"}, {"yaw", 90}}).find("upright") != std::string::npos);
+    const float finalDrive = d.car().finalDrive;
+    d.car().finalDrive = 0.0f;
+    CHECK(mentions(d.call("vehicle.info", {{"entity", "car"}})["why"], "finalDrive"));
+    d.car().finalDrive = finalDrive;
 
     for (int i = 0; i < 4; ++i) d.wheel(i).driven = WheelRole::No;
     d.car().throttle = 1.0f;
@@ -768,6 +807,19 @@ TEST_CASE("vehicle: two instances of a vehicle prefab drive each on its own") {
     }
     CHECK(d.world().world_position(cars[0]).z == doctest::Approx(0.0f));
     CHECK(d.world().world_position(cars[1]).z < -3.0f);
+
+    // Wheels of the same name: each car finds its own.
+    Entity second = kNullEntity;
+    for (const Entity car : cars)
+        for (const Entity child : d.world().children(car))
+            if (d.world().get<Wheel>(child)) {
+                d.world().info(child).name = "wheel_fl";
+                if (car == cars[1]) second = child;
+                break;
+            }
+    REQUIRE(d.world().alive(second));
+    d.call("vehicle.set", {{"entity", "two"}, {"wheel", "wheel_fl"}, {"enabled", false}});
+    CHECK_FALSE(d.world().get<Wheel>(second)->enabled);
 }
 
 TEST_CASE("vehicle: every preset accelerates, brakes, turns without rolling over and parks") {

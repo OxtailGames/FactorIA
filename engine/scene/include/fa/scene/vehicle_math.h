@@ -91,6 +91,7 @@ struct ShiftInput {
     float brake = 0.0f;
     float wheelRpm = 0.0f;  // mean speed of the driven wheels, positive forwards
     float speed = 0.0f;     // of the vehicle along its forward axis, m/s
+    float pace = 0.0f;      // of the vehicle in any direction, m/s: one that slides sideways has not stopped
 };
 
 // One step of the gearbox. A shift takes shiftTime (from neutral it is immediate); the gear engaged stays the old one until

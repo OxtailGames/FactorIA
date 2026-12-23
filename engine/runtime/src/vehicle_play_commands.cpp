@@ -41,6 +41,30 @@ Entity need_vehicle(World& world, const Json& a) {
                                    : "The vehicles of the scene: " + list + ".");
 }
 
+// The wheel `key` names among those of the vehicle: two cars of one prefab have wheels of the same name.
+Entity need_wheel(World& world, const Json& a, const char* key, Entity vehicle) {
+    const World& read = world;
+    if (a[key].is_string()) {
+        const std::string wanted = a[key].get<std::string>();
+        Entity named = kNullEntity;
+        std::vector<Entity> open{vehicle};
+        for (std::size_t i = 0; i < open.size(); ++i) {
+            const Entity cur = open[i];
+            if (read.get<Wheel>(cur)) {
+                if (read.id_of(cur) == wanted) return cur;
+                if (named.is_null() && read.info(cur).name == wanted) named = cur;
+            }
+            for (const Entity child : read.children(cur))
+                if (!read.get<Vehicle>(child)) open.push_back(child);
+        }
+        if (!named.is_null()) return named;
+    }
+    const Entity other = need_entity(world, a, key);  // says so when there is no such entity at all
+    throw CommandError("invalid_argument",
+                       std::format("/{}: '{}' is not a wheel of '{}'", key, read.id_of(other), read.id_of(vehicle)),
+                       "vehicle.info lists the wheels of a vehicle.");
+}
+
 }  // namespace
 
 void register_vehicle_play_commands(Engine&, Engine::Impl& I) {
@@ -61,7 +85,7 @@ void register_vehicle_play_commands(Engine&, Engine::Impl& I) {
                 return I.vehicles.describe(I.world, I.physics, need_vehicle(I.world, a));
             std::vector<std::pair<std::string, Entity>> all;
             I.world.each<Vehicle>([&](Entity e, Vehicle&) { all.emplace_back(I.world.id_of(e), e); });
-            std::sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+            std::sort(all.begin(), all.end(), [](const auto& l, const auto& r) { return l.first < r.first; });
             Json list = Json::array();
             for (const auto& [id, e] : all) list.push_back(I.vehicles.describe(I.world, I.physics, e));
             return Json{{"vehicles", std::move(list)}};
@@ -118,21 +142,18 @@ void register_vehicle_play_commands(Engine&, Engine::Impl& I) {
                 throw CommandError("invalid_argument", "/wheel: `wheel` and `enabled` go together",
                                    "For example {\"wheel\": \"wheel_fl\", \"enabled\": false}.");
             if (has("wheel")) {
-                wheel = need_entity(I.world, a, "wheel");
-                Entity owner = wheel;
-                while (!owner.is_null() && !std::as_const(I.world).get<Vehicle>(owner)) owner = I.world.parent(owner);
-                if (owner != e || !std::as_const(I.world).get<Wheel>(wheel))
-                    throw CommandError(
-                        "invalid_argument",
-                        std::format("/wheel: '{}' is not a wheel of '{}'", I.world.id_of(wheel), I.world.id_of(e)),
-                        "vehicle.info lists the wheels of a vehicle.");
+                wheel = need_wheel(I.world, a, "wheel", e);
                 if (!a["enabled"].is_boolean())
                     throw CommandError("invalid_argument", "/enabled: expected true or false", "");
             }
 
             if (has("upright") && !a["upright"].is_boolean())
                 throw CommandError("invalid_argument", "/upright: expected true or false", "");
-            if (has("position") || (has("upright") && a["upright"].get<bool>())) {
+            const bool upright = has("upright") && a["upright"].get<bool>();
+            if (has("yaw") && !has("position") && !upright)
+                throw CommandError("invalid_argument", "/yaw: goes with `upright` or `position`",
+                                   "Add \"upright\": true to turn the vehicle where it stands.");
+            if (has("position") || upright) {
                 const Result<void> r = vehicle_reset(I.world, I.physics, e, has("position") ? &position : nullptr,
                                                      has("yaw") ? &yaw : nullptr);
                 if (!r.ok())

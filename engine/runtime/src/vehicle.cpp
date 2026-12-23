@@ -86,11 +86,12 @@ Result<void> vehicle_reset(World& world, Physics& physics, Entity e, const Vec3*
     Transform* t = world.get<Transform>(e);
     if (!t) return Error{"the vehicle has no Transform", "Add a Transform to the entity."};
     const Entity parent = world.parent(e);
-    Quat rotation = Quat::axis_angle_deg({0, 1, 0}, yaw);
+    Quat above;  // the world rotation of the parent
     for (Entity p = parent; !p.is_null(); p = world.parent(p))
         if (const Transform* pt = std::as_const(world).get<Transform>(p))
-            rotation = Quat::from_euler_deg(pt->rotation).conjugate() * rotation;
-    t->rotation = parent.is_null() ? Vec3{0, yaw, 0} : rotation.to_euler_deg();
+            above = Quat::from_euler_deg(pt->rotation) * above;
+    t->rotation =
+        parent.is_null() ? Vec3{0, yaw, 0} : (above.conjugate() * Quat::axis_angle_deg({0, 1, 0}, yaw)).to_euler_deg();
     world.set_world_position(e, to);
     if (RigidBody3D* body = world.get<RigidBody3D>(e)) {
         body->velocity = {};

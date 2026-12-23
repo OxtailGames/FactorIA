@@ -144,6 +144,9 @@ TEST_CASE("vehicle math: the automatic box shifts, holds back and reverses") {
     CHECK(shift_step(box, {1, 1, 0}, in, 0.1f).gear == 1);
     in.speed = 0.0f;
     in.wheelRpm = 0.0f;
+    in.pace = 20.0f;  // sliding sideways is not standing still
+    CHECK(shift_step(box, {1, 1, 0}, in, 0.1f).gear == 1);
+    in.pace = 0.0f;
     CHECK(shift_step(box, {1, 1, 0}, in, 0.1f).gear == -1);
     CHECK(gear_pedals(box, -1, 1, 0.0f, 1.0f).throttle == 1.0f);
     CHECK(gear_pedals(box, -1, 1, 0.0f, 1.0f).brake == 0.0f);

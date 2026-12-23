@@ -155,7 +155,7 @@ dynamic `RigidBody3D` and at least one `Wheel` is driven; there is nothing to st
 - **Steering.** `steer` asks for a share of the angle available at this speed; the wheels move there at `steerRate`, the
   inner one more (`ackermann`).
 - **Water.** A wheel in water holds the vehicle back and loses up to 30% of its grip.
-- **Sleep.** A vehicle left alone sleeps and costs almost nothing; any input wakes it, and so does ground that moves.
+- **Sleep.** A vehicle left alone sleeps and costs almost nothing; the throttle, the brake or the steering wakes it, and so does ground that moves.
   Every other vehicle is simulated in full however far away it is, so that a run does not depend on where the camera is.
   Measured on an Apple M5 (Release build), a moving car costs about 20 microseconds of each fixed step and a sleeping
   one about 4: a hundred moving at once take some 2 ms.

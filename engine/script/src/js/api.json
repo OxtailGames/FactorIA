@@ -6255,7 +6255,7 @@
     {
      "kind": "interface",
      "name": "VehicleAPI",
-     "doc": "Drives an entity with a Vehicle component and its Wheel children (entity.vehicle; docs/VEHICLES.md). The engine simulates it in the fixed step with the 3D physics. Write the inputs from a script, or name input actions in Vehicle.inputActions. Example: `const car = game.find(\"car\").vehicle; car.throttle = 1; car.steer = -0.3; car.on(\"landed\", (e) => audio.play(\"assets/thud.wav\"));`",
+     "doc": "Drives an entity with a Vehicle component and its Wheel children (entity.vehicle; docs/VEHICLES.md). The engine simulates it in the fixed step with the 3D physics. Write the inputs from a script, or name input actions in Vehicle.inputActions. Example: `const car = world.find(\"car\").vehicle; car.throttle = 1; car.steer = -0.3; car.on(\"landed\", (e) => audio.play(\"assets/thud.wav\"));`",
      "members": [
       {
        "sig": "throttle: number",

@@ -351,7 +351,7 @@ void WheeledFamily::drive(const VehicleContext& context, Run& run, std::vector<W
     const float roadRpm = radius > 0.0f ? omega_to_rpm(speed / radius) : 0.0f;
     const GearboxSettings box = vehicle_gearbox(v, data.gears);
     const GearState before{v.currentGear, v.targetGear, v.shiftTimer};
-    const GearState gear = shift_step(box, before, {v.gear, throttle, brake, roadRpm, speed}, dt);
+    const GearState gear = shift_step(box, before, {v.gear, throttle, brake, roadRpm, speed, pace}, dt);
     if (gear.gear != v.currentGear)
         world.events().game.push_back(GameEvent{
             "vehicle.gear", Json::object({{"id", read.id_of(e)}, {"from", v.currentGear}, {"gear", gear.gear}}), e});
@@ -735,6 +735,12 @@ bool WheeledFamily::describe(const World& world, const Physics& physics, Entity 
     out["grounded"] = grounded;
 
     if (vehicle_torque_curve(*v).empty()) why.push_back("Vehicle.torqueCurve is empty: the engine has no torque");
+    if (vehicle_gear_ratios(*v).empty()) why.push_back("Vehicle.gears is empty: no gear turns the wheels forwards");
+    if (std::fabs(finite_or_zero(v->finalDrive)) <= 0.0f)
+        why.push_back("Vehicle.finalDrive is 0: the engine does not reach the wheels");
+    if (v->currentGear < 0 && std::fabs(finite_or_zero(v->reverseRatio)) <= 0.0f)
+        why.push_back("Vehicle.reverseRatio is 0: there is no reverse");
+    if (finite_or_zero(v->clutchTorque) <= 0.0f) why.push_back("Vehicle.clutchTorque is 0: the clutch carries nothing");
     const float throttle = unit01(v->throttle), brake = unit01(v->brake);
     const bool reversing = v->currentGear < 0 && v->gear > 0;  // the brake pedal drives
     if (v->gear == 0) why.push_back("Vehicle.gear is 0 (neutral)");
@@ -743,7 +749,7 @@ bool WheeledFamily::describe(const World& world, const Physics& physics, Entity 
     if ((reversing ? throttle : brake) > 0.001f) why.push_back("the brake is pressed");
     if (unit01(v->handbrake) > 0.001f) why.push_back("the handbrake is on");
     if (unit01(v->clutch) >= 0.999f) why.push_back("the clutch pedal is pressed");
-    if (asleep) why.push_back("asleep, as a parked vehicle is: any input wakes it");
+    if (asleep) why.push_back("asleep, as a parked vehicle is: the throttle, the brake or the steering wakes it");
     out["moving"] = std::fabs(v->speed) > 0.1f;
     out["why"] = std::fabs(v->speed) > 0.1f ? Json::array() : std::move(why);
     return true;
