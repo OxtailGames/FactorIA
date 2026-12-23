@@ -69,12 +69,15 @@ private:
     bool commit(const AnimGraphEdit& edit);
     void after_change();
     void remember_file();
-    bool file_changed();  // since the last look; also keeps readOnly_
+    bool file_changed();  // written, deleted or back since the last look; also keeps readOnly_
     void poll_file();
     void poll_live();
     void forget_selection();
-    void drop_stale_selection();
-    void refresh_context();  // the clips and the inline overrides of the live entity
+    void drop_stale_selection();               // after a change that was not made here
+    void stamp_selection();                    // remembers which transition is selected, for that
+    void mark_scene(const Json& restoreArgs);  // an edit that wrote Animators: the scene is not saved
+    bool big_graph() const;                    // too big to be checked after every edit
+    void refresh_context();                    // the clips and the inline overrides of the live entity
     std::string live_entity() const;
     Vec2 to_graph(float sx, float sy) const;
 
@@ -86,6 +89,8 @@ private:
     void canvas_input(bool hovered);
     void canvas_keys();
     void canvas_menu();
+    void start_link(const AnimViewNode& from);
+    bool link_source(const AnimViewNode& n) const;
     void finish_link(const std::string& target);
     void draw_popups();
     void add_state(AnimNodeKind kind, Vec2 at);
@@ -130,6 +135,7 @@ private:
     // the canvas
     std::vector<std::string> selected_;  // node names of the level on screen
     int transition_ = -1;
+    Json transitionWas_;  // the selected transition as it was last seen: an index alone does not say which one it is
     float zoom_ = 1.0f, panX_ = 0, panY_ = 0;
     float originX_ = 0, originY_ = 0, width_ = 0, height_ = 0, scale_ = 1.0f;  // of the last frame
     bool fitNext_ = true, focused_ = false;
@@ -140,6 +146,7 @@ private:
     Vec2 dragDelta_{};
     std::string linkFrom_, linkTo_, menuNode_, hoverNode_;
     bool linkMode_ = false, openLink_ = false, openMenu_ = false, openRename_ = false;
+    bool linkFromEntry_ = false;  // the link starts at the entry node, which a state may share its name with
     int menuEdge_ = -1;
     Vec2 menuAt_{};
     std::string linkWhen_, renameFrom_, renameTo_;
@@ -166,12 +173,15 @@ private:
     // the file on disk
     std::filesystem::file_time_type fileTime_{};
     std::uintmax_t fileSize_ = 0;
+    bool fileKnown_ = false, fileThere_ = false;
+    std::string entityStamp_;  // the fields of an inline Animator at the last look
     double nextPoll_ = 0;
     bool readOnly_ = false;
 
     // checks
     Json findings_ = Json::array();
     bool checked_ = false, checkWanted_ = false;
+    std::string checkedRevision_;  // of the graph the findings are about
     double checkAt_ = 0;
     std::uint64_t marksGeneration_ = 0;
     std::map<std::string, Mark> marks_;  // by node name of the level on screen

@@ -1,11 +1,14 @@
 // Autotest section AG: the Graph tab of the Animation panel (docs/editor/EDITOR_ANIMATION_GRAPH.md). Editor::at_section_AG
 // adds its steps to the script, called by at_build_tools_script in the order of the full run (autotest_sections.h).
 #include <algorithm>
+#include <filesystem>
 #include <format>
 #include <memory>
+#include <system_error>
 
 #include "autotest_common.h"
 #include "editor_internal.h"
+#include "fa/core/fs.h"
 #include "fa/scene/components.h"
 #include "sokol_app.h"
 
@@ -28,6 +31,7 @@ void Editor::at_section_AG(AtScript& at) {
         Vec2 from{}, to{};
         int transitions = 0;
         double worstMs = 0, bestMs = 1e9;
+        float doubleClickTime = 0, singleClickDelay = 0;
     };
     auto g = std::make_shared<Ag>();
     const std::string rel = "anim/ag_guard.animgraph.json";
@@ -149,6 +153,7 @@ void Editor::at_section_AG(AtScript& at) {
         redo();
         at_check(file() != g->before, "...and Redo moves it again");
         undo();
+        at_check(!dirty_, "...and none of it marks the scene as changed: only the graph file is written");
     });
     // ---- add with a key, delete with a key
     step(2, [this, g] { g->undo = undo_depth(); });
@@ -212,21 +217,82 @@ void Editor::at_section_AG(AtScript& at) {
         at_check(file() == g->before, "...that Undo takes back");
     });
     // ---- a machine opens with a double click and Escape leaves it
-    step(2, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("ag:node:combat")); });
+    step(2, [this, g] {
+        g->doubleClickTime = ImGui::GetIO().MouseDoubleClickTime;
+        g->singleClickDelay = ImGui::GetIO().MouseSingleClickDelay;
+        ImGui::GetIO().MouseSingleClickDelay = 6.0f;  // (must stay above the double-click time)
+        ImGui::GetIO().MouseDoubleClickTime = 5.0f;   // two clicks some frames apart, however long a frame takes
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget("ag:node:combat"));
+    });
     step(1, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget("ag:node:combat")); });
     step(1, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget("ag:node:combat")); });
     step(1, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget("ag:node:combat")); });
     step(4, [this] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget("ag:node:combat")); });
     wait_until([this] { return at_visible("ag:node:swing"); });
-    step(4, [this, panel] {
+    step(4, [this, panel, g] {
+        ImGui::GetIO().MouseDoubleClickTime = g->doubleClickTime;
+        ImGui::GetIO().MouseSingleClickDelay = g->singleClickDelay;
         at_check(panel().model()->machine() == "combat" && at_visible("ag:crumb:1"),
                  "a double click opens the machine, and the breadcrumb says where");
         at_check(!at_visible("ag:node:jump"), "...showing only its states");
     });
     snap("ag_machine.png");
+    // ---- a transition to exit, dragged onto its node
+    click_widget("ag:node:swing");
+    wait_until([this] { return at_visible("ag:port:swing"); });
+    step(2, [this, file, g] {
+        g->before = file();
+        g->undo = undo_depth();
+    });
+    drag("ag:port:swing", "ag:node:exit", Vec2{});
+    wait_until([this] { return at_visible("ag:link:finish"); });
+    click_widget("ag:link:finish");
+    step(4, [this, file, parsed, g] {
+        const Json list = parsed()["states"]["combat"]["transitions"];
+        at_check(list.size() == 3 && list[2].value("from", std::string()) == "swing" &&
+                     list[2].value("to", std::string()) == "exit",
+                 "a transition to exit is made by dragging onto the exit node");
+        undo();
+        at_check(file() == g->before, "...and undone");
+    });
     key(SAPP_KEYCODE_ESCAPE);
     key(SAPP_KEYCODE_ESCAPE);
     wait_until([this] { return at_visible("ag:node:jump"); });
+    // ---- from any state
+    click_widget("ag:node:*");
+    wait_until([this] { return at_visible("ag:port:*"); });
+    step(2, [parsed, file, g] {
+        g->before = file();
+        g->transitions = int(parsed()["transitions"].size());
+    });
+    drag("ag:port:*", "ag:node:jump", Vec2{});
+    wait_until([this] { return at_visible("ag:link:finish"); });
+    click_widget("ag:link:finish");
+    step(4, [this, file, parsed, g] {
+        const Json list = parsed()["transitions"];
+        const bool added = int(list.size()) == g->transitions + 1;
+        const std::string from = added ? list.back().value("from", std::string("*")) : std::string();
+        at_check(added && from == "*" && list.back().value("to", std::string()) == "jump",
+                 "a transition from any state is made by dragging from its node");
+        undo();
+        at_check(file() == g->before, "...and undone");
+    });
+    // ---- the start, dragged from the entry node
+    click_widget("ag:node:entry");
+    wait_until([this] { return at_visible("ag:port:entry"); });
+    step(2, [this, file, g] {
+        g->before = file();
+        g->undo = undo_depth();
+    });
+    drag("ag:port:entry", "ag:node:jump", Vec2{});
+    step(6, [this, panel, file, g] {
+        const AnimView& v = panel().model()->view();
+        const int jump = v.find_name("jump");
+        at_check(jump >= 0 && v.nodes[std::size_t(jump)].start && undo_depth() == g->undo + 1,
+                 "dragging from the entry node to a state sets the start");
+        undo();
+        at_check(file() == g->before, "...and undone");
+    });
     // ---- parameters and layers
     step(2, [panel] { panel().show_tab(AnimGraphPanel::Tab::Parameters); });
     wait_until([this] { return at_visible("ag:param:name"); });
@@ -278,15 +344,78 @@ void Editor::at_section_AG(AtScript& at) {
     });
     wait_until([this] { return play_ == PlayState::Edit; });
     // ---- the file changes outside: it is read again
-    step(2, [project_file, rel, parsed] {
+    step(2, [panel, project_file, rel, parsed] {
+        panel().select_transition(3);  // jump -> idle
         Json j = parsed();
         j["states"].erase("orphan");
         j["states"]["outside"] = Json::object({{"clip", "walk"}});
+        const Json moved = j["transitions"][3];
+        j["transitions"].erase(std::size_t(3));
+        j["transitions"].insert(j["transitions"].begin(), moved);
         write_file(project_file(rel), j.dump(2) + "\n");
     });
     wait_until([panel] { return panel().model()->level_states().contains("outside"); });
-    step(2, [panel] { panel().fit(); });
+    step(2, [this, panel] {
+        at_check(panel().selected_transition() == 0, "after an outside write the same transition stays selected");
+        panel().fit();
+    });
     wait_until([this] { return at_visible("ag:node:outside") && !at_visible("ag:node:orphan"); });
+    // ---- the file is deleted, and comes back
+    step(2, [this, file, rel, g] {
+        g->before = file();
+        std::error_code ec;
+        std::filesystem::remove(fs::path_from_utf8(atTempProject_ + "/" + rel), ec);
+    });
+    wait_until([panel] { return !panel().model()->loaded(); });
+    step(4, [this, project_file, rel, g] {
+        at_check(at_visible("ag:reload"), "a deleted graph file leaves the screen");
+        write_file(project_file(rel), g->before);
+    });
+    wait_until([panel] { return panel().model()->loaded(); });
+    // ---- an Animator's own fields are part of the scene
+    step(2, [this] {
+        std::string err;
+        const Json states =
+            Json::object({{"a", Json::object({{"clip", "idle"}})}, {"b", Json::object({{"clip", "walk"}})}});
+        const CommandResult r = edit_command(
+            "at:aginline", "scene.spawn",
+            Json::object(
+                {{"id", "ag_inline"},
+                 {"name", "Inline"},
+                 {"components",
+                  Json::object(
+                      {{"Transform", Json::object()},
+                       {"Animator", Json::object({{"states", states},
+                                                  {"clips", Json::object({{"idle", "anim/ag_idle.anim.json"},
+                                                                          {"walk", "anim/ag_walk.anim.json"}})}})}})}}),
+            &err);
+        at_check(r.ok && open_anim_graph("", "ag_inline"), "an Animator with inline states opens: " + err);
+    });
+    wait_until([this] { return at_visible("ag:node:a"); });
+    click_widget("ag:node:a");
+    step(2, [this, g] {
+        dirty_ = false;
+        g->undo = undo_depth();
+    });
+    key(SAPP_KEYCODE_N);
+    step(4, [this, g] {
+        at_check(undo_depth() == g->undo + 1 && dirty_, "an edit of inline fields marks the scene as changed");
+        dirty_ = false;
+        undo();
+        at_check(dirty_, "...and so does its Undo");
+        dirty_ = false;
+        redo();
+        at_check(dirty_, "...and its Redo");
+        undo();
+    });
+    step(2, [this] {
+        if (Animator* a = world().get<Animator>(world().find_by_id("ag_inline")))
+            a->states["z"] = Json::object({{"clip", "idle"}});
+    });
+    wait_until([panel] { return panel().model()->level_states().contains("z"); });
+    step(2, [this, panel] {
+        at_check(panel().model()->level_states().contains("z"), "a change of the Animator from elsewhere is read");
+    });
     // ---- 200 states
     step(2, [this, project_file, big] {
         Json states = Json::object(), transitions = Json::array();
@@ -350,6 +479,16 @@ void Editor::at_section_AG(AtScript& at) {
     measure("zoomed in");
     step(2, [this, panel] { at_check(panel().zoom() > 0.55f, "the wheel zooms in far enough to read the names"); });
     snap("ag_200_zoom.png");
+    step(2, [this, panel, project_file, big] {
+        panel().run_check();
+        at_check(!panel().findings().empty(), "a big graph is checked when asked");
+        Json j = Json::parse(read_file(atTempProject_ + "/" + big), nullptr, false);
+        j["states"]["extra"] = Json::object({{"clip", "idle"}});
+        write_file(project_file(big), j.dump(1) + "\n");
+    });
+    wait_until([panel] { return panel().model()->level_states().contains("extra"); });
+    step(4,
+         [this, panel] { at_check(panel().findings().empty(), "...and after a change its old findings are dropped"); });
     step(2, [this] {
         anim_graph_panel().shown = false;
         select_id("");

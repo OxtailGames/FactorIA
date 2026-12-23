@@ -47,14 +47,6 @@ bool flag(const Json& j, const char* key, bool otherwise = false) {
 }
 double rounded(float v) { return std::round(double(v) * 1000.0) / 1000.0; }
 
-// Where anim.check says a finding is. It names an unreachable state of a layer without the layer: its fix names it.
-std::string finding_part(const Json& f) {
-    const std::string layer = text(get(get(f, "fix"), "args"), "layer");
-    const std::string part = text(f, "part");
-    if (text(f, "kind") == "unreachable_state" && !layer.empty()) return "layer " + layer + ": " + part;
-    return part;
-}
-
 void tip(const char* what) { ImGui::SetItemTooltip("%s", what); }
 
 // A number that is written when the drag or the typing ends, so that it is one edit.
@@ -106,6 +98,30 @@ void collect_states(const Json& states, int depth, int& count, std::set<std::str
             if (const std::string c = text(p, "clip"); !c.empty()) clips.insert(c);
         collect_states(get(s, "states"), depth + 1, count, clips);
     }
+}
+
+// What makes a transition the one it is: where from, where to and when.
+std::string transition_key(const Json& t) {
+    return Json::array(
+               {get(t, "from"), get(t, "onExit"), get(t, "to"), get(t, "when"), get(t, "onFinish"), get(t, "exitTime")})
+        .dump(-1, ' ', false, Json::error_handler_t::replace);
+}
+
+// What animator.get answers from for an Animator's inline fields: those, and the graph file under them.
+std::string inline_stamp(World& w, const std::string& id, const std::string& projectDir) {
+    const Animator* a = w.get<Animator>(w.find_by_id(id));
+    if (!a) return "none";
+    std::string out = Json::array({a->graph, a->params, a->states, a->transitions, a->layers, a->state})
+                          .dump(-1, ' ', false, Json::error_handler_t::replace);
+    if (!a->graph.empty()) {
+        const std::filesystem::path file = fs::path_from_utf8(projectDir) / fs::path_from_utf8(a->graph);
+        std::error_code ec;
+        const auto time = std::filesystem::last_write_time(file, ec);
+        if (!ec) out += " " + std::to_string(static_cast<long long>(time.time_since_epoch().count()));
+        const std::uintmax_t size = std::filesystem::file_size(file, ec);
+        if (!ec) out += " " + std::to_string(size);
+    }
+    return out;
 }
 
 // The names a condition reads on their own: what a script can raise with animator.trigger.
@@ -238,10 +254,20 @@ std::string AnimGraphPanel::blocked() const {
     return {};
 }
 
+void AnimGraphPanel::mark_scene(const Json& restoreArgs) {
+    for (const Json& e : get(restoreArgs, "entities")) {
+        ed_.dirty_ = true;
+        ed_.note_cells_edit(text(e, "entity"));
+    }
+}
+
 bool AnimGraphPanel::commit(const AnimGraphEdit& edit) {
+    mark_scene(edit.undo);  // (a refused edit has one only when what it wrote could not be taken back)
     if (!edit.ok) {
         status_ = edit.error;
         ed_.notify(edit.error, 2);
+        remember_file();  // the model has just read it again: the next look must not replace the error
+        drop_stale_selection();
         return false;
     }
     status_.clear();
@@ -277,6 +303,7 @@ void AnimGraphPanel::apply_undo(const Json& entry, bool forward) {
         ed_.notify(status_, 2);
         return;
     }
+    mark_scene(entry["$animgraph"]);
     if (!e.undo.is_null()) (forward ? ed_.undo_ : ed_.redo_).push_back(Json::object({{"$animgraph", e.undo}}));
     drop_stale_selection();
     after_change();
@@ -284,8 +311,8 @@ void AnimGraphPanel::apply_undo(const Json& entry, bool forward) {
 
 // Stamped as soon as the panel has read the file, so that a write from outside right after is still seen as one.
 void AnimGraphPanel::remember_file() {
-    fileTime_ = {};
-    fileSize_ = 0;
+    fileKnown_ = false;
+    entityStamp_.clear();
     file_changed();
 }
 
@@ -295,14 +322,19 @@ bool AnimGraphPanel::file_changed() {
     const stdfs::path file = fs::path_from_utf8(ed_.projectDir_) / fs::path_from_utf8(model_->graph());
     std::error_code ec;
     const auto time = stdfs::last_write_time(file, ec);
-    if (ec) return false;
-    const std::uintmax_t size = stdfs::file_size(file, ec);
-    if (ec) return false;
-    const stdfs::perms perms = stdfs::status(file, ec).permissions();
-    readOnly_ = !ec && (perms & stdfs::perms::owner_write) == stdfs::perms::none;
-    const bool changed = fileSize_ != 0 && (time != fileTime_ || size != fileSize_);
-    fileTime_ = time;
-    fileSize_ = size;
+    std::uintmax_t size = 0;
+    if (!ec) size = stdfs::file_size(file, ec);
+    const bool there = !ec;
+    const bool changed = fileKnown_ && (there != fileThere_ || (there && (time != fileTime_ || size != fileSize_)));
+    fileKnown_ = true;
+    fileThere_ = there;
+    fileTime_ = there ? time : stdfs::file_time_type{};
+    fileSize_ = there ? size : 0;
+    readOnly_ = false;
+    if (there) {
+        const stdfs::perms perms = stdfs::status(file, ec).permissions();
+        readOnly_ = !ec && (perms & stdfs::perms::owner_write) == stdfs::perms::none;
+    }
     return changed;
 }
 
@@ -314,13 +346,18 @@ void AnimGraphPanel::poll_file() {
         if (file_changed()) {
             m.reload();
             drop_stale_selection();
-            status_ = "The file changed on disk: read again.";
+            status_ = fileThere_ ? std::string("The file changed on disk: read again.")
+                                 : "The file is gone: " + m.graph() + " was deleted or renamed.";
             checkWanted_ = true;
             checkAt_ = ed_.time_ + 0.5;
         }
     } else if (!ImGui::GetIO().WantTextInput && ed_.play_ == PlayState::Edit) {
         // An Animator's inline fields: the Inspector or a tool may have changed them.
         readOnly_ = false;
+        // animator.get judges the whole machine: ask only when what it reads is not what it was.
+        std::string stamp = inline_stamp(ed_.world(), m.entity(), ed_.projectDir_);
+        if (stamp == entityStamp_) return;
+        entityStamp_ = std::move(stamp);
         const CommandResult r = ed_.engine_->commands().call("animator.get", Json::object({{"entity", m.entity()}}));
         if (!r.ok || text(r.result, "revision") != m.revision()) {
             m.reload();
@@ -439,7 +476,33 @@ void AnimGraphPanel::forget_selection() {
 void AnimGraphPanel::drop_stale_selection() {
     const AnimView& v = model_->view();
     std::erase_if(selected_, [&](const std::string& n) { return v.find_name(n) < 0; });
-    if (transition_ >= int(model_->level_transitions().size())) transition_ = -1;
+    if (transition_ < 0) return;
+    // The index may be another arrow's now, and Delete would take that one: find the transition again, or select none.
+    const Json& all = model_->level_transitions();
+    const int count = int(all.size());
+    const auto only = [&](const auto& same) {  // the one transition that is `same`, or -1
+        int found = -1, times = 0;
+        for (int i = 0; i < count; ++i)
+            if (same(all[std::size_t(i)])) {
+                found = i;
+                ++times;
+            }
+        return times == 1 ? found : -1;
+    };
+    const auto equal = [&](const Json& t) { return t == transitionWas_; };
+    const std::string key = transition_key(transitionWas_);
+    const auto alike = [&](const Json& t) { return transition_key(t) == key; };
+    if (transition_ >= count || !equal(all[std::size_t(transition_)])) {
+        int now = only(equal);
+        if (now < 0) now = transition_ < count && alike(all[std::size_t(transition_)]) ? transition_ : only(alike);
+        transition_ = now;
+    }
+    stamp_selection();
+}
+
+void AnimGraphPanel::stamp_selection() {
+    const Json& all = model_->level_transitions();
+    transitionWas_ = transition_ >= 0 && transition_ < int(all.size()) ? all[std::size_t(transition_)] : Json();
 }
 
 void AnimGraphPanel::select(const std::string& node) {
@@ -451,6 +514,7 @@ void AnimGraphPanel::select(const std::string& node) {
 void AnimGraphPanel::select_transition(int index) {
     selected_.clear();
     transition_ = index;
+    if (model_) stamp_selection();
     wantTab_ = int(Tab::Selection);
 }
 
@@ -527,17 +591,26 @@ void AnimGraphPanel::open_rename(const std::string& name) {
     openRename_ = true;
 }
 
+void AnimGraphPanel::start_link(const AnimViewNode& from) {
+    linkFrom_ = from.name;
+    linkFromEntry_ = from.kind == AnimNodeKind::Entry;
+}
+
+bool AnimGraphPanel::link_source(const AnimViewNode& n) const {
+    return n.name == linkFrom_ && (n.kind == AnimNodeKind::Entry) == linkFromEntry_;
+}
+
 void AnimGraphPanel::finish_link(const std::string& target) {
     linkMode_ = false;
     const AnimView& v = model_->view();
-    const int from = v.find_name(linkFrom_), to = v.find_name(target);
-    if (from < 0 || to < 0 || !blocked().empty()) return;
-    const AnimViewNode& a = v.nodes[std::size_t(from)];
+    const int to = v.find_name(target);
+    if (to < 0 || !blocked().empty()) return;
     const AnimViewNode& b = v.nodes[std::size_t(to)];
-    if (a.kind == AnimNodeKind::Entry) {
+    if (linkFromEntry_) {
         if (b.is_state()) commit(model_->set_start(target));
         return;
     }
+    if (v.find_name(linkFrom_) < 0) return;
     if (!b.is_state() && b.kind != AnimNodeKind::Exit) {
         ed_.notify("A transition ends in a state or in 'exit'.", 1);
         return;
@@ -580,6 +653,9 @@ void AnimGraphPanel::canvas_input(bool hovered) {
     }
     const int node = hovered ? anim_hit_node(v, g.x, g.y) : -1;
     const int edge = hovered && node < 0 ? anim_hit_edge(v, g.x, g.y, 7.0f * scale_ / z) : -1;
+    // An entry or exit node that shares its name with a state is not selected: its name means the state.
+    const bool shadowed =
+        node >= 0 && !v.nodes[std::size_t(node)].is_state() && v.find_name(v.nodes[std::size_t(node)].name) != node;
     hoverNode_ = port >= 0 ? v.nodes[std::size_t(port)].name : node >= 0 ? v.nodes[std::size_t(node)].name : "";
 
     if (hovered && io.MouseWheel != 0) {  // about the pointer
@@ -603,7 +679,7 @@ void AnimGraphPanel::canvas_input(bool hovered) {
             status_.clear();  // what the last edit said is about something else now
             const std::string name = node >= 0 ? v.nodes[std::size_t(node)].name : std::string();
             if (linkMode_) {
-                if (node >= 0 && name != linkFrom_)
+                if (node >= 0 && !shadowed && !link_source(v.nodes[std::size_t(node)]))
                     finish_link(name);
                 else
                     linkMode_ = false;
@@ -626,7 +702,10 @@ void AnimGraphPanel::canvas_input(bool hovered) {
             }
             if (port >= 0) {
                 drag_ = Drag::Link;
-                linkFrom_ = v.nodes[std::size_t(port)].name;
+                start_link(v.nodes[std::size_t(port)]);
+            } else if (shadowed) {
+                selected_.clear();
+                transition_ = -1;
             } else if (node >= 0) {
                 const auto it = std::find(selected_.begin(), selected_.end(), name);
                 if (io.KeyCtrl || io.KeyShift) {
@@ -650,7 +729,7 @@ void AnimGraphPanel::canvas_input(bool hovered) {
                 const AnimViewEdge& e = v.edges[std::size_t(edge)];
                 if (e.index >= 0)
                     select_transition(e.index);
-                else
+                else if (const int i = v.find_name("entry"); i >= 0 && !v.nodes[std::size_t(i)].is_state())
                     select("entry");
             } else {
                 if (!io.KeyShift && !io.KeyCtrl) {
@@ -671,10 +750,10 @@ void AnimGraphPanel::canvas_input(bool hovered) {
                 drag_ = Drag::Pan;
             } else if (!down) {
                 drag_ = Drag::None;
-                menuNode_ = node >= 0 ? v.nodes[std::size_t(node)].name : std::string();
+                menuNode_ = node >= 0 && !shadowed ? v.nodes[std::size_t(node)].name : std::string();
                 menuEdge_ = edge >= 0 ? v.edges[std::size_t(edge)].index : -1;
                 menuAt_ = g;
-                if (node >= 0 && std::find(selected_.begin(), selected_.end(), menuNode_) == selected_.end())
+                if (!menuNode_.empty() && std::find(selected_.begin(), selected_.end(), menuNode_) == selected_.end())
                     select(menuNode_);
                 if (menuEdge_ >= 0) select_transition(menuEdge_);
                 openMenu_ = true;
@@ -706,7 +785,7 @@ void AnimGraphPanel::canvas_input(bool hovered) {
         case Drag::Link:
             if (!down) {
                 drag_ = Drag::None;
-                if (node >= 0 && v.nodes[std::size_t(node)].name != linkFrom_)
+                if (node >= 0 && !shadowed && !link_source(v.nodes[std::size_t(node)]))
                     finish_link(v.nodes[std::size_t(node)].name);
             }
             break;
@@ -870,7 +949,7 @@ void AnimGraphPanel::draw_nodes(ImDrawList& dl) {
             dl.AddRectFilled(ImVec2(a.x, b.y + 2), ImVec2(a.x + (b.x - a.x) * fade, b.y + 2 + h), kActive);
             if (ed_.autotest_) ed_.at_track_at("ag:fade", Vec2{(a.x + b.x) * 0.5f, b.y + 2 + h * 0.5f});
         }
-        if (const auto it = marks_.find(n.name); it != marks_.end()) {
+        if (const auto it = marks_.find(n.name); n.is_state() && it != marks_.end()) {
             const Mark& mark = it->second;
             const float r = std::max(6.0f, 10.0f * z);
             const ImVec2 c(b.x - r * 0.4f, a.y + r * 0.4f);
@@ -915,12 +994,19 @@ void AnimGraphPanel::canvas_keys() {
     if (pressed(ImGuiKey_Delete) || pressed(ImGuiKey_Backspace)) delete_selection();
     if (pressed(ImGuiKey_F)) fitNext_ = true;
     if (pressed(ImGuiKey_N)) add_state(AnimNodeKind::Clip, here);
-    if (pressed(ImGuiKey_F2) && selected_.size() == 1) open_rename(selected_.front());
+    const AnimView& shownView = model_->view();
+    const int one = selected_.size() == 1 ? shownView.find_name(selected_.front()) : -1;
+    if (pressed(ImGuiKey_F2) && one >= 0 && shownView.nodes[std::size_t(one)].is_state())
+        open_rename(selected_.front());
     if ((pressed(ImGuiKey_Enter) || pressed(ImGuiKey_KeypadEnter)) && selected_.size() == 1)
         enter_machine(selected_.front());
     if (pressed(ImGuiKey_T) && selected_.size() == 1) {
-        linkFrom_ = selected_.front();
-        linkMode_ = true;
+        const AnimView& v = model_->view();  // again: a key above may have changed the graph
+        if (const int i = v.find_name(selected_.front());
+            i >= 0 && v.nodes[std::size_t(i)].kind != AnimNodeKind::Exit) {
+            start_link(v.nodes[std::size_t(i)]);
+            linkMode_ = true;
+        }
     }
     if (pressed(ImGuiKey_Escape)) {
         if (linkMode_ || drag_ == Drag::Link) {
@@ -965,11 +1051,13 @@ void AnimGraphPanel::canvas_menu() {
         ed_.at_track(track, enabled);
         return hit;
     };
-    if (i >= 0) {
+    if (i >= 0 && v.nodes[std::size_t(i)].kind != AnimNodeKind::Exit) {
         const AnimViewNode n = v.nodes[std::size_t(i)];
-        if (n.kind != AnimNodeKind::Exit &&
-            item("Make transition", "T", can, "Then click the state it goes to.", "ag:menu:link")) {
-            linkFrom_ = n.name;
+        const bool entry = n.kind == AnimNodeKind::Entry;
+        if (item(entry ? "Set the start state" : "Make transition", "T", can,
+                 entry ? "Then click the state this level starts in." : "Then click the state it goes to.",
+                 "ag:menu:link")) {
+            start_link(n);
             linkMode_ = true;
         }
         if (n.is_state()) {
@@ -1065,8 +1153,11 @@ void AnimGraphPanel::draw_canvas(float width, float height) {
     draw_nodes(dl);
     const ImVec2 mouse = ImGui::GetIO().MousePos;
     if (drag_ == Drag::Link || linkMode_) {
-        float x = 0, y = 0;
-        if (node_screen(linkFrom_, 1.0f, 0.5f, x, y)) dl.AddLine(ImVec2(x, y), mouse, kSelected, 2.0f);
+        for (const AnimViewNode& n : model_->view().nodes) {
+            if (!link_source(n)) continue;
+            const ImVec2 dot(originX_ + (n.x + n.w - panX_) * z, originY_ + (n.y + n.h * 0.5f - panY_) * z);
+            dl.AddLine(dot, mouse, kSelected, 2.0f);
+        }
     }
     if (drag_ == Drag::Box) {
         dl.AddRectFilled(ImVec2(pressX_, pressY_), mouse, IM_COL32(90, 170, 255, 35));
@@ -1077,7 +1168,8 @@ void AnimGraphPanel::draw_canvas(float width, float height) {
                    "No states yet: right click, or press N.");
     if (linkMode_)
         dl.AddText(ImVec2(p0.x + 12, p1.y - ImGui::GetFontSize() - 8), kSelected,
-                   "Click the state the transition goes to (Esc cancels).");
+                   linkFromEntry_ ? "Click the state this level starts in (Esc cancels)."
+                                  : "Click the state the transition goes to (Esc cancels).");
     dl.PopClipRect();
 
     if (drag_ == Drag::None && !hoverNode_.empty())
@@ -1508,6 +1600,7 @@ void AnimGraphPanel::draw_state_inspector(const std::string& name) {
         for (const std::string& t : targets) {
             if (ImGui::Selectable(t.c_str())) {
                 linkFrom_ = name;
+                linkFromEntry_ = false;
                 finish_link(t);
             }
             ed_.at_track("ag:to:" + t);
@@ -2122,6 +2215,10 @@ void AnimGraphPanel::draw_selection_tab() {
             draw_state_inspector(std::string(selected_.front()));
             return;
         }
+        if (i >= 0 && v.nodes[std::size_t(i)].kind == AnimNodeKind::Entry) {
+            ImGui::TextWrapped("Where this level starts. Drag from its dot to a state to start there.");
+            return;
+        }
         if (i >= 0 && v.nodes[std::size_t(i)].kind == AnimNodeKind::Any) {
             ImGui::TextWrapped("Transitions from 'any state' are tried whatever state of this level plays. Drag from "
                                "its dot to a state to add one.");
@@ -2256,7 +2353,7 @@ void AnimGraphPanel::draw_layers_tab() {
     if (ImGui::Selectable("Base", m.layer().empty())) show("");
     tip("The base machine of the Animator.");
     ed_.at_track("ag:layer:base");
-    ImGui::BeginDisabled(!blocked().empty());
+    const bool can = blocked().empty();  // a layer can always be looked at; only changing the list needs this
     for (std::size_t i = 0; i < layers.size(); ++i) {
         const std::string name =
             text(layers[i], "name").empty() ? "layer" + std::to_string(i) : text(layers[i], "name");
@@ -2278,29 +2375,33 @@ void AnimGraphPanel::draw_layers_tab() {
         tip("Show this layer's machine and settings: name [mode, weight, mask].");
         ed_.at_track("ag:layer:" + name);
         ImGui::SameLine();
-        ImGui::BeginDisabled(i == 0);
+        ImGui::BeginDisabled(!can || i == 0);
         if (ImGui::ArrowButton("up", ImGuiDir_Up)) commit(m.move_layer(name, int(i) - 1));
         ImGui::EndDisabled();
         tip("Apply earlier.");
         ImGui::SameLine();
-        ImGui::BeginDisabled(i + 1 >= layers.size());
+        ImGui::BeginDisabled(!can || i + 1 >= layers.size());
         if (ImGui::ArrowButton("down", ImGuiDir_Down)) commit(m.move_layer(name, int(i) + 1));
         ImGui::EndDisabled();
         tip("Apply later, over the ones before.");
         ImGui::SameLine();
+        ImGui::BeginDisabled(!can);
         if (ImGui::SmallButton("x")) commit(m.remove_layer(name));
+        ImGui::EndDisabled();
         tip("Remove the layer (undo brings it back).");
-        ed_.at_track("ag:layer:remove:" + name);
+        ed_.at_track("ag:layer:remove:" + name, can);
         ImGui::PopID();
     }
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
+    ImGui::BeginDisabled(!can);
     ImGui::InputTextWithHint("##agnewlayer", "new layer", &newLayer_);
+    ImGui::EndDisabled();
     tip("The name scripts use in playLayer and setLayerWeight.");
     ed_.at_track("ag:layer:name");
     ImGui::SameLine();
     bool taken = newLayer_.empty();
     for (const Json& l : layers) taken = taken || text(l, "name") == newLayer_;
-    ImGui::BeginDisabled(taken);
+    ImGui::BeginDisabled(!can || taken);
     if (ImGui::Button("Add layer")) {
         const std::vector<std::string> clips = clip_names();
         const std::string name = newLayer_;
@@ -2311,8 +2412,7 @@ void AnimGraphPanel::draw_layers_tab() {
     }
     ImGui::EndDisabled();
     tip("A new layer over the others, playing a clip.");
-    ed_.at_track("ag:layer:add", !taken);
-    ImGui::EndDisabled();
+    ed_.at_track("ag:layer:add", can && !taken);
 
     if (!m.layer().empty()) {
         const Json def = m.layer_def();
@@ -2698,6 +2798,7 @@ void AnimGraphPanel::run_check() {
     const CommandResult r = ed_.engine_->commands().call("anim.check", args);
     findings_ = r.ok && get(r.result, "findings").is_array() ? get(r.result, "findings") : Json::array();
     checked_ = r.ok;
+    checkedRevision_ = model_->revision();
     if (!r.ok) status_ = command_error_text(r.error);
     marksGeneration_ = 0;
 }
@@ -2707,9 +2808,10 @@ void AnimGraphPanel::rebuild_marks() {
     marksGeneration_ = model_->generation();
     marks_.clear();
     edgeMarks_.clear();
+    const bool stale = model_->revision() != checkedRevision_;  // edited since: an index names another arrow
     for (const Json& f : findings_) {
         if (text(f, "kind") == "param_never_set") continue;  // about a parameter, not about a node
-        const AnimPlace place = anim_place_of(model_->doc(), finding_part(f));
+        const AnimPlace place = anim_place_of(model_->doc(), text(f, "part"));
         if (!place.found || place.layer != model_->layer()) continue;
         std::string state = place.state;
         int index = place.transition;
@@ -2725,10 +2827,10 @@ void AnimGraphPanel::rebuild_marks() {
             (error ? mark.errors : mark.warnings)++;
             if (mark.text.size() < 600) mark.text += (mark.text.empty() ? "" : "\n") + text(f, "message");
         };
-        if (index >= 0)
-            add(edgeMarks_[index]);
-        else if (!state.empty())
+        if (index < 0 && !state.empty())
             add(marks_[state]);
+        else if (index >= 0 && !stale)
+            add(edgeMarks_[index]);
     }
 }
 
@@ -2780,7 +2882,7 @@ void AnimGraphPanel::draw_check_tab() {
             if (text(f, "kind") == "param_never_set")
                 wantTab_ = int(Tab::Parameters);
             else
-                go_to(finding_part(f));
+                go_to(text(f, "part"));
         }
         tip("Select what it is about.");
         ed_.at_track("ag:finding:show" + std::to_string(i));
@@ -2789,7 +2891,10 @@ void AnimGraphPanel::draw_check_tab() {
                                              get(fix, "args").dump().find("<the clip") == std::string::npos) {
             ImGui::SameLine();
             ImGui::BeginDisabled(!blocked().empty());
-            if (ImGui::SmallButton("Fix") && commit(model_->run(text(fix, "command"), get(fix, "args")))) run_check();
+            if (ImGui::SmallButton("Fix") && commit(model_->run(text(fix, "command"), get(fix, "args")))) {
+                drop_stale_selection();  // a fix may remove transitions
+                run_check();
+            }
             ImGui::EndDisabled();
             const std::string command = text(fix, "command");
             tip(((command.starts_with("animator.") ? "" : "Writes a file that Undo does not take back. ") + command +
@@ -2988,19 +3093,29 @@ void AnimGraphPanel::draw() {
     }
     poll_file();
     poll_live();
+    // A big graph is checked only when asked, so after an edit its findings are dropped: their paths name transitions by
+    // index, and would show another arrow.
+    if (checked_ && m.loaded() && m.revision() != checkedRevision_ && big_graph()) {
+        findings_ = Json::array();
+        checked_ = false;
+        marksGeneration_ = 0;
+    }
     if (checkWanted_ && ed_.time_ >= checkAt_ && ed_.play_ == PlayState::Edit && m.loaded()) {
-        int states = 0;
-        std::set<std::string> clips;
-        collect_states(get(m.doc(), "states"), 0, states, clips);
-        if (states <= kMaxAutoCheckStates)
-            run_check();
-        else
+        if (big_graph())
             checkWanted_ = false;
+        else
+            run_check();
     }
     draw_toolbar();
     if (!m.loaded()) {
+        if (!status_.empty()) ImGui::TextWrapped("%s", status_.c_str());
         ImGui::TextWrapped("%s", m.error().c_str());
-        if (ImGui::Button("Read again")) m.reload();
+        if (ImGui::Button("Read again")) {
+            status_.clear();
+            m.reload();
+            remember_file();
+            drop_stale_selection();
+        }
         tip("Read the graph from disk again.");
         ed_.at_track("ag:reload");
         return;
@@ -3024,6 +3139,15 @@ void AnimGraphPanel::draw() {
     draw_side();
     ImGui::EndChild();
     draw_popups();
+    stamp_selection();
+}
+
+bool AnimGraphPanel::big_graph() const {
+    int states = 0;
+    std::set<std::string> clips;
+    collect_states(get(model_->doc(), "states"), 0, states, clips);
+    for (const Json& layer : get(model_->doc(), "layers")) collect_states(get(layer, "states"), 0, states, clips);
+    return states > kMaxAutoCheckStates;
 }
 
 // ---------------------------------------------------------------------------------------------------------- the Editor --

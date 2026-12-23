@@ -29,7 +29,7 @@ Double click a machine (or Enter) to look inside; the breadcrumb on the toolbar 
 | Select | click; Ctrl or Shift click adds; drag on the background selects a box; Ctrl+A all states |
 | Move | drag, or the arrow keys (Shift: bigger steps) |
 | Add a state | **Add state**, a right click on the background (or a double click), or **N** for a clip state |
-| Make a transition | drag from the dot at the right of a node, or **T** and click the target |
+| Make a transition | drag from the dot at the right of a node, or **T** and click the target; from **entry** it sets the start state |
 | Rename | **F2** |
 | Delete | **Del** or Backspace (a state goes with its transitions) |
 | Copy, paste, duplicate | Ctrl+C, Ctrl+V, Ctrl+D (Cmd on macOS); the copy is text, so it goes into another graph too |
@@ -56,7 +56,8 @@ diagram. The mask is edited as the bone tree of a model: a box is checked, empty
 bone next to its name; feather, children, the name patterns and the morph targets are below. A mask with a name is shared by the layers that use it.
 
 **Check** lists what `anim.check` finds; the same findings mark the nodes and arrows. **Show** selects what a finding is about and **Fix** runs the
-command it offers. Graphs of up to 64 states are checked when opened and after an edit; bigger ones when you press **Check now**.
+command it offers. Graphs of up to 64 states (all layers together) are checked when opened and after an edit; bigger ones when you press
+**Check now**, and a change drops their findings until you check again.
 
 **Live** shows the running machine of one entity that uses the graph (the selected one, when it does): the state and its path, outlined on the diagram,
 the fade's progress, the clips and weights, the layers and the last transitions with the reason of each. While the game runs, **Params** holds the live
@@ -67,7 +68,8 @@ A blend space plays on a 3D (glTF) Animator only: a 2D one says so in the consol
 
 ## When it cannot edit
 
-The diagram is read-only while the game runs or when the file is read-only, and says so. When the file changes on disk the panel reads it again and
-says so. A command that refuses an edit leaves the graph as it was and shows the reason and the hint. An edit that
+The diagram is read-only while the game runs or when the file is read-only, and says so; every layer can still be looked at. When the file changes on
+disk the panel reads it again and says so, and a file that was deleted or renamed leaves the screen. Editing an Animator's inline fields changes the
+scene, which has to be saved. A command that refuses an edit leaves the graph as it was and shows the reason and the hint. An edit that
 breaks an inline field of an Animator in an open scene is made, and the warning is shown. Undo does not write over a file
 that somebody else changed after the edit: it says so, and that step is dropped from the history.

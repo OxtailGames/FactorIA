@@ -58,7 +58,7 @@ struct AnimView {
     std::vector<AnimViewNode> nodes;  // states in the order of the file, then entry, any state and exit
     std::vector<AnimViewEdge> edges;
     int find(const std::string& key) const;        // a node by its key, or -1
-    int find_name(const std::string& name) const;  // a state by its name, or -1
+    int find_name(const std::string& name) const;  // a node by its name, a state before entry, * and exit; or -1
 };
 
 // The view of one level: `states`, `transitions` and `entry` of a machine (or of a graph or layer: `entry` then is the start

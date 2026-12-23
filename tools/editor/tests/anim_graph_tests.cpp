@@ -384,6 +384,36 @@ TEST_CASE("animation graph edits: copy, paste and duplicate") {
     CHECK_FALSE(o.model.duplicate({}).ok);
 }
 
+TEST_CASE("animation graph edits: a copy of a machine keeps what follows its exit") {
+    Opened o;
+    std::vector<std::string> made;
+    const AnimGraphEdit e = o.model.paste(o.model.copy({"idle", "combo"}), Vec2{500, 400}, &made);
+    CHECK_MESSAGE(e.ok, e.error);
+    CHECK(made == std::vector<std::string>{"idle_2", "combo_2"});
+    int followed = 0;
+    for (const Json& t : o.model.level_transitions())
+        if (t.value("onExit", std::string()) == "combo_2") {
+            ++followed;
+            CHECK(t.value("to", std::string()) == "idle_2");
+            CHECK_FALSE(t.contains("from"));
+        }
+    CHECK(followed == 1);
+}
+
+TEST_CASE("animation graph view: a name finds a state first, then entry, any state and exit") {
+    const Json g = graph_json();
+    const AnimView v = build_anim_view(g["states"], g["transitions"], Json(), Json::object(), "");
+    CHECK(v.find_name("*") >= 0);
+    CHECK(v.find_name("*") == v.find("*"));
+    CHECK(v.find_name("entry") == v.find("entry"));
+    CHECK(v.find_name("nothing") == -1);
+
+    const Json named = Json::parse(R"({"entry": {"clip": "a"}})");
+    const AnimView w = build_anim_view(named, Json::array(), Json(), Json::object(), "");
+    REQUIRE(w.find_name("entry") >= 0);
+    CHECK(w.nodes[std::size_t(w.find_name("entry"))].is_state());
+}
+
 TEST_CASE("animation graph edits: machines, start and moving") {
     Opened o;
     CHECK(o.model.show_machine("combo"));

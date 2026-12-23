@@ -158,9 +158,13 @@ int AnimView::find(const std::string& key) const {
 }
 
 int AnimView::find_name(const std::string& name) const {
-    for (std::size_t i = 0; i < nodes.size(); ++i)
-        if (nodes[i].is_state() && nodes[i].name == name) return int(i);
-    return -1;
+    int other = -1;  // entry, any state or exit: a state of the same name comes first
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        if (nodes[i].name != name) continue;
+        if (nodes[i].is_state()) return int(i);
+        other = int(i);
+    }
+    return other;
 }
 
 std::string anim_transition_label(const Json& t) {
@@ -877,8 +881,11 @@ std::string AnimGraphModel::copy(const std::vector<std::string>& names) const {
     for (auto it = states.begin(); it != states.end(); ++it)
         if (wanted.contains(it.key())) picked[it.key()] = it.value();
     if (picked.empty()) return {};
-    for (const Json& t : level_transitions())
-        if (picked.contains(text_of(t, "from")) && picked.contains(text_of(t, "to"))) transitions.push_back(t);
+    for (const Json& t : level_transitions()) {
+        const std::string left = text_of(t, "onExit");  // a machine that exits names itself here, not in `from`
+        if (picked.contains(left.empty() ? text_of(t, "from") : left) && picked.contains(text_of(t, "to")))
+            transitions.push_back(t);
+    }
     for (const AnimViewNode& n : const_cast<AnimGraphModel*>(this)->view().nodes)
         if (n.is_state() && picked.contains(n.name)) positions[n.name] = Json::array({n.x, n.y});
     return Json::object(
@@ -939,11 +946,12 @@ AnimGraphEdit AnimGraphModel::paste(const std::string& text, Vec2 at, std::vecto
     for (auto it = states.begin(); it != states.end(); ++it)
         b.call("animator.set_state", Json::object({{"state", state_path(names[it.key()])}, {"fields", it.value()}}));
     for (const Json& t : array_of(clip, "transitions")) {
-        const auto from = names.find(text_of(t, "from"));
+        const char* left = text_of(t, "onExit").empty() ? "from" : "onExit";
+        const auto from = names.find(text_of(t, left));
         const auto to = names.find(text_of(t, "to"));
         if (from == names.end() || to == names.end()) continue;
         Json fields = t;
-        fields["from"] = from->second;
+        fields[left] = from->second;
         fields["to"] = to->second;
         Json args = Json::object({{"fields", fields}});
         if (!machine.empty()) args["machine"] = machine;

@@ -379,6 +379,11 @@ std::string canonical_text(const Json& graph) {
     return text;
 }
 
+// An issue's message as the middle of a sentence: some end with a full stop, and the sentence brings its own.
+std::string clause(const std::string& message) {
+    return message.ends_with('.') ? message.substr(0, message.size() - 1) : message;
+}
+
 // Judges `after` against what was there, writes it unless `dryRun` and answers. `extra`: what the command adds.
 Json commit(Engine::Impl& I, Target& t, const Json& after, const Json& args, Json extra) {
     const std::vector<Found> news = added(judge(t, t.doc), judge(t, after));
@@ -388,7 +393,8 @@ Json commit(Engine::Impl& I, Target& t, const Json& after, const Json& args, Jso
         std::string message = std::format("the edit was refused, it would leave {} new error{}:", errors.size(),
                                           errors.size() == 1 ? "" : "s");
         for (std::size_t i = 0; i < errors.size() && i < 5; ++i)
-            message += std::format(" {}: {}.", errors[i].pointer.empty() ? "/" : errors[i].pointer, errors[i].message);
+            message +=
+                std::format(" {}: {}.", errors[i].pointer.empty() ? "/" : errors[i].pointer, clause(errors[i].message));
         refuse(message, errors[0].hint.empty() ? "Nothing was written." : errors[0].hint + " Nothing was written.");
     }
     const bool dryRun = flag_arg(args, "dryRun");
@@ -1245,7 +1251,8 @@ Json create(Engine::Impl& I, const Json& args) {
         std::string message =
             std::format("animator.create: the graph has {} error{}:", errors.size(), errors.size() == 1 ? "" : "s");
         for (std::size_t i = 0; i < errors.size() && i < 5; ++i)
-            message += std::format(" {}: {}.", errors[i].pointer.empty() ? "/" : errors[i].pointer, errors[i].message);
+            message +=
+                std::format(" {}: {}.", errors[i].pointer.empty() ? "/" : errors[i].pointer, clause(errors[i].message));
         refuse(message, errors[0].hint + " Nothing was written.");
     }
     const std::string text = canonical_text(doc);
@@ -1325,7 +1332,8 @@ Json extract(Engine::Impl& I, const Json& args) {
     const std::vector<Found> news = added(judge(t, t.doc), judge(file, doc));
     for (const Found& found : news)
         if (!found.warning)
-            refuse(std::format("animator.extract: the file would have an error: {}: {}.", found.pointer, found.message),
+            refuse(std::format("animator.extract: the file would have an error: {}: {}.", found.pointer,
+                               clause(found.message)),
                    found.hint + " Nothing was written.");
     Json fields = Json::object(
         {{"graph", f.path}, {"params", Json::object()}, {"states", Json::object()}, {"transitions", Json::array()}});
@@ -1396,9 +1404,9 @@ Json inline_graph(Engine::Impl& I, const Json& args) {
     alone.fileDoc = Json();
     for (const Found& found : added(judge(t, t.doc), judge(alone, doc)))
         if (!found.warning)
-            refuse(
-                std::format("animator.inline: the fields would have an error: {}: {}.", found.pointer, found.message),
-                found.hint + " Nothing was written.");
+            refuse(std::format("animator.inline: the fields would have an error: {}: {}.", found.pointer,
+                               clause(found.message)),
+                   found.hint + " Nothing was written.");
     const bool dryRun = flag_arg(args, "dryRun");
     Json out = Json::object({{"entity", t.entity}, {"changed", true}});
     if (dryRun) out["dryRun"] = true;
