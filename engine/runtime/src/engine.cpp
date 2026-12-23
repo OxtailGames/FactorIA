@@ -599,6 +599,7 @@ void Engine::Impl::finish_scene_load(const LoadReport& report, const std::string
     world.reset_clock();
     tileRules.clear();         // the new world's entities may reuse the ids (and revisions) of the old one's
     buoyancy.clear();          // the water sets and model bounds of the old scene
+    vehicles.clear();          // what it cached of the old scene's vehicles (their state is in the components)
     crowds.clear();            // the grids and flow fields of the old scene's crowds (the agents are in the components)
     splines.clear();           // the same for the spline curves, and a loaded follower starts from its startDistance
     splineMeshes.clear();      // the live meshes of the old world's SplineMesh components
@@ -1053,9 +1054,14 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             {
                 ProfSystemScope prof(ProfSystem::Physics);
                 // A Ragdoll told to go limp (or back) lets its bodies go before they are stepped.
-                if (feature_on(player_features(), Feature::Physics3D))
+                if (feature_on(player_features(), Feature::Physics3D)) {
                     ragdoll_apply(world, physics, float(fixedDt * scale));
+                    // The Vehicles hand the solver their wheels, and read back what it did with them.
+                    vehicles.before_step(world, physics, input, project.surfaces, buoyancy.cache(world), fixedDt * scale);
+                }
                 physics.step(world, float(fixedDt * scale));
+                if (feature_on(player_features(), Feature::Physics3D))
+                    vehicles.after_step(world, physics, input, buoyancy.cache(world), fixedDt * scale);
             }
             ProfSystemScope prof(ProfSystem::Animation);
             // Far or off-screen animators rebuild their pose less often (Animator.rateByDistance); the hint is presentation state.

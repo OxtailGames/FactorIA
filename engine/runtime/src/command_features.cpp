@@ -28,6 +28,9 @@ constexpr std::array kTable = {
     CommandFeature{"nav.find_path", Feature::Physics3D},
     CommandFeature{"nav.find_paths", Feature::Physics3D},
     CommandFeature{"nav.info", Feature::Physics3D},
+    // The vehicle.* commands of a game drive Vehicles with the 3D solver (vehicle.create, a tool command, is not gated).
+    CommandFeature{"vehicle.info", Feature::Physics3D},
+    CommandFeature{"vehicle.set", Feature::Physics3D},
     // spline.connect adds a SplineJunction, a component that draws a 3D mesh.
     CommandFeature{"spline.connect", Feature::Mesh3D},
     // water.sample asks the Water component, which needs Mesh3D.

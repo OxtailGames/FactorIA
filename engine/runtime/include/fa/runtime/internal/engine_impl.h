@@ -29,6 +29,7 @@
 #include "fa/runtime/engine.h"
 #include "fa/runtime/footprints.h"
 #include "fa/runtime/buoyancy.h"
+#include "fa/runtime/vehicle.h"
 #include "fa/runtime/crowd.h"
 #include "fa/runtime/root_motion.h"
 #include "fa/runtime/spline_follower.h"
@@ -239,6 +240,7 @@ struct Engine::Impl {
     SplineRuntime splines;    // the curves of the Splines in use and the followers seen (fa/runtime/spline_follower.h)
     BuoyancySystem
         buoyancy;        // floats the Buoyancy bodies and owns the WaterCache of water.sample (fa/runtime/buoyancy.h)
+    VehicleSystem vehicles;  // drives the Vehicle entities around physics.step (fa/runtime/vehicle.h)
     CrowdSystem crowds;  // moves the agents of every Crowd (fa/runtime/crowd.h)
     LevelGeometryCache levelGeometry;  // the live columns of LevelGeometry (fa/runtime/level_geometry_system.h)
     SplineMeshCache splineMeshes;      // the live meshes of SplineMesh (fa/runtime/spline_mesh_system.h)
@@ -577,6 +579,8 @@ void register_crowd_commands(Engine& engine,
                              Engine::Impl& impl);  // crowd_commands.cpp: crowd.spawn, .clear, .set_goal, .info
 void register_ragdoll_play_commands(Engine& engine,
                                     Engine::Impl& impl);  // ragdoll_play_commands.cpp: ragdoll.activate, .recover
+void register_vehicle_play_commands(Engine& engine,
+                                    Engine::Impl& impl);  // vehicle_play_commands.cpp: vehicle.info, .set
 void register_motion_debug_commands(Engine& engine,
                                     Engine::Impl& impl);  // motion_debug_command.cpp: anim3d.motion_debug
 void register_animator_commands(Engine& engine,
