@@ -72,9 +72,9 @@ struct TempProject {
 
 void write_rig() {
     std::error_code ec;
-    std::filesystem::copy_file(
-        std::filesystem::path(FA_REPO_ROOT) / "engine/render/tests/data/skinned_two_bone.gltf",
-        fs::project_root() / "identity_rig.gltf", std::filesystem::copy_options::overwrite_existing, ec);
+    std::filesystem::copy_file(std::filesystem::path(FA_REPO_ROOT) / "engine/render/tests/data/skinned_two_bone.gltf",
+                               fs::project_root() / "identity_rig.gltf",
+                               std::filesystem::copy_options::overwrite_existing, ec);
     REQUIRE_FALSE(ec);
 }
 
@@ -102,15 +102,16 @@ void write_flat_clips() {
     const auto clip = [](const char* name, const char* duration, const char* loop, const std::string& tracks,
                          const char* events) {
         TempProject::write("anim/" + std::string(name) + ".anim.json",
-                           std::string("{\"format\":\"factoria.anim/1\",\"duration\":") + duration + ",\"loop\":" + loop +
-                               ",\"tracks\":[" + tracks + "],\"events\":" + events + "}");
+                           std::string("{\"format\":\"factoria.anim/1\",\"duration\":") + duration +
+                               ",\"loop\":" + loop + ",\"tracks\":[" + tracks + "],\"events\":" + events + "}");
     };
     clip("still", "1", "true",
          flat_track("Transform", "position", R"([{"t":0,"value":[0,0,0]},{"t":1,"value":[0.3,0.1,0]}])"),
          R"([{"t":0.5,"name":"still.mid"}])");
     clip("sway", "0.8", "true",
-         flat_track("Transform", "position",
-                    R"([{"t":0,"value":[1,0,0]},{"t":0.4,"value":[2,3,0],"interp":"sineInOut"},{"t":0.8,"value":[1,0,0]}])"),
+         flat_track(
+             "Transform", "position",
+             R"([{"t":0,"value":[1,0,0]},{"t":0.4,"value":[2,3,0],"interp":"sineInOut"},{"t":0.8,"value":[1,0,0]}])"),
          R"([{"t":0.2,"name":"sway.tick","data":{"n":2}}])");
     clip("shut", "0.3", "false",
          flat_track("Transform", "rotation.z", R"([{"t":0,"value":0},{"t":0.3,"value":90,"interp":"bezier"}])"),
@@ -215,11 +216,12 @@ TEST_CASE("anim identity: the skeleton runtime gives the recorded bits (fades, i
     write_bone_clips();
     Scene s;
     const Json clips = Json::parse(R"({"nod":"anim/nod.anim.json","hop":"anim/hop.anim.json"})");
-    const Json common = Json::object({{"clips", clips},
-                                      {"params", Json::parse(R"({"speed":0,"attack":false,"alive":true})")},
-                                      {"states", Json::parse(kBoneStates)},
-                                      {"transitions", Json::parse(kBoneTransitions)},
-                                      {"events", Json::parse(R"([{"clip":"nod","time":0.5,"name":"step","data":{"foot":"l"}},
+    const Json common =
+        Json::object({{"clips", clips},
+                      {"params", Json::parse(R"({"speed":0,"attack":false,"alive":true})")},
+                      {"states", Json::parse(kBoneStates)},
+                      {"transitions", Json::parse(kBoneTransitions)},
+                      {"events", Json::parse(R"([{"clip":"nod","time":0.5,"name":"step","data":{"foot":"l"}},
                                                                  {"clip":"Slide","time":0.4,"name":"slide"}])")}});
     Json planar = common, full = common;
     planar["rootMotion"] = "planar";
@@ -290,24 +292,20 @@ TEST_CASE("anim identity: the skeleton runtime gives the recorded bits (fades, i
             directAt.push_back(direct.h);
         }
     }
-    CHECK(states ==
-          "idle@0 walk@10 run@14 walk@40 attack@44 idle@88 walk@89 idle@130 spline@150 idle@203 walk@204 ");
+    CHECK(states == "idle@0 walk@10 run@14 walk@40 attack@44 idle@88 walk@89 idle@130 spline@150 idle@203 walk@204 ");
     CHECK(eventCount == 41);
     CHECK(hex({events.h}) == "63b56df150c7e064");
-    CHECK(hex(machineAt) ==
-          "60b0d1f4dde3fb2e c407796db2e092ef 7df7f0d2c2eeb2b8 af902f1972dac595 "
-          "6e88bd014b25226e a45e7b937d064a76 b92759624d889b22 11120168f15efbd1");
-    CHECK(hex(directAt) ==
-          "018774c18ba46d48 19a0933d0cbfe6c8 374c64423fac254f 2d791f60f543ba71 "
-          "7f66eaf5063e1651 190eef416c014925 f904181beae155a1 1423c09365f718c1");
+    CHECK(hex(machineAt) == "60b0d1f4dde3fb2e c407796db2e092ef 7df7f0d2c2eeb2b8 af902f1972dac595 "
+                            "6e88bd014b25226e a45e7b937d064a76 b92759624d889b22 11120168f15efbd1");
+    CHECK(hex(directAt) == "018774c18ba46d48 19a0933d0cbfe6c8 374c64423fac254f 2d791f60f543ba71 "
+                           "7f66eaf5063e1651 190eef416c014925 f904181beae155a1 1423c09365f718c1");
 }
 
 TEST_CASE("anim identity: the 2D clips give the recorded bits (state machine, layers, events)") {
     TempProject project;
     write_flat_clips();
     Scene s;
-    const Entity hero = s.add(
-        "hero", Json::parse(R"({
+    const Entity hero = s.add("hero", Json::parse(R"({
         "clips":{"still":"anim/still.anim.json","sway":"anim/sway.anim.json","shut":"anim/shut.anim.json",
                  "flap":"anim/flap.anim.json"},
         "params":{"speed":0,"run":false,"hp":3,"wave":false},
@@ -322,7 +320,7 @@ TEST_CASE("anim identity: the 2D clips give the recorded bits (state machine, la
                    "transitions":[{"from":"down","to":"up","when":"wave","fade":0.1},
                                   {"from":"up","to":"down","onFinish":true}]}],
         "events":[{"clip":"sway","time":0.6,"name":"inline.sway"}]})"),
-        nullptr);
+                              nullptr);
 
     Digest machine, events;
     int eventCount = 0;
@@ -354,7 +352,6 @@ TEST_CASE("anim identity: the 2D clips give the recorded bits (state machine, la
     CHECK(states == "rest@0 move@15 rest@18 move@60 blink@70 rest@86 move@87 ");
     CHECK(eventCount == 19);
     CHECK(hex({events.h}) == "ef2ec3565801c315");
-    CHECK(hex(machineAt) ==
-          "8af82ba24bcedae6 3841965dc6a227ca cf735b749289f3af 7eac1c8f23cff7df "
-          "348cf7cd4778f480 694706635d0cbec9 69e917b5498bfd01 6e1e510d1d2d393f");
+    CHECK(hex(machineAt) == "8af82ba24bcedae6 3841965dc6a227ca cf735b749289f3af 7eac1c8f23cff7df "
+                            "348cf7cd4778f480 694706635d0cbec9 69e917b5498bfd01 6e1e510d1d2d393f");
 }
