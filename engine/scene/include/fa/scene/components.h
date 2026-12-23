@@ -1991,6 +1991,10 @@ struct AnimatorRuntime {
     // are turned on it). Without either the copy of the pose into `solvedPose` is skipped (it is empty then and a reader falls
     // back to `pose`).
     bool needsSolvedPose = false;
+    // Set while a Ragdoll poses this skeleton from its bodies or blends it back (engine/runtime/src/ragdoll.cpp): the
+    // pose is built every step, and IK3D and root motion leave the character alone.
+    bool ragdollPose = false;
+    std::uint64_t ragdollSerial = 0;  // poseSerial of the palettes the Ragdoll wrote last
     // A BoneAttachment hangs from a bone of this entity (set by prepare_bone_attachments every step), or a script asked where one
     // is (boneTransform; stays set). Either way the pose is built every step, whatever rateByDistance says: simulation reads it.
     bool boneTarget = false;
@@ -2314,6 +2318,30 @@ struct BoneAttachment {
     bool inheritScale = true;  // false: the bone's and the target's scale do not resize the entity
     bool enabled = true;
     BoneAttachmentRuntime rt;
+};
+
+// What a Ragdoll is doing: following its animation, simulated by physics, or coming back from the floor.
+enum class RagdollState : std::int32_t { Animated, Ragdoll, GettingUp };
+
+// A character that physics can take over (docs/animation/ANIMATION_RAGDOLL.md). Its bodies are its direct children with a
+// BoneAttachment, a RigidBody3D and a Collider3D (`ragdoll.create` makes them); the runtime system (engine/runtime,
+// ragdoll.cpp) lets them go, poses the model from them and brings it back.
+struct Ragdoll {
+    RagdollState state = RagdollState::Animated;
+    std::string rootBone;        // the pelvis: "" = the bone of the topmost body
+    bool selfCollision = false;  // its own bodies collide with each other
+    Json getUpClips = Json::array();
+    std::string resumeState;  // Animator.state written when getting up ends ("" = left as it is)
+    bool autoGetUp = false;
+    float settleSpeed = 0.15f;  // m/s: the pelvis is slow under this
+    float settleTime = 1.0f;    // seconds (counted in steps) it has to stay slow to be settled
+    float blendTime = 0.35f;    // seconds of the blends into and out of the get-up clip
+    Vec3 impulse{0, 0, 0};      // N*s given at the next step it is physical, then cleared
+    std::string impulseBone;    // the bone `impulse` hits ("" = all of it)
+    bool settled = false;       // runtime: physical and at rest for settleTime
+    Json progress = Json::object();  // engine state that is saved with the scene: not for writing
+    ArrayF32 fromPose;               // engine state: the pose a get-up started from (translation, rotation per node)
+    ArrayF32 anchor;                 // engine state: the entity's world matrix when the bodies were last placed
 };
 
 // 3D inverse kinematics on the skinned model of the Animator on the same entity (docs/ANIMATION.md, "3D IK"): after the
@@ -2816,6 +2844,7 @@ struct SceneSettings {
     Color tint2D{1.0f, 1.0f, 1.0f, 1.0f};  // M109: multiplied into every world-space 2D visual (white = no change)
     Vec2 gravity2D{0, -980};               // world units/s^2 (pixels for 2D)
     Vec3 gravity3D{0, -9.81f, 0};          // m/s^2
+    std::int32_t ragdollBudget = 16;       // ragdolls that keep simulating; beyond it resting ones freeze (0 = no limit)
     Color fogColor{0.5f, 0.6f, 0.7f, 1.0f};
     float fogDensity = 0.0f;                      // 0 = no fog
     Color skyColor{0.45f, 0.62f, 0.85f, 1.0f};    // 3D background gradient top (used when a perspective camera clears)

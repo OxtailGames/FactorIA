@@ -193,6 +193,16 @@ std::vector<std::string> Physics::joint_problems3d() const {
         if (auto* p3 = impl_->p3d.get()) return p3->joint_problems();
     return {};
 }
+bool Physics::sleeping3d(Entity e) const {
+    if constexpr (physics3d_possible())
+        if (auto* p3 = impl_->p3d.get()) return p3->sleeping(e);
+    return false;
+}
+void Physics::put_to_sleep3d(World& world, const std::vector<Entity>& entities) {
+    if constexpr (physics3d_possible())
+        if (auto* p3 = impl_->p3d.get()) p3->put_to_sleep(world, entities);
+}
+
 std::vector<StartOverlap> Physics::start_overlaps3d(World& world) {
     if constexpr (physics3d_possible())
         if (auto* p3 = impl_->p3d.get()) {

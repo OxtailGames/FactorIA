@@ -2483,7 +2483,7 @@ bool rate_allows_pose(Animator& a, bool wanted) {
     AnimatorRuntime& rt = a.rt;
     // Something hangs from a bone (BoneAttachment) or a script asks where one is: the pose reaches the simulation, which must not
     // depend on the camera.
-    if (!a.rateByDistance || rt.boneTarget || rt.boneQueried) {
+    if (!a.rateByDistance || rt.boneTarget || rt.boneQueried || rt.ragdollPose) {
         const bool owed = rt.palettePending;
         rt.palettePending = false;
         rt.rateSkipped = 0;
@@ -2610,6 +2610,7 @@ void update_animators(World& world, float dt) {
             }
         } else {
             const bool changed = update_one(world, e, a, dt);
+            if (a.rt.ragdollPose && !world.get<Ragdoll>(e)) a.rt.ragdollPose = false;  // the component was removed
             // A MotionMatcher that posed the character last step writes over this one too: its pose is not built twice.
             const bool matched =
                 std::exchange(a.rt.matched, false) && !a.palette.empty() && world.get<MotionMatcher>(e) != nullptr;
@@ -2617,7 +2618,8 @@ void update_animators(World& world, float dt) {
             // SpringBones start from the solved pose, and a Face turns its eye bones on top of it (update_face_eyes)
             // (a BoneAttachment reads the solved pose too)
             a.rt.needsSolvedPose = world.get<SpringBones>(e) != nullptr || world.get<Face>(e) != nullptr ||
-                                   ((a.rt.boneTarget || a.rt.boneQueried) && world.get<IK3D>(e) != nullptr);
+                                   ((a.rt.boneTarget || a.rt.boneQueried) && world.get<IK3D>(e) != nullptr) ||
+                                   a.rt.ragdollPose;  // bones without a body keep this pose (Ragdoll)
             if (matched) return;
             posed.push_back(e);
             nodes += a.rt.skeleton->nodes.size();
@@ -2653,6 +2655,12 @@ Result<Animator*> animator_of(World& w, Entity e, const char* what) {
     return a;
 }
 }  // namespace
+
+const AnimClip* animator_clip(const Animator& a, std::string_view name) {
+    if (!a.rt.skeleton) return nullptr;
+    const int index = find_clip_index(a.rt, name);
+    return index < 0 ? nullptr : &clip_ref(a.rt, index);
+}
 
 Result<void> animator_play(World& w, Entity e, std::string_view clip, float fade) {
     auto a = animator_of(w, e, "animator.play");

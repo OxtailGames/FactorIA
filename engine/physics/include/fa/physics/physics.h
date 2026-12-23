@@ -419,6 +419,11 @@ public:
     bool is_touching2d(World& world, Entity e, Vec2 direction, float tolerance = 2.0f);
     // 3D equivalent (tolerance in meters; any direction, normalized internally).
     bool is_touching3d(World& world, Entity e, Vec3 direction, float tolerance = 0.05f);
+    // Whether the entity's dynamic 3D body is asleep (at rest, costing no solver work). False for anything else.
+    bool sleeping3d(Entity e) const;
+    // Puts the awake dynamic 3D bodies among `entities` to sleep at once, with no velocity and as one group: what wakes a
+    // body that fell asleep by itself wakes them too. (The ragdoll budget, SceneSettings.ragdollBudget.)
+    void put_to_sleep3d(World& world, const std::vector<Entity>& entities);
 
     // Debug: list of bodies and shapes (for the editor / AI inspection).
     Json debug_state(const World& world) const;

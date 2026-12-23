@@ -379,6 +379,11 @@ void update_ik3d(World& world, float dt, const GroundRaycast& ground) {
         IK3D* ik = world.get<IK3D>(e);
         Animator* an = world.get<Animator>(e);
         if (!ik || !an || !an->rt.skeleton) continue;
+        if (an->rt.ragdollPose) {  // a Ragdoll poses this one: IK starts again from the animation afterwards
+            ik->rt = {};
+            ik->status = Json::array();
+            continue;
+        }
         const SkeletonAsset& sk = *an->rt.skeleton;
         if (an->rt.pose.rotation.size() != sk.nodes.size() || sk.nodes.empty()) continue;
         const bool wanted = ik->enabled && ik->weight > 0.0f && ik->solvers.is_array() && !ik->solvers.empty();

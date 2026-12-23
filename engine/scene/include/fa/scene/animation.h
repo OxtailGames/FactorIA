@@ -24,6 +24,10 @@ namespace fa {
 
 struct Animator;  // components.h
 
+// The clip the Animator plays under `name`: a clip file of its `clips` first, then the animations of its model. Null when
+// it has none, or before the Animator ran its first step (the skeleton and the clip files are read then).
+const AnimClip* animator_clip(const Animator& animator, std::string_view name);
+
 Pose rest_pose(const SkeletonAsset& skeleton);
 // Overwrites the nodes the clip animates; the others keep what `pose` has. Morph weight channels set `pose.weights` by target
 // name. `time` is clamped to [0, clip.duration].

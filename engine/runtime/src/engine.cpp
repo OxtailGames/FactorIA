@@ -29,6 +29,7 @@
 #include "fa/runtime/validator_client.h"
 #include "fa/runtime/validator_clock.h"
 #include "fa/runtime/plugins.h"
+#include "fa/runtime/ragdoll.h"
 #include "fa/scene/camera_mask.h"
 #include "fa/scene/camera_query.h"
 #include "fa/scene/feel.h"
@@ -1050,6 +1051,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             }
             {
                 ProfSystemScope prof(ProfSystem::Physics);
+                // A Ragdoll told to go limp (or back) lets its bodies go before they are stepped.
+                if (feature_on(player_features(), Feature::Physics3D)) ragdoll_apply(world, physics);
                 physics.step(world, float(fixedDt * scale));
             }
             ProfSystemScope prof(ProfSystem::Animation);
@@ -1106,6 +1109,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
                                 if (!hit) return std::nullopt;
                                 return GroundHit{hit->point, hit->normal};
                             });
+            // Ragdolls pose their models from their bodies, and get up (docs/animation/ANIMATION_RAGDOLL.md).
+            if (feature_on(player_features(), Feature::Physics3D))
+                ragdoll_update(world, physics, float(fixedDt * scale));
             // The eye bones of a Face turn towards its look target on top of the clip and IK3D (docs/animation/ANIMATION_FACES.md).
             if (player_features().has(Feature::Mesh3D)) update_face_eyes(world, float(fixedDt * scale));
             // SpringBones swing the chains of the model on top of what the clip and IK3D posed (docs/animation/ANIMATION_3D.md,

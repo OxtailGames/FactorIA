@@ -19,6 +19,7 @@
 #include "fa/core/jobs.h"
 #include "fa/core/log.h"
 #include "fa/scene/mesh_geometry.h"
+#include "fa/scene/ragdoll.h"
 
 #include "inertia3d.h"
 #include "physics_internal.h"
@@ -274,6 +275,29 @@ void Physics3D::wake(Body& b) {
     }
 }
 
+bool Physics3D::sleeping(Entity e) const {
+    const auto it = index_.find(e.bits());
+    return it != index_.end() && bodies_[it->second].asleep;
+}
+
+void Physics3D::put_to_sleep(World& world, const std::vector<Entity>& entities) {
+    std::uint64_t group = 0;
+    for (const Entity e : entities) {
+        const auto it = index_.find(e.bits());
+        if (it == index_.end()) continue;
+        Body& b = bodies_[it->second];
+        if (b.type != BodyType::Dynamic || !b.enabled || b.asleep) continue;
+        if (group == 0) group = b.seq;
+        b.asleep = true;
+        b.sleepGroup = group;
+        b.sleepTime = 0.0f;
+        b.vel = b.angVel = b.lastVel = b.lastAngVel = {};
+        if (RigidBody3D* rb = world.get<RigidBody3D>(e)) rb->velocity = rb->angularVelocity = {};
+        if (b.proxy >= 0) bp_.cover(b.proxy, tight_box(b), kFatMarginStill, Vec3{}, true);
+        awakeStale_ = true;
+    }
+}
+
 void Physics3D::wake_touching(std::uint64_t seq) {
     for (const std::vector<std::pair<PairKey, PairState>>* pairs : {&touching_, &frozen_})
         for (const auto& [key, st] : *pairs) {
@@ -288,7 +312,9 @@ void Physics3D::wake_touching(std::uint64_t seq) {
 bool Physics3D::filters_pass(const Body& a, const Body& b) {
     if (!a.noCollide.empty() && std::find(a.noCollide.begin(), a.noCollide.end(), b.seq) != a.noCollide.end())
         return false;
-    if (a.group != 0 && a.group == b.group) return false;
+    if (a.group != 0 && a.group == b.group && !(a.dollPart && b.dollPart && a.doll != b.doll))
+        return false;
+    if (a.doll != 0 && a.doll == b.doll && a.dollPart != b.dollPart) return false;
     return (category_bits(a.layer) & mask_bits(b.mask)) != 0 && (category_bits(b.layer) & mask_bits(a.mask)) != 0;
 }
 
@@ -766,6 +792,13 @@ void Physics3D::sync(World& world) {
     std::vector<std::pair<std::uint64_t, HeightfieldEdit>> fieldEdits;  // heightfields edited since the last sync
     std::vector<std::pair<std::uint64_t, VoxelEdit>> voxelEdits;  // voxel volumes whose chunk colliders were made again
     const std::vector<Entity> ents = world.entities();            // one list per sync (no in-place walk in order)
+    // Characters with a Ragdoll: what hangs from one of these entities is that character's (see Body::doll).
+    std::unordered_map<std::uint64_t, Entity> characters;
+    if (world.count<Ragdoll>() > 0)
+        for (const Entity e : world.entities_with<Ragdoll>()) {
+            characters[ragdoll_character_root(world, e).bits()] = e;
+            characters[e.bits()] = e;
+        }
     for (Entity e : ents)
         if (const Joint3D* j = std::as_const(world).get<Joint3D>(e); j && !j->connected.is_null())
             joinTargets.insert(j->connected.bits());
@@ -1098,6 +1131,24 @@ void Physics3D::sync(World& world) {
             b.boxStale = true;
         }
         b.enabled = world.active_in_hierarchy(e);
+        b.doll = 0;
+        b.dollPart = false;
+        if (!characters.empty()) {
+            for (Entity at = e; !at.is_null(); at = world.parent(at)) {
+                const auto found = characters.find(at.bits());
+                if (found == characters.end()) continue;
+                const Entity owner = found->second;
+                const Ragdoll& ragdoll = *std::as_const(world).get<Ragdoll>(owner);
+                b.doll = owner.bits();
+                b.dollPart = world.parent(e) == owner && rb && std::as_const(world).get<BoneAttachment>(e) && col &&
+                                col->noCollideGroup.starts_with("ragdoll:");
+                if (b.dollPart && ragdoll.selfCollision) b.group = 0;
+                // A character gone limp has no capsule: its bodies are what is there.
+                const bool hull = (e == owner || e == ragdoll_character_root(world, owner)) && !b.trigger;
+                if (hull && ragdoll.state == RagdollState::Ragdoll && (cc || col)) b.enabled = false;
+                break;
+            }
+        }
         if (!b.enabled)
             b.force =
                 b.torque = {};  // (the step clears the force of the awake bodies only: none piles up while disabled)

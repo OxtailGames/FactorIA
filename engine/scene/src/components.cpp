@@ -4749,6 +4749,57 @@ static void register_physics3d(TypeRegistry& r) {
         .runtime_only()
         .read_only();
 
+    r.add<Ragdoll>(
+         "Ragdoll",
+         "A character physics can take over: it falls, is hit, lies and gets up again "
+         "(docs/animation/ANIMATION_RAGDOLL.md). `ragdoll.create` adds it, together with the bodies: the direct "
+         "children with a BoneAttachment, a RigidBody3D and a Collider3D. Set `state` to \"ragdoll\" (or call "
+         "ragdoll.activate) and each body leaves its bone with the pose and speed it has; the bones then follow the "
+         "bodies and the entity follows the pelvis, while root motion, IK3D and the character controller of the "
+         "character stop. Set `state` to \"gettingUp\" (or call ragdoll.recover) to stand up again: it picks the "
+         "get-up clip nearest to how the body lies, stands there and blends back to the animation. The event "
+         "`ragdoll.state` {state, previous, clip?} tells of every change.",
+         "Physics")
+        .enum_field("state", &Ragdoll::state, {"animated", "ragdoll", "gettingUp"},
+                    "animated: the bodies are kinematic and follow the bones. ragdoll: physics has them. gettingUp: "
+                    "coming back; written while physical it asks to get up, which waits until there is ground under "
+                    "the pelvis and room to stand (the field reads ragdoll meanwhile). Writing animated snaps back at "
+                    "once, with no blend; writing ragdoll while getting up lets go again.")
+        .field("rootBone", &Ragdoll::rootBone,
+               "The pelvis: the bone the entity follows and that settling and getting up look at. Empty = the bone of "
+               "the topmost body.")
+        .field("selfCollision", &Ragdoll::selfCollision,
+               "true: the bodies of this character also collide with each other (those a joint ties never do). Other "
+               "ragdolls, copies of this one included, always collide with it.")
+        .field("getUpClips", &Ragdoll::getUpClips,
+               "Names of the clips it gets up with, each starting as the body lies: [\"get_up_front\", "
+               "\"get_up_back\"]. Empty = those two names, the ones the model or its Animator has. With none it "
+               "blends to the present animation.")
+        .field("resumeState", &Ragdoll::resumeState,
+               "Animator.state written when getting up ends, so the state machine goes on from there. Empty = the "
+               "state is left as it is. ragdoll.create fills it with the state the Animator has.")
+        .field("autoGetUp", &Ragdoll::autoGetUp, "true: it gets up by itself once it has settled.")
+        .field("settleSpeed", &Ragdoll::settleSpeed, "m/s: the pelvis counts as slow under this speed.")
+        .range(0, 100)
+        .field("settleTime", &Ragdoll::settleTime,
+               "Seconds the pelvis has to stay slow to be settled (counted in fixed steps).")
+        .range(0, 60)
+        .field("blendTime", &Ragdoll::blendTime,
+               "Seconds of the blend from the lying pose into the get-up clip, and of the one from the clip back to "
+               "the animation.")
+        .range(0, 10)
+        .field("impulse", &Ragdoll::impulse,
+               "N*s given to the bodies at the next step they are physical, then set back to 0: what ragdoll.activate "
+               "takes as `impulse`. All of the body gets the same change of speed (impulse / total mass), or only "
+               "`impulseBone` does.")
+        .field("impulseBone", &Ragdoll::impulseBone,
+               "The bone `impulse` hits, by its name or its rig role with side (\"head\", \"hand_r\"). Empty = the "
+               "whole body. Set back to empty with `impulse`.")
+        .field("settled", &Ragdoll::settled, "Runtime: physical and slow for settleTime. Do not write it.")
+        .field("progress", &Ragdoll::progress, "Engine state saved with the scene. Do not write it.")
+        .field("fromPose", &Ragdoll::fromPose, "Engine state: the pose a get-up started from. Do not write it.")
+        .field("anchor", &Ragdoll::anchor, "Engine state: where the character was when the bodies were placed.");
+
     r.add<CharacterController3D>(
          "CharacterController3D",
          "A walking character: a kinematic capsule that moves and slides. Move it with "
@@ -6649,6 +6700,11 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
         .field("gravity2D", &SceneSettings::gravity2D,
                "2D gravity [x, y] in world units/s^2 (default 980 pixels/s^2 downwards).")
         .field("gravity3D", &SceneSettings::gravity3D, "3D gravity [x, y, z] in m/s^2 (default 9.81 downwards).")
+        .field("ragdollBudget", &SceneSettings::ragdollBudget,
+               "How many ragdolls (Ragdoll) may keep simulating at once. Beyond it the oldest ones that are at rest "
+               "freeze where they lie, out of the solver, until something hits them or moves what they lie on. A "
+               "falling one is never frozen. 0 = no limit.")
+        .range(0, 100000)
         .field("fogColor", &SceneSettings::fogColor, "Color distant 3D objects fade to.")
         .field("fogDensity", &SceneSettings::fogDensity, "Fog thickness; 0 disables fog.")
         .range(0, 10)

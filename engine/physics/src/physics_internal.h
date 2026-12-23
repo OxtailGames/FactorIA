@@ -348,6 +348,8 @@ public:
     std::optional<RaycastHit> shape_cast(World& world, const CastShape& shape, Vec3 from, Vec3 to,
                                          const RaycastOptions& opt);
     bool is_touching(World& world, Entity e, Vec3 dir, float tolerance);
+    bool sleeping(Entity e) const;
+    void put_to_sleep(World& world, const std::vector<Entity>& entities);
     std::vector<Entity> overlap_sphere(World& world, Vec3 center, float radius, std::int32_t mask);
     // Tests and benchmarks: true makes every query test every body (the answer of the queries before they used the
     // broad phase) instead of the ones the tree returns. The answers are the same either way.
@@ -473,6 +475,11 @@ private:
             false;  // sync changed what its box in the broad phase is made from: the next step covers it again
         float sleepTime = 0.0f;
         std::uint64_t sleepGroup = 0;
+        // Only under a character with a Ragdoll: that character (the bits of its Ragdoll entity, 0 = none) and whether this
+        // is one of the ragdoll's bodies, which do not collide with the rest of their character (its capsule, what it
+        // holds) and do collide with the bodies of a copy that has the same noCollideGroup.
+        std::uint64_t doll = 0;
+        bool dollPart = false;
         std::uint64_t seen = 0;
         int proxy = Broadphase3D::kNone;  // its leaf in Physics3D::bp_ (enabled bodies with a shape only)
         // On a bone (BoneAttachment): the animation places it, and it takes its velocity from the poses of two steps.
