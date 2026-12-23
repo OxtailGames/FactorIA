@@ -49,6 +49,9 @@ float wrap_pi(float a) {
     return a - kPi;
 }
 
+// Can a point constraint's matrix (columns c0, c1, c2) be inverted? Relative to its own size, which is about 1 / mass on
+// the diagonal: an absolute limit let go of every body over some ten tonnes.
+bool solvable(Vec3 c0, Vec3 c1, Vec3 c2, float det) { return std::fabs(det) > 1e-9f * c0.x * c1.y * c2.z; }
 float finite_or(float v, float fallback) { return std::isfinite(v) ? v : fallback; }
 // What a joint is made of, with 0 for a number that is not finite: a NaN would make NaN velocities, and compares
 // different from itself, which would rebuild the joint every step and keep its bodies awake.
@@ -495,7 +498,7 @@ void Physics3D::correct_joints(float h) {
             } else {
                 const Vec3 c0 = kmul({1, 0, 0}), c1 = kmul({0, 1, 0}), c2 = kmul({0, 0, 1});
                 const float det = dot(c0, cross(c1, c2));
-                if (std::fabs(det) < 1e-12f) continue;
+                if (!solvable(c0, c1, c2, det)) continue;
                 const Vec3 k0 = cross(c1, c2) / det, k1 = cross(c2, c0) / det, k2 = cross(c0, c1) / det;
                 P = {dot(k0, want), dot(k1, want), dot(k2, want)};
             }
@@ -561,7 +564,7 @@ bool Physics3D::prepare_joints(float h) {
             };
             const Vec3 c0 = kmul({1, 0, 0}), c1 = kmul({0, 1, 0}), c2 = kmul({0, 0, 1});
             const float det = dot(c0, cross(c1, c2));
-            if (std::fabs(det) < 1e-12f) {
+            if (!solvable(c0, c1, c2, det)) {
                 j.kinv[0] = j.kinv[1] = j.kinv[2] = {};
             } else {
                 j.kinv[0] = cross(c1, c2) / det;
