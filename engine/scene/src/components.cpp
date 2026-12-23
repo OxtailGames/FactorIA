@@ -4082,6 +4082,33 @@ static void register_ik3d(TypeRegistry& r) {
 }
 
 // Feature::Mesh3D
+static void register_bone_attachment(TypeRegistry& r) {
+    r.add<BoneAttachment>(
+         "BoneAttachment",
+         "Keeps the entity on a bone of a skinned model: a sword in a hand, a hat on a head, a lamp on a belt "
+         "(docs/animation/ANIMATION_3D_ATTACH.md). While it applies, the entity's world matrix is the target's, times "
+         "the bone as it is drawn (after clips, IK3D, Face and SpringBones), times `offset` / `rotation` / `scale`. The "
+         "Transform is not used and never written; rendering, physics, raycasts, sound, lights, particles, cameras, "
+         "picking and children see the attached place. Colliders follow with one fixed step of delay, and a dynamic "
+         "Rigidbody acts as kinematic while attached. Example: {\"bone\": \"hand_r\", \"offset\": [0, 0.05, 0]}.",
+         "3D")
+        .field("target", &BoneAttachment::target,
+               "Entity with the skinned model (an Animator, or a MeshRenderer with a .gltf/.glb). Empty = the nearest "
+               "ancestor with an Animator.")
+        .field("bone", &BoneAttachment::bone,
+               "Where to attach: a socket (rig.add_socket, or any node of the glTF), a bone (node) name, or a rig role "
+               "with its side (\"hand_r\", \"head\", \"spine_2\"). A name the model does not have is logged once "
+               "and the entity stays at its parent.")
+        .field("offset", &BoneAttachment::offset, "Position from the bone, along the bone's own axes, in its units.")
+        .field("rotation", &BoneAttachment::rotation, "Degrees from the bone's orientation, as Transform.rotation.")
+        .field("scale", &BoneAttachment::scale, "Size of the entity, as Transform.scale.")
+        .field("inheritScale", &BoneAttachment::inheritScale,
+               "true: a scaled target or bone resizes the entity with it. false: the entity keeps the size `scale` "
+               "says; its place still follows the scaled bone.")
+        .field("enabled", &BoneAttachment::enabled, "false: not attached; the entity is where its Transform says.");
+}
+
+// Feature::Mesh3D
 static void register_crowd(TypeRegistry& r) {
     r.add<Crowd>(
          "Crowd",
@@ -5840,6 +5867,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
     register_face_components(r);
     if (feature_on(fs, Feature::Mesh3D)) {
         register_ik3d(r);
+        register_bone_attachment(r);
         register_crowd(r);
         register_motion_matcher(r);
         register_morph_weights(r);

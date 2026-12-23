@@ -66,6 +66,10 @@ struct AnimationRateLimits {
 // the clock, and nothing it writes is saved or hashed. Run it once per step before update_animators.
 void update_animation_rates(World& world, const AnimationRateLimits& limits);
 
+// Builds now the pose a far or off-screen animator (rateByDistance) still owes: for a reader whose result must not depend
+// on where the camera is (BoneAttachment, entity.animator.boneTransform). Does nothing when the pose is current.
+void animator_catch_up(World& world, Entity e);
+
 // ---------------------------------------------------------------------------------------------------- the system --
 // Advances every active Animator by `dt` seconds (already multiplied by the time scale): state machine, clip time,
 // cross-fade, clip events (pushed to world.events().game), pose and palette.

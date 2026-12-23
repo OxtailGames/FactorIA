@@ -1909,6 +1909,10 @@ struct AnimatorRuntime {
     // are turned on it). Without either the copy of the pose into `solvedPose` is skipped (it is empty then and a reader falls
     // back to `pose`).
     bool needsSolvedPose = false;
+    // A BoneAttachment hangs from a bone of this entity (set by prepare_bone_attachments every step), or a script asked where one
+    // is (boneTransform; stays set). Either way the pose is built every step, whatever rateByDistance says: simulation reads it.
+    bool boneTarget = false;
+    bool boneQueried = false;
     // Which write of the palettes animator_apply_pose made last: a number taken from one counter shared by every Animator, so it
     // never repeats, not even after the runtime was reset or the component added again. A system that rewrites the palettes every
     // step (SpringBones) sees that another writer (a rebuilt clip pose, IK3D) replaced its palettes when the number is not the one it left.
@@ -2178,6 +2182,24 @@ struct IK3DRuntime {
     float pelvisShift = 0.0f;  // the smoothed vertical shift of the pelvis, model units
     bool started = false;      // the first step ran (smoothing starts from the first answer, not from zero)
     bool warned = false;       // a problem was already logged (once per component)
+};
+
+// What update_bone_attachments (bone_attachment.h) keeps per BoneAttachment between steps. Never serialized.
+struct BoneAttachmentRuntime {
+    std::string warned;  // the problem already logged: the same one is not logged again
+};
+
+// Keeps this entity on a bone of a skinned model (docs/animation/ANIMATION_3D_ATTACH.md): while it applies, the entity's
+// world matrix is the bone's, then `offset`, `rotation` and `scale`; the Transform is not used, and never written.
+struct BoneAttachment {
+    Entity target = kNullEntity;  // the entity with the model; empty = the nearest ancestor with an Animator
+    std::string bone;             // socket, bone (node) name or rig role with side ("hand_r")
+    Vec3 offset{0, 0, 0};         // from the bone, in the bone's space
+    Vec3 rotation{0, 0, 0};       // degrees, as Transform.rotation
+    Vec3 scale{1, 1, 1};
+    bool inheritScale = true;  // false: the bone's and the target's scale do not resize the entity
+    bool enabled = true;
+    BoneAttachmentRuntime rt;
 };
 
 // 3D inverse kinematics on the skinned model of the Animator on the same entity (docs/ANIMATION.md, "3D IK"): after the

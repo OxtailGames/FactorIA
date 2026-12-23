@@ -974,10 +974,13 @@ namespace {
 // that is allowed builds it, so a character that stopped while far still ends in its last pose when it comes back. The first pose is always built.
 bool rate_allows_pose(Animator& a, bool wanted) {
     AnimatorRuntime& rt = a.rt;
-    if (!a.rateByDistance) {
+    // Something hangs from a bone (BoneAttachment) or a script asks where one is: the pose reaches the simulation, which must not
+    // depend on the camera.
+    if (!a.rateByDistance || rt.boneTarget || rt.boneQueried) {
+        const bool owed = rt.palettePending;
         rt.palettePending = false;
         rt.rateSkipped = 0;
-        return wanted;
+        return wanted || owed;
     }
     if (!wanted && !rt.palettePending) return false;
     if (!a.palette.empty()) {
@@ -1049,6 +1052,15 @@ void emit_game_event(World& w, const std::string& name, Entity source, Json data
 }
 }  // namespace animdetail
 
+void animator_catch_up(World& world, Entity e) {
+    Animator* a = world.get<Animator>(e);
+    if (!a || !a->rt.palettePending || !a->rt.skeleton) return;
+    a->rt.palettePending = false;
+    a->rt.rateSkipped = 0;
+    build_palette(*a);
+    write_morph_weights(world, e, *a);
+}
+
 void update_animators(World& world, float dt) {
     // The state machines, clips, fades and events on this thread, in the order of the animators; then the poses.
     // Both lists keep their storage from step to step (no allocation once warm).
@@ -1072,7 +1084,9 @@ void update_animators(World& world, float dt) {
             }
         } else if (rate_allows_pose(a, update_one(world, e, a, dt))) {
             // SpringBones start from the solved pose, and a Face turns its eye bones on top of it (update_face_eyes)
-            a.rt.needsSolvedPose = world.get<SpringBones>(e) != nullptr || world.get<Face>(e) != nullptr;
+            // (a BoneAttachment reads the solved pose too)
+            a.rt.needsSolvedPose = world.get<SpringBones>(e) != nullptr || world.get<Face>(e) != nullptr ||
+                                   ((a.rt.boneTarget || a.rt.boneQueried) && world.get<IK3D>(e) != nullptr);
             posed.push_back(e);
             nodes += a.rt.skeleton->nodes.size();
         }

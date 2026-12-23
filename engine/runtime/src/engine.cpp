@@ -37,6 +37,7 @@
 #include "fa/scene/mesh_surface.h"
 #include "fa/script/script_budget.h"
 #include "fa/scene/animation.h"
+#include "fa/scene/bone_attachment.h"
 #include "fa/scene/bones2d.h"
 #include "fa/scene/ik3d.h"
 #include "fa/scene/motion_match.h"
@@ -771,6 +772,8 @@ void Engine::Impl::settle_visuals(bool stepped) {
         update_level_geometry(world, levelGeometry, cfg.editorMode && paused);
     }
     world.particles().update(world, 0.0f);
+    // Things on bones (BoneAttachment) follow an edit of the component, the model's sockets or the pose at once.
+    update_bone_attachments(world);
     // A revealing Text a load or a script just made is hidden from its first draw (a Text no step has touched is drawn whole), and
     // adopts the revealElapsed it was saved with. Not in the editor's edit view (paused, never stepped): nothing runs there, the text
     // is shown whole; a stepped frame settles it first, so no picture of a step shows the whole line.
@@ -1017,6 +1020,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         // time.scale (game.paused = 0) slows or freezes the simulation, not only the scripts.
         const double scale = scripts.time_scale();
         if (scale > 0.0) {
+            // BoneAttachment: what hangs from a bone takes its place before the bodies move (the bone as the last step posed it),
+            // and the Animators it hangs from are told to pose this step whatever their rateByDistance says.
+            prepare_bone_attachments(world);
             // Entities that follow a Spline (SplineFollower): their next place is set before the bodies move.
             update_spline_followers(world, splines, fixedDt * scale);
             {
@@ -1094,6 +1100,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             // SpringBones swing the chains of the model on top of what the clip and IK3D posed (docs/animation/ANIMATION_3D.md,
             // "Spring bones"): the last writer of the 3D palettes.
             if (player_features().has(Feature::Mesh3D)) update_spring_bones(world, float(fixedDt * scale));
+            // The poses are final: what hangs from a bone moves there (docs/animation/ANIMATION_3D_ATTACH.md).
+            update_bone_attachments(world);
         }
         {
             // Videos follow the game clock: they stop with time.scale 0, and a play / pause / seek a script made still applies.
