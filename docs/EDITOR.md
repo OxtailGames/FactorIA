@@ -310,8 +310,8 @@ With the joint's entity or connected body as the primary selection, in edit mode
 `connectedAnchor` (distance joints, or with `autoAnchor` off; otherwise it follows `anchor`), a hinge's limits and a
 slider's stops (with `useLimits`) and a cone's opening (a swing limit below 180; a second one once `swingLimit2` is
 set). The value shows while dragging; Ctrl (Cmd) snaps to 15 degrees or 0.25 m, Esc cancels, and undo works as for the
-gizmos. A joint handle wins over a gizmo handle under it. Moving an anchor makes the present pose the joint's new zero;
-moving a limit keeps it.
+gizmos. A joint handle wins over a gizmo handle under it, but an anchor on the centre square of Move or Scale leaves it
+to the gizmo (Q drags it). Moving an anchor makes the present pose the joint's new zero; moving a limit keeps it.
 
 **Who owns the viewport's clicks.** The transform gizmos are the default. A tool that owns the clicks while it is on takes
 them from the gizmos (the handles are hidden and cannot be grabbed meanwhile): the bone tools, then the terrain, foliage and

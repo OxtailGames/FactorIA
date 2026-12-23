@@ -442,8 +442,9 @@ public:
     void gizmo_end_drag(bool cancel);
     void gizmo_toolbar_buttons();
     // 3D joints of the viewport (viewport_joints.cpp). joints_frame runs once per viewport frame before gizmo_frame (edit
-    // and paused): hover, starting / updating / ending a drag of a handle; true when the pointer is on a handle, so the
-    // gizmo and the click selection leave it alone. joints_draw paints the lines and the handles.
+    // and paused) while no tool owns the clicks: hover, starting / updating / ending a drag of a handle; true when the
+    // pointer is on a handle, so the gizmo and the click selection leave it alone. joints_draw paints the lines, and the
+    // handles only in a frame joints_frame ran.
     struct JointView {
         std::string id;
         JointFrame frame;
@@ -1951,9 +1952,13 @@ public:
     // 3D joints (viewport_joints.cpp)
     bool showJoints_ = false;  // every joint of the scene, not only the selection's
     std::string jointHover_;   // "<entity id>:<handle>" of the handle under the pointer or being dragged
-    std::uint64_t jointSyncFrame_ = 0;
+    std::array<std::uint64_t, 4> jointSynced_{};  // scene generation, revision, entity count and step of the last sync
+    std::uint64_t jointSyncs_ = 0;                // syncs run for the joints (the autotest reads it)
+    std::vector<JointView> jointViews_;           // joints_frame's views, drawn again by joints_draw
+    std::uint64_t jointViewsFrame_ = 0, jointViewsRevision_ = 0;  // the uiFrame_ and revision they were read at
     struct JointDrag {
         bool active = false, wrote = false;
+        bool recorded = false;  // the writes went to a clip (record mode)
         JointHandle handle = JointHandle::Anchor;
         std::string id, primary, key, field;  // field: the one the handle sets
         Vec2 mouseStart{};

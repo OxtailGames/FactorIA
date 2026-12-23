@@ -724,6 +724,7 @@ TEST_CASE("world: entity_revision moves on every edit and stays put on reads") {
     const std::uint64_t r0 = w.entity_revision(a);
     CHECK(r0 != 0);
     CHECK(w.entity_revision(a) != w.entity_revision(b));  // one counter for the world: two entities never share one
+    CHECK(w.revision() == w.entity_revision(b));          // ...whose last value is the world's revision
     CHECK(w.entity_revision(kNullEntity) == 0);
 
     // Reads: const get, info, id_of, a failed set_id, add() of a component the entity has.

@@ -432,60 +432,70 @@ void Editor::draw_viewport() {
         bool onHandle = false;
         if (bone_tools_active()) {  // a bone tool owns the clicks: no gizmo handles meanwhile
             gizmo_end_drag(false);
+            joint_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = bone_tools_frame(*r, imgMin, sz, hovered);
         } else if (
             voxel_tool_active()) {  // the voxel tool: the click adds, removes or paints cells of the open document
             gizmo_end_drag(false);
+            joint_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = voxel_tool_frame(*r, imgMin, sz, hovered);
         } else if (
             level_tool_active()) {  // the Level tool: the click picks, draws or drags the brushes of the open document
             gizmo_end_drag(false);
+            joint_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = level_tool_frame(*r, imgMin, sz, hovered);
         } else if (worldmap_tool_active()) {  // the World Map brush paints the painted map, and the terrain with it
             gizmo_end_drag(false);
+            joint_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = worldmap_tool_frame(*r, imgMin, sz, hovered);
         } else if (
             terrain_tool_active()) {  // so does a terrain brush: the click paints, it does not drag a handle or select
             gizmo_end_drag(false);
+            joint_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = terrain_tool_frame(*r, imgMin, sz, hovered);
         } else if (scene_paint_active()) {  // the model brush takes the clicks on its model
             gizmo_end_drag(false);
+            joint_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = scene_paint_frame(*r, imgMin, sz, hovered);
         } else if (foliage_tool_active()) {  // and the foliage brush: the click paints instances
             gizmo_end_drag(false);
+            joint_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = foliage_tool_frame(*r, imgMin, sz, hovered);
         } else if (tilemap_tool_active()) {  // and the tilemap tool: the click paints cells
             gizmo_end_drag(false);
+            joint_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = tilemap_tool_frame(*r, imgMin, sz, hovered);
         } else if (
             spline_tool_active()) {  // and the spline tool: the click drags a point or a handle, Ctrl+click inserts
             gizmo_end_drag(false);
+            joint_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = spline_tool_frame(*r, imgMin, sz, hovered);
         } else if (soft_tool_active()) {  // and the soft body tool: the click drags a point, Ctrl+click adds one
             gizmo_end_drag(false);
+            joint_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = soft_tool_frame(*r, imgMin, sz, hovered);
         } else {
-            // A joint's handle wins over the gizmo's: an anchor often sits at the body's origin, under the free move square.
+            // A joint's handle wins over the gizmo's, but an anchor on the gizmo's centre square leaves it the click.
             const bool onJoint = joints_frame(*r, imgMin, sz, hovered);
             onHandle = gizmo_frame(*r, imgMin, sz, hovered && !onJoint) || onJoint;
         }

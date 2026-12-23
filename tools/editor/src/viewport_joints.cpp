@@ -157,11 +157,14 @@ std::vector<Editor::JointView> Editor::joint_views(Renderer& r, ImVec2 imgMin, I
         if (showJoints_ || picked) shown.push_back(e);
     });
     if (shown.empty()) return out;
-    // The problems are as of the last sync: keep it up to date while nothing steps the scene. Not with the mouse down,
-    // as the NavMesh overlay (a sync may rebake it).
-    if (play_ != PlayState::Playing && !ImGui::GetIO().MouseDown[0] && jointSyncFrame_ != uiFrame_) {
+    // The problems are as of the last sync: while nothing steps the scene, sync once something changed (an entity, the
+    // scene, a step while paused). Not with the mouse down, as the NavMesh overlay (a sync may rebake it).
+    const std::array<std::uint64_t, 4> now{w.scene_generation(), w.revision(), w.entity_count(),
+                                           engine_->fixed_step_index()};
+    if (play_ != PlayState::Playing && !ImGui::GetIO().MouseDown[0] && now != jointSynced_) {
         engine_->physics().sync(w);
-        jointSyncFrame_ = uiFrame_;
+        jointSynced_ = now;
+        ++jointSyncs_;
     }
     const JointCanvas canvas(r, imgMin, size);
     for (Entity e : shown) {
@@ -186,6 +189,11 @@ void Editor::joint_end_drag(bool cancel) {
     if (!d.active) return;
     d.active = false;
     if (!cancel || !d.wrote || !engine_) return;
+    if (d.recorded) {  // record mode: the drag wrote clip keys, not the Joint3D. Take them back out, as the gizmo does
+        if (lastEditKey_ == d.key) anim_cancel_step();  // (a write that changed no key pushed no step to take back)
+        redo_ = std::move(d.redoBefore);
+        return;
+    }
     // Esc: put the start values back and leave nothing behind, neither an undo step nor a dirty scene.
     if (lastEditKey_ == d.key) lastEditTime_ = time_;
     std::string err;
@@ -205,7 +213,10 @@ bool Editor::joints_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered)
     World& w = world();
     const Vec2 mouse{io.MousePos.x, io.MousePos.y};
     jointHover_.clear();
-    const std::vector<JointView> views = joint_views(r, imgMin, size);
+    jointViews_ = joint_views(r, imgMin, size);
+    jointViewsFrame_ = uiFrame_;
+    jointViewsRevision_ = w.revision();
+    const std::vector<JointView>& views = jointViews_;
     if (d.active) {
         const Entity e = w.find_by_id(d.id);
         if (e.is_null() || !w.alive(e) || !w.has<Joint3D>(e) || d.primary != selection_.primary() ||
@@ -230,6 +241,12 @@ bool Editor::joints_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered)
                 const Vec2 p = canvas.project(h.world);
                 const float dist = std::hypot(p.x - mouse.x, p.y - mouse.y);
                 if (dist > best) continue;
+                // An anchor often sits at the body's origin, on the centre square of Move and Scale: that click stays the
+                // gizmo's, or the body could not be moved from there (Select has no gizmo). gizmoShapes_: last frame's.
+                if (h.handle == JointHandle::Anchor || h.handle == JointHandle::ConnectedAnchor) {
+                    const GizmoKind under = gizmo_hit(gizmoShapes_, p, 0.0f).kind;
+                    if (under == GizmoKind::MovePlane || under == GizmoKind::ScaleAll) continue;
+                }
                 best = dist;
                 view = &v;
                 hit = h;
@@ -263,16 +280,17 @@ bool Editor::joints_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered)
             d.start = *jt;
             d.redoBefore = redo_;
             d.dirtyBefore = dirty_;
-            // What the drag may change, as it was.
+            // What the drag may change, as it was: unrounded, so Esc puts back exactly that (the drag's writes are rounded).
             d.startFields = Json::object();
+            auto exact = [](Vec3 value) { return Json::array({value.x, value.y, value.z}); };
             switch (d.handle) {
                 case JointHandle::Anchor:
                     d.field = "anchor";
-                    d.startFields[d.field] = json_of(jt->anchor);
+                    d.startFields[d.field] = exact(jt->anchor);
                     break;
                 case JointHandle::ConnectedAnchor:
                     d.field = "connectedAnchor";
-                    d.startFields[d.field] = json_of(jt->connectedAnchor);
+                    d.startFields[d.field] = exact(jt->connectedAnchor);
                     break;
                 case JointHandle::Lower:
                 case JointHandle::Upper:
@@ -376,6 +394,7 @@ bool Editor::joints_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered)
                 } else {
                     for (const auto& [name, value] : fields.items()) d.lastFields[name] = value;
                     d.wrote = true;
+                    d.recorded = lastEditRecorded_;
                 }
             }
         }
@@ -384,14 +403,17 @@ bool Editor::joints_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered)
 }
 
 void Editor::joints_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size) {
-    const std::vector<JointView> views = joint_views(r, imgMin, size);
-    if (views.empty()) return;
+    // joints_frame runs only while the viewport's clicks may go to a joint: with a tool on, or the game playing, the lines
+    // are drawn without handles. Its views are read again only when something was written since.
+    const bool handles = jointViewsFrame_ == uiFrame_;
+    if (!handles || jointViewsRevision_ != world().revision()) jointViews_ = joint_views(r, imgMin, size);
+    if (jointViews_.empty()) return;
     const JointCanvas canvas(r, imgMin, size);
-    for (const JointView& v : views) {
+    for (const JointView& v : jointViews_) {
         draw_joint(dl, canvas, v.frame, v.radius);
         at_track_at("jointdraw:" + v.id + (v.frame.problem.empty() ? "" : ":problem"), canvas.project(v.frame.anchor),
                     true);
-        if (!v.handles || play_ == PlayState::Playing) continue;
+        if (!handles || !v.handles) continue;
         for (const JointHandlePoint& h : joint_handles(v.frame, v.radius, v.ownConnected, v.ownSwing2)) {
             if (canvas.depth(h.world) <= kNear) continue;
             const std::string name = v.id + ":" + joint_handle_name(h.handle);
