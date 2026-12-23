@@ -128,7 +128,7 @@ GearState shift_step(const GearboxSettings& box, GearState state, const ShiftInp
         return s;
     }
     const float throttle = unit(in.throttle), brake = unit(in.brake);
-    const bool stopped = std::fabs(finite(in.speed)) < 0.5f;
+    const bool stopped = std::max(std::fabs(finite(in.speed)), finite(in.pace)) < 0.5f;
     if (box.autoReverse && stopped && brake > 0.1f && throttle < 0.1f) {
         go(-1);
     } else if (s.gear < 0) {

@@ -571,6 +571,11 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .read_only()
         .field("steeringAngle", &Vehicle::steeringAngle,
                "State: the angle of the steering at the middle of the front axle, degrees, positive to the right.")
+        .read_only()
+        .field("airTime", &Vehicle::airTime, "State: seconds since a wheel last touched the ground, 0 on the ground.")
+        .read_only()
+        .field("upsetTime", &Vehicle::upsetTime,
+               "State: seconds the vehicle has been lying on its side or roof, nearly still; 0 upright.")
         .read_only();
 
     r.add<Wheel>(
@@ -663,6 +668,14 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .field("grounded", &Wheel::grounded, "State: the tyre touches something.")
         .read_only()
         .field("surface", &Wheel::surface, "State: the name of the surface under the tyre; empty in the air.")
+        .read_only()
+        .field("surfaceGrip", &Wheel::surfaceGrip,
+               "State: what the ground last under the tyre multiplies its friction by (surface, weather and tyre).")
+        .read_only()
+        .field("surfaceRolling", &Wheel::surfaceRolling,
+               "State: the rolling resistance of the ground last under the tyre.")
+        .read_only()
+        .field("waterDepth", &Wheel::waterDepth, "State: metres of water over the bottom of the tyre; 0 when dry.")
         .read_only();
 }
 

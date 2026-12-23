@@ -78,6 +78,8 @@ struct Vehicle {
     float clutchEngagement = 0.0f;
     float speed = 0.0f;
     float steeringAngle = 0.0f;
+    float airTime = 0.0f;
+    float upsetTime = 0.0f;
 
     static Json default_torque_curve();
     static Json default_gears();
@@ -120,6 +122,9 @@ struct Wheel {
     float steeringAngle = 0.0f;
     bool grounded = false;
     std::string surface;
+    float surfaceGrip = 1.0f;
+    float surfaceRolling = 0.012f;
+    float waterDepth = 0.0f;
 };
 
 // What is wrong in the data of one component (pointers relative to it, like water_problems).
