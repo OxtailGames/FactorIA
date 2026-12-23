@@ -225,6 +225,9 @@ const std::vector<DocManifestEntry>& manifest() {
          "Animation pages: the Animator's state machine, the `when` grammar and *.animgraph.json files "
          "(Animator.graph).",
          aud({kGameAi})},
+        {"animation-graph-commands",
+         "Animation pages: animator.* (build and watch a state machine with commands), anim.check of a graph, a recipe.",
+         aud({kGameAi})},
         {"assets", "Generate, import and ship textures, models, sounds and other assets.", aud({kGameAi, kUser})},
         {"assets-generate", "Assets without a provider: house style, sounds, materials and SVG pictures.",
          aud({kGameAi, kUser})},

@@ -411,23 +411,32 @@ void check_sync(const Graph& g, const Character& c, Json& out) {
             names.insert(m.name);
         return names;
     };
+    // A clip that goes nowhere (an idle) has no steps to match: bare, it follows by the time gone and that is fine.
+    auto stands = [&](const std::string& clip) {
+        const std::string file = c.file_of(clip);
+        if (file.empty()) return false;
+        auto loaded = load_anim3d(file);
+        return loaded.ok() && (*loaded)->groundSpeed <= 0.05f && anim3d_root_motion(**loaded).groundSpeed <= 0.05f;
+    };
     auto judge = [&](const std::vector<std::string>& clips, const std::string& where, const Fix& off) {
         if (clips.size() < 2) return;
         std::set<std::string> common;
-        bool first = true;
-        std::vector<std::string> bare;
+        std::size_t marked = 0;
+        std::vector<std::string> bare;  // no markers
         for (const std::string& clip : clips) {
             const auto names = markers(clip);
             if (!names) return;
-            if (names->empty()) bare.push_back(clip);
-            if (first) {
+            if (names->empty())
+                bare.push_back(clip);
+            else if (marked++ == 0)
                 common = *names;
-                first = false;
-            } else {
+            else
                 std::erase_if(common, [&](const std::string& n) { return !names->contains(n); });
-            }
         }
-        if (!common.empty()) return;
+        if (marked > 0) {
+            std::erase_if(bare, stands);
+            if (bare.empty() && !common.empty()) return;
+        }
         std::string hint = "Give the clips markers of the same names (anim3d.sync_markers, or `markers` of the graph "
                            "file), or turn sync off";
         Fix fix = off;
