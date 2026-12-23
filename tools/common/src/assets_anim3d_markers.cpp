@@ -628,6 +628,10 @@ void measure_clip(const Anim3DClip& clip, const Rig3D& rig, bool idle, double& s
         std::error_code ec;
         std::string err;
         bool ok = true;
+        // The file that could not be written (open in another program) still holds what it had: leave it alone.
+        const bool untouched =
+            !d.contains("provenance") && !d["before"].is_null() && clip_before(projectDir, path) == d["before"];
+        if (untouched) continue;
         if (!d["before"].is_null())
             ok = tooling_detail::write_file(file, dump_json(d["before"]), &err);
         else if (stdfs::is_regular_file(file, ec))

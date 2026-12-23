@@ -759,10 +759,14 @@ Quat about_up(float deg) { return Quat::axis_angle_deg({0, 1, 0}, deg); }
 
 Travel hips_travel(const Rig3D& rig, const PoseFrame& first, const PoseFrame& last) {
     Travel out;
-    // A rig with a bone of its own for the hips moves them; in a rig.bake skeleton `root` is the hips.
-    for (const char* name : {"hips", "pelvis", "root"})
-        if (out.hips < 0) out.hips = rig.skeleton->find_node(name);
+    // A rig with a bone of its own for the hips moves them ("Hips", "rig:Pelvis"); in a rig.bake skeleton the root is the
+    // hips. Only bones count: a mesh node may be called "pelvis" too.
+    for (const int n : rig.bones) {
+        const std::string name = to_lower(rig.node(n).name);
+        if (out.hips < 0 && (name.ends_with("hips") || name.ends_with("pelvis"))) out.hips = n;
+    }
     if (out.hips < 0) out.hips = rig.find_role("root", 0, "");
+    if (out.hips < 0) out.hips = rig.find("root");
     if (out.hips < 0) return out;
     const std::size_t h = std::size_t(out.hips);
     out.start = {first.pos[h].x, 0.0f, first.pos[h].z};
@@ -783,6 +787,8 @@ bool anim3d_is_cycle(const Anim3DClip& clip, const SkeletonAsset* sk) {
     const PoseFrame last = pose_frame(*sk, clip_pose(clip, binding, rig, clip.duration));
     const Travel travel = hips_travel(rig, first, last);
     if (travel.hips < 0) return false;
+    // A turn on the spot ends in the pose it began with, but its feet do not repeat: they stay where the turn put them.
+    if (std::fabs(travel.turn) > 20.0f && length(travel.distance) < 0.05f) return false;
     // The hips and everything they carry end as they began, seen from where the hips have got to.
     const Quat back = about_up(-travel.turn);
     for (int n = 0; n < rig.node_count(); ++n) {

@@ -139,6 +139,20 @@ Anim3DClip travelling(const Anim3DClip& walk, float shift, float length) {
     return out;
 }
 
+// The .glb as another program names its bones: the hips are "Hips" and no bone has a role for them (both words are as long as
+// the ones they replace, so the chunk sizes stand).
+std::string with_foreign_hips(std::string bytes) {
+    std::size_t renamed = 0;
+    for (const auto& [from, to] : {std::pair<std::string, std::string>{"\"name\":\"root\"", "\"name\":\"Hips\""},
+                                   {"\"role\":\"root\"", "\"role\":\"none\""}})
+        for (std::size_t at = bytes.find(from); at != std::string::npos; at = bytes.find(from, at + 1)) {
+            bytes.replace(at, from.size(), to);
+            ++renamed;
+        }
+    CHECK(renamed >= 2);
+    return bytes;
+}
+
 // The .glb `bytes` with `clip` as one more animation called `name`.
 std::string with_animation(const std::string& bytes, const Anim3DClip& clip, const std::string& name) {
     const auto u32 = [&](std::size_t at) {
@@ -299,6 +313,14 @@ TEST_CASE("anim3d.sync_markers reads a walk that travels as a cycle, and a part 
               doctest::Approx(0.5 * d).epsilon(0.1));
     }
 
+    // The same walk on a skeleton whose hips have another program's name.
+    write_all(p.file("assets/models/walking.rig.glb"),
+              with_foreign_hips(with_animation(read_all(p.file(kRig)), cycle, "Travel")));
+    const Json foreign = p.ok("anim3d.sync_markers", asGltf);
+    INFO(foreign.dump());
+    CHECK(times_of(foreign["markerList"], "footL").size() == 1);
+    CHECK(times_of(foreign["markerList"], "footR").size() == 1);
+
     // Seven tenths of it is no cycle: footL is down from the first frame and did not land there.
     const Anim3DClip part = travelling(**walk, float(shift), 0.7f);
     write_all(p.file("assets/models/walking.rig.glb"), with_animation(read_all(p.file(kRig)), part, "Travel"));
@@ -307,6 +329,34 @@ TEST_CASE("anim3d.sync_markers reads a walk that travels as a cycle, and a part 
     CHECK(times_of(r["markerList"], "footL").empty());
     REQUIRE(times_of(r["markerList"], "footR").size() == 1);
     CHECK(times_of(r["markerList"], "footR")[0] == doctest::Approx(0.45 * d).epsilon(0.08));
+}
+
+TEST_CASE("a turn on the spot is no cycle, a walk that turns as it goes is one") {
+    MarkerProject p;
+    const ProjectRoot root(p.dir);
+    const auto rig = load_skeleton(kRig);
+    REQUIRE(rig.ok());
+    for (const bool walks : {false, true}) {
+        Anim3DClip clip;
+        clip.duration = 1.0f;
+        clip.quat = false;
+        clip.loop = false;
+        Anim3DTrack turn, move;
+        turn.bone = move.bone = "root";
+        turn.channel = Anim3DChannel::Rotation;
+        move.channel = Anim3DChannel::Translation;
+        for (const float t : {0.0f, 1.0f}) {
+            ClipKey key;
+            key.t = t;
+            key.value = {0, 90.0f * t, 0, 0};
+            turn.keys.push_back(key);
+            key.value = {0, 0, walks ? t : 0.0f, 0};
+            move.keys.push_back(key);
+        }
+        clip.tracks = {turn, move};
+        INFO(walks);
+        CHECK(anim3d_is_cycle(clip, rig->get()) == walks);
+    }
 }
 
 TEST_CASE("anim3d.sync_markers finds the plants of generated clips within a frame of the generator's own") {
@@ -492,6 +542,19 @@ TEST_CASE("anim3d.blend_space takes back the clips it wrote when a later file ca
     CHECK_FALSE(p.exists(kGraph));
     CHECK(std::filesystem::is_directory(p.file("anim/hero_run.anim.json")));
     if (p.exists("assets.json")) CHECK_FALSE(has(read_all(p.file("assets.json")), "anim/hero_walk.anim.json"));
+}
+
+TEST_CASE("anim3d.blend_space that fails half way puts back the clips it had replaced, and their records") {
+    MarkerProject p;
+    p.generate(kWalk, "walk", Json::object({{"direction", 90}}));
+    const Json walk = p.doc(kWalk);
+    const std::string records = read_all(p.file("assets.json"));
+    std::filesystem::create_directories(p.file("anim/hero_run.anim.json"));
+    const std::string error = p.error("anim3d.blend_space", {{"rig", kRig}, {"overwrite", true}});
+    INFO(error);
+    CHECK(has(error, "Nothing of this call was left written."));
+    CHECK(p.doc(kWalk) == walk);
+    CHECK(Json::parse(read_all(p.file("assets.json"))) == Json::parse(records));
 }
 
 TEST_CASE("anim3d.sync_markers that finds nothing answers with the markers the graph has") {
