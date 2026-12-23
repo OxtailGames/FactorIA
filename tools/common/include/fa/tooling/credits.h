@@ -25,7 +25,8 @@ struct LicenseFinding {
     // "error": the licence does not allow the use (stops an export with export.licenseCheck "error"); "warning": the
     // licence is missing, unclear or asks for something the credits must carry.
     std::string severity;
-    // "noLicense" | "unknownLicense" | "forbidsUse" | "attributionMissing" | "shareAlike" | "noDerivatives"
+    // "noLicense" | "unknownLicense" | "forbidsUse" | "attributionMissing" | "shareAlike" | "noDerivatives" |
+    // "noRedistribution"
     std::string kind;
     std::string path;     // the asset, project-relative
     std::string pointer;  // JSON pointer into assets.json
