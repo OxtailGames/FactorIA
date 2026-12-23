@@ -49,9 +49,11 @@ struct AnimLayerDef {
 std::vector<AnimGraphIssue> read_anim_mask(const Json& mask, const std::string& pointer, AnimMaskDef& out);
 
 // Reads a `layers` array into `out` (entries that are no objects are left out). `masks`: the named masks a `mask` text
-// refers to (the graph file's; null or not an object: none). `pointer`: the pointer of the array.
+// refers to (the graph file's; null or not an object: none). `pointer`: the pointer of the array. `elsewhere`: layers
+// declared outside this array (the graph file's, for an Animator's own ones), which `sync` may name too.
 std::vector<AnimGraphIssue> read_anim_layers(const Json& layers, const Json& masks, const std::string& pointer,
-                                             std::vector<AnimLayerDef>& out);
+                                             std::vector<AnimLayerDef>& out,
+                                             const std::vector<AnimLayerDef>& elsewhere = {});
 
 // The layers an Animator ends up with: the graph file's, each replaced by the inline one of the same name, then the other
 // inline ones.

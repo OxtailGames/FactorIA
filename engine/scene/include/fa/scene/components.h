@@ -2024,6 +2024,11 @@ struct AnimatorRuntime {
     std::string layer;
     float speedScale = 1.0f;
     float syncPhase = -1.0f;
+    // ---- MotionMatcher (motion_match.h). Written by its step and consumed by the next update_animators: the pose it
+    // shows replaces this Animator's, which is then not built, and a layer with `"sync": "base"` follows its clip.
+    bool matched = false;
+    bool matchedLoop = false;
+    float matchedTime = 0.0f, matchedDuration = 0.0f;  // seconds into the clip it plays, and that clip's length
 };
 
 // Skeletal animation of a skinned glTF model, played by the animation system every fixed step (headless runs too).

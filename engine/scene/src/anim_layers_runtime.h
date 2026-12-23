@@ -37,6 +37,7 @@ struct AnimLayers {
     Json from;                                   // the inline `layers` the list was made from
     std::shared_ptr<const AnimGraphAsset> file;  // ... and the graph file
     bool built = false;
+    bool redraw = false;  // something changed outside a step (a script, the list): the next one builds the pose
 };
 
 // The layers of `a` over `pose` (the base graph's, or the matched one), in order. Nothing without layers.

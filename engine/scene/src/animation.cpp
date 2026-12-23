@@ -1187,6 +1187,12 @@ void advance(World& w, Entity e, Animator& a, float dt, float step) {
         if (!rt.finished && step > 0.0f) fire_events(w, e, a, playing, rt.prevTime, 0.0f);
         a.time = 0.0f;
         rt.prevTime = 0.0f;
+        // A layer's clip with no length is over as soon as it has played: a one-shot gives the layer back.
+        if (!rt.layer.empty() && !a.loop && !rt.finished) {
+            rt.finished = true;
+            a.playing = false;
+            emit_finished(w, e, a);
+        }
     } else if (a.loop) {
         rt.machine.cycles += double(step) / double(dur);
         if (rt.machine.reverse) {
@@ -2216,6 +2222,7 @@ bool sync_layers(World& w, Entity e, Animator& a) {
     AnimLayers& ls = rt.layers.ensure();
     if (ls.built && ls.file == file && ls.from == a.layers) return false;
     ls.built = true;
+    ls.redraw = true;
     ls.file = file;
     ls.from = a.layers;
 
@@ -2223,7 +2230,7 @@ bool sync_layers(World& w, Entity e, Animator& a) {
     const Json& masks = file ? file->masks : none;
     std::vector<AnimLayerDef> fileDefs, ownDefs, defs;
     if (file) read_anim_layers(file->layers, masks, "/layers", fileDefs);  // the loader reported what is wrong there
-    for (const AnimGraphIssue& issue : read_anim_layers(a.layers, masks, "/layers", ownDefs))
+    for (const AnimGraphIssue& issue : read_anim_layers(a.layers, masks, "/layers", ownDefs, fileDefs))
         FA_WARN("animation", "entity '{}' Animator: {}: {} {}", w.id_of(e), issue.pointer, issue.message, issue.hint);
     merge_anim_layers(fileDefs, ownDefs, defs);
 
@@ -2324,6 +2331,17 @@ float cycle_of(const Animator& a) {
     return dur > 0.0f ? std::clamp(a.time / dur, 0.0f, 1.0f) : -1.0f;
 }
 
+// The place of the base in its cycle, for a layer with `"sync": "base"`. With a MotionMatcher it is that of the clip it
+// plays, `dt` further on: the matcher advances after the layers (a jump reaches them one step later).
+float base_cycle(const Animator& a, bool matched, float dt) {
+    if (!matched) return cycle_of(a);
+    const AnimatorRuntime& rt = a.rt;
+    const float dur = rt.matchedDuration;
+    if (!(dur > 0.0f)) return -1.0f;
+    const float t = rt.matchedTime + std::max(dt, 0.0f);
+    return (rt.matchedLoop ? std::fmod(t, dur) : std::min(t, dur)) / dur;
+}
+
 // What a layer reads of its Animator, lent for a call (and given back by the same call).
 void lend(Animator& a, Animator& p, Json& blend) {
     std::swap(a.values, p.values);
@@ -2335,8 +2353,10 @@ void lend(Animator& a, Animator& p, Json& blend) {
 // One step of the layers, after the base's; true when the pose changes with it.
 bool step_layers(World& w, Entity e, Animator& a, float dt) {
     AnimatorRuntime& rt = a.rt;
-    bool dirty = sync_layers(w, e, a);
+    sync_layers(w, e, a);
     AnimLayers& ls = *rt.layers.get();
+    bool dirty = std::exchange(ls.redraw, false);
+    const bool matched = rt.matched && w.get<MotionMatcher>(e);
     if (ls.list.empty()) {
         if (!(a.layers.is_array() && !a.layers.empty()) && !(ls.file && !ls.file->layers.is_null())) rt.layers.reset();
         return dirty;
@@ -2373,10 +2393,10 @@ bool step_layers(World& w, Entity e, Animator& a, float dt) {
         }
         l.live = true;
         Animator& p = l.play;
-        p.rt.syncPhase = -1.0f;
-        if (l.def.sync == "base") {
-            p.rt.syncPhase = cycle_of(a);
-        } else if (!l.def.sync.empty()) {
+        p.rt.syncPhase = -1.0f;  // a one-shot runs on its own time: it has to end
+        if (!l.once && l.def.sync == "base") {
+            p.rt.syncPhase = base_cycle(a, matched, dt);
+        } else if (!l.once && !l.def.sync.empty()) {
             for (const AnimLayer& other : ls.list)
                 if (&other != &l && other.def.name == l.def.sync) p.rt.syncPhase = cycle_of(other.play);
         }
@@ -2569,11 +2589,17 @@ void update_animators(World& world, float dt) {
                 resolve_skeleton(world, e, a, &why);
                 warn_once(world, e, a, why);
             }
-        } else if (rate_allows_pose(a, update_one(world, e, a, dt))) {
+        } else {
+            const bool changed = update_one(world, e, a, dt);
+            // A MotionMatcher that posed the character last step writes over this one too: its pose is not built twice.
+            const bool matched =
+                std::exchange(a.rt.matched, false) && !a.palette.empty() && world.get<MotionMatcher>(e) != nullptr;
+            if (!rate_allows_pose(a, changed)) return;
             // SpringBones start from the solved pose, and a Face turns its eye bones on top of it (update_face_eyes)
             // (a BoneAttachment reads the solved pose too)
             a.rt.needsSolvedPose = world.get<SpringBones>(e) != nullptr || world.get<Face>(e) != nullptr ||
                                    ((a.rt.boneTarget || a.rt.boneQueried) && world.get<IK3D>(e) != nullptr);
+            if (matched) return;
             posed.push_back(e);
             nodes += a.rt.skeleton->nodes.size();
         }
@@ -2767,7 +2793,8 @@ Result<void> animator_set_layer_weight(World& w, Entity e, std::string_view laye
     if (!found) return found.error();
     weight = std::isfinite(weight) ? std::clamp(weight, 0.0f, 1.0f) : 0.0f;
     // An inline layer shows its weight in `layers`, like a 2D one (one that follows a parameter keeps following it
-    // there, and saves keep what was set here).
+    // there, and saves keep what was set here). The list in play takes the same change, so it is not read again.
+    AnimLayers& ls = *a.rt.layers.get();
     if ((*found)->def.weightParam.empty() && a.layers.is_array())
         for (std::size_t i = 0; i < a.layers.size(); ++i) {
             Json& cfg = a.layers[i];
@@ -2776,12 +2803,14 @@ Result<void> animator_set_layer_weight(World& w, Entity e, std::string_view laye
             const bool this_one = name != cfg.end() && name->is_string() && !name->get_ref<const std::string&>().empty()
                                       ? name->get_ref<const std::string&>() == layer
                                       : std::format("layer{}", i) == layer;
-            if (this_one) cfg["weight"] = double(weight);
+            if (!this_one) continue;
+            cfg["weight"] = double(weight);
+            ls.from[i]["weight"] = double(weight);
+            (*found)->def.weight = weight;
         }
-    found = find_layer(w, e, a, layer);
-    if (!found) return found.error();
     AnimLayer& l = **found;
     restore_layer(a, l);
+    ls.redraw = true;  // a weight set at once is no change the step would see
     l.overrideWeight = weight;
     if (fadeSeconds > 0.0f && std::isfinite(fadeSeconds)) {
         l.rate = std::abs(weight - l.weight) / fadeSeconds;
@@ -2812,6 +2841,7 @@ Result<void> animator_play_layer(World& w, Entity e, std::string_view layer, std
     if (!resolve_skeleton(w, e, a, &why))
         return make_error(std::format("cannot play '{}' on layer '{}': {}", clip, layer, why));
     prepare_layer(w, e, a, l);
+    a.rt.layers.get()->redraw = true;  // what changes at once here is no change the step would see
     Animator& p = l.play;
     const float fadeOut = options.fadeOut >= 0.0f && std::isfinite(options.fadeOut) ? options.fadeOut : fade;
     if (!l.def.states.empty()) {

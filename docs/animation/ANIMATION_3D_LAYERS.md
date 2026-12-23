@@ -36,12 +36,12 @@ order of the array, each over what is below it.
 | `name` | Used by `setLayerWeight` and `playLayer`, and in the `layer` field of its events. Default `layer<index>`. |
 | `clip`, `blend`, or `states` + `transitions` | What it plays: one clip, a [blend](ANIMATION_GRAPH.md#blend-states), or a state machine of its own with substates and fades. `state` picks its first state. `states` wins over the other two, `blend` over `clip`. None of them: it waits for `playLayer`. |
 | `mask` | The bones it drives (below), or the name of a mask. Absent: every node. |
-| `weight` | 0 to 1 (default 1), or the name of a parameter (a number, clamped, or a boolean). |
+| `weight` | 0 to 1 (default 1; a number outside is clamped and reported), or the name of a parameter (a number, clamped, or a boolean). |
 | `mode` | `override` (default) or `additive` (below). |
 | `space` | `local` (default) or `model` (below). |
 | `speed` | Playback speed of the layer (default 1). |
 | `loop` | Whether its clip loops; without it the clip file's `loop` applies. |
-| `sync` | `"base"` or the name of another layer: it copies that one's place in its cycle (0 to 1), so its own speed is not used. A layer later in the list gives the place of the step before. |
+| `sync` | `"base"` or the name of another layer: it copies that one's place in its cycle (0 to 1), so its own speed is not used. A layer later in the list gives the place of the step before. A `once` clip runs on its own time. Over a MotionMatcher, `"base"` is the clip the matcher plays, and a jump of the matcher reaches the layer one step later. |
 | `root` | `true`: its root motion replaces the base's, by its weight (needs `Animator.rootMotion`). Without it the base moves the entity. |
 
 The machine of a layer reads the Animator's `params` and triggers (a trigger is seen by the base and by every layer in
@@ -96,7 +96,8 @@ of the model, with a suggestion, and a mask that leaves every bone at 0.
 - `animator.playLayer(layer, clip, fade)` or `playLayer(layer, clip, { fade, fadeOut, once })`: the layer plays that
   clip. `fade` defaults to `Animator.fade`. A layer that was playing nothing fades in over what is below.
 - `once: true` plays it one time and then goes back to what the layer declares (a cross-fade of `fadeOut` seconds,
-  default `fade`), or, when it declares nothing, fades the layer out over `fadeOut`.
+  default `fade`), or, when it declares nothing, fades the layer out over `fadeOut`. A clip with no length is over at its
+  first step.
 - `playLayer(layer, "")` fades the layer out and leaves it playing nothing.
 - A layer with `states` is driven by its transitions; `playLayer(layer, "combat/slash")` jumps to that state.
 

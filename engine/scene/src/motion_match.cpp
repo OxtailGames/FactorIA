@@ -1167,6 +1167,11 @@ void step_one(World& world, Entity e, MotionMatcher& m, Animator& a, float dt) {
     } else {
         rt.foot = {};
     }
+    const ClipInfo& playing = cache->clips[db.entries[std::size_t(rt.entry)].clip];
+    a.rt.matched = true;
+    a.rt.matchedLoop = playing.loop;
+    a.rt.matchedTime = rt.clipTime;
+    a.rt.matchedDuration = playing.duration;
     anim_apply_layers(a, a.rt.pose);  // the Animator's layers go over the matched pose as they do over its clips
     write_pose(world, e, a);
 

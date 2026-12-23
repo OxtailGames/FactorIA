@@ -123,7 +123,8 @@ std::vector<AnimGraphIssue> read_anim_mask(const Json& mask, const std::string& 
 }
 
 std::vector<AnimGraphIssue> read_anim_layers(const Json& layers, const Json& masks, const std::string& pointer,
-                                             std::vector<AnimLayerDef>& out) {
+                                             std::vector<AnimLayerDef>& out,
+                                             const std::vector<AnimLayerDef>& elsewhere) {
     out.clear();
     Issues issues;
     static const char* kExample =
@@ -163,9 +164,14 @@ std::vector<AnimGraphIssue> read_anim_layers(const Json& layers, const Json& mas
             if (other.name == d.name)
                 problem(issues, at + "/name", "two layers are called '" + d.name + "'", "Give each its own name.");
         if (auto it = l.find("weight"); it != l.end()) {
-            if (it->is_number())
-                d.weight = unit(it->get<double>());
-            else if (it->is_boolean())
+            if (it->is_number()) {
+                const double v = it->get<double>();
+                if (!(v >= 0.0 && v <= 1.0))
+                    problem(issues, at + "/weight",
+                            "`weight` of a layer must be a number from 0 to 1, got " + describe_json_value(*it),
+                            "Example: \"weight\": 1 or \"weight\": \"aim\".");
+                d.weight = unit(v);
+            } else if (it->is_boolean())
                 d.weight = it->get<bool>() ? 1.0f : 0.0f;
             else if (it->is_string() && !it->get_ref<const std::string&>().empty())
                 d.weightParam = it->get<std::string>();
@@ -265,7 +271,9 @@ std::vector<AnimGraphIssue> read_anim_layers(const Json& layers, const Json& mas
         std::vector<std::string> others{"base"};
         for (std::size_t j = 0; j < out.size(); ++j)
             if (j != i) others.push_back(out[j].name);
-        // A layer of the graph file may be named from an inline one, so this only warns.
+        for (const AnimLayerDef& other : elsewhere)
+            if (other.name != d.name) others.push_back(other.name);
+        // A graph file does not know the inline layers of the Animators that use it, so this only warns.
         if (std::find(others.begin(), others.end(), d.sync) == others.end())
             problem(issues, pointer + "/" + std::to_string(from[i]) + "/sync",
                     "there is no other layer called '" + d.sync + "' to sync with", did_you_mean(d.sync, others), true);

@@ -3,18 +3,21 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "../../audio/tests/alloc_counter.h"
 #include "fa/core/fs.h"
 #include "fa/core/jobs.h"
+#include "fa/core/log.h"
 #include "fa/scene/anim3d.h"
 #include "fa/scene/anim_graph.h"
 #include "fa/scene/anim_layers.h"
@@ -66,6 +69,9 @@ struct Project {
                          {"bone":"Tip","channel":"weights","target":"smile","keys":[{"t":0,"value":1}]})");
         write("step.anim.json", R"({"format":"factoria.anim3d/1","duration":1,"loop":true,"tracks":[
             {"bone":"Root","channel":"translation","keys":[{"t":0,"value":[0,0,0]},{"t":1,"value":[0,0,2]}]}]})");
+        // A pose with no length, as a one-key clip of a model file is.
+        write("pose.anim.json", R"({"format":"factoria.anim3d/1","duration":0,"loop":false,"tracks":[
+            {"bone":"Tip","channel":"rotation","keys":[{"t":0,"value":[0,0,90]}]}]})");
     }
     ~Project() {
         fs::set_project_root(old);
@@ -81,7 +87,8 @@ struct Project {
 
 const char* kClips =
     R"("base":"base.anim.json","aim":"aim.anim.json","tipOnly":"tipOnly.anim.json",)"
-    R"("kick":"kick.anim.json","sway":"sway.anim.json","step":"step.anim.json","smile":"smile.anim.json")";
+    R"("kick":"kick.anim.json","sway":"sway.anim.json","step":"step.anim.json","smile":"smile.anim.json",)"
+    R"("pose":"pose.anim.json")";
 
 // An Animator on the rig playing `base`, with `rest` (more fields of the component) after it.
 Entity add_hero(World& w, const std::string& rest, const std::string& id = "hero") {
@@ -379,7 +386,8 @@ TEST_CASE("anim layers: a save in the middle goes on the same, weights, one-shot
 }
 
 TEST_CASE("anim layers: sync follows the base's cycle, root takes its movement, stop starts them over") {
-    Stage s(R"("layers":[{"name":"sway","clip":"sway","sync":"base"}])");
+    // twice as fast if it did not follow: it would be 0.4 out at the step below
+    Stage s(R"("layers":[{"name":"sway","clip":"sway","sync":"base","speed":2}])");
     s.step(1, 0.0f);
     s.step(1, 0.25f);  // base (1 s) is a quarter in: so is sway, 0.2 out
     CHECK(s.position("Tip").x == doctest::Approx(0.2f).epsilon(0.001));
@@ -390,6 +398,81 @@ TEST_CASE("anim layers: sync follows the base's cycle, root takes its movement, 
     r.step();
     r.step(1, 0.25f);
     CHECK(r.a().rootDelta.z == doctest::Approx(0.5f).epsilon(0.001));
+}
+
+TEST_CASE("anim layers: a weight set or a layer emptied at once shows while everything stands still") {
+    Stage s(R"("layers":[{"name":"hit","clip":"aim","loop":false}])");
+    s.step(70);  // the layer's clip is over
+    s.a().playing = false;
+    s.step();
+    CHECK(apart(s.local("Tip"), turn(0, 0, 90)) < 0.05f);
+    REQUIRE(animator_set_layer_weight(s.world, s.e, "hit", 0.25f, 0.0f).ok());
+    s.step();
+    CHECK(apart(s.local("Tip"), turn(0, 0, 45)) < 0.05f);
+    REQUIRE(animator_play_layer(s.world, s.e, "hit", "", 0.0f).ok());
+    s.step();
+    CHECK(apart(s.local("Tip"), turn(0, 0, 30)) < 0.05f);
+}
+
+TEST_CASE("anim layers: a one-shot with no length ends, and one on a layer with `sync` runs on its own time") {
+    Stage s(R"("layers":[{"name":"hit"}])");
+    s.step();
+    REQUIRE(animator_play_layer(s.world, s.e, "hit", "pose", 0.0f, {true, 0.0f}).ok());
+    s.step(3);
+    CHECK(s.count("anim.finished", "hit") == 1);
+    CHECK(apart(s.local("Tip"), turn(0, 0, 30)) < 0.05f);
+
+    Stage r(R"("layers":[{"name":"hit","clip":"sway","sync":"base"}])");
+    r.step(20);
+    REQUIRE(animator_play_layer(r.world, r.e, "hit", "kick", 0.0f, {true, 0.0f}).ok());
+    r.step(40);  // the kick takes 0.5 s, the base's cycle 1 s
+    CHECK(r.count("kick.hit", "hit") == 1);
+    CHECK(r.count("anim.finished", "hit") == 1);
+}
+
+// How many logged messages hold `needle`, while it lives.
+struct LogCount {
+    std::shared_ptr<std::atomic<int>> n = std::make_shared<std::atomic<int>>(0);
+    int id;
+    explicit LogCount(std::string needle)
+        : id(add_log_sink([count = n, text = std::move(needle)](const LogEntry& e) {
+              if (e.message.find(text) != std::string::npos) ++*count;
+          })) {}
+    ~LogCount() { remove_log_sink(id); }
+};
+
+TEST_CASE("anim layers: setting a weight every step does not read the layers again") {
+    const LogCount told("nope");  // said each time the layer's mask is made
+    Stage s(R"("layers":[{"name":"arm","clip":"aim","mask":{"bones":["Tip","nope"]}}])");
+    s.step();
+    for (int i = 1; i <= 5; ++i) {
+        REQUIRE(animator_set_layer_weight(s.world, s.e, "arm", 0.1f * float(i), 0.0f).ok());
+        s.step();
+    }
+    CHECK(*told.n == 1);
+    CHECK(s.a().layers[0]["weight"].get<double>() == doctest::Approx(0.5));
+    CHECK(apart(s.local("Tip"), turn(0, 0, 60)) < 0.05f);
+}
+
+TEST_CASE("anim layers: an inline layer may sync with one of the graph file's, and a weight out of range is told") {
+    Project project;
+    Project::write("hero.animgraph.json", R"({"format":"factoria.animgraph/1",
+        "layers":[{"name":"arms","clip":"aim"}]})");
+    const LogCount told("to sync with");
+    World world;
+    add_hero(world, R"("graph":"hero.animgraph.json","layers":[{"name":"tail","clip":"sway","sync":"arms"}])");
+    update_animators(world, kDt);
+    CHECK(*told.n == 0);
+    add_hero(world, R"("layers":[{"name":"tail","clip":"sway","sync":"arms"}])", "alone");
+    update_animators(world, kDt);
+    CHECK(*told.n == 1);
+
+    std::vector<AnimLayerDef> defs;
+    const auto issues = read_anim_layers(Json::parse(R"([{"clip":"aim","weight":2}])"), Json(), "/layers", defs);
+    REQUIRE(issues.size() == 1);
+    CHECK(issues[0].pointer == "/layers/0/weight");
+    REQUIRE(defs.size() == 1);
+    CHECK(defs[0].weight == 1.0f);
 }
 
 TEST_CASE("anim layers: a graph file declares layers and masks, inline layers replace them by name") {
@@ -416,7 +499,7 @@ TEST_CASE("anim layers: worker threads give the same poses, and a warm step allo
         if (threads > 0) REQUIRE(jobs::start(jobs::Settings::threads(threads)).ok());
         World world;
         std::vector<Entity> all;
-        for (int i = 0; i < 40; ++i)
+        for (int i = 0; i < 200; ++i)  // 3 nodes each: past the size from which the poses are built as jobs
             all.push_back(add_hero(world,
                                    R"("layers":[{"name":"sway","clip":"sway","weight":0.5},
                                       {"name":"arms","clip":"aim","space":"model","mask":{"bones":["Tip"]}}])",

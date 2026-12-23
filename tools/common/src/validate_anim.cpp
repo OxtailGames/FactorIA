@@ -435,21 +435,10 @@ void check_layers_3d(const std::string& file, const Animator& an, const AnimGrap
     const Json& masks = graph ? graph->masks : none;
     std::vector<AnimLayerDef> fileDefs, ownDefs, defs;
     if (graph) read_anim_layers(graph->layers, masks, "/layers", fileDefs);  // the file's own check reports these
-    const std::vector<AnimGraphIssue> own = read_anim_layers(an.layers, masks, "/layers", ownDefs);
+    const std::vector<AnimGraphIssue> own = read_anim_layers(an.layers, masks, "/layers", ownDefs, fileDefs);
     merge_anim_layers(fileDefs, ownDefs, defs);
-    auto known = [&](const std::string& name) {
-        return std::any_of(defs.begin(), defs.end(), [&](const AnimLayerDef& d) { return d.name == name; });
-    };
-    for (const AnimGraphIssue& issue : own) {
-        // `sync` may name a layer of the graph file.
-        const std::size_t cut = issue.pointer.rfind("/sync");
-        if (cut != std::string::npos && cut + 5 == issue.pointer.size() &&
-            std::any_of(ownDefs.begin(), ownDefs.end(), [&](const AnimLayerDef& d) {
-                return known(d.sync) && issue.message.find("'" + d.sync + "'") != std::string::npos;
-            }))
-            continue;
+    for (const AnimGraphIssue& issue : own)
         report_graph_issue(report, issue, file, base.empty() ? base : base + issue.pointer, who);
-    }
     for (const AnimLayerDef& def : defs) {
         const int inlined = layer_index(an.layers, def.name);
         const int index = inlined >= 0 ? inlined : layer_index(graph ? graph->layers : none, def.name);
@@ -494,9 +483,9 @@ void check_layers_3d(const std::string& file, const Animator& an, const AnimGrap
             if (plain) {
                 if (issue.pointer.starts_with("/states/layer")) issue.pointer.erase(0, 13);
                 const std::string stand = "state 'layer'";  // the one state the plain clip was checked as
-                for (std::size_t at = issue.message.find(stand); at != std::string::npos;
-                     at = issue.message.find(stand))
-                    issue.message.replace(at, stand.size(), "the layer");
+                for (std::size_t pos = issue.message.find(stand); pos != std::string::npos;
+                     pos = issue.message.find(stand))
+                    issue.message.replace(pos, stand.size(), "the layer");
             }
             add(std::move(issue));
         }
