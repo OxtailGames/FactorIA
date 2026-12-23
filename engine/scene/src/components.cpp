@@ -4703,9 +4703,14 @@ static void register_physics3d(TypeRegistry& r) {
         .field("reference", &Joint3D::reference,
                "Written by the engine the first time the joint is simulated: the pose limits and angles are measured "
                "from (18 numbers, not meant to be edited). It is saved with the scene. Changing type, connected, axis, "
-               "anchor or autoAnchor takes it again from the pose then; set it to [] to do that yourself after moving "
-               "or turning a body by hand. A prefab made from an entity leaves it out for a joint to the world or "
-               "to a body outside the prefab, so each instance takes its own.")
+               "anchor or autoAnchor takes it again from the pose then, as does connectedAnchor when it names a point "
+               "of the `connected` body (autoAnchor false, or a distance joint); set it to [] to do that yourself "
+               "after moving or turning a body by hand, also for a duplicated or pasted copy of a joint to the world, "
+               "which keeps the original's. The slider position and the distance length in it follow the entity's "
+               "scale (an instance twice as big has them doubled; lowerLimit, upperLimit and length stay in meters). "
+               "A prefab made from an entity leaves it out for a joint to the world or to a body outside the prefab, "
+               "so each instance takes its own, and prefab.overrides, prefab.apply and prefab.revert do not count it "
+               "as a difference.")
         .field("referenceBody", &Joint3D::referenceBody,
                "Written by the engine: the `connected` entity `reference` was taken against.")
         .field("angle", &Joint3D::angle, "Runtime: the current hinge angle in degrees, relative to the reference pose.")

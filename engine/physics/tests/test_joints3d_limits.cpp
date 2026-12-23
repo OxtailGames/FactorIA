@@ -515,6 +515,8 @@ TEST_CASE("3d joint: values that cannot work are explained and simulate nothing 
               j.enableSpring = true;
           }).find("springHertz") != std::string::npos);
     CHECK(problem([](Joint3D& j) { j.motorSpeed = std::nanf(""); }).find("finite") != std::string::npos);
+    CHECK(problem([](Joint3D& j) { j.swingAxis.x = std::nanf(""); }).find("finite") != std::string::npos);
+    CHECK(problem([](Joint3D& j) { j.anchor.y = std::nanf(""); }).find("finite") != std::string::npos);
 }
 
 TEST_CASE("3d joint: every type stays finite with mass 1000:1 and at scale 0.01 and 100") {
@@ -587,4 +589,144 @@ TEST_CASE("3d joint: the same result with 0, 1 and 8 job threads") {
     const std::string inline_ = simulate(0);
     CHECK(simulate(1) == inline_);
     CHECK(simulate(8) == inline_);
+}
+
+TEST_CASE("3d joint: a number that is not finite in an anchor or axis counts as 0 and the body still sleeps") {
+    Sim s;
+    Entity e = add_hanging(s.world);
+    Joint3D* j = s.world.get<Joint3D>(e);
+    j->autoAnchor = false;
+    j->connectedAnchor = {std::nanf(""), 0, 0};
+    j->swingAxis = {std::nanf(""), 0, 0};
+    j->axis = {0, -1, std::nanf("")};
+    s.run(120);
+    CHECK(finite(s.world, e));
+    bool awake = true;
+    for (const Json& body : s.physics.debug_state(s.world))
+        if (body.value("entity", "") == "limb") awake = body.value("awake", true);
+    CHECK_FALSE(awake);  // NaN != NaN must not count as an edit of the joint every step
+    for (const float v : s.world.get<Joint3D>(e)->reference) CHECK(std::isfinite(v));
+}
+
+TEST_CASE("3d joint limits: a motor or a limit that is switched off lets go") {
+    // A level arm held by its motor.
+    {
+        Sim s;
+        Entity rod = add_rod(s.world, -180.0f, 180.0f);
+        Joint3D* j = s.world.get<Joint3D>(rod);
+        j->useLimits = false;
+        j->useMotor = true;
+        j->maxMotorTorque = 100.0f;
+        s.run(60);
+        REQUIRE(std::fabs(rod_angle(s.world, rod)) < 2.0f);
+        s.world.get<Joint3D>(rod)->useMotor = false;
+        s.run(60);
+        CHECK(rod_angle(s.world, rod) < -30.0f);
+    }
+    // A level arm resting on its lower limit.
+    {
+        Sim s;
+        Entity rod = add_rod(s.world, 0.0f, 45.0f);
+        s.run(60);
+        REQUIRE(std::fabs(rod_angle(s.world, rod)) < 2.0f);
+        s.world.get<Joint3D>(rod)->useLimits = false;
+        s.run(60);
+        CHECK(rod_angle(s.world, rod) < -30.0f);
+    }
+    // The same arm on a ball joint (no swing) resting on a twist limit, and then that side is set free.
+    {
+        Sim s;
+        Entity rod = add_rod(s.world, 0.0f, 0.0f);
+        Joint3D* j = s.world.get<Joint3D>(rod);
+        j->type = JointType3D::Ball;
+        j->swingLimit = 0.0f;
+        j->twistLowerLimit = 0.0f;
+        j->twistUpperLimit = 45.0f;
+        s.run(60);
+        REQUIRE(std::fabs(rod_angle(s.world, rod)) < 3.0f);
+        s.world.get<Joint3D>(rod)->twistLowerLimit = -180.0f;
+        s.run(60);
+        CHECK(rod_angle(s.world, rod) < -30.0f);
+    }
+}
+
+TEST_CASE("3d joint ball: turns made with a free twist are not unwound by a limit set later") {
+    Sim s;
+    Entity limb = add_hanging(s.world);
+    s.world.get<Joint3D>(limb)->damping = 0.0f;
+    s.world.get<RigidBody3D>(limb)->angularDamping = 0.0f;
+    const auto heading = [&] {
+        const Vec3 x = world_dir(s.world, limb, {1, 0, 0});
+        return std::atan2(x.z, x.x) / kRad;
+    };
+    float last = heading(), turned = 0.0f;
+    const auto run = [&](int steps) {
+        for (int i = 0; i < steps; ++i) {
+            s.run(1);
+            const float now = heading();
+            turned += std::remainder(now - last, 360.0f);
+            last = now;
+        }
+    };
+    kick(s.world, limb, {0, 360, 0});  // about the joint's own axis: two full turns
+    run(120);
+    REQUIRE(std::fabs(turned) > 690.0f);
+    s.world.get<RigidBody3D>(limb)->angularVelocity = {};
+    Joint3D* j = s.world.get<Joint3D>(limb);
+    j->twistLowerLimit = -45.0f;
+    j->twistUpperLimit = 45.0f;
+    turned = 0.0f;
+    run(120);
+    CHECK(std::fabs(turned) < 5.0f);
+}
+
+TEST_CASE("3d joint limits: a prefab instanced twice as big keeps its slider and its rod without a jerk") {
+    const TempProjectRoot root;
+    Sim s;
+    Entity rig = s.world.create("rig", "rig");
+    Entity base = add_box(s.world, "base", {0, 0, 0}, {0.2f, 0.2f, 0.2f}, false);
+    Entity drawer = add_box(s.world, "drawer", {0, 1, 0}, {0.2f, 0.2f, 0.2f}, true);
+    Entity weight = add_box(s.world, "weight", {0, -2, 0}, {0.2f, 0.2f, 0.2f}, true);
+    for (const Entity e : {base, drawer, weight}) s.world.set_parent(e, rig);
+    s.world.get<RigidBody3D>(drawer)->gravityScale = 0.0f;
+    Joint3D& slide = s.world.add<Joint3D>(drawer);
+    slide.type = JointType3D::Slider;
+    slide.connected = base;
+    slide.axis = {1, 0, 0};
+    slide.useLimits = true;
+    slide.lowerLimit = 0.0f;
+    slide.upperLimit = 1.0f;
+    slide.useMotor = true;
+    slide.motorSpeed = 0.3f;
+    slide.maxMotorTorque = 100.0f;
+    Joint3D& rod = s.world.add<Joint3D>(weight);
+    rod.type = JointType3D::Distance;
+    rod.connected = base;
+    s.run(60);
+    s.world.get<Joint3D>(drawer)->useMotor = false;
+    s.world.get<RigidBody3D>(drawer)->velocity = {};
+    s.run(2);
+    const float slid = s.world.get<Joint3D>(drawer)->translation;
+    REQUIRE(slid == doctest::Approx(0.3f).epsilon(0.05));
+    REQUIRE(fs::write_text("prefabs/rig.prefab.json", make_prefab(s.world, rig).dump()).ok());
+
+    Sim big;
+    LoadReport report;
+    const Json overrides = Json::parse(R"({"components":{"Transform":{"scale":[2,2,2]}}})");
+    const Entity copy = instantiate_prefab(big.world, "prefabs/rig.prefab.json", kNullEntity, report, overrides);
+    REQUIRE_FALSE(copy.is_null());
+    REQUIRE(big.world.children(copy).size() == 3);
+    const Entity bigDrawer = big.world.children(copy)[1], bigWeight = big.world.children(copy)[2];
+    big.world.get<RigidBody3D>(bigDrawer)->velocity = {};
+    const Vec3 drawerStart = big.world.world_position(bigDrawer);
+    const Vec3 weightStart = big.world.world_position(bigWeight);
+    float worst = 0.0f;
+    for (int i = 0; i < 60; ++i) {
+        big.run(1);
+        worst = std::max({worst, length(big.world.world_position(bigDrawer) - drawerStart),
+                          length(big.world.world_position(bigWeight) - weightStart)});
+    }
+    CHECK(worst < 0.02f);
+    CHECK(big.world.get<Joint3D>(bigDrawer)->translation == doctest::Approx(2.0f * slid).epsilon(0.02));
+    CHECK(big.world.get<Joint3D>(bigWeight)->translation == doctest::Approx(4.0f).epsilon(0.02));
 }

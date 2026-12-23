@@ -674,3 +674,23 @@ TEST_CASE("prefab commands: a removed component and an added child together are 
         CHECK(s.call("prefab.overrides", Json{{"id", "a"}}).result["count"] == 0);
     }
 }
+
+TEST_CASE("prefab commands: the pose a joint was simulated from is not an override and never reaches the file") {
+    Session s;
+    s.set("a", "Joint3D", Json{{"reference", Json::array({1, 2})}});
+    CommandResult r = s.call("prefab.overrides", Json{{"id", "a"}});
+    REQUIRE_MESSAGE(r.ok, error_text(r));
+    CHECK(r.result["count"] == 1);  // the added component, without what the simulation wrote
+    CHECK_FALSE(r.result["overrides"][0]["value"].contains("reference"));
+    r = s.call("prefab.apply", Json{{"id", "a"}});
+    REQUIRE_MESSAGE(r.ok, error_text(r));
+    const Json file = s.project.json("prefabs/panel.prefab.json");
+    REQUIRE(file["entity"]["components"].contains("Joint3D"));
+    CHECK_FALSE(file["entity"]["components"]["Joint3D"].contains("reference"));
+    // Now the prefab has the joint: the reference of an instance is not a difference.
+    s.set("a", "Joint3D", Json{{"reference", Json::array({3, 4})}});
+    r = s.call("prefab.overrides", Json{{"id", "a"}});
+    REQUIRE_MESSAGE(r.ok, error_text(r));
+    CHECK(r.result["count"] == 0);
+    CHECK(s.saved("a")["components"]["Joint3D"]["reference"] == Json::array({3.0, 4.0}));  // a saved scene keeps it
+}

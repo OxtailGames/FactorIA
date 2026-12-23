@@ -843,6 +843,7 @@ private:
         // state holds it (`record`) and as the component was last seen holding it (`seenRecord`, `seenBody`).
         Quat rest;
         float restLength = 0.0f;
+        float slideScale = 1.0f, lengthScale = 1.0f;  // what the owner's scale does to a slide and to a length
         std::vector<float> record;
         ArrayF32 seenRecord;
         Entity seenBody;
