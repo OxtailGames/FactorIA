@@ -359,7 +359,8 @@ TEST_CASE("bake_cache: replace with children false refuses to take what it did n
     Rig r("lost");
     write_scene(r, R"({"id":"a","name":"Body","components":{"MeshRenderer":{}},"children":[
         {"id":"b","name":"Lamp","components":{"Light":{}},"children":[
-        {"id":"c","name":"Hat","components":{"MeshRenderer":{},"Collider3D":{}}}]}]})");
+        {"id":"c","name":"Hat","components":{"MeshRenderer":{},"Collider3D":{}}},
+        {"id":"d","name":"Dust","components":{"ParticleEmitter":{}}}]}]})");
     REQUIRE(r.e.commands().call("scene.load", {{"path", "scenes/other.scene.json"}}).ok);
     r.e.step(1);
     World& w = r.e.world();
@@ -370,6 +371,7 @@ TEST_CASE("bake_cache: replace with children false refuses to take what it did n
     CHECK(said.find("/replace") != std::string::npos);
     CHECK(said.find("'Lamp' (Light)") != std::string::npos);
     CHECK(said.find("'Hat' (MeshRenderer, Collider3D)") != std::string::npos);
+    CHECK(said.find("'Dust' (ParticleEmitter)") != std::string::npos);
     CHECK(said.find("scene.set_parent") != std::string::npos);
     CHECK(w.active_in_hierarchy(w.find("a")));
     CHECK_FALSE(stdfs::exists(r.dir / "assets/body.fageo"));

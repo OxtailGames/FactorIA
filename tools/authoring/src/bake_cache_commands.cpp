@@ -309,10 +309,10 @@ bool scene_has_wind(const World& w) {
 }
 
 // The visuals an entity can have that are not a mesh of a MeshRenderer.
+constexpr const char* kOther[] = {"Sprite",    "Text",    "ParticleEmitter", "Tilemap",   "VoxelVolume", "Water2D",
+                                  "Terrain3D", "Foliage", "Crowd",           "Billboard", "Shells"};
+
 void note_other_visuals(const World& w, Entity e, std::set<std::string>& warnings) {
-    static const char* const kOther[] = {"Sprite",      "Text",      "ParticleEmitter", "Tilemap",
-                                         "VoxelVolume", "Water2D",   "Terrain3D",       "Foliage",
-                                         "Crowd",       "Billboard", "Shells"};
     for (const TypeInfo* t : w.components_of(e))
         for (const char* other : kOther)
             if (t->name == other)
@@ -665,9 +665,14 @@ Json replace_with_cache(Engine::Impl& I, const Json& args, const Request& req, c
 }
 
 // `replace` deactivates the recorded entity and with it everything under it: what only the root was recorded of would
-// go unseen with it, so what draws, lights or collides there is named first.
+// go unseen with it, so what draws, lights, sounds or collides there is named first.
 void check_replaceable(const World& w, Entity root) {
-    static const char* const kLost[] = {"MeshRenderer", "GeometryCache", "Light", "Collider2D", "Collider3D"};
+    static const char* const kLost[] = {"MeshRenderer", "GeometryCache", "Light",
+                                        "Collider2D",   "Collider3D",    "AudioSource"};
+    const auto is_lost = [](const std::string& name) {
+        return std::find(std::begin(kLost), std::end(kLost), name) != std::end(kLost) ||
+               std::find(std::begin(kOther), std::end(kOther), name) != std::end(kOther);
+    };
     std::vector<std::string> lost;
     std::size_t more = 0;
     std::vector<Entity> below = w.children(root);
@@ -676,7 +681,7 @@ void check_replaceable(const World& w, Entity root) {
         for (const Entity child : w.children(e)) below.push_back(child);
         std::vector<std::string> has;
         for (const TypeInfo* t : w.components_of(e))
-            if (std::find(std::begin(kLost), std::end(kLost), t->name) != std::end(kLost)) has.push_back(t->name);
+            if (is_lost(t->name)) has.push_back(t->name);
         if (has.empty()) continue;
         if (lost.size() == 8)
             ++more;

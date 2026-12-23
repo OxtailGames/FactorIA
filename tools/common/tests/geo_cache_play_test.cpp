@@ -1022,6 +1022,12 @@ TEST_CASE("geometry cache on the GPU: auto counts together the tracks an entity 
     v.world.get<GeometryCache>(e)->track = "sheet1";
     stage.render(v.world);
     CHECK(RendererTestAccess::geo_cache_animations(stage.renderer) == 1);
+    // The track it no longer plays gives its place up.
+    RendererTestAccess::geo_cache_anim_limits(stage.renderer, kGeoCacheTotalAnimBytes, 0);
+    v.world.get<GeometryCache>(e)->track = "sheet";
+    stage.render(v.world);
+    stage.render(v.world);
+    CHECK(RendererTestAccess::geo_cache_animations(stage.renderer) == 1);
 }
 
 TEST_CASE("geometry cache on the GPU: the box an entity is picked by is the box of what is drawn") {
@@ -1120,6 +1126,65 @@ TEST_CASE("geometry cache on the GPU: a read in flight outlives what asked for i
     stage.reset();  // the renderer closes with the read still to run
     jobs::end_frame();
     CHECK(errors.lines().empty());
+}
+
+TEST_CASE("geometry cache on the GPU: a large one is uploaded over several frames, one track at a time") {
+    ReadsBetweenFrames reads;
+    auto stage = std::make_unique<Stage>();
+    // 17 MB of frames: three parts of 8 MB at most.
+    const std::vector<GeoCacheMesh> frames = {sheet(419, 0), sheet(419, 1), sheet(419, 2)};
+    write_cache("assets/large.fageo", frames, 0.1);
+    write_cache("assets/other.fageo", frames, 0.1);
+    View v;
+    v.playback = GeometryCachePlayback::Stream;
+    const Entity e = v.cache("assets/large.fageo", 0.2f);  // the last frame: the end of the image
+    const Image streamed = stage->render(v.world);
+    v.world.get<GeometryCache>(e)->playback = GeometryCachePlayback::Gpu;
+    const auto animations = [&] { return RendererTestAccess::geo_cache_animations(stage->renderer); };
+    const auto step = [&] {
+        jobs::end_frame();
+        return stage->render(v.world);
+    };
+
+    stage->renderer.set_geometry_cache_wait(false);
+    int steps = 0;
+    Image drawn;
+    while (animations() == 0 && steps < 30) {
+        drawn = step();
+        ++steps;
+    }
+    REQUIRE(animations() == 1);
+    REQUIRE(steps > 3);
+    check_same(drawn, streamed);
+
+    for (const int left : {1, 2}) {  // a capture that finds the upload with `left` parts to go ends it at once
+        INFO("parts left " << left);
+        stage->renderer.clear_asset_cache();
+        for (int i = 0; i < steps - left; ++i) step();
+        REQUIRE(animations() == 0);
+        stage->renderer.set_geometry_cache_wait(true);
+        check_same(stage->render(v.world), streamed);
+        CHECK(animations() == 1);
+        stage->renderer.set_geometry_cache_wait(false);
+    }
+
+    stage->renderer.clear_asset_cache();  // two asked for in one frame take turns
+    const Entity second = v.cache("assets/other.fageo", 0.2f);
+    v.world.get<GeometryCache>(second)->playback = GeometryCachePlayback::Gpu;
+    int first = 0, both = 0;
+    for (int i = 1; i <= 60 && both == 0; ++i) {
+        step();
+        if (animations() >= 1 && first == 0) first = i;
+        if (animations() == 2) both = i;
+    }
+    CHECK(first > 0);
+    CHECK(both > first);
+    v.world.remove<GeometryCache>(second);
+
+    stage->renderer.clear_asset_cache();
+    for (int i = 0; i < steps - 1; ++i) step();
+    REQUIRE(animations() == 0);
+    stage.reset();  // the renderer closes in the middle of an upload
 }
 
 TEST_CASE("geometry cache on the GPU: entities at their own times draw together, as they do streamed") {

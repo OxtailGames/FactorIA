@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <exception>
 #include <format>
 
 #include "fa/core/fs.h"
@@ -297,6 +298,7 @@ struct GeoCacheMeshes::BakeData {
 };
 
 void GeoCacheMeshes::BakeData::read(std::size_t count) {
+    if (!error.empty()) return;
     const GeoCacheTrackInfo& t = cache->info().tracks[track];
     const std::size_t stride = tangents ? 3 : 2;
     const std::size_t end = next + std::min(count, anim.targetFrame.size() - next);
@@ -461,6 +463,17 @@ bool GeoCacheMeshes::start_baked(Baked& b, std::size_t track, bool tangents) {
     return true;
 }
 
+bool GeoCacheMeshes::take_turn(std::uint64_t bytes) {
+    const std::uint64_t tag = gpu_.frame() + 1;
+    if (turnFrame_ != tag) {
+        turnFrame_ = tag;
+        turnBytes_ = 0;
+    }
+    if (turnBytes_ > 0 && turnBytes_ + bytes > kUploadChunk) return false;
+    turnBytes_ += bytes;
+    return true;
+}
+
 void GeoCacheMeshes::step_baked(Baked& b) {
     if (!b.data) return;  // ready, or it cannot be
     BakeData& d = *b.data;
@@ -476,11 +489,19 @@ void GeoCacheMeshes::step_baked(Baked& b) {
     }
     if (!d.error.empty()) return refuse_baked(b, d.error);
     if (d.next < targets) {
-        const std::uint64_t chunk = jobs::worker_count() > 0 ? kBakeChunk : kBakeChunkInline;
+        const bool workers = jobs::worker_count() > 0;
+        if (!workers && !take_turn(kUploadChunk)) return;  // it is read on this thread: one track a frame
+        const std::uint64_t chunk = workers ? kBakeChunk : kBakeChunkInline;
         const std::uint64_t perFrame = std::max<std::uint64_t>(1, d.floats * sizeof(float) / targets);
         const std::size_t count = static_cast<std::size_t>(std::max<std::uint64_t>(1, chunk / perFrame));
         reads_ += std::min(count, targets - d.next);
-        b.job = jobs::submit("geocache.bake", [data = b.data, count] { data->read(count); });
+        b.job = jobs::submit("geocache.bake", [data = b.data, count] {
+            try {
+                data->read(count);
+            } catch (const std::exception&) {  // the frames of a long cache take hundreds of MB
+                data->error = "there is not enough memory to read its frames";
+            }
+        });
         return;
     }
     upload_baked(b);
@@ -498,9 +519,14 @@ void GeoCacheMeshes::upload_baked(Baked& b) {
         device.destroy_buffer(b.stage);
         b.image = {};
         b.stage = {};
+        b.row = 0;
     }
+    const bool spread = b.stage.id != 0 || (!wait_ && canCopy && b.height > stageRows);
+    const std::size_t bytes =
+        spread ? static_cast<std::size_t>(std::min(stageRows, b.height - b.row)) * rowBytes : d.floats * sizeof(float);
+    if (!wait_ && !take_turn(bytes)) return;
     if (!b.image.id) {
-        if (!wait_ && canCopy && b.height > stageRows) {
+        if (spread) {
             gpu::BufferDesc sd;
             sd.size = static_cast<std::size_t>(stageRows) * rowBytes;
             sd.usage.stagingBuffer = true;
@@ -923,6 +949,7 @@ void GeoCacheMeshes::update(const World& world, Entity e, const GeometryCache& g
         Track& k = *in.tracks[t];
         if (!plays(t)) {
             k.wanted.reset();
+            if (k.baked) leave_gpu(k);  // held here it could never make room for another
             k.behind = false;
             continue;
         }

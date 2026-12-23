@@ -191,6 +191,9 @@ private:
     // Without wait, at most once a frame: a few frames read by a worker, or a part of the upload. With wait, all of it.
     void step_baked(Baked& b);
     void upload_baked(Baked& b);
+    // Without wait, all the tracks share what one frame uploads (kUploadChunk): false when `bytes` more have to wait
+    // for the next one. The first ask of a frame always passes.
+    bool take_turn(std::uint64_t bytes);
     void refuse_baked(Baked& b, const std::string& why);
     // Frees unused ones, the longest unused first, until `need` more bytes fit in the total; false when they cannot.
     bool make_room(std::uint64_t need);
@@ -215,6 +218,7 @@ private:
     std::uint32_t nextId_ = 0;
     bool wait_ = true;
     std::uint64_t uploads_ = 0;
+    std::uint64_t turnFrame_ = 0, turnBytes_ = 0;
     std::uint64_t reads_ = 0;  // frames read to put a track on the GPU
     // Scratch, kept between builds.
     std::vector<MeshVertex> vertices_;
