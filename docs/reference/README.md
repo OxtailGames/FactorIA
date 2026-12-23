@@ -266,7 +266,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`assets.generate_sprite_sheet`](commands/assets.md#assetsgenerate_sprite_sheet-modifies-state): Generate a sprite sheet (a grid of animation frames) and record its layout for SpriteAnimator. _Since 0.1.6._
 - [`assets.generate_texture`](commands/assets.md#assetsgenerate_texture-modifies-state): Make a material texture (paper, parchment, wood, planks, leather, fabric, stone, brick, tiles, cobble, concrete, plaster, metal, dirt, bark, leaf, grass, moss, pebbles, strata, noise, gradient, vignette) offline: a seeded PNG, no provider and no key. _Since 0.4.0._
 - [`assets.generate_voice`](commands/assets.md#assetsgenerate_voice-modifies-state): Generate spoken audio from text with the voice asset provider and record where it came from. _Since 0.1.6._
-- [`assets.import`](commands/assets.md#assetsimport-modifies-state): Bring a file made elsewhere (Aseprite, PSD, MagicaVoxel, OBJ, FBX, Alembic, PNG, WAV, glTF, MP4...) into the project's assets/ folder and record where it came from. _Since 0.1.6._
+- [`assets.import`](commands/assets.md#assetsimport-modifies-state): Bring a file made elsewhere (Aseprite, PSD, MagicaVoxel, OBJ, FBX, Alembic, USD, PNG, WAV, glTF, MP4...) into the project's assets/ folder and record where it came from. _Since 0.1.6._
 - [`assets.import_gif`](commands/assets.md#assetsimport_gif-modifies-state): Turn an animated GIF into a sprite sheet PNG with its `sheet` entry: one clip, the frame delays kept. _Since 0.51.0._
 - [`assets.inspect`](commands/assets.md#assetsinspect): Say how a picture was made (the recipe inside a baked PNG, compared with assets.json), or what a .fageo geometry cache holds. _Since 0.51.0._
 - [`assets.list`](commands/assets.md#assetslist): List project asset files with type and size. Types: texture, audio, font, mesh, script, scene, prefab, material, vfx, hdri, other (by file name).
@@ -834,6 +834,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`scene.copy_entities`](commands/scene.md#scenecopy_entities): Write entities of the running world, with their subtrees, as one JSON text. _Since 0.30.0._
 - [`scene.destroy`](commands/scene.md#scenedestroy-modifies-state): Destroy an entity and its children.
 - [`scene.diff`](commands/scene.md#scenediff): See what changed in a scene: entities added, removed and changed, field by field. _Since 0.61.0._
+- [`scene.export_usd`](commands/scene.md#sceneexport_usd-modifies-state): Write the open scene, or a scene or prefab file, as USD (.usda with textures, or .usdz). _Not released yet._
 - [`scene.format`](commands/scene.md#sceneformat-modifies-state): Rewrite scene and prefab files in the canonical compact layout, without loading them.
 - [`scene.get_entity`](commands/scene.md#sceneget_entity): Get one entity with every component field (including defaults and runtime values) and its revision.
 - [`scene.import_ascii`](commands/scene.md#sceneimport_ascii-modifies-state): Build a Tilemap level and the objects standing on it (coins, enemies, spawn points) from ASCII rows and a legend.

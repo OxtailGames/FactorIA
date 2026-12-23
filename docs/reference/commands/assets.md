@@ -681,7 +681,7 @@ Calls the provider that ai.json assigns to "voice" (assets.voice) to speak `text
 
 Since 0.1.6.
 
-Bring a file made elsewhere (Aseprite, PSD, MagicaVoxel, OBJ, FBX, Alembic, PNG, WAV, glTF, MP4...) into the project's assets/ folder and record where it came from.
+Bring a file made elsewhere (Aseprite, PSD, MagicaVoxel, OBJ, FBX, Alembic, USD, PNG, WAV, glTF, MP4...) into the project's assets/ folder and record where it came from.
 
 Capabilities: read, writeProject, process
 
@@ -698,6 +698,7 @@ Example: {"source":"C:/art/hero.aseprite","license":"CC0","author":"Ana"}.
 - .obj (with its .mtl and textures): becomes a .gltf with an embedded buffer and the textures next to it; polygons are triangulated, objects/groups/materials become separate meshes, missing normals give flat shading, and the result has the bounds so you can scale it.
 - .fbx (binary or ASCII 7.x): read by FactorIA itself into one .glb (meshes, materials and textures, skeletons, blend shapes, animation), its textures next to it and, when it has cameras or lights, a <name>.prefab.json that places them. `scale`, `upAxis`, `frontAxis` and `skip` adjust it; the result's `details` count what came in and `warnings` say what did not.
 - .abc: an Alembic file in its Ogawa container (HDF5 files are refused), read by the engine's own reader. When no mesh deforms it becomes a .glb (meshes, hierarchy and a clip of the animated transforms); when a mesh deforms, changes its faces, appears or vanishes it becomes a .fageo geometry cache, which a GeometryCache component plays and assets.inspect describes. Transforms, polygon and subdivision meshes (the cage), normals, uvs, one vertex colour set, velocities, face sets (material slots) and visibility are read; curves, points, NURBS, cameras and lights are left out with a warning. Options: `scale`, `upAxis`, `frontAxis`, `frames`, `fps`, `precision` (docs/assets/ASSETS_GEOMETRY_CACHE.md).
+- .usd .usda .usdc .usdz: a USD stage (text, binary or package), read and composed by the engine's own readers (sublayers, references, payloads, inherits, specializes, variant sets; only files inside the source's folder or the package) into one .glb (meshes, materials from UsdPreviewSurface and their textures, skeletons, blend shapes, animation), its textures next to it and, when it has cameras or lights, a <name>.prefab.json that places them. `scale`, `upAxis`, `frontAxis` and `skip` adjust it, `variants` picks variants; `details` count what came in and list the variant sets, `warnings` say what did not come in (docs/assets/ASSETS_USD.md).
 - .cube: a 3D colour lookup table for PostProcess.colorGradingLut, checked and copied to assets/luts/ (LUT_3D_SIZE 2 to 65, the 0 to 1 domain; a malformed file is an error that names the line; a 1D table is refused).
 - .ies: an IES photometric file (LM-63, type C) for Light.ies on a point or spot light, checked and copied to assets/lights/ (a malformed or unsupported file is an error that names the line; the result has the name, the angle counts and the peak candela).
 - .hdr: a Radiance HDR panorama for SceneSettings.environmentMap, checked and copied to assets/hdri/. Only an equirectangular picture (twice as wide as it is tall) is read: a cube cross, a strip of six faces or a mirror-ball light probe is refused with the layout named and how to convert it. A picture wider than 4096 is shrunk for the GPU when it is loaded; one over 8192 x 4096 is refused from its header. A file that is cut short is an error.
@@ -710,7 +711,7 @@ Files land in assets/ (models in assets/models/, sounds in assets/audio/, fonts 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `source` | string | yes | The file to import: an absolute path on this machine, or a path relative to the project folder. Not a URL: download it first. Path the command reads. |
-| `path` | string | no | Where it lands, under assets/ (a path ending in / is a folder). Default: assets/<name>.<ext>, or assets/models/, assets/audio/, assets/fonts/, assets/video/, assets/luts/ or assets/lights/ for those kinds. The extension is the importer's output (.png for Aseprite and PSD, .gltf for OBJ, .glb for FBX, .fageo or .glb for Alembic, .mpg for a video, .voxel.json for MagicaVoxel). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `path` | string | no | Where it lands, under assets/ (a path ending in / is a folder). Default: assets/<name>.<ext>, or assets/models/, assets/audio/, assets/fonts/, assets/video/, assets/luts/ or assets/lights/ for those kinds. The extension is the importer's output (.png for Aseprite and PSD, .gltf for OBJ, .glb for FBX and USD, .fageo or .glb for Alembic, .mpg for a video, .voxel.json for MagicaVoxel). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `license` | string | no | License or terms of the file, e.g. "CC0", "CC-BY 4.0", "bought from itch.io, single project". Recorded in assets.json. |
 | `author` | string | no | Who made it. Recorded in assets.json for the credits. |
 | `sourceUrl` | string | no | Where the file came from (a page URL). Recorded as the provenance source instead of the local path. |
@@ -720,10 +721,11 @@ Files land in assets/ (models in assets/models/, sounds in assets/audio/, fonts 
 | `name` | string | no | .gif only: the name of the clip in the sheet entry. Default: the file's name. |
 | `layer` | string | no | .exr only: the layer ("diffuse"), part or channel to take from a file that holds several; the file written then holds that picture alone (scanlines, ZIP). Without it the file is copied as it is and the engine reads its own R, G, B or Y. |
 | `timing` | string ["exact","average"] | no | .gif only: exact repeats a frame that shows longer so one fps plays the delays as they were; average keeps every frame once at the average speed. Default "exact". |
-| `scale` | number | no | .fbx: multiplies the file's unit (1 = as the file says, so centimetres become metres). .abc: metres per unit of the file, which does not say it (0.01 for a file in centimetres). Default 1. |
-| `upAxis` | string ["x","-x","y","-y","z","-z"] | no | .fbx and .abc: the file's up axis, which becomes +Y. Default: the one an .fbx declares; y for an .abc. |
-| `frontAxis` | string ["x","-x","y","-y","z","-z"] | no | .fbx and .abc: the file's axis a model faces along, which becomes +Z. Default: the one an .fbx declares; for an .abc z, or -y when up is z. |
-| `skip` | array | no | .fbx only: parts of the file to leave out. |
+| `scale` | number | no | .fbx and USD: multiplies the file's unit (1 = as the file says, so centimetres become metres). .abc: metres per unit of the file, which does not say it (0.01 for a file in centimetres). Default 1. |
+| `upAxis` | string ["x","-x","y","-y","z","-z"] | no | .fbx, .abc and USD: the file's up axis, which becomes +Y. Default: the one an .fbx or a USD stage declares; y for an .abc. |
+| `frontAxis` | string ["x","-x","y","-y","z","-z"] | no | .fbx, .abc and USD: the file's axis a model faces along, which becomes +Z. Default: the one an .fbx declares; for an .abc or a USD stage z, or -y when up is z. |
+| `skip` | array | no | .fbx and USD: parts of the file to leave out. |
+| `variants` | object | no | USD only: which variant of a variant set to take, {"<set>": "<variant>"} for every set of that name or {"/Prim{<set>}": "<variant>"} for one prim. Default: the file's own selection; details.variants lists the sets. |
 | `frames` | array | no | .abc only: [first, last] frame numbers to import, counted at `fps` (frame n is at n / fps seconds). Default: the whole animation. |
 | `fps` | number | no | .abc only: frames per second to sample at. Default: the file's own rate, or its sample times when they are not evenly spaced. |
 | `precision` | number | no | .abc only, geometry caches: the step positions are quantised to, in metres; the error of a position is below it. Default 0.0001. |
