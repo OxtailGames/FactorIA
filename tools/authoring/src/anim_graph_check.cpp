@@ -290,8 +290,7 @@ void check_hole(const Graph& g, const Node& n, const AnimBlendDef& def, Json& ou
     const double mid = (from + gap / 2) * 3.14159265358979323846 / 180.0;
     const double x = r2(radius * std::cos(mid)), y = r2(radius * std::sin(mid));
     Json blend = member(*n.def, "blend");
-    blend["points"].push_back(
-        Json::object({{"clip", "<the clip for that direction>"}, {"at", Json::array({x, y})}}));
+    blend["points"].push_back(Json::object({{"clip", "<the clip for that direction>"}, {"at", Json::array({x, y})}}));
     out.push_back(finding(
         "blend_hole", "warning", g.where(n),
         std::format("The blend space has a hole: no point in {:.0f} degrees of directions, so moving towards [{:g}, "
@@ -475,8 +474,7 @@ void check_sync(const Graph& g, const Character& c, Json& out) {
     };
     transitions(g.states, g.transitions, "");
     if (g.layers.is_array())
-        for (const Json& l : g.layers)
-            transitions(member(l, "states"), member(l, "transitions"), text_of(l, "name"));
+        for (const Json& l : g.layers) transitions(member(l, "states"), member(l, "transitions"), text_of(l, "name"));
 }
 
 }  // namespace

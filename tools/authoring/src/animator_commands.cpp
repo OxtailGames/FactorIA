@@ -97,8 +97,8 @@ Json without_editor(Json graph) {
 struct Target {
     std::string graph;  // the file edited ("" = an Animator's inline fields)
     Entity e{};
-    std::string entity;  // its id
-    Json doc;            // what is edited: the file, or the Animator's inline fields
+    std::string entity;               // its id
+    Json doc;                         // what is edited: the file, or the Animator's inline fields
     std::optional<std::string> text;  // the file as it was
     // The graph file of the Animator (null: none, or it does not read).
     std::shared_ptr<AnimGraphAsset> file;
@@ -149,8 +149,7 @@ Json animator_fields(const World& w, Entity e) {
 // The clips a state of `e` may name and whether it plays 2D clips.
 void read_clips(World& w, Entity e, Target& t) {
     if (!w.get<Animator>(e)) return;
-    if (auto described = animator_describe(w, e); described.ok())
-        t.flat = text_of(*described, "kind") == "clips";
+    if (auto described = animator_describe(w, e); described.ok()) t.flat = text_of(*described, "kind") == "clips";
     auto clips = animator_clips(w, e);
     if (!clips.ok()) return;
     std::vector<std::string> names;
@@ -164,8 +163,9 @@ void read_clips(World& w, Entity e, Target& t) {
 Target load_target(Engine::Impl& I, const Json& args, const char* command) {
     const std::string graph = str_arg(args, "graph"), entity = str_arg(args, "entity");
     if (graph.empty() == entity.empty())
-        refuse(std::format("{}: give `graph` (a .animgraph.json) or `entity`, one of the two.", command),
-               "`graph` edits the file every Animator that names it shares; `entity` edits that Animator's own fields.");
+        refuse(
+            std::format("{}: give `graph` (a .animgraph.json) or `entity`, one of the two.", command),
+            "`graph` edits the file every Animator that names it shares; `entity` edits that Animator's own fields.");
     Target t;
     if (!graph.empty()) {
         t.graph = graph_path(graph, command);
@@ -192,8 +192,9 @@ Target load_target(Engine::Impl& I, const Json& args, const char* command) {
 // An entity whose graph file is missing is edited blind, which would judge the edit against half a graph.
 void need_file(const Target& t, const char* command) {
     if (t.inlined() && !text_of(t.doc, "graph").empty() && !t.file)
-        refuse(std::format("{}: the graph file '{}' of '{}' does not exist.", command, text_of(t.doc, "graph"), t.entity),
-               "Create it with animator.create, or clear Animator.graph.", "not_found");
+        refuse(
+            std::format("{}: the graph file '{}' of '{}' does not exist.", command, text_of(t.doc, "graph"), t.entity),
+            "Create it with animator.create, or clear Animator.graph.", "not_found");
 }
 
 void check_revision(const Target& t, const Json& args, const char* command) {
@@ -371,8 +372,8 @@ Json commit(Engine::Impl& I, Target& t, const Json& after, const Json& args, Jso
                 }
             set_component(I.world, Json::object({{"id", t.entity}, {"component", "Animator"}, {"fields", fields}}));
             revision = t.revision(animator_fields(I.world, t.e));
-            out["undo"] = undo_call(Json::array(), Json::array({Json::object(
-                                                       {{"entity", t.entity}, {"fields", std::move(previous)}})}));
+            out["undo"] = undo_call(
+                Json::array(), Json::array({Json::object({{"entity", t.entity}, {"fields", std::move(previous)}})}));
         }
     }
     out["revision"] = revision;
@@ -596,8 +597,8 @@ void param_uses(Json& owner, const std::string& where, const std::string& name, 
             const Json& speed = member(s, "speed");
             const Json& blend = member(s, "blend");
             const Json& entry = member(s, "entry");
-            bool used = text_of(s, "speed") == name || text_of(speed, "param") == name ||
-                        text_of(blend, "x") == name || text_of(blend, "y") == name;
+            bool used = text_of(s, "speed") == name || text_of(speed, "param") == name || text_of(blend, "x") == name ||
+                        text_of(blend, "y") == name;
             if (entry.is_array())
                 for (const Json& c : entry) used = used || reads(member(c, "when"));
             if (used) out.push_back(where + "state " + prefix + state);
@@ -662,9 +663,8 @@ Json set_state(Engine::Impl& I, const Json& args) {
     Json& states = (*parent)["states"];
     const std::string& name = parts.back();
     const bool created = !states.contains(name);
-    states[name] = merged_fields(created ? Json() : states[name], member(args, "fields").is_null()
-                                                                      ? Json::object()
-                                                                      : member(args, "fields"),
+    states[name] = merged_fields(created ? Json() : states[name],
+                                 member(args, "fields").is_null() ? Json::object() : member(args, "fields"),
                                  flag_arg(args, "replace"));
     if (flag_arg(args, "first")) states = placed(states, name, 0);
     return commit(I, t, doc, args, Json::object({{"state", path}, {"created", created}}));
@@ -702,8 +702,9 @@ Json remove_state(Engine::Impl& I, const Json& args) {
         for (std::size_t i = 0; i < transitions->size(); ++i) {
             const Json& tr = (*transitions)[i];
             const std::string to = target_path(level, prefix, text_of(tr, "to"));
-            const bool refers = (prefix == parentPrefix && (text_of(tr, "from") == name || text_of(tr, "onExit") == name)) ||
-                                (!to.empty() && within(to, path));
+            const bool refers =
+                (prefix == parentPrefix && (text_of(tr, "from") == name || text_of(tr, "onExit") == name)) ||
+                (!to.empty() && within(to, path));
             if (refers) {
                 uses.push_back(std::format("transition {} of \"{}\"", i, prefix));
                 ++removed;
@@ -741,7 +742,8 @@ Json remove_state(Engine::Impl& I, const Json& args) {
         if (entry == machine.end()) {
             machine["entry"] = first;
             extra["entry"] = first;
-        } else if (entry->is_array() && !entry->empty() && entry->back().is_object() && entry->back().contains("when")) {
+        } else if (entry->is_array() && !entry->empty() && entry->back().is_object() &&
+                   entry->back().contains("when")) {
             entry->push_back(Json::object({{"to", first}}));
             extra["entry"] = first;
         }
@@ -792,8 +794,7 @@ Json rename_state(Engine::Impl& I, const Json& args) {
     each_level(owner, "", [&](const std::string& prefix, Json& level) {
         const auto transitions = level.find("transitions");
         if (transitions == level.end() || !transitions->is_array()) return;
-        const std::string newPrefix =
-            prefix.empty() ? prefix : renamed(prefix.substr(0, prefix.size() - 1)) + "/";
+        const std::string newPrefix = prefix.empty() ? prefix : renamed(prefix.substr(0, prefix.size() - 1)) + "/";
         for (Json& tr : *transitions) {
             if (!tr.is_object()) continue;
             for (const char* key : {"from", "onExit"})
@@ -852,8 +853,8 @@ Json rename_state(Engine::Impl& I, const Json& args) {
     if (name != oldName) {
         const std::vector<std::string> files = project_files_quoting(path);
         if (!files.empty())
-            result["mentions"] = Json::object(
-                {{"name", path}, {"files", files}, {"note", "A text search: they are not rewritten."}});
+            result["mentions"] =
+                Json::object({{"name", path}, {"files", files}, {"note", "A text search: they are not rewritten."}});
     }
     return result;
 }
@@ -1059,8 +1060,8 @@ Json set_layout(Engine::Impl& I, const Json& args) {
     if (!positions.is_object()) refuse("`positions` must be an object.", "E.g. {\"idle\": [0, 0], \"run\": [240, 0]}.");
     Json all = member(member(doc, "editor"), "layout");
     if (!all.is_object()) all = Json::object();
-    Json nodes = flag_arg(args, "replace") || !all.contains(layer) || !all[layer].is_object() ? Json::object()
-                                                                                             : all[layer];
+    Json nodes =
+        flag_arg(args, "replace") || !all.contains(layer) || !all[layer].is_object() ? Json::object() : all[layer];
     if (positions.size() + nodes.size() > kMaxLayoutNodes)
         refuse(std::format("a layout holds at most {} nodes.", kMaxLayoutNodes), "Send the nodes there are.");
     for (auto it = positions.begin(); it != positions.end(); ++it) {
@@ -1198,8 +1199,8 @@ Json create(Engine::Impl& I, const Json& args) {
     std::vector<Found> errors, warnings;
     for (const Found& found : judge(t, doc)) (found.warning ? warnings : errors).push_back(found);
     if (!errors.empty()) {
-        std::string message = std::format("animator.create: the graph has {} error{}:", errors.size(),
-                                          errors.size() == 1 ? "" : "s");
+        std::string message =
+            std::format("animator.create: the graph has {} error{}:", errors.size(), errors.size() == 1 ? "" : "s");
         for (std::size_t i = 0; i < errors.size() && i < 5; ++i)
             message += std::format(" {}: {}.", errors[i].pointer.empty() ? "/" : errors[i].pointer, errors[i].message);
         refuse(message, errors[0].hint + " Nothing was written.");
@@ -1243,11 +1244,11 @@ Json extract(Engine::Impl& I, const Json& args) {
     need_file(t, "animator.extract");
     check_revision(t, args, "animator.extract");
     const std::string current = text_of(t.doc, "graph");
-    const NewFile f = new_file(args,
-                               flag_arg(args, "overwrite") ||
-                                   (!current.empty() && resolve_caller_project_path(str_arg(args, "graph"),
-                                                                                    "animator.extract") == current),
-                               "animator.extract");
+    const NewFile f = new_file(
+        args,
+        flag_arg(args, "overwrite") ||
+            (!current.empty() && resolve_caller_project_path(str_arg(args, "graph"), "animator.extract") == current),
+        "animator.extract");
     Json doc = t.file ? t.fileDoc : Json::object({{"format", kAnimGraphFormat}});
     Json params, states, transitions;
     merge_anim_graph(t.file.get(), t.doc["params"], t.doc["states"], t.doc["transitions"], params, states, transitions);
@@ -1282,10 +1283,8 @@ Json extract(Engine::Impl& I, const Json& args) {
         if (!found.warning)
             refuse(std::format("animator.extract: the file would have an error: {}: {}.", found.pointer, found.message),
                    found.hint + " Nothing was written.");
-    Json fields = Json::object({{"graph", f.path},
-                                {"params", Json::object()},
-                                {"states", Json::object()},
-                                {"transitions", Json::array()}});
+    Json fields = Json::object(
+        {{"graph", f.path}, {"params", Json::object()}, {"states", Json::object()}, {"transitions", Json::array()}});
     if (moveLayers) fields["layers"] = Json::array();
     const std::string text = canonical_text(doc);
     const bool dryRun = flag_arg(args, "dryRun");
@@ -1353,9 +1352,9 @@ Json inline_graph(Engine::Impl& I, const Json& args) {
     alone.fileDoc = Json();
     for (const Found& found : added(judge(t, t.doc), judge(alone, doc)))
         if (!found.warning)
-            refuse(std::format("animator.inline: the fields would have an error: {}: {}.", found.pointer,
-                               found.message),
-                   found.hint + " Nothing was written.");
+            refuse(
+                std::format("animator.inline: the fields would have an error: {}: {}.", found.pointer, found.message),
+                found.hint + " Nothing was written.");
     const bool dryRun = flag_arg(args, "dryRun");
     Json out = Json::object({{"entity", t.entity}, {"changed", true}});
     if (dryRun) out["dryRun"] = true;
@@ -1370,8 +1369,8 @@ Json inline_graph(Engine::Impl& I, const Json& args) {
         }
     set_component(I.world, Json::object({{"id", t.entity}, {"component", "Animator"}, {"fields", fields}}));
     out["revision"] = alone.revision(animator_fields(I.world, t.e));
-    out["undo"] = undo_call(Json::array(),
-                            Json::array({Json::object({{"entity", t.entity}, {"fields", std::move(previous)}})}));
+    out["undo"] =
+        undo_call(Json::array(), Json::array({Json::object({{"entity", t.entity}, {"fields", std::move(previous)}})}));
     return out;
 }
 
@@ -1446,8 +1445,7 @@ Json restore(Engine::Impl& I, const Json& args) {
                 if (had) redoEntities.push_back(Json::object({{"entity", edit.id}, {"fields", previous}}));
                 continue;
             }
-            set_component(I.world,
-                          Json::object({{"id", edit.id}, {"component", "Animator"}, {"fields", edit.fields}}));
+            set_component(I.world, Json::object({{"id", edit.id}, {"component", "Animator"}, {"fields", edit.fields}}));
             if (!had) {
                 redoEntities.push_back(Json::object({{"entity", edit.id}, {"remove", true}}));
                 continue;
@@ -1495,13 +1493,14 @@ Json edit_schema(const char* extra, std::vector<std::string> required, bool enti
             {{"type", "string"},
              {"description", "Id or name of the entity whose Animator's own fields are edited (or `graph`)."}});
     if (layer)
-        props["layer"] = Json::object({{"type", "string"}, {"description", "A layer's name; empty: the base machine."}});
+        props["layer"] =
+            Json::object({{"type", "string"}, {"description", "A layer's name; empty: the base machine."}});
     const Json own = properties_of(extra);
     for (auto it = own.begin(); it != own.end(); ++it) props[it.key()] = it.value();
     if (revision)
-        props["revision"] = Json::object(
-            {{"type", "string"},
-             {"description", "Refused if the graph changed since this `revision` of animator.get."}});
+        props["revision"] =
+            Json::object({{"type", "string"},
+                          {"description", "Refused if the graph changed since this `revision` of animator.get."}});
     props["dryRun"] = Json::object({{"type", "boolean"}, {"description", "Check and answer, write nothing."}});
     Json schema = Json::object({{"type", "object"}, {"additionalProperties", false}, {"properties", props}});
     if (!required.empty()) schema["required"] = required;
@@ -1638,7 +1637,8 @@ void register_animator_authoring_commands(Engine& /*engine*/, Engine::Impl& I) {
         "`fields` are the keys of the layer (name to rename it, clip|blend|states+transitions, state, mask, weight, "
         "mode: override|additive, space: local|model, speed, loop, sync, root): each replaces that key, null removes "
         "it. A new layer needs something to play. `index` puts it at that position (later layers cover earlier ones). "
-        "Result: {graph|entity, layer, index, created, changed, revision, warnings?, undo}. Example: animator.set_layer "
+        "Result: {graph|entity, layer, index, created, changed, revision, warnings?, undo}. Example: "
+        "animator.set_layer "
         "{\"graph\": \"anim/hero.animgraph.json\", \"layer\": \"upper\", \"fields\": {\"clip\": \"aim\", \"mask\": "
         "\"upperBody\"}}",
         edit_schema(R"({"fields":{"type":"object","description":"Keys of the layer."},
@@ -1682,7 +1682,8 @@ void register_animator_authoring_commands(Engine& /*engine*/, Engine::Impl& I) {
                     {"entity", "graph"}, true, false),
         extract);
 
-    add("animator.inline", "Move the graph file of an Animator into its own fields.",
+    add(
+        "animator.inline", "Move the graph file of an Animator into its own fields.",
         "Writes the file's machine, with the Animator's fields on top, into the Animator and clears `graph` (the file "
         "stays). Named masks are written out in each layer. Sync markers cannot be inline: refused unless "
         "`dropMarkers`. Result: {entity, changed, revision, droppedMarkers?, undo}.",

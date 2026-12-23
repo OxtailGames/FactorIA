@@ -1872,9 +1872,9 @@ struct AnimMachineRuntime {
 
 // A transition an Animator took, as animator.state lists it. Runtime only: not saved and not part of the state hash.
 struct AnimTransitionRecord {
-    std::uint64_t step = 0;          // World::frame() when it was taken
-    std::string layer;               // "" = the base machine
-    std::string from, to, reason;    // state paths, and what made it happen
+    std::uint64_t step = 0;        // World::frame() when it was taken
+    std::string layer;             // "" = the base machine
+    std::string from, to, reason;  // state paths, and what made it happen
 };
 inline constexpr std::size_t kAnimTransitionLog = 32;  // how many an Animator remembers (per machine of a 3D one)
 
@@ -1968,7 +1968,7 @@ struct AnimatorRuntime {
     // The clips being mixed, bottom first. The last one plays `activeClip`, at Animator.time and Animator.loop (copied
     // into it before a use); the ones under it fade out. Empty: the bind pose. Today at most two.
     std::vector<AnimSource> sources;
-    AnimMachineRuntime machine;  // the state machine of this Animator (not its 2D layers)
+    AnimMachineRuntime machine;             // the state machine of this Animator (not its 2D layers)
     std::vector<AnimTransitionRecord> log;  // the last transitions, oldest first (kAnimTransitionLog)
     // The pose a `"from": "frozen"` fade fades from (the `frozen` source). Not saved: after a load that source's clip is
     // sampled where it was held.

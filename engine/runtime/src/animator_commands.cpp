@@ -19,8 +19,7 @@ Entity animator_entity(World& w, const Json& args, const char* command) {
     if (w.get<Animator>(e)) return e;
     std::vector<std::string> names;
     w.each<Animator>([&](Entity c, Animator&) { names.push_back(w.id_of(c)); });
-    throw CommandError("not_found",
-                       std::format("{}: entity '{}' has no Animator component.", command, w.id_of(e)),
+    throw CommandError("not_found", std::format("{}: entity '{}' has no Animator component.", command, w.id_of(e)),
                        names.empty() ? "Add one: scene.set_component {id, component: \"Animator\"}."
                                      : "Entities with an Animator: " + join(names, ", ") + ".");
 }
@@ -50,8 +49,10 @@ void register_animator_commands(Engine& /*engine*/, Engine::Impl& I) {
          "Describes the Animator of `entity` in the running world. Result: {entity, kind: skeletal|clips, playing, "
          "state, clip, time, speed, graph?, open: [{path, name, history?}] (the states `state` goes through, outermost "
          "first), cycles (played since the state was entered), values, triggers, sources: [{clip, time, weight, loop?, "
-         "fade?: {elapsed, duration}, frozen?, blend?: {phase, clips: [{clip, weight, time}]}}] (bottom first), layers: "
-         "[{name, mode: override|additive, weight, share, playing, state, clip, sources}], transitions: [{step, layer?, "
+         "fade?: {elapsed, duration}, frozen?, blend?: {phase, clips: [{clip, weight, time}]}}] (bottom first), "
+         "layers: "
+         "[{name, mode: override|additive, weight, share, playing, state, clip, sources}], transitions: [{step, "
+         "layer?, "
          "from, to, reason}] (the last 32, oldest first; `step` is the world's frame, `reason` the condition, "
          "onFinish, exitTime or `direct`), problem?}. Numbers are rounded to 4 decimals. An Animator that has not "
          "stepped yet (a scene in edit mode) has no sources. Example: animator.state {\"entity\": \"hero\"}",
@@ -98,7 +99,8 @@ void register_animator_commands(Engine& /*engine*/, Engine::Impl& I) {
     I.commands.add(
         {"animator.scrub",
          "What an Animator would show in a state at a time: evaluated on a copy, the world does not change.",
-         "Evaluates the Animator of `entity` in the state `state` (default: the one that plays, else the start state) at "
+         "Evaluates the Animator of `entity` in the state `state` (default: the one that plays, else the start state) "
+         "at "
          "`time` seconds, with `values` in place of its parameters. No event fires, nothing moves and the scene stays "
          "as it was, so it works in edit mode and in a paused game. The layers that weigh something are posed too. "
          "Result for a glTF model: {entity, kind: \"skeletal\", state, clip, time, values, sources, layers, bones: "
@@ -128,10 +130,10 @@ void register_animator_commands(Engine& /*engine*/, Engine::Impl& I) {
             if (a.contains("bones")) {
                 const Json& bones = a["bones"];
                 if (bones.size() > kMaxScrubBones)
-                    throw CommandError("invalid_argument",
-                                       std::format("animator.scrub: {} bones asked, at most {}.", bones.size(),
-                                                   kMaxScrubBones),
-                                       "Ask for the ones you need.");
+                    throw CommandError(
+                        "invalid_argument",
+                        std::format("animator.scrub: {} bones asked, at most {}.", bones.size(), kMaxScrubBones),
+                        "Ask for the ones you need.");
                 for (const Json& b : bones) request.bones.push_back(b.get<std::string>());
             }
             return value_of(animator_scrub(I.world, e, request), "animator.scrub");

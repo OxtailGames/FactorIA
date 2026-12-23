@@ -113,9 +113,7 @@ struct Game {
     }
     Json file(const std::string& rel) const { return Json::parse(text(rel)); }
     bool exists(const std::string& rel) const { return stdfs::exists(dir / rel); }
-    Json animator(const char* id) {
-        return ok("scene.get_entity", {{"id", id}})["components"]["Animator"];
-    }
+    Json animator(const char* id) { return ok("scene.get_entity", {{"id", id}})["components"]["Animator"]; }
 };
 
 bool has(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
@@ -227,7 +225,8 @@ TEST_CASE("animator.create writes the graph and gives it to the entity, and undo
     CHECK_FALSE(game.exists("anim/bad.animgraph.json"));
 }
 
-TEST_CASE("animator.set_state, set_param and set_transition keep key order and unknown keys; refused edits write nothing") {
+TEST_CASE(
+    "animator.set_state, set_param and set_transition keep key order and unknown keys; refused edits write nothing") {
     Game game("edit");
     write(game.dir / kGraph, R"({"format":"factoria.animgraph/1","$schema":"x.json","editor":{"note":1},
         "states":{"idle":{"clip":"idle","note":"keep"}}})");
@@ -252,8 +251,8 @@ TEST_CASE("animator.set_state, set_param and set_transition keep key order and u
     CHECK_FALSE(game.file(kGraph)["states"]["walk"].contains("loop"));
 
     // A state inside a state.
-    game.ok("animator.set_state", g({{"state", "move"},
-                                  {"fields", {{"entry", "walk"}, {"states", {{"walk", clip_state("walk")}}}}}}));
+    game.ok("animator.set_state",
+            g({{"state", "move"}, {"fields", {{"entry", "walk"}, {"states", {{"walk", clip_state("walk")}}}}}}));
     game.ok("animator.set_state", g({{"state", "move/run"}, {"fields", clip_state("run")}}));
     CHECK(game.file(kGraph)["states"]["move"]["states"]["run"]["clip"] == "run");
     CHECK(has(game.no("animator.set_state", g({{"state", "moev/run"}, {"fields", clip_state("run")}})), "move"));
@@ -290,25 +289,27 @@ TEST_CASE("animator transitions are changed by position under a revision, and a 
     CHECK(game.file(kGraph)["transitions"][0]["when"] == "speed > 0.1");
     CHECK(changed["revision"] != revision);
 
-    const std::string stale = game.no("animator.move_transition", g({{"index", 0}, {"toIndex", 2}, {"revision", revision}}));
+    const std::string stale =
+        game.no("animator.move_transition", g({{"index", 0}, {"toIndex", 2}, {"revision", revision}}));
     CHECK(has(stale, "conflict"));
 
-    const Json moved = game.ok("animator.move_transition",
-                               g({{"index", 0}, {"toIndex", 2}, {"revision", changed["revision"]}}));
+    const Json moved =
+        game.ok("animator.move_transition", g({{"index", 0}, {"toIndex", 2}, {"revision", changed["revision"]}}));
     CHECK(game.file(kGraph)["transitions"][2]["fade"] == 0.5);
-    const Json removed =
-        game.ok("animator.remove_transition", g({{"index", 2}, {"revision", moved["revision"]}}));
+    const Json removed = game.ok("animator.remove_transition", g({{"index", 2}, {"revision", moved["revision"]}}));
     CHECK(removed["removed"]["fade"] == 0.5);
     CHECK(game.file(kGraph)["transitions"].size() == 4);
 
     // A sub-machine's own transitions.
-    const Json inner = game.ok("animator.set_transition",
-                               g({{"machine", "move"}, {"fields", {{"from", "walk"}, {"to", "run"}, {"when", "sprint"}}}}));
+    const Json inner =
+        game.ok("animator.set_transition",
+                g({{"machine", "move"}, {"fields", {{"from", "walk"}, {"to", "run"}, {"when", "sprint"}}}}));
     CHECK(inner["index"] == 2);
     CHECK(game.file(kGraph)["states"]["move"]["transitions"].size() == 3);
     // And a layer's.
-    const Json upper = game.ok("animator.set_transition",
-                               g({{"layer", "arms"}, {"fields", {{"from", "rest"}, {"to", "wave"}, {"when", "sprint"}}}}));
+    const Json upper =
+        game.ok("animator.set_transition",
+                g({{"layer", "arms"}, {"fields", {{"from", "rest"}, {"to", "wave"}, {"when", "sprint"}}}}));
     CHECK(upper["index"] == 2);
 
     for (const double index : {-1.0, 99.0, 0.5, 1e300})
@@ -325,7 +326,8 @@ TEST_CASE("animator transitions are changed by position under a revision, and a 
 TEST_CASE("animator.rename_state follows every reference, at every level, in layers and in the layout") {
     Game game("rename");
     game.ok("animator.create", create_args());
-    game.ok("animator.set_layout", g({{"positions", {{"idle", {0, 0}}, {"move", {200, 0}}, {"move/run", {10.123, 5}}}}}));
+    game.ok("animator.set_layout",
+            g({{"positions", {{"idle", {0, 0}}, {"move", {200, 0}}, {"move/run", {10.123, 5}}}}}));
     write(game.dir / "scripts/hero.js", "if (self.entity.animator.state === 'move') {}\n");
     const std::string before = game.text(kGraph);
 
@@ -398,8 +400,8 @@ TEST_CASE("animator.remove_state, remove_param, set_mask and the layers refuse t
     game.ok("animator.set_mask", g({{"name", "root"}, {"mask", nullptr}}));
     CHECK_FALSE(game.file(kGraph)["masks"].contains("root"));
 
-    const Json body = game.ok("animator.set_layer",
-                              g({{"layer", "lean"}, {"fields", {{"clip", "walk"}, {"mode", "additive"}}}}));
+    const Json body =
+        game.ok("animator.set_layer", g({{"layer", "lean"}, {"fields", {{"clip", "walk"}, {"mode", "additive"}}}}));
     CHECK(body["created"] == true);
     CHECK(body["index"] == 1);
     game.ok("animator.move_layer", g({{"layer", "lean"}, {"toIndex", 0}}));
@@ -452,8 +454,7 @@ TEST_CASE("animator.* edits an Animator's own fields over its graph, and moves a
     game.ok("animator.set_state", {{"entity", "hero"}, {"state", "walk"}, {"fields", {{"speed", 2}}}});
     CHECK(game.animator("hero")["states"]["walk"] == Json{{"clip", "walk"}, {"speed", 2}});
     CHECK(game.text(kGraph) == shared);
-    CHECK(has(game.no("animator.rename_state", {{"entity", "hero"}, {"state", "idle"}, {"to", "wait"}}),
-              "graph file"));
+    CHECK(has(game.no("animator.rename_state", {{"entity", "hero"}, {"state", "idle"}, {"to", "wait"}}), "graph file"));
     CHECK(has(game.no("animator.remove_state", {{"entity", "hero"}, {"state", "idle"}}), "graph file"));
 
     const Json inlined = game.ok("animator.inline", {{"entity", "hero"}});
@@ -471,9 +472,8 @@ TEST_CASE("animator.* edits an Animator's own fields over its graph, and moves a
     CHECK(game.animator("hero")["states"]["walk"]["clip"] == "walk");
 
     // Sync markers have nowhere to go inline.
-    game.ok("animator.create", {{"graph", kGraph},
-                                {"entity", "bare"},
-                                {"markers", {{"walk", {{{"name", "footL"}, {"time", 0}}}}}}});
+    game.ok("animator.create",
+            {{"graph", kGraph}, {"entity", "bare"}, {"markers", {{"walk", {{{"name", "footL"}, {"time", 0}}}}}}});
     CHECK(has(game.no("animator.inline", {{"entity", "bare"}}), "dropMarkers"));
     CHECK(game.ok("animator.inline", {{"entity", "bare"}, {"dropMarkers", true}})["droppedMarkers"] ==
           Json::array({"walk"}));

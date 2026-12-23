@@ -216,7 +216,7 @@ struct AnimPick {
     bool sync = false;    // the new state starts at the phase of the old one
     float offset = 0.0f;  // cycles into the new state where it starts
     AnimInterrupt interrupt = AnimInterrupt::Destination;
-    int kept = kAnimMaxDepth;  // levels of the path that may stay: an exit leaves its machine even to come back
+    int kept = kAnimMaxDepth;     // levels of the path that may stay: an exit leaves its machine even to come back
     const Json* cause = nullptr;  // the transition that was taken (valid during the step); null: no transition
     bool exited = false;          // it goes to `exit`
 };

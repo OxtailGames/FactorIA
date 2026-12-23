@@ -26,8 +26,9 @@ void register_map_import_commands(
 
 void register_anim_commands(Engine& engine,
                             Engine::Impl& impl);  // anim_commands.cpp (+ anim_view_commands.cpp): anim.*
-void register_animator_authoring_commands(Engine& engine,
-                                          Engine::Impl& impl);  // animator_commands.cpp: animator.create, .set_state, ...
+void register_animator_authoring_commands(
+    Engine& engine,
+    Engine::Impl& impl);  // animator_commands.cpp: animator.create, .set_state, ...
 // The project files (scripts, scenes, prefabs, timelines) that write `word` as a string (anim_graph_check.cpp): a text
 // search, so it says what mentions a name, not what uses it.
 std::vector<std::string> project_files_quoting(const std::string& word);

@@ -2966,7 +2966,6 @@ Result<void> animator_play_layer(World& w, Entity e, std::string_view layer, std
     return {};
 }
 
-
 // ============================================================================================= describe and scrub ====
 
 namespace {
@@ -3186,10 +3185,8 @@ Result<Json> scrub_gltf(World& w, Entity e, const Animator& live, const Animator
     }
     build_palette(a);
 
-    Json out = Json::object({{"state", machine ? a.state : std::string()},
-                             {"clip", a.clip},
-                             {"time", r4(a.time)},
-                             {"values", a.values}});
+    Json out = Json::object(
+        {{"state", machine ? a.state : std::string()}, {"clip", a.clip}, {"time", r4(a.time)}, {"values", a.values}});
     describe_gltf(a, out);
     Json bones = Json::array();
     if (!request.bones.empty()) {
