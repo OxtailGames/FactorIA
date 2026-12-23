@@ -2207,8 +2207,8 @@ public:
     // Hierarchy / Inspector
     bool showHierarchy_ = true, showInspector_ = true;
     std::string hierFilter_;
-    std::string hierRenameId_, hierRenameText_;  // the entity being renamed (popup)
-    bool hierRenameOpen_ = false;                // request to open the rename popup this frame
+    std::string hierRenameId_, hierRenameText_;                     // the entity being renamed (popup)
+    bool hierRenameOpen_ = false;                                   // request to open the rename popup this frame
     std::string hierAttachId_, hierAttachHost_, hierAttachFilter_;  // "Attach to bone...": the thing, the character
     bool hierAttachOpen_ = false;                                   // request to open that popup this frame
     std::string hierLastSelected_;  // selection the tree last scrolled to (a viewport click moves the tree)

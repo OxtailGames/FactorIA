@@ -567,8 +567,7 @@ void Editor::attach_to_bone(const std::string& id, const std::string& hostId, co
     std::string err;
     CommandResult r;
     r.ok = true;
-    if (!under)
-        r = edit_command(key, "scene.set_parent", Json::object({{"id", id}, {"parent", hostId}}), &err);
+    if (!under) r = edit_command(key, "scene.set_parent", Json::object({{"id", id}, {"parent", hostId}}), &err);
     if (r.ok)
         r = edit_command(key, "scene.set_component",
                          Json::object({{"id", id}, {"component", "BoneAttachment"}, {"fields", fields}}), &err);

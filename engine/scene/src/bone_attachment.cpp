@@ -51,7 +51,8 @@ bool read_triple(const Json& entry, const char* key, Vec3& out) {
 // Where `point` (found on `found`, the model file as it is now) is in the space of the model, posed by `pose` of `posed` (the
 // skeleton the Animator loaded; the same one unless the file was written again). Socket nodes and nodes `posed` does not
 // have are taken from the file, from the nearest node both have.
-Mat4 place_in_model(const SkeletonAsset& found, const SkeletonAsset* posed, const Pose* pose, const AttachPoint& point) {
+Mat4 place_in_model(const SkeletonAsset& found, const SkeletonAsset* posed, const Pose* pose,
+                    const AttachPoint& point) {
     Mat4 local = point.local;
     int node = point.node;
     const SkeletonAsset* sk = posed ? posed : &found;
@@ -60,7 +61,8 @@ Mat4 place_in_model(const SkeletonAsset& found, const SkeletonAsset* posed, cons
         for (std::size_t guard = 0; node >= 0 && guard <= found.nodes.size(); ++guard) {
             const SkelNode& n = found.nodes[std::size_t(node)];
             if (!n.socket && !n.name.empty()) {
-                const bool sameIndex = std::size_t(node) < sk->nodes.size() && sk->nodes[std::size_t(node)].name == n.name;
+                const bool sameIndex =
+                    std::size_t(node) < sk->nodes.size() && sk->nodes[std::size_t(node)].name == n.name;
                 mapped = sameIndex ? node : sk->find_node(n.name);
                 if (mapped >= 0) break;
             }
@@ -105,8 +107,8 @@ std::string no_place(const SkeletonAsset& skeleton, const std::vector<ModelSocke
                      const std::string& path) {
     for (const ModelSocket& s : sockets)
         if (s.name == name)
-            return std::format("the socket '{}' of '{}' hangs from the bone '{}', which the model does not have. {}", name,
-                               path, s.bone, did_you_mean(s.bone, attach_names(skeleton, {}).all()));
+            return std::format("the socket '{}' of '{}' hangs from the bone '{}', which the model does not have. {}",
+                               name, path, s.bone, did_you_mean(s.bone, attach_names(skeleton, {}).all()));
     return std::format("'{}' has no bone, rig role or socket '{}'. {}", path, name,
                        did_you_mean(name, attach_names(skeleton, sockets).all()));
 }
@@ -127,10 +129,10 @@ std::string frame_of(World& world, Entity e, const BoneAttachment& a,
     if (target == e) return "`target` is the entity itself: name the model it hangs from";
     const std::string path = skinned_model_path(world, target);
     if (path.empty())
-        return std::format(
-            "'{}' has no glTF model (its Animator `model` or MeshRenderer `mesh` must be a .gltf/.glb; a 2D character: make "
-            "this entity a child of the Bone2D entity instead)",
-            world.id_of(target));
+        return std::format("'{}' has no glTF model (its Animator `model` or MeshRenderer `mesh` must be a .gltf/.glb; "
+                           "a 2D character: make "
+                           "this entity a child of the Bone2D entity instead)",
+                           world.id_of(target));
     auto it = models.find(path);
     if (it == models.end()) it = models.emplace(path, read_places(world, path)).first;
     const ModelPlaces& places = it->second;
@@ -286,7 +288,7 @@ Result<AttachNames> model_attach_names(const World& world, Entity target) {
 Entity bone_attachment_target(const World& world, Entity e, const BoneAttachment& attachment) {
     if (!attachment.target.is_null())
         return world.alive(attachment.target) && !world.pending_destroy(attachment.target) ? attachment.target
-                                                                                          : kNullEntity;
+                                                                                           : kNullEntity;
     for (Entity p = world.parent(e); !p.is_null(); p = world.parent(p))
         if (world.get<Animator>(p)) return world.pending_destroy(p) ? kNullEntity : p;
     return kNullEntity;

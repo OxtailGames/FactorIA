@@ -4087,7 +4087,8 @@ static void register_bone_attachment(TypeRegistry& r) {
          "BoneAttachment",
          "Keeps the entity on a bone of a skinned model: a sword in a hand, a hat on a head, a lamp on a belt "
          "(docs/animation/ANIMATION_3D_ATTACH.md). While it applies, the entity's world matrix is the target's, times "
-         "the bone as it is drawn (after clips, IK3D, Face and SpringBones), times `offset` / `rotation` / `scale`. The "
+         "the bone as it is drawn (after clips, IK3D, Face and SpringBones), times `offset` / `rotation` / `scale`. "
+         "The "
          "Transform is not used and never written; rendering, physics, raycasts, sound, lights, particles, cameras, "
          "picking and children see the attached place. Colliders follow with one fixed step of delay, and a dynamic "
          "Rigidbody acts as kinematic while attached. Example: {\"bone\": \"hand_r\", \"offset\": [0, 0.05, 0]}.",

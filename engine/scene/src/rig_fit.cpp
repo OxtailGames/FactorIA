@@ -191,8 +191,8 @@ std::vector<RigIssue> rig_check_doc(const RigDoc& doc) {
             issues.push_back({s.pointer + "/name", "'" + s.name + "' is the name of a bone",
                               "Give the socket a name of its own, e.g. \"" + s.name + "_socket\"."});
         else if (!socketNames.insert(s.name).second)
-            issues.push_back({s.pointer + "/name", "two sockets are called '" + s.name + "'",
-                              "Give every socket its own name."});
+            issues.push_back(
+                {s.pointer + "/name", "two sockets are called '" + s.name + "'", "Give every socket its own name."});
     }
     std::size_t chainBones = 0;
     std::set<std::string> takenNames(names.begin(), names.end()), chainNames, templateChains;

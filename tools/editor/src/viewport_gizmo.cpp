@@ -173,8 +173,8 @@ void Editor::gizmo_end_drag(bool cancel) {
         edit_command(d.key, "scene.set_component", gizmo_write_args(d.id, d.held, field, v), &err);
     } else {
         for (const GizmoDrag::Member& m : d.members) {  // every entity of the group goes back to where it was
-            edit_command(d.key, "scene.set_component",
-                         gizmo_write_args(m.id, m.held, "position", m.start.position), &err);
+            edit_command(d.key, "scene.set_component", gizmo_write_args(m.id, m.held, "position", m.start.position),
+                         &err);
             if (d.mode == GizmoMode::Move) continue;
             const Vec3 q = d.mode == GizmoMode::Rotate ? m.start.rotation : m.start.scale;
             edit_command(d.key, "scene.set_component", gizmo_write_args(m.id, m.held, field, q), &err);
@@ -439,7 +439,8 @@ bool Editor::gizmo_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) 
                 std::string err;
                 CommandResult res;
                 if (d.members.empty()) {
-                    res = edit_command(d.key, "scene.set_component", gizmo_write_args(d.id, d.held, field, value), &err);
+                    res =
+                        edit_command(d.key, "scene.set_component", gizmo_write_args(d.id, d.held, field, value), &err);
                 } else {
                     res = write_group_drag(value, groupWorld, groupTurn, &err);
                 }

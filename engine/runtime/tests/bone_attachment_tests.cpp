@@ -106,7 +106,8 @@ TEST_CASE("bone attachment engine: on the drawn hand with a cross-fade, root mot
     e.step(20);
     CHECK(off(e, "sword") < 1e-4f);
 
-    REQUIRE(animator_play(e.world(), e.world().find("hero"), "Slide", 0.5f).ok());  // cross-fade into a root translation
+    REQUIRE(
+        animator_play(e.world(), e.world().find("hero"), "Slide", 0.5f).ok());  // cross-fade into a root translation
     for (int i = 0; i < 6; ++i) {
         e.step(10);
         CHECK(off(e, "sword") < 1e-4f);
@@ -129,9 +130,9 @@ TEST_CASE("bone attachment engine: on the drawn hand with a cross-fade, root mot
 
 TEST_CASE("bone attachment engine: rays hit what is held, a held dynamic body is carried and falls when let go") {
     if (no_mesh3d() || !player_features().has(Feature::Physics3D)) return;
-    const Project p(std::string(kCamera) + "," + hero(R"("clip":"Bend","loop":false)",
-                                                        held("sword", R"(,"Collider3D":{"size":[0.2,0.2,0.2]},)"
-                                                                      R"("RigidBody3D":{"type":"dynamic"})")));
+    const Project p(std::string(kCamera) + "," +
+                    hero(R"("clip":"Bend","loop":false)", held("sword", R"(,"Collider3D":{"size":[0.2,0.2,0.2]},)"
+                                                                        R"("RigidBody3D":{"type":"dynamic"})")));
     Engine e;
     p.start(e);
     e.step(90);  // Bend is over: the hand rests
@@ -175,15 +176,17 @@ TEST_CASE("bone attachment engine: each instance of a prefab holds its own with 
     }
     // `target` is an entity id like any other: in the second copy it still names the first copy's hero.
     const Vec3 first = drawn_point(e, "hero");
-    for (const Entity root : {a, b}) CHECK(length(e.world().world_position(e.world().children(root)[1]) - first) < 1e-4f);
+    for (const Entity root : {a, b})
+        CHECK(length(e.world().world_position(e.world().children(root)[1]) - first) < 1e-4f);
     e.shutdown();
 }
 
 TEST_CASE("bone attachment engine: a model file written again while it runs, and what hangs stays on the drawn hand") {
     if (no_mesh3d()) return;
-    const Project p(std::string(kCamera) + "," +
-                    hero(R"("clip":"Bend","loop":false)",
-                         held("sword") + R"(,{"id":"charm","components":{"Transform":{},"BoneAttachment":{"bone":"hilt"}}})"));
+    const Project p(
+        std::string(kCamera) + "," +
+        hero(R"("clip":"Bend","loop":false)",
+             held("sword") + R"(,{"id":"charm","components":{"Transform":{},"BoneAttachment":{"bone":"hilt"}}})"));
     Engine e;
     p.start(e);
     e.step(90);
@@ -203,7 +206,8 @@ TEST_CASE("bone attachment engine: a model file written again while it runs, and
     model.insert(model.rfind(']', meshes), R"(,{"name":"hilt","translation":[0,1,0],"extras":{"socket":true}})");
     p.write("assets/rig.gltf", model);
     std::error_code ec;
-    stdfs::last_write_time(p.dir / "assets/rig.gltf", stdfs::file_time_type::clock::now() + std::chrono::seconds(30), ec);
+    stdfs::last_write_time(p.dir / "assets/rig.gltf", stdfs::file_time_type::clock::now() + std::chrono::seconds(30),
+                           ec);
     e.step(90);
     // The running Animator keeps the skeleton it loaded (the one it draws): the socket is new, its bone is the drawn one.
     CHECK(off(e, "sword") < 1e-4f);

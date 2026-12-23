@@ -226,8 +226,8 @@ TEST_CASE("bone attachment: a far character builds its pose every step for what 
     Animator& a = *s.world.get<Animator>(s.hero);
     a.clip = "Bend";
     a.rateByDistance = true;
-    s.step(0.25f);           // the first pose is always built
-    a.rt.rateEvery = 0;      // as update_animation_rates sets it for a character off screen
+    s.step(0.25f);       // the first pose is always built
+    a.rt.rateEvery = 0;  // as update_animation_rates sets it for a character off screen
     s.step(0.25f);
     CHECK(near(s.at(s.sword), bent_tip(45.0f)));
     CHECK_FALSE(a.rt.palettePending);

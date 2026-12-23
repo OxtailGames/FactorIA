@@ -915,9 +915,10 @@ Json rig_remove_socket_command(const std::string& projectDir, const Json& a) {
     Json sockets = model_socket_settings(projectDir, rel);
     const std::size_t at = find_socket(sockets, name);
     if (at == sockets.size())
-        missing(sockets,
-                "assets.json lists no socket for it. A socket that is a node of the model file goes away where the file "
-                "is made (a rig.bake'd model: rig.remove_socket on its .rig.json).");
+        missing(
+            sockets,
+            "assets.json lists no socket for it. A socket that is a node of the model file goes away where the file "
+            "is made (a rig.bake'd model: rig.remove_socket on its .rig.json).");
     sockets.erase(sockets.begin() + std::ptrdiff_t(at));
     write_model_sockets(projectDir, rel, sockets);
     return Json::object({{"path", rel}, {"removed", name}, {"sockets", socket_names(sockets)}, {"written", true}});
@@ -942,9 +943,9 @@ Json model_places_report(const std::string& projectDir, const std::string& rel) 
     }
     Json out = Json::object({{"path", rel}, {"sockets", sockets}, {"bones", names.bones}, {"roles", names.roles}});
     if (!problems.empty()) out["problems"] = problems;
-    out["nextSteps"] = Json::array(
-        {"A BoneAttachment's `bone` takes any of these names; rig.add_socket {\"path\":\"" + rel +
-         "\",\"name\":\"grip\",\"bone\":<a bone>} makes a named place with an offset."});
+    out["nextSteps"] =
+        Json::array({"A BoneAttachment's `bone` takes any of these names; rig.add_socket {\"path\":\"" + rel +
+                     "\",\"name\":\"grip\",\"bone\":<a bone>} makes a named place with an offset."});
     return out;
 }
 
@@ -991,18 +992,19 @@ void register_rig_commands(CommandRegistry& registry, const std::string& project
         info.summary = "Check a rig document and fit it to its model without writing anything: every issue with its "
                        "fix, the bones, where each joint came from and what the fit noticed. Of a .glb/.gltf: the "
                        "sockets, bones and roles a BoneAttachment may name.";
-        info.description = "Reads `path` (*.rig.json). A document with mistakes returns valid false and ALL its "
-                           "issues, each with the JSON pointer, what is wrong and the fix (a bone or part name that "
-                           "does not exist gets a \"did you mean\"). "
-                           "A valid one returns where it bakes to and whether that .glb is fresh or stale, and (unless "
-                           "fit is false) the fit: for each bone its head and tail in the model's space and where they "
-                           "came from (override = the document's landmarks, "
-                           "part = a model part named for the bone, geometry = measured from the mesh, proportion = an "
-                           "ESTIMATE from the template's default proportions), which model parts each bone follows "
-                           "(`matched`), the parts no bone looked at (`unusedParts`) "
-                           "and the warnings. A fit that cannot be made returns state failed with the reason. With the "
-                           "path of a model (.glb/.gltf) instead: `sockets` (name, `from` file or assets.json), `bones` "
-                           "and `roles`. Example: {\"path\":\"assets/models/hero.rig.json\"}";
+        info.description =
+            "Reads `path` (*.rig.json). A document with mistakes returns valid false and ALL its "
+            "issues, each with the JSON pointer, what is wrong and the fix (a bone or part name that "
+            "does not exist gets a \"did you mean\"). "
+            "A valid one returns where it bakes to and whether that .glb is fresh or stale, and (unless "
+            "fit is false) the fit: for each bone its head and tail in the model's space and where they "
+            "came from (override = the document's landmarks, "
+            "part = a model part named for the bone, geometry = measured from the mesh, proportion = an "
+            "ESTIMATE from the template's default proportions), which model parts each bone follows "
+            "(`matched`), the parts no bone looked at (`unusedParts`) "
+            "and the warnings. A fit that cannot be made returns state failed with the reason. With the "
+            "path of a model (.glb/.gltf) instead: `sockets` (name, `from` file or assets.json), `bones` "
+            "and `roles`. Example: {\"path\":\"assets/models/hero.rig.json\"}";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"required", Json::array({"path"})},

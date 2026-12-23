@@ -1779,8 +1779,8 @@ NATIVE(animCall) {
         if (!at) return throw_err(ctx, at.error().to_string());
         Vec3 position, rotation, scale;
         decompose_trs(*at, position, rotation, scale);
-        return array_of(ctx, {position.x, position.y, position.z, rotation.x, rotation.y, rotation.z, scale.x, scale.y,
-                              scale.z});
+        return array_of(
+            ctx, {position.x, position.y, position.z, rotation.x, rotation.y, rotation.z, scale.x, scale.y, scale.z});
     } else if (m == "clips") {
         auto c = animator_clips(W, e);
         if (!c) return throw_err(ctx, c.error().to_string());

@@ -254,7 +254,8 @@ void Renderer::Impl::refresh_logic_cameras(World& world) {
     if (ip.poseCount == 0) return;
     bool blended = false;
     for (const CameraInfo& c : lastCams) {
-        for (Entity e = c.entity; !blended && !e.is_null(); e = world.transform_parent(e)) blended = ip.pose_of(e) != nullptr;
+        for (Entity e = c.entity; !blended && !e.is_null(); e = world.transform_parent(e))
+            blended = ip.pose_of(e) != nullptr;
         if (blended) break;
     }
     if (blended) logicCams = collect_cameras(world, false);

@@ -320,7 +320,7 @@ public:
     // False, with `e` left unattached, when it would make a cycle (the target hangs from `e` itself) or `target` is not alive.
     bool set_bone_frame(Entity e, const BoneFrame& frame);
     void clear_bone_frame(Entity e);
-    const BoneFrame* bone_frame(Entity e) const;  // null: not attached
+    const BoneFrame* bone_frame(Entity e) const;      // null: not attached
     std::vector<Entity> bone_frame_entities() const;  // the attached entities, sorted
     // The entity whose world matrix the one of `e` is built from: the target while attached, else the parent.
     Entity transform_parent(Entity e) const;

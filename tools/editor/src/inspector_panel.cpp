@@ -532,8 +532,7 @@ bool Editor::draw_bone_picker(Entity e, const std::string& key, const FieldInfo&
     World& w = engine_->world();
     const BoneAttachment* a = w.get<BoneAttachment>(e);
     const Entity target = a ? bone_attachment_target(w, e, *a) : kNullEntity;
-    if (target.is_null() || skinned_model_path(w, target).empty())
-        return draw_field_widget(key, f, cur, disabled, out);
+    if (target.is_null() || skinned_model_path(w, target).empty()) return draw_field_widget(key, f, cur, disabled, out);
     const std::string now = cur.is_string() ? cur.get<std::string>() : std::string();
     bool changed = false;
     ImGui::PushID(key.c_str());
