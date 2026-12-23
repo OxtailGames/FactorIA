@@ -8,6 +8,7 @@
 #include "assets_internal.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/strings.h"
+#include "fa/scene/bone_attachment.h"
 #include "fa/scene/model_doc.h"
 #include "fa/tooling/model_bake.h"
 #include "fa/tooling/project_fs.h"
@@ -238,9 +239,15 @@ Json rig_templates_command(const Json& a) {
 
 // ---- rig.info ----
 
+bool is_model_file(const std::string& path);
+std::string model_file_path(const std::string& projectDir, const std::string& arg, const char* command);
+Json model_places_report(const std::string& projectDir, const std::string& rel);
+
 Json rig_info_command(const std::string& projectDir, const Json& a) {
     check_arg_keys("rig.info", a, "", {"path", "fit"});
-    const std::string rel = rig_path(tooling_detail::arg_string(a, "path", true));
+    const std::string path = tooling_detail::arg_string(a, "path", true);
+    if (is_model_file(path)) return model_places_report(projectDir, model_file_path(projectDir, path, "rig.info"));
+    const std::string rel = rig_path(path);
     const Json json = read_json_file(projectDir, rel);
     std::vector<RigIssue> issues;
     auto doc = parse_rig_doc(json, rel, &issues);
@@ -293,6 +300,11 @@ Json rig_info_command(const std::string& projectDir, const Json& a) {
             chains.push_back(item);
         }
         out["chains"] = chains;
+    }
+    if (!doc->sockets.empty()) {
+        Json sockets = Json::array();
+        for (const RigSocket& s : doc->sockets) sockets.push_back(Json::object({{"name", s.name}, {"bone", s.bone}}));
+        out["sockets"] = sockets;
     }
     out["nextSteps"] = Json::array({"rig.fit changes `parts`, `landmarks` and `options` and shows what the fit "
                                     "matched; rig.bake writes the skinned .glb."});
@@ -713,6 +725,229 @@ Json rig_remove_chain_command(const std::string& projectDir, const Json& a) {
     return result;
 }
 
+// ---- rig.add_socket, rig.remove_socket ----
+
+bool is_model_file(const std::string& path) {
+    const std::string lower = to_lower(path);
+    return ends_with(lower, ".glb") || ends_with(lower, ".gltf");
+}
+
+// The project path of a glTF model under assets/ that exists.
+std::string model_file_path(const std::string& projectDir, const std::string& arg, const char* command) {
+    auto norm = fs::normalize_checked(arg);
+    if (!norm.ok() || !starts_with(*norm, "assets/") || !is_model_file(*norm))
+        fail("invalid_argument",
+             std::string(command) + ": `path` '" + arg + "' is not a rig document or a model under assets/.",
+             "Pass a *.rig.json (rig.create writes one) or a .glb/.gltf under assets/.");
+    auto file = resolve_project_path(projectDir, *norm);
+    std::error_code ec;
+    if (!file.ok() || !stdfs::is_regular_file(*file, ec))
+        fail("not_found", "The model '" + *norm + "' does not exist.", "assets.list shows the files of the project.");
+    return *norm;
+}
+
+std::shared_ptr<const SkeletonAsset> model_skeleton(const std::string& projectDir, const std::string& rel) {
+    ProjectRootGuard root(projectDir);
+    auto skeleton = load_skeleton(rel, assets_detail::project_import_limits_or_default(projectDir));
+    if (!skeleton.ok())
+        fail("failed", "The model '" + rel + "' does not load: " + skeleton.error().message, skeleton.error().hint);
+    return *skeleton;
+}
+
+// The `sockets` of the model's import settings, as they are written ([] when there are none).
+Json model_socket_settings(const std::string& projectDir, const std::string& rel) {
+    ProjectRootGuard root(projectDir);
+    const Json settings = assets::import_settings(rel);
+    const auto it = settings.find("sockets");
+    return it != settings.end() && it->is_array() ? *it : Json::array();
+}
+
+void write_model_sockets(const std::string& projectDir, const std::string& rel, const Json& sockets) {
+    require_usable_manifest(projectDir);
+    ProjectRootGuard root(projectDir);
+    auto r = assets::update_entry(rel, [&](Json& e) {
+        if (!e.contains("import") || !e["import"].is_object()) e["import"] = Json::object();
+        if (sockets.empty())
+            e["import"].erase("sockets");
+        else
+            e["import"]["sockets"] = sockets;
+        if (e["import"].empty()) e.erase("import");
+    });
+    if (!r.ok()) fail("failed", "Cannot write assets.json: " + r.error().message, r.error().hint);
+}
+
+std::string socket_name_of(const Json& socket) {
+    const auto it = socket.is_object() ? socket.find("name") : socket.end();
+    return it != socket.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
+
+std::size_t find_socket(const Json& sockets, const std::string& name) {
+    for (std::size_t i = 0; i < sockets.size(); ++i)
+        if (socket_name_of(sockets[i]) == name) return i;
+    return sockets.size();
+}
+
+std::vector<std::string> socket_names(const Json& sockets) {
+    std::vector<std::string> names;
+    for (const Json& s : sockets) names.push_back(socket_name_of(s));
+    return names;
+}
+
+std::string attach_snippet(const std::string& name) {
+    return "To hang something from it, make the entity a child of the character and: scene.set_component "
+           "{\"id\":\"sword\",\"component\":\"BoneAttachment\",\"fields\":{\"bone\":\"" +
+           name + "\"}}.";
+}
+
+// The socket the arguments describe, checked here so that both kinds of target answer the same way.
+Json socket_from_args(const Json& a) {
+    const std::string name = tooling_detail::arg_string(a, "name", true);
+    const std::string bone = tooling_detail::arg_string(a, "bone", true);
+    if (!is_valid_socket_name(name))
+        fail("invalid_argument", "rig.add_socket: `name` '" + name + "' is not a valid socket name.",
+             "Use 1 to 48 characters: lowercase letters, digits and underscores, starting with a letter (\"grip\").");
+    Json socket = Json::object({{"name", name}, {"bone", bone}});
+    for (const char* key : {"offset", "rotation", "scale"}) {
+        const auto it = a.find(key);
+        if (it == a.end()) continue;
+        bool ok = it->is_array() && it->size() == 3;
+        for (std::size_t i = 0; ok && i < 3; ++i)
+            ok = (*it)[i].is_number() && std::fabs((*it)[i].get<double>()) <= 1.0e6;
+        if (!ok)
+            fail("invalid_argument", std::string("rig.add_socket: `") + key + "` must be [x, y, z].",
+                 "Three numbers, e.g. [0, 0.1, 0].");
+        socket[key] = *it;
+    }
+    return socket;
+}
+
+Json rig_add_socket_command(const std::string& projectDir, const Json& a) {
+    check_arg_keys("rig.add_socket", a, "",
+                   {"path", "name", "bone", "offset", "rotation", "scale", "replace", "bake", "overwrite"});
+    const std::string path = tooling_detail::arg_string(a, "path", true);
+    const bool replace = tooling_detail::arg_bool(a, "replace", false);
+    const Json socket = socket_from_args(a);
+    const std::string name = socket["name"].get<std::string>();
+    const std::string bone = socket["bone"].get<std::string>();
+    const std::string exists = "rig.add_socket: there is already a socket '" + name + "'.";
+    const char* existsHint = "Pass replace: true to move it, or choose another `name`.";
+    const bool isModel = is_model_file(path);
+    const std::string rel = isModel ? model_file_path(projectDir, path, "rig.add_socket") : rig_path(path);
+
+    if (!isModel) {
+        Json json = read_json_file(projectDir, rel);
+        (void)checked(json, rel);
+        if (!json.contains("sockets")) json["sockets"] = Json::array();
+        const std::size_t at = find_socket(json["sockets"], name);
+        if (at < json["sockets"].size()) {
+            if (!replace) fail("exists", exists, existsHint);
+            json["sockets"][at] = socket;
+        } else {
+            json["sockets"].push_back(socket);
+        }
+        const RigDoc doc = checked(json, rel);  // the bone and the names, with their pointers
+        Json result = Json::object({{"path", rel}, {"output", rig_document_output(doc, rel)}, {"socket", socket}});
+        Json steps = Json::array();
+        (void)chain_write_and_bake(projectDir, rel, a, doc, "rig.add_socket", result, steps);
+        result["sockets"] = socket_names(json["sockets"]);
+        steps.push_back(attach_snippet(name));
+        result["nextSteps"] = steps;
+        return result;
+    }
+
+    const auto skeleton = model_skeleton(projectDir, rel);
+    if (find_bone_node(*skeleton, bone) < 0)
+        fail("invalid_argument", "rig.add_socket: '" + rel + "' has no bone or rig role '" + bone + "'.",
+             did_you_mean(bone, attach_names(*skeleton, {}).all()));
+    if (const int node = find_bone_node(*skeleton, name); node >= 0 && !skeleton->nodes[std::size_t(node)].socket)
+        fail("invalid_argument", "rig.add_socket: '" + name + "' is the name of a bone of '" + rel + "'.",
+             "Give the socket a name of its own, e.g. \"" + name + "_socket\".");
+    Json sockets = model_socket_settings(projectDir, rel);
+    const std::size_t at = find_socket(sockets, name);
+    if (at < sockets.size()) {
+        if (!replace) fail("exists", exists, existsHint);
+        sockets[at] = socket;
+    } else {
+        if (sockets.size() >= kRigMaxSockets)
+            fail("too_large",
+                 std::format("rig.add_socket: a model may have at most {} sockets.", std::size_t(kRigMaxSockets)),
+                 "Remove the ones nothing hangs from (rig.remove_socket).");
+        sockets.push_back(socket);
+    }
+    write_model_sockets(projectDir, rel, sockets);
+    return Json::object({{"path", rel},
+                         {"socket", socket},
+                         {"sockets", socket_names(sockets)},
+                         {"written", true},
+                         {"nextSteps", Json::array({attach_snippet(name)})}});
+}
+
+Json rig_remove_socket_command(const std::string& projectDir, const Json& a) {
+    check_arg_keys("rig.remove_socket", a, "", {"path", "name", "bake", "overwrite"});
+    const std::string path = tooling_detail::arg_string(a, "path", true);
+    const std::string name = tooling_detail::arg_string(a, "name", true);
+    const bool isModel = is_model_file(path);
+    const std::string rel = isModel ? model_file_path(projectDir, path, "rig.remove_socket") : rig_path(path);
+    const auto missing = [&](const Json& sockets, const std::string& otherwise) {
+        const std::vector<std::string> names = socket_names(sockets);
+        fail("not_found", "rig.remove_socket: there is no socket '" + name + "' in '" + rel + "'.",
+             names.empty() ? otherwise : did_you_mean(name, names));
+    };
+
+    if (!isModel) {
+        Json json = read_json_file(projectDir, rel);
+        (void)checked(json, rel);
+        const Json have = json.value("sockets", Json::array());
+        const std::size_t at = find_socket(have, name);
+        if (at == have.size()) missing(have, "The rig has no sockets: rig.add_socket adds one.");
+        json["sockets"].erase(json["sockets"].begin() + std::ptrdiff_t(at));
+        const std::vector<std::string> left = socket_names(json["sockets"]);
+        if (json["sockets"].empty()) json.erase("sockets");
+        const RigDoc doc = checked(json, rel);
+        Json result = Json::object({{"path", rel}, {"output", rig_document_output(doc, rel)}, {"removed", name}});
+        Json steps = Json::array();
+        (void)chain_write_and_bake(projectDir, rel, a, doc, "rig.remove_socket", result, steps);
+        result["sockets"] = left;
+        result["nextSteps"] = steps;
+        return result;
+    }
+
+    Json sockets = model_socket_settings(projectDir, rel);
+    const std::size_t at = find_socket(sockets, name);
+    if (at == sockets.size())
+        missing(sockets,
+                "assets.json lists no socket for it. A socket that is a node of the model file goes away where the file "
+                "is made (a rig.bake'd model: rig.remove_socket on its .rig.json).");
+    sockets.erase(sockets.begin() + std::ptrdiff_t(at));
+    write_model_sockets(projectDir, rel, sockets);
+    return Json::object({{"path", rel}, {"removed", name}, {"sockets", socket_names(sockets)}, {"written", true}});
+}
+
+// rig.info of a model file: the places a BoneAttachment may name.
+Json model_places_report(const std::string& projectDir, const std::string& rel) {
+    const auto skeleton = model_skeleton(projectDir, rel);
+    std::vector<std::string> problems;
+    const std::vector<ModelSocket> settings = parse_model_sockets(model_socket_settings(projectDir, rel), &problems);
+    const AttachNames names = attach_names(*skeleton, settings);
+    Json sockets = Json::array();
+    for (const std::string& name : names.sockets) {
+        Json item = Json::object({{"name", name}, {"from", "file"}});
+        for (const ModelSocket& s : settings)
+            if (s.name == name) {
+                item["from"] = "assets.json";
+                item["bone"] = s.bone;
+                item["missingBone"] = find_bone_node(*skeleton, s.bone) < 0;
+            }
+        sockets.push_back(item);
+    }
+    Json out = Json::object({{"path", rel}, {"sockets", sockets}, {"bones", names.bones}, {"roles", names.roles}});
+    if (!problems.empty()) out["problems"] = problems;
+    out["nextSteps"] = Json::array(
+        {"A BoneAttachment's `bone` takes any of these names; rig.add_socket {\"path\":\"" + rel +
+         "\",\"name\":\"grip\",\"bone\":<a bone>} makes a named place with an offset."});
+    return out;
+}
+
 }  // namespace
 
 void register_rig_commands(CommandRegistry& registry, const std::string& projectDir) {
@@ -754,7 +989,8 @@ void register_rig_commands(CommandRegistry& registry, const std::string& project
         info.category = "assets";
         info.readOnly = true;
         info.summary = "Check a rig document and fit it to its model without writing anything: every issue with its "
-                       "fix, the bones, where each joint came from and what the fit noticed.";
+                       "fix, the bones, where each joint came from and what the fit noticed. Of a .glb/.gltf: the "
+                       "sockets, bones and roles a BoneAttachment may name.";
         info.description = "Reads `path` (*.rig.json). A document with mistakes returns valid false and ALL its "
                            "issues, each with the JSON pointer, what is wrong and the fix (a bone or part name that "
                            "does not exist gets a \"did you mean\"). "
@@ -764,8 +1000,9 @@ void register_rig_commands(CommandRegistry& registry, const std::string& project
                            "part = a model part named for the bone, geometry = measured from the mesh, proportion = an "
                            "ESTIMATE from the template's default proportions), which model parts each bone follows "
                            "(`matched`), the parts no bone looked at (`unusedParts`) "
-                           "and the warnings. A fit that cannot be made returns state failed with the reason. Example: "
-                           "{\"path\":\"assets/models/hero.rig.json\"}";
+                           "and the warnings. A fit that cannot be made returns state failed with the reason. With the "
+                           "path of a model (.glb/.gltf) instead: `sockets` (name, `from` file or assets.json), `bones` "
+                           "and `roles`. Example: {\"path\":\"assets/models/hero.rig.json\"}";
         info.inputSchema = Json::object(
             {{"type", "object"},
              {"required", Json::array({"path"})},
@@ -1009,6 +1246,73 @@ void register_rig_commands(CommandRegistry& registry, const std::string& project
             return rig_remove_chain_command(projectDir, args.is_null() ? Json::object() : args);
         });
     }
+    auto socketTarget = [] {
+        return str("A rig document (assets/....rig.json: the socket is baked into its .glb) or a glTF model "
+                   "(assets/....glb or .gltf: the socket is kept in its import settings in assets.json).");
+    };
+    auto triple = [](const char* what) {
+        return Json::object({{"type", "array"},
+                             {"items", Json::object({{"type", "number"}})},
+                             {"minItems", 3},
+                             {"maxItems", 3},
+                             {"description", what}});
+    };
+    {
+        CommandInfo info;
+        info.name = "rig.add_socket";
+        info.category = "assets";
+        info.readOnly = false;
+        info.summary = "Add a named place on a skinned model (a grip on a hand, a slot on the back) for things to hang "
+                       "from with a BoneAttachment.";
+        info.description =
+            "A socket is `name`, the `bone` it moves with (a bone name, or a rig role with side such as hand_r) and "
+            "an `offset`, `rotation` (degrees) and `scale` from the bone. `path` a .rig.json: the socket goes into "
+            "the document's `sockets` and the .glb is baked again with it (a node that is no joint). `path` a "
+            ".glb/.gltf made elsewhere: it goes into the import settings of the file in assets.json. A wrong bone "
+            "lists the close ones. Example: {\"path\":\"assets/models/hero.rig.json\",\"name\":\"grip\","
+            "\"bone\":\"hand_r\",\"offset\":[0,-0.05,0],\"rotation\":[90,0,0]}";
+        info.inputSchema = Json::object(
+            {{"type", "object"},
+             {"required", Json::array({"path", "name", "bone"})},
+             {"additionalProperties", false},
+             {"properties",
+              obj({{"path", socketTarget()},
+                   {"name", str("What the socket is called (lowercase letters, digits, underscores).")},
+                   {"bone", str("The bone it moves with, e.g. hand_r (rig.info lists them).")},
+                   {"offset", triple("From the bone, in its frame, model units. Default [0,0,0].")},
+                   {"rotation", triple("Degrees, as Transform.rotation. Default [0,0,0].")},
+                   {"scale", triple("Default [1,1,1].")},
+                   {"replace", boolean("Move the socket of this name when there is one.", false)},
+                   {"bake", boolean("A rig document: bake the skinned .glb after writing.", true)},
+                   {"overwrite", boolean("A rig document: replace a .glb that no rig document baked.", false)}})}});
+        mark_paths(info.inputSchema, "write", {"path"});
+        registry.add(info, [projectDir](const Json& args) {
+            return rig_add_socket_command(projectDir, args.is_null() ? Json::object() : args);
+        });
+    }
+    {
+        CommandInfo info;
+        info.name = "rig.remove_socket";
+        info.category = "assets";
+        info.readOnly = false;
+        info.summary = "Remove a socket that rig.add_socket added to a rig document or to a model's import settings.";
+        info.description = "Takes the socket called `name` out of the .rig.json (and bakes again) or out of the import "
+                           "settings of the .glb/.gltf. A wrong name lists the sockets there are. Example: "
+                           "{\"path\":\"assets/models/hero.rig.json\",\"name\":\"grip\"}";
+        info.inputSchema = Json::object(
+            {{"type", "object"},
+             {"required", Json::array({"path", "name"})},
+             {"additionalProperties", false},
+             {"properties",
+              obj({{"path", socketTarget()},
+                   {"name", str("The socket's name (rig.info lists them).")},
+                   {"bake", boolean("A rig document: bake the skinned .glb after writing.", true)},
+                   {"overwrite", boolean("A rig document: replace a .glb that no rig document baked.", false)}})}});
+        mark_paths(info.inputSchema, "write", {"path"});
+        registry.add(info, [projectDir](const Json& args) {
+            return rig_remove_socket_command(projectDir, args.is_null() ? Json::object() : args);
+        });
+    }
     // Capabilities (capability.h): the rig documents and the skinned models they bake to are project files.
     using namespace capability_sets;
     declare_command_capabilities(registry, {{"rig.templates", reads()},
@@ -1017,6 +1321,8 @@ void register_rig_commands(CommandRegistry& registry, const std::string& project
                                             {"rig.fit", writes_project()},
                                             {"rig.add_chain", writes_project()},
                                             {"rig.remove_chain", writes_project()},
+                                            {"rig.add_socket", writes_project()},
+                                            {"rig.remove_socket", writes_project()},
                                             {"rig.bake", writes_project()}});
 }
 

@@ -53,7 +53,8 @@ struct RigBoneFit {
 struct RigFit {
     std::string templateName;
     std::vector<RigBoneFit> bones;  // parents before children; this order is the joint order of the .glb
-    Vec3 bmin{}, bmax{};            // the model's bounds
+    std::vector<RigSocket> sockets;  // the document's, for the .glb
+    Vec3 bmin{}, bmax{};             // the model's bounds
     float symmetryX = 0;
     std::string symmetrySource;            // "document", "bounds"
     std::vector<std::string> unusedParts;  // model parts no bone looked at

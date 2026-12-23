@@ -248,7 +248,8 @@ Result<RigDoc> parse_rig_doc(const Json& json, std::string_view file, std::vecto
     }
     static const std::vector<std::string> topKeys = {"$schema", "format",  "doc",       "model",     "template",
                                                      "options", "parts",   "landmarks", "symmetryX", "strict",
-                                                     "skin",    "binding", "output",    "bones",     "chains"};
+                                                     "skin",    "binding", "output",    "bones",     "chains",
+                                                     "sockets"};
     for (auto it = json.begin(); it != json.end(); ++it)
         if (std::find(topKeys.begin(), topKeys.end(), it.key()) == topKeys.end())
             r.err("/" + it.key(), "\"" + it.key() + "\" is not a field of a rig document",
@@ -581,8 +582,60 @@ Result<RigDoc> parse_rig_doc(const Json& json, std::string_view file, std::vecto
                 doc.chains.push_back(std::move(ch));
             }
     }
+    if (auto it = json.find("sockets"); it != json.end()) {
+        static const char* example = "Example: [{\"name\": \"grip\", \"bone\": \"hand_r\", \"offset\": [0, -0.05, 0]}]; "
+                                     "rig.add_socket writes one.";
+        if (!it->is_array())
+            r.err("/sockets", "sockets must be a list, got " + describe_json_value(*it), example);
+        else if (it->size() > kRigMaxSockets)
+            r.err("/sockets", std::format("a rig may have at most {} sockets, got {}", kRigMaxSockets, it->size()),
+                  "Remove the ones nothing hangs from.");
+        else
+            for (std::size_t i = 0; i < it->size(); ++i) {
+                const Json& c = (*it)[i];
+                const std::string at = "/sockets/" + std::to_string(i);
+                if (!c.is_object()) {
+                    r.err(at, "a socket must be an object, got " + describe_json_value(c), example);
+                    continue;
+                }
+                static const std::vector<std::string> socketKeys = {"name", "bone", "offset", "rotation", "scale"};
+                for (auto k = c.begin(); k != c.end(); ++k)
+                    if (std::find(socketKeys.begin(), socketKeys.end(), k.key()) == socketKeys.end())
+                        r.err(at + "/" + k.key(), "\"" + k.key() + "\" is not a field of a socket",
+                              did_you_mean(k.key(), socketKeys));
+                RigSocket s;
+                s.pointer = at;
+                for (const char* key : {"name", "bone"}) {
+                    auto f = c.find(key);
+                    if (f == c.end() || !f->is_string() || f->get_ref<const std::string&>().empty())
+                        r.err(at + "/" + key, std::string("a socket needs a \"") + key + "\" (text)", example);
+                    else
+                        (std::string(key) == "name" ? s.name : s.bone) = f->get<std::string>();
+                }
+                if (!s.name.empty() && !is_valid_socket_name(s.name))
+                    r.err(at + "/name", "'" + s.name + "' is not a valid socket name",
+                          "Use 1 to 48 characters: lowercase letters, digits and underscores, starting with a letter.");
+                for (const char* key : {"offset", "rotation", "scale"}) {
+                    auto f = c.find(key);
+                    if (f == c.end()) continue;
+                    Vec3 v{};
+                    std::string why;
+                    if (!f->is_array() || f->size() != 3 || !json_to(*f, v, &why) || !std::isfinite(v.x) ||
+                        !std::isfinite(v.y) || !std::isfinite(v.z))
+                        r.err(at + "/" + key,
+                              std::string(key) + " must be [x, y, z], got " + describe_json_value(*f),
+                              "Three numbers, e.g. [0, 0.1, 0].");
+                    else
+                        (std::string(key) == "offset" ? s.offset : std::string(key) == "rotation" ? s.rotation : s.scale) =
+                            v;
+                }
+                doc.sockets.push_back(std::move(s));
+            }
+    }
     return finish();
 }
+
+bool is_valid_socket_name(const std::string& name) { return valid_bone_name(name); }
 
 Result<RigDoc> load_rig_doc(std::string_view path, std::vector<RigIssue>* issues) {
     auto text = fs::read_text(path);
@@ -649,6 +702,17 @@ Json rig_doc_to_json(const RigDoc& doc) {
             arr.push_back(o);
         }
         j["chains"] = arr;
+    }
+    if (!doc.sockets.empty()) {
+        Json arr = Json::array();
+        for (const RigSocket& s : doc.sockets) {
+            Json o = Json::object({{"name", s.name}, {"bone", s.bone}});
+            if (s.offset != Vec3{0, 0, 0}) o["offset"] = to_json(s.offset);
+            if (s.rotation != Vec3{0, 0, 0}) o["rotation"] = to_json(s.rotation);
+            if (s.scale != Vec3{1, 1, 1}) o["scale"] = to_json(s.scale);
+            arr.push_back(o);
+        }
+        j["sockets"] = arr;
     }
     return j;
 }
@@ -742,6 +806,25 @@ Json rig_doc_schema() {
                               {"maxItems", 3},
                               {"description", "The same for the end of a bone with no children. Left out: the opposite "
                                               "side of the part from `anchor`."}})}})}});
+    const auto socketVec = [&](const char* description) {
+        Json v = vec3;
+        v["description"] = description;
+        return v;
+    };
+    Json socket = Json::object(
+        {{"type", "object"},
+         {"additionalProperties", false},
+         {"required", Json::array({"name", "bone"})},
+         {"properties",
+          Json::object(
+              {{"name", Json::object({{"type", "string"},
+                                      {"pattern", "^[a-z][a-z0-9_]{0,47}$"},
+                                      {"description", "What the socket is called; not the name of a bone."}})},
+               {"bone", Json::object({{"type", "string"},
+                                      {"description", "The bone of the rig it hangs from, e.g. hand_r."}})},
+               {"offset", socketVec("From the head of the bone, model units. Default [0, 0, 0].")},
+               {"rotation", socketVec("Degrees, as Transform.rotation. Default [0, 0, 0].")},
+               {"scale", socketVec("Default [1, 1, 1].")}})}});
     Json chain = Json::object(
         {{"type", "object"},
          {"additionalProperties", false},
@@ -847,7 +930,15 @@ Json rig_doc_schema() {
                       "rig.add_chain "
                       "writes them. The bones are named <name>_<strand>_<segment> (hair_0_2), have the role chain and "
                       "carry the chain's name, so SpringBones finds them."},
-                     {"items", chain}})}})}});
+                     {"items", chain}})},
+               {"sockets",
+                Json::object(
+                    {{"type", "array"},
+                     {"maxItems", kRigMaxSockets},
+                     {"description",
+                      "Named places for things to hang from (a BoneAttachment names one): rig.add_socket writes them, and "
+                      "rig.bake puts each in the .glb as a node that is no joint."},
+                     {"items", socket}})}})}});
 }
 
 }  // namespace fa

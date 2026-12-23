@@ -102,6 +102,22 @@ int rig_chain_bone_count(const RigChain& chain);
 // The bone of strand `strand` (0-based), segment `segment` (1-based) of the chain: `<name>_<strand>_<segment>`, plus `_l` or `_r` (`side`) when it mirrors.
 std::string rig_chain_bone_name(const RigChain& chain, int strand, int segment, char side = 0);
 
+// A named place on the rig for things to hang from (BoneAttachment, docs/animation/ANIMATION_3D_ATTACH.md): `offset`,
+// `rotation` (degrees) and `scale` from the head of `bone`. rig.bake writes it as a node with no joint under that bone, with
+// the extras {"socket": true}. `rig.add_socket` records one.
+struct RigSocket {
+    std::string name;
+    std::string bone;
+    Vec3 offset{0, 0, 0};
+    Vec3 rotation{0, 0, 0};
+    Vec3 scale{1, 1, 1};
+    std::string pointer;  // "/sockets/0": where the document says it
+};
+// The most sockets of one rig document.
+inline constexpr std::size_t kRigMaxSockets = 64;
+// 1 to 48 characters: lowercase letters, digits and underscores, starting with a letter.
+bool is_valid_socket_name(const std::string& name);
+
 struct RigDoc {
     std::string doc;    // what the rig is for
     std::string model;  // the model document it fits, project-relative (*.model.json)
@@ -118,6 +134,7 @@ struct RigDoc {
     std::vector<RigGenericBone> bones;  // generic only
     std::vector<RigChain>
         chains;  // chains of swinging bones added with rig.add_chain (empty = the template's bones only)
+    std::vector<RigSocket> sockets;  // named places for things to hang from
     int optionInt(std::string_view key, int fallback) const;
     std::string optionString(std::string_view key, std::string_view fallback) const;
     bool optionBool(std::string_view key, bool fallback) const;

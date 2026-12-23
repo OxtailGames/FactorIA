@@ -175,6 +175,25 @@ std::vector<RigIssue> rig_check_doc(const RigDoc& doc) {
             }
         }
     }
+    std::set<std::string> boneSet(names.begin(), names.end()), socketNames;
+    for (const RigChain& c : doc.chains)
+        for (int strand = 0; strand < std::clamp(c.count, 0, kRigChainMaxCount); ++strand)
+            for (int segment = 1; segment <= std::clamp(c.segments, 0, kRigChainMaxSegments); ++segment)
+                for (char side : {char(0), 'l', 'r'})
+                    if ((side != 0) == c.mirror) boneSet.insert(rig_chain_bone_name(c, strand, segment, side));
+    for (const RigSocket& s : doc.sockets) {
+        if (!boneSet.count(s.bone))
+            issues.push_back({s.pointer + "/bone",
+                              "the socket '" + s.name + "' hangs from '" + s.bone + "', which is not a bone of the " +
+                                  doc.templateName + " rig",
+                              did_you_mean(s.bone, std::vector<std::string>(boneSet.begin(), boneSet.end()))});
+        if (boneSet.count(s.name))
+            issues.push_back({s.pointer + "/name", "'" + s.name + "' is the name of a bone",
+                              "Give the socket a name of its own, e.g. \"" + s.name + "_socket\"."});
+        else if (!socketNames.insert(s.name).second)
+            issues.push_back({s.pointer + "/name", "two sockets are called '" + s.name + "'",
+                              "Give every socket its own name."});
+    }
     std::size_t chainBones = 0;
     std::set<std::string> takenNames(names.begin(), names.end()), chainNames, templateChains;
     for (const RigBoneInfo& b : bones)
@@ -364,6 +383,7 @@ Result<RigFit> fit_rig(const RigDoc& doc, const MeshData& mesh) {
 
     RigFit fit;
     fit.templateName = doc.templateName;
+    fit.sockets = doc.sockets;
     fit.bmin = f.bmin;
     fit.bmax = f.bmax;
     fit.symmetryX = f.x0;

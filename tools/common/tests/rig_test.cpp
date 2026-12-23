@@ -10,10 +10,14 @@
 #include <fstream>
 
 #include "asset_test_helpers.h"
+#include "fa/core/fs.h"
 #include "fa/core/json_schema.h"
 #include "fa/scene/animation.h"
+#include "fa/scene/bone_attachment.h"
+#include "fa/scene/components.h"
 #include "fa/scene/rig_doc.h"
 #include "fa/scene/skeleton.h"
+#include "fa/scene/world.h"
 #include "fa/tooling/rig_bake.h"
 #include "fa/tooling/validate.h"
 #include "fa_test_paths.h"
@@ -665,4 +669,110 @@ TEST_CASE("rig.bake mergeParts: parts that share a material become one submesh, 
     cutAgain.submeshes[2].material.clip = true;
     cutAgain.submeshes[2].material.alphaCutoff = 0.6f;
     CHECK(rig_merge_parts(cutAgain) == 3);
+}
+
+TEST_CASE("rig.add_socket: a socket of a rig document is baked into the .glb, a thing hangs from it, mistakes write "
+          "nothing") {
+    AssetsProject p;
+    write_all(p.file(kModel), kPerson);
+    p.ok("rig.create", create_args());
+    const std::string before = read_all(p.file(kRig));
+
+    const CommandResult badBone = p.call("rig.add_socket", {{"path", kRig}, {"name", "grip"}, {"bone", "hnd_r"}});
+    REQUIRE_FALSE(badBone.ok);
+    CHECK(badBone.error.dump().find("Did you mean 'hand_r'") != std::string::npos);
+    CHECK(badBone.error.dump().find("/sockets/0/bone") != std::string::npos);
+    const CommandResult boneName = p.call("rig.add_socket", {{"path", kRig}, {"name", "head"}, {"bone", "hand_r"}});
+    REQUIRE_FALSE(boneName.ok);
+    CHECK(boneName.error.dump().find("is the name of a bone") != std::string::npos);
+    const CommandResult badName = p.call("rig.add_socket", {{"path", kRig}, {"name", "Grip 1"}, {"bone", "hand_r"}});
+    REQUIRE_FALSE(badName.ok);
+    CHECK(badName.error.value("code", std::string()) == "invalid_argument");
+    CHECK(read_all(p.file(kRig)) == before);
+
+    const Json added = p.ok("rig.add_socket", {{"path", kRig},
+                                               {"name", "grip"},
+                                               {"bone", "hand_r"},
+                                               {"offset", Json::array({0.0, -0.05, 0.0})},
+                                               {"rotation", Json::array({90, 0, 0})}});
+    CHECK(added["bake"]["state"] == "baked");
+    CHECK(added["bake"]["joints"] == 22);  // a socket is no joint
+    CHECK(added["sockets"] == Json::array({"grip"}));
+    auto sk = parse_skeleton(bytes_of(p.file(kGlb)), kGlb);
+    REQUIRE(sk.ok());
+    const SkelNode* grip = node_named(*sk, "grip");
+    REQUIRE(grip);
+    CHECK(grip->socket);
+    REQUIRE(grip->parent >= 0);
+    CHECK(sk->nodes[std::size_t(grip->parent)].name == "hand_r");
+    CHECK(attach_names(*sk, {}).sockets == std::vector<std::string>{"grip"});
+    CHECK(p.ok("rig.info", {{"path", kRig}, {"fit", false}})["sockets"][0]["bone"] == "hand_r");
+
+    const CommandResult twice = p.call("rig.add_socket", {{"path", kRig}, {"name", "grip"}, {"bone", "hand_l"}});
+    REQUIRE_FALSE(twice.ok);
+    CHECK(twice.error.value("code", std::string()) == "exists");
+    p.ok("rig.add_socket", {{"path", kRig}, {"name", "grip"}, {"bone", "hand_l"}, {"replace", true}});
+    CHECK(parse_json(read_all(p.file(kRig)), "doc").value()["sockets"][0]["bone"] == "hand_l");
+
+    // loaded from the .glb, a thing on the socket stands where the hand bone plus the offset are
+    {
+        ensure_builtin_components();
+        const std::filesystem::path old = fs::project_root();
+        fs::set_project_root(p.dir);
+        World world;
+        const Entity hero = world.create("hero", "hero");
+        world.add<Animator>(hero).model = kGlb;
+        const Entity sword = world.create("sword", "sword");
+        world.set_parent(sword, hero, false);
+        world.add<BoneAttachment>(sword).bone = "grip";
+        const Entity probe = world.create("probe", "probe");
+        world.set_parent(probe, hero, false);
+        world.add<BoneAttachment>(probe).bone = "hand_l";
+        update_animators(world, 0.0f);
+        update_bone_attachments(world);
+        CHECK(world.bone_frame(sword) != nullptr);
+        CHECK(length(world.world_position(sword) - world.world_position(probe)) == doctest::Approx(0.0).epsilon(1e-4));
+        CHECK(length(world.world_position(probe)) > 0.5f);
+        fs::set_project_root(old);
+    }
+
+    const CommandResult unknown = p.call("rig.remove_socket", {{"path", kRig}, {"name", "gripp"}});
+    REQUIRE_FALSE(unknown.ok);
+    CHECK(unknown.error.dump().find("Did you mean 'grip'") != std::string::npos);
+    p.ok("rig.remove_socket", {{"path", kRig}, {"name", "grip"}});
+    CHECK(read_all(p.file(kRig)) == before);
+}
+
+TEST_CASE("rig.add_socket: a model keeps its sockets in the import settings of assets.json") {
+    AssetsProject p;
+    write_all(p.file(kModel), kPerson);
+    p.ok("rig.create", create_args());
+    const std::string glb = read_all(p.file(kGlb));
+
+    const CommandResult badBone = p.call("rig.add_socket", {{"path", kGlb}, {"name", "back"}, {"bone", "spine_9"}});
+    REQUIRE_FALSE(badBone.ok);
+    CHECK(badBone.error.dump().find("has no bone or rig role 'spine_9'") != std::string::npos);
+    const CommandResult missing = p.call("rig.add_socket", {{"path", "assets/no.glb"}, {"name", "a"}, {"bone", "b"}});
+    REQUIRE_FALSE(missing.ok);
+    CHECK(missing.error.value("code", std::string()) == "not_found");
+
+    const Json added = p.ok("rig.add_socket", {{"path", kGlb}, {"name", "back"}, {"bone", "spine_1"}});
+    CHECK(added["sockets"] == Json::array({"back"}));
+    CHECK(read_all(p.file(kGlb)) == glb);  // the file is not written
+    Json manifest = parse_json(read_all(p.file("assets.json")), "assets.json").value();
+    CHECK(manifest["assets"][kGlb]["import"]["sockets"][0]["bone"] == "spine_1");
+    CHECK(manifest["assets"][kGlb].contains("provenance"));
+
+    const Json info = p.ok("rig.info", {{"path", kGlb}});
+    CHECK(info["sockets"][0]["name"] == "back");
+    CHECK(info["sockets"][0]["from"] == "assets.json");
+    CHECK(info["sockets"][0]["missingBone"] == false);
+    CHECK(info["bones"].size() == 22);
+
+    p.ok("rig.remove_socket", {{"path", kGlb}, {"name", "back"}});
+    manifest = parse_json(read_all(p.file("assets.json")), "assets.json").value();
+    CHECK_FALSE(manifest["assets"][kGlb].contains("import"));
+    const CommandResult gone = p.call("rig.remove_socket", {{"path", kGlb}, {"name", "back"}});
+    REQUIRE_FALSE(gone.ok);
+    CHECK(gone.error.value("code", std::string()) == "not_found");
 }
