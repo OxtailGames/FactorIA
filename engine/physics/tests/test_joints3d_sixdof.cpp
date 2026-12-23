@@ -958,7 +958,8 @@ TEST_CASE("3d joint: an impulse on a link changes its speed by the impulse over 
     for (const bool walked : {false, true}) {
         CAPTURE(walked);
         Sim s;
-        const std::vector<Entity> links = add_links(s.world, {{0, -1, 0}, {0, -2, 0}}, {JointType3D::Ball, JointType3D::Ball});
+        const std::vector<Entity> links =
+            add_links(s.world, {{0, -1, 0}, {0, -2, 0}}, {JointType3D::Ball, JointType3D::Ball});
         for (const Entity e : links) s.world.get<RigidBody3D>(e)->gravityScale = 0.0f;
         s.world.get<RigidBody3D>(links[0])->mass = 0.1f;
         s.world.get<RigidBody3D>(links[1])->mass = 100.0f;
@@ -1008,11 +1009,30 @@ TEST_CASE("3d joint sixdof: a swing limit of half a degree holds at half a degre
     j.type = JointType3D::SixDof;
     j.anchor = {0, 0, -0.5f};
     j.angularX = JointMotion3D::Limited;
-    j.angularLower = {-0.5f, 0, 0};
-    j.angularUpper = {0.5f, 0, 0};
+    j.angularY = JointMotion3D::Limited;  // two free to turn: X and Y are a swing, not one twist
+    j.angularLower = {-0.5f, -0.5f, 0};
+    j.angularUpper = {0.5f, 0.5f, 0};
     s.run(120);
     const float sag = std::asin(-s.world.world_position(rod).y / 0.5f) / kRad;
-    CHECK(sag == doctest::Approx(0.5f).epsilon(0.2));
+    CHECK(sag > 0.4f);
+    CHECK(sag < 0.7f);  // a loaded limit gives about a tenth of a degree
+}
+
+TEST_CASE("3d joint: a thin rod welded from the side stays put") {
+    // The anchor is 490 and 1000 times the radius of gyration of the rod about its own length away from it.
+    for (const float arm : {1.0f, 2.0f}) {
+        for (const JointType3D type : {JointType3D::Fixed, JointType3D::SixDof}) {
+            CAPTURE(arm);
+            CAPTURE(static_cast<int>(type));
+            Sim s;
+            Entity rod = add_box(s.world, "rod", {0, 0, 0}, {1.0f, 0.005f, 0.005f}, true);
+            Joint3D& j = s.world.add<Joint3D>(rod);
+            j.type = type;
+            j.anchor = {0, 0, -arm};
+            s.run(240);
+            CHECK(std::fabs(s.world.world_position(rod).y) < 0.02f);
+        }
+    }
 }
 
 TEST_CASE("3d joint sixdof: a swing of exactly half a turn is past its limit, not back at zero") {

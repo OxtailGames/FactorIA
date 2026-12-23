@@ -37,7 +37,9 @@ void Physics3D::factor_rows(Rows6& r, const Body& A, const Body* B, Vec3 leverA,
     float diag[6] = {};
     for (int i = 0; i < r.n; ++i) diag[i] = r.lu[i][i];
     for (int c = 0; c < r.n; ++c) {
-        r.used[c] = diag[c] > 0.0f && r.lu[c][c] > 1e-5f * diag[c];  // relative: heavy bodies have tiny numbers
+        // Relative (heavy bodies have tiny numbers) and just above float noise: a turning row behind an anchor far from
+        // the centre keeps only (radius of gyration / distance) squared of its diagonal, and is still a row.
+        r.used[c] = diag[c] > 0.0f && r.lu[c][c] > 5e-7f * diag[c];
         if (!r.used[c]) continue;
         for (int row = c + 1; row < r.n; ++row) {
             const float f = r.lu[row][c] / r.lu[c][c];

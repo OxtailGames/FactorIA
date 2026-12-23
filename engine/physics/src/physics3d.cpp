@@ -50,12 +50,12 @@ constexpr float kRotatedGapScale = 1.75f;
 constexpr float kAlignedEps = 1e-6f;  // off-diagonal rotation below this = axis-aligned (exact AABB paths)
 constexpr float kSweepTol = 1e-4f;    // swept contacts are bisected to this distance (m)
 constexpr float kCastSkin = 0.01f;  // shape casts: penetration at `from` up to this is a resting touch, not an overlap
-constexpr float kManifoldGap = 0.003f;    // box-box manifold points this far above the reference face still count (m)
-constexpr int kRigidIterations = 8;       // velocity iterations of the rigid-body solver, per sub-step
-constexpr int kChainIterations = 16;      // ...for the bodies of a chain of three or more joined bodies (a rope bridge)
+constexpr float kManifoldGap = 0.003f;  // box-box manifold points this far above the reference face still count (m)
+constexpr int kRigidIterations = 8;     // velocity iterations of the rigid-body solver, per sub-step
+constexpr int kChainIterations = 16;    // ...for the bodies of a chain of three or more joined bodies (a rope bridge)
 constexpr float kRatioPerIteration = 2.0f;  // ...and one per this much of a jointed group's heaviest / lightest mass
 constexpr int kHeavyIterations = 512;       // ...up to this
-constexpr float kChainDrag = 1.0f;        // ...and those bodies lose this much speed per second (1/s): a bridge settles
+constexpr float kChainDrag = 1.0f;  // ...and those bodies lose this much speed per second (1/s): a bridge settles
 // A bone that moves or turns faster than this between two steps, and was not already about that fast the step before,
 // has jumped (a teleport, a respawn): no velocity.
 constexpr float kBoneMaxSpeed = 50.0f;   // m/s

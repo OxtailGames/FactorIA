@@ -4633,7 +4633,9 @@ static void register_physics3d(TypeRegistry& r) {
          "together once the whole chain is at rest (a speed motor keeps its bodies awake), so a settled rope "
          "bridge costs nothing. With breakForce or breakTorque it breaks under load. A chain of three or more jointed "
          "bodies is solved with extra iterations, so planks "
-         "of any width hang still without heavy damping. The joint holds the pose the bodies have when it is "
+         "of any width hang still without heavy damping, and jointed bodies of very different masses with more still. "
+         "A body held by a joint moves no faster than 1000 m/s and turns no faster than 1000 rad/s. "
+         "The joint holds the pose the bodies have when it is "
          "first simulated (autoAnchor); limits are measured from that pose, which is saved in `reference`, so a "
          "scene saved with a door half open loads with the same limits.",
          "Physics")
@@ -4827,10 +4829,14 @@ static void register_physics3d(TypeRegistry& r) {
                "ball, sixDof: damping ratio of the orientation motor: 1 (default) = reaches the target without "
                "overshooting, below 1 = springy.")
         .range(0, 1000)
-        .field("breakForce", &Joint3D::breakForce,
-               "The joint breaks when the force it applies, in newtons averaged over one physics step, goes over "
-               "this: `broken` becomes true and the event \"joint.broken\" is sent. 0 (default) = never. A hanging "
-               "mass pulls with mass * 9.81. The push that brings drifted anchors back together is not counted.")
+        .field(
+            "breakForce", &Joint3D::breakForce,
+            "The joint breaks when the force it applies, in newtons averaged over one physics step, goes over "
+            "this: `broken` becomes true and the event \"joint.broken\" is sent. 0 (default) = never. A hanging "
+            "mass pulls with mass * 9.81. The push that brings drifted anchors back together is not counted. A joint "
+            "just made or loaded (or made again by broken = false) does not break in its first 0.2 s of simulation, "
+            "neither by breakForce nor by breakTorque, while the solver finds its load; changing its fields does "
+            "not start that time again.")
         .range(0, 1000000000)
         .field("breakTorque", &Joint3D::breakTorque,
                "The joint breaks when the torque it applies about the joint point (locked and limited rotations, "
