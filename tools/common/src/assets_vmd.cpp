@@ -228,9 +228,11 @@ Json number_keys(const std::vector<float>& v) {
     return keys;
 }
 
+// The file's name without ".anim.json" (which `dest` ends in, in any case): "shot.v2" stays apart from "shot.v3".
 std::string clip_name(const std::string& dest) {
     std::string name = dest.substr(dest.find_last_of('/') + 1);
-    if (const std::size_t dot = name.find('.'); dot != std::string::npos) name.resize(dot);
+    constexpr std::size_t kSuffix = std::string_view(".anim.json").size();
+    if (name.size() > kSuffix) name.resize(name.size() - kSuffix);
     return name;
 }
 
@@ -286,8 +288,9 @@ ImportOutput camera_clip(const Motion& m, const ImportRequest& request) {
             now.distance = mix(a.distance, b.distance, w(4));
             now.fov = mix(a.fov, b.fov, w(5));
         }
-        // Z mirrored: turns about X and Y keep their sign, turns about Z change it; the program's distance is along
-        // -Z, negative in front of the subject.
+        // The file holds the camera's angles turning the other way round from its bones'. Mirroring Z alone would negate
+        // the turns about X and Y and keep those about Z; negated once more, X and Y keep their sign and Z changes it.
+        // The program's distance is along -Z, negative in front of the subject.
         rotations[f] = {degrees(now.rotation.x), degrees(now.rotation.y), -degrees(now.rotation.z)};
         const Vec3 center{now.center.x * scale, now.center.y * scale, -now.center.z * scale};
         positions[f] = center + Quat::from_euler_deg(rotations[f]).rotate({0.0f, 0.0f, -now.distance * scale});
@@ -446,25 +449,44 @@ Result<ImportOutput> model_clip(const Motion& m, const Rig& rig, const ImportReq
 
     // The bones that can move at all: only their frames are kept.
     std::vector<char> moving(bones, 0);
-    for (std::size_t i = 0; i < bones; ++i) {
+    for (std::size_t i = 0; i < bones; ++i)
         if (boneKeys[i]) moving[i] = 1;
-        for (const IkLink& l : rig.bones[i].links)
-            if (rig.bones[i].ikTarget >= 0) moving[std::size_t(l.bone)] = 1;
-    }
     for (std::size_t i = 0; i < rig.boneMorphs.size(); ++i)
         if (boneMorphKeys[i])
             for (const BoneOffset& o : rig.boneMorphs[i].bones) moving[std::size_t(o.bone)] = 1;
     // What takes from a moving bone moves too, along the whole chain of those that take.
-    for (std::size_t i = 0; i < bones; ++i) {
-        std::vector<std::size_t> path;
-        std::size_t b = i;
-        while (!moving[b] && rig.bones[b].appendSource >= 0 && path.size() <= bones) {
-            path.push_back(b);
-            b = std::size_t(rig.bones[b].appendSource);
+    const auto spread = [&] {
+        for (std::size_t i = 0; i < bones; ++i) {
+            std::vector<std::size_t> path;
+            std::size_t b = i;
+            while (!moving[b] && rig.bones[b].appendSource >= 0 && path.size() <= bones) {
+                path.push_back(b);
+                b = std::size_t(rig.bones[b].appendSource);
+            }
+            if (moving[b])
+                for (const std::size_t p : path) moving[p] = 1;
         }
-        if (moving[b])
-            for (const std::size_t p : path) moving[p] = 1;
+    };
+    spread();
+    // An IK chain is solved only when the motion moves its bone, its target, a link or a bone above one of them: a
+    // motion of the face alone leaves the legs without tracks.
+    const auto carried = [&](int b) {
+        for (std::size_t steps = 0; b >= 0 && steps <= bones; ++steps, b = rig.bones[std::size_t(b)].parent)
+            if (moving[std::size_t(b)]) return true;
+        return false;
+    };
+    std::vector<char> driven(bones, 0);
+    for (std::size_t i = 0; i < bones; ++i) {
+        const Bone& b = rig.bones[i];
+        if (b.ikTarget < 0) continue;
+        bool any = carried(int(i)) || carried(b.ikTarget);
+        for (const IkLink& l : b.links) any = any || carried(l.bone);
+        driven[i] = any ? 1 : 0;
     }
+    for (std::size_t i = 0; i < bones; ++i)
+        if (driven[i])
+            for (const IkLink& l : rig.bones[i].links) moving[std::size_t(l.bone)] = 1;
+    spread();
     std::vector<std::size_t> kept;
     for (std::size_t i = 0; i < bones; ++i)
         if (moving[i]) kept.push_back(i);
@@ -484,7 +506,7 @@ Result<ImportOutput> model_clip(const Motion& m, const Rig& rig, const ImportReq
     for (std::size_t i = 0; i < rig.morphs.size(); ++i)
         if (targetKeys[i]) targetWeights[i].resize(frames);
     std::vector<BonePose> animated(bones), result;
-    std::vector<char> ikOn(bones, 1);
+    std::vector<char> ikOn(bones, 1), solve(bones, 0);
     std::size_t next = 0;
     const float scale = float(rig.scale);
     for (std::size_t f = 0; f < frames; ++f) {
@@ -507,7 +529,8 @@ Result<ImportOutput> model_clip(const Motion& m, const Rig& rig, const ImportReq
         }
         for (std::size_t i = 0; i < rig.morphs.size(); ++i)
             if (targetKeys[i]) targetWeights[i][f] = weight_at(*targetKeys[i], targetAt[i], frame);
-        solver.evaluate(animated, ikOn, result);
+        for (std::size_t i = 0; i < bones; ++i) solve[i] = ikOn[i] && driven[i];
+        solver.evaluate(animated, solve, result);
         for (std::size_t k = 0; k < kept.size(); ++k) {
             const BonePose& p = result[kept[k]];
             translations[k][f] = {p.translation.x * scale, p.translation.y * scale, -p.translation.z * scale};
@@ -606,6 +629,7 @@ namespace fa::assets_detail {
 Result<ImportOutput> import_vmd_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request,
                                       const std::function<Result<Json>()>& model) {
     const std::string file = fs::path_to_utf8(request.source.filename());
+    if (auto ok = mmd::check_scale(request.scale); !ok.ok()) return ok.error();
     auto motion = mmd::read_vmd(bytes, file, request.limits);
     if (!motion.ok()) return motion.error();
     if (motion->bones.empty() && motion->morphs.empty()) {
@@ -629,7 +653,7 @@ Result<ImportOutput> import_vmd(const ImportRequest& request) {
             return make_error("A .vmd moves a model, and none was named.",
                               "Pass `model`: the .glb that assets.import wrote for the .pmx or .pmd, such as "
                               "\"assets/models/hero.glb\".");
-        const stdfs::path path = project_file(fs::path_to_utf8(request.projectDir), request.model);
+        const stdfs::path path = project_file(request.projectDir, request.model);
         std::error_code ec;
         if (!stdfs::is_regular_file(path, ec))
             return make_error("There is no file '" + request.model + "' in the project.",

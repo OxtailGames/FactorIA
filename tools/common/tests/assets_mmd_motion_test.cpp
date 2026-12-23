@@ -418,3 +418,118 @@ TEST_CASE("mmd motion: an edited model's data is checked before it is used") {
     CHECK(read->bones[0].ikLoops == mmd::kMaxIkLoops);
     CHECK(read->bones[0].links.empty());
 }
+
+TEST_CASE("mmd motion: each curve is read where the program's physics switch does not reach") {
+    for (const bool off : {false, true}) {
+        CAPTURE(off);
+        VmdFile f;
+        VmdBone k{"首", 0};
+        k.curve = {{{1, 2, 3, 4}, {5, 6, 7, 8}, {9, 10, 11, 12}, {13, 14, 15, 16}}};
+        k.physicsOff = off;
+        f.bones = {k};
+        const std::string bytes = write_vmd(f);
+        const auto motion = mmd::read_vmd(std::vector<std::uint8_t>(bytes.begin(), bytes.end()), "a.vmd", {});
+        REQUIRE(motion.ok());
+        REQUIRE(motion->bones.size() == 1);
+        CHECK(motion->bones.begin()->second.at(0).curve == k.curve);
+    }
+}
+
+TEST_CASE("mmd motion: a project in a folder with accents finds its model") {
+    AssetsProject p{std::filesystem::path(u8"juego ñá")};
+    import_model(p);
+    VmdFile f;
+    f.bones = {{"首", 0}, {"首", 10, {}, turned(0, 30)}};
+    const Json r = import_motion(p, f);
+    CHECK(r["details"]["movedBones"] == 1);
+}
+
+TEST_CASE("mmd motion: a motion of the face alone leaves the legs without tracks") {
+    AssetsProject p;
+    import_model(p);
+    VmdFile face;
+    face.morphs = {{"まばたき", 0, 0.0f}, {"まばたき", 10, 1.0f}};
+    Json r = import_motion(p, face);
+    CHECK(r["details"]["movedBones"] == 0);
+    CHECK(r["details"]["morphTracks"] == 1);
+    CHECK(clip_of(p)["tracks"].size() == 1);
+    // Nor does a motion of the upper body, which carries no part of a leg's chain.
+    VmdFile upper = face;
+    upper.bones = {{"上半身", 0}, {"上半身", 10, {}, turned(0, 30)}};
+    r = import_motion(p, upper);
+    CHECK(r["details"]["movedBones"] == 1);
+    CHECK(track(clip_of(p), "knee_l", "rotation") == nullptr);
+    // Moving the centre, above the hips, does solve the legs.
+    VmdFile down = face;
+    down.bones = {{"センター", 0}, {"センター", 10, {0, -2, 0}}};
+    import_motion(p, down);
+    CHECK(track(clip_of(p), "knee_l", "rotation") != nullptr);
+}
+
+TEST_CASE("mmd: scale is above 0 and model is for a motion alone") {
+    AssetsProject p;
+    import_model(p);
+    const std::filesystem::path model = std::filesystem::path(p.tmp.path) / "model" / "hero.pmx";
+    VmdFile f;
+    f.bones = {{"首", 0}};
+    VmdFile filmed;
+    filmed.camera = {{0}};
+    for (const double scale : {0.0, -1.0, 2e6}) {
+        CAPTURE(scale);
+        Json of_model =
+            Json::object({{"source", fs::path_to_utf8(model)}, {"path", "assets/models/other.glb"}, {"scale", scale}});
+        Json of_motion = motion_args(p, write_vmd(f));
+        of_motion["scale"] = scale;
+        for (const Json& args : {of_model, of_motion}) {
+            const CommandResult r = p.call("assets.import", args);
+            REQUIRE_FALSE(r.ok);
+            CHECK(r.error.dump().find("/scale: the scale is a number above 0") != std::string::npos);
+        }
+        Json of_camera = motion_args(p, write_vmd(filmed));
+        of_camera.erase("model");
+        of_camera["scale"] = scale;
+        CHECK_FALSE(p.call("assets.import", of_camera).ok);
+    }
+    CHECK_FALSE(p.exists("assets/models/other.glb"));
+    CHECK_FALSE(p.exists("assets/anim/walk.anim.json"));
+
+    const std::filesystem::path picture = std::filesystem::path(p.tmp.path) / "dot.png";
+    write_png(picture, make_image(2, 2, {1, 2, 3, 255}));
+    const CommandResult r = p.call(
+        "assets.import", Json::object({{"source", fs::path_to_utf8(picture)}, {"model", "assets/models/hero.glb"}}));
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.dump().find("invalid_argument") != std::string::npos);
+    CHECK(r.error.dump().find("/model") != std::string::npos);
+    CHECK_FALSE(p.exists("assets/dot.png"));
+}
+
+TEST_CASE("mmd motion: names apart only in Japanese or after a dot stay apart") {
+    AssetsProject p;
+    VmdFile f;
+    f.camera = {{0}, {10}};
+    const std::filesystem::path folder = std::filesystem::path(p.tmp.path) / "motions";
+    std::filesystem::create_directories(folder);
+    const auto import = [&](const std::filesystem::path& name) {
+        write_all(folder / name, write_vmd(f));
+        const Json r =
+            p.ok("assets.import", Json::object({{"source", fs::path_to_utf8(folder / name)}, {"overwrite", true}}));
+        return r.at("path").get<std::string>();
+    };
+    // Two characters of three bytes each: six underscores, then eight digits of the name's hash.
+    const std::string walk = import(std::filesystem::path(u8"歩き.vmd"));
+    const std::string run = import(std::filesystem::path(u8"走り.vmd"));
+    CAPTURE(walk);
+    CAPTURE(run);
+    CHECK(walk != run);
+    CHECK(walk.starts_with("assets/anim/_______"));
+    CHECK(walk.size() == std::string("assets/anim/______.anim.json").size() + 9);
+    CHECK(import(std::filesystem::path(u8"歩き.vmd")) == walk);
+
+    for (const std::string name : {"shot.v2", "shot.v3"}) {
+        CHECK(import(name + ".vmd") == "assets/anim/" + name + ".anim.json");
+        const Json prefab = read_document(p, "assets/anim/" + name + ".prefab.json");
+        const Json& animator = prefab.at("entity").at("components").at("Animator");
+        CHECK(animator.at("clip") == name);
+        CHECK(animator.at("clips").at(name) == "assets/anim/" + name + ".anim.json");
+    }
+}

@@ -68,15 +68,20 @@ Skinning skin_of(const Model& model) {
     return s;
 }
 
-// The bones that are joints of the skin: those with weights and those the rig needs. Over the renderer's count, the
-// bones with the least weight hand it to their parents.
-std::vector<int> choose_joints(const Model& model, Skinning& skinning, const std::set<int>& needed,
-                               std::vector<std::string>& warnings) {
-    const int bones = int(model.bones.size());
+// The skin weight each bone holds, over all vertices.
+std::vector<double> bone_weights(const Model& model, const Skinning& skinning) {
     std::vector<double> total(model.bones.size(), 0.0);
     for (std::size_t i = 0; i < skinning.bones.size(); ++i)
         for (std::size_t k = 0; k < 4; ++k)
             if (skinning.bones[i][k] >= 0) total[std::size_t(skinning.bones[i][k])] += skinning.weights[i][k];
+    return total;
+}
+
+// The bones that are joints of the skin: those with weights and those the rig needs. Over the renderer's count, the
+// bones with the least weight hand it to their parents.
+std::vector<int> choose_joints(const Model& model, Skinning& skinning, const std::vector<double>& total,
+                               const std::set<int>& needed, std::vector<std::string>& warnings) {
+    const int bones = int(model.bones.size());
     std::vector<char> joint(model.bones.size(), 0);
     std::size_t count = 0;
     for (int b = 0; b < bones; ++b)
@@ -202,6 +207,7 @@ Result<ImportOutput> build_model(const Model& model, const ImportRequest& reques
     std::string stem = request.dest.substr(dir.size());
     if (const std::size_t dot = stem.find_last_of('.'); dot != std::string::npos) stem.resize(dot);
 
+    if (auto ok = check_scale(request.scale); !ok.ok()) return ok.error();
     const double scale = request.scaleGiven ? request.scale : kDefaultScale;
     Converter convert{float(scale)};
     std::vector<std::string> warnings = model.warnings;
@@ -239,7 +245,8 @@ Result<ImportOutput> build_model(const Model& model, const ImportRequest& reques
     std::set<int> needed;
     for (const auto& [role, bone] : humanoid) needed.insert(bone);
     std::vector<Json> chainExtras(model.bones.size());
-    Physics physics = read_physics(model, nodes, needed, float(scale), chainExtras);
+    const std::vector<double> weight = bone_weights(model, skinning);
+    Physics physics = read_physics(model, nodes, needed, weight, float(scale), chainExtras);
     for (const int bone : physics.bones) {
         Json& e = scene.nodes[std::size_t(bone)].extras;
         if (!e.is_object()) e = Json::object();
@@ -247,7 +254,7 @@ Result<ImportOutput> build_model(const Model& model, const ImportRequest& reques
         needed.insert(bone);
     }
     warnings.insert(warnings.end(), physics.warnings.begin(), physics.warnings.end());
-    const std::vector<int> joints = choose_joints(model, skinning, needed, warnings);
+    const std::vector<int> joints = choose_joints(model, skinning, weight, needed, warnings);
     std::vector<int> slot(model.bones.size(), -1);
     for (std::size_t j = 0; j < joints.size(); ++j) slot[std::size_t(joints[j])] = int(j);
 

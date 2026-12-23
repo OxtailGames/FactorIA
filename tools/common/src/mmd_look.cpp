@@ -73,6 +73,12 @@ struct Builder {
         stdfs::path at = folder;
         std::error_code ec;
         for (const std::string& part : parts) {
+            // The name as written first: a volume that ignores how accents are composed (macOS) finds it where a
+            // comparison of the listed bytes does not.
+            if (const stdfs::path exact = at / fs::path_from_utf8(part); stdfs::exists(exact, ec)) {
+                at = exact;
+                continue;
+            }
             const std::string low = to_lower(part);
             std::string best;
             std::size_t entries = 0;
@@ -93,7 +99,11 @@ struct Builder {
         // A link may lead anywhere.
         const std::string real = fs::path_to_utf8(stdfs::weakly_canonical(at, ec));
         const std::string root = fs::path_to_utf8(stdfs::weakly_canonical(folder, ec));
-        if (ec || real.size() <= root.size() || real.compare(0, root.size(), root) != 0) return std::nullopt;
+        // The folder's path ends in a separator, so that "model-other" is not inside "model".
+        std::string inside = root;
+        if (!inside.empty() && inside.back() != '/' && inside.back() != '\\')
+            inside += static_cast<char>(stdfs::path::preferred_separator);
+        if (ec || !real.starts_with(inside)) return std::nullopt;
         return at;
     }
 

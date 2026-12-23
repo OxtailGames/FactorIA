@@ -843,14 +843,15 @@ void drop_named_entropy_hits(TextScan& scan) {
 // Extensions only the tools of art, 3D and music use. A name a game may use for its own files (.ai, .ase, .song, .band,
 // .max, .ma, .key, .clip ...) is not here: source_art_by_magic names those by what the file holds.
 const std::set<std::string>& source_art_extensions() {
-    static const std::set<std::string> e = {
-        // image and animation
-        ".psd", ".psb", ".aseprite", ".kra", ".xcf", ".sketch", ".afdesign", ".afphoto", ".procreate", ".pdn", ".ora",
-        ".spp", ".fig",
-        // 3D
-        ".blend", ".blend1", ".fbx", ".mb", ".c4d", ".ztl", ".zpr", ".hipnc", ".skp", ".3dm", ".abc",
-        // audio and music projects
-        ".flp", ".als", ".rpp", ".logicx", ".ptx", ".ptf", ".cpr", ".npr", ".mmpz", ".reapeaks"};
+    static const std::set<std::string> e = {// image and animation
+                                            ".psd", ".psb", ".aseprite", ".kra", ".xcf", ".sketch", ".afdesign",
+                                            ".afphoto", ".procreate", ".pdn", ".ora", ".spp", ".fig",
+                                            // 3D
+                                            ".blend", ".blend1", ".fbx", ".mb", ".c4d", ".ztl", ".zpr", ".hipnc",
+                                            ".skp", ".3dm", ".abc", ".pmx", ".pmd", ".vmd",
+                                            // audio and music projects
+                                            ".flp", ".als", ".rpp", ".logicx", ".ptx", ".ptf", ".cpr", ".npr", ".mmpz",
+                                            ".reapeaks"};
     return e;
 }
 

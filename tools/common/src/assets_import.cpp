@@ -14,6 +14,7 @@
 #include "image_edit.h"
 #include "music_internal.h"
 #include "fa/core/asset_manifest.h"
+#include "fa/core/hash.h"
 #include "fa/core/strings.h"
 #include "fa/core/image_exr.h"
 #include "fa/core/image_float.h"
@@ -185,7 +186,17 @@ std::string default_folder(const std::string& outExt) {
 // The project-relative path the asset lands at.
 std::string plan_destination(const std::string& arg, const stdfs::path& source, const Route& route) {
     const std::string srcExt = to_lower(source.extension().string());
-    const std::string name = safe_file_name(fs::path_to_utf8(source.stem()), "asset") + route.outExt;
+    const std::string stem = fs::path_to_utf8(source.stem());
+    std::string safe = safe_file_name(stem, "asset");
+    // MikuMikuDance files mostly have Japanese names, which would all become the same underscores: a short hash of the
+    // name (its UTF-8 bytes as they are) tells them apart. The other formats keep the names they always had.
+    if (srcExt == ".pmx" || srcExt == ".pmd" || srcExt == ".vmd") {
+        bool lost = false;
+        for (std::size_t k = 0; k < stem.size() && k < safe.size(); ++k)
+            lost = lost || (static_cast<unsigned char>(stem[k]) >= 0x80 && safe[k] != stem[k]);
+        if (lost) safe += "_" + sha256_hex(stem).substr(0, 8);
+    }
+    const std::string name = safe + route.outExt;
     std::string dest = default_folder(route.outExt) + name;
     if (!arg.empty()) {
         auto norm = fs::normalize_checked(arg);
@@ -888,11 +899,14 @@ Json import_asset(const std::string& projectDir, const Json& a) {
     request.explicitDest = !pathArg.empty() && !ends_with(pathArg, "/") && !ends_with(pathArg, "\\");
     read_scene_options(a, request);
     request.model = arg_string(a, "model", false);
-    request.projectDir = stdfs::path(fs::path_from_utf8(projectDir));
+    request.projectDir = projectDir;
     request.columns = int(tooling_detail::arg_int(a, "columns", 0));
     request.flat = arg_bool(a, "flat", false);
     request.clipName = arg_string(a, "name", false);
     request.timing = arg_string(a, "timing", false);
+    if (!request.model.empty() && ext != ".vmd")
+        fail("invalid_argument", "/model: only a .vmd file moves a model; '" + ext + "' files do not.",
+             "Leave `model` out.");
     request.layer = arg_string(a, "layer", false);
     if (!request.layer.empty() && ext != ".exr")
         fail("invalid_argument", "/layer: only an .exr file holds layers; '" + ext + "' files do not.",

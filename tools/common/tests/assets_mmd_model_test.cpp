@@ -14,6 +14,8 @@
 #include "fa/core/strings.h"
 #include "fa/scene/components.h"
 #include "fa/scene/serialize.h"
+#include "fa/scene/skeleton.h"
+#include "fa/scene/spring_bones.h"
 #include "fa/scene/world.h"
 #include "mmd_model.h"
 #include "mmd_writers.h"
@@ -450,3 +452,114 @@ TEST_CASE("mmd: what hangs by rigid bodies becomes SpringBones, the raw values k
         CHECK(std::string(g.node("hair2").extras.data).find("\"chain\":\"hair1\"") != std::string::npos);
     }
 }
+
+TEST_CASE("mmd pmd: a bone of type 9 takes the share in its IK parent field from the bone in its tail field") {
+    mmd::Model model = mmd_character();
+    for (const float ratio : {0.5f, -0.5f}) {
+        CAPTURE(ratio);
+        model.bones[13].appendSource = 12;
+        model.bones[13].appendRotate = true;
+        model.bones[13].appendRatio = ratio;
+        const std::string bytes = write_pmd(model);
+        const auto read =
+            mmd::read_pmd({reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()}, "a.pmd", {});
+        REQUIRE(read.ok());
+        CHECK(read->bones[13].appendSource == 12);
+        CHECK(read->bones[13].appendRotate);
+        CHECK(read->bones[13].appendRatio == doctest::Approx(ratio));
+    }
+}
+
+namespace {
+
+// A dynamic body of a sphere on `bone`.
+void hang(mmd::Model& model, int bone) {
+    mmd::RigidBody b;
+    b.name = "body";
+    b.bone = bone;
+    b.mode = 1;
+    b.size = {0.25f, 0, 0};
+    b.position = model.bones[std::size_t(bone)].position;
+    model.bodies.push_back(b);
+}
+
+int add_bone(mmd::Model& model, const std::string& name, int parent, Vec3 at) {
+    mmd::Bone b;
+    b.name = name;
+    b.parent = parent;
+    b.position = at;
+    model.bones.push_back(b);
+    return int(model.bones.size()) - 1;
+}
+
+}  // namespace
+
+TEST_CASE("mmd: two bones at one place cut the chain, and every chain counted can spring") {
+    mmd::Model model = mmd_character();
+    const int one = add_bone(model, "hair1", 4, {0, 17, 1});
+    const int two = add_bone(model, "hair2", one, {0, 17, 1});
+    const int three = add_bone(model, "hair3", two, {0, 15, 2});
+    add_bone(model, "hair_tip", three, {0, 13, 2});
+    for (const int bone : {one, two, three}) hang(model, bone);
+
+    AssetsProject p;
+    const std::filesystem::path source = model_folder(p, "hero.pmx", write_pmx(model));
+    const Json r =
+        p.ok("assets.import", Json::object({{"source", fs::path_to_utf8(source)}, {"path", "assets/models/twin.glb"}}));
+    CHECK(r["details"]["springChains"] == 2);
+    const Json prefab = parse_json(read_all(p.file("assets/models/twin.prefab.json")), "prefab").value();
+    const Json& springs = prefab.at("entity").at("components").at("SpringBones");
+    const std::filesystem::path before = fs::project_root();
+    fs::set_project_root(p.tmp.path / "game");
+    const auto skeleton = load_skeleton("assets/models/twin.glb");
+    fs::set_project_root(before);
+    REQUIRE(skeleton.ok());
+    const auto issues = spring_bones_check(springs.at("chains"), springs.value("colliders", Json()), skeleton->get());
+    CHECK_MESSAGE(issues.empty(), (issues.empty() ? std::string() : issues.front().message));
+}
+
+TEST_CASE("mmd: chains that do not fit in a skin's joints are left still, those with the least weight first") {
+    mmd::Model model = mmd_character();
+    std::vector<int> roots;
+    for (int chain = 0; chain < 7; ++chain) {
+        int parent = 4;
+        for (int k = 0; k < 90; ++k) {
+            parent = add_bone(model, "c" + std::to_string(chain) + "_" + std::to_string(k), parent,
+                              {float(chain) + 1.0f, 17.0f - 0.1f * float(k), 1.0f});
+            hang(model, parent);
+            if (k == 0) roots.push_back(parent);
+        }
+    }
+    // Chains 0 and 3 skin nothing.
+    for (const int chain : {1, 2, 4, 5, 6}) {
+        mmd::Vertex v = model.vertices[0];
+        v.bones = {roots[std::size_t(chain)], -1, -1, -1};
+        model.vertices.push_back(v);
+    }
+    PmxOptions wide;
+    wide.indexSize = 2;
+
+    AssetsProject p;
+    const Json r = import_file(p, model_folder(p, "hero.pmx", write_pmx(model, wide)));
+    CHECK(r["details"]["springChains"] == 5);
+    CHECK(r["details"]["joints"].get<int>() <= kSkinMaxJoints);
+    CHECK(said(r["warnings"], "2 chains with the least weight were left still"));
+    const Json prefab = parse_json(read_all(p.file("assets/models/hero.prefab.json")), "prefab").value();
+    std::vector<std::string> sprung;
+    for (const Json& c : prefab.at("entity").at("components").at("SpringBones").at("chains"))
+        sprung.push_back(c.at("root").get<std::string>());
+    CHECK(sprung == std::vector<std::string>{"c1_0", "c2_0", "c4_0", "c5_0", "c6_0"});
+}
+
+#ifdef __APPLE__
+TEST_CASE("mmd: a picture whose accents are composed another way on disk is found") {
+    AssetsProject p;
+    mmd::Model model = mmd_character();
+    model.materials[1].texture = "\u304C.png";  // one character
+    const std::filesystem::path source = model_folder(p, "hero.pmx", write_pmx(model));
+    // The same name as a letter and its mark, as a copy from an archive may leave it.
+    write_png(source.parent_path() / std::filesystem::path(u8"\u304B\u3099.png"), make_image(2, 2, {9, 9, 9, 255}));
+    const Json r = import_file(p, source);
+    CHECK_FALSE(r["details"].contains("missingTextures"));
+}
+#endif

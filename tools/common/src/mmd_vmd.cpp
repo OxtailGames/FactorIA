@@ -89,10 +89,12 @@ Result<Motion> read_vmd(std::span<const std::uint8_t> bytes, std::string_view fi
         k.rotation = dot(k.rotation, k.rotation) > 1e-8f ? normalize(k.rotation) : Quat{};
         const std::string_view curve = r.bytes(64);
         if (!r.ok()) break;
-        // The first 16 bytes hold the four curves side by side; the other rows repeat them.
+        // Four rows of 16 bytes, each the one before shifted by a byte; the first holds the four curves side by side.
+        // The program writes its physics switch over bytes 2 and 3 of the first row, so every curve is read from the row
+        // of its own axis, where it sits at the start of each group of four.
         for (std::size_t axis = 0; axis < 4; ++axis)
             for (std::size_t c = 0; c < 4; ++c)
-                k.curve[axis][c] = std::min<std::uint8_t>(std::uint8_t(curve[c * 4 + axis]), 127);
+                k.curve[axis][c] = std::min<std::uint8_t>(std::uint8_t(curve[axis * 16 + c * 4]), 127);
         if (k.frame > kMaxMotionFrames) {
             ++m.lateKeys;
             continue;

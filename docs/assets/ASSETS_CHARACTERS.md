@@ -125,6 +125,11 @@ assets.import {"source": "~/art/dance.vmd", "model": "assets/models/hero.glb"}
 scene.spawn   {"prefab": "assets/models/hero.prefab.json"}
 ```
 
+Without `path`, the file takes the source's name. These names are mostly Japanese and each such character becomes `_`,
+so a name with characters outside ASCII also gets eight hexadecimal digits of a hash of it, which keep two files apart.
+`scale` is above 0, up to 1000000, and `model` is only for a `.vmd`. An export warns about a `.pmx`, `.pmd` or `.vmd` left
+in the project (source art: the game loads the `.glb` and the clip).
+
 **Licence.** The formats state none, so `assets.json` records it as `undetermined`, with a warning; a `license` you pass to
 `assets.import` replaces that. Many models may not be redistributed, edited or used commercially, and say so in a text
 file next to them: the `.txt` files of the model's folder are named in `details.readmeFiles` (up to 20). Read them, and
@@ -150,7 +155,7 @@ bone or morph takes the model's English name when that is plain ASCII, else its 
 `LipSync` and `Face` drive (`aa`, `ih`, `ou`, `ee`, `oh`, `blink`, `blinkLeft`, `blinkRight`, `angry`, `sad`,
 `surprised`). Vertex and group morphs become morph targets, up to 256; bone morphs are kept for motions; UV, material,
 flip and impulse morphs are left out. A skin holds up to 512 joints: past that the bones with the least weight hand it to
-their parents. Vertices with spherical or dual quaternion blending blend linearly.
+their parents, and if the `SpringBones` chains alone do not fit, the chains with the least weight are left still. Vertices with spherical or dual quaternion blending blend linearly.
 
 **Retargeting.** When the upper body and both legs carry their usual names, the bones get the humanoid roles that
 `anim3d.retarget` matches. These models rest with their arms down, in an A pose, and the retarget copies rotations: a
@@ -165,7 +170,8 @@ and the per-vertex outline width are left out, with warnings.
 bodies (hair, a skirt, a tail) becomes `SpringBones` chains, and the bodies that follow bones become their sphere and
 capsule colliders (a box becomes a sphere of its thinnest side). Collision groups, mass, friction and joint limits have no
 equivalent, and stiffness, damping and gravity are this importer's own choice from the joints' ranges, springs and the
-bodies' damping: tune `SpringBones` in the prefab. Up to 128 chains and 128 colliders; soft bodies are not read. The raw
+bodies' damping: tune `SpringBones` in the prefab. A bone that sits where its parent does starts a chain of its own (a
+chain has no direction there). Up to 128 chains and 128 colliders; soft bodies are not read. The raw
 bodies and joints stay in the mesh node's `extras.factoriaMmdPhysics`.
 
 ### Motions
@@ -175,7 +181,8 @@ result is a `factoria.anim3d/1` clip, `assets/anim/<name>.anim.json` by default.
 model at 30 frames a second (each key's Bezier curves, bone morphs, IK chains with their angle limits and on/off
 switches, appended transforms, the bones' layers) and baked, so the clip needs no IK to play. A key is dropped when its
 neighbours give it within 0.05 degrees, 0.5 mm or 0.002 of a morph weight (`details.tolerance`); at least one is kept
-every 10 seconds. Set `Animator.clips` to the clip, and `loop` if it should repeat.
+every 10 seconds. Set `Animator.clips` to the clip, and `loop` if it should repeat. An IK chain is solved only when the
+motion moves it or a bone above it, so a motion of the face alone leaves the legs free for another clip.
 
 - Keys find their bone or morph by the model's own name. The file cuts names at 15 bytes: a cut name takes the first
   longer one that starts with it. What the model lacks is listed in `details.missingBones` and `missingMorphs`; when
@@ -187,5 +194,4 @@ every 10 seconds. Set `Animator.clips` to the clip, and `loop` if it should repe
 
 A `.vmd` of the **camera** alone needs no model. It becomes a `factoria.anim/1` clip of `Transform` and `Camera.fov`, its
 cuts kept as steps, and a `<name>.prefab.json` with a `Camera` (not primary) that plays it: instantiate it and set
-`Camera.primary`. Give it the `scale` of the model it films. The directions of the camera's angles and the field of view
-being vertical are not confirmed against the program: compare a frame before you rely on them.
+`Camera.primary`. Give it the `scale` of the model it films.

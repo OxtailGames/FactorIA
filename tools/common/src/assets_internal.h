@@ -93,7 +93,7 @@ struct ImportRequest {
     bool explicitDest = false;                       // the caller named `path`
     bool scaleGiven = false;                         // pmx, pmd: the caller gave `scale` (else 0.08)
     std::string model;                               // vmd: the project-relative .glb the motion is for
-    stdfs::path projectDir;                          // vmd: where `model` is read
+    std::string projectDir;                          // vmd: where `model` is read, as project_file takes it
     stdfs::path destFile;                            // absolute path of `dest`; empty: large outputs stay in memory
     // Without overwrite: whether a project-relative file is already there, asked as soon as the result is known.
     std::function<bool(const std::string&)> taken;

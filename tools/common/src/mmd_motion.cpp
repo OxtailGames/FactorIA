@@ -252,8 +252,11 @@ void Solver::solve_ik(int index) {
     const float limit = bone.ikLimit > 0.0f ? bone.ikLimit : kPi;
     for (const IkLink& link : bone.links) ik_[std::size_t(link.bone)] = Quat{};
     for (int loop = 0; loop < bone.ikLoops; ++loop) {
-        for (const IkLink& link : bone.links) {
+        for (std::size_t at = 0; at < bone.links.size(); ++at) {
+            const IkLink& link = bone.links[at];
             if (link.bone == target) continue;
+            // The most a link turns in one round grows with its place in the chain.
+            const float most = std::min(limit * float(at + 1), kPi);
             Vec3 goal, reach, pivot;
             Quat unused, frame;
             global(index, goal, unused);
@@ -275,7 +278,7 @@ void Solver::solve_ik(int index) {
                 const Vec3 b = to - axis * dot(to, axis);
                 float step = 0.0f;
                 if (length(a) > 1e-6f && length(b) > 1e-6f) step = det::atan2(dot(cross(a, b), axis), dot(a, b));
-                float next = angle + clamp(step, -limit, limit);
+                float next = angle + clamp(step, -most, most);
                 const float low = component(link.min, hinge), high = component(link.max, hinge);
                 // On the first round a knee that would bend the wrong way takes the mirrored angle.
                 if (loop == 0 && (next < low || next > high)) {
@@ -293,7 +296,9 @@ void Solver::solve_ik(int index) {
                     if (cosine > 0.0f) continue;
                     axis = cross(a, std::abs(a.x) < 0.9f ? Vec3{1.0f, 0.0f, 0.0f} : Vec3{0.0f, 1.0f, 0.0f});
                 }
-                total = normalize(total * turn(normalize(axis), std::min(det::atan2(sine, cosine), limit)));
+                total = normalize(total * turn(normalize(axis), std::min(det::atan2(sine, cosine), most)));
+                // With limits on several axes the result depends on the order of the Euler angles, which the public
+                // descriptions do not settle: the engine's order is used.
                 if (link.limited) {
                     const Vec3 e = total.to_euler_deg();
                     const auto bound = [](float v, float low, float high) {
@@ -325,7 +330,8 @@ void Solver::evaluate(std::span<const BonePose> animated, std::span<const char> 
         if (bone.appendSource >= 0 && (bone.appendRotate || bone.appendTranslate)) {
             const std::size_t s = std::size_t(bone.appendSource);
             const Bone& source = rig_.bones[s];
-            // A source that itself takes from a third bone passes that on, unless this bone reads it "locally".
+            // A source that itself takes from a third bone passes that on, unless this bone reads it "locally" (public
+            // descriptions differ on that flag: this is the reading taken here).
             const bool chained = !bone.appendLocal && source.appendSource >= 0;
             if (bone.appendRotate) {
                 const Quat own = chained && source.appendRotate ? appendRotation_[s] : animated_[s].rotation;

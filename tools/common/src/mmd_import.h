@@ -19,6 +19,13 @@ inline constexpr double kDefaultScale = 0.08;
 // The node extras of the mesh that hold what a motion is evaluated against, in the file's own space.
 inline constexpr const char* kRigExtras = "factoriaMmd";
 
+// `scale`, the metres per unit of the file (the message and the range of an .abc).
+inline Result<void> check_scale(double scale) {
+    if (!(scale > 0.0) || !(scale <= 1e6))
+        return make_error("/scale: the scale is a number above 0, up to 1000000.", "Leave `scale` out for 0.08.");
+    return {};
+}
+
 struct Look {
     std::vector<GltfSceneMaterial> materials;  // one per material of the model, names unique
     std::vector<GltfSceneImage> images;
@@ -44,8 +51,10 @@ struct Physics {
     std::vector<std::string> warnings;
 };
 // `extras` (one per bone) get {chain, chainIndex, axis, length} on the bones of each chain; `keep` are bones that never
-// swing (the humanoid's). `nodes` are the bones' node names, `scale` metres per unit.
-Physics read_physics(const Model& model, const std::vector<std::string>& nodes, const std::set<int>& keep, float scale,
-                     std::vector<Json>& extras);
+// swing (the humanoid's). `nodes` are the bones' node names, `scale` metres per unit. Every bone of a chain is a joint of
+// the skin: when those and the ones `keep` and `weight` (the skin weight of each bone) hold pass the renderer's count,
+// the chains with the least weight are left still.
+Physics read_physics(const Model& model, const std::vector<std::string>& nodes, const std::set<int>& keep,
+                     const std::vector<double>& weight, float scale, std::vector<Json>& extras);
 
 }  // namespace fa::mmd

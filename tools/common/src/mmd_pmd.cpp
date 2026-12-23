@@ -23,8 +23,6 @@ struct Pmd {
     Model model;
     const char* section = "header";
     Error failed{};
-    std::vector<std::uint16_t> tails;  // per bone: the tail field (a ratio for a bone of type 9)
-    std::vector<int> types, ikParents;
     std::size_t morphDisplays = 0, boneGroups = 0;
 
     std::string text(std::size_t length) { return decode_cp932(r.bytes(length), model.replacedText); }
@@ -116,17 +114,18 @@ struct Pmd {
             Bone b;
             b.name = name(20);
             b.parent = bone_of(r.u16());
-            tails.push_back(r.u16());
-            types.push_back(r.u8());
-            ikParents.push_back(bone_of(r.u16()));
+            const std::uint16_t tail = r.u16();
+            const int type = r.u8();
+            const std::uint16_t ikParent = r.u16();
             b.position = r.vec3();
-            const int type = types.back();
             b.translatable = type == 1 || type == 2;
-            // 5: turns with another bone; 9: turns by a share of another bone (the share is in the tail field).
-            if ((type == 5 || type == 9) && ikParents.back() >= 0) {
-                b.appendSource = ikParents.back();
+            // 5: turns with the bone in the IK parent field. 9: turns by a share of the bone in the tail field, the
+            // share being the IK parent field itself, a signed percentage.
+            const int source = type == 5 ? bone_of(ikParent) : type == 9 ? bone_of(tail) : -1;
+            if (source >= 0) {
+                b.appendSource = source;
                 b.appendRotate = true;
-                b.appendRatio = type == 5 ? 1.0f : float(std::bit_cast<std::int16_t>(tails.back())) / 100.0f;
+                b.appendRatio = type == 5 ? 1.0f : float(std::bit_cast<std::int16_t>(ikParent)) / 100.0f;
                 b.layer = 1;  // after every IK chain, which may move its source
             }
             model.bones.push_back(std::move(b));

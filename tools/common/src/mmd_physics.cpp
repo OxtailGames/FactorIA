@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <numeric>
 
+#include "fa/scene/skeleton.h"  // kSkinMaxJoints
 #include "mmd_import.h"
 #include "vrm_import.h"  // rounded
 
@@ -64,8 +66,8 @@ Json raw_values(const Model& model) {
 
 }  // namespace
 
-Physics read_physics(const Model& model, const std::vector<std::string>& nodes, const std::set<int>& keep, float scale,
-                     std::vector<Json>& extras) {
+Physics read_physics(const Model& model, const std::vector<std::string>& nodes, const std::set<int>& keep,
+                     const std::vector<double>& weight, float scale, std::vector<Json>& extras) {
     Physics out;
     if (model.bodies.empty()) return out;
     out.raw = raw_values(model);
@@ -90,12 +92,18 @@ Physics read_physics(const Model& model, const std::vector<std::string>& nodes, 
         sprung[held] = s.x > 0.0f || s.y > 0.0f || s.z > 0.0f ? 1 : 0;
     }
 
-    // A chain starts at a moving bone whose parent does not move; where it forks, the other branches start their own.
+    // Two bones at one place give a chain no direction there (SpringBones refuses the whole chain).
+    const auto apart = [&](int a, int b) {
+        return fa::length(model.bones[std::size_t(b)].position - model.bones[std::size_t(a)].position) * scale > 1e-4f;
+    };
+
+    // A chain starts at a moving bone whose parent does not move; where it forks, and at a bone that sits where its
+    // parent does, a chain of its own starts.
     std::vector<int> starts;
     for (std::size_t i = 0; i < bones; ++i)
         if (body[i] >= 0 && (model.bones[i].parent < 0 || body[std::size_t(model.bones[i].parent)] < 0))
             starts.push_back(int(i));
-    Json chains = Json::array();
+    std::vector<std::vector<int>> paths;
     std::size_t left = 0;
     for (std::size_t s = 0; s < starts.size(); ++s) {
         std::vector<int> path{starts[s]};
@@ -103,7 +111,7 @@ Physics read_physics(const Model& model, const std::vector<std::string>& nodes, 
             int next = -1;
             for (const int k : children[std::size_t(path.back())]) {
                 if (body[std::size_t(k)] < 0) continue;
-                if (next < 0)
+                if (next < 0 && apart(path.back(), k))
                     next = k;
                 else
                     starts.push_back(k);
@@ -111,10 +119,49 @@ Physics read_physics(const Model& model, const std::vector<std::string>& nodes, 
             if (next < 0) break;
             path.push_back(next);
         }
-        if (out.chains >= kMaxChains) {
+        if (paths.size() >= kMaxChains)
             ++left;
-            continue;
+        else
+            paths.push_back(std::move(path));
+    }
+
+    // The joints the skin has whatever happens, and what each chain adds to them.
+    std::vector<char> fixed(bones, 0);
+    std::size_t joints = 0;
+    for (std::size_t i = 0; i < bones; ++i) {
+        fixed[i] = keep.count(int(i)) || (weight[i] > 0.0 && model.bones[i].parent < 0) ? 1 : 0;
+        joints += std::size_t(fixed[i]);
+    }
+    std::vector<std::size_t> adds(paths.size(), 0);
+    std::vector<double> held_weight(paths.size(), 0.0);
+    for (std::size_t p = 0; p < paths.size(); ++p)
+        for (const int bone : paths[p]) {
+            adds[p] += fixed[std::size_t(bone)] ? 0u : 1u;
+            held_weight[p] += weight[std::size_t(bone)];
         }
+    joints += std::accumulate(adds.begin(), adds.end(), std::size_t{0});
+    std::vector<char> still(paths.size(), 0);
+    std::size_t stilled = 0;
+    if (joints > std::size_t(kSkinMaxJoints)) {
+        std::vector<std::size_t> order(paths.size());
+        std::iota(order.begin(), order.end(), std::size_t{0});
+        // Each chain has a first bone of its own, so the order is total.
+        std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+            return held_weight[a] != held_weight[b] ? held_weight[a] < held_weight[b]
+                                                    : paths[a].front() < paths[b].front();
+        });
+        for (std::size_t k = 0; k < order.size() && joints > std::size_t(kSkinMaxJoints); ++k) {
+            if (adds[order[k]] == 0) continue;
+            joints -= adds[order[k]];
+            still[order[k]] = 1;
+            ++stilled;
+        }
+    }
+
+    Json chains = Json::array();
+    for (std::size_t p = 0; p < paths.size(); ++p) {
+        if (still[p]) continue;
+        const std::vector<int>& path = paths[p];
         const std::string chain = nodes[std::size_t(path.front())];
         float radius = 0.0f, drag = 0.0f, range = 0.0f, spring = 0.0f;
         Vec3 direction{0.0f, -1.0f, 0.0f};
@@ -123,12 +170,18 @@ Physics read_physics(const Model& model, const std::vector<std::string>& nodes, 
             const int bone = path[k];
             const Bone& at = model.bones[std::size_t(bone)];
             const RigidBody& held = model.bodies[std::size_t(body[std::size_t(bone)])];
-            // Where the bone ends: the next of the chain, else a child bone, else as far past its body as the body is.
+            // Where the bone ends: the next of the chain, else a child bone elsewhere, else as far past its body as the
+            // body is.
             Vec3 end = at.position + (held.position - at.position) * 2.0f;
-            if (k + 1 < path.size())
+            if (k + 1 < path.size()) {
                 end = model.bones[std::size_t(path[k + 1])].position;
-            else if (!children[std::size_t(bone)].empty())
-                end = model.bones[std::size_t(children[std::size_t(bone)].front())].position;
+            } else {
+                for (const int child : children[std::size_t(bone)])
+                    if (apart(bone, child)) {
+                        end = model.bones[std::size_t(child)].position;
+                        break;
+                    }
+            }
             const Vec3 d = mirrored(end - at.position, scale);
             const float len = fa::length(d);
             if (len > 1e-4f) {
@@ -161,6 +214,10 @@ Physics read_physics(const Model& model, const std::vector<std::string>& nodes, 
     }
     if (left)
         out.warnings.push_back(std::format("Only {} chains were made: {} more were left still.", kMaxChains, left));
+    if (stilled)
+        out.warnings.push_back(std::format("With every chain the skin would have more than {} joints: {} chains with "
+                                           "the least weight were left still.",
+                                           kSkinMaxJoints, stilled));
     if (out.chains == 0) return out;
 
     Json colliders = Json::array();

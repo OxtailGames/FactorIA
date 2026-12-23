@@ -336,9 +336,12 @@ inline std::string write_pmd(const mmd::Model& m, const PmdOptions& o = {}) {
         b.u16(bone.parent < 0 ? none : std::uint32_t(bone.parent));
         const bool append = bone.appendSource >= 0 && bone.appendRotate;
         const bool half = append && bone.appendRatio != 1.0f;
-        b.u16(half ? std::uint32_t(bone.appendRatio * 100.0f) : none);
+        // Type 9: the source in the tail field, the share (a signed percentage) in the IK parent field.
+        b.u16(half ? std::uint32_t(bone.appendSource) : none);
         b.u8(half ? 9u : append ? 5u : bone.translatable ? 1u : 0u);
-        b.u16(append ? std::uint32_t(bone.appendSource) : none);
+        b.u16(half     ? std::bit_cast<std::uint32_t>(int(bone.appendRatio * 100.0f))
+              : append ? std::uint32_t(bone.appendSource)
+                       : none);
         b.vec3(bone.position);
     }
     std::uint32_t chains = 0;
@@ -537,6 +540,7 @@ struct VmdBone {
     // x1, y1, x2, y2 of the X, Y, Z and rotation curves: a straight line unless a test bends one.
     std::array<std::array<std::uint8_t, 4>, 4> curve{
         {{20, 20, 107, 107}, {20, 20, 107, 107}, {20, 20, 107, 107}, {20, 20, 107, 107}}};
+    bool physicsOff = false;
 };
 struct VmdMorph {
     std::string name;
@@ -576,8 +580,14 @@ inline std::string write_vmd(const VmdFile& f) {
         std::array<std::uint8_t, 16> row{};
         for (std::size_t axis = 0; axis < 4; ++axis)
             for (std::size_t c = 0; c < 4; ++c) row[c * 4 + axis] = k.curve[axis][c];
+        // Over the first row's bytes 2 and 3 the program writes its physics switch: 0, 0 (on) or 99, 15 (off).
         for (std::size_t r = 0; r < 4; ++r)
-            for (std::size_t i = 0; i < 16; ++i) b.u8(i + r < 16 ? row[i + r] : 0u);
+            for (std::size_t i = 0; i < 16; ++i) {
+                std::uint32_t v = i + r < 16 ? row[i + r] : 0u;
+                if (r == 0 && i == 2) v = k.physicsOff ? 99u : 0u;
+                if (r == 0 && i == 3) v = k.physicsOff ? 15u : 0u;
+                b.u8(v);
+            }
     }
     b.u32(std::uint32_t(f.morphs.size()));
     for (const VmdMorph& k : f.morphs) {
