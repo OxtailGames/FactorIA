@@ -93,7 +93,9 @@ void register_ragdoll_play_commands(Engine&, Engine::Impl& I) {
          "In the next fixed step the pose of its bodies is compared with the first pose of each get-up clip "
          "(Ragdoll.getUpClips), the character is placed and turned as it lies, and it blends into the nearest clip. It "
          "needs ground under its pelvis and room to stand: without them it stays down, tries again every "
-         "Ragdoll.settleTime and the event ragdoll.state says why (`blocked`: \"air\" or \"room\"). The same as "
+         "Ragdoll.settleTime and the event ragdoll.state says why (`blocked`: \"air\" or \"room\"). Every hold of "
+         "ragdoll.grab is let go as soon as this is asked, with ragdoll.released, also if it then has to wait. "
+         "The same as "
          "`ragdoll.recover(entity)` in a script. Example: ragdoll.recover {\"entity\": \"hero\"}",
          parse_schema(R"({"type":"object","required":["entity"],"properties":{
                "entity":{"type":"string","description":"Entity (id or name) with a Ragdoll component that is limp."}}})"),
@@ -143,9 +145,10 @@ void register_ragdoll_play_commands(Engine&, Engine::Impl& I) {
          "own is tied both ways (a crate, a hook), anything else is followed (a hand bone, a moving marker). The held "
          "part goes physical; held by the pelvis the character goes limp. Grabbing the same bone again moves the hold, "
          "so dragging is this command with a new `to`. A limp character does not get up while it is held. A hold with "
-         "`breakForce` lets go over it and emits ragdoll.released {id, bone, broken}. The same as "
-         "`ragdoll.grab(entity, "
-         "opts)` in a script. Example: ragdoll.grab {\"entity\": \"hero\", \"bone\": \"hand_r\", \"to\": "
+         "`breakForce` lets go over it. Every end of a hold (ragdoll.release, ragdoll.recover, breakForce, losing what "
+         "it holds, the character going away) emits ragdoll.released {id, bone, broken}; moving a hold does not. The "
+         "same as `ragdoll.grab(entity, opts)` in a script. Example: ragdoll.grab {\"entity\": \"hero\", \"bone\": "
+         "\"hand_r\", \"to\": "
          "[0, 1.5, 0]}",
          parse_schema(R"({"type":"object","required":["entity","to"],"properties":{
                "entity":{"type":"string","description":"A character with a Ragdoll, or one of its bodies (id or name)."},

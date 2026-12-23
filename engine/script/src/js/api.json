@@ -4298,7 +4298,7 @@
       },
       {
        "sig": "recover(entity: Entity | string): string",
-       "doc": "Gets a limp character up, with the get-up clip nearest to how it lies. Returns the Ragdoll.state (\"gettingUp\"); without ground under it or room to stand it goes back to \"ragdoll\" in that step and tries again. Throws when the character is not limp."
+       "doc": "Gets a limp character up, with the get-up clip nearest to how it lies. Returns the Ragdoll.state (\"gettingUp\"); without ground under it or room to stand it goes back to \"ragdoll\" in that step and tries again. Every hold of grab() is let go as soon as it is asked. Throws when the character is not limp."
       },
       {
        "sig": "hit(entity: Entity | string, options: { impulse: Vec3Like; bone?: string; point?: Vec3Like; duration?: number; strength?: number }): { state: string; bone: string; knockedDown: boolean; ignored: boolean }",
@@ -4306,7 +4306,7 @@
       },
       {
        "sig": "grab(entity: Entity | string, options: { to: Vec3Like | Entity | string; bone?: string; breakForce?: number; strength?: number }): { state: string; joint: string }",
-       "doc": "Holds a bone with a joint to a world point or an entity (a crate or hook without a joint of its own is tied both ways; a hand is followed). Call it again with a new `to` to drag. Held by the pelvis it goes limp. `breakForce` (newtons) lets go by itself, with the event ragdoll.released {id, bone, broken}. `joint` is the id of the entity with the Joint3D."
+       "doc": "Holds a bone with a joint to a world point or an entity (a crate or hook without a joint of its own is tied both ways; a hand is followed). Call it again with a new `to` to drag. Held by the pelvis it goes limp. `breakForce` (newtons) lets go by itself. Every end of a hold sends the event ragdoll.released {id, bone, broken}; moving it does not. `joint` is the id of the entity with the Joint3D."
       },
       {
        "sig": "release(entity: Entity | string, options?: { bone?: string }): number",
