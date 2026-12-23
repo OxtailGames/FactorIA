@@ -20,6 +20,7 @@
 #include "fa/render/hdri.h"
 #include "fa/scene/gltf_file.h"
 #include "fa/scene/material_layers.h"
+#include "fa/scene/mesh_geometry.h"
 #include "fa/scene/skeleton.h"
 #include "decal_atlas.h"
 #include "morph.h"
@@ -477,7 +478,7 @@ void prepare_material(const cgltf_material* mat, const cgltf_data* data, const s
                       const ImportLimits& limits) {
     if (!mat) return;
     SubMesh& sm = part.material;
-    if (mat->name) sm.materialName = mat->name;
+    sm.materialName = gltf_name(mat->name);  // the same text MeshRenderer.materials and materialColors name
     sm.doubleSided = mat->double_sided;
     sm.blended = mat->alpha_mode == cgltf_alpha_mode_blend;
     sm.alphaClip = mat->alpha_mode == cgltf_alpha_mode_mask;

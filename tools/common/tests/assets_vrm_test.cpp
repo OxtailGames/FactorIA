@@ -22,6 +22,7 @@
 #include "fa/core/strings.h"
 #include "fa/scene/components.h"
 #include "fa/scene/face.h"
+#include "fa/scene/mesh_geometry.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/skeleton.h"
 #include "fa/scene/spring_bones.h"
@@ -178,12 +179,11 @@ std::string character(bool v1, const Edit& edit = {}) {
                          const std::vector<float>& weights, int material) {
         const Vec3 front{0, 0, 1};
         return Json::object(
-            {{"attributes",
-              Json::object({{"POSITION", w.floats(vertices(points), "VEC3", 3)},
-                            {"NORMAL", w.floats(vertices({front, front, front}), "VEC3", 3)},
-                            {"TEXCOORD_0", w.floats({0, 0, 1, 0, 0.5f, 1}, "VEC2", 2)},
-                            {"JOINTS_0", w.shorts(follow, "VEC4", 4)},
-                            {"WEIGHTS_0", w.floats(weights, "VEC4", 4)}})},
+            {{"attributes", Json::object({{"POSITION", w.floats(vertices(points), "VEC3", 3)},
+                                          {"NORMAL", w.floats(vertices({front, front, front}), "VEC3", 3)},
+                                          {"TEXCOORD_0", w.floats({0, 0, 1, 0, 0.5f, 1}, "VEC2", 2)},
+                                          {"JOINTS_0", w.shorts(follow, "VEC4", 4)},
+                                          {"WEIGHTS_0", w.floats(weights, "VEC4", 4)}})},
              {"material", material}});
     };
     Json face = primitive({{-0.05f, 1.55f, 0.1f}, {0.05f, 1.55f, 0.1f}, {0, 1.65f, 0.1f}},
@@ -205,24 +205,24 @@ std::string character(bool v1, const Edit& edit = {}) {
         return int(w.accessors.size()) - 1;
     }();
 
-    Json gltf = Json::object({{"asset", Json::object({{"version", "2.0"}})},
-                              {"scene", 0},
-                              {"scenes", Json::array({Json::object({{"nodes", Json::array({0, kFaceNode, kBodyNode})}})})},
-                              {"nodes", nodes},
-                              {"skins", Json::array({Json::object({{"joints", joints},
-                                                                   {"inverseBindMatrices", matrices}})})}});
+    Json gltf =
+        Json::object({{"asset", Json::object({{"version", "2.0"}})},
+                      {"scene", 0},
+                      {"scenes", Json::array({Json::object({{"nodes", Json::array({0, kFaceNode, kBodyNode})}})})},
+                      {"nodes", nodes},
+                      {"skins", Json::array({Json::object({{"joints", joints}, {"inverseBindMatrices", matrices}})})}});
     gltf["meshes"] = Json::array(
-        {Json::object({{"name", "face"},
-                       {"primitives", Json::array({face})},
-                       {"extras", Json::object({{"targetNames",
-                                                 Json::array({"Fcl_A", "Fcl_Joy", "Fcl_Close", "blink"})}})}}),
+        {Json::object(
+             {{"name", "face"},
+              {"primitives", Json::array({face})},
+              {"extras", Json::object({{"targetNames", Json::array({"Fcl_A", "Fcl_Joy", "Fcl_Close", "blink"})}})}}),
          Json::object({{"name", "body"}, {"primitives", Json::array({body})}})});
     gltf["images"] = Json::array({Json::object({{"bufferView", picture}, {"mimeType", "image/png"}})});
     gltf["textures"] = Json::array({Json::object({{"source", 0}})});
-    Json skin = Json::object(
-        {{"name", "Skin Cloth"},
-         {"pbrMetallicRoughness",
-          Json::object({{"baseColorTexture", Json::object({{"index", 0}})}, {"metallicFactor", 0}})}});
+    Json skin =
+        Json::object({{"name", "Skin Cloth"},
+                      {"pbrMetallicRoughness",
+                       Json::object({{"baseColorTexture", Json::object({{"index", 0}})}, {"metallicFactor", 0}})}});
     Json eyes = Json::object({{"name", "Eyes"}});
 
     auto node_of = [&](const char* bone) {
@@ -240,8 +240,7 @@ std::string character(bool v1, const Edit& edit = {}) {
                                                                    {"outlineColorFactor", list3({0, 0, 0})}});
         Json humanoid = Json::object();
         for (std::size_t i = 0; i < bones.size(); ++i)
-            if (std::strncmp(bones[i].name, "hair", 4) != 0)
-                humanoid[bones[i].name] = Json::object({{"node", int(i)}});
+            if (std::strncmp(bones[i].name, "hair", 4) != 0) humanoid[bones[i].name] = Json::object({{"node", int(i)}});
         auto bind = [](int target, double weight) {
             return Json::object({{"node", kFaceNode}, {"index", target}, {"weight", weight}});
         };
@@ -289,16 +288,15 @@ std::string character(bool v1, const Edit& edit = {}) {
                                                                           {"tail", list3({0, 0.2f, 0})}})}})}})})},
              {"colliderGroups", Json::array({Json::object({{"colliders", Json::array({0, 1})}})})},
              {"springs",
-              Json::array({Json::object(
-                  {{"name", "hair"},
-                   {"joints", Json::array({Json::object({{"node", kHair1},
-                                                         {"hitRadius", 0.02},
-                                                         {"stiffness", 1.0},
-                                                         {"dragForce", 0.4},
-                                                         {"gravityPower", 0.5},
-                                                         {"gravityDir", list3({0, -1, 0})}}),
-                                           Json::object({{"node", kHair1 + 1}})})},
-                   {"colliderGroups", Json::array({0})}})})}});
+              Json::array({Json::object({{"name", "hair"},
+                                         {"joints", Json::array({Json::object({{"node", kHair1},
+                                                                               {"hitRadius", 0.02},
+                                                                               {"stiffness", 1.0},
+                                                                               {"dragForce", 0.4},
+                                                                               {"gravityPower", 0.5},
+                                                                               {"gravityDir", list3({0, -1, 0})}}),
+                                                                 Json::object({{"node", kHair1 + 1}})})},
+                                         {"colliderGroups", Json::array({0})}})})}});
         gltf["extensions"] = Json::object({{"VRMC_vrm", vrm}, {"VRMC_springBone", springs}});
         gltf["extensionsUsed"] = used;
     } else {
@@ -323,15 +321,16 @@ std::string character(bool v1, const Edit& edit = {}) {
                                     {"commercialUssageName", "Allow"},
                                     {"texture", 0}})},
              {"blendShapeMaster",
-              Json::object({{"blendShapeGroups", Json::array({group("A", "a", Json::array({bind(0, 100)})), joy,
-                                                              group("Blink", "blink", Json::array({bind(2, 100)}))})}})},
+              Json::object(
+                  {{"blendShapeGroups", Json::array({group("A", "a", Json::array({bind(0, 100)})), joy,
+                                                     group("Blink", "blink", Json::array({bind(2, 100)}))})}})},
              {"firstPerson",
               Json::object({{"lookAtTypeName", "Bone"},
                             {"lookAtHorizontalInner", range(10)},
                             {"lookAtHorizontalOuter", range(8)},
                             {"lookAtVerticalUp", range(6)},
-                            {"meshAnnotations", Json::array({Json::object(
-                                                    {{"mesh", 0}, {"firstPersonFlag", "ThirdPersonOnly"}})})}})},
+                            {"meshAnnotations",
+                             Json::array({Json::object({{"mesh", 0}, {"firstPersonFlag", "ThirdPersonOnly"}})})}})},
              {"secondaryAnimation",
               Json::object(
                   {{"boneGroups", Json::array({Json::object({{"comment", "hair"},
@@ -342,19 +341,17 @@ std::string character(bool v1, const Edit& edit = {}) {
                                                              {"hitRadius", 0.02},
                                                              {"bones", Json::array({kHair1})},
                                                              {"colliderGroups", Json::array({0})}})})},
-                   {"colliderGroups",
-                    Json::array({Json::object(
-                        {{"node", node_of("head")},
-                         {"colliders", Json::array({Json::object({{"offset", xyz({0, 0.1f, 0.05f})},
-                                                                  {"radius", 0.1}})})}})})}})},
+                   {"colliderGroups", Json::array({Json::object(
+                                          {{"node", node_of("head")},
+                                           {"colliders", Json::array({Json::object({{"offset", xyz({0, 0.1f, 0.05f})},
+                                                                                    {"radius", 0.1}})})}})})}})},
              {"materialProperties",
               Json::array(
-                  {Json::object(
-                       {{"name", "Skin Cloth"},
-                        {"shader", "VRM/MToon"},
-                        {"floatProperties", Json::object({{"_OutlineWidthMode", 1}, {"_OutlineWidth", 0.2}})},
-                        {"vectorProperties", Json::object({{"_ShadeColor", Json::array({0.5, 0.2, 0.2, 1})}})},
-                        {"textureProperties", Json::object({{"_MainTex", 0}})}}),
+                  {Json::object({{"name", "Skin Cloth"},
+                                 {"shader", "VRM/MToon"},
+                                 {"floatProperties", Json::object({{"_OutlineWidthMode", 1}, {"_OutlineWidth", 0.2}})},
+                                 {"vectorProperties", Json::object({{"_ShadeColor", Json::array({0.5, 0.2, 0.2, 1})}})},
+                                 {"textureProperties", Json::object({{"_MainTex", 0}})}}),
                    Json::object({{"name", "Eyes"}, {"shader", "VRM_USE_GLTFSHADER"}})})}});
         gltf["extensions"] = Json::object({{"VRM", vrm}});
         gltf["extensionsUsed"] = Json::array({"VRM"});
@@ -552,9 +549,9 @@ TEST_CASE("vrm: the humanoid bones carry the roles of the retarget, and a clip o
                         {"template", "humanoid"}});
     p.ok("anim3d.generate",
          {{"rig", "assets/models/walker.rig.glb"}, {"kind", "walk"}, {"out", "anim/walk.anim.json"}});
-    const Json moved = p.ok("anim3d.retarget", {{"path", "anim/walk.anim.json"},
-                                                {"to", "assets/models/hero.glb"},
-                                                {"out", "anim/hero_walk.anim.json"}});
+    const Json moved =
+        p.ok("anim3d.retarget",
+             {{"path", "anim/walk.anim.json"}, {"to", "assets/models/hero.glb"}, {"out", "anim/hero_walk.anim.json"}});
     CHECK(moved["planted"].size() >= 2);
     CHECK(p.ok("anim3d.info",
                {{"path", "anim/hero_walk.anim.json"}, {"rig", "assets/models/hero.glb"}})["rigCheck"]["ok"] == true);
@@ -659,8 +656,8 @@ TEST_CASE("vrm: MToon becomes the stock toon material, with its pictures") {
         // A second import keeps the project's edited shader.
         write_all(p.file("shaders/stock_toon.surface.glsl"), "// mine\n");
         const std::filesystem::path source = std::filesystem::path(p.tmp.path) / "hero.vrm";
-        const Json again = p.ok("assets.import", Json::object({{"source", fs::path_to_utf8(source)},
-                                                               {"overwrite", true}}));
+        const Json again =
+            p.ok("assets.import", Json::object({{"source", fs::path_to_utf8(source)}, {"overwrite", true}}));
         CHECK(read_all(p.file("shaders/stock_toon.surface.glsl")) == "// mine\n");
         CHECK(said(again["warnings"], "was kept"));
     }
@@ -731,7 +728,14 @@ TEST_CASE("vrm: what is no VRM is refused with what to do") {
 }
 
 TEST_CASE("vrm: extension values of any type are read past, never crashed on") {
-    const std::vector<Json> junk{1, -1, 1e300, "x", true, nullptr, Json::array(), Json::object(),
+    const std::vector<Json> junk{1,
+                                 -1,
+                                 1e300,
+                                 "x",
+                                 true,
+                                 nullptr,
+                                 Json::array(),
+                                 Json::object(),
                                  Json::array({Json::array({1, 2}), "a", nullptr}),
                                  Json::object({{"node", 1e18}, {"index", -5}, {"a", Json::array()}})};
     for (const bool v1 : {true, false}) {
@@ -833,4 +837,169 @@ TEST_CASE("vrm: the whole seeds of the fuzz target import") {
         CHECK(r->details["colliders"] == 1);
         CHECK(r->details["springChains"] == 1);
     }
+}
+
+// ---- what files of the field spell differently ------------------------------------------------------------------------
+
+namespace {
+
+// `glb` with every `from` of its JSON text written as `to`: spellings (escapes) that the writer above never produces.
+std::string respell(const std::string& glb, const std::string& from, const std::string& to) {
+    std::uint32_t length = 0;
+    for (int i = 0; i < 4; ++i) length |= std::uint32_t(std::uint8_t(glb[std::size_t(12 + i)])) << (8 * i);
+    std::string text = glb.substr(20, length);
+    for (std::size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size()))
+        text.replace(at, from.size(), to);
+    while (text.size() % 4) text += ' ';
+    const std::string rest = glb.substr(20 + length);
+    std::string out = "glTF";
+    Writer::put(out, 2, 4);
+    Writer::put(out, std::uint32_t(20 + text.size() + rest.size()), 4);
+    Writer::put(out, std::uint32_t(text.size()), 4);
+    return out + "JSON" + text + rest;
+}
+
+Json import_bytes(AssetsProject& p, const std::string& bytes) {
+    const std::filesystem::path source = std::filesystem::path(p.tmp.path) / "hero.vrm";
+    write_all(source, bytes);
+    return p.ok("assets.import", Json::object({{"source", fs::path_to_utf8(source)}}));
+}
+
+Json toon_of(AssetsProject& p) {
+    const Json prefab = parse_json(read_all(p.file("assets/models/hero.prefab.json")), "p").value();
+    const std::string path = prefab.at("entity").at("components").at("MeshRenderer").at("materials").at("Skin Cloth");
+    return parse_json(read_all(p.file(path)), path).value();
+}
+
+}  // namespace
+
+TEST_CASE("vrm: a material name written with escapes keys the prefab as the engine reads it from the model") {
+    AssetsProject p;
+    // A \u escape, an escaped slash, escaped quotes and Japanese written as it is.
+    import_bytes(p, respell(character(true), "\"Skin Cloth\"", "\"\\u9854 a\\/b \\\"c\\\" \xE8\x82\x8C\""));
+    const std::string name = "\xE9\xA1\x94 a/b _c_ \xE8\x82\x8C";
+    const Json prefab = parse_json(read_all(p.file("assets/models/hero.prefab.json")), "p").value();
+    const Json& assigned = prefab.at("entity").at("components").at("MeshRenderer").at("materials");
+    REQUIRE(assigned.size() == 1);
+    CHECK(assigned.begin().key() == name);
+    const std::filesystem::path before = fs::project_root();
+    fs::set_project_root(p.tmp.path / "game");
+    const auto seen = gltf_material_names("assets/models/hero.glb");
+    fs::set_project_root(before);
+    REQUIRE(seen.ok());
+    CHECK(std::find(seen->begin(), seen->end(), name) != seen->end());
+}
+
+TEST_CASE("vrm: emission past 1, front culling, a missing shade picture and the settings that are not carried over") {
+    AssetsProject p;
+    const Json r = import_bytes(
+        p, character(false, [](Json& j) {
+            Json& m = j["extensions"]["VRM"]["materialProperties"][0];
+            m["floatProperties"].update(Json::object({{"_CullMode", 1}, {"_OutlineColorMode", 1}, {"_BlendMode", 3}}));
+            m["renderQueue"] = 2999;
+            m["vectorProperties"].update(Json::object({{"_EmissionColor", Json::array({4, 2, 0, 1})},
+                                                       {"_OutlineColor", Json::array({1, 0, 0, 1})},
+                                                       {"_MainTex", Json::array({0.5, 0, 1, 1})}}));
+            j["extensions"]["VRM"]["secondaryAnimation"]["boneGroups"][0]["center"] = 0;
+            j["extensions"]["VRM"]["meta"]["licenseName"] = "Other";
+            j["extensions"]["VRM"]["meta"].erase("commercialUssageName");
+            j["extensions"]["VRM"]["firstPerson"]["meshAnnotations"] =
+                Json::array({Json::object({{"mesh", 0}, {"type", "FirstPersonOnly"}})});
+        }));
+    const Json& w = r.at("warnings");
+    CHECK(said(w, "keeps its own colour"));
+    CHECK(said(w, "offset or scale"));
+    CHECK(said(w, "transparentWithZWrite"));
+    CHECK(said(w, "renderQueue"));
+    CHECK(said(w, "\"center\" node"));
+    CHECK(said(w, "does not say"));
+    const Json& licence = r.at("details").at("license");
+    CHECK(licence.at("redistributionAllowed") == "undetermined");
+    CHECK(licence.at("modificationAllowed") == "undetermined");
+    CHECK(licence.at("commercialUseAllowed") == "undetermined");
+    CHECK(r.at("details").at("firstPerson").at(0).at("type") == "FirstPersonOnly");
+    const Model m = read_model(read_all(p.file("assets/models/hero.glb")));
+    const Json& skin = m.json.at("materials").at(0);
+    CHECK(skin.at("doubleSided") == true);
+    CHECK(skin.at("emissiveFactor") == Json::array({1.0, 0.5, 0.0}));
+    CHECK(skin.at("extensions").at("KHR_materials_emissive_strength").at("emissiveStrength") == 4.0);
+    CHECK(toon_of(p).at("textures").contains("shadeTex"));
+}
+
+TEST_CASE("vrm: 0.x thumbs take the names of 1.0, and a group of no preset is the preset it is named like") {
+    AssetsProject p;
+    const Json r =
+        import_bytes(p, character(false, [](Json& j) {
+                         Json& bones = j["extensions"]["VRM"]["humanoid"]["humanBones"];
+                         bones.push_back(Json::object({{"bone", "leftThumbProximal"}, {"node", kHair1}}));
+                         bones.push_back(Json::object({{"bone", "leftThumbIntermediate"}, {"node", kHair1 + 1}}));
+                         j["extensions"]["VRM"]["blendShapeMaster"]["blendShapeGroups"].push_back(Json::object(
+                             {{"name", "Surprised"},
+                              {"presetName", "unknown"},
+                              {"binds", Json::array({Json::object({{"mesh", 0}, {"index", 3}, {"weight", 100}})})}}));
+                     }));
+    CHECK(r.at("details").at("humanoidBones").at("leftThumbMetacarpal") == "n_hair1");
+    CHECK(r.at("details").at("humanoidBones").at("leftThumbProximal") == "n_hair2");
+    const Json& targets = r.at("details").at("morphTargets");
+    CHECK(std::find(targets.begin(), targets.end(), Json("surprised")) != targets.end());
+}
+
+TEST_CASE("vrm: 1.0 overrides, a coloured outline, a moved draw order and the references of the licence") {
+    AssetsProject p;
+    const Json r = import_bytes(p, character(true, [](Json& j) {
+                                    j["materials"][0]["alphaMode"] = "BLEND";
+                                    Json& mtoon = j["materials"][0]["extensions"]["VRMC_materials_mtoon"];
+                                    mtoon["outlineColorFactor"] = Json::array({1, 0, 0});
+                                    mtoon["renderQueueOffsetNumber"] = 2;
+                                    Json& vrm = j["extensions"]["VRMC_vrm"];
+                                    vrm["expressions"]["preset"]["happy"]["overrideBlink"] = "block";
+                                    vrm["meta"]["references"] = Json::array({"https://example.invalid/base"});
+                                }));
+    const Json& w = r.at("warnings");
+    CHECK(said(w, "keeps its own colour"));
+    CHECK(said(w, "renderQueue"));
+    CHECK(said(w, "overrideBlink"));
+    CHECK(r.at("details").at("license").at("references") == Json::array({"https://example.invalid/base"}));
+}
+
+TEST_CASE("vrm: joints in separate trees get a common root, and the weights the file rests targets at") {
+    const auto made = convert(character(true, [](Json& j) {
+        j["nodes"][4]["children"] = Json::array({17, 18});  // hair1 is no longer under the head
+        j["scenes"][0]["nodes"].push_back(kHair1);
+        j["meshes"][0]["weights"] = Json::array({0.5, 0, 0, 0.25});
+    }));
+    REQUIRE_MESSAGE(made.ok(), made.error().message);
+    CHECK(said(made->warnings, "had a weight of their own"));
+    AssetsProject p;
+    import_bytes(p, character(true, [](Json& j) {
+                     j["nodes"][4]["children"] = Json::array({17, 18});
+                     j["scenes"][0]["nodes"].push_back(kHair1);
+                     j["meshes"][0]["weights"] = Json::array({0.5, 0, 0, 0.25});
+                 }));
+    const Model m = read_model(read_all(p.file("assets/models/hero.glb")));
+    REQUIRE(m.node("n_hips").parent != nullptr);
+    CHECK(std::string(m.node("n_hips").parent->name) == "Root");
+    CHECK(m.node("n_hair1").parent == m.node("n_hips").parent);
+    const cgltf_mesh* face = m.node("Face").mesh;
+    REQUIRE(face->weights_count == 5);
+    CHECK(face->weights[0] == 0.0f);                    // `happy`: an expression's target rests at 0
+    CHECK(face->weights[4] == doctest::Approx(0.25f));  // raw_blink, which no expression uses
+}
+
+TEST_CASE("vrm: the bind matrices of all skins count against one limit") {
+    const auto many = [](int count, bool joints) {
+        return character(true, [=](Json& j) {
+            Json skin = j["skins"][0];
+            if (!joints) skin["joints"] = Json::array();
+            for (int i = 0; i < count; ++i) j["skins"].push_back(skin);
+        });
+    };
+    ImportLimits small;
+    small.maxDecompressedBytes = 100000;  // a skin's 21 matrices are 1344 bytes
+    CHECK(convert(many(10, true), small).ok());
+    const auto refused = convert(many(100, true), small);
+    REQUIRE_FALSE(refused.ok());
+    CHECK(refused.error().message.find("bind matrices") != std::string::npos);
+    const auto unread = convert(many(100, false), small);  // nothing to read: nothing to count
+    if (!unread.ok()) CHECK(unread.error().message.find("bind matrices") == std::string::npos);
 }

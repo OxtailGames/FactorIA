@@ -198,12 +198,8 @@ struct Linear {
     float sign = 1.0f;  // -1: the matrix mirrors
 
     explicit Linear(const Mat4& m)
-        : x{m.at(0, 0), m.at(0, 1), m.at(0, 2)},
-          y{m.at(1, 0), m.at(1, 1), m.at(1, 2)},
-          z{m.at(2, 0), m.at(2, 1), m.at(2, 2)},
-          nx{cross(y, z)},
-          ny{cross(z, x)},
-          nz{cross(x, y)},
+        : x{m.at(0, 0), m.at(0, 1), m.at(0, 2)}, y{m.at(1, 0), m.at(1, 1), m.at(1, 2)},
+          z{m.at(2, 0), m.at(2, 1), m.at(2, 2)}, nx{cross(y, z)}, ny{cross(z, x)}, nz{cross(x, y)},
           sign{dot(x, nx) < 0.0f ? -1.0f : 1.0f} {}
     Vec3 apply(Vec3 v) const { return x * v.x + y * v.y + z * v.z; }
     Vec3 normal(Vec3 n) const { return (nx * n.x + ny * n.y + nz * n.z) * sign; }
@@ -275,10 +271,11 @@ struct Geometry {
         if (skin && (!joints[0] || !weights[0]))
             return make_error(where + ": a skinned mesh needs JOINTS_0 and WEIGHTS_0.", "Export the character again.");
 
-        std::vector<const cgltf_accessor*> key{position, normal,    tangent,    uv0,        uv1,
+        std::vector<const cgltf_accessor*> key{position, normal,    tangent,    uv0,       uv1,
                                                color,    joints[0], weights[0], joints[1], weights[1]};
         for (std::size_t t = 0; t < p.targets_count; ++t) {
-            key.push_back(find(p.targets[t].attributes, p.targets[t].attributes_count, cgltf_attribute_type_position, 0));
+            key.push_back(
+                find(p.targets[t].attributes, p.targets[t].attributes_count, cgltf_attribute_type_position, 0));
             key.push_back(find(p.targets[t].attributes, p.targets[t].attributes_count, cgltf_attribute_type_normal, 0));
         }
         if (const auto it = part.blocks.find(key); it != part.blocks.end()) return it->second;
@@ -443,9 +440,9 @@ struct Geometry {
                 for (std::size_t c = 0; c < 3; ++c) {
                     const std::size_t v = p.indices ? cgltf_accessor_read_index(p.indices, k + c) : k + c;
                     if (v >= block->count)
-                        return make_error(std::format("{}: index {} names vertex {} of {}.", where, k + c, v,
-                                                      block->count),
-                                          "Export the character again.");
+                        return make_error(
+                            std::format("{}: index {} names vertex {} of {}.", where, k + c, v, block->count),
+                            "Export the character again.");
                     corner[c] = block->base + std::uint32_t(v);
                 }
                 if (block->mirrored) std::swap(corner[1], corner[2]);
@@ -505,8 +502,7 @@ struct Morpher {
     Morpher(VrmFile& f, const std::vector<Expression>& list) : file(f), expressions(list), made(list.size(), 0) {
         for (std::size_t e = 0; e < list.size(); ++e) {
             if (!list[e].binds.empty()) bound.push_back(list[e].name);
-            for (const Expression::Bind& b : list[e].binds)
-                binds[file.v1 ? b.node : b.mesh][{e, b.target}] += b.weight;
+            for (const Expression::Bind& b : list[e].binds) binds[file.v1 ? b.node : b.mesh][{e, b.target}] += b.weight;
         }
         taken = resolve_face_morphs(bound);
     }
@@ -525,6 +521,15 @@ struct Morpher {
             if (out.size() < std::size_t(kMorphMaxTargets)) return true;
             ++dropped;
             return false;
+        };
+
+        // The weight the file rests a target at: the node's own, else the mesh's.
+        const cgltf_node& owner = file.data->nodes[node];
+        const auto rest = [&](std::size_t t) {
+            const float w = t < owner.weights_count  ? owner.weights[t]
+                            : t < mesh.weights_count ? mesh.weights[t]
+                                                     : 0.0f;
+            return std::isfinite(w) ? std::clamp(w, 0.0f, 1.0f) : 0.0f;
         };
 
         if (const auto it = binds.find(file.v1 ? node : int(meshIndex)); it != binds.end()) {
@@ -567,19 +572,25 @@ struct Morpher {
         const Json* given = &at(at(j, "extras"), "targetNames");
         if (!given->is_array()) given = &at(at(at(at(j, "primitives"), std::size_t(0)), "extras"), "targetNames");
         for (std::size_t t = 0; t < targets; ++t) {
-            if (used[t] || !room()) continue;
+            if (used[t]) {
+                if (rest(t) != 0.0f)
+                    file.warn("Morph targets that expressions use had a weight of their own in the file, which was not "
+                              "kept: the model rests without it (mesh '" +
+                              part.mesh.name + "').");
+                continue;
+            }
+            if (!room()) continue;
             std::string name = text_of(at(*given, t), 100);
             if (name.empty()) name = "target" + std::to_string(t);
-            const bool clash = std::any_of(bound.begin(), bound.end(),
-                                           [&](const std::string& e) { return iequals(e, name); }) ||
-                               drives_the_same(name, taken);
+            const bool clash =
+                std::any_of(bound.begin(), bound.end(), [&](const std::string& e) { return iequals(e, name); }) ||
+                drives_the_same(name, taken);
             if (clash) name = "raw_" + name;
             MeshMorphTarget m;
             m.name = unique_name(name, names);
             m.positions = std::move(part.positions[t]);
             m.normals = std::move(part.normals[t]);
-            if (t < mesh.weights_count && std::isfinite(mesh.weights[t]))
-                m.defaultWeight = std::clamp(mesh.weights[t], 0.0f, 1.0f);
+            m.defaultWeight = rest(t);
             out.push_back(std::move(m));
         }
         if (dropped)
@@ -591,7 +602,7 @@ struct Morpher {
 
 Json expression_report(VrmFile& file, const std::vector<Expression>& expressions, const Morpher& morpher) {
     Json out = Json::array();
-    std::vector<std::string> empty, materials;
+    std::vector<std::string> empty, materials, overriding;
     bool binary = false;
     for (std::size_t e = 0; e < expressions.size(); ++e) {
         const Expression& x = expressions[e];
@@ -601,6 +612,7 @@ Json expression_report(VrmFile& file, const std::vector<Expression>& expressions
         out.push_back(std::move(entry));
         if (!morpher.made[e]) empty.push_back(x.name);
         if (x.materialBinds) materials.push_back(x.name);
+        if (x.overrides) overriding.push_back(x.name);
         binary = binary || x.binary;
     }
     auto names = [](std::vector<std::string> list) {
@@ -610,11 +622,14 @@ Json expression_report(VrmFile& file, const std::vector<Expression>& expressions
         }
         return join(list, ", ");
     };
-    if (!empty.empty())
-        file.warn("Expressions with no morph target have none in the model: " + names(empty) + ".");
+    if (!empty.empty()) file.warn("Expressions with no morph target have none in the model: " + names(empty) + ".");
     if (!materials.empty())
         file.warn("Expressions that change material colours or UVs keep only their morph targets: " + names(materials) +
                   ".");
+    if (!overriding.empty())
+        file.warn("Expressions that block or soften blinking, looking or mouth shapes (overrideBlink, overrideLookAt, "
+                  "overrideMouth) do not do that here, so they mix: " +
+                  names(overriding) + ".");
     if (binary) file.warn("Binary expressions were imported as ordinary morph targets: give them 0 or 1.");
     return out;
 }
@@ -636,7 +651,8 @@ Result<ImportOutput> import_vrm_bytes(const std::vector<std::uint8_t>& bytes, co
     VrmFile file;
     file.name = fs::path_to_utf8(request.source.filename());
     file.limits = request.limits;
-    const std::string notVrm = "A .vrm file is a binary glTF with the VRM extension; a plain model is imported as .glb.";
+    const std::string notVrm =
+        "A .vrm file is a binary glTF with the VRM extension; a plain model is imported as .glb.";
 
     if (auto ok = gltf_check_limits(bytes.data(), bytes.size(), file.name, request.limits); !ok.ok()) return ok.error();
     cgltf_options options{};
@@ -690,7 +706,7 @@ Result<ImportOutput> import_vrm_bytes(const std::vector<std::uint8_t>& bytes, co
         return slot[std::size_t(node)];
     };
     std::vector<SkinSource> skins(data->skins_count);
-    std::uint64_t skinJoints = 0;
+    std::uint64_t skinJoints = 0, matrixBytes = 0;
     for (std::size_t s = 0; s < data->skins_count; ++s) {
         const cgltf_skin& skin = data->skins[s];
         skinJoints += skin.joints_count;
@@ -699,11 +715,17 @@ Result<ImportOutput> import_vrm_bytes(const std::vector<std::uint8_t>& bytes, co
             !ok.ok())
             return ok.error();
         std::vector<float> inverse;
-        if (const cgltf_accessor* a = skin.inverse_bind_matrices) {
+        // A skin without joints has nothing to read, and skins may share one huge accessor: all of them count.
+        if (const cgltf_accessor* a = skin.inverse_bind_matrices; a && skin.joints_count > 0) {
             if (cgltf_num_components(a->type) != 16 || a->count < skin.joints_count || a->count > 1000000)
-                return make_error(std::format("{}: /skins/{}/inverseBindMatrices: not one matrix per joint.",
-                                              file.name, s),
-                                  "Export the character again.");
+                return make_error(
+                    std::format("{}: /skins/{}/inverseBindMatrices: not one matrix per joint.", file.name, s),
+                    "Export the character again.");
+            matrixBytes += std::uint64_t(a->count) * 64;
+            if (auto ok = check_import_limit(request.limits, ImportLimit::DecompressedBytes, matrixBytes, file.name,
+                                             "the bind matrices of all skins");
+                !ok.ok())
+                return ok.error();
             inverse.resize(a->count * 16);
             if (cgltf_accessor_unpack_floats(a, inverse.data(), inverse.size()) != inverse.size())
                 return make_error(std::format("{}: /skins/{}/inverseBindMatrices cannot be read.", file.name, s),
@@ -744,8 +766,8 @@ Result<ImportOutput> import_vrm_bytes(const std::vector<std::uint8_t>& bytes, co
         const cgltf_node& node = data->nodes[i];
         if (!node.mesh) continue;
         const std::size_t s = node.skin ? std::size_t(node.skin - data->skins) : 0;
-        auto part = geometry.build(int(i), node.skin ? &skins[s] : nullptr,
-                                   node.skin ? data->skins[s].joints_count : 0);
+        auto part =
+            geometry.build(int(i), node.skin ? &skins[s] : nullptr, node.skin ? data->skins[s].joints_count : 0);
         if (!part.ok()) return part.error();
         if (part->mesh.data.indices.empty()) continue;
         if (auto ok = morpher.apply(*part, int(i), geometry); !ok.ok()) return ok.error();
@@ -778,8 +800,31 @@ Result<ImportOutput> import_vrm_bytes(const std::vector<std::uint8_t>& bytes, co
         skin.name = "Skin";
         skin.joints = joints;
         for (const int node : joints) skin.inverseBind.push_back(Mat4::translate(file.position(node) * -1.0f));
-        if (!bones.empty())
-            skin.extras = Json::object({{"factoriaRig", Json::object({{"template", "humanoid"}})}});
+        if (!bones.empty()) skin.extras = Json::object({{"factoriaRig", Json::object({{"template", "humanoid"}})}});
+        // A skin's joints hang from one node: give the separate trees of the file a common one.
+        std::vector<int> top(nodes, -1);
+        std::set<int> roots;
+        for (const int node : joints) {
+            std::vector<int> walk;
+            int n = node;
+            while (top[std::size_t(n)] < 0 && file.parents[std::size_t(n)] >= 0) {
+                walk.push_back(n);
+                n = file.parents[std::size_t(n)];
+            }
+            const int root = top[std::size_t(n)] >= 0 ? top[std::size_t(n)] : n;
+            top[std::size_t(n)] = root;
+            for (const int w : walk) top[std::size_t(w)] = root;
+            roots.insert(root);
+        }
+        if (roots.size() > 1) {
+            std::map<std::string, int> taken;
+            for (const std::string& name : file.nodeNames) taken.emplace(to_lower(name), 1);
+            GltfSceneNode common;
+            common.name = unique_name("Root", taken);
+            const int index = int(scene.nodes.size());
+            scene.nodes.push_back(std::move(common));
+            for (const int root : roots) scene.nodes[std::size_t(root)].parent = index;
+        }
         scene.skins.push_back(std::move(skin));
     }
 
@@ -790,7 +835,8 @@ Result<ImportOutput> import_vrm_bytes(const std::vector<std::uint8_t>& bytes, co
     scene.images = std::move(materials->images);
     Meta meta = read_meta(file);
 
-    if (data->animations_count) file.warn("The animations in the file were not carried over (a VRM does not use them).");
+    if (data->animations_count)
+        file.warn("The animations in the file were not carried over (a VRM does not use them).");
     if (data->cameras_count || data->lights_count) file.warn("The cameras and lights in the file were left out.");
     std::size_t constraints = 0;
     for (std::size_t i = 0; i < nodes; ++i)
@@ -814,14 +860,14 @@ Result<ImportOutput> import_vrm_bytes(const std::vector<std::uint8_t>& bytes, co
         out.files.push_back({thumbnail, std::move(meta.thumbnail)});
     }
 
-    Json components = Json::object({{"Transform", Json::object()},
-                                    {"MeshRenderer", Json::object({{"mesh", request.dest}})}});
+    Json components =
+        Json::object({{"Transform", Json::object()}, {"MeshRenderer", Json::object({{"mesh", request.dest}})}});
     if (!materials->assignment.empty()) components["MeshRenderer"]["materials"] = materials->assignment;
     const bool eyes = look.bones && (bones.count("leftEye") || bones.count("rightEye"));
     if (!morphNames.empty()) components["MorphWeights"] = Json::object({{"names", morphNames}});
     if (!morphNames.empty() || eyes)
-        components["Face"] =
-            Json::object({{"lookYawLimit", rounded(look.yawLimit, 3)}, {"lookPitchLimit", rounded(look.pitchLimit, 3)}});
+        components["Face"] = Json::object(
+            {{"lookYawLimit", rounded(look.yawLimit, 3)}, {"lookPitchLimit", rounded(look.pitchLimit, 3)}});
     components["Animator"] = Json::object();
     if (!springs.component.is_null()) components["SpringBones"] = springs.component;
     const std::string shownName = text_of(at(at(file.vrm, "meta"), file.v1 ? "name" : "title"), 80);

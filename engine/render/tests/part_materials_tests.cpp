@@ -15,7 +15,8 @@ namespace {
 
 constexpr const char* kModel = "assets/two_parts.gltf";
 
-void write_two_parts() {
+// `left` and `right` are the names as the JSON text spells them.
+void write_two_parts(const std::string& left = "Left", const std::string& right = "Right") {
     const float pos[24] = {-1.2f, -0.5f, 0, -0.2f, -0.5f, 0, -0.2f, 0.5f, 0, -1.2f, 0.5f, 0,
                            0.2f,  -0.5f, 0, 1.2f,  -0.5f, 0, 1.2f,  0.5f, 0, 0.2f,  0.5f, 0};
     const std::uint16_t ix[6] = {0, 1, 2, 0, 2, 3};
@@ -24,7 +25,8 @@ void write_two_parts() {
     std::memcpy(bytes.data() + sizeof(pos), ix, sizeof(ix));
     const std::string gltf =
         R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
-        "materials":[{"name":"Left"},{"name":"Right"}],
+        "materials":[{"name":")" +
+        left + R"("},{"name":")" + right + R"("}],
         "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":2,"material":0},
                                  {"attributes":{"POSITION":1},"indices":2,"material":1}]}],
         "buffers":[{"byteLength":108,"uri":"data:application/octet-stream;base64,)" +
@@ -106,4 +108,36 @@ TEST_CASE("MeshRenderer.materials: an entry that cannot draw a part falls back t
     const Image same = gfx().render(p.w);
     CHECK(is_orange(left_quad(same)));
     CHECK(is_orange(right_quad(same)));
+}
+
+TEST_CASE("MeshRenderer.materials: a name the model's JSON writes with escapes is matched by what it means") {
+    MaterialScope scope;
+    Parts p;
+    write_two_parts(R"(a\/b)", R"(\u9854)");
+    gfx().renderer.clear_asset_cache();
+    install_materials();
+    p.mr().materials = Json{{"\xE9\xA1\x94", "materials/glow.material.json"}};  // U+9854
+    const Image right = gfx().render(p.w);
+    CHECK(is_dark(left_quad(right)));
+    CHECK(is_orange(right_quad(right)));
+    p.mr().materials = Json{{"a/b", "materials/glow.material.json"}};
+    const Image left = gfx().render(p.w);
+    CHECK(is_orange(left_quad(left)));
+    CHECK(is_dark(right_quad(left)));
+}
+
+TEST_CASE("MeshRenderer.materials: the material cost report counts the files the parts take") {
+    MaterialScope scope;
+    Parts p;
+    gfx().render(p.w);
+    const auto multi_pass = [&] {
+        const Json report = gfx().renderer.material_cost(p.mr());
+        for (const Json& f : report.at("features"))
+            if (f.at("name") == "multiPass") return f.at("extraPasses").get<int>();
+        return -1;
+    };
+    CHECK(multi_pass() == 0);
+    p.mr().material = "materials/empty.material.json";
+    p.mr().materials = Json{{"Right", "materials/full_xray.material.json"}};  // two passes
+    CHECK(multi_pass() == 1);
 }

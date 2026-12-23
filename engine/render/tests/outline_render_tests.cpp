@@ -102,3 +102,70 @@ TEST_CASE("outline: the colour is the written one in a gamma and in a linear sce
         CHECK(c.b == doctest::Approx(0.75f).epsilon(0.04));
     }
 }
+
+TEST_CASE("outline: a mirrored model keeps a ring, its hull culling the other side, beside one that is not mirrored") {
+    MaterialScope scope;
+    World w;
+    const Entity plain = add_ball(w, "materials/outline.material.json");
+    w.get<Transform>(plain)->position = {-1.0f, 0, 0};
+    const Entity mirrored = make(w, "mirrored", {1.0f, 0, 0});
+    w.get<Transform>(mirrored)->scale = {-1, 1, 1};
+    w.add<MeshRenderer>(mirrored) = *w.get<MeshRenderer>(plain);
+    for (const bool prepass : {false, true}) {
+        CAPTURE(prepass);
+        if (prepass) {  // the depth and normal prepass draws the hulls too
+            PostProcess& p = camera_post(w, make(w, "post"));
+            p.fogEnabled = true;
+            p.fogDensity = 0.0f;
+        }
+        const Image img = gfx().render(w);
+        const int y = img.height / 2;
+        for (const int centre : {img.width / 2 - 39, img.width / 2 + 39}) {
+            CAPTURE(centre);
+            CHECK_FALSE(is_red(img.pixel(centre, y)));
+            int ring = 0;
+            for (int x = centre - 30; x <= centre + 30; ++x)
+                if (is_red(img.pixel(x, y))) ++ring;
+            CHECK(ring >= 4);
+            CHECK(ring <= 14);
+        }
+    }
+}
+
+TEST_CASE("outline: fog and depth of field give the ring the depth of its model, not of what is behind") {
+    MaterialScope scope;
+    // The ball 4 m from the camera in front of a grey wall 44 m away: the ring pixel is one of the wall's without the hull in the
+    // depth prepass.
+    const auto ring_pixel = [&](bool fog, bool dof) {
+        World w;
+        const Entity ball = add_ball(w, "materials/outline.material.json");
+        w.get<MeshRenderer>(ball)->materialParams = Json::object({{"outlineWidth", 0.15}});
+        const Entity wall = make(w, "wall", {0, 0, -40});
+        w.get<Transform>(wall)->scale = {100, 100, 1};
+        auto& m = w.add<MeshRenderer>(wall);
+        m.mesh = "cube";
+        m.color = Color{0.5f, 0.5f, 0.5f, 1};
+        m.unlit = true;
+        const Entity cam = w.find("cam");
+        if (fog) {
+            PostProcess& p = camera_post(w, cam);
+            p.fogEnabled = true;
+            p.fogColor = Color{0, 1, 0, 1};
+            p.fogStart = 10.0f;
+            p.fogDensity = 0.2f;
+        }
+        if (dof) {
+            PostProcess& p = camera_post(w, cam);
+            p.depthOfFieldEnabled = true;
+            p.depthOfFieldFocusDistance = 4.0f;
+            p.depthOfFieldFocusRange = 2.0f;
+            p.depthOfFieldFarBlur = 16.0f;
+        }
+        const Image img = gfx().render(w);
+        // A little inside the ring, left of the sphere (19.5 px of radius, about 5.8 px of ring).
+        return img.pixel(img.width / 2 - 22, img.height / 2);
+    };
+    CHECK(is_red(ring_pixel(false, false)));
+    CHECK(is_red(ring_pixel(true, false)));
+    CHECK(is_red(ring_pixel(false, true)));
+}

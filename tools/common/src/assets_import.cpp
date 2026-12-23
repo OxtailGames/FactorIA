@@ -932,11 +932,19 @@ Json import_asset(const std::string& projectDir, const Json& a) {
         auto old = read_bytes(project_file(projectDir, rel));
         return old.ok() && *old == bytes;
     };
+    // A stock file is text, which a checkout may turn into CRLF lines: that is still the stock file.
+    auto same_text = [&](const std::string& rel, std::vector<std::uint8_t> bytes) {
+        auto old = read_bytes(project_file(projectDir, rel));
+        if (!old.ok()) return false;
+        std::erase(*old, std::uint8_t('\r'));
+        std::erase(bytes, std::uint8_t('\r'));
+        return *old == bytes;
+    };
     std::vector<OutFile> toWrite;
     for (std::size_t i = 0; i < out.files.size(); ++i) {
         OutFile& f = out.files[i];
         if (f.shared && exists(f.path)) {  // the project's copy, edited or not, stays
-            if (!same_bytes(f.path, f.bytes))
+            if (!same_text(f.path, f.bytes))
                 out.warnings.push_back("'" + f.path + "' differs from the stock file and was kept.");
             continue;
         }

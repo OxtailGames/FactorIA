@@ -77,17 +77,19 @@ struct Expression {
     std::vector<Bind> binds;
     bool binary = false;
     int materialBinds = 0;  // colour and texture-transform binds, which morph targets cannot do
+    bool overrides =
+        false;  // blocks or softens blinking, looking or the mouth while it is on (1.0), which Face does not
 };
 std::vector<Expression> read_expressions(VrmFile& file);
 
 struct Look {
-    bool bones = true;  // the eyes turn (else the lookUp... expressions move them)
+    bool bones = true;                           // the eyes turn (else the lookUp... expressions move them)
     float yawLimit = 40.0f, pitchLimit = 25.0f;  // Face.lookYawLimit, Face.lookPitchLimit
 };
 Look read_look(VrmFile& file);
 
 struct Springs {
-    Json component;  // a SpringBones component, null when there is no chain
+    Json component;          // a SpringBones component, null when there is no chain
     std::vector<int> nodes;  // the bones of the chains
     int chains = 0, colliders = 0;
 };
@@ -100,8 +102,8 @@ Json read_first_person(VrmFile& file, std::vector<Json>& extras);
 // --------------------------------------------------------------------------------------------- assets_vrm_look.cpp --
 
 struct Materials {
-    std::vector<GltfSceneMaterial> materials;  // one per material of the file, names unique
-    std::vector<GltfSceneImage> images;        // the pictures the materials use
+    std::vector<GltfSceneMaterial> materials;   // one per material of the file, names unique
+    std::vector<GltfSceneImage> images;         // the pictures the materials use
     std::vector<assets_detail::OutFile> files;  // those pictures, the *.material.json files and the toon shader
     Json assignment = Json::object();           // MeshRenderer.materials: {glTF material name: material file}
 };

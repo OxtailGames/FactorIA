@@ -522,11 +522,11 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
             const MeshRenderer& mr = *sm.mr;
             if (MaterialHashCache::Entry* en = entries[i]) {
                 // With MeshRenderer.materials every param is hashed: what one material takes per instance another may not.
-                const bool split = mr.materials.is_object() && !mr.materials.empty();
+                const bool perPart = mr.materials.is_object() && !mr.materials.empty();
                 const bool params =
-                    (sm.material || split) && mr.materialParams.is_object() && !mr.materialParams.empty();
+                    (sm.material || perPart) && mr.materialParams.is_object() && !mr.materialParams.empty();
                 const bool colors = mr.materialColors.is_object() && !mr.materialColors.empty();
-                const MaterialAsset* one = split ? nullptr : sm.material;
+                const MaterialAsset* one = perPart ? nullptr : sm.material;
                 hashes_.refresh(*en, params ? &mr.materialParams : nullptr, colors ? &mr.materialColors : nullptr,
                                 params && one && !one->instancedNames.empty() ? &one->instancedNames : nullptr,
                                 params && one ? one->instancedKey : 0);

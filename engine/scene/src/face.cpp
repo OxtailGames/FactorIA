@@ -200,8 +200,12 @@ void step_mood(const World& world, Entity e, Face& f, FaceRuntime& rt, float dt,
         if (doc) rt.moodPath.clear();
     }
     const std::string wanted = rt.moodTargets.empty() ? std::string() : to_lower(f.mood);
+    // A morph target of the mood's name shows it (a model brings its own "happy"), unless the project's moods document
+    // says what that mood is.
+    const bool inDocument = doc && std::any_of(doc->moods.begin(), doc->moods.end(),
+                                               [&](const Mood& m) { return to_lower(m.name) == wanted; });
     const bool byTarget =
-        !wanted.empty() && wanted != "neutral" &&
+        !wanted.empty() && wanted != "neutral" && !inDocument &&
         std::any_of(rt.moodTargets.begin(), rt.moodTargets.end(), [&](const auto& t) { return t.name == wanted; });
     if (!rt.started || f.mood != rt.moodSeen || doc != rt.docSeen || byTarget != rt.moodByTarget) {
         rt.moodSeen = f.mood;

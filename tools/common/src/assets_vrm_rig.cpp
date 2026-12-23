@@ -15,7 +15,7 @@ namespace {
 
 // Caps on what a file may ask for; each is far above any real character.
 constexpr std::size_t kMaxExpressions = 256;
-constexpr std::size_t kMaxBinds = 4096;         // per expression
+constexpr std::size_t kMaxBinds = 4096;  // per expression
 constexpr std::size_t kMaxSprings = 1024;
 constexpr std::size_t kMaxSpringJoints = 4096;  // per spring or bone group
 constexpr std::size_t kMaxColliders = 128;      // every bone of every chain tests every collider
@@ -47,10 +47,10 @@ constexpr BoneRole kBoneRoles[] = {{"hips", "root", ""},
                                    {"leftToes", "toe", "l"},
                                    {"rightToes", "toe", "r"}};
 
-constexpr const char* kRequiredBones[] = {"hips",         "spine",         "head",          "leftUpperLeg",
-                                          "rightUpperLeg", "leftLowerLeg",  "rightLowerLeg", "leftFoot",
-                                          "rightFoot",     "leftUpperArm",  "rightUpperArm", "leftLowerArm",
-                                          "rightLowerArm", "leftHand",      "rightHand"};
+constexpr const char* kRequiredBones[] = {"hips",          "spine",        "head",          "leftUpperLeg",
+                                          "rightUpperLeg", "leftLowerLeg", "rightLowerLeg", "leftFoot",
+                                          "rightFoot",     "leftUpperArm", "rightUpperArm", "leftLowerArm",
+                                          "rightLowerArm", "leftHand",     "rightHand"};
 
 Json& object_of(std::vector<Json>& extras, int node) {
     Json& e = extras[std::size_t(node)];
@@ -92,10 +92,19 @@ std::map<std::string, int> read_humanoid(VrmFile& file) {
     const Json& bones = at(at(file.vrm, "humanoid"), "humanBones");
     if (file.v1 && bones.is_object()) {
         for (auto it = bones.begin(); it != bones.end() && out.size() < 64; ++it)
-            add(it.key().substr(0, 40), at(it.value(), "node"));
+            add(text_of(Json(it.key()), 40), at(it.value(), "node"));
     } else if (!file.v1) {
-        for (std::size_t i = 0; i < std::min<std::size_t>(size_of(bones), 256); ++i)
-            add(text_of(at(at(bones, i), "bone"), 40), at(at(bones, i), "node"));
+        // 0.x names the thumb's three bones proximal, intermediate, distal; 1.0 metacarpal, proximal, distal.
+        for (std::size_t i = 0; i < std::min<std::size_t>(size_of(bones), 256); ++i) {
+            std::string bone = text_of(at(at(bones, i), "bone"), 40);
+            for (const std::string side : {"left", "right"}) {
+                if (bone == side + "ThumbProximal")
+                    bone = side + "ThumbMetacarpal";
+                else if (bone == side + "ThumbIntermediate")
+                    bone = side + "ThumbProximal";
+            }
+            add(bone, at(at(bones, i), "node"));
+        }
     }
     std::vector<std::string> missing;
     for (const char* bone : kRequiredBones)
@@ -119,8 +128,7 @@ void tag_bones(const std::map<std::string, int>& bones, bool eyes, std::vector<J
     std::vector<int> spine;
     for (const char* name : {"spine", "chest", "upperChest"})
         if (const auto it = bones.find(name); it != bones.end()) spine.push_back(it->second);
-    for (std::size_t k = 0; k < spine.size(); ++k)
-        tag(spine[k], "spine", spine.size() > 1 ? int(k) + 1 : 0, "");
+    for (std::size_t k = 0; k < spine.size(); ++k) tag(spine[k], "spine", spine.size() > 1 ? int(k) + 1 : 0, "");
     if (!eyes) return;
     if (const auto it = bones.find("leftEye"); it != bones.end()) tag(it->second, "eye", 0, "l");
     if (const auto it = bones.find("rightEye"); it != bones.end()) tag(it->second, "eye", 0, "r");
@@ -164,15 +172,18 @@ std::vector<Expression> read_expressions(VrmFile& file) {
         }
         const Json& binary = at(j, "isBinary");
         e.binary = binary.is_boolean() && binary.get<bool>();
+        for (const char* key : {"overrideBlink", "overrideLookAt", "overrideMouth"}) {
+            const std::string mode = text_of(at(j, key), 10);  // "none", "block" or "blend"; 1.0 only
+            if (file.v1 && !mode.empty() && mode != "none") e.overrides = true;
+        }
         out.push_back(std::move(e));
     };
 
     if (file.v1) {
         const Json& expressions = at(file.vrm, "expressions");
         const Json& preset = at(expressions, "preset");
-        for (const char* name : {"happy", "angry", "sad", "relaxed", "surprised", "aa", "ih", "ou", "ee", "oh",
-                                 "blink", "blinkLeft", "blinkRight", "lookUp", "lookDown", "lookLeft", "lookRight",
-                                 "neutral"})
+        for (const char* name : {"happy", "angry", "sad", "relaxed", "surprised", "aa", "ih", "ou", "ee", "oh", "blink",
+                                 "blinkLeft", "blinkRight", "lookUp", "lookDown", "lookLeft", "lookRight", "neutral"})
             if (const Json& j = at(preset, name); j.is_object()) add(name, j);
         const Json& custom = at(expressions, "custom");
         if (custom.is_object())
@@ -180,7 +191,7 @@ std::vector<Expression> read_expressions(VrmFile& file) {
                 add(text_of(Json(it.key()), 80), it.value());
     } else {
         // The 0.x preset names -> the 1.0 ones, which are what Face and LipSync read.
-        constexpr std::array<std::array<const char*, 2>, 17> kPresets{{{"neutral", "neutral"},
+        constexpr std::array<std::array<const char*, 2>, 18> kPresets{{{"neutral", "neutral"},
                                                                        {"a", "aa"},
                                                                        {"i", "ih"},
                                                                        {"u", "ou"},
@@ -196,12 +207,22 @@ std::vector<Expression> read_expressions(VrmFile& file) {
                                                                        {"lookup", "lookUp"},
                                                                        {"lookdown", "lookDown"},
                                                                        {"lookleft", "lookLeft"},
-                                                                       {"lookright", "lookRight"}}};
+                                                                       {"lookright", "lookRight"},
+                                                                       {"surprised", "surprised"}}};
         const Json& groups = at(at(file.vrm, "blendShapeMaster"), "blendShapeGroups");
-        for (std::size_t i = 0; i < std::min<std::size_t>(size_of(groups), kMaxExpressions * 2); ++i) {
+        const std::size_t count = std::min<std::size_t>(size_of(groups), kMaxExpressions * 2);
+        std::set<std::string> presets;  // the presets some group names as such
+        for (std::size_t i = 0; i < count; ++i) presets.insert(to_lower(text_of(at(at(groups, i), "presetName"), 40)));
+        for (std::size_t i = 0; i < count; ++i) {
             const Json& g = at(groups, i);
-            const std::string preset = to_lower(text_of(at(g, "presetName"), 40));
+            std::string preset = to_lower(text_of(at(g, "presetName"), 40));
             std::string name = text_of(at(g, "name"), 80);
+            // A group of no preset ("unknown") is often called like one ("Surprised"): it is that one, unless a group
+            // already has the preset.
+            if (const std::string low = to_lower(name);
+                !std::any_of(kPresets.begin(), kPresets.end(), [&](const auto& p) { return preset == p[0]; }) &&
+                !presets.count(low))
+                preset = low;
             for (const auto& [from, to] : kPresets)
                 if (preset == from) name = to;
             add(name, g);
@@ -222,11 +243,11 @@ Look read_look(VrmFile& file) {
         if (!look.is_object()) return out;
         const char* key = out.bones ? "outputScale" : "inputMaxValue";
         const Json& outer = at(look, "rangeMapHorizontalOuter");
-        const float yaw = out.bones ? std::max(field(at(look, "rangeMapHorizontalInner"), key, 0.0f),
-                                               field(outer, key, 0.0f))
-                                    : field(outer, key, 0.0f);
-        const float pitch =
-            std::max(field(at(look, "rangeMapVerticalDown"), key, 0.0f), field(at(look, "rangeMapVerticalUp"), key, 0.0f));
+        const float yaw = out.bones
+                              ? std::max(field(at(look, "rangeMapHorizontalInner"), key, 0.0f), field(outer, key, 0.0f))
+                              : field(outer, key, 0.0f);
+        const float pitch = std::max(field(at(look, "rangeMapVerticalDown"), key, 0.0f),
+                                     field(at(look, "rangeMapVerticalUp"), key, 0.0f));
         if (yaw > 0.0f) out.yawLimit = yaw;
         if (pitch > 0.0f) out.pitchLimit = std::min(pitch, 90.0f);
         return out;
@@ -270,7 +291,7 @@ struct SpringBuilder {
     Json chains = Json::array();
     std::vector<char> inChain;
     std::map<std::string, int> names;
-    std::set<std::pair<int, int>> wanted;  // (group, collider in it), in no particular order
+    std::set<std::pair<int, int>> wanted;    // (group, collider in it), in no particular order
     std::vector<std::pair<int, int>> order;  // the same, as first referenced
 
     // The joint of a chain: {chain, chainIndex, axis, length}, the direction and length of the bone towards `next`.
@@ -319,13 +340,16 @@ struct SpringBuilder {
     }
 };
 
+constexpr const char* kCentre =
+    "A spring has a \"center\" node: SpringBones simulates in the world, so it was ignored.";
+
 // VRM 1.0 (VRMC_springBone): each spring is a list of joints from the root down; the last one only ends the tail.
 void read_springs_1(SpringBuilder& b, const Json& spring, std::size_t index) {
     VrmFile& file = b.file;
     const Json& joints = at(spring, "joints");
     const std::size_t nodes = file.nodeNames.size();
-    std::vector<int> path;                 // every node from the first joint to the last
-    std::vector<const Json*> settings;     // the joint entry of each path node that has one
+    std::vector<int> path;              // every node from the first joint to the last
+    std::vector<const Json*> settings;  // the joint entry of each path node that has one
     for (std::size_t i = 0; i < std::min(size_of(joints), kMaxSpringJoints); ++i) {
         const int n = index_of(at(at(joints, i), "node"), nodes);
         if (n < 0) {
@@ -340,8 +364,9 @@ void read_springs_1(SpringBuilder& b, const Json& spring, std::size_t index) {
                 cur = file.parents[std::size_t(cur)];
             }
             if (cur != path.back()) {
-                file.warn(std::format("Spring {}: joint '{}' is not below the joint before it, so the chain ends there.",
-                                      index, file.nodeNames[std::size_t(n)]));
+                file.warn(
+                    std::format("Spring {}: joint '{}' is not below the joint before it, so the chain ends there.",
+                                index, file.nodeNames[std::size_t(n)]));
                 break;
             }
             for (auto it = between.rbegin(); it != between.rend(); ++it) {
@@ -358,8 +383,7 @@ void read_springs_1(SpringBuilder& b, const Json& spring, std::size_t index) {
         return;
     }
     if (label.empty()) label = file.nodeNames[std::size_t(path.front())];
-    if (const Json& centre = at(spring, "center"); !centre.is_null())
-        file.warn("A spring has a \"center\" node: SpringBones simulates in the world, so it was ignored.");
+    if (!at(spring, "center").is_null()) file.warn(kCentre);
     // The bones are every node but the last, which is the tip of the last bone.
     std::size_t count = 0;
     while (count + 1 < path.size() && !b.inChain[std::size_t(path[count])] &&
@@ -413,6 +437,7 @@ void read_springs_0(SpringBuilder& b, const Json& group, std::size_t index) {
         if (first < 0) first = root;
     }
     if (members.empty()) return;
+    if (index_of(at(group, "center"), nodes) >= 0) file.warn(kCentre);
     std::string label = text_of(at(group, "comment"), 60);
     if (label.empty()) label = file.nodeNames[std::size_t(first)];
     const std::string name = unique_name(label, b.names);
@@ -444,7 +469,7 @@ void read_springs_0(SpringBuilder& b, const Json& group, std::size_t index) {
     s.drag = number(at(group, "dragForce"), 0.4f, 0.0f, 1.0f);
     s.radius = number(at(group, "hitRadius"), 0.02f, 0.0f, 100.0f);
     Vec3 dir = vector3(at(group, "gravityDir"), {0.0f, -1.0f, 0.0f});
-    dir.z = -dir.z;  // left-handed, as the format's colliders are
+    dir.z = -dir.z;  // 0.x writes it left-handed
     s.gravity = file.turn(dir) * number(at(group, "gravityPower"), 0.0f, -100.0f, 100.0f);
     s.joints = 1;
     b.add_chain(name, s, total, bones);
@@ -486,12 +511,11 @@ ColliderSource collider_of(VrmFile& file, const Json& groups, int group, int ind
 
 Springs read_springs(VrmFile& file, std::vector<Json>& extras) {
     SpringBuilder b{file, extras, {}, Json::array(), std::vector<char>(file.nodeNames.size(), 0), {}, {}, {}};
-    const Json& extension = file.v1 ? at(at(file.gltf, "extensions"), "VRMC_springBone")
-                                    : at(file.vrm, "secondaryAnimation");
+    const Json& extension =
+        file.v1 ? at(at(file.gltf, "extensions"), "VRMC_springBone") : at(file.vrm, "secondaryAnimation");
     const Json& springs = at(extension, file.v1 ? "springs" : "boneGroups");
     const Json& groups = at(extension, "colliderGroups");
-    if (size_of(springs) > kMaxSprings)
-        file.warn(std::format("Only the first {} springs were read.", kMaxSprings));
+    if (size_of(springs) > kMaxSprings) file.warn(std::format("Only the first {} springs were read.", kMaxSprings));
     for (std::size_t i = 0; i < std::min(size_of(springs), kMaxSprings); ++i) {
         const int before = b.out.chains;
         if (file.v1)
@@ -535,7 +559,9 @@ Json read_first_person(VrmFile& file, std::vector<Json>& extras) {
     const std::size_t nodes = file.nodeNames.size();
     for (std::size_t i = 0; i < std::min<std::size_t>(size_of(notes), 4096); ++i) {
         const Json& a = at(notes, i);
-        const std::string type = text_of(at(a, file.v1 ? "type" : "firstPersonFlag"), 40);
+        // 1.0 says "type" and 0.x "firstPersonFlag"; some exporters write the other version's.
+        std::string type = text_of(at(a, file.v1 ? "type" : "firstPersonFlag"), 40);
+        if (type.empty()) type = text_of(at(a, file.v1 ? "firstPersonFlag" : "type"), 40);
         const std::string low = to_lower(type);
         if (type.empty() || low == "auto" || low == "both") continue;
         std::vector<int> targets;

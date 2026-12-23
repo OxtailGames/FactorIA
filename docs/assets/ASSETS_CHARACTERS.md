@@ -36,7 +36,8 @@ model importers' (`importLimits`, [ASSETS_IMPORT_LIMITS.md](ASSETS_IMPORT_LIMITS
 The model that comes out faces +Z (VRM 0.x faces -Z and is turned half around), has its left side on +X, and every node
 of it keeps only an offset from its parent: no rest rotations, no scales. To get there the vertices are moved to where the
 file's bind pose shows them, and the inverse bind matrices are rebuilt. The picture at rest is the file's, and the skin
-weights and morph targets are the file's too.
+weights and morph targets are the file's too. Joints that hang from separate trees of nodes are put under one new node,
+`Root`.
 
 That is what lets a clip of another humanoid play on it. The bones carry their roles (`root`, `spine`, `neck`, `head`,
 `clavicle`, `arm_upper`, `arm_lower`, `hand`, `thigh`, `shin`, `foot`, `toe`, and `eye` when the file's look-at moves bones),
@@ -55,18 +56,23 @@ Animations, cameras and lights inside the file are left out.
 
 Each expression becomes **one morph target** with the expression's name, its morph binds added up with their weights. The
 0.x preset names are renamed to the 1.0 ones (`a` `i` `u` `e` `o` to `aa` `ih` `ou` `ee` `oh`, `joy` to `happy`, `sorrow` to
-`sad`, `fun` to `relaxed`, `blink_l` to `blinkLeft`...). So:
+`sad`, `fun` to `relaxed`, `blink_l` to `blinkLeft`...). A 0.x group of no preset whose name is one of these (`Surprised`)
+is taken as that one, unless a group already has the preset. So:
 
 - `LipSync` speaks with `aa`, `ih`, `ou`, `ee` and `oh`.
 - `Face` blinks with `blink`, `blinkLeft` and `blinkRight`, and looks with `lookLeft`, `lookRight`, `lookUp` and `lookDown`.
-- `Face.mood` shows the target of the same name: `happy`, `angry`, `sad`, `relaxed`, `surprised` and any custom one
-  ([ANIMATION_FACES.md](../animation/ANIMATION_FACES.md), "Moods").
+- `Face.mood` shows the target of the same name: `happy`, `angry`, `sad`, `relaxed`, `surprised` and any custom one,
+  unless the project's moods document defines that mood ([ANIMATION_FACES.md](../animation/ANIMATION_FACES.md),
+  "Moods").
 
 A morph target of the file that no expression uses is kept under its own name, with `raw_` in front when the name is one of
 the expressions or would drive the same face channel as one. A mesh holds up to 256 targets.
 
 Binds that change material colours or UVs have no equivalent: they are counted in `details.expressions[].materialBinds`
-and warned about. A binary expression is an ordinary morph target; set it to 0 or 1.
+and warned about. A binary expression is an ordinary morph target; set it to 0 or 1. An expression that blocks or
+softens blinking, looking or mouth shapes (1.0 `overrideBlink`, `overrideLookAt`, `overrideMouth`) does not do so here:
+the targets add up, and the import warns about it. A target an expression uses rests at 0: a weight the file gave it of
+its own is warned about and not kept.
 
 ### Look-at
 
@@ -87,7 +93,8 @@ spheres and capsules. The two systems do not compute the same motion, so the num
 
 A chain has one value of each, so joints that differ within one spring are averaged. A spring's `center`, the inside and
 plane colliders, and node constraints (roll, aim, rotation) have no equivalent and are warned about: constrained bones stay
-at rest unless a clip moves them. A model keeps up to 128 colliders, and every chain of the model tests all of them.
+at rest unless a clip moves them, so the twist and roll bones of a model that relies on them do not turn with the arm or
+leg and the skin pinches more there. A model keeps up to 128 colliders, and every chain of the model tests all of them.
 
 ### First person
 
@@ -99,14 +106,20 @@ player's camera with `layers`, and give that camera its own arms.
 
 An MToon material becomes a material of the stock toon shader (`material.toon` writes the same kind by hand): the shade
 colour and picture, the shading shift and toony factors, rim, matcap, outline with its width mask, and alpha mode. The
-glTF material stays in the `.glb` for tools that do not read materials of this engine. Shading shift textures, UV animation
-and depth writing on blended parts are not carried over. A VRM 0.x shader that is not MToon becomes a plain or unlit glTF
-material. `MeshRenderer.materials` of the prefab assigns each file to its glTF material by name.
+glTF material stays in the `.glb` for tools that do not read materials of this engine. A VRM 0.x shader that is not
+MToon becomes a plain or unlit glTF material. `MeshRenderer.materials` of the prefab assigns each file to its glTF
+material by name; a `"` or `\` in a name becomes `_`.
+
+Not carried over, each with a warning when the file uses it: shading shift textures and UV animation; depth writing on
+blended parts; a custom draw order (`renderQueue`, `renderQueueOffsetNumber`); the light mixed into a coloured outline;
+the offset and scale of the main picture (0.x). A 0.x material without a shade picture shades with its main picture.
 
 ### The licence
 
 The file's `meta` goes into the model's provenance in `assets.json`: `author`, `license` (the terms in words), `licenseId`
-(`LicenseRef-VRM-1.0`, `LicenseRef-VRM` or a Creative Commons id) and `attribution` when credit is required. A `license`
+(`LicenseRef-VRM-1.0`, `LicenseRef-VRM` or a Creative Commons id) and `attribution` when credit is required.
+`details.license` answers `redistributionAllowed`, `modificationAllowed` and `commercialUseAllowed` with `true`, `false`
+or `"undetermined"`: a 0.x licence of `Other`, or none, grants nothing and is warned about. A `license`
 you pass to `assets.import` replaces the file's licence. A model that may not be redistributed, may not be modified or is
 for non-commercial use only is warned about on import, and the export's licence check reports it
 ([EXPORTING.md](../EXPORTING.md)). Importing converts the model: read the author's terms before you use one that forbids

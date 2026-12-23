@@ -265,7 +265,11 @@ leaves only the ambient term.
 ## Outline
 
 `"outline": "world"` or `"screen"` draws each mesh that uses the material a second time as an inverted hull (front faces
-culled, vertices pushed out along their normals), in one flat colour. It costs one more draw call per mesh part.
+culled, vertices pushed out along their normals), in one flat colour. It costs one more draw call per mesh part, and one
+more in the depth prepass when the frame has one (fog, SSAO, depth of field, TAA...), so those effects see the line at the
+depth of its model; its motion vector is that of the surface under it. A model mirrored by a negative scale is handled. A
+part drawn blended (material colour alpha, transmission) has no line while it is, and in a LOD cross-fade the line of a
+`"clip"` material fades with its part.
 
 The keys a `.material.json` adds for it:
 

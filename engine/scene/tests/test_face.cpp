@@ -872,3 +872,26 @@ TEST_CASE("face: a morph target named like a mood is that mood's face") {
     release_face(r.world, r.e);
     CHECK(w(m, "wink") == 0.0f);
 }
+
+TEST_CASE("face: a mood the moods document defines wins over a morph target of that name") {
+    if (!player_features().has(Feature::Mesh3D)) return;  // a playable tree has no MorphWeights
+    auto doc = std::make_shared<MoodsDoc>();
+    Mood own;
+    own.name = "Happy";  // the lookup is not case-sensitive
+    own.channels[std::size_t(FaceChannel::lookX)] = 1.0f;
+    doc->moods = {own};
+    Rig r;
+    r.docs["m.moods.json"] = doc;
+    Face& f = r.add_face();
+    MorphWeights& m = r.add_morph({"lookRight", "happy", "relaxed"});
+    f.moods = "m.moods.json";
+    f.moodBlend = 0.0f;
+    f.mood = "happy";
+    r.step();
+    CHECK(w(m, "lookRight") == doctest::Approx(1.0f));
+    CHECK(w(m, "happy") == 0.0f);
+    f.mood = "relaxed";  // not in the document: the target shows it
+    r.step();
+    CHECK(w(m, "relaxed") == doctest::Approx(1.0f));
+    CHECK(w(m, "lookRight") == 0.0f);
+}

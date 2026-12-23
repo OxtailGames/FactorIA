@@ -250,9 +250,10 @@ and add to the look. The face keeps what it writes inside the channel's own rang
 
 **A morph target named like a mood.** A target that is neither a viseme nor a face channel (an expression of an imported
 character, such as `happy`) is driven by `Face.mood` when the mood has its name (not case-sensitive): that target shows
-the mood at `moodWeight`, moving at most 1 / `moodBlend` per second, and the channels of the built-in or documented mood
-of that name are blended out. Such a name needs no `*.moods.json` entry (`relaxed`, `wink`...). `neutral` drives no
-target.
+the mood at `moodWeight`, moving at most 1 / `moodBlend` per second, and the channels of the built-in mood of that name
+are blended out. Such a name needs no `*.moods.json` entry (`relaxed`, `wink`...). A name the entity's moods document
+defines is that document's mood instead: its channels drive the face and the target of the name stays off. `neutral`
+drives no target.
 
 An unknown mood name is an error with a did-you-mean list of every name that can be used; an unknown channel in a document is
 an error at its JSON pointer with the list of the 17 channels. `write_moods` never writes a file the reader refuses: a mood with

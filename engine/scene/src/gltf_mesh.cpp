@@ -16,6 +16,7 @@
 #include "fa/core/json.h"
 #include "fa/core/strings.h"
 #include "fa/scene/gltf_file.h"
+#include "fa/scene/mesh_geometry.h"
 
 namespace fa {
 
@@ -162,7 +163,8 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
         if (!m) return kNoMaterial;
         if (auto it = materialIndex.find(m); it != materialIndex.end()) return it->second;
         MeshMaterial mm;
-        std::string base = m->name && *m->name ? m->name : "material_" + std::to_string(out.materials.size() + 1);
+        std::string base = gltf_name(m->name);
+        if (base.empty()) base = "material_" + std::to_string(out.materials.size() + 1);
         std::string name = base;
         for (int n = 2; !usedNames.insert(name).second; ++n) name = base + "_" + std::to_string(n);
         mm.name = name;

@@ -115,7 +115,7 @@ inline constexpr const char* kMaterialFormat = "factoria.material/1";
 inline constexpr const char* kShaderTwinFormat = "factoria.shader/1";
 inline constexpr const char* kMaterialAlphaCutoff = "alphaCutoff";
 // "outline": "world" | "screen" (mesh materials): the implicit params of the inverted-hull pass, and the texture that, when the
-// material declares it, scales the outline's width by its red channel.
+// material declares it, scales the outline's width by its green channel.
 inline constexpr const char* kMaterialOutlineWidth = "outlineWidth";
 inline constexpr const char* kMaterialOutlineColor = "outlineColor";
 inline constexpr const char* kMaterialOutlineMask = "outlineMask";

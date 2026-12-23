@@ -442,6 +442,37 @@ VertexData fa_vertex_data(mat4 model, vec3 position, vec3 normal, vec4 tangent, 
     v.object_pos = position;
     return v;
 }
+
+#ifdef FA_OUTLINE
+// The inverted hull of a material with "outline": the vertex pushed out along its normal, by outlineWidth metres or, with
+// FA_OUTLINE_SCREEN, by that fraction of the picture's height. Only the draw that culls the near side asks for it (the main pass and
+// the depth, normal and velocity prepass). `world` goes in as the surface point and comes out pushed too for a width in metres.
+vec4 fa_outline_hull(VertexData v, vec4 clip, inout vec3 world) {
+    float width = max(outlineWidth, 0.0);
+#ifdef FA_OUTLINE_MASK
+    width *= textureLod(sampler2D(fa_vs_outlineMask, fa_vs_outlineMask_smp), v.uv, 0.0).g;
+#endif
+    float len = length(v.world_normal);
+    if (width <= 0.0 || len < 1e-6) return clip;
+    vec3 n = v.world_normal / len;
+#ifdef FA_OUTLINE_SCREEN
+    vec4 nc = fa_view_proj * vec4(n, 0.0);
+    vec2 d = nc.xy * clip.w - clip.xy * nc.w;   // the normal's direction on the screen
+    float aspect = max(fa_retro.y, 1e-3);
+    d.x *= aspect;
+    float l = length(d);
+    if (l > 1e-8) {
+        vec2 off = d / l * width * 2.0;
+        off.x /= aspect;
+        clip.xy += off * clip.w;
+    }
+    return clip;
+#else
+    world = v.world_pos + n * width;
+    return fa_view_proj * vec4(world, 1.0);
+#endif
+}
+#endif
 @end
 
 // The joint palette of a skinned draw is read from an RGBA32F image with texelFetch in the vertex stage (view 30, sampler 11): a joint is
@@ -572,35 +603,6 @@ out vec2 fa_uv;
 out vec4 fa_vertex_color;
 out vec3 fa_lm;                 // xy = the page uv of the lightmap, z = 1 when the entity is lightmapped (fa_lm_so.x > 0); last, as fa_lm of the fragment stage
 
-#ifdef FA_OUTLINE
-// The inverted hull of a material with "outline": the vertex pushed out along its normal, by outlineWidth metres or, with
-// FA_OUTLINE_SCREEN, by that fraction of the picture's height. Only the draw with front faces culled asks for it.
-vec4 fa_outline_hull(VertexData v, vec4 clip) {
-    float width = max(outlineWidth, 0.0);
-#ifdef FA_OUTLINE_MASK
-    width *= textureLod(sampler2D(fa_vs_outlineMask, fa_vs_outlineMask_smp), v.uv, 0.0).g;
-#endif
-    float len = length(v.world_normal);
-    if (width <= 0.0 || len < 1e-6) return clip;
-    vec3 n = v.world_normal / len;
-#ifdef FA_OUTLINE_SCREEN
-    vec4 nc = fa_view_proj * vec4(n, 0.0);
-    vec2 d = nc.xy * clip.w - clip.xy * nc.w;   // the normal's direction on the screen
-    float aspect = max(fa_retro.y, 1e-3);
-    d.x *= aspect;
-    float l = length(d);
-    if (l > 1e-8) {
-        vec2 off = d / l * width * 2.0;
-        off.x /= aspect;
-        clip.xy += off * clip.w;
-    }
-    return clip;
-#else
-    return fa_view_proj * vec4(v.world_pos + n * width, 1.0);
-#endif
-}
-#endif
-
 // Everything after the model matrix is known: shared by the instanced and the skinned vertex shader.
 void fa_shade_vertex(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec2 texcoord0, vec4 color) {
     VertexData v = fa_vertex_data(model, position, normal, tangent, texcoord0, color);
@@ -615,7 +617,8 @@ void fa_shade_vertex(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec2 
     vec4 clip = fa_view_proj * wp;
 #ifdef FA_OUTLINE
     if (fa_wind_b.z > 0.5) {
-        clip = fa_outline_hull(v, clip);
+        vec3 pushed = v.world_pos;  // fog and lights keep the surface point (the hull is flat colour)
+        clip = fa_outline_hull(v, clip, pushed);
         fa_vertex_color = vec4(outlineColor.rgb, -1.0);  // the alpha tells the fragment stage that this is the hull
     }
 #endif
@@ -2077,10 +2080,18 @@ void fa_prepass_vertex(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec
     fa_world_normal = v.world_normal;
     fa_world_tangent = v.world_tangent;
     fa_vertex_color = v.color;
-    vec4 clip = fa_retro_snap(fa_view_proj * wp);  // the same snap as the colour pass, so the depth matches
+    vec4 clip = fa_view_proj * wp;
+    vec3 seen = v.world_pos;  // the point whose depth the pixel gets
+#ifdef FA_OUTLINE
+    if (fa_wind_b.z > 0.5) {  // the hull of the main pass, so its pixels have its depth and not what is behind it
+        clip = fa_outline_hull(v, clip, seen);
+        fa_vertex_color = vec4(1.0);  // as the colour pass gives surface() for the hull (alpha clip)
+    }
+#endif
+    clip = fa_retro_snap(clip);  // the same snap as the colour pass, so the depth matches
     fa_uv = fa_retro_uv_out(v.uv, clip);
     // The camera looks down -z in view space: the depth is the distance along the view axis, positive in front.
-    fa_pre_depth = -(view * wp).z;
+    fa_pre_depth = -(view * vec4(seen, 1.0)).z;
     fa_pre_r0 = vec3(view[0].x, view[1].x, view[2].x);
     fa_pre_r1 = vec3(view[0].y, view[1].y, view[2].y);
     fa_pre_r2 = vec3(view[0].z, view[1].z, view[2].z);

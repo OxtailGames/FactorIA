@@ -18,7 +18,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     request.source = "fuzz.vrm";
     request.dest = "assets/fuzz.glb";
     try {
-        (void)fa::assets_detail::import_vrm_bytes(bytes, request);
+        // The report names things from the file: serializing it is where a half character shows.
+        if (const auto result = fa::assets_detail::import_vrm_bytes(bytes, request); result.ok()) {
+            (void)result->details.dump();
+            (void)fa::Json(result->warnings).dump();
+        }
     } catch (const fa::CommandError&) {  // the one exception a command handler may throw
     }
     return 0;

@@ -1,9 +1,11 @@
 // The VRM importer's materials (MToon becomes the stock toon material), pictures and licence (vrm_import.h;
 // docs/assets/ASSETS_CHARACTERS.md, "VRM").
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <optional>
 #include <set>
 
 #include "fa/core/strings.h"
@@ -15,6 +17,11 @@ namespace fa::vrm_detail {
 namespace {
 
 constexpr std::size_t kMaxToonFiles = 512;  // material files; a character has a few dozen materials at most
+constexpr const char* kOutlineMix =
+    "MToon mixes the outline's colour with the light on the surface: the outline here keeps its own colour.";
+constexpr const char* kZWrite = "MToon's transparentWithZWrite was not carried over: blended parts do not write depth.";
+constexpr const char* kDrawOrder =
+    "A material's custom draw order (renderQueue) was not carried over: blended parts are drawn far to near.";
 
 // The PNG or JPEG bytes of image `index`; false when there is none to copy (with a warning).
 bool picture_bytes(VrmFile& file, int index, std::vector<std::uint8_t>& out, std::string& extension) {
@@ -87,9 +94,8 @@ struct Builder {
         imagePath[std::size_t(index)] = dir + name;
         out.files.push_back({imagePath[std::size_t(index)], std::move(bytes)});
         slot = int(out.images.size());
-        out.images.push_back({text_of(Json(file.data->images[index].name ? file.data->images[index].name : ""), 80),
-                              {},
-                              name});
+        out.images.push_back(
+            {text_of(Json(file.data->images[index].name ? file.data->images[index].name : ""), 80), {}, name});
         return slot;
     }
 
@@ -130,9 +136,7 @@ struct Builder {
     GltfSceneMaterial base_material(const cgltf_material& m) {
         GltfSceneMaterial g;
         auto unit = [](float v, float fallback) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : fallback; };
-        auto colour = [&](const float* c) {
-            return Color{unit(c[0], 1.0f), unit(c[1], 1.0f), unit(c[2], 1.0f), 1.0f};
-        };
+        auto colour = [&](const float* c) { return Color{unit(c[0], 1.0f), unit(c[1], 1.0f), unit(c[2], 1.0f), 1.0f}; };
         if (m.has_pbr_metallic_roughness) {
             const cgltf_pbr_metallic_roughness& p = m.pbr_metallic_roughness;
             g.baseColor = colour(p.base_color_factor);
@@ -156,8 +160,7 @@ struct Builder {
                                                                : GltfAlphaMode::Opaque;
         g.alphaCutoff = unit(m.alpha_cutoff, 0.5f);
         g.doubleSided = m.double_sided;
-        if (m.has_clearcoat || m.has_sheen || m.has_transmission || m.has_anisotropy || m.has_specular ||
-            m.has_volume)
+        if (m.has_clearcoat || m.has_sheen || m.has_transmission || m.has_anisotropy || m.has_specular || m.has_volume)
             file.warn("Only the metallic-roughness part of a material is carried over (VRM has no other layers).");
         return g;
     }
@@ -214,6 +217,9 @@ struct Builder {
                         srgb(c.x), srgb(c.y), srgb(c.z));
             if (spec.outline != "none")
                 set_texture(spec.textures, "outlineMask", at(at(m, "outlineWidthMultiplyTexture"), "index"));
+            if (spec.outline != "none" && std::max({c.x, c.y, c.z}) > 0.0f &&
+                number(at(m, "outlineLightingMixFactor"), 1.0f, 0.0f, 1.0f) > 0.0f)
+                file.warn(kOutlineMix);
         }
         if (!at(m, "shadingShiftTexture").is_null() || !at(m, "uvAnimationMaskTexture").is_null() ||
             number(at(m, "uvAnimationScrollXSpeedFactor"), 0.0f, -1e6f, 1e6f) != 0.0f ||
@@ -250,9 +256,13 @@ struct Builder {
             g.normalTexture = t;
             g.normalScale = std::clamp(scalar("_BumpScale", 1.0f), -10.0f, 10.0f);
         }
-        if (!at(vectors, "_EmissionColor").is_null()) {
-            const Color c = vec("_EmissionColor", {0.0f, 0.0f, 0.0f, 1.0f});
-            g.emissive = Color{linear(c.r), linear(c.g), linear(c.b), 1.0f};
+        // The one colour 0.x writes linear and past 1 (an HDR property): the part above 1 is the emissive strength.
+        if (const Json& v = at(vectors, "_EmissionColor"); !v.is_null()) {
+            auto part = [&](std::size_t i) { return number(at(v, i), 0.0f, 0.0f, 100.0f); };
+            const float r = part(0), green = part(1), blue = part(2), m1 = std::max({1.0f, r, green, blue});
+            g.emissive =
+                Color{float(rounded(r / m1, 5)), float(rounded(green / m1, 5)), float(rounded(blue / m1, 5)), 1.0f};
+            g.emissiveStrength = float(rounded(m1, 4));
         }
         if (auto t = slot_of(at(textures, "_EmissionMap")); t.image >= 0) g.emissiveTexture = t;
         g.metallic = 0.0f;
@@ -262,7 +272,8 @@ struct Builder {
                       : blend >= 0.5f ? GltfAlphaMode::Mask
                                       : GltfAlphaMode::Opaque;
         if (g.alphaMode == GltfAlphaMode::Mask) g.alphaCutoff = std::clamp(scalar("_Cutoff", 0.5f), 0.0f, 1.0f);
-        g.doubleSided = scalar("_CullMode", 2.0f) < 0.5f;
+        // Off (0) and Front (1) both show back faces; only Back (2) is one-sided.
+        g.doubleSided = scalar("_CullMode", 2.0f) < 1.5f;
 
         // The 0.x shading numbers in 1.0's terms.
         const float shade = std::clamp(scalar("_ShadeShift", 0.0f), -1.0f, 1.0f);
@@ -277,8 +288,9 @@ struct Builder {
         spec.params["rimPower"] = rounded(std::clamp(scalar("_RimFresnelPower", 1.0f), 0.1f, 50.0f), 4);
         spec.params["rimLift"] = rounded(std::clamp(scalar("_RimLift", 0.0f), -1.0f, 1.0f), 4);
         spec.params["rimLighting"] = rounded(std::clamp(scalar("_RimLightingMix", 0.0f), 0.0f, 1.0f), 4);
-        // Without a shade picture, MToon 0.x shades with the main one.
         set_texture(spec.textures, "shadeTex", at(textures, "_ShadeTexture"));
+        // Without a shade picture the shaded side takes the main one (times the shade colour), so it keeps its detail.
+        if (!spec.textures.contains("shadeTex")) set_texture(spec.textures, "shadeTex", at(textures, "_MainTex"));
         set_texture(spec.textures, "rimTex", at(textures, "_RimTexture"));
         set_texture(spec.textures, "matcapTex", at(textures, "_SphereAdd"));
         if (spec.textures.contains("matcapTex")) set_colour(spec.params, "matcapColor", 1.0f, 1.0f, 1.0f);
@@ -290,6 +302,15 @@ struct Builder {
             const float width = std::clamp(scalar("_OutlineWidth", 0.5f), 0.0f, 100.0f) * (screen ? 0.005f : 0.01f);
             set_outline(spec, screen, width, float(rounded(c.r, 4)), float(rounded(c.g, 4)), float(rounded(c.b, 4)));
             if (spec.outline != "none") set_texture(spec.textures, "outlineMask", at(textures, "_OutlineWidthTexture"));
+            if (spec.outline != "none" && std::max({c.r, c.g, c.b}) > 0.0f &&
+                scalar("_OutlineColorMode", 0.0f) >= 0.5f && scalar("_OutlineLightingMix", 1.0f) > 0.0f)
+                file.warn(kOutlineMix);
+        }
+        if (blend >= 2.5f) file.warn(kZWrite);
+        // Blended parts alone: the order of opaque ones changes nothing that is drawn.
+        if (g.alphaMode == GltfAlphaMode::Blend) {
+            const int queue = int(number(at(m, "renderQueue"), -1.0f, -1.0f, 10000.0f));
+            if (queue != -1 && queue != (blend >= 2.5f ? 2501 : 3000)) file.warn(kDrawOrder);
         }
         return spec;
     }
@@ -299,8 +320,14 @@ struct Builder {
 
 Result<Materials> read_materials(VrmFile& file, const std::string& dir, const std::string& stem) {
     const std::size_t count = file.data->materials_count;
-    Builder b{file, {}, dir, stem, std::vector<int>(file.data->images_count, -2),
-              std::vector<std::string>(file.data->images_count), 0, {}};
+    Builder b{file,
+              {},
+              dir,
+              stem,
+              std::vector<int>(file.data->images_count, -2),
+              std::vector<std::string>(file.data->images_count),
+              0,
+              {}};
     std::map<std::string, int> names, fileNames;
     std::size_t toons = 0;
     const Json& materials = at(file.gltf, "materials");
@@ -308,7 +335,11 @@ Result<Materials> read_materials(VrmFile& file, const std::string& dir, const st
     for (std::size_t i = 0; i < count; ++i) {
         const cgltf_material& m = file.data->materials[i];
         GltfSceneMaterial g = b.base_material(m);
-        std::string name = text_of(Json(m.name ? m.name : ""), 80);
+        // The name as the JSON means it (cgltf keeps the escapes), which is the name the engine reads from the model and
+        // the key of MeshRenderer.materials. A quote or a backslash has to be escaped again in the written model.
+        std::string name = text_of(at(at(materials, i), "name"), 80);
+        for (char& c : name)
+            if (c == '"' || c == '\\') c = '_';
         if (name.empty()) name = "material_" + std::to_string(i);
         g.name = unique_name(name, names);
 
@@ -324,14 +355,23 @@ Result<Materials> read_materials(VrmFile& file, const std::string& dir, const st
                                                                        : "opaque";
                 spec.doubleSided = g.doubleSided;
                 const Json& zwrite = at(mtoon, "transparentWithZWrite");
-                if (zwrite.is_boolean() && zwrite.get<bool>())
-                    file.warn("MToon's transparentWithZWrite was not carried over: blended parts do not write depth.");
+                if (zwrite.is_boolean() && zwrite.get<bool>()) file.warn(kZWrite);
+                if (g.alphaMode == GltfAlphaMode::Blend &&
+                    number(at(mtoon, "renderQueueOffsetNumber"), 0.0f, -100.0f, 100.0f) != 0.0f)
+                    file.warn(kDrawOrder);
             } else if (m.unlit) {
                 Builder::unlit(g);
             }
         } else {
             const Json& p = at(properties, i);
             const std::string shader = text_of(at(p, "shader"), 80);
+            // Offset x, y and scale x, y of the main picture; the toon and unlit materials here have no such setting.
+            if (const Json& st = at(at(p, "vectorProperties"), "_MainTex"); st.is_array()) {
+                constexpr std::array<float, 4> kIdentity{0.0f, 0.0f, 1.0f, 1.0f};
+                for (std::size_t k = 0; k < kIdentity.size(); ++k)
+                    if (std::fabs(number(at(st, k), kIdentity[k], -1e4f, 1e4f) - kIdentity[k]) > 1e-4f)
+                        file.warn("The offset or scale of a material's main texture was not carried over.");
+            }
             if (shader == "VRM/MToon") {
                 spec = b.toon_0(p, g);
                 toon = true;
@@ -399,12 +439,34 @@ Meta read_meta(VrmFile& file) {
         else if (v.is_boolean())
             d[key] = v.get<bool>();
     };
-    for (const char* key : {"version", "contactInformation", "copyrightInformation", "thirdPartyLicenses", "licenseUrl",
-                            "avatarPermission", "allowExcessivelyViolentUsage", "allowExcessivelySexualUsage",
-                            "commercialUsage", "allowPoliticalOrReligiousUsage", "allowAntisocialOrHateUsage",
-                            "creditNotation", "allowRedistribution", "modification", "otherLicenseUrl", "reference",
-                            "allowedUserName", "violentUssageName", "sexualUssageName", "commercialUssageName",
-                            "otherPermissionUrl", "licenseName"})
+    if (const Json& list = at(meta, "references"); file.v1 && list.is_array()) {
+        Json references = Json::array();
+        for (std::size_t i = 0; i < std::min<std::size_t>(size_of(list), 16); ++i)
+            if (std::string r = text_of(at(list, i), 300); !r.empty()) references.push_back(std::move(r));
+        if (!references.empty()) d["references"] = std::move(references);
+    }
+    for (const char* key : {"version",
+                            "contactInformation",
+                            "copyrightInformation",
+                            "thirdPartyLicenses",
+                            "licenseUrl",
+                            "avatarPermission",
+                            "allowExcessivelyViolentUsage",
+                            "allowExcessivelySexualUsage",
+                            "commercialUsage",
+                            "allowPoliticalOrReligiousUsage",
+                            "allowAntisocialOrHateUsage",
+                            "creditNotation",
+                            "allowRedistribution",
+                            "modification",
+                            "otherLicenseUrl",
+                            "reference",
+                            "allowedUserName",
+                            "violentUssageName",
+                            "sexualUssageName",
+                            "commercialUssageName",
+                            "otherPermissionUrl",
+                            "licenseName"})
         keep(key);
     if (!name.empty()) d["name"] = name;
     if (!author.empty()) d["authors"] = author;
@@ -412,18 +474,20 @@ Meta read_meta(VrmFile& file) {
     // The terms in words, which the export's licence check reads (docs/EXPORTING.md).
     std::vector<std::string> terms;
     std::string id = file.v1 ? "LicenseRef-VRM-1.0" : "LicenseRef-VRM";
-    bool redistribution = true, modification = true, commercial = true, credit = false;
+    std::optional<bool> redistribution, modification, commercial;  // empty: the licence does not say
+    bool credit = false;
     std::string url;
     if (file.v1) {
         const Json& redistribute = at(meta, "allowRedistribution");
-        redistribution = redistribute.is_boolean() && redistribute.get<bool>();
-        terms.emplace_back(redistribution ? "redistribution allowed" : "redistribution prohibited");
+        const bool shareable = redistribute.is_boolean() && redistribute.get<bool>();
+        redistribution = shareable;
+        terms.emplace_back(shareable ? "redistribution allowed" : "redistribution prohibited");
         const std::string change = text_of(at(meta, "modification"), 60);
         modification = change == "allowModification" || change == "allowModificationRedistribution";
-        terms.emplace_back(change == "allowModificationRedistribution" ? "modification and redistribution of changes allowed"
-                           : change == "allowModification"
-                               ? "modification allowed, changed versions not to be redistributed"
-                               : "no derivatives (modification prohibited)");
+        terms.emplace_back(
+            change == "allowModificationRedistribution" ? "modification and redistribution of changes allowed"
+            : change == "allowModification" ? "modification allowed, changed versions not to be redistributed"
+                                            : "no derivatives (modification prohibited)");
         const std::string use = text_of(at(meta, "commercialUsage"), 40);
         commercial = use == "corporation" || use == "personalProfit";
         terms.emplace_back(use == "corporation"      ? "commercial use allowed"
@@ -434,27 +498,38 @@ Meta read_meta(VrmFile& file) {
         url = text_of(at(meta, "licenseUrl"), 300);
     } else {
         const std::string licence = text_of(at(meta, "licenseName"), 60);
-        const std::pair<const char*, const char*> kCreativeCommons[] = {
-            {"CC0", "CC0-1.0"},           {"CC_BY", "CC-BY-4.0"},           {"CC_BY_NC", "CC-BY-NC-4.0"},
-            {"CC_BY_SA", "CC-BY-SA-4.0"}, {"CC_BY_NC_SA", "CC-BY-NC-SA-4.0"}, {"CC_BY_ND", "CC-BY-ND-4.0"},
-            {"CC_BY_NC_ND", "CC-BY-NC-ND-4.0"}};
+        const std::pair<const char*, const char*> kCreativeCommons[] = {{"CC0", "CC0-1.0"},
+                                                                        {"CC_BY", "CC-BY-4.0"},
+                                                                        {"CC_BY_NC", "CC-BY-NC-4.0"},
+                                                                        {"CC_BY_SA", "CC-BY-SA-4.0"},
+                                                                        {"CC_BY_NC_SA", "CC-BY-NC-SA-4.0"},
+                                                                        {"CC_BY_ND", "CC-BY-ND-4.0"},
+                                                                        {"CC_BY_NC_ND", "CC-BY-NC-ND-4.0"}};
         for (const auto& [from, to] : kCreativeCommons)
             if (licence == from) {
                 id = to;
                 terms.emplace_back(to);
+                redistribution = true;
+                modification = licence.find("_ND") == std::string::npos;
+                commercial = licence.find("_NC") == std::string::npos;
             }
+        // "Other", an empty name or one that is not of the list says nothing: no permission is assumed.
         if (licence == "Redistribution_Prohibited") {
             redistribution = false;
             terms.emplace_back("redistribution prohibited");
         }
-        modification = licence.find("_ND") == std::string::npos;
         credit = starts_with(licence, "CC_BY");
         const std::string use = text_of(at(meta, "commercialUssageName"), 20);
-        commercial = use != "Disallow" && licence.find("_NC") == std::string::npos;
-        if (use == "Disallow") terms.emplace_back("non-commercial use only");
-        if (use == "Allow") terms.emplace_back("commercial use allowed");
+        if (use == "Disallow") {
+            commercial = false;
+            terms.emplace_back("non-commercial use only");
+        } else if (use == "Allow") {
+            if (!commercial) commercial = true;
+            terms.emplace_back("commercial use allowed");
+        }
+        if (!redistribution)
+            terms.emplace_back("redistribution and modification undetermined (see the author's terms)");
         url = text_of(at(meta, "otherLicenseUrl"), 300);
-        if (terms.empty()) terms.emplace_back("see the author's licence page");
     }
     if (!url.empty()) terms.push_back(url);
 
@@ -464,23 +539,27 @@ Meta read_meta(VrmFile& file) {
     p["licenseId"] = id;
     if (credit && !author.empty())
         p["attribution"] = text_of(Json((name.empty() ? file.name : name) + " by " + author), 900);
-    if (!redistribution)
+    if (redistribution == false)
         file.warn("The model's licence does not allow redistributing it: shipping it inside a game may need the "
                   "author's permission.");
-    if (!modification)
+    if (modification == false)
         file.warn("The model's licence does not allow modifying it, and importing converts it: check that your use is "
                   "allowed.");
-    if (!commercial) file.warn("The model's licence allows non-commercial use only.");
-    d["redistributionAllowed"] = redistribution;
-    d["modificationAllowed"] = modification;
-    d["commercialUseAllowed"] = commercial;
+    if (commercial == false) file.warn("The model's licence allows non-commercial use only.");
+    if (!redistribution)
+        file.warn(
+            "The model's licence does not say whether it may be redistributed or modified (licenseName 'Other' or "
+            "empty): check the author's terms before you ship it.");
+    auto answer = [](std::optional<bool> v) { return v ? Json(*v) : Json("undetermined"); };
+    d["redistributionAllowed"] = answer(redistribution);
+    d["modificationAllowed"] = answer(modification);
+    d["commercialUseAllowed"] = answer(commercial);
 
-    const int thumbnail =
-        file.v1 ? index_of(at(meta, "thumbnailImage"), file.data->images_count) : [&] {
-            const int t = index_of(at(meta, "texture"), file.data->textures_count);
-            const cgltf_image* image = t < 0 ? nullptr : file.data->textures[t].image;
-            return image ? int(image - file.data->images) : -1;
-        }();
+    const int thumbnail = file.v1 ? index_of(at(meta, "thumbnailImage"), file.data->images_count) : [&] {
+        const int t = index_of(at(meta, "texture"), file.data->textures_count);
+        const cgltf_image* image = t < 0 ? nullptr : file.data->textures[t].image;
+        return image ? int(image - file.data->images) : -1;
+    }();
     if (thumbnail >= 0 && !picture_bytes(file, thumbnail, out.thumbnail, out.thumbnailExtension)) out.thumbnail.clear();
     return out;
 }
