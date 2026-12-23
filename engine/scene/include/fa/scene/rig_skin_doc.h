@@ -4,7 +4,7 @@
 //
 //   "skin": {
 //     "method": "auto",            // auto | heat | voxel | rigid: the default for every part
-//     "maxInfluences": 4,          // bones per vertex, 1..4
+//     "maxInfluences": 4,          // bones per vertex, 1..8
 //     "smooth": 1,                 // smoothing passes over the automatic weights
 //     "maxHops": 2,                // a vertex is not weighted to bones further than this many bones from its strongest one
 //     "locality": 1,               // heat diffusion: higher = weights hug each bone, shorter blends
@@ -34,7 +34,7 @@ struct RigSkinEdit {
     float strength = 0.5f;    // smooth: how far each pass moves a vertex to the average of its neighbours, 0..1
     float threshold = 0.01f;  // normalize: influences under this weight are dropped, 0..0.5
     int iterations = 1;       // smooth: passes, 1..50
-    int max = 4;              // limit: influences kept per vertex, 1..4
+    int max = 4;              // limit: influences kept per vertex, 1..8
     std::vector<std::string> parts;  // model parts the edit works on
     Json
         select;  // a face query of the model document (model_select.h), evaluated on the model the rig fits; null = none

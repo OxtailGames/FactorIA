@@ -10,6 +10,21 @@
 
 namespace fa::rig_skin_detail {
 
+namespace {
+
+// Keeps the kLargeRigCandidates (bone, distance) pairs with the smallest distance (ties: the lower bone), sorted by bone.
+void keep_nearest(Infl& w) {
+    if (w.size() <= kLargeRigCandidates) return;
+    std::nth_element(w.begin(), w.begin() + std::ptrdiff_t(kLargeRigCandidates), w.end(),
+                     [](const auto& a, const auto& b) {
+                         return a.second < b.second || (a.second == b.second && a.first < b.first);
+                     });
+    w.resize(kLargeRigCandidates);
+    std::sort(w.begin(), w.end());
+}
+
+}  // namespace
+
 void solve_voxel(const Weld& weld, const std::vector<RigBoneSet>& mask, const std::vector<Seg>& bones, double locality,
                  std::vector<Infl>& out, VoxelStats& stats) {
     const std::size_t nn = weld.nodes();
@@ -141,12 +156,16 @@ void solve_voxel(const Weld& weld, const std::vector<RigBoneSet>& mask, const st
         }
         for (std::size_t j = 0; j < nn; ++j) {
             const RigBoneSet& m = mask[j].any() ? mask[j] : allBones;
-            if (m.test(bone) && dist[nodeVoxel[j]] < kInf)
+            if (m.test(bone) && dist[nodeVoxel[j]] < kInf) {
                 nodeDist[j].push_back({std::uint16_t(bone), dist[nodeVoxel[j]]});
+                // a large rig keeps the nearest ones: they are the ones that get the most weight below
+                if (bones.size() > kLargeRig && nodeDist[j].size() >= 2 * kLargeRigCandidates) keep_nearest(nodeDist[j]);
+            }
         }
     }
     const double loc = std::sqrt(std::max(locality, 0.01));
     for (std::size_t j = 0; j < nn; ++j) {
+        if (bones.size() > kLargeRig) keep_nearest(nodeDist[j]);
         if (nodeDist[j].empty()) continue;
         float dmin = kInf;
         for (const auto& e : nodeDist[j]) dmin = std::min(dmin, e.second);

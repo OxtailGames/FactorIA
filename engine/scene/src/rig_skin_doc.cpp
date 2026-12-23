@@ -45,7 +45,7 @@ const std::vector<RigSkinOpInfo>& rig_skin_ops() {
                    "`iterations` passes of `strength`. Softens a joint; seams between parts are welded for it."},
         {"normalize",
          "Makes the weights of the selected vertices sum to 1 after dropping the influences under `threshold`."},
-        {"limit", "Keeps the `max` strongest influences of the selected vertices (1..4) and renormalises."},
+        {"limit", "Keeps the `max` strongest influences of the selected vertices (1..8) and renormalises."},
         {"mirror", "Copies the weights of the `from` side (\"l\" is +X) to the matching vertices of the other side, "
                    "swapping each bone for its `_l` / `_r` partner; bones without a side map to themselves, vertices "
                    "on the symmetry plane are made symmetric."},
@@ -92,10 +92,11 @@ void parse_rig_skin(const Json& json, RigSkinSettings& out, std::vector<RigIssue
     };
     if (auto it = json.find("method"); it != json.end()) method_of(*it, "/skin/method", out.method);
     if (auto it = json.find("maxInfluences"); it != json.end()) {
-        if (!number_in(*it, 1, 4) || !it->is_number_integer())
+        if (!number_in(*it, 1, 8) || !it->is_number_integer())
             err("/skin/maxInfluences",
-                "maxInfluences must be a whole number from 1 to 4, got " + describe_json_value(*it),
-                "A vertex of a rig follows at most 4 bones (what rig.skin writes: JOINTS_0 / WEIGHTS_0).");
+                "maxInfluences must be a whole number from 1 to 8, got " + describe_json_value(*it),
+                "A vertex of a rig follows at most 8 bones (JOINTS_0 / WEIGHTS_0, and JOINTS_1 / WEIGHTS_1 over 4); "
+                "4 is the default and what the cheapest quality keeps.");
         else
             out.maxInfluences = it->get<int>();
     }
@@ -228,7 +229,7 @@ void parse_rig_skin(const Json& json, RigSkinSettings& out, std::vector<RigIssue
             }
             if (ed.op == "normalize")
                 number("threshold", ed.threshold, 0, 0.5, "Influences under this weight are dropped.");
-            if (ed.op == "limit") whole("max", ed.max, 1, 4, "Bones kept per vertex, 1 to 4.");
+            if (ed.op == "limit") whole("max", ed.max, 1, 8, "Bones kept per vertex, 1 to 8.");
             if (ed.op == "mirror") {
                 auto f = e.find("from");
                 if (f == e.end() || !f->is_string() || (f->get<std::string>() != "l" && f->get<std::string>() != "r"))
@@ -391,7 +392,7 @@ Json rig_skin_schema() {
                                            {"description", "normalize: influences under this weight are dropped."}})},
                {"max", Json::object({{"type", "integer"},
                                      {"minimum", 1},
-                                     {"maximum", 4},
+                                     {"maximum", 8},
                                      {"description", "limit: influences kept per vertex."}})},
                {"from", Json::object({{"enum", Json::array({"l", "r"})},
                                       {"description", "mirror: the side whose weights are copied (l = +X)."}})},
@@ -409,7 +410,7 @@ Json rig_skin_schema() {
                               {"description", "The default method for every part." + methodDoc + " Default auto."}})},
                {"maxInfluences", Json::object({{"type", "integer"},
                                                {"minimum", 1},
-                                               {"maximum", 4},
+                                               {"maximum", 8},
                                                {"description", "Bones per vertex. Default 4."}})},
                {"smooth", Json::object({{"type", "integer"},
                                         {"minimum", 0},

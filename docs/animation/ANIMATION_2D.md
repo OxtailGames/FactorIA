@@ -365,7 +365,7 @@ the first fixed step there is no palette yet and the model shows in its bind pos
   joint, so no vertex uniform limit of WebGL2/GLES3 applies). A vertex holds its joint indices in 9 bits (the low 8 in the
   joint byte, the ninth in the sign of the weight), so it is as large as it was: 20 bytes. Over the limit the model is drawn
   in bind pose and a warning says so; so is a GPU that cannot sample RGBA32F in the vertex stage. Rigs that FactorIA
-  generates (`rig.fit`, `rig.skin`) keep their own limit of 128 bones.
+  generates (`rig.fit`, `rig.skin`) have the same limit of 512 bones.
 - Shadows follow the animation (the shadow pass uses the same palette).
 - Each animated model is its own draw (a palette per entity): skinned entities never join an instanced batch, even with
   the same model. Many static copies of a model (no Animator) still instance.

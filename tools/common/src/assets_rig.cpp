@@ -908,7 +908,8 @@ void register_rig_commands(CommandRegistry& registry, const std::string& project
             "The .glb is the model's mesh exactly as model.bake writes it plus one glTF skin: a node per bone named "
             "like the bone (translation = head minus the parent's head, extras {role, and index and side when the bone "
             "has them}), inverseBindMatrices that make the rest pose "
-            "draw the model unchanged, and JOINTS_0 / WEIGHTS_0 with up to four normalised influences per vertex, "
+            "draw the model unchanged, and JOINTS_0 / WEIGHTS_0 with up to four normalised influences per vertex "
+            "(and JOINTS_1 / WEIGHTS_1 when skin.maxInfluences is over 4 and a vertex follows a fifth bone), "
             "computed from the document's `skin` section (automatic heat-diffusion weights, rigid parts, and the edits "
             "skin3d.* wrote; deterministic). The origin follows the model's gameReady.origin; "
             "a textured model uses the picture its own bake made (bake the model first). The same inputs give the same "
@@ -959,7 +960,7 @@ void register_rig_commands(CommandRegistry& registry, const std::string& project
             "carry the chain `name` (default: the part's name) in the baked .glb so SpringBones finds them; the "
             "part's vertices follow only those bones. A generated rig has at most " +
             std::to_string(fa::kRigMaxBones) +
-            " bones (the limit of rigs; an imported skin may have more joints): a rig whose template bones "
+            " bones (as many as one skin of the renderer holds): a rig whose template bones "
             "plus chains are over it fails with how many each chain uses. The answer lists the bones made, the "
             "chain's length and the next step (the SpringBones component). Writes nothing when the fit fails. "
             "Example: {\"path\":\"assets/models/hero.rig.json\",\"part\":\"hair\",\"from\":\"head\","

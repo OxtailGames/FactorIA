@@ -471,7 +471,7 @@ TEST_CASE("rig glb: the skeleton is a glTF skin that loads back and rests in the
     }
 }
 
-TEST_CASE("rig: no template reaches the 128 bones of a generated rig, and a generic rig over the limit is refused with "
+TEST_CASE("rig: no template reaches the 512 bones of a generated rig, and a generic rig over the limit is refused with "
           "the fix") {
     CHECK(
         rig_template_bones(
@@ -580,15 +580,15 @@ TEST_CASE("rig chains: the document lists every mistake of a chain with a pointe
 
     // what needs the template: the from bone, duplicate names, the bone budget
     RigDoc d =
-        rig(chains_doc(R"([{"part":"hair","from":"hed"},{"part":"hair"},{"part":"skirt","segments":16,"count":8}])")
+        rig(chains_doc(R"([{"part":"hair","from":"hed"},{"part":"hair"},{"part":"skirt","segments":16,"count":32}])")
                 .c_str());
     const std::vector<RigIssue> more = rig_check_doc(d);
     bool from = false, dup = false, budget = false;
     for (const RigIssue& i : more) {
         from = from || (i.pointer == "/chains/0/from" && i.hint.find("head") != std::string::npos);
         dup = dup || (i.pointer == "/chains/1/part" && i.message.find("two chains") != std::string::npos);
-        budget = budget || (i.pointer == "/chains" && i.message.find("'skirt' 128") != std::string::npos &&
-                            i.message.find("at most 128") != std::string::npos);
+        budget = budget || (i.pointer == "/chains" && i.message.find("'skirt' 512") != std::string::npos &&
+                            i.message.find("at most 512") != std::string::npos);
     }
     CHECK(from);
     CHECK(dup);
@@ -719,10 +719,11 @@ TEST_CASE("rig chains: chain bones are found by role index and side, and the bon
     CHECK(f->bones[std::size_t(f->find("hand_l"))].leaf);
 }
 
-TEST_CASE("rig: a skin of 128 bones is fitted, skinned and baked, and 129 is refused with the number and the fix") {
+TEST_CASE("rig: skins of 129 and 512 bones are fitted, skinned and baked, and 513 is refused with the number and the "
+          "fix") {
     ModelBuild b = build(kStyled);
     const std::size_t tmpl = rig_template_bones(rig(chains_doc("[]").c_str())).size();
-    REQUIRE(tmpl < kRigMaxBones);
+    REQUIRE(tmpl < 128);
     // skirt chains of 16 segments plus one hair chain make exactly `total` bones
     auto doc_of = [&](std::size_t total) {
         const std::size_t n = total - tmpl;
@@ -731,41 +732,87 @@ TEST_CASE("rig: a skin of 128 bones is fitted, skinned and baked, and 129 is ref
             R"([{{"part":"skirt","from":"root","segments":16,"count":{}}},{{"part":"hair","from":"head","segments":{}}}])",
             k, r);
     };
-    const RigDoc full = rig(chains_doc(doc_of(kRigMaxBones).c_str()).c_str());
-    CHECK(rig_check_doc(full).empty());
-    auto fit = fit_rig(full, b.data);
-    REQUIRE_MESSAGE(fit.ok(), (fit.ok() ? std::string() : fit.error().to_string()));
-    REQUIRE(fit->bones.size() == kRigMaxBones);
-    auto skin = compute_rig_skin(full.skin, *fit, b.data);
-    REQUIRE_MESSAGE(skin.ok(), (skin.ok() ? std::string() : skin.error().to_string()));
-    std::uint16_t highest = 0;
-    for (std::uint16_t j : skin->weights.joints) highest = std::max(highest, j);
-    CHECK(highest < kRigMaxBones);
-    auto bytes = rig_to_glb(b.data, *fit, "full.rig.glb");
-    REQUIRE_MESSAGE(bytes.ok(), (bytes.ok() ? std::string() : bytes.error().to_string()));
-    auto sk = parse_skeleton(*bytes, "full.rig.glb");
-    REQUIRE(sk.ok());
-    CHECK(sk->skins[0].joints.size() == kRigMaxBones);
+    RigFit largest;
+    RigSkinSettings settings;
+    for (const std::size_t total : {std::size_t(129), kRigMaxBones}) {
+        CAPTURE(total);
+        const RigDoc full = rig(chains_doc(doc_of(total).c_str()).c_str());
+        CHECK(rig_check_doc(full).empty());
+        auto fit = fit_rig(full, b.data);
+        REQUIRE_MESSAGE(fit.ok(), (fit.ok() ? std::string() : fit.error().to_string()));
+        REQUIRE(fit->bones.size() == total);
+        auto skin = compute_rig_skin(full.skin, *fit, b.data);
+        REQUIRE_MESSAGE(skin.ok(), (skin.ok() ? std::string() : skin.error().to_string()));
+        std::uint16_t highest = 0;
+        for (std::uint16_t j : skin->weights.joints) highest = std::max(highest, j);
+        CHECK(highest < total);
+        CHECK(highest > 127);  // the chains, past the old limit, do take vertices
+        auto bytes = rig_to_glb(b.data, *fit, "full.rig.glb", &skin->weights);
+        REQUIRE_MESSAGE(bytes.ok(), (bytes.ok() ? std::string() : bytes.error().to_string()));
+        auto sk = parse_skeleton(*bytes, "full.rig.glb");
+        REQUIRE(sk.ok());
+        CHECK(sk->skins[0].joints.size() == total);
+        largest = *fit;
+        settings = full.skin;
+    }
 
     // one bone more: the document check, the fit, the skin and the glb all say how many and what to lower
     const RigDoc over = rig(chains_doc(doc_of(kRigMaxBones + 1).c_str()).c_str());
     const std::vector<RigIssue> issues = rig_check_doc(over);
     REQUIRE_FALSE(issues.empty());
     CHECK(issues[0].pointer == "/chains");
-    CHECK(issues[0].message.find("at most 128") != std::string::npos);
-    CHECK(issues[0].message.find("129 in all") != std::string::npos);
+    CHECK(issues[0].message.find("at most 512") != std::string::npos);
+    CHECK(issues[0].message.find("513 in all") != std::string::npos);
     CHECK(issues[0].hint.find("segments") != std::string::npos);
     auto refused = fit_rig(over, b.data);
     REQUIRE_FALSE(refused.ok());
-    CHECK(refused.error().message.find("at most 128") != std::string::npos);
+    CHECK(refused.error().message.find("at most 512") != std::string::npos);
 
-    RigFit tooMany = *fit;
+    RigFit tooMany = largest;
     tooMany.bones.push_back(tooMany.bones.back());
-    auto noSkin = compute_rig_skin(full.skin, tooMany, b.data);
+    auto noSkin = compute_rig_skin(settings, tooMany, b.data);
     REQUIRE_FALSE(noSkin.ok());
-    CHECK(noSkin.error().message.find("1 to 128 bones, the rig has 129") != std::string::npos);
+    CHECK(noSkin.error().message.find("1 to 512 bones, the rig has 513") != std::string::npos);
     CHECK(noSkin.error().hint.find("Lower") != std::string::npos);
     auto noGlb = rig_to_glb(b.data, tooMany, "full.rig.glb");
     REQUIRE_FALSE(noGlb.ok());
-    CHECK(noGlb.error().message.find("1 to 128 joints, the rig has 129") != std::string::npos);
+    CHECK(noGlb.error().message.find("1 to 512 joints, the rig has 513") != std::string::npos);
+}
+
+TEST_CASE("rig: maxInfluences 8 writes a second set of joints and weights when a vertex follows a fifth bone") {
+    ModelBuild b = build(kStyled);
+    const RigDoc doc = rig(R"({"format":"factoria.rig/1","model":"p.model.json","template":"humanoid",
+        "skin":{"maxInfluences":8,"maxHops":8,"smooth":4,"locality":0.2}})");
+    auto fit = fit_rig(doc, b.data);
+    REQUIRE(fit.ok());
+    auto skin = compute_rig_skin(doc.skin, *fit, b.data);
+    REQUIRE_MESSAGE(skin.ok(), (skin.ok() ? std::string() : skin.error().to_string()));
+    CHECK(skin->weights.stride == 8);
+    CHECK(skin->weights.vertex_count() == b.data.vertex_count());
+    CHECK(skin->report.maxInfluences > 4);
+    CHECK(skin->report.maxInfluences <= 8);
+    for (std::size_t v = 0; v < skin->weights.vertex_count(); ++v) {
+        float sum = 0;
+        for (std::size_t k = 0; k < 8; ++k) sum += skin->weights.weights[v * 8 + k];
+        CHECK(sum == doctest::Approx(1.0f).epsilon(1e-4));
+    }
+    auto bytes = rig_to_glb(b.data, *fit, "eight.rig.glb", &skin->weights);
+    REQUIRE(bytes.ok());
+    auto sk = parse_skeleton(*bytes, "eight.rig.glb");
+    REQUIRE(sk.ok());
+
+    // four: the same document without the setting stays at one set
+    RigSkinSettings four = doc.skin;
+    four.maxInfluences = 4;
+    auto narrow = compute_rig_skin(four, *fit, b.data);
+    REQUIRE(narrow.ok());
+    CHECK(narrow->weights.stride == 4);
+    auto narrowBytes = rig_to_glb(b.data, *fit, "four.rig.glb", &narrow->weights);
+    REQUIRE(narrowBytes.ok());
+    auto has_second = [](const std::vector<std::uint8_t>& glb) {
+        const std::string_view text(reinterpret_cast<const char*>(glb.data()), glb.size());
+        return text.find("\"JOINTS_1\"") != std::string_view::npos && text.find("\"WEIGHTS_1\"") != std::string_view::npos;
+    };
+    CHECK(has_second(*bytes));
+    CHECK_FALSE(has_second(*narrowBytes));
 }

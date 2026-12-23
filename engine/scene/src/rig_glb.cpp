@@ -66,11 +66,23 @@ Result<std::vector<std::uint8_t>> rig_to_glb(const MeshData& model, const RigFit
         return int(root["accessors"].size() - 1);
     };
 
-    std::vector<std::uint16_t> joints(n * 4, 0);
-    std::vector<float> weights(n * 4, 0.0f);
+    std::vector<std::uint16_t> joints(n * 4, 0), joints1;
+    std::vector<float> weights(n * 4, 0.0f), weights1;
     if (given) {
-        joints = given->joints;
-        weights = given->weights;
+        // JOINTS_1 / WEIGHTS_1 only when some vertex follows a fifth bone
+        const std::size_t stride = given->stride;
+        bool second = false;
+        for (std::size_t v = 0; v < n; ++v)
+            for (std::size_t k = 4; k < stride; ++k) second = second || given->weights[v * stride + k] > 0;
+        if (second) {
+            joints1.assign(n * 4, 0);
+            weights1.assign(n * 4, 0.0f);
+        }
+        for (std::size_t v = 0; v < n; ++v)
+            for (std::size_t k = 0; k < (second ? stride : 4); ++k) {
+                (k < 4 ? joints[v * 4 + k] : joints1[v * 4 + k - 4]) = given->joints[v * stride + k];
+                (k < 4 ? weights[v * 4 + k] : weights1[v * 4 + k - 4]) = given->weights[v * stride + k];
+            }
     } else {
         const std::vector<std::uint16_t> binding = rig_rigid_binding(fit, model);
         for (std::size_t v = 0; v < n; ++v) {
@@ -85,6 +97,15 @@ Result<std::vector<std::uint8_t>> rig_to_glb(const MeshData& model, const RigFit
             prim["attributes"]["JOINTS_0"] = jointsAcc;
             prim["attributes"]["WEIGHTS_0"] = weightsAcc;
         }
+    if (!joints1.empty()) {
+        const int joints1Acc = add_accessor(add_view(joints1.data(), joints1.size() * 2, 34962), 5123, n, "VEC4");
+        const int weights1Acc = add_accessor(add_view(weights1.data(), weights1.size() * 4, 34962), 5126, n, "VEC4");
+        for (Json& mesh : root["meshes"])
+            for (Json& prim : mesh["primitives"]) {
+                prim["attributes"]["JOINTS_1"] = joints1Acc;
+                prim["attributes"]["WEIGHTS_1"] = weights1Acc;
+            }
+    }
 
     std::vector<float> ibm;
     ibm.reserve(fit.bones.size() * 16);

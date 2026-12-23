@@ -26,11 +26,11 @@ namespace fa {
 
 inline constexpr const char* kRigDocFormat = "factoria.rig/1";
 inline constexpr const char* kRigDocSuffix = ".rig.json";
-// The most bones of a GENERATED rig (a rig document: rig.fit, rig.skin, rig.bake). It is the limit of rigs, not of skins: an imported skin
-// may have up to kSkinMaxJoints joints (fa/scene/skeleton.h). No template needs more, and rig.skin's work grows with bones x vertices.
-inline constexpr std::size_t kRigMaxBones = 128;
+// The most bones of a GENERATED rig (a rig document: rig.fit, rig.skin, rig.bake): as many as one skin of the renderer holds
+// (kSkinMaxJoints, fa/scene/skeleton.h).
+inline constexpr std::size_t kRigMaxBones = 512;
 // The size of the bone sets the skin computation works with (RigBoneSet, rig_skin.cpp). It is larger than kRigMaxBones or equal to it.
-inline constexpr std::size_t kRigBoneCapacity = 128;
+inline constexpr std::size_t kRigBoneCapacity = 512;
 using RigBoneSet = std::bitset<kRigBoneCapacity>;  // a set of bones by index (which bones a part's vertices may follow)
 // What a chain may have: segments per chain and chains per `count` (a skirt, the width of a cape).
 inline constexpr int kRigChainMaxSegments = 16;
