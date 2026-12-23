@@ -874,8 +874,7 @@ TEST_CASE("3d joint break: a chain saved at rest just under its breakForce holds
     // Two 1 kg rods welded end to end, sticking out of a wall: the first joint holds both, 19.6 N.
     Sim a;
     // A static floor made before the chain: the chain's bodies are not the first of the world.
-    Entity floor = add_box(a.world, "floor", {0, -5.0f, 0}, {10.0f, 1.0f, 10.0f}, true);
-    a.world.get<RigidBody3D>(floor)->type = BodyType::Static;
+    add_box(a.world, "floor", {0, -5.0f, 0}, {10.0f, 1.0f, 10.0f}, false);
     Entity first = add_rod(a.world, JointType3D::Fixed);
     Entity second = add_box(a.world, "tip", {1.5f, 0, 0}, {1.0f, 0.1f, 0.1f}, true);
     Joint3D& j = a.world.add<Joint3D>(second);
@@ -889,6 +888,131 @@ TEST_CASE("3d joint break: a chain saved at rest just under its breakForce holds
     save_and_load(a.world, b.world);
     b.run(30);
     CHECK(b.broken.empty());
+}
+
+TEST_CASE("3d joint break: a joint whose anchor is animated breaks like any other") {
+    Sim s;
+    Entity box = add_weight(s.world, "w", JointType3D::Ball, 1.0f);
+    s.world.get<Joint3D>(box)->breakForce = 0.5f * kG;
+    for (int step = 1; step <= 30; ++step) {
+        // Each edit makes the joint anew from the poses of the bodies; the 0.2 s it was given do not start again.
+        s.world.get<Joint3D>(box)->anchor = {0, step % 2 ? 1.0f : 1.0001f, 0};
+        s.run(1);
+        if (step <= 12) {
+            CHECK(s.broken.empty());
+            CHECK(s.world.get<Joint3D>(box)->reactionForce.y == doctest::Approx(kG).epsilon(0.05));
+        }
+    }
+    CHECK(s.broken.size() == 1);
+}
+
+TEST_CASE("3d joint: a 5 t jib weighs the 1 kg lantern hung from it as 1 kg") {
+    Sim s;
+    Entity jib = add_box(s.world, "jib", {2.0f, 0, 0}, {4.0f, 0.4f, 0.4f}, true);
+    s.world.get<RigidBody3D>(jib)->mass = 5000.0f;
+    Joint3D& j = s.world.add<Joint3D>(jib);
+    j.type = JointType3D::Fixed;
+    j.anchor = {-2.0f, 0, 0};
+    Entity lantern = add_box(s.world, "lantern", {4.0f, -1.0f, 0}, {0.2f, 0.2f, 0.2f}, true);
+    Joint3D& rope = s.world.add<Joint3D>(lantern);
+    rope.type = JointType3D::Ball;
+    rope.anchor = {0, 1.0f, 0};
+    rope.connected = jib;
+    s.run(240);
+    CHECK(length(s.world.get<Joint3D>(lantern)->reactionForce) == doctest::Approx(kG).epsilon(0.05));
+}
+
+TEST_CASE("3d joint: a boat trailing a light chain weighs what its masses add up to") {
+    // The weighbridge is a 500 kg plate held to the world: its reaction is all that rests on it. A box resting on a plate
+    // jitters, so the reading is the mean of 10 s.
+    Sim s;
+    Entity plate = add_box(s.world, "plate", {0, 0, 0}, {4.0f, 0.2f, 4.0f}, true);
+    s.world.get<RigidBody3D>(plate)->mass = 500.0f;
+    s.world.add<Joint3D>(plate).type = JointType3D::Fixed;
+    Entity boat = add_box(s.world, "boat", {0, 0.6f, 0}, {2.0f, 1.0f, 2.0f}, true);
+    s.world.get<RigidBody3D>(boat)->mass = 1000.0f;
+    Entity last = boat;
+    Vec3 at{0, 0.6f, 0};
+    for (int i = 0; i < 20; ++i) {  // hangs down the boat's side, clear of the plate
+        const Vec3 next{1.05f, 1.0f - 0.04f * static_cast<float>(i), 0};
+        const std::string id = "chain" + std::to_string(i);
+        Entity link = add_box(s.world, id.c_str(), next, {0.03f, 0.03f, 0.03f}, true);
+        s.world.get<RigidBody3D>(link)->mass = 0.1f;
+        Joint3D& j = s.world.add<Joint3D>(link);
+        j.type = JointType3D::Ball;
+        j.anchor = i ? (at - next) * 0.5f : Vec3{-0.02f, 0, 0};
+        j.connected = last;
+        last = link;
+        at = next;
+    }
+    s.run(120);
+    double sum = 0.0;
+    for (int i = 0; i < 600; ++i) {
+        s.run(1);
+        sum += s.world.get<Joint3D>(plate)->reactionForce.y;
+    }
+    CHECK(sum / 600.0 == doctest::Approx(1502.0 * kG).epsilon(0.02));
+}
+
+TEST_CASE("3d joint: an impulse on a link changes its speed by the impulse over its own mass") {
+    for (const bool walked : {false, true}) {
+        CAPTURE(walked);
+        Sim s;
+        const std::vector<Entity> links = add_links(s.world, {{0, -1, 0}, {0, -2, 0}}, {JointType3D::Ball, JointType3D::Ball});
+        for (const Entity e : links) s.world.get<RigidBody3D>(e)->gravityScale = 0.0f;
+        s.world.get<RigidBody3D>(links[0])->mass = 0.1f;
+        s.world.get<RigidBody3D>(links[1])->mass = 100.0f;
+        Entity walker = s.world.create("walker", "walker");
+        s.world.get<Transform>(walker)->position = {10.0f, 0, 0};
+        s.world.add<CharacterController3D>(walker);
+        s.run(10);
+        // A character's move brings the bodies up to date before the step does.
+        if (walked) REQUIRE(s.physics.move_character(s.world, walker, {0.1f, 0, 0}).has_value());
+        s.physics.apply_impulse(s.world, links[0], {0, 0, 0.1f});
+        CHECK(s.world.get<RigidBody3D>(links[0])->velocity.z == doctest::Approx(1.0f));
+    }
+}
+
+TEST_CASE("3d joint: 1000 kg on a 1 kg link gains no energy in 20 s") {
+    for (const JointType3D type : {JointType3D::Ball, JointType3D::Fixed, JointType3D::Hinge, JointType3D::SixDof}) {
+        CAPTURE(static_cast<int>(type));
+        Sim s;
+        const std::vector<Entity> links = add_links(s.world, {{0, -1, 0}, {0, -2, 0}}, {type, type});
+        for (const Entity e : links) s.world.get<Joint3D>(e)->axis = {0, 0, 1};
+        s.world.get<RigidBody3D>(links[1])->mass = 1000.0f;
+        s.world.get<RigidBody3D>(links[1])->velocity = {1.0f, 0, 1.0f};
+        auto energy = [&]() {  // motion and height, J; the boxes turn with m (0.2^2 + 0.2^2) / 12
+            double total = 0.0;
+            for (const Entity e : links) {
+                const RigidBody3D& rb = *s.world.get<RigidBody3D>(e);
+                const double m = rb.mass, v = length(rb.velocity), w = length(rb.angularVelocity) * kRad;
+                total += m * (0.5 * v * v + 0.5 * 0.00667 * w * w + 9.81 * s.world.world_position(e).y);
+            }
+            return total;
+        };
+        const double start = energy();
+        double most = start;
+        for (int step = 0; step < 1200; ++step) {
+            s.run(1);
+            most = std::max(most, energy());
+        }
+        MESSAGE("gained ", most - start, " J");
+        CHECK(most - start < 100.0);  // 1001 kg at 0.45 m/s
+    }
+}
+
+TEST_CASE("3d joint sixdof: a swing limit of half a degree holds at half a degree") {
+    Sim s;
+    Entity rod = add_box(s.world, "rod", {0, 0, 0.5f}, {0.1f, 0.1f, 1.0f}, true);
+    Joint3D& j = s.world.add<Joint3D>(rod);
+    j.type = JointType3D::SixDof;
+    j.anchor = {0, 0, -0.5f};
+    j.angularX = JointMotion3D::Limited;
+    j.angularLower = {-0.5f, 0, 0};
+    j.angularUpper = {0.5f, 0, 0};
+    s.run(120);
+    const float sag = std::asin(-s.world.world_position(rod).y / 0.5f) / kRad;
+    CHECK(sag == doctest::Approx(0.5f).epsilon(0.2));
 }
 
 TEST_CASE("3d joint sixdof: a swing of exactly half a turn is past its limit, not back at zero") {

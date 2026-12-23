@@ -442,6 +442,8 @@ void Physics3D::sync_joints(World& world, std::uint64_t stamp, const std::vector
                         (jt->type == JointType3D::SixDof && j.sigSwingAxis != swingAxis));
         const bool replaced = j.built && (jt->referenceBody != j.seenBody || !(jt->reference == j.seenRecord));
         const bool changed = !j.built || edited || replaced || j.seqA != a.seq || j.seqB != (b ? b->seq : 0);
+        // Made anew while it was holding the same two bodies the same way: what they move with is still its doing.
+        const bool held = j.built && j.type == jt->type && j.conn == jt->connected;
         j.seqA = a.seq;
         j.seqB = b ? b->seq : 0;
         // A motor, a limit or the damping edited by gameplay wakes the sleeping chain: it may have to move now.
@@ -510,7 +512,7 @@ void Physics3D::sync_joints(World& world, std::uint64_t stamp, const std::vector
             const bool saved = !edited && record_matches(*jt);
             build_joint(j, a, b, *jt);
             if (saved) apply_reference(j, a, b, *jt);
-            if (saved) carried_from_velocity(j, a, b);
+            if (saved || held) carried_from_velocity(j, a, b);
             write_record(j, *jt);
             j.seenRecord = jt->reference;
             j.seenBody = jt->referenceBody;
