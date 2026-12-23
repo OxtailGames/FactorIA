@@ -64,8 +64,24 @@ Result<RetargetResult> retarget_anim3d(const Anim3DClip& clip, const Rig3D& from
     out.templateName = to.templateName;
     out.rig = tsk.path;
     out.events = clip.events;
-    out.markers = clip.markers;
     out.generated = clip.generated;
+    // A limb's marker (footL, handR) goes when the target has no such limb; any other marker stays.
+    std::set<std::string> lostLimbs;
+    for (const AnimMarker& m : clip.markers) {
+        const std::size_t n = m.name.size();
+        const char last = n > 1 ? m.name.back() : '\0';
+        if (last == 'L' || last == 'R') {
+            const std::string role = m.name.substr(0, n - 1);
+            const std::string_view side = last == 'L' ? "l" : "r";
+            if (from.find_role(role, 0, side) >= 0 && to.find_role(role, 0, side) < 0) {
+                lostLimbs.insert(m.name);
+                continue;
+            }
+        }
+        out.markers.push_back(m);
+    }
+    for (const std::string& name : lostLimbs)
+        res.notes.push_back(std::format("dropped the '{}' markers: the target rig has no such limb", name));
 
     // The scale.
     bool fromLegs = false, toLegs = false;
@@ -83,6 +99,7 @@ Result<RetargetResult> retarget_anim3d(const Anim3DClip& clip, const Rig3D& from
     }
     res.scale = scale;
     out.groundSpeed = clip.groundSpeed * scale;
+    out.groundHeading = clip.groundHeading;
 
     auto dst_of = [&](int srcNode) -> int {
         const SkelNode& n = fsk.nodes[std::size_t(srcNode)];

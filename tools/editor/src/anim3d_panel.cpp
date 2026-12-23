@@ -136,6 +136,7 @@ bool Editor::open_anim3d_clip(const std::string& rel, const std::string& rig) {
     if (!same) {
         u.selection.clear();
         u.selectedEvent = -1;
+        u.selectedMarker = -1;
         u.bone.clear();
         u.playhead = 0;
     }
@@ -308,6 +309,7 @@ void Editor::draw_animation_panel_3d() {
         for (auto it = u.selection.begin(); it != u.selection.end();)
             it = m.key_at(*it) ? std::next(it) : u.selection.erase(it);
         if (m.clip() && u.selectedEvent >= int(m.clip()->events.size())) u.selectedEvent = -1;
+        if (u.selectedMarker >= int(m.markers().size())) u.selectedMarker = -1;
         if (!u.bone.empty() && m.rig() && m.node_of(u.bone) < 0) u.bone.clear();
     }
 
@@ -389,9 +391,17 @@ void Editor::draw_animation_panel_3d() {
     if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::GetIO().WantTextInput &&
         u.drag == Anim3DUi::Drag::None) {
         if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) u.playing = !u.playing;
-        if ((ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) &&
-            !u.selection.empty())
-            anim3d_commit(m.remove_keys(u.selection)), u.selection.clear();
+        if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) || ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) {
+            if (!u.selection.empty()) {
+                anim3d_commit(m.remove_keys(u.selection));
+                u.selection.clear();
+            } else if (u.selectedMarker >= 0 && u.selectedMarker < int(m.markers().size())) {
+                std::vector<AnimMarker> marks = m.markers();
+                marks.erase(marks.begin() + u.selectedMarker);
+                anim3d_commit(m.set_markers(marks));
+                u.selectedMarker = -1;
+            }
+        }
     }
 
     const ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -1273,6 +1283,21 @@ void Editor::anim3d_viewport() {
 namespace {
 
 constexpr float kRowH = 20.0f, kLabelW = 200.0f, kRulerH = 22.0f, kLaneH = 18.0f;
+constexpr float kHeadH = kRulerH + 2.0f * kLaneH;  // the ruler, the event lane and the sync marker lane
+
+// Left marks in orange, right marks in cyan, the others white.
+ImU32 marker_color(const std::string& name, int alpha) {
+    if (name.ends_with("L")) return IM_COL32(245, 165, 90, alpha);
+    if (name.ends_with("R")) return IM_COL32(95, 215, 215, alpha);
+    return IM_COL32(215, 215, 220, alpha);
+}
+
+// The index of the marker `name` at `t`, or -1: the list stays in time order, so an edited one is looked up again.
+int marker_index(const std::vector<AnimMarker>& marks, const std::string& name, double t) {
+    for (std::size_t i = 0; i < marks.size(); ++i)
+        if (marks[i].name == name && std::fabs(double(marks[i].time) - t) < 0.0006) return int(i);
+    return -1;
+}
 
 // What a clip event shows in the lane and the list: its name, or the actions of a nameless one ("hitStop+shake").
 std::string anim3d_event_label(const ClipEvent& ev) {
@@ -1386,7 +1411,7 @@ void Editor::anim3d_dopesheet() {
     u.timeX0 = o.x + kLabelW;
     u.timeX1 = u.timeX0 + timeW;
     u.rulerY = o.y;
-    u.rowsY0 = o.y + kRulerH + kLaneH;
+    u.rowsY0 = o.y + kHeadH;
     if (u.fitNext && dur > 0) {
         u.pps = std::clamp(float((double(timeW) - 24.0) / dur), 20.0f, 4000.0f);
         u.viewStart = 0;
@@ -1438,6 +1463,7 @@ void Editor::anim3d_dopesheet() {
     };
     if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
         const int hit = event_at(io.MousePos.x);
+        u.selectedMarker = -1;
         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && hit < 0) {
             const Anim3DEdit e =
                 m.add_event(anim3d_snap(t_of(io.MousePos.x)), u.eventName.empty() ? "event" : u.eventName);
@@ -1478,12 +1504,72 @@ void Editor::anim3d_dopesheet() {
             u.sheetMoved = false;
         }
     }
-    // the ruler and the lane themselves
+    // ---- sync marker lane (a copy of the list: an edit reloads the model)
+    const std::vector<AnimMarker> marks = m.markers();
+    const bool derivedMarks = m.markers_derived();
+    ImGui::SetCursorScreenPos(ImVec2(u.timeX0, o.y + kRulerH + kLaneH));
+    ImGui::InvisibleButton("##a3_markers", ImVec2(timeW, kLaneH));
+    at_track("a3:markerlane");
+    const bool markHover = ImGui::IsItemHovered();
+    auto mark_at = [&](double x) {
+        int best = -1;
+        float bestD = 7.0f;
+        for (std::size_t i = 0; i < marks.size(); ++i) {
+            const float d = std::fabs(x_of(double(marks[i].time)) - float(x));
+            if (d <= bestD) best = int(i), bestD = d;
+        }
+        return best;
+    };
+    if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+        const int hit = mark_at(io.MousePos.x);
+        u.selection.clear();
+        u.selectedEvent = -1;
+        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && hit < 0) {
+            const std::string name = u.markerName.empty() ? std::string("footL") : u.markerName;
+            const double t = anim3d_snap(t_of(io.MousePos.x));
+            std::vector<AnimMarker> next = marks;
+            next.push_back({float(t), name});
+            const Anim3DEdit e = m.set_markers(next);
+            anim3d_commit(e);
+            u.selectedMarker = e.ok ? marker_index(m.markers(), name, t) : -1;
+        } else {
+            u.selectedMarker = hit;
+            if (hit >= 0) {
+                u.sheetDrag = SD::Marker;
+                u.sheetMarker = hit;
+                u.sheetPressT = double(marks[std::size_t(hit)].time);
+                u.sheetDt = 0;
+                u.sheetMoved = false;
+            }
+        }
+    }
+    if (u.sheetDrag == SD::Marker) {
+        if (io.MouseDown[0]) {
+            const double target = std::clamp(snap_free(t_of(io.MousePos.x)), 0.0, std::max(dur, 0.0));
+            u.sheetDt = target - u.sheetPressT;
+            u.sheetMoved = std::fabs(u.sheetDt) > 1e-6;
+        } else {
+            u.sheetDrag = SD::None;
+            if (u.sheetMoved && u.sheetMarker >= 0 && u.sheetMarker < int(marks.size())) {
+                std::vector<AnimMarker> next = marks;
+                const double t = u.sheetPressT + u.sheetDt;
+                next[std::size_t(u.sheetMarker)].time = float(t);
+                const Anim3DEdit e = m.set_markers(next);
+                anim3d_commit(e);
+                if (e.ok) u.selectedMarker = marker_index(m.markers(), marks[std::size_t(u.sheetMarker)].name, t);
+            }
+            u.sheetMarker = -1;
+            u.sheetMoved = false;
+        }
+    }
+    // the ruler and the lanes themselves
     {
         const ImU32 bg = IM_COL32(34, 36, 42, 255), tick = IM_COL32(150, 155, 165, 255),
                     text = IM_COL32(200, 205, 215, 255);
-        dl->AddRectFilled(ImVec2(u.timeX0, o.y), ImVec2(u.timeX1, o.y + kRulerH + kLaneH), bg);
-        dl->PushClipRect(ImVec2(u.timeX0, o.y), ImVec2(u.timeX1, o.y + kRulerH + kLaneH), true);
+        dl->AddRectFilled(ImVec2(u.timeX0, o.y), ImVec2(u.timeX1, o.y + kHeadH), bg);
+        dl->AddLine(ImVec2(u.timeX0, o.y + kRulerH + kLaneH), ImVec2(u.timeX1, o.y + kRulerH + kLaneH),
+                    IM_COL32(55, 58, 66, 255));
+        dl->PushClipRect(ImVec2(u.timeX0, o.y), ImVec2(u.timeX1, o.y + kHeadH), true);
         const double firstT = std::floor(t_of(u.timeX0) * 20.0) / 20.0, lastT = t_of(u.timeX1);
         double step = 0.05;  // a label every >= 60 px
         for (double s : {0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0}) {
@@ -1504,8 +1590,8 @@ void Editor::anim3d_dopesheet() {
                             ImVec2(x_of(double(f) / u.fps), o.y + kRulerH), IM_COL32(100, 105, 115, 255));
         }
         // the end of the clip
-        dl->AddRectFilled(ImVec2(x_of(dur), o.y), ImVec2(u.timeX1 + 1, o.y + kRulerH + kLaneH), IM_COL32(0, 0, 0, 90));
-        dl->AddLine(ImVec2(x_of(dur), o.y), ImVec2(x_of(dur), o.y + kRulerH + kLaneH), IM_COL32(220, 90, 90, 255));
+        dl->AddRectFilled(ImVec2(x_of(dur), o.y), ImVec2(u.timeX1 + 1, o.y + kHeadH), IM_COL32(0, 0, 0, 90));
+        dl->AddLine(ImVec2(x_of(dur), o.y), ImVec2(x_of(dur), o.y + kHeadH), IM_COL32(220, 90, 90, 255));
         // events
         for (std::size_t i = 0; i < clip->events.size(); ++i) {
             double t = double(clip->events[i].t);
@@ -1518,13 +1604,35 @@ void Editor::anim3d_dopesheet() {
                         anim3d_event_label(clip->events[i]).c_str());
             at_track_at("a3:event:" + std::to_string(i) + ":mark", Vec2{x, cy});
         }
+        // sync markers (faint when they only stand for the foot contacts)
+        for (std::size_t i = 0; i < marks.size(); ++i) {
+            double t = double(marks[i].time);
+            if (u.sheetDrag == SD::Marker && int(i) == u.sheetMarker) t = u.sheetPressT + u.sheetDt;
+            const float x = x_of(t), cy = o.y + kRulerH + kLaneH * 1.5f;
+            const bool sel = int(i) == u.selectedMarker;
+            const ImU32 col =
+                sel ? IM_COL32(255, 235, 140, 255) : marker_color(marks[i].name, derivedMarks ? 110 : 255);
+            dl->AddQuadFilled(ImVec2(x, cy - 6), ImVec2(x + 5, cy), ImVec2(x, cy + 6), ImVec2(x - 5, cy), col);
+            dl->AddText(ImVec2(x + 7, cy - 7), col, marks[i].name.c_str());
+            at_track_at("a3:marker:" + std::to_string(i) + ":mark", Vec2{x, cy});
+        }
         dl->PopClipRect();
         if (laneHover && event_at(io.MousePos.x) < 0)
             ImGui::SetTooltip("Double click: add an event \"%s\" here", u.eventName.c_str());
+        if (markHover && u.sheetDrag != SD::Marker) {
+            const int hit = mark_at(io.MousePos.x);
+            if (hit < 0)
+                ImGui::SetTooltip("Sync markers. Double click: add \"%s\" here", u.markerName.c_str());
+            else if (derivedMarks)
+                ImGui::SetTooltip("%s, from the foot contacts: move or edit one to write them into the clip",
+                                  marks[std::size_t(hit)].name.c_str());
+            else
+                ImGui::SetTooltip("%s: drag to move it", marks[std::size_t(hit)].name.c_str());
+        }
     }
 
     // ---- the rows
-    ImGui::SetCursorScreenPos(ImVec2(o.x, o.y + kRulerH + kLaneH + 2));
+    ImGui::SetCursorScreenPos(ImVec2(o.x, o.y + kHeadH + 2));
     ImGui::BeginChild("##a3_rows", ImVec2(0, 0), ImGuiChildFlags_None);
     {
         ImDrawList* rl = ImGui::GetWindowDrawList();
@@ -1565,6 +1673,7 @@ void Editor::anim3d_dopesheet() {
                 u.bone = bone, u.shape.clear();
         };
         if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) {
+            u.selectedMarker = -1;
             Key3D hit;
             const int row = row_at(io.MousePos.y);
             if (io.MousePos.x < u.timeX0) {  // the label column: pick the bone
@@ -1696,10 +1805,10 @@ void Editor::anim3d_dopesheet() {
     }
     ImGui::EndChild();
     // the playhead over the ruler and the lane
-    dl->PushClipRect(ImVec2(u.timeX0, o.y), ImVec2(u.timeX1, o.y + kRulerH + kLaneH), true);
+    dl->PushClipRect(ImVec2(u.timeX0, o.y), ImVec2(u.timeX1, o.y + kHeadH), true);
     {
         const float x = x_of(u.playhead);
-        dl->AddLine(ImVec2(x, o.y), ImVec2(x, o.y + kRulerH + kLaneH), IM_COL32(255, 90, 90, 255), 1.5f);
+        dl->AddLine(ImVec2(x, o.y), ImVec2(x, o.y + kHeadH), IM_COL32(255, 90, 90, 255), 1.5f);
         dl->AddTriangleFilled(ImVec2(x - 5, o.y), ImVec2(x + 5, o.y), ImVec2(x, o.y + 8), IM_COL32(255, 90, 90, 255));
     }
     dl->PopClipRect();
@@ -2122,6 +2231,90 @@ void Editor::anim3d_inspector() {
             ImGui::TextColored(kBad, "%s", u.newEventError.c_str());
             ImGui::PopTextWrapPos();
         }
+    }
+
+    // ---- sync markers
+    const bool markersOpen = ImGui::CollapsingHeader("Sync markers", ImGuiTreeNodeFlags_DefaultOpen);
+    at_track("a3:section:markers");
+    if (markersOpen) {
+        const std::vector<AnimMarker> marks = m.markers();  // a copy: an edit below reloads the model
+        if (m.markers_derived()) ImGui::TextWrapped("From the foot contacts. Edit one to write them into the clip.");
+        for (std::size_t i = 0; i < marks.size(); ++i) {
+            if (ImGui::Selectable(
+                    (std::format("{:.3f}  {}", double(marks[i].time), marks[i].name) + "##a3_mk" + std::to_string(i))
+                        .c_str(),
+                    int(i) == u.selectedMarker))
+                u.selectedMarker = int(i);
+            at_track("a3:marker:" + std::to_string(i));
+        }
+        if (marks.empty()) ImGui::TextDisabled("None. Detect them, or Add.");
+        if (u.selectedMarker >= 0 && u.selectedMarker < int(marks.size())) {
+            const AnimMarker& mark = marks[std::size_t(u.selectedMarker)];
+            const std::string key =
+                clip->path + "#" + std::to_string(u.selectedMarker) + "@" + std::to_string(m.revision());
+            if (u.markerTextKey != key && !ImGui::IsAnyItemActive()) {
+                u.markerTextKey = key;
+                u.markerText = mark.name;
+                u.markerTime = mark.time;
+            }
+            auto apply = [&](const std::string& name, double t) {
+                std::vector<AnimMarker> next = marks;
+                next[std::size_t(u.selectedMarker)] = {float(t), name};
+                const Anim3DEdit e = m.set_markers(next);
+                anim3d_commit(e);
+                if (e.ok) u.selectedMarker = marker_index(m.markers(), name, t);
+            };
+            ImGui::SetNextItemWidth(-60);
+            ImGui::InputText("name##a3_mkname", &u.markerText);
+            at_track("a3:marker:name");
+            if (ImGui::IsItemDeactivatedAfterEdit() && !u.markerText.empty()) apply(u.markerText, double(mark.time));
+            ImGui::SetNextItemWidth(110);
+            ImGui::InputFloat("time (s)##a3_mktime", &u.markerTime, 0, 0, "%.3f");
+            at_track("a3:marker:time");
+            if (ImGui::IsItemDeactivatedAfterEdit())
+                apply(mark.name, double(std::clamp(u.markerTime, 0.0f, clip->duration)));
+            if (ImGui::Button("Remove marker") && u.selectedMarker >= 0) {
+                std::vector<AnimMarker> next = marks;
+                next.erase(next.begin() + u.selectedMarker);
+                anim3d_commit(m.set_markers(next));
+                u.selectedMarker = -1;
+            }
+            at_track("a3:marker:remove");
+        }
+        ImGui::SetNextItemWidth(110);
+        ImGui::InputText("##a3_mknew", &u.markerName);
+        at_track("a3:marker:newname");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("The moment's name, the same in every clip of a synced blend: footL and footR are when "
+                              "the left and the right foot land.");
+        ImGui::SameLine();
+        if (ImGui::Button("Add marker") && !u.markerName.empty()) {
+            const double t = anim3d_snap(u.playhead);
+            std::vector<AnimMarker> next = marks;
+            next.push_back({float(t), u.markerName});
+            const Anim3DEdit e = m.set_markers(next);
+            anim3d_commit(e);
+            u.selectedMarker = e.ok ? marker_index(m.markers(), u.markerName, t) : -1;
+        }
+        at_track("a3:marker:add");
+        ImGui::BeginDisabled(!m.has_rig());
+        if (ImGui::Button("Detect")) {
+            const Anim3DEdit e = m.detect_markers();
+            anim3d_commit(e);
+            u.selectedMarker = -1;
+            if (e.ok && e.result.value("confidence", std::string()) != "high") {
+                std::string why;
+                if (e.result.contains("reasons"))
+                    for (const Json& reason : e.result["reasons"])
+                        if (reason.is_string()) why += (why.empty() ? "" : "; ") + reason.get<std::string>();
+                if (!why.empty()) u.status = "Sync markers: " + why + ".";
+            }
+        }
+        at_track("a3:marker:detect", m.has_rig());
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("Finds the foot plants with the rig and writes footL and footR where each foot lands; "
+                              "other markers stay (anim3d.sync_markers). Undo takes it back.");
     }
 
     // ---- generate / retarget

@@ -329,6 +329,12 @@ std::string join_numbers(const std::vector<double>& v) {
     return out;
 }
 
+Json marker_list(const std::vector<AnimMarker>& markers) {
+    Json list = Json::array();
+    for (const AnimMarker& m : markers) list.push_back(obj({{"name", m.name}, {"time", round_to(m.time, 4)}}));
+    return list;
+}
+
 Json clip_summary(const Anim3DClip& c) {
     std::set<std::string> bones;
     std::size_t keys = 0;
@@ -336,15 +342,18 @@ Json clip_summary(const Anim3DClip& c) {
         bones.insert(t.bone);
         keys += t.keys.size();
     }
-    return obj({{"duration", round_to(c.duration, 4)},
-                {"loop", c.loop},
-                {"rotation", c.quat ? "quat" : "euler"},
-                {"groundSpeed", round_to(c.groundSpeed, 4)},
-                {"tracks", c.tracks.size()},
-                {"bones", bones.size()},
-                {"keys", keys},
-                {"events", c.events.size()},
-                {"contacts", c.contacts.size()}});
+    Json out = obj({{"duration", round_to(c.duration, 4)},
+                    {"loop", c.loop},
+                    {"rotation", c.quat ? "quat" : "euler"},
+                    {"groundSpeed", round_to(c.groundSpeed, 4)},
+                    {"tracks", c.tracks.size()},
+                    {"bones", bones.size()},
+                    {"keys", keys},
+                    {"events", c.events.size()},
+                    {"contacts", c.contacts.size()},
+                    {"markers", c.markers.size()}});
+    if (c.groundHeading != 0.0f) out["groundHeading"] = round_to(c.groundHeading, 4);
+    return out;
 }
 
 // The index in doc["tracks"] of the track for (bone, channel), or -1. A weights track is one per morph `target` of the node `bone`.

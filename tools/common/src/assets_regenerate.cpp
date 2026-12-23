@@ -17,7 +17,7 @@ namespace {
 
 constexpr const char* kCommand = "assets.regenerate";
 // The anim commands that make a file from a recipe; the other writing anim3d.* commands (set_keys, restore, ik3d.key...) are hand edits.
-constexpr const char* kAnimRecipeCommands[] = {"anim3d.generate",  "anim3d.retarget", "anim3d.clean",
+constexpr const char* kAnimRecipeCommands[] = {"anim3d.generate",  "anim3d.retarget", "anim3d.clean", "anim3d.mirror",
                                                "anim3d.motion_db", "anim2d.generate", "audio.visemes"};
 
 // True for a command regenerate may run again from a recipe: a writing assets.* maker (not regenerate itself) or one of kAnimRecipeCommands (also audio.visemes).
@@ -481,6 +481,7 @@ Json regenerate(const CommandRegistry& registry, const std::string& projectDir, 
                                             ? "'" + g.command +
                                                   "' is not an asset maker, and regenerate only runs those (the "
                                                   "assets.* makers, anim3d.generate, anim3d.retarget, anim3d.clean, "
+                                                  "anim3d.mirror, anim3d.motion_db, "
                                                   "anim2d.generate and audio.visemes)."
                                             : "the recipe names the command '" + g.command + "', which does not exist.";
             const std::string hint =

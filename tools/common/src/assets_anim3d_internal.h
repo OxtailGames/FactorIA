@@ -63,6 +63,10 @@ Json undo_restore(const std::string& rel, const Json& before, const Json& proven
 // Checks the edited document with the loader's rules, writes it canonical and builds the result (summary, path, extra, undo).
 Json commit_clip(const std::string& projectDir, const std::string& rel, const Json& before, const Json& edited,
                  Json extra = Json::object(), const Json* exactProvenance = nullptr);
+// Writes a *.animgraph.json (no record in assets.json) and drops the cached graphs.
+void write_graph_file(const std::string& projectDir, const std::string& rel, const Json& graph);
+// The markers as [{name, time}], times rounded.
+Json marker_list(const std::vector<AnimMarker>& markers);
 Json clip_summary(const Anim3DClip& c);
 // The index in doc["tracks"] of the track for (bone, channel), or -1. A weights track is one per morph `target` of the node `bone`.
 int find_track_json(const Json& doc, const std::string& bone, Anim3DChannel channel, const std::string& target = {});

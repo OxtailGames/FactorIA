@@ -55,6 +55,13 @@
       "default": 0,
       "description": "Model units per second the ground moves under a planted foot (stride length times cadence for a generated gait). 0 = in place."
     },
+    "groundHeading": {
+      "type": "number",
+      "minimum": -360,
+      "maximum": 360,
+      "default": 0,
+      "description": "Degrees: the direction the character travels at groundSpeed, in the model's frame. 0 forward (+Z), 90 to its left (+X), 180 backward, -90 to its right. A planted foot moves the opposite way."
+    },
     "tracks": {
       "type": "array",
       "description": "The animated bone channels. Two tracks may not drive the same bone channel.",

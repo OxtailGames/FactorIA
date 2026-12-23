@@ -162,6 +162,7 @@ FootSkateReport skate_impl(const Anim3DClip& clip, const Rig3D& rig, float groun
     if (!rig.skeleton || clip.duration <= 0.0f) return rep;
     const SkeletonAsset& sk = *rig.skeleton;
     const Anim3DBinding bind = bind_anim3d(clip, sk);
+    const Vec3 travel = anim3d_ground_direction(clip);
     for (const Anim3DContact& c : clip.contacts) {
         const int node = rig.find(c.bone);
         FootSkateReport::Foot foot;
@@ -208,7 +209,7 @@ FootSkateReport skate_impl(const Anim3DClip& clip, const Rig3D& rig, float groun
             const float u = times[k];
             Pose pose = rig.rest;
             sample_anim3d(clip, bind, sk, u > clip.duration ? u - clip.duration : u, pose);
-            const Vec3 p = pose_frame(sk, pose).pos[std::size_t(node)] + Vec3{0.0f, 0.0f, groundSpeed * u};
+            const Vec3 p = pose_frame(sk, pose).pos[std::size_t(node)] + travel * (groundSpeed * u);
             const Vec3 h{p.x, 0.0f, p.z};
             if (k == 0) first = prev = h;
             path += length(h - prev);
@@ -244,7 +245,8 @@ struct Work {
     int n = 0;
     float dt = 0.0f;
     bool periodic = false;
-    float ground = 0.0f;  // model units per second the ground moves under the character
+    float ground = 0.0f;   // model units per second the ground moves under the character
+    Vec3 travel{0, 0, 1};  // where the character goes; a planted foot moves the opposite way
     std::vector<Dense> D;
 
     float time(int i) const { return i >= n ? clip.duration : float(i) * dt; }
@@ -294,7 +296,7 @@ struct Work {
         return out;
     }
     // Where the ground has carried a point of the model at frame time `u` (so a planted foot has a constant world position).
-    Vec3 world(const Vec3& p, float u) const { return p + Vec3{0.0f, 0.0f, ground * u}; }
+    Vec3 world(const Vec3& p, float u) const { return p + travel * (ground * u); }
 
     // Frame n of a periodic clip is frame 0.
     void close_seam() {
@@ -459,6 +461,7 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
                                 "Lower fps, or trim the clip into shorter ones.");
     }
     Work w{clip, rig, sk};
+    w.travel = anim3d_ground_direction(clip);
     w.n = std::max(2, int(std::ceil(clip.duration * opt.fps - 1e-4f)));
     w.dt = clip.duration / float(w.n);
     CleanResult res;
@@ -573,16 +576,18 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
         }
         // The ground speed the feet show when they are low, if the clip does not say.
         if (ground <= 0.0f) {
-            std::vector<float> vz;
+            std::vector<float> along;
             for (std::size_t fi = 0; fi < feet.size(); ++fi) {
                 if (!onGround[fi]) continue;
                 const Foot& f = feet[fi];
                 const float minY = lowest(f.foot);
                 for (int i = 0; i <= w.n; ++i)
-                    if (pf[std::size_t(i)].pos[std::size_t(f.foot)].y <= minY + opt.contactHeight)
-                        vz.push_back(foot_vel(f.foot, i)[1]);
+                    if (pf[std::size_t(i)].pos[std::size_t(f.foot)].y <= minY + opt.contactHeight) {
+                        const auto v = foot_vel(f.foot, i);
+                        along.push_back(v[0] * w.travel.x + v[1] * w.travel.z);
+                    }
             }
-            const float est = -median(vz);
+            const float est = -median(along);
             ground = est >= 0.05f ? est : 0.0f;
         }
         std::vector<Anim3DContact> found;
@@ -595,8 +600,30 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
             for (int i = 0; i < m; ++i) {
                 if (!onGround[fi] || pf[std::size_t(i)].pos[std::size_t(f.foot)].y > minY + opt.contactHeight) continue;
                 const auto v = foot_vel(f.foot, i);
-                const float vz = v[1] + ground;
-                if (std::sqrt(v[0] * v[0] + vz * vz) < opt.contactSpeed) mask[std::size_t(i)] = 1;
+                const float vx = v[0] + w.travel.x * ground, vz = v[1] + w.travel.z * ground;
+                if (std::sqrt(vx * vx + vz * vz) < opt.contactSpeed) mask[std::size_t(i)] = 1;
+            }
+            // The centred speed above mixes the swing into the first and last frames of a stance: a planted run takes in
+            // the low frames beside it that hold still on their planted side alone, as far as that window is blind.
+            for (int pass = 0; opt.sharpContacts && onGround[fi] && pass < half; ++pass) {
+                const std::vector<char> planted = mask;
+                for (int i = 0; i < m; ++i) {
+                    const Vec3 at = pf[std::size_t(i)].pos[std::size_t(f.foot)];
+                    if (planted[std::size_t(i)] || at.y > minY + opt.contactHeight) continue;
+                    for (int side : {-1, 1}) {
+                        int j = i + side;
+                        if (w.periodic)
+                            j = (j + m) % m;
+                        else if (j < 0 || j >= m)
+                            continue;
+                        if (!planted[std::size_t(j)]) continue;
+                        const Vec3 next = pf[std::size_t(w.wrap(i + side))].pos[std::size_t(f.foot)];
+                        const float span = float(side) * w.dt;
+                        const float vx = (next.x - at.x) / span + w.travel.x * ground;
+                        const float vz = (next.z - at.z) / span + w.travel.z * ground;
+                        if (std::sqrt(vx * vx + vz * vz) < opt.contactSpeed) mask[std::size_t(i)] = 1;
+                    }
+                }
             }
             // A one-frame gap is noise, not a step.
             const std::vector<char> raw = mask;
@@ -648,16 +675,18 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
             if (it == feet.end()) continue;
             const Run r = run_of(c);
             if (r.idx.size() < 3) continue;
+            // How far along the travel direction the foot is at frame i.
+            auto ahead = [&](int i) { return dot(pf[std::size_t(i)].pos[std::size_t(it->foot)], w.travel); };
             float mu = 0.0f, mz = 0.0f;
             for (std::size_t k = 0; k < r.idx.size(); ++k) {
                 mu += r.u[k];
-                mz += pf[std::size_t(r.idx[k])].pos[std::size_t(it->foot)].z;
+                mz += ahead(r.idx[k]);
             }
             mu /= float(r.idx.size());
             mz /= float(r.idx.size());
             float num = 0.0f, den = 0.0f;
             for (std::size_t k = 0; k < r.idx.size(); ++k) {
-                num += (r.u[k] - mu) * (pf[std::size_t(r.idx[k])].pos[std::size_t(it->foot)].z - mz);
+                num += (r.u[k] - mu) * (ahead(r.idx[k]) - mz);
                 den += (r.u[k] - mu) * (r.u[k] - mu);
             }
             if (den > 1e-9f) speeds.push_back(-num / den);
@@ -808,7 +837,7 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
                 const int i = h.frame;
                 Pose pose = w.pose_at(i);
                 const PoseFrame fr = pose_frame(sk, pose);
-                const Vec3 planted = avg - Vec3{0.0f, 0.0f, w.ground * h.u};
+                const Vec3 planted = avg - w.travel * (w.ground * h.u);
                 const Vec3 here = fr.pos[std::size_t(it->foot)];
                 Vec3 target = here + (planted - here) * h.weight;
                 // Beside the contact the foot is only drawn sideways, never pushed into the floor.

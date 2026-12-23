@@ -230,6 +230,11 @@ menu to pose it with a different baked `*.rig.glb`). Nothing here needs a scene 
   nothing), as a starting point for a later edit. **Mirror pose** (`anim3d.mirror_pose`) keys the pose at the playhead mirrored
   left/right: *swap* exchanges both sides, *left to right* and *right to left* copy one side onto the other; **to** keys the result
   at another time, which is how the second half of a walk is made from the first.
+- **Sync markers.** The lane under the events holds the clip's sync markers (`footL`, `footR`: when each foot lands,
+  [ANIMATION_3D_BLEND.md](../animation/ANIMATION_3D_BLEND.md)). Click one to pick it, drag to move it, double click the lane to
+  add one, Delete removes the picked one. Markers that only stand for the foot contacts are drawn faint; the first edit writes
+  the whole list to the clip. The **Sync markers** section of the inspector renames, retimes, adds and removes them, and
+  **Detect** finds them in the motion (it needs the rig). Each edit is one `anim3d.sync_markers` call and one undo step.
 - **Dopesheet.** The ruler, a lane for the clip's events and one row per bone and channel (`rot`, `pos`, `scl`, and `shape` for a morph target) under the
   bone list's order. Click a key to pick it (Shift-click adds or removes), drag to move the picked keys (one `anim3d.move_keys`, one
   undo step; a move past the end lengthens the clip), Delete or **Delete keys** removes them. The interpolation menu (**linear**,

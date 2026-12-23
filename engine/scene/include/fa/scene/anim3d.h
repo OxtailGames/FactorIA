@@ -71,6 +71,7 @@ struct Anim3DClip {
     bool quat = false;  // rotation keys are quaternions (true) or euler degrees (false)
     float groundSpeed =
         0.0f;  // model units per second the ground moves under the feet in stance (0 = no stance or in place)
+    float groundHeading = 0.0f;  // degrees: where the character travels, 0 its front (+Z), 90 its left (+X), 180 back
     std::vector<Anim3DTrack> tracks;
     std::vector<ClipEvent> events;  // ascending in t
     std::vector<Anim3DContact> contacts;
@@ -105,6 +106,16 @@ void sample_anim3d(const Anim3DClip& clip, const Anim3DBinding& binding, const S
 // `name` becomes the clip's name.
 AnimClip anim3d_to_anim_clip(const Anim3DClip& clip, const Anim3DBinding& binding, const SkeletonAsset& skeleton,
                              const std::string& name);
+
+// The unit direction (x, z) the character travels in the model's frame, from the clip's `groundHeading`: a planted foot
+// moves the opposite way at `groundSpeed`.
+Vec3 anim3d_ground_direction(const Anim3DClip& clip);
+
+// The markers the contacts stand for: for each limb role (`foot`: footL, footR; `hand`: handL, handR) the moment each of
+// its stances starts. A limb that rests through the whole clip marks no step. `skeleton` (null: none) says which bones
+// those are; without rig roles the bone's name does (`foot_l`). A clip without `markers` plays with those of `foot`.
+std::vector<AnimMarker> anim3d_contact_markers(const Anim3DClip& clip, const SkeletonAsset* skeleton,
+                                               const std::vector<std::string>& limbs = {"foot"});
 
 // Checks the clip against a rig: every bone a track names must exist (did you mean), contacts must name bones too.
 std::vector<ClipIssue> check_anim3d_rig(const Anim3DClip& clip, const Rig3D& rig);
