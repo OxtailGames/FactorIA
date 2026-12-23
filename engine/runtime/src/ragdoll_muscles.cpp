@@ -21,7 +21,7 @@
 namespace fa::ragdoll_detail {
 namespace {
 
-constexpr float kMuscle = 4.0f;       // torque at full strength, in times what holds the limb out against gravity
+constexpr float kMuscle = 4.0f;        // torque at full strength, in times what holds the limb out against gravity
 constexpr float kFadeSeconds = 0.25f;  // a hit that has recovered: the blend from the bodies back to the animation
 constexpr float kTeleport = 1.0f;      // meters in a step: the character was put somewhere else, the bodies go with it
 constexpr int kBalanceRestSteps = 30;
@@ -270,7 +270,8 @@ void drive(World& world, Entity e, Ragdoll& r, const RagdollBodies& bodies, cons
             carried += mass;
             weighted += (rest[std::size_t(c.node)] * c.attach).translation() * mass;
         }
-        const float lever = carried > 0.0f ? length(weighted / carried - rest[std::size_t(b.node)].translation()) : 0.0f;
+        const float lever =
+            carried > 0.0f ? length(weighted / carried - rest[std::size_t(b.node)].translation()) : 0.0f;
         const float torque = m * kMuscle * gravity * carried * (lever + 0.03f * (high - low)) * scale;
 
         const RagdollBody& p = bodies.list[parent];
