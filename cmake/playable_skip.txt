@@ -34,7 +34,7 @@ case: m111.2c foliage: windMask and the push fields have their defaults and are 
 case: ik3d: foot placement lowers the pelvis for a lower foot and lifts a foot onto a step
 case: ik3d: foot placement tilts the foot to a slope and a two-bone solver follows a named entity
 case: anim3d: the Animator plays a 3D clip file on a skinned rig, with events, looping and a changed file
-# test_anim_blend.cpp: 14 of 18 cases (the others check the weights, the contacts and a 2D clip Animator)
+# test_anim_blend.cpp: 18 of 22 cases (the others check the weights, the contacts and a 2D clip Animator)
 case: anim blend: the clip, the time and the weights of a blend state
 case: anim blend: animator.play of the heaviest clip replaces the blend
 case: anim blend: with sync the feet of walk and run land together at every weight
@@ -49,6 +49,10 @@ case: anim blend: a parameter that jumps, is missing or is no number
 case: anim blend: a blend that does not loop finishes
 case: anim blend: the same state hash and palettes with 0, 1 and 3 job threads
 case: anim blend: a warm step of a blend allocates nothing
+case: anim blend: a state that fades out keeps its own loop
+case: anim blend: a save while states of different loop fade keeps each one's loop and the speed
+case: anim blend: the heaviest clip is the one that weighs most over all its points
+case: anim blend: a clip of no length fires its start once, in a blend as alone
 # test_anim_graph.cpp: 2 of 15 cases
 case: anim graph: a warm step of the skeleton allocates nothing
 case: anim graph: a graph assigned to a started Animator is entered, on a skeleton

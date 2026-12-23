@@ -44,9 +44,9 @@ struct TempProject {
         clear_anim3d_cache();
         clear_anim_graph_cache();
         std::error_code ec;
-        std::filesystem::copy_file(
-            std::filesystem::path(FA_REPO_ROOT) / "engine/render/tests/data/skinned_two_bone.gltf", dir / "rig.gltf",
-            ec);
+        std::filesystem::copy_file(std::filesystem::path(FA_REPO_ROOT) /
+                                       "engine/render/tests/data/skinned_two_bone.gltf",
+                                   dir / "rig.gltf", ec);
         REQUIRE_FALSE(ec);
         write_clips();
     }
@@ -150,7 +150,8 @@ void check_weights(const std::vector<float>& got, const std::vector<float>& want
 }  // namespace
 
 TEST_CASE("anim blend: 1d weights are linear between neighbours and clamped at the ends") {
-    const char* blend = R"({"type":"1d","x":"v","points":[{"clip":"a","at":0},{"clip":"b","at":2},{"clip":"c","at":6}]})";
+    const char* blend =
+        R"({"type":"1d","x":"v","points":[{"clip":"a","at":0},{"clip":"b","at":2},{"clip":"c","at":6}]})";
     check_weights(weights(blend, 0), {1, 0, 0});
     check_weights(weights(blend, 0.5f), {0.75f, 0.25f, 0});
     check_weights(weights(blend, 2), {0, 1, 0});
@@ -276,8 +277,9 @@ TEST_CASE("anim blend: the shared phase after 10,000 steps, weighted cycle and r
 TEST_CASE("anim blend: events come from the heaviest clip, once, and `all` ones from every clip that weighs") {
     TempProject project;
     World w;
-    const Entity e = add_animator(w, "hero", moving(true, 2.0f,
-                                                    R"("events":[{"clip":"walk","time":0,"name":"inline.walk"},
+    const Entity e = add_animator(w, "hero",
+                                  moving(true, 2.0f,
+                                         R"("events":[{"clip":"walk","time":0,"name":"inline.walk"},
                                         {"clip":"run","time":0.1,"name":"inline.run"},
                                         {"clip":"run","time":0.1,"name":"inline.run.all","blend":"all"}],)"));
     Animator& a = *w.get<Animator>(e);
@@ -405,7 +407,8 @@ TEST_CASE("anim blend: a graph file's blend reloads while playing and keeps its 
     };
     graph("4", "");
     World w;
-    const Entity e = add_animator(w, "hero", std::format(R"j({{"clips":{{{}}},"graph":"hero.animgraph.json"}})j", kClips));
+    const Entity e =
+        add_animator(w, "hero", std::format(R"j({{"clips":{{{}}},"graph":"hero.animgraph.json"}})j", kClips));
     Animator& a = *w.get<Animator>(e);
     for (int i = 0; i < 40; ++i) step(w);
     CHECK(weight_of(a, "walk") == doctest::Approx(2.0f / 3.0f));
@@ -540,9 +543,10 @@ TEST_CASE("anim blend: a parameter that jumps, is missing or is no number") {
 TEST_CASE("anim blend: a blend that does not loop finishes") {
     TempProject project;
     World w;
-    const Entity e = add_animator(w, "hero", std::format(R"j({{"clips":{{{}}},"states":{{"once":{{"loop":false,"blend":
+    const Entity e = add_animator(w, "hero",
+                                  std::format(R"j({{"clips":{{{}}},"states":{{"once":{{"loop":false,"blend":
         {{"type":"1d","x":"v","sync":true,"points":[{{"clip":"walk","at":0}},{{"clip":"run","at":1}}]}}}}}}}})j",
-                                                         kClips));
+                                              kClips));
     Animator& a = *w.get<Animator>(e);
     std::vector<std::string> events;
     for (int i = 0; i < 100; ++i) step(w, &events);
@@ -550,6 +554,168 @@ TEST_CASE("anim blend: a blend that does not loop finishes") {
     CHECK(a.time == doctest::Approx(1.2f));
     CHECK(count_of(events, "anim.finished") == 1);
     CHECK(count_of(events, "walk.step") == 1);
+}
+
+namespace {
+
+// Walk and run whose markers are away from 0, so a source that changed its `loop` would jump to another place.
+void write_late_clips() {
+    const auto clip = [](const char* name, const char* duration, const char* markers) {
+        TempProject::write(std::string(name) + ".anim.json",
+                           std::format(R"j({{"format":"factoria.anim3d/1","duration":{},"loop":true,"tracks":[
+            {{"bone":"Tip","channel":"rotation","keys":[{{"t":0,"value":[0,0,0]}},{{"t":{},"value":[0,0,9]}}]}}],
+            "markers":{}}})j",
+                                       duration, duration, markers));
+    };
+    clip("lwalk", "1.2", R"([{"name":"footL","time":0.3},{"name":"footR","time":0.9}])");
+    clip("lrun", "0.7", R"([{"name":"footR","time":0.1},{"name":"footL","time":0.62}])");
+}
+
+// An Animator that goes from `from` to `to` (both a state's JSON) with a fade of 1.5 s when `go` is set.
+std::string leaving(const std::string& from, const std::string& to) {
+    return std::format(R"j({{"clips":{{{},"lwalk":"lwalk.anim.json","lrun":"lrun.anim.json"}},
+        "params":{{"v":2,"go":0}},"states":{{"a":{},"b":{}}},
+        "transitions":[{{"from":"a","to":"b","when":"go > 0","fade":1.5}}]}})j",
+                       kClips, from, to);
+}
+
+const char* kLateBlend = R"("blend":{"type":"1d","x":"v","sync":true,
+    "points":[{"clip":"lwalk","at":1},{"clip":"lrun","at":3}]})";
+
+}  // namespace
+
+TEST_CASE("anim blend: a state that fades out keeps its own loop") {
+    TempProject project;
+    write_late_clips();
+    const std::string looping = std::string("{") + kLateBlend + "}";
+    const std::string once = std::string(R"({"loop":false,)") + kLateBlend + "}";
+    struct Case {
+        const char* what;
+        std::string from, to;
+        int before;  // steps before it leaves
+    };
+    const std::vector<Case> cases = {
+        {"a looping blend to a clip that plays once", looping, R"({"clip":"idle","loop":false})", 40},
+        {"a looping blend to a blend that plays once", looping, once, 40},
+        {"a blend that plays once to a looping clip", once, R"({"clip":"idle"})", 30},
+        {"a blend that plays once to a looping blend", once, looping, 30},
+        {"a looping clip to a clip that plays once", R"({"clip":"walk"})", R"({"clip":"idle","loop":false})", 40},
+        {"a looping clip to a blend that plays once", R"({"clip":"walk"})", once, 40},
+        {"a clip that plays once to a looping clip", R"({"clip":"walk","loop":false})", R"({"clip":"idle"})", 30},
+    };
+    for (const Case& c : cases) {
+        CAPTURE(std::string(c.what));
+        World w, control;  // the control never leaves
+        Animator& a = *w.get<Animator>(add_animator(w, "hero", leaving(c.from, c.to)));
+        Animator& same = *control.get<Animator>(add_animator(control, "hero", leaving(c.from, c.to)));
+        for (int i = 0; i < c.before; ++i) {
+            step(w);
+            step(control);
+        }
+        a.values["go"] = 1;
+        // past the end of every outgoing clip, inside the fade, until the state entered ends (nothing moves after that)
+        for (int i = 0; i < 80 && (i < 40 || a.playing); ++i) {
+            CAPTURE(i);
+            step(w);
+            step(control);
+            REQUIRE(a.state == "b");
+            REQUIRE(a.rt.sources.size() == 2);
+            const auto& out = a.rt.sources.front();
+            const auto& kept = same.rt.sources.back();
+            REQUIRE(out.loop == kept.loop);
+            if (!out.blend.def) {
+                REQUIRE(out.time == kept.time);
+                continue;
+            }
+            REQUIRE(out.blend.phase == kept.blend.phase);
+            REQUIRE(out.blend.voices.size() == kept.blend.voices.size());
+            for (std::size_t v = 0; v < out.blend.voices.size(); ++v)
+                REQUIRE(out.blend.voices[v].time == kept.blend.voices[v].time);
+        }
+    }
+}
+
+TEST_CASE("anim blend: a save while states of different loop fade keeps each one's loop and the speed") {
+    TempProject project;
+    write_late_clips();
+    const std::string looping = std::string("{") + kLateBlend + "}";
+    const std::string once = std::string(R"({"loop":false,"speed":1.5,)") + kLateBlend + "}";
+    const TypeInfo& type = *TypeRegistry::global().find("Animator");
+    for (const std::string& fields :
+         {leaving(looping, R"({"clip":"idle","loop":false,"speed":1.5})"), leaving(looping, once),
+          leaving(once, looping), leaving(R"({"clip":"walk"})", once)}) {
+        CAPTURE(fields);
+        World w1;
+        Animator& a = *w1.get<Animator>(add_animator(w1, "hero", fields));
+        for (int i = 0; i < 30; ++i) step(w1);
+        a.values["go"] = 1;
+        for (int i = 0; i < 30; ++i) step(w1);
+        a.speed = 0.5f;  // a script's, not the state's
+        step(w1);
+        REQUIRE(a.rt.sources.size() == 2);
+        const Json save = object_to_json(type, &a, true, true);  // what a script reads: runtime fields too
+        World w2;
+        const Entity e2 = add_animator(w2, "hero", fields);
+        REQUIRE(object_patch_from_json(type, w2.get<Animator>(e2), Json::parse(save.dump())).ok());
+        Animator& b = *w2.get<Animator>(e2);
+        StateHashOptions options;
+        options.onlyComponents = {"Animator"};  // the two worlds' clocks differ
+        for (int i = 0; i < 90; ++i) {
+            CAPTURE(i);
+            step(w1);
+            step(w2);
+            REQUIRE(b.speed == 0.5f);
+            REQUIRE(b.loop == a.loop);
+            REQUIRE(b.blendState.dump() == a.blendState.dump());
+            REQUIRE(world_state_hash(w2, options).hash == world_state_hash(w1, options).hash);
+        }
+    }
+}
+
+TEST_CASE("anim blend: the heaviest clip is the one that weighs most over all its points") {
+    TempProject project;
+    World w;
+    const Entity e = add_animator(w, "hero",
+                                  std::format(R"j({{"clips":{{{}}},"params":{{"x":0,"y":0}},
+        "states":{{"move":{{"blend":{{"type":"2d","x":"x","y":"y","points":[{{"clip":"idle","at":[0,0]}},
+        {{"clip":"walk","at":[1,0]}},{{"clip":"walk","at":[0,1],"speed":2}}]}}}}}}}})j",
+                                              kClips));
+    Animator& a = *w.get<Animator>(e);
+    a.values["x"] = 3.0 / 7.0;  // idle 0.4, walk 0.3 + 0.3
+    a.values["y"] = 3.0 / 7.0;
+    step(w);
+    CHECK(weight_of(a, "idle") == doctest::Approx(0.4f));
+    CHECK(weight_of(a, "walk") == doctest::Approx(0.6f));
+    CHECK(a.clip == "walk");
+    CHECK(a.time == doctest::Approx(kDt));  // its two points weigh the same: the first one written
+    a.values["x"] = 0.4;
+    a.values["y"] = 0.45;
+    step(w);
+    CHECK(a.clip == "walk");
+    CHECK(a.time == doctest::Approx(4 * kDt));  // the heavier of the two, at twice the speed
+}
+
+TEST_CASE("anim blend: a clip of no length fires its start once, in a blend as alone") {
+    TempProject project;
+    TempProject::write("pose.anim.json", R"({"format":"factoria.anim3d/1","duration":0,"tracks":[
+        {"bone":"Tip","channel":"rotation","keys":[{"t":0,"value":[0,0,5]}]}],
+        "events":[{"t":0,"name":"pose.hit","blend":"all"}]})");
+    const std::string clips = std::string(kClips) + R"(,"pose":"pose.anim.json")";
+    const std::string blend =
+        std::format(R"j({{"clips":{{{}}},"params":{{"v":0}},"states":{{"move":{{"blend":{{"type":"1d",
+        "x":"v","points":[{{"clip":"pose","at":0}},{{"clip":"walk","at":2}}]}}}}}}}})j",
+                    clips);
+    // alone, the heaviest of a blend, and under a heavier one
+    for (const auto& [fields, v] : {std::pair(std::format(R"({{"clips":{{{}}},"clip":"pose"}})", clips), 0.0),
+                                    std::pair(blend, 1.0), std::pair(blend, 1.5)}) {
+        CAPTURE(v);
+        World w;
+        Animator& a = *w.get<Animator>(add_animator(w, "hero", fields));
+        a.values["v"] = v;
+        std::vector<std::string> events;
+        for (int i = 0; i < 100; ++i) step(w, &events);
+        CHECK(count_of(events, "pose.hit") == 1);
+    }
 }
 
 namespace {
@@ -574,11 +740,10 @@ const char* kNine = R"j({"type":"2d","x":"x","y":"y","space":"directional","sync
 std::vector<Entity> crowd(World& w, int count) {
     std::vector<Entity> out;
     for (int i = 0; i < count; ++i) {
-        out.push_back(add_animator(
-            w, "c" + std::to_string(i),
-            std::format(R"j({{"clips":{{{}}},"rootMotion":"planar","params":{{"x":0,"y":0}},
+        out.push_back(add_animator(w, "c" + std::to_string(i),
+                                   std::format(R"j({{"clips":{{{}}},"rootMotion":"planar","params":{{"x":0,"y":0}},
                 "states":{{"move":{{"blend":{}}}}}}})j",
-                        kClips, kNine)));
+                                               kClips, kNine)));
     }
     return out;
 }

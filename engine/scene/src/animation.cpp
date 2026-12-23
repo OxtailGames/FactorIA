@@ -474,8 +474,9 @@ Result<void> play_clip(World& w, Entity e, Animator& a, std::string_view clip, f
     AnimSource next;
     next.clip = idx;
     if (fade > 0.0f && playing >= 0 && (playing != idx || blended)) {
-        // The clip that played fades out from where it is; one that was still fading out under it is dropped.
-        sync_top(a);
+        // The clip that played fades out from where it is, with its own `loop` (a.loop may already be the next state's);
+        // one that was still fading out under it is dropped.
+        rt.sources.back().time = a.time;
         AnimSource old = rt.sources.back();
         old.fadeElapsed = old.fadeDuration = 0.0f;
         next.fadeDuration = fade;
@@ -494,6 +495,7 @@ Result<void> play_clip(World& w, Entity e, Animator& a, std::string_view clip, f
     const Json& states = *anim_machine(a).states;
     if (clip_ref(rt, idx).loop >= 0 && !(states.is_object() && !states.empty()))
         a.loop = clip_ref(rt, idx).loop == 1;  // the clip file's own `loop`
+    rt.sources.back().loop = a.loop;
     return {};
 }
 
@@ -574,7 +576,7 @@ bool apply_blend(World& w, Entity e, Animator& a, const std::string& name, const
     anim_blend_place(b, phase, next.loop);  // the dominant clip starts at its beginning, the others in step with it
     b.fresh = true;
     if (fade > 0.0f && current_clip(rt) >= 0) {
-        sync_top(a);
+        rt.sources.back().time = a.time;  // what fades out keeps its own `loop`
         AnimSource old = std::move(rt.sources.back());
         old.fadeElapsed = old.fadeDuration = 0.0f;
         next.fadeDuration = fade;
@@ -707,6 +709,7 @@ bool apply_state(World& w, Entity e, Animator& a, const std::string& name, const
     const int clip = current_clip(rt);
     if (!def.hasLoop && clip >= 0 && clip_ref(rt, clip).loop >= 0)
         a.loop = clip_ref(rt, clip).loop == 1;  // a clip file's `loop` is the default of a state that does not say
+    if (clip >= 0) rt.sources.back().loop = a.loop;
     return made;
 }
 
@@ -769,9 +772,9 @@ void fire_events(World& w, Entity e, Animator& a, int index, float from, float t
     static const std::string none;
     const std::string& clipName = index >= 0 ? clip_ref(a.rt, index).name : none;
     if (a.events.is_array())
-        for (std::size_t index = 0; index < a.events.size(); ++index) {
-            const Json& ev = a.events[index];
-            if (!inline_event_usable(w, e, false, index, ev)) continue;  // a wrong JSON type: said once, skipped
+        for (std::size_t i = 0; i < a.events.size(); ++i) {
+            const Json& ev = a.events[i];
+            if (!inline_event_usable(w, e, false, i, ev)) continue;  // a wrong JSON type: said once, skipped
             const auto cit = ev.find("clip");
             if (cit == ev.end() || cit->get_ref<const std::string&>() != clipName) continue;
             if (const auto b = ev.find("blend"); everyOnly && (b == ev.end() || *b != "all")) continue;
@@ -806,7 +809,11 @@ void fire_events(World& w, Entity e, Animator& a, int index, float from, float t
 void fire_blend_events(World& w, Entity e, Animator& a, const AnimBlendLayer& b) {
     const std::size_t dom = std::size_t(b.dominant);
     auto fire = [&](const AnimBlendVoice& v, bool everyOnly) {
-        if (v.clip < 0 || v.duration <= 0.0f) return;
+        if (v.clip < 0) return;
+        if (v.duration <= 0.0f) {  // it has only its start: once, as when it plays alone
+            if (b.fresh) fire_events(w, e, a, v.clip, -1.0f, 0.0f, everyOnly);
+            return;
+        }
         float from = b.fresh && v.from <= 1.0e-6f ? -1.0f : v.from;
         int wraps = a.loop ? int(std::clamp<long>(std::lround((v.from + v.moved - v.time) / v.duration), 0, 1000)) : 0;
         for (; wraps > 0; --wraps) {
@@ -1274,10 +1281,10 @@ bool state_fits(const Json& state, const AnimatorRuntime& rt) {
             if (!holds_string(l, "state", s.blend.state) || times == l.end() || !times->is_array() ||
                 times->size() != s.blend.voices.size() || l.find("phase") == l.end() || l.find("fresh") == l.end())
                 return false;
-        } else if (!holds_string(l, "clip", clip_ref(rt, s.clip).name) || l.find("time") == l.end() ||
-                   l.find("loop") == l.end()) {
+        } else if (!holds_string(l, "clip", clip_ref(rt, s.clip).name) || l.find("time") == l.end()) {
             return false;
         }
+        if (l.find("loop") == l.end()) return false;
     }
     return true;
 }
@@ -1305,8 +1312,8 @@ void publish_state(Animator& a) {
             } else {
                 l["clip"] = clip_ref(rt, s.clip).name;
                 l["time"] = 0.0;
-                l["loop"] = true;
             }
+            l["loop"] = true;
             l["fade"] = 0.0;
             l["elapsed"] = 0.0;
             layers.push_back(std::move(l));
@@ -1326,8 +1333,8 @@ void publish_state(Animator& a) {
             *l.find("fresh") = s.blend.fresh;
         } else {
             *l.find("time") = double(s.time);
-            *l.find("loop") = s.loop;
         }
+        *l.find("loop") = s.loop;
         *l.find("fade") = double(s.fadeDuration);
         *l.find("elapsed") = double(s.fadeElapsed);
     }
@@ -1358,25 +1365,24 @@ bool restore_blend(World& w, Entity e, Animator& a) {
     if (!m.states->is_object()) return false;
     const auto current = m.states->find(a.state);
     if (current == m.states->end() || !current->is_object()) return false;
-    const AnimStateDef now = anim_state_def(*current, true);
-    a.loop = now.loop;
-    a.speed = now.speed;
+    const AnimStateDef now = anim_state_def(*current, true);  // `speed` stays as the save wrote it into the Animator
     constexpr double kLong = 1.0e9;
     std::vector<AnimSource> sources;
     sources.reserve(2);
     for (const Json& l : *layers) {
         if (!l.is_object()) return false;
         AnimSource s;
+        const auto loop = l.find("loop");  // each layer goes on with its own
+        const bool looped = loop != l.end() && loop->is_boolean();
         const auto state = l.find("state");
         if (state != l.end() && state->is_string()) {
             const std::string name = state->get<std::string>();
             const auto it = m.states->find(name);
             if (it == m.states->end() || !it->is_object()) return false;
             const AnimStateDef def = anim_state_def(*it, true);
-            const bool loop = a.loop;
             a.loop = def.loop;
             if (!def.blend || !make_blend(w, e, a, name, def, s)) return false;
-            if (name != a.state) a.loop = loop;  // the Animator's own loop is the current state's
+            if (looped) s.loop = loop->get<bool>();
             AnimBlendLayer& b = s.blend;
             anim_blend_place(b, saved_number(l, "phase", 0.0, 1.0), s.loop);
             const auto times = l.find("times");
@@ -1394,17 +1400,19 @@ bool restore_blend(World& w, Entity e, Animator& a) {
             s.clip = find_clip_index(rt, clip->get_ref<const std::string&>());
             if (s.clip < 0) return false;
             s.time = float(saved_number(l, "time", 0.0, kLong));
-            const auto loop = l.find("loop");
-            s.loop = loop == l.end() || !loop->is_boolean() || loop->get<bool>();
-            const AnimClip& c = clip_ref(rt, s.clip);
-            if (sources.size() + 1 == layers->size() && !now.hasLoop && c.loop >= 0) a.loop = c.loop == 1;
+            if (looped)
+                s.loop = loop->get<bool>();
+            else if (sources.size() + 1 == layers->size()) {
+                const AnimClip& c = clip_ref(rt, s.clip);
+                s.loop = !now.hasLoop && c.loop >= 0 ? c.loop == 1 : now.loop;
+            }
         }
         s.fadeDuration = float(saved_number(l, "fade", 0.0, kLong));
         s.fadeElapsed = float(saved_number(l, "elapsed", 0.0, kLong));
         sources.push_back(std::move(s));
     }
     rt.sources = std::move(sources);
-    rt.sources.back().loop = a.loop;
+    a.loop = rt.sources.back().loop;  // the Animator's `loop` is that of what plays on top
     const auto finished = a.blendState.find("finished");
     rt.finished = finished != a.blendState.end() && finished->is_boolean() && finished->get<bool>();
     rt.activeClip = a.clip = clip_ref(rt, rt.sources.back().clip).name;

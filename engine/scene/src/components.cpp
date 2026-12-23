@@ -3781,7 +3781,7 @@ static void register_animator(TypeRegistry& r) {
             "blendState", &Animator::blendState,
             "Runtime state the engine keeps of a blend state and of a cross-fade from or into one: the shared phase, "
             "the clip times and the fade. Empty when no blend plays. To resume after a save, keep it with state, "
-            "clip, time, values and playing, and write them all back before the first step; do not edit it.")
+            "clip, time, speed, values and playing, and write them all back before the first step; do not edit it.")
         .runtime_only();
 }
 

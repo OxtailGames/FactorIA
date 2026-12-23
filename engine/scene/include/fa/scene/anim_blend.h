@@ -25,9 +25,9 @@ struct AnimBlendPoint {
 
 struct AnimBlendDef {
     bool twoD = false;
-    bool directional = false;  // 2d: gradient bands in polar coordinates, not cartesian
-    bool sync = false;         // the clips share one phase
-    std::string x, y;          // parameter names
+    bool directional = false;            // 2d: gradient bands in polar coordinates, not cartesian
+    bool sync = false;                   // the clips share one phase
+    std::string x, y;                    // parameter names
     std::vector<AnimBlendPoint> points;  // 1d: ascending in x; 2d: as written
 };
 

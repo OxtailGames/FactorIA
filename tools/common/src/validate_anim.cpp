@@ -342,8 +342,8 @@ bool read_graph(const std::string& path, AnimGraphAsset& out) {
     return true;
 }
 
-// What a blend state of a 3D Animator asks of its clips, which only their files say: all loop or none does (unless the
-// state has `loop`). And the graph file's `markers` of a clip lie inside it.
+// What only the clip files of a 3D Animator can tell: the graph file's `markers` of a clip lie inside it, and the clips
+// of a blend all loop or none does (unless the state has `loop`).
 void check_blend_clips(const std::string& file, const World& world, Entity e, const Animator& an,
                        const AnimGraphAsset* graph, const SkeletonAsset& skeleton, const std::string& base,
                        ValidationReport& report) {
@@ -352,7 +352,7 @@ void check_blend_clips(const std::string& file, const World& world, Entity e, co
     const bool blends = states.is_object() && std::any_of(states.begin(), states.end(), [](const Json& state) {
                             return state.is_object() && state.contains("blend");
                         });
-    if (!blends) return;
+    if (!blends && !(graph && graph->markers.is_object() && !graph->markers.empty())) return;
     const std::string who = "Animator '" + world.id_of(e) + "'";
     // Each clip's `loop` (-1: the file says nothing, as a glTF does) and length, the clip files over the model's own.
     std::map<std::string, std::pair<int, float>> clips;
@@ -396,7 +396,7 @@ void check_blend_clips(const std::string& file, const World& world, Entity e, co
                      "Give it a time inside the clip, in seconds from its start."});
             }
         }
-    if (world.get<MotionMatcher>(e))
+    if (blends && world.get<MotionMatcher>(e))
         report.warnings.push_back(
             {file, base,
              who + " has blend states and the entity a MotionMatcher: the MotionMatcher writes the pose, so the "

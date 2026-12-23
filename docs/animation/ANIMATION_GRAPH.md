@@ -130,21 +130,22 @@ one, else at the same part of the length. It works from and to `clip` states too
 
 ### What the Animator shows
 
-- `clip` and `time` are those of the clip that weighs the most (the first point written, on a tie). Entering a synced
-  blend starts that clip at its beginning.
+- `clip` and `time` are those of the clip that weighs the most, over all the points that name it, at its heaviest
+  point (on a tie, the first one written). Entering a synced blend starts that clip at its beginning.
 - `blendWeights` (read only) has the weight of each clip of the state that plays, `{}` outside a blend.
 - Setting `clip` or calling `animator.play` leaves the blend, as it leaves any state. Setting `time` moves the heaviest
   clip there and the others with it.
 - Events fire from the heaviest clip. An event with `"blend": "all"` (in `Animator.events` or in a 3D clip file) fires
   from every clip of the blend that weighs more than 0.01. A state fading out fires none.
+- What fades out, a `clip` or a blend, keeps its own `loop`: a walk goes on walking under a jump that plays once.
 - Root motion is the sum of what each clip travels, by weight.
 
 ### Saving a blend
 
-`blendState` holds what `clip` and `time` cannot say: the phase, the time of each clip and the fade in progress. It is
-saved and hashed with the other fields, and is `{}` when no blend plays or fades. To restore an `Animator` by hand, write
-back `state`, `clip`, `time`, `values`, `playing` and `blendState` before its first step: the blend goes on from there,
-and `onEnter` is not sent.
+`blendState` holds what `clip` and `time` cannot say: the phase, the time of each clip, and the fade in progress with the
+`loop` of each side. It is a runtime field like `time`: hashed, not written to scene files, and `{}` when no blend
+plays or fades. To restore an `Animator` by hand, write back `state`, `clip`, `time`, `speed`, `values`, `playing` and `blendState` before its first
+step: the blend goes on from there, and `onEnter` is not sent.
 
 ### Limits
 
@@ -159,8 +160,9 @@ For every Animator with a graph or a state machine, its layers and every `*.anim
 - a `from`, `to` or `state` that names no state, and a state's `clip` the Animator does not have;
 - a transition with neither `when` nor `onFinish`, which never fires;
 - in a `blend`: unknown keys, parameters and clips, points out of order, at the same position or (2d) all on one line,
-  a blend of 2D clips, and clips that loop mixed with clips that do not (unless the state says `loop`); as warnings,
-  markers of the graph file after the end of their clip and a `MotionMatcher` on the same entity;
+  a blend of 2D clips, and clips that loop mixed with clips that do not (unless the state says `loop`); as a warning,
+  a `MotionMatcher` on the same entity;
+- as warnings, markers of the graph file after the end of their clip (with or without a `blend`);
 - `when` expressions outside the grammar, and names compared that are no parameter;
 - a parameter whose type differs between the file and the inline fields;
 - as warnings, states no transition leads to from the start state (a script that sets `state` still reaches them) and a

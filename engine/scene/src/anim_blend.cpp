@@ -11,8 +11,8 @@
 namespace fa {
 namespace {
 
-constexpr float kBig = 1.0e6f;     // the largest position of a point
-constexpr float kSame = 1.0e-4f;   // positions closer than this are the same point
+constexpr float kBig = 1.0e6f;      // the largest position of a point
+constexpr float kSame = 1.0e-4f;    // positions closer than this are the same point
 constexpr float kOrigin = 1.0e-4f;  // a point this close to (0, 0) is at the origin
 
 bool read_position(const Json& j, float& out) {
@@ -30,9 +30,7 @@ struct Polar {
     float x = 0.0f, y = 0.0f;
 };
 
-float angle_between(const Polar& a, const Polar& b) {
-    return det::atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y);
-}
+float angle_between(const Polar& a, const Polar& b) { return det::atan2(a.x * b.y - a.y * b.x, a.x * b.x + a.y * b.y); }
 
 // The smallest gradient band of point i among the others, in (magnitude, angle * 2) space.
 float polar_band(const Polar* points, std::size_t n, std::size_t i, const Polar& p, float angle) {
@@ -163,12 +161,14 @@ std::vector<AnimGraphIssue> read_anim_blend(const Json& blend, const std::string
     };
     const std::string type = text("type");
     if (type != "1d" && type != "2d")
-        say(pointer + "/type", "`type` must be \"1d\" or \"2d\"", "1d blends along one parameter, 2d over two (x and y).");
+        say(pointer + "/type", "`type` must be \"1d\" or \"2d\"",
+            "1d blends along one parameter, 2d over two (x and y).");
     out.twoD = type == "2d" || (type != "1d" && blend.contains("y"));
     out.x = text("x");
     out.y = out.twoD ? text("y") : std::string();
     if (out.x.empty()) say(pointer + "/x", "`x` must name a parameter", "e.g. \"x\": \"speed\".");
-    if (out.twoD && out.y.empty()) say(pointer + "/y", "a 2d blend needs `y`, a parameter name", "e.g. \"y\": \"side\".");
+    if (out.twoD && out.y.empty())
+        say(pointer + "/y", "a 2d blend needs `y`, a parameter name", "e.g. \"y\": \"side\".");
     if (!out.twoD && blend.contains("y"))
         say(pointer + "/y", "a 1d blend has no `y`", "Set \"type\": \"2d\", or remove `y`.");
     if (const auto it = blend.find("space"); it != blend.end()) {
@@ -213,10 +213,10 @@ std::vector<AnimGraphIssue> read_anim_blend(const Json& blend, const std::string
         }
         point.clip = clip->get<std::string>();
         const auto pos = j.find("at");
-        const bool ok = pos != j.end() && (out.twoD ? pos->is_array() && pos->size() == 2 &&
-                                                          read_position((*pos)[0], point.x) &&
-                                                          read_position((*pos)[1], point.y)
-                                                    : read_position(*pos, point.x));
+        const bool ok =
+            pos != j.end() && (out.twoD ? pos->is_array() && pos->size() == 2 && read_position((*pos)[0], point.x) &&
+                                              read_position((*pos)[1], point.y)
+                                        : read_position(*pos, point.x));
         if (!ok) {
             say(at + "/at",
                 out.twoD ? "`at` of a 2d point must be [x, y], two numbers" : "`at` of a 1d point must be a number",
@@ -383,11 +383,31 @@ bool anim_blend_update(AnimBlendLayer& layer, const Json& values) {
     const std::size_t n = std::min({layer.voices.size(), def.points.size(), kMaxBlendPoints});
     anim_blend_weights(def, param_value(values, def.x), param_value(values, def.y), weights);
     bool changed = false;
-    std::size_t dominant = 0;
     for (std::size_t i = 0; i < n; ++i) {
         changed = changed || layer.voices[i].weight != weights[i];
         layer.voices[i].weight = weights[i];
-        if (weights[i] > weights[dominant]) dominant = i;
+    }
+    // The dominant clip is the one that weighs most over all its points, and it plays at its heaviest point. On a tie,
+    // the first one written.
+    std::size_t dominant = 0;
+    float most = -1.0f;
+    for (std::size_t i = 0; i < n; ++i) {
+        const int clip = layer.voices[i].clip;
+        float total = 0.0f;
+        std::size_t heaviest = i;
+        for (std::size_t j = 0; j < n; ++j) {
+            if (layer.voices[j].clip != clip) continue;
+            if (j < i) {  // counted at its first point
+                total = -1.0f;
+                break;
+            }
+            total += weights[j];
+            if (weights[j] > weights[heaviest]) heaviest = j;
+        }
+        if (total > most) {
+            most = total;
+            dominant = heaviest;
+        }
     }
     layer.dominant = int(dominant);
     return changed;
@@ -418,8 +438,8 @@ void anim_blend_place(AnimBlendLayer& layer, double phase, bool loop) {
     layer.phase = loop ? phase - std::floor(phase) : std::clamp(phase, 0.0, 1.0);
     for (std::size_t i = 0; i < layer.voices.size(); ++i) {
         AnimBlendVoice& v = layer.voices[i];
-        v.time = layer.def->sync ? synced_time(layer, i, loop)
-                                 : folded(float(layer.phase) * v.duration, v.duration, loop);
+        v.time =
+            layer.def->sync ? synced_time(layer, i, loop) : folded(float(layer.phase) * v.duration, v.duration, loop);
         v.from = v.time;
         v.moved = 0.0f;
     }

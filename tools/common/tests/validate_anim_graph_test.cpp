@@ -190,3 +190,26 @@ TEST_CASE("validate: the blend states of a skinned Animator") {
     CHECK(at(r.warnings, graph, "/markers/walk/0/time"));
     CHECK(at(r.warnings, "scenes/main.scene.json", "/components/Animator"));
 }
+
+TEST_CASE("validate: a marker after the end of its clip, in a graph without blends") {
+    testing::TempDir tmp;
+    REQUIRE(create_project(tmp.sub("game"), "2d-empty").ok());
+    const stdfs::path dir = tmp.path / "game";
+    stdfs::create_directories(dir / "models");
+    stdfs::create_directories(dir / "anim");
+    stdfs::copy_file(stdfs::path(FA_REPO_ROOT) / "engine/render/tests/data/skinned_two_bone.gltf",
+                     dir / "models/rig.gltf");
+    testing::write_all(dir / "anim/hero.animgraph.json", R"({"format":"factoria.animgraph/1",
+        "markers":{"Bend":[{"name":"footL","time":50}]},
+        "states":{"a":{"clip":"Bend"},"b":{"clip":"Slide"}},
+        "transitions":[{"from":"a","to":"b","onFinish":true,"sync":true}]})");
+    auto scene = load_json_file((dir / "scenes/main.scene.json").string());
+    REQUIRE(scene.ok());
+    (*scene)["entities"].push_back(Json::parse(R"({"id":"hero","name":"hero","components":{
+        "MeshRenderer":{"mesh":"models/rig.gltf"},"Animator":{"graph":"anim/hero.animgraph.json"}}})"));
+    REQUIRE(save_scene_json_file((dir / "scenes/main.scene.json").string(), *scene).ok());
+    const ValidationReport r = validate_project(dir.string());
+    show(r);
+    CHECK(r.ok);
+    CHECK(at(r.warnings, "anim/hero.animgraph.json", "/markers/Bend/0/time"));
+}
