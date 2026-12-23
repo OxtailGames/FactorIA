@@ -7,7 +7,7 @@
 namespace fa {
 
 namespace {
-constexpr std::array<ComponentFeature, 39> kComponentFeatures{{
+constexpr std::array<ComponentFeature, 41> kComponentFeatures{{
     // Mesh3D: 3D meshes, lights, decals, 3D inverse kinematics, crowds, motion matching, occlusion. The Animator is not here: its keyframed 2D clips are in every
     // profile and only its glTF skeleton needs Mesh3D (animation.cpp).
     {"MeshRenderer", Feature::Mesh3D},
@@ -51,6 +51,8 @@ constexpr std::array<ComponentFeature, 39> kComponentFeatures{{
     {"NavMesh3D", Feature::Physics3D},
     {"NavLink3D", Feature::Physics3D},
     {"Buoyancy", Feature::Physics3D},
+    {"Vehicle", Feature::Physics3D},
+    {"Wheel", Feature::Physics3D},
     // Video.
     {"Video", Feature::Video},
 }};

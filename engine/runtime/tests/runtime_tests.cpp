@@ -169,6 +169,25 @@ TEST_CASE("project: errors name the field and give a hint") {
     CHECK_FALSE(load_project((stdfs::temp_directory_path() / "fa_does_not_exist_xyz").generic_string()).ok());
 }
 
+TEST_CASE("project: surfaces are checked at load and kept through a save") {
+    TempProject p("proj_surfaces", R"({"name":"x","surfaces":{"mud":{"base":"dirt","grip":0.3}}})", nullptr);
+    auto r = load_project(p.path());
+    REQUIRE(r.ok());
+    CHECK(r->surfaces["mud"]["grip"] == 0.3);
+    REQUIRE(save_project(p.path(), *r).ok());
+    auto again = load_project(p.path());
+    REQUIRE(again.ok());
+    CHECK(again->surfaces == r->surfaces);
+    again->surfaces = Json::object();
+    CHECK_FALSE(again->to_json().contains("surfaces"));
+
+    TempProject q("proj_surfaces_bad", R"({"name":"x","surfaces":{"mud":{"base":"dirty"}}})", nullptr);
+    auto bad = load_project(q.path());
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().message.find("/surfaces/mud/base") != std::string::npos);
+    CHECK(bad.error().hint.find("dirt") != std::string::npos);
+}
+
 TEST_CASE("project: runtime.scriptMemoryMB and scriptFrameBudgetMs take a number or a number per platform") {
     auto load = [](const std::string& tag, const std::string& runtime) {
         const std::string text = R"({"name":"x","runtime":)" + runtime + "}";

@@ -25,6 +25,7 @@
 #include "fa/scene/spline_junction.h"
 #include "fa/scene/spline_mesh.h"
 #include "fa/scene/soft_body2d.h"
+#include "fa/scene/vehicle.h"
 #include "fa/scene/water.h"
 #include "fa/scene/tilemap.h"
 #include "fa/scene/voxel_volume.h"
@@ -168,6 +169,8 @@ public:
     void defer_missing_refs() { deferMissing_ = true; }
     // A streamed cell loads under `root`: an entity reference reaches only what the cell holds or what is outside every cell.
     void set_cell_root(Entity root) { cellRoot_ = root; }
+    // The values come from a script or a command, not from a file: no read-only field, saved or not.
+    void set_edit(bool edit) { edit_ = edit; }
     World& world() { return world_; }
 
 private:
@@ -186,6 +189,7 @@ private:
     bool deferMissing_ =
         false;  // a reference to an id that does not exist yet is a warning and goes to report_.deferred
     std::vector<std::string> prefabStack_;
+    bool edit_ = false;
     Entity cellRoot_ = kNullEntity;  // set while a streamed cell loads (SceneLoadOptions::streamedCell)
 };
 
@@ -326,7 +330,9 @@ bool Loader::apply_component(Entity e, const TypeInfo& type, const Json& fieldsI
                 warn(fptr, std::move(text),
                      "The field keeps working until it is removed (the component's page in docs/reference says what to "
                      "use).");
-        if (f->readOnly) {
+        // A read-only field that is saved (a Vehicle's rpm and gear) is state save_scene wrote: it loads back. Scripts
+        // and commands cannot set it (PatchSource::Edit).
+        if (f->readOnly && (edit_ || !f->serialized)) {
             error(fptr, "Field '" + type.name + "." + f->name + "' is read-only",
                   "Remove it; the engine maintains this value.");
             continue;
@@ -861,6 +867,10 @@ Entity Loader::load_entity(const Json& jIn, Entity parent, const std::string& pt
                 world_problems("VoxelVolume", voxel_volume_problems(*vv));
         if (feature_on(player_features(), Feature::Physics3D))
             if (const Buoyancy* bu = world_.get<Buoyancy>(e)) world_problems("Buoyancy", buoyancy_problems(*bu));
+        if (feature_on(player_features(), Feature::Physics3D)) {
+            if (const Vehicle* ve = world_.get<Vehicle>(e)) world_problems("Vehicle", vehicle_problems(*ve));
+            if (const Wheel* wh = world_.get<Wheel>(e)) world_problems("Wheel", wheel_problems(*wh));
+        }
         if (const ScatterRule* sr = world_.get<ScatterRule>(e))
             world_problems("ScatterRule", scatter_rule_problems(*sr));
         if (const Camera* cam = world_.get<Camera>(e)) {
@@ -992,11 +1002,12 @@ Json component_to_json(const World& world, Entity e, const TypeInfo& type, bool 
     return out;
 }
 
-Result<void> patch_component(World& world, Entity e, const TypeInfo& type, const Json& fields) {
+Result<void> patch_component(World& world, Entity e, const TypeInfo& type, const Json& fields, PatchSource source) {
     if (!world.alive(e))
         return make_error("Cannot patch a component on a dead entity", "Check that the entity still exists.");
     LoadReport report;
     Loader loader(world, report, "<patch>");
+    loader.set_edit(source == PatchSource::Edit);
     bool existed = world.get(e, type) != nullptr;
     std::unique_ptr<DefaultObject> backup;
     if (existed && type.name != "EntityInfo") {

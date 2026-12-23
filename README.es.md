@@ -1,4 +1,4 @@
-<!-- follows README.md sha256:01a1ecc0ac1497cd -->
+<!-- follows README.md sha256:7ccf4e9773191e9f -->
 # FactorIA
 
 [English](README.md) | **Español**
@@ -174,6 +174,7 @@ Temas, una página cada uno:
 - Sonido: [docs/SOUND.md](docs/SOUND.md) (parches de sonido y documentos de audio), [docs/MUSIC.md](docs/MUSIC.md) (canciones como datos).
 - Texto y menús: [docs/TEXT.md](docs/TEXT.md) (fuentes, fuentes de reserva, composición tipográfica, texto de derecha a izquierda, tamaño del texto), [docs/LOCALIZATION.md](docs/LOCALIZATION.md) (tablas de textos, campos `key`, la API `i18n`), [docs/MENUS.md](docs/MENUS.md) (menú principal, opciones, créditos, pantalla de carga, pausa), [docs/UI.md](docs/UI.md) (movimiento declarado de la interfaz: aparecer, irse, pasar el cursor, pulsar, sin código de tweens).
 - Flotar en el agua: [docs/WATER_PHYSICS.md](docs/WATER_PHYSICS.md) (un RigidBody3D con un Buoyancy flota sobre Water: puntos de flotación, empuje, resistencia, la corriente).
+- Vehículos: [docs/VEHICLES.md](docs/VEHICLES.md) (componentes `Vehicle` y `Wheel`, neumáticos y superficies del terreno).
 - Cuerpos blandos en 2D: [docs/SOFT_BODIES_2D.md](docs/SOFT_BODIES_2D.md) (`SoftBody2D`: gelatina, baba, globos y neumáticos que se aplastan, empujan y son empujados).
 - Exteriores: [docs/OUTDOORS.md](docs/OUTDOORS.md) (la hora del día: sol, luna y estrellas según un reloj, curvas `*.daycycle.json` a lo largo de las horas, eventos por hora; un único viento de escena para follaje, sprites, partículas, pelo y nubes; estados del tiempo que se funden a lo largo del día: lluvia, tormenta, nieve, niebla).
 - Diálogos y datos: [docs/DIALOGUE.md](docs/DIALOGUE.md) (conversaciones escritas como un guion: nodos, elecciones, condiciones, identificadores de línea, localización, voz; el lenguaje de expresiones), [docs/DATA_TABLES.md](docs/DATA_TABLES.md) (tablas tipadas de datos del juego en `*.table.json`, con columnas calculadas y CSV).

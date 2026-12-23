@@ -234,7 +234,7 @@ Json prefab_overrides(Engine::Impl& I, const Json& a) {
 }
 
 void patch_back(World& w, const PrefabChange& c, const TypeInfo& t, const Json& fields) {
-    auto r = patch_component(w, c.entity, t, fields);
+    auto r = patch_component(w, c.entity, t, fields, PatchSource::File);
     if (!r.ok()) revert_failed(w, c, r.error().message);
 }
 
@@ -264,10 +264,10 @@ void undo_revert(World& w, const PrefabChange& c) {
         case PrefabChange::Kind::Field: {
             Json fields = Json::object();
             fields[c.field.substr(1)] = c.value;
-            (void)patch_component(w, c.entity, *t, fields);
+            (void)patch_component(w, c.entity, *t, fields, PatchSource::File);
             break;
         }
-        case PrefabChange::Kind::Component: (void)patch_component(w, c.entity, *t, c.value); break;
+        case PrefabChange::Kind::Component: (void)patch_component(w, c.entity, *t, c.value, PatchSource::File); break;
         case PrefabChange::Kind::RemovedComponent: w.remove(c.entity, *t); break;
         case PrefabChange::Kind::Child: break;
     }
@@ -508,7 +508,8 @@ bool update_other(Engine::Impl& I, const OtherInstance& other, const PrefabChang
         }
         if (c.kind == PrefabChange::Kind::Component) {
             if (w.get(target, *t)) return true;  // it added the same component itself
-            auto r = patch_component(w, target, *t, localize_component(w, other.root, *t, c.fileValue));
+            auto r =
+                patch_component(w, target, *t, localize_component(w, other.root, *t, c.fileValue), PatchSource::File);
             if (!r.ok()) {
                 note = "Could not add " + c.component + " to " + where + ": " + r.error().message;
                 return false;

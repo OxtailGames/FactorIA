@@ -11,6 +11,7 @@
 //                "fullscreen": false, "vsync": true, "orientation": "landscape",
 //                "pixelArt": false },
 //   "physics": { "fixedHz": 60, "pixelsPerMeter": 100 },
+//   "surfaces": { "tarmacRace": { "base": "asphalt", "grip": 1.1 } },   // ground surfaces: fa/scene/surface.h
 //   "input": { "actions": { "jump": ["Space", "W"] }, "deadzone": 0.2 },   // deadzone: gamepad sticks and triggers; "schemes": key sets of local players
 //   "platforms": ["windows", "macos", "linux", "ios", "android"],
 //   "feedbackFile": "ENGINE_FEEDBACK.json",
@@ -175,6 +176,9 @@ struct ProjectSettings {
     // before they allocate. The defaults are the ImportLimits defaults; the tools pass these to the importers.
     ImportLimits importLimits;
     FloatingOriginSettings floatingOrigin;  // "world": {"floatingOrigin": {"enabled", "threshold", "step", "anchor"}}
+    // "surfaces": the ground surfaces the game changes or adds, checked by load_project; surface_table() of
+    // fa/scene/surface.h gives the table.
+    Json surfaces = Json::object();
     Json inputActions = Json::object();
     Json inputSchemes = Json::
         object();  // "input.schemes": the key sets local players can use (Input::set_key_schemes checks them at start)

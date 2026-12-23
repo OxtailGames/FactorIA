@@ -205,3 +205,12 @@ a.set('EntityInfo', { tags: ['z'] }); 1)");
     eval_ok(r.h, "world.find('a').position = vec3(4, 5, 6); 1");
     CHECK(cw.world_position(a).y == 5.0f);
 }
+
+TEST_CASE("component views: no way of writing sets a read-only field that is saved") {
+    Rig r("views_readonly_saved");
+    eval_ok(r.h, "world.find('a').add('Vehicle', {throttle: 0.5}); 0");
+    CHECK(has(eval_err(r.h, "world.find('a').set('Vehicle', {throttle: 1, rpm: 9000})"), "read-only"));
+    CHECK(has(eval_err(r.h, "world.find('b').add('Vehicle', {currentGear: 5})"), "read-only"));
+    CHECK(eval_ok(r.h, "world.find('a').get('Vehicle').throttle").get<double>() == doctest::Approx(0.5));
+    CHECK(eval_ok(r.h, "world.find('a').get('Vehicle').rpm").get<double>() == doctest::Approx(0));
+}

@@ -170,7 +170,7 @@ PatchOutcome apply_scene_patch(World& world, const Json& patch) {
                     continue;
                 }
                 apply_fields(fields, id + "." + name, out,
-                             [&](const Json& f) { return patch_component(world, e, *type, f); });
+                             [&](const Json& f) { return patch_component(world, e, *type, f, PatchSource::File); });
             }
         }
         if (const Json* remove = member(c, "remove"); remove && remove->is_array()) {
