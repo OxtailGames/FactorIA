@@ -1369,9 +1369,10 @@ AnimMachine anim_machine(const Animator& a) {
 
 namespace {
 
+constexpr int kPollCalls = 15;  // as the 2D clip files (clip_animator.cpp)
+
 // Merges again what changed, and records in `a.rt.graph` what a started machine has to do about it.
 void rebuild_graph(World& w, Entity e, Animator& a, bool poll) {
-    constexpr int kPollCalls = 15;  // as the 2D clip files (clip_animator.cpp)
     AnimGraphRuntime& g = a.rt.graph;
     const bool pathChanged = !g.built || g.path != a.graph;
     std::shared_ptr<const AnimGraphAsset> file = g.file;
@@ -1486,6 +1487,13 @@ void anim_graph_ensure(World& w, Entity e, Animator& a) {
     const AnimGraphRuntime& g = a.rt.graph;
     if (g.built ? g.path == a.graph : a.graph.empty()) return;
     if (anim_graph_sync(w, e, a, false).reloaded) add_new_params(a);
+}
+
+void anim_graph_refresh(World& w, Entity e, Animator& a) {
+    if (a.graph.empty() && !a.rt.graph.built) return;
+    a.rt.graph.sincePoll = kPollCalls;
+    rebuild_graph(w, e, a, true);
+    if (a.rt.graph.reloaded) add_new_params(a);
 }
 
 AnimStateDef anim_state_def(const Json& state, bool boolSpeed) {

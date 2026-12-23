@@ -3118,6 +3118,23 @@ void seek_top(Animator& p, float seconds) {
     rt.prevTime = rt.lastTime = p.time;
 }
 
+// `live` as the next Play would have it: a copy with its graph as the file and the fields are now, the values that
+// `request` gives and the start value of every other parameter.
+Animator scrub_copy(World& w, Entity e, Animator& live, const AnimatorScrub& request) {
+    // Before Play the entity itself takes the refresh: its runtime remembers what the file is wrong about, so a scrub on
+    // every frame says it once.
+    if (!live.rt.started) anim_graph_refresh(w, e, live);
+    Animator a = live;
+    if (live.rt.started) anim_graph_refresh(w, e, a);
+    if (!a.values.is_object()) a.values = Json::object();
+    for (auto it = request.values.begin(); it != request.values.end(); ++it) a.values[it.key()] = it.value();
+    const Json& params = *anim_machine(a).params;
+    if (params.is_object())
+        for (auto it = params.begin(); it != params.end(); ++it)
+            if (!a.values.contains(it.key())) a.values[it.key()] = it.value();
+    return a;
+}
+
 // The state `path` of `p`, alone (no fade) at `seconds`. `p` is a copy that no world holds: nothing is entered, so no
 // event fires.
 void scrub_player(World& w, Entity e, Animator& p, const std::string& path, const std::optional<float>& seconds) {
@@ -3151,10 +3168,8 @@ void prepare_root(World& w, Entity e, Animator& p) {
     }
 }
 
-Result<Json> scrub_gltf(World& w, Entity e, const Animator& live, const AnimatorScrub& request,
-                        const std::string& state) {
-    Animator a = live;  // a copy: everything below changes it alone
-    for (auto it = request.values.begin(); it != request.values.end(); ++it) a.values[it.key()] = it.value();
+// `a` is the copy: everything below changes it alone.
+Result<Json> scrub_gltf(World& w, Entity e, Animator& a, const AnimatorScrub& request, const std::string& state) {
     const Json& states = *anim_machine(a).states;
     const bool machine = states.is_object() && !states.empty();
     if (!machine) {
@@ -3248,8 +3263,9 @@ Result<Json> sample_tracks(const Animator& a, const std::string& name, const std
     return tracks;
 }
 
-Result<Json> scrub_clips(const Animator& a, const AnimatorScrub& request, const std::string& state) {
+Result<Json> scrub_clips(World& w, Entity e, Animator& a, const AnimatorScrub& request, const std::string& path) {
     const Json& states = *anim_machine(a).states;
+    const std::string state = path.empty() ? path : anim_enter_path(w, e, a, a.rt.machine, states, path);
     std::string name = a.clip;
     std::optional<bool> loop = a.loop;
     if (!state.empty()) {
@@ -3271,7 +3287,10 @@ Result<Json> animator_describe(World& w, Entity e) {
     auto found = animator_of(w, e, "animator.state");
     if (!found) return found.error();
     Animator& a = **found;
-    anim_graph_ensure(w, e, a);
+    if (a.rt.started)
+        anim_graph_ensure(w, e, a);
+    else
+        anim_graph_refresh(w, e, a);
     const bool flat = clipanim::uses_clip_files(w, e, a);
     const AnimMachine m = anim_machine(a);
     Json out = Json::object({{"entity", w.id_of(e)},
@@ -3300,9 +3319,10 @@ Result<Json> animator_describe(World& w, Entity e) {
 Result<Json> animator_scrub(World& w, Entity e, const AnimatorScrub& request) {
     auto found = animator_of(w, e, "animator.scrub");
     if (!found) return found.error();
-    Animator& a = **found;
-    anim_graph_ensure(w, e, a);
-    const bool flat = clipanim::uses_clip_files(w, e, a);
+    const bool flat = clipanim::uses_clip_files(w, e, **found);
+    std::string why;
+    if (!flat && !resolve_skeleton(w, e, **found, &why)) return make_error("nothing to pose: " + why);
+    Animator a = scrub_copy(w, e, **found, request);
     const Json& states = *anim_machine(a).states;
     const bool machine = states.is_object() && !states.empty();
     std::string state = request.state;
@@ -3316,13 +3336,10 @@ Result<Json> animator_scrub(World& w, Entity e, const AnimatorScrub& request) {
             return make_error(std::format("parameter '{}' is {}: parameters are numbers or booleans", it.key(),
                                           describe_json_value(*it)));
     Result<Json> out = Json::object();
-    if (flat) {
-        out = scrub_clips(a, request, state);
-    } else {
-        std::string why;
-        if (!resolve_skeleton(w, e, a, &why)) return make_error("nothing to pose: " + why);
+    if (flat)
+        out = scrub_clips(w, e, a, request, state);
+    else
         out = scrub_gltf(w, e, a, request, state);
-    }
     if (!out) return out.error();
     Json result = Json::object({{"entity", w.id_of(e)}, {"kind", flat ? "clips" : "skeletal"}});
     result.update(*out);

@@ -327,8 +327,49 @@ Json undo_call(Json files, Json entities) {
     return Json::object({{"command", "animator.restore"}, {"args", std::move(args)}});
 }
 
-Json file_undo(const std::string& path, const std::optional<std::string>& before) {
-    return Json::object({{"path", path}, {"text", before ? Json(*before) : Json(nullptr)}});
+// `now`: what the edit left in the file, so that taking it back later does not take someone else's edit with it.
+Json file_undo(const std::string& path, const std::optional<std::string>& before,
+               const std::optional<std::string>& now) {
+    return Json::object({{"path", path},
+                         {"text", before ? Json(*before) : Json(nullptr)},
+                         {"now", now ? Json(sha256_hex(*now)) : Json(nullptr)}});
+}
+
+// What the edit of the file `t` breaks in the Animators of the open scenes that use it, in their own fields over it
+// (`own`: what is wrong with the file itself, said already).
+void judge_users(World& w, const Target& t, const Json& after, const std::vector<Found>& own,
+                 std::vector<Found>& warnings) {
+    constexpr std::size_t kMaxUsers = 64;
+    std::vector<Entity> users;
+    w.each<Animator>([&](Entity e, Animator& a) {
+        const bool plain = a.states.empty() && a.transitions.empty() && a.layers.empty() && a.state.empty();
+        if (!plain && a.graph == t.graph && users.size() < kMaxUsers) users.push_back(e);
+    });
+    if (users.empty()) return;
+    auto asset = [&](const Json& doc) {
+        auto out = std::make_shared<AnimGraphAsset>();
+        out->path = t.graph;
+        parse_anim_graph(doc, *out);
+        return out;
+    };
+    const std::shared_ptr<AnimGraphAsset> was = asset(t.doc), now = asset(after);
+    for (const Entity e : users) {
+        Target user;
+        user.e = e;
+        user.entity = w.id_of(e);
+        user.doc = animator_fields(w, e);
+        read_clips(w, e, user);
+        user.clips.reset();  // the clips of a shared graph are anim.check's business
+        user.file = was;
+        const std::vector<Found> before = judge(user, user.doc);
+        user.file = now;
+        for (Found& f : added(before, judge(user, user.doc))) {
+            if (std::any_of(own.begin(), own.end(), [&](const Found& o) { return o.message == f.message; })) continue;
+            f.warning = true;
+            f.message = std::format("entity '{}', in its own Animator fields: {}", user.entity, f.message);
+            warnings.push_back(std::move(f));
+        }
+    }
 }
 
 std::string canonical_text(const Json& graph) {
@@ -352,6 +393,7 @@ Json commit(Engine::Impl& I, Target& t, const Json& after, const Json& args, Jso
     }
     const bool dryRun = flag_arg(args, "dryRun");
     const bool changed = after.dump() != t.doc.dump();  // `!=` would miss a new key order
+    if (changed && !t.inlined()) judge_users(I.world, t, after, news, warnings);
     Json out = t.inlined() ? Json::object({{"entity", t.entity}}) : Json::object({{"graph", t.graph}});
     if (const std::string layer = str_arg(args, "layer"); !layer.empty()) out["layer"] = layer;
     for (auto it = extra.begin(); it != extra.end(); ++it) out[it.key()] = it.value();
@@ -360,9 +402,10 @@ Json commit(Engine::Impl& I, Target& t, const Json& after, const Json& args, Jso
     std::string revision = t.revision(after);
     if (changed && !dryRun) {
         if (!t.inlined()) {
-            put_file(t.graph, canonical_text(after));
+            const std::string text = canonical_text(after);
+            put_file(t.graph, text);
             clear_anim_graph_cache();
-            out["undo"] = undo_call(Json::array({file_undo(t.graph, t.text)}), Json::array());
+            out["undo"] = undo_call(Json::array({file_undo(t.graph, t.text, text)}), Json::array());
         } else {
             Json fields = Json::object(), previous = Json::object();
             for (const char* key : kFields)
@@ -1231,7 +1274,7 @@ Json create(Engine::Impl& I, const Json& args) {
         entities.push_back(had ? Json::object({{"entity", entity}, {"fields", Json::object({{"graph", previous}})}})
                                : Json::object({{"entity", entity}, {"remove", true}}));
     }
-    out["undo"] = undo_call(Json::array({file_undo(f.path, f.before)}), std::move(entities));
+    out["undo"] = undo_call(Json::array({file_undo(f.path, f.before, text)}), std::move(entities));
     return out;
 }
 
@@ -1304,7 +1347,7 @@ Json extract(Engine::Impl& I, const Json& args) {
         clear_anim_graph_cache();
         throw;
     }
-    out["undo"] = undo_call(Json::array({file_undo(f.path, f.before)}),
+    out["undo"] = undo_call(Json::array({file_undo(f.path, f.before, text)}),
                             Json::array({Json::object({{"entity", t.entity}, {"fields", std::move(previous)}})}));
     return out;
 }
@@ -1403,6 +1446,14 @@ Json restore(Engine::Impl& I, const Json& args) {
             if (!bytes.ok()) refuse(w.path + ": " + bytes.error().message, "Check its permissions.", "failed");
             w.before = std::string(bytes->begin(), bytes->end());
         }
+        if (f.contains("now")) {
+            const Json now = w.before ? Json(sha256_hex(*w.before)) : Json(nullptr);
+            if (f["now"] != now)
+                refuse(at + "'" + w.path + "' was changed after the edit this takes back.",
+                       "Take the later edits back first, last one first, or leave `now` out to put the old file over "
+                       "them; nothing was written.",
+                       "conflict");
+        }
         if (f["text"].is_string()) {
             w.after = f["text"].get<std::string>();
             if (w.after->size() > kMaxGraphBytes) refuse(at + "`text` is over the 8 MiB limit.", "Split the graph.");
@@ -1436,6 +1487,17 @@ Json restore(Engine::Impl& I, const Json& args) {
     const TypeInfo& type = *TypeRegistry::global().of<Animator>();
     std::size_t written = 0;
     Json redoEntities = Json::array();
+    auto put_back = [&] {
+        for (std::size_t i = redoEntities.size(); i-- > 0;) {
+            const Json& was = redoEntities[i];
+            if (flag_arg(was, "remove"))
+                I.world.remove(I.world.find(was["entity"].get<std::string>()), type);
+            else
+                set_component(
+                    I.world,
+                    Json::object({{"id", was["entity"]}, {"component", "Animator"}, {"fields", was["fields"]}}));
+        }
+    };
     try {
         for (; written < writes.size(); ++written) put_file(writes[written].path, writes[written].after);
         for (const Edit& edit : edits) {
@@ -1464,11 +1526,15 @@ Json restore(Engine::Impl& I, const Json& args) {
             }
         }
         clear_anim_graph_cache();
+        try {
+            put_back();
+        } catch (const CommandError&) {
+        }
         throw;
     }
     clear_anim_graph_cache();
     Json redoFiles = Json::array();
-    for (const File& w : writes) redoFiles.push_back(file_undo(w.path, w.before));
+    for (const File& w : writes) redoFiles.push_back(file_undo(w.path, w.before, w.after));
     Json out = Json::object({{"files", writes.size()}, {"entities", edits.size()}});
     if (!redoFiles.empty() || !redoEntities.empty())
         out["undo"] = undo_call(std::move(redoFiles), std::move(redoEntities));
@@ -1697,11 +1763,13 @@ void register_animator_authoring_commands(Engine& /*engine*/, Engine::Impl& I) {
         inline_graph);
 
     add("animator.restore", "Undo or redo an animator.* edit: put graph files and Animator fields back.",
-        "Takes the `undo.args` of an animator.* command: `files` [{path, text}] writes each .animgraph.json whole "
-        "(text null deletes it), `entities` [{entity, fields}] sets those Animator fields, or [{entity, remove: true}] "
+        "Takes the `undo.args` of an animator.* command: `files` [{path, text, now}] writes each .animgraph.json whole "
+        "(text null deletes it; with `now`, the SHA-256 of the text the edit left there or null for no file, a file "
+        "changed since is a `conflict`), `entities` [{entity, fields}] sets those Animator fields, or [{entity, "
+        "remove: true}] "
         "removes the component. All or nothing. Result: {files, entities, undo (the redo)}.",
         properties_of(R"({"type":"object","additionalProperties":false,"properties":{
-            "files":{"type":"array","items":{"type":"object"},"description":"[{path, text|null}], up to 16."},
+            "files":{"type":"array","items":{"type":"object"},"description":"[{path, text|null, now?}], up to 16."},
             "entities":{"type":"array","items":{"type":"object"},"description":"[{entity, fields} or {entity, remove}], up to 16."}}})"),
         restore);
 }
