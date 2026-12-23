@@ -275,6 +275,14 @@ std::string skinned_model_path(const World& world, Entity e) {
     return mr && has_model_extension(mr->mesh) ? mr->mesh : std::string();
 }
 
+Result<AttachNames> model_attach_names(const World& world, Entity target) {
+    const std::string path = skinned_model_path(world, target);
+    if (path.empty()) return make_error(std::format("'{}' has no glTF model", world.id_of(target)));
+    const ModelPlaces places = read_places(world, path);
+    if (!places.skeleton) return make_error(places.error);
+    return attach_names(*places.skeleton, places.sockets);
+}
+
 Entity bone_attachment_target(const World& world, Entity e, const BoneAttachment& attachment) {
     if (!attachment.target.is_null())
         return world.alive(attachment.target) && !world.pending_destroy(attachment.target) ? attachment.target

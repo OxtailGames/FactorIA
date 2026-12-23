@@ -54,6 +54,9 @@ struct AttachNames {
     std::vector<std::string> all() const;
 };
 AttachNames attach_names(const SkeletonAsset& skeleton, const std::vector<ModelSocket>& sockets);
+// attach_names of the model of `target`, with the sockets of its import settings: what a picker offers. An error when the
+// entity has no glTF model or the file cannot be read.
+Result<AttachNames> model_attach_names(const World& world, Entity target);
 
 // The model of the entity: Animator.model, else the mesh of its MeshRenderer. "" when neither names a .gltf/.glb.
 std::string skinned_model_path(const World& world, Entity e);

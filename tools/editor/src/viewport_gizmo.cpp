@@ -30,6 +30,37 @@ Mat4 gizmo_parent_world(const World& w, Entity e, Entity parent) {
     return m;
 }
 
+// What a drag of an entity writes: its Transform, in its parent's space; or, while a BoneAttachment holds it, that
+// component's `offset`, `rotation` and `scale`, in the frame of the bone (its Transform does not place it then).
+struct GizmoEdit {
+    Transform start;
+    Mat4 parentWorld = Mat4::identity();
+    bool hasParent = false, held = false;
+};
+
+GizmoEdit gizmo_edit_of(const World& w, Entity e, const Transform& tr) {
+    GizmoEdit out;
+    if (const World::BoneFrame* f = w.bone_frame(e)) {
+        out.start.position = f->offset;
+        out.start.rotation = f->rotation;
+        out.start.scale = f->scale;
+        out.parentWorld = w.world_matrix(f->target) * f->bone;
+        out.hasParent = out.held = true;
+        return out;
+    }
+    out.start = tr;
+    const Entity parent = w.parent(e);
+    out.hasParent = !parent.is_null();
+    if (out.hasParent) out.parentWorld = gizmo_parent_world(w, e, parent);
+    return out;
+}
+
+Json gizmo_write_args(const std::string& id, bool held, const std::string& field, Vec3 v) {
+    const Json value = Json::array({v.x, v.y, v.z});
+    if (!held) return field_edit_args(id, "Transform", field, value);
+    return field_edit_args(id, "BoneAttachment", field == "position" ? "offset" : field, value);
+}
+
 // Where things are on screen for one entity: the panel's mapping of world points and of the mouse onto the drag plane.
 struct GizmoSpace {
     Renderer* r = nullptr;
@@ -139,17 +170,14 @@ void Editor::gizmo_end_drag(bool cancel) {
     if (lastEditKey_ == d.key) lastEditTime_ = time_;
     std::string err;
     if (d.members.empty()) {
-        edit_command(d.key, "scene.set_component",
-                     field_edit_args(d.id, "Transform", field, Json::array({v.x, v.y, v.z})), &err);
+        edit_command(d.key, "scene.set_component", gizmo_write_args(d.id, d.held, field, v), &err);
     } else {
         for (const GizmoDrag::Member& m : d.members) {  // every entity of the group goes back to where it was
-            const Vec3 p = m.start.position;
             edit_command(d.key, "scene.set_component",
-                         field_edit_args(m.id, "Transform", "position", Json::array({p.x, p.y, p.z})), &err);
+                         gizmo_write_args(m.id, m.held, "position", m.start.position), &err);
             if (d.mode == GizmoMode::Move) continue;
             const Vec3 q = d.mode == GizmoMode::Rotate ? m.start.rotation : m.start.scale;
-            edit_command(d.key, "scene.set_component",
-                         field_edit_args(m.id, "Transform", field, Json::array({q.x, q.y, q.z})), &err);
+            edit_command(d.key, "scene.set_component", gizmo_write_args(m.id, m.held, field, q), &err);
         }
     }
     if (play_ == PlayState::Edit && !undo_.empty()) {
@@ -167,10 +195,9 @@ CommandResult Editor::write_group_drag(Vec3 primaryValue, Vec3 groupWorld, float
     GizmoDrag& d = gizmoDrag_;
     CommandResult last;
     last.ok = true;
-    auto put = [&](const std::string& id, const char* field, Vec3 v) {
+    auto put = [&](const GizmoDrag::Member& m, const char* field, Vec3 v) {
         v = {round4(v.x), round4(v.y), round4(v.z)};
-        CommandResult res = edit_command(d.key, "scene.set_component",
-                                         field_edit_args(id, "Transform", field, Json::array({v.x, v.y, v.z})), err);
+        CommandResult res = edit_command(d.key, "scene.set_component", gizmo_write_args(m.id, m.held, field, v), err);
         if (!res.ok) last = res;
     };
     const int axis = d.handle.axis;
@@ -184,7 +211,7 @@ CommandResult Editor::write_group_drag(Vec3 primaryValue, Vec3 groupWorld, float
         } else {
             world = d.pivot + scale_offset(m.startWorld - d.pivot, d.local, ratio);
         }
-        put(m.id, "position", m.hasParent ? world_to_local_position(m.parentWorld, world) : world);
+        put(m, "position", m.hasParent ? world_to_local_position(m.parentWorld, world) : world);
         if (d.mode == GizmoMode::Rotate) {
             Vec3 rot;
             if (m.id == d.id) {
@@ -201,9 +228,9 @@ CommandResult Editor::write_group_drag(Vec3 primaryValue, Vec3 groupWorld, float
                 else
                     rot = (Quat::axis_angle_deg(ax, turn) * Quat::from_euler_deg(m.start.rotation)).to_euler_deg();
             }
-            put(m.id, "rotation", rot);
+            put(m, "rotation", rot);
         } else if (d.mode == GizmoMode::Scale) {
-            put(m.id, "scale",
+            put(m, "scale",
                 m.id == d.id ? primaryValue
                              : Vec3{m.start.scale.x * ratio.x, m.start.scale.y * ratio.y, m.start.scale.z * ratio.z});
         }
@@ -317,15 +344,16 @@ bool Editor::gizmo_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) 
         d.id = w.id_of(sel);
         d.key = "gizmo:" + d.id + ":" + gizmo_mode_name(gizmoMode_) + ":" + std::to_string(uiFrame_);
         d.mouseStart = mouse;
-        d.start = *tr;
+        const GizmoEdit edit = gizmo_edit_of(w, sel, *tr);
+        d.start = edit.start;
+        d.held = edit.held;
         d.pivot = pivotW;
         for (int i = 0; i < 3; ++i) d.local[i] = frame.local[i];
-        const Entity par = w.parent(sel);
-        d.hasParent = !par.is_null();
-        d.parentWorld = d.hasParent ? gizmo_parent_world(w, sel, par) : Mat4::identity();
-        d.last = gizmoMode_ == GizmoMode::Move     ? tr->position
-                 : gizmoMode_ == GizmoMode::Rotate ? tr->rotation
-                                                   : tr->scale;
+        d.hasParent = edit.hasParent;
+        d.parentWorld = edit.parentWorld;
+        d.last = gizmoMode_ == GizmoMode::Move     ? d.start.position
+                 : gizmoMode_ == GizmoMode::Rotate ? d.start.rotation
+                                                   : d.start.scale;
         d.redoBefore = redo_;
         d.dirtyBefore = dirty_;
         if (selection_peek().size() > 1) {
@@ -335,10 +363,11 @@ bool Editor::gizmo_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) 
                 if (!mt) continue;
                 GizmoDrag::Member m;
                 m.id = mid;
-                m.start = *mt;
-                const Entity mp = w.parent(me);
-                m.hasParent = !mp.is_null();
-                m.parentWorld = m.hasParent ? gizmo_parent_world(w, me, mp) : Mat4::identity();
+                const GizmoEdit medit = gizmo_edit_of(w, me, *mt);
+                m.start = medit.start;
+                m.held = medit.held;
+                m.hasParent = medit.hasParent;
+                m.parentWorld = medit.parentWorld;
                 m.startWorld = w.world_position(me);
                 d.members.push_back(std::move(m));
             }
@@ -410,9 +439,7 @@ bool Editor::gizmo_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) 
                 std::string err;
                 CommandResult res;
                 if (d.members.empty()) {
-                    res = edit_command(
-                        d.key, "scene.set_component",
-                        field_edit_args(d.id, "Transform", field, Json::array({value.x, value.y, value.z})), &err);
+                    res = edit_command(d.key, "scene.set_component", gizmo_write_args(d.id, d.held, field, value), &err);
                 } else {
                     res = write_group_drag(value, groupWorld, groupTurn, &err);
                 }
