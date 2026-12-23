@@ -6,6 +6,24 @@
 
 using namespace fa;
 
+namespace {
+
+// Built before main, so before the first log line, and destroyed after main: what a program's global callbacks do with a
+// log sink they hold. AddressSanitizer reports it at the exit of this program when the log's state is already gone.
+struct SinkUntilExit {
+    int id = 0;
+    ~SinkUntilExit() {
+        if (id != 0) remove_log_sink(id);
+    }
+} g_sinkUntilExit;
+
+}  // namespace
+
+TEST_CASE("log: a static object may remove its sink when the program ends") {
+    g_sinkUntilExit.id = add_log_sink([](const LogEntry&) {});
+    CHECK(g_sinkUntilExit.id > 0);
+}
+
 TEST_CASE("log: ring buffer, sinks, counters") {
     set_log_format(LogFormat::None);
     set_log_level(LogLevel::Debug);

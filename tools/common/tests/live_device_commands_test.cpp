@@ -205,7 +205,7 @@ TEST_CASE("live device commands: each command of the list runs in the linked gam
         REQUIRE_FALSE(r.ok);
         CHECK(r.error["code"] == "not_found");
         CHECK(r.error["hint"].get<std::string>().find(std::to_string(id) + " (test device)") != std::string::npos);
-        Device second(dir, pairing_file());
+        Device second(dir, pairing_file(), false);
         REQUIRE(wait_for([&] { return live_host().linked().size() == 2; }, [&] { second.tick(); }));
         const CommandResult any = computer.call("game.state", Json::object({{"device", "any"}}));
         REQUIRE_FALSE(any.ok);
