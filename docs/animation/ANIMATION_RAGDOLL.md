@@ -1,7 +1,8 @@
 # Animation: ragdolls (`Ragdoll`)
 
 Part of [Animation](../ANIMATION.md): a character that physics can take over. It is hit, falls, lies where it falls and
-gets up again.
+gets up again; a part of it can give while the rest goes on walking, its joints can hold the animation like muscles, and
+it can be grabbed and dragged.
 
 `ragdoll.create` gives a character with a skeleton its ragdoll: one body per bone that matters, joined with the limits of
 a body, as ordinary entities you can see and edit.
@@ -10,6 +11,9 @@ a body, as ordinary entities you can see and edit.
 ragdoll.create {"entity": "hero"}
 ragdoll.activate {"entity": "hero", "impulse": [0, 60, -150], "bone": "spine_2"}
 ragdoll.recover {"entity": "hero"}
+ragdoll.hit {"entity": "hero", "bone": "head", "impulse": [0, 0, -20]}
+ragdoll.grab {"entity": "hero", "bone": "hand_r", "to": [0, 1.5, 0]}
+ragdoll.release {"entity": "hero"}
 ```
 
 ```
@@ -96,6 +100,84 @@ mend it, set `Joint3D.broken` to false while the character is animated.
 
 The blend goes between bone rotations, so a limb far from where the clip starts can pass through the floor for a moment.
 Play get-up clips with `Animator.rootMotion` off. `Ragdoll.state = "animated"` snaps back at once, with no blend.
+
+## Muscles
+
+`Ragdoll.power` (0 to 1; 0, the default, is limp) makes the joints of the physical bodies pull towards the pose the
+animation has at that step: the whole character while it is limp, else the bones of `physicalFrom` and what a hit or a
+grab let go. A powered character that is knocked down keeps its shape as it falls, or writhes when its clip does.
+
+```js
+const r = this.entity.get("Ragdoll");
+r.power = 0.7;
+r.strengths = { spine_2: 1, arm_upper_l: 0.2 };   // the left arm hangs, the rest of the trunk holds
+```
+
+- `strengths` multiplies `power` for a bone and everything below it (the nearest one wins; 0 to 4). Names are bone names
+  or rig roles; an unknown one is warned about once.
+- The torque of each joint follows the mass it carries, the length of that limb and the gravity of the scene, so one
+  number works for a child and for a giant.
+- While they pull, the engine writes `Joint3D.targetRotation`, `motorHertz`, `motorDampingRatio` and `maxMotorTorque`,
+  and gives back what was there when the muscles let go. Hinges (knees, elbows) pull about their axis; the limits of a
+  joint win over its muscle.
+- A limb that hangs from a held bone also has its weight carried (`RigidBody3D.gravityScale`, down to 0 at full
+  strength), so it does not droop. A character that is falling keeps its weight.
+- Muscles turn joints: they do not hold the character up. `balance` (0 to 1) pulls a physical pelvis towards the place
+  the animation has for it, weight included, and every physical body with it. At 0 it falls.
+- At rest a powered body sleeps as any other, and wakes when its clip moves it.
+
+## Partial ragdolls
+
+`physicalFrom` lists bones: while the character is animated, their bodies and those below are physical and the others stay
+on their bones, so the legs of a character with `["spine_1"]` walk exactly as before. `["arm_upper_l", "arm_upper_r"]`
+is a pair of loose arms, `["root"]` (the pelvis) all of it. The free part hangs from the held one and goes with the
+character; a move of a meter or more in one step takes it along instead of dragging it. The picture is the bodies for the
+physical bones and the animation for the rest. Emptying the list blends back over `blendTime`.
+
+Root motion, IK3D, the capsule of a `CharacterController3D` and `moveCharacter` go on working, and the bodies of a
+character do not collide with it.
+
+## Hits
+
+```js
+const hit = physics3d.raycast(origin, direction, 100);
+if (hit) ragdoll.hit(hit.entity, { point: hit.point, impulse: direction.mul(30) });
+ragdoll.hit(this.entity, { bone: "head", impulse: [0, 0, -20], duration: 1.0 });
+```
+
+The struck bone and everything below it goes physical in the next fixed step, takes `impulse` (N*s, world axes) as one
+change of speed, spinning too when `point` is given, and keeps `strength` (0.1) of its muscles. Over `duration` (0.6 s)
+the muscles come back along a smooth curve, then the bones blend into the animation for a quarter of a second and the
+bodies are held again. A hit does this at `power` 0 too: it recovers with its full `strengths`. `entity` may be the
+character or one of its bodies (what a raycast finds); the bone is that body's unless `bone` says otherwise, and with
+only a `point` it is the body nearest to it. Hits overlap, the weakest muscle winning; a character keeps the last 32.
+A hit on the pelvis staggers it: the balance gives and comes back with the muscles.
+
+A hit of at least `Ragdoll.fallImpulse` (0: never) knocks the whole character down instead, with that impulse shared by
+all the bodies. While it gets up, lighter hits are ignored (the result says `ignored`).
+
+## Grabbing
+
+```js
+ragdoll.grab(body, { to: hookPosition });                       // hold
+ragdoll.grab(body, { to: handPosition });                       // again: the hold moves, so this drags
+ragdoll.grab(this.entity, { bone: "hand_r", to: crate, breakForce: 900 });
+ragdoll.release(body);
+```
+
+A ball joint from the bone to a world point or to another entity. The held bone and everything below goes physical; held
+by the pelvis (or while getting up) the character goes limp. `strength` (0) is what is left of the held part's muscles.
+
+- A dynamic body with a collider and no `Joint3D` of its own (a crate, a hook) is tied both ways: the joint is put on it,
+  and pulls the bone towards its position.
+- Anything else (a point, a hand bone, a kinematic marker, a body that already has a joint) is followed by a small
+  kinematic entity `grab <bone>`, a child of the character: the held character feels it, it does not feel the character.
+  It moves at 10 m/s at most.
+- `breakForce` (newtons; 0: never) lets go over it, as does losing what it holds on to: `ragdoll.released`
+  `{id, bone, broken}` says so. A joint does not break in its first 0.2 s.
+- A limp character does not get up by itself while it is held; `ragdoll.recover` lets go of every hold.
+
+What is in flight (hits, holds, the joints' own values) is in `Ragdoll.reactions`, saved with the scene and hashed.
 
 ## Many ragdolls
 

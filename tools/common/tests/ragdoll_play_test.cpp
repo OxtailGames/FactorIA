@@ -594,3 +594,475 @@ TEST_CASE("ragdoll.activate and ragdoll.recover teach, and scripts call them") {
     const Json up = r.run("script.eval", {{"code", "ragdoll.recover(world.find('hero'))"}});
     CHECK(up.dump().find("gettingUp") != std::string::npos);
 }
+
+namespace {
+
+// Where the clip has every joint of the skin, whatever the bodies do.
+std::vector<Vec3> clip_joints(World& w, Entity e) {
+    const Animator& a = *w.get<Animator>(e);
+    const Pose& p = a.rt.pose.translation.empty() ? rest_pose(*a.rt.skeleton) : a.rt.pose;
+    const auto globals = pose_globals(*a.rt.skeleton, p);
+    std::vector<Vec3> out;
+    for (int j : a.rt.skeleton->skins.at(0).joints)
+        out.push_back(w.world_matrix(e).transform_point(globals[std::size_t(j)].translation()));
+    return out;
+}
+
+// Where the drawn skin has one bone.
+Vec3 bone_at(World& w, Entity e, const std::string& bone) {
+    const Animator& a = *w.get<Animator>(e);
+    const int n = find_bone_node(*a.rt.skeleton, bone);
+    REQUIRE_MESSAGE(n >= 0, bone);
+    const Pose* p = animator_final_pose(w, e);
+    const auto globals = pose_globals(*a.rt.skeleton, p ? *p : rest_pose(*a.rt.skeleton));
+    return w.world_matrix(e).transform_point(globals[std::size_t(n)].translation());
+}
+
+Entity body_on(Rag& r, Entity e, const std::string& bone) {
+    const RagdollBodies bodies = ragdoll_bodies(r.world(), e);
+    const int i = bodies.find(bone);
+    REQUIRE_MESSAGE(i >= 0, bone);
+    return bodies.list[std::size_t(i)].body;
+}
+
+void set_ragdoll(Rag& r, Entity e, const Json& fields) {
+    r.run("scene.set_component", {{"id", r.world().id_of(e)}, {"component", "Ragdoll"}, {"fields", fields}});
+}
+
+void add_walk(Rag& r, Entity e) {
+    r.ok("anim3d.generate",
+         {{"rig", "assets/models/c.rig.json"}, {"kind", "walk"}, {"out", "assets/anim/walk.anim.json"}});
+    r.run("scene.set_component", {{"id", r.world().id_of(e)},
+                                  {"component", "Animator"},
+                                  {"fields", {{"clips", {{"walk", "assets/anim/walk.anim.json"}}}, {"clip", "walk"}}}});
+}
+
+// The farthest a drawn joint gets from where the clip has it, over `steps`.
+float follow_error(Rag& r, Entity e, int steps) {
+    float worst = 0.0f;
+    for (int i = 0; i < steps; ++i) {
+        r.engine.step(1);
+        worst = std::max(worst, farthest_step(clip_joints(r.world(), e), joints(r.world(), e)));
+    }
+    return worst;
+}
+
+int grab_entities(Rag& r) {
+    int out = 0;
+    for (Entity e : r.world().entities_with<Joint3D>())
+        out += r.world().get<EntityInfo>(e)->name.starts_with("grab ") ? 1 : 0;
+    return out;
+}
+
+void hit(Rag& r, Entity e, const std::string& bone, Vec3 impulse) {
+    r.run("ragdoll.hit",
+          {{"entity", r.world().id_of(e)}, {"bone", bone}, {"impulse", {impulse.x, impulse.y, impulse.z}}});
+}
+
+// Held by its bones again, nothing kept from the reaction and every joint as ragdoll.create left it.
+void check_recovered(Rag& r, Entity e) {
+    CHECK(held(r, e) == int(bodies_of(r, e).size()));
+    CHECK_MESSAGE(doll(r, e).reactions.empty(), doll(r, e).reactions.dump());
+    CHECK(doll(r, e).anchor.size() == 0);
+    for (Entity b : bodies_of(r, e))
+        if (const Joint3D* j = r.world().get<Joint3D>(b)) CHECK(j->motorHertz == 0.0f);
+}
+
+}  // namespace
+
+TEST_CASE("a powered ragdoll follows its walk, and without power it hangs") {
+    Rag r(kPersonModel, "humanoid");
+    add_floor(r);
+    const Entity hero = add_doll(r, "hero");
+    add_walk(r, hero);
+    r.engine.step(2);
+    set_ragdoll(r, hero, {{"physicalFrom", {"spine_1"}}, {"power", 1.0}});
+    r.engine.step(60);
+    CHECK(held(r, hero) < int(bodies_of(r, hero).size()));
+    const float powered = follow_error(r, hero, 120);
+    CHECK_MESSAGE(powered < 0.12f, "a joint is " << powered << " m from the walk");
+    set_ragdoll(r, hero, {{"power", 0.0}});
+    r.engine.step(90);
+    const float loose = follow_error(r, hero, 30);
+    CHECK_MESSAGE(loose > 0.3f, "without power a joint is only " << loose << " m from the walk");
+    set_ragdoll(r, hero, {{"physicalFrom", Json::array()}});
+    r.engine.step(40);
+    check_recovered(r, hero);
+}
+
+TEST_CASE("a powered ragdoll physical from the pelvis is balanced on its walk") {
+    Rag r(kPersonModel, "humanoid");
+    add_floor(r);
+    const Entity hero = add_doll(r, "hero");
+    add_walk(r, hero);
+    r.engine.step(2);
+    set_ragdoll(r, hero, {{"physicalFrom", {"root"}}, {"power", 1.0}, {"balance", 1.0}});
+    r.engine.step(60);
+    CHECK(held(r, hero) == 0);
+    const float worst = follow_error(r, hero, 180);
+    CHECK_MESSAGE(worst < 0.5f, "a joint is " << worst << " m from the walk");
+    // It is the balance that keeps it up.
+    set_ragdoll(r, hero, {{"balance", 0.0}});
+    r.engine.step(120);
+    CHECK(follow_error(r, hero, 30) > 0.8f);
+}
+
+TEST_CASE("a hit moves the arm, and the arm is back within its time") {
+    Rag r(kPersonModel, "humanoid");
+    add_floor(r);
+    const Entity hero = add_doll(r, "hero");
+    r.engine.step(5);
+    const std::vector<Vec3> standing = joints(r.world(), hero);
+    const Vec3 hand = bone_at(r.world(), hero, "hand_l"), foot = bone_at(r.world(), hero, "foot_l");
+    hit(r, hero, "arm_upper_l", {0, 0, -12});
+    float moved = 0.0f;
+    for (int i = 0; i < 20; ++i) {
+        r.engine.step(1);
+        moved = std::max(moved, length(bone_at(r.world(), hero, "hand_l") - hand));
+        CHECK(length(bone_at(r.world(), hero, "foot_l") - foot) < 1e-5f);
+        CHECK(r.world().get<BoneAttachment>(body_on(r, hero, "thigh_l"))->enabled);
+    }
+    CHECK_MESSAGE(moved > 0.1f, "the hand moved " << moved << " m");
+    CHECK(held(r, hero) < int(bodies_of(r, hero).size()));
+    // 0.6 s of recovery and 0.25 s of blend.
+    r.engine.step(34);
+    check_recovered(r, hero);
+    CHECK(farthest_step(standing, joints(r.world(), hero)) < 0.005f);
+}
+
+TEST_CASE("hits overlap, and the character is itself again after the last") {
+    Rag r(kPersonModel, "humanoid");
+    add_floor(r);
+    const Entity hero = add_doll(r, "hero");
+    r.engine.step(5);
+    const std::vector<Vec3> standing = joints(r.world(), hero);
+    hit(r, hero, "arm_lower_l", {0, 0, -10});
+    r.engine.step(10);
+    hit(r, hero, "arm_lower_r", {0, 0, -10});
+    hit(r, hero, "head", {0, 0, -15});
+    r.engine.step(20);
+    hit(r, hero, "arm_lower_l", {0, 8, 0});
+    CHECK(doll(r, hero).reactions.at("hits").size() == 4);
+    float worst = 0.0f;
+    std::vector<Vec3> was = joints(r.world(), hero);
+    for (int i = 0; i < 90; ++i) {
+        r.engine.step(1);
+        const std::vector<Vec3> now = joints(r.world(), hero);
+        worst = std::max(worst, farthest_step(was, now));
+        was = now;
+    }
+    CHECK_MESSAGE(worst < 0.3f, "a joint moved " << worst << " m in one step");
+    check_recovered(r, hero);
+    CHECK(farthest_step(standing, joints(r.world(), hero)) < 0.005f);
+    // A burst keeps the newest only.
+    for (int i = 0; i < 100; ++i) hit(r, hero, "head", {0, 0, -0.1f});
+    CHECK(doll(r, hero).reactions.at("hits").size() == kRagdollMostHits);
+}
+
+TEST_CASE("partial physics on the arms never moves the legs") {
+    Rag r(kPersonModel, "humanoid");
+    add_floor(r);
+    const Entity hero = add_doll(r, "hero");
+    r.engine.step(5);
+    const float hands = bone_at(r.world(), hero, "hand_l").y;
+    set_ragdoll(r, hero, {{"physicalFrom", {"arm_upper_l", "arm_upper_r"}}});
+    for (int i = 0; i < 120; ++i) {
+        r.world().get<Transform>(hero)->position.x += i < 60 ? 0.02f : 0.0f;
+        r.engine.step(1);
+        const std::vector<Vec3> drawn = joints(r.world(), hero), clip = clip_joints(r.world(), hero);
+        for (const char* bone : {"foot_l", "foot_r", "head"}) {
+            const Vec3 at = bone_at(r.world(), hero, bone);
+            float nearest = 1e9f;
+            for (const Vec3& p : clip) nearest = std::min(nearest, length(p - at));
+            CHECK(nearest < 1e-4f);
+        }
+    }
+    CHECK(r.world().get<BoneAttachment>(body_on(r, hero, "thigh_l"))->enabled);
+    CHECK_FALSE(r.world().get<BoneAttachment>(body_on(r, hero, "arm_upper_l"))->enabled);
+    CHECK(hands - bone_at(r.world(), hero, "hand_l").y > 0.2f);  // limp arms hang as far as the shoulder lets them
+    // The arms came along with the character.
+    CHECK(std::fabs(bone_at(r.world(), hero, "hand_l").x - r.world().world_position(hero).x) < 0.7f);
+    set_ragdoll(r, hero, {{"physicalFrom", Json::array()}});
+    r.engine.step(30);
+    check_recovered(r, hero);
+    CHECK(std::fabs(hands - bone_at(r.world(), hero, "hand_l").y) < 0.005f);
+}
+
+TEST_CASE("power 0 is the plain ragdoll, whatever strengths and balance say") {
+    std::vector<std::vector<Vec3>> ends;
+    for (const bool dressed : {false, true}) {
+        Rag r(kPersonModel, "humanoid");
+        add_floor(r);
+        const Entity hero = add_doll(r, "hero");
+        if (dressed) set_ragdoll(r, hero, {{"strengths", {{"head", 2.0}}}, {"balance", 1.0}});
+        r.engine.step(2);
+        knock_down(r, hero, "head", {0, 0, 30});
+        ends.push_back(joints(r.world(), hero));
+        for (Entity b : bodies_of(r, hero))
+            if (const Joint3D* j = r.world().get<Joint3D>(b)) CHECK(j->motorHertz == 0.0f);
+    }
+    CHECK(farthest_step(ends[0], ends[1]) == 0.0f);
+}
+
+TEST_CASE("a limp ragdoll with power holds its pose, and gives its joints back to get up") {
+    Rag r(kPersonModel, "humanoid");
+    add_floor(r);
+    const Entity hero = add_doll(r, "hero", {0, 2, 0});
+    set_ragdoll(r, hero, {{"power", 1.0}});
+    r.engine.step(2);
+    const float tall = bone_at(r.world(), hero, "head").y - bone_at(r.world(), hero, "foot_l").y;
+    r.run("ragdoll.activate", {{"entity", "hero"}, {"impulse", {0, 0, 40}}});
+    r.engine.step(240);
+    // Down, but still straight: head to foot as far apart as standing.
+    CHECK(bone_at(r.world(), hero, "head").y < 0.8f);
+    const float now = length(bone_at(r.world(), hero, "head") - bone_at(r.world(), hero, "foot_l"));
+    CHECK_MESSAGE(now > 0.85f * tall, "head to foot " << now << " of " << tall);
+    r.run("ragdoll.recover", {{"entity", "hero"}});
+    REQUIRE(step_until(r, hero, RagdollState::Animated, 900) > 0);
+    r.engine.step(2);
+    check_recovered(r, hero);
+}
+
+TEST_CASE("a grabbed hand drags the ragdoll 5 m, and release lets it go") {
+    Rag r(kPersonModel, "humanoid");
+    add_floor(r);
+    const Entity hero = add_doll(r, "hero");
+    r.engine.step(2);
+    knock_down(r, hero, "head", {0, 0, 30});
+    const Vec3 start = bone_at(r.world(), hero, "hand_r");
+    const float pelvis = r.world().world_position(body_on(r, hero, "root")).x;
+    Vec3 target = start;
+    for (int i = 0; i < 150; ++i) {
+        target.x = start.x + 5.0f * float(i + 1) / 150.0f;
+        target.y = start.y + 1.0f * std::min(1.0f, float(i) / 30.0f);
+        r.run("ragdoll.grab", {{"entity", "hero"}, {"bone", "hand_r"}, {"to", {target.x, target.y, target.z}}});
+        r.engine.step(1);
+    }
+    r.engine.step(60);
+    CHECK(grab_entities(r) == 1);
+    CHECK_MESSAGE(length(bone_at(r.world(), hero, "hand_r") - target) < 0.15f,
+                  length(bone_at(r.world(), hero, "hand_r") - target));
+    CHECK(r.world().world_position(body_on(r, hero, "root")).x - pelvis > 3.5f);
+    CHECK(doll(r, hero).state == RagdollState::Ragdoll);
+    const Json released = r.run("ragdoll.release", {{"entity", "hero"}});
+    CHECK(released.at("released") == 1);
+    r.engine.step(90);
+    CHECK(grab_entities(r) == 0);
+    CHECK(bone_at(r.world(), hero, "hand_r").y < 0.5f);
+}
+
+TEST_CASE("a grab breaks over its breakForce and says so") {
+    for (const float force : {150.0f, 50000.0f}) {
+        CAPTURE(force);
+        Rag r(kPersonModel, "humanoid");
+        add_floor(r);
+        const Entity hero = add_doll(r, "hero");
+        r.engine.step(2);
+        knock_down(r, hero, "head", {0, 0, 30});
+        r.run("script.eval", {{"code", "globalThis.freed = []; world.on('ragdoll.released', e => freed.push(e))"}});
+        const Vec3 at = r.world().world_position(body_on(r, hero, "root"));
+        r.run("ragdoll.grab",
+              {{"entity", "hero"}, {"bone", "root"}, {"to", {at.x, at.y + 1.5f, at.z}}, {"breakForce", force}});
+        r.engine.step(180);
+        const bool holds = force > 1000.0f;
+        CHECK(grab_entities(r) == (holds ? 1 : 0));
+        CHECK(doll(r, hero).reactions.contains("grabs") == holds);
+        CHECK((r.world().world_position(body_on(r, hero, "root")).y > 1.0f) == holds);
+        const std::string said = r.run("script.eval", {{"code", "JSON.stringify(freed)"}}).dump();
+        CHECK((said.find("broken") != std::string::npos) == !holds);
+    }
+}
+
+TEST_CASE("a crate without a joint of its own holds the hand and is pulled by it") {
+    Rag r(kPersonModel, "humanoid");
+    add_floor(r);
+    const Entity hero = add_doll(r, "hero");
+    r.engine.step(2);
+    const Vec3 hand = bone_at(r.world(), hero, "hand_r");
+    r.run("scene.spawn", {{"name", "crate"},
+                          {"components",
+                           {{"Transform", {{"position", {hand.x, hand.y, hand.z}}}},
+                            {"RigidBody3D", {{"mass", 40}}},
+                            {"Collider3D", {{"size", {0.3, 0.3, 0.3}}}}}}});
+    const Entity crate = named(r, "crate");
+    r.run("ragdoll.grab", {{"entity", "hero"}, {"bone", "hand_r"}, {"to", "crate"}});
+    REQUIRE(r.world().get<Joint3D>(crate) != nullptr);
+    r.engine.step(90);
+    CHECK(grab_entities(r) == 0);
+    // The arm cannot hold 40 kg against gravity: the crate hangs from it, over the floor.
+    CHECK(length(r.world().world_position(crate) - bone_at(r.world(), hero, "hand_r")) < 0.3f);
+    CHECK(r.world().world_position(crate).y > 0.3f);
+    r.run("ragdoll.release", {{"entity", "hero"}});
+    CHECK(r.world().get<Joint3D>(crate) == nullptr);
+    r.engine.step(60);
+    CHECK(r.world().world_position(crate).y < 0.3f);
+    check_recovered(r, hero);
+}
+
+TEST_CASE("powered ragdolls of another size recover from hits and follow") {
+    for (const float scale : {0.5f, 3.0f}) {
+        CAPTURE(scale);
+        Rag r(kPersonModel, "humanoid");
+        add_floor(r);
+        const Entity hero = add_doll(r, "hero", {}, scale);
+        add_walk(r, hero);
+        r.engine.step(2);
+        set_ragdoll(r, hero, {{"physicalFrom", {"spine_1"}}, {"power", 1.0}});
+        r.engine.step(60);
+        const float worst = follow_error(r, hero, 90);
+        CHECK_MESSAGE(worst < 0.2f * scale, "a joint is " << worst << " m from the walk");
+        set_ragdoll(r, hero, {{"physicalFrom", Json::array()}});
+        r.engine.step(30);
+        const float mass = scale * scale * scale;
+        const std::vector<Vec3> was = joints(r.world(), hero);
+        hit(r, hero, "arm_lower_l", {0, 0, -10.0f * mass * scale});
+        r.engine.step(10);
+        CHECK(length(bone_at(r.world(), hero, "hand_l") - clip_joints(r.world(), hero)[0]) > 0.0f);
+        r.engine.step(50);
+        check_recovered(r, hero);
+    }
+}
+
+TEST_CASE("full power on light bodies does not shake at rest") {
+    Rag r(kPersonModel, "humanoid");
+    add_floor(r);
+    const Entity hero = add_doll(r, "hero");
+    r.engine.step(2);
+    for (Entity b : bodies_of(r, hero)) r.world().get<RigidBody3D>(b)->mass = 1.0f;
+    set_ragdoll(r, hero, {{"physicalFrom", {"root"}}, {"power", 1.0}, {"balance", 1.0}});
+    r.engine.step(240);
+    float spin = 0.0f;
+    for (int i = 0; i < 60; ++i) {
+        r.engine.step(1);
+        for (Entity b : bodies_of(r, hero))
+            spin = std::max(spin, length(r.world().get<RigidBody3D>(b)->angularVelocity));
+    }
+    CHECK_MESSAGE(spin < 15.0f, "a body turns at " << spin << " deg/s at rest");
+}
+
+TEST_CASE("a powered ragdoll at rest sleeps, and a new pose wakes it") {
+    Rag r(kPersonModel, "humanoid");
+    add_floor(r);
+    const Entity hero = add_doll(r, "hero");
+    r.engine.step(2);
+    set_ragdoll(r, hero, {{"physicalFrom", {"spine_1"}}, {"power", 1.0}});
+    r.engine.step(360);
+    const int free = int(bodies_of(r, hero).size()) - held(r, hero);
+    REQUIRE(free > 3);
+    int asleep = 0;
+    for (Entity b : bodies_of(r, hero))
+        asleep += !r.world().get<BoneAttachment>(b)->enabled && r.engine.physics().sleeping3d(b) ? 1 : 0;
+    CHECK(asleep == free);
+    add_walk(r, hero);
+    r.engine.step(10);
+    CHECK(sleepers(r, hero) < free);
+    r.engine.step(60);  // from arms held out to arms down is a long way
+    CHECK(follow_error(r, hero, 60) < 0.2f);
+}
+
+TEST_CASE("a ragdoll saved in the middle of a hit and a grab goes on after loading") {
+    Rag r(kPersonModel, "humanoid");
+    add_floor(r);
+    Entity hero = add_doll(r, "hero");
+    r.engine.step(5);
+    const std::vector<Vec3> standing = joints(r.world(), hero);
+    hit(r, hero, "arm_lower_l", {0, 0, -12});
+    const Vec3 hand = bone_at(r.world(), hero, "hand_r");
+    r.run("ragdoll.grab", {{"entity", "hero"}, {"bone", "hand_r"}, {"to", {hand.x, hand.y + 0.3f, hand.z}}});
+    r.engine.step(10);
+    const std::vector<Vec3> mid = joints(r.world(), hero);
+    r.run("scene.save", {{"path", "scenes/mid.scene.json"}});
+    r.run("scene.load", {{"path", "scenes/mid.scene.json"}});
+    hero = named(r, "hero");
+    CHECK(doll(r, hero).reactions.at("hits").size() == 1);
+    CHECK(doll(r, hero).reactions.at("grabs").size() == 1);
+    r.engine.step(1);
+    CHECK(farthest_step(mid, joints(r.world(), hero)) < 0.12f);
+    r.engine.step(60);
+    CHECK_FALSE(doll(r, hero).reactions.contains("hits"));
+    CHECK(grab_entities(r) == 1);
+    r.run("ragdoll.release", {{"entity", "hero"}});
+    r.engine.step(30);
+    check_recovered(r, hero);
+    CHECK(farthest_step(standing, joints(r.world(), hero)) < 0.005f);
+}
+
+TEST_CASE("powered and hit ragdolls simulate the same with 0, 1 and 8 job threads") {
+    std::vector<std::uint64_t> hashes;
+    for (const char* threads : {"0", "1", "8"}) {
+        Rag r(kPersonModel, "humanoid", threads);
+        add_floor(r);
+        const int dolls = 20;
+        for (int i = 0; i < dolls; ++i) {
+            const std::string name = "d" + std::to_string(i);
+            const Entity e = add_doll(r, name, {0.5f * float(i % 4) + 3.0f * float(i / 4), 0, 0.0f});
+            set_ragdoll(r, e, {{"physicalFrom", {i % 2 ? "root" : "spine_1"}}, {"power", 0.6}, {"balance", 0.8}});
+        }
+        r.engine.step(10);
+        for (int i = 0; i < dolls; ++i) hit(r, named(r, "d" + std::to_string(i)), "head", {0, 0, -float(5 + i)});
+        r.engine.step(20);
+        r.run("ragdoll.activate", {{"entity", "d0"}});
+        r.run("ragdoll.grab", {{"entity", "d1"}, {"bone", "hand_r"}, {"to", {0, 2, 1}}});
+        r.engine.step(60);
+        hashes.push_back(world_state_hash(r.world()).hash);
+    }
+    CHECK(hashes[0] == hashes[1]);
+    CHECK(hashes[0] == hashes[2]);
+}
+
+TEST_CASE("ragdoll.hit, grab and release teach, take a body for the entity, and scripts call them") {
+    Rag r(kPersonModel, "humanoid");
+    add_floor(r);
+    const Entity hero = add_doll(r, "hero");
+    r.engine.step(2);
+    auto refusal = [&](const char* command, const Json& args) {
+        const CommandResult got = r.engine.commands().call(command, args);
+        REQUIRE_FALSE(got.ok);
+        return got.error.dump();
+    };
+    const Json push = {0, 0, -5};
+    CHECK(refusal("ragdoll.hit", {{"entity", "hero"}, {"impulse", push}}).find("point") != std::string::npos);
+    CHECK(refusal("ragdoll.hit", {{"entity", "hero"}, {"bone", "haed"}, {"impulse", push}}).find("head") !=
+          std::string::npos);
+    CHECK(refusal("ragdoll.hit", {{"entity", "floor"}, {"impulse", push}}).find("ragdoll.create") != std::string::npos);
+    CHECK(refusal("ragdoll.grab", {{"entity", "hero"}, {"to", {0, 1, 0}}}).find("bone") != std::string::npos);
+    CHECK(refusal("ragdoll.grab", {{"entity", "hero"}, {"bone", "head"}, {"to", "nobody"}}).find("nobody") !=
+          std::string::npos);
+    CHECK(refusal("ragdoll.grab", {{"entity", "hero"}, {"bone", "head"}, {"to", "hero"}}).find("itself") !=
+          std::string::npos);
+    CHECK(r.run("ragdoll.release", {{"entity", "hero"}}).at("released") == 0);
+
+    // What a raycast hits is a body: it stands for its character and bone.
+    const std::string head = r.world().id_of(body_on(r, hero, "head"));
+    const Vec3 at = r.world().world_position(body_on(r, hero, "head"));
+    const Json struck =
+        r.run("ragdoll.hit", {{"entity", head}, {"point", {at.x, at.y, at.z + 0.1f}}, {"impulse", push}});
+    CHECK(struck.at("entity") == r.world().id_of(hero));
+    CHECK(struck.at("bone").get<std::string>() == "head");
+    const Json near = r.run("ragdoll.hit", {{"entity", "hero"}, {"point", {at.x, at.y, at.z}}, {"impulse", push}});
+    CHECK(near.at("bone").get<std::string>() == "head");
+    r.engine.step(70);
+    check_recovered(r, hero);
+
+    r.run("script.eval", {{"code", "ragdoll.hit(world.find('hero'), { bone: 'head', impulse: [0, 0, -5] });"
+                                   "ragdoll.grab('hero', { bone: 'hand_r', to: [1, 2, 0] })"}});
+    r.engine.step(5);
+    CHECK(doll(r, hero).reactions.at("hits").size() == 1);
+    CHECK(grab_entities(r) == 1);
+    const Json freed = r.run("script.eval", {{"code", "ragdoll.release('hero')"}});
+    CHECK(freed.dump().find('1') != std::string::npos);
+
+    // Strong enough, a hit knocks it down.
+    set_ragdoll(r, hero, {{"fallImpulse", 50.0}});
+    CHECK(r.run("ragdoll.hit", {{"entity", "hero"}, {"bone", "head"}, {"impulse", {0, 0, -30}}}).at("knockedDown") ==
+          false);
+    CHECK(r.run("ragdoll.hit", {{"entity", "hero"}, {"bone", "head"}, {"impulse", {0, 0, -60}}}).at("knockedDown") ==
+          true);
+    r.engine.step(2);
+    CHECK(doll(r, hero).state == RagdollState::Ragdoll);
+    CHECK(held(r, hero) == 0);
+
+    r.run("scene.spawn", {{"name", "wide"},
+                          {"components", {{"Transform", {{"scale", {2, 1, 1}}}}, {"Animator", {{"model", r.glb}}}}}});
+    CHECK(r.refusal({{"entity", "wide"}}).find("every axis") != std::string::npos);
+}

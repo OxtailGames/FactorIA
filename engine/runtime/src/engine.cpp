@@ -1052,7 +1052,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             {
                 ProfSystemScope prof(ProfSystem::Physics);
                 // A Ragdoll told to go limp (or back) lets its bodies go before they are stepped.
-                if (feature_on(player_features(), Feature::Physics3D)) ragdoll_apply(world, physics);
+                if (feature_on(player_features(), Feature::Physics3D))
+                    ragdoll_apply(world, physics, float(fixedDt * scale));
                 physics.step(world, float(fixedDt * scale));
             }
             ProfSystemScope prof(ProfSystem::Animation);

@@ -8,8 +8,9 @@
 namespace fa {
 
 // Before physics.step: acts on a `Ragdoll.state` or `impulse` written since the last step (lets the bodies go, or puts
-// them back on their bones) and keeps the bodies where they are when something else moved the character.
-void ragdoll_apply(World& world, Physics& physics);
+// them back on their bones), keeps the bodies where they are when something else moved the character, and does what
+// hits, grabs and `physicalFrom` ask of an animated one. `dt` as in ragdoll_update.
+void ragdoll_apply(World& world, Physics& physics, float dt);
 // After the Animators and IK3D: moves each physical character with its pelvis, poses it from its bodies, counts how
 // long it has been at rest, gets it up, and puts to sleep what is over SceneSettings.ragdollBudget. `dt` is the fixed
 // step already multiplied by the time scale.

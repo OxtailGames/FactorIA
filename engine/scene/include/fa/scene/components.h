@@ -1994,6 +1994,8 @@ struct AnimatorRuntime {
     // Set while a Ragdoll poses this skeleton from its bodies or blends it back (engine/runtime/src/ragdoll.cpp): the
     // pose is built every step, and IK3D and root motion leave the character alone.
     bool ragdollPose = false;
+    // Set while some bones of an animated Ragdoll are physical: the pose is built every step, but IK3D and root motion go on.
+    bool ragdollPartial = false;
     std::uint64_t ragdollSerial = 0;  // poseSerial of the palettes the Ragdoll wrote last
     // A BoneAttachment hangs from a bone of this entity (set by prepare_bone_attachments every step), or a script asked where one
     // is (boneTransform; stays set). Either way the pose is built every step, whatever rateByDistance says: simulation reads it.
@@ -2342,6 +2344,14 @@ struct Ragdoll {
     Json progress = Json::object();  // engine state that is saved with the scene: not for writing
     ArrayF32 fromPose;               // engine state: the pose a get-up started from (translation, rotation per node)
     ArrayF32 anchor;                 // engine state: the entity's world matrix when the bodies were last placed
+    // Muscles, partial physics and hits (engine/runtime/src/ragdoll_muscles.cpp).
+    float power = 0.0f;                 // 0 = limp .. 1 = the joints of its physical bodies hold the animation
+    Json strengths = Json::object();    // {bone: factor} of `power` for that bone and everything below it
+    float balance = 0.0f;               // 0 .. 1: pull of a physical pelvis towards its animated place
+    Json physicalFrom = Json::array();  // bones whose subtrees are physical while animated
+    float fallImpulse = 0.0f;           // N*s: a hit this strong makes it go limp; 0 = none does
+    Json reactions = Json::object();    // engine state that is saved with the scene: hits, grabs, muscles
+    std::string warnedBones;            // runtime: the bone names already reported as unknown
 };
 
 // 3D inverse kinematics on the skinned model of the Animator on the same entity (docs/ANIMATION.md, "3D IK"): after the
