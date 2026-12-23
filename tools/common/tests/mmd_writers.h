@@ -10,6 +10,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "mmd_model.h"
@@ -86,8 +87,7 @@ inline void pmx_text(MmdBytes& b, const std::string& utf8, bool asUtf8) {
         b.out += utf8;
         return;
     }
-    const std::u16string wide =
-        std::filesystem::path(std::u8string(utf8.begin(), utf8.end())).u16string();
+    const std::u16string wide = std::filesystem::path(std::u8string(utf8.begin(), utf8.end())).u16string();
     b.i32(std::int32_t(wide.size() * 2));
     for (const char16_t c : wide) b.u16(std::uint32_t(c));
 }
@@ -446,18 +446,18 @@ inline mmd::Model mmd_character() {
         b.position = at;
         m.bones.push_back(b);
     };
-    bone("センター", -1, {0, 8, 0});       // 0
-    bone("下半身", 0, {0, 11, 0});         // 1
-    bone("上半身", 0, {0, 11, 0});         // 2
-    bone("首", 2, {0, 15, 0});             // 3
-    bone("頭", 3, {0, 16, 0});             // 4
-    bone("左足", 1, {1, 10, 0});           // 5
-    bone("左ひざ", 5, {1, 5.5f, -0.1f});   // 6
-    bone("左足首", 6, {1, 1, 0});          // 7
-    bone("右足", 1, {-1, 10, 0});          // 8
-    bone("右ひざ", 8, {-1, 5.5f, -0.1f});  // 9
-    bone("右足首", 9, {-1, 1, 0});         // 10
-    bone("左足ＩＫ", -1, {1, 1, 0});       // 11
+    bone("センター", -1, {0, 8, 0});         // 0
+    bone("下半身", 0, {0, 11, 0});           // 1
+    bone("上半身", 0, {0, 11, 0});           // 2
+    bone("首", 2, {0, 15, 0});               // 3
+    bone("頭", 3, {0, 16, 0});               // 4
+    bone("左足", 1, {1, 10, 0});             // 5
+    bone("左ひざ", 5, {1, 5.5f, -0.1f});     // 6
+    bone("左足首", 6, {1, 1, 0});            // 7
+    bone("右足", 1, {-1, 10, 0});            // 8
+    bone("右ひざ", 8, {-1, 5.5f, -0.1f});    // 9
+    bone("右足首", 9, {-1, 1, 0});           // 10
+    bone("左足ＩＫ", -1, {1, 1, 0});         // 11
     bone("左目", 4, {0.5f, 16.5f, -0.8f});   // 12
     bone("右目", 4, {-0.5f, 16.5f, -0.8f});  // 13
     m.bones[0].translatable = true;
@@ -525,6 +525,92 @@ inline mmd::Model mmd_character() {
     morph("lift", 2).bones = {{4, {0, 1, 0}, Quat{}}};
     morph("tint", 8);
     return m;
+}
+
+// ---- motions ------------------------------------------------------------------------------------------------------
+
+struct VmdBone {
+    std::string name;
+    std::uint32_t frame = 0;
+    Vec3 translation{};
+    Quat rotation{};
+    // x1, y1, x2, y2 of the X, Y, Z and rotation curves: a straight line unless a test bends one.
+    std::array<std::array<std::uint8_t, 4>, 4> curve{
+        {{20, 20, 107, 107}, {20, 20, 107, 107}, {20, 20, 107, 107}, {20, 20, 107, 107}}};
+};
+struct VmdMorph {
+    std::string name;
+    std::uint32_t frame = 0;
+    float weight = 0.0f;
+};
+struct VmdCamera {
+    std::uint32_t frame = 0;
+    float distance = -45.0f;
+    Vec3 center{}, rotation{};
+    std::uint32_t fov = 30;
+    bool perspective = true;
+};
+struct VmdSwitch {
+    std::uint32_t frame = 0;
+    std::vector<std::pair<std::string, bool>> iks;
+};
+struct VmdFile {
+    std::string model = "テスト";
+    std::vector<VmdBone> bones;
+    std::vector<VmdMorph> morphs;
+    std::vector<VmdCamera> camera;
+    std::size_t lights = 0, shadows = 0;
+    std::vector<VmdSwitch> switches;
+};
+
+inline std::string write_vmd(const VmdFile& f) {
+    MmdBytes b;
+    b.fixed("Vocaloid Motion Data 0002", 30);
+    b.fixed(mmd_cp932(f.model), 20);
+    b.u32(std::uint32_t(f.bones.size()));
+    for (const VmdBone& k : f.bones) {
+        b.fixed(mmd_cp932(k.name), 15);
+        b.u32(k.frame);
+        b.vec3(k.translation);
+        for (const float c : {k.rotation.x, k.rotation.y, k.rotation.z, k.rotation.w}) b.f32(c);
+        std::array<std::uint8_t, 16> row{};
+        for (std::size_t axis = 0; axis < 4; ++axis)
+            for (std::size_t c = 0; c < 4; ++c) row[c * 4 + axis] = k.curve[axis][c];
+        for (std::size_t r = 0; r < 4; ++r)
+            for (std::size_t i = 0; i < 16; ++i) b.u8(i + r < 16 ? row[i + r] : 0u);
+    }
+    b.u32(std::uint32_t(f.morphs.size()));
+    for (const VmdMorph& k : f.morphs) {
+        b.fixed(mmd_cp932(k.name), 15);
+        b.u32(k.frame);
+        b.f32(k.weight);
+    }
+    b.u32(std::uint32_t(f.camera.size()));
+    for (const VmdCamera& k : f.camera) {
+        b.u32(k.frame);
+        b.f32(k.distance);
+        b.vec3(k.center);
+        b.vec3(k.rotation);
+        for (int c = 0; c < 6; ++c)
+            for (const std::uint32_t v : {20u, 107u, 20u, 107u}) b.u8(v);  // x1, x2, y1, y2: a straight line
+        b.u32(k.fov);
+        b.u8(k.perspective ? 0u : 1u);
+    }
+    b.u32(std::uint32_t(f.lights));
+    b.out.append(f.lights * 28, '\0');
+    b.u32(std::uint32_t(f.shadows));
+    b.out.append(f.shadows * 9, '\0');
+    b.u32(std::uint32_t(f.switches.size()));
+    for (const VmdSwitch& k : f.switches) {
+        b.u32(k.frame);
+        b.u8(1);
+        b.u32(std::uint32_t(k.iks.size()));
+        for (const auto& [name, on] : k.iks) {
+            b.fixed(mmd_cp932(name), 20);
+            b.u8(on ? 1u : 0u);
+        }
+    }
+    return b.out;
 }
 
 }  // namespace fa::testing
