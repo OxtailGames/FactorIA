@@ -587,8 +587,8 @@ Result<ImportOutput> model_clip(const Motion& m, const Rig& rig, const ImportReq
     bool physics = false;
     for (const Bone& b : rig.bones) physics = physics || b.afterPhysics;
     if (physics)
-        out.warnings.push_back("Bones that follow the program's physics were evaluated from their keys alone: the clip "
-                               "holds no simulation.");
+        out.warnings.push_back("Bones the program deforms after its physics were evaluated without a simulation: the "
+                               "clip holds none.");
     unused_warnings(m, out.warnings);
     const std::string name = clip_name(request.dest);
     out.nextSteps = {std::format("Play it on the model: set its Animator.clips to {{\"{}\": \"{}\"}} and Animator.clip "
