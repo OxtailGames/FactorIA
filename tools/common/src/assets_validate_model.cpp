@@ -28,14 +28,13 @@ Json vec3_json(const double v[3]) { return Json::array({round_to(v[0], 4), round
 std::vector<std::string> candidate_models(const std::string& projectDir) {
     std::vector<std::string> out;
     std::error_code ec;
-    const stdfs::path root = stdfs::path(projectDir) / "assets";
+    const stdfs::path project = fs::path_from_utf8(projectDir), root = project / "assets";
     if (!stdfs::exists(root, ec)) return out;
     for (stdfs::recursive_directory_iterator it(root, stdfs::directory_options::skip_permission_denied, ec), end;
          !ec && it != end && out.size() < 400; it.increment(ec)) {
         if (!it->is_regular_file(ec)) continue;
         const std::string ext = to_lower(fs::path_to_utf8(it->path().extension()));
-        if (ext == ".glb" || ext == ".gltf")
-            out.push_back(fs::path_to_utf8(stdfs::relative(it->path(), projectDir, ec)));
+        if (ext == ".glb" || ext == ".gltf") out.push_back(fs::path_to_utf8(stdfs::relative(it->path(), project, ec)));
     }
     std::sort(out.begin(), out.end());
     return out;

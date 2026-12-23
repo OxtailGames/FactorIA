@@ -100,9 +100,8 @@ Json skin_document(Bin& bin, bool eight) {
     return doc;
 }
 
-std::string glb_of(bool eight) {
-    Bin bin;
-    std::string json = skin_document(bin, eight).dump();
+std::string glb_from(const Json& doc, const Bin& bin) {
+    std::string json = doc.dump();
     while (json.size() % 4) json += ' ';
     std::string out;
     const auto put = [&](std::size_t v) {
@@ -118,6 +117,12 @@ std::string glb_of(bool eight) {
     out.append("BIN\0", 4);
     out.append(bin.bytes.begin(), bin.bytes.end());
     return out;
+}
+
+std::string glb_of(bool eight) {
+    Bin bin;
+    const Json doc = skin_document(bin, eight);
+    return glb_from(doc, bin);
 }
 
 SkeletonAsset skeleton_of(const std::filesystem::path& file) {
@@ -246,6 +251,75 @@ TEST_CASE("assets.optimize_skin: fewer influences keep the heaviest joints, reno
     CHECK(read_all(p.file("assets/models/body.bin")) == std::string(bin.bytes.begin(), bin.bytes.end()));
     const Json checked = p.ok("assets.validate_model", {{"path", "assets/models/body.gltf"}});
     CHECK(checked["errors"] == 0);
+
+    // once more: the buffer the .gltf reads now is not written over, the new data gets the next free name
+    const std::string first = read_all(p.file("assets/models/body.skin.bin"));
+    const Json h =
+        p.ok("assets.optimize_skin", {{"path", "assets/models/body.gltf"}, {"maxInfluences", 1}, {"overwrite", true}});
+    CHECK(h["written"] == Json::array({"assets/models/body.skin2.bin", "assets/models/body.gltf"}));
+    CHECK(read_all(p.file("assets/models/body.skin.bin")) == first);
+    CHECK(p.ok("assets.validate_model", {{"path", "assets/models/body.gltf"}})["errors"] == 0);
+}
+
+TEST_CASE("assets.optimize_skin: names in .mjs scripts and names with escapes in the file are seen") {
+    AssetsProject p;
+    Bin bin;
+    Json doc = skin_document(bin, false);
+    doc["nodes"][6]["name"] = "Mu@sculo";                           // grip
+    doc["nodes"][5]["extras"] = Json::object({{"chain", "cape"}});  // spare
+    // An exporter that writes ASCII JSON escapes the letter, which Json::dump does not.
+    std::string json = doc.dump();
+    json.replace(json.find("Mu@"), 3, "M\\u00fa");
+    while (json.size() % 4) json += ' ';
+    const auto word = [](std::size_t v) {
+        std::string w;
+        for (int i = 0; i < 4; ++i) w += char((v >> (8 * i)) & 0xFF);
+        return w;
+    };
+    const std::string body(bin.bytes.begin(), bin.bytes.end());
+    const std::string glb = "glTF" + word(2) + word(28 + json.size() + body.size()) + word(json.size()) + "JSON" +
+                            json + word(body.size()) + std::string("BIN\0", 4) + body;
+    write_all(p.file("assets/models/a.glb"), glb);
+    write_all(p.file("scenes/main.scene.json"),
+              "{\"entities\":[{\"components\":{\"Grip\":{\"bone\":\"M\xc3\xbasculo\"}}}]}");
+    write_all(p.file("scripts/light.mjs"), "export const bone = 'lamp';\n");
+    const Json r =
+        p.ok("assets.optimize_skin", {{"path", "assets/models/a.glb"}, {"pruneJoints", true}, {"dryRun", true}});
+    const auto why = reasons(r["skins"][0]);
+    REQUIRE(why.contains("M\xc3\xbasculo"));
+    CHECK(why.at("M\xc3\xbasculo") == "named in scenes/main.scene.json");
+    REQUIRE(why.contains("lamp"));
+    CHECK(why.at("lamp") == "named in scripts/light.mjs");
+    REQUIRE(why.contains("spare"));
+    CHECK(why.at("spare") == "in the chain 'cape'");
+    CHECK(r["skins"][0]["removed"] == Json::array({"tip"}));
+}
+
+TEST_CASE("assets.optimize_skin: primitives that share their vertices still share them, and a copy keeps its source") {
+    AssetsProject p;
+    Bin bin;
+    Json doc = skin_document(bin, true);
+    const Json prim = doc["meshes"][0]["primitives"][0];
+    for (int i = 0; i < 3; ++i) doc["meshes"][0]["primitives"].push_back(prim);
+    write_all(p.file("assets/models/a.glb"), glb_from(doc, bin));
+    write_all(p.file("assets.json"),
+              R"({"assets":{"assets/models/a.glb":{"provenance":{"origin":"original","author":"Someone"}}}})");
+    const Json r = p.ok("assets.optimize_skin",
+                        {{"path", "assets/models/a.glb"}, {"out", "assets/models/b.glb"}, {"maxInfluences", 4}});
+    CHECK(r["verticesReduced"] == 1);
+    const std::string b = read_all(p.file("assets/models/b.glb"));
+    std::size_t length = 0;
+    for (int i = 0; i < 4; ++i) length |= std::size_t(std::uint8_t(b[std::size_t(12 + i)])) << (8 * i);
+    const Json out = Json::parse(b.substr(20, length));
+    const Json& prims = out["meshes"][0]["primitives"];
+    REQUIRE(prims.size() == 4);
+    for (std::size_t i = 1; i < 4; ++i) CHECK(prims[i]["attributes"] == prims[0]["attributes"]);
+    CHECK_FALSE(prims[0]["attributes"].contains("JOINTS_1"));
+    CHECK(out["accessors"].size() == doc["accessors"].size() - 2);  // JOINTS_1 and WEIGHTS_1 are gone, nothing doubled
+    CHECK(p.ok("assets.validate_model", {{"path", "assets/models/b.glb"}})["errors"] == 0);
+    const Json provenance = p.manifest()["assets"]["assets/models/b.glb"]["provenance"];
+    CHECK(provenance["author"] == "Someone");
+    CHECK(provenance["notes"].get<std::string>().find("assets/models/a.glb") != std::string::npos);
 }
 
 TEST_CASE("assets.optimize_skin: mistakes are answered before anything is written") {
@@ -292,6 +366,14 @@ TEST_CASE("assets.import: `skin` reduces the model it writes and is remembered f
     Json wrong = again;
     wrong["skin"] = {{"influences", 2}};
     CHECK_FALSE(p.call("assets.import", wrong).ok);
+
+    // The same mistake in the standing setting warns, and the model comes in with its skin as it was.
+    Json manifest = p.manifest();
+    manifest["assets"][path]["import"]["skin"] = {{"influences", 2}};
+    write_all(p.file("assets.json"), manifest.dump());
+    const Json third = p.ok("assets.import", again);
+    CHECK(third["warnings"].dump().find("import setting \\\"skin\\\" was not applied") != std::string::npos);
+    CHECK(skeleton_of(p.file(path)).skinVertices.at(0).wide());
 }
 
 TEST_CASE("assets.validate_model and project.validate: the skin budgets of factoria.json, per platform") {

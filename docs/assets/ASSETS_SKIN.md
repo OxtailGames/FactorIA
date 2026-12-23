@@ -55,17 +55,19 @@ of the same kind, and `dryRun` only reports.
 A joint without weight stays when:
 
 - its name is a string anywhere in a `.json` of the project (an attachment or socket, an IK or spring field, a clip
-  track, a chain; the bone list of a `.rig.json` does not count), or a string literal of a script;
+  track, a chain; the bone list of a `.rig.json` does not count), or a string literal of a script (`.js`, `.mjs`);
 - a clip of the file moves it;
-- it has a role, as every bone `rig.bake` writes does (3D clips and IK find bones by role: to drop bones of a generated
-  rig, change its rig document instead);
+- it has a role or belongs to a chain, as the bones `rig.bake` writes do (3D clips and IK find bones by role: to drop
+  bones of a generated rig, change its rig document instead);
 - the VRM data names it, or it is the skin's skeleton root.
 
 A name that a script puts together at run time (`'finger_' + i`) is not seen: check the `removed` list, or keep the
 original with `out`. A mesh drawn with several skins keeps all their joints. Files with compressed geometry
 (EXT_meshopt_compression, KHR_draco_mesh_compression) or with extensions the rewrite does not know are refused;
-`factoria export` compresses after. A `.gltf` gets its data in `<name>.skin.bin`, next to it, and the old buffers are
-left where they are.
+`factoria export` compresses after. A `.gltf` gets its data in a new file next to it, `<name>.skin.bin`
+(`<name>.skin2.bin` when that one exists, and so on); the old buffers are left where they are. An `out` copy keeps the
+provenance of the model in `assets.json`. Importing the model again brings the whole skin back, unless the import does
+the reduction (below).
 
 ## At import
 
@@ -76,4 +78,5 @@ factoria call assets.import '{"source":"/path/robot.fbx","skin":{"maxInfluences"
 ```
 
 It records them as the import setting `skin` of the asset (`assets.json`), so importing the file again does the same.
-`defaults.model.skin` sets it for every model imported.
+`defaults.model.skin` sets it for every model imported. A mistake in the setting is a warning of the import, never a
+reason to refuse the model; one in the `skin` of the call is an error.

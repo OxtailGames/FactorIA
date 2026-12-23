@@ -6,17 +6,21 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <format>
 #include <map>
 #include <memory>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "assets_internal.h"
+#include "fa/core/asset_manifest.h"
 #include "fa/core/strings.h"
 #include "fa/scene/gltf_file.h"
+#include "fa/scene/mesh_geometry.h"
 #include "fa/scene/skeleton.h"
 #include "util.h"
 
@@ -316,7 +320,7 @@ std::map<std::string, std::string> skin_names_in_use(const std::string& projectD
             continue;
         }
         const std::string ext = to_lower(fs::path_to_utf8(it->path().extension()));
-        if (ext == ".json" || ext == ".js") files.push_back(it->path());
+        if (ext == ".json" || ext == ".js" || ext == ".mjs") files.push_back(it->path());
     }
     if (ec)
         fail("failed", "assets.optimize_skin: cannot read the project's folders: " + ec.message() + ".",
@@ -331,10 +335,11 @@ std::map<std::string, std::string> skin_names_in_use(const std::string& projectD
                                                                          : tooling_detail::read_file(file);
         if (!text)
             fail("failed", "assets.optimize_skin: cannot read '" + rel + "' to see which joints it names.",
-                 "Joints are only pruned when every .json and .js of the project can be read (32 MB each, 512 MB in "
+                 "Joints are only pruned when every .json, .js and .mjs of the project can be read (32 MB each, 512 MB "
+                 "in "
                  "all): move the file out of the project, or leave pruneJoints out.");
         const std::string why = "named in " + rel;
-        if (ends_with(to_lower(rel), ".js")) {
+        if (const std::string lower = to_lower(rel); ends_with(lower, ".js") || ends_with(lower, ".mjs")) {
             use_literals(out, *text, why);
             continue;
         }
@@ -388,18 +393,19 @@ Result<SkinOptimizeOutput> optimize_skin_file(const std::vector<std::uint8_t>& b
         return refuse("it is not a glTF file that can be read.", "Check it with assets.validate_model.");
     const std::unique_ptr<cgltf_data, CgltfFree> data(raw);
     if (auto ok = gltf_check_buffer_sizes(data.get(), rel); !ok.ok()) return ok.error();
-    std::vector<std::vector<std::uint8_t>> external(data->buffers_count);
+    std::map<std::string, std::vector<std::uint8_t>> external;  // several buffers may name one file: it is read once
     for (cgltf_size i = 0; i < data->buffers_count; ++i) {
         cgltf_buffer& b = data->buffers[i];
         if (!b.uri || starts_with(b.uri, "data:")) continue;
         std::string uri = b.uri;
         uri.resize(cgltf_decode_uri(uri.data()));
-        auto read = sidecar(uri);
-        if (!read || read->size() < b.size)
+        auto file = external.find(uri);
+        if (file == external.end())
+            if (auto read = sidecar(uri)) file = external.emplace(uri, std::move(*read)).first;
+        if (file == external.end() || file->second.size() < b.size)
             return refuse("its buffer '" + uri + "' is missing or shorter than it says.",
                           "Copy the .bin next to the .gltf.");
-        external[i] = std::move(*read);
-        b.data = external[i].data();
+        b.data = file->second.data();
         b.data_free_method = cgltf_data_free_method_none;
     }
     if (cgltf_load_buffers(&copts, data.get(), nullptr) != cgltf_result_success)
@@ -426,21 +432,26 @@ Result<SkinOptimizeOutput> optimize_skin_file(const std::vector<std::uint8_t>& b
         int sourceSets = 0;
         int jointType = 5121, weightType = 5126;
         bool reduced = false;
+        std::size_t same = SIZE_MAX;  // the entry of `prims` with these very accessors and skin, which holds the arrays
     };
     std::vector<Prim> prims;
+    // The materials of one mesh often share its vertices: read, counted and written once.
+    using Source = std::tuple<std::array<const cgltf_accessor*, kSets>, std::array<const cgltf_accessor*, kSets>,
+                              const cgltf_skin*>;
+    std::map<Source, std::size_t> sources;
+    std::set<std::pair<const cgltf_accessor*, const cgltf_accessor*>> counted;
     std::size_t work = 0;
     for (cgltf_size m = 0; m < data->meshes_count; ++m) {
         const auto bound = meshSkins.find(&data->meshes[m]);
         if (bound == meshSkins.end()) continue;
         for (cgltf_size p = 0; p < data->meshes[m].primitives_count; ++p) {
             const cgltf_primitive& prim = data->meshes[m].primitives[p];
-            const cgltf_accessor* js[kSets] = {};
-            const cgltf_accessor* ws[kSets] = {};
+            std::array<const cgltf_accessor*, kSets> js{}, ws{};
             for (cgltf_size a = 0; a < prim.attributes_count; ++a) {
                 const cgltf_attribute& at = prim.attributes[a];
                 if (at.index < 0 || at.index >= kSets) continue;
-                if (at.type == cgltf_attribute_type_joints) js[at.index] = at.data;
-                if (at.type == cgltf_attribute_type_weights) ws[at.index] = at.data;
+                if (at.type == cgltf_attribute_type_joints) js[std::size_t(at.index)] = at.data;
+                if (at.type == cgltf_attribute_type_weights) ws[std::size_t(at.index)] = at.data;
             }
             int sets = 0;
             while (sets < kSets && js[sets] && ws[sets]) ++sets;
@@ -452,7 +463,8 @@ Result<SkinOptimizeOutput> optimize_skin_file(const std::vector<std::uint8_t>& b
                     ws[s]->type != cgltf_type_vec4 || js[s]->count != vertices || ws[s]->count != vertices)
                     return refuse(where + " has sparse or mismatched JOINTS / WEIGHTS attributes.",
                                   "Export the model again with plain skin attributes.");
-            work += vertices;
+            const bool firstUse = counted.insert({js[0], ws[0]}).second;
+            if (firstUse) work += vertices;
             if (work > limits.maxVertices)
                 return refuse("its skinned primitives hold over importLimits.maxVertices vertices.",
                               "Raise importLimits.maxVertices in factoria.json.");
@@ -463,6 +475,11 @@ Result<SkinOptimizeOutput> optimize_skin_file(const std::vector<std::uint8_t>& b
                 out.primitive = std::size_t(p);
                 out.skin = skin;
                 out.sourceSets = sets;
+                if (const auto [at, added] = sources.try_emplace(Source{js, ws, skin}, prims.size()); !added) {
+                    out.same = at->second;
+                    prims.push_back(std::move(out));
+                    continue;
+                }
                 const int k = options.maxInfluences;
                 out.out.sets = k > 0 ? std::min(sets, (k + 3) / 4) : sets;
                 const std::size_t slots = std::size_t(out.out.sets) * 4;
@@ -511,7 +528,7 @@ Result<SkinOptimizeOutput> optimize_skin_file(const std::vector<std::uint8_t>& b
                             });
                             count = k;
                             out.reduced = true;
-                            ++red.vertices;
+                            if (firstUse && skin == *bound->second.begin()) ++red.vertices;
                         }
                         for (int i = 0; i < count; ++i) kept += merged[std::size_t(i)].weight;
                         if (over && total > 0) red.lost = std::max(red.lost, double(total - kept) / double(total));
@@ -541,8 +558,9 @@ Result<SkinOptimizeOutput> optimize_skin_file(const std::vector<std::uint8_t>& b
             const cgltf_animation_channel& ch = data->animations[a].channels[c];
             if (!ch.target_node || ch.target_path == cgltf_animation_path_type_weights) continue;
             if (options.pruneJoints && !animated.contains(ch.target_node) && moves(ch))
-                animated[ch.target_node] = std::string("moved by the clip '") +
-                                           (data->animations[a].name ? data->animations[a].name : "(unnamed)") + "'";
+                animated[ch.target_node] =
+                    std::string("moved by the clip '") +
+                    (data->animations[a].name ? gltf_name(data->animations[a].name) : "(unnamed)") + "'";
         }
 
     std::vector<std::vector<std::uint32_t>> remap(data->skins_count);
@@ -554,12 +572,11 @@ Result<SkinOptimizeOutput> optimize_skin_file(const std::vector<std::uint8_t>& b
         remap[s].resize(joints);
         for (std::size_t i = 0; i < joints; ++i) remap[s][i] = std::uint32_t(i);
         const auto name_of = [&](const cgltf_node* n) {
-            return n->name && *n->name ? std::string(n->name) : std::format("node {}", std::size_t(n - data->nodes));
+            return n->name && *n->name ? gltf_name(n->name) : std::format("node {}", std::size_t(n - data->nodes));
         };
-        Json report =
-            Json::object({{"skin", skin.name ? std::string(skin.name) : std::format("skin {}", std::size_t(s))},
-                          {"joints", joints},
-                          {"jointsAfter", joints}});
+        Json report = Json::object({{"skin", skin.name ? gltf_name(skin.name) : std::format("skin {}", std::size_t(s))},
+                                    {"joints", joints},
+                                    {"jointsAfter", joints}});
         const auto whole = wholeBecause.find(&skin);
         const bool bound = std::any_of(prims.begin(), prims.end(), [&](const Prim& p) { return p.skin == &skin; });
         if (options.pruneJoints && (whole != wholeBecause.end() || !bound))
@@ -571,12 +588,14 @@ Result<SkinOptimizeOutput> optimize_skin_file(const std::vector<std::uint8_t>& b
                 const cgltf_node* n = skin.joints[i];
                 const std::size_t node = std::size_t(n - data->nodes);
                 const Json& extras = doc["nodes"][node].contains("extras") ? doc["nodes"][node]["extras"] : Json();
-                if (const auto at = n->name ? inUse.find(n->name) : inUse.end(); at != inUse.end())
+                if (const auto at = n->name ? inUse.find(gltf_name(n->name)) : inUse.end(); at != inUse.end())
                     why[i] = at->second;
                 else if (const auto clip = animated.find(n); clip != animated.end())
                     why[i] = clip->second;
                 else if (extras.is_object() && extras.contains("role") && extras["role"].is_string())
                     why[i] = "rig role '" + extras["role"].get<std::string>() + "'";
+                else if (extras.is_object() && extras.contains("chain") && extras["chain"].is_string())
+                    why[i] = "in the chain '" + extras["chain"].get<std::string>() + "'";
                 else if (vrm.contains(node))
                     why[i] = "named by the VRM data";
                 else if (n == skin.skeleton)
@@ -626,7 +645,7 @@ Result<SkinOptimizeOutput> optimize_skin_file(const std::vector<std::uint8_t>& b
                                   {"verticesReduced", red.vertices},
                                   {"largestWeightDropped", std::round(red.lost * 1e4) / 1e4}});
     bool narrowed = false;
-    for (const Prim& p : prims) narrowed = narrowed || p.out.sets < p.sourceSets;
+    for (const Prim& p : prims) narrowed = narrowed || (p.same == SIZE_MAX && p.out.sets < p.sourceSets);
     if (!pruned && !narrowed && red.vertices == 0) return result;
 
     for (const char* key : {"accessors", "bufferViews"})
@@ -634,13 +653,30 @@ Result<SkinOptimizeOutput> optimize_skin_file(const std::vector<std::uint8_t>& b
     NewData fresh{doc, {}};
     std::set<std::size_t> replaced;
     std::set<std::pair<std::size_t, std::size_t>> done;
-    for (const Prim& p : prims) {
-        if (!done.insert({p.mesh, p.primitive}).second) continue;  // several skins: the same vertices for each
+    std::map<std::size_t, Json> writtenFor;  // entry of `prims` that holds the arrays -> its new JOINTS_n and WEIGHTS_n
+    for (std::size_t entry = 0; entry < prims.size(); ++entry) {
+        const Prim& user = prims[entry];
+        if (!done.insert({user.mesh, user.primitive}).second) continue;  // several skins: the same vertices for each
+        const std::size_t holder = user.same == SIZE_MAX ? entry : user.same;
+        const Prim& p = prims[holder];
         const std::vector<std::uint32_t>& map = remap[std::size_t(p.skin - data->skins)];
         bool renumbered = false;
         for (std::size_t i = 0; i < map.size(); ++i) renumbered = renumbered || map[i] != i;
         if (!p.reduced && p.out.sets == p.sourceSets && !renumbered) continue;
-        Json& attributes = doc["meshes"][p.mesh]["primitives"][p.primitive]["attributes"];
+        Json& attributes = doc["meshes"][user.mesh]["primitives"][user.primitive]["attributes"];
+        // A JOINTS_n without its WEIGHTS_n goes too: nothing reads it, and its numbers would be the old ones.
+        for (int set = 0; set < kSets; ++set)
+            for (const char* semantic : {"JOINTS_", "WEIGHTS_"}) {
+                const std::string name = semantic + std::to_string(set);
+                if (!attributes.contains(name)) continue;
+                replaced.insert(attributes[name].get<std::size_t>());
+                attributes.erase(name);
+            }
+        if (const auto before = writtenFor.find(holder); before != writtenFor.end()) {
+            for (const auto& [name, accessor] : before->second.items()) attributes[name] = accessor;
+            continue;
+        }
+        Json made = Json::object();
         const std::size_t slots = std::size_t(p.out.sets) * 4;
         const std::size_t vertices = p.out.joints.size() / slots;
         const float scale = p.weightType == 5121 ? 255.0f : p.weightType == 5123 ? 65535.0f : 1.0f;
@@ -666,14 +702,7 @@ Result<SkinOptimizeOutput> optimize_skin_file(const std::vector<std::uint8_t>& b
                     rest[at] = -1;
                 }
             }
-        for (int set = 0; set < p.sourceSets; ++set) {
-            for (const char* semantic : {"JOINTS_", "WEIGHTS_"}) {
-                const std::string name = semantic + std::to_string(set);
-                if (!attributes.contains(name)) continue;
-                replaced.insert(attributes[name].get<std::size_t>());
-                attributes.erase(name);
-            }
-            if (set >= p.out.sets) continue;
+        for (int set = 0; set < p.out.sets; ++set) {
             std::vector<std::uint8_t> joints, weights;
             for (std::size_t v = 0; v < vertices; ++v)
                 for (std::size_t c = 0; c < 4; ++c) {
@@ -685,11 +714,13 @@ Result<SkinOptimizeOutput> optimize_skin_file(const std::vector<std::uint8_t>& b
                     else
                         put_bytes(weights, quantised[at], p.weightType == 5123 ? 2 : 1);
                 }
-            attributes["JOINTS_" + std::to_string(set)] =
+            made["JOINTS_" + std::to_string(set)] =
                 fresh.accessor(std::move(joints), p.jointType, "VEC4", vertices, false);
-            attributes["WEIGHTS_" + std::to_string(set)] =
+            made["WEIGHTS_" + std::to_string(set)] =
                 fresh.accessor(std::move(weights), p.weightType, "VEC4", vertices, p.weightType != 5126);
         }
+        for (const auto& [name, accessor] : made.items()) attributes[name] = accessor;
+        writtenFor[holder] = std::move(made);
     }
     for (cgltf_size s = 0; s < data->skins_count; ++s) {
         const cgltf_skin& skin = data->skins[s];
@@ -773,6 +804,26 @@ Result<SkinOptimizeOutput> optimize_skin_file(const std::vector<std::uint8_t>& b
 
 namespace {
 
+// The copy comes from where the model came from: its record in assets.json, without the recipe (which makes the model).
+void copy_skin_provenance(const std::string& projectDir, const std::string& from, const std::string& to) {
+    {
+        ProjectRootGuard root(projectDir);
+        const Json entry = assets::entry(from);
+        if (!entry.is_object() || !entry.contains("provenance") || !entry["provenance"].is_object()) return;
+        Json provenance = entry["provenance"];
+        provenance.erase("recipe");
+        std::string notes = provenance.contains("notes") && provenance["notes"].is_string()
+                                ? provenance["notes"].get<std::string>() + " "
+                                : std::string();
+        provenance["notes"] = notes + "Skin reduced from " + from + " by assets.optimize_skin.";
+        auto r = assets::update_entry(to, [&](Json& e) { e["provenance"] = provenance; });
+        if (!r.ok())
+            fail("failed", "The model was written, but assets.json was not updated: " + r.error().message,
+                 r.error().hint);
+    }
+    (void)embed_recorded_source(projectDir, to);
+}
+
 Json optimize_skin_command(const std::string& projectDir, const Json& a) {
     const char* command = "assets.optimize_skin";
     check_arg_keys(command, a, "", {"path", "out", "overwrite", "dryRun", "maxInfluences", "pruneJoints"});
@@ -806,9 +857,15 @@ Json optimize_skin_command(const std::string& projectDir, const Json& a) {
     if (!stdfs::is_regular_file(source, ec))
         fail("not_found", "assets.optimize_skin: '" + rel + "' does not exist.",
              "Import a model first: assets.import {\"source\":\"/path/robot.glb\"}.");
+    // Never the name of a file that is there: the .gltf as it is now may read it, until its replacement is in place.
     const std::string stem = fs::path_to_utf8(fs::path_from_utf8(out).stem());
-    const std::string binName = stem + ".skin.bin";
-    const std::string binRel = fs::parent(out).empty() ? binName : fs::parent(out) + "/" + binName;
+    std::string binName = stem + ".skin.bin";
+    const auto beside = [&](const std::string& name) {
+        return fs::parent(out).empty() ? name : fs::parent(out) + "/" + name;
+    };
+    for (int n = 2; gltf && stdfs::exists(project_file(projectDir, beside(binName)), ec); ++n)
+        binName = std::format("{}.skin{}.bin", stem, n);
+    const std::string binRel = beside(binName);
     stdfs::path target, binTarget;
     if (!dryRun) {
         target = project_write_file(projectDir, out);
@@ -850,6 +907,10 @@ Json optimize_skin_command(const std::string& projectDir, const Json& a) {
         };
         if (gltf) write(binTarget, binRel, done->bin);
         write(target, out, done->file);
+        if (out != rel) copy_skin_provenance(projectDir, rel, out);
+        result["nextSteps"] = Json::array(
+            {"Importing the model again brings its whole skin back: pass the same options as `skin` to assets.import, "
+             "which remembers them for the next time."});
     }
     result["written"] = written;
     if (dryRun) result["dryRun"] = true;
@@ -877,7 +938,8 @@ void register_optimize_skin_command(CommandRegistry& registry, const std::string
         "script puts together at run time is not seen. Its node stays in the file either way. The result lists, per "
         "skin, `removed` and `keptWithoutWeight` with the reason, plus `verticesReduced` and `largestWeightDropped`. "
         "Replacing a file needs \"overwrite\": true; \"dryRun\": true writes nothing. A .gltf gets its data in "
-        "<name>.skin.bin. Files with compressed geometry or unknown extensions are refused." FA_COMMAND_DETAILS
+        "a new file, <name>.skin.bin (skin2, skin3... when it exists). Files with compressed geometry or unknown "
+        "extensions are refused." FA_COMMAND_DETAILS
         "assets.import does the same to the model it writes with its `skin` argument, or the import setting \"skin\" "
         "(assets.json). Details: docs/assets/ASSETS_SKIN.md.";
     info.inputSchema = Json::object(
