@@ -10635,7 +10635,7 @@ declare module "factoria" {
      */
     clips: any;
     /**
-     * Playback speed multiplier: 1 = authored speed, 2 = twice as fast, 0 = frozen.
+     * Playback speed multiplier: 1 = authored speed, 2 = twice as fast, 0 = frozen. A state machine writes the size of the state's `speed` here; a negative one plays the clip backwards.
      * @since 0.2.0
      */
     speed: number;
@@ -10665,12 +10665,12 @@ declare module "factoria" {
      */
     params: any;
     /**
-     * State machine states, an object name -> {clip, loop (default true), speed (default 1), onEnter}. `onEnter` is the name of a game event sent when the state starts (world.on). A glTF Animator's state may have `blend` instead of `clip`, a mix of clips by one or two parameters (docs/animation/ANIMATION_GRAPH.md, "Blend states"). Example: {"idle": {"clip": "Idle"}, "run": {"clip": "Run", "onEnter": "started_running"}}. Returns a plain-object COPY; assign a new value to write.
+     * State machine states, an object name -> {clip, loop (default true), speed (default 1; a number, a parameter name or {param, scale, min, max}), onEnter, onExit}. `onEnter` and `onExit` are the names of game events sent when the state starts and ends (world.on). A glTF Animator's state may have `blend` instead of `clip`, a mix of clips by one or two parameters (docs/animation/ANIMATION_GRAPH.md, "Blend states"). A state with `states`, `entry` and `transitions` instead of `clip` is a machine of its own ("Substates"). Example: {"idle": {"clip": "Idle"}, "run": {"clip": "Run", "onEnter": "started_running"}}. Returns a plain-object COPY; assign a new value to write.
      * @since 0.2.0
      */
     states: any;
     /**
-     * State machine transitions, an array checked in order every step; the first that matches fires. Each: {from (a state, or "*"/omitted = any), to, when, fade (seconds, default 0.2), onFinish, sync (the new state starts at the phase of the old one)}. `when` is an expression over `params` and trigger names: comparisons (> >= < <= == !=), !, &&, || and parentheses, such as `speed > 0.1`, `!grounded && vy < -4`, `jump || (hp <= 0 && !dead)`. A trigger set with animator.trigger(name) is true for one step where its name stands alone. onFinish: true fires when the current non-looping clip ended (alone or together with `when`). Returns a plain-object COPY; assign a new value to write.
+     * State machine transitions, an array checked in order every step; the first that matches fires. Each: {from (a state, or "*"/omitted = any), to, when, fade (seconds, default 0.2, or {time, curve, from: "frozen"}), onFinish, sync (the new state starts at the phase of the old one), exitTime (cycles the state has to play first), offset (cycles the new one starts at), curve, interrupt (none, source, destination or any)}. `when` is an expression over `params` and trigger names: comparisons (> >= < <= == !=), !, &&, || and parentheses, such as `speed > 0.1`, `!grounded && vy < -4`, `jump || (hp <= 0 && !dead)`. A trigger set with animator.trigger(name) is true for one step where its name stands alone. onFinish: true fires when the current non-looping clip ended (alone or together with `when`). Returns a plain-object COPY; assign a new value to write.
      * @since 0.2.0
      */
     transitions: any;
@@ -10690,7 +10690,7 @@ declare module "factoria" {
      */
     events: any;
     /**
-     * State machine: the state the animator is in (the start state when set in the scene; empty = the first state of `states`). Updated as transitions fire.
+     * State machine: the state the animator is in (the start state when set in the scene; empty = the first state of `states`), as a path inside machines ("locomotion/run"). Updated as transitions fire; assigning another one goes there without a fade.
      * @since 0.2.0
      */
     state: string;
@@ -10731,7 +10731,7 @@ declare module "factoria" {
      */
     blendWeights: any;
     /**
-     * Runtime state the engine keeps of a blend state and of a cross-fade from or into one: the shared phase, the clip times and the fade. Empty when no blend plays. To resume after a save, keep it with state, clip, time, speed, loop, values and playing, and write them all back before the first step; do not edit it. Returns a plain-object COPY; assign a new value to write.
+     * Runtime state the engine keeps of a blend state, of a cross-fade from or into one (the shared phase, the clip times and the fade) and of what a state machine remembers (cycles for `exitTime`, history, a fade with a rule of its own). Empty when there is none of that. To resume after a save, keep it with state, clip, time, speed, loop, values and playing, and write them all back before the first step; do not edit it. Returns a plain-object COPY; assign a new value to write.
      * @since unreleased
      */
     blendState: any;
