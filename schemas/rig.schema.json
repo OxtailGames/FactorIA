@@ -150,7 +150,7 @@
         "maxInfluences": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 4,
+          "maximum": 8,
           "description": "Bones per vertex. Default 4."
         },
         "smooth": {
@@ -202,7 +202,7 @@
             "required": [
               "op"
             ],
-            "description": "One edit of the weights, applied in order after the automatic ones. set: Gives `bone` the weight `weight` (0..1) on the selected vertices; the other bones share what is left in their proportions (a vertex that had no other bone gives it to the parent of `bone`). weight 1 binds the vertices rigidly to the bone. add: Adds `amount` (-1..1) to the weight of `bone` on the selected vertices (a negative amount takes weight away) and renormalises the others. smooth: Averages the weights of each selected vertex with those of its neighbours on the mesh, `iterations` passes of `strength`. Softens a joint; seams between parts are welded for it. normalize: Makes the weights of the selected vertices sum to 1 after dropping the influences under `threshold`. limit: Keeps the `max` strongest influences of the selected vertices (1..4) and renormalises. mirror: Copies the weights of the `from` side (\"l\" is +X) to the matching vertices of the other side, swapping each bone for its `_l` / `_r` partner; bones without a side map to themselves, vertices on the symmetry plane are made symmetric.",
+            "description": "One edit of the weights, applied in order after the automatic ones. set: Gives `bone` the weight `weight` (0..1) on the selected vertices; the other bones share what is left in their proportions (a vertex that had no other bone gives it to the parent of `bone`). weight 1 binds the vertices rigidly to the bone. add: Adds `amount` (-1..1) to the weight of `bone` on the selected vertices (a negative amount takes weight away) and renormalises the others. smooth: Averages the weights of each selected vertex with those of its neighbours on the mesh, `iterations` passes of `strength`. Softens a joint; seams between parts are welded for it. normalize: Makes the weights of the selected vertices sum to 1 after dropping the influences under `threshold`. limit: Keeps the `max` strongest influences of the selected vertices (1..8) and renormalises. mirror: Copies the weights of the `from` side (\"l\" is +X) to the matching vertices of the other side, swapping each bone for its `_l` / `_r` partner; bones without a side map to themselves, vertices on the symmetry plane are made symmetric.",
             "properties": {
               "op": {
                 "enum": [
@@ -252,7 +252,7 @@
               "max": {
                 "type": "integer",
                 "minimum": 1,
-                "maximum": 4,
+                "maximum": 8,
                 "description": "limit: influences kept per vertex."
               },
               "from": {

@@ -1173,7 +1173,9 @@ void register_rig_commands(CommandRegistry& registry, const std::string& project
             "A file that nothing baked is never replaced unless overwrite is true. `mergeParts` joins parts that share "
             "a material (fewer draw calls). Example: {} or "
             "{\"path\":\"assets/models/hero.rig.json\"}" FA_COMMAND_DETAILS
-            "`mergeParts` welds the skinned parts that share a material into one submesh after the fit (a rigged "
+            "With `skin.maxInfluences` over 4 (up to 8), a vertex that follows a fifth bone makes the .glb carry "
+            "JOINTS_1 / WEIGHTS_1 too. `mergeParts` welds the skinned parts that share a material into one submesh "
+            "after the fit (a rigged "
             "character of 8 parts with 2 materials then draws in 2 calls per pass instead of 8): only the index list "
             "is regrouped, so the weights, joints and bind pose are the same and a posed frame looks the same; the "
             "result lists `submeshesBefore` and `submeshes`, and the part names of a merged submesh are joined with "
@@ -1215,7 +1217,7 @@ void register_rig_commands(CommandRegistry& registry, const std::string& project
             "carry the chain `name` (default: the part's name) in the baked .glb so SpringBones finds them; the "
             "part's vertices follow only those bones. A generated rig has at most " +
             std::to_string(fa::kRigMaxBones) +
-            " bones (the limit of rigs; an imported skin may have more joints): a rig whose template bones "
+            " bones (as many as one skin of the renderer holds): a rig whose template bones "
             "plus chains are over it fails with how many each chain uses. The answer lists the bones made, the "
             "chain's length and the next step (the SpringBones component). Writes nothing when the fit fails. "
             "Example: {\"path\":\"assets/models/hero.rig.json\",\"part\":\"hair\",\"from\":\"head\","

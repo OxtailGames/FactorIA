@@ -154,16 +154,16 @@ void normalize_infl(Infl& w, float cut) {
     }
     w = std::move(kept);
 }
+void keep_strongest(Infl& w, std::size_t k) {
+    if (w.size() <= k) return;
+    std::nth_element(w.begin(), w.begin() + std::ptrdiff_t(k), w.end(), [](const auto& a, const auto& b) {
+        return a.second > b.second || (a.second == b.second && a.first < b.first);
+    });
+    w.resize(k);
+    std::sort(w.begin(), w.end());
+}
 void limit_infl(Infl& w, int k) {
-    if (int(w.size()) > k) {
-        std::vector<std::pair<std::uint16_t, float>> order = w;
-        std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) {
-            return a.second > b.second || (a.second == b.second && a.first < b.first);
-        });
-        order.resize(std::size_t(k));
-        std::sort(order.begin(), order.end());
-        w = std::move(order);
-    }
+    keep_strongest(w, std::size_t(k));
     normalize_infl(w, 0.0f);
 }
 void accumulate(const Infl& w, float scale, std::vector<float>& acc) {

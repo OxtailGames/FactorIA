@@ -179,6 +179,7 @@ void Renderer::Impl::rt_begin_frame() {
         return;
     if (!rtScene.skinKernel) rtScene.skinKernel = [this] { return rt_skin_pipeline(); };
     rtScene.set_max_morph_targets(quality.maxActiveMorphTargets);
+    rtScene.set_max_skin_influences(quality.maxSkinInfluences);
     rtScene.begin_frame(desc.headless, [this] {
         if (!gpu.committed()) {
             gpu.commit_frame();

@@ -124,9 +124,17 @@ struct Pose {
     }
 };
 
-// JOINTS_0 / WEIGHTS_0 of one triangle primitive of a skinned mesh node. `node` and `primitive` (index in the mesh's
-// primitive list) identify it the way the renderer's loader walks the file (nodes in order, then primitives), one entry
-// per vertex in POSITION order. Joint indices index SkelSkin::joints of `skin`; weights are normalized to sum 1.
+// The most joints one vertex follows. The reader keeps the heaviest of a file that binds a vertex to more.
+inline constexpr int kSkinMaxInfluences = 8;
+// The most JOINTS_n / WEIGHTS_n pairs of a primitive the reader looks at (16 influences).
+inline constexpr int kSkinReadSets = 4;
+
+// The joint influences (JOINTS_n / WEIGHTS_n) of one triangle primitive of a skinned mesh node. `node` and `primitive`
+// (index in the mesh's primitive list) identify it the way the renderer's loader walks the file (nodes in order, then
+// primitives), one entry per vertex in POSITION order. Joint indices index SkelSkin::joints of `skin`; the weights of a
+// vertex (both halves) are normalized to sum 1. A vertex with weights only in the first set of the file keeps the file's
+// order; one that also uses further sets is sorted heaviest first (ties: the lower joint index first), so its first four
+// influences are always its heaviest four.
 struct SkinVertices {
     int node = -1;
     int primitive = 0;
@@ -134,6 +142,23 @@ struct SkinVertices {
     bool rigid = false;  // a mesh with no skin of its own that follows an animated node: one synthetic joint, weight 1
     std::vector<std::array<std::uint16_t, 4>> joints;
     std::vector<std::array<float, 4>> weights;
+    // Influences 5 to 8. Both are empty when no vertex of the primitive follows more than four joints.
+    std::vector<std::array<std::uint16_t, 4>> joints1;
+    std::vector<std::array<float, 4>> weights1;
+
+    // Some vertex of this primitive follows more than four joints.
+    bool wide() const { return !weights1.empty(); }
+    // Influence `k` (0..kSkinMaxInfluences-1) of vertex `v`; `v` < weights.size().
+    std::uint16_t joint(std::size_t v, int k) const {
+        if (k < 4) return joints[v][std::size_t(k)];
+        return v < joints1.size() ? joints1[v][std::size_t(k - 4)] : std::uint16_t(0);
+    }
+    float weight(std::size_t v, int k) const {
+        if (k < 4) return weights[v][std::size_t(k)];
+        return v < weights1.size() ? weights1[v][std::size_t(k - 4)] : 0.0f;
+    }
+    // How many influences a loop over this primitive must visit: 4 or 8.
+    int influence_count() const { return wide() ? kSkinMaxInfluences : 4; }
 };
 
 // `skins` has the file's skins first, then "rigid" skins (up to 64 joints each: kRigidSkinJoints) made by the importer for meshes that

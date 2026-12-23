@@ -4723,6 +4723,7 @@ Files land in assets/ (models in assets/models/, sounds in assets/audio/, fonts 
 | `frames` | array | no | .abc only: [first, last] frame numbers to import, counted at `fps` (frame n is at n / fps seconds). Default: the whole animation. |
 | `fps` | number | no | .abc only: frames per second to sample at. Default: the file's own rate, or its sample times when they are not evenly spaced. |
 | `precision` | number | no | .abc only, geometry caches: the step positions are quantised to, in metres; the error of a position is below it. Default 0.0001. |
+| `skin` | object | no | Models only: what assets.optimize_skin does, to the .glb or .gltf this import writes; recorded as the import setting "skin" of the asset, which a later import of it uses. Without it that setting (or defaults.model.skin of assets.json) applies. |
 | `overwrite` | boolean | no | Replace files that already exist. Default false. |
 
 ### `assets.import_gif` (modifies state)
@@ -4796,6 +4797,27 @@ Reads every texture and glTF model of the project (or `folder`) and, for each pl
 | `largest` | integer | no | How many findings, textures and meshes to list (the biggest first). Default 20. |
 | `scene` | string | no | A scene or prefab file: estimate its GPU memory per platform (textures, meshes, environment map, lightmaps, shadow atlas, render targets). Path the command reads. |
 | `measure` | boolean | no | With `scene`: run perf.measure on it (30 frames) and report the measured texture memory beside the estimate. Needs a GPU for a useful number. Default false. |
+
+### `assets.optimize_skin` (modifies state)
+
+Not released yet (on main after 0.77.0).
+
+Make a .glb or .gltf's skin cost less: keep each vertex's heaviest joints (maxInfluences) and drop the joints no vertex follows and nothing names (pruneJoints), with a report of what stays and why.
+
+Capabilities: read, writeProject
+
+Rewrites the skin of a model of the project. `maxInfluences` (1 to 8) keeps that many joints per vertex, the heaviest, renormalised; the second JOINTS/WEIGHTS set goes when nothing needs it. `pruneJoints` takes out of each skin the joints with no weight that have no joint to keep below them and that nothing names. A joint stays when its name appears in any .json of the project (an attachment, socket, IK or spring field, a clip track, a chain; a rig document's own bone list does not count) or in a string of a script, when a clip of the file moves it, when rig.bake gave it a role, when the VRM data names it, or when it is the skin's skeleton root. A name a script puts together at run time is not seen. Its node stays in the file either way. The result lists, per skin, `removed` and `keptWithoutWeight` with the reason, plus `verticesReduced` and `largestWeightDropped`. Replacing a file needs "overwrite": true; "dryRun": true writes nothing. A .gltf gets its data in a new file, <name>.skin.bin (skin2, skin3... when it exists). Files with compressed geometry or unknown extensions are refused.
+
+assets.import does the same to the model it writes with its `skin` argument, or the import setting "skin" (assets.json). Details: docs/assets/ASSETS_SKIN.md.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The model: a project-relative .glb or .gltf. Path the command reads. |
+| `out` | string | no | Where the result goes, of the same kind as `path`. Default: `path`. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `maxInfluences` | integer | no | Joints a vertex follows at most (4 for phones). |
+| `pruneJoints` | boolean | no | Drop the joints nothing needs. Default false. |
+| `overwrite` | boolean | no | Replace the file at `out`. Default false. |
+| `dryRun` | boolean | no | Only report what would change. Default false. |
 
 ### `assets.pack_atlas` (modifies state)
 
@@ -5146,7 +5168,7 @@ Capabilities: read
 
 Reads a .glb or .gltf and reports what is wrong with it instead of refusing it: a file the game would refuse to load (an accessor past the end of its buffer) is reported, never read out of bounds. Every finding has `code`, `severity` (error, warning, info), `message`, `hint` (the fix, naming the command that does it when there is one), `count` and `samples` (JSON pointers into the file). assets.import runs the same check and appends the errors and warnings to its `warnings`, with all the findings in `details.validate`. Example: {"path":"assets/models/robot.glb"}
 
-Errors: `unreadable`, `buffer_missing`, `accessor_bounds`, `accessor_alignment`, `attribute_count`, `index_out_of_range`, `non_finite` (NaN or infinity in positions, normals or UVs), `joint_out_of_range`, `node_cycle`. Warnings: `bounds_mismatch` (accessor min/max against the data), `normals_not_unit`, `weights_not_normalised` (the loader renormalises them), `texcoord_missing` (a textured material on a primitive with no UVs), `degenerate` triangles, `mirrored_node` (negative scale), `units` (under 2 cm or over 100 m) and `skin_joints` (over 512: drawn in bind pose). Information: `tangents_missing`, `skin_joints_heavy` (over 64), `root_scale`, `up_axis` (probably Z-up), unused meshes, materials, textures, images, accessors and buffer views, and `compressed_data` / `sparse_skipped` / `truncated`: data compressed with EXT_meshopt_compression or KHR_draco_mesh_compression and sparse accessors are opaque to this check (their element checks are skipped; the file is not reported as broken for using them, nor for KHR_mesh_quantization); the element scans share a budget of 8 x importLimits.maxVertices elements and stop there with `truncated`. `ignore` lists codes not to report (e.g. ["unused_images"]); `samples` is how many places are listed per finding (default 6). `ok` is false when there is an error. `model` has the counts and the world bounds of the shown meshes. Nothing is written. Details: docs/assets/ASSETS_IMPORT.md, "Checking a model file: assets.validate_model".
+Errors: `unreadable`, `buffer_missing`, `accessor_bounds`, `accessor_alignment`, `attribute_count`, `index_out_of_range`, `non_finite` (NaN or infinity in positions, normals or UVs), `joint_out_of_range`, `node_cycle`. Warnings: `bounds_mismatch` (accessor min/max against the data), `normals_not_unit`, `weights_not_normalised` (the loader renormalises them), `too_many_influences` (a vertex follows more than 8 joints: the loader keeps the 8 heaviest), `texcoord_missing` (a textured material on a primitive with no UVs), `degenerate` triangles, `mirrored_node` (negative scale), `units` (under 2 cm or over 100 m) and `skin_joints` (over 512: drawn in bind pose). Information: `tangents_missing`, the skin budgets (`skin_joints_heavy`, `skin_influences_heavy`, `skinned_vertices_heavy`, `morph_targets_heavy`, `skin_palettes_heavy`: over what a platform of factoria.json takes, set with `budgets.skinJoints`, `vertexInfluences`, `skinnedVertices`, `morphTargets`, `skinPalettes`), `root_scale`, `up_axis` (probably Z-up), unused meshes, materials, textures, images, accessors and buffer views, and `compressed_data` / `sparse_skipped` / `truncated`: data compressed with EXT_meshopt_compression or KHR_draco_mesh_compression and sparse accessors are opaque to this check (their element checks are skipped; the file is not reported as broken for using them, nor for KHR_mesh_quantization); the element scans share a budget of 8 x importLimits.maxVertices elements and stop there with `truncated`. `ignore` lists codes not to report (e.g. ["unused_images"]); `samples` is how many places are listed per finding (default 6). `ok` is false when there is an error. `model` has the counts and the world bounds of the shown meshes. Nothing is written. Details: docs/assets/ASSETS_IMPORT.md, "Checking a model file: assets.validate_model".
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -13075,7 +13097,7 @@ Add a chain of swinging bones (hair, a cape, a skirt, ears) along a model part o
 
 Capabilities: read, writeProject
 
-Records a chain in the document's `chains` and fits the rig again: `segments` bones are placed along the model part `part` from the end nearest the `from` bone (default root; head for hair) to its far end (the part's longest axis, hanging things go down), each child of the one before, the first a child of `from`. `count` chains are spread around the part's cross-section (a skirt: a ring; a cape: a row); `mirror` makes a `_l` and a `_r` set of `count` chains mirrored across the symmetry plane (ears). The bones are named <name>_<strand>_<segment> (hair_0_1, ear_0_2_l), have the role `chain` and carry the chain `name` (default: the part's name) in the baked .glb so SpringBones finds them; the part's vertices follow only those bones. A generated rig has at most 128 bones (the limit of rigs; an imported skin may have more joints): a rig whose template bones plus chains are over it fails with how many each chain uses. The answer lists the bones made, the chain's length and the next step (the SpringBones component). Writes nothing when the fit fails. Example: {"path":"assets/models/hero.rig.json","part":"hair","from":"head","segments":4}
+Records a chain in the document's `chains` and fits the rig again: `segments` bones are placed along the model part `part` from the end nearest the `from` bone (default root; head for hair) to its far end (the part's longest axis, hanging things go down), each child of the one before, the first a child of `from`. `count` chains are spread around the part's cross-section (a skirt: a ring; a cape: a row); `mirror` makes a `_l` and a `_r` set of `count` chains mirrored across the symmetry plane (ears). The bones are named <name>_<strand>_<segment> (hair_0_1, ear_0_2_l), have the role `chain` and carry the chain `name` (default: the part's name) in the baked .glb so SpringBones finds them; the part's vertices follow only those bones. A generated rig has at most 512 bones (as many as one skin of the renderer holds): a rig whose template bones plus chains are over it fails with how many each chain uses. The answer lists the bones made, the chain's length and the next step (the SpringBones component). Writes nothing when the fit fails. Example: {"path":"assets/models/hero.rig.json","part":"hair","from":"head","segments":4}
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -13121,7 +13143,7 @@ Capabilities: read, writeProject
 
 Without `path` this bakes every *.rig.json of the project whose .glb is missing or out of date (the rig document, its model document or a file they read changed: the recipe's hashes), like model.bake. With `path` it bakes that document. The .glb is the model's mesh exactly as model.bake writes it plus one glTF skin: a node per bone named like the bone (translation = head minus the parent's head, extras {role, and index and side when the bone has them}), inverseBindMatrices that make the rest pose draw the model unchanged, and JOINTS_0 / WEIGHTS_0 with up to four normalised influences per vertex, computed from the document's `skin` section (automatic heat-diffusion weights, rigid parts, and the edits skin3d.* wrote; deterministic). The origin follows the model's gameReady.origin; a textured model uses the picture its own bake made (bake the model first). The same inputs give the same bytes. assets.json records provenance and the recipe, so assets.regenerate and project.validate know when it is stale. A file that nothing baked is never replaced unless overwrite is true. `mergeParts` joins parts that share a material (fewer draw calls). Example: {} or {"path":"assets/models/hero.rig.json"}
 
-`mergeParts` welds the skinned parts that share a material into one submesh after the fit (a rigged character of 8 parts with 2 materials then draws in 2 calls per pass instead of 8): only the index list is regrouped, so the weights, joints and bind pose are the same and a posed frame looks the same; the result lists `submeshesBefore` and `submeshes`, and the part names of a merged submesh are joined with "+". The choice is kept in the recipe, so a later bake or `factoria export` repeats it. `factoria export` bakes the stale documents first.
+With `skin.maxInfluences` over 4 (up to 8), a vertex that follows a fifth bone makes the .glb carry JOINTS_1 / WEIGHTS_1 too. `mergeParts` welds the skinned parts that share a material into one submesh after the fit (a rigged character of 8 parts with 2 materials then draws in 2 calls per pass instead of 8): only the index list is regrouped, so the weights, joints and bind pose are the same and a posed frame looks the same; the result lists `submeshesBefore` and `submeshes`, and the part names of a merged submesh are joined with "+". The choice is kept in the recipe, so a later bake or `factoria export` repeats it. `factoria export` bakes the stale documents first.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -14237,7 +14259,7 @@ Choose how the weights are computed (auto, heat, voxel, rigid), for the whole ri
 
 Capabilities: read, writeProject
 
-Changes the `skin` section of a rig document. `method`: auto (heat diffusion; a generic rig, whose bones were placed on parts, is rigid per part), heat (bone heat diffusion on the surface: smooth weights that follow the shape; works on the meshes the engine makes, SDF creatures included), voxel (distance along a voxelised copy of the surface: needs no manifold mesh; what a part falls back to when the heat solve cannot converge) or rigid (the whole part follows ONE bone: robot style). With `part` the method is that part's only (`bone` is the bone it follows: rigid = the one bone, heat and voxel = the bone the part is centred on; without `method` and `bone` the part's override is removed). Settings: `maxInfluences` (1 to 4 bones per vertex), `smooth` (passes over the automatic weights, 0 to 8), `maxHops` (a vertex never follows bones further than this many bones from its strongest, 1 to 8) and `locality` (heat: higher hugs each bone, 0.05 to 20). `clearEdits` also removes every edit. Nothing is written if a part or bone is wrong. Examples: {"path":"assets/models/robot.rig.json","part":"claw","method":"rigid","bone":"arm_lower_l"}, {"path":"assets/models/hero.rig.json","smooth":3,"locality":1.5}.
+Changes the `skin` section of a rig document. `method`: auto (heat diffusion; a generic rig, whose bones were placed on parts, is rigid per part), heat (bone heat diffusion on the surface: smooth weights that follow the shape; works on the meshes the engine makes, SDF creatures included), voxel (distance along a voxelised copy of the surface: needs no manifold mesh; what a part falls back to when the heat solve cannot converge) or rigid (the whole part follows ONE bone: robot style). With `part` the method is that part's only (`bone` is the bone it follows: rigid = the one bone, heat and voxel = the bone the part is centred on; without `method` and `bone` the part's override is removed). Settings: `maxInfluences` (1 to 8 bones per vertex, default 4), `smooth` (passes over the automatic weights, 0 to 8), `maxHops` (a vertex never follows bones further than this many bones from its strongest, 1 to 8) and `locality` (heat: higher hugs each bone, 0.05 to 20). `clearEdits` also removes every edit. Nothing is written if a part or bone is wrong. Examples: {"path":"assets/models/robot.rig.json","part":"claw","method":"rigid","bone":"arm_lower_l"}, {"path":"assets/models/hero.rig.json","smooth":3,"locality":1.5}.
 
 The weights are computed before anything is written (a bad part or bone fails and writes nothing), the .glb is baked again unless bake is false, and the answer has the `quality` of the weights.
 
@@ -14247,7 +14269,7 @@ The weights are computed before anything is written (a bad part or bone fails an
 | `method` | string ["auto","heat","voxel","rigid"] | no | The method: for every part, or for `part` when given. |
 | `part` | string | no | A model part to give its own method (and bone). Without `method` and `bone` its override is removed. |
 | `bone` | string | no | With `part`: the bone the part follows (rigid) or is centred on (heat, voxel). |
-| `maxInfluences` | integer | no | Bones per vertex, 1 to 4. |
+| `maxInfluences` | integer | no | Bones per vertex, 1 to 8 (default 4). |
 | `smooth` | integer | no | Smoothing passes over the automatic weights, 0 to 8. |
 | `maxHops` | integer | no | A vertex does not follow bones further than this many bones from its strongest one, 1 to 8. |
 | `locality` | number | no | Heat diffusion: higher = weights hug each bone (shorter blends), lower = longer blends. 0.05 to 20 (default 1). |
@@ -14292,11 +14314,11 @@ Reads `path` (*.rig.json), fits the rig and computes the weights of its `skin` s
 
 Since 0.16.0.
 
-Keep at most N influences per vertex (1 to 4) on a part or a selection, strongest first, and normalise.
+Keep at most N influences per vertex (1 to 8) on a part or a selection, strongest first, and normalise.
 
 Capabilities: read, writeProject
 
-Keeps the `max` strongest bones of each vertex (1 to 4, default 4) and renormalises. max 1 makes the selection rigid per vertex. Example: {"path":"assets/models/hero.rig.json","max":2,"part":"hand_l"}. The vertices it works on are those of `part` and of the faces `select` matches (both given: the vertices in both; neither: every vertex); `select` is a face query of the model document (model.select_info). The edit is appended to the rig document's `skin.edits` (applied in order after the automatic weights, so it survives a re-bake), the weights are computed with it before anything is written (a bone or part that does not exist fails with a "did you mean" and writes nothing), and unless bake is false the skinned .glb is baked again. The answer has the edit, its `index`, how many vertices it changed (`verticesChanged`) and the `quality` of the weights (vertices without weight, most influences, blends across far bones, bones that lead no vertex, warnings). dryRun reports without writing.
+Keeps the `max` strongest bones of each vertex (1 to 8, default 4) and renormalises. max 1 makes the selection rigid per vertex. Example: {"path":"assets/models/hero.rig.json","max":2,"part":"hand_l"}. The vertices it works on are those of `part` and of the faces `select` matches (both given: the vertices in both; neither: every vertex); `select` is a face query of the model document (model.select_info). The edit is appended to the rig document's `skin.edits` (applied in order after the automatic weights, so it survives a re-bake), the weights are computed with it before anything is written (a bone or part that does not exist fails with a "did you mean" and writes nothing), and unless bake is false the skinned .glb is baked again. The answer has the edit, its `index`, how many vertices it changed (`verticesChanged`) and the `quality` of the weights (vertices without weight, most influences, blends across far bones, bones that lead no vertex, warnings). dryRun reports without writing.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -14306,7 +14328,7 @@ Keeps the `max` strongest bones of each vertex (1 to 4, default 4) and renormali
 | `dryRun` | boolean | no | Compute the weights with the edit and report, but write nothing. Default false. |
 | `bake` | boolean | no | Bake the skinned .glb after writing. Default true. |
 | `overwrite` | boolean | no | Replace a .glb that no rig document baked. Default false. |
-| `max` | integer | no | Influences kept per vertex, 1 to 4 (default 4). |
+| `max` | integer | no | Influences kept per vertex, 1 to 8 (default 4). The vertex keeps at most the document's maxInfluences. |
 
 ### `skin3d.mirror` (modifies state)
 

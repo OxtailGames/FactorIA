@@ -41,7 +41,7 @@
       "properties": {
         "import": {
           "type": "object",
-          "description": "Import settings of this asset: the texture keys for images, the model keys (quantize, compress) for glTF models, the audio keys for sounds. They override `defaults`. A song rendered by music.render also gets `music`: {role: \"mix\" | \"stem\", song, ...}, what the file is for a layered player (docs/MUSIC.md \"Layers and stems\"); the importer ignores it."
+          "description": "Import settings of this asset: the texture keys for images, the model keys (quantize, compress, and `skin`: {maxInfluences, pruneJoints}, docs/assets/ASSETS_SKIN.md) for glTF models, the audio keys for sounds. They override `defaults`. A song rendered by music.render also gets `music`: {role: \"mix\" | \"stem\", song, ...}, what the file is for a layered player (docs/MUSIC.md \"Layers and stems\"); the importer ignores it."
         },
         "provenance": { "$ref": "#/$defs/provenance" },
         "sheet": { "$ref": "#/$defs/sheet" },

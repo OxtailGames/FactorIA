@@ -1984,6 +1984,7 @@
     "assets.list": "0.1.0",
     "assets.compare_models": "0.54.0",
     "assets.optimize_report": "0.54.0",
+    "assets.optimize_skin": "unreleased",
     "assets.pack_atlas": "0.3.0",
     "assets.pick": "0.18.0",
     "assets.preload": "0.19.0",

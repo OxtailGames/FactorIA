@@ -34,7 +34,8 @@ What exists today, and what does not:
 | The editor's Animation panel in 3D: the posed model, a gizmo and IK handles that key a bone, a dopesheet, the filmstrip and the weights sheet (M59.4, [EDITOR.md](EDITOR.md), "Animation panel", "3D bone clips") | |
 
 The file is complete as a skeleton (the joints, their hierarchy and names, and the inverse bind matrices) and as a skin: every
-vertex carries up to four bones with normalised weights, computed from the document each time (see "Skin weights").
+vertex carries up to four bones (eight with `skin.maxInfluences`) with normalised weights, computed from the document each time (see
+"Skin weights").
 
 ## Commands
 
@@ -105,7 +106,7 @@ lists each template's options and exact words; `rig.templates {name}` lists its 
   bottom), and a leaf's tail defaults to the opposite side of the part. `rig.create` with the generic template writes one bone per
   model part; edit the file to give them a hierarchy.
 
-A rig has at most **128 bones**, the limit of one skin in the renderer; a template with more says which option to lower.
+A rig has at most **512 bones**, the limit of one skin in the renderer; a template with more says which option to lower.
 
 ## How the fit works
 
@@ -167,8 +168,8 @@ model with no face section gets none of them):
 
 A landmark with a `part` takes only the vertices of that part within its radius, at full weight (and a jaw with a part needs no mouth
 line). The face bones take their share from the bones that moved those vertices, so every vertex still sums to 1; at most four bones
-per vertex. They are found like any role (`Rig3D::find_role("eye", 0, "l")`, canonical names `eye_l` and `eye_r`), which is how an `IK3D` `lookAt` solver can aim them.
-Without a `head` bone (tail and chain templates) or when the rig would pass 128 bones, no face bone is added and the rig says why in
+per vertex (eight when `skin.maxInfluences` is over 4). They are found like any role (`Rig3D::find_role("eye", 0, "l")`, canonical names `eye_l` and `eye_r`), which is how an `IK3D` `lookAt` solver can aim them.
+Without a `head` bone (tail and chain templates) or when the rig would pass 512 bones, no face bone is added and the rig says why in
 its warnings; a bone of the rig already named `jaw`, `eye_l` or `eye_r` stops them too. The bones have no animation of their own:
 clips and expression tools drive them.
 
@@ -233,6 +234,16 @@ Heat diffusion needs vertices where the skin should bend. A primitive such as a 
 `segments` (`"segments": [10, 2, 2]` on an arm, `[2, 10, 2]` on a leg) so there is a ring of vertices at each joint to blend, or the
 weights of a long box can only change from one end to the other.
 
+### Influences and large rigs
+
+`maxInfluences` is 1 to 8, default 4. Over 4, the `.glb` gets a second set of attributes (`JOINTS_1`, `WEIGHTS_1`) when some vertex
+follows a fifth bone, and the engine draws all eight where the quality's `maxSkinInfluences` allows it (the lowest preset keeps the
+four strongest; docs/assets/ASSETS_IMPORT.md).
+
+The weights cost bones x vertices. With more than 128 bones a vertex keeps its 32 strongest candidates while they are solved, so the
+memory stays bounded. `heat` solves one system per bone and is the slow method on a large rig: with several hundred bones and
+100,000 vertices it takes several seconds; `voxel` takes a fraction of that, and `rigid` almost nothing.
+
 ### Edits
 
 `skin3d.set`, `add`, `smooth`, `normalize`, `limit` and `mirror` each append one entry to `skin.edits`. An edit works on the
@@ -247,7 +258,7 @@ weights are recomputed with the edit before anything is written, so an unknown b
 | `add` | `bone`, `amount` (-1 to 1) | Adds to the bone's weight (negative takes weight away) and normalises. |
 | `smooth` | `iterations` (1 to 50), `strength` (0 to 1, default 0.5) | Moves each selected vertex's weights towards the average of its neighbours on the surface (welded by position); neighbours outside the selection take part, so the border blends in. |
 | `normalize` | `threshold` (0 to 0.5, default 0.01) | Drops the influences under the threshold (a vertex keeps at least its strongest) and rescales to sum 1. |
-| `limit` | `max` (1 to 4) | Keeps the `max` strongest influences of each vertex. |
+| `limit` | `max` (1 to 8) | Keeps the `max` strongest influences of each vertex. |
 | `mirror` | `from` (`l` = +X, `r` = -X) | Copies the weights of one side to the other: each vertex is paired with the vertex nearest to its mirror image across `symmetryX` (preferring a vertex of the mirrored part, `arm_l` <-> `arm_r`), and takes its weights with every bone swapped for its opposite (`arm_upper_l` <-> `arm_upper_r`; bones on the centre line keep themselves). A vertex with no partner within 2% of the model's size keeps its weights and is counted in `mirrorUnmatched`. Strands with no side (a skirt, a cape) pair with the strand whose head is their reflection, within the same 2%: with an odd count the strands with no partner are not copied onto another strand, and the vertices that follow them are counted in `mirrorUnmatched` too. |
 
 ### Rig commands
@@ -331,7 +342,7 @@ out); `rig.info` lists the chains with their bones and length.
   segment and its `side` is `l` or `r` on a mirrored chain, but several strands share them: find a chain bone by `chain` + `chainIndex` +
   `segment`, not by role. A chain cannot be called like the template's own chain (`tail` on a quadruped, a bird, a generic or a `tail` rig;
   `chain` on a `chain` rig): `rig.add_chain` names a chain of the part `tail` `tail_2` there, and a `name` that is taken is an error.
-- The skin has at most 128 bones. When the template's bones plus the chains' are more, the error names how many bones each chain uses
+- The skin has at most 512 bones. When the template's bones plus the chains' are more, the error names how many bones each chain uses
   and how many are left: lower `segments` or `count`, drop `mirror`, or lower the template's options.
 
 - The skin of a part with chains does not use `heat`: its report says `method: "chain"`. Each vertex of the part follows only that
@@ -355,4 +366,4 @@ The result of `rig.add_chain` ends with the SpringBones component to add to the 
   bake the rig again (`rig.bake {"force": true}`): the rig only learns of the picture once it exists. `rig.bake` warns when a
   textured model has not been baked.
 - A model document is the only thing a rig fits (not a `.glb` you imported); merged and LOD results are not used.
-- At most 128 bones; the name of a bone of a generic rig is lowercase letters, digits and underscores.
+- At most 512 bones; the name of a bone of a generic rig is lowercase letters, digits and underscores.

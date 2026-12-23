@@ -20,13 +20,18 @@
 //   bounds_mismatch        warning  a POSITION accessor's min/max are not the bounds of its data
 //   normals_not_unit       warning  normals that are zero or not of length 1 (the renderer assumes unit normals)
 //   weights_not_normalised warning  joint weights that do not sum to 1 (the loader renormalises them)
+//   too_many_influences    warning  a vertex follows more than 8 joints (the loader keeps the 8 heaviest)
 //   texcoord_missing       warning  a textured material is used by a primitive that has no TEXCOORD_n for it
 //   degenerate             warning  triangles with no area, or that repeat a vertex
 //   mirrored_node          warning  a node with a negative scale (mirrored: its triangles wind the other way)
 //   units                  warning  the whole model is smaller than 2 cm or larger than 100 m
 //   skin_joints            warning  a skin with more than 512 joints (the renderer draws that mesh in bind pose)
 //   tangents_missing       info     a normal-mapped material on a primitive without TANGENT (the loader computes them)
-//   skin_joints_heavy      info     a skin with more than 64 joints
+//   skin_joints_heavy      info     a skin with more joints than the budget of a platform (GltfSkinBudget)
+//   skin_influences_heavy  info     vertices that follow more joints than the budget of a platform
+//   skinned_vertices_heavy info     more skinned vertices than the budget of a platform
+//   morph_targets_heavy    info     a mesh with more morph targets than the budget of a platform
+//   skin_palettes_heavy    info     more skins than the budget of a platform
 //   root_scale             info     a root node that scales its model (the file was probably exported in other units)
 //   up_axis                info     the model is longest along Z and flat in Y: probably Z-up
 //   unused_meshes, unused_materials, unused_textures, unused_images, unused_accessors, unused_buffer_views
@@ -57,10 +62,33 @@ struct GltfFinding {
     std::vector<std::string> samples;  // where: JSON pointers into the file ("/accessors/3", "/meshes/0/primitives/1")
 };
 
+// What a skinned or morphed model may cost on one platform: factoria.json "budgets" (skinJoints, vertexInfluences,
+// skinnedVertices, morphTargets, skinPalettes), else the default of the platform's class (gltf_default_skin_budget). A model
+// over one gets the matching *_heavy finding, which names every platform it is over on.
+struct GltfSkinBudget {
+    std::string platform;            // a platform ("android", "windows"...) or a class: "desktop", "mobile", "web"
+    std::size_t joints = 256;        // joints of one skin
+    std::size_t influences = 8;      // joints one vertex follows
+    std::size_t vertices = 100000;   // skinned vertices of the model
+    std::size_t morphTargets = 128;  // morph targets of one mesh
+    std::size_t palettes = 16;       // skins of the model (each is its own palette of matrices)
+};
+
+// The defaults for a platform or class name: android, ios and "mobile"; "web"; anything else counts as desktop.
+GltfSkinBudget gltf_default_skin_budget(std::string_view platform);
+
+// True for the findings that compare a model with a GltfSkinBudget (the *_heavy codes).
+bool is_skin_budget_code(std::string_view code);
+
 struct GltfValidateOptions {
     ImportLimits limits;              // checked before anything is allocated
     std::size_t maxSamples = 6;       // samples listed per finding
     std::vector<std::string> ignore;  // finding codes not to report
+    // The platforms to compare the model with; empty = the defaults of desktop, mobile and web.
+    std::vector<GltfSkinBudget> budgets;
+    // Read only what the budgets need (project.validate and the exports): the report then holds budget findings and whatever
+    // stopped the file from being read, not the other checks.
+    bool budgetsOnly = false;
     // Gives an external buffer: `uri` is relative to the model's folder, decoded, and never absolute or containing "..". Return the
     // bytes (they must stay valid until validate_gltf returns: nothing is copied), or nullptr with `why` set (too big, unreadable;
     // empty = not there). Without it external buffers count as missing. The callback checks the size against the limits.

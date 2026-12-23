@@ -276,6 +276,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`assets.inspect`](commands/assets.md#assetsinspect): Say how a picture was made (the recipe inside a baked PNG, compared with assets.json), or what a .fageo geometry cache holds. _Since 0.51.0._
 - [`assets.list`](commands/assets.md#assetslist): List project asset files with type and size. Types: texture, audio, font, mesh, script, scene, prefab, material, vfx, hdri, other (by file name).
 - [`assets.optimize_report`](commands/assets.md#assetsoptimize_report): Report what the project's textures and meshes cost on each platform (disk and video memory), what to change and how much each change saves, against per-platform budgets; optionally estimate one scene's GPU memory. _Since 0.54.0._
+- [`assets.optimize_skin`](commands/assets.md#assetsoptimize_skin-modifies-state): Make a .glb or .gltf's skin cost less: keep each vertex's heaviest joints (maxInfluences) and drop the joints no vertex follows and nothing names (pruneJoints), with a report of what stays and why. _Not released yet._
 - [`assets.pack_atlas`](commands/assets.md#assetspack_atlas-modifies-state): Pack a folder of images into one atlas PNG and write the frame table (rect and pivot per frame) that a Sprite's `region` reads. _Since 0.3.0._
 - [`assets.pick`](commands/assets.md#assetspick-modifies-state): Keep the candidate the person chose: it becomes the slot, the others are dropped. _Since 0.18.0._
 - [`assets.preload`](commands/assets.md#assetspreload-modifies-state): Read a list of asset files in the background, ready for their first use. _Since 0.19.0._
@@ -449,7 +450,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`skin3d.auto`](commands/assets.md#skin3dauto-modifies-state): Choose how the weights are computed (auto, heat, voxel, rigid), for the whole rig or one part, and their settings; recompute and bake. _Since 0.16.0._
 - [`skin3d.clear`](commands/assets.md#skin3dclear-modifies-state): Remove one edit (by index) or all the edits from a rig document's skin, recompute and bake. _Since 0.16.0._
 - [`skin3d.info`](commands/assets.md#skin3dinfo): Show a rig document's skin: the method, its settings and edits, the bones with the parts they follow, and the quality of the weights it gives. _Since 0.16.0._
-- [`skin3d.limit`](commands/assets.md#skin3dlimit-modifies-state): Keep at most N influences per vertex (1 to 4) on a part or a selection, strongest first, and normalise. _Since 0.16.0._
+- [`skin3d.limit`](commands/assets.md#skin3dlimit-modifies-state): Keep at most N influences per vertex (1 to 8) on a part or a selection, strongest first, and normalise. _Since 0.16.0._
 - [`skin3d.mirror`](commands/assets.md#skin3dmirror-modifies-state): Copy the weights of one side of the character to the other (_l to _r or the other way), pairing each vertex with its mirror image. _Since 0.16.0._
 - [`skin3d.normalize`](commands/assets.md#skin3dnormalize-modifies-state): Drop negligible influences and make each vertex's weights sum to 1, on a part or a selection. _Since 0.16.0._
 - [`skin3d.preview`](commands/assets.md#skin3dpreview-modifies-state): Draw the skin weights of a rig: a heat map of one bone or one colour per bone, and optionally the model bent at a bone to see how the skin deforms; returns the PNG. _Since 0.16.0._

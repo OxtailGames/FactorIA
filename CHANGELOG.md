@@ -33,6 +33,19 @@ Older versions, one file per minor version with its patch releases: [0.76](chang
   them; `anim3d.mirror` mirrors a whole clip; the gaits of `anim3d.generate` take a `direction`; `anim3d.set_clip` with
   `stretch` retimes a clip. The editor's 3D animation panel shows the markers on the timeline and edits them, and
   `anim.list`/`anim.check` report them (docs/animation/ANIMATION_3D_BLEND.md).
+- **Eight skin weights a vertex.** A skinned mesh may follow up to 8 joints a vertex: `JOINTS_1` / `WEIGHTS_1` are read
+  and written, the FBX, USD and VRM importers and USD export keep them, and every pass draws them (shadows, velocity,
+  outline, ray tracing, custom materials, CPU skinning). A mesh with 4 or fewer keeps the layout and the cost it had.
+  Past 8 the heaviest are kept and `assets.validate_model` says so (`too_many_influences`). The quality preset field
+  `maxSkinInfluences` (8; 4 in `low`) limits how many the GPU blends.
+- **Rigs of up to 512 bones and 8 influences, and skin budgets per platform.** `rig.bake`, `rig.skin` and the `skin3d`
+  edits make rigs of up to 512 bones with up to 8 influences per vertex (`maxInfluences`, default 4).
+  `assets.validate_model`, `project.validate` and the Android and iOS exports check joints, influences, skinned
+  vertices, morph targets and palettes against the budgets of each platform (`budgets` in factoria.json: `skinJoints`,
+  `vertexInfluences`, `skinnedVertices`, `morphTargets`, `skinPalettes`); a project that names no `platforms` is checked
+  against those of every platform, phones included. `assets.optimize_skin`, or the `skin` setting
+  of `assets.import`, reduces influences and drops the joints nothing uses, and lists what it keeps and why. The 3D
+  animation panel filters its bone list and stays quick with hundreds of bones.
 
 ## 0.77.0
 

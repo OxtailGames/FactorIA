@@ -109,6 +109,15 @@ factoria call assets.pack_atlas '{"folder":"assets/src/frames","out":"assets/atl
 `factoria export` only: they choose what is done to the exported copy of the model, never to the file in the project
 (docs/exporting/EXPORTING_CONTENTS.md, "Meshes"). They override `export.meshes` of `factoria.json`.
 
+**Skin weights.** A vertex of a skinned model follows up to 8 joints: `JOINTS_0` / `WEIGHTS_0` and the second set
+`JOINTS_1` / `WEIGHTS_1`, as floats or normalized bytes or shorts. With more (sets 2 and 3), the 8 heaviest are kept and
+renormalised, a warning says how many vertices that changed, and `assets.validate_model` reports `too_many_influences`.
+A mesh with no vertex past 4 joints is loaded and drawn as one with a single set. A mesh with 5 to 8 takes 32 bytes a
+vertex instead of 20 and its skinning does about twice the work per vertex. The graphics preset's `maxSkinInfluences`
+(4 in Low, else 8) draws the heaviest 4 of such a mesh, renormalised. `rig.skin` and `rig.bake` write 4 unless
+`maxInfluences` says otherwise. To drop influences or unused joints of a file, or to see what its skin costs on each
+platform, see [what a skin costs](ASSETS_SKIN.md) (`assets.optimize_skin`, the `skin` option of `assets.import`).
+
 ### Audio
 
 Sounds are `.wav`, `.ogg`, `.mp3` and `.qoa` files. These settings go under `defaults.audio` (every sound) or under an
@@ -404,7 +413,7 @@ What lands:
   when it has neither), two UV sets, vertex colors, one primitive per material. Polygons of any number of sides are
   triangulated, concave ones too; past 2048 corners, or past what one file may cost together, a polygon is filled as a
   fan and a warning says so.
-- **Skins** from clusters and the bind pose. A vertex keeps its 4 strongest bones (the warning says how many had more);
+- **Skins** from clusters and the bind pose. A vertex keeps its 8 strongest bones (the warning says how many had more);
   a skin over 512 joints or a mesh over 256 morph targets is imported whole and reported, because the renderer draws no more.
 - **Blend shapes** become morph targets with their names; an in-between shape is a target of its own
   (`smile@50`), driven by the clip.

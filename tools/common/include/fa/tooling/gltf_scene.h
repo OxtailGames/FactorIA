@@ -47,7 +47,8 @@ struct GltfSceneMesh {
     std::vector<int> materials;  // one per submesh (one for a mesh without submeshes), -1 = none; empty = all none
     MeshMorphs morphs;           // one delta per vertex of `data`; names unique and not empty
     // Skinning: `influences` joints and weights per vertex, joints as positions in GltfSceneSkin::joints. More than four
-    // per vertex: the four strongest are kept and renormalised (GltfSceneFile says how many vertices that changed).
+    // per vertex go into a second set (JOINTS_1 / WEIGHTS_1); beyond eight the strongest are kept and renormalised
+    // (GltfSceneFile says how many vertices that changed).
     std::vector<std::uint32_t> joints;
     std::vector<float> weights;
     int influences = 4;  // 1..256
@@ -155,7 +156,7 @@ struct GltfSceneOptions {
 struct GltfSceneFile {
     std::vector<std::uint8_t> bytes;
     std::vector<std::string> warnings;  // what the file holds that the engine will not fully use, and what was repaired
-    std::size_t reducedVertices = 0;    // skinned vertices that had more than four joints
+    std::size_t reducedVertices = 0;    // skinned vertices that had more than eight joints
     float maxLostWeight = 0.0f;         // the largest share of a vertex's weight that was dropped, 4 decimals
     float meanLostWeight = 0.0f;        // the mean share over those vertices, 4 decimals
     std::size_t unweightedVertices = 0;  // skinned vertices with no weight at all, bound to the first joint

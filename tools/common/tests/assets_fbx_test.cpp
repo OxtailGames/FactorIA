@@ -22,6 +22,7 @@
 #include "fa/scene/components.h"
 #include "fa/scene/gltf_mesh.h"
 #include "fa/scene/serialize.h"
+#include "fa/scene/skeleton.h"
 
 using namespace fa;
 using namespace fa::testing;
@@ -706,9 +707,18 @@ TEST_CASE("fbx: more than 4 influences and more than 512 joints are reported, ne
         }
         return convert(f.binary());
     };
+    // Five joints a vertex are kept (JOINTS_1 / WEIGHTS_1); past eight the heaviest eight are.
     const ImportOutput five = scene(5);
-    CHECK(warned(five, "more than 4 joints"));
+    CHECK_FALSE(warned(five, "more than 8 joints"));
     CHECK_FALSE(warned(five, "draws a skin"));
+    const auto read = parse_skeleton(five.files.at(0).bytes, "assets/models/five.glb");
+    REQUIRE(read.ok());
+    REQUIRE(read->skinVertices.size() == 1);
+    CHECK(read->skinVertices[0].wide());
+    // the weights are 5, 4, 3, 2, 1 out of 15
+    CHECK(read->skinVertices[0].weight(0, 0) == doctest::Approx(5.0f / 15.0f));
+    CHECK(read->skinVertices[0].weight(0, 4) == doctest::Approx(1.0f / 15.0f));
+    CHECK(warned(scene(9), "more than 8 joints"));
     const ImportOutput many = scene(520);
     CHECK(many.details["joints"] == 520);
     CHECK(warned(many, "520 joints; the renderer draws a skin of more than 512"));

@@ -270,20 +270,44 @@ int Anim3DModel::key_count(const std::string& bone) const {
     return n;
 }
 
-std::vector<Anim3DBoneRow> Anim3DModel::rows() const {
-    std::vector<Anim3DBoneRow> out;
-    if (!rig_) return out;
+void Anim3DModel::build_bone_cache() const {
+    // A failed reload drops the clip or the rig without a new revision, so both are part of the key.
+    const std::uint64_t key = revision_ * 4 + (clip_ ? 1 : 0) + (rig_ ? 2 : 0);
+    if (key == bonesKey_) return;
+    bonesKey_ = key;
+    boneRows_.clear();
+    chains_.clear();
+    chainBones_.clear();
+    if (!rig_) return;
     const Rig3D& rig = rig_->rig;
+    std::map<std::string, int> keys;
+    if (clip_)
+        for (const Anim3DTrack& t : clip_->tracks)
+            if (t.channel != Anim3DChannel::Weights) keys[t.bone] += int(t.keys.size());
+    std::vector<int> depth(std::size_t(rig.node_count()), -1);  // of the bones already listed
     for (int node : rig.bones) {
         Anim3DBoneRow r;
         r.node = node;
         r.name = rig.node(node).name;
-        for (int p = rig.node(node).parent; p >= 0; p = rig.node(p).parent)
-            if (rig.is_bone(p)) ++r.depth;
-        r.keys = key_count(r.name);
-        out.push_back(r);
+        for (int p = rig.node(node).parent; p >= 0; p = rig.node(p).parent) {
+            if (!rig.is_bone(p)) continue;
+            if (depth[std::size_t(p)] >= 0) {
+                r.depth += depth[std::size_t(p)] + 1;
+                break;
+            }
+            ++r.depth;
+        }
+        depth[std::size_t(node)] = r.depth;
+        if (const auto it = keys.find(r.name); it != keys.end()) r.keys = it->second;
+        if (const std::string chain = chain_of(node); !chain.empty() && ++chainBones_[chain] == 1)
+            chains_.push_back(chain);
+        boneRows_.push_back(std::move(r));
     }
-    return out;
+}
+
+std::vector<Anim3DBoneRow> Anim3DModel::rows() const {
+    build_bone_cache();
+    return boneRows_;
 }
 
 // -------------------------------------------------------------------------------------------------------------- shapes --
@@ -348,19 +372,14 @@ std::string Anim3DModel::chain_of(int node) const {
 }
 
 std::vector<std::string> Anim3DModel::chain_names() const {
-    std::vector<std::string> names;
-    for (const Anim3DBoneRow& r : rows()) {
-        const std::string c = chain_of(r.node);
-        if (!c.empty() && std::find(names.begin(), names.end(), c) == names.end()) names.push_back(c);
-    }
-    return names;
+    build_bone_cache();
+    return chains_;
 }
 
 int Anim3DModel::chain_bone_count(const std::string& chain) const {
-    int n = 0;
-    for (const Anim3DBoneRow& r : rows())
-        if (chain_of(r.node) == chain) ++n;
-    return n;
+    build_bone_cache();
+    const auto it = chainBones_.find(chain);
+    return it == chainBones_.end() ? 0 : it->second;
 }
 
 void Anim3DModel::set_spring_settings(const SpringBones& settings) {

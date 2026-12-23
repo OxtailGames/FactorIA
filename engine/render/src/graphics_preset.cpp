@@ -45,6 +45,7 @@ namespace {
 //   gi2d (qual, res)      off     low .25 medium .5  high 1
 //   lightScale            0.5     0.75    1       1
 //   maxActiveMorphTargets 4       8       16      64 (no limit)
+//   maxSkinInfluences     4       8       8       8 (no limit)
 //   animationFullRateDist 12      25      45      no limit
 //   animationBakedDist    30      60      100     no limit
 //   animatedImpostorDist  60      100     180     no limit
@@ -95,6 +96,7 @@ GraphicsPresetTable make_table(GraphicsPreset p) {
             q.lightScale = 0.5f;
             q.realtimeGiProbesPerFrame = 2;
             q.maxActiveMorphTargets = 4;
+            q.maxSkinInfluences = 4;
             q.animationFullRateDistance = 12.0f;
             q.animationBakedDistance = 30.0f;
             q.animatedImpostorDistance = 60.0f;
@@ -300,6 +302,7 @@ const std::vector<Knob>& knobs() {
         FA_KNOB_NUM(lightScale),
         FA_KNOB_INT(realtimeGiProbesPerFrame),
         FA_KNOB_INT(maxActiveMorphTargets),
+        FA_KNOB_INT(maxSkinInfluences),
         FA_KNOB_NUM(animationFullRateDistance),
         FA_KNOB_NUM(animationBakedDistance),
         FA_KNOB_NUM(animatedImpostorDistance),

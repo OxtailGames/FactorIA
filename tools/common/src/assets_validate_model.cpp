@@ -11,6 +11,7 @@
 #include "assets_internal.h"
 #include "fa/core/strings.h"
 #include "fa/scene/gltf_validate.h"
+#include "fa/script/script_budget.h"
 #include "util.h"
 
 namespace fa::assets_detail {
@@ -27,14 +28,13 @@ Json vec3_json(const double v[3]) { return Json::array({round_to(v[0], 4), round
 std::vector<std::string> candidate_models(const std::string& projectDir) {
     std::vector<std::string> out;
     std::error_code ec;
-    const stdfs::path root = stdfs::path(projectDir) / "assets";
+    const stdfs::path project = fs::path_from_utf8(projectDir), root = project / "assets";
     if (!stdfs::exists(root, ec)) return out;
     for (stdfs::recursive_directory_iterator it(root, stdfs::directory_options::skip_permission_denied, ec), end;
          !ec && it != end && out.size() < 400; it.increment(ec)) {
         if (!it->is_regular_file(ec)) continue;
         const std::string ext = to_lower(fs::path_to_utf8(it->path().extension()));
-        if (ext == ".glb" || ext == ".gltf")
-            out.push_back(fs::path_to_utf8(stdfs::relative(it->path(), projectDir, ec)));
+        if (ext == ".glb" || ext == ".gltf") out.push_back(fs::path_to_utf8(stdfs::relative(it->path(), project, ec)));
     }
     std::sort(out.begin(), out.end());
     return out;
@@ -88,50 +88,10 @@ Json validate_model_command(const std::string& projectDir, const Json& a) {
                  "It is how many places are listed per finding (default 6).");
         o.maxSamples = std::size_t(a["samples"].get<double>());
     }
-    const std::string dir = fs::parent(rel);
-    std::deque<std::vector<std::uint8_t>>
-        sidecars;  // the buffers read; the validator points into them and copies nothing
-    // One answer per uri: several buffers may name the same .bin (a file can have a buffer per mesh), and the validator asks
-    // for each. Reading it again would hold a second copy (up to maxFileBytes) for the whole run. A refusal is remembered too.
-    struct SidecarAnswer {
-        const std::vector<std::uint8_t>* bytes = nullptr;
-        std::string why;
-    };
-    std::map<std::string, SidecarAnswer> answers;
-    auto read_sidecar = [&](const std::string& uri, std::string& why) -> const std::vector<std::uint8_t>* {
-        try {
-            const stdfs::path side = project_file(projectDir, dir.empty() ? uri : dir + "/" + uri);
-            std::error_code sec;
-            if (!stdfs::is_regular_file(side, sec)) return nullptr;  // "Missing"
-            if (auto fit = check_file_size(side, limits); !fit.ok()) {
-                why = "'" + uri + "' cannot be read: " + fit.error().message;
-                return nullptr;
-            }
-            auto bytes = read_bytes(side);
-            if (!bytes.ok()) {
-                why = "'" + uri + "' cannot be read: " + bytes.error().message;
-                return nullptr;
-            }
-            sidecars.push_back(std::move(*bytes));
-            return &sidecars.back();
-        } catch (const CommandError& e) {
-            why = "'" + uri + "' cannot be read: " + e.what();
-            return nullptr;
-        }
-    };
-    o.readSidecar = [&](const std::string& uri, std::string& why) -> const std::vector<std::uint8_t>* {
-        auto it = answers.find(uri);
-        if (it == answers.end()) {
-            SidecarAnswer answer;
-            answer.bytes = read_sidecar(uri, answer.why);
-            it = answers.emplace(uri, std::move(answer)).first;
-        }
-        why = it->second.why;
-        return it->second.bytes;
-    };
     auto bytes = read_bytes(file);
     if (!bytes.ok()) fail("failed", bytes.error().message, bytes.error().hint);
-    const GltfValidateReport r = validate_gltf(*bytes, rel, o);
+    o.budgets = project_skin_budgets(projectDir);
+    const GltfValidateReport r = validate_model_bytes(projectDir, rel, *bytes, o);
 
     Json result = gltf_validate_json(r);
     result["path"] = rel;
@@ -176,6 +136,105 @@ Json validate_model_command(const std::string& projectDir, const Json& a) {
 
 }  // namespace
 
+GltfValidateReport validate_model_bytes(const std::string& projectDir, const std::string& rel,
+                                        const std::vector<std::uint8_t>& bytes, GltfValidateOptions options) {
+    const std::string dir = fs::parent(rel);
+    std::deque<std::vector<std::uint8_t>>
+        sidecars;  // the buffers read; the validator points into them and copies nothing
+    // One answer per uri: several buffers may name the same .bin (a file can have a buffer per mesh), and the validator asks
+    // for each. Reading it again would hold a second copy (up to maxFileBytes) for the whole run. A refusal is remembered too.
+    struct SidecarAnswer {
+        const std::vector<std::uint8_t>* bytes = nullptr;
+        std::string why;
+    };
+    std::map<std::string, SidecarAnswer> answers;
+    auto read_sidecar = [&](const std::string& uri, std::string& why) -> const std::vector<std::uint8_t>* {
+        try {
+            const stdfs::path side = project_file(projectDir, dir.empty() ? uri : dir + "/" + uri);
+            std::error_code sec;
+            if (!stdfs::is_regular_file(side, sec)) return nullptr;  // "Missing"
+            if (auto fit = check_file_size(side, options.limits); !fit.ok()) {
+                why = "'" + uri + "' cannot be read: " + fit.error().message;
+                return nullptr;
+            }
+            auto read = read_bytes(side);
+            if (!read.ok()) {
+                why = "'" + uri + "' cannot be read: " + read.error().message;
+                return nullptr;
+            }
+            sidecars.push_back(std::move(*read));
+            return &sidecars.back();
+        } catch (const CommandError& e) {
+            why = "'" + uri + "' cannot be read: " + e.what();
+            return nullptr;
+        }
+    };
+    options.readSidecar = [&](const std::string& uri, std::string& why) -> const std::vector<std::uint8_t>* {
+        auto it = answers.find(uri);
+        if (it == answers.end()) {
+            SidecarAnswer answer;
+            answer.bytes = read_sidecar(uri, answer.why);
+            it = answers.emplace(uri, std::move(answer)).first;
+        }
+        why = it->second.why;
+        return it->second.bytes;
+    };
+    return validate_gltf(bytes, rel, options);
+}
+
+std::vector<GltfSkinBudget> project_skin_budgets(const std::string& projectDir, std::vector<std::string> platforms) {
+    Json settings = Json::object();
+    if (auto text = tooling_detail::read_file(fs::path_from_utf8(projectDir) / "factoria.json"))
+        if (auto parsed = parse_json(*text, "factoria.json"); parsed.ok() && parsed->is_object())
+            settings = std::move(*parsed);
+    const std::vector<std::string>& known = platform_names();
+    if (platforms.empty() && settings.contains("platforms") && settings["platforms"].is_array())
+        for (const Json& p : settings["platforms"])
+            if (p.is_string() && std::find(known.begin(), known.end(), to_lower(p.get<std::string>())) != known.end())
+                platforms.push_back(to_lower(p.get<std::string>()));
+    if (platforms.empty()) platforms = known;
+    const Json budgets =
+        settings.contains("budgets") && settings["budgets"].is_object() ? settings["budgets"] : Json::object();
+    std::vector<GltfSkinBudget> out;
+    for (const std::string& platform : platforms) {
+        GltfSkinBudget b = gltf_default_skin_budget(platform);
+        const auto resolve = [&](const char* key, std::size_t& value) {
+            if (!budgets.contains(key)) return;
+            const double set = resolve_per_platform_number(budgets[key], platform, double(value));
+            value = std::size_t(std::clamp(set, 1.0, 1e9));  // clamped before narrowing
+        };
+        resolve("skinJoints", b.joints);
+        resolve("vertexInfluences", b.influences);
+        resolve("skinnedVertices", b.vertices);
+        resolve("morphTargets", b.morphTargets);
+        resolve("skinPalettes", b.palettes);
+        out.push_back(std::move(b));
+    }
+    return out;
+}
+
+void check_skin_budgets(const std::string& projectDir, const std::vector<GltfSkinBudget>& budgets,
+                        const std::vector<std::string>& files, std::vector<ValidationIssue>& warnings) {
+    const ImportLimits limits = project_import_limits_or_default(projectDir);
+    for (const std::string& rel : files) {
+        const std::string lower = to_lower(rel);
+        if (!ends_with(lower, ".glb") && !ends_with(lower, ".gltf")) continue;
+        const stdfs::path file = fs::path_from_utf8(projectDir) / fs::path_from_utf8(rel);
+        if (!check_file_size(file, limits).ok()) continue;
+        const auto bytes = read_bytes(file);
+        if (!bytes.ok()) continue;
+        GltfValidateOptions o;
+        o.limits = limits;
+        o.budgets = budgets;
+        o.budgetsOnly = true;
+        const GltfValidateReport report = validate_model_bytes(projectDir, rel, *bytes, std::move(o));
+        for (const GltfFinding& f : report.findings)
+            if (is_skin_budget_code(f.code) || f.code == "skin_joints")
+                warnings.push_back(
+                    {rel, f.samples.empty() ? "" : f.samples.front(), f.code + ": " + f.message, f.hint});
+    }
+}
+
 Json gltf_validate_json(const GltfValidateReport& report) {
     Json findings = Json::array();
     for (const GltfFinding& f : report.findings) {
@@ -215,10 +274,14 @@ void register_validate_model_command(CommandRegistry& registry, const std::strin
         "`bounds_mismatch` "
         "(accessor min/max against the data), `normals_not_unit`, `weights_not_normalised` (the loader renormalises "
         "them), "
+        "`too_many_influences` (a vertex follows more than 8 joints: the loader keeps the 8 heaviest), "
         "`texcoord_missing` (a textured material on a primitive with no UVs), `degenerate` triangles, `mirrored_node` "
         "(negative "
         "scale), `units` (under 2 cm or over 100 m) and `skin_joints` (over 512: drawn in bind pose). Information: "
-        "`tangents_missing`, `skin_joints_heavy` (over 64), `root_scale`, `up_axis` (probably Z-up), unused meshes, "
+        "`tangents_missing`, the skin budgets (`skin_joints_heavy`, `skin_influences_heavy`, `skinned_vertices_heavy`, "
+        "`morph_targets_heavy`, `skin_palettes_heavy`: over what a platform of factoria.json takes, set with "
+        "`budgets.skinJoints`, `vertexInfluences`, `skinnedVertices`, `morphTargets`, `skinPalettes`), `root_scale`, "
+        "`up_axis` (probably Z-up), unused meshes, "
         "materials, "
         "textures, images, accessors and buffer views, and `compressed_data` / `sparse_skipped` / `truncated`: "
         "data compressed with EXT_meshopt_compression or KHR_draco_mesh_compression and sparse accessors are opaque to "

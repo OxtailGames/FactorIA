@@ -545,6 +545,7 @@ void RtScene::plan_skin(std::vector<SkinWork>& work, std::uint32_t buildBudget, 
         e.w.paletteRow = it->paletteRow;
         e.w.paletteJoints = it->paletteJoints;
         e.w.joints = it->joints;
+        e.w.wide = it->wide;
         e.w.morphMaxDelta = it->morphMaxDelta;
         if (it->morph >= 0 && morph_source(me->second, *b.mesh, b.part)) {
             e.w.morph = it->morph;
@@ -627,7 +628,9 @@ void RtScene::record_skin_dispatches(gpu::CommandList& list, const std::vector<S
         RtSkinParams params;
         params.dims[0] = std::int32_t(b.vertexCount);
         params.dims[1] = std::int32_t(w.paletteRow);
-        params.dims[3] = (w.joints ? kRtSkinFlagJoints : 0) | std::int32_t(w.paletteJoints << kRtSkinJointsShift);
+        params.dims[3] = (w.joints ? kRtSkinFlagJoints : 0) | (w.wide ? kRtSkinFlagWide : 0) |
+                         (maxSkinInfluences_ < 8 ? kRtSkinFlagLimit4 : 0) |
+                         std::int32_t(w.paletteJoints << kRtSkinJointsShift);
         if (w.morph >= 0) rt_skin_pack_morph(morphLists_[std::size_t(w.morph)], params);
         list.set_uniforms(kRtSkinUniformParams, gpu::Range{&params, sizeof(params)});
         list.dispatch(int((b.vertexCount + kRtSkinGroupSize - 1) / kRtSkinGroupSize), 1, 1);

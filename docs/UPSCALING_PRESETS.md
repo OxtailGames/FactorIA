@@ -36,6 +36,7 @@ numbers, but it blocks the frame it is called in, from a script's `update` too (
 | `gi2d` (quality, resolution scale) | off | on (low, 0.25) | on (medium, 0.5) | on (high, 1) |
 | `lightScale` (2D light buffer) | 0.5 | 0.75 | 1 | 1 |
 | `maxActiveMorphTargets` (morph targets blended per mesh, the largest weights first) | 4 | 8 | 16 | no limit (64) |
+| `maxSkinInfluences` (joints a vertex of a skinned mesh blends; only meshes with more than 4 are affected) | 4 | 8 | 8 | no limit (8) |
 | `animationFullRateDistance` (metres an Animator with `rateByDistance` builds its pose every step, and a Crowd agent is skinned by its own) | 12 | 25 | 45 | no limit |
 | `animationBakedDistance` (metres an Animator with `rateByDistance` builds its pose every 2nd step; every 4th beyond) | 30 | 60 | 100 | no limit |
 | `animatedImpostorDistance` (metres a Crowd agent plays a baked clip; beyond it is a card of the animated impostor) | 60 | 100 | 180 | no limit |

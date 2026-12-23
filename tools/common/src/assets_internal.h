@@ -88,6 +88,8 @@ struct ImportRequest {
     std::map<std::string, std::string> variants;  // usd: set name or "/Prim{set}" -> the variant to take
     ImportLimits
         limits;  // the project's "importLimits" (fa/core/import_limits.h): checked before anything is allocated
+    // glTF, GLB: what the findings of the import compare a skinned model with (project_skin_budgets); empty = defaults.
+    std::vector<GltfSkinBudget> skinBudgets;
     // Alembic (assets_abc.cpp, docs/assets/ASSETS_GEOMETRY_CACHE.md).
     double fps = 0.0;                                // sampling rate; 0 = the file's own
     std::optional<std::array<long long, 2>> frames;  // first and last frame number at that rate
@@ -393,6 +395,18 @@ Json model_knobs_json(const ModelDoc& doc);
 void register_validate_model_command(CommandRegistry& registry, const std::string& projectDir);
 // The findings and counts of a validation as JSON ({errors, warnings, infos, findings}), for the command and for the import's `details`.
 Json gltf_validate_json(const GltfValidateReport& report);
+// validate_gltf on the bytes of the project's model `rel` (UTF-8, project-relative): the buffers a .gltf names are read
+// from the project, under options.limits.
+GltfValidateReport validate_model_bytes(const std::string& projectDir, const std::string& rel,
+                                        const std::vector<std::uint8_t>& bytes, GltfValidateOptions options);
+// The skin budgets (fa/scene/gltf_validate.h) of `platforms`, or of those factoria.json lists, or of every platform when
+// it lists none: factoria.json "budgets" over the defaults of each platform's class.
+std::vector<GltfSkinBudget> project_skin_budgets(const std::string& projectDir,
+                                                 std::vector<std::string> platforms = {});
+// A warning for each skin budget a model among `files` (project-relative) is over, and for a skin over the 512 joints the
+// renderer draws: the message and fix of assets.validate_model. A model that cannot be read is skipped here.
+void check_skin_budgets(const std::string& projectDir, const std::vector<GltfSkinBudget>& budgets,
+                        const std::vector<std::string>& files, std::vector<ValidationIssue>& warnings);
 void register_model_impostor_command(CommandRegistry& registry,
                                      const std::string& projectDir);  // model.bake_impostor (model_impostor.cpp)
 Json model_uv_report_json(
@@ -428,6 +442,33 @@ void register_vector_edit_commands(
 // read from the VFS project root (hold a ProjectRootGuard). Throws CommandError for an unreadable font or empty text.
 Image draw_title_logo(const std::string& text, const std::string& font, const Color& fill, const Color* outline,
                       int maxW, int maxH);
+
+// ---- assets.optimize_skin (skin_optimize.cpp) -----------------------------------------------------------
+
+// What to do to a model's skin: the command's arguments, assets.import's `skin` and the import setting of the same name.
+struct SkinOptimize {
+    int maxInfluences = 0;  // joints a vertex keeps at most; 0 = as they are
+    bool pruneJoints = false;
+    bool any() const { return maxInfluences > 0 || pruneJoints; }
+};
+// {"maxInfluences": 1..8, "pruneJoints": bool} (null = nothing), or a CommandError naming `command` and `pointer`.
+SkinOptimize skin_optimize_setting(const char* command, const Json& v, const std::string& pointer);
+// Every node name the project names somewhere (a component field, a clip track, a script string), with where.
+std::map<std::string, std::string> skin_names_in_use(const std::string& projectDir);
+struct SkinOptimizeOutput {
+    bool changed = false;            // false: nothing to do, `file` is empty
+    std::vector<std::uint8_t> file;  // the .glb or .gltf
+    std::vector<std::uint8_t> bin;   // .gltf only: its one buffer, named `binName`
+    Json report;                     // {skins, influences, verticesReduced, largestWeightDropped}
+};
+// The bytes of the buffer a .gltf names by `uri`, or nothing when it cannot be read.
+using SkinSidecars = std::function<std::optional<std::vector<std::uint8_t>>(const std::string& uri)>;
+// `rel` names the file in errors; `inUse` (skin_names_in_use) keeps joints from being pruned.
+Result<SkinOptimizeOutput> optimize_skin_file(const std::vector<std::uint8_t>& bytes, const std::string& rel,
+                                              const std::string& binName, const SkinOptimize& options,
+                                              const std::map<std::string, std::string>& inUse,
+                                              const ImportLimits& limits, const SkinSidecars& sidecar);
+void register_optimize_skin_command(CommandRegistry& registry, const std::string& projectDir);
 
 // ---- project.validate (validate_assets.cpp) --------------------------------------------------------------
 

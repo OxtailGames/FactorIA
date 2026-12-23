@@ -92,8 +92,8 @@ layout(location=5) in vec4 fa_inst_m0;
 layout(location=6) in vec4 fa_inst_m1;
 layout(location=7) in vec4 fa_inst_m2;
 layout(location=8) in vec4 fa_inst_m3;
-layout(location=9) in vec4 fa_joints;
-layout(location=10) in vec4 fa_weights;
+layout(location=9) in uvec4 fa_joints;
+layout(location=10) in uvec4 fa_weights;
 #define FA_X_BASE 11
 @include_block fa_extra_attrs
 
@@ -176,8 +176,8 @@ layout(location=1) in vec4 fa_inst_m0;
 layout(location=2) in vec4 fa_inst_m1;
 layout(location=3) in vec4 fa_inst_m2;
 layout(location=4) in vec4 fa_inst_m3;
-layout(location=5) in vec4 fa_joints;
-layout(location=6) in vec4 fa_weights;
+layout(location=5) in uvec4 fa_joints;
+layout(location=6) in uvec4 fa_weights;
 #if defined(FA_HAS_VERTEX) || defined(FA_ALPHA_CLIP)
 layout(location=7) in vec3 fa_normal;
 layout(location=8) in vec2 fa_texcoord0;
@@ -285,8 +285,8 @@ layout(location=5) in vec4 fa_inst_m0;
 layout(location=6) in vec4 fa_inst_m1;
 layout(location=7) in vec4 fa_inst_m2;
 layout(location=8) in vec4 fa_inst_m3;
-layout(location=9) in vec4 fa_joints;
-layout(location=10) in vec4 fa_weights;
+layout(location=9) in uvec4 fa_joints;
+layout(location=10) in uvec4 fa_weights;
 #define FA_X_BASE 11
 @include_block fa_extra_attrs
 #if !defined(FA_BUFFER_INST) && (FA_X_BASE + FA_NINST + FA_NUV1 + FA_NCOL1 + 3) <= 16

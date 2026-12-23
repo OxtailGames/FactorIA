@@ -1,6 +1,6 @@
 // Skin weights of a rig (docs/RIGGING.md, "Skin weights"): which bones move each vertex of the model and how much. The input is the document's `skin`
-// section (rig_skin_doc.h), the fitted skeleton (rig_fit.h) and the evaluated model; the output is four (bone, weight) pairs per vertex, the numbers
-// the .glb stores in JOINTS_0 and WEIGHTS_0, plus a report of how good they are.
+// section (rig_skin_doc.h), the fitted skeleton (rig_fit.h) and the evaluated model; the output is four (bone, weight) pairs per vertex (eight with
+// `maxInfluences` over 4), the numbers the .glb stores in JOINTS_0 and WEIGHTS_0 (and _1), plus a report of how good they are.
 //
 // METHODS, per part of the model (the document's `skin.method` is the default, `skin.parts` overrides one part):
 //   heat    bone heat diffusion on the surface: smooth, local weights that follow the shape. The mesh is welded by position for the solve (the seams
@@ -30,11 +30,12 @@
 
 namespace fa {
 
-// Four influences per vertex, strongest first; unused slots are bone 0 with weight 0. The weights of a vertex sum to 1.
+// `stride` influences per vertex, strongest first; unused slots are bone 0 with weight 0. The weights of a vertex sum to 1.
 struct RigWeights {
-    std::vector<std::uint16_t> joints;  // 4 per vertex
-    std::vector<float> weights;         // 4 per vertex
-    std::size_t vertex_count() const { return joints.size() / 4; }
+    std::vector<std::uint16_t> joints;  // `stride` per vertex
+    std::vector<float> weights;         // `stride` per vertex
+    std::uint32_t stride = 4;  // 4, or 8 when the document asks for more than 4 influences (skin.maxInfluences)
+    std::size_t vertex_count() const { return joints.size() / stride; }
 };
 
 struct RigSkinPartReport {

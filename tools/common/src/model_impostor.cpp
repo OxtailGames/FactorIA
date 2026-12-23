@@ -371,9 +371,9 @@ void skin_to_pose(const SkeletonAsset& sk, const MeshData& bind, const Pose& pos
                                           : Vec3{0, 1, 0};
                 Vec3 sp{}, sn{};
                 float total = 0.0f;
-                for (std::size_t k = 0; k < 4; ++k) {
-                    const float w = sv.weights[i][k];
-                    const std::size_t j = sv.joints[i][k];
+                for (int k = 0; k < sv.influence_count(); ++k) {
+                    const float w = sv.weight(i, k);
+                    const std::size_t j = sv.joint(i, k);
                     if (!(w > 0.0f) || j >= palette.size()) continue;
                     sp = sp + palette[j].transform_point(p) * w;
                     sn = sn + palette[j].transform_dir(n) * w;

@@ -260,13 +260,16 @@ inline int prepass_prev_attr(bool skinned, bool custom, const MeshExtras& e) {
 // fragment-stage rows of kMeshFragmentViews below uses them), and sampler 11 was the last free one of the 12 sokol has: the next vertex-stage
 // image must share a sampler. View 31 is the last free view slot.
 constexpr int kPrevPaletteWidth = 1024, kPrevPaletteMaxRows = 1024;
-// Skinning: a skinned part has a third vertex buffer (vertex buffer 2) of SkinVertex, and the draw reads its joint palette from the image above.
+// Skinning: a skinned part has a third vertex buffer (vertex buffer 2), and the draw reads its joint palette from the image above. A part
+// whose vertices follow at most four joints has SkinVertex (20 bytes); one where some vertex follows five to eight has SkinVertexWide for
+// every vertex (32 bytes, SubMesh::skinWide). Both reach the shaders as two uint4 attributes (fa_joints, fa_weights), and fa_skin_layout.x
+// of the draw says which it is (mesh_common.glsl, fa_skin_matrix); the ray tracing kernel reads the same buffers (rt_skin.glsl).
 constexpr int kMaxSkinJoints = kSkinMaxJoints;          // fa/scene/skeleton.h
 constexpr int kPrevPaletteTexels = 3 * kMaxSkinJoints;  // the largest palette (a skin of kMaxSkinJoints joints)
 constexpr int kMinPalettePadTexels = 3 * 128;           // the zeros after the last palette of an image of small skins
-// A joint index is 9 bits: the low 8 in the byte of the influence (UBYTE4N) and the ninth in the sign of its weight (negative = the joint
+// A joint index of SkinVertex is 9 bits: the low 8 in the byte of the influence and the ninth in the sign of its weight (negative = the joint
 // is 256 more; the weight is the magnitude). So the vertex stays 20 bytes and a skin of 256 joints or fewer is the bytes it always was.
-// Write an influence with set_skin_influence and read it with skin_joint / skin_weight (the shaders: fa_skin_matrix, rt_skin.glsl).
+// Write an influence with set_skin_influence and read it with skin_joint / skin_weight.
 struct SkinVertex {
     std::uint8_t joints[4];
     float weights[4];
@@ -281,6 +284,39 @@ inline void set_skin_influence(SkinVertex& v, int k, int joint, float weight) {
 }
 inline int skin_joint(const SkinVertex& v, int k) { return int(v.joints[k]) + (v.weights[k] < 0.0f ? 256 : 0); }
 inline float skin_weight(const SkinVertex& v, int k) { return std::fabs(v.weights[k]); }
+inline constexpr int skin_influences(const SkinVertex&) { return 4; }
+
+// Eight influences: 16-bit joint indices and weights in 65535ths that add up to 65535, the heaviest first for a vertex that follows more
+// than four joints (SkinVertices, fa/scene/skeleton.h), so the first four are the ones a limit of four keeps.
+struct SkinVertexWide {
+    std::uint16_t joints[8];
+    std::uint16_t weights[8];
+};
+static_assert(sizeof(SkinVertexWide) == 32, "SkinVertexWide must be 32 bytes");
+// Packs one vertex: `weight` sums to 1 (negative or not a number counts as 0); the rounding goes to the heaviest influence. The influences
+// with a weight come first, in the order given: the shader stops at the first weight 0 (a file may put its zeros anywhere).
+inline SkinVertexWide pack_skin_vertex_wide(const std::array<int, 8>& joint, const std::array<float, 8>& weight) {
+    SkinVertexWide v{};
+    int sum = 0, heaviest = 0, used = 0;
+    for (std::size_t k = 0; k < 8; ++k) {
+        const float w = weight[k] > 0.0f ? std::min(weight[k], 1.0f) : 0.0f;
+        const int stored = int(w * 65535.0f + 0.5f);
+        if (stored == 0) continue;
+        v.joints[used] = std::uint16_t(joint[k]);
+        v.weights[used] = std::uint16_t(stored);
+        sum += stored;
+        if (v.weights[used] > v.weights[heaviest]) heaviest = used;
+        ++used;
+    }
+    v.weights[heaviest] = std::uint16_t(std::clamp(int(v.weights[heaviest]) + 65535 - sum, 0, 65535));
+    return v;
+}
+inline int skin_joint(const SkinVertexWide& v, int k) { return int(v.joints[k]); }
+inline float skin_weight(const SkinVertexWide& v, int k) { return float(v.weights[k]) / 65535.0f; }
+inline constexpr int skin_influences(const SkinVertexWide&) { return 8; }
+
+// What QualityLimits::maxSkinInfluences means to a draw: 8, or 4 for any smaller number.
+inline constexpr int skin_influence_limit(int wanted) { return wanted >= 8 ? 8 : 4; }
 
 // Light2D budget of one frame (docs/PERFORMANCE.md): the point lights are added up in a light buffer, one quad each, so the
 // count is bounded by what the vertex stream and the fill rate can take, not by uniforms.
@@ -484,7 +520,8 @@ struct GeoAnim {
 
 struct SubMesh {
     gpu::Buffer vb{};
-    gpu::Buffer skinVb{};  // SkinVertex per vertex when the part belongs to a skinned glTF node; else id 0
+    gpu::Buffer skinVb{};   // SkinVertex per vertex when the part belongs to a skinned glTF node; else id 0
+    bool skinWide = false;  // skinVb holds SkinVertexWide: some vertex of the part follows more than four joints
     gpu::Buffer
         uv1Vb{};  // TEXCOORD_1 (two floats per vertex) when the glTF primitive has it, else id 0 (a material's "uv1")
     gpu::Buffer
@@ -540,6 +577,9 @@ struct SubMesh {
     // A part of a GeometryCache's mesh (geo_cache_draw.h): what GeoCacheMeshes::motion knows it by, 0 for every other part.
     std::uint32_t geoMotion = 0;
 };
+
+// The `skin` argument of the Gpu pipeline getters for a draw of `part` that is skinned or not.
+inline int skin_kind(const SubMesh& part, bool skinned) { return !skinned ? 0 : part.skinWide ? 2 : 1; }
 
 // What a mesh is drawn with when it is lit by a lightmap (made on first use by Assets::lightmap_use, M73.4a): its parts with the lightmap
 // UV as `uv1Vb` (the attribute a material's "uv1" channel reads). A mesh whose glTF has TEXCOORD_1 on every part is drawn with its own
@@ -648,7 +688,12 @@ struct PreparedPart {
     std::vector<std::uint32_t> idx;
     SubMesh material;  // the material and bounds fields (no GPU handles, no texture pointers yet)
     PreparedTextureRef base, metalRough, normal, occlusion, emissive;
-    std::vector<SkinVertex> skin;       // empty: not skinned
+    std::vector<SkinVertex> skin;          // empty: not skinned, or skinned by skinWide
+    std::vector<SkinVertexWide> skinWide;  // a skinned part with a vertex of more than four joints
+    bool skinned() const { return !skin.empty() || !skinWide.empty(); }
+    std::size_t skin_bytes() const {
+        return skin.size() * sizeof(SkinVertex) + skinWide.size() * sizeof(SkinVertexWide);
+    }
     std::vector<float> uv1;             // TEXCOORD_1, two floats per vertex; empty: the primitive has none
     std::vector<std::uint32_t> color1;  // COLOR_1 packed as MeshVertex::color; empty: the primitive has none
     int skinIndex = -1;
@@ -1737,6 +1782,8 @@ public:
     // Called when a mesh is uploaded with a part whose material has alphaMode "clip" (glTF MASK, a procedural mesh's submesh): the renderer builds
     // the clip programs then, in the load (a preload, the warm-up), not on the frame that first draws the part. Main thread; empty = none.
     void set_clip_part_hook(std::function<void()> hook) { clipPartHook_ = std::move(hook); }
+    // The same for a mesh with a part of more than four skin influences a vertex: its pipelines have their own vertex layout.
+    void set_wide_skin_hook(std::function<void()> hook) { wideSkinHook_ = std::move(hook); }
     void reload(const std::string& path);
     // Counts every reload(): the decal atlas (renderer_decals.cpp) holds copies of texture pixels and asks whether one of its own
     // textures was reloaded since a generation (`paths` are normalised keys). True too when the log of the last reloads no longer reaches
@@ -1853,6 +1900,7 @@ private:
     bool warnedMorphFormat_ = false;                     // upload_morph: the GPU cannot sample RGBA32F (said once)
     std::function<void(const MeshAsset*)> meshRelease_;  // set_mesh_release_hook
     std::function<void()> clipPartHook_;                 // set_clip_part_hook
+    std::function<void()> wideSkinHook_;                 // set_wide_skin_hook
     std::shared_ptr<GeoCacheMeshes> geo_;  // geo_caches(); shared so that its destructor is bound where made
     bool geoWait_ = true;                  // set_geometry_cache_wait
     gpu::Buffer zeroUv1_{};
@@ -2227,14 +2275,15 @@ public:
     // `morph` = the built-in program (no `shader`) of a draw that blends morph targets (M108.1, morph.h): mesh_morph / mesh_skin_morph and
     // their lod variants; ask morph_ready() first (a driver may reject them: the draw then keeps its base shape).
     // `hull` = the outline draw of a material with "outline": it culls the front faces.
-    gpu::Pipeline mesh_pipeline(const TargetFormat& format, bool blended, bool doubleSided, bool skinned = false,
+    // `skin` of every pipeline below: 0 = not skinned (false), 1 = SkinVertex in vertex buffer 2 (true), 2 = SkinVertexWide (skin_kind).
+    gpu::Pipeline mesh_pipeline(const TargetFormat& format, bool blended, bool doubleSided, int skin = 0,
                                 gpu::Shader shader = {}, MeshExtras extras = {}, bool glass = false, bool lod = false,
                                 bool a2c = false, bool morph = false, bool hull = false);
-    gpu::Pipeline mesh_pipeline(bool blended, bool doubleSided, bool skinned = false, gpu::Shader shader = {},
+    gpu::Pipeline mesh_pipeline(bool blended, bool doubleSided, int skin = 0, gpu::Shader shader = {},
                                 MeshExtras extras = {}, bool glass = false, bool lod = false, bool a2c = false,
                                 bool morph = false, bool hull = false) {
-        return mesh_pipeline(scene_target_format(), blended, doubleSided, skinned, shader, extras, glass, lod, a2c,
-                             morph, hull);
+        return mesh_pipeline(scene_target_format(), blended, doubleSided, skin, shader, extras, glass, lod, a2c, morph,
+                             hull);
     }
     // The built-in morph program of a draw (made on first use, kept when the driver rejects it) and whether it works.
     gpu::Shader mesh_morph_shader(bool skinned, bool lod);
@@ -2243,10 +2292,10 @@ public:
     bool scene_a2c(bool blended) const { return !blended && scene_target_format().samples > 1; }
     // One pass of a full-shader material: the vertex layout of mesh_pipeline with the pass's own cull, depth and blend
     // state.
-    gpu::Pipeline full_pipeline(const TargetFormat& format, const MaterialPassState& state, bool skinned,
+    gpu::Pipeline full_pipeline(const TargetFormat& format, const MaterialPassState& state, int skin,
                                 gpu::Shader shader, MeshExtras extras);
-    gpu::Pipeline full_pipeline(const MaterialPassState& state, bool skinned, gpu::Shader shader, MeshExtras extras) {
-        return full_pipeline(scene_target_format(), state, skinned, shader, extras);
+    gpu::Pipeline full_pipeline(const MaterialPassState& state, int skin, gpu::Shader shader, MeshExtras extras) {
+        return full_pipeline(scene_target_format(), state, skin, shader, extras);
     }
     // `shader`: the program of a sky material (id 0 = the built-in gradient).
     gpu::Pipeline sky_pipeline(const TargetFormat& format, gpu::Shader shader = {});
@@ -2328,12 +2377,11 @@ public:
     // `morph`: the built-in program's morph target variant (no `shader`; ask prepass_morph_ready() / gbuffer_morph_ready() first).
     // `wind`: the built-in program's wind variant (no `shader`, not skinned, no `morph`; ask prepass_wind_ready() / gbuffer_wind_ready()
     // first): its vertex layout adds the wind channel (uv1's place, kUv1Buffer) after the instance matrix.
-    gpu::Pipeline prepass_pipeline(const TargetFormat& format, bool doubleSided, bool skinned = false,
-                                   gpu::Shader shader = {}, MeshExtras extras = {}, bool cullFront = false,
-                                   bool lod = false, bool gbuffer = false, bool morph = false, bool wind = false);
-    gpu::Pipeline prepass_pipeline(bool doubleSided, bool skinned = false, gpu::Shader shader = {},
-                                   MeshExtras extras = {}) {
-        return prepass_pipeline(prepass_target_format(), doubleSided, skinned, shader, extras);
+    gpu::Pipeline prepass_pipeline(const TargetFormat& format, bool doubleSided, int skin = 0, gpu::Shader shader = {},
+                                   MeshExtras extras = {}, bool cullFront = false, bool lod = false,
+                                   bool gbuffer = false, bool morph = false, bool wind = false);
+    gpu::Pipeline prepass_pipeline(bool doubleSided, int skin = 0, gpu::Shader shader = {}, MeshExtras extras = {}) {
+        return prepass_pipeline(prepass_target_format(), doubleSided, skin, shader, extras);
     }
     // The subsurface pass (M73.5, mesh_common.glsl fs_sss): the diffuse light of the meshes that scatter into colour 0 (rgb light, a = linear
     // depth) and their scatter radius and strength into colour 1, both RGBA16F with a depth buffer, never multisampled. The shaders are made
@@ -2354,7 +2402,7 @@ public:
     // false or the driver rejected it; sss_pipeline falls back to the plain one then, and sss_program(.., true) is only valid after a true).
     bool sss_morph_ready(bool skinned);
     // The main pass's vertex layout and culling, no blending, depth written: the draw of the prepass's depth plus the two colours.
-    gpu::Pipeline sss_pipeline(bool doubleSided, bool skinned, bool morph = false);
+    gpu::Pipeline sss_pipeline(bool doubleSided, int skin, bool morph = false);
     // The debug view of the prepass (prepass_view.glsl): a full-screen triangle that draws it as a picture into `format` (the game target's).
     bool prepass_view_ready();
     gpu::Pipeline prepass_view_pipeline(const TargetFormat& format);
@@ -2373,7 +2421,7 @@ public:
     const MaterialProgram& debug_view_program(bool skinned, bool morph = false) const {
         return debugViewProgram_[(skinned ? 1 : 0) + (morph ? 2 : 0)];
     }
-    gpu::Pipeline debug_view_pipeline(const TargetFormat& format, bool doubleSided, bool skinned, bool additive,
+    gpu::Pipeline debug_view_pipeline(const TargetFormat& format, bool doubleSided, int skin, bool additive,
                                       bool morph = false);
     bool debug_quads_ready();
     gpu::Pipeline debug_quads_pipeline(const TargetFormat& format);
@@ -2425,12 +2473,12 @@ public:
     // `extras` count only with `fullVertex` (the shadow programs without vertex() and clip do not read them).
     // `morph`: the built-in program's morph target variant (no `shader`; ask shadow_morph_ready() first), same vertex layout.
     // `wind`: the wind variant (not skinned, no `shader`, no `morph`; ask shadow_wind_ready() first): the layout adds the wind channel at 5.
-    gpu::Pipeline shadow_pipeline(const TargetFormat& format, bool skinned = false, gpu::Shader shader = {},
+    gpu::Pipeline shadow_pipeline(const TargetFormat& format, int skin = 0, gpu::Shader shader = {},
                                   bool fullVertex = false, MeshExtras extras = {}, bool morph = false,
                                   bool wind = false);
-    gpu::Pipeline shadow_pipeline(bool skinned = false, gpu::Shader shader = {}, bool fullVertex = false,
+    gpu::Pipeline shadow_pipeline(int skin = 0, gpu::Shader shader = {}, bool fullVertex = false,
                                   MeshExtras extras = {}, bool morph = false, bool wind = false) {
-        return shadow_pipeline(shadow_target_format(), skinned, shader, fullVertex, extras, morph, wind);
+        return shadow_pipeline(shadow_target_format(), skin, shader, fullVertex, extras, morph, wind);
     }
     // Destroys a custom material program together with the pipelines made from it.
     void destroy_shader(gpu::Shader shader);

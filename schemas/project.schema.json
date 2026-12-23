@@ -960,7 +960,7 @@
     },
     "budgets": {
       "type": "object",
-      "description": "What the game may cost on each platform (docs/performance/PERFORMANCE_BUDGETS.md): assets.optimize_report compares the project's textures, meshes and scenes with them. Each key is a number for every platform, or an object with one number per platform: {\"default\": 256, \"android\": 128, \"web\": 96} (platforms: windows, macos, linux, ios, android, web; \"default\" covers the others). Nothing here changes what the game computes.",
+      "description": "What the game may cost on each platform (docs/performance/PERFORMANCE_BUDGETS.md): assets.optimize_report compares the project's textures, meshes and scenes with them; assets.validate_model, project.validate and the mobile exports compare the skinned models with the skin ones. Each key is a number for every platform, or an object with one number per platform: {\"default\": 256, \"android\": 128, \"web\": 96} (platforms: windows, macos, linux, ios, android, web; \"default\" covers the others). Nothing here changes what the game computes.",
       "additionalProperties": false,
       "properties": {
         "maxTextureSize": {
@@ -1104,6 +1104,151 @@
                 "type": "number",
                 "minimum": 100,
                 "maximum": 100000000
+              }
+            }
+          ]
+        },
+        "skinJoints": {
+          "description": "Joints of one skin of a model; over it assets.validate_model, project.validate and the mobile exports report skin_joints_heavy. Default 256 on desktop, 64 on phones, 128 on the web. A number, or one number per platform.",
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 512
+            },
+            {
+              "type": "object",
+              "propertyNames": {
+                "enum": [
+                  "default",
+                  "windows",
+                  "macos",
+                  "linux",
+                  "ios",
+                  "android",
+                  "web"
+                ]
+              },
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 512
+              }
+            }
+          ]
+        },
+        "vertexInfluences": {
+          "description": "Joints one vertex of a skinned mesh follows (skin_influences_heavy over it). Default 8 on desktop, 4 on phones and the web. A number, or one number per platform.",
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 8
+            },
+            {
+              "type": "object",
+              "propertyNames": {
+                "enum": [
+                  "default",
+                  "windows",
+                  "macos",
+                  "linux",
+                  "ios",
+                  "android",
+                  "web"
+                ]
+              },
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 8
+              }
+            }
+          ]
+        },
+        "skinnedVertices": {
+          "description": "Skinned vertices of one model (skinned_vertices_heavy over it). Default 100000 on desktop, 30000 on phones, 50000 on the web. A number, or one number per platform.",
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 100000000
+            },
+            {
+              "type": "object",
+              "propertyNames": {
+                "enum": [
+                  "default",
+                  "windows",
+                  "macos",
+                  "linux",
+                  "ios",
+                  "android",
+                  "web"
+                ]
+              },
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 100000000
+              }
+            }
+          ]
+        },
+        "morphTargets": {
+          "description": "Morph targets of one mesh (morph_targets_heavy over it). Default 128 on desktop, 52 on phones and the web. A number, or one number per platform.",
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 256
+            },
+            {
+              "type": "object",
+              "propertyNames": {
+                "enum": [
+                  "default",
+                  "windows",
+                  "macos",
+                  "linux",
+                  "ios",
+                  "android",
+                  "web"
+                ]
+              },
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 256
+              }
+            }
+          ]
+        },
+        "skinPalettes": {
+          "description": "Skins of one model, each a palette of matrices of its own (skin_palettes_heavy over it). Default 16 on desktop, 4 on phones, 8 on the web. A number, or one number per platform.",
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 256
+            },
+            {
+              "type": "object",
+              "propertyNames": {
+                "enum": [
+                  "default",
+                  "windows",
+                  "macos",
+                  "linux",
+                  "ios",
+                  "android",
+                  "web"
+                ]
+              },
+              "additionalProperties": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 256
               }
             }
           ]

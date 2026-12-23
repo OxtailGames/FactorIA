@@ -40,7 +40,8 @@ struct Anim3DUi {
     bool fitNext = true;
 
     // ---- what is picked
-    std::string bone;  // the picked bone ("" = none)
+    std::string bone;        // the picked bone ("" = none)
+    std::string boneFilter;  // the bone list shows the bones whose name holds this text ("" = all)
     // The picked entity's model and its first mesh node with morph targets, with the file's time and size and when it was looked at.
     std::string morphMeshPath, morphMeshNode;
     std::int64_t morphMeshStamp = 0;

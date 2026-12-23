@@ -414,6 +414,42 @@ TEST_CASE("limbs: a hand or a foot has a root, a mid and an end; a spine bone do
     CHECK(look.is_object());
 }
 
+TEST_CASE("a rig of hundreds of bones lists them with their depths, chains and keys, and follows the clip's edits") {
+    Anim3DProject p;
+    p.ok(
+        "rig.add_chain",
+        {{"path", "assets/models/hero.rig.json"}, {"part", "head"}, {"from", "head"}, {"segments", 16}, {"count", 28}});
+    p.open();
+    REQUIRE(p.model->has_rig());
+    const std::vector<Anim3DBoneRow> rows = p.model->rows();
+    REQUIRE(rows.size() > 460);
+    const Rig3D& rig = p.model->rig()->rig;
+    REQUIRE(rows.size() == rig.bones.size());
+    for (const Anim3DBoneRow& r : rows) {
+        const int parent = rig.node(r.node).parent;
+        int want = 0;
+        for (int n = parent; n >= 0; n = rig.node(n).parent)
+            if (rig.is_bone(n)) ++want;
+        CHECK(r.depth == want);
+        CHECK(r.keys == p.model->key_count(r.name));
+    }
+    int inChains = 0;
+    for (const std::string& chain : p.model->chain_names()) inChains += p.model->chain_bone_count(chain);
+    CHECK(inChains == 16 * 28);
+
+    const auto keys_of = [&](const char* bone) {
+        for (const Anim3DBoneRow& r : p.model->rows())
+            if (r.name == bone) return r.keys;
+        return -1;
+    };
+    const int before = keys_of("thigh_l");
+    REQUIRE(p.model->set_key("thigh_l", 0, 0.123, {30, 0, 0, 0}).ok);
+    CHECK(keys_of("thigh_l") == before + 1);
+    p.model->close();
+    CHECK(p.model->rows().empty());
+    CHECK(p.model->chain_names().empty());
+}
+
 TEST_CASE("springs: the chains of the rig swing after the clip, settle when still and start over on a scrub") {
     Anim3DProject p;
     p.ok("rig.add_chain",

@@ -354,12 +354,11 @@ Json edit_command(const std::string& projectDir, const char* command, const char
     std::size_t changed = 0;
     const RigWeights& wa = before.skin.weights;
     const RigWeights& wb = eval.skin.weights;
-    if (wa.joints.size() == wb.joints.size())
+    if (wa.joints.size() == wb.joints.size() && wa.stride == wb.stride)
         for (std::size_t v = 0; v < wa.vertex_count(); ++v) {
             bool differs = false;
-            for (int k = 0; k < 4 && !differs; ++k)
-                differs =
-                    wa.joints[v * 4 + k] != wb.joints[v * 4 + k] || wa.weights[v * 4 + k] != wb.weights[v * 4 + k];
+            for (std::size_t i = v * wa.stride; i < (v + 1) * wa.stride && !differs; ++i)
+                differs = wa.joints[i] != wb.joints[i] || wa.weights[i] != wb.weights[i];
             if (differs) ++changed;
         }
     Json result = Json::object({{"path", l.rel},
@@ -591,9 +590,9 @@ Json skin3d_preview_command(const std::string& projectDir, const Json& a) {
     for (std::size_t v = 0; v < vc && v < weights.vertex_count(); ++v) {
         float rgb[3] = {0, 0, 0};
         float onBone = 0;
-        for (int k = 0; k < 4; ++k) {
-            const float w = weights.weights[v * 4 + k];
-            const std::size_t j = weights.joints[v * 4 + k];
+        for (std::size_t k = 0; k < weights.stride; ++k) {
+            const float w = weights.weights[v * weights.stride + k];
+            const std::size_t j = weights.joints[v * weights.stride + k];
             if (w <= 0 || j >= fit.bones.size()) continue;
             if (int(j) == boneIndex) onBone += w;
             for (int c = 0; c < 3; ++c) rgb[c] += boneRgb[j][c] * w;
@@ -834,7 +833,7 @@ void register_skin3d_commands(CommandRegistry& registry, const std::string& proj
             "robot style). "
             "With `part` the method is that part's only (`bone` is the bone it follows: rigid = the one bone, heat and "
             "voxel = the bone the part is centred on; without `method` and `bone` the part's override is removed). "
-            "Settings: `maxInfluences` (1 to 4 bones per vertex), "
+            "Settings: `maxInfluences` (1 to 8 bones per vertex, default 4), "
             "`smooth` (passes over the automatic weights, 0 to 8), `maxHops` (a vertex never follows bones further "
             "than this many bones from its strongest, 1 to 8) and `locality` (heat: higher hugs each bone, 0.05 to "
             "20). `clearEdits` also removes every edit. Nothing is written if a part or bone is wrong. "
@@ -856,7 +855,7 @@ void register_skin3d_commands(CommandRegistry& registry, const std::string& proj
                    {"part", str("A model part to give its own method (and bone). Without `method` and `bone` its "
                                 "override is removed.")},
                    {"bone", str("With `part`: the bone the part follows (rigid) or is centred on (heat, voxel).")},
-                   {"maxInfluences", integer("Bones per vertex, 1 to 4.", 1, 4)},
+                   {"maxInfluences", integer("Bones per vertex, 1 to 8 (default 4).", 1, 8)},
                    {"smooth", integer("Smoothing passes over the automatic weights, 0 to 8.", 0, 8)},
                    {"maxHops",
                     integer(
@@ -926,13 +925,16 @@ void register_skin3d_commands(CommandRegistry& registry, const std::string& proj
         obj({{"threshold", num("Influences under this weight are dropped, 0 to 0.5 (default 0.01).", 0, 0.5)}}), {});
     add_edit_command(
         registry, projectDir, "skin3d.limit", "limit",
-        "Keep at most N influences per vertex (1 to 4) on a part or a selection, strongest first, and normalise.",
-        (std::string("Keeps the `max` strongest bones of each vertex (1 to 4, default 4) and renormalises. max 1 makes "
+        "Keep at most N influences per vertex (1 to 8) on a part or a selection, strongest first, and normalise.",
+        (std::string("Keeps the `max` strongest bones of each vertex (1 to 8, default 4) and renormalises. max 1 makes "
                      "the selection rigid per vertex. Example: "
                      "{\"path\":\"assets/models/hero.rig.json\",\"max\":2,\"part\":\"hand_l\"}.") +
          kScope)
             .c_str(),
-        obj({{"max", integer("Influences kept per vertex, 1 to 4 (default 4).", 1, 4)}}), {});
+        obj({{"max", integer("Influences kept per vertex, 1 to 8 (default 4). The vertex keeps at most the document's "
+                             "maxInfluences.",
+                             1, 8)}}),
+        {});
     add_edit_command(
         registry, projectDir, "skin3d.mirror", "mirror",
         "Copy the weights of one side of the character to the other (_l to _r or the other way), pairing each vertex "

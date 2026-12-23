@@ -1,7 +1,7 @@
 // The skinning of the ray tracing scene (M79 P1k; docs/design/ARCHITECTURE_RT_SCENE.md, "Skinned meshes"): what the compute kernel
 // engine/render/shaders/rt_skin.glsl reads and writes, and its twin on the CPU. A skinned mesh is drawn by the vertex shader with the
 // Animator's palette (mesh_common.glsl, fa_skin_matrix); the acceleration structure must hold the same triangles, so the kernel does the
-// same blend of the same four joints for every vertex and writes the positions the BLAS of that instance is built from.
+// same blend of the same joints (four or eight) for every vertex and writes the positions the BLAS of that instance is built from.
 #pragma once
 
 #include <algorithm>
@@ -18,7 +18,7 @@ namespace fa::render {
 // The slots of rt_skin.glsl (the sokol-shdc macros of its generated header have the same values: renderer_rt.cpp checks it at compile time).
 inline constexpr int kRtSkinViewVertices = 0;  // readonly: MeshVertex of the part (13 floats, the position first)
 inline constexpr int kRtSkinViewInfluences =
-    1;  // readonly: SkinVertex of the part (5 words: four joint bytes, four weights)
+    1;  // readonly: SkinVertex of the part (5 words: four joint bytes, four weights) or SkinVertexWide (8 words)
 inline constexpr int kRtSkinViewPalette =
     2;  // readonly: the palettes of the frame, 3 vec4 rows per joint, one after the other
 inline constexpr int kRtSkinViewOut = 3;  // writeonly: three floats per vertex
@@ -37,6 +37,8 @@ inline constexpr std::uint32_t kRtSkinMaxPartVertices = 65535u * kRtSkinGroupSiz
 
 // The kernel's uniforms (rt_skin.glsl, block rt_skin_params; renderer_rt.cpp checks the size against the generated header).
 inline constexpr int kRtSkinFlagJoints = 1;   // dims[3]: the part has joints (the influences and the palette are read)
+inline constexpr int kRtSkinFlagWide = 2;     // dims[3]: the influences are SkinVertexWide
+inline constexpr int kRtSkinFlagLimit4 = 4;   // dims[3]: of a wide vertex only the first four influences, renormalised
 inline constexpr int kRtSkinJointsShift = 8;  // dims[3]: the joints of the palette, above the flags
 inline constexpr int kRtSkinMaxMorphs = kMorphMaxActive;
 struct RtSkinParams {
@@ -81,23 +83,39 @@ inline Vec3 rt_morph_position(const MeshVertex& v, std::uint32_t vertex, std::ui
     return p;
 }
 
-// The kernel's maths for one vertex, in the same order of operations (float adds of weight * row, then the dots): `rows` is a packed palette
-// of `joints` joints; a joint index past it counts as the identity (never a read out of range).
-// `p` is the position (already morphed, when the part has morph targets: rt_morph_position).
-inline Vec3 rt_skin_position(const Vec3& p, const SkinVertex& s, const float* rows, std::uint32_t joints) {
-    float r[3][4] = {};
-    for (int i = 0; i < 4; ++i) {
+// The blended 3x4 matrix of one vertex, in the kernel's order of operations (float adds of weight * row) and the vertex stage's: `rows` is a
+// packed palette of `joints` joints; a joint index past it counts as the identity (never a read out of range). `Skin` is SkinVertex or
+// SkinVertexWide; `limit` (4 or 8, QualityLimits::maxSkinInfluences) is the most influences taken, and a vertex cut short is renormalised.
+template <class Skin>
+inline void rt_skin_matrix(const Skin& s, const float* rows, std::uint32_t joints, int limit, float (&r)[3][4]) {
+    for (auto& row : r)
+        for (float& c : row) c = 0.0f;
+    const int count = std::min(skin_influences(s), limit);
+    float total = 0.0f;
+    for (int i = 0; i < count; ++i) {
         const std::uint32_t j = std::uint32_t(skin_joint(s, i));
         const float w = skin_weight(s, i);
+        total += w;
         for (int k = 0; k < 3; ++k)
             for (int c = 0; c < 4; ++c)
                 r[k][c] += (j < joints ? rows[(j * 3 + std::uint32_t(k)) * 4 + std::uint32_t(c)] : float(k == c)) * w;
     }
+    if (count < skin_influences(s) && total > 0.0f)
+        for (auto& row : r)
+            for (float& c : row) c /= total;
+}
+// The kernel's maths for one vertex. `p` is the position (already morphed, when the part has morph targets: rt_morph_position).
+template <class Skin>
+inline Vec3 rt_skin_position(const Vec3& p, const Skin& s, const float* rows, std::uint32_t joints, int limit = 8) {
+    float r[3][4];
+    rt_skin_matrix(s, rows, joints, limit, r);
     const auto dot4 = [&](int k) { return r[k][0] * p.x + r[k][1] * p.y + r[k][2] * p.z + r[k][3]; };
     return {dot4(0), dot4(1), dot4(2)};
 }
-inline Vec3 rt_skin_position(const MeshVertex& v, const SkinVertex& s, const float* rows, std::uint32_t joints) {
-    return rt_skin_position(Vec3{v.px, v.py, v.pz}, s, rows, joints);
+template <class Skin>
+inline Vec3 rt_skin_position(const MeshVertex& v, const Skin& s, const float* rows, std::uint32_t joints,
+                             int limit = 8) {
+    return rt_skin_position(Vec3{v.px, v.py, v.pz}, s, rows, joints, limit);
 }
 
 }  // namespace fa::render

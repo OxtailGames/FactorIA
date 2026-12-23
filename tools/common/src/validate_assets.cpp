@@ -82,7 +82,9 @@ void check_shipped_assets(const std::string& projectDir, std::vector<ValidationI
         if (auto m = parse_json(*text, assets::kManifestFile); m.ok() && m->is_object()) manifest = std::move(*m);
 
     std::uint64_t total = 0;
-    for (const std::string& rel : export_detail::list_game_files(projectDir, feedbackFile)) {
+    const std::vector<std::string> shipped = export_detail::list_game_files(projectDir, feedbackFile);
+    check_skin_budgets(projectDir, project_skin_budgets(projectDir), shipped, warnings);
+    for (const std::string& rel : shipped) {
         std::error_code ec;
         const std::uint64_t bytes = stdfs::file_size(stdfs::path(projectDir) / rel, ec);
         if (ec) continue;

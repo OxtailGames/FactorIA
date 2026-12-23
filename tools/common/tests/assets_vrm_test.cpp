@@ -132,7 +132,7 @@ Json xyz(Vec3 v) { return Json::object({{"x", v.x}, {"y", v.y}, {"z", v.z}}); }
 using Edit = std::function<void(Json&)>;
 
 // The character. VRM 0.x is the same model turned half around (it faces -Z), with its own extension.
-std::string character(bool v1, const Edit& edit = {}) {
+std::string character(bool v1, const Edit& edit = {}, bool eight = false) {
     auto turn = [v1](Vec3 v) { return v1 ? v : Vec3{-v.x, v.y, -v.z}; };
     auto turned = [v1](Quat q) { return v1 ? q : Quat{-q.x, q.y, -q.z, q.w}; };
     const std::vector<Bone> bones = skeleton();
@@ -195,6 +195,12 @@ std::string character(bool v1, const Edit& edit = {}) {
         face["targets"].push_back(Json::object({{"POSITION", w.floats(vertices({d, zero, zero}), "VEC3", 3)}}));
     Json body = primitive({{0.5f, 1.4f, 0}, {0.2f, 1.4f, 0}, {0, 1.0f, 0}}, {6, 0, 0, 0, 5, 0, 0, 0, 0, 1, 0, 0},
                           {1, 0, 0, 0, 1, 0, 0, 0, 0.5f, 0.5f, 0, 0}, 0);
+    if (eight) {  // the first vertex follows eight joints: a second JOINTS / WEIGHTS set
+        body["attributes"]["JOINTS_0"] = w.shorts({1, 2, 3, 4, 5, 0, 0, 0, 0, 1, 0, 0}, "VEC4", 4);
+        body["attributes"]["WEIGHTS_0"] = w.floats({0.25f, 0.2f, 0.15f, 0.1f, 1, 0, 0, 0, 0.5f, 0.5f, 0, 0}, "VEC4", 4);
+        body["attributes"]["JOINTS_1"] = w.shorts({5, 6, 7, 8, 0, 0, 0, 0, 0, 0, 0, 0}, "VEC4", 4);
+        body["attributes"]["WEIGHTS_1"] = w.floats({0.1f, 0.08f, 0.07f, 0.05f, 0, 0, 0, 0, 0, 0, 0, 0}, "VEC4", 4);
+    }
 
     const int picture = w.view(png_string(make_image(4, 4, {200, 100, 50, 255})));
     const int matrices = [&] {
@@ -506,6 +512,31 @@ TEST_CASE("vrm: both versions face +Z with a rest pose of no turns, and show the
             CHECK(inverse[k * 16 + 5] == doctest::Approx(1.0f));
         }
     }
+}
+
+TEST_CASE("vrm: a second JOINTS / WEIGHTS set reaches the .glb with its eight joints") {
+    AssetsProject p;
+    const std::filesystem::path source = std::filesystem::path(p.tmp.path) / "hero.vrm";
+    write_all(source, character(true, {}, true));
+    p.ok("assets.import", Json::object({{"source", fs::path_to_utf8(source)}}));
+    const std::string bytes = read_all(p.file("assets/models/hero.glb"));
+    auto sk = parse_skeleton(std::vector<std::uint8_t>(bytes.begin(), bytes.end()), "hero.glb");
+    REQUIRE(sk.ok());
+    const std::vector<Bone> bones = skeleton();
+    const SkinVertices* body = nullptr;
+    for (const SkinVertices& v : sk->skinVertices)
+        if (sk->nodes[std::size_t(v.node)].name == "Body") body = &v;
+    REQUIRE(body);
+    REQUIRE(body->wide());
+    std::map<std::string, float> got;
+    for (int k = 0; k < body->influence_count(); ++k)
+        if (body->weight(0, k) > 0)
+            got[sk->nodes[std::size_t(sk->skins[std::size_t(body->skin)].joints[body->joint(0, k)])].name] +=
+                body->weight(0, k);
+    const float want[8] = {0.25f, 0.2f, 0.15f, 0.1f, 0.1f, 0.08f, 0.07f, 0.05f};
+    REQUIRE(got.size() == 8);
+    for (int i = 0; i < 8; ++i)
+        CHECK(got["n_" + std::string(bones[std::size_t(i + 1)].name)] == doctest::Approx(want[i]));
 }
 
 TEST_CASE("vrm: the humanoid bones carry the roles of the retarget, and a clip of another humanoid plays") {

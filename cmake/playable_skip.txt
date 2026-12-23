@@ -23,6 +23,8 @@ file: test_image_exr.cpp
 file: billboard_component_tests.cpp
 # test_bone_attachment.cpp: BoneAttachment is a skeleton component (Feature::Mesh3D) and every scene of the file hangs from a glTF rig
 file: test_bone_attachment.cpp
+# test_skin_influences.cpp: reads the skins of glTF files (Feature::Mesh3D)
+file: test_skin_influences.cpp
 # components_world_m75_tests.cpp: 8 of 11 cases (the scenes of the last one have a Foliage, which the profile does not load)
 case: m75 world: every new field and component is reflected with a doc string
 case: m75 world: an old scene loads unchanged and saves without any of the new keys
