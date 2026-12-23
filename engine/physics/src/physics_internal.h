@@ -1030,8 +1030,8 @@ private:
         std::size_t input = 0;                                               // its entry in wheelInput_
         std::size_t chassis = kNoBody, partner = kNoBody, ground = kNoBody;  // partner: an index in wheels_
         int siblings = 1;                                                    // wheels of the same chassis
-        std::size_t lock = kNoBody;                                          // its differential's other wheel, in wheels_
-        float lambdaL = 0.0f;                                                // accumulated impulse of that differential
+        std::size_t lock = kNoBody;  // its differential's other wheel, in wheels_
+        float lambdaL = 0.0f;        // accumulated impulse of that differential
         bool usable = false, cast = false, hit = false, live = false;
         Vec3 planePoint, planeNormal;  // of the ground the step's cast found
         Vec3 ra, rb, n, f, s;          // lever arms from the two centres of mass, and the contact frame

@@ -78,8 +78,8 @@ private:
 // ---- what the ground is under a wheel (vehicle_surfaces.cpp) ---------------------------------------------------------------
 
 struct GroundSample {
-    std::string name;       // the surface (of a terrain, the layer that weighs most), after the weather
-    float grip = 1.0f;      // of the surface, after the weather
+    std::string name;        // the surface (of a terrain, the layer that weighs most), after the weather
+    float grip = 1.0f;       // of the surface, after the weather
     float rolling = 0.012f;  // rolling resistance coefficient
     float loose = 0.0f;
 };

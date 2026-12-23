@@ -1057,7 +1057,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
                 if (feature_on(player_features(), Feature::Physics3D)) {
                     ragdoll_apply(world, physics, float(fixedDt * scale));
                     // The Vehicles hand the solver their wheels, and read back what it did with them.
-                    vehicles.before_step(world, physics, input, project.surfaces, buoyancy.cache(world), fixedDt * scale);
+                    vehicles.before_step(world, physics, input, project.surfaces, buoyancy.cache(world),
+                                         fixedDt * scale);
                 }
                 physics.step(world, float(fixedDt * scale));
                 if (feature_on(player_features(), Feature::Physics3D))

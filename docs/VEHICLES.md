@@ -3,8 +3,8 @@
 A wheeled vehicle is a `RigidBody3D` with a `Vehicle` component and one child entity with a `Wheel` component per
 wheel. This page says what the two components hold, how the numbers are used and what the ground does to them.
 
-**Status:** the components, their maths, their checks and the ground surfaces are in the engine. The step that drives a
-vehicle in Play is not in yet: a `Vehicle` does not move by itself.
+In Play a vehicle drives by itself from what its inputs ask: write `throttle`, `brake` and `steer` from a script or with
+`vehicle.set`, or name input actions in `inputActions`. When it does not move, `vehicle.info` says why.
 
 ## A car
 
@@ -27,6 +27,10 @@ the vehicle's -Z, right is +X; a positive steering angle turns right.
 A wheel belongs to the nearest entity above it that has a `Vehicle`, at any depth. Its `Transform` is where the centre
 of the wheel is with the vehicle standing still. `visual` names the model that shows it, another entity than the wheel
 and the vehicle.
+
+The engine writes the position and rotation of the `visual` entity every step (compression, steering and spin), so it
+must be a child of the vehicle: give it no rotation of its own, and turn or shift the model on a child of it. A `visual`
+kept outside the vehicle is left to its own scripts.
 
 The fields of each component, with their ranges and defaults, are in the component reference (`Vehicle`, `Wheel`).
 
@@ -99,7 +103,7 @@ centre of that box, low and towards the axle that carries more weight. Lower it 
 | `sportsCar` | 1350 | 0.33 | 1.62 / 2 | rear | 6 | 460 | 2.2 | `sport` |
 | `offRoad` | 2100 | 0.40 | 1.65 / 2 | all | 6 | 500 | 1.4 | `offroad` |
 | `van` | 2300 | 0.34 | 1.70 / 2 | rear | 6 | 400 | 1.7 | `road` |
-| `lorry` | 9000 | 0.52 | 2.05 / 3 | rear | 8 | 2000 | 1.9 | `truck` |
+| `lorry` | 9000 | 0.52 | 2.05 / 3 | rear | 8 | 1250 | 1.9 | `truck` |
 | `motorbike` | 270 | 0.31 | one line | rear | 6 | 105 | 1.9 | `motorbike` |
 | `kart` | 160 | 0.135 | 1.05 / 2 | rear | 1 | 22 | 4.5 | `kart` |
 
@@ -136,6 +140,79 @@ vehicle; `angularSpeed`, `spinAngle`, `compression`, `load`, `slipRatio`, `slipA
 `surface` on a wheel) is read-only to scripts and commands. It is saved with the scene and is part of
 `game.state_hash`, so a snapshot loads back as it was.
 
+## Driving in Play
+
+Each fixed step, before the physics step, the engine reads the inputs, turns the engine, clutch, gearbox, differentials,
+brakes and steering into what each wheel asks of the ground, and solves the wheels together with the bodies. After the
+step it writes the state back, moves the `visual` models and sends the events. An active entity with a `Vehicle`, a
+dynamic `RigidBody3D` and at least one `Wheel` is driven; there is nothing to start.
+
+- **Gearbox.** An automatic picks its gears by the road speed, not by the engine's, so a spinning or a locked wheel does
+  not send it up or down. While it changes gear the clutch is open and the engine is brought to the speed of the gear
+  coming in. `vehicle.info`, `Vehicle.currentGear` and the `vehicle.gear` event say which gear it is in.
+- **Clutch.** It closes by itself as the engine revs past idle, and it is open at idle with the foot off, so a stopped
+  vehicle does not creep. `clutch` is the pedal on top of that.
+- **Steering.** `steer` asks for a share of the angle available at this speed; the wheels move there at `steerRate`, the
+  inner one more (`ackermann`).
+- **Water.** A wheel in water holds the vehicle back and loses up to 30% of its grip.
+- **Sleep.** A vehicle left alone sleeps and costs almost nothing; any input wakes it, and so does ground that moves.
+  Every other vehicle is simulated in full however far away it is, so that a run does not depend on where the camera is.
+  Measured on an Apple M5 (Release build), a moving car costs about 20 microseconds of each fixed step and a sleeping
+  one about 4: a hundred moving at once take some 2 ms.
+- **Scale.** `Transform.scale` moves the wheels and scales their radius, width and travel; the springs are stiffened so
+  that a smaller vehicle sags in proportion. The mass stays `RigidBody3D.mass`.
+- **Saving.** A scene saved at speed goes on from there. The result is close to the run that was not saved, not equal to
+  the last bit.
+
+### From a script
+
+```js
+import { Behaviour, input, world } from 'factoria';
+
+export default class Driver extends Behaviour {
+  onStart() {
+    const car = world.find('car').vehicle;
+    car.on('landed', (e) => console.log('airtime', e.airTime, 'impact', e.impact));
+  }
+  onFixedUpdate() {
+    const car = world.find('car').vehicle;
+    car.throttle = input.value('accelerate');
+    car.steer = input.axis('left', 'right');
+    if (input.pressed('reset')) car.resetUpright();
+  }
+}
+```
+
+`entity.vehicle` reads and writes `throttle`, `brake`, `steer`, `handbrake`, `clutch` and `gear`; reads `speed` (m/s,
+negative backwards), `speedKmh`, `rpm`, `currentGear` and `grounded`; and has `info()`, `resetUpright(yaw)`,
+`teleport(position, yaw)`, `setWheelEnabled(wheel, enabled)` and `on(name, fn)`.
+
+| Event | Data | When |
+|---|---|---|
+| `vehicle.gear` | `id`, `from`, `gear` | the gear engaged changes (0 while between two) |
+| `vehicle.landed` | `id`, `airTime` (s), `impact` (m/s downwards) | a wheel touches the ground after 0.25 s or more with none on it; a hard landing that bounces can send it again |
+| `vehicle.upset` | `id` | it has lain on its side or roof, nearly still, for a second |
+
+They are game events (`world.on('vehicle.landed', fn)`); `car.on('landed', fn)` hears those of one vehicle.
+
+### From a tool
+
+`vehicle.info {"entity": "car"}` gives the speed, rpm, gear, inputs, sleep and each wheel (roles, ground, surface, load,
+slip), and in `why` what keeps a still vehicle from moving. Without `entity` it lists every vehicle. `vehicle.set` writes
+the inputs, puts a vehicle back on its wheels (`upright`), teleports it (`position`, `yaw`) or takes a wheel off and puts
+it back (`wheel`, `enabled`). Both need a player with 3D physics.
+
+### What the wheels do not do
+
+- A wheel finds the ground with one cast per step (`cast`: a ray, or a sphere that rounds kerbs). A surface steeper than
+  about 72 degrees is a wall to it, and beside a wall the sphere behaves as a ray against that collider.
+- The suspension pushes the body apart at 3 m/s at most, so after a very hard landing the body's collider takes the rest.
+- A moving platform carries a vehicle when it is a kinematic body moved by its `velocity`, not by its position.
+- There is no traction control and no anti-lock brake: full throttle spins the wheels of a powerful rear drive and turns
+  it round in a bend, and a strong brake locks them.
+- A `motorbike` falls over: nothing balances it yet.
+- A locked rear axle, as a kart's, pushes wide in slow tight turns.
+
 ## Axles and roles
 
 Wheels within 0.3 m of each other from front to back make an axle, numbered from the front (0). A wheel's `axle`
@@ -159,8 +236,8 @@ With one axle only, its wheels are driven and take the handbrake.
 - `autoReverse`: an automatic box that stands still with the brake held engages reverse, where the brake drives back
   and the throttle brakes; the throttle at a standstill returns to 1st.
 - `drive` `all` splits the torque with `frontShare` to the front. Each axle's `frontDifferential` or `rearDifferential`
-  is `open` (both wheels the same torque), `limitedSlip` (up to the preload plus `lock` times the torque moves to the
-  slower wheel) or `locked` (both wheels turn together).
+  is `open` (both wheels the same torque), `limitedSlip` (up to the preload plus `lock` times the torque of the axle
+  moves to the slower wheel) or `locked` (both wheels turn together).
 
 ## Suspension, brakes and tyres
 
@@ -213,6 +290,10 @@ Each entry takes `base` (the built-in it starts from; default: the built-in of i
 3), `rollingResistance`, `loose`, `dust` (0 to 1), `dustColor`, `markColor`, `sound` (a family or a sound file) and `wet`
 (the surface it becomes in the rain; `""` = none). A name nothing knows is an error of `project.validate`, with the
 closest one.
+
+On a terrain the surfaces of the painted layers are mixed by their weights under the wheel, and `Wheel.surface` names
+the heaviest one. Other ground takes its `Collider3D.surface`; ground with no name, a voxel volume included, is
+`asphalt`.
 
 The weather changes a surface in two steps: towards its `wet` form by the wetness, then towards `snow` by the snow
 cover. Neither adds grip to a surface that has less, except rain on loose ground (`loose` 0.5 or more): wet sand is firmer.

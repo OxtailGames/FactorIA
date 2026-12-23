@@ -73,15 +73,15 @@ Json car_node(const Car& car) {
                               {"angularDamping", 0},
                               {"centerOfMass", vec(0, height - middle, front * weight + rear * (1.0 - weight))}});
     body.update(car.body);
-    Json components = Json::object(
-        {{"Transform", Json::object({{"position", vec(car.position.x, car.position.y, car.position.z)},
-                                     {"rotation", vec(car.rotation.x, car.rotation.y, car.rotation.z)},
-                                     {"scale", vec(car.scale, car.scale, car.scale)}})},
-         {"RigidBody3D", body},
-         {"Collider3D", Json::object({{"shape", "box"},
-                                      {"size", vec(preset->size.x, high - low, preset->size.z)},
-                                      {"offset", vec(0, middle, 0)}})},
-         {"Vehicle", vehicle}});
+    Json components =
+        Json::object({{"Transform", Json::object({{"position", vec(car.position.x, car.position.y, car.position.z)},
+                                                  {"rotation", vec(car.rotation.x, car.rotation.y, car.rotation.z)},
+                                                  {"scale", vec(car.scale, car.scale, car.scale)}})},
+                      {"RigidBody3D", body},
+                      {"Collider3D", Json::object({{"shape", "box"},
+                                                   {"size", vec(preset->size.x, high - low, preset->size.z)},
+                                                   {"offset", vec(0, middle, 0)}})},
+                      {"Vehicle", vehicle}});
     if (!car.script.empty()) components["Script"] = Json::object({{"path", car.script}});
 
     Json children = Json::array();
@@ -91,16 +91,14 @@ Json car_node(const Car& car) {
         for (int side = 0; side < sides; ++side, ++n) {
             Json wheel = axle == 0 ? tuning.front : tuning.rear;
             wheel["radius"] = preset->wheelRadius;
-            wheel["width"] =
-                axle > 0 && preset->rearWheelWidth > 0.0f ? preset->rearWheelWidth : preset->wheelWidth;
+            wheel["width"] = axle > 0 && preset->rearWheelWidth > 0.0f ? preset->rearWheelWidth : preset->wheelWidth;
             wheel.update(car.wheel);
             const double x = sides == 2 ? (side == 0 ? -0.5 : 0.5) * preset->track : 0.0;
             children.push_back(Json::object(
                 {{"id", car.id + "_" + std::to_string(n)},
-                 {"components",
-                  Json::object({{"Transform", Json::object({{"position", vec(x, preset->wheelRadius,
-                                                                             preset->axles[axle])}})},
-                                {"Wheel", wheel}})}}));
+                 {"components", Json::object({{"Transform", Json::object({{"position", vec(x, preset->wheelRadius,
+                                                                                           preset->axles[axle])}})},
+                                              {"Wheel", wheel}})}}));
         }
     }
     return Json::object({{"id", car.id}, {"components", components}, {"children", children}});
@@ -212,11 +210,10 @@ bool mentions(const Json& list, const std::string& what) {
 
 // A tyre with the same friction `mu` at any slip past a small one: what the textbook formulas assume.
 Json flat_tyre(float mu) {
-    return Json::object({{"tyreCurve", Json::object({{"longitudinal", Json::array({Json::array({0.08, mu}),
-                                                                                   Json::array({1.0, mu})})},
-                                                     {"lateral", Json::array({Json::array({6.0, mu}),
-                                                                              Json::array({90.0, mu})})},
-                                                     {"loadSensitivity", 0}})}});
+    return Json::object(
+        {{"tyreCurve", Json::object({{"longitudinal", Json::array({Json::array({0.08, mu}), Json::array({1.0, mu})})},
+                                     {"lateral", Json::array({Json::array({6.0, mu}), Json::array({90.0, mu})})},
+                                     {"loadSensitivity", 0}})}});
 }
 
 }  // namespace
@@ -262,8 +259,8 @@ TEST_CASE("vehicle: a parked car rests where it was authored, carries its weight
 
 TEST_CASE("vehicle: the body bounces at the suspension's frequency and dies away as its damping says") {
     Car spec;
-    spec.wheel = Json::object({{"suspensionFrequency", 1.5}, {"bumpDamping", 0.1}, {"reboundDamping", 0.1},
-                               {"antiRoll", 0}});
+    spec.wheel =
+        Json::object({{"suspensionFrequency", 1.5}, {"bumpDamping", 0.1}, {"reboundDamping", 0.1}, {"antiRoll", 0}});
     spec.position = {0, 0.04f, 0};
     spec.frontWeight = 0.5f;  // equal corners: it heaves without pitching
     Drive d({ground_node(), car_node(spec)});
@@ -279,7 +276,8 @@ TEST_CASE("vehicle: the body bounces at the suspension's frequency and dies away
     REQUIRE(troughs.size() >= 2);
     const float period = static_cast<float>(troughs[1] - troughs[0]) / 60.0f;
     CHECK(period == doctest::Approx(1.0f / (1.5f * std::sqrt(1.0f - 0.01f))).epsilon(0.05));
-    CHECK(y[troughs[1]] / y[troughs[0]] == doctest::Approx(std::exp(-2.0f * kHalfTurn * 0.1f / std::sqrt(0.99f))).epsilon(0.15));
+    CHECK(y[troughs[1]] / y[troughs[0]] ==
+          doctest::Approx(std::exp(-2.0f * kHalfTurn * 0.1f / std::sqrt(0.99f))).epsilon(0.15));
 }
 
 TEST_CASE("vehicle: the engine turns at wheel speed x gear x final drive") {
@@ -379,9 +377,9 @@ TEST_CASE("vehicle: at walking pace the turn's radius is the wheelbase over the 
     const float yaw = d.body().angularVelocity.y * kHalfTurn / 180.0f;
     CHECK(yaw < 0.0f);  // steer > 0 turns right
     CHECK(d.car().steeringAngle == doctest::Approx(20.0f));
-    CHECK(d.wheel(1).steeringAngle > d.wheel(0).steeringAngle);  // Ackermann: the inner wheel turns more
-    const float rear = 2.55f / std::tan(20.0f * kHalfTurn / 180.0f);   // radius of the middle of the rear axle
-    const float ahead = 1.275f + (1.275f * 0.6f - 1.275f * 0.4f);  // the centre of mass, ahead of the rear axle
+    CHECK(d.wheel(1).steeringAngle > d.wheel(0).steeringAngle);       // Ackermann: the inner wheel turns more
+    const float rear = 2.55f / std::tan(20.0f * kHalfTurn / 180.0f);  // radius of the middle of the rear axle
+    const float ahead = 1.275f + (1.275f * 0.6f - 1.275f * 0.4f);     // the centre of mass, ahead of the rear axle
     CHECK(d.ground_speed() / std::fabs(yaw) == doctest::Approx(std::sqrt(rear * rear + ahead * ahead)).epsilon(0.05));
 }
 
@@ -433,20 +431,21 @@ TEST_CASE("vehicle: an open differential leaves a car with one driven wheel in t
     CHECK(freeLocked == doctest::Approx(heldLocked).epsilon(0.05));
 }
 
-TEST_CASE("vehicle: an automatic shifts up, brakes to a stop, backs up with the brake and comes back with the throttle") {
-    const std::string script =
-        "import { Behaviour, game, world } from 'factoria';\n"
-        "export default class R extends Behaviour {\n"
-        "  onStart() {\n"
-        "    const car = world.find('car').vehicle;\n"
-        "    const add = (x, y, z) => { const p = this.entity.position; this.entity.position = [p.x + x, p.y + y, p.z + z]; };\n"
-        "    car.on('gear', (e) => add(1, 0, e.gear === -1 ? 1 : 0));\n"
-        "    car.on('landed', () => add(0, 1, 0));\n"
-        "  }\n"
-        "}\n";
-    Json recorder = Json::object(
-        {{"id", "recorder"},
-         {"components", Json::object({{"Transform", Json::object()}, {"Script", Json::object({{"path", "drive.js"}})}})}});
+TEST_CASE(
+    "vehicle: an automatic shifts up, brakes to a stop, backs up with the brake and comes back with the throttle") {
+    const std::string script = "import { Behaviour, game, world } from 'factoria';\n"
+                               "export default class R extends Behaviour {\n"
+                               "  onStart() {\n"
+                               "    const car = world.find('car').vehicle;\n"
+                               "    const add = (x, y, z) => { const p = this.entity.position; this.entity.position = "
+                               "[p.x + x, p.y + y, p.z + z]; };\n"
+                               "    car.on('gear', (e) => add(1, 0, e.gear === -1 ? 1 : 0));\n"
+                               "    car.on('landed', () => add(0, 1, 0));\n"
+                               "  }\n"
+                               "}\n";
+    Json recorder = Json::object({{"id", "recorder"},
+                                  {"components", Json::object({{"Transform", Json::object()},
+                                                               {"Script", Json::object({{"path", "drive.js"}})}})}});
     Drive d({ground_node(), car_node(Car{}), recorder}, {}, kDriveProject, script);
     d.seconds(1.0f);
     d.car().throttle = 1.0f;
@@ -484,7 +483,8 @@ TEST_CASE("vehicle: an automatic shifts up, brakes to a stop, backs up with the 
     CHECK(info["gear"] == 0);
 }
 
-TEST_CASE("vehicle: a jump lands on its wheels and says so; a car left on its roof says it is upset and can be righted") {
+TEST_CASE(
+    "vehicle: a jump lands on its wheels and says so; a car left on its roof says it is upset and can be righted") {
     const std::string script =
         "import { Behaviour, game, world } from 'factoria';\n"
         "export default class R extends Behaviour {\n"
@@ -494,16 +494,17 @@ TEST_CASE("vehicle: a jump lands on its wheels and says so; a car left on its ro
         "    world.on('vehicle.upset', () => { this.entity.position = [at().x, at().y, at().z + 1]; });\n"
         "  }\n"
         "}\n";
-    Json recorder = Json::object(
-        {{"id", "recorder"},
-         {"components", Json::object({{"Transform", Json::object()}, {"Script", Json::object({{"path", "drive.js"}})}})}});
+    Json recorder = Json::object({{"id", "recorder"},
+                                  {"components", Json::object({{"Transform", Json::object()},
+                                                               {"Script", Json::object({{"path", "drive.js"}})}})}});
     Car spec;
     spec.position = {0, 0.8f, 0};  // low enough that it does not bounce back into the air
     Drive d({ground_node(), car_node(spec), recorder}, {}, kDriveProject, script);
     d.body().velocity = {0, 0, -10.0f};
     d.seconds(3.0f);
     CHECK(d.transform("recorder").position.y == 1.0f);
-    CHECK(d.transform("recorder").position.x == doctest::Approx(0.38f).epsilon(0.15));  // the wheels hang 8 cm under rest
+    CHECK(d.transform("recorder").position.x ==
+          doctest::Approx(0.38f).epsilon(0.15));  // the wheels hang 8 cm under rest
     CHECK(d.up().y > 0.99f);
     CHECK(std::fabs(d.pos().y) < 0.02f);
     CHECK(d.transform("recorder").position.z == 0.0f);
@@ -531,23 +532,23 @@ TEST_CASE("vehicle: a jump lands on its wheels and says so; a car left on its ro
 }
 
 TEST_CASE("vehicle: the script facade drives, reads and teleports") {
-    const std::string script =
-        "import { Behaviour, game, world } from 'factoria';\n"
-        "export default class Pilot extends Behaviour {\n"
-        "  onStart() { this.t = 0; }\n"
-        "  onFixedUpdate() {\n"
-        "    const car = this.entity.vehicle;\n"
-        "    this.t++;\n"
-        "    if (this.t < 120) { car.throttle = 2; car.steer = -5; return; }\n"
-        "    if (this.t === 120) {\n"
-        "      world.find('out').position = [car.speedKmh, car.throttle * 10 + car.steer, car.grounded ? car.currentGear : -9];\n"
-        "      if (car.info().wheels.length !== 4) throw new Error('wheels');\n"
-        "      car.setWheelEnabled('car_0', false);\n"
-        "      car.teleport([50, 0, 50], 0);\n"
-        "      car.throttle = 0; car.steer = 0;\n"
-        "    }\n"
-        "  }\n"
-        "}\n";
+    const std::string script = "import { Behaviour, game, world } from 'factoria';\n"
+                               "export default class Pilot extends Behaviour {\n"
+                               "  onStart() { this.t = 0; }\n"
+                               "  onFixedUpdate() {\n"
+                               "    const car = this.entity.vehicle;\n"
+                               "    this.t++;\n"
+                               "    if (this.t < 120) { car.throttle = 2; car.steer = -5; return; }\n"
+                               "    if (this.t === 120) {\n"
+                               "      world.find('out').position = [car.speedKmh, car.throttle * 10 + car.steer, "
+                               "car.grounded ? car.currentGear : -9];\n"
+                               "      if (car.info().wheels.length !== 4) throw new Error('wheels');\n"
+                               "      car.setWheelEnabled('car_0', false);\n"
+                               "      car.teleport([50, 0, 50], 0);\n"
+                               "      car.throttle = 0; car.steer = 0;\n"
+                               "    }\n"
+                               "  }\n"
+                               "}\n";
     Json out = Json::object({{"id", "out"}, {"components", Json::object({{"Transform", Json::object()}})}});
     Car spec;
     spec.script = "drive.js";
@@ -589,8 +590,9 @@ TEST_CASE("vehicle: commands explain what is wrong, and change nothing when they
     CHECK(d.fail("vehicle.set", {{"entity", "car"}, {"throttle", 1}, {"wheel", "car_0"}}).find("go together") !=
           std::string::npos);
     CHECK(d.car().throttle == 0.0f);
-    CHECK(d.fail("vehicle.set", {{"entity", "car"}, {"throttle", 1}, {"position", Json::array({1})}}).find("/position") !=
-          std::string::npos);
+    CHECK(
+        d.fail("vehicle.set", {{"entity", "car"}, {"throttle", 1}, {"position", Json::array({1})}}).find("/position") !=
+        std::string::npos);
     CHECK(d.car().throttle == 0.0f);
 
     for (int i = 0; i < 4; ++i) d.wheel(i).driven = WheelRole::No;
@@ -620,8 +622,9 @@ TEST_CASE("vehicle: without Physics3D it does not drive and vehicle.info says wh
 TEST_CASE("vehicle: wheel models follow their wheels") {
     Car spec;
     Json node = car_node(spec);
-    Json model = Json::object({{"id", "tyre"},
-                               {"components", Json::object({{"Transform", Json::object({{"position", vec(-0.75, 0.3, -1.275)}})}})}});
+    Json model = Json::object(
+        {{"id", "tyre"},
+         {"components", Json::object({{"Transform", Json::object({{"position", vec(-0.75, 0.3, -1.275)}})}})}});
     node["children"][0]["components"]["Wheel"]["visual"] = "tyre";
     node["children"].push_back(model);
     Drive d({ground_node(), node});
@@ -738,6 +741,33 @@ TEST_CASE("vehicle: a scaled vehicle, a removed wheel, a pooled copy and a destr
     d.world().set_active(d.find("car"), true);
     d.seconds(1.0f);
     CHECK(d.pos().z < at.z);
+}
+
+TEST_CASE("vehicle: two instances of a vehicle prefab drive each on its own") {
+    Drive d({ground_node()});
+    d.p.put("prefabs/car.prefab.json",
+            Json::object({{"format", "factoria.prefab/1"}, {"entity", car_node(Car{})}}).dump());
+    LoadReport report;
+    std::vector<Entity> cars;
+    for (int i = 0; i < 2; ++i) {
+        const Json at = Json::object(
+            {{"id", i == 0 ? "one" : "two"},
+             {"components", Json::object({{"Transform", Json::object({{"position", vec(i * 4.0, 0, 0)}})}})}});
+        cars.push_back(instantiate_prefab(d.world(), "prefabs/car.prefab.json", kNullEntity, report, at));
+    }
+    REQUIRE_MESSAGE(report.ok(), report.summary());
+    d.world().flush();
+    d.seconds(2.0f);
+    d.world().get<Vehicle>(cars[1])->throttle = 1.0f;
+    d.seconds(2.0f);
+    const Json list = d.call("vehicle.info", Json::object())["vehicles"];
+    REQUIRE(list.size() == 2);
+    for (const Json& info : list) {
+        CHECK(info["wheels"].size() == 4);
+        CHECK(info["grounded"] == 4);
+    }
+    CHECK(d.world().world_position(cars[0]).z == doctest::Approx(0.0f));
+    CHECK(d.world().world_position(cars[1]).z < -3.0f);
 }
 
 TEST_CASE("vehicle: every preset accelerates, brakes, turns without rolling over and parks") {

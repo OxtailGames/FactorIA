@@ -55,8 +55,9 @@ struct WheelConstraint {
     float antiRollStiffness = 0.0f;  // N per m of difference in compression between the two
     // The wheel this one is tied to by a differential (of the same chassis), or null. Only one of the two names the other.
     Entity lockPartner;
-    float lockTorque = 0.0f;  // Nm >= 0: the most the differential moves from one to the other to keep them turning alike
-    float driveTorque = 0.0f;        // Nm, positive drives forwards
+    float lockTorque =
+        0.0f;  // Nm >= 0: the most the differential moves from one to the other to keep them turning alike
+    float driveTorque = 0.0f;  // Nm, positive drives forwards
     // Nm >= 0, against the spin whichever way it goes: the brakes, and any drag that stops at standstill.
     float brakeTorque = 0.0f;
     float inertia = 1.0f;       // kg m^2 about the axle

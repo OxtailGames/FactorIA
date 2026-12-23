@@ -336,6 +336,35 @@ TEST_CASE("wheels: drive torque moves a car and a free wheel turns at road speed
     CHECK(s.state(c.wheels[2].wheel)->slipRatio > 0.5f);
 }
 
+TEST_CASE("wheels: a lock between two wheels holds them together up to its torque") {
+    // The rear left wheel is on a slippery tyre; both rear wheels get the same drive torque.
+    const auto drive = [](float lockTorque, float& slippery, float& gripping) {
+        Sim s;
+        add_floor(s);
+        Car& c = add_car(s, CarSetup{});
+        c.wheels[2].tyre = flat_tyre(0.05f);
+        s.run(3.0f);
+        for (std::size_t i = 2; i < 4; ++i) c.wheels[i].driveTorque = 600.0f;
+        if (lockTorque > 0.0f) {
+            c.wheels[2].lockPartner = c.wheels[3].wheel;
+            c.wheels[2].lockTorque = lockTorque;
+        }
+        s.run(1.5f);
+        slippery = c.wheels[2].angularSpeed;
+        gripping = c.wheels[3].angularSpeed;
+        return -s.velocity(c.chassis).z;
+    };
+    float slippery = 0.0f, gripping = 0.0f;
+    const float open = drive(0.0f, slippery, gripping);
+    CHECK(slippery > 3.0f * gripping);  // the slippery wheel spins away with its torque
+    const float limited = drive(200.0f, slippery, gripping);
+    CHECK(limited > open * 1.1f);
+    CHECK(slippery > gripping);  // 200 Nm are not enough to hold them
+    const float locked = drive(1.0e9f, slippery, gripping);
+    CHECK(slippery == doctest::Approx(gripping).epsilon(0.01));
+    CHECK(locked > limited * 1.1f);
+}
+
 TEST_CASE("wheels: a vehicle that nothing drives sleeps, and a changed input or a lost wheel wakes it") {
     Sim s;
     add_floor(s);

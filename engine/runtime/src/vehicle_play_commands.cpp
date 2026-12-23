@@ -36,8 +36,7 @@ Entity need_vehicle(World& world, const Json& a) {
     std::sort(ids.begin(), ids.end());
     std::string list;
     for (std::size_t i = 0; i < ids.size() && i < 8; ++i) list += (i ? ", " : "") + ids[i];
-    throw CommandError("invalid_argument",
-                       std::format("/entity: '{}' has no Vehicle component", world.id_of(e)),
+    throw CommandError("invalid_argument", std::format("/entity: '{}' has no Vehicle component", world.id_of(e)),
                        ids.empty() ? "The scene has no vehicle: vehicle.create makes one."
                                    : "The vehicles of the scene: " + list + ".");
 }
@@ -47,9 +46,11 @@ Entity need_vehicle(World& world, const Json& a) {
 void register_vehicle_play_commands(Engine&, Engine::Impl& I) {
     I.commands.add(
         {"vehicle.info", "What a vehicle is doing and, when it does not move, why.",
-         "For the vehicle on `entity`, or every vehicle of the scene without it: speed (m/s and km/h, negative backwards), "
+         "For the vehicle on `entity`, or every vehicle of the scene without it: speed (m/s and km/h, negative "
+         "backwards), "
          "rpm, gear, the inputs, whether it sleeps and each wheel (axle, whether it steers, drives and takes the "
-         "handbrake, grounded, surface, load in N, slip). `why` lists what keeps a still vehicle from moving (no throttle, "
+         "handbrake, grounded, surface, load in N, slip). `why` lists what keeps a still vehicle from moving (no "
+         "throttle, "
          "neutral, handbrake, no driven wheel on the ground...). Ask it first when a vehicle does not move. Loads, "
          "compression and surfaces are those of the last fixed step. Example: vehicle.info {\"entity\": \"car\"}",
          parse_schema(R"({"type":"object","properties":{
@@ -68,7 +69,8 @@ void register_vehicle_play_commands(Engine&, Engine::Impl& I) {
 
     I.commands.add(
         {"vehicle.set", "Drive a vehicle from a tool or a script, or put it back on its wheels.",
-         "Writes what the driver asks: throttle, brake, handbrake and clutch (0..1), steer (-1 left..1 right) and gear (an "
+         "Writes what the driver asks: throttle, brake, handbrake and clutch (0..1), steer (-1 left..1 right) and gear "
+         "(an "
          "automatic: -1 reverse, 0 neutral, 1 drive; a manual: the gear). They stay until written again; an input that "
          "Vehicle.inputActions names is overwritten by the player's device every step (the reply lists those in "
          "`overridden`). `upright` puts it on its wheels, still, keeping its heading; `position` and `yaw` teleport it "
@@ -105,7 +107,8 @@ void register_vehicle_play_commands(Engine&, Engine::Impl& I) {
                 for (std::size_t i = 0; good && i < 3; ++i)
                     good = p[i].is_number() && std::fabs(p[i].get<double>()) <= 1e9;
                 if (!good)
-                    throw CommandError("invalid_argument", "/position: expected [x, y, z]", "World coordinates, metres.");
+                    throw CommandError("invalid_argument", "/position: expected [x, y, z]",
+                                       "World coordinates, metres.");
                 position = {p[0].get<float>(), p[1].get<float>(), p[2].get<float>()};
             }
             float yaw = 0.0f;
@@ -119,10 +122,10 @@ void register_vehicle_play_commands(Engine&, Engine::Impl& I) {
                 Entity owner = wheel;
                 while (!owner.is_null() && !std::as_const(I.world).get<Vehicle>(owner)) owner = I.world.parent(owner);
                 if (owner != e || !std::as_const(I.world).get<Wheel>(wheel))
-                    throw CommandError("invalid_argument",
-                                       std::format("/wheel: '{}' is not a wheel of '{}'", I.world.id_of(wheel),
-                                                   I.world.id_of(e)),
-                                       "vehicle.info lists the wheels of a vehicle.");
+                    throw CommandError(
+                        "invalid_argument",
+                        std::format("/wheel: '{}' is not a wheel of '{}'", I.world.id_of(wheel), I.world.id_of(e)),
+                        "vehicle.info lists the wheels of a vehicle.");
                 if (!a["enabled"].is_boolean())
                     throw CommandError("invalid_argument", "/enabled: expected true or false", "");
             }
@@ -132,7 +135,8 @@ void register_vehicle_play_commands(Engine&, Engine::Impl& I) {
             if (has("position") || (has("upright") && a["upright"].get<bool>())) {
                 const Result<void> r = vehicle_reset(I.world, I.physics, e, has("position") ? &position : nullptr,
                                                      has("yaw") ? &yaw : nullptr);
-                if (!r.ok()) throw CommandError("invalid_argument", "vehicle.set: " + r.error().message, r.error().hint);
+                if (!r.ok())
+                    throw CommandError("invalid_argument", "vehicle.set: " + r.error().message, r.error().hint);
             }
             if (!wheel.is_null()) I.world.get<Wheel>(wheel)->enabled = a["enabled"].get<bool>();
 
@@ -143,7 +147,7 @@ void register_vehicle_play_commands(Engine&, Engine::Impl& I) {
                 if (!has(keys[i])) continue;
                 *fields[i] = values[i];
                 const bool mapped = i == 2 ? v.inputActions.is_object() && (v.inputActions.contains("steerLeft") ||
-                                                                           v.inputActions.contains("steerRight"))
+                                                                            v.inputActions.contains("steerRight"))
                                            : v.inputActions.is_object() && v.inputActions.contains(keys[i]);
                 if (mapped) overridden.push_back(keys[i]);
             }
@@ -152,8 +156,8 @@ void register_vehicle_play_commands(Engine&, Engine::Impl& I) {
             if (!overridden.empty()) out["overridden"] = std::move(overridden);
             return out;
         });
-    declare_command_capabilities(I.commands, {{"vehicle.info", capability_sets::reads()},
-                                              {"vehicle.set", capability_sets::changes_state()}});
+    declare_command_capabilities(
+        I.commands, {{"vehicle.info", capability_sets::reads()}, {"vehicle.set", capability_sets::changes_state()}});
 }
 
 }  // namespace fa

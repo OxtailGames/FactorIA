@@ -457,7 +457,8 @@ void Physics3D::wheel_differential(Wheel3D& w, float impulse, float h) {
     other.omegaFree += impulse / other.in.inertia;
     for (Wheel3D* t : {&w, &other}) {
         const float friction = t->live ? t->lambdaF * t->in.radius / t->in.inertia : 0.0f;
-        t->omega = bounded_signed(toward_zero(t->omegaFree - friction, t->in.brakeTorque * h / t->in.inertia), kMaxSpin);
+        t->omega =
+            bounded_signed(toward_zero(t->omegaFree - friction, t->in.brakeTorque * h / t->in.inertia), kMaxSpin);
     }
 }
 

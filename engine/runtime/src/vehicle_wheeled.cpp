@@ -353,8 +353,8 @@ void WheeledFamily::drive(const VehicleContext& context, Run& run, std::vector<W
     const GearState before{v.currentGear, v.targetGear, v.shiftTimer};
     const GearState gear = shift_step(box, before, {v.gear, throttle, brake, roadRpm, speed}, dt);
     if (gear.gear != v.currentGear)
-        world.events().game.push_back(
-            GameEvent{"vehicle.gear", Json::object({{"id", read.id_of(e)}, {"from", v.currentGear}, {"gear", gear.gear}}), e});
+        world.events().game.push_back(GameEvent{
+            "vehicle.gear", Json::object({{"id", read.id_of(e)}, {"from", v.currentGear}, {"gear", gear.gear}}), e});
     v.currentGear = gear.gear;
     v.targetGear = gear.target;
     v.shiftTimer = gear.timer;
@@ -428,14 +428,13 @@ void WheeledFamily::drive(const VehicleContext& context, Run& run, std::vector<W
     v.speed = speed;
 
     // Steering
-    const float steerLimit =
-        steering_limit(v.maxSteerAngle, v.highSpeedSteerAngle, v.steerFadeSpeed, std::fabs(speed));
+    const float steerLimit = steering_limit(v.maxSteerAngle, v.highSpeedSteerAngle, v.steerFadeSpeed, std::fabs(speed));
     v.steeringAngle = steering_step(v.steeringAngle, signed_unit(v.steer) * steerLimit, v.steerRate, dt);
     for (Mounted& m : rig.wheels) {
         const Wheel& w = *read.get<Wheel>(m.wheel);
-        m.angle = m.slot.steered ? ackermann_angle(v.steeringAngle, rig.wheelbase, m.centre.x,
-                                                   rig.turnZ - m.centre.z, v.ackermann)
-                                 : 0.0f;
+        m.angle = m.slot.steered
+                      ? ackermann_angle(v.steeringAngle, rig.wheelbase, m.centre.x, rig.turnZ - m.centre.z, v.ackermann)
+                      : 0.0f;
         m.angle += toe_angle(w.toe, m.slot.side);
     }
 
@@ -547,7 +546,8 @@ void WheeledFamily::drive(const VehicleContext& context, Run& run, std::vector<W
 void place_visual(World& world, Entity chassis, const Rig& rig, const Mounted& m, Entity visual, float spin,
                   float compression) {
     const World& read = world;
-    if (visual.is_null() || visual == chassis || visual == m.wheel || !read.alive(visual) || !read.get<Transform>(visual))
+    if (visual.is_null() || visual == chassis || visual == m.wheel || !read.alive(visual) ||
+        !read.get<Transform>(visual))
         return;
     const Vec3 centre = {m.centre.x, m.centre.y + compression - m.suspension.sag, m.centre.z};
     Mat4 parent = Mat4::identity();
@@ -620,8 +620,7 @@ void WheeledFamily::after_step(const VehicleContext& context) {
             }
             w.waterDepth = 0.0f;
             if (anyWater && s) {
-                Vec3 bottom = rig.to_world(
-                    {m.centre.x, m.centre.y + w.compression - m.suspension.sag, m.centre.z});
+                Vec3 bottom = rig.to_world({m.centre.x, m.centre.y + w.compression - m.suspension.sag, m.centre.z});
                 bottom.y -= m.radius;
                 if (const auto sample = water_sample_at(read, bottom, &context.water))
                     w.waterDepth = clamp(finite_or_zero(sample->height - bottom.y), 0.0f, 2.0f * m.radius);
@@ -728,8 +727,9 @@ bool WheeledFamily::describe(const World& world, const Physics& physics, Entity 
         if (enabled > 0 && driven == 0)
             why.push_back("no driven wheel: check Vehicle.drive and Wheel.driven");
         else if (driven > 0 && drivenOn == 0)
-            why.push_back(grounded == 0 ? "no wheel touches the ground (is there a collider under it, and did the game step?)"
-                                        : "no driven wheel touches the ground");
+            why.push_back(grounded == 0
+                              ? "no wheel touches the ground (is there a collider under it, and did the game step?)"
+                              : "no driven wheel touches the ground");
     }
     out["wheels"] = std::move(list);
     out["grounded"] = grounded;
