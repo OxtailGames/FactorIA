@@ -380,6 +380,7 @@ void Editor::draw_animation_panel_3d() {
         if (m.is_open() && !m.error().empty()) ImGui::TextColored(kBad, "%s", m.error().c_str());
         return;
     }
+    if (!m.shown_over().empty()) ImGui::TextWrapped("Additive clip, shown over %s.", m.shown_over().c_str());
 
     // Playback: the playhead moves with the UI clock (nothing runs in the engine).
     const double dur = double(m.clip()->duration);
@@ -1176,12 +1177,13 @@ void Editor::anim3d_viewport() {
                 }
             } else if (u.dragMoved) {
                 if (kind == D::Ring) {
-                    const Quat delta = pose_delta_rotation(r3, u.livePose, node);
+                    const Quat delta = pose_delta_rotation(r3, m.keyed(u.livePose), node);
                     const Anim3DEdit e = m.set_key(u.bone, 0, u.dragTime, rotation_key_value(*clip, delta));
                     anim3d_commit(e);
                     if (e.ok) u.selection = {Key3D{u.bone, 0, key3d_ms(u.dragTime)}};
                 } else if (kind == D::Arrow) {
-                    const Vec3 t = u.livePose.translation[std::size_t(node)] - r3.rest.translation[std::size_t(node)];
+                    const Vec3 t =
+                        m.keyed(u.livePose).translation[std::size_t(node)] - r3.rest.translation[std::size_t(node)];
                     const Anim3DEdit e = m.set_key(u.bone, 1, u.dragTime, {t.x, t.y, t.z, 0});
                     anim3d_commit(e);
                     if (e.ok) u.selection = {Key3D{u.bone, 1, key3d_ms(u.dragTime)}};
@@ -1909,7 +1911,7 @@ void Editor::anim3d_inspector() {
             ImGui::TextUnformatted(u.bone.c_str());
             ImGui::TextDisabled("%d key%s in this clip", m.key_count(u.bone), m.key_count(u.bone) == 1 ? "" : "s");
             if (rig && node >= 0) {
-                const Pose pose = u.live ? u.livePose : m.pose_at(u.playhead);
+                const Pose pose = m.keyed(u.live ? u.livePose : m.pose_at(u.playhead));  // what a key holds
                 const auto v = rotation_key_value(*clip, pose_delta_rotation(rig->rig, pose, node));
                 const Vec3 t = pose.translation[std::size_t(node)] - rig->rig.rest.translation[std::size_t(node)];
                 if (clip->quat)

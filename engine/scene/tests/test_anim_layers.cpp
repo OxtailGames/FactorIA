@@ -19,10 +19,12 @@
 #include "fa/core/jobs.h"
 #include "fa/core/log.h"
 #include "fa/scene/anim3d.h"
+#include "fa/scene/anim3d_additive.h"
 #include "fa/scene/anim_graph.h"
 #include "fa/scene/anim_layers.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/bone_attachment.h"
+#include "fa/scene/rig3d.h"
 #include "fa/scene/serialize.h"
 #include "fa_test_paths.h"
 
@@ -570,4 +572,148 @@ TEST_CASE("anim layers: a character far away (rateByDistance) keeps its layers' 
     animator_catch_up(world, rated);
     const std::size_t tip = std::size_t(a.rt.skeleton->find_node("Tip"));
     CHECK(length(a.rt.pose.translation[tip] - b.rt.pose.translation[tip]) < 1e-5f);
+}
+
+// ---------------------------------------------------------------------------------------------- clips marked additive --
+
+namespace {
+
+// The two-bone rig with rests that are turned and scaled, so a difference applied in the wrong order shows.
+void write_skewed_rig() {
+    auto text = fs::read_text("rig.gltf");
+    REQUIRE(text.ok());
+    Json gltf = Json::parse(*text);
+    gltf["nodes"][1]["rotation"] = Json::array({0.0, 0.258819, 0.0, 0.9659258});  // 30 about Y
+    gltf["nodes"][1]["scale"] = Json::array({1.5, 1.0, 1.0});
+    gltf["nodes"][2]["rotation"] = Json::array({0.1736482, 0.0, 0.0, 0.9848078});  // 20 about X
+    gltf["nodes"][2]["scale"] = Json::array({1.0, 2.0, 0.5});
+    REQUIRE(fs::write_text("skew.gltf", gltf.dump()).ok());
+}
+
+const char* kSource = R"({"format":"factoria.anim3d/1","duration":1,"loop":true,"tracks":[
+    {"bone":"Root","channel":"rotation","keys":[{"t":0,"value":[0,20,10]},{"t":0.5,"value":[35,-30,0]},
+                                                {"t":1,"value":[0,20,10]}]},
+    {"bone":"Root","channel":"translation","keys":[{"t":0,"value":[0,0.2,0]},{"t":0.5,"value":[0.5,0,0.3]},
+                                                   {"t":1,"value":[0,0.2,0]}]},
+    {"bone":"Tip","channel":"rotation","keys":[{"t":0,"value":[10,0,30]},{"t":0.5,"value":[-25,40,60]},
+                                               {"t":1,"value":[10,0,30]}]},
+    {"bone":"Tip","channel":"scale","keys":[{"t":0,"value":[1,1,1]},{"t":0.5,"value":[1.4,0.8,1.1]},
+                                            {"t":1,"value":[1,1,1]}]}]})";
+const char* kStance = R"({"format":"factoria.anim3d/1","duration":1,"loop":true,"tracks":[
+    {"bone":"Root","channel":"rotation","keys":[{"t":0,"value":[0,-15,0]}]},
+    {"bone":"Root","channel":"translation","keys":[{"t":0,"value":[0.1,0.1,0]}]},
+    {"bone":"Tip","channel":"rotation","keys":[{"t":0,"value":[20,0,-40]}]},
+    {"bone":"Tip","channel":"scale","keys":[{"t":0,"value":[1.2,1,0.9]}]}]})";
+
+// The additive clip of `source` over `stance` (null: over the rest pose), written as `name`.anim.json.
+void write_difference(const char* name, const char* source, const char* stance) {
+    const auto skeleton = load_skeleton("skew.gltf");
+    REQUIRE(skeleton.ok());
+    const Rig3D rig = make_rig3d(**skeleton);
+    const auto clip = parse_anim3d(Json::parse(source), "source");
+    REQUIRE(clip.ok());
+    Pose reference = rig.rest;
+    if (stance) {
+        const auto held = parse_anim3d(Json::parse(stance), "stance");
+        REQUIRE(held.ok());
+        sample_anim3d(**held, bind_anim3d(**held, *rig.skeleton), *rig.skeleton, 0.0f, reference);
+    }
+    auto made = make_additive_anim3d(**clip, rig, reference, {});
+    REQUIRE_MESSAGE(made.ok(), (made.ok() ? std::string() : made.error().to_string()));
+    CHECK(made->maxRotationError < 0.5f);
+    CHECK(made->maxTranslationError < 0.005f);
+    CHECK(made->maxScaleError < 0.005f);
+    made->clip.additive = Json::object({{"reference", "rest"}});
+    Project::write(std::string(name) + ".anim.json", anim3d_to_json(made->clip).dump());
+}
+
+// An Animator on the skewed rig with these clips.
+Entity add_skewed(World& w, const std::string& id, const std::string& fields) {
+    Entity e = w.create(id, id);
+    w.add<MeshRenderer>(e).mesh = "skew.gltf";
+    Animator& a = w.add<Animator>(e);
+    auto r = object_patch_from_json(*TypeRegistry::global().find("Animator"), &a, Json::parse(fields));
+    const std::string err = r.ok() ? std::string() : r.error().to_string();
+    INFO(err);
+    REQUIRE(r.ok());
+    return e;
+}
+
+}  // namespace
+
+TEST_CASE("anim additive: a made clip over its reference gives the original on every bone, with turned scaled rests") {
+    Project project;
+    write_skewed_rig();
+    Project::write("source.anim.json", kSource);
+    Project::write("stance.anim.json", kStance);
+    write_difference("over", kSource, kStance);
+    write_difference("overRest", kSource, nullptr);
+    const std::string clips = R"("clips":{"source":"source.anim.json","stance":"stance.anim.json",)"
+                              R"("over":"over.anim.json","overRest":"overRest.anim.json","nothing":"none.anim.json"})";
+    Project::write("none.anim.json", R"({"format":"factoria.anim3d/1","duration":1,"loop":true,"tracks":[]})");
+    World world;
+    const Entity original = add_skewed(world, "original", "{" + clips + R"(,"clip":"source"})");
+    const Entity layered = add_skewed(
+        world, "layered", "{" + clips + R"(,"clip":"stance","layers":[{"name":"x","clip":"over","mode":"additive"}]})");
+    const Entity onRest =
+        add_skewed(world, "onRest",
+                   "{" + clips + R"(,"clip":"nothing","layers":[{"name":"x","clip":"overRest","mode":"additive"}]})");
+    // A marked clip played by itself is applied over the rest pose.
+    const Entity alone = add_skewed(world, "alone", "{" + clips + R"(,"clip":"overRest"})");
+    auto step = [&](float dt) {
+        world.events().clear();
+        update_animators(world, dt);
+        world.advance_clock(dt);
+        world.flush();
+    };
+    step(0.0f);
+    for (int i = 0; i < 8; ++i) {
+        CAPTURE(i);
+        const Pose want = world.get<Animator>(original)->rt.pose;
+        for (const Entity e : {layered, onRest, alone}) {
+            CAPTURE(e == layered ? "layered" : e == onRest ? "onRest" : "alone");
+            const Pose& got = world.get<Animator>(e)->rt.pose;
+            REQUIRE(got.rotation.size() == want.rotation.size());
+            for (std::size_t n = 0; n < want.rotation.size(); ++n) {
+                CAPTURE(n);
+                CHECK(apart(got.rotation[n], want.rotation[n]) < 0.6f);
+                CHECK(length(got.translation[n] - want.translation[n]) < 0.006f);
+                CHECK(length(got.scale[n] - want.scale[n]) < 0.006f);
+            }
+        }
+        step(0.125f);
+    }
+}
+
+TEST_CASE("anim additive: two layers add in the order they are listed") {
+    Project project;
+    write_skewed_rig();
+    Project::write("none.anim.json", R"({"format":"factoria.anim3d/1","duration":1,"loop":true,"tracks":[]})");
+    auto turned = [](const char* name, const char* degrees) {
+        Project::write(std::string(name) + ".anim.json",
+                       std::format(R"({{"format":"factoria.anim3d/1","duration":1,"loop":true,)"
+                                   R"("additive":{{"reference":"rest"}},"tracks":[{{"bone":"Tip",)"
+                                   R"("channel":"rotation","keys":[{{"t":0,"value":{}}}]}}]}})",
+                                   degrees));
+    };
+    turned("pitch", "[60,0,0]");
+    turned("roll", "[0,0,60]");
+    const std::string clips =
+        R"("clips":{"nothing":"none.anim.json","pitch":"pitch.anim.json","roll":"roll.anim.json"},"clip":"nothing")";
+    World world;
+    const Entity pr = add_skewed(world, "pr",
+                                 "{" + clips + R"(,"layers":[{"name":"a","clip":"pitch","mode":"additive"},)" +
+                                     R"({"name":"b","clip":"roll","mode":"additive"}]})");
+    const Entity rp = add_skewed(world, "rp",
+                                 "{" + clips + R"(,"layers":[{"name":"a","clip":"roll","mode":"additive"},)" +
+                                     R"({"name":"b","clip":"pitch","mode":"additive"}]})");
+    update_animators(world, 0.0f);
+    const auto skeleton = load_skeleton("skew.gltf");
+    REQUIRE(skeleton.ok());
+    const std::size_t tip = std::size_t((*skeleton)->find_node("Tip"));
+    const Quat rest = (*skeleton)->nodes[tip].rotation;
+    const Quat x = turn(60, 0, 0), z = turn(0, 0, 60);
+    CHECK(apart(world.get<Animator>(pr)->rt.pose.rotation[tip], rest * x * z) < 0.05f);
+    CHECK(apart(world.get<Animator>(rp)->rt.pose.rotation[tip], rest * z * x) < 0.05f);
+    CHECK(apart(rest * x * z, rest * z * x) > 10.0f);
 }

@@ -77,8 +77,9 @@ TEST_CASE("anim3d.generators lists every kind with parameters, and the commands 
         CHECK_FALSE(g["doc"].get<std::string>().empty());
         CHECK(g["params"].size() >= 2);
     }
-    CHECK(kinds == std::set<std::string>{"walk", "run", "trot", "gallop", "idle", "swing", "hit", "jump", "attack",
-                                         "crouch", "death", "fall", "wave", "climb", "sit", "turn", "push"});
+    CHECK(kinds == std::set<std::string>{"walk", "run",    "trot",   "gallop",  "idle",   "swing",  "hit",
+                                         "jump", "attack", "crouch", "death",   "fall",   "wave",   "climb",
+                                         "sit",  "turn",   "push",   "breathe", "flinch", "recoil", "lean"});
     const CommandResult bad = p.call("anim3d.generators", {{"kind", "walk"}});
     REQUIRE_FALSE(bad.ok);
     for (const char* cmd :
@@ -1826,4 +1827,122 @@ TEST_CASE(
     const Json list = p.ok("anim3d.motion_db_info", Json::object());
     REQUIRE(list["databases"].size() == 1);
     CHECK(list["databases"][0] == db);
+}
+TEST_CASE("anim3d.make_additive writes a clip of its own, over the reference asked for, and refuses what cannot be") {
+    RigProject p;
+    p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "walk"}, {"out", "anim/walk.anim.json"}});
+    p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "idle"}, {"out", "anim/idle.anim.json"}});
+    const Json reference = {{"clip", "anim/idle.anim.json"}, {"time", 0}};
+    const std::string before = read_all(p.file("anim/walk.anim.json"));
+
+    const Json dry =
+        p.ok("anim3d.make_additive", {{"clip", "anim/walk.anim.json"}, {"reference", reference}, {"dryRun", true}});
+    CHECK(dry["path"] == "anim/walk_additive.anim.json");
+    CHECK(dry["report"]["bones"].get<int>() > 3);
+    CHECK(dry["report"]["maxRotationError"].get<double>() < 0.3);  // the default tolerance is 0.25
+    CHECK(dry["report"]["maxTranslationError"].get<double>() < 0.01);
+    CHECK_FALSE(p.exists("anim/walk_additive.anim.json"));
+
+    const Json made = p.ok("anim3d.make_additive", {{"clip", "anim/walk.anim.json"}, {"reference", reference}});
+    CHECK(read_all(p.file("anim/walk.anim.json")) == before);
+    const Json written = p.clip("anim/walk_additive.anim.json");
+    CHECK(written["additive"]["reference"]["clip"] == "anim/idle.anim.json");
+    CHECK(written["additive"]["source"] == "anim/walk.anim.json");
+    const Json info = p.ok("anim3d.info", {{"path", "anim/walk_additive.anim.json"}, {"rig", kHero}});
+    CHECK(info.dump().find("\"additive\"") != std::string::npos);
+    const Json preview = p.ok("anim3d.preview", {{"path", "anim/walk_additive.anim.json"}, {"frames", 3}});
+    CHECK_FALSE(preview.contains("warnings"));
+
+    // The tools that read poses refuse it or keep the mark.
+    const std::string extra = "anim/walk_additive.anim.json";
+    CHECK(contains(p.error_text("anim3d.make_additive", {{"clip", extra}}), "additive already"));
+    CHECK(contains(
+        p.error_text("anim3d.make_additive", {{"clip", "anim/walk.anim.json"}, {"reference", {{"clip", extra}}}}),
+        "/reference/clip"));
+    CHECK(contains(p.error_text("anim3d.make_additive", {{"clip", "anim/walk.anim.json"}, {"reference", "frist"}}),
+                   "first"));
+    CHECK(contains(p.error_text("anim3d.make_additive",
+                                {{"clip", "anim/walk.anim.json"}, {"out", "anim/Walk.anim.json"}, {"overwrite", true}}),
+                   "never changed"));
+    CHECK(contains(p.error_text("anim3d.sync_markers", {{"path", extra}, {"detect", true}}), "additive"));
+    CHECK(contains(p.error_text("anim3d.motion_db", {{"rig", kHero}, {"clips", {extra}}}), "additive"));
+    CHECK(contains(p.error_text("ik3d.key", {{"path", extra}, {"time", 0}, {"solver", Json::object()}}), "additive"));
+    p.ok("anim3d.mirror", {{"path", extra}, {"rig", kHero}, {"out", "anim/mirrored.anim.json"}});
+    CHECK(p.clip("anim/mirrored.anim.json")["additive"].is_object());
+
+    CHECK(made["undo"]["command"] == "anim3d.restore");
+    p.ok("anim3d.restore", made["undo"]["args"]);
+    CHECK_FALSE(p.exists("anim/walk_additive.anim.json"));
+}
+
+TEST_CASE("anim3d.aim_offset writes the poses and their layer, into a graph that may already have states") {
+    RigProject p;
+    write_all(p.file("anim/hero.animgraph.json"),
+              R"({"format":"factoria.animgraph/1","states":{"idle":{"clip":"Idle"}},"params":{"speed":0}})");
+    Json args = {{"model", kHero}, {"out", "anim/hero.animgraph.json"}, {"poses", {3, 3}}};
+    Json dryArgs = args;
+    dryArgs["dryRun"] = true;
+    const Json dry = p.ok("anim3d.aim_offset", dryArgs);
+    CHECK(dry["poses"].size() == 9);
+    CHECK_FALSE(p.exists("anim/aim_y0_p0.anim.json"));
+    CHECK(p.clip("anim/hero.animgraph.json").value("layers", Json()).is_null());
+
+    const Json made = p.ok("anim3d.aim_offset", args);
+    const Json graph = p.clip("anim/hero.animgraph.json");
+    CHECK(graph["states"].contains("idle"));
+    CHECK(graph["params"].contains("speed"));
+    CHECK(graph["params"].contains("aimYaw"));
+    CHECK(graph["params"].contains("aimPitch"));
+    REQUIRE(graph["layers"].size() == 1);
+    CHECK(graph["layers"][0]["mode"] == "additive");
+    CHECK(graph["layers"][0]["space"] == "model");
+    CHECK(graph["layers"][0]["blend"]["space"] == "grid");
+    CHECK(graph["layers"][0]["blend"]["points"].size() == 9);
+    CHECK(made["animator"]["clips"].size() == 9);
+    for (const auto& [name, path] : made["animator"]["clips"].items()) {
+        INFO(name);
+        CHECK(p.clip(path.get<std::string>())["additive"]["reference"] == "rest");
+    }
+    CHECK(made["nextSteps"].dump().find("animator.aim") != std::string::npos);
+
+    // Again: the same layer is replaced, not doubled; another one is another layer.
+    args["overwrite"] = true;
+    args["poses"] = Json::array({5, 3});
+    p.ok("anim3d.aim_offset", args);
+    CHECK(p.clip("anim/hero.animgraph.json")["layers"].size() == 1);
+    CHECK(p.clip("anim/hero.animgraph.json")["layers"][0]["blend"]["points"].size() == 15);
+
+    CHECK(contains(p.error_text("anim3d.aim_offset", {{"rig", kHero}, {"model", kHero}}), "/model"));
+    CHECK(contains(p.error_text("anim3d.aim_offset", {{"rig", kHero}, {"bones", {"haed"}}}), "head"));
+    CHECK(contains(p.error_text("anim3d.aim_offset", {{"rig", kHero}, {"poses", {1, 3}}}), "poses"));
+    CHECK(contains(p.error_text("anim3d.aim_offset", {{"rig", kHero}, {"poses", {100, 100}}}), "2 to 9"));
+    CHECK(contains(p.error_text("anim3d.aim_offset", {{"rig", kHero}, {"poses", {9, 9}}}), "64"));
+    CHECK(contains(p.error_text("anim3d.aim_offset", {{"rig", kHero}, {"yaw", {90, -90}}}), "yaw"));
+}
+
+TEST_CASE("validate: an additive clip played as a pose is a warning, on an additive layer it is not") {
+    RigProject p;
+    write_all(
+        p.file("factoria.json"),
+        R"({"format":"factoria.project/1","name":"A","id":"com.example.a","mainScene":"scenes/main.scene.json"})");
+    p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "breathe"}, {"out", "anim/breathe.anim.json"}});
+    auto warnings = [&](const std::string& animator) {
+        write_all(p.file("scenes/main.scene.json"),
+                  R"({"format":"factoria.scene/1","entities":[{"id":"hero","components":{"Transform":{},"Animator":)" +
+                      animator + R"(,"MeshRenderer":{"mesh":"assets/models/hero.rig.glb"}}}]})");
+        std::string out;
+        for (const ValidationIssue& w : validate_project(p.dir).warnings)
+            if (contains(w.message, "additive")) out += w.message + " | " + w.hint + "\n";
+        return out;
+    };
+    const std::string clips = R"("clips":{"breathe":"anim/breathe.anim.json"})";
+    CHECK(contains(warnings("{" + clips + R"(,"clip":"breathe"})"), "played as a pose"));
+    CHECK(contains(warnings("{" + clips + R"(,"layers":[{"name":"a","clip":"breathe"}]})"), "played as a pose"));
+    CHECK(warnings("{" + clips + R"(,"clip":"breathe","layers":[]})").find("mode") != std::string::npos);
+    CHECK(warnings("{" + clips + R"(,"layers":[{"name":"a","mode":"additive","clip":"breathe"}]})").empty());
+    // An ordinary clip on an additive layer is still noted, and the note names the command that makes the other kind.
+    p.ok("anim3d.generate", {{"rig", kHero}, {"kind", "idle"}, {"out", "anim/idle.anim.json"}});
+    CHECK(contains(
+        warnings(R"({"clips":{"idle":"anim/idle.anim.json"},"layers":[{"name":"a","mode":"additive","clip":"idle"}]})"),
+        "anim3d.make_additive"));
 }

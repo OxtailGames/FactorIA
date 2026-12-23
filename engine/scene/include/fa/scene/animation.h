@@ -94,6 +94,19 @@ Result<Json> animator_clips(World& world, Entity e);
 // later play() or an assignment to `clip` plays on.
 Result<void> animator_sample(World& world, Entity e, std::string_view clip, float time);
 
+// Aim offsets (anim3d.aim_offset): the yaw and pitch from a bone of the character to a world point, put into two
+// parameters of the Animator.
+struct AnimAim {
+    float yawMin = -90.0f, yawMax = 90.0f;      // degrees the yaw stays in, positive to the character's left (+X)
+    float pitchMin = -60.0f, pitchMax = 60.0f;  // degrees the pitch stays in, positive up
+    float speed = 360.0f;                       // degrees per second the parameters move at most; 0: at once
+    std::string yawParam = "aimYaw", pitchParam = "aimPitch";
+    std::string from = "head";  // the bone or role the angles are measured from, at its rest place
+};
+// Moves the two parameters one step of `dt` seconds towards `point` and returns them (yaw, pitch). A point behind the
+// character keeps the side it was aiming at. Changes nothing when it fails.
+Result<Vec2> animator_aim(World& world, Entity e, Vec3 point, const AnimAim& aim, float dt);
+
 // Layers (2D and glTF):
 // Sets the weight (0..1) of the layer called `layer`. Weight 0 stops the layer, a rising weight starts it from its first
 // pose. A layer of a glTF Animator takes the weight at once, or over `fadeSeconds` (2D layers refuse one).

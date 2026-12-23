@@ -427,10 +427,53 @@ int layer_index(const Json& layers, const std::string& name) {
     return -1;
 }
 
+// The names in Animator.clips of the clip files that are additive (their keys are differences).
+std::set<std::string> additive_clip_names(const Animator& an) {
+    std::set<std::string> out;
+    if (!an.clips.is_object()) return out;
+    for (auto it = an.clips.begin(); it != an.clips.end(); ++it) {
+        if (!it.value().is_string() || !fs::exists(it.value().get<std::string>())) continue;
+        if (auto clip = load_anim3d(it.value().get<std::string>()); clip.ok() && (*clip)->is_additive())
+            out.insert(it.key());
+    }
+    return out;
+}
+
+// The clips the states of a machine play, by their `clip` or the points of their `blend`.
+std::set<std::string> clips_of_states(const Json& states) {
+    std::set<std::string> out;
+    for (const std::string& path : anim_state_paths(states)) {
+        const Json* state = anim_find_state(states, path);
+        if (!state || !state->is_object()) continue;
+        if (const auto blend = state->find("blend"); blend != state->end()) {
+            AnimBlendDef def;
+            read_anim_blend(*blend, "", def);
+            for (const AnimBlendPoint& point : def.points) out.insert(point.clip);
+        } else if (const auto clip = state->find("clip"); clip != state->end() && clip->is_string()) {
+            out.insert(clip->get<std::string>());
+        }
+    }
+    return out;
+}
+
+// An additive clip played where a pose is expected.
+void warn_additive_as_pose(const std::set<std::string>& played, const std::set<std::string>& additive,
+                           const std::string& file, const std::string& pointer, const std::string& who,
+                           ValidationReport& report) {
+    for (const std::string& clip : played)
+        if (additive.count(clip))
+            report.warnings.push_back(
+                {file, pointer,
+                 who + ": '" + clip +
+                     "' is an additive clip, played as a pose: it shows only its differences, over "
+                     "the rest pose.",
+                 "Play it on a layer with \"mode\": \"additive\" (Animator.layers or the graph's `layers`)."});
+}
+
 // The layers of a glTF Animator, inline and of its graph file (docs/animation/ANIMATION_3D_LAYERS.md).
 void check_layers_3d(const std::string& file, const Animator& an, const AnimGraphAsset* graph, const SkeletonAsset& rig,
-                     const std::vector<std::string>& clips, const Json& params, const std::string& base,
-                     const std::string& who, ValidationReport& report) {
+                     const std::vector<std::string>& clips, const std::set<std::string>& additive, const Json& params,
+                     const std::string& base, const std::string& who, ValidationReport& report) {
     static const Json none;
     const Json& masks = graph ? graph->masks : none;
     std::vector<AnimLayerDef> fileDefs, ownDefs, defs;
@@ -489,11 +532,22 @@ void check_layers_3d(const std::string& file, const Animator& an, const AnimGrap
             }
             add(std::move(issue));
         }
-        if (def.additive && (plain ? !def.clip.empty() || !def.blend.is_null() : true)) {
-            AnimGraphIssue note{false, "/mode", "an additive layer adds what its clip changes from its first frame",
-                                "A clip authored as that difference gives a cleaner result than an ordinary one."};
-            note.warning = true;
-            add(std::move(note));
+        const std::set<std::string> played = clips_of_states(states);
+        if (!def.additive) {
+            warn_additive_as_pose(played, additive, in, at, about, report);
+        } else {
+            std::string ordinary;
+            for (const std::string& clip : played)
+                if (!additive.count(clip)) ordinary += (ordinary.empty() ? "'" : ", '") + clip + "'";
+            if (!ordinary.empty()) {
+                AnimGraphIssue note{false, "/mode",
+                                    "an additive layer adds what an ordinary clip changes from its first frame (" +
+                                        ordinary + ")",
+                                    "anim3d.make_additive writes the difference from the pose you choose as a clip of "
+                                    "its own, which the layer adds as it is."};
+                note.warning = true;
+                add(std::move(note));
+            }
         }
     }
 }
@@ -515,10 +569,12 @@ void check_animator_graphs(const std::string& file, const World& world, const Js
         if (!an) continue;
         bool layered = an->layers.is_array() && !an->layers.empty();
         const bool machine = !an->graph.empty() || !an->states.empty() || !an->transitions.empty();
-        if (!machine && !layered) continue;
         auto at = pointers.find(world.id_of(e));
         const std::string base = at == pointers.end() ? std::string() : at->second + "/components/Animator";
         const std::string who = "Animator '" + world.id_of(e) + "'";
+        const std::set<std::string> additive = additive_clip_names(*an);
+        if (!machine) warn_additive_as_pose({an->clip}, additive, file, base, who, report);
+        if (!machine && !layered) continue;
 
         // The clips a state may name: those of the model and of `clips` (null: not known here).
         std::vector<std::string> names;
@@ -563,6 +619,12 @@ void check_animator_graphs(const std::string& file, const World& world, const Js
         }
         if (rig && (an->graph.empty() || hasGraph))
             check_blend_clips(file, world, e, *an, hasGraph ? &graph : nullptr, *rig, base, report);
+        if (machine && !additive.empty() && (an->graph.empty() || hasGraph)) {
+            Json merged, states, transitions;
+            merge_anim_graph(hasGraph ? &graph : nullptr, an->params, an->states, an->transitions, merged, states,
+                             transitions);
+            warn_additive_as_pose(clips_of_states(states), additive, file, base, who, report);
+        }
         const bool fileLayers = hasGraph && !graph.layers.is_null();
         if (flat && fileLayers)
             report.warnings.push_back({an->graph, "/layers",
@@ -580,7 +642,8 @@ void check_animator_graphs(const std::string& file, const World& world, const Js
                 if (!params.contains(it.key())) params[it.key()] = it.value();
         if (rig) {
             if (an->graph.empty() || hasGraph)
-                check_layers_3d(file, *an, hasGraph ? &graph : nullptr, *rig, names, params, base, who, report);
+                check_layers_3d(file, *an, hasGraph ? &graph : nullptr, *rig, names, additive, params, base, who,
+                                report);
             continue;
         }
         for (std::size_t i = 0; i < an->layers.size(); ++i) {

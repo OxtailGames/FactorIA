@@ -950,7 +950,7 @@ TEST_CASE("schemas/anim3d.schema.json lists what the loader accepts") {
     CHECK(keysOf(schema["properties"]) == std::set<std::string>{"$schema", "format", "doc", "rig", "template",
                                                                 "duration", "loop", "rotation", "groundSpeed",
                                                                 "groundHeading", "tracks", "events", "markers",
-                                                                "contacts", "generated"});
+                                                                "contacts", "generated", "additive"});
     CHECK(keysOf(schema["$defs"]["track"]["properties"]) == std::set<std::string>{"bone", "channel", "target", "keys"});
     CHECK(keysOf(schema["$defs"]["key"]["properties"]) == std::set<std::string>{"t", "value", "interp", "in", "out"});
     CHECK(keysOf(schema["$defs"]["event"]["properties"]) ==

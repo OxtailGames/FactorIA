@@ -289,9 +289,10 @@
         "space": {
           "enum": [
             "cartesian",
-            "directional"
+            "directional",
+            "grid"
           ],
-          "description": "2d only: gradient bands in the plane (default), or in polar coordinates for directions and speeds (strafing)."
+          "description": "2d only: gradient bands in the plane (default), in polar coordinates for directions and speeds (strafing), or bilinear over points that fill a rectangular grid (aim offsets)."
         },
         "sync": {
           "type": "boolean",

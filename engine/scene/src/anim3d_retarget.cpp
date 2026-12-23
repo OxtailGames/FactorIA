@@ -65,6 +65,14 @@ Result<RetargetResult> retarget_anim3d(const Anim3DClip& clip, const Rig3D& from
     out.rig = tsk.path;
     out.events = clip.events;
     out.generated = clip.generated;
+    out.additive = clip.additive;
+    if (clip.is_additive() && clip.additive["reference"] != "rest") {
+        // The reference named is a pose of the source rig.
+        out.additive = Json::object({{"reference", "rest"}});
+        res.notes.push_back(
+            "the additive clip now names the rest pose as its reference: the one it was made from is a pose of the "
+            "source rig");
+    }
     // A limb's marker (footL, handR) goes when the target has no such limb; any other marker stays.
     std::set<std::string> lostLimbs;
     for (const AnimMarker& m : clip.markers) {
@@ -218,7 +226,7 @@ Result<RetargetResult> retarget_anim3d(const Anim3DClip& clip, const Rig3D& from
     }
 
     // Planted feet: solve the legs with a contact again.
-    if (opt.plantFeet && !out.contacts.empty()) {
+    if (opt.plantFeet && !out.contacts.empty() && !clip.is_additive()) {  // differences stand nowhere
         struct Leg {
             int sc, sb, sa, dc, db, da;
             std::string name;

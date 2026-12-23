@@ -93,6 +93,34 @@
     "generated": {
       "type": "object",
       "description": "What anim3d.generate made the clip from: {kind, params}. Informational; edit the tracks freely."
+    },
+    "additive": {
+      "type": "object",
+      "description": "Marks an additive clip: its keys are differences from a reference pose, not a pose. Rotation = reference * key, translation = reference + key, scale = reference + rest * (key - 1), a morph weight = reference + key. An additive Animator layer adds them as they are; played as an ordinary clip it shows the differences over the rest pose.",
+      "additionalProperties": false,
+      "required": ["reference"],
+      "properties": {
+        "reference": {
+          "description": "The pose the differences were taken from: \"rest\" (the rest pose), \"first\" (the first frame of `source`) or {clip, time}.",
+          "oneOf": [
+            { "enum": ["first", "rest"] },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["clip"],
+              "properties": {
+                "clip": { "type": "string", "minLength": 1, "description": "The clip file the reference pose is taken from." },
+                "time": { "type": "number", "minimum": 0, "description": "The second of that clip the pose is taken at (default 0)." }
+              }
+            }
+          ]
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The clip file the differences were taken of; with \"first\", also where the reference pose is."
+        }
+      }
     }
   },
   "$defs": {

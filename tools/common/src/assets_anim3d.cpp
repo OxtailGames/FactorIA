@@ -983,6 +983,13 @@ Json ik3d_key_command(const std::string& projectDir, const Json& a) {
     const auto clip = parse_clip_or_fail(before, rel);
     const RigHold rig = rig_for_clip("ik3d.key", projectDir, a, *clip);
     const double time = time_arg("ik3d.key", a, *clip);
+    if (clip->is_additive() && clip->additive.value("reference", Json()) != "rest")
+        fail("invalid_argument",
+             "ik3d.key: '" + rel +
+                 "' is additive over another pose than the rest one, so IK would be solved on its "
+                 "differences alone, not on the pose it shows.",
+             "Edit the clip it was made from (`additive.source`) and run anim3d.make_additive again, or key it with "
+             "anim3d.set_keys.");
     const std::string interp = interp_arg("ik3d.key", a, "interp", false);
     const float ground = float(number_arg("ik3d.key", a, "groundHeight", 0.0, -1000.0, 1000.0,
                                           "The height of the flat ground a `foot` solver stands on."));
@@ -1269,8 +1276,11 @@ Json anim3d_preview_command(const std::string& projectDir, const Json& a) {
                              steps, clip->duration, springs->settle, kMaxSpringPreviewSteps),
                  "Preview a shorter clip (anim3d.set_clip changes its duration), or lower `settle`.");
     }
-    const Anim3DFilmstrip strip =
-        draw_anim3d_filmstrip(*model, *clip, rel, frames, yaws, cell, pitch, springs ? &*springs : nullptr);
+    std::string referenceProblem;
+    std::optional<Pose> under;  // an additive clip is drawn over its reference, not alone
+    if (clip->is_additive()) under = anim3d_reference_pose(projectDir, *model, *clip, &referenceProblem);
+    const Anim3DFilmstrip strip = draw_anim3d_filmstrip(*model, *clip, rel, frames, yaws, cell, pitch,
+                                                        springs ? &*springs : nullptr, under ? &*under : nullptr);
     const std::vector<float>& times = strip.times;
     const int columns = strip.columns, rows = strip.rows;
     const bool several = yaws.size() > 1;
@@ -1290,6 +1300,8 @@ Json anim3d_preview_command(const std::string& projectDir, const Json& a) {
                              {"columns", columns},
                              {"rows", rows}});
     if (!strip.missing.empty()) result["missingBones"] = string_list(strip.missing);
+    if (!referenceProblem.empty())
+        result["warnings"] = Json::array({"Drawn over the rest pose: " + referenceProblem + "."});
     if (springs)
         result["springs"] = obj({{"chains", strip.springs},
                                  {"settle", round_to(springs->settle, 3)},
@@ -1575,15 +1587,16 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
             "Writes `out` (default anim/<rig>_<kind>.anim.json), an ordinary 3D clip you can then edit key "
             "by key (anim3d.set_keys). `kind`: walk, run (biped legs; walk also fits a quadruped), trot, "
             "gallop (a quadruped's four legs), idle (spine breathing, a little sway), swing (the bones of a "
-            "tail or chain swinging with a phase delay), hit (a reaction that recoils and settles) and the "
-            "whole-body actions (anim3d.generators lists them all). `params` "
+            "tail or chain swinging with a phase delay), hit (a reaction that recoils and settles), the "
+            "whole-body actions and the additive ones to layer over another clip (breathe, flinch, recoil, lean; "
+            "the clip is marked `additive`). anim3d.generators lists them all. `params` "
             "are the kind's own (anim3d.generators lists them with ranges; an unknown name is an error with "
             "'did you mean'). A gait is solved with the rig's own proportions: each foot follows a path that "
             "stands still on the ground in stance (the clip's `contacts` say when) and the clip's "
-            "`groundSpeed` is the speed to move the entity at so the planted feet do not slide. The clip "
-            "records the kind and every parameter used in `generated`, so the same call writes the same "
-            "bits. A rig that lacks what the kind needs (legs, spine, tail) is an error that says which "
+            "`groundSpeed` is the speed to move the entity at so the planted feet do not slide. A rig that lacks what "
+            "the kind needs (legs, spine, tail) is an error that says which "
             "template has it. Refuses to replace a file unless `overwrite`." FA_COMMAND_DETAILS
+            "The clip records the kind and every parameter used in `generated`, so the same call writes the same bits. "
             "A gait with a `direction` steps that way and records it as `groundHeading`. `markers` also writes the "
             "footL and footR sync markers into the clip (anim3d.sync_markers). Example: "
             "{\"rig\":\"assets/models/"
@@ -2151,6 +2164,38 @@ Result<std::shared_ptr<Anim3DRigModel>> load_anim3d_rig_model(const std::string&
     } catch (const CommandError& e) {
         return Error{e.what(), e.hint};
     }
+}
+
+Pose anim3d_reference_pose(const std::string& projectDir, const Anim3DRigModel& model, const Anim3DClip& clip,
+                           std::string* problem) {
+    Pose pose = model.rig.rest;
+    if (!clip.is_additive()) return pose;
+    const Json reference = clip.additive.value("reference", Json("rest"));
+    std::string path;
+    double time = 0.0;
+    if (reference.is_object()) {
+        path = reference.value("clip", std::string());
+        time = reference.value("time", 0.0);
+    } else if (reference == "first") {
+        path = clip.additive.value("source", std::string());
+        if (path.empty() && problem) *problem = "the clip names no `additive.source`, whose first frame it is over";
+    }
+    if (path.empty()) return pose;
+    std::string why;
+    try {
+        const auto source = assets_detail::read_clip(projectDir, path);
+        const std::vector<ClipIssue> issues = check_anim3d_rig(*source, model.rig);
+        if (source->is_additive())
+            why = "it is additive itself, so it holds no pose";
+        else if (!issues.empty())
+            why = issues[0].message;
+        else
+            sample_anim3d(*source, bind_anim3d(*source, *model.skeleton), *model.skeleton, float(time), pose);
+    } catch (const CommandError& e) {
+        why = e.what();
+    }
+    if (!why.empty() && problem) *problem = "the reference clip " + path + " cannot be used: " + why;
+    return pose;
 }
 
 }  // namespace fa

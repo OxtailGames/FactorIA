@@ -192,6 +192,23 @@ TEST_CASE("anim blend: 2d cartesian and directional weights") {
     }
 }
 
+TEST_CASE("anim blend: a 2d grid blends bilinearly inside its cells and refuses a grid with a hole") {
+    const char* grid = R"({"type":"2d","x":"x","y":"y","space":"grid","points":[{"clip":"a","at":[-2,0]},
+        {"clip":"b","at":[0,0]},{"clip":"c","at":[4,0]},{"clip":"d","at":[-2,1]},{"clip":"e","at":[0,1]},
+        {"clip":"f","at":[4,1]}]})";
+    check_weights(weights(grid, 0, 0), {0, 1, 0, 0, 0, 0});
+    check_weights(weights(grid, 1, 0.25f), {0, 0.5625f, 0.1875f, 0, 0.1875f, 0.0625f});
+    check_weights(weights(grid, -1, 1), {0, 0, 0, 0.5f, 0.5f, 0});
+    check_weights(weights(grid, 100, -100), {0, 0, 1, 0, 0, 0});  // clamped to the outer points
+    AnimBlendDef def;
+    const auto issues = read_anim_blend(Json::parse(R"({"type":"2d","x":"x","y":"y","space":"grid","points":[
+        {"clip":"a","at":[0,0]},{"clip":"b","at":[1,0]},{"clip":"c","at":[0,1]}]})"),
+                                        "/blend", def);
+    REQUIRE(issues.size() == 1);
+    CHECK(issues[0].pointer == "/blend/points");
+    CHECK(issues[0].message.find("[1, 1]") != std::string::npos);
+}
+
 TEST_CASE("anim blend: the clip, the time and the weights of a blend state") {
     TempProject project;
     World w;

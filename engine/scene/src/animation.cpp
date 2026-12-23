@@ -22,6 +22,7 @@
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/scene/anim3d.h"
+#include "fa/scene/anim3d_additive.h"
 #include "fa/scene/camera_query.h"
 #include "fa/scene/components.h"
 #include "fa/scene/spring_bones.h"
@@ -1468,6 +1469,14 @@ void remove_root_motion(const SkeletonAsset& sk, const AnimatorRuntime& rt, Root
     pose.rotation[node] = normalize(parentRot.conjugate() * yawBack * parentRot * pose.rotation[node]);
 }
 
+// True when `s` plays a clip marked additive (of a blend: any of the clips that weigh something).
+bool plays_additive(const AnimatorRuntime& rt, const AnimSource& s) {
+    if (!s.blend.def) return s.clip >= 0 && clip_ref(rt, s.clip).additive;
+    return std::any_of(s.blend.voices.begin(), s.blend.voices.end(), [&](const AnimBlendVoice& v) {
+        return v.weight > 0.0f && v.clip >= 0 && clip_ref(rt, v.clip).additive;
+    });
+}
+
 // The mix of the sources into `pose`; `layer` and `voice` are scratch. Each source starts from `under` (null: the rest
 // pose; its morph weights are not taken), `atStart` takes every clip at time 0 (the reference of an additive layer) and
 // `only` leaves the channels nobody will read as they start.
@@ -1492,12 +1501,17 @@ void compose_sources(Animator& a, Pose& pose, Pose& layer, Pose& voice, const Po
         const AnimSource& s = rt.sources[i];
         Pose& out = i == 0 ? pose : layer;
         if (i > 0) start(layer);
+        // `atStart` asks for the reference of an additive layer. That of a clip marked additive is the rest pose, which
+        // `out` already is: its keys are differences, applied as they are. A pose frozen mid-fade is its own reference,
+        // unless the fade goes into such a clip.
         if (s.frozen && rt.frozenPose.translation.size() == sk.nodes.size()) {
-            out = rt.frozenPose;
+            if (!(atStart && plays_additive(rt, rt.sources.back()))) out = rt.frozenPose;
         } else if (!s.blend.def) {
             // Also a frozen source a save left without its pose: its clip, held.
-            sample_filtered(sk, clip_ref(rt, s.clip), atStart ? 0.0f : s.time, out, only);
-            if (rootOn) remove_root_motion(sk, rt, a.rootMotion, s.root, out);
+            if (const AnimClip& clip = clip_ref(rt, s.clip); !(atStart && clip.additive)) {
+                sample_filtered(sk, clip, atStart ? 0.0f : s.time, out, only);
+                if (rootOn) remove_root_motion(sk, rt, a.rootMotion, s.root, out);
+            }
         } else {
             // The clips that weigh something, each mixed in by its share of the weight taken so far.
             float taken = 0.0f;
@@ -1505,8 +1519,10 @@ void compose_sources(Animator& a, Pose& pose, Pose& layer, Pose& voice, const Po
                 if (!(v.weight > 0.0f) || v.clip < 0) continue;
                 Pose& into = taken > 0.0f ? voice : out;
                 if (taken > 0.0f) start(voice);
-                sample_filtered(sk, clip_ref(rt, v.clip), atStart ? 0.0f : v.time, into, only);
-                if (rootOn) remove_root_motion(sk, rt, a.rootMotion, v.root, into);
+                if (const AnimClip& clip = clip_ref(rt, v.clip); !(atStart && clip.additive)) {
+                    sample_filtered(sk, clip, atStart ? 0.0f : v.time, into, only);
+                    if (rootOn) remove_root_motion(sk, rt, a.rootMotion, v.root, into);
+                }
                 taken += v.weight;
                 if (&into == &voice) blend_into(out, voice, v.weight / taken);
             }
@@ -2778,6 +2794,65 @@ Result<AnimLayer*> find_layer(World& w, Entity e, Animator& a, std::string_view 
 }
 
 }  // namespace
+
+Result<Vec2> animator_aim(World& w, Entity e, Vec3 point, const AnimAim& aim, float dt) {
+    auto found = animator_of(w, e, "animator.aim");
+    if (!found) return found.error();
+    Animator& an = **found;
+    if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
+        return make_error("animator.aim: the point is not finite", "Give a world position {x, y, z} of numbers.");
+    std::string why;
+    if (clipanim::uses_clip_files(w, e, an) || !resolve_skeleton(w, e, an, &why))
+        return make_error("animator.aim: aiming is for the Animator of a skinned glTF model" +
+                          (why.empty() ? std::string() : ": " + why));
+    AnimatorRuntime& rt = an.rt;
+    if (rt.aimSkeleton != rt.skeleton || rt.aimFrom != aim.from) {
+        const Rig3D rig = make_rig3d(*rt.skeleton, 0);
+        int node = rig.find(aim.from);
+        if (node < 0) {
+            std::string_view role = aim.from;
+            if (role.starts_with("role:")) role.remove_prefix(5);
+            std::string_view side;
+            if (role.ends_with(".L") || role.ends_with(".R")) {
+                side = role.ends_with(".L") ? "l" : "r";
+                role.remove_suffix(2);
+            }
+            node = rig.find_role(role, 0, side);
+        }
+        if (node < 0)
+            return make_error(std::format("animator.aim: the model has no bone or role '{}' to aim from", aim.from),
+                              did_you_mean(aim.from, rig.bone_names()) +
+                                  " Name a bone of the model with the option `from`.");
+        rt.aimSkeleton = rt.skeleton;
+        rt.aimFrom = aim.from;
+        rt.aimOrigin = rig.rest_head(node);
+    }
+    anim_graph_ensure(w, e, an);
+    const Json& declared = an.values.is_object() && !an.values.empty() ? an.values : *anim_machine(an).params;
+    float now[2] = {0.0f, 0.0f};
+    const std::string* names[2] = {&aim.yawParam, &aim.pitchParam};
+    for (int i = 0; i < 2; ++i) {
+        const auto value = declared.is_object() ? declared.find(*names[i]) : declared.end();
+        if (!declared.is_object() || value == declared.end())
+            return make_error(std::format("animator.aim: the Animator has no parameter '{}'", *names[i]),
+                              "Give it the graph that anim3d.aim_offset wrote, or name its two parameters with the "
+                              "option `params`.");
+        if (value->is_number()) now[i] = static_cast<float>(std::clamp(value->get<double>(), -360.0, 360.0));
+    }
+    const Vec3 to = w.world_matrix(e).inverse().transform_point(point) - rt.aimOrigin;
+    float want[2];
+    aim_angles(to, want[0], want[1]);
+    // Right behind (10 degrees to each side), the yaw jumps from 180 to -180: stay on the side it is already turned to.
+    if (std::fabs(want[0]) > 170.0f && now[0] != 0.0f) want[0] = std::copysign(std::fabs(want[0]), now[0]);
+    want[0] = std::clamp(want[0], aim.yawMin, aim.yawMax);
+    want[1] = std::clamp(want[1], aim.pitchMin, aim.pitchMax);
+    const float step = aim.speed * std::max(0.0f, dt);
+    for (int i = 0; i < 2; ++i) {
+        if (aim.speed > 0.0f) want[i] = now[i] + std::clamp(want[i] - now[i], -step, step);
+        if (auto set = animator_set(w, e, *names[i], double(want[i])); !set) return set.error();
+    }
+    return Vec2{want[0], want[1]};
+}
 
 Result<void> animator_set_layer_weight(World& w, Entity e, std::string_view layer, float weight, float fadeSeconds) {
     auto an = animator_of(w, e, "animator.setLayerWeight");

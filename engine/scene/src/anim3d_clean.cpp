@@ -413,6 +413,10 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
     if (!(opt.fps >= 1.0f && opt.fps <= 240.0f))
         return option_error("/options/fps", std::format("{} is not between 1 and 240", opt.fps),
                             "Use the rate of the clip's keys, 30 for most clips.");
+    if (clip.is_additive() && (opt.lockFeet || opt.rootOverFeet || opt.detectContacts))
+        return make_error("cannot find or plant the feet of an additive clip: its keys are differences, not a pose",
+                          "Clean the ordinary clip first, then make the additive one with anim3d.make_additive; or "
+                          "leave lockFeet, rootOverFeet and detectContacts off.");
     if (!(clip.duration > 0.0f))
         return make_error("cannot clean: the clip has no duration",
                           "Set `duration` to the length of the motion in seconds.");
@@ -894,6 +898,7 @@ Result<CleanResult> clean_anim3d(const Anim3DClip& clip, const Rig3D& rig, const
     out.events = clip.events;
     out.markers = clip.markers;
     out.generated = clip.generated;
+    out.additive = clip.additive;
     std::sort(contacts.begin(), contacts.end(), [](const Anim3DContact& a, const Anim3DContact& b) {
         return a.bone != b.bone ? a.bone < b.bone : a.from < b.from;
     });
