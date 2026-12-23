@@ -1810,7 +1810,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.playable == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90  # a cold-ccache build of engine, tools and tests (~50 min, like `linux`) plus the labelled suite
+    timeout-minutes: 150  # a cold-ccache build of engine, tools and tests plus the labelled suite: cancelled at 90 on main after M114
     permissions:
       contents: read
       actions: write  # "Delete this ref's older ccaches"
