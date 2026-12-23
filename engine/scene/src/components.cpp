@@ -3694,11 +3694,17 @@ static void register_animator(TypeRegistry& r) {
         .field(
             "transitions", &Animator::transitions,
             "State machine transitions, an array checked in order every step; the first that matches fires. Each: "
-            "{from (a state, or \"*\"/omitted = any), to, when, fade (seconds, default 0.2), onFinish}. `when` is "
-            "conditions joined by \"&&\": `speed > 0.1`, `grounded`, `!grounded`, `hp <= 0` (operators > >= < <= == "
-            "!=). "
-            "A parameter set with animator.trigger(name) is true for one step. onFinish: true fires when the current "
-            "non-looping clip ended (alone or together with `when`).")
+            "{from (a state, or \"*\"/omitted = any), to, when, fade (seconds, default 0.2), onFinish}. `when` is an "
+            "expression over `params` and trigger names: comparisons (> >= < <= == !=), !, &&, || and parentheses, "
+            "such as `speed > 0.1`, `!grounded && vy < -4`, `jump || (hp <= 0 && !dead)`. A trigger set with "
+            "animator.trigger(name) is true for one step where its name stands alone. onFinish: true fires when the "
+            "current non-looping clip ended (alone or together with `when`).")
+        .asset_field(
+            "graph", &Animator::graph, "animgraph",
+            "A *.animgraph.json file (format factoria.animgraph/1) with the state machine: params, states and "
+            "transitions, so several Animators share one. `params`, `states` and `transitions` set here add to it, "
+            "or replace what has the same name (a transition: the same from and to). Empty = only the fields here. "
+            "docs/animation/ANIMATION_GRAPH.md.")
         .field(
             "layers", &Animator::layers,
             "2D clips only: layers played at the same time as the main clip, an array of {name, clip | states (with "
