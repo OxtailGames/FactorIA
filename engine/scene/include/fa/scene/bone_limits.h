@@ -24,9 +24,9 @@ Creature creature_of(std::string_view rigTemplate);
 // One row of the table. Angles are degrees, in the bone's own frame (see joint_frame): X = the axis the bone flexes
 // about, Y = along the bone, Z = the way it flexes to.
 struct BoneLimits {
-    bool known = false;  // the role is in the table; else this is the fallback for any bone
-    bool body = true;    // worth a body of its own; false = a small bone that goes with its parent (collar bone, toe)
-    bool hinge = false;  // turns about X only (knees, elbows): flexes from straight (0) to `flexion`, never backwards
+    bool known = false;    // the role is in the table; else this is the fallback for any bone
+    bool body = true;      // worth a body of its own; false = a small bone that goes with its parent (collar bone, toe)
+    bool hinge = false;    // turns about X only (knees, elbows): flexes from straight (0) to `flexion`, never backwards
     float flexion = 0.0f;  // hinge: how far a straight limb bends
     float swing = 30.0f;   // ball: half angle of the cone about X (flexing and extending)
     float swing2 = 30.0f;  // ball: half angle of the cone about Z (to the sides)

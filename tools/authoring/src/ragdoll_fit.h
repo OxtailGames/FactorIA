@@ -35,8 +35,8 @@ bool overlaps(const Placed& a, const Placed& b, float slack = 0.0f);
 
 // Shrinks the shapes until no pair that is not in `neighbours` overlaps, down to a third of their fitted size. Returns the
 // pairs that still do.
-std::vector<std::pair<int, int>> separate(std::vector<Placed>& parts, const std::vector<std::pair<int, int>>& neighbours,
-                                          float slack);
+std::vector<std::pair<int, int>> separate(std::vector<Placed>& parts,
+                                          const std::vector<std::pair<int, int>>& neighbours, float slack);
 
 float volume(const Shape& s);
 

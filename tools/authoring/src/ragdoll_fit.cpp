@@ -218,8 +218,8 @@ bool overlaps(const Placed& a, const Placed& b, float slack) {
     return segment_distance(spine_of(a), spine_of(b)) < a.shape.radius + b.shape.radius - slack;
 }
 
-std::vector<std::pair<int, int>> separate(std::vector<Placed>& parts, const std::vector<std::pair<int, int>>& neighbours,
-                                          float slack) {
+std::vector<std::pair<int, int>> separate(std::vector<Placed>& parts,
+                                          const std::vector<std::pair<int, int>>& neighbours, float slack) {
     std::set<std::pair<int, int>> held;
     for (auto [a, b] : neighbours) held.insert(std::minmax(a, b));
     const std::vector<Placed> fitted = parts;

@@ -1,4 +1,4 @@
-// ragdoll.create (docs/physics/PHYSICS_RAGDOLL.md): the bodies and joints it makes on rig.create characters and on a
+// ragdoll.create (docs/animation/ANIMATION_RAGDOLL.md): the bodies and joints it makes on rig.create characters and on a
 // skeleton with the bone names of another program, how they fit, how they fall, and taking them back.
 #include <doctest.h>
 
@@ -52,9 +52,8 @@ struct Rag : AssetsProject {
 
     Rag(const char* model, const char* templateName) {
         write_all(file("assets/models/c.model.json"), model);
-        ok("rig.create", {{"path", "assets/models/c.rig.json"},
-                          {"model", "assets/models/c.model.json"},
-                          {"template", templateName}});
+        ok("rig.create",
+           {{"path", "assets/models/c.rig.json"}, {"model", "assets/models/c.model.json"}, {"template", templateName}});
         glb = "assets/models/c.rig.glb";
         authoring::install();
         write_all(
@@ -82,8 +81,7 @@ struct Rag : AssetsProject {
     void spawn(const std::string& model, double scale = 1.0) {
         run("scene.spawn",
             {{"name", "hero"},
-             {"components",
-              {{"Transform", {{"scale", {scale, scale, scale}}}}, {"Animator", {{"model", model}}}}}});
+             {"components", {{"Transform", {{"scale", {scale, scale, scale}}}}, {"Animator", {{"model", model}}}}}});
     }
     World& world() { return engine.world(); }
     std::string saved() {
@@ -171,8 +169,8 @@ void check_apart(World& w, const Json& result) {
             if (&a == &b || joined(result, a.name, b.name)) continue;
             std::size_t in = 0;
             for (const Vec3& p : points) in += b.distance(p) <= 0.0f ? 1 : 0;
-            CHECK_MESSAGE(in * 50 <= points.size(), a.name << " reaches into " << b.name << ": " << in << " of "
-                                                           << points.size());
+            CHECK_MESSAGE(in * 50 <= points.size(),
+                          a.name << " reaches into " << b.name << ": " << in << " of " << points.size());
         }
     }
 }
@@ -256,15 +254,28 @@ void rename_bones(const std::filesystem::path& from, const std::filesystem::path
 }
 
 std::string mixamo(const std::string& bone) {
-    static const std::map<std::string, std::string> kNames = {
-        {"root", "Hips"},          {"spine_1", "Spine"},           {"spine_2", "Spine1"},
-        {"spine_3", "Spine2"},     {"neck", "Neck"},               {"head", "Head"},
-        {"clavicle_l", "LeftShoulder"}, {"arm_upper_l", "LeftArm"},     {"arm_lower_l", "LeftForeArm"},
-        {"hand_l", "LeftHand"},    {"clavicle_r", "RightShoulder"}, {"arm_upper_r", "RightArm"},
-        {"arm_lower_r", "RightForeArm"}, {"hand_r", "RightHand"},       {"thigh_l", "LeftUpLeg"},
-        {"shin_l", "LeftLeg"},     {"foot_l", "LeftFoot"},         {"toe_l", "LeftToeBase"},
-        {"thigh_r", "RightUpLeg"}, {"shin_r", "RightLeg"},         {"foot_r", "RightFoot"},
-        {"toe_r", "RightToeBase"}};
+    static const std::map<std::string, std::string> kNames = {{"root", "Hips"},
+                                                              {"spine_1", "Spine"},
+                                                              {"spine_2", "Spine1"},
+                                                              {"spine_3", "Spine2"},
+                                                              {"neck", "Neck"},
+                                                              {"head", "Head"},
+                                                              {"clavicle_l", "LeftShoulder"},
+                                                              {"arm_upper_l", "LeftArm"},
+                                                              {"arm_lower_l", "LeftForeArm"},
+                                                              {"hand_l", "LeftHand"},
+                                                              {"clavicle_r", "RightShoulder"},
+                                                              {"arm_upper_r", "RightArm"},
+                                                              {"arm_lower_r", "RightForeArm"},
+                                                              {"hand_r", "RightHand"},
+                                                              {"thigh_l", "LeftUpLeg"},
+                                                              {"shin_l", "LeftLeg"},
+                                                              {"foot_l", "LeftFoot"},
+                                                              {"toe_l", "LeftToeBase"},
+                                                              {"thigh_r", "RightUpLeg"},
+                                                              {"shin_r", "RightLeg"},
+                                                              {"foot_r", "RightFoot"},
+                                                              {"toe_r", "RightToeBase"}};
     const auto it = kNames.find(bone);
     return it == kNames.end() ? bone : "mixamorig:" + it->second;
 }
@@ -332,7 +343,8 @@ TEST_CASE("ragdoll.create gives a humanoid its bodies, joints and masses") {
 TEST_CASE("ragdoll.create refuses a second ragdoll, replaces only its own and can be taken back") {
     Rag r(kPersonModel, "humanoid");
     r.spawn(r.glb);
-    r.run("scene.spawn", {{"name", "sword"}, {"parent", "hero"}, {"components", {{"BoneAttachment", {{"bone", "hand_r"}}}}}});
+    r.run("scene.spawn",
+          {{"name", "sword"}, {"parent", "hero"}, {"components", {{"BoneAttachment", {{"bone", "hand_r"}}}}}});
     const std::string bare = r.saved();
 
     const Json first = r.run("ragdoll.create", {{"entity", "hero"}, {"bones", {{"hand", "skip"}, {"head", "box"}}}});

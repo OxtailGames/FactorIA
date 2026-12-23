@@ -1,5 +1,5 @@
 // ragdoll.create: the bodies and joints of a character with a skeleton, as child entities the user sees and edits
-// (docs/physics/PHYSICS_RAGDOLL.md). One capsule or box per bone that matters, fitted to the vertices it moves
+// (docs/animation/ANIMATION_RAGDOLL.md). One capsule or box per bone that matters, fitted to the vertices it moves
 // (ragdoll_fit.h), joined with the limits of its role (fa/scene/bone_limits.h) and held on its bone by a BoneAttachment.
 #include <algorithm>
 #include <array>
@@ -74,7 +74,9 @@ struct Body {
     std::string name;  // of the entity
 };
 
-bool in_chain(const std::string& role) { return role == "spine" || role == "neck" || role == "tail" || role == "chain"; }
+bool in_chain(const std::string& role) {
+    return role == "spine" || role == "neck" || role == "tail" || role == "chain";
+}
 
 // The joints of every skin, parents first.
 std::vector<Bone> bones_of(const SkeletonAsset& sk) {
@@ -101,8 +103,8 @@ bool below(const SkeletonAsset& sk, int node, int ancestor) {
 
 // Roles from the rig, or, for a skeleton made by another program, from the names of the bones.
 bool read_roles(const SkeletonAsset& sk, std::vector<Bone>& bones) {
-    const bool rigged = std::ranges::any_of(
-        bones, [&](const Bone& b) { return !sk.nodes[std::size_t(b.node)].role.empty(); });
+    const bool rigged =
+        std::ranges::any_of(bones, [&](const Bone& b) { return !sk.nodes[std::size_t(b.node)].role.empty(); });
     for (Bone& b : bones) {
         const SkelNode& n = sk.nodes[std::size_t(b.node)];
         const NamedBone named = bone_from_name(n.name);
@@ -158,8 +160,8 @@ void read_overrides(const Json& args, std::vector<Bone>& bones) {
                                          : Override::None;
         if (o == Override::None)
             refuse("/bones/" + key + ": expected \"skip\", \"box\" or \"capsule\"",
-                   "Say what that bone gets: no body, a box or a capsule." + did_you_mean(text, std::vector<std::string>{
-                                                                                  "skip", "box", "capsule"}));
+                   "Say what that bone gets: no body, a box or a capsule." +
+                       did_you_mean(text, std::vector<std::string>{"skip", "box", "capsule"}));
         bool found = false;
         for (std::size_t i = 0; i < bones.size(); ++i) {
             if (bones[i].name == key) byName[i] = o, found = true;
@@ -263,10 +265,13 @@ void choose_bodies(const Model& m, const Json& args, Plan& plan) {
         }
         if (listed > 30) unplaced += ", ...";
         const std::string first = names.empty() ? plan.bones.front().name : names.front().get<std::string>();
-        refuse("cannot tell which bones of '" + m.path + "' are the body: it has no rig roles and these names say "
-               "nothing known: " + (unplaced.empty() ? "(none)" : unplaced),
-               "Say which bones get a body: {\"bones\": {\"" + first + "\": \"capsule\"}}, one entry per bone "
-               "(\"capsule\" or \"box\"); or give the model a rig with rig.create.",
+        refuse("cannot tell which bones of '" + m.path +
+                   "' are the body: it has no rig roles and these names say "
+                   "nothing known: " +
+                   (unplaced.empty() ? "(none)" : unplaced),
+               "Say which bones get a body: {\"bones\": {\"" + first +
+                   "\": \"capsule\"}}, one entry per bone "
+                   "(\"capsule\" or \"box\"); or give the model a rig with rig.create.",
                Json::object({{"unplaced", names}}));
     }
     if (chosen.size() > kMaxBodies)
@@ -317,10 +322,10 @@ void choose_bodies(const Model& m, const Json& args, Plan& plan) {
 // The bone a body points at: the next one of its limb or chain.
 int next_bone(const SkeletonAsset& sk, const Plan& plan, const Bone& b) {
     static const std::map<std::string, std::vector<std::string>> kNext = {
-        {"root", {"spine"}},       {"spine", {"spine", "neck"}}, {"neck", {"neck", "head"}},
+        {"root", {"spine"}},         {"spine", {"spine", "neck"}}, {"neck", {"neck", "head"}},
         {"clavicle", {"arm_upper"}}, {"arm_upper", {"arm_lower"}}, {"arm_lower", {"hand"}},
-        {"thigh", {"shin"}},       {"shin", {"foot"}},           {"foot", {"toe"}},
-        {"tail", {"tail"}},        {"chain", {"chain"}}};
+        {"thigh", {"shin"}},         {"shin", {"foot"}},           {"foot", {"toe"}},
+        {"tail", {"tail"}},          {"chain", {"chain"}}};
     const auto it = kNext.find(b.role);
     if (it == kNext.end()) return -1;
     for (const std::string& role : it->second)
@@ -498,9 +503,9 @@ void fit_bodies(const Model& m, Plan& plan) {
             body.points.push_back({dot(d, body.frame.x), dot(d, body.frame.y), dot(d, body.frame.z)});
         }
         using ragdoll_fit::Choice;
-        const Choice choice = bone.forced == Override::Box       ? Choice::Box
-                              : bone.forced == Override::Capsule ? Choice::Capsule
-                              : bone.role == "hand" || bone.role == "foot" ? Choice::Box
+        const Choice choice = bone.forced == Override::Box                  ? Choice::Box
+                              : bone.forced == Override::Capsule            ? Choice::Capsule
+                              : bone.role == "hand" || bone.role == "foot"  ? Choice::Box
                               : bone.role == "root" || bone.role == "spine" ? Choice::ShapeOfBlock
                                                                             : Choice::Capsule;
         body.place.shape = ragdoll_fit::fit(body.points, length(body.tail - body.head), choice, smallest);
@@ -556,7 +561,8 @@ void fit_bodies(const Model& m, Plan& plan) {
     for (const Bone& b : plan.bones) {
         const int body = owner[std::size_t(b.node)];
         if (b.role.empty()) {
-            if (own[std::size_t(b.node)]) plan.bodies[std::size_t(body)].share += bone_limits(plan.creature, "").massShare;
+            if (own[std::size_t(b.node)])
+                plan.bodies[std::size_t(body)].share += bone_limits(plan.creature, "").massShare;
         } else {
             const float share = bone_limits(plan.creature, b.role).massShare;
             plan.bodies[std::size_t(body)].share += in_chain(b.role) ? share / float(links[b.role]) : share;
@@ -624,7 +630,8 @@ Json ragdoll_create(Engine::Impl& I, const Json& a) {
     if (std::max({size.x, size.y, size.z}) > 1.01f * std::min({size.x, size.y, size.z}))
         plan.warnings.push_back("'" + id + "' is not scaled the same on every axis: the capsules keep one radius");
     if (I.world.get<CharacterController3D>(e))
-        plan.warnings.push_back("'" + id + "' has a CharacterController3D, which collides with these bodies too: put "
+        plan.warnings.push_back("'" + id +
+                                "' has a CharacterController3D, which collides with these bodies too: put "
                                 "them on a Collider3D.layer that its mask leaves out");
 
     // Masses: what was asked, or the fitted volumes in the world as flesh.
@@ -635,9 +642,10 @@ Json ragdoll_create(Engine::Impl& I, const Json& a) {
         return (s.box ? std::min({s.half.x, s.half.y, s.half.z}) : s.radius) * thinner < kThinnest;
     });
     if (tiny)
-        plan.warnings.push_back("some bodies are under 4 mm thick in the world, too small for the physics solver to hold "
-                                "their joint limits when they fall: check '" +
-                                id + "' Transform.scale");
+        plan.warnings.push_back(
+            "some bodies are under 4 mm thick in the world, too small for the physics solver to hold "
+            "their joint limits when they fall: check '" +
+            id + "' Transform.scale");
     for (const Body& b : plan.bodies) {
         const float v = ragdoll_fit::volume(b.place.shape);
         volume += double(v) * double(size.x) * double(size.y) * double(size.z);
@@ -667,14 +675,17 @@ Json ragdoll_create(Engine::Impl& I, const Json& a) {
         const Vec3 bx = normalize(g.transform_dir({1, 0, 0})), by = normalize(g.transform_dir({0, 1, 0})),
                    bz = normalize(g.transform_dir({0, 0, 1}));
         auto in_bone = [&](Vec3 v) { return Vec3{dot(v, bx), dot(v, by), dot(v, bz)}; };
-        const Vec3 turn =
-            quat_of_basis(in_bone(b.frame.x), in_bone(b.frame.y), in_bone(b.frame.z)).to_euler_deg();
+        const Vec3 turn = quat_of_basis(in_bone(b.frame.x), in_bone(b.frame.y), in_bone(b.frame.z)).to_euler_deg();
         const Vec3 pose = quat_of_basis(b.frame.x, b.frame.y, b.frame.z).to_euler_deg();
 
-        Json collider = {{"shape", s.box ? "box" : "capsule"}, {"offset", numbers(s.center * unit)},
-                         {"noCollideGroup", group}};
-        Json info = {{"name", b.name}, {"bone", bone.name}, {"role", bone.role}, {"side", bone.side},
-                     {"shape", s.box ? "box" : "capsule"}, {"mass", tidy(b.mass)}};
+        Json collider = {
+            {"shape", s.box ? "box" : "capsule"}, {"offset", numbers(s.center * unit)}, {"noCollideGroup", group}};
+        Json info = {{"name", b.name},
+                     {"bone", bone.name},
+                     {"role", bone.role},
+                     {"side", bone.side},
+                     {"shape", s.box ? "box" : "capsule"},
+                     {"mass", tidy(b.mass)}};
         if (s.box) {
             collider["size"] = numbers(s.half * (2.0f * unit));
             info["size"] = collider["size"];
@@ -686,22 +697,24 @@ Json ragdoll_create(Engine::Impl& I, const Json& a) {
         }
         bodies.push_back(info);
 
-        Json components = {
-            {"Transform",
-             {{"position", numbers(b.head)}, {"rotation", numbers(pose)},
-              {"scale", numbers({b.scale, b.scale, b.scale})}}},
-            {"RigidBody3D", {{"type", "dynamic"}, {"mass", tidy(b.mass)}, {"chainDrag", 0}}},
-            {"Collider3D", std::move(collider)},
-            {"BoneAttachment", {{"bone", bone.name}, {"rotation", numbers(turn)}}}};
+        Json components = {{"Transform",
+                            {{"position", numbers(b.head)},
+                             {"rotation", numbers(pose)},
+                             {"scale", numbers({b.scale, b.scale, b.scale})}}},
+                           {"RigidBody3D", {{"type", "dynamic"}, {"mass", tidy(b.mass)}, {"chainDrag", 0}}},
+                           {"Collider3D", std::move(collider)},
+                           {"BoneAttachment", {{"bone", bone.name}, {"rotation", numbers(turn)}}}};
         if (!I.world.get<Animator>(e)) components["BoneAttachment"]["target"] = id;
 
         if (b.parent >= 0) {
             const Body& p = plan.bodies[std::size_t(b.parent)];
             const Vec3 d = b.head - p.head;
-            const Vec3 at = Vec3{dot(d, p.frame.x), dot(d, p.frame.y), dot(d, p.frame.z)} *
-                            (1.0f / std::max(p.scale, 1e-6f));
-            Json joint = {{"type", b.limits.hinge ? "hinge" : "ball"}, {"anchor", Json::array({0, 0, 0})},
-                          {"autoAnchor", false}, {"connectedAnchor", numbers(at)}};
+            const Vec3 at =
+                Vec3{dot(d, p.frame.x), dot(d, p.frame.y), dot(d, p.frame.z)} * (1.0f / std::max(p.scale, 1e-6f));
+            Json joint = {{"type", b.limits.hinge ? "hinge" : "ball"},
+                          {"anchor", Json::array({0, 0, 0})},
+                          {"autoAnchor", false},
+                          {"connectedAnchor", numbers(at)}};
             if (b.limits.hinge) {
                 joint["axis"] = Json::array({1, 0, 0});
                 joint["useLimits"] = true;
@@ -727,8 +740,13 @@ Json ragdoll_create(Engine::Impl& I, const Json& a) {
         if (!b.merged.empty()) merged[bone.name] = b.merged;
     }
 
-    Json out = {{"entity", id}, {"model", model.path}, {"dryRun", dryRun}, {"bodies", std::move(bodies)},
-                {"joints", std::move(joints)}, {"totalMass", tidy(given)}, {"merged", std::move(merged)},
+    Json out = {{"entity", id},
+                {"model", model.path},
+                {"dryRun", dryRun},
+                {"bodies", std::move(bodies)},
+                {"joints", std::move(joints)},
+                {"totalMass", tidy(given)},
+                {"merged", std::move(merged)},
                 {"warnings", plan.warnings}};
     if (dryRun) return out;
 
@@ -771,7 +789,8 @@ void register_ragdoll_commands(Engine&, Engine::Impl& I) {
          "Adds one child entity per bone that matters, named ragdoll_<bone>, with RigidBody3D, a capsule or box "
          "Collider3D fitted to the vertices the bone moves, a Joint3D to the body above it with the limits of its role "
          "(knees and elbows are hinges that do not bend backwards) and a BoneAttachment, so the bodies follow the "
-         "animation as kinematic hit boxes; disable a BoneAttachment and that body falls. They do not collide with each "
+         "animation as kinematic hit boxes; disable a BoneAttachment and that body falls. They do not collide with "
+         "each "
          "other. A rig.create skeleton is read by its roles; other skeletons by their bone names. `bones` overrides by "
          "role or bone name: \"skip\", \"box\" or \"capsule\". Without `mass` it comes from the size. A second run "
          "needs `replace`. The result lists bodies, joints, masses, merged bones and warnings; `undo` holds the calls "

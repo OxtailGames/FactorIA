@@ -108,14 +108,14 @@ NamedBone bone_from_name(std::string_view name) {
     NamedBone out;
     if (side) out.side = std::string(1, side);
 
-    static constexpr std::string_view kPrefixes[] = {"mixamorig",  "bip",  "def",   "org", "j",  "c",  "b",
-                                                     "m",          "x",    "rig",   "sk",  "jnt", "joint",
-                                                     "valvebiped", "bone", "armature"};
+    static constexpr std::string_view kPrefixes[] = {"mixamorig", "bip",        "def",  "org",     "j",  "c",
+                                                     "b",         "m",          "x",    "rig",     "sk", "jnt",
+                                                     "joint",     "valvebiped", "bone", "armature"};
     static constexpr std::string_view kHelpers[] = {
-        "twist",  "roll",  "ik",     "pole",   "helper", "end",    "nub",    "top",  "finger", "thumb",
-        "index",  "middle", "ring",  "pinky",  "little", "eye",    "jaw",    "tongue", "brow", "lid",
-        "lip",    "cheek", "nose",   "ear",    "hair",   "teeth",  "tooth",  "breast", "weapon", "socket",
-        "attach", "prop",  "target", "ctrl",   "control", "sec",   "dummy"};
+        "twist",  "roll",   "ik",     "pole",  "helper",  "end",   "nub",   "top",    "finger", "thumb",
+        "index",  "middle", "ring",   "pinky", "little",  "eye",   "jaw",   "tongue", "brow",   "lid",
+        "lip",    "cheek",  "nose",   "ear",   "hair",    "teeth", "tooth", "breast", "weapon", "socket",
+        "attach", "prop",   "target", "ctrl",  "control", "sec",   "dummy"};
     std::string joined;
     for (const std::string& w : words) {
         if (std::ranges::find(kHelpers, std::string_view(w)) != std::end(kHelpers)) {
@@ -129,20 +129,43 @@ NamedBone bone_from_name(std::string_view name) {
         std::string_view text, role;
         bool limb;  // needs a side
     };
-    static constexpr Word kWords[] = {
-        {"hip", "root", false},           {"pelvis", "root", false},        {"spine", "spine", false},
-        {"chest", "spine", false},        {"upperchest", "spine", false},   {"abdomen", "spine", false},
-        {"waist", "spine", false},        {"torso", "spine", false},        {"neck", "neck", false},
-        {"head", "head", false},          {"tail", "tail", false},          {"clavicle", "clavicle", true},
-        {"shoulder", "clavicle", true},   {"collar", "clavicle", true},     {"collarbone", "clavicle", true},
-        {"upperarm", "arm_upper", true},  {"uparm", "arm_upper", true},     {"arm", "arm_upper", true},
-        {"bicep", "arm_upper", true},     {"forearm", "arm_lower", true},   {"lowerarm", "arm_lower", true},
-        {"elbow", "arm_lower", true},     {"hand", "hand", true},           {"wrist", "hand", true},
-        {"thigh", "thigh", true},         {"upleg", "thigh", true},         {"upperleg", "thigh", true},
-        {"shin", "shin", true},           {"calf", "shin", true},           {"lowerleg", "shin", true},
-        {"leg", "shin", true},            {"knee", "shin", true},           {"foot", "foot", true},
-        {"ankle", "foot", true},          {"toe", "toe", true},             {"toebase", "toe", true},
-        {"ball", "toe", true}};
+    static constexpr Word kWords[] = {{"hip", "root", false},
+                                      {"pelvis", "root", false},
+                                      {"spine", "spine", false},
+                                      {"chest", "spine", false},
+                                      {"upperchest", "spine", false},
+                                      {"abdomen", "spine", false},
+                                      {"waist", "spine", false},
+                                      {"torso", "spine", false},
+                                      {"neck", "neck", false},
+                                      {"head", "head", false},
+                                      {"tail", "tail", false},
+                                      {"clavicle", "clavicle", true},
+                                      {"shoulder", "clavicle", true},
+                                      {"collar", "clavicle", true},
+                                      {"collarbone", "clavicle", true},
+                                      {"upperarm", "arm_upper", true},
+                                      {"uparm", "arm_upper", true},
+                                      {"arm", "arm_upper", true},
+                                      {"bicep", "arm_upper", true},
+                                      {"forearm", "arm_lower", true},
+                                      {"lowerarm", "arm_lower", true},
+                                      {"elbow", "arm_lower", true},
+                                      {"hand", "hand", true},
+                                      {"wrist", "hand", true},
+                                      {"thigh", "thigh", true},
+                                      {"upleg", "thigh", true},
+                                      {"upperleg", "thigh", true},
+                                      {"shin", "shin", true},
+                                      {"calf", "shin", true},
+                                      {"lowerleg", "shin", true},
+                                      {"leg", "shin", true},
+                                      {"knee", "shin", true},
+                                      {"foot", "foot", true},
+                                      {"ankle", "foot", true},
+                                      {"toe", "toe", true},
+                                      {"toebase", "toe", true},
+                                      {"ball", "toe", true}};
     for (const Word& w : kWords) {
         if (joined != w.text) continue;
         if (w.limb && !side) break;

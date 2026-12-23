@@ -68,7 +68,7 @@ or a kicking foot pushes with the speed of the swing, and a dynamic body release
 first step attached, after `entity.teleport()`, on a clip change or stop with no fade, when the attachment's `bone`,
 `offset` or `rotation` is changed, and above 50 m/s or 15 turns a second. A collider with no `RigidBody3D` has no velocity.
 
-`ragdoll.create` makes all the bodies of a character this way ([PHYSICS_RAGDOLL.md](../physics/PHYSICS_RAGDOLL.md)).
+`ragdoll.create` makes all the bodies of a character this way ([ANIMATION_RAGDOLL.md](ANIMATION_RAGDOLL.md)).
 For a ragdoll made by hand, give the hit boxes of one character the same `Collider3D.noCollideGroup` (for example the character's id):
 they overlap at the joints and then do not push each other apart. Other bodies, raycasts and overlaps still find them.
 

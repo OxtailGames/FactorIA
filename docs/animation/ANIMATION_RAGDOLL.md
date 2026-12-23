@@ -1,4 +1,6 @@
-# Ragdolls (`ragdoll.create`)
+# Animation: ragdolls (`ragdoll.create`)
+
+Part of [Animation](../ANIMATION.md): the bodies and joints of a character, to hit it and to let it fall.
 
 `ragdoll.create` gives a character with a skeleton its ragdoll: one body per bone that matters, joined with the limits of
 a body, as ordinary entities you can see and edit.
@@ -23,7 +25,7 @@ A child of the character per body, named `ragdoll_<bone>`, with:
 | `RigidBody3D` | Dynamic, its share of the mass, `chainDrag` 0. |
 | `Collider3D` | A capsule or a box fitted to the vertices the bone moves most. `noCollideGroup` is `ragdoll:<character id>`, so the bodies of one character do not collide with each other. |
 | `Joint3D` | To the body above it (every body but the first, usually the pelvis). Knees and elbows are hinges; the rest are ball joints with swing and twist limits. |
-| `BoneAttachment` | Holds the body on its bone ([ANIMATION_3D_ATTACH.md](../animation/ANIMATION_3D_ATTACH.md)). |
+| `BoneAttachment` | Holds the body on its bone ([ANIMATION_3D_ATTACH.md](ANIMATION_3D_ATTACH.md)). |
 
 While attached, the bodies follow the animation as kinematic hit boxes: they push things, and raycasts and overlaps find
 them. A body whose `BoneAttachment` is switched off is simulated, and keeps the velocity of its bone. A detached entity
