@@ -63,6 +63,13 @@ Older versions, one file per minor version with its patch releases: [0.77](chang
   its back, a quadruped or bird from its left or right side. The clip starts in a still resting pose on the ground and
   ends in the first pose of `idle`, with `side`, `arms`, `duration` and `lieHeight` parameters and contacts for the
   planted feet and hands.
+- Powered and partial ragdolls, hits and grabs. `Ragdoll.power` (with `strengths` per bone and `balance` for the pelvis)
+  makes the joints hold the animation like muscles; `Ragdoll.physicalFrom` makes only some limbs physical while the
+  character goes on walking. `ragdoll.hit` flinches the struck part and brings it back (`fallImpulse` knocks the
+  character down), `ragdoll.grab` and `ragdoll.release` drag and hang bodies (event `ragdoll.released`). All are commands
+  and script functions. Hinge joints now have the orientation motor (`Joint3D.motorHertz`) too.
+- `ragdoll.create` refuses a character that is not scaled the same on every axis (it used to make capsules that did not
+  fit it).
 
 ## 0.78.0
 
