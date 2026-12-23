@@ -4743,7 +4743,7 @@ static void register_physics3d(TypeRegistry& r) {
                "Written by the engine: the `connected` entity `reference` was taken against.")
         .field("angle", &Joint3D::angle,
                "Runtime: the current hinge angle in degrees, relative to the reference pose; a sixDof joint's twist "
-               "about its Z axis. 0 for the other types.")
+               "about its Z axis (about X or Y when that is the only axis it turns about). 0 for the other types.")
         .runtime_only()
         .read_only()
         .field("translation", &Joint3D::translation,
@@ -4770,10 +4770,11 @@ static void register_physics3d(TypeRegistry& r) {
                     "linearLower and linearUpper.")
         .enum_field("angularX", &Joint3D::angularX, {"locked", "free", "limited"},
                     "sixDof: swing about the joint's X axis: locked, free, or limited to angularLower.x .. "
-                    "angularUpper.x degrees.")
+                    "angularUpper.x degrees. With angularY and angularZ locked it turns as a hinge does, full turns "
+                    "included; with another one unlocked a swing stays within 180 degrees.")
         .enum_field("angularY", &Joint3D::angularY, {"locked", "free", "limited"},
                     "sixDof: swing about the joint's Y axis: locked, free, or limited to the y of angularLower and "
-                    "angularUpper.")
+                    "angularUpper. Alone, as angularX, it turns as a hinge does.")
         .enum_field("angularZ", &Joint3D::angularZ, {"locked", "free", "limited"},
                     "sixDof: twist about the joint's Z axis (`axis`): locked, free, or limited to the z of "
                     "angularLower and angularUpper.")

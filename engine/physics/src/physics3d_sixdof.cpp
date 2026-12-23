@@ -112,6 +112,13 @@ void Physics3D::read_sixdof(JointState& j, const Joint3D& jt) {
         dof.ratio = bounded(turn ? jt.angularSpringDamping[c] : jt.linearSpringDamping[c], kJointMaxRatio);
         if (dof.motion != JointMotion3D::Locked && dof.maxForce > 0.0f && dof.speed != 0.0f) j.speedDriven = true;
     }
+    // Which turn is measured as a twist (the other two as the swing of its axis): about Z, or about X or Y when the
+    // joint turns about that one alone. A swing is only an angle within half a turn, so a wheel about X would be lost.
+    const bool x = motions[3] != JointMotion3D::Locked, y = motions[4] != JointMotion3D::Locked,
+               z = motions[5] != JointMotion3D::Locked;
+    const int about = x && !y && !z ? 0 : (y && !x && !z ? 1 : 2);
+    if (about != j.twistAxis) j.angle = 0.0f;  // the count was of the turn about another axis
+    j.twistAxis = about;
 }
 
 // The joint's axes in this body's frame: Z = axis, X = what of swingAxis is across it (by default the one that makes
@@ -129,12 +136,13 @@ void Physics3D::build_sixdof_frame(JointState& j, const Joint3D& jt) {
 
 // The three turning rows at the present pose: where each angle is, and its Jacobian.
 void Physics3D::sixdof_angles(JointState& j, const Body& A, const Vec3* RB, DofRow* turns) {
-    Vec3 ref[3];
-    for (int i = 0; i < 3; ++i) ref[i] = frame_to_world(RB, j.refAxis[i]);
-    const Vec3 now = frame_to_world(A.rot, j.axisA);
+    const int k = j.twistAxis;
+    const int kx = (k + 1) % 3, ky = (k + 2) % 3;  // for Z these are X and Y
+    const Vec3 ref[3] = {frame_to_world(RB, j.refAxis[kx]), frame_to_world(RB, j.refAxis[ky]),
+                         frame_to_world(RB, j.refAxis[k])};
+    const Vec3 now = frame_to_world(A.rot, j.frame[k]);
     // The swing: the rotation vector (x, y) that takes the reference Z onto the present one, and how fast each of its
     // two components changes with the relative angular velocity.
-    j.angle = twist_angle(j.rest, A.rot, RB, j.axisA, j.angle, j.dof[5].motion == JointMotion3D::Free);
     const Vec3 dc{dot(now, ref[0]), dot(now, ref[1]), dot(now, ref[2])};
     const float sinT = std::sqrt(dc.x * dc.x + dc.y * dc.y);
     const float theta = det::atan2(sinT, dc.z);
@@ -144,14 +152,16 @@ void Physics3D::sixdof_angles(JointState& j, const Body& A, const Vec3* RB, DofR
         g = theta / s;
         dg = (dc.z * g - 1.0f) / (s * s);
     }
-    DofRow& swingX = turns[0];
-    DofRow& swingY = turns[1];
+    DofRow& swingX = turns[kx];
+    DofRow& swingY = turns[ky];
     swingX.value = -dc.y * g;
     swingX.dir = ref[0] * (dc.z * g - dc.y * dc.y * dg) + ref[1] * (dc.x * dc.y * dg) - ref[2] * (dc.x * g);
     swingY.value = dc.x * g;
     swingY.dir = ref[0] * (dc.x * dc.y * dg) + ref[1] * (dc.z * g - dc.x * dc.x * dg) - ref[2] * (dc.y * g);
     swingX.rate = swingY.rate = 1.0f;
-    DofRow& twist = turns[2];
+    j.angle = twist_angle(j.rest, A.rot, RB, j.frame[k], j.angle,
+                          j.dof[std::size_t(3 + k)].motion == JointMotion3D::Free);
+    DofRow& twist = turns[k];
     const Vec3 sum = ref[2] + now;
     const float len = length(sum);
     twist.value = j.angle;
@@ -256,7 +266,7 @@ void Physics3D::solve_sixdof(JointState& j, Body& A, Body* B, float h) {
         };
         if (dof.hertz > 0.0f) {
             float off = row.value - dof.rest;
-            if (i == 5 && dof.motion == JointMotion3D::Free) off = wrap_pi(off);  // the shorter way round
+            if (i == 3 + j.twistAxis && dof.motion == JointMotion3D::Free) off = wrap_pi(off);  // the shorter way round
             const float pull = bounded_signed(row.soft.biasRate * off * row.rate, kJointMaxSpeed);
             const float L = -row.soft.massScale / held.k * (rate() + pull) - row.soft.impulseScale * imp.spring;
             imp.spring += L;

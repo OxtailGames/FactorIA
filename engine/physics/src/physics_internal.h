@@ -940,6 +940,9 @@ private:
         Vec3 driveImp, driveError, driveKinv[3];
         Soft driveSoft{};
         float restTime = 0.0f;  // seconds the orientation motor has been where it can get
+        float restError = 0.0f;  // how far from its target it was when that time began
+        // sixDof: the joint axis `angle` is the twist about (Z, or the one of X and Y it turns about alone)
+        int twistAxis = 2;
         // Breaking and the reaction: the impulses of a step, summed over its sub-steps (on A).
         float breakForce = 0.0f, breakTorque = 0.0f;
         bool broken = false;                            // Joint3D.broken when last seen

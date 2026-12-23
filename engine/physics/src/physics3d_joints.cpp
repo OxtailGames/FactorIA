@@ -211,7 +211,7 @@ void Physics3D::apply_reference(JointState& j, const Body& a, const Body* b, con
     if (jt.type == JointType3D::Hinge || jt.type == JointType3D::Ball) {
         j.angle = r[16];  // the turn the hinge or twist was on: the pose alone cannot tell 200 degrees from -160
     } else if (jt.type == JointType3D::SixDof) {
-        j.angle = r[16];  // the twist
+        j.angle = r[16];  // the twist (sixDof: about twistAxis)
         for (int i = 0; i < 3; ++i) j.refAxis[i] = j.rest.rotate(j.frame[i]);
         if (!jt.autoAnchor) return;
         // As for a slider: the zero of each translation that is not locked is where it was.
@@ -1271,16 +1271,23 @@ void Physics3D::finish_joints(World& world, float dt) {
         } else if (j.type == JointType3D::Distance) {
             j.translation = length(d);
         } else if (j.type == JointType3D::SixDof) {
-            const bool free = j.dof[5].motion == JointMotion3D::Free;
-            j.angle = twist_angle(j.rest, A.rot, RB, j.axisA, j.angle, free);
+            const bool free = j.dof[std::size_t(3 + j.twistAxis)].motion == JointMotion3D::Free;
+            j.angle = twist_angle(j.rest, A.rot, RB, j.frame[j.twistAxis], j.angle, free);
             for (int i = 0; i < 3; ++i) j.position[i] = dot(d, B ? frame_to_world(RB, j.refAxis[i]) : j.refAxis[i]);
         }
-        // Is the orientation motor where it can get? Within half a degree of its target, or no longer moving.
+        // Is the orientation motor where it can get? Within half a degree of its target, or stopped short of it.
         if (j.driveOn && j.measured) {
             const Quat q = relative_rotation(A.rot, RB) * (j.rest * j.target).conjugate();
             const Vec3 w = (A.angVel - (B ? B->angVel : Vec3{})) * kDegToRad;
-            const bool arrived = length(Vec3{q.x, q.y, q.z}) <= 0.005f || length(w) <= 0.01f;
-            j.restTime = arrived ? j.restTime + dt : 0.0f;
+            const float off = length(Vec3{q.x, q.y, q.z});
+            // Not moving is slow AND no nearer or further than when the count began: a soft motor far from its target
+            // creeps there more slowly than any speed one would call still.
+            if (off <= 0.005f || (length(w) <= 0.01f && std::fabs(off - j.restError) <= 5e-5f)) {
+                j.restTime += dt;
+            } else {
+                j.restTime = 0.0f;
+                j.restError = off;
+            }
         }
         // Stalled: the motor pushes but the joint does not move (a wall in the way, too little torque). A joint that
         // reached its limit has arrived, it is not stalled. The sleeping chain keeps its last verdict (motors keep

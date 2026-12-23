@@ -759,3 +759,47 @@ TEST_CASE("3d joint: 1000 kg hanging from a 1 kg link swings down and never gain
         }
     }
 }
+
+TEST_CASE("3d joint sixdof: turning about one axis goes all the way round, as a hinge does") {
+    // The joint's axes are the entity's: X, Y or Z is the only one unlocked.
+    for (int axis = 0; axis < 3; ++axis) {
+        CAPTURE(axis);
+        Sim s;
+        Entity box = add_box(s.world, "box", {0, 0, 0}, {0.2f, 0.2f, 0.2f}, true);
+        s.world.get<RigidBody3D>(box)->gravityScale = 0.0f;
+        Joint3D& j = s.world.add<Joint3D>(box);
+        j.type = JointType3D::SixDof;
+        JointMotion3D* motion[3] = {&j.angularX, &j.angularY, &j.angularZ};
+        *motion[axis] = JointMotion3D::Free;
+        Vec3 speed{}, torque{};
+        speed[axis] = 180.0f;
+        torque[axis] = 10.0f;
+        j.angularMotorSpeed = speed;
+        j.angularMotorTorque = torque;
+        for (int step = 1; step <= 240; ++step) {  // two full turns
+            s.run(1);
+            const Vec3 w = s.world.get<RigidBody3D>(box)->angularVelocity;
+            if (step < 30) continue;
+            CAPTURE(step);
+            REQUIRE(w[axis] == doctest::Approx(180.0f).epsilon(0.02));
+            REQUIRE(std::fabs(w[(axis + 1) % 3]) < 1.0f);
+            REQUIRE(std::fabs(w[(axis + 2) % 3]) < 1.0f);
+        }
+    }
+}
+
+TEST_CASE("3d joint motor: a slow soft one is not put to sleep far from its target") {
+    Sim s;
+    Entity box = add_box(s.world, "box", {0, 0, 0}, {0.2f, 0.2f, 0.2f}, true);
+    s.world.get<RigidBody3D>(box)->gravityScale = 0.0f;
+    Joint3D& j = s.world.add<Joint3D>(box);
+    j.type = JointType3D::Ball;
+    j.motorHertz = 0.05f;
+    j.motorDampingRatio = 10.0f;  // creeps: under 0.6 degrees a second well before it is there
+    j.maxMotorTorque = 100.0f;
+    j.targetRotation = {0, 0, 40.0f};
+    s.run(600);
+    const float at10 = turned_z(s.world, box);
+    s.run(600);
+    CHECK(turned_z(s.world, box) > at10);
+}
