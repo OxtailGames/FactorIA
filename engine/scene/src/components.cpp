@@ -4869,7 +4869,7 @@ static void register_physics3d(TypeRegistry& r) {
          "bodies and the entity follows the pelvis, while root motion, IK3D and the character controller of the "
          "character stop. Set `state` to \"gettingUp\" (or call ragdoll.recover) to stand up again: it picks the "
          "get-up clip nearest to how the body lies, stands there and blends back to the animation. The event "
-         "`ragdoll.state` {state, previous, clip?} tells of every change.",
+         "`ragdoll.state` {id, state, previous, clip?, blocked?} tells of every change.",
          "Physics")
         .enum_field("state", &Ragdoll::state, {"animated", "ragdoll", "gettingUp"},
                     "animated: the bodies are kinematic and follow the bones. ragdoll: physics has them. gettingUp: "

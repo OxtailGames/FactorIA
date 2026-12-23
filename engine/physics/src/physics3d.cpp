@@ -1140,9 +1140,11 @@ void Physics3D::sync(World& world) {
             b.lastCenter += b.offset - oldOffset;
             b.boxStale = true;
         }
+        const bool wasEnabled = b.enabled;
         b.enabled = world.active_in_hierarchy(e);
         b.doll = 0;
         b.dollPart = false;
+        b.limp = false;
         if (!characters.empty()) {
             for (Entity at = e; !at.is_null(); at = world.parent(at)) {
                 const auto found = characters.find(at.bits());
@@ -1155,7 +1157,10 @@ void Physics3D::sync(World& world) {
                 if (b.dollPart && ragdoll.selfCollision) b.group = 0;
                 // A character gone limp has no capsule: its bodies are what is there.
                 const bool hull = (e == owner || e == ragdoll_character_root(world, owner)) && !b.trigger;
-                if (hull && ragdoll.state == RagdollState::Ragdoll && (cc || col)) b.enabled = false;
+                if (hull && ragdoll.state == RagdollState::Ragdoll && (cc || col)) {
+                    b.limp = b.enabled;
+                    b.enabled = false;
+                }
                 break;
             }
         }
@@ -1179,7 +1184,8 @@ void Physics3D::sync(World& world) {
         const bool moved = std::fabs(dp.x) > 1e-4f || std::fabs(dp.y) > 1e-4f || std::fabs(dp.z) > 1e-4f;
         if (moved || b.type == BodyType::Static) {
             const bool placed = b.lastPos.x < 1e8f;  // false right after slot reuse (forced initial placement)
-            if (placed && b.type != BodyType::Dynamic) b.pendingCarry += pose.position - b.lastPos;
+            // (What it moved while it was not there carried nobody.)
+            if (placed && wasEnabled && b.type != BodyType::Dynamic) b.pendingCarry += pose.position - b.lastPos;
             b.center = pose.position + b.offset;
             b.lastPos = pose.position;
             b.lastCenter = b.center;

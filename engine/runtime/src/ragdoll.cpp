@@ -230,11 +230,11 @@ void write_anchor(World& world, Entity e, Ragdoll& r, Progress& p) {
     p.id = world.id_of(e);
 }
 
-// While physical the bodies are independent of the character: what moved it since the last step (a script, a parent that
-// moves) did not move them.
-void keep_bodies(World& world, Entity e, const Ragdoll& r, const Progress& p, const RagdollBodies& bodies) {
-    if (p.id != world.id_of(e) || r.anchor.size() != 16) return;
-    Mat4 was = Mat4::identity();
+// Whether something other than the ragdoll moved the character since write_anchor (a script, a parent that moves). `was` is
+// where the anchor says it was, in today's origin.
+bool moved_from_anchor(World& world, Entity e, const Ragdoll& r, const Progress& p, Mat4& was) {
+    if (p.id != world.id_of(e) || r.anchor.size() != 16) return false;
+    was = Mat4::identity();
     for (int c = 0; c < 4; ++c)
         for (int row = 0; row < 4; ++row) was.at(c, row) = r.anchor[std::size_t(c * 4 + row)];
     const DVec3 origin = world.origin();
@@ -246,8 +246,14 @@ void keep_bodies(World& world, Entity e, const Ragdoll& r, const Progress& p, co
     for (int c = 0; c < 4; ++c)
         for (int row = 0; row < 3; ++row)
             moved = moved || std::fabs(was.at(c, row) - now.at(c, row)) > (c == 3 ? 1e-4f : 1e-5f);
-    if (!moved) return;
-    const Mat4 back = now.inverse() * was;
+    return moved;
+}
+
+// While physical the bodies are independent of the character: what moved it did not move them.
+void keep_bodies(World& world, Entity e, const Ragdoll& r, const Progress& p, const RagdollBodies& bodies) {
+    Mat4 was;
+    if (!moved_from_anchor(world, e, r, p, was)) return;
+    const Mat4 back = world.world_matrix(e).inverse() * was;
     for (const RagdollBody& b : bodies.list)
         if (const Transform* t = std::as_const(world).get<Transform>(b.body))
             set_local(world, b.body, back * Mat4::trs(t->position, t->rotation, t->scale));
@@ -335,7 +341,6 @@ bool bodies_sleeping(const Physics& physics, const RagdollBodies& bodies) {
                        [&](const RagdollBody& b) { return physics.sleeping3d(b.body); });
 }
 
-// Every body is slower than `speed` and barely turns.
 // Every body is near where it was when the window started, and none moves fast.
 bool lies_still(const World& world, const RagdollBodies& bodies, const std::vector<Vec3>& at) {
     if (at.size() != bodies.list.size()) return false;
@@ -741,7 +746,8 @@ void ragdoll_update(World& world, Physics& physics, float dt) {
         const RagdollBodies bodies = ragdoll_bodies(world, e);
         if (bodies.list.empty()) continue;
         const bool asleep = bodies_sleeping(physics, bodies);
-        if (!asleep) follow_pelvis(world, physics, e, p, bodies);
+        // Asleep it is already there, unless something moved the character.
+        if (Mat4 was; !asleep || moved_from_anchor(world, e, r, p, was)) follow_pelvis(world, physics, e, p, bodies);
         count_rest(world, physics, r, p, bodies, dt);
         bool attempt = r.state == RagdollState::GettingUp;
         const bool asked = attempt && !p.waiting;

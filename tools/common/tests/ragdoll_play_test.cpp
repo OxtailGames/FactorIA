@@ -423,11 +423,14 @@ TEST_CASE("ragdolls simulate the same with 0, 1 and 8 job threads") {
     for (const char* threads : {"0", "1", "8"}) {
         Rag r(kPersonModel, "humanoid", threads);
         add_floor(r);
-        for (int i = 0; i < 4; ++i) add_doll(r, "d" + std::to_string(i), {0.2f * float(i), 2.0f * float(i), 0});
-        for (int i = 0; i < 4; ++i) r.run("ragdoll.activate", {{"entity", "d" + std::to_string(i)}});
-        r.engine.step(150);
+        // Enough of them, in piles of four, for the pairs and the contacts to be shared out among the threads.
+        const int dolls = 20;
+        for (int i = 0; i < dolls; ++i)
+            add_doll(r, "d" + std::to_string(i), {0.2f * float(i % 4) + 3.0f * float(i / 4), 2.0f * float(i % 4), 0});
+        for (int i = 0; i < dolls; ++i) r.run("ragdoll.activate", {{"entity", "d" + std::to_string(i)}});
+        r.engine.step(90);
         r.run("ragdoll.recover", {{"entity", "d0"}});
-        r.engine.step(60);
+        r.engine.step(30);
         hashes.push_back(world_state_hash(r.world()).hash);
     }
     CHECK(hashes[0] == hashes[1]);
@@ -499,6 +502,13 @@ TEST_CASE("a CharacterController3D goes with its ragdoll and stands where it get
     r.engine.step(1);
     // The capsule does not throw the bodies away from inside it.
     for (Entity b : bodies_of(r, hero)) CHECK(length(r.world().get<RigidBody3D>(b)->velocity) < 1.0f);
+    // A controller that goes on asking for its steps gets none, and no refusal.
+    const Vec3 before = r.world().world_position(hero);
+    const auto step = r.engine.physics().move_character(r.world(), hero, {0.5f, 0, 0});
+    REQUIRE(step.has_value());
+    CHECK(length(step->moved) == 0.0f);
+    CHECK_FALSE(step->isGrounded);
+    CHECK(length(r.world().world_position(hero) - before) == 0.0f);
     knock_down(r, hero, "head", {0, 0, 40.0f});
     const Vec3 pelvis = r.world().world_position(bodies_of(r, hero).front());
     CHECK(std::fabs(r.world().world_position(hero).x - pelvis.x) < 0.05f);
@@ -526,11 +536,14 @@ TEST_CASE("a limp ragdoll ignores what moves its character, and the floating ori
     for (int i = 0; i < 600 && sleepers(r, hero) < int(bodies_of(r, hero).size()); ++i) r.engine.step(1);
     REQUIRE(sleepers(r, hero) == int(bodies_of(r, hero).size()));
     const std::vector<Vec3> lying = joints(r.world(), hero);
+    const Vec3 place = r.world().world_position(hero);
     for (int i = 0; i < 20; ++i) {
         r.world().get<Transform>(named(r, "cart"))->position.x += 0.1f;
         r.engine.step(1);
     }
     CHECK(farthest_step(lying, joints(r.world(), hero)) < 0.01f);
+    CHECK(length(r.world().world_position(hero) - place) < 0.01f);  // back at the pelvis, though every body sleeps
+    CHECK(sleepers(r, hero) == int(bodies_of(r, hero).size()));
     const Vec3 shift{1024, 0, 0};
     r.world().rebase(shift);
     r.engine.physics().origin_shifted(r.world(), shift);

@@ -110,7 +110,7 @@ struct PendingRef {
     std::string pointer;
 };
 
-// A Joint3D of a prefab file that names an entity of the same file means the one of the instance being loaded, not
+// A Joint2D or Joint3D of a prefab file that names an entity of the same file means the one of the instance being loaded, not
 // whatever entity of the scene already has that id (the second instance of a ragdoll). So before an instance is created,
 // every node of the file gets a key "<mark>scope<mark>id" and such a joint holds that key instead. The other entity
 // fields keep the id as written.
@@ -130,7 +130,8 @@ void scope_prefab_joints(Json& node, const std::set<std::string>& ids, const std
     }
     if (node.contains("components") && node["components"].is_object()) {
         for (auto c = node["components"].begin(); c != node["components"].end(); ++c) {
-            if (!iequals(c.key(), "Joint3D") || !c->is_object()) continue;
+            if (!iequals(c.key(), "Joint3D") && !iequals(c.key(), "Joint2D")) continue;
+            if (!c->is_object()) continue;
             for (auto v = c->begin(); v != c->end(); ++v) {
                 if (!iequals(v.key(), "connected") && !iequals(v.key(), "referenceBody")) continue;
                 if (v->is_string() && ids.count(v->get<std::string>()) != 0) *v = scope + v->get<std::string>();

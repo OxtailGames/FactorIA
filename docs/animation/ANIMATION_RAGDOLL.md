@@ -64,7 +64,8 @@ While the state is `ragdoll`:
 - Moving or turning the character (a script, a moving parent) does not move its bodies, and the entity goes back to the
   pelvis. To move a limp character, move its bodies.
 - Stopped: animated root motion and IK3D (until it has got up), and the capsule of the `CharacterController3D` or the
-  `Collider3D` of the character's own entity (triggers stay).
+  `Collider3D` of the character's own entity (triggers stay). A script that goes on calling `moveCharacter` gets an answer
+  with no movement (`moved` is zero, `isGrounded` is false).
 - Going on: the `Animator` (state machine and clip events), scripts, face, spring bones and what hangs from the bones.
 
 A ragdoll's bodies never collide with other colliders of the same character (what it holds in its hand, its capsule).

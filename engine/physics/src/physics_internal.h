@@ -482,6 +482,7 @@ private:
         // holds) and do collide with the bodies of a copy that has the same noCollideGroup.
         std::uint64_t doll = 0;
         bool dollPart = false;
+        bool limp = false;  // the capsule or collider of a character gone limp: not enabled, and the character stays
         std::uint64_t seen = 0;
         int proxy = Broadphase3D::kNone;  // its leaf in Physics3D::bp_ (enabled bodies with a shape only)
         // On a bone (BoneAttachment): the animation places it, and it takes its velocity from the poses of two steps.

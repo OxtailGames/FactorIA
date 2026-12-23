@@ -434,6 +434,20 @@ TEST_CASE("prefab instances: what the simulation wrote is saved with the scene a
     CHECK_FALSE(d.list[0].fileValue.contains("referenceBody"));
 }
 
+TEST_CASE("a Joint2D inside a prefab joins the entity of its own instance") {
+    TempProject tp;
+    REQUIRE(fs::write_text("prefabs/rope.prefab.json", R"({"format":"factoria.prefab/1","entity":{"id":"head",
+        "children":[{"id":"tail","components":{"Joint2D":{"connected":"head"}}}]}})")
+                .ok());
+    World w;
+    load(w, R"({"format":"factoria.scene/1","entities":[{"id":"a","prefab":"prefabs/rope.prefab.json"},
+        {"id":"b","prefab":"prefabs/rope.prefab.json"}]})");
+    for (const char* id : {"a", "b"}) {
+        const Entity root = w.find_by_id(id);
+        CHECK(w.get<Joint2D>(w.children(root).at(0))->connected == root);
+    }
+}
+
 TEST_CASE("the joints inside a prefab join the entities of their own instance") {
     TempProject tp;
     // "tail" is jointed to "head", a child to the root; a second instance finds both ids taken.
