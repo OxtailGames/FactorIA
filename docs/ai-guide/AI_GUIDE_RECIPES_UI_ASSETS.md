@@ -375,9 +375,7 @@ have different joint counts (they are different models in practice). A character
 palette image (1M texels, 349 000 joints, fewer on a GPU with a small texture limit; 3 texels a joint) is drawn in its
 bind pose with one warning: use models with fewer joints before drawing fewer characters.
 
-### 9.25.5 Put a sword in the hand
-
-A thing held by a skinned 3D model is a child of the character with a `BoneAttachment`; do not move it from a script.
+**A sword in the hand.** A thing held by a skinned 3D model is a child of the character with a `BoneAttachment`; do not move it from a script.
 
 ```
 rig.info {"path": "assets/models/hero.glb"}                       // bones, rig roles and sockets it has

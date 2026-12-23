@@ -24,6 +24,7 @@ This page has the overview and the Animator component with its state machine. Th
 - [2D animation](animation/ANIMATION_2D.md): `*.anim.json` clips, SpriteAnimator sprite sheets, rigid parts, Bone2D, SpriteSkin and IK2D.
 - [3D animation](animation/ANIMATION_3D.md): 3D bone clips, 3D IK, generators, retargeting and previews.
 - [Root motion and motion matching](animation/ANIMATION_3D_MOTION.md): a clip that moves its entity, the motion database `anim3d.motion_db` and the `MotionMatcher` that drives a character from a wanted velocity.
+- [Things on bones and sockets](animation/ANIMATION_3D_ATTACH.md): `BoneAttachment` (a sword in a hand, a hat on a head) and the named places of a model, `rig.add_socket`.
 - [Tweens and examples](animation/ANIMATION_TWEENS.md): `tween()` and `ease`, two worked examples, what is not there yet.
 - [Timelines](animation/ANIMATION_TIMELINE.md): `*.timeline.json` documents and the Timeline component: property, animation, card, fade, sound, music, event and command tracks on one clock.
 - [Character kits](animation/ANIMATION_KITS.md): `*.kit.json`, a character made of layers (body, hair, hat...) with colour ramps and rules such as "a helmet hides the hair", in sprite-sheet or rig form.
