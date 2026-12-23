@@ -765,9 +765,8 @@ void Physics3D::lock_errors(JointState& j, const Body& A, const Body* B, Rows6& 
         }
     } else if (j.type == JointType3D::Ball) {
         if (!j.swingOn && !j.twistOn) return;
-        JointState now = j;  // the cone and the twist where the bodies are now
-        now.aw = frame_to_world(A.rot, j.axisA);
-        prepare_ball(now, A, B);
+        // The cone and the twist where the bodies are now; the state keeps what the solver prepared.
+        const BallRows now = ball_rows(j, frame_to_world(A.rot, j.axisA), A, B);
         if (now.swingOn && now.swingGap < 0.0f) {
             off[rows.n] = now.swingGap;
             rows.add({}, now.swingJ);
@@ -1043,22 +1042,23 @@ bool Physics3D::prepare_joints(float h) {
     return any;
 }
 
-// The swing cone and twist rows of a ball joint at the current poses.
-void Physics3D::prepare_ball(JointState& j, const Body& A, const Body* B) {
+// The swing cone and twist rows of a ball joint at the current poses, its own axis being at `axis` now.
+Physics3D::BallRows Physics3D::ball_rows(const JointState& j, Vec3 axis, const Body& A, const Body* B) {
     const Vec3* RB = B ? B->rot : kIdentityAxes;
     const bool swing = j.swing1 < kPi - 1e-4f || j.swing2 < kPi - 1e-4f;
     const bool twist = j.twistLower > -kPi + 1e-4f || j.twistUpper < kPi - 1e-4f;
-    j.angle = twist_angle(j.rest, A.rot, RB, j.axisA, j.angle, j.twistLower <= -kPi && j.twistUpper >= kPi);
+    BallRows out;
+    out.angle = twist_angle(j.rest, A.rot, RB, j.axisA, j.angle, j.twistLower <= -kPi && j.twistUpper >= kPi);
     auto ang_k = [&](Vec3 t) {
         float k = dot(t, inv_inertia_mul(A, t));
         if (B) k += dot(t, inv_inertia_mul(*B, t));
         return std::max(k, 1e-9f);
     };
-    const Vec3 d = j.aw;                         // the axis now
+    const Vec3 d = axis;
     const Vec3 a = frame_to_world(RB, j.axisB);  // where it was in the reference pose, carried by B
     const Vec3 s1 = frame_to_world(RB, j.swingB);
     const Vec3 s2 = cross(a, s1);
-    j.swingOn = swing;
+    out.swingOn = swing;
     if (swing) {
         const Vec3 c = cross(a, d);
         const float sinT = length(c);
@@ -1070,23 +1070,40 @@ void Physics3D::prepare_ball(JointState& j, const Body& A, const Body* B) {
         const float den = (l2 * cs) * (l2 * cs) + (l1 * sn) * (l1 * sn);
         const float limit = l1 * l2 / std::sqrt(den);
         const float slope = -l1 * l2 * (l1 * l1 - l2 * l2) * sn * cs / (den * std::sqrt(den));
-        j.swingJ = n - cross(d, n) * clamp(slope / std::max(sinT, 0.05f), -10.0f, 10.0f);
-        j.swingGap = limit - theta;
-        j.swingK = ang_k(j.swingJ);
-    } else {
-        j.swingImp = 0.0f;
-        j.swingJ = {};
+        out.swingJ = n - cross(d, n) * clamp(slope / std::max(sinT, 0.05f), -10.0f, 10.0f);
+        out.swingGap = limit - theta;
+        out.swingK = ang_k(out.swingJ);
     }
     const Vec3 sum = a + d;
     const float len = length(sum);
-    j.twistOn = twist && len > 1e-3f;
-    if (j.twistOn) {
-        j.twistU = sum / len;
-        j.twistCos = 0.5f * len;  // cos(swing / 2): the twist rate is the rate about twistU divided by this
-        j.twistK = ang_k(j.twistU);
+    out.twistOn = twist && len > 1e-3f;
+    if (out.twistOn) {
+        out.twistU = sum / len;
+        out.twistCos = 0.5f * len;  // cos(swing / 2): the twist rate is the rate about twistU divided by this
+        out.twistK = ang_k(out.twistU);
+    }
+    return out;
+}
+
+// Those rows into the joint's state, to be solved.
+void Physics3D::prepare_ball(JointState& j, const Body& A, const Body* B) {
+    const BallRows rows = ball_rows(j, j.aw, A, B);
+    j.angle = rows.angle;
+    j.swingOn = rows.swingOn;
+    j.swingJ = rows.swingJ;
+    if (rows.swingOn) {
+        j.swingGap = rows.swingGap;
+        j.swingK = rows.swingK;
+    } else {
+        j.swingImp = 0.0f;
+    }
+    j.twistOn = rows.twistOn;
+    j.twistU = rows.twistU;
+    if (rows.twistOn) {
+        j.twistCos = rows.twistCos;
+        j.twistK = rows.twistK;
     } else {
         j.twistLowImp = j.twistUpImp = 0.0f;
-        j.twistU = {};
     }
 }
 

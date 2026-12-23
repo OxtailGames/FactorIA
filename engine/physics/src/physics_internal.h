@@ -986,6 +986,14 @@ private:
     static void build_joint(JointState& j, const Body& a, const Body* b, const Joint3D& jt);
     static void apply_reference(JointState& j, const Body& a, const Body* b, const Joint3D& jt);
     static void write_record(JointState& j, const Joint3D& jt);
+    // A ball's swing cone and twist rows at one pose (a row that is off keeps zeros).
+    struct BallRows {
+        float angle = 0.0f;
+        bool swingOn = false, twistOn = false;
+        Vec3 swingJ, twistU;
+        float swingGap = 0.0f, swingK = 1.0f, twistCos = 1.0f, twistK = 1.0f;
+    };
+    static BallRows ball_rows(const JointState& j, Vec3 axis, const Body& A, const Body* B);
     static void prepare_ball(JointState& j, const Body& A, const Body* B);
     // physics3d_sixdof.cpp: the sixDof joint, the orientation motor, the reaction of a step and breaking.
     static void read_sixdof(JointState& j, const Joint3D& jt);
