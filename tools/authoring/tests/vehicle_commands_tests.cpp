@@ -764,20 +764,20 @@ TEST_CASE("vehicle.create leaves another vehicle's files alone and takes a numbe
     f.p.write("assets/a/car.gltf", gltf(car()));
     f.p.write("assets/b/car.gltf", gltf(taller));
     const Json a = f.ok("vehicle.create", {{"model", "assets/a/car.gltf"}});
-    CHECK(a["dir"] == "assets/vehicles/car");
+    CHECK(a.value("dir", std::string()) == "assets/vehicles/car");
     const std::string body = slurp(f.p.dir / "assets/vehicles/car/body.glb");
 
     // Another model of the same name, and the same model in another size, also with `replace`.
     const Json b = f.ok("vehicle.create", {{"model", "assets/b/car.gltf"}, {"replace", true}});
-    CHECK(b["dir"] == "assets/vehicles/car_2");
+    CHECK(b.value("dir", std::string()) == "assets/vehicles/car_2");
     CHECK(b["warnings"].dump().find("assets/vehicles/car_2") != std::string::npos);
     const Json c = f.ok("vehicle.create", {{"model", "assets/a/car.gltf"}, {"scale", 1.5}, {"replace", true}});
-    CHECK(c["dir"] == "assets/vehicles/car_3");
+    CHECK(c.value("dir", std::string()) == "assets/vehicles/car_3");
     CHECK(slurp(f.p.dir / "assets/vehicles/car/body.glb") == body);
 
     // The same again writes nothing and shares.
     const Json same = f.ok("vehicle.create", {{"model", "assets/a/car.gltf"}});
-    CHECK(same["dir"] == "assets/vehicles/car");
+    CHECK(same.value("dir", std::string()) == "assets/vehicles/car");
 
     const std::string refused = f.err(
         "vehicle.create", {{"model", "assets/b/car.gltf"}, {"dir", "assets/vehicles/car"}, {"replace", true}});
@@ -788,15 +788,15 @@ TEST_CASE("vehicle.create leaves another vehicle's files alone and takes a numbe
     // The one that borrowed the folder does not write over the files of the one that made them.
     f.p.write("assets/a/car.gltf", gltf(taller));
     const Json borrowed = f.ok("vehicle.create", {{"entity", same["entity"]}, {"replace", true}});
-    CHECK(borrowed["dir"] != "assets/vehicles/car");
+    CHECK(borrowed.value("dir", std::string()) != "assets/vehicles/car");
     CHECK(slurp(f.p.dir / "assets/vehicles/car/body.glb") == body);
     // Its owner does, after the model changed.
     const Json own = f.ok("vehicle.create", {{"entity", a["entity"]}, {"replace", true}});
-    CHECK(own["dir"] == "assets/vehicles/car");
+    CHECK(own.value("dir", std::string()) == "assets/vehicles/car");
     CHECK(slurp(f.p.dir / "assets/vehicles/car/body.glb") != body);
     // And the one with a numbered folder keeps it.
     const Json second = f.ok("vehicle.create", {{"entity", b["entity"]}, {"replace", true}});
-    CHECK(second["dir"] == "assets/vehicles/car_2");
+    CHECK(second.value("dir", std::string()) == "assets/vehicles/car_2");
 }
 
 TEST_CASE("vehicle.create reuses a folder nobody shows any more, and not one a saved scene shows") {
@@ -808,7 +808,7 @@ TEST_CASE("vehicle.create reuses a folder nobody shows any more, and not one a s
     f.ok("scene.destroy", {{"id", first["entity"]}});
     f.p.write("assets/car.gltf", gltf(taller));
     const Json again = f.ok("vehicle.create", {{"model", "assets/car.gltf"}, {"replace", true}});
-    CHECK(again["dir"] == "assets/vehicles/car");
+    CHECK(again.value("dir", std::string()) == "assets/vehicles/car");
 
     f.ok("scene.destroy", {{"id", again["entity"]}});
     f.p.write("scenes/other.scene.json",
@@ -816,7 +816,7 @@ TEST_CASE("vehicle.create reuses a folder nobody shows any more, and not one a s
               R"({"MeshRenderer":{"mesh":"assets/vehicles/car/body.glb"}}}]})");
     f.p.write("assets/car.gltf", gltf(car()));
     const Json other = f.ok("vehicle.create", {{"model", "assets/car.gltf"}, {"replace", true}});
-    CHECK(other["dir"] == "assets/vehicles/car_2");
+    CHECK(other.value("dir", std::string()) == "assets/vehicles/car_2");
 }
 
 TEST_CASE("vehicle.create with replace writes over the textures it wrote") {
