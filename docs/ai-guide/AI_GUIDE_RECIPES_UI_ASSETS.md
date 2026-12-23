@@ -470,6 +470,12 @@ hero.animator.on("anim.finished", (e) => { if (e.layer === "hands") ammo = 30; }
 `rig.info` lists the bones to name in `mask` (or their roles, `role:arm_upper.L`). Add `"space": "model"` for a torso that
 keeps aiming while the hips turn.
 
+**Knocked down and getting up** (skinned models): `ragdoll.create {"entity":"hero"}` once makes the bodies and the
+`Ragdoll` component; make the `get_up_front` and `get_up_back` clips with `anim3d.generate` and add them to
+`Animator.clips`. Then `ragdoll.activate(hero, { impulse: [0, 60, -150] })` in a script and `ragdoll.recover(hero)` (or
+`Ragdoll.autoGetUp`); `world.on("ragdoll.state", ...)` says when. While limp move nothing yourself: the entity follows the
+pelvis (`docs_read {"name":"animation-ragdoll"}`).
+
 ### 9.25.2 Building a character in parts, and animating it with commands
 
 A 2D character made of separate parts (head, body, arms, legs) animates better than a flat sheet and you can fix one pose

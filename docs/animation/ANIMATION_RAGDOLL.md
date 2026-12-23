@@ -1,12 +1,18 @@
-# Animation: ragdolls (`ragdoll.create`)
+# Animation: ragdolls (`Ragdoll`)
 
-Part of [Animation](../ANIMATION.md): the bodies and joints of a character, to hit it and to let it fall.
+Part of [Animation](../ANIMATION.md): a character that physics can take over. It is hit, falls, lies where it falls and
+gets up again.
 
 `ragdoll.create` gives a character with a skeleton its ragdoll: one body per bone that matters, joined with the limits of
 a body, as ordinary entities you can see and edit.
 
 ```
 ragdoll.create {"entity": "hero"}
+ragdoll.activate {"entity": "hero", "impulse": [0, 60, -150], "bone": "spine_2"}
+ragdoll.recover {"entity": "hero"}
+```
+
+```
 ragdoll.create {"entity": "hero", "mass": 75, "bones": {"hand": "skip", "head": "box"}}
 ragdoll.create {"entity": "hero", "dryRun": true}
 ```
@@ -22,7 +28,8 @@ physics bodies cannot be mirrored.
 
 ## What it makes
 
-A child of the character per body, named `ragdoll_<bone>`, with:
+The `Ragdoll` component on the character (one it already has keeps its settings; `resumeState` starts as the
+`Animator.state` it had), and a child of the character per body, named `ragdoll_<bone>`, with:
 
 | Component | What the command writes |
 |---|---|
@@ -33,19 +40,82 @@ A child of the character per body, named `ragdoll_<bone>`, with:
 | `BoneAttachment` | Holds the body on its bone ([ANIMATION_3D_ATTACH.md](ANIMATION_3D_ATTACH.md)). |
 
 While attached, the bodies follow the animation as kinematic hit boxes: they push things, and raycasts and overlaps find
-them. A body whose `BoneAttachment` is switched off is simulated, and keeps the velocity of its bone. A detached entity
-goes where its `Transform` says (the rest pose), so to let a character drop from where it is, do both in one callback:
+them. The `Ragdoll` component is what lets them go and brings them back.
+
+## Going limp
 
 ```js
-for (const body of this.entity.children) {
-    if (!body.name.startsWith("ragdoll_")) continue;
-    body.get("BoneAttachment").enabled = false;
-    body.setParent(this.entity, true);   // writes its Transform from where it hangs
-}
+ragdoll.activate(this.entity);
+ragdoll.activate("guard", { impulse: [0, 60, -150], bone: "head" });
 ```
 
-The command makes the bodies only. It adds no behaviour that switches between animation and physics, and the animated
-mesh does not follow bodies that have been let go.
+Call `ragdoll.activate` (a command and a script function) or write `Ragdoll.state = "ragdoll"`. In the next fixed step
+each body leaves its bone with the pose and the velocity it has, so the picture does not jump. `impulse` (N*s, world
+axes) is shared by the bodies as one change of speed; with `bone` only the body on that bone takes it (on the nearest
+bone above it that has a body, when it has none).
+
+While the state is `ragdoll`:
+
+- Every bone with a body is where its body is. The others (fingers, twist bones) keep the pose of the animation.
+- The character's entity follows the pelvis (`Ragdoll.rootBone`, by default the bone of the topmost body) without
+  turning, so that cameras, sounds, culling bounds and scripts find it. It is kept the same height under the pelvis as
+  when it went limp, never below the ground there. With a `CharacterController3D` on the character or above it, that
+  entity is the one that moves.
+- Moving or turning the character (a script, a moving parent) does not move its bodies, and the entity goes back to the
+  pelvis. To move a limp character, move its bodies.
+- Stopped: animated root motion and IK3D (until it has got up), and the capsule of the `CharacterController3D` or the
+  `Collider3D` of the character's own entity (triggers stay).
+- Going on: the `Animator` (state machine and clip events), scripts, face, spring bones and what hangs from the bones.
+
+A ragdoll's bodies never collide with other colliders of the same character (what it holds in its hand, its capsule).
+With `Ragdoll.selfCollision` they collide with each other too, except those a joint ties. Bodies of different characters
+always collide, copies of one prefab included.
+
+## Getting up
+
+```js
+world.on("ragdoll.state", (d, character) => {});   // {id, state, previous, clip?, blocked?}
+ragdoll.recover(this.entity);
+```
+
+Call `ragdoll.recover` (or write `Ragdoll.state = "gettingUp"`), or set `autoGetUp` to get up once the pelvis has been
+slower than `settleSpeed` for `settleTime` (`Ragdoll.settled` reads true then). In the next fixed step the engine
+compares how the body lies with the first pose of each clip of `getUpClips` (empty: `get_up_front` and `get_up_back`,
+those the `Animator` has; `anim3d.generate` makes them, [ANIMATION_3D.md](ANIMATION_3D.md)), by the places of the bones
+that have a body, heavier ones counting more. It places and turns the character as it lies, and blends over `blendTime`
+from the lying pose into the nearest clip, plays it, and blends over `blendTime` into the animation again, writing
+`resumeState` to `Animator.state` as that last blend starts. With no get-up clip it blends straight into the animation.
+
+It needs ground under the pelvis and room to stand above it. Without them it stays limp (`state` reads `ragdoll`), tries
+again every `settleTime`, and the event `ragdoll.state` says why (`blocked: "air"` or `"room"`).
+
+The blend goes between bone rotations, so a limb far from where the clip starts can pass through the floor for a moment.
+Play get-up clips with `Animator.rootMotion` off. `Ragdoll.state = "animated"` snaps back at once, with no blend.
+
+## Many ragdolls
+
+A ragdoll whose bodies all stay where they are for `settleTime` (at least 30 steps) goes to sleep, also when a light
+limb still trembles (not in a world without gravity). Asleep it costs next to nothing, and wakes as any sleeping body
+does: something hits it, it gets an impulse, or what it lies on changes.
+
+The scene setting `ragdollBudget` (16; 0 = no limit) is how many may keep simulating. Beyond it the ones that went limp
+first and are at rest (slow pelvis, no body faster than 0.5 m/s) are put to sleep at once. A falling one is never
+frozen, and neither the camera nor the clock takes part.
+
+The state, the velocities and the step a get-up is at are saved with the scene and hashed. `Ragdoll` belongs to the 3D
+physics feature: a player built without it says so when it loads one.
+
+## By hand, without the component
+
+A body whose `BoneAttachment` is switched off is simulated, and keeps the velocity of its bone. A detached entity goes
+where its `Transform` says (the rest pose), so to let one drop from where it is, do both in one callback:
+
+```js
+body.get("BoneAttachment").enabled = false;
+body.setParent(this.entity, true);   // writes its Transform from where it hangs
+```
+
+The animated mesh does not follow bodies let go this way.
 
 ## Shapes and size
 
@@ -111,12 +181,10 @@ world: it moves to the new body of the same bone, or to the character when that 
 lists it. The result has `undo`: the calls, in order, that remove what was made and bring back what was replaced. In the
 editor it is one Undo step like any command.
 
-A body belongs to the ragdoll while it is a direct child with `BoneAttachment`, `RigidBody3D` and a `noCollideGroup`
-starting with `ragdoll:`. Copies of a character (duplicates, instances of one prefab) keep the group of the original, so
-their bodies do not collide with each other either.
-
-A `CharacterController3D` on the character collides with these bodies. Put them on a `Collider3D.layer` that its mask
-leaves out (the result warns about it).
+A body belongs to the ragdoll while it is a direct child with `BoneAttachment`, `RigidBody3D` and a `Collider3D` whose
+`noCollideGroup` starts with `ragdoll:`, so bodies made by hand need such a group. Copies of a character (duplicates,
+instances of one prefab) each have their own bodies and joints. The command is refused with `replace` while the character
+is limp or getting up.
 
 ## The result
 

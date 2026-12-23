@@ -32,10 +32,10 @@ Entity named(Rag& r, const std::string& name) {
 }
 
 void add_floor(Rag& r, float size = 60.0f) {
-    r.run("scene.spawn", {{"name", "floor"},
-                          {"components",
-                           {{"Transform", {{"position", {0, -5, 0}}}},
-                            {"Collider3D", {{"size", {size, 10.0f, size}}}}}}});
+    r.run(
+        "scene.spawn",
+        {{"name", "floor"},
+         {"components", {{"Transform", {{"position", {0, -5, 0}}}}, {"Collider3D", {{"size", {size, 10.0f, size}}}}}}});
 }
 
 // A character with its ragdoll, standing with its feet at `at`.
@@ -143,8 +143,10 @@ Rise get_up(Rag& r, Entity e) {
         was = now;
         const Ragdoll& c = doll(r, e);
         if (out.clip.empty() && c.progress.contains("clip")) out.clip = c.progress["clip"].get<std::string>();
-        if (c.state == RagdollState::Animated) ++after;
-        else ++out.steps;
+        if (c.state == RagdollState::Animated)
+            ++after;
+        else
+            ++out.steps;
     }
     CHECK(doll(r, e).state == RagdollState::Animated);
     return out;
@@ -344,8 +346,7 @@ TEST_CASE("Ragdoll.state can be written back to animated at any time") {
     r.run("ragdoll.activate", {{"entity", "hero"}});
     r.engine.step(60);
     r.run("scene.set_component", {{"id", "hero"}, {"component", "Ragdoll"}, {"fields", {{"state", "animated"}}}});
-    r.run("scene.set_component",
-          {{"id", "hero"}, {"component", "Transform"}, {"fields", {{"position", {0, 0, 0}}}}});
+    r.run("scene.set_component", {{"id", "hero"}, {"component", "Transform"}, {"fields", {{"position", {0, 0, 0}}}}});
     r.engine.step(2);
     CHECK(held(r, hero) == int(bodies_of(r, hero).size()));
     CHECK(farthest_step(standing, joints(r.world(), hero)) < 0.001f);
@@ -367,8 +368,7 @@ TEST_CASE("a ragdoll saved while it falls or gets up goes on after loading") {
     r.run("scene.load", {{"path", "scenes/mid.scene.json"}});
     hero = named(r, "hero");
     CHECK(doll(r, hero).state == RagdollState::Ragdoll);
-    for (Entity b : bodies_of(r, hero))
-        CHECK_FALSE(r.world().get<BoneAttachment>(b)->enabled);
+    for (Entity b : bodies_of(r, hero)) CHECK_FALSE(r.world().get<BoneAttachment>(b)->enabled);
     r.engine.step(1);
     // It goes on moving as it did: each joint close to where its last step was taking it.
     const std::vector<Vec3> loaded = joints(r.world(), hero);
@@ -464,12 +464,11 @@ TEST_CASE("over the budget the oldest ragdolls at rest freeze, and what hits the
 TEST_CASE("a CharacterController3D goes with its ragdoll and stands where it gets up") {
     Rag r(kPersonModel, "humanoid");
     add_floor(r);
-    r.run("scene.spawn",
-          {{"name", "hero"},
-           {"components",
-            {{"Transform", {{"position", {0, 0, 0}}}},
-             {"CharacterController3D", {{"radius", 0.3}, {"height", 1.8}, {"center", {0, 0.9, 0}}}},
-             {"Animator", {{"model", r.glb}}}}}});
+    r.run("scene.spawn", {{"name", "hero"},
+                          {"components",
+                           {{"Transform", {{"position", {0, 0, 0}}}},
+                            {"CharacterController3D", {{"radius", 0.3}, {"height", 1.8}, {"center", {0, 0.9, 0}}}},
+                            {"Animator", {{"model", r.glb}}}}}});
     r.run("ragdoll.create", {{"entity", "hero"}});
     const Entity hero = named(r, "hero");
     r.engine.step(5);
@@ -521,10 +520,10 @@ TEST_CASE("a ragdoll with a roof over it waits to get up") {
     r.engine.step(2);
     knock_down(r, hero, "head", {0, 0, 25.0f});
     const Vec3 pelvis = r.world().world_position(bodies_of(r, hero).front());
-    r.run("scene.spawn", {{"name", "roof"},
-                          {"components",
-                           {{"Transform", {{"position", {pelvis.x, 0.9, pelvis.z}}}},
-                            {"Collider3D", {{"size", {4, 0.2, 4}}}}}}});
+    r.run("scene.spawn",
+          {{"name", "roof"},
+           {"components",
+            {{"Transform", {{"position", {pelvis.x, 0.9, pelvis.z}}}}, {"Collider3D", {{"size", {4, 0.2, 4}}}}}}});
     r.run("ragdoll.recover", {{"entity", "hero"}});
     r.engine.step(180);
     CHECK(doll(r, hero).state == RagdollState::Ragdoll);

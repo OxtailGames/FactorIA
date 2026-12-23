@@ -27,7 +27,7 @@ This page has the overview and the Animator component with its state machine. Th
 - [Sync markers and generated blends](animation/ANIMATION_3D_BLEND.md): `footL`/`footR` markers of 3D clips, `anim3d.sync_markers`, `anim3d.blend_space`, mirrored clips and strafes.
 - [Root motion and motion matching](animation/ANIMATION_3D_MOTION.md): a clip that moves its entity, the motion database `anim3d.motion_db` and the `MotionMatcher` that drives a character from a wanted velocity.
 - [Things on bones and sockets](animation/ANIMATION_3D_ATTACH.md): `BoneAttachment` (a sword in a hand, a hat on a head) and the named places of a model, `rig.add_socket`.
-- [Ragdolls](animation/ANIMATION_RAGDOLL.md): `ragdoll.create`, the bodies and joints of a skinned character: hit boxes while it is animated, simulated when let go.
+- [Ragdolls](animation/ANIMATION_RAGDOLL.md): `ragdoll.create` and the `Ragdoll` component: hit boxes while animated, then a character that falls (`ragdoll.activate`), lies where it falls and gets up (`ragdoll.recover`).
 - [Tweens and examples](animation/ANIMATION_TWEENS.md): `tween()` and `ease`, two worked examples, what is not there yet.
 - [Timelines](animation/ANIMATION_TIMELINE.md): `*.timeline.json` documents and the Timeline component: property, animation, card, fade, sound, music, event and command tracks on one clock.
 - [Character kits](animation/ANIMATION_KITS.md): `*.kit.json`, a character made of layers (body, hair, hat...) with colour ramps and rules such as "a helmet hides the hair", in sprite-sheet or rig form.
