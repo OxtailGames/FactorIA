@@ -230,10 +230,23 @@ Json manifest() {
     return c.doc;
 }
 
+namespace {
+thread_local int versionHolds = 0;
+thread_local std::optional<std::uint64_t> heldVersion;
+}  // namespace
+
+VersionHold::VersionHold() { ++versionHolds; }
+
+VersionHold::~VersionHold() {
+    if (--versionHolds == 0) heldVersion.reset();
+}
+
 std::uint64_t manifest_version() {
+    if (heldVersion) return *heldVersion;
     Cache& c = cache();
     std::lock_guard lock(c.mutex);
     refresh_locked(c);
+    if (versionHolds > 0) heldVersion = c.version;
     return c.version;
 }
 
