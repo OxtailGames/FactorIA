@@ -12,6 +12,7 @@ namespace fa::anim3d_gen_detail {
 struct Leg {
     int a = -1, b = -1, c = -1;
     bool front = false;
+    bool left = false;
     float poleSign = 1.0f;
     Vec3 restFoot{};
     float len = 0.0f;

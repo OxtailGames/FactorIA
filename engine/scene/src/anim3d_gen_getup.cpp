@@ -671,7 +671,7 @@ void side_keys(const Rise& r, float s, int lead, float arms, float hold, std::ve
     for (std::size_t i = 0; i < r.feet.size(); ++i) {
         LimbState& f = lying.foot[i];
         const Leg& leg = b.legs[i];
-        const bool left = i % 2 == 0, upper = left != (s > 0.0f);
+        const bool upper = leg.left != (s > 0.0f);
         const Vec3 hip = fr.pos[std::size_t(r.feet[i].a)];
         const Vec3 rest = rig.rest_head(r.feet[i].c) - rig.rest_head(r.feet[i].a);
         const float ahead = (upper ? 0.34f : 0.14f) * leg.len;
@@ -700,11 +700,11 @@ void side_keys(const Rise& r, float s, int lead, float arms, float hold, std::ve
     chest.wingOpen = b.bird ? 0.6f * arms : 0.0f;
     for (std::size_t i = 0; i < r.feet.size(); ++i) {
         const Leg& leg = b.legs[i];
-        const float side = i % 2 == 0 ? 1.0f : -1.0f;
+        const float side = leg.left ? 1.0f : -1.0f;
         LimbState& f = chest.foot[i];
         const Vec3 rest = rig.rest_head(r.feet[i].c);
         const float ahead = leg.front
-                                ? (i % 2 == std::size_t(lead) ? 0.65f : 0.5f)
+                                ? (leg.left == (lead == 0) ? 0.65f : 0.5f)
                                 : (b.bird ? 0.4f : 0.15f);  // a bird's well ahead: under its hips it would fold flat
         f.target = {rest.x * (leg.front ? 1.2f : 1.7f), rest.y, rest.z + ahead * leg.len};
         f.pole = leg.front ? Vec3{side, 0.4f, 0.5f * leg.poleSign} : Vec3{side, 0.2f, 0.5f * leg.poleSign};
@@ -745,7 +745,7 @@ void side_keys(const Rise& r, float s, int lead, float arms, float hold, std::ve
     sit.tail = -12.0f;
     sit.wingOpen = b.bird ? 0.4f * arms : 0.0f;
     for (std::size_t i = 0; i < r.feet.size(); ++i) {
-        const float side = i % 2 == 0 ? 1.0f : -1.0f;
+        const float side = b.legs[i].left ? 1.0f : -1.0f;
         if (b.bird)
             sit.foot[i].pole = {side, 0.6f, 0.3f * b.legs[i].poleSign};
         else
@@ -808,6 +808,13 @@ Result<Anim3DClip> make_get_up(const Rig3D& rig, const Json& paramsIn, const cha
             r.hands.push_back(make_limb(rig, b.arm[s][0], b.arm[s][1], b.arm[s][2], Vec3{0.0f, 0.0f, -1.0f}));
         }
     }
+    for (const auto* limbs : {&r.feet, &r.hands})
+        for (const Limb3& l : *limbs)
+            if (l.l1 < 1e-3f || l.l2 < 1e-3f)
+                return make_error(
+                    std::format("{} needs limbs with a length: '{}' or '{}' starts where the next bone does", kind,
+                                rig.skeleton->nodes[std::size_t(l.a)].name, rig.skeleton->nodes[std::size_t(l.b)].name),
+                    "Check the rig fit with rig.info.");
     for (int n : rig.bones) {
         bool limb = false;
         for (const auto* limbs : {&r.feet, &r.hands})
@@ -824,7 +831,10 @@ Result<Anim3DClip> make_get_up(const Rig3D& rig, const Json& paramsIn, const cha
 
     std::vector<Key> keys;
     std::vector<Plant> plants;
-    const float hold = 0.12f / duration;  // the resting pose does not move for 0.12 s
+    // The resting pose does not move for 0.12 s, up to the next sample (build_clip's count); with very few samples a second
+    // it stops at 0.15 of the clip, before the first movement.
+    const float samples = std::max(2.0f, std::ceil(duration * fps - 1e-4f));
+    const float hold = std::min(std::ceil(0.12f / duration * samples - 1e-4f) / samples, 0.15f);
     const int lead = side == "l" ? 0 : 1;
     if (b.humanoid)
         humanoid_keys(r, front, lead, arms, hold, keys, plants);
@@ -852,6 +862,13 @@ Result<Anim3DClip> make_get_up(const Rig3D& rig, const Json& paramsIn, const cha
     const char* from = b.humanoid ? (front ? "lying face down" : "lying on the back")
                                   : (front ? "lying on the left side" : "lying on the right side");
     finish_clip(clip, kind, p, doc, std::format("{}: gets up from {} in {:.2f} s", kind, from, duration));
+    // Where the hips lie in the clip's first pose, for whoever places the entity over a body at rest.
+    Pose lying = rig.rest;
+    sample_anim3d(clip, bind_anim3d(clip, *rig.skeleton), *rig.skeleton, 0.0f, lying);
+    const Vec3 hips = pose_frame(*rig.skeleton, lying).pos[std::size_t(b.root)];
+    Json at = Json::array();
+    for (int i = 0; i < 3; ++i) at.push_back(std::round(double(hips[i]) * 1e4) / 1e4);
+    clip.generated["lyingHips"] = std::move(at);
     return clip;
 }
 
@@ -867,8 +884,8 @@ void append_kinds_getup(std::vector<GenKind>& out) {
                                    "furthest. A bird is not changed by it.",
                                    "r"));
     params.push_back(catalog_param("arms",
-                                   "How much the arms help. A humanoid below 0.2 gets up without its hands touching "
-                                   "the ground; a quadruped with more sits up higher on its front legs; a bird with "
+                                   "How much the arms help. A humanoid below 0.2 gets up without leaning on its "
+                                   "hands; a quadruped with more sits up higher on its front legs; a bird with "
                                    "more opens its wings further.",
                                    1, 0, 1));
     params.push_back(catalog_param("lieHeight",
@@ -890,12 +907,14 @@ void append_kinds_getup(std::vector<GenKind>& out) {
     add("get_up_front",
         "Gets up from the ground and plays once: a humanoid lying face down puts its hands under its shoulders, pushes "
         "up, brings a knee forward and stands; a quadruped or bird lying on its LEFT side rolls onto its chest and "
-        "rises, front legs first. Starts still, in a resting pose, and ends in the first pose of idle.",
+        "rises, front legs first. Starts still, in a resting pose, and ends in the first pose of idle. Play it with "
+        "Animator.rootMotion off.",
         true);
     add("get_up_back",
         "Gets up from the ground and plays once: a humanoid lying on its back sits up, leans on a hand, gets its feet "
         "under it and stands; a quadruped or bird lying on its RIGHT side rolls onto its chest and rises, front legs "
-        "first. Starts still, in a resting pose, and ends in the first pose of idle.",
+        "first. Starts still, in a resting pose, and ends in the first pose of idle. Play it with Animator.rootMotion "
+        "off.",
         false);
 }
 

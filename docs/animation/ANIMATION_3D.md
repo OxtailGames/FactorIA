@@ -366,8 +366,13 @@ stride. The arms swing against the legs (`armSwing`, `elbowBend`), the torso lea
 **Getting up.** `get_up_front` and `get_up_back` are made to follow a body that has come to rest on the ground. Each starts in a
 resting pose (lowest bones `lieHeight` above y = 0, limbs loose and unequal), holds it still for 0.12 s so that a pose can be
 matched into it, and ends at 0.9 of the clip in the first pose of the rig's `idle`, with the root where the entity is; the event
-(`up` by default) is at that point. The entity is not moved by the clip: put it where the body should stand, with its forward
-along the body (face down the head is toward +Z, on the back toward -Z, before the entity's own turn). `side` picks the leading
+(`up` by default) is at that point. Play them with `Animator.rootMotion` off: the clip moves the hips from where they lie to over
+the feet, and the entity stands still. The hips do not lie over the entity: `generated.lyingHips` is their place in the first pose,
+in the space of the model. To start from a body at rest, turn the entity as the body lies (a humanoid face down has its head
+toward the entity's +Z and on its back toward -Z; a quadruped or a bird on its side toward +Z in both clips) and put it at
+`the hips of the body - the entity's rotation x its scale x lyingHips`. Unlike the other generated clips these keep
+quaternion keys (`"rotation": "quat"`): `anim3d.set_keys` takes four numbers for a rotation of theirs, and the joint `limits` of
+`anim.check` do not apply. `side` picks the leading
 side, `arms` how much the arms help and `duration` the length (2.8 s for a humanoid, 2.4 s for a quadruped or a bird).
 
 Example: `factoria call anim3d.generate '{"rig":"assets/models/hero.rig.glb","kind":"walk","params":{"strideLength":1.6}}'`

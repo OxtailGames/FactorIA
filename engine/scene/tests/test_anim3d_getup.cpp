@@ -167,7 +167,22 @@ TEST_CASE("anim3d_gen get up: the resting pose is low, on the right side up, and
                 CHECK(rotation_angle_deg(a.rotation[i] * c.rotation[i].conjugate()) < 0.05f);
                 CHECK(length(a.translation[i] - c.translation[i]) < 1e-4f);
             }
+            const Json& at = clip.generated["lyingHips"];
+            REQUIRE(at.size() == 3);
+            for (int i = 0; i < 3; ++i)
+                CHECK(at[std::size_t(i)].get<float>() == doctest::Approx(fr.pos[root][i]).epsilon(1e-3));
         }
+}
+
+TEST_CASE("anim3d_gen get up: the rest lasts its 0.12 s at any number of samples a second") {
+    for (const char* params : {R"({"fps":8})", R"({"fps":30,"duration":1})", R"({"fps":24,"duration":3.3})"}) {
+        INFO(params);
+        const Baked& b = *person();
+        const Anim3DClip clip = generate(b, "get_up_back", params);
+        const Pose a = pose_at(b, clip, 0.0f), c = pose_at(b, clip, 0.119f);
+        for (std::size_t i = 0; i < a.rotation.size(); ++i)
+            CHECK(rotation_angle_deg(a.rotation[i] * c.rotation[i].conjugate()) < 0.05f);
+    }
 }
 
 TEST_CASE("anim3d_gen get up: nothing sinks into the ground and no bone snaps") {
