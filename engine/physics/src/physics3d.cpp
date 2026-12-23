@@ -2562,7 +2562,7 @@ void Physics3D::step(World& world, float dt) {
             for (std::size_t i : toiBodies) inScope[i] = 0;
         }
         iterate(held, true);  // after the motion: the relax pass of the contacts, the simple pairs and the joints
-        measure_joints();
+        measure_joints(h);
         {  // settling: a slow rotating body pressed against another dynamic body loses speed (a capsule rolling on a pile
             // has no other brake). A body alone on the ground keeps its motion: a puck, a ball rolling down a gentle slope,
             // a spin. (Damping those too made the pit of 1000 never sleep: what settles a pile is its own contacts.)

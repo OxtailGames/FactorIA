@@ -115,6 +115,7 @@ void Physics3D::build_joint(JointState& j, const Body& a, const Body* b, const J
         jt.type == JointType3D::Slider ? dot(d, aw) : (jt.type == JointType3D::Distance ? j.restLength : 0.0f);
     j.angle = 0.0f;
     j.stallTime = 0.0f;
+    j.carriedP = j.carriedL = {};
     j.pImp = j.aImp = {};
     j.lowImp = j.upImp = j.motorImp = 0.0f;
     j.swingImp = j.twistLowImp = j.twistUpImp = j.rodImp = j.springImp = 0.0f;
@@ -1051,7 +1052,10 @@ void Physics3D::finish_joints(World& world, float dt) {
                 j.seenRecord = jt->reference;  // (assigning equal contents is no change)
                 j.seenBody = j.conn;
             }
-            if (j.measured) finish_reaction(world, j, *jt, dt);
+            if (j.measured)
+            finish_reaction(world, j, *jt, dt);
+        else
+            j.carriedP = j.carriedL = {};  // asleep: the bodies have no velocity left
         }
     }
 }

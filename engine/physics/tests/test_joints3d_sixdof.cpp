@@ -1,0 +1,526 @@
+// Joint3D: the sixDof type, the orientation motor, breaking and the reactions.
+#include <doctest.h>
+
+#include <cmath>
+#include <string>
+#include <vector>
+
+#include "fa/core/jobs.h"
+#include "fa/physics/physics.h"
+#include "fa/scene/serialize.h"
+
+using namespace fa;
+
+namespace {
+
+constexpr float kDt = 1.0f / 60.0f;
+constexpr float kG = 9.81f;
+constexpr float kRad = 3.14159265f / 180.0f;
+
+struct Sim {
+    World world;
+    Physics physics;
+    std::vector<Json> broken;  // the data of every "joint.broken" event, in order
+    Sim() { physics.init(PhysicsSettings{}); }
+    void run(int steps) {
+        for (int i = 0; i < steps; ++i) {
+            world.events().clear();
+            physics.step(world, kDt);
+            for (const GameEvent& e : world.events().game)
+                if (e.name == "joint.broken") broken.push_back(e.data);
+            world.advance_clock(kDt);
+            world.flush();
+        }
+    }
+    bool awake(const std::string& id) const {
+        for (const Json& body : physics.debug_state(world))
+            if (body.value("entity", std::string()) == id) return body.value("awake", false);
+        return false;
+    }
+};
+
+Entity add_box(World& w, const char* id, Vec3 pos, Vec3 size, bool dynamic) {
+    Entity e = w.create(id, id);
+    w.get<Transform>(e)->position = pos;
+    w.add<Collider3D>(e).size = size;
+    if (dynamic) w.add<RigidBody3D>(e);
+    return e;
+}
+
+void save_and_load(const World& from, World& to) {
+    const std::string text = save_scene(from).dump();
+    auto parsed = parse_json(text, "saved.scene.json");
+    REQUIRE(parsed.ok());
+    const LoadReport r = load_scene(to, parsed.value(), "saved.scene.json");
+    REQUIRE(r.ok());
+}
+
+// A level 1 m rod (1 kg) joined to the world at its left end, which is at the origin.
+Entity add_rod(World& w, JointType3D type, float scale = 1.0f) {
+    Entity e = add_box(w, "rod", {0.5f * scale, 0, 0}, {scale, 0.1f * scale, 0.1f * scale}, true);
+    Joint3D& j = w.add<Joint3D>(e);
+    j.type = type;
+    j.anchor = {-0.5f * scale, 0, 0};
+    return e;
+}
+
+// A box of `mass` kg hanging 1 m under its joint with the world.
+Entity add_weight(World& w, const char* id, JointType3D type, float mass, float x = 0.0f) {
+    Entity e = add_box(w, id, {x, -1.0f, 0}, {0.2f, 0.2f, 0.2f}, true);
+    w.get<RigidBody3D>(e)->mass = mass;
+    Joint3D& j = w.add<Joint3D>(e);
+    j.type = type;
+    j.anchor = {0, 1.0f, 0};
+    j.axis = {0, 1, 0};  // hinge, slider: along the load
+    if (type == JointType3D::Slider) {
+        j.useLimits = true;
+        j.lowerLimit = 0.0f;
+        j.upperLimit = 0.0f;
+    }
+    return e;
+}
+
+// The angle about z of the rod's end, degrees.
+float rod_angle(const World& w, Entity e) {
+    const Vec3 p = w.world_position(e);
+    return std::atan2(p.y, p.x) / kRad;
+}
+
+// Degrees turned about z, of a body that only turns about it.
+float turned_z(const World& w, Entity e) { return w.get<Transform>(e)->rotation.z; }
+
+constexpr JointType3D kAllTypes[] = {JointType3D::Hinge,  JointType3D::Ball,     JointType3D::Fixed,
+                                     JointType3D::Slider, JointType3D::Distance, JointType3D::SixDof};
+
+}  // namespace
+
+TEST_CASE("3d joint sixdof: with everything locked it holds as a fixed joint does") {
+    for (const JointType3D type : {JointType3D::Fixed, JointType3D::SixDof}) {
+        CAPTURE(static_cast<int>(type));
+        Sim s;
+        Entity rod = add_rod(s.world, type);
+        s.run(180);
+        const Vec3 p = s.world.world_position(rod);
+        CHECK(std::fabs(p.x - 0.5f) < 0.01f);
+        CHECK(std::fabs(p.y) < 0.01f);
+        CHECK(std::fabs(p.z) < 0.001f);
+        CHECK(std::fabs(turned_z(s.world, rod)) < 0.5f);
+        const Joint3D& j = *s.world.get<Joint3D>(rod);
+        CHECK(j.reactionForce.y == doctest::Approx(kG).epsilon(0.02));
+        CHECK(j.reactionTorque.z == doctest::Approx(0.5f * kG).epsilon(0.02));
+    }
+}
+
+TEST_CASE("3d joint sixdof: each axis locked, limited or free on its own") {
+    SUBCASE("a translation is limited, the others locked") {
+        Sim s;
+        Entity box = add_box(s.world, "box", {0, 0, 0}, {0.2f, 0.2f, 0.2f}, true);
+        Joint3D& j = s.world.add<Joint3D>(box);
+        j.type = JointType3D::SixDof;
+        j.linearY = JointMotion3D::Limited;
+        j.linearLower = {0, -0.5f, 0};
+        j.linearUpper = {0, 0, 0};
+        s.world.get<RigidBody3D>(box)->velocity = {2.0f, 0, 2.0f};
+        s.run(120);
+        const Vec3 p = s.world.world_position(box);
+        CHECK(p.y == doctest::Approx(-0.5f).epsilon(0.02));
+        CHECK(std::fabs(p.x) < 0.01f);
+        CHECK(std::fabs(p.z) < 0.01f);
+    }
+    SUBCASE("the twist is limited") {
+        Sim s;
+        Entity rod = add_rod(s.world, JointType3D::SixDof);
+        Joint3D& j = *s.world.get<Joint3D>(rod);
+        j.angularZ = JointMotion3D::Limited;
+        j.angularLower = {0, 0, -30};
+        j.angularUpper = {0, 0, 30};
+        j.damping = 3.0f;
+        s.run(240);
+        CHECK(rod_angle(s.world, rod) == doctest::Approx(-30.0f).epsilon(0.03));
+        CHECK(j.angle == doctest::Approx(-30.0f).epsilon(0.03));
+    }
+    SUBCASE("a swing about X is limited, one side further than the other") {
+        // axis = the rod: Z is along it and X = world -Z, so falling is a positive turn about X.
+        Sim s;
+        Entity rod = add_rod(s.world, JointType3D::SixDof);
+        Joint3D& j = *s.world.get<Joint3D>(rod);
+        j.axis = {1, 0, 0};
+        j.angularX = JointMotion3D::Limited;
+        j.angularLower = {-10, 0, 0};
+        j.angularUpper = {25, 0, 0};
+        s.run(240);
+        CHECK(rod_angle(s.world, rod) == doctest::Approx(-25.0f).epsilon(0.03));
+        CHECK(std::fabs(s.world.world_position(rod).z) < 0.01f);
+    }
+    SUBCASE("a swing about Y is limited") {
+        // axis = world up: X stays world X and Y = world -Z, so falling is a positive turn about Y.
+        Sim s;
+        Entity rod = add_rod(s.world, JointType3D::SixDof);
+        Joint3D& j = *s.world.get<Joint3D>(rod);
+        j.axis = {0, 1, 0};
+        j.angularY = JointMotion3D::Limited;
+        j.angularLower = {0, -40, 0};
+        j.angularUpper = {0, 15, 0};
+        s.run(240);
+        CHECK(rod_angle(s.world, rod) == doctest::Approx(-15.0f).epsilon(0.04));
+    }
+    SUBCASE("a free translation moves, a spring holds it at its rest value") {
+        Sim s;
+        Entity box = add_box(s.world, "box", {0, 0, 0}, {0.2f, 0.2f, 0.2f}, true);
+        Joint3D& j = s.world.add<Joint3D>(box);
+        j.type = JointType3D::SixDof;
+        j.linearY = JointMotion3D::Free;
+        j.linearSpringHertz = {0, 2.0f, 0};
+        j.linearSpringRest = {0, 0.3f, 0};
+        s.run(240);
+        const float omega = 2.0f * 3.14159265f * 2.0f;
+        CHECK(s.world.world_position(box).y == doctest::Approx(0.3f - kG / (omega * omega)).epsilon(0.05));
+    }
+    SUBCASE("an angular spring turns a free axis to its rest value") {
+        Sim s;
+        Entity box = add_box(s.world, "box", {0, 0, 0}, {0.2f, 0.2f, 0.2f}, true);
+        Joint3D& j = s.world.add<Joint3D>(box);
+        j.type = JointType3D::SixDof;
+        j.angularZ = JointMotion3D::Free;
+        j.angularSpringHertz = {0, 0, 2.0f};
+        j.angularSpringRest = {0, 0, 40.0f};
+        s.run(240);
+        CHECK(turned_z(s.world, box) == doctest::Approx(40.0f).epsilon(0.02));
+    }
+}
+
+TEST_CASE("3d joint sixdof: a motor per axis, with no more than its force") {
+    Sim s;
+    Entity box = add_box(s.world, "box", {0, 0, 0}, {0.2f, 0.2f, 0.2f}, true);
+    Joint3D& j = s.world.add<Joint3D>(box);
+    j.type = JointType3D::SixDof;
+    SUBCASE("linear: reaches its speed and holds the weight") {
+        j.linearY = JointMotion3D::Free;
+        j.linearMotorSpeed = {0, 0.5f, 0};
+        j.linearMotorForce = {0, 20.0f, 0};
+        s.run(120);
+        CHECK(s.world.world_position(box).y > 0.85f);  // (gravity pulls during each sub-step before the motor does)
+        CHECK(s.world.world_position(box).y < 1.01f);
+        CHECK(s.world.get<RigidBody3D>(box)->velocity.y == doctest::Approx(0.5f).epsilon(0.02));
+        CHECK(s.world.get<Joint3D>(box)->reactionForce.y == doctest::Approx(kG).epsilon(0.02));
+    }
+    SUBCASE("linear: too weak for the weight it sinks") {
+        j.linearY = JointMotion3D::Free;
+        j.linearMotorSpeed = {0, 0.5f, 0};
+        j.linearMotorForce = {0, 5.0f, 0};
+        s.run(60);
+        CHECK(s.world.world_position(box).y < -1.0f);
+    }
+    SUBCASE("angular, and switched off it lets go") {
+        j.angularZ = JointMotion3D::Free;
+        j.angularMotorSpeed = {0, 0, 90.0f};
+        j.angularMotorTorque = {0, 0, 10.0f};
+        s.run(60);
+        CHECK(turned_z(s.world, box) == doctest::Approx(90.0f).epsilon(0.02));
+        s.world.get<Joint3D>(box)->angularMotorTorque = {};
+        s.world.get<RigidBody3D>(box)->angularVelocity = {};
+        s.run(30);
+        CHECK(turned_z(s.world, box) == doctest::Approx(90.0f).epsilon(0.02));
+    }
+    SUBCASE("angular: torque 0 is no motor") {
+        j.angularZ = JointMotion3D::Free;
+        j.angularMotorSpeed = {0, 0, 90.0f};
+        s.run(60);
+        CHECK(std::fabs(turned_z(s.world, box)) < 0.1f);
+    }
+}
+
+TEST_CASE("3d joint motor: it turns a ball or sixdof joint to targetRotation") {
+    for (const JointType3D type : {JointType3D::Ball, JointType3D::SixDof}) {
+        CAPTURE(static_cast<int>(type));
+        for (const float ratio : {1.0f, 0.4f}) {
+            CAPTURE(ratio);
+            Sim s;
+            Entity box = add_box(s.world, "box", {0, 0, 0}, {0.4f, 0.2f, 0.2f}, true);
+            Joint3D& j = s.world.add<Joint3D>(box);
+            j.type = type;
+            j.angularX = j.angularY = j.angularZ = JointMotion3D::Free;
+            j.targetRotation = {0, 0, 60};
+            j.motorHertz = 3.0f;
+            j.motorDampingRatio = ratio;
+            j.maxMotorTorque = 100.0f;
+            float most = 0.0f;
+            for (int i = 0; i < 180; ++i) {
+                s.run(1);
+                most = std::max(most, turned_z(s.world, box));
+            }
+            CHECK(turned_z(s.world, box) == doctest::Approx(60.0f).epsilon(0.01));
+            CHECK(most < (ratio >= 1.0f ? 61.0f : 80.0f));
+        }
+    }
+}
+
+TEST_CASE("3d joint motor: holds a load, and torque 0 or hertz 0 is free") {
+    for (const JointType3D type : {JointType3D::Ball, JointType3D::SixDof}) {
+        CAPTURE(static_cast<int>(type));
+        Sim s;
+        Entity rod = add_rod(s.world, type);
+        Joint3D& j = *s.world.get<Joint3D>(rod);
+        j.angularX = j.angularY = j.angularZ = JointMotion3D::Free;
+        j.motorHertz = 10.0f;
+        j.maxMotorTorque = 100.0f;
+        // Writing the target every step (what drives a ragdoll) neither rebuilds the joint nor lets the load drop.
+        s.run(60);
+        const ArrayF32 reference = s.world.get<Joint3D>(rod)->reference;
+        float lowest = 0.0f, low = 0.0f, high = -90.0f;
+        for (int i = 0; i < 120; ++i) {
+            s.world.get<Joint3D>(rod)->targetRotation = {0, 0, i % 2 ? 0.001f : 0.0f};
+            s.run(1);
+            const float a = rod_angle(s.world, rod);
+            lowest = std::min(lowest, a);
+            if (i >= 60) low = i == 60 ? a : std::min(low, a), high = std::max(high, a);
+        }
+        CHECK(lowest > -3.0f);
+        CHECK(high - low < 0.05f);  // no jitter
+        CHECK(s.world.get<Joint3D>(rod)->reference == reference);
+        CHECK(s.world.get<Joint3D>(rod)->reactionTorque.z == doctest::Approx(0.5f * kG).epsilon(0.03));
+
+        SUBCASE("less torque than the load needs") {
+            s.world.get<Joint3D>(rod)->maxMotorTorque = 3.0f;
+            s.run(30);
+            CHECK(rod_angle(s.world, rod) < -20.0f);
+        }
+        SUBCASE("torque 0") {
+            s.world.get<Joint3D>(rod)->maxMotorTorque = 0.0f;
+            s.run(20);
+            CHECK(rod_angle(s.world, rod) < -20.0f);
+            CHECK(std::fabs(s.world.get<Joint3D>(rod)->reactionTorque.z) < 0.01f);
+        }
+        SUBCASE("hertz 0") {
+            s.world.get<Joint3D>(rod)->motorHertz = 0.0f;
+            s.run(20);
+            CHECK(rod_angle(s.world, rod) < -20.0f);
+        }
+    }
+}
+
+TEST_CASE("3d joint motor: stiff on a light body it does not jitter") {
+    for (const float hertz : {30.0f, 500.0f}) {
+        CAPTURE(hertz);
+        Sim s;
+        Entity box = add_box(s.world, "box", {0, 0, 0}, {0.05f, 0.05f, 0.05f}, true);
+        s.world.get<RigidBody3D>(box)->mass = 0.01f;
+        Joint3D& j = s.world.add<Joint3D>(box);
+        j.type = JointType3D::Ball;
+        j.targetRotation = {20, 30, 40};
+        j.motorHertz = hertz;
+        j.maxMotorTorque = 1000.0f;
+        s.run(60);
+        const Vec3 settled = s.world.get<Transform>(box)->rotation;
+        for (int i = 0; i < 60; ++i) {
+            s.run(1);
+            CHECK(length(s.world.get<Transform>(box)->rotation - settled) < 0.1f);
+        }
+        const Quat want = Quat::from_euler_deg({20, 30, 40});
+        const Quat got = Quat::from_euler_deg(s.world.get<Transform>(box)->rotation);
+        CHECK(length(got.rotate({1, 0, 0}) - want.rotate({1, 0, 0})) < 0.01f);
+        CHECK(length(got.rotate({0, 1, 0}) - want.rotate({0, 1, 0})) < 0.01f);
+    }
+}
+
+TEST_CASE("3d joint motor: at its target the island sleeps, a new target wakes it") {
+    Sim s;
+    Entity box = add_box(s.world, "box", {0, 0, 0}, {0.4f, 0.2f, 0.2f}, true);
+    Joint3D& j = s.world.add<Joint3D>(box);
+    j.type = JointType3D::Ball;
+    j.targetRotation = {0, 0, 30};
+    j.motorHertz = 4.0f;
+    j.maxMotorTorque = 50.0f;
+    s.run(240);
+    CHECK_FALSE(s.awake("box"));
+    CHECK(turned_z(s.world, box) == doctest::Approx(30.0f).epsilon(0.02));
+    s.world.get<Joint3D>(box)->targetRotation = {0, 0, -30};
+    s.run(1);
+    CHECK(s.awake("box"));
+    s.run(240);
+    CHECK_FALSE(s.awake("box"));
+    CHECK(turned_z(s.world, box) == doctest::Approx(-30.0f).epsilon(0.02));
+}
+
+TEST_CASE("3d joint break: a hanging mass breaks over its weight and not under it, once") {
+    for (const JointType3D type : kAllTypes) {
+        CAPTURE(static_cast<int>(type));
+        Sim s;
+        Entity holds = add_weight(s.world, "holds", type, 10.0f);
+        Entity breaks = add_weight(s.world, "breaks", type, 10.0f, 2.0f);
+        s.world.get<Joint3D>(holds)->breakForce = 10.0f * kG / 0.9f;
+        s.world.get<Joint3D>(breaks)->breakForce = 10.0f * kG * 0.9f;
+        s.run(120);
+        CHECK_FALSE(s.world.get<Joint3D>(holds)->broken);
+        CHECK(s.world.get<Joint3D>(holds)->reactionForce.y == doctest::Approx(10.0f * kG).epsilon(0.02));
+        CHECK(s.world.world_position(holds).y == doctest::Approx(-1.0f).epsilon(0.02));
+        CHECK(s.world.get<Joint3D>(breaks)->broken);
+        CHECK(length(s.world.get<Joint3D>(breaks)->reactionForce) == 0.0f);
+        CHECK(s.world.world_position(breaks).y < -5.0f);
+        REQUIRE(s.broken.size() == 1);
+        CHECK(s.broken[0].value("id", std::string()) == "breaks");
+        CHECK(s.broken[0].value("connected", std::string("?")).empty());
+        CHECK(s.broken[0].value("force", 0.0) > 10.0 * kG * 0.9);
+    }
+}
+
+TEST_CASE("3d joint break: by torque, and two in one step are told in the order they were made") {
+    Sim s;
+    for (const char* id : {"a", "b"}) {
+        Entity e = add_box(s.world, id, {0.5f, 0, id[0] == 'a' ? 0.0f : 2.0f}, {1.0f, 0.1f, 0.1f}, true);
+        Joint3D& j = s.world.add<Joint3D>(e);
+        j.type = JointType3D::Fixed;
+        j.anchor = {-0.5f, 0, 0};
+        j.breakTorque = 0.5f * kG * 0.9f;
+    }
+    Entity c = add_box(s.world, "c", {0.5f, 0, 4.0f}, {1.0f, 0.1f, 0.1f}, true);
+    Joint3D& j = s.world.add<Joint3D>(c);
+    j.type = JointType3D::SixDof;
+    j.anchor = {-0.5f, 0, 0};
+    j.breakTorque = 0.5f * kG / 0.9f;
+    s.run(60);
+    CHECK_FALSE(s.world.get<Joint3D>(c)->broken);
+    REQUIRE(s.broken.size() == 2);
+    CHECK(s.broken[0].value("id", std::string()) == "a");
+    CHECK(s.broken[1].value("id", std::string()) == "b");
+    CHECK(s.broken[0].value("torque", 0.0) > 0.5 * kG * 0.9);
+}
+
+TEST_CASE("3d joint break: saved broken, let go by hand, and joined again") {
+    Sim s;
+    Entity e = add_weight(s.world, "weight", JointType3D::Ball, 2.0f);
+    s.world.get<Joint3D>(e)->breakForce = 5.0f;
+    s.run(30);
+    REQUIRE(s.broken.size() == 1);
+
+    SUBCASE("a save after breaking keeps it broken") {
+        Sim loaded;
+        save_and_load(s.world, loaded.world);
+        const Entity again = loaded.world.find_by_id("weight");
+        const float y = loaded.world.world_position(again).y;
+        loaded.run(30);
+        CHECK(loaded.world.get<Joint3D>(again)->broken);
+        CHECK(loaded.world.world_position(again).y < y - 0.5f);
+        CHECK(loaded.broken.empty());
+    }
+    SUBCASE("broken = false joins them where they are now") {
+        const float y = s.world.world_position(e).y;
+        s.world.get<Joint3D>(e)->breakForce = 0.0f;
+        s.world.get<Joint3D>(e)->broken = false;
+        s.run(60);
+        CHECK(s.world.world_position(e).y == doctest::Approx(y).epsilon(0.05));
+        CHECK(s.world.get<Joint3D>(e)->reactionForce.y == doctest::Approx(2.0f * kG).epsilon(0.02));
+        s.world.get<Joint3D>(e)->broken = true;  // by hand: no event
+        s.run(30);
+        CHECK(s.world.world_position(e).y < y - 0.5f);
+        CHECK(s.broken.size() == 1);
+    }
+}
+
+TEST_CASE("3d joint break: the two bodies collide again") {
+    Sim s;
+    Entity floor = add_box(s.world, "floor", {0, 0, 0}, {4.0f, 0.2f, 4.0f}, false);
+    Entity box = add_box(s.world, "box", {0, 1.0f, 0}, {0.4f, 0.4f, 0.4f}, true);
+    Joint3D& j = s.world.add<Joint3D>(box);
+    j.type = JointType3D::SixDof;
+    j.connected = floor;
+    j.linearY = JointMotion3D::Free;
+    s.run(90);
+    CHECK(s.world.world_position(box).y < -1.0f);  // joined: they pass through each other
+    s.world.get<Joint3D>(box)->broken = true;
+    s.world.get<Transform>(box)->position = {0, 1.0f, 0};
+    s.world.get<RigidBody3D>(box)->velocity = {};
+    s.run(90);
+    CHECK(s.world.world_position(box).y == doctest::Approx(0.3f).epsilon(0.05));
+}
+
+// Only this way round: a heavy body hanging from a light one sinks away with every joint type (the solver's iterations).
+TEST_CASE("3d joint sixdof: a light body driven under one 1000 times heavier") {
+    Sim s;
+    Entity top = add_weight(s.world, "top", JointType3D::SixDof, 1000.0f);
+    Entity low = add_box(s.world, "low", {0, -2.0f, 0}, {0.2f, 0.2f, 0.2f}, true);
+    Joint3D& j = s.world.add<Joint3D>(low);
+    j.type = JointType3D::SixDof;
+    j.connected = top;
+    j.anchor = {0, 0.5f, 0};
+    j.angularZ = JointMotion3D::Free;
+    j.targetRotation = {0, 0, 30};
+    j.motorHertz = 3.0f;
+    j.maxMotorTorque = 1e5f;
+    s.run(30);
+    CHECK(length(s.world.world_position(top) - Vec3{0, -1.0f, 0}) < 0.01f);
+    CHECK(length(s.world.world_position(low) - s.world.world_position(top)) == doctest::Approx(1.0f).epsilon(0.02));
+    CHECK(turned_z(s.world, low) > 5.0f);
+}
+
+// A locked joint held 1 m from the centre of mass of a small box: solved axis by axis it swung ever harder.
+TEST_CASE("3d joint sixdof: locked far from the centre of mass it stays still") {
+    Sim s;
+    Entity e = add_weight(s.world, "top", JointType3D::SixDof, 1.0f);
+    s.world.get<RigidBody3D>(e)->velocity = {0.05f, 0, 0};
+    float most = 0.0f;
+    for (int i = 0; i < 300; ++i) {
+        s.run(1);
+        most = std::max(most, length(s.world.get<Transform>(e)->rotation));
+    }
+    CHECK(most < 0.1f);
+    CHECK(length(s.world.world_position(e) - Vec3{0, -1.0f, 0}) < 0.01f);
+}
+
+TEST_CASE("3d joint sixdof: scales 0.01 and 100") {
+    for (const float scale : {0.01f, 100.0f}) {
+        CAPTURE(scale);
+        Sim s;
+        Entity box = add_box(s.world, "box", {0, 0, 0}, {0.2f * scale, 0.2f * scale, 0.2f * scale}, true);
+        Joint3D& j = s.world.add<Joint3D>(box);
+        j.type = JointType3D::SixDof;
+        j.linearY = JointMotion3D::Limited;
+        j.linearLower = {0, -0.5f * scale, 0};
+        j.linearUpper = {};
+        j.targetRotation = {0, 0, 45};
+        j.angularZ = JointMotion3D::Free;
+        j.motorHertz = 3.0f;
+        j.maxMotorTorque = 1e9f;
+        s.run(480);
+        CHECK(s.world.world_position(box).y == doctest::Approx(-0.5f * scale).epsilon(0.05));
+        CHECK(turned_z(s.world, box) == doctest::Approx(45.0f).epsilon(0.02));
+    }
+}
+
+TEST_CASE("3d joint sixdof: the same result with 0, 1 and 8 job threads") {
+    auto simulate = [](int threads) {
+        const jobs::Settings settings = threads == 0 ? jobs::Settings::inline_jobs() : jobs::Settings::threads(threads);
+        REQUIRE(jobs::start(settings));
+        std::string out;
+        {
+            Sim s;
+            Entity previous = kNullEntity;
+            for (int i = 0; i < 8; ++i) {
+                const std::string id = "link" + std::to_string(i);
+                Entity e = add_box(s.world, id.c_str(), {static_cast<float>(i) * 0.5f, 0, 0}, {0.4f, 0.1f, 0.1f}, true);
+                Joint3D& j = s.world.add<Joint3D>(e);
+                j.type = i % 3 ? JointType3D::SixDof : JointType3D::Ball;
+                j.connected = previous;
+                j.anchor = {-0.25f, 0, 0};
+                j.linearX = JointMotion3D::Limited;
+                j.linearLower = {-0.05f, 0, 0};
+                j.linearUpper = {0.05f, 0, 0};
+                j.angularY = j.angularZ = JointMotion3D::Limited;
+                j.angularSpringHertz = {0, 1.0f, 0};
+                j.targetRotation = {0, 0, 10};
+                j.motorHertz = 2.0f;
+                if (i == 3) j.breakForce = 20.0f;
+                previous = e;
+            }
+            s.run(120);
+            out = save_scene(s.world).dump();
+            for (const Json& event : s.broken) out += event.dump();
+        }
+        jobs::stop();
+        return out;
+    };
+    const std::string inline_ = simulate(0);
+    CHECK(inline_.find("\"broken\":true") != std::string::npos);
+    CHECK(simulate(1) == inline_);
+    CHECK(simulate(8) == inline_);
+}

@@ -579,3 +579,5 @@ file: voxel_runtime_tests.cpp
 file: geo_cache_play_test.cpp
 # test_joints3d_limits.cpp: the same (3D joints and 3D physics components)
 file: test_joints3d_limits.cpp
+# test_joints3d_sixdof.cpp: the same (3D joints and 3D physics components)
+file: test_joints3d_sixdof.cpp

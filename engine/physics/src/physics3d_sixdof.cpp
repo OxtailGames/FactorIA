@@ -11,6 +11,49 @@
 
 namespace fa::detail {
 
+// Symmetric and positive: eliminated without pivoting.
+void Physics3D::factor_rows(Rows6& r, const Body& A, const Body* B, Vec3 leverA, Vec3 leverB) {
+    for (int i = 0; i < r.n; ++i) {
+        const Vec3 wa = cross(leverA, r.lin[i]) + r.ang[i];
+        const Vec3 wb = cross(leverB, r.lin[i]) + r.ang[i];
+        for (int k = 0; k < r.n; ++k) {
+            float v = A.invMass * dot(r.lin[i], r.lin[k]) +
+                      dot(wa, inv_inertia_mul(A, cross(leverA, r.lin[k]) + r.ang[k]));
+            if (B)
+                v += B->invMass * dot(r.lin[i], r.lin[k]) +
+                     dot(wb, inv_inertia_mul(*B, cross(leverB, r.lin[k]) + r.ang[k]));
+            r.lu[i][k] = v;
+        }
+    }
+    float diag[6] = {};
+    for (int i = 0; i < r.n; ++i) diag[i] = r.lu[i][i];
+    for (int c = 0; c < r.n; ++c) {
+        r.used[c] = diag[c] > 0.0f && r.lu[c][c] > 1e-5f * diag[c];  // relative: heavy bodies have tiny numbers
+        if (!r.used[c]) continue;
+        for (int row = c + 1; row < r.n; ++row) {
+            const float f = r.lu[row][c] / r.lu[c][c];
+            for (int k = c + 1; k < r.n; ++k) r.lu[row][k] -= f * r.lu[c][k];
+            r.lu[row][c] = f;
+        }
+    }
+}
+
+void Physics3D::Rows6::solve(const float* rhs, float* x) const {
+    float y[6] = {};
+    for (int i = 0; i < n; ++i) {
+        y[i] = rhs[i];
+        for (int k = 0; k < i; ++k)
+            if (used[k]) y[i] -= lu[i][k] * y[k];
+    }
+    for (int i = n - 1; i >= 0; --i) {
+        x[i] = 0.0f;
+        if (!used[i]) continue;
+        float v = y[i];
+        for (int k = i + 1; k < n; ++k) v -= lu[i][k] * x[k];
+        x[i] = v / lu[i][i];
+    }
+}
+
 void Physics3D::read_sixdof(JointState& j, const Joint3D& jt) {
     j.dof = {};
     j.speedDriven = false;
@@ -73,31 +116,16 @@ void Physics3D::prepare_sixdof(JointState& j, const Body& A, const Body* B, floa
         return k;
     };
 
-    // The locked translations are solved together: the others are 1 on the diagonal, apart from the rest.
-    Vec3 c[3];
     j.pBias = {};
     for (int i = 0; i < 3; ++i) {
-        const bool locked = j.dof[std::size_t(i)].motion == JointMotion3D::Locked;
         DofRow& row = j.row[std::size_t(i)];
         row.dir = ref[i];
         row.value = dot(d, ref[i]);
         row.rate = 1.0f;
         row.k = std::max(lin_k(ref[i], ref[i]), 1e-9f);
         j.position[i] = row.value;
-        for (int a = 0; a < 3; ++a) {
-            const bool both = locked && j.dof[std::size_t(a)].motion == JointMotion3D::Locked;
-            c[i][a] = both ? lin_k(ref[a], ref[i]) : (a == i ? 1.0f : 0.0f);
-        }
-        if (locked && !chain)  // a chain's error is removed by correct_joints
+        if (j.dof[std::size_t(i)].motion == JointMotion3D::Locked && !chain)  // a chain's error: correct_joints
             j.pBias[i] = clamp(-kJointBeta / h * row.value, -kJointMaxBias, kJointMaxBias);
-    }
-    const float det = dot(c[0], cross(c[1], c[2]));
-    if (solvable(c[0], c[1], c[2], det)) {
-        j.kinv[0] = cross(c[1], c[2]) / det;
-        j.kinv[1] = cross(c[2], c[0]) / det;
-        j.kinv[2] = cross(c[0], c[1]) / det;
-    } else {
-        j.kinv[0] = j.kinv[1] = j.kinv[2] = {};
     }
 
     // The swing: the rotation vector (x, y) that takes the reference Z onto the present one, and how fast each of its
@@ -135,6 +163,16 @@ void Physics3D::prepare_sixdof(JointState& j, const Body& A, const Body* B, floa
         const Dof& dof = j.dof[std::size_t(i)];
         if (dof.hertz > 0.0f) j.row[std::size_t(i)].soft = make_soft(dof.hertz, dof.ratio, h);
     }
+    // Every locked axis, translations and rotations, is solved as one block: one by one they converge too slowly for a
+    // body held far from its centre of mass, and it swung ever harder.
+    j.lock.n = 0;
+    for (int i = 0; i < 6; ++i) {
+        const DofRow& row = j.row[std::size_t(i)];
+        if (j.dof[std::size_t(i)].motion != JointMotion3D::Locked || !(row.k > 0.0f)) continue;
+        j.lockAxis[j.lock.n] = i;
+        j.lock.add(i < 3 ? row.dir : Vec3{}, i < 3 ? Vec3{} : row.dir);
+    }
+    factor_rows(j.lock, A, B, j.rA, j.s);
 }
 
 // Warm start, of the rows the settings have now only.
@@ -159,7 +197,6 @@ void Physics3D::warm_sixdof(JointState& j, Body& A, Body* B) {
 
 void Physics3D::solve_sixdof(JointState& j, Body& A, Body* B, float h) {
     if (j.driveOn) solve_drive(j, A, B, h);  // before the locks and limits, which win over it
-    // The rotations first, then the translations.
     for (const int i : {3, 4, 5, 0, 1, 2}) {
         const Dof& dof = j.dof[std::size_t(i)];
         const DofRow& row = j.row[std::size_t(i)];
@@ -178,14 +215,7 @@ void Physics3D::solve_sixdof(JointState& j, Body& A, Body* B, float h) {
             if (turn) return dot((A.angVel - (B ? B->angVel : Vec3{})) * kDegToRad, row.dir);
             return dot(joint_velocity(j, A, B), row.dir);
         };
-        if (dof.motion == JointMotion3D::Locked) {
-            if (!turn) continue;  // together, below
-            const float target = clamp(-kJointBeta / h * row.value, -kJointMaxBias, kJointMaxBias) * row.rate;
-            const float L = (target - rate()) / row.k;
-            imp.lock += L;
-            along(L);
-            continue;
-        }
+        if (dof.motion == JointMotion3D::Locked) continue;  // together, below
         if (dof.hertz > 0.0f) {
             float off = row.value - dof.rest;
             if (i == 5 && dof.motion == JointMotion3D::Free) off = wrap_pi(off);  // the shorter way round
@@ -204,18 +234,27 @@ void Physics3D::solve_sixdof(JointState& j, Body& A, Body* B, float h) {
             solve_length_limits(j, A, B, h, row.dir, row.k, row.value, dof.lower, dof.upper, imp.low, imp.up);
         }
     }
+    // The locked axes last: they win.
+    if (j.lock.n == 0) return;
     const Vec3 v = joint_velocity(j, A, B);
-    Vec3 e{};
-    for (int i = 0; i < 3; ++i)
-        if (j.dof[std::size_t(i)].motion == JointMotion3D::Locked) e[i] = j.pBias[i] - dot(v, j.row[std::size_t(i)].dir);
-    const Vec3 lock{dot(j.kinv[0], e), dot(j.kinv[1], e), dot(j.kinv[2], e)};
-    Vec3 P{};
-    for (int i = 0; i < 3; ++i) {
-        if (j.dof[std::size_t(i)].motion != JointMotion3D::Locked) continue;
-        j.dofImp[std::size_t(i)].lock += lock[i];
-        P += j.row[std::size_t(i)].dir * lock[i];
+    const Vec3 w = (A.angVel - (B ? B->angVel : Vec3{})) * kDegToRad;
+    float rhs[6] = {}, x[6] = {};
+    for (int r = 0; r < j.lock.n; ++r) {
+        const int i = j.lockAxis[r];
+        const DofRow& row = j.row[std::size_t(i)];
+        rhs[r] = i < 3 ? j.pBias[i] - dot(v, row.dir)
+                       : clamp(-kJointBeta / h * row.value, -kJointMaxBias, kJointMaxBias) * row.rate - dot(w, row.dir);
+    }
+    j.lock.solve(rhs, x);
+    Vec3 P{}, L{};
+    for (int r = 0; r < j.lock.n; ++r) {
+        j.dofImp[std::size_t(j.lockAxis[r])].lock += x[r];
+        P += j.lock.lin[r] * x[r];
+        L += j.lock.ang[r] * x[r];
     }
     push_pair(j, A, B, P);
+    push_ang(A, L);
+    if (B) push_ang(*B, -L);
 }
 
 // The orientation motor: a soft constraint on the whole rotation from targetRotation, solved as one 3x3 block (stable for
@@ -258,8 +297,94 @@ void Physics3D::solve_drive(JointState& j, Body& A, Body* B, float h) {
     if (B) push_ang(*B, -L);
 }
 
+// The impulse (linear and angular, on A) that brings the two bodies from rest to the velocity the joint's rows ask for to
+// pull drifted anchors and axes back (their Baumgarte targets). The solver works after the motion, so a loaded joint
+// carries that velocity from one sub-step to the next: building it up (a joint just made or woken) is not load, and left
+// in the reaction it read about 15 % high in that step.
+void Physics3D::correction_impulse(const JointState& j, const Body& A, const Body* B, float h, Vec3& P, Vec3& L) {
+    Rows6 rows;
+    float target[6] = {};
+    const bool chain = in_chain(A, B);
+    auto linear = [&](Vec3 dir, float b) {
+        if (rows.n < 6) target[rows.n] = b;
+        rows.add(dir, {});
+    };
+    auto angular = [&](Vec3 dir, float b) {
+        if (rows.n < 6) target[rows.n] = b;
+        rows.add({}, dir);
+    };
+    // A limit row that pushes; its target is a correction only when it is past the limit.
+    auto length_limits = [&](Vec3 dir, float value, float lower, float upper, float lowImp, float upImp) {
+        if (lowImp != 0.0f) linear(dir, value < lower ? -limit_bound(value - lower, h, chain) : 0.0f);
+        if (upImp != 0.0f) linear(dir, upper < value ? limit_bound(upper - value, h, chain) : 0.0f);
+    };
+    auto angle_limits = [&](Vec3 dir, float rate, float value, float lower, float upper, float lowImp, float upImp) {
+        if (lowImp != 0.0f) angular(dir, value < lower ? -limit_bound(value - lower, h, false) * rate : 0.0f);
+        if (upImp != 0.0f) angular(dir, upper < value ? limit_bound(upper - value, h, false) * rate : 0.0f);
+    };
+    const bool point = j.type == JointType3D::Hinge || j.type == JointType3D::Ball || j.type == JointType3D::Fixed;
+    const float gain = kJointBeta / h;
+    if (point)
+        for (int i = 0; i < 3; ++i) linear(kIdentityAxes[i], -j.pBias[i]);  // its bias is B's velocity past A's
+    if (j.type == JointType3D::Fixed || j.type == JointType3D::Slider)
+        for (int i = 0; i < 3; ++i) angular(kIdentityAxes[i], gain * j.fixBias[i]);
+    switch (j.type) {
+        case JointType3D::Hinge:
+            angular(j.t1, gain * dot(j.fixBias, j.t1));
+            angular(j.t2, gain * dot(j.fixBias, j.t2));
+            if (j.useLimits) angle_limits(j.aw, 1.0f, j.angle, j.lower, j.upper, j.lowImp, j.upImp);
+            break;
+        case JointType3D::Ball:
+            if (j.twistOn)
+                angle_limits(j.twistU, j.twistCos, j.angle, j.twistLower, j.twistUpper, j.twistLowImp, j.twistUpImp);
+            if (j.swingOn && j.swingImp != 0.0f)
+                angular(j.swingJ, j.swingGap < 0.0f ? limit_bound(j.swingGap, h, false) : 0.0f);
+            break;
+        case JointType3D::Fixed: break;
+        case JointType3D::Slider:
+            linear(j.t1, dot(j.pBias, j.t1));
+            linear(j.t2, dot(j.pBias, j.t2));
+            if (j.useLimits) length_limits(j.n, j.translation, j.lower, j.upper, j.lowImp, j.upImp);
+            break;
+        case JointType3D::Distance:
+            if (!j.spring && !j.useLimits) linear(j.n, j.pBias.x);
+            if (j.useLimits) length_limits(j.n, j.translation, j.lower, j.upper, j.lowImp, j.upImp);
+            break;
+        case JointType3D::SixDof:
+            for (int i = 0; i < 6; ++i) {
+                const Dof& dof = j.dof[std::size_t(i)];
+                const DofRow& row = j.row[std::size_t(i)];
+                const DofImpulse& imp = j.dofImp[std::size_t(i)];
+                if (!(row.k > 0.0f)) continue;
+                if (dof.motion == JointMotion3D::Locked) {
+                    if (i < 3)
+                        linear(row.dir, j.pBias[i]);
+                    else
+                        angular(row.dir, clamp(-gain * row.value, -kJointMaxBias, kJointMaxBias) * row.rate);
+                } else if (dof.motion == JointMotion3D::Limited) {
+                    if (i < 3)
+                        length_limits(row.dir, row.value, dof.lower, dof.upper, imp.low, imp.up);
+                    else
+                        angle_limits(row.dir, row.rate, row.value, dof.lower, dof.upper, imp.low, imp.up);
+                }
+            }
+            break;
+    }
+    P = L = {};
+    bool any = false;
+    for (int i = 0; i < rows.n; ++i) any = any || target[i] != 0.0f;
+    if (!any) return;
+    float x[6] = {};
+    factor_rows(rows, A, B, j.rA, point ? j.rB : j.s);
+    rows.solve(target, x);
+    for (int i = 0; i < rows.n; ++i) {
+        P += rows.lin[i] * x[i];
+        L += rows.ang[i] * x[i];
+    }
+}
+
 // The accumulated impulses at the end of a sub-step are all the joint did in it (the warm start applied the old ones).
-void Physics3D::measure_joints() {
+void Physics3D::measure_joints(float h) {
     for (JointState* jp : jointOrder_) {
         JointState& j = *jp;
         if (!j.active || !j.live) continue;
@@ -290,6 +415,7 @@ void Physics3D::measure_joints() {
         }
         j.sumP += P;
         j.sumL += L + j.dampImp;
+        correction_impulse(j, bodies_[j.ia], j.hasB ? &bodies_[j.ib] : nullptr, h, j.corrP, j.corrL);
         j.measured = true;
     }
 }
@@ -297,8 +423,10 @@ void Physics3D::measure_joints() {
 // The force and torque of the step that has ended, and whether the joint held them.
 void Physics3D::finish_reaction(World& world, JointState& j, Joint3D& jt, float dt) {
     const float per = dt > 0.0f ? 1.0f / dt : 0.0f;
-    jt.reactionForce = j.sumP * per;
-    jt.reactionTorque = j.sumL * per;
+    jt.reactionForce = (j.sumP - (j.corrP - j.carriedP)) * per;
+    jt.reactionTorque = (j.sumL - (j.corrL - j.carriedL)) * per;
+    j.carriedP = j.corrP;
+    j.carriedL = j.corrL;
     const float force = length(jt.reactionForce), torque = length(jt.reactionTorque);
     if (!(j.breakForce > 0.0f && force > j.breakForce) && !(j.breakTorque > 0.0f && torque > j.breakTorque)) return;
     jt.broken = true;

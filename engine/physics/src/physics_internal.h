@@ -830,6 +830,18 @@ private:
 
     // ---- joints (physics3d_joints.cpp)
     // One axis of a sixDof joint as read from the component (angles in radians).
+    // Up to six rows of one joint solved together: each a direction of the anchors' relative velocity (`lin`) or of the
+    // relative turning (`ang`). factor_rows() makes and factors J W J^T; solve() gives the impulse per row.
+    struct Rows6 {
+        Vec3 lin[6]{}, ang[6]{};
+        float lu[6][6]{};
+        bool used[6]{};  // false: the rows before it already hold this one
+        int n = 0;
+        void add(Vec3 linear, Vec3 angular) {
+            if (n < 6) lin[n] = linear, ang[n] = angular, ++n;
+        }
+        void solve(const float* rhs, float* x) const;
+    };
     struct Dof {
         JointMotion3D motion = JointMotion3D::Locked;
         float lower = 0.0f, upper = 0.0f;
@@ -918,6 +930,9 @@ private:
         // Breaking and the reaction: the impulses of a step, summed over its sub-steps (on A).
         float breakForce = 0.0f, breakTorque = 0.0f;
         bool broken = false;    // Joint3D.broken when last seen
+        Rows6 lock;            // sixDof: the locked axes, solved together
+        int lockAxis[6]{};     // the axis (0..5) of each of its rows
+        Vec3 corrP{}, corrL{}, carriedP{}, carriedL{};  // the correction part of the impulse, now and a step ago
         bool measured = false;  // solved in this step
         Vec3 sumP, sumL, dampImp;
     };
@@ -942,7 +957,9 @@ private:
     void solve_sixdof(JointState& j, Body& A, Body* B, float h);
     static void prepare_drive(JointState& j, const Body& A, const Body* B, float h);
     static void solve_drive(JointState& j, Body& A, Body* B, float h);
-    void measure_joints();  // adds the impulses of the sub-step that has ended to the step's reaction
+    static void factor_rows(Rows6& rows, const Body& A, const Body* B, Vec3 leverA, Vec3 leverB);
+    static void correction_impulse(const JointState& j, const Body& A, const Body* B, float h, Vec3& P, Vec3& L);
+    void measure_joints(float h);  // adds the impulses of the sub-step that has ended to the step's reaction
     void finish_reaction(World& world, JointState& j, Joint3D& jt, float dt);
     static Vec3 joint_velocity(const JointState& j, const Body& A, const Body* B);
     static void push_pair(const JointState& j, Body& A, Body* B, Vec3 impulse);
