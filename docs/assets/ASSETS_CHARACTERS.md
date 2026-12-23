@@ -47,8 +47,11 @@ so `anim3d.retarget` matches them:
 anim3d.retarget {"path": "anim/walk.anim.json", "to": "assets/models/hero.glb", "out": "anim/hero_walk.anim.json"}
 ```
 
-The retarget copies rotations, so both rigs should rest alike. A VRM rests in a T-pose: a clip made on a rig that rests with
-its arms down keeps that difference in the arms. The jaw and the fingers have no role and do not receive clips.
+A VRM rests in a T-pose. A clip made on a rig whose arms or legs rest in another direction (arms down, an A-pose) is
+turned to match: `anim3d.retarget` points the upper arms, forearms, thighs and shins of the VRM where the source's point,
+so a raised or swung arm ends up in the same direction, and lists what it turned in `compensated` (`matchRest`: false
+copies the rotations instead; [ANIMATION_3D.md](../animation/ANIMATION_3D.md), "Retargeting"). The jaw and the fingers
+have no role and do not receive clips.
 
 Animations, cameras and lights inside the file are left out.
 
@@ -171,8 +174,9 @@ flip and impulse morphs are left out. A skin holds up to 512 joints: past that t
 their parents, and if the `SpringBones` chains alone do not fit, the chains with the least weight are left still. Vertices with spherical or dual quaternion blending blend linearly.
 
 **Retargeting.** When the upper body and both legs carry their usual names, the bones get the humanoid roles that
-`anim3d.retarget` matches. These models rest with their arms down, in an A pose, and the retarget copies rotations: a
-clip made on a rig that rests in a T-pose keeps that difference in the arms.
+`anim3d.retarget` matches. These models rest with their arms down, in an A pose: a clip made on a rig that rests in a
+T-pose is turned to match (the upper arms, forearms, thighs and shins point where the source's point; `compensated` lists
+them, `matchRest`: false copies the rotations instead; [ANIMATION_3D.md](../animation/ANIMATION_3D.md), "Retargeting").
 
 **Materials.** The lit colour is the ambient plus 0.6 of the diffuse; the shade colour comes from the bottom of the
 model's own toon ramp (a fixed shade for the program's shared ramps); an added sphere map becomes the matcap; the edge

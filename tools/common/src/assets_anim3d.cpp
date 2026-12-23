@@ -1087,7 +1087,7 @@ Json anim3d_generate_command(const std::string& projectDir, const Json& a) {
 }
 
 Json anim3d_retarget_command(const std::string& projectDir, const Json& a) {
-    check_arg_keys("anim3d.retarget", a, "", {"path", "from", "to", "out", "plantFeet", "scale", "fps", "overwrite"});
+    check_arg_keys("anim3d.retarget", a, "", {"path", "from", "to", "out", "plantFeet", "matchRest", "scale", "fps", "overwrite"});
     const std::string rel = clip_path_arg("anim3d.retarget", a, "path");
     const auto clip = read_clip(projectDir, rel);
     std::string fromArg;
@@ -1108,11 +1108,13 @@ Json anim3d_retarget_command(const std::string& projectDir, const Json& a) {
     check_can_write("anim3d.retarget", projectDir, out, tooling_detail::arg_bool(a, "overwrite", false));
     RetargetOptions options;
     options.plantFeet = tooling_detail::arg_bool(a, "plantFeet", true);
+    options.matchRest = tooling_detail::arg_bool(a, "matchRest", true);
     options.scale = float(
         number_arg("anim3d.retarget", a, "scale", 0.0, 0.0, 100.0,
                    "0 = the ratio of the leg lengths; else the factor for root motion, ground speed and the feet."));
     options.fps =
-        float(number_arg("anim3d.retarget", a, "fps", 30.0, 4.0, 120.0, "Keys per second of the legs solved again."));
+        float(number_arg("anim3d.retarget", a, "fps", 30.0, 4.0, 120.0,
+                         "Keys per second of the legs solved again and of the Euler tracks resampled."));
     auto made = retarget_anim3d(*clip, from.rig, to.rig, options);
     if (!made.ok()) fail("failed", "anim3d.retarget: " + made.error().message, made.error().hint);
     RetargetResult result = std::move(*made);
@@ -1138,6 +1140,10 @@ Json anim3d_retarget_command(const std::string& projectDir, const Json& a) {
     r["dropped"] = string_list(result.dropped);
     r["resampled"] = string_list(result.resampled);
     r["planted"] = string_list(result.planted);
+    Json compensated = Json::array();
+    for (const RetargetCompensation& c : result.compensated)
+        compensated.push_back(Json::object({{"bone", c.bone}, {"degrees", round_to(c.degrees, 1)}}));
+    r["compensated"] = std::move(compensated);
     r["notes"] = string_list(result.notes);
     Json steps = Json::array();
     steps.push_back(animator_snippet(stem_of(out), out, to.path));
@@ -1634,14 +1640,17 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
         info.summary = "Carry a 3D clip from one baked rig to another (other proportions, a different template) by "
                        "bone role, index and side; root motion and feet are scaled and planted feet stay planted.";
         info.description = "Bones are matched by (role, index, side). Rotations are copied (every rig.bake bone rests "
-                           "with an identity rotation), a chain with a different bone count keeps its total bend, a "
+                           "with an identity rotation); between two humanoids whose arms or legs rest in another "
+                           "direction (T-pose against A-pose), `matchRest` (default) turns arm_upper, arm_lower, thigh "
+                           "and shin so that they point where the source's point (the hand follows, the foot stays "
+                           "flat; a difference under 1 degree is none) and lists them in `compensated`. A chain with a different bone count keeps its total bend, a "
                            "bone the target lacks is dropped and listed in `dropped`, a bone the clip does not "
-                           "move rests. Root translation, ground speed and feet are scaled by the ratio of the leg "
+                           "move rests (a constant turn when `matchRest` needs one). Root translation, ground speed and feet are scaled by the ratio of the leg "
                            "lengths (hip to ankle) or `scale`; with `plantFeet` (default) the legs the clip has "
                            "contacts for are solved again with the two-bone solver so planted feet stay planted on "
                            "the new proportions (`planted`); a foot the new legs cannot reach stretches straight and "
                            "is reported in `notes`. `from` defaults to the rig recorded in the clip. Result: {path, "
-                           "scale, mapped, dropped, resampled, planted, notes}. "
+                           "scale, mapped, dropped, resampled, planted, compensated: [{bone, degrees}], notes}. "
                            "Example: "
                            "{\"path\":\"anim/hero_walk.anim.json\",\"to\":\"assets/models/"
                            "guard.rig.glb\",\"out\":\"anim/guard_walk.anim.json\"}";
@@ -1657,11 +1666,16 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
                    {"out", path_property("write", "Where to write the retargeted clip (ending in .anim.json).")},
                    {"plantFeet",
                     bool_prop("Solve the legs with a contact again so planted feet stay planted (default true).")},
+                   {"matchRest",
+                    bool_prop("Between humanoids, turn the arms and legs that rest in another direction (T-pose against "
+                              "A-pose) so the motion points the same way; false copies the rotations (default true).")},
                    {"scale",
                     num_prop(
                         "Factor for root motion, ground speed and feet; 0 (default) = the ratio of the leg lengths.", 0,
                         100)},
-                   {"fps", num_prop("Keys per second of the legs solved again (default 30).", 4, 120)},
+                   {"fps", num_prop("Keys per second of the legs solved again and of the Euler tracks that "
+                                     "`matchRest` resamples (default 30).",
+                                     4, 120)},
                    {"overwrite", bool_prop("Replace the file at `out` if it exists.")}})}});
         info.description += kUndoNote;
         registry.add(info, [projectDir](const Json& args) {
