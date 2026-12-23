@@ -375,6 +375,26 @@ have different joint counts (they are different models in practice). A character
 palette image (1M texels, 349 000 joints, fewer on a GPU with a small texture limit; 3 texels a joint) is drawn in its
 bind pose with one warning: use models with fewer joints before drawing fewer characters.
 
+**Blend spaces** (skinned models): a state takes `blend` instead of `clip` to mix clips by a parameter, so a character
+goes from idle to run without one state per speed (`docs_read {"name":"animation-graph"}`, "Blend states"):
+
+```json
+"Animator": {
+  "params": { "speed": 0, "side": 0, "forward": 0, "aiming": false },
+  "states": {
+    "move": { "blend": { "type": "1d", "x": "speed", "sync": true, "points": [
+      { "clip": "Idle", "at": 0 }, { "clip": "Walk", "at": 1.4 }, { "clip": "Run", "at": 4 } ] } },
+    "strafe": { "blend": { "type": "2d", "x": "side", "y": "forward", "space": "directional", "sync": true, "points": [
+      { "clip": "Idle", "at": [0, 0] }, { "clip": "Walk", "at": [0, 1] }, { "clip": "Back", "at": [0, -1] },
+      { "clip": "Left", "at": [-1, 0] }, { "clip": "Right", "at": [1, 0] } ] } } },
+  "transitions": [ { "from": "move", "to": "strafe", "when": "aiming", "fade": 0.2, "sync": true },
+                   { "from": "strafe", "to": "move", "when": "!aiming", "fade": 0.2, "sync": true } ] }
+```
+
+The script only writes parameters, in the units of the points: `hero.animator.set("speed", metresPerSecond)`.
+`sync` keeps the feet of the clips together; it needs the clips to cycle from the same foot, or sync markers. Events come
+from the clip that weighs the most, so a footstep sounds once.
+
 ### 9.25.2 Building a character in parts, and animating it with commands
 
 A 2D character made of separate parts (head, body, arms, legs) animates better than a flat sheet and you can fix one pose

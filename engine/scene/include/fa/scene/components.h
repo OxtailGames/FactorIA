@@ -1840,22 +1840,53 @@ private:
 // What an Animator does with the movement of the clip's root bone (Animator.rootMotion, docs/animation/ANIMATION_3D_MOTION.md, "Root motion").
 enum class RootMotionMode : std::int32_t { Off, Planar, Full };
 
-// One clip the glTF Animator is mixing (AnimatorRuntime::sources).
+// Where the root bone is at time 0 of `clip` (root motion): what the visible pose keeps of the extracted axes.
+// `clip` is the clip index it was sampled from (-1 = not sampled).
+struct AnimRootStart {
+    int clip = -1;
+    Vec3 pos{0, 0, 0};
+    float yaw = 0.0f;  // radians
+};
+
+struct AnimBlendDef;  // a state's `blend` (anim_blend.h)
+
+// One point of a blend state being played.
+struct AnimBlendVoice {
+    int clip = -1;  // as AnimSource::clip
+    float duration = 0.0f;
+    float weight = 0.0f;
+    float time = 0.0f;   // seconds into its clip
+    float from = 0.0f;   // ... at the start of this step
+    float moved = 0.0f;  // seconds it moved in this step, wraps included
+    AnimRootStart root;
+};
+
+// The blend a source plays (anim_blend.h): `def` null for a source that plays one clip.
+struct AnimBlendLayer {
+    std::shared_ptr<const AnimBlendDef> def;
+    std::string state;                   // the state it was made for
+    std::vector<AnimBlendVoice> voices;  // one per point of `def`
+    // The sync track (anim_sync_track): the marker names the shared phase is measured between, and per voice where each
+    // is and how long the part that follows it is (voices x max(1, marks)).
+    std::vector<std::string> marks;
+    std::vector<float> markAt, markLen;
+    double phase = 0.0;  // 0..1: the shared one, or the dominant clip's when the blend is not synced
+    int dominant = 0;    // the heaviest voice
+    bool fresh = false;  // entered and not moved yet: an event at time 0 is still to fire
+};
+
+// One layer of what the glTF Animator is mixing (AnimatorRuntime::sources): a clip, or a blend of clips.
 struct AnimSource {
     int clip = -1;      // the model's animations first, then AnimatorRuntime::extraClips
     float time = 0.0f;  // seconds into it
     bool loop = true;
     float weight = 1.0f;                            // over the sources under it, before its fade
     float fadeElapsed = 0.0f, fadeDuration = 0.0f;  // fading in over the sources under it (0: not fading)
-    // Where the root bone is at time 0 of `clip` (root motion): what the visible pose keeps of the extracted axes.
-    // `clip` is the clip index it was sampled from (-1 = not sampled).
-    struct RootStart {
-        int clip = -1;
-        Vec3 pos{0, 0, 0};
-        float yaw = 0.0f;  // radians
-    } root;
+    using RootStart = AnimRootStart;
+    RootStart root;
     Vec3 travel{0, 0, 0};  // what the root moved and turned in this step's span of the clip
     float travelYaw = 0.0f;
+    AnimBlendLayer blend;  // with a blend, `clip` and `time` are those of its dominant voice
 };
 
 struct AnimGraphAsset;  // a *.animgraph.json file (anim_graph.h)
@@ -1868,6 +1899,7 @@ struct AnimGraphRuntime {
     int sincePoll = 0;                             // steps since the last look at the file
     Json fromParams, fromStates, fromTransitions;  // the inline fields it was merged from
     Json params, states, transitions;              // the merged machine
+    Json markers;                                  // the file's `markers`: clip name -> sync markers
     std::string problem;                           // the load error already said
     // A change under a started machine that no step has acted on yet (anim_graph_ensure merges between two steps): the
     // fields of AnimGraphChange (anim_graph.h).
@@ -1965,7 +1997,9 @@ struct Animator {
     std::string rootBone;                             // the bone it is taken from; "" = the rig's root, else the hips
     Vec3 rootDelta{
         0, 0, 0};  // runtime: the movement of the last step in the entity's own frame, model units (before its scale)
-    float rootYawDelta = 0.0f;  // runtime: the turn of the last step, degrees around Y
+    float rootYawDelta = 0.0f;           // runtime: the turn of the last step, degrees around Y
+    Json blendWeights = Json::object();  // runtime: the weight of each clip of the blend that plays
+    Json blendState = Json::object();    // runtime: what resumes a blend state (phase, times, fade)
     // Runtime, not reflected. The renderer reads `palette`: one skinning matrix per joint of skin 0 (jointGlobal *
     // inverseBind, in the glTF's model space); empty while there is no skin. Written by update_animators (animation.h).
     std::vector<Mat4> palette;

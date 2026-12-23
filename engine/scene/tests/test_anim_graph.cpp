@@ -381,7 +381,9 @@ TEST_CASE("anim graph: a file with the wrong shape is reported with pointers") {
         INFO(pointer);
         CHECK(find_issue(issues, pointer));
     }
-    CHECK(issues.size() == 12);
+    CHECK(find_issue(issues, "/states/s/blend", "both `clip` and `blend`"));
+    CHECK(find_issue(issues, "/states/s/blend", "object"));
+    CHECK(issues.size() == 13);  // "blend": 1 next to "clip" is two faults
     CHECK_FALSE(parse_anim_graph(Json::array(), out).empty());
     // as strict as the schema: `to` is required, and a section is left out rather than null
     const auto strict = parse_anim_graph(Json::parse(R"({"format":"factoria.animgraph/1","states":null,
@@ -605,8 +607,13 @@ TEST_CASE("schemas/animgraph.schema.json lists what the loader accepts") {
         for (auto& [k, v] : object.items()) out.insert(k);
         return out;
     };
-    CHECK(keys(schema["properties"]) == std::set<std::string>{"$schema", "format", "params", "states", "transitions"});
-    CHECK(keys(schema["$defs"]["state"]["properties"]) == std::set<std::string>{"clip", "loop", "speed", "onEnter"});
+    CHECK(keys(schema["properties"]) ==
+          std::set<std::string>{"$schema", "format", "params", "states", "transitions", "markers"});
+    CHECK(keys(schema["$defs"]["state"]["properties"]) ==
+          std::set<std::string>{"clip", "loop", "speed", "onEnter", "blend"});
     CHECK(keys(schema["$defs"]["transition"]["properties"]) ==
-          std::set<std::string>{"from", "to", "when", "onFinish", "fade"});
+          std::set<std::string>{"from", "to", "when", "onFinish", "fade", "sync"});
+    CHECK(keys(schema["$defs"]["blend"]["properties"]) ==
+          std::set<std::string>{"type", "x", "y", "space", "sync", "points"});
+    CHECK(keys(schema["$defs"]["point"]["properties"]) == std::set<std::string>{"clip", "at", "speed"});
 }

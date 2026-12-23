@@ -3687,14 +3687,18 @@ static void register_animator(TypeRegistry& r) {
         .field("params", &Animator::params,
                "State machine parameters and their start values, an object such as {\"speed\": 0, \"grounded\": true}. "
                "Numbers and booleans. Scripts change them with animator.set(name, value); transitions read them.")
-        .field("states", &Animator::states,
-               "State machine states, an object name -> {clip, loop (default true), speed (default 1), onEnter}. "
-               "`onEnter` is the name of a game event sent when the state starts (world.on). Example: "
-               "{\"idle\": {\"clip\": \"Idle\"}, \"run\": {\"clip\": \"Run\", \"onEnter\": \"started_running\"}}.")
+        .field(
+            "states", &Animator::states,
+            "State machine states, an object name -> {clip, loop (default true), speed (default 1), onEnter}. "
+            "`onEnter` is the name of a game event sent when the state starts (world.on). A glTF Animator's state may "
+            "have `blend` instead of `clip`, a mix of clips by one or two parameters "
+            "(docs/animation/ANIMATION_GRAPH.md, \"Blend states\"). Example: "
+            "{\"idle\": {\"clip\": \"Idle\"}, \"run\": {\"clip\": \"Run\", \"onEnter\": \"started_running\"}}.")
         .field(
             "transitions", &Animator::transitions,
             "State machine transitions, an array checked in order every step; the first that matches fires. Each: "
-            "{from (a state, or \"*\"/omitted = any), to, when, fade (seconds, default 0.2), onFinish}. `when` is an "
+            "{from (a state, or \"*\"/omitted = any), to, when, fade (seconds, default 0.2), onFinish, sync (the new "
+            "state starts at the phase of the old one)}. `when` is an "
             "expression over `params` and trigger names: comparisons (> >= < <= == !=), !, &&, || and parentheses, "
             "such as `speed > 0.1`, `!grounded && vy < -4`, `jump || (hp <= 0 && !dead)`. A trigger set with "
             "animator.trigger(name) is true for one step where its name stands alone. onFinish: true fires when the "
@@ -3717,15 +3721,17 @@ static void register_animator(TypeRegistry& r) {
             "pose "
             "when its weight rises. Example: [{\"name\": \"arms\", \"clip\": \"shoot\", \"mask\": [\"body/arm_l\"]}].")
         .field("events", &Animator::events,
-               "Clip events, an array of {clip, time, name?, feel?}: when the clip's time passes `time` (seconds) the "
-               "game event "
+               "Clip events, an array of {clip, time, name?, feel?, blend?}: when the clip's time passes `time` "
+               "(seconds) the game event "
                "`name` is sent once per loop, with data {id, clip, time}; listen with world.on(name, fn). `feel` (one "
                "action object "
                "or an array, the form of `feel.do(action)`: shake, hitStop, flash, knockback or push, squash, spawn, "
                "sound; "
                "docs/GAME_FEEL.md, \"Effects as data\") runs game feel actions on this entity at the same moment. An "
                "event needs "
-               "`name` or `feel`. Example: [{\"clip\": \"Walk\", \"time\": 0.3, \"name\": \"footstep\"}, "
+               "`name` or `feel`. In a blend state only the heaviest clip fires, unless the event has \"blend\": "
+               "\"all\" (any clip that weighs more than 0.01). Example: [{\"clip\": \"Walk\", \"time\": 0.3, \"name\": "
+               "\"footstep\"}, "
                "{\"clip\": \"Attack\", \"time\": 0.2, \"feel\": {\"action\": \"hitStop\", \"duration\": 0.06}}].")
         .field("state", &Animator::state,
                "State machine: the state the animator is in (the start state when set in the scene; empty = the first "
@@ -3765,6 +3771,17 @@ static void register_animator(TypeRegistry& r) {
                "the last fixed step, "
                "degrees "
                "(positive turns the forward axis towards +X).")
+        .runtime_only()
+        .field(
+            "blendWeights", &Animator::blendWeights,
+            "Runtime state, read only, overwritten every step: while a blend state plays, the weight (0 to 1, sum 1) "
+            "of each of its clips, such as {\"Walk\": 0.25, \"Run\": 0.75}. Empty otherwise.")
+        .runtime_only()
+        .field(
+            "blendState", &Animator::blendState,
+            "Runtime state the engine keeps of a blend state and of a cross-fade from or into one: the shared phase, "
+            "the clip times and the fade. Empty when no blend plays. To resume after a save, keep it with state, "
+            "clip, time, values and playing, and write them all back before the first step; do not edit it.")
         .runtime_only();
 }
 

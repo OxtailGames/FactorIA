@@ -76,7 +76,14 @@ struct AnimClipEvent {
     float time = 0.0f;
     std::string name;  // "" = the event only runs its `feel` actions
     Json data = Json::object();
-    std::vector<Json> feel;  // game feel actions (feel.h), already checked
+    std::vector<Json> feel;   // game feel actions (feel.h), already checked
+    bool everyBlend = false;  // in a blend state it fires from any clip that weighs enough, not only the heaviest one
+};
+
+// A named moment of a clip ("footL", "footR"): what the phase sync of a blend state lines its clips up by (anim_blend.h).
+struct AnimMarker {
+    float time = 0.0f;
+    std::string name;
 };
 
 struct AnimClip {
@@ -85,6 +92,7 @@ struct AnimClip {
     std::vector<AnimChannel> channels;
     std::vector<AnimClipEvent> events;  // ascending in time
     int loop = -1;  // -1 = the Animator's `loop` decides, 0 = plays once, 1 = repeats (a clip file's `loop`)
+    std::vector<AnimMarker> markers;  // ascending in time (a clip file's `markers`, else its contacts)
 };
 
 // Local transform of every node of a SkeletonAsset (same indices as SkeletonAsset::nodes), plus the morph target weights the

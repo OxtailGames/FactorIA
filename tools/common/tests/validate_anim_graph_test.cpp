@@ -7,6 +7,7 @@
 #include "fa/scene/serialize.h"
 #include "fa/tooling/scaffold.h"
 #include "fa/tooling/validate.h"
+#include "fa_test_paths.h"  // FA_REPO_ROOT
 #include "test_helpers.h"
 
 using namespace fa;
@@ -140,4 +141,52 @@ TEST_CASE("validate: an Animator whose graph file is missing") {
     show(r);
     CHECK_FALSE(r.ok);
     CHECK(at(r.errors, "scenes/main.scene.json", "/components/Animator/graph"));
+}
+
+TEST_CASE("validate: a blend state of a 2D clip Animator is an error") {
+    testing::TempDir tmp;
+    const stdfs::path dir = make_project(tmp, R"({"states":{"move":{"blend":{"type":"1d","x":"v",
+        "points":[{"clip":"walk","at":0}]}}},"params":{"v":0}})");
+    const ValidationReport r = validate_project(dir.string());
+    show(r);
+    CHECK_FALSE(r.ok);
+    CHECK(at(r.errors, "scenes/main.scene.json", "/Animator/states/move/blend"));
+}
+
+TEST_CASE("validate: the blend states of a skinned Animator") {
+    testing::TempDir tmp;
+    REQUIRE(create_project(tmp.sub("game"), "2d-empty").ok());
+    const stdfs::path dir = tmp.path / "game";
+    stdfs::create_directories(dir / "models");
+    stdfs::copy_file(stdfs::path(FA_REPO_ROOT) / "engine/render/tests/data/skinned_two_bone.gltf",
+                     dir / "models/rig.gltf");
+    const auto clip = [&](const char* name, const char* loop) {
+        testing::write_all(dir / "anim" / (std::string(name) + ".anim.json"),
+                           std::string(R"({"format":"factoria.anim3d/1","duration":1,"loop":)") + loop +
+                               R"(,"tracks":[{"bone":"Tip","channel":"rotation","keys":[{"t":0,"value":[0,0,0]},
+                                  {"t":1,"value":[0,0,0]}]}]})");
+    };
+    clip("walk", "true");
+    clip("jump", "false");
+    testing::write_all(dir / "anim/hero.animgraph.json", R"({"format":"factoria.animgraph/1","params":{"v":0},
+        "markers":{"walk":[{"name":"footL","time":2}]},
+        "states":{"mixed":{"blend":{"type":"1d","x":"v","points":[{"clip":"walk","at":0},{"clip":"jump","at":1}]}},
+                  "said":{"loop":true,"blend":{"type":"1d","x":"w",
+                      "points":[{"clip":"walk","at":0},{"clip":"jmp","at":1}]}}},
+        "transitions":[{"from":"mixed","to":"said","when":"v > 1"}]})");
+    auto scene = load_json_file((dir / "scenes/main.scene.json").string());
+    REQUIRE(scene.ok());
+    (*scene)["entities"].push_back(Json::parse(R"({"id":"hero","name":"hero","components":{
+        "MeshRenderer":{"mesh":"models/rig.gltf"},"MotionMatcher":{},
+        "Animator":{"graph":"anim/hero.animgraph.json",
+                    "clips":{"walk":"anim/walk.anim.json","jump":"anim/jump.anim.json"}}}})"));
+    REQUIRE(save_scene_json_file((dir / "scenes/main.scene.json").string(), *scene).ok());
+    const ValidationReport r = validate_project(dir.string());
+    show(r);
+    const std::string graph = "anim/hero.animgraph.json";
+    CHECK(at(r.errors, graph, "/states/mixed/blend/points"));  // loops and does not
+    CHECK(at(r.errors, graph, "/states/said/blend/x"));        // no parameter `w`
+    CHECK(at(r.errors, graph, "/states/said/blend/points"));   // no clip `jmp`
+    CHECK(at(r.warnings, graph, "/markers/walk/0/time"));
+    CHECK(at(r.warnings, "scenes/main.scene.json", "/components/Animator"));
 }

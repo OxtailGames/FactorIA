@@ -40,6 +40,16 @@
       "items": {
         "$ref": "#/$defs/transition"
       }
+    },
+    "markers": {
+      "type": "object",
+      "description": "Clip name -> its sync markers, for clips that carry none (a model's own). They replace those of a clip file.",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/marker"
+        }
+      }
     }
   },
   "$defs": {
@@ -62,9 +72,125 @@
         "onEnter": {
           "type": "string",
           "description": "Game event emitted when the state is entered."
+        },
+        "blend": {
+          "$ref": "#/$defs/blend",
+          "description": "Instead of `clip`: a mix of clips by one or two parameters. Only for 3D (glTF) Animators."
+        }
+      },
+      "not": {
+        "required": [
+          "clip",
+          "blend"
+        ]
+      }
+    },
+    "blend": {
+      "type": "object",
+      "required": [
+        "type",
+        "x",
+        "points"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "1d",
+            "2d"
+          ],
+          "description": "1d blends along one parameter, 2d over two."
+        },
+        "x": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The parameter of the first axis."
+        },
+        "y": {
+          "type": "string",
+          "minLength": 1,
+          "description": "2d only (required there): the parameter of the second axis."
+        },
+        "space": {
+          "enum": [
+            "cartesian",
+            "directional"
+          ],
+          "description": "2d only: gradient bands in the plane (default), or in polar coordinates for directions and speeds (strafing)."
+        },
+        "sync": {
+          "type": "boolean",
+          "description": "true: the clips share one phase, lined up by their markers, so feet do not slide (default false)."
+        },
+        "points": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "description": "The clips and where each one is. 1d: by ascending `at`.",
+          "items": {
+            "$ref": "#/$defs/point"
+          }
         }
       }
     },
+    "point": {
+      "type": "object",
+      "required": [
+        "clip",
+        "at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "clip": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The clip, by name."
+        },
+        "at": {
+          "description": "1d: a number. 2d: [x, y].",
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number"
+              }
+            }
+          ]
+        },
+        "speed": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 100,
+          "description": "Playback speed of this clip (default 1)."
+        }
+      }
+    },
+    "marker": {
+      "type": "object",
+      "required": [
+        "name",
+        "time"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The moment it marks, the same name in every clip that is lined up by it: \"footL\", \"footR\"."
+        },
+        "time": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Seconds from the start of the clip."
+        }
+      }
+    },
+
     "transition": {
       "type": "object",
       "required": [
@@ -91,6 +217,10 @@
         "fade": {
           "type": "number",
           "description": "Cross-fade in seconds (default 0.2)."
+        },
+        "sync": {
+          "type": "boolean",
+          "description": "The new state starts at the phase of the one it replaces, by their markers (default false)."
         }
       }
     }

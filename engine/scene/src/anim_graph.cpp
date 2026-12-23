@@ -12,6 +12,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
+#include "fa/scene/anim_blend.h"
 
 namespace fa {
 
@@ -491,7 +492,7 @@ void check_structure(Issues& out, bool inFile, const Json* params, const Json* s
                     wrong(at, name, "an object", *it, "Example: {\"clip\": \"Idle\", \"loop\": true}.");
                     continue;
                 }
-                unknown_keys(out, inFile, at, *it, {"clip", "loop", "speed", "onEnter"}, name.c_str());
+                unknown_keys(out, inFile, at, *it, {"clip", "loop", "speed", "onEnter", "blend"}, name.c_str());
                 for (const char* key : {"clip", "onEnter"})
                     if (auto v = it->find(key); v != it->end() && !v->is_string())
                         wrong(at + "/" + key, std::format("`{}` of {}", key, name), "a string", *v,
@@ -500,6 +501,16 @@ void check_structure(Issues& out, bool inFile, const Json* params, const Json* s
                     wrong(at + "/loop", "`loop` of " + name, "true or false", *v, "Example: \"loop\": false.");
                 if (auto v = it->find("speed"); v != it->end() && !v->is_number())
                     wrong(at + "/speed", "`speed` of " + name, "a number", *v, "Example: \"speed\": 1.5.");
+                if (auto v = it->find("blend"); v != it->end()) {
+                    if (it->contains("clip"))
+                        problem(out, inFile, at + "/blend", name + " has both `clip` and `blend`",
+                                "A state plays one or the other: remove `clip`.");
+                    AnimBlendDef def;
+                    for (AnimGraphIssue issue : read_anim_blend(*v, at + "/blend", def)) {
+                        issue.inFile = inFile;
+                        out.push_back(std::move(issue));
+                    }
+                }
             }
     }
     if (transitions && !transitions->is_null()) {
@@ -515,7 +526,9 @@ void check_structure(Issues& out, bool inFile, const Json* params, const Json* s
                     wrong(at, name, "an object", t, "Example: {\"to\": \"walk\", \"when\": \"speed > 0.1\"}.");
                     continue;
                 }
-                unknown_keys(out, inFile, at, t, {"from", "to", "when", "onFinish", "fade"}, name.c_str());
+                unknown_keys(out, inFile, at, t, {"from", "to", "when", "onFinish", "fade", "sync"}, name.c_str());
+                if (auto v = t.find("sync"); v != t.end() && !v->is_boolean())
+                    wrong(at + "/sync", "`sync` of " + name, "true or false", *v, "Example: \"sync\": true.");
                 for (const char* key : {"from", "to", "when"})
                     if (auto v = t.find(key); v != t.end() && !v->is_string())
                         wrong(at + "/" + key, std::format("`{}` of {}", key, name), "a string", *v,
@@ -587,6 +600,38 @@ std::map<std::string, GraphCacheEntry>& graph_cache() {
     return cache;
 }
 
+// The `markers` of a graph file: {clip: [{name, time}]}, the sync markers of clips that carry none themselves.
+void read_graph_markers(Issues& out, const Json& markers, Json& kept) {
+    const std::string example =
+        "{\"Walk\": [{\"name\": \"footL\", \"time\": 0}, {\"name\": \"footR\", \"time\": 0.5}]}";
+    if (!markers.is_object()) {
+        problem(out, true, "/markers",
+                "`markers` must be an object, clip name -> markers, got " + describe_json_value(markers),
+                "Example: " + example + ".");
+        return;
+    }
+    for (auto it = markers.begin(); it != markers.end(); ++it) {
+        const std::string at = "/markers/" + pointer_key(it.key());
+        if (!it->is_array()) {
+            problem(out, true, at, "the markers of '" + it.key() + "' must be an array", "Example: " + example + ".");
+            continue;
+        }
+        for (std::size_t i = 0; i < it->size(); ++i) {
+            const Json& m = (*it)[i];
+            const std::string here = at + "/" + std::to_string(i);
+            const std::string* name = m.is_object() ? string_at(m, "name") : nullptr;
+            const auto time = m.is_object() ? m.find("time") : m.end();
+            if (!name || name->empty() || time == m.end() || !time->is_number() || !(time->get<double>() >= 0.0) ||
+                !(time->get<double>() <= 1.0e6))
+                problem(out, true, here, "a marker is {\"name\": a text, \"time\": seconds, 0 or more}",
+                        "Example: {\"name\": \"footL\", \"time\": 0.12}.");
+            else
+                unknown_keys(out, true, here, m, {"name", "time"}, "a marker");
+        }
+    }
+    kept = markers;
+}
+
 }  // namespace
 
 bool is_anim_graph_json(const Json& json) {
@@ -606,7 +651,9 @@ std::vector<AnimGraphIssue> parse_anim_graph(const Json& json, AnimGraphAsset& o
     if (!format || *format != kAnimGraphFormat)
         problem(issues, true, "/format", std::format("`format` must be \"{}\"", kAnimGraphFormat),
                 "Add it as the first key of the file.");
-    unknown_keys(issues, true, "", json, {"$schema", "format", "params", "states", "transitions"}, "the graph");
+    unknown_keys(issues, true, "", json, {"$schema", "format", "params", "states", "transitions", "markers"},
+                 "the graph");
+    if (auto it = json.find("markers"); it != json.end()) read_graph_markers(issues, *it, out.markers);
     auto part = [&](const char* key) -> const Json* {
         auto it = json.find(key);
         return it == json.end() ? nullptr : &*it;
@@ -692,15 +739,42 @@ std::vector<AnimGraphIssue> check_anim_graph(const AnimGraphCheck& in) {
         return fileStates && fileStates->contains(name) &&
                !(in.states && in.states->is_object() && in.states->contains(name));
     };
+    auto check_clip = [&](const std::string& name, const std::string& clip, const std::string& pointer) {
+        if (in.clips && !clip.empty() && !contains(*in.clips, clip))
+            entity_problem(issues, in_file_state(name), pointer,
+                           std::format("state '{}' plays '{}', which is not a clip of this Animator", name, clip),
+                           did_you_mean(clip, *in.clips));
+    };
     for (const std::string& name : names) {
         const Json& state = states[name];
-        if (!state.is_object() || !in.clips) continue;
-        const std::string* clip = string_at(state, "clip");
-        if (clip && !clip->empty() && !contains(*in.clips, *clip))
-            entity_problem(issues, in_file_state(name), "/states/" + pointer_key(name) + "/clip",
-                           std::format("state '{}' plays '{}', which is not a clip of this Animator", name, *clip),
-                           did_you_mean(*clip, *in.clips));
+        if (!state.is_object()) continue;
+        const std::string at = "/states/" + pointer_key(name);
+        const auto blend = state.find("blend");
+        if (blend == state.end()) {
+            if (const std::string* clip = string_at(state, "clip")) check_clip(name, *clip, at + "/clip");
+            continue;
+        }
+        if (in.clips2d) {
+            entity_problem(issues, in_file_state(name), at + "/blend",
+                           std::format("state '{}' has a `blend`, which only a 3D (glTF) Animator plays", name),
+                           "Give the state a `clip`: blend spaces of 2D clips are not supported.");
+            continue;
+        }
+        AnimBlendDef def;
+        read_anim_blend(*blend, at + "/blend", def);  // what is wrong with its shape is reported with the structure
+        for (const auto& [key, param] : {std::pair{"x", &def.x}, std::pair{"y", &def.y}})
+            if (!param->empty() && !contains(known, *param))
+                entity_problem(issues, in_file_state(name), at + "/blend/" + key,
+                               std::format("`{}` names '{}', which is not a parameter", key, *param),
+                               "Declare it in `params`. " + did_you_mean(*param, known));
+        for (const AnimBlendPoint& point : def.points) check_clip(name, point.clip, at + "/blend/points");
     }
+    if (in.file && in.clips && in.file->markers.is_object())
+        for (auto it = in.file->markers.begin(); it != in.file->markers.end(); ++it)
+            if (!contains(*in.clips, it.key()))
+                entity_problem(issues, true, "/markers/" + pointer_key(it.key()),
+                               std::format("markers for '{}', which is not a clip of this Animator", it.key()),
+                               did_you_mean(it.key(), *in.clips), true);
 
     for (const MergedTransition& m : transitions) {
         const Json& t = *m.transition;
@@ -820,6 +894,7 @@ void rebuild_graph(World& w, Entity e, Animator& a, bool poll) {
     g.fromTransitions = a.transitions;
     merge_anim_graph(file.get(), a.params, a.states, a.transitions, g.params, g.states, g.transitions);
     g.file = std::move(file);
+    g.markers = g.file ? g.file->markers : Json();
     g.path = a.graph;
     g.built = true;
     g.reloaded = g.reloaded || reload;
@@ -898,6 +973,7 @@ AnimStateDef anim_state_def(const Json& state, bool boolSpeed) {
     def.loopIsBool = def.hasLoop && loop->is_boolean();
     def.loop = def.loopIsBool ? loop->get<bool>() : true;
     def.speed = number_at(state, "speed", 1.0f, boolSpeed);
+    if (auto blend = state.find("blend"); blend != state.end()) def.blend = &*blend;
     return def;
 }
 
@@ -948,6 +1024,7 @@ bool anim_pick_transition(const World& w, Entity e, Animator& a, const Json& sta
         }
         out.to = *to;
         out.fade = number_at(t, "fade", 0.2f, boolFade);
+        out.sync = bool_at(t, "sync", false);
         return true;
     }
     return false;

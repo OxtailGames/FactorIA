@@ -64,6 +64,7 @@ Result<RetargetResult> retarget_anim3d(const Anim3DClip& clip, const Rig3D& from
     out.templateName = to.templateName;
     out.rig = tsk.path;
     out.events = clip.events;
+    out.markers = clip.markers;
     out.generated = clip.generated;
 
     // The scale.

@@ -78,6 +78,8 @@ struct AnimGraphAsset {
     Json params = Json::object();
     Json states = Json::object();
     Json transitions = Json::array();
+    Json
+        markers;  // sync markers of clips, {clip: [{name, time}]} (null: none); a model's own clips take them from here
 };
 
 // True for a JSON value that says it is an animation graph.
@@ -100,12 +102,13 @@ struct AnimGraphCheck {
     const Json* values = nullptr;                     // more parameter names the conditions may use
     std::string state;                                // the start state asked for ("" = the first one)
     const std::vector<std::string>* clips = nullptr;  // the clips a state may name (null: not known)
+    bool clips2d = false;                             // a 2D clip Animator or one of its layers: it has no blend states
 };
 
 // Everything wrong with a machine that can be told without running it (`validate` uses it): wrong types in the inline
 // fields, a parameter whose type differs between the file and the inline fields, a transition or start state that does
-// not exist, a clip that does not exist, a transition that can never fire, the `when` conditions, and (warnings) states
-// nothing leads to.
+// not exist, a clip that does not exist, a blend state's parameters and clips, a transition that can never fire, the
+// `when` conditions, and (warnings) states nothing leads to.
 std::vector<AnimGraphIssue> check_anim_graph(const AnimGraphCheck& in);
 
 // ------------------------------------------------------------------------------------------------------- the machine --
@@ -158,6 +161,7 @@ struct AnimStateDef {
     bool loopIsBool = false;
     bool loop = true;
     float speed = 1.0f;
+    const Json* blend = nullptr;  // a blend space instead of `clip` (anim_blend.h); null: none
 };
 // `boolSpeed`: a true/false `speed` counts as 1/0 (the glTF Animator has always read it so).
 AnimStateDef anim_state_def(const Json& state, bool boolSpeed);
@@ -168,6 +172,7 @@ std::string anim_start_state(const Json& states, const std::string& state);
 struct AnimPick {
     std::string to;
     float fade = 0.2f;
+    bool sync = false;  // the new state starts at the phase of the old one
 };
 
 // The first transition, in declared order, that leaves `state` and holds: `from` is `state` or "*", `to` is another

@@ -74,6 +74,7 @@ struct Anim3DClip {
     std::vector<Anim3DTrack> tracks;
     std::vector<ClipEvent> events;  // ascending in t
     std::vector<Anim3DContact> contacts;
+    std::vector<AnimMarker> markers;  // ascending in time; empty = the contacts of the feet stand for footL and footR
     Json generated = Json();  // what anim3d.generate made it from (kind and parameters), null for a hand-made clip
 };
 

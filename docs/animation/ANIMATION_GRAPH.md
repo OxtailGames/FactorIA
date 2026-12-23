@@ -2,7 +2,7 @@
 
 The `Animator`'s state machine ([ANIMATION.md](../ANIMATION.md), "State machine") is one and the same for skinned glTF
 models, for 2D `*.anim.json` clips and for the layers of 2D clips. This page has the grammar of `when` and the graph file
-that several entities share.
+that several entities share. "Blend states" covers states that mix several clips by parameters.
 
 ## The `when` grammar
 
@@ -85,6 +85,72 @@ Animator that had none: it enters the start state at the next step, while a `sta
 machine's states (an inline one, say) is kept. `animator.set` takes the new graph's parameters at once. A clip asked for
 with `animator.play` in the same frame gives way to a state the machine enters.
 
+## Blend states
+
+A state of a skinned glTF `Animator` has a `clip` or a `blend`, which mixes several clips by one or two parameters:
+
+```json
+"states": {
+  "move":   { "blend": { "type": "1d", "x": "speed", "sync": true, "points": [
+      { "clip": "Idle", "at": 0 }, { "clip": "Walk", "at": 1.4 }, { "clip": "Run", "at": 4 } ] } },
+  "strafe": { "blend": { "type": "2d", "x": "side", "y": "forward", "space": "directional", "sync": true, "points": [
+      { "clip": "Idle", "at": [0, 0] }, { "clip": "Walk", "at": [0, 1] }, { "clip": "Back", "at": [0, -1] },
+      { "clip": "Left", "at": [-1, 0] }, { "clip": "Right", "at": [1, 0] } ] } }
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `type` | `"1d"` or `"2d"` |
+| `x`, `y` | the parameters that give the position (`y`: 2d only). A boolean counts 1/0, a missing or non-finite value 0 |
+| `space` | 2d: `"cartesian"` (default) or `"directional"` (angle and length, for movement in every direction) |
+| `sync` | `true`: the clips share one phase (default `false`: each runs at its own time) |
+| `points` | 1 to 64 of `{ "clip", "at", "speed" }`: `at` is a number (1d) or `[x, y]` (2d), `speed` is 0.01 to 100 |
+
+The weights are never negative, add up to 1, change without jumps and are exactly 1 at a point. 1d mixes the two points
+around the position and holds the first or last one beyond the ends; its points are written by ascending `at`. 2d uses
+gradient bands, so points can be anywhere, but not all on one line. One point is that clip.
+
+### Phase and sync markers
+
+With `sync`, every clip is at the same place of the cycle and the cycle lasts the weighted length of the clips, so the
+feet of a walk and a run do not slide apart. The place is measured between **sync markers**, named moments of a clip:
+
+- a 3D clip file lists them: `"markers": [{ "name": "footL", "time": 0 }, { "name": "footR", "time": 0.5 }]`;
+- a graph file gives them to a clip by name, a glTF animation included, and these replace the clip's own:
+  `"markers": { "Walk": [{ "name": "footL", "time": 0.1 }] }`;
+- a clip file with `contacts` and no `markers` has `footL` and `footR` where each foot lands.
+
+The markers that count are the names all the marked clips of the blend have, and they must come in the same cyclic
+order. A clip without markers, or one that does not fit, follows by normalized time. A state that does not loop goes by
+normalized time, and ends when the cycle does.
+
+A transition with `"sync": true` starts its target where the source was: after the same marker and as far to the next
+one, else at the same part of the length. It works from and to `clip` states too.
+
+### What the Animator shows
+
+- `clip` and `time` are those of the clip that weighs the most (the first point written, on a tie). Entering a synced
+  blend starts that clip at its beginning.
+- `blendWeights` (read only) has the weight of each clip of the state that plays, `{}` outside a blend.
+- Setting `clip` or calling `animator.play` leaves the blend, as it leaves any state. Setting `time` moves the heaviest
+  clip there and the others with it.
+- Events fire from the heaviest clip. An event with `"blend": "all"` (in `Animator.events` or in a 3D clip file) fires
+  from every clip of the blend that weighs more than 0.01. A state fading out fires none.
+- Root motion is the sum of what each clip travels, by weight.
+
+### Saving a blend
+
+`blendState` holds what `clip` and `time` cannot say: the phase, the time of each clip and the fade in progress. It is
+saved and hashed with the other fields, and is `{}` when no blend plays or fades. To restore an `Animator` by hand, write
+back `state`, `clip`, `time`, `values`, `playing` and `blendState` before its first step: the blend goes on from there,
+and `onEnter` is not sent.
+
+### Limits
+
+- 2D `*.anim.json` clips have no blend spaces: a state with `blend` logs a warning and does not play.
+- With a `MotionMatcher` on the same entity, the `MotionMatcher` writes the pose and the blends do not show.
+
 ## What `validate` checks
 
 For every Animator with a graph or a state machine, its layers and every `*.animgraph.json`:
@@ -92,6 +158,9 @@ For every Animator with a graph or a state machine, its layers and every `*.anim
 - wrong types, and unknown keys (errors in a graph file, warnings in the inline fields);
 - a `from`, `to` or `state` that names no state, and a state's `clip` the Animator does not have;
 - a transition with neither `when` nor `onFinish`, which never fires;
+- in a `blend`: unknown keys, parameters and clips, points out of order, at the same position or (2d) all on one line,
+  a blend of 2D clips, and clips that loop mixed with clips that do not (unless the state says `loop`); as warnings,
+  markers of the graph file after the end of their clip and a `MotionMatcher` on the same entity;
 - `when` expressions outside the grammar, and names compared that are no parameter;
 - a parameter whose type differs between the file and the inline fields;
 - as warnings, states no transition leads to from the start state (a script that sets `state` still reaches them) and a
