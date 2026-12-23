@@ -44,10 +44,12 @@ struct Device {
     Engine engine;
     std::unique_ptr<live::DeviceLink> link;
 
-    Device(const std::filesystem::path& dir, const std::filesystem::path& pairingFile) {
+    // One engine of a process may hold the graphics: a second device at the same time passes `graphics` false.
+    Device(const std::filesystem::path& dir, const std::filesystem::path& pairingFile, bool graphics = true) {
         EngineConfig c;
         c.projectDir = fs::path_to_utf8(dir);
         c.headless = true;
+        c.graphics = graphics;
         std::string error;
         REQUIRE_MESSAGE(engine.init(c, nullptr, &error), error);
         live::DeviceOptions o;

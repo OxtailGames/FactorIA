@@ -41,9 +41,11 @@ struct LogState {
     std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 };
 
+// Never destroyed: a static object built before the first log line ends after a function static would, and may still log or
+// remove its sink then (the app's callbacks hold the live link of a development player until the process ends).
 LogState& state() {
-    static LogState s;
-    return s;
+    static LogState* s = new LogState;
+    return *s;
 }
 
 const char* padded_level(LogLevel l) {
