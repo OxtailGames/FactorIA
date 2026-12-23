@@ -247,6 +247,8 @@ void Editor::at_section_AG(AtScript& at) {
         j["states"]["orphan"] = Json::object({{"clip", "idle"}});
         write_file(project_file(rel), j.dump(2) + "\n");
     });
+    wait_until([panel] { return panel().model()->level_states().contains("orphan"); });
+    step(2, [panel] { panel().fit(); });  // the new state is placed where it may be out of sight
     wait_until([this] { return at_visible("ag:node:orphan"); });
     step(2, [panel] {
         panel().run_check();
@@ -282,6 +284,8 @@ void Editor::at_section_AG(AtScript& at) {
         j["states"]["outside"] = Json::object({{"clip", "walk"}});
         write_file(project_file(rel), j.dump(2) + "\n");
     });
+    wait_until([panel] { return panel().model()->level_states().contains("outside"); });
+    step(2, [panel] { panel().fit(); });
     wait_until([this] { return at_visible("ag:node:outside") && !at_visible("ag:node:orphan"); });
     // ---- 200 states
     step(2, [this, panel, project_file, big] {

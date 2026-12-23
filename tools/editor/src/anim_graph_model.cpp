@@ -15,6 +15,7 @@ constexpr std::size_t kMaxPasteBytes = std::size_t(256) << 10;
 constexpr std::size_t kMaxPasteStates = 256;
 constexpr std::size_t kMaxPasteDepth = 64;
 constexpr std::size_t kMaxNameBytes = 128;
+constexpr std::size_t kMaxRouteWork = 100000;  // nodes times arrows of a level
 
 const Json& null_json() {
     static const Json none;
@@ -89,6 +90,54 @@ Vec2 leave_box(const AnimViewNode& n, Vec2 from, Vec2 to) {
     if (dy > 0) t = std::min(t, (n.y + n.h - from.y) / dy);
     if (dy < 0) t = std::min(t, (n.y - from.y) / dy);
     return Vec2{from.x + dx * t, from.y + dy * t};
+}
+
+bool segment_hits(Vec2 a, Vec2 b, const AnimViewNode& n) {
+    const float start[2] = {a.x, a.y}, step[2] = {b.x - a.x, b.y - a.y};
+    const float low[2] = {n.x, n.y}, high[2] = {n.x + n.w, n.y + n.h};
+    float enter = 0.0f, exit = 1.0f;  // the part of the segment inside, one axis at a time
+    for (int k = 0; k < 2; ++k) {
+        if (std::fabs(step[k]) < 1e-6f) {
+            if (start[k] < low[k] || start[k] > high[k]) return false;
+            continue;
+        }
+        const float one = (low[k] - start[k]) / step[k], other = (high[k] - start[k]) / step[k];
+        enter = std::max(enter, std::min(one, other));
+        exit = std::min(exit, std::max(one, other));
+    }
+    return enter <= exit;
+}
+
+// Whether the line passes over a node that is neither of its ends.
+bool crosses_a_node(const AnimView& v, const std::vector<Vec2>& path, int from, int to) {
+    for (int i = 0; i < int(v.nodes.size()); ++i) {
+        if (i == from || i == to) continue;
+        for (std::size_t k = 1; k < path.size(); ++k)
+            if (segment_hits(path[k - 1], path[k], v.nodes[std::size_t(i)])) return true;
+    }
+    return false;
+}
+
+// The first bow that clears every node, to the right of the way it goes first (so there and back take opposite sides).
+// Empty: none of them does, and the line stays straight.
+std::vector<Vec2> bowed_path(const AnimView& v, const AnimViewEdge& e, Vec2 from, Vec2 to) {
+    const AnimViewNode &a = v.nodes[std::size_t(e.from)], &b = v.nodes[std::size_t(e.to)];
+    const float dx = to.x - from.x, dy = to.y - from.y;
+    const float len = std::sqrt(dx * dx + dy * dy);
+    if (len < 1.0f) return {};
+    for (const float bow : {70.0f, -70.0f, 130.0f, -130.0f, 220.0f, -220.0f}) {
+        // the control point of a quadratic curve: twice as far as the curve gets
+        const Vec2 c{(from.x + to.x) * 0.5f - dy / len * bow * 2.0f, (from.y + to.y) * 0.5f + dx / len * bow * 2.0f};
+        const Vec2 p0 = leave_box(a, from, c), p1 = leave_box(b, to, c);
+        std::vector<Vec2> path;
+        for (int k = 0; k <= 16; ++k) {
+            const float t = float(k) / 16.0f, u = 1.0f - t;
+            path.push_back(Vec2{u * u * p0.x + 2 * u * t * c.x + t * t * p1.x,
+                                u * u * p0.y + 2 * u * t * c.y + t * t * p1.y});
+        }
+        if (!crosses_a_node(v, path, e.from, e.to)) return path;
+    }
+    return {};
 }
 
 float segment_distance(Vec2 p, Vec2 a, Vec2 b) {
@@ -329,6 +378,9 @@ AnimView build_anim_view(const Json& states, const Json& transitions, const Json
         const Vec2 ca{a.x + a.w * 0.5f - dy * off, a.y + a.h * 0.5f + dx * off};
         const Vec2 cb{b.x + b.w * 0.5f - dy * off, b.y + b.h * 0.5f + dx * off};
         e.path = {leave_box(a, ca, cb), leave_box(b, cb, ca)};
+        // An arrow over a third node would read as two arrows that end at it. A graph of thousands keeps straight lines.
+        if (v.nodes.size() * v.edges.size() <= kMaxRouteWork && crosses_a_node(v, e.path, e.from, e.to))
+            if (std::vector<Vec2> bowed = bowed_path(v, e, ca, cb); !bowed.empty()) e.path = std::move(bowed);
     }
     return v;
 }
@@ -445,9 +497,13 @@ void anim_merge_undo(Json& into, const Json& later) {
     if (!later.is_object()) return;
     if (!into.is_object()) into = Json::object({{"files", Json::array()}, {"entities", Json::array()}});
     for (const Json& f : array_of(later, "files")) {
-        bool have = false;
-        for (const Json& g : into["files"]) have = have || text_of(g, "path") == text_of(f, "path");
-        if (!have) into["files"].push_back(f);
+        Json* have = nullptr;
+        for (Json& g : into["files"])
+            if (text_of(g, "path") == text_of(f, "path")) have = &g;
+        if (!have)
+            into["files"].push_back(f);
+        else if (f.contains("now"))
+            (*have)["now"] = f["now"];  // the text of the first, the file the last one left
     }
     for (const Json& e : array_of(later, "entities")) {
         Json* have = nullptr;
@@ -644,6 +700,12 @@ struct AnimGraphModel::Batch {
         }
         anim_merge_undo(out.undo, member(member(r.result, "undo"), "args"));
         if (const std::string now = text_of(r.result, "revision"); !now.empty()) revision = now;
+        for (const Json& w : array_of(r.result, "warnings")) {
+            std::string line = text_of(w, "message");
+            if (const std::string at = text_of(w, "pointer"); !at.empty()) line = at + ": " + line;
+            if (std::find(out.warnings.begin(), out.warnings.end(), line) == out.warnings.end())
+                out.warnings.push_back(std::move(line));
+        }
         out.result = r.result;
         return true;
     }
@@ -682,7 +744,9 @@ AnimGraphEdit AnimGraphModel::restore(const Json& restoreArgs) {
         e.undo = member(member(r.result, "undo"), "args");
     } else {
         e.ok = false;
-        e.error = fail_text(r);
+        e.error = text_of(r.error, "code") == "conflict"
+                      ? "The file changed outside the editor since that edit, so nothing was written."
+                      : fail_text(r);
     }
     reload();
     return e;

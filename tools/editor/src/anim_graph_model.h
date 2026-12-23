@@ -29,7 +29,7 @@ enum class AnimNodeKind { Clip, Blend, Machine, Entry, Any, Exit };
 
 inline constexpr float kAnimNodeW = 176.0f, kAnimNodeH = 52.0f;         // a state, in graph units
 inline constexpr float kAnimPseudoW = 92.0f, kAnimPseudoH = 32.0f;      // entry, any state, exit
-inline constexpr float kAnimColumnStep = 260.0f, kAnimRowStep = 96.0f;  // the automatic layout
+inline constexpr float kAnimColumnStep = 300.0f, kAnimRowStep = 96.0f;  // the automatic layout
 
 struct AnimViewNode {
     std::string
@@ -96,6 +96,8 @@ struct AnimGraphEdit {
     std::string error;  // what went wrong, with the command's hint
     Json undo;          // args of animator.restore that take the whole edit back; null when nothing was written
     Json result;        // of the last call
+    // What the edit breaks without refusing it (the commands' `warnings`), as one line each.
+    std::vector<std::string> warnings;
 };
 
 // The undo of two calls, the first one's state winning (it is the older one).

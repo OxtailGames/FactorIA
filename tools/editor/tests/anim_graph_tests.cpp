@@ -1,12 +1,17 @@
 // The logic of the Animation panel's Graph tab (anim_graph_model.h): the view of a level and its automatic layout, what a
 // click hits, where a finding points, the completion of a condition, and the animator.* calls each edit makes, with their
-// undo merged into one step. The commands are a stand-in here: it keeps the graph as JSON and answers like the contract.
-#include <map>
+// undo merged into one step, run against the real commands on a project made for each case.
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
 #include "anim_graph_model.h"
 #include "doctest.h"
+#include "fa/authoring/authoring.h"
+#include "fa/core/fs.h"
+#include "fa/runtime/engine.h"
 
 using namespace fa;
 using namespace fa::editor;
@@ -23,6 +28,7 @@ Json graph_json() {
                       "transitions": [{"from": "a", "to": "b", "onFinish": true}, {"from": "b", "to": "exit", "exitTime": 1},
                                       {"from": "b", "to": "/idle", "when": "!armed"}]}
         },
+        "layers": [{"name": "arms", "states": {"rest": {"clip": "rest"}}}],
         "transitions": [
             {"from": "idle", "to": "move", "when": "speed > 0.1"},
             {"from": "move", "to": "idle", "when": "speed < 0.1"},
@@ -32,42 +38,49 @@ Json graph_json() {
         ]})");
 }
 
-// Answers animator.get from `doc`, records every call, writes set_state and set_transition into the doc and refuses the
-// command named in `refuse`.
-struct Stand {
-    Json doc = graph_json();
+// A headless project with that graph in a.animgraph.json and the real animator.* commands. Every call is recorded;
+// `refuse` makes one command fail without running it, to see what a half done edit leaves.
+struct Project {
+    std::filesystem::path dir;
+    Engine engine;
     std::vector<std::pair<std::string, Json>> calls;
-    std::string refuse, code = "invalid_argument";
-    int writes = 0;
+    std::string refuse;
 
+    Project() {
+        static const bool installed = (fa::authoring::install(), true);
+        (void)installed;
+        dir = fs::make_temp_dir("fa_anim_graph").value();
+        std::ofstream(dir / "factoria.json", std::ios::binary)
+            << R"({"format":"factoria.project/1","name":"Graph","id":"com.example.graph",
+                   "display":{"width":320,"height":180,"scaleMode":"pixelPerfect"}})";
+        Json graph = graph_json();
+        graph["format"] = "factoria.animgraph/1";
+        std::ofstream(dir / "a.animgraph.json", std::ios::binary) << graph.dump(2);
+        EngineConfig c;
+        c.projectDir = dir.generic_string();
+        c.headless = true;
+        c.hotReload = false;
+        c.editorMode = true;
+        std::string err;
+        REQUIRE_MESSAGE(engine.init(c, nullptr, &err), err);
+    }
+    ~Project() {
+        engine.shutdown();
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
     CommandResult operator()(const std::string& name, const Json& args) {
         calls.emplace_back(name, args);
-        CommandResult r;
-        if (name == "animator.get") {
-            r.ok = true;
-            r.result = doc;
-            r.result["revision"] = "r" + std::to_string(writes);
-            return r;
-        }
         if (name == refuse) {
-            r.error = Json::object({{"code", code}, {"message", "no."}, {"hint", "Try another."}});
+            CommandResult r;
+            r.error = Json::object({{"code", "invalid_argument"}, {"message", "no."}, {"hint", "Try another."}});
             return r;
         }
-        r.ok = true;
-        r.result = Json::object();
-        if (name == "animator.restore") {
-            r.result["undo"] = Json::object({{"command", "animator.restore"}, {"args", args}});
-            return r;
-        }
-        ++writes;
-        r.result["revision"] = "r" + std::to_string(writes);
-        r.result["undo"] = Json::object(
-            {{"command", "animator.restore"},
-             {"args",
-              Json::object({{"files", Json::array({Json::object({{"path", "a.animgraph.json"},
-                                                                 {"text", "v" + std::to_string(writes - 1)}})})},
-                            {"entities", Json::array()}})}});
-        return r;
+        return engine.commands().call(name, args);
+    }
+    std::string file() const {
+        std::ifstream in(dir / "a.animgraph.json", std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     }
     std::vector<std::string> names() const {
         std::vector<std::string> out;
@@ -84,10 +97,18 @@ struct Stand {
 };
 
 struct Opened {
-    Stand stand;
-    AnimGraphModel model{".", [this](const std::string& n, const Json& a) { return stand(n, a); }};
-    Opened() { REQUIRE(model.open("a.animgraph.json", "")); }
+    Project project;
+    AnimGraphModel model{".", [this](const std::string& n, const Json& a) { return project(n, a); }};
+    Opened() { REQUIRE_MESSAGE(model.open("a.animgraph.json", ""), model.error()); }
 };
+
+// The inline fields of an Animator, on an entity of the project's world.
+void spawn_hero(Project& project) {
+    const CommandResult r = project.engine.commands().call("scene.spawn", Json::parse(R"({"id":"hero","components":{
+        "Animator":{"states":{"idle":{"clip":"idle"},"walk":{"clip":"walk"}},
+                    "transitions":[{"from":"idle","to":"walk","onFinish":true}]}}})"));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+}
 
 bool overlaps(const AnimViewNode& a, const AnimViewNode& b) {
     return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -170,6 +191,23 @@ TEST_CASE("animation graph view: hit tests") {
     CHECK(anim_hit_edge(v, -500.0f, -500.0f, 6.0f) == -1);
 }
 
+TEST_CASE("animation graph view: an arrow goes round a node that is in its way") {
+    const Json states = Json::parse(R"({"a": {"clip": "c"}, "b": {"clip": "c"}, "c": {"clip": "c"}})");
+    const Json transitions = Json::parse(R"([{"from": "c", "to": "a"}, {"from": "a", "to": "c"}])");
+    const Json layout = Json::parse(R"({"a": [200, 0], "b": [500, 0], "c": [800, 0]})");
+    const AnimView v = build_anim_view(states, transitions, Json(), layout, "");
+    const AnimViewNode& b = v.nodes[std::size_t(v.find("b"))];
+    float side[2] = {0, 0};
+    for (std::size_t i = 0; i < 2; ++i) {
+        const std::vector<Vec2>& p = v.edges[i].path;
+        CHECK(p.size() > 2);
+        for (const Vec2& at : p) CHECK_FALSE((at.x > b.x && at.x < b.x + b.w && at.y > b.y && at.y < b.y + b.h));
+        side[i] = p[p.size() / 2].y - (b.y + b.h * 0.5f);
+        CHECK(anim_hit_edge(v, p[p.size() / 2].x, p[p.size() / 2].y, 4.0f) == int(i));
+    }
+    CHECK(side[0] * side[1] < 0);  // there and back on opposite sides
+}
+
 TEST_CASE("animation graph view: 200 states lay out without overlaps") {
     Json states = Json::object(), transitions = Json::array();
     for (int i = 0; i < 200; ++i) {
@@ -224,54 +262,70 @@ TEST_CASE("animation graph: completing a condition") {
 
 TEST_CASE("animation graph edits: one command, one undo, the revision goes along") {
     Opened o;
+    const std::string before = o.project.file();
+    const std::string revision = o.model.revision();
+    REQUIRE_FALSE(revision.empty());
     const AnimGraphEdit e = o.model.add_transition("move", "combo", Json::object({{"when", "armed"}}));
-    CHECK(e.ok);
-    CHECK(o.stand.names() == std::vector<std::string>{"animator.set_transition"});
-    const Json& args = o.stand.args_of("animator.set_transition");
+    CHECK_MESSAGE(e.ok, e.error);
+    CHECK(o.project.names() == std::vector<std::string>{"animator.set_transition"});
+    const Json& args = o.project.args_of("animator.set_transition");
     CHECK(args.value("graph", "") == "a.animgraph.json");
-    CHECK(args.value("revision", "") == "r0");
+    CHECK(args.value("revision", "") == revision);
     CHECK(args["fields"].value("from", "") == "move");
     CHECK(args["fields"].value("when", "") == "armed");
     REQUIRE(e.undo.is_object());
-    CHECK(e.undo["files"][0].value("text", "") == "v0");
-    CHECK(o.model.revision() == "r1");
+    CHECK(e.undo["files"][0].value("text", "") == before);
+    CHECK(o.model.revision() != revision);
+    const std::string after = o.project.file();
 
-    const AnimGraphEdit back = o.model.restore(e.undo);
-    CHECK(back.ok);
-    CHECK(back.undo == e.undo);
+    const AnimGraphEdit back = o.model.restore(e.undo);  // undo
+    CHECK_MESSAGE(back.ok, back.error);
+    CHECK(o.project.file() == before);
+    CHECK(o.model.revision() == revision);
+    CHECK(o.model.restore(back.undo).ok);  // redo
+    CHECK(o.project.file() == after);
 }
 
 TEST_CASE("animation graph edits: several calls are one step, and a refusal takes them back") {
     Opened o;
+    const std::string before = o.project.file();
     SUBCASE("delete two transitions and a state: the last index first") {
         const AnimGraphEdit e = o.model.remove({"move"}, {0, 2});
-        CHECK(e.ok);
-        CHECK(o.stand.names() == std::vector<std::string>{"animator.remove_transition", "animator.remove_transition",
-                                                          "animator.remove_state"});
-        CHECK(o.stand.calls[1].second.value("index", -1) == 2);
+        CHECK_MESSAGE(e.ok, e.error);
+        CHECK(o.project.names() == std::vector<std::string>{"animator.remove_transition", "animator.remove_transition",
+                                                            "animator.remove_state"});
+        CHECK(o.project.calls[1].second.value("index", -1) == 2);
         CHECK(e.undo["files"].size() == 1);
-        CHECK(e.undo["files"][0].value("text", "") == "v0");  // as it was before the first call
+        CHECK(e.undo["files"][0].value("text", "") == before);  // as it was before the first call
+        CHECK(o.model.restore(e.undo).ok);
+        CHECK(o.project.file() == before);
     }
     SUBCASE("a later refusal restores what was written") {
-        o.stand.refuse = "animator.remove_state";
+        o.project.refuse = "animator.remove_state";
         const AnimGraphEdit e = o.model.remove({"move"}, {0});
         CHECK_FALSE(e.ok);
         CHECK(e.error == "no. Try another.");
         CHECK(e.undo.is_null());
-        CHECK(o.stand.names().back() == "animator.restore");
+        CHECK(o.project.names().back() == "animator.restore");
+        CHECK(o.project.file() == before);
     }
-    SUBCASE("a conflict says the graph was read again") {
-        o.stand.refuse = "animator.set_state";
-        o.stand.code = "conflict";
+    SUBCASE("a change from outside is a conflict: nothing is written and the graph is read again") {
+        Json graph = Json::parse(before);
+        graph["params"]["extra"] = 1;
+        std::ofstream(o.project.dir / "a.animgraph.json", std::ios::binary) << graph.dump(2);
+        const std::string theirs = o.project.file();
         const AnimGraphEdit e = o.model.set_state("idle", Json::object({{"loop", false}}));
         CHECK_FALSE(e.ok);
-        CHECK(e.error.find("changed outside") != std::string::npos);
+        CHECK_MESSAGE(e.error.find("changed outside") != std::string::npos, e.error);
+        CHECK(o.project.file() == theirs);
+        CHECK(o.model.doc()["params"].contains("extra"));
     }
     SUBCASE("a new blend state declares a float parameter only when there is none") {
-        CHECK(o.model.add_state(AnimNodeKind::Blend, "move", "walk", Vec2{10, 20}).ok);
-        CHECK(o.stand.names() == std::vector<std::string>{"animator.set_state", "animator.set_layout"});
-        CHECK(o.stand.args_of("animator.set_state").value("state", "") == "move_2");
-        const Json& positions = o.stand.args_of("animator.set_layout")["positions"];
+        const AnimGraphEdit e = o.model.add_state(AnimNodeKind::Blend, "move", "walk", Vec2{10, 20});
+        CHECK_MESSAGE(e.ok, e.error);
+        CHECK(o.project.names() == std::vector<std::string>{"animator.set_state", "animator.set_layout"});
+        CHECK(o.project.args_of("animator.set_state").value("state", "") == "move_2");
+        const Json& positions = o.project.args_of("animator.set_layout")["positions"];
         CHECK(positions.size() == 6);  // the first position of a level pins all of it
         CHECK(positions["move_2"] == Json::array({10.0, 20.0}));
     }
@@ -283,16 +337,17 @@ TEST_CASE("animation graph edits: copy, paste and duplicate") {
     REQUIRE_FALSE(text.empty());
     std::vector<std::string> made;
     const AnimGraphEdit e = o.model.paste(text, Vec2{500, 400}, &made);
-    CHECK(e.ok);
+    CHECK_MESSAGE(e.ok, e.error);
     CHECK(made == std::vector<std::string>{"idle_2", "move_2"});
     int transitions = 0;
-    for (const auto& c : o.stand.calls)
+    for (const auto& c : o.project.calls)
         if (c.first == "animator.set_transition") {
             ++transitions;
             CHECK(c.second["fields"].value("from", "").ends_with("_2"));
             CHECK(c.second["fields"].value("to", "").ends_with("_2"));
         }
     CHECK(transitions == 3);  // the ones among the copied states
+    CHECK(o.model.level_states().contains("move_2"));
 
     CHECK_FALSE(o.model.paste("not json", Vec2{}).ok);
     CHECK_FALSE(o.model.paste(R"({"fa.animgraph.clip":1,"states":{"a/b":{}}})", Vec2{}).ok);
@@ -310,35 +365,41 @@ TEST_CASE("animation graph edits: machines, start and moving") {
     CHECK_FALSE(o.model.show_machine("idle"));
     CHECK(o.model.machine() == "combo");
     CHECK(o.model.level_states().size() == 2);
-    CHECK(o.model.set_start("b").ok);
-    CHECK(o.stand.args_of("animator.set_state")["fields"].value("entry", "") == "b");
-    CHECK(o.model.add_transition("a", "b", Json::object({{"exitTime", 1}})).ok);
-    CHECK(o.stand.args_of("animator.set_transition").value("machine", "") == "combo");
+    AnimGraphEdit e = o.model.set_start("b");
+    CHECK_MESSAGE(e.ok, e.error);
+    CHECK(o.project.args_of("animator.set_state")["fields"].value("entry", "") == "b");
+    CHECK(o.model.level_entry() == "b");
+    e = o.model.add_transition("a", "b", Json::object({{"exitTime", 1}}));
+    CHECK_MESSAGE(e.ok, e.error);
+    CHECK(o.project.args_of("animator.set_transition").value("machine", "") == "combo");
     CHECK(o.model.up());
     CHECK_FALSE(o.model.up());
 
-    CHECK(o.model.move_nodes({{"idle", Vec2{1.234f, 2}}}).ok);
-    CHECK(o.stand.args_of("animator.set_layout")["positions"].size() == 5);
+    e = o.model.move_nodes({{"idle", Vec2{1.234f, 2}}});
+    CHECK_MESSAGE(e.ok, e.error);
+    CHECK(o.project.args_of("animator.set_layout")["positions"].size() == 5);
 
     // The inline fields of an Animator: positions are the model's own, nothing is written.
     Opened local;
-    REQUIRE(local.model.open("", "hero"));
-    const std::size_t before = local.stand.names().size();
+    spawn_hero(local.project);
+    REQUIRE_MESSAGE(local.model.open("", "hero"), local.model.error());
+    const std::size_t before = local.project.names().size();
     CHECK(local.model.move_nodes({{"idle", Vec2{700, 500}}}).ok);
-    CHECK(local.stand.names().size() == before);
+    CHECK(local.project.names().size() == before);
     const AnimView& v = local.model.view();
     CHECK(v.nodes[std::size_t(v.find("idle"))].x == doctest::Approx(700));
 }
 
 TEST_CASE("animation graph undo: the older state of each file and field wins") {
     Json into;
-    anim_merge_undo(
-        into, Json::parse(R"({"files":[{"path":"a","text":"1"}],"entities":[{"entity":"e","fields":{"states":1}}]})"));
+    anim_merge_undo(into, Json::parse(R"({"files":[{"path":"a","text":"1","now":"x"}],
+                                           "entities":[{"entity":"e","fields":{"states":1}}]})"));
     anim_merge_undo(into, Json::parse(
-                              R"({"files":[{"path":"a","text":"2"},{"path":"b","text":null}],
+                              R"({"files":[{"path":"a","text":"2","now":"y"},{"path":"b","text":null}],
                                   "entities":[{"entity":"e","fields":{"states":2,"graph":""}},{"entity":"f","remove":true}]})"));
     anim_merge_undo(into, Json::parse(R"({"entities":[{"entity":"f","fields":{"states":3}}]})"));
-    CHECK(into["files"] == Json::parse(R"([{"path":"a","text":"1"},{"path":"b","text":null}])"));
+    // the text of the first edit, the hash of the file the last one left
+    CHECK(into["files"] == Json::parse(R"([{"path":"a","text":"1","now":"y"},{"path":"b","text":null}])"));
     CHECK(into["entities"] ==
           Json::parse(R"([{"entity":"e","fields":{"states":1,"graph":""}},{"entity":"f","remove":true}])"));
 }
@@ -347,21 +408,24 @@ TEST_CASE("animation graph edits: a machine's keys and a named mask") {
     Opened o;
     CHECK_FALSE(o.model.set_machine(Json::object({{"history", true}})).ok);  // the root has neither entry nor history
     REQUIRE(o.model.show_machine("combo"));
-    CHECK(o.model.set_machine(Json::object({{"history", true}})).ok);
-    CHECK(o.stand.args_of("animator.set_state").value("state", "") == "combo");
-    CHECK(o.stand.args_of("animator.set_state")["fields"]["history"] == true);
+    AnimGraphEdit e = o.model.set_machine(Json::object({{"history", true}}));
+    CHECK_MESSAGE(e.ok, e.error);
+    CHECK(o.project.args_of("animator.set_state").value("state", "") == "combo");
+    CHECK(o.project.args_of("animator.set_state")["fields"]["history"] == true);
 
     Opened masked;
+    const std::string before = masked.project.file();
     const Json mask = Json::object({{"bones", Json::array({"spine"})}});
-    const AnimGraphEdit e = masked.model.name_mask("arms", "upper", mask);
-    CHECK(e.ok);
-    CHECK(masked.stand.names() == std::vector<std::string>{"animator.set_mask", "animator.set_layer"});
-    CHECK(masked.stand.args_of("animator.set_mask")["mask"] == mask);
-    CHECK(masked.stand.args_of("animator.set_layer")["fields"].value("mask", "") == "upper");
-    CHECK(e.undo["files"][0].value("text", "") == "v0");  // one step, back to before the first call
+    e = masked.model.name_mask("arms", "upper", mask);
+    CHECK_MESSAGE(e.ok, e.error);
+    CHECK(masked.project.names() == std::vector<std::string>{"animator.set_mask", "animator.set_layer"});
+    CHECK(masked.project.args_of("animator.set_mask")["mask"] == mask);
+    CHECK(masked.project.args_of("animator.set_layer")["fields"].value("mask", "") == "upper");
+    CHECK(e.undo["files"][0].value("text", "") == before);  // one step, back to before the first call
 
     Opened local;
-    REQUIRE(local.model.open("", "hero"));
+    spawn_hero(local.project);
+    REQUIRE_MESSAGE(local.model.open("", "hero"), local.model.error());
     CHECK_FALSE(local.model.name_mask("arms", "upper", mask).ok);
-    CHECK(local.stand.names().empty());
+    CHECK(local.project.names().empty());
 }

@@ -47,6 +47,14 @@ bool flag(const Json& j, const char* key, bool otherwise = false) {
 }
 double rounded(float v) { return std::round(double(v) * 1000.0) / 1000.0; }
 
+// Where anim.check says a finding is. It names an unreachable state of a layer without the layer: its fix names it.
+std::string finding_part(const Json& f) {
+    const std::string layer = text(get(get(f, "fix"), "args"), "layer");
+    const std::string part = text(f, "part");
+    if (text(f, "kind") == "unreachable_state" && !layer.empty()) return "layer " + layer + ": " + part;
+    return part;
+}
+
 void tip(const char* what) { ImGui::SetItemTooltip("%s", what); }
 
 // A number that is written when the drag or the typing ends, so that it is one edit.
@@ -238,6 +246,12 @@ bool AnimGraphPanel::commit(const AnimGraphEdit& edit) {
         return false;
     }
     status_.clear();
+    if (!edit.warnings.empty()) {
+        for (std::size_t i = 0; i < edit.warnings.size() && i < 5; ++i)
+            status_ += (i ? "\nWarning: " : "Warning: ") + edit.warnings[i];
+        const std::size_t more = edit.warnings.size() - 1;
+        ed_.notify(edit.warnings.front() + (more ? std::format(" (and {} more)", more) : std::string()), 1);
+    }
     if (!edit.undo.is_null()) {
         ed_.undo_.push_back(Json::object({{"$animgraph", edit.undo}}));
         ed_.redo_.clear();
@@ -259,7 +273,10 @@ void AnimGraphPanel::apply_undo(const Json& entry, bool forward) {
     AnimGraphModel& m = ensure_model();
     const AnimGraphEdit e = m.restore(entry["$animgraph"]);
     if (!e.ok) {
-        ed_.notify(std::string("Could not ") + (forward ? "redo" : "undo") + " the graph edit: " + e.error, 2);
+        // The step is gone from the history (kept, it would block every older one): say so.
+        status_ = std::string("Could not ") + (forward ? "redo" : "undo") + " a graph edit, so that step was dropped: " +
+                  e.error;
+        ed_.notify(status_, 2);
         return;
     }
     if (!e.undo.is_null()) (forward ? ed_.undo_ : ed_.redo_).push_back(Json::object({{"$animgraph", e.undo}}));
@@ -573,6 +590,7 @@ void AnimGraphPanel::canvas_input(bool hovered) {
             button_ = ImGuiMouseButton_Right;
         } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             button_ = ImGuiMouseButton_Left;
+            status_.clear();  // what the last edit said is about something else now
             const std::string name = node >= 0 ? v.nodes[std::size_t(node)].name : std::string();
             if (linkMode_) {
                 if (node >= 0 && name != linkFrom_)
@@ -581,16 +599,20 @@ void AnimGraphPanel::canvas_input(bool hovered) {
                     linkMode_ = false;
                 return;
             }
+            // A double click opens a machine, or the menu on the empty canvas. On anything else it is a press like any
+            // other, so a quick click followed by a drag still drags.
             if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                 if (node >= 0 && v.nodes[std::size_t(node)].kind == AnimNodeKind::Machine) {
                     enter_machine(name);
-                } else if (node < 0 && edge < 0) {
+                    return;
+                }
+                if (node < 0 && edge < 0) {
                     menuNode_.clear();
                     menuEdge_ = -1;
                     menuAt_ = g;
                     openMenu_ = true;
+                    return;
                 }
-                return;
             }
             if (port >= 0) {
                 drag_ = Drag::Link;
@@ -2674,7 +2696,8 @@ void AnimGraphPanel::rebuild_marks() {
     marks_.clear();
     edgeMarks_.clear();
     for (const Json& f : findings_) {
-        const AnimPlace place = anim_place_of(model_->doc(), text(f, "part"));
+        if (text(f, "kind") == "param_never_set") continue;  // about a parameter, not about a node
+        const AnimPlace place = anim_place_of(model_->doc(), finding_part(f));
         if (!place.found || place.layer != model_->layer()) continue;
         std::string state = place.state;
         int index = place.transition;
@@ -2741,15 +2764,25 @@ void AnimGraphPanel::draw_check_tab() {
         ImGui::TextUnformatted(text(f, "message").c_str());
         if (const std::string hint = text(f, "hint"); !hint.empty()) ImGui::TextDisabled("%s", hint.c_str());
         ImGui::PopTextWrapPos();
-        if (ImGui::SmallButton("Show")) go_to(text(f, "part"));
+        if (ImGui::SmallButton("Show")) {
+            if (text(f, "kind") == "param_never_set")
+                wantTab_ = int(Tab::Parameters);
+            else
+                go_to(finding_part(f));
+        }
         tip("Select what it is about.");
         ed_.at_track("ag:finding:show" + std::to_string(i));
-        if (const Json& fix = get(f, "fix"); fix.is_object() && !text(fix, "command").empty()) {
+        // A blend space with a hole comes with a clip still to be chosen: it is filled in the blend editor, not by a button.
+        if (const Json& fix = get(f, "fix");
+            fix.is_object() && !text(fix, "command").empty() && get(fix, "args").dump().find("<the clip") == std::string::npos) {
             ImGui::SameLine();
             ImGui::BeginDisabled(!blocked().empty());
             if (ImGui::SmallButton("Fix") && commit(model_->run(text(fix, "command"), get(fix, "args")))) run_check();
             ImGui::EndDisabled();
-            tip((text(fix, "command") + " " + get(fix, "args").dump()).c_str());
+            const std::string command = text(fix, "command");
+            tip(((command.starts_with("animator.") ? "" : "Writes a file that Undo does not take back. ") + command +
+                 " " + get(fix, "args").dump())
+                    .c_str());
             ed_.at_track("ag:finding:fix" + std::to_string(i), blocked().empty());
         }
         ImGui::Separator();
