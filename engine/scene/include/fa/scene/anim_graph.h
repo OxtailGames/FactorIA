@@ -217,6 +217,8 @@ struct AnimPick {
     float offset = 0.0f;  // cycles into the new state where it starts
     AnimInterrupt interrupt = AnimInterrupt::Destination;
     int kept = kAnimMaxDepth;  // levels of the path that may stay: an exit leaves its machine even to come back
+    const Json* cause = nullptr;  // the transition that was taken (valid during the step); null: no transition
+    bool exited = false;          // it goes to `exit`
 };
 
 // What the machine is asked about.
@@ -248,6 +250,10 @@ void anim_emit_exits(World& w, Entity e, const Json& states, const std::string& 
                      const std::string* layer);
 void anim_emit_enters(World& w, Entity e, const Json& states, const std::string& from, const std::string& to, int kept,
                       const std::string* layer);
+
+// Remembers in `a.rt.log` that the machine of `layer` ("" = the base) went from `from` to `to` by `how`.
+void anim_log_transition(const World& w, Animator& a, const std::string& layer, const std::string& from,
+                         const std::string& to, const AnimPick& how);
 
 // Counts a transition that was taken; `shortState`: it left a state without length. Too many in a row warn once.
 void anim_count_short(const World& w, Entity e, AnimMachineRuntime& m, bool shortState);

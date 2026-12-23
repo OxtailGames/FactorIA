@@ -875,6 +875,7 @@ bool enter_state(World& w, Entity e, Animator& a, const AnimPick& how) {
     mr.fadeTail = false;
     mr.interrupt = how.interrupt;
     mr.fadeFrom = how.from;
+    if (how.kept >= 0) anim_log_transition(w, a, a.rt.layer, prev, name, how);
     anim_emit_enters(w, e, states, prev, name, how.kept, layer_of(a));
     return true;
 }
