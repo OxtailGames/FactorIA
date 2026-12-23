@@ -139,9 +139,9 @@
       },
       "fields": {
         "Vehicle": {
-          "torqueCurve": [[600, 1200], [1000, 1900], [1400, 2000], [1900, 1700], [2300, 1300]],
+          "torqueCurve": [[600, 800], [1000, 1200], [1400, 1250], [1900, 1050], [2300, 800]],
           "idleRpm": 600, "maxRpm": 2500, "engineInertia": 2.5, "engineBraking": 700, "transmission": "automatic",
-          "gears": [9.0, 6.5, 4.7, 3.4, 2.5, 1.8, 1.35, 1.0], "reverseRatio": 8.5, "finalDrive": 3.4,
+          "gears": [9.0, 6.5, 4.7, 3.4, 2.5, 1.8, 1.35, 1.0], "reverseRatio": 8.5, "finalDrive": 4.6,
           "shiftUpRpm": 2000, "shiftDownRpm": 1100, "shiftTime": 0.5, "autoReverse": true, "clutchTorque": 3000,
           "drive": "rear", "frontShare": 0.4, "frontDifferential": "open", "frontDiffPreload": 50,
           "frontDiffLock": 0.3, "rearDifferential": "limitedSlip", "rearDiffPreload": 400, "rearDiffLock": 0.3,

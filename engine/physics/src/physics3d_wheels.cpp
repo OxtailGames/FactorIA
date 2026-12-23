@@ -49,6 +49,7 @@ bool sanitize(const WheelConstraint& in, WheelConstraint& out) {
     s.bumpStop = std::min(bounded(s.bumpStop, 100.0f), s.travel);
     s.sag = bounded(s.sag, 100.0f);
     out.antiRollStiffness = bounded(in.antiRollStiffness, 1e12f);
+    out.lockTorque = bounded(in.lockTorque, 1e9f);
     out.driveTorque = bounded_signed(in.driveTorque, 1e9f);
     out.brakeTorque = bounded(in.brakeTorque, 1e9f);
     out.inertia = clamp(finite_or(in.inertia, 1.0f), 1e-3f, 1e9f);
@@ -216,6 +217,14 @@ void Physics3D::wheels_begin(const World& world) {
         if (p != wheelByEntity_.end() && p->first == wanted.first && p->first != w.entity.bits() &&
             wheels_[p->second].chassisEntity == w.chassisEntity)
             w.partner = p->second;
+        w.lock = kNoBody;
+        const std::pair<std::uint64_t, std::size_t> tied{w.in.lockPartner.bits(), 0};
+        const auto q = std::lower_bound(wheelByEntity_.begin(), wheelByEntity_.end(), tied);
+        if (w.in.lockTorque > 0.0f && q != wheelByEntity_.end() && q->first == tied.first &&
+            q->first != w.entity.bits() && wheels_[q->second].chassisEntity == w.chassisEntity)
+            w.lock = q->second;
+        else
+            w.lambdaL = 0.0f;
     }
 }
 
@@ -372,6 +381,14 @@ void Physics3D::wheels_prepare(const World& world, Vec3 gravity, float dt, float
             w.omega = toward_zero(w.omegaFree, in.brakeTorque * h / in.inertia);
         }
     }
+    // A differential starts from what it passed across the last sub-step.
+    for (Wheel3D& w : wheels_) {
+        if (w.lock == kNoBody || w.chassis == kNoBody || bodies_[w.chassis].asleep) continue;
+        const float most = w.in.lockTorque * h;
+        const float before = clamp(w.lambdaL, -most, most);
+        w.lambdaL = 0.0f;
+        wheel_differential(w, before, h);
+    }
     for (Wheel3D& w : wheels_) {
         if (!w.live) continue;
         Body& a = bodies_[w.chassis];
@@ -432,10 +449,22 @@ void Physics3D::wheels_prepare(const World& world, Vec3 gravity, float dt, float
         if (w.live) wheel_push(w, w.n * w.lambdaN + w.f * w.lambdaF + w.s * w.lambdaS);
 }
 
+// Moves `impulse` (torque x time) more from the wheel `w` to the one its differential ties it to.
+void Physics3D::wheel_differential(Wheel3D& w, float impulse, float h) {
+    Wheel3D& other = wheels_[w.lock];
+    w.lambdaL += impulse;
+    w.omegaFree -= impulse / w.in.inertia;
+    other.omegaFree += impulse / other.in.inertia;
+    for (Wheel3D* t : {&w, &other}) {
+        const float friction = t->live ? t->lambdaF * t->in.radius / t->in.inertia : 0.0f;
+        t->omega = bounded_signed(toward_zero(t->omegaFree - friction, t->in.brakeTorque * h / t->in.inertia), kMaxSpin);
+    }
+}
+
 // The sub-step's iterations, before its motion, so a tyre that holds leaves no speed for the motion to carry.
 void Physics3D::wheels_solve(float h) {
     bool any = false;
-    for (const Wheel3D& w : wheels_) any = any || w.live;
+    for (const Wheel3D& w : wheels_) any = any || w.live || w.lock != kNoBody;
     if (!any) return;
     const std::size_t n = wheels_.size();
     for (int it = 0; it < kWheelIterations; ++it) {
@@ -495,6 +524,15 @@ void Physics3D::wheels_solve(float h) {
             wheel_push(w, push);
             w.omega = bounded_signed(toward_zero(w.omegaFree - lambdaF * in.radius / in.inertia, brake / in.inertia),
                                      kMaxSpin);
+        }
+        // Differentials: the torque that would make the two turn alike, inside what each can pass.
+        for (Wheel3D& w : wheels_) {
+            if (w.lock == kNoBody || w.chassis == kNoBody || bodies_[w.chassis].asleep) continue;
+            const Wheel3D& other = wheels_[w.lock];
+            const float reduced = w.in.inertia * other.in.inertia / (w.in.inertia + other.in.inertia);
+            const float most = w.in.lockTorque * h;
+            const float wanted = clamp(w.lambdaL + (w.omega - other.omega) * reduced, -most, most);
+            wheel_differential(w, wanted - w.lambdaL, h);
         }
     }
     for (Wheel3D& w : wheels_) {

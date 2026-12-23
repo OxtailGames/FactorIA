@@ -597,3 +597,5 @@ case: anim additive: an aim offset turns the head and the hands to the parameter
 case: entity.animator.aim: the two parameters of an aim offset from a world point, limited and smoothed
 # vehicle.create and vehicle.apply_preset are authoring commands (fa_authoring), not in the small player.
 file: vehicle_commands_tests.cpp
+# vehicle_drive_tests.cpp: vehicles drive with the 3D physics, which the playable profile leaves out
+file: vehicle_drive_tests.cpp

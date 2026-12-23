@@ -19,7 +19,8 @@
 namespace fa {
 namespace {
 
-constexpr float kSyncBand = 40.0f;      // rad/s between engine and gearbox under which an engaged clutch holds
+constexpr float kSyncBand = 40.0f;      // rad/s the engine may be ahead of the gearbox for an engaged clutch to hold
+constexpr float kGrippingSlip = 0.2f;   // slip ratio under which a driven wheel carries the vehicle with it
 constexpr int kEngineSubsteps = 4;      // of the engine and clutch in one step: a light engine would oscillate in one
 constexpr float kAeroRestSpeed = 1.0f;  // m/s under which no air pushes: a force would wake a parked vehicle
 constexpr float kWaterRestSpeed = 0.5f;
@@ -148,7 +149,8 @@ bool build_rig(const World& world, Entity chassis, const Vehicle& vehicle, float
         Mounted& m = rig.wheels[carriers[k]];
         const Wheel& w = *world.get<Wheel>(m.wheel);
         m.cornerMass = masses[k];
-        float frequency = w.suspensionFrequency;
+        // A scaled vehicle's springs are stiffened so that it sags in proportion to its size.
+        float frequency = w.suspensionFrequency / std::sqrt(std::max(rig.scale.y, 0.01f));
         if (fastest > 0.0f) frequency = std::min(frequency, fastest);
         m.suspension = suspension_setup(frequency, w.bumpDamping, w.reboundDamping, m.travel,
                                         finite_or_zero(w.bumpStop) * rig.scale.y, m.cornerMass);
@@ -331,13 +333,28 @@ void WheeledFamily::drive(const VehicleContext& context, Run& run, std::vector<W
     const Drive drive = drive_of(rig, v);
     const float wheelOmega = drive_omega(read, rig, drive);
 
-    // Gearbox
+    // What the gearbox turns: the driven wheels.
+    float wheelInertia = 0.0f, radius = 0.0f;
+    int drivenWheels = 0;
+    bool gripping = false;  // some driven wheel rolls on the ground, so turning the wheels means moving the vehicle
+    for (const Mounted& m : rig.wheels) {
+        if (!m.active || !m.slot.driven) continue;
+        wheelInertia += std::max(finite_or_zero(read.get<Wheel>(m.wheel)->inertia), 0.0f);
+        radius += m.radius;
+        ++drivenWheels;
+        const Wheel& state = *read.get<Wheel>(m.wheel);
+        gripping = gripping || (state.grounded && std::fabs(state.slipRatio) < kGrippingSlip);
+    }
+    radius = drivenWheels > 0 ? radius / static_cast<float>(drivenWheels) : 0.0f;
+
+    // Gearbox. It shifts by the road speed, so a spinning or a locked wheel does not send it up or down the gears.
+    const float roadRpm = radius > 0.0f ? omega_to_rpm(speed / radius) : 0.0f;
     const GearboxSettings box = vehicle_gearbox(v, data.gears);
     const GearState before{v.currentGear, v.targetGear, v.shiftTimer};
-    const GearState gear = shift_step(box, before, {v.gear, throttle, brake, omega_to_rpm(wheelOmega), speed}, dt);
+    const GearState gear = shift_step(box, before, {v.gear, throttle, brake, roadRpm, speed}, dt);
     if (gear.gear != v.currentGear)
         world.events().game.push_back(
-            GameEvent{"vehicle.gear", Json::object({{"from", v.currentGear}, {"gear", gear.gear}}), e});
+            GameEvent{"vehicle.gear", Json::object({{"id", read.id_of(e)}, {"from", v.currentGear}, {"gear", gear.gear}}), e});
     v.currentGear = gear.gear;
     v.targetGear = gear.target;
     v.shiftTimer = gear.timer;
@@ -356,24 +373,20 @@ void WheeledFamily::drive(const VehicleContext& context, Run& run, std::vector<W
         // Coasting at or under idle with the foot off: the clutch is open, so a stopped vehicle gets no torque at all.
         if (pedals.throttle <= 0.001f && gearboxRpm <= idle) engagement = 0.0f;
     }
-    // What the gearbox side of the clutch turns: the driven wheels and, through them, the vehicle.
-    float wheelInertia = 0.0f, radius = 0.0f;
-    int drivenWheels = 0;
-    for (const Mounted& m : rig.wheels) {
-        if (!m.active || !m.slot.driven) continue;
-        wheelInertia += std::max(finite_or_zero(read.get<Wheel>(m.wheel)->inertia), 0.0f);
-        radius += m.radius;
-        ++drivenWheels;
-    }
     if (drivenWheels == 0) engagement = 0.0f;
-    radius = drivenWheels > 0 ? radius / static_cast<float>(drivenWheels) : 0.0f;
 
     const auto engine_at = [&](float at, float& pedal) {
         pedal = idle_throttle(at, idle, pedals.throttle);
-        return data.torque.empty() ? 0.0f : engine_torque(data.torque, at, pedal, v.maxRpm, v.engineBraking);
+        if (data.torque.empty()) return 0.0f;
+        // The limiter with the throttle down only takes the drive away: a full engine brake there, then full torque a step
+        // later, would average to nothing through a low gear and leave a spinning vehicle standing.
+        if (v.maxRpm > 0.0f && at >= v.maxRpm && at < v.maxRpm * 1.05f)
+            return engine_torque(data.torque, at, 0.0f, v.maxRpm, v.engineBraking) * (1.0f - pedal);
+        return engine_torque(data.torque, at, pedal, v.maxRpm, v.engineBraking);
     };
-    run.locked = engagement >= 0.999f && gearboxRpm >= idle &&
-                 std::fabs(rpm_to_omega(rpm) - gearboxOmega) <= kSyncBand;
+    // A closed clutch holds once the engine is no longer well ahead of the gearbox. Wheels that run ahead of the engine
+    // (spinning, or in the air) are held too: what a slipping clutch would take from them in one step would turn them back.
+    run.locked = engagement >= 0.999f && gearboxRpm >= idle && rpm_to_omega(rpm) - gearboxOmega <= kSyncBand;
     float gearboxTorque = 0.0f;  // at the clutch
     if (run.locked) {
         float pedal = 0.0f;
@@ -382,7 +395,9 @@ void WheeledFamily::drive(const VehicleContext& context, Run& run, std::vector<W
     } else {
         float omega = rpm_to_omega(rpm);
         const float gearboxInertia =
-            run.ratio != 0.0f ? (wheelInertia + rig.mass * radius * radius) / (run.ratio * run.ratio) : 0.0f;
+            run.ratio != 0.0f
+                ? (wheelInertia + (gripping ? rig.mass * radius * radius : 0.0f)) / (run.ratio * run.ratio)
+                : 0.0f;
         const float step = dt / static_cast<float>(kEngineSubsteps);
         float gearSpeed = gearboxOmega;
         for (int i = 0; i < kEngineSubsteps; ++i) {
@@ -397,6 +412,13 @@ void WheeledFamily::drive(const VehicleContext& context, Run& run, std::vector<W
             omega = std::max(next, 0.0f);
             if (gearboxInertia > 0.0f) gearSpeed += clutch / gearboxInertia * step;
             gearboxTorque += clutch / static_cast<float>(kEngineSubsteps);
+        }
+        if (gear.timer > 0.0f) {
+            // Rev matching: the engine is brought to the speed of the gear coming in, so the clutch closes on it softly.
+            const float road = radius > 0.0f ? std::fabs(speed / radius * gear_ratio(box, gear.target)) : 0.0f;
+            const float goal = std::max(road, rpm_to_omega(idle));
+            omega = rpm_to_omega(rpm);
+            omega += (goal - omega) * std::min(dt / std::max(gear.timer, dt), 1.0f);
         }
         rpm = omega_to_rpm(omega);
     }
@@ -417,8 +439,9 @@ void WheeledFamily::drive(const VehicleContext& context, Run& run, std::vector<W
         m.angle += toe_angle(w.toe, m.slot.side);
     }
 
-    // The differential of each axle with a wheel on each side.
+    // Torque goes half to each side; the differential of an axle with a wheel on each side ties the two in the solver.
     std::vector<float> torque(rig.wheels.size(), 0.0f);
+    std::vector<std::pair<Entity, float>> locks(rig.wheels.size());  // by wheel: the one tied to it, and how hard
     for (std::size_t axle = 0; axle < drive.axleShare.size(); ++axle) {
         if (drive.axleWheels[axle] == 0) continue;
         const float axleTorque = gearboxTorque * run.ratio * drive.axleShare[axle];
@@ -431,15 +454,14 @@ void WheeledFamily::drive(const VehicleContext& context, Run& run, std::vector<W
             if (m.slot.side > 0) right = static_cast<int>(i);
         }
         if (drive.axleWheels[axle] != 2 || left < 0 || right < 0) continue;
-        const Wheel& l = *read.get<Wheel>(rig.wheels[static_cast<std::size_t>(left)].wheel);
-        const Wheel& r = *read.get<Wheel>(rig.wheels[static_cast<std::size_t>(right)].wheel);
         const bool front = axle == 0;
-        const TorqueSplit split = differential_split(
-            front ? v.frontDifferential : v.rearDifferential, axleTorque, l.angularSpeed, r.angularSpeed,
-            0.5f * (l.inertia + r.inertia), front ? v.frontDiffPreload : v.rearDiffPreload,
-            front ? v.frontDiffLock : v.rearDiffLock, dt);
-        torque[static_cast<std::size_t>(left)] = split.left;
-        torque[static_cast<std::size_t>(right)] = split.right;
+        const DifferentialKind kind = front ? v.frontDifferential : v.rearDifferential;
+        if (kind == DifferentialKind::Open) continue;
+        const float most = kind == DifferentialKind::Locked
+                               ? 1e9f
+                               : std::max(front ? v.frontDiffPreload : v.rearDiffPreload, 0.0f) +
+                                     unit01(front ? v.frontDiffLock : v.rearDiffLock) * std::fabs(axleTorque);
+        locks[static_cast<std::size_t>(left)] = {rig.wheels[static_cast<std::size_t>(right)].wheel, most};
     }
 
     // One constraint per wheel.
@@ -471,6 +493,8 @@ void WheeledFamily::drive(const VehicleContext& context, Run& run, std::vector<W
             break;
         }
         c.driveTorque = m.slot.driven ? torque[i] : 0.0f;
+        c.lockPartner = locks[i].first;
+        c.lockTorque = locks[i].second;
         const float depth = unit01(w.waterDepth / m.radius);
         c.brakeTorque = pedals.brake * std::max(w.brakeTorque, 0.0f) +
                         (m.slot.handbrake ? handbrake * std::max(w.handbrakeTorque, 0.0f) : 0.0f) +
@@ -622,7 +646,8 @@ void WheeledFamily::after_step(const VehicleContext& context) {
             if (grounded > 0 && v.airTime >= kMinAirTime)
                 world.events().game.push_back(
                     GameEvent{"vehicle.landed",
-                              Json::object({{"airTime", std::round(v.airTime * 1000.0f) / 1000.0f},
+                              Json::object({{"id", read.id_of(e)},
+                                            {"airTime", std::round(v.airTime * 1000.0f) / 1000.0f},
                                             {"impact", std::round(std::max(run.fall, 0.0f) * 100.0f) / 100.0f}}),
                               e});
             v.airTime = 0.0f;
@@ -632,7 +657,7 @@ void WheeledFamily::after_step(const VehicleContext& context) {
             const float was = v.upsetTime;
             v.upsetTime = std::min(was + context.dt, kMaxStateTime);
             if (was < kUpsetTime && v.upsetTime >= kUpsetTime)
-                world.events().game.push_back(GameEvent{"vehicle.upset", Json::object(), e});
+                world.events().game.push_back(GameEvent{"vehicle.upset", Json::object({{"id", read.id_of(e)}}), e});
         } else {
             v.upsetTime = 0.0f;
         }
