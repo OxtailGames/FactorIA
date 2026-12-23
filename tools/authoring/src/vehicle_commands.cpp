@@ -260,7 +260,8 @@ void shown_paths(const Json& j, const std::set<std::string>& mine, std::set<std:
 }
 
 // Whether something other than this vehicle (the entities `mine`) names a folder or a file in it: the scene as it is
-// now, or any scene or prefab file. Read once, when first asked.
+// now, or any scene or prefab file. Ids are only unique in their scene, so `mine` counts in the open scene and in its
+// file, and every entity of the other files is somebody else's. Read once, when first asked.
 class Users {
 public:
     Users(Engine::Impl& engine, std::set<std::string> mine) : I(engine), mine_(std::move(mine)) {}
@@ -277,8 +278,11 @@ private:
     void read() {
         read_ = true;
         shown_paths(save_scene(I.world), mine_, paths_);
+        const std::string open = to_lower(I.currentScene);
+        const std::set<std::string> nobody;
         for (const std::string& file : project_scene_files())
-            if (auto text = fs::read_text(file)) shown_paths(parse_json_lenient(*text), mine_, paths_);
+            if (auto text = fs::read_text(file))
+                shown_paths(parse_json_lenient(*text), to_lower(file) == open ? mine_ : nobody, paths_);
     }
 
     Engine::Impl& I;
@@ -295,8 +299,8 @@ struct Claim {
     bool borrowed = false;  // files are there already and somebody else shows them: the folder is not this vehicle's
 };
 
-// Reads what is there. A file that differs is this vehicle's when this command made it from the same model, and the
-// folder is the one this entity uses or nothing else shows it.
+// Reads what is there. A file that differs is this vehicle's when this command made it from the same model and nothing
+// else shows the folder: a copy of the vehicle shows it too, and names it in its own Vehicle.setup.
 Claim claim_files(std::vector<NewFile>& files, const std::string& folder, const std::string& source, bool own,
                   Users& users) {
     Claim claim;
@@ -317,7 +321,7 @@ Claim claim_files(std::vector<NewFile>& files, const std::string& folder, const 
         };
         if (said("tool") != "vehicle.create")
             claim.foreign = f.path;
-        else if (said("source") != source || (!own && users.any(folder)))
+        else if (said("source") != source || users.any(folder))
             claim.other = f.path;
         else
             claim.differs = f.path;
@@ -1487,7 +1491,7 @@ Outputs write_plan(Engine::Impl& I, const Request& r, const View& v, Plan& p) {
         folders.push_back(r.dir);
     } else {
         if (!own.empty()) folders.push_back(own);
-        folders.push_back(r.dir);
+        if (own != r.dir) folders.push_back(r.dir);
         for (int i = 2; i <= kMaxFolders; ++i) folders.push_back(r.dir + "_" + std::to_string(i));
     }
     std::string taken;
@@ -1504,7 +1508,7 @@ Outputs write_plan(Engine::Impl& I, const Request& r, const View& v, Plan& p) {
             refuse("'" + claim.other + "' belongs to another vehicle",
                    "Give another `dir`, or leave it out to have a free folder.");
         if (!claim.foreign.empty() || !claim.other.empty()) {
-            if (folder == r.dir) taken = at;
+            if (folder == r.dir || isOwn) taken = at;
             continue;
         }
         if (!claim.differs.empty() && !r.replace)

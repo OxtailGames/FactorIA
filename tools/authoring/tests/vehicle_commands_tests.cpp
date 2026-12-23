@@ -817,6 +817,39 @@ TEST_CASE("vehicle.create reuses a folder nobody shows any more, and not one a s
     CHECK(other.value("dir", std::string()) == "assets/vehicles/car_2");
 }
 
+TEST_CASE("vehicle.create leaves alone the files a copy of the vehicle or another scene shows") {
+    Fixture f;
+    f.p.write("assets/car.gltf", gltf(car()));
+    const auto body = [&] { return slurp(f.p.dir / "assets/vehicles/car/body.glb"); };
+    const Json made = f.ok("vehicle.create", {{"model", "assets/car.gltf"}});
+    const std::string id = made["entity"].get<std::string>();
+    f.ok("scene.save", {{"path", "scenes/a.scene.json"}});
+    f.ok("scene.load", {{"path", "scenes/a.scene.json"}});
+    const std::string first = body();
+
+    SUBCASE("a copy") {
+        const Json text = f.ok("scene.copy_entities", {{"ids", {id}}})["text"];
+        const Json copy = f.ok("scene.paste_entities", {{"text", text}})["ids"][0];
+        const Json bigger = f.ok("vehicle.create", {{"entity", copy}, {"replace", true}, {"scale", 1.5}});
+        CHECK(bigger.value("dir", std::string()) == "assets/vehicles/car_2");
+        CHECK(bigger["warnings"].dump().find("assets/vehicles/car_2") != std::string::npos);
+        CHECK(body() == first);
+    }
+    SUBCASE("another scene, whose entities have the same ids") {
+        f.p.write("scenes/b.scene.json", slurp(f.p.dir / "scenes/a.scene.json"));
+        f.ok("scene.load", {{"path", "scenes/b.scene.json"}});
+        REQUIRE_FALSE(f.world().find_by_id(id).is_null());
+        const Json bigger = f.ok("vehicle.create", {{"entity", id}, {"replace", true}, {"scale", 1.5}});
+        CHECK(bigger.value("dir", std::string()) == "assets/vehicles/car_2");
+        CHECK(body() == first);
+    }
+    SUBCASE("alone in the open scene and its file, it writes its own again") {
+        const Json bigger = f.ok("vehicle.create", {{"entity", id}, {"replace", true}, {"scale", 1.5}});
+        CHECK(bigger.value("dir", std::string()) == "assets/vehicles/car");
+        CHECK(body() != first);
+    }
+}
+
 TEST_CASE("vehicle.create with replace writes over the textures it wrote") {
     Fixture f;
     auto png = [](std::uint8_t mark) {

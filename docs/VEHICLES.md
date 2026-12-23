@@ -81,9 +81,9 @@ the parts it has: split them in the modelling tool.
 entities it first puts the wheel parts back under the parents they had.
 
 A file that differs is written over only with `replace`, and only when it is this vehicle's: the command made it from the
-same model, and it is in the folder this entity already uses or in one that no other entity, scene or prefab names. A
-file the command did not write is never written over. When the default folder holds another vehicle's files (two models
-called `car.glb`, or one model at two sizes) the new ones go to `<name>_2`, `<name>_3`..., and the result says so; a
+same model, and no other entity, scene or prefab names its folder. A file the command did not write is never written
+over. When the folder holds another vehicle's files (two models called `car.glb`, one model at two sizes, a copy of
+this vehicle) the new ones go to `<name>_2`, `<name>_3`..., and the result says so; a
 `dir` you give that holds them is an error. Undo is the list of calls in the result's `undo`; they put the entities back
 and leave the written files on disk.
 
