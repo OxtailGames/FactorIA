@@ -983,7 +983,7 @@ private:
     static void push_held(JointState& j, Body& A, Body* B, Vec3 leverB, const HeldRow& row, float impulse);
     static void correction_impulse(const JointState& j, const Body& A, const Body* B, float h, Vec3& P, Vec3& L);
     void bound_joint_speeds();
-    void measure_joints(float h);  // adds the impulses of the sub-step that has ended to the step's reaction
+    void measure_joints(float h, bool last);  // adds the impulses of the sub-step that has ended to the step's reaction
     void finish_reaction(World& world, JointState& j, Joint3D& jt, float dt);
     static Vec3 joint_velocity(const JointState& j, const Body& A, const Body* B);
     static void push_pair(const JointState& j, Body& A, Body* B, Vec3 impulse);

@@ -367,8 +367,8 @@ void Physics3D::correction_impulse(const JointState& j, const Body& A, const Bod
         if (upImp != 0.0f) linear(dir, upper < value ? limit_bound(upper - value, h, posed) : 0.0f);
     };
     auto angle_limits = [&](Vec3 dir, float rate, float value, float lower, float upper, float lowImp, float upImp) {
-        if (lowImp != 0.0f) angular(dir, value < lower ? -limit_bound(value - lower, h, false) * rate : 0.0f);
-        if (upImp != 0.0f) angular(dir, upper < value ? limit_bound(upper - value, h, false) * rate : 0.0f);
+        if (lowImp != 0.0f) angular(dir, value < lower ? -limit_bound(value - lower, h, posed) * rate : 0.0f);
+        if (upImp != 0.0f) angular(dir, upper < value ? limit_bound(upper - value, h, posed) * rate : 0.0f);
     };
     const bool point = j.type == JointType3D::Hinge || j.type == JointType3D::Ball || j.type == JointType3D::Fixed;
     const float gain = kJointBeta / h;
@@ -386,7 +386,7 @@ void Physics3D::correction_impulse(const JointState& j, const Body& A, const Bod
             if (j.twistOn)
                 angle_limits(j.twistU, j.twistCos, j.angle, j.twistLower, j.twistUpper, j.twistLowImp, j.twistUpImp);
             if (j.swingOn && j.swingImp != 0.0f)
-                angular(j.swingJ, j.swingGap < 0.0f ? limit_bound(j.swingGap, h, false) : 0.0f);
+                angular(j.swingJ, j.swingGap < 0.0f ? limit_bound(j.swingGap, h, posed) : 0.0f);
             break;
         case JointType3D::Fixed: break;
         case JointType3D::Slider:
@@ -432,7 +432,7 @@ void Physics3D::correction_impulse(const JointState& j, const Body& A, const Bod
 }
 
 // The accumulated impulses at the end of a sub-step are all the joint did in it (the warm start applied the old ones).
-void Physics3D::measure_joints(float h) {
+void Physics3D::measure_joints(float h, bool last) {
     for (JointState* jp : jointOrder_) {
         JointState& j = *jp;
         if (!j.active || !j.live) continue;
@@ -463,7 +463,8 @@ void Physics3D::measure_joints(float h) {
         }
         j.sumP += P;
         j.sumL += L + j.dampImp;
-        correction_impulse(j, bodies_[j.ia], j.hasB ? &bodies_[j.ib] : nullptr, h, j.corrP, j.corrL);
+        // Only what the step ends with is asked for (finish_reaction).
+        if (last) correction_impulse(j, bodies_[j.ia], j.hasB ? &bodies_[j.ib] : nullptr, h, j.corrP, j.corrL);
         j.measured = true;
     }
 }

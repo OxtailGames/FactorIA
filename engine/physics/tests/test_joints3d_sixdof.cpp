@@ -803,3 +803,67 @@ TEST_CASE("3d joint motor: a slow soft one is not put to sleep far from its targ
     s.run(600);
     CHECK(turned_z(s.world, box) > at10);
 }
+
+TEST_CASE("3d joint break: a scene saved on the way breaks at the same step when loaded") {
+    // A rod let go level: the pull at its pivot grows from nothing to 2.5 times its weight at the bottom of the swing.
+    for (const JointType3D type : {JointType3D::Ball, JointType3D::Hinge, JointType3D::Distance, JointType3D::SixDof}) {
+        CAPTURE(static_cast<int>(type));
+        Sim a;
+        Entity rod = add_rod(a.world, type);
+        Joint3D& j = *a.world.get<Joint3D>(rod);
+        j.angularZ = JointMotion3D::Free;
+        j.breakForce = 2.0f * kG;
+        const int before = 12;
+        a.run(before);
+        REQUIRE(a.broken.empty());
+        Sim b;
+        save_and_load(a.world, b.world);
+        int ofA = 0, ofB = 0;
+        for (int step = 1; step <= 60; ++step) {
+            a.run(1);
+            b.run(1);
+            if (!ofA && !a.broken.empty()) ofA = step;
+            if (!ofB && !b.broken.empty()) ofB = step;
+        }
+        REQUIRE(ofA > 0);
+        CHECK(ofB == ofA);
+    }
+}
+
+TEST_CASE("3d joint break: after a real break the two bodies collide again") {
+    Sim s;
+    Entity table = add_box(s.world, "table", {0, 0, 0}, {2.0f, 0.2f, 2.0f}, true);
+    s.world.get<RigidBody3D>(table)->type = BodyType::Static;
+    // Joined to the table from inside it: while the joint holds, the two pass through each other.
+    Entity box = add_box(s.world, "box", {0, 0.1f, 0}, {0.4f, 0.4f, 0.4f}, true);
+    Joint3D& j = s.world.add<Joint3D>(box);
+    j.type = JointType3D::Fixed;
+    j.connected = table;
+    s.run(30);
+    CHECK(s.world.world_position(box).y == doctest::Approx(0.1f).epsilon(0.05));
+    s.world.get<Joint3D>(box)->breakForce = 0.5f * kG;  // under its own weight
+    s.run(120);
+    REQUIRE(s.broken.size() == 1);
+    CHECK(s.world.get<Joint3D>(box)->broken);
+    CHECK(s.world.world_position(box).y == doctest::Approx(0.3f).epsilon(0.05));  // on top of the table, pushed out
+}
+
+TEST_CASE("3d joint break: a joint asleep breaks when its breakForce is lowered under what it holds") {
+    for (const JointType3D type : kAllTypes) {
+        CAPTURE(static_cast<int>(type));
+        Sim s;
+        Entity box = add_weight(s.world, "w", type, 2.0f);
+        s.run(240);
+        REQUIRE_FALSE(s.awake("w"));
+        s.world.get<Joint3D>(box)->breakForce = 30.0f;  // holds 2 kg: 19.6 N
+        s.run(30);
+        CHECK(s.broken.empty());
+        s.run(240);
+        REQUIRE_FALSE(s.awake("w"));
+        s.world.get<Joint3D>(box)->breakForce = 10.0f;
+        s.run(30);
+        CHECK(s.broken.size() == 1);
+        s.run(60);
+        CHECK(s.world.world_position(box).y < -2.0f);  // falls
+    }
+}
