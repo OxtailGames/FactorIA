@@ -19,13 +19,13 @@
 
 namespace fa {
 
-inline constexpr int kVehicleMaxCurvePoints = 64;  // points of a torque or tyre curve
-inline constexpr int kVehicleMaxGears = 16;        // forward gears
-inline constexpr int kVehicleMaxWheels = 64;       // wheels of one vehicle
-inline constexpr float kAirDensity = 1.225f;       // kg/m^3
-inline constexpr float kVehicleGravity = 9.81f;    // m/s^2, what the suspension's rest position is worked out with
-inline constexpr float kAxleGroupDistance = 0.3f;  // m: wheels this close along the vehicle are one axle
-inline constexpr float kWheelSideDistance = 0.05f; // m: a wheel closer than this to the middle has no side
+inline constexpr int kVehicleMaxCurvePoints = 64;   // points of a torque or tyre curve
+inline constexpr int kVehicleMaxGears = 16;         // forward gears
+inline constexpr int kVehicleMaxWheels = 64;        // wheels of one vehicle
+inline constexpr float kAirDensity = 1.225f;        // kg/m^3
+inline constexpr float kVehicleGravity = 9.81f;     // m/s^2, what the suspension's rest position is worked out with
+inline constexpr float kAxleGroupDistance = 0.3f;   // m: wheels this close along the vehicle are one axle
+inline constexpr float kWheelSideDistance = 0.05f;  // m: a wheel closer than this to the middle has no side
 // The most (2 pi f dt)^2 of a suspension may be before the step is too long for it (at 60 Hz, f = 6.75 Hz).
 inline constexpr float kSuspensionStepLimit = 0.5f;
 
@@ -80,17 +80,17 @@ struct GearboxSettings {
 float gear_ratio(const GearboxSettings& box, int gear);
 
 struct GearState {
-    int gear = 0;       // engaged: -1, 0, 1..n
-    int target = 0;     // the gear a shift in progress is going to
-    float timer = 0.0f; // s left of the shift; 0 = none
+    int gear = 0;        // engaged: -1, 0, 1..n
+    int target = 0;      // the gear a shift in progress is going to
+    float timer = 0.0f;  // s left of the shift; 0 = none
 };
 
 struct ShiftInput {
-    int request = 1;       // the driver's: -1 reverse, 0 neutral, 1..n (automatic: any positive number is "drive")
-    float throttle = 0.0f; // the pedals as the driver holds them, 0..1
+    int request = 1;        // the driver's: -1 reverse, 0 neutral, 1..n (automatic: any positive number is "drive")
+    float throttle = 0.0f;  // the pedals as the driver holds them, 0..1
     float brake = 0.0f;
-    float wheelRpm = 0.0f; // mean speed of the driven wheels, positive forwards
-    float speed = 0.0f;    // of the vehicle along its forward axis, m/s
+    float wheelRpm = 0.0f;  // mean speed of the driven wheels, positive forwards
+    float speed = 0.0f;     // of the vehicle along its forward axis, m/s
 };
 
 // One step of the gearbox. A shift takes shiftTime (from neutral it is immediate); the gear engaged stays the old one until

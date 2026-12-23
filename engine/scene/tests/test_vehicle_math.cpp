@@ -22,9 +22,7 @@ constexpr float kInf = std::numeric_limits<float>::infinity();
 doctest::Approx near_to(double v) { return doctest::Approx(v).epsilon(0.001); }
 
 // A car with a 1.6 m track and a 2.6 m wheelbase: front left, front right, rear left, rear right.
-std::vector<WheelPlacement> car_wheels() {
-    return {{-0.8f, -1.3f}, {0.8f, -1.3f}, {-0.8f, 1.3f}, {0.8f, 1.3f}};
-}
+std::vector<WheelPlacement> car_wheels() { return {{-0.8f, -1.3f}, {0.8f, -1.3f}, {-0.8f, 1.3f}, {0.8f, 1.3f}}; }
 
 }  // namespace
 
@@ -296,8 +294,7 @@ TEST_CASE("vehicle math: steering limit, rate, Ackermann and toe") {
     const float outer = ackermann_angle(20, 2.6f, -0.8f, 2.6f, 1);
     CHECK(inner == near_to(22.286));
     CHECK(outer == near_to(18.125));
-    CHECK(1.0 / std::tan(outer * 3.14159265 / 180) - 1.0 / std::tan(inner * 3.14159265 / 180) ==
-          near_to(1.6 / 2.6));
+    CHECK(1.0 / std::tan(outer * 3.14159265 / 180) - 1.0 / std::tan(inner * 3.14159265 / 180) == near_to(1.6 / 2.6));
     CHECK(ackermann_angle(-20, 2.6f, -0.8f, 2.6f, 1) == near_to(-22.286));
     CHECK(ackermann_angle(20, 2.6f, 0.8f, 2.6f, 0) == near_to(20));
     CHECK(ackermann_angle(20, 2.6f, 0.0f, -2.6f, 1) == near_to(-20));  // rear steering turns the other way

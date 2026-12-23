@@ -38,9 +38,8 @@ std::vector<Vec2> read_points(const Json& j, const std::string& pointer, const s
         const std::string at = pointer + "/" + std::to_string(i);
         const Json& p = j[i];
         if (!p.is_array() || p.size() != 2 || !p[0].is_number() || !p[1].is_number()) {
-            problem(problems, true, at, what + " point " + std::to_string(i) + " is not [x, y]: " +
-                                            describe_json_value(p),
-                    how);
+            problem(problems, true, at,
+                    what + " point " + std::to_string(i) + " is not [x, y]: " + describe_json_value(p), how);
             break;
         }
         const double x = p[0].get<double>(), y = p[1].get<double>();
@@ -169,16 +168,17 @@ std::vector<WorldProblem> vehicle_problems(const Vehicle& v) {
     if (v.transmission == Transmission::Automatic) {
         if (!(v.shiftDownRpm < v.shiftUpRpm)) {
             problem(&out, true, "/shiftDownRpm",
-                    "Vehicle.shiftDownRpm (" + num(v.shiftDownRpm) + ") is not below shiftUpRpm (" +
-                        num(v.shiftUpRpm) + ")",
+                    "Vehicle.shiftDownRpm (" + num(v.shiftDownRpm) + ") is not below shiftUpRpm (" + num(v.shiftUpRpm) +
+                        ")",
                     "Leave a wide band between them, for example 2200 and 5800.");
         } else {
             for (std::size_t i = 0; i + 1 < gears.size(); ++i) {
                 const float after = v.shiftUpRpm * gears[i + 1] / gears[i];
                 if (after > v.shiftDownRpm) continue;
                 problem(&out, false, "/shiftDownRpm",
-                        "Vehicle never shifts up from gear " + std::to_string(i + 1) + " at shiftUpRpm: the next gear " +
-                            "would run at " + num(std::round(after)) + " rpm, not above shiftDownRpm",
+                        "Vehicle never shifts up from gear " + std::to_string(i + 1) +
+                            " at shiftUpRpm: the next gear " + "would run at " + num(std::round(after)) +
+                            " rpm, not above shiftDownRpm",
                         "Lower shiftDownRpm under that, raise shiftUpRpm or put the two ratios closer.");
                 break;
             }
@@ -228,13 +228,11 @@ std::vector<WorldProblem> wheel_problems(const Wheel& w) {
                 "Wheel.bumpStop (" + num(w.bumpStop) + " m) is longer than suspensionTravel (" +
                     num(w.suspensionTravel) + " m): all of the travel is bump stop",
                 "Keep the bump stop to the last part of the travel.");
-    const float sag =
-        suspension_setup(w.suspensionFrequency, 0.0f, 0.0f, w.suspensionTravel, w.bumpStop, 1.0f).sag;
+    const float sag = suspension_setup(w.suspensionFrequency, 0.0f, 0.0f, w.suspensionTravel, w.bumpStop, 1.0f).sag;
     if (sag >= w.suspensionTravel - w.bumpStop)
         problem(&out, false, "/suspensionFrequency",
-                "Wheel: the car rests on the bump stop, since a " + num(w.suspensionFrequency) +
-                    " Hz spring sags " + std::format("{:.3f}", sag) + " m of the " + num(w.suspensionTravel) +
-                    " m of travel",
+                "Wheel: the car rests on the bump stop, since a " + num(w.suspensionFrequency) + " Hz spring sags " +
+                    std::format("{:.3f}", sag) + " m of the " + num(w.suspensionTravel) + " m of travel",
                 "Raise suspensionFrequency or suspensionTravel.");
     return out;
 }
@@ -339,9 +337,8 @@ void check_vehicle(std::vector<VehicleSceneProblem>& out, const World& world, En
         const std::string wheelId = world.id_of(wheels[i]);
         if (suspension_step_ratio(wheel.suspensionFrequency, fixedDt) > kSuspensionStepLimit)
             out.push_back({false, wheelId,
-                           "Wheel's suspension is too stiff for the physics step: " +
-                               num(wheel.suspensionFrequency) + " Hz at " + num(std::round(1.0f / fixedDt)) +
-                               " steps a second",
+                           "Wheel's suspension is too stiff for the physics step: " + num(wheel.suspensionFrequency) +
+                               " Hz at " + num(std::round(1.0f / fixedDt)) + " steps a second",
                            "Keep suspensionFrequency under " +
                                std::format("{:.1f}", suspension_max_frequency(fixedDt)) +
                                " Hz or raise physics.fixedHz in factoria.json."});
@@ -382,8 +379,9 @@ std::vector<VehicleSceneProblem> vehicle_scene_problems(const World& world, cons
         Entity owner = world.parent(e);
         while (owner != kNullEntity && !world.get<Vehicle>(owner)) owner = world.parent(owner);
         if (owner == kNullEntity) {
-            out.push_back({true, world.id_of(e), "Wheel has no Vehicle above it",
-                           "Make the entity a child of the one with the Vehicle and RigidBody3D, or remove the Wheel."});
+            out.push_back(
+                {true, world.id_of(e), "Wheel has no Vehicle above it",
+                 "Make the entity a child of the one with the Vehicle and RigidBody3D, or remove the Wheel."});
             continue;
         }
         const auto found = std::find(vehicles.begin(), vehicles.end(), owner);
@@ -408,18 +406,22 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
     if (!feature_on(fs, Feature::Physics3D)) return;
     r.add<Vehicle>(
          "Vehicle",
-         "A wheeled vehicle: put it on the entity that has the RigidBody3D and Collider3D of the body, and give it child "
+         "A wheeled vehicle: put it on the entity that has the RigidBody3D and Collider3D of the body, and give it "
+         "child "
          "entities with a Wheel component. It holds what the driver asks (throttle, brake, steer...), the engine, the "
-         "gearbox, which wheels are driven and through which differentials, the steering and the air, and the state the "
+         "gearbox, which wheels are driven and through which differentials, the steering and the air, and the state "
+         "the "
          "simulation writes back. Forward is the entity's -Z. The default numbers are a front-wheel drive mid-size car "
          "(give its RigidBody3D about 1400 kg). Units are SI: m/s, Nm, kg. docs/VEHICLES.md.",
          "3D")
-        .enum_field("kind", &Vehicle::kind, {"wheeled"}, "The family of vehicle. `wheeled`: rolls on its Wheel children.")
+        .enum_field("kind", &Vehicle::kind, {"wheeled"},
+                    "The family of vehicle. `wheeled`: rolls on its Wheel children.")
         .field("throttle", &Vehicle::throttle, "Input: the accelerator pedal, 0 released to 1 floored.")
         .range(0, 1)
-        .field("brake", &Vehicle::brake,
-               "Input: the brake pedal, 0..1 of each wheel's brakeTorque. With autoReverse it also drives backwards once "
-               "stopped.")
+        .field(
+            "brake", &Vehicle::brake,
+            "Input: the brake pedal, 0..1 of each wheel's brakeTorque. With autoReverse it also drives backwards once "
+            "stopped.")
         .range(0, 1)
         .field("steer", &Vehicle::steer, "Input: the steering wheel, -1 full left to 1 full right.")
         .range(-1, 1)
@@ -429,9 +431,10 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .field("clutch", &Vehicle::clutch,
                "Input: the clutch pedal, 0 engaged to 1 pressed. The automatic clutch works without it.")
         .range(0, 1)
-        .field("gear", &Vehicle::gear,
-               "Input: the gear asked for: -1 reverse, 0 neutral, 1 and up a forward gear. With an automatic gearbox any "
-               "positive number is drive. The gear engaged is currentGear.")
+        .field(
+            "gear", &Vehicle::gear,
+            "Input: the gear asked for: -1 reverse, 0 neutral, 1 and up a forward gear. With an automatic gearbox any "
+            "positive number is drive. The gear engaged is currentGear.")
         .range(-1, 16)
         .field("inputActions", &Vehicle::inputActions,
                "Names of the project's input actions that drive this vehicle, all optional: {\"throttle\", \"brake\", "
@@ -449,8 +452,9 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .field("engineInertia", &Vehicle::engineInertia,
                "Engine: rotational inertia of the engine and flywheel, kg m^2. Less revs faster.")
         .range(0.005f, 100)
-        .field("engineBraking", &Vehicle::engineBraking,
-               "Engine: the torque it holds back with at maxRpm with the pedal released, Nm; in proportion to rpm below.")
+        .field(
+            "engineBraking", &Vehicle::engineBraking,
+            "Engine: the torque it holds back with at maxRpm with the pedal released, Nm; in proportion to rpm below.")
         .range(0, 100000)
         .enum_field("transmission", &Vehicle::transmission, {"automatic", "manual"},
                     "Gearbox: `automatic` shifts by shiftUpRpm and shiftDownRpm; `manual` engages the gear asked for.")
@@ -467,22 +471,25 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .range(0, 30000)
         .field("shiftTime", &Vehicle::shiftTime, "Gearbox: seconds a gear change takes, with no drive meanwhile.")
         .range(0, 5)
-        .field("autoReverse", &Vehicle::autoReverse,
-               "Gearbox (automatic): holding the brake at a standstill engages reverse, where the brake pedal drives and "
-               "the throttle brakes; the throttle at a standstill goes back to drive.")
+        .field(
+            "autoReverse", &Vehicle::autoReverse,
+            "Gearbox (automatic): holding the brake at a standstill engages reverse, where the brake pedal drives and "
+            "the throttle brakes; the throttle at a standstill goes back to drive.")
         .field("clutchTorque", &Vehicle::clutchTorque,
                "Gearbox: the most torque the clutch passes before it slips, Nm. Keep it above the engine's peak.")
         .range(0, 1000000)
         .enum_field("drive", &Vehicle::drive, {"front", "rear", "all"},
                     "Drive: which wheels the engine turns, unless a Wheel says otherwise. `front`: the front axle; "
                     "`rear`: every other axle; `all`: all of them.")
-        .field("frontShare", &Vehicle::frontShare,
-               "Drive (all): the share of the torque that goes to the front axle, 0..1; the other axles split the rest.")
+        .field(
+            "frontShare", &Vehicle::frontShare,
+            "Drive (all): the share of the torque that goes to the front axle, 0..1; the other axles split the rest.")
         .range(0, 1)
-        .enum_field("frontDifferential", &Vehicle::frontDifferential, {"open", "limitedSlip", "locked"},
-                    "Drive: the differential of the front axle. `open`: both wheels get the same torque, so one can spin "
-                    "alone; `limitedSlip`: moves torque to the slower wheel up to its preload and lock; `locked`: both "
-                    "wheels turn alike.")
+        .enum_field(
+            "frontDifferential", &Vehicle::frontDifferential, {"open", "limitedSlip", "locked"},
+            "Drive: the differential of the front axle. `open`: both wheels get the same torque, so one can spin "
+            "alone; `limitedSlip`: moves torque to the slower wheel up to its preload and lock; `locked`: both "
+            "wheels turn alike.")
         .field("frontDiffPreload", &Vehicle::frontDiffPreload,
                "Drive: the torque a front limitedSlip moves even with no throttle, Nm.")
         .range(0, 100000)
@@ -497,19 +504,22 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .field("rearDiffLock", &Vehicle::rearDiffLock,
                "Drive: the share of the axle's torque a rear limitedSlip can move on top of the preload, 0..1.")
         .range(0, 1)
-        .field("maxSteerAngle", &Vehicle::maxSteerAngle, "Steering: the most the steered wheels turn standing, degrees.")
+        .field("maxSteerAngle", &Vehicle::maxSteerAngle,
+               "Steering: the most the steered wheels turn standing, degrees.")
         .range(0, 75)
-        .field("highSpeedSteerAngle", &Vehicle::highSpeedSteerAngle,
-               "Steering: the most they turn at steerFadeSpeed and above, degrees; in between the limit is linear in the "
-               "speed.")
+        .field(
+            "highSpeedSteerAngle", &Vehicle::highSpeedSteerAngle,
+            "Steering: the most they turn at steerFadeSpeed and above, degrees; in between the limit is linear in the "
+            "speed.")
         .range(0, 75)
         .field("steerFadeSpeed", &Vehicle::steerFadeSpeed,
                "Steering: the speed at which the limit reaches highSpeedSteerAngle, m/s. 0 = always that one.")
         .range(0, 500)
         .field("steerRate", &Vehicle::steerRate, "Steering: how fast the wheels turn towards what is asked, degrees/s.")
         .range(1, 3600)
-        .field("ackermann", &Vehicle::ackermann,
-               "Steering: 0 turns both wheels of an axle alike, 1 turns the inner one more so both roll about one centre.")
+        .field(
+            "ackermann", &Vehicle::ackermann,
+            "Steering: 0 turns both wheels of an axle alike, 1 turns the inner one more so both roll about one centre.")
         .range(0, 1)
         .field("dragArea", &Vehicle::dragArea,
                "Air: drag coefficient times frontal area, m^2. A car is about 0.6 to 0.8.")
@@ -538,13 +548,15 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
     r.add<Wheel>(
          "Wheel",
          "One wheel of a Vehicle, on a child entity (at any depth) placed where the wheel's centre is with the car "
-         "standing still. It holds the suspension, the brakes, whether it steers or drives and the tyre; `visual` is the "
+         "standing still. It holds the suspension, the brakes, whether it steers or drives and the tyre; `visual` is "
+         "the "
          "model that shows it. The simulation writes back the wheel's speed, compression, load, slip and the surface "
          "under it. The axle, the side and, on `auto`, the roles follow from where the wheels are. docs/VEHICLES.md.",
          "3D")
-        .field("visual", &Wheel::visual,
-               "The entity that shows this wheel, moved and turned with it; not the wheel or the vehicle. None = nothing "
-               "is moved.")
+        .field(
+            "visual", &Wheel::visual,
+            "The entity that shows this wheel, moved and turned with it; not the wheel or the vehicle. None = nothing "
+            "is moved.")
         .field("radius", &Wheel::radius, "Radius of the tyre, m.")
         .range(0.01f, 20)
         .field("width", &Wheel::width, "Width of the tyre, m.")
@@ -554,12 +566,12 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .enum_field("cast", &Wheel::cast, {"ray", "sphere"},
                     "How the ground is found: `ray` from the hub straight down, cheap; `sphere` of the wheel's radius, "
                     "which rides over edges and steps smoothly.")
-        .field("suspensionTravel", &Wheel::suspensionTravel,
-               "Suspension: from fully extended to fully compressed, m.")
+        .field("suspensionTravel", &Wheel::suspensionTravel, "Suspension: from fully extended to fully compressed, m.")
         .range(0, 10)
-        .field("suspensionFrequency", &Wheel::suspensionFrequency,
-               "Suspension: how fast the body bounces on it, Hz: 1.2 soft, 1.6 a road car, 3 and up a race car. It sets "
-               "the spring from the weight the wheel carries, and the sag standing still is 9.81 / (2 pi f)^2 m.")
+        .field(
+            "suspensionFrequency", &Wheel::suspensionFrequency,
+            "Suspension: how fast the body bounces on it, Hz: 1.2 soft, 1.6 a road car, 3 and up a race car. It sets "
+            "the spring from the weight the wheel carries, and the sag standing still is 9.81 / (2 pi f)^2 m.")
         .range(0.3f, 30)
         .field("bumpDamping", &Wheel::bumpDamping,
                "Suspension: damping while compressing, as a share of critical damping.")
@@ -578,12 +590,14 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .field("handbrakeTorque", &Wheel::handbrakeTorque,
                "Brakes: torque at full handbrake, Nm, on a wheel the handbrake holds.")
         .range(0, 1000000)
-        .field("axle", &Wheel::axle,
-               "Axle number, 0 the front one. -1 = from the position: wheels within 0.3 m along the vehicle are one axle.")
+        .field(
+            "axle", &Wheel::axle,
+            "Axle number, 0 the front one. -1 = from the position: wheels within 0.3 m along the vehicle are one axle.")
         .range(-1, 63)
-        .enum_field("steered", &Wheel::steered, {"auto", "yes", "no"},
-                    "Whether it steers. `auto`: the front axle does. A steered wheel behind the others turns the opposite "
-                    "way.")
+        .enum_field(
+            "steered", &Wheel::steered, {"auto", "yes", "no"},
+            "Whether it steers. `auto`: the front axle does. A steered wheel behind the others turns the opposite "
+            "way.")
         .enum_field("driven", &Wheel::driven, {"auto", "yes", "no"},
                     "Whether the engine turns it. `auto`: as Vehicle.drive says.")
         .enum_field("handbrake", &Wheel::handbrake, {"auto", "yes", "no"},
@@ -591,12 +605,12 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .field("toe", &Wheel::toe,
                "Toe, degrees: positive points the front of the wheel towards the middle of the car (toe-in).")
         .range(-10, 10)
-        .field("tyre", &Wheel::tyre,
-               "Tyre preset: road, sport, race, offroad, truck, kart, drift or motorbike.")
-        .field("tyreCurve", &Wheel::tyreCurve,
-               "Replaces parts of the preset: {\"longitudinal\": [[slip ratio, friction], ...], \"lateral\": [[slip "
-               "angle in degrees, friction], ...], \"loadSensitivity\": 0..1, \"looseGrip\": 0..3}. The curves start at "
-               "[0, 0] and hold their last value.")
+        .field("tyre", &Wheel::tyre, "Tyre preset: road, sport, race, offroad, truck, kart, drift or motorbike.")
+        .field(
+            "tyreCurve", &Wheel::tyreCurve,
+            "Replaces parts of the preset: {\"longitudinal\": [[slip ratio, friction], ...], \"lateral\": [[slip "
+            "angle in degrees, friction], ...], \"loadSensitivity\": 0..1, \"looseGrip\": 0..3}. The curves start at "
+            "[0, 0] and hold their last value.")
         .field("tyreGrip", &Wheel::tyreGrip, "Times the friction of the tyre: above 1 grips more.")
         .range(0, 10)
         .field("enabled", &Wheel::enabled,

@@ -23,10 +23,10 @@ inline constexpr int kMaxSurfaces = 256;  // entries of the project's "surfaces"
 
 struct Surface {
     std::string name;
-    float grip = 1.0f;                // times the friction of the tyre
-    float rollingResistance = 0.012f; // force against the roll, as a share of the load
-    float loose = 0.0f;               // 0..1: how much the tyre's loose-ground factor counts (vehicle_math.h)
-    float dust = 0.0f;                // 0..1: how much dust or spray a rolling wheel raises
+    float grip = 1.0f;                 // times the friction of the tyre
+    float rollingResistance = 0.012f;  // force against the roll, as a share of the load
+    float loose = 0.0f;                // 0..1: how much the tyre's loose-ground factor counts (vehicle_math.h)
+    float dust = 0.0f;                 // 0..1: how much dust or spray a rolling wheel raises
     Color dustColor{0.62f, 0.56f, 0.46f, 1.0f};
     Color markColor{0.04f, 0.04f, 0.04f, 0.8f};  // of a skid mark; alpha = how much it shows
     std::string sound = "tarmac";                // the family of its tyre sound, or a sound file of the project

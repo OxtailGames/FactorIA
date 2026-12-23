@@ -22,18 +22,23 @@ struct Builtin {
 
 // The first one is the default surface.
 const Builtin kBuiltins[] = {
-    {"asphalt", 1.0f, 0.012f, 0.0f, 0.02f, {0.55f, 0.55f, 0.55f, 1}, {0.04f, 0.04f, 0.04f, 0.85f}, "tarmac",
+    {"asphalt",
+     1.0f,
+     0.012f,
+     0.0f,
+     0.02f,
+     {0.55f, 0.55f, 0.55f, 1},
+     {0.04f, 0.04f, 0.04f, 0.85f},
+     "tarmac",
      "wetAsphalt"},
     {"wetAsphalt", 0.7f, 0.013f, 0.0f, 0.25f, {0.75f, 0.78f, 0.82f, 1}, {0.05f, 0.05f, 0.06f, 0.35f}, "tarmac", ""},
     {"dirt", 0.7f, 0.030f, 0.7f, 0.7f, {0.55f, 0.42f, 0.28f, 1}, {0.22f, 0.15f, 0.09f, 0.8f}, "gravel", "wetDirt"},
     {"wetDirt", 0.5f, 0.060f, 0.8f, 0.2f, {0.33f, 0.24f, 0.15f, 1}, {0.16f, 0.10f, 0.06f, 0.9f}, "mud", ""},
-    {"grass", 0.6f, 0.050f, 0.6f, 0.15f, {0.36f, 0.40f, 0.20f, 1}, {0.20f, 0.17f, 0.08f, 0.6f}, "grass",
-     "wetGrass"},
+    {"grass", 0.6f, 0.050f, 0.6f, 0.15f, {0.36f, 0.40f, 0.20f, 1}, {0.20f, 0.17f, 0.08f, 0.6f}, "grass", "wetGrass"},
     {"wetGrass", 0.4f, 0.070f, 0.7f, 0.1f, {0.30f, 0.34f, 0.18f, 1}, {0.17f, 0.13f, 0.06f, 0.75f}, "grass", ""},
     {"sand", 0.55f, 0.150f, 1.0f, 0.9f, {0.80f, 0.68f, 0.45f, 1}, {0.55f, 0.44f, 0.28f, 0.8f}, "sand", "wetSand"},
     {"wetSand", 0.6f, 0.120f, 0.8f, 0.2f, {0.60f, 0.49f, 0.32f, 1}, {0.40f, 0.31f, 0.20f, 0.85f}, "sand", ""},
-    {"gravel", 0.65f, 0.040f, 0.9f, 0.6f, {0.60f, 0.56f, 0.50f, 1}, {0.30f, 0.27f, 0.23f, 0.7f}, "gravel",
-     "wetGravel"},
+    {"gravel", 0.65f, 0.040f, 0.9f, 0.6f, {0.60f, 0.56f, 0.50f, 1}, {0.30f, 0.27f, 0.23f, 0.7f}, "gravel", "wetGravel"},
     {"wetGravel", 0.55f, 0.045f, 0.9f, 0.15f, {0.45f, 0.42f, 0.38f, 1}, {0.22f, 0.20f, 0.17f, 0.7f}, "gravel", ""},
     {"snow", 0.35f, 0.040f, 0.8f, 0.8f, {0.92f, 0.94f, 0.98f, 1}, {0.62f, 0.66f, 0.74f, 0.75f}, "snow", "wetSnow"},
     {"wetSnow", 0.25f, 0.060f, 0.8f, 0.3f, {0.82f, 0.85f, 0.90f, 1}, {0.45f, 0.48f, 0.55f, 0.8f}, "snow", ""},
@@ -68,8 +73,8 @@ const NumberKey kNumberKeys[] = {
 };
 
 const std::vector<std::string>& entry_keys() {
-    static const std::vector<std::string> keys = {"base",      "grip",      "rollingResistance", "loose", "dust",
-                                                  "dustColor", "markColor", "sound",             "wet"};
+    static const std::vector<std::string> keys = {
+        "base", "grip", "rollingResistance", "loose", "dust", "dustColor", "markColor", "sound", "wet"};
     return keys;
 }
 
@@ -88,7 +93,8 @@ SurfaceTable build(const Json& surfaces, const std::string& pointer, std::vector
     };
     if (surfaces.is_null()) return table;
     if (!surfaces.is_object()) {
-        report(true, pointer, "\"surfaces\" must be an object of name -> settings, got " + describe_json_value(surfaces),
+        report(true, pointer,
+               "\"surfaces\" must be an object of name -> settings, got " + describe_json_value(surfaces),
                "For example {\"tarmacRace\": {\"base\": \"asphalt\", \"grip\": 1.1}}.");
         return table;
     }
@@ -120,8 +126,7 @@ SurfaceTable build(const Json& surfaces, const std::string& pointer, std::vector
             if (found)
                 s = *found;
             else
-                report(true, at + "/base",
-                       "\"base\" must name a built-in surface, got " + describe_json_value(*base),
+                report(true, at + "/base", "\"base\" must name a built-in surface, got " + describe_json_value(*base),
                        base->is_string() ? did_you_mean(base->get<std::string>(), builtin_names())
                                          : "Use one of asphalt, dirt, grass, sand, gravel, snow, ice or a wet one.");
         }
