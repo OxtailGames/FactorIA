@@ -126,8 +126,8 @@ public:
     bool show_machine(const std::string& machine);  // a machine's path, "" = the outermost level
     bool up();                                      // one level out; false at the outermost
 
-    // The states and transitions of the level on screen, and a state of it by path (null when there is none). For the
-    // inline fields of an Animator: its own, or the merge with its file when it has none of its own (read_only_level()).
+    // The states and transitions of the level on screen (for an Animator: its own fields, not the merge with its file),
+    // and a state by path (null when there is none).
     const Json& level_states() const;
     const Json& level_transitions() const;
     const Json& level_entry() const;  // the machine's `entry`, or the start state's name, or null
@@ -159,14 +159,16 @@ public:
     AnimGraphEdit move_transition(int index, int toIndex);  // its priority among the others
     AnimGraphEdit set_state(const std::string& name, const Json& fields);
     AnimGraphEdit set_start(const std::string& name);  // where this level starts
-    AnimGraphEdit set_machine_entry(const Json& entry);  // the `entry` of the machine on screen
+    AnimGraphEdit set_machine(const Json& fields);  // keys of the machine on screen: `entry`, `history`
     AnimGraphEdit set_param(const std::string& name, const Json& value);
     AnimGraphEdit remove_param(const std::string& name);
     AnimGraphEdit set_layer(const std::string& layer, const Json& fields);
     AnimGraphEdit remove_layer(const std::string& layer);
     AnimGraphEdit move_layer(const std::string& layer, int toIndex);
     AnimGraphEdit set_mask(const std::string& name, const Json& mask);  // a graph file only
-    AnimGraphEdit run(const std::string& command, const Json& args);    // the fix of a finding
+    // A layer's own mask kept under a name in the file, and the layer pointed at it.
+    AnimGraphEdit name_mask(const std::string& layer, const std::string& name, const Json& mask);
+    AnimGraphEdit run(const std::string& command, const Json& args);  // the fix of a finding
     // An undo or redo step: animator.restore. The result's `undo` is the other direction.
     AnimGraphEdit restore(const Json& restoreArgs);
 
@@ -175,7 +177,7 @@ private:
     Json target_args() const;
     CommandResult call(const std::string& name, const Json& args);
     std::string fail_text(const CommandResult& r) const;
-    AnimGraphEdit one(const std::string& command, Json args, bool withLayer, bool withRevision);
+    AnimGraphEdit one(const std::string& command, Json args, bool withLayer, bool withMachine);
     AnimGraphEdit refused(const std::string& why) const;
     std::string unique_state_name(const std::string& base, const std::vector<std::string>& taken) const;
     const Json* level() const;  // the object that holds `states` of the level on screen

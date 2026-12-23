@@ -934,7 +934,7 @@ AnimGraphEdit AnimGraphModel::set_state(const std::string& name, const Json& fie
 }
 
 AnimGraphEdit AnimGraphModel::set_start(const std::string& name) {
-    if (!machine_.empty()) return set_machine_entry(name);
+    if (!machine_.empty()) return set_machine(Json::object({{"entry", name}}));
     if (!layer_.empty()) return set_layer(layer_, Json::object({{"state", name}}));
     if (!level_entry().is_null() && graph_.empty())
         return refused("This Animator names its start state: change Animator.state in the Inspector.");
@@ -942,10 +942,9 @@ AnimGraphEdit AnimGraphModel::set_start(const std::string& name) {
                Json::object({{"state", name}, {"fields", Json::object()}, {"first", true}}), true, false);
 }
 
-AnimGraphEdit AnimGraphModel::set_machine_entry(const Json& entry) {
-    if (machine_.empty()) return refused("Only a machine inside another one has an `entry`.");
-    return one("animator.set_state",
-               Json::object({{"state", machine_}, {"fields", Json::object({{"entry", entry}})}}), true, false);
+AnimGraphEdit AnimGraphModel::set_machine(const Json& fields) {
+    if (machine_.empty()) return refused("Only a machine inside another one has an `entry` or a `history`.");
+    return one("animator.set_state", Json::object({{"state", machine_}, {"fields", fields}}), true, false);
 }
 
 AnimGraphEdit AnimGraphModel::set_param(const std::string& name, const Json& value) {
@@ -982,6 +981,14 @@ AnimGraphEdit AnimGraphModel::move_layer(const std::string& layer, int toIndex) 
 AnimGraphEdit AnimGraphModel::set_mask(const std::string& name, const Json& mask) {
     if (graph_.empty()) return refused("Named masks are kept in a graph file.");
     return one("animator.set_mask", Json::object({{"name", name}, {"mask", mask}}), false, false);
+}
+
+AnimGraphEdit AnimGraphModel::name_mask(const std::string& layer, const std::string& name, const Json& mask) {
+    if (graph_.empty()) return refused("Named masks are kept in a graph file.");
+    Batch b(*this);
+    b.call("animator.set_mask", Json::object({{"name", name}, {"mask", mask}}), false);
+    b.call("animator.set_layer", Json::object({{"layer", layer}, {"fields", Json::object({{"mask", name}})}}), false);
+    return b.finish();
 }
 
 AnimGraphEdit AnimGraphModel::run(const std::string& command, const Json& args) {

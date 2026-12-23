@@ -2278,6 +2278,7 @@ void Editor::step_history(bool forward) {
         {"$worldmap", &Editor::worldmap_apply_undo},       // world_map_panel.cpp
         {"$voxel", &Editor::voxel_apply_undo},             // voxel_panel.cpp
         {"$level", &Editor::level_apply_undo},             // level_panel.cpp
+        {"$animgraph", &Editor::anim_graph_apply_undo},    // anim_graph_panel.cpp
     };
     if (from.back().kind == UndoEntry::Kind::Special) {
         for (const Special& sp : kSpecials) {

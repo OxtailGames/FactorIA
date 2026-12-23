@@ -161,6 +161,7 @@ bool Editor::open_anim3d_clip(const std::string& rel, const std::string& rig) {
     if (ok && m.has_rig()) u.lastRig = m.rig_path();
     u.openError = ok ? std::string() : m.error();
     u.mode3d = true;
+    anim_graph_panel().shown = false;
     showAnimation_ = true;
     u.floatNext = true;
     focus_window("Animation");
@@ -263,17 +264,27 @@ void Editor::anim3d_scan_lists() {
 bool Editor::draw_animation_mode_row() {
     Anim3DUi& u = anim3d_;
     const bool was = u.mode3d;
-    if (ImGui::RadioButton("2D clips##a3m2", !u.mode3d)) u.mode3d = false;
+    AnimGraphPanel& graph = anim_graph_panel();
+    if (ImGui::RadioButton("2D clips##a3m2", !u.mode3d && !graph.shown)) u.mode3d = graph.shown = false;
     at_track("a3:mode2d");
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The clips of the selected entity's Animator (sprites, transforms, any field).");
     ImGui::SameLine();
-    if (ImGui::RadioButton("3D bone clips##a3m3", u.mode3d)) u.mode3d = true;
+    if (ImGui::RadioButton("3D bone clips##a3m3", u.mode3d && !graph.shown)) {
+        u.mode3d = true;
+        graph.shown = false;
+    }
     at_track("a3:mode3d");
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The bone clips (*.anim.json, factoria.anim3d/1) of a rigged model: posed in a 3D view, with "
                           "bone tools and IK handles.");
     if (u.mode3d && !was) u.floatNext = true;
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Graph##a3mg", graph.shown)) graph.shown = graph.floatNext = true;
+    at_track("a3:modegraph");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("The animation graph (*.animgraph.json, or the fields of an Animator) as a diagram: states, "
+                          "transitions, blend spaces, layers and masks.");
     return u.mode3d;
 }
 
