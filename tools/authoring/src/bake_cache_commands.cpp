@@ -688,9 +688,9 @@ Request parse_request(const Json& args, double fixedDt) {
 void resolve_output(Request& r, const Json& args, const std::string& entityName) {
     std::string raw = string_arg(args, "path");
     if (raw.empty()) raw = "assets/" + file_slug(entityName) + ".fageo";
+    r.absPath = resolve_caller_write_path(raw, "model.bake_cache");  // confinement before the name
     if (!ends_with(to_lower(raw), ".fageo"))
         bad("/path", "'" + raw + "' does not end in .fageo.", "Name it like assets/flag.fageo.");
-    r.absPath = resolve_caller_write_path(raw, "model.bake_cache");
     r.path = resolve_caller_project_path(raw, "model.bake_cache");
     if (fs::is_absolute(r.path))
         bad("/path", "'" + raw + "' is outside the project.",

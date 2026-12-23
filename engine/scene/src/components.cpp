@@ -3815,8 +3815,9 @@ static void register_geometry_cache(TypeRegistry& r) {
                     "Where the frames are while it plays. stream = read from the file as they are needed, the vertices "
                     "made on the CPU: any cache, any length. gpu = every frame in a texture, sampled by the vertex "
                     "shader: no CPU work per frame and entities of one cache at different times draw instanced; needs "
-                    "a track whose topology, UVs and vertex colors do not change and fits 256 MB (otherwise it "
-                    "streams). auto = gpu when the track takes 32 MB or less, else stream. assets.inspect says which "
+                    "a track whose topology, UVs and vertex colors do not change and fits 256 MB, no Shells and "
+                    "no full-shader or compute-buffer material (otherwise it streams). auto = gpu when the track takes "
+                    "32 MB or less, else stream. assets.inspect says which "
                     "each track gets and why.");
 }
 

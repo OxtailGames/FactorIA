@@ -156,7 +156,7 @@ A track plays from the GPU when:
 
 - its topology, UVs and vertex colours are the same in every frame, and its transform does not mirror it in some frames
   only;
-- its frames take 256 MB or less: 32 bytes per vertex and frame, 48 with a normal map or a material that needs tangents
+- its frames take 256 MB or less: 32 bytes per vertex and frame, 48 when the component has a `normalMap`, `material` or `materials`
   (frames with the same vertices and transform are stored once);
 - the entity has no `Shells`, and no material of it is a `"mode": "full"` shader or reads compute buffers.
 

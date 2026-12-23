@@ -217,6 +217,7 @@ Json extra_arguments(const std::string& name) {
         {"model.compare_reference",
          Json::parse(
              R"({"document":{"format":"factoria.model/1","nodes":[{"op":"box","size":[1,1,1]}]},"image":"assets/art/hero.png"})")},
+        {"model.bake_cache", Json::parse(R"({"entity":"camera","duration":0.1})")},
         {"model.preview",
          Json::parse(R"({"document":{"format":"factoria.model/1","nodes":[{"op":"box","size":[1,1,1]}]}})")},
         {"play.to_test", Json::parse(R"({"session":"none"})")},

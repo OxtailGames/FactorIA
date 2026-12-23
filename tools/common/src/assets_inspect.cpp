@@ -22,7 +22,7 @@ double rounded(double v) { return std::round(v * 10000.0) / 10000.0; }
 Json point(Vec3 v) { return Json::array({rounded(v.x), rounded(v.y), rounded(v.z)}); }
 
 // Where a track's frames are while it plays with `playback` "auto" (GeometryCache), drawn without a material or a
-// normal map: from those the image holds tangents too, half as much again.
+// normal map: with one the image holds tangents too, half as much again.
 Json playback_of(const GeoCache& cache, std::size_t track) {
     const GeoCacheAnimPlan plan = geometry_cache_anim_plan(cache, track, false);
     const bool fits = plan.refusal.empty() && plan.bytes <= kGeoCacheAutoAnimBytes;
