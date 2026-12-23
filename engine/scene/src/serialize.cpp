@@ -24,6 +24,7 @@
 #include "fa/scene/spline_junction.h"
 #include "fa/scene/spline_mesh.h"
 #include "fa/scene/soft_body2d.h"
+#include "fa/scene/vehicle.h"
 #include "fa/scene/water.h"
 #include "fa/scene/tilemap.h"
 #include "fa/scene/voxel_volume.h"
@@ -810,6 +811,10 @@ Entity Loader::load_entity(const Json& jIn, Entity parent, const std::string& pt
                 world_problems("VoxelVolume", voxel_volume_problems(*vv));
         if (feature_on(player_features(), Feature::Physics3D))
             if (const Buoyancy* bu = world_.get<Buoyancy>(e)) world_problems("Buoyancy", buoyancy_problems(*bu));
+        if (feature_on(player_features(), Feature::Physics3D)) {
+            if (const Vehicle* ve = world_.get<Vehicle>(e)) world_problems("Vehicle", vehicle_problems(*ve));
+            if (const Wheel* wh = world_.get<Wheel>(e)) world_problems("Wheel", wheel_problems(*wh));
+        }
         if (const ScatterRule* sr = world_.get<ScatterRule>(e))
             world_problems("ScatterRule", scatter_rule_problems(*sr));
         if (const Camera* cam = world_.get<Camera>(e)) {
