@@ -139,6 +139,16 @@ TEST_CASE("vehicle: a scene keeps the fields and the state through a save") {
     CHECK(w2.grounded);
     CHECK(back.get<Collider3D>(body)->surface == "ice");
 
+    // A patch from a file carries the state; one from a command or a script does not, and changes nothing.
+    const TypeInfo& type = World::type_of<Vehicle>();
+    CHECK(patch_component(back, body, type, Json{{"rpm", 2500}}, PatchSource::File).ok());
+    CHECK(back.get<Vehicle>(body)->rpm == 2500.0f);
+    const auto edit = patch_component(back, body, type, Json{{"throttle", 1}, {"rpm", 9000}});
+    REQUIRE_FALSE(edit.ok());
+    CHECK(edit.error().message.find("Vehicle.rpm' is read-only") != std::string::npos);
+    CHECK(back.get<Vehicle>(body)->rpm == 2500.0f);
+    CHECK(back.get<Vehicle>(body)->throttle == 0.5f);
+
     // A read-only field that is not saved is still refused in a file.
     Json edited = saved;
     edited["entities"][0]["components"]["Button"] = Json{{"focused", true}};
@@ -276,6 +286,10 @@ TEST_CASE("vehicle: what is wrong between entities") {
     const Entity stray = world.create("stray", "stray");
     world.add<Wheel>(stray);
     CHECK(mentions(check(world), "stray", "no Vehicle", true));
+    CHECK(vehicle_scene_problems(world, SurfaceTable{}, 1.0f / 60, true).empty());  // a prefab may be only a wheel
+    world.add<Wheel>(car.body);
+    CHECK(mentions(check(world), "car", "same entity", true));
+    world.remove<Wheel>(car.body);
     // At any depth below the vehicle it belongs to it.
     const Entity hub = world.create("hub", "hub");
     world.set_parent(hub, car.body);
@@ -301,7 +315,17 @@ TEST_CASE("vehicle: what is wrong between entities") {
     CHECK(mentions(check(world), "wheel1", "the vehicle itself", true));
     world.get<Wheel>(car.wheels[1])->visual = car.wheels[1];
     CHECK(mentions(check(world), "wheel1", "the wheel itself", true));
+    world.get<Wheel>(car.wheels[1])->visual = hub;  // an axle group that carries another wheel
+    CHECK(mentions(check(world), "wheel1", "'hub'", true));
     world.get<Wheel>(car.wheels[1])->visual = kNullEntity;
+
+    world.get<Vehicle>(car.body)->clutchTorque = 100.0f;
+    const WorldProblem* clutch = nullptr;
+    const std::vector<WorldProblem> own = vehicle_problems(*world.get<Vehicle>(car.body));
+    clutch = at(own, "/clutchTorque");
+    REQUIRE(clutch);
+    CHECK_FALSE(clutch->error);
+    world.get<Vehicle>(car.body)->clutchTorque = 400.0f;
 
     // 2 m up on a 1.6 m track: rolls over at 0.4 g.
     world.get<Collider3D>(car.body)->offset = {0, 1.4f, 0};

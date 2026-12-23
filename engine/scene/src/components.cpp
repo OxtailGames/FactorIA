@@ -4561,11 +4561,12 @@ static void register_physics3d(TypeRegistry& r) {
                "between them, whatever their layer and mask say (the bones of one ragdoll, the parts of one machine). "
                "Raycasts, shape casts and overlap queries still find them. A CharacterController3D has no group: keep "
                "it off its own bone colliders with layer and mask. Empty = no group.")
-        .field("surface", &Collider3D::surface,
-               "The ground a wheel meets on this collider: asphalt, dirt, grass, sand, gravel, snow, ice, their wet "
-               "forms (wetAsphalt...) or one of \"surfaces\" in project.json (docs/VEHICLES.md). It sets grip, rolling "
-               "resistance, dust and marks; it is not derived from friction and does not change how bodies slide. "
-               "Empty = asphalt.")
+        .field(
+            "surface", &Collider3D::surface,
+            "The ground a wheel meets on this collider: asphalt, dirt, grass, sand, gravel, snow, ice, their wet "
+            "forms (wetAsphalt...) or one of \"surfaces\" in factoria.json (docs/VEHICLES.md). It sets grip, rolling "
+            "resistance, dust and marks; it is not derived from friction and does not change how bodies slide. "
+            "Empty = asphalt.")
         .field("navObstacle", &Collider3D::navObstacle,
                "true = a NavMesh3D does not bake this collider into the ground (a crate, a gate, a door that moves): "
                "it blocks the navigation cells it covers, plus the agent's radius, wherever it is NOW, and the "

@@ -32,14 +32,27 @@ TEST_CASE("validate: a wheel without a vehicle is an error and a project surface
                     "RigidBody3D": {"type": "static"}})");
     REQUIRE(save_scene_json_file((dir / "scenes/main.scene.json").string(), *scene).ok());
 
+    // A prefab a script spawns is checked too; one that is only a wheel is right.
+    stdfs::create_directories(dir / "prefabs");
+    const auto prefab = [&](const char* name, const char* components) {
+        const Json file =
+            Json::object({{"entity", Json::object({{"id", name}, {"components", Json::parse(components)}})}});
+        REQUIRE(save_scene_json_file((dir / "prefabs" / (std::string(name) + ".prefab.json")).string(), file).ok());
+    };
+    prefab("rim", R"({"Transform": {}, "Wheel": {}})");
+    prefab("slab", R"({"Transform": {}, "Collider3D": {"surface": "asfalt"}, "RigidBody3D": {"type": "static"}})");
+
     const ValidationReport r = validate_project(dir.string());
-    int lonely = 0, moon = 0;
+    int lonely = 0, moon = 0, slab = 0;
     for (const ValidationIssue& e : r.errors) {
         CHECK(e.message.find("'bog'") == std::string::npos);
         if (e.message.find("'lonely'") != std::string::npos) ++lonely;
         if (e.message.find("regolith") != std::string::npos) ++moon;
+        if (e.message.find("asfalt") != std::string::npos) ++slab;
+        CHECK(e.message.find("'rim'") == std::string::npos);
         if (e.message.find("'lonely'") != std::string::npos) CHECK(e.file == "scenes/main.scene.json");
     }
     CHECK(lonely == 1);
     CHECK(moon == 1);
+    CHECK(slab == 1);
 }

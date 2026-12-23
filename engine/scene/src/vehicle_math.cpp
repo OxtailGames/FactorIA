@@ -442,8 +442,17 @@ std::vector<float> corner_masses(std::span<const Vec2> wheels, Vec2 centreOfMass
         out[i] = positive(total / float(n) + x * kx + z * kz);
         sum += out[i];
     }
-    if (sum > 0.0f)
-        for (float& share : out) share *= total / sum;
+    if (!(sum > 0.0f)) {
+        out.assign(n, total / float(n));
+        return out;
+    }
+    // Every wheel keeps a tenth of an even share, or the axle a far load lifts would have no spring at all; the rest is
+    // split in proportion to what each has above that.
+    const float least = 0.1f * total / float(n);
+    float above = 0.0f;
+    for (float share : out) above += std::max(share * (total / sum) - least, 0.0f);
+    const float scale = above > 0.0f ? (total - least * float(n)) / above : 0.0f;
+    for (float& share : out) share = least + std::max(share * (total / sum) - least, 0.0f) * scale;
     return out;
 }
 

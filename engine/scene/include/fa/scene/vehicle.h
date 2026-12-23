@@ -145,8 +145,9 @@ struct VehicleSceneProblem {
 // dynamic RigidBody3D, a suspension too stiff for the fixed step, a centre of mass so high over the track that the vehicle
 // tips before it slides, a visual that would move the car, and a Collider3D or Terrain layer naming a surface that
 // `surfaces` does not have. The centre of mass is taken at the centre of the Collider3D.
-std::vector<VehicleSceneProblem> vehicle_scene_problems(const World& world, const SurfaceTable& surfaces,
-                                                        float fixedDt);
+// `part`: the world is one prefab, which may be a piece of a vehicle, so a Wheel with no Vehicle above it is right.
+std::vector<VehicleSceneProblem> vehicle_scene_problems(const World& world, const SurfaceTable& surfaces, float fixedDt,
+                                                        bool part = false);
 
 // Registers Vehicle and Wheel (Feature::Physics3D) when the profile has it.
 void register_vehicle_components(TypeRegistry& registry, FeatureSet fs);

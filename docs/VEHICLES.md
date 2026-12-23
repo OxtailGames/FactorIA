@@ -121,11 +121,12 @@ Each entry takes `base` (the built-in it starts from; default: the built-in of i
 closest one.
 
 The weather changes a surface in two steps: towards its `wet` form by the wetness, then towards `snow` by the snow
-cover. Snow never adds grip to a surface that has less.
+cover. Neither adds grip to a surface that has less, except rain on loose ground (`loose` 0.5 or more): wet sand is firmer.
 
 ## What `project.validate` checks
 
-- A `Wheel` with no `Vehicle` above it, a `Vehicle` without a dynamic `RigidBody3D` or without wheels.
+- A `Wheel` with no `Vehicle` above it (in a scene; a prefab may be one part of a vehicle) or on the same entity, a `Vehicle` without a dynamic `RigidBody3D` or without wheels.
+- A `clutchTorque` under the engine's peak, a `visual` that carries a wheel.
 - A torque or tyre curve out of order, gears that do not descend, shift speeds that never shift.
 - A suspension that sags past its travel, or too stiff for the physics step: `(2 * pi * f / physics.fixedHz)^2` over
   0.5.

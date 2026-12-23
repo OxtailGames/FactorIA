@@ -842,7 +842,7 @@ void check_rich_text_use(Ctx& c, const std::string& file, const std::string& poi
 
 // Vehicles against the rest of the scene and the project (fa/scene/vehicle.h): wheels without a vehicle, a suspension too
 // stiff for physics.fixedHz, surface names that do not exist.
-void check_vehicles(Ctx& c, const std::string& file, World& world) {
+void check_vehicles(Ctx& c, const std::string& file, World& world, bool prefab) {
     if (!world.any<Vehicle>() && !world.any<Wheel>() && !world.any<Collider3D>() && !world.any<Terrain3D>()) return;
     SurfaceTable surfaces;
     float fixedHz = 60.0f;
@@ -852,7 +852,7 @@ void check_vehicles(Ctx& c, const std::string& file, World& world) {
         surfaces = surface_table(project->surfaces);
         if (project->fixedHz > 0) fixedHz = static_cast<float>(project->fixedHz);
     }
-    for (const VehicleSceneProblem& p : vehicle_scene_problems(world, surfaces, 1.0f / fixedHz)) {
+    for (const VehicleSceneProblem& p : vehicle_scene_problems(world, surfaces, 1.0f / fixedHz, prefab)) {
         const std::string message = "Entity '" + p.entity + "': " + p.message;
         if (p.error)
             c.error(file, "", message, p.hint);
@@ -1835,7 +1835,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
             check_fit_panels(c, rel, world);
             check_offscreen_widgets(c, rel, world);
             check_start_overlaps(c, rel, world);
-            check_vehicles(c, rel, world);
+            check_vehicles(c, rel, world, false);
             auto text = tooling_detail::read_file(stdfs::path(c.dir) / rel);
             if (!text) continue;
             auto parsed = parse_json(*text, rel);
@@ -1897,6 +1897,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
                 validate_detail::check_ik3d(rel, prefabWorld, parsed.value(), c.report, c.importLimits);
                 validate_detail::check_spring_bones(rel, prefabWorld, parsed.value(), c.report, c.importLimits);
                 validate_detail::check_puppet2d(rel, prefabWorld, parsed.value(), c.report);
+                check_vehicles(c, rel, prefabWorld, true);
                 // The prefab's own parts that repeat another prefab (the root is the prefab itself, not a copy).
                 const Json& pj = parsed.value();
                 if (!prefabShapes.empty() && !prefabRoot.is_null() && pj.is_object() && pj.contains("entity") &&

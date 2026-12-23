@@ -164,6 +164,13 @@ std::vector<WorldProblem> vehicle_problems(const Vehicle& v) {
         problem(&out, true, "/maxRpm",
                 "Vehicle.maxRpm (" + num(v.maxRpm) + ") is not above idleRpm (" + num(v.idleRpm) + ")",
                 "Set maxRpm to where the limiter cuts, above the idle speed.");
+    float peak = 0.0f;
+    for (const Vec2& p : curve) peak = std::max(peak, p.y);
+    if (peak > v.clutchTorque)
+        problem(&out, false, "/clutchTorque",
+                "Vehicle.clutchTorque (" + num(v.clutchTorque) + " Nm) is under the engine's peak (" + num(peak) +
+                    " Nm): the clutch slips at full throttle",
+                "Set it to about 1.5 times the highest torque of torqueCurve.");
     const std::vector<float> gears = read_gears(v.gears, &out);
     if (v.transmission == Transmission::Automatic) {
         if (!(v.shiftDownRpm < v.shiftUpRpm)) {
@@ -289,6 +296,13 @@ void check_surface_name(std::vector<VehicleSceneProblem>& out, const SurfaceTabl
                        " Add it under \"surfaces\" in factoria.json or use one of the built-ins."});
 }
 
+bool carries_wheel(const World& world, Entity e) {
+    if (world.get<Wheel>(e)) return true;
+    for (Entity child : world.children(e))
+        if (carries_wheel(world, child)) return true;
+    return false;
+}
+
 void check_vehicle(std::vector<VehicleSceneProblem>& out, const World& world, Entity e, const Vehicle& vehicle,
                    const std::vector<Entity>& wheels, float fixedDt) {
     const std::string id = world.id_of(e);
@@ -347,13 +361,19 @@ void check_vehicle(std::vector<VehicleSceneProblem>& out, const World& world, En
                            std::string("Wheel.visual is ") + (wheel.visual == e ? "the vehicle" : "the wheel") +
                                " itself, so moving it would move what drives",
                            "Point visual at a child entity that holds only the wheel's model."});
+        else if (wheel.visual != kNullEntity && carries_wheel(world, wheel.visual))
+            out.push_back(
+                {true, wheelId,
+                 "Wheel.visual is '" + world.id_of(wheel.visual) +
+                     "', which is a wheel or has one below it, so moving it would move where a wheel is fixed",
+                 "Point visual at an entity that holds only this wheel's model."});
     }
 }
 
 }  // namespace
 
-std::vector<VehicleSceneProblem> vehicle_scene_problems(const World& world, const SurfaceTable& surfaces,
-                                                        float fixedDt) {
+std::vector<VehicleSceneProblem> vehicle_scene_problems(const World& world, const SurfaceTable& surfaces, float fixedDt,
+                                                        bool part) {
     std::vector<VehicleSceneProblem> out;
     std::vector<Entity> vehicles;
     std::vector<std::vector<Entity>> wheels;
@@ -379,9 +399,13 @@ std::vector<VehicleSceneProblem> vehicle_scene_problems(const World& world, cons
         Entity owner = world.parent(e);
         while (owner != kNullEntity && !world.get<Vehicle>(owner)) owner = world.parent(owner);
         if (owner == kNullEntity) {
-            out.push_back(
-                {true, world.id_of(e), "Wheel has no Vehicle above it",
-                 "Make the entity a child of the one with the Vehicle and RigidBody3D, or remove the Wheel."});
+            if (world.get<Vehicle>(e))
+                out.push_back({true, world.id_of(e), "Wheel is on the same entity as the Vehicle",
+                               "Put it on a child entity placed where the centre of the wheel is."});
+            else if (!part)
+                out.push_back(
+                    {true, world.id_of(e), "Wheel has no Vehicle above it",
+                     "Make the entity a child of the one with the Vehicle and RigidBody3D, or remove the Wheel."});
             continue;
         }
         const auto found = std::find(vehicles.begin(), vehicles.end(), owner);

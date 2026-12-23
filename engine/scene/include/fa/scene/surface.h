@@ -60,8 +60,8 @@ std::vector<WorldProblem> surface_table_problems(const Json& surfaces, const std
 SurfaceTable surface_table(const Json& surfaces);
 
 // The surface a wheel meets on `name` under the weather (WeatherOutput.wetness and .snowCover, both 0..1): first towards
-// the surface's wet variant by `wetness`, then towards the "snow" surface by `snowCover` (snow never adds grip). The result
-// keeps the name of the surface asked for. Grip is not yet multiplied by any tyre factor.
+// the surface's wet variant by `wetness`, then towards the "snow" surface by `snowCover`. Snow never adds grip, and rain only
+// does to loose ground (`loose` 0.5 or more: wet sand is firmer). The result keeps the name of the surface asked for. Grip is not yet multiplied by any tyre factor.
 Surface surface_under_weather(const SurfaceTable& table, std::string_view name, float wetness, float snowCover);
 
 }  // namespace fa

@@ -247,8 +247,8 @@ float suspension_step_ratio(float frequency, float dt);
 float suspension_max_frequency(float dt);
 
 // The share of `mass` each wheel carries standing still, from their positions (x, z) and the centre of mass (x, z): the
-// most even shares whose weights balance about it. Wheels in one line (a motorbike) balance along the line only. A wheel
-// that would have to pull carries 0.
+// most even shares whose weights balance about it. Wheels in one line (a motorbike) balance along the line only. Every
+// wheel carries at least a tenth of an even share, so one that would have to pull still gets a spring.
 std::vector<float> corner_masses(std::span<const Vec2> wheels, Vec2 centreOfMass, float mass);
 
 }  // namespace fa

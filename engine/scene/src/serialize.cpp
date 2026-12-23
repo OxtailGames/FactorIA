@@ -136,6 +136,8 @@ public:
     void defer_missing_refs() { deferMissing_ = true; }
     // A streamed cell loads under `root`: an entity reference reaches only what the cell holds or what is outside every cell.
     void set_cell_root(Entity root) { cellRoot_ = root; }
+    // The values come from a script or a command, not from a file: no read-only field, saved or not.
+    void set_edit(bool edit) { edit_ = edit; }
     World& world() { return world_; }
 
 private:
@@ -152,6 +154,7 @@ private:
     bool deferMissing_ =
         false;  // a reference to an id that does not exist yet is a warning and goes to report_.deferred
     std::vector<std::string> prefabStack_;
+    bool edit_ = false;
     Entity cellRoot_ = kNullEntity;  // set while a streamed cell loads (SceneLoadOptions::streamedCell)
 };
 
@@ -293,8 +296,8 @@ bool Loader::apply_component(Entity e, const TypeInfo& type, const Json& fieldsI
                      "The field keeps working until it is removed (the component's page in docs/reference says what to "
                      "use).");
         // A read-only field that is saved (a Vehicle's rpm and gear) is state save_scene wrote: it loads back. Scripts
-        // and commands still cannot set it.
-        if (f->readOnly && !f->serialized) {
+        // and commands cannot set it (PatchSource::Edit).
+        if (f->readOnly && (edit_ || !f->serialized)) {
             error(fptr, "Field '" + type.name + "." + f->name + "' is read-only",
                   "Remove it; the engine maintains this value.");
             continue;
@@ -948,11 +951,12 @@ Json component_to_json(const World& world, Entity e, const TypeInfo& type, bool 
     return out;
 }
 
-Result<void> patch_component(World& world, Entity e, const TypeInfo& type, const Json& fields) {
+Result<void> patch_component(World& world, Entity e, const TypeInfo& type, const Json& fields, PatchSource source) {
     if (!world.alive(e))
         return make_error("Cannot patch a component on a dead entity", "Check that the entity still exists.");
     LoadReport report;
     Loader loader(world, report, "<patch>");
+    loader.set_edit(source == PatchSource::Edit);
     bool existed = world.get(e, type) != nullptr;
     std::unique_ptr<DefaultObject> backup;
     if (existed && type.name != "EntityInfo") {

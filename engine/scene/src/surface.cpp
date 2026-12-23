@@ -246,7 +246,11 @@ Surface surface_under_weather(const SurfaceTable& table, std::string_view name, 
     Surface out = table.get(name);
     const float wet = share(wetness);
     if (wet > 0.0f && !out.wet.empty())
-        if (const Surface* w = table.find(out.wet)) blend(out, *w, w->grip, wet);
+        if (const Surface* w = table.find(out.wet)) {
+            // Loose ground (sand) packs down when wet; a hard surface with less grip than its wet form keeps its own.
+            const bool packs = out.loose >= 0.5f;
+            blend(out, *w, packs ? w->grip : std::min(out.grip, w->grip), wet);
+        }
     const float snow = share(snowCover);
     if (snow > 0.0f)
         if (const Surface* cover = table.find("snow")) blend(out, *cover, std::min(out.grip, cover->grip), snow);

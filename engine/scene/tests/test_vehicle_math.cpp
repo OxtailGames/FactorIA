@@ -396,8 +396,13 @@ TEST_CASE("vehicle math: how much each wheel carries") {
     CHECK(m[1] == near_to(120));
     // Past the rear wheel: the front one would have to pull.
     m = corner_masses(bike, {0, 2.0f}, 200);
-    CHECK(m[0] == 0.0f);
-    CHECK(m[1] == near_to(200));
+    CHECK(m[0] == near_to(10));
+    CHECK(m[1] == near_to(190));
+    // A trailer with two axles at the back and its load far in front of them: the last one still gets a spring.
+    const std::vector<Vec2> trailer = {{-1, 3}, {1, 3}, {-1, 4.3f}, {1, 4.3f}};
+    m = corner_masses(trailer, {0, 0}, 8000);
+    CHECK(m[2] == near_to(200));
+    CHECK(m[0] + m[1] + m[2] + m[3] == near_to(8000));
 
     CHECK(corner_masses({}, {0, 0}, 100).empty());
     CHECK(corner_masses(bike, {0, 0}, -5) == std::vector<float>{0.0f, 0.0f});
@@ -490,4 +495,8 @@ TEST_CASE("surfaces: the weather wets them and covers them in snow") {
     CHECK(white.sound == "snow");
     CHECK(white.dustColor.b == near_to(table.get("snow").dustColor.b));
     CHECK(surface_under_weather(table, "sand", 1, 0).grip > table.get("sand").grip);  // wet sand is firmer
+    // Rain gives no grip to a hard surface that has less than its wet form.
+    const SurfaceTable slick = surface_table(Json::parse(R"({"oil": {"grip": 0.2}, "asphalt": {"grip": 0.5}})"));
+    CHECK(surface_under_weather(slick, "oil", 1, 0).grip == near_to(0.2));
+    CHECK(surface_under_weather(slick, "asphalt", 1, 0).grip == near_to(0.5));
 }
