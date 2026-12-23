@@ -794,6 +794,8 @@ const std::map<std::string, Route>& routes() {
                                                    {".gltf", {"gltf", ".gltf", import_gltf}},
                                                    {".glb", {"glb", ".glb", import_glb}},
                                                    {".vrm", {"vrm", ".glb", import_vrm}},
+                                                   {".pmx", {"pmx", ".glb", import_pmx}},
+                                                   {".pmd", {"pmd", ".glb", import_pmd}},
                                                    {".png", {"copy", ".png", import_copy}},
                                                    {".jpg", {"copy", ".jpg", import_copy}},
                                                    {".jpeg", {"copy", ".jpeg", import_copy}},
@@ -838,6 +840,7 @@ void read_scene_options(const Json& a, ImportRequest& request) {
         out = a[key].get<double>();
     };
     number("scale", request.scale);
+    request.scaleGiven = a.contains("scale") && !a["scale"].is_null();
     number("fps", request.fps);
     number("precision", request.precision);
     request.upAxis = arg_string(a, "upAxis", false);
@@ -896,6 +899,8 @@ Json import_asset(const std::string& projectDir, const Json& a) {
     request.destFile = project_write_file(projectDir, request.dest);
     request.explicitDest = !pathArg.empty() && !ends_with(pathArg, "/") && !ends_with(pathArg, "\\");
     read_scene_options(a, request);
+    request.model = arg_string(a, "model", false);
+    request.projectDir = stdfs::path(fs::path_from_utf8(projectDir));
     request.columns = int(tooling_detail::arg_int(a, "columns", 0));
     request.flat = arg_bool(a, "flat", false);
     request.clipName = arg_string(a, "name", false);
@@ -1211,6 +1216,10 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "each expression one named morph target, its pictures, toon materials and a <name>.prefab.json with "
         "Animator, Face and SpringBones. The licence the file states goes into assets.json. `details` count what "
         "came in and `warnings` say what did not (docs/assets/ASSETS_CHARACTERS.md, \"VRM\").\n"
+        "- .pmx (2.0 and 2.1) and .pmd (1.0): a MikuMikuDance model as a .glb facing +Z at its own rest pose, "
+        "its morphs as morph targets, humanoid bones tagged for anim3d.retarget, toon materials, the pictures of "
+        "its folder and a <name>.prefab.json. `scale` is in metres per unit (default 0.08). The licence is "
+        "recorded as undetermined: the format states none (docs/assets/ASSETS_CHARACTERS.md, \"MMD\").\n"
         "- .abc: an Alembic file in its Ogawa container (HDF5 files are refused), read by the engine's own "
         "reader. When no mesh deforms it becomes a .glb (meshes, hierarchy and a clip of the animated "
         "transforms); when a mesh deforms, changes its faces, appears or vanishes it becomes a .fageo geometry "
@@ -1258,7 +1267,7 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
       "type":"object","required":["source"],
       "properties":{
         "source":{"type":"string","description":"The file to import: an absolute path on this machine, or a path relative to the project folder. Not a URL: download it first."},
-        "path":{"type":"string","description":"Where it lands, under assets/ (a path ending in / is a folder). Default: assets/<name>.<ext>, or assets/models/, assets/audio/, assets/fonts/, assets/video/, assets/luts/ or assets/lights/ for those kinds. The extension is the importer's output (.png for Aseprite and PSD, .gltf for OBJ, .glb for FBX and VRM, .fageo or .glb for Alembic, .mpg for a video, .voxel.json for MagicaVoxel)."},
+        "path":{"type":"string","description":"Where it lands, under assets/ (a path ending in / is a folder). Default: assets/<name>.<ext>, or assets/models/, assets/audio/, assets/fonts/, assets/video/, assets/luts/ or assets/lights/ for those kinds. The extension is the importer's output (.png for Aseprite and PSD, .gltf for OBJ, .glb for FBX, VRM, PMX and PMD, .fageo or .glb for Alembic, .mpg for a video, .voxel.json for MagicaVoxel)."},
         "license":{"type":"string","description":"License or terms of the file, e.g. \"CC0\", \"CC-BY 4.0\", \"bought from itch.io, single project\". Recorded in assets.json."},
         "author":{"type":"string","description":"Who made it. Recorded in assets.json for the credits."},
         "sourceUrl":{"type":"string","description":"Where the file came from (a page URL). Recorded as the provenance source instead of the local path."},
@@ -1268,7 +1277,7 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "name":{"type":"string","description":".gif only: the name of the clip in the sheet entry. Default: the file's name."},
         "layer":{"type":"string","description":".exr only: the layer (\"diffuse\"), part or channel to take from a file that holds several; the file written then holds that picture alone (scanlines, ZIP). Without it the file is copied as it is and the engine reads its own R, G, B or Y."},
         "timing":{"type":"string","enum":["exact","average"],"default":"exact","description":".gif only: exact repeats a frame that shows longer so one fps plays the delays as they were; average keeps every frame once at the average speed."},
-        "scale":{"type":"number","exclusiveMinimum":0,"default":1,"description":".fbx: multiplies the file's unit (1 = as the file says, so centimetres become metres). .abc: metres per unit of the file, which does not say it (0.01 for a file in centimetres)."},
+        "scale":{"type":"number","exclusiveMinimum":0,"description":"Default 1; 0.08 for .pmx and .pmd (metres per unit of the file). .fbx: multiplies the file's unit (1 = as the file says, so centimetres become metres). .abc: metres per unit of the file, which does not say it (0.01 for a file in centimetres)."},
         "upAxis":{"type":"string","enum":["x","-x","y","-y","z","-z"],"description":".fbx and .abc: the file's up axis, which becomes +Y. Default: the one an .fbx declares; y for an .abc."},
         "frontAxis":{"type":"string","enum":["x","-x","y","-y","z","-z"],"description":".fbx and .abc: the file's axis a model faces along, which becomes +Z. Default: the one an .fbx declares; for an .abc z, or -y when up is z."},
         "skip":{"type":"array","items":{"type":"string","enum":["meshes","materials","skins","blendShapes","animations","cameras","lights"]},"description":".fbx only: parts of the file to leave out."},
