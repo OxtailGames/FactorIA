@@ -138,6 +138,14 @@ TEST_CASE("vehicle: a scene keeps the fields and the state through a save") {
     CHECK(w2.surface == "gravel");
     CHECK(w2.grounded);
     CHECK(back.get<Collider3D>(body)->surface == "ice");
+
+    // A read-only field that is not saved is still refused in a file.
+    Json edited = saved;
+    edited["entities"][0]["components"]["Button"] = Json{{"focused", true}};
+    World other;
+    const LoadReport refused = load_scene(other, edited, "car.scene.json");
+    REQUIRE(refused.messages.size() == 1);
+    CHECK(refused.messages[0].message.find("Button.focused' is read-only") != std::string::npos);
 }
 
 TEST_CASE("vehicle: a bad list or value says where and how to write it") {
