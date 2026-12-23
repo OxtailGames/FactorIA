@@ -3120,9 +3120,12 @@ void seek_top(Animator& p, float seconds) {
 
 // `live` as the next Play would have it: a copy with its graph as the file and the fields are now, the values that
 // `request` gives and the start value of every other parameter.
-Animator scrub_copy(World& w, Entity e, const Animator& live, const AnimatorScrub& request) {
+Animator scrub_copy(World& w, Entity e, Animator& live, const AnimatorScrub& request) {
+    // Before Play the entity itself takes the refresh: its runtime remembers what the file is wrong about, so a scrub on
+    // every frame says it once.
+    if (!live.rt.started) anim_graph_refresh(w, e, live);
     Animator a = live;
-    anim_graph_refresh(w, e, a);
+    if (live.rt.started) anim_graph_refresh(w, e, a);
     if (!a.values.is_object()) a.values = Json::object();
     for (auto it = request.values.begin(); it != request.values.end(); ++it) a.values[it.key()] = it.value();
     const Json& params = *anim_machine(a).params;
