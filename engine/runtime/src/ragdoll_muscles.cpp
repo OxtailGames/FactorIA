@@ -563,8 +563,8 @@ void muscles_apply(World& world, Entity e, Ragdoll& r, Animator& a, RagdollState
     a.rt.ragdollPartial = partial;
 }
 
-void muscles_update(World& world, Physics& physics, Entity e, Ragdoll& r, Animator& a, RagdollState physical,
-                    float dt, const RagdollBodies* found) {
+void muscles_update(World& world, Physics& physics, Entity e, Ragdoll& r, Animator& a, RagdollState physical, float dt,
+                    const RagdollBodies* found) {
     clean_reactions(world, e, r);
     if (!muscles_wanted(r, physical)) {
         a.rt.ragdollPartial = false;
