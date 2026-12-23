@@ -18,6 +18,7 @@
 #include "fa/scene/rig3d.h"
 #include "fa/scene/skeleton.h"
 #include "fa/tooling/validate.h"
+#include "fa_test_paths.h"
 
 using namespace fa;
 using namespace fa::testing;
@@ -1945,4 +1946,59 @@ TEST_CASE("validate: an additive clip played as a pose is a warning, on an addit
     CHECK(contains(
         warnings(R"({"clips":{"idle":"anim/idle.anim.json"},"layers":[{"name":"a","mode":"additive","clip":"idle"}]})"),
         "anim3d.make_additive"));
+}
+
+TEST_CASE("the locomotion and combat recipe of ANIMATION_GRAPH_COMMANDS.md runs as written and does what it says") {
+    RigProject p;
+    authoring::install();
+    write_all(
+        p.file("factoria.json"),
+        R"({"format":"factoria.project/1","name":"Recipe","id":"com.example.recipe","mainScene":"scenes/main.scene.json"})");
+    write_all(p.file("scenes/main.scene.json"), R"({"format":"factoria.scene/1","entities":[]})");
+    EngineConfig cfg;
+    cfg.projectDir = p.dir;
+    cfg.headless = true;
+    cfg.hotReload = false;
+    Engine engine;
+    std::string initError;
+    REQUIRE_MESSAGE(engine.init(cfg, nullptr, &initError), initError);
+
+    const std::string page =
+        read_all(std::filesystem::path(FA_REPO_ROOT) / "docs" / "animation" / "ANIMATION_GRAPH_COMMANDS.md");
+    const std::size_t marker = page.find("<!-- recipe: locomotion-combat -->");
+    REQUIRE(marker != std::string::npos);
+    const std::size_t begin = page.find('[', page.find("```json", marker));
+    const std::size_t end = page.find("```", begin);
+    const Json recipe = parse_json(page.substr(begin, end - begin), "recipe").value();
+
+    std::vector<Json> states;
+    Json checked, scrubbed, preview;
+    for (const Json& step : recipe) {
+        const std::string name = step[0].get<std::string>();
+        INFO(name, " ", step[1].dump());
+        if (name.starts_with("anim3d.")) {
+            const Json r = p.ok(name, step[1]);
+            if (name == "anim3d.preview") preview = r;
+            continue;
+        }
+        const CommandResult r = engine.commands().call(name, step[1]);
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        if (name == "animator.state") states.push_back(r.result);
+        if (name == "animator.scrub") scrubbed = r.result;
+        if (name == "anim.check") checked = r.result;
+    }
+
+    REQUIRE(states.size() == 2);
+    INFO(states[0].dump(1));
+    CHECK(states[0]["state"] == "locomotion");
+    CHECK(states[0]["sources"][0]["blend"]["clips"].dump().find("\"walk\"") != std::string::npos);
+    CHECK(states[0]["layers"][0]["name"] == "upper");
+    CHECK(states[0]["layers"][0]["state"] == "slash");
+    INFO(states[1].dump(1));
+    CHECK(states[1]["state"] == "combat/first");
+    CHECK(states[1]["transitions"].back()["reason"] == "when heavy");
+    CHECK_FALSE(scrubbed["bones"].empty());
+    CHECK(p.exists(preview["path"].get<std::string>()));
+    INFO(checked["findings"].dump(1));
+    CHECK(checked["findings"].empty());
 }

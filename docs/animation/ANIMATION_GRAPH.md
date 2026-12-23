@@ -57,6 +57,10 @@ The states name clips of the entity that plays them: the glTF's animations and t
 model, the keys of `Animator.clips` for 2D clips. The file holds no clips of its own. In the file every transition needs
 a `to`, and a section with nothing in it is left out (`null` is refused).
 
+`animator.*` commands build and change graph files and inline machines without writing JSON by hand
+([Animation graphs with commands](ANIMATION_GRAPH_COMMANDS.md)). The key `editor` of a file holds what an editor keeps
+about it (where the nodes are drawn); a game ignores it and exports leave it out.
+
 The file may also hold `layers` and named `masks`, for skinned models ([Layers and bone masks](ANIMATION_3D_LAYERS.md));
 a 2D Animator keeps its layers inline.
 
@@ -257,6 +261,7 @@ For every Animator with a graph or a state machine, its layers and every `*.anim
   lone name that looks like a misspelled parameter.
 
 A graph file that no Animator of a scene or prefab names is checked on its own, so it must be complete by itself.
+`anim.check` adds what needs the project and the character ([with commands](ANIMATION_GRAPH_COMMANDS.md)).
 
 Exports include the graph files like the other project files. `project.graph` counts a `graph` field as a use of its
 file, so `rename` and `delete` there list the fields that would break (it changes no file itself). `anim.list` shows the

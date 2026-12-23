@@ -363,6 +363,11 @@ through the `Animator` component, on the entity that has the model's `MeshRender
                        { "from": "run", "to": "idle", "when": "speed <= 0.1" } ] } } }
 ```
 
+Build and change the machine with commands rather than by writing JSON: `animator.create`, `set_state`,
+`set_transition`, `set_layer` (all with undo and `dryRun`, refused when the result would not validate), then
+`animator.state` for what plays and why, and `anim.check {"entity": "hero"}` for what is wrong, each finding with a
+command that mends it. A tested locomotion and combat recipe: `docs_read {"name":"animation-graph-commands"}`.
+
 ```js
 hero.animator.set("speed", Math.abs(vx));                       // the state machine does the rest
 hero.animator.play("Attack", 0.1);                                // or drive clips by hand: cross-fade 0.1 s

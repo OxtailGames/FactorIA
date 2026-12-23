@@ -1870,6 +1870,24 @@ struct AnimMachineRuntime {
     bool shortWarned = false;
 };
 
+// A transition an Animator took, as animator.state lists it. Runtime only: not saved and not part of the state hash.
+struct AnimTransitionRecord {
+    std::uint64_t step = 0;        // World::frame() when it was taken
+    std::string layer;             // "" = the base machine
+    std::string from, to, reason;  // state paths, and what made it happen
+};
+inline constexpr std::size_t kAnimTransitionLog = 32;  // how many an Animator remembers (per machine of a 3D one)
+// The last kAnimTransitionLog transitions of a machine. anim_log_transition makes the slots at the first one, with room
+// for the usual texts, and writes over them after that: a warm step that takes a transition allocates nothing.
+struct AnimTransitionLog {
+    std::vector<AnimTransitionRecord> slots;
+    std::size_t taken = 0;  // every transition logged, also the ones written over since
+
+    std::size_t size() const { return std::min(taken, slots.size()); }
+    // 0 is the oldest one kept.
+    const AnimTransitionRecord& operator[](std::size_t i) const { return slots[(taken - size() + i) % slots.size()]; }
+};
+
 // One point of a blend state being played.
 struct AnimBlendVoice {
     int clip = -1;  // as AnimSource::clip
@@ -1961,6 +1979,7 @@ struct AnimatorRuntime {
     // into it before a use); the ones under it fade out. Empty: the bind pose. Today at most two.
     std::vector<AnimSource> sources;
     AnimMachineRuntime machine;  // the state machine of this Animator (not its 2D layers)
+    AnimTransitionLog log;       // the last transitions
     // The pose a `"from": "frozen"` fade fades from (the `frozen` source). Not saved: after a load that source's clip is
     // sampled where it was held.
     Pose frozenPose;

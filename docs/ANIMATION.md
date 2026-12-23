@@ -18,9 +18,10 @@ a headless run, a replay and the test runner see exactly what a player sees.
 
 ## Pages
 
-This page has the overview and the Animator component with its state machine. The rest is on eleven pages (`docs.read animation-graph`, `animation-2d`, `animation-3d`, `animation-3d-layers`, `animation-3d-blend`, `animation-3d-motion`, `animation-3d-attach`, `animation-tweens`, `animation-timeline`, `animation-kits`, `animation-faces`; a heading is found on its page by itself):
+This page has the overview and the Animator component with its state machine. The rest is on twelve pages (`docs.read animation-graph`, `animation-graph-commands`, `animation-2d`, `animation-3d`, `animation-3d-layers`, `animation-3d-blend`, `animation-3d-motion`, `animation-3d-attach`, `animation-tweens`, `animation-timeline`, `animation-kits`, `animation-faces`; a heading is found on its page by itself):
 
 - [Animation graphs](animation/ANIMATION_GRAPH.md): the grammar of `when`, `*.animgraph.json` files shared by several entities (`Animator.graph`), how they merge with the inline fields, what `validate` checks.
+- [Animation graphs with commands](animation/ANIMATION_GRAPH_COMMANDS.md): `animator.*` builds and edits a machine with undo, shows what it does while the game runs, the findings of `anim.check`, and a locomotion and combat recipe.
 - [2D animation](animation/ANIMATION_2D.md): `*.anim.json` clips, SpriteAnimator sprite sheets, rigid parts, Bone2D, SpriteSkin and IK2D.
 - [3D animation](animation/ANIMATION_3D.md): 3D bone clips, 3D IK, generators, retargeting and previews.
 - [Layers and bone masks](animation/ANIMATION_3D_LAYERS.md): a skinned model plays clips of its own on some bones over its base: reload while running, a torso that aims, additive layers.

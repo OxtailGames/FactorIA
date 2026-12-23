@@ -13,6 +13,7 @@
 // systems that solve on top of the animated pose (update_ik2d, bones2d.h), then skinning / drawing, which only read.
 #pragma once
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -88,6 +89,21 @@ Result<void> animator_trigger(World& world, Entity e, std::string_view name);
 // Clip names with durations of the model the animator plays: [{"name", "duration"}]. For 2D clips: [{"name", "file",
 // "duration", "loop"}] (a file that does not load has "error" instead of "duration").
 Result<Json> animator_clips(World& world, Entity e);
+
+// What the Animator is doing now (the command animator.state): the open states, what plays with its weight, the layers,
+// the parameters and the last transitions. Reads only.
+Result<Json> animator_describe(World& world, Entity e);
+
+// What animator_scrub poses.
+struct AnimatorScrub {
+    std::string state;               // a state path; "" = the one that plays, else the start state
+    std::optional<float> time;       // seconds into it; none = the time it has
+    Json values = Json::object();    // parameters that differ from the Animator's
+    std::vector<std::string> bones;  // glTF: bones whose position (model space) the result lists
+};
+// What the Animator shows at a time, evaluated on a copy of it: no event fires, the entity does not move and the world
+// stays as it was.
+Result<Json> animator_scrub(World& world, Entity e, const AnimatorScrub& request);
 
 // 2D clips only (an Animator with `clips` and no glTF model):
 // Poses the entity as clip `clip` is at `time` seconds (clamped to the clip) and leaves the Animator paused there. A

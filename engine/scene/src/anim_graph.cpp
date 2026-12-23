@@ -867,7 +867,8 @@ std::vector<AnimGraphIssue> parse_anim_graph(const Json& json, AnimGraphAsset& o
         problem(issues, true, "/format", std::format("`format` must be \"{}\"", kAnimGraphFormat),
                 "Add it as the first key of the file.");
     unknown_keys(issues, true, "", json,
-                 {"$schema", "format", "params", "states", "transitions", "markers", "layers", "masks"}, "the graph");
+                 {"$schema", "format", "params", "states", "transitions", "markers", "layers", "masks", "editor"},
+                 "the graph");  // `editor`: what tools keep (node positions); not read, and left out of exports
     if (auto it = json.find("markers"); it != json.end()) read_graph_markers(issues, *it, out.markers);
     read_graph_layers(issues, json, out);
     auto part = [&](const char* key) -> const Json* {
