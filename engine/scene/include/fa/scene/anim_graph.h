@@ -156,6 +156,11 @@ AnimResume anim_graph_resume(const World& w, Entity e, Animator& a, const AnimGr
 // the parameters a started machine gains. What the machine does about it is left for the step.
 void anim_graph_ensure(World& w, Entity e, Animator& a);
 
+// For a tool that looks at the machine as its file and fields are now, also when no step has run since they changed (the
+// editor does not step): reads the file again if it changed and merges. A started machine keeps the change pending for
+// its step, as with anim_graph_ensure.
+void anim_graph_refresh(World& w, Entity e, Animator& a);
+
 // What a state says. Values of the wrong type count as absent (`validate` reports them).
 struct AnimStateDef {
     const std::string* clip = nullptr;  // null: none

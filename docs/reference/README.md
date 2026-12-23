@@ -196,12 +196,14 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`anim2d.generate`](commands/anim.md#anim2dgenerate-modifies-state): Write a 2D clip (idle, breath, blink, walk, run, jump, attack, hit, death) made from the proportions of a rig2d.create rig, the feet planted by IK2D. _Since 0.62.0._
 - [`anim2d.generators`](commands/anim.md#anim2dgenerators): List the 2D clip generators (idle, breath, blink, walk, run, jump, attack, hit, death) with the parameters of each: type, range, default and what it does. _Since 0.62.0._
 - [`anim3d.add_event`](commands/anim.md#anim3dadd_event-modifies-state): Add an event to a 3D clip: a game event and/or game feel actions the Animator runs when the clip passes its time. _Since 0.16.0._
+- [`anim3d.aim_offset`](commands/anim.md#anim3daim_offset-modifies-state): Make the poses of an aim offset (a rig turning its spine, neck and arms by yaw and pitch) and the animation graph layer that blends them.
 - [`anim3d.blend_space`](commands/anim.md#anim3dblend_space-modifies-state): Make a walk/jog/run (or eight-way strafe) blend for a rig: the clips, their sync markers and the animation graph. _Not released yet._
 - [`anim3d.clean`](commands/anim.md#anim3dclean-modifies-state): Clean a 3D clip (an imported glTF animation or any .anim.json): smooth jitter, find and plant the feet, keep the root over them, drop keys within an error budget; returns a before/after filmstrip. _Since 0.48.0._
 - [`anim3d.create`](commands/anim.md#anim3dcreate-modifies-state): Write a new, empty 3D bone clip (*.anim.json, format factoria.anim3d/1) for a skinned rig; add tracks with anim3d.set_keys. _Since 0.16.0._
 - [`anim3d.generate`](commands/anim.md#anim3dgenerate-modifies-state): Generate a 3D bone clip for a baked rig from parameters: walk and run (stride, cadence, bounce, arm swing), quadruped trot and gallop, idle breathing, swings of tails and chains, hit reactions and whole-body actions (anim3d.generators lists every kind). Planted feet do not slide. _Since 0.16.0._
 - [`anim3d.generators`](commands/anim.md#anim3dgenerators): List the clip generators of anim3d.generate with their parameters, ranges and defaults. _Since 0.16.0._
 - [`anim3d.info`](commands/anim.md#anim3dinfo): Describe a 3D bone clip (duration, tracks, events, contacts, how it was generated) and, with `rig`, check its bones against a baked rig; with no `path`, list the 3D clips of the project. _Since 0.16.0._
+- [`anim3d.make_additive`](commands/anim.md#anim3dmake_additive-modifies-state): Turn a 3D clip into an additive one (its differences from a reference pose) to layer over other clips; writes a new file.
 - [`anim3d.mirror`](commands/anim.md#anim3dmirror-modifies-state): Mirror a whole 3D clip left to right (bones, contacts, footL/footR markers, travel direction). _Not released yet._
 - [`anim3d.mirror_pose`](commands/anim.md#anim3dmirror_pose-modifies-state): Key the left/right mirror of a 3D clip's pose at a time: swap both sides, or copy one side onto the other (bones are paired by canonical name: thigh_l <-> thigh_r). _Since 0.16.0._
 - [`anim3d.motion_db`](commands/anim.md#anim3dmotion_db-modifies-state): Build the motion database of a set of 3D clips (one row of 27 features per frame, mirrored copies too) and list the speeds and turns it has no clip for. _Since 0.70.0._
@@ -801,6 +803,28 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 ### [scene](commands/scene.md)
 
 - [`anim3d.motion_debug`](commands/scene.md#anim3dmotion_debug): What a MotionMatcher is doing: the wanted and matched paths, the clip and frame, the cost, the last jumps. _Since 0.70.0._
+- [`animator.create`](commands/scene.md#animatorcreate-modifies-state): Write a new animation graph file, and give it to an entity's Animator.
+- [`animator.extract`](commands/scene.md#animatorextract-modifies-state): Move an Animator's inline machine to a graph file.
+- [`animator.get`](commands/scene.md#animatorget): Read an animation graph or an Animator's machine: its parts, revision and problems.
+- [`animator.inline`](commands/scene.md#animatorinline-modifies-state): Move the graph file of an Animator into its own fields.
+- [`animator.move_layer`](commands/scene.md#animatormove_layer-modifies-state): Change the order of the layers.
+- [`animator.move_transition`](commands/scene.md#animatormove_transition-modifies-state): Move a transition to another position (the order they are tried in).
+- [`animator.remove_layer`](commands/scene.md#animatorremove_layer-modifies-state): Remove a layer.
+- [`animator.remove_param`](commands/scene.md#animatorremove_param-modifies-state): Remove a parameter nothing reads.
+- [`animator.remove_state`](commands/scene.md#animatorremove_state-modifies-state): Remove a state (by path).
+- [`animator.remove_transition`](commands/scene.md#animatorremove_transition-modifies-state): Remove the transition at a position.
+- [`animator.rename_state`](commands/scene.md#animatorrename_state-modifies-state): Rename a state and every reference to it in the graph.
+- [`animator.restore`](commands/scene.md#animatorrestore-modifies-state): Undo or redo an animator.* edit: put graph files and Animator fields back.
+- [`animator.scrub`](commands/scene.md#animatorscrub): What an Animator would show in a state at a time: evaluated on a copy, the world does not change.
+- [`animator.set`](commands/scene.md#animatorset-modifies-state): Set a parameter of an Animator's state machine, or go to a state.
+- [`animator.set_layer`](commands/scene.md#animatorset_layer-modifies-state): Add or change a layer.
+- [`animator.set_layout`](commands/scene.md#animatorset_layout-modifies-state): Positions of the nodes of a graph's diagram (the runtime ignores them).
+- [`animator.set_mask`](commands/scene.md#animatorset_mask-modifies-state): Add, change or remove a named bone mask of a graph file.
+- [`animator.set_param`](commands/scene.md#animatorset_param-modifies-state): Declare or change a parameter of a graph.
+- [`animator.set_state`](commands/scene.md#animatorset_state-modifies-state): Add or change a state (by path), also one inside a sub-machine.
+- [`animator.set_transition`](commands/scene.md#animatorset_transition-modifies-state): Add a transition, or change the one at a position.
+- [`animator.state`](commands/scene.md#animatorstate): What an Animator is doing now: open states, weights, layers, parameters and its last transitions.
+- [`animator.trigger`](commands/scene.md#animatortrigger-modifies-state): Fire a trigger of an Animator's state machine for its next step.
 - [`biomes.create`](commands/scene.md#biomescreate-modifies-state): Write a new biome set file (*.biomes.json) from a preset. _Since 0.68.0._
 - [`bones.create`](commands/scene.md#bonescreate-modifies-state): Create a chain of Bone2D entities along points, under a parent. _Since 0.7.0._
 - [`crowd.clear`](commands/scene.md#crowdclear-modifies-state): Remove every agent of a Crowd. _Since 0.70.0._

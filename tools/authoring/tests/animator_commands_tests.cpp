@@ -362,9 +362,45 @@ TEST_CASE("animator.rename_state follows every reference, at every level, in lay
     game.no("animator.rename_state", g({{"state", "idle"}, {"to", "exit"}}));
     CHECK(has(game.no("animator.rename_state", g({{"state", "idel"}, {"to", "x"}})), "idle"));
 
-    // The undo of the first rename is the file as it was.
-    game.undo(outer);
+    // The undo of the first rename is the file as it was, but not over the renames that came after it unasked.
+    const std::string later = game.text(kGraph);
+    CHECK(has(game.no("animator.restore", outer["undo"]["args"]), "conflict"));
+    CHECK(game.text(kGraph) == later);
+    Json forced = outer["undo"]["args"];
+    forced["files"][0].erase("now");
+    const Json back = game.ok("animator.restore", forced);
     CHECK(game.text(kGraph) == before);
+    game.undo(back);  // redo
+    CHECK(game.text(kGraph) == later);
+}
+
+TEST_CASE("an edit of a shared graph warns about the Animators whose own fields it breaks") {
+    Game game("users");
+    game.ok("animator.create", create_args());
+    game.ok("animator.set_transition",
+            {{"entity", "hero"}, {"fields", {{"from", "move"}, {"to", "attack"}, {"when", "sprint"}}}});
+    const Json clean = game.ok("animator.set_param", g({{"name", "spare"}, {"value", 1}}));
+    CHECK_FALSE(clean.contains("warnings"));
+    const Json renamed = game.ok("animator.rename_state", g({{"state", "move"}, {"to", "locomotion"}}));
+    REQUIRE(renamed.contains("warnings"));
+    CHECK(has(renamed["warnings"].dump(), "hero"));
+    CHECK(has(renamed["warnings"].dump(), "move"));
+}
+
+TEST_CASE("animator.restore puts everything back when one of its entities is refused") {
+    Game game("restore");
+    game.ok("animator.create", create_args());
+    const std::string text = game.text(kGraph);
+    const Json hero = game.animator("hero");
+    const Json files = Json::array({{{"path", kGraph}, {"text", "{\"format\":\"factoria.animgraph/1\"}"}}});
+    game.no("animator.restore",
+            {{"files", files},
+             {"entities", Json::array({{{"entity", "hero"}, {"fields", {{"state", "idle"}, {"graph", ""}}}},
+                                       {{"entity", "bare"}, {"fields", {{"state", "idle"}}}},
+                                       {{"entity", "flat"}, {"fields", {{"states", "nonsense"}, {"speed", "x"}}}}})}});
+    CHECK(game.text(kGraph) == text);
+    CHECK(game.animator("hero") == hero);
+    CHECK_FALSE(game.ok("scene.get_entity", {{"id", "bare"}})["components"].contains("Animator"));
 }
 
 TEST_CASE("animator.remove_state, remove_param, set_mask and the layers refuse to leave references behind") {
@@ -541,6 +577,45 @@ TEST_CASE("animator.state and scrub tell the open states, the sources and the bo
     CHECK(a == b);
     CHECK(a["bones"][0]["bone"] == "Tip");
     CHECK(game.ok("game.state_hash", Json::object()).dump() == hash);
+}
+
+TEST_CASE("animator.scrub without Play shows the graph as it is now, with the start values of its parameters") {
+    Game game("scrub_edit");
+    Json args = create_args();
+    args["params"] = {{"speed", 1.5}, {"arm", 1}, {"sprint", false}};
+    args["states"]["go"] = {
+        {"blend", {{"type", "1d"}, {"x", "speed"}, {"points", Json::parse(R"([{"clip":"idle","at":0},
+        {"clip":"walk","at":1.5}])")}}}};
+    game.ok("animator.create", args);
+    const Json tip = {{"entity", "hero"}, {"state", "go"}, {"bones", {"Tip"}}};
+    const Json walk = game.ok("animator.scrub", tip);
+    CHECK(walk["values"]["speed"] == 1.5);
+    REQUIRE(walk["sources"].size() == 1);
+    CHECK(has(walk["sources"].dump(), "walk"));
+    CHECK(walk["layers"][0]["weight"] == 1.0);
+    Json still = tip;
+    still["values"] = {{"speed", 0}};
+    CHECK(game.ok("animator.scrub", still)["values"]["speed"] == 0);
+
+    // Edits of the file and of the Animator's own fields, with no step in between.
+    game.ok("animator.set_state", g({{"state", "fresh"}, {"fields", clip_state("run")}}));
+    CHECK(game.ok("animator.scrub", {{"entity", "hero"}, {"state", "fresh"}})["clip"] == "run");
+    game.ok("animator.set_state", g({{"state", "fresh"}, {"fields", clip_state("attack")}}));
+    CHECK(game.ok("animator.scrub", {{"entity", "hero"}, {"state", "fresh"}})["clip"] == "attack");
+    game.ok("animator.set_state", {{"entity", "hero"}, {"state", "own"}, {"fields", clip_state("walk")}});
+    CHECK(game.ok("animator.scrub", {{"entity", "hero"}, {"state", "own"}})["clip"] == "walk");
+    game.ok("animator.set_param", g({{"name", "added"}, {"value", 3}}));
+    CHECK(game.ok("animator.state", {{"entity", "hero"}})["values"]["added"] == 3);
+
+    // A 2D machine inside a state is entered.
+    game.ok("animator.set_state",
+            {{"entity", "flat"},
+             {"state", "move"},
+             {"fields", {{"entry", "bob"}, {"states", {{"nod", clip_state("nod")}, {"bob", clip_state("bob")}}}}}});
+    const Json flat = game.ok("animator.scrub", {{"entity", "flat"}, {"time", 0.5}});
+    CHECK(flat["state"] == "move/bob");
+    CHECK(flat["clip"] == "bob");
+    CHECK(flat["tracks"].size() == 1);
 }
 
 TEST_CASE("anim.check finds what is wrong with a graph and gives a command that mends it") {

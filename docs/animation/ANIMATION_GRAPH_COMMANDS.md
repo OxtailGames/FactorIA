@@ -14,7 +14,9 @@ The authoring commands are in the editor, `factoria call` and MCP only; `animato
 - Every edit is checked like `validate` checks it before anything is written. An edit that would add an error writes
   nothing and says where; errors the graph already had do not stop it. New warnings come back in `warnings`.
 - Every edit takes `dryRun` and returns `changed`, the graph's `revision` and, when it wrote something, `undo`: the
-  call that takes it back (`animator.restore`). Key order and the fields the engine does not know are kept.
+  call that takes it back (`animator.restore`). Edits are taken back last one first: when the file changed after the
+  edit, `animator.restore` answers `conflict` and leaves it. An edit of a file that breaks the own fields of an Animator
+  over it, in the open scenes, says so in `warnings`. Key order and the fields the engine does not know are kept.
 - Transitions are tried in order, so they are changed by their place in the list (`index`, from `animator.get`). Changing,
   removing or moving one needs the `revision` you read: if the graph changed meanwhile the call is refused with
   `conflict`. The other edits of an existing machine take `revision` too.

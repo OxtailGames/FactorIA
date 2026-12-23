@@ -6708,20 +6708,24 @@ declare module "factoria" {
      */
     sample(clip: string, time: number): void;
     /**
-     * 2D clips only: sets the weight (0..1) of the layer called `layer` in the Animator's `layers`. At 0 the layer is not playing; it starts from its first pose when the weight rises. Throws with the layer names when there is no such layer.
+     * Sets the weight (0..1) of the layer called `layer` of the Animator (2D clips and glTF models). At 0 the layer is not playing; it starts from its first pose when the weight rises. The change is immediate; `fade` (glTF models only) ramps it over that many seconds. On a layer whose `weight` names a parameter, the number set here replaces the parameter from then on. Throws with the layer names when there is no such layer.
      * @since 0.7.0
      */
-    setLayerWeight(layer: string, weight: number): void;
+    setLayerWeight(layer: string, weight: number, options?: { fade?: number }): void;
+    /**
+     * 3D models: points an aim offset (anim3d.aim_offset) at a world position. Sets the parameters `params` (default ["aimYaw", "aimPitch"]) to the yaw and pitch, in degrees, from the bone or role `from` (default "head", at its rest place) to `point`, kept within `yaw` (default 90, or [min, max]) and `pitch` (default 60), and returns them. They move at most `speed` degrees per second (default 360; 0: at once) of one fixed step per call, so call it in every fixed update while aiming. Yaw is positive to the character's left, pitch up; a point right behind keeps the side it was turned to.
+     */
+    aim(point: { x: number; y: number; z: number }, options?: { yaw?: number | [number, number]; pitch?: number | [number, number]; speed?: number; params?: [string, string]; from?: string }): { yaw: number; pitch: number };
     /**
      * 3D models: where a bone, rig role (hand_r) or socket of the model is in the world in the pose of this step (rotation in degrees, as Transform.rotation). Throws with the close names when the model has no such place. From the first call on the pose of this character is built every step, whatever rateByDistance says; IK3D joins from the next step. To keep an entity there, use the BoneAttachment component.
      * @since unreleased
      */
     boneTransform(name: string): { position: Vec3; rotation: Vec3; scale: Vec3 };
     /**
-     * 2D clips only: makes the layer called `layer` play `clip` (a key of `clips`), cross-fading over `fadeSeconds` (default: the component's `fade`). A layer that runs its own `states` cannot be driven this way.
+     * Makes the layer called `layer` play `clip`, cross-fading over `fade` seconds (a number as the third argument is the fade; default: the component's `fade`); "" empties the layer. In 2D, `clip` is a key of `clips`, and a layer that runs its own `states` cannot be driven this way. With a glTF model, `clip` is one of the model's clips (or a state path for a layer with `states`), a layer that was playing nothing fades in, and `once: true` plays the clip once and then returns to what the layer declares (fading out over `fadeOut`, default `fade`; a layer that declares nothing fades to nothing): a reload, a hit.
      * @since 0.7.0
      */
-    playLayer(layer: string, clip: string, fadeSeconds?: number): void;
+    playLayer(layer: string, clip: string, options?: number | { fade?: number; fadeOut?: number; once?: boolean }): void;
     /**
      * Listens to a game event of THIS entity's animator: a clip event from the Animator's `events`, a state's `onEnter` name, or "anim.finished". Returns the unsubscribe function. world.on(name, fn) hears every entity. It ends with this entity; registered by this entity's own behaviour, with that behaviour too.
      * @since 0.2.0
@@ -10680,7 +10684,7 @@ declare module "factoria" {
      */
     graph: string;
     /**
-     * 2D clips only: layers played at the same time as the main clip, an array of {name, clip | states (with transitions and state, like the Animator's own), weight (0..1, default 1), mode ("override" blends toward the layer's pose, "additive" adds the layer's change from its first pose; default override), mask (paths such as ["body/arm_l"]: the layer drives only the parts under them; empty = all), speed (default 1), loop}. Layers apply in order over the main clip. A layer at weight 0 is not playing; it starts from its first pose when its weight rises. Example: [{"name": "arms", "clip": "shoot", "mask": ["body/arm_l"]}]. Returns a plain-object COPY; assign a new value to write.
+     * Layers played at the same time as the main clip (2D clips and glTF models), an array of {name, clip | states (with transitions and state, like the Animator's own), weight (0..1, default 1), mode ("override" blends toward the layer's pose, "additive" adds the layer's change from its first pose; default override), mask, speed (default 1), loop}. Layers apply in order over the main clip. A layer at weight 0 is not playing; it starts from its first pose when its weight rises. In 2D, mask lists paths (the layer drives only the parts under them; none = all). With a glTF model, mask is {bones, without, weights, children, feather, morphs} or a named one of the graph file, weight may name a parameter, and a layer may also have blend, space ("local" or "model"), sync ("base" or a layer) and root (docs/animation/ANIMATION_3D_LAYERS.md). Example: [{"name": "upper", "clip": "Aim", "mask": {"bones": ["spine*"]}}]. Returns a plain-object COPY; assign a new value to write.
      * @since 0.7.0
      */
     layers: any;
@@ -10731,7 +10735,7 @@ declare module "factoria" {
      */
     blendWeights: any;
     /**
-     * Runtime state the engine keeps of a blend state, of a cross-fade from or into one (the shared phase, the clip times and the fade) and of what a state machine remembers (cycles for `exitTime`, history, a fade with a rule of its own). Empty when there is none of that. To resume after a save, keep it with state, clip, time, speed, loop, values and playing, and write them all back before the first step; do not edit it. Returns a plain-object COPY; assign a new value to write.
+     * Runtime state the engine keeps of a blend state, of a cross-fade from or into one (the shared phase, the clip times and the fade), of what a state machine remembers (cycles for `exitTime`, history, a fade with a rule of its own) and of the layers of a glTF Animator (`layerMachines`: the state, times, weight and fade of each). Empty when there is none of that. To resume after a save, keep it with state, clip, time, speed, loop, values and playing, and write them all back before the first step; do not edit it. Returns a plain-object COPY; assign a new value to write.
      * @since unreleased
      */
     blendState: any;
