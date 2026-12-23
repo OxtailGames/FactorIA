@@ -524,3 +524,27 @@ TEST_CASE("3d joint sixdof: the same result with 0, 1 and 8 job threads") {
     CHECK(simulate(1) == inline_);
     CHECK(simulate(8) == inline_);
 }
+
+// Three or more jointed bodies take the chain path: the anchors' drift is removed by moving the bodies.
+TEST_CASE("3d joint sixdof: a chain of them hangs together and sleeps") {
+    Sim s;
+    Entity previous = kNullEntity;
+    std::vector<Entity> links;
+    for (int i = 0; i < 4; ++i) {
+        const std::string id = "link" + std::to_string(i);
+        Entity e = add_box(s.world, id.c_str(), {0.2f + static_cast<float>(i) * 0.4f, 0, 0}, {0.4f, 0.1f, 0.1f}, true);
+        Joint3D& j = s.world.add<Joint3D>(e);
+        j.type = JointType3D::SixDof;
+        j.connected = previous;
+        j.anchor = {-0.2f, 0, 0};
+        j.angularX = j.angularY = j.angularZ = JointMotion3D::Free;
+        previous = e;
+        links.push_back(e);
+    }
+    s.run(900);
+    for (std::size_t i = 0; i + 1 < links.size(); ++i)
+        CHECK(length(s.world.world_position(links[i + 1]) - s.world.world_position(links[i])) ==
+              doctest::Approx(0.4f).epsilon(0.05));
+    CHECK(s.world.world_position(links.back()).y < -1.2f);
+    CHECK_FALSE(s.awake("link3"));
+}

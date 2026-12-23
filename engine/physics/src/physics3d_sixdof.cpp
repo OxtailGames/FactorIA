@@ -17,8 +17,8 @@ void Physics3D::factor_rows(Rows6& r, const Body& A, const Body* B, Vec3 leverA,
         const Vec3 wa = cross(leverA, r.lin[i]) + r.ang[i];
         const Vec3 wb = cross(leverB, r.lin[i]) + r.ang[i];
         for (int k = 0; k < r.n; ++k) {
-            float v = A.invMass * dot(r.lin[i], r.lin[k]) +
-                      dot(wa, inv_inertia_mul(A, cross(leverA, r.lin[k]) + r.ang[k]));
+            float v =
+                A.invMass * dot(r.lin[i], r.lin[k]) + dot(wa, inv_inertia_mul(A, cross(leverA, r.lin[k]) + r.ang[k]));
             if (B)
                 v += B->invMass * dot(r.lin[i], r.lin[k]) +
                      dot(wb, inv_inertia_mul(*B, cross(leverB, r.lin[k]) + r.ang[k]));

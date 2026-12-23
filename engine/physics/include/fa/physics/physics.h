@@ -92,8 +92,8 @@
 //     under their bounds (GJK per triangle like a mesh; a contact on an edge or corner only counts if its normal lies
 //     between the normals of the triangles that meet there, so nothing bumps at the seams; a body under the surface of
 //     a solid cell, up to 8 m deep, is pushed up). Boxes and hulls get low-corner manifolds probed onto the surface. Rays walk the grid cell by cell (3D DDA).
-//   * 3D JOINTS (Joint3D on an entity with RigidBody3D + Collider3D): Hinge, Ball, Fixed, Slider or Distance between
-//     that body and Joint3D.connected (empty = the world). Anchors are local points (autoAnchor derives the connected
+//   * 3D JOINTS (Joint3D on an entity with RigidBody3D + Collider3D): Hinge, Ball, Fixed, Slider, Distance or SixDof
+//     between that body and Joint3D.connected (empty = the world). Anchors are local points (autoAnchor derives the connected
 //     one from the current pose; a distance joint always uses both as given). A hinge has an axis, optional limits
 //     (degrees) and an optional motor (degrees/s, torque limit); a ball an optional swing cone (round or elliptical)
 //     and twist range; a slider moves along its axis only, with limits (m) and a motor (m/s, force limit); a distance
@@ -107,6 +107,14 @@
 //     back. Bodies that are part of a joint always turn (rotating rigid bodies) and
 //     sleep as a group (JOINT ISLANDS); collideConnected=false (default) stops the pair from colliding. Jointed bodies are processed in creation order => deterministic. A joint that cannot be built (no body,
 //     itself, a connected entity without a body) is a teaching problem like a bad mesh collider.
+//     SIXDOF: three translations and three rotations about the joint's own axes (Z = axis, X = swingAxis across it),
+//     each locked, free or limited, with an optional speed motor and spring. The locked ones are solved as one block
+//     (axis by axis a body held far from its centre of mass swung ever harder). ORIENTATION MOTOR (ball, sixDof):
+//     targetRotation, motorHertz, motorDampingRatio and maxMotorTorque make one soft 3-axis constraint; the target may
+//     change every step without rebuilding the joint. BREAKING: the reaction of a step is every impulse the joint
+//     applied in its sub-steps over dt, minus the change of the position-correction velocity (the sub-steps carry it,
+//     so a joint built at rest would read high); above breakForce / breakTorque the joint sets `broken`, stops acting
+//     and queues the game event joint.broken, in the order the joints were created.
 //   * NAVIGATION (NavMesh3D, nav.h): the STATIC 3D colliders inside the component's box (no RigidBody3D or a static one,
 //     not triggers, not Collider3D.navObstacle) are rasterised into a 2.5D grid of cellSize cells holding the walkable
 //     surfaces of each column: ground not steeper than maxSlope, with agentHeight of room above it, at least agentRadius
@@ -167,7 +175,9 @@
 //     and when a body it touched is destroyed, disabled, resized or moved (its support is gone). A rider on a moving
 //     kinematic platform never sleeps. Like 2D, scripts have no sleep API; debug_state reports `awake` per body.
 //     JOINT ISLANDS: bodies joined by Joint3D are linked like touching bodies, so a settled chain (a rope bridge) falls
-//     asleep as a whole and wakes as a whole; a joint with a motor (useMotor) keeps its bodies awake. A chain of three
+//     asleep as a whole and wakes as a whole; a joint with a speed motor (useMotor, or a sixDof motor with a speed)
+//     keeps its bodies awake, an orientation motor only until it has been at its target (or still) for 0.5 s, and a
+//     changed target wakes it. A chain of three
 //     or more jointed dynamic bodies is solved with 16 iterations per sub-step instead of 8, its point error is removed by
 //     moving the bodies (never through the velocity: Baumgarte pumped energy into a taut bridge) and the bodies lose 1 /s
 //     of their speed on top of RigidBody3D damping (RigidBody3D.chainDrag, per body; 0 = none), so a bridge hangs still

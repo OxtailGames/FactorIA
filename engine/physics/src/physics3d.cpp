@@ -1684,9 +1684,8 @@ void Physics3D::step(World& world, float dt) {
             ib = it->second;
         }
         // A speed motor is at work; an orientation motor until it has rested for as long as a body takes to fall asleep.
-        const bool motor =
-            (jp->useMotor && jp->type != JointType3D::Distance && jp->type != JointType3D::SixDof) || jp->speedDriven ||
-            (jp->driveOn && jp->restTime < kTimeToSleep);
+        const bool motor = (jp->useMotor && jp->type != JointType3D::Distance && jp->type != JointType3D::SixDof) ||
+                           jp->speedDriven || (jp->driveOn && jp->restTime < kTimeToSleep);
         jlinks.push_back({ia->second, ib, motor});
     }
     if (!jlinks.empty() || chainsMarked_) {  // a chain of three or more jointed dynamic bodies gets more solver

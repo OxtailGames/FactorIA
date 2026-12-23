@@ -845,7 +845,7 @@ private:
     struct Dof {
         JointMotion3D motion = JointMotion3D::Locked;
         float lower = 0.0f, upper = 0.0f;
-        float speed = 0.0f, maxForce = 0.0f;              // motor; maxForce 0 = none
+        float speed = 0.0f, maxForce = 0.0f;            // motor; maxForce 0 = none
         float hertz = 0.0f, ratio = 0.0f, rest = 0.0f;  // spring; hertz 0 = none
         bool operator==(const Dof&) const = default;
     };
@@ -929,11 +929,11 @@ private:
         float restTime = 0.0f;  // seconds the orientation motor has been where it can get
         // Breaking and the reaction: the impulses of a step, summed over its sub-steps (on A).
         float breakForce = 0.0f, breakTorque = 0.0f;
-        bool broken = false;    // Joint3D.broken when last seen
-        Rows6 lock;            // sixDof: the locked axes, solved together
-        int lockAxis[6]{};     // the axis (0..5) of each of its rows
+        bool broken = false;                            // Joint3D.broken when last seen
+        Rows6 lock;                                     // sixDof: the locked axes, solved together
+        int lockAxis[6]{};                              // the axis (0..5) of each of its rows
         Vec3 corrP{}, corrL{}, carriedP{}, carriedL{};  // the correction part of the impulse, now and a step ago
-        bool measured = false;  // solved in this step
+        bool measured = false;                          // solved in this step
         Vec3 sumP, sumL, dampImp;
     };
     std::map<std::uint64_t, JointState> joints_;  // by owner entity bits (lookup only: never iterate it to solve)

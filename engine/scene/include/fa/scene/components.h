@@ -2636,9 +2636,9 @@ struct Joint3D {
     float motorHertz = 0.0f;         // stiffness in cycles per second; 0 = no motor
     float motorDampingRatio = 1.0f;  // 1 = reaches the target without overshooting
     // Breaking.
-    float breakForce = 0.0f;   // N; the joint breaks over it; 0 = never
-    float breakTorque = 0.0f;  // N*m; 0 = never
-    bool broken = false;       // saved: the joint does nothing
+    float breakForce = 0.0f;       // N; the joint breaks over it; 0 = never
+    float breakTorque = 0.0f;      // N*m; 0 = never
+    bool broken = false;           // saved: the joint does nothing
     Vec3 reactionForce{0, 0, 0};   // runtime: N, on this body, world axes; read only
     Vec3 reactionTorque{0, 0, 0};  // runtime: N*m, on this body about the joint point, world axes; read only
 };

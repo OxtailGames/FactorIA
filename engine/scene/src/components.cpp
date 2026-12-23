@@ -4629,7 +4629,8 @@ static void register_physics3d(TypeRegistry& r) {
          "with the contacts. Put it on the body that moves; set `connected` to the other entity (empty = the "
          "world). A jointed dynamic body is always a rotating rigid body. Bodies joined together fall asleep "
          "together once the whole chain is at rest (a speed motor keeps its bodies awake), so a settled rope "
-         "bridge costs nothing. With breakForce or breakTorque it breaks under load. A chain of three or more jointed bodies is solved with extra iterations, so planks "
+         "bridge costs nothing. With breakForce or breakTorque it breaks under load. A chain of three or more jointed "
+         "bodies is solved with extra iterations, so planks "
          "of any width hang still without heavy damping. The joint holds the pose the bodies have when it is "
          "first simulated (autoAnchor); limits are measured from that pose, which is saved in `reference`, so a "
          "scene saved with a door half open loads with the same limits.",
@@ -4720,7 +4721,8 @@ static void register_physics3d(TypeRegistry& r) {
                "false (default): the two joined bodies do not collide with each other. true: they do.")
         .field("damping", &Joint3D::damping,
                "Resistance to the two bodies turning relative to each other, per second: each physics sub-step the "
-               "relative angular velocity (about the axis for a hinge, every axis for a ball or distance joint) is "
+               "relative angular velocity (about the axis for a hinge, every axis for a ball, distance or sixDof "
+               "joint) is "
                "divided by 1 + damping * dt. 0 (default) = free; 1 takes the swing out of a door in a few seconds; "
                "2..5 stops a rope-bridge plank ringing. A chain of 3+ bodies already settles without it.")
         .range(0, 1000)
@@ -4823,13 +4825,14 @@ static void register_physics3d(TypeRegistry& r) {
                "overshooting, below 1 = springy.")
         .range(0, 1000)
         .field("breakForce", &Joint3D::breakForce,
-               "The joint breaks when the force it needs to hold, in newtons averaged over one physics step, goes "
-               "over this: `broken` becomes true and the event \"joint.broken\" is sent. 0 (default) = never. A "
-               "hanging mass pulls with mass * 9.81.")
+               "The joint breaks when the force it applies, in newtons averaged over one physics step, goes over "
+               "this: `broken` becomes true and the event \"joint.broken\" is sent. 0 (default) = never. A hanging "
+               "mass pulls with mass * 9.81. The push that brings drifted anchors back together is not counted.")
         .range(0, 1000000000)
         .field("breakTorque", &Joint3D::breakTorque,
-               "The joint breaks when the torque it applies (limits, motors and locked rotations), in newton-meters "
-               "averaged over one physics step, goes over this; 0 (default) = never.")
+               "The joint breaks when the torque it applies about the joint point (locked and limited rotations, "
+               "motors, springs, damping), in newton-meters averaged over one physics step, goes over this; 0 "
+               "(default) = never.")
         .range(0, 1000000000)
         .field("broken", &Joint3D::broken,
                "true = the joint does nothing and the two bodies collide with each other again. Set by the engine "

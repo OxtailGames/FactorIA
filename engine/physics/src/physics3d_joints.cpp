@@ -231,10 +231,11 @@ static std::string setting_problem(const Joint3D& jt, const std::string& id) {
     for (float v : numbers)
         if (!std::isfinite(v))
             return text("a Joint3D value is not a finite number (a script divided by zero?). Set it to a number.");
-    const Vec3 vectors[] = {jt.linearLower,        jt.linearUpper,        jt.angularLower,        jt.angularUpper,
-                            jt.linearMotorSpeed,   jt.linearMotorForce,   jt.angularMotorSpeed,   jt.angularMotorTorque,
-                            jt.linearSpringHertz,  jt.linearSpringDamping, jt.linearSpringRest,   jt.angularSpringHertz,
-                            jt.angularSpringDamping, jt.angularSpringRest, jt.targetRotation};
+    const Vec3 vectors[] = {jt.linearLower,          jt.linearUpper,        jt.angularLower,
+                            jt.angularUpper,         jt.linearMotorSpeed,   jt.linearMotorForce,
+                            jt.angularMotorSpeed,    jt.angularMotorTorque, jt.linearSpringHertz,
+                            jt.linearSpringDamping,  jt.linearSpringRest,   jt.angularSpringHertz,
+                            jt.angularSpringDamping, jt.angularSpringRest,  jt.targetRotation};
     for (const Vec3& v : vectors)
         if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
             return text("a Joint3D value is not a finite number (a script divided by zero?). Set it to a number.");
@@ -245,8 +246,7 @@ static std::string setting_problem(const Joint3D& jt, const std::string& id) {
         return text("Joint3D.motorHertz (the orientation motor) only works on ball and sixDof joints. Set type to "
                     "\"ball\" or motorHertz to 0 (a hinge has useMotor and motorSpeed).");
     if (sixDof) {
-        const JointMotion3D motions[] = {jt.linearX,  jt.linearY,  jt.linearZ,
-                                         jt.angularX, jt.angularY, jt.angularZ};
+        const JointMotion3D motions[] = {jt.linearX, jt.linearY, jt.linearZ, jt.angularX, jt.angularY, jt.angularZ};
         static constexpr const char* kNames[] = {"linearX", "linearY", "linearZ", "angularX", "angularY", "angularZ"};
         for (int i = 0; i < 6; ++i) {
             const bool turn = i >= 3;
@@ -386,8 +386,7 @@ void Physics3D::sync_joints(World& world, std::uint64_t stamp, const std::vector
         const float swing2 = jt->swingLimit2 > 0.0f ? cone_radians(jt->swingLimit2) : swing1;
         const float twistA = finite_or(jt->twistLowerLimit, -180.0f), twistB = finite_or(jt->twistUpperLimit, 180.0f);
         const float twistMin = std::min(twistA, twistB), twistMax = std::max(twistA, twistB);
-        const float twistLower =
-            twistMin > -180.0f ? radians(clamp(twistMin, -kJointMaxLimit, kJointMaxLimit)) : -kPi;
+        const float twistLower = twistMin > -180.0f ? radians(clamp(twistMin, -kJointMaxLimit, kJointMaxLimit)) : -kPi;
         const float twistUpper = twistMax < 180.0f ? radians(clamp(twistMax, -kJointMaxLimit, kJointMaxLimit)) : kPi;
         const float wantedLength = std::max(finite_or(jt->length, 0.0f), 0.0f);
         const float hertz = std::max(finite_or(jt->springHertz, 0.0f), 0.0f);
@@ -421,8 +420,8 @@ void Physics3D::sync_joints(World& world, std::uint64_t stamp, const std::vector
         j.motorRatio = motorRatio;
         j.breakForce = breakForce;
         j.breakTorque = breakTorque;
-        j.driveOn = (jt->type == JointType3D::Ball || jt->type == JointType3D::SixDof) && motorHertz > 0.0f &&
-                    maxTorque > 0.0f;
+        j.driveOn =
+            (jt->type == JointType3D::Ball || jt->type == JointType3D::SixDof) && motorHertz > 0.0f && maxTorque > 0.0f;
         j.damping = damping;
         j.conn = jt->connected;
         j.type = jt->type;
@@ -875,8 +874,7 @@ void Physics3D::solve_joints(float h, int iteration) {
                 apply_ang(ts[i] * L);
             }
             auto along = [&](float L) { apply_ang(j.aw * L); };
-            if (j.useMotor)
-                solve_motor_row(j.motorImp, j.motorSpeed, dot(wr(), j.aw), j.kAxis, j.maxTorque * h, along);
+            if (j.useMotor) solve_motor_row(j.motorImp, j.motorSpeed, dot(wr(), j.aw), j.kAxis, j.maxTorque * h, along);
             if (j.useLimits) {
                 const float lowErr = j.angle - j.lower, upErr = j.upper - j.angle;
                 const float low = lowErr > 0.0f ? -lowErr / h : -kJointBeta * lowErr / h;
@@ -973,8 +971,7 @@ void Physics3D::solve_distance(JointState& j, Body& A, Body* B, float h) {
         j.rodImp += L;
         push_pair(j, A, B, j.n * L);
     }
-    if (j.useLimits)
-        solve_length_limits(j, A, B, h, j.n, j.kLin, j.translation, j.lower, j.upper, j.lowImp, j.upImp);
+    if (j.useLimits) solve_length_limits(j, A, B, h, j.n, j.kLin, j.translation, j.lower, j.upper, j.lowImp, j.upImp);
 }
 
 void Physics3D::finish_joints(World& world, float dt) {
@@ -1053,9 +1050,9 @@ void Physics3D::finish_joints(World& world, float dt) {
                 j.seenBody = j.conn;
             }
             if (j.measured)
-            finish_reaction(world, j, *jt, dt);
-        else
-            j.carriedP = j.carriedL = {};  // asleep: the bodies have no velocity left
+                finish_reaction(world, j, *jt, dt);
+            else
+                j.carriedP = j.carriedL = {};  // asleep: the bodies have no velocity left
         }
     }
 }
