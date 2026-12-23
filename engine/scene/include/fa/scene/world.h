@@ -393,6 +393,8 @@ public:
     const InterpState& interp() const { return interp_; }
     // The pose `e` has now is a jump, not a move: the next draw shows it where it is instead of blending from where it was.
     void interp_teleport(Entity e);
+    // How many times interp_teleport was called for `e`: a system that takes a velocity from two poses compares it.
+    std::uint32_t teleport_count(Entity e) const;
     // Calls visit(ctx, entity, transform) for every Transform, in place, WITHOUT counting as a write (the hierarchy cache
     // keeps what it holds): for systems that only read every pose (render interpolation).
     void walk_transforms_readonly(void* ctx, void (*visit)(void* ctx, Entity e, const Transform& t)) const;

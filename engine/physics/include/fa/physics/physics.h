@@ -135,6 +135,13 @@
 //     off. Standing on a dynamic body it presses on it with mass * gravity at its feet (applyWeight), so a seesaw tips.
 //     The controller has no gravity (the script adds its own); riders on top of it (dynamic bodies) are carried by it.
 //     Other bodies see it as a kinematic capsule.
+//   * 3D BODIES ON BONES: a RigidBody3D on an entity a BoneAttachment holds is kinematic while held, with the linear and
+//     angular velocity of the pose's change since the last step (over that step's dt), so it pushes what it hits and a
+//     dynamic one keeps the velocity when the attachment is switched off. It is zero on the first step held and after
+//     entity.teleport(), a clip change or stop with no fade, an edit of the attachment or a jump above 50 m/s or 5400
+//     degrees/s. A floating-origin shift is no movement.
+//   * 3D SELF-COLLISION GROUPS: colliders with the same non-empty Collider3D.noCollideGroup do not collide with each
+//     other (no contacts, events or triggers); queries see them. A CharacterController3D has no group.
 //   * 3D ROTATION DYNAMICS: a dynamic BOX, or a dynamic SPHERE with RigidBody3D.rollWithMotion off, without
 //     RigidBody3D.lockRotation is a rigid body. Its inertia tensor is the solid box's (diagonal in the box frame from the
 //     scaled size and mass, rotated into the world through the orientation), the solid capsule's or hull's (see above) or the solid
@@ -162,9 +169,9 @@
 //     asleep as a whole and wakes as a whole; a joint with a motor (useMotor) keeps its bodies awake. A chain of three
 //     or more jointed dynamic bodies is solved with 16 iterations per sub-step instead of 8, its point error is removed by
 //     moving the bodies (never through the velocity: Baumgarte pumped energy into a taut bridge) and the bodies lose 1 /s
-//     of their speed on top of RigidBody3D damping, so a bridge hangs still and sleeps within seconds. Joint3D.damping
-//     (1/s) adds friction to the relative turning of a hinge, ball or distance joint; Joint3D.stalled reads true when
-//     a motor pushes for 0.25 s without the joint moving.
+//     of their speed on top of RigidBody3D damping (RigidBody3D.chainDrag, per body; 0 = none), so a bridge hangs still
+//     and sleeps within seconds. Joint3D.damping (1/s) adds friction to the relative turning of a hinge, ball or distance
+//     joint; Joint3D.stalled reads true when a motor pushes for 0.25 s without the joint moving.
 //     Continuous collision is solved per island (bodies linked by joints or by shapes close enough to touch within the
 //     sub-step): an impact in one island no longer stops the bodies of the others, so unrelated groups move the same
 //     with or without each other.

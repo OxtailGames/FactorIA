@@ -52,8 +52,11 @@ constexpr float kManifoldGap = 0.003f;  // box-box manifold points this far abov
 constexpr int kRigidIterations = 8;     // velocity iterations of the rigid-body solver, per sub-step
 constexpr int kChainIterations = 16;    // ...for the bodies of a chain of three or more joined bodies (a rope bridge)
 constexpr float kChainDrag = 1.0f;      // ...and those bodies lose this much speed per second (1/s): a bridge settles
-constexpr float kStartOverlap = 0.01f;  // a dynamic body starting this deep inside a static collider is reported (m)
-constexpr int kMaxToiEvents = 32;       // time-of-impact stops (and rest-of-the-sub-step continuations) per sub-step
+// A bone that moves or turns faster than this between two steps has jumped (a teleport, a respawn): no velocity.
+constexpr float kBoneMaxSpeed = 50.0f;   // m/s
+constexpr float kBoneMaxSpin = 5400.0f;  // deg/s (90 degrees in a 60 Hz step)
+constexpr float kStartOverlap = 0.01f;   // a dynamic body starting this deep inside a static collider is reported (m)
+constexpr int kMaxToiEvents = 32;        // time-of-impact stops (and rest-of-the-sub-step continuations) per sub-step
 constexpr float kTouchSkin =
     0.002f;  // a swept pair this deep at the start of the move is touching, not overlapping (m)
 constexpr float kTouchGain = 0.0005f;  // ...and counts as hit again once it sinks this much deeper (m)
@@ -127,6 +130,17 @@ Vec3 local_euler(const World& world, Entity e, const Vec3* ax) {
     return euler_of(lc);
 }
 
+// The world rotation of the parent of `e`, as unit columns (the identity without a parent).
+void parent_axes(const World& world, Entity e, Vec3* out) {
+    const Entity parent = world.parent(e);
+    if (parent.is_null()) {
+        for (int i = 0; i < 3; ++i) out[i] = kIdentityAxes[i];
+        return;
+    }
+    const WorldPose pose = world_pose(world, parent);
+    for (int i = 0; i < 3; ++i) out[i] = pose.axis[i];
+}
+
 // Gyroscopic torque of a body turning about a non-principal axis (Euler's equations I w' = -w x I w, body frame),
 // integrated with the implicit midpoint rule: I (w1 - w0) + h wm x (I wm) = 0 with wm = (w0 + w1) / 2, solved by Newton
 // iterations (the idea of Bullet's computeGyroscopicImpulseImplicit, with the second-order midpoint rule). It keeps the
@@ -159,6 +173,48 @@ Quat turned(Quat q, Vec3 w, float seconds) {
     if (!(len > 0.0f)) return q;
     const float half = 0.5f * len * seconds, s = det::sin(half) / len;
     return normalize(Quat{w.x * s, w.y * s, w.z * s, det::cos(half)} * q);
+}
+
+// The angular velocity (deg/s, world axes) that turns `from` into `to` in `seconds`, the short way round.
+Vec3 spin_between(Quat from, Quat to, float seconds) {
+    if (from.x == to.x && from.y == to.y && from.z == to.z && from.w == to.w) return {};
+    Quat d = to * from.conjugate();
+    if (d.w < 0.0f) d = {-d.x, -d.y, -d.z, -d.w};
+    const Vec3 v{d.x, d.y, d.z};
+    const float s = length(v);
+    if (!(s > 1e-7f)) return {};
+    return v * (2.0f * det::atan2(s, d.w) * kRadToDeg / (s * seconds));
+}
+
+// FNV-1a over the bytes of `v`.
+std::uint64_t mix_hash(std::uint64_t h, const void* v, std::size_t bytes) {
+    const auto* p = static_cast<const unsigned char*>(v);
+    for (std::size_t i = 0; i < bytes; ++i) h = (h ^ p[i]) * 1099511628211ull;
+    return h;
+}
+constexpr std::uint64_t kHashSeed = 1469598103934665603ull;
+
+// Collider3D.noCollideGroup as a number (0 = none): bodies compare it without copying the string.
+std::uint64_t group_key(const std::string& group) {
+    if (group.empty()) return 0;
+    return std::max<std::uint64_t>(mix_hash(kHashSeed, group.data(), group.size()), 1);
+}
+
+// Changes when the pose of an entity on a bone may have jumped instead of moved: it was attached elsewhere, something
+// it hangs from was teleported (entity.teleport()), or an animation it follows was cut to another one without a fade.
+std::uint64_t bone_stamp(const World& world, Entity e) {
+    std::uint64_t h = kHashSeed;
+    if (const BoneAttachment* a = world.get<BoneAttachment>(e)) {
+        h = mix_hash(h, a->bone.data(), a->bone.size());
+        h = mix_hash(h, &a->offset, sizeof a->offset);
+        h = mix_hash(h, &a->rotation, sizeof a->rotation);
+    }
+    for (Entity c = e; !c.is_null(); c = world.transform_parent(c)) {
+        const Animator* an = world.get<Animator>(c);
+        const std::uint64_t link[3] = {c.bits(), world.teleport_count(c), an ? std::uint64_t(an->rt.cuts) : 0u};
+        h = mix_hash(h, link, sizeof link);
+    }
+    return h;
 }
 
 }  // namespace
@@ -230,6 +286,7 @@ void Physics3D::wake_touching(std::uint64_t seq) {
 bool Physics3D::filters_pass(const Body& a, const Body& b) {
     if (!a.noCollide.empty() && std::find(a.noCollide.begin(), a.noCollide.end(), b.seq) != a.noCollide.end())
         return false;
+    if (a.group != 0 && a.group == b.group) return false;
     return (category_bits(a.layer) & mask_bits(b.mask)) != 0 && (category_bits(b.layer) & mask_bits(a.mask)) != 0;
 }
 
@@ -789,15 +846,27 @@ void Physics3D::sync(World& world) {
         b.seen = stamp;
         b.localScale = pose.scale;
         b.type = cc ? BodyType::Kinematic : (rb ? rb->type : BodyType::Static);
-        // On a bone (BoneAttachment) the animation places it: a dynamic body follows as a kinematic one and keeps no speed.
+        // On a bone (BoneAttachment) the animation places it: a dynamic body follows as a kinematic one, and step() gives
+        // it the velocity of its poses. A dynamic body keeps that velocity when released; a kinematic one goes back to the
+        // velocity of its RigidBody3D.
         const bool held = world.bone_frame(e) != nullptr;
+        const bool released = b.held && !held;
         if (held && b.type == BodyType::Dynamic) b.type = BodyType::Kinematic;
-        if (held) b.vel = b.angVel = {};
+        if (held && !b.held) {
+            b.vel = b.angVel = {};
+            b.heldStep = 0;
+        }
+        b.held = held;
+        if (released && rb && b.type != BodyType::Dynamic) {
+            b.vel = rb->velocity;
+            b.angVel = rb->angularVelocity;
+        }
         b.hasRigid = rb != nullptr;
         b.mass = rb ? std::max(rb->mass, 1e-4f) : 1.0f;
         b.invMass = b.type == BodyType::Dynamic ? 1.0f / b.mass : 0.0f;
         b.gravityScale = rb ? rb->gravityScale : 1.0f;
         b.damping = rb ? std::max(rb->linearDamping, 0.0f) : 0.0f;
+        b.jointDrag = rb && rb->chainDrag > 0.0f ? rb->chainDrag : 0.0f;
         b.rollWithMotion = rb ? rb->rollWithMotion : false;
         b.angDamping = rb ? std::max(rb->angularDamping, 0.0f) : 0.0f;
         // A collider that cannot be used (a Mesh on a moving body, a missing mesh) is reported once and ignored.
@@ -952,13 +1021,19 @@ void Physics3D::sync(World& world) {
                                  (b.jointed || (!lockRot && (kind != Body::Kind::Sphere || !rb->rollWithMotion)));
             if (wantRot) {
                 // A rotating box keeps its quaternion between steps; only a Transform.rotation that differs from what
-                // the solver wrote last (or a parent in the way) makes it re-read the orientation from the Transform.
+                // the solver wrote last makes it re-read the orientation from the Transform. (Reading it back under a
+                // parent every step would add the rounding of the angles each time: the body would drift.)
                 const Transform* tr = std::as_const(world).get<Transform>(e);  // const: keeps the hierarchy cache
-                const bool keep = b.rotDyn && tr && tr->rotation == b.lastEuler && world.parent(e).is_null();
-                if (!keep) {
+                Vec3 pax[3];
+                parent_axes(world, e, pax);
+                if (b.rotDyn && tr && tr->rotation == b.lastEuler) {
+                    if (pax[0] != b.parentAx[0] || pax[1] != b.parentAx[1] || pax[2] != b.parentAx[2])
+                        b.orient = normalize(quat_of(pax) * quat_of(b.parentAx).conjugate() * b.orient);
+                } else {
                     b.orient = quat_of(pose.axis);
                     b.lastEuler = tr ? tr->rotation : Vec3{};
                 }
+                for (int i = 0; i < 3; ++i) b.parentAx[i] = pax[i];
                 axes_of(b.orient, ownAx);
                 r = ownAx;
                 // The solid's own moments about its three axes. A capsule is a cylinder plus two hemispheres, a convex hull
@@ -997,6 +1072,7 @@ void Physics3D::sync(World& world) {
             b.restitution = cc ? 0.0f : std::max(col->restitution, 0.0f);
             b.layer = cc ? cc->layer : col->layer;
             b.mask = cc ? cc->mask : col->mask;
+            b.group = cc ? 0 : group_key(col->noCollideGroup);
         } else {
             b.offset = {};
             b.localOffset = {};
@@ -1005,9 +1081,11 @@ void Physics3D::sync(World& world) {
             b.trigger = false;
             b.navObstacle = false;
             b.navWalkable = false;
+            b.group = 0;
             b.data = nullptr;
             for (int i = 0; i < 3; ++i) b.rot[i] = pose.axis[i];
         }
+        if (released && rb && rb->lockRotation && b.type == BodyType::Dynamic) b.angVel = {};  // as contacts would not
         b.rollMu = (rb && usable && rb->type == BodyType::Dynamic && rb->rollWithMotion && b.kind == Body::Kind::Sphere)
                        ? std::max(rb->rollingFriction, 0.0f)
                        : -1.0f;
@@ -1503,6 +1581,7 @@ void Physics3D::step(World& world, float dt) {
         lastWorld_ = &world;
     }
     ++stepCounter_;
+    const float prevDt = lastDt_;
     lastDt_ = dt;
     sync(world);
     bp_reconcile();
@@ -1511,6 +1590,34 @@ void Physics3D::step(World& world, float dt) {
         touching_.clear();
         frozen_.clear();
         return;
+    }
+    // Bodies on bones: the velocity of the move from the last step's pose to this one. The animators run after physics,
+    // so that move happened over the last step's dt.
+    std::vector<std::size_t>& boneBodies = sc_.boneBodies;
+    boneBodies.clear();
+    for (std::size_t i = 0; i < n; ++i) {
+        Body& b = bodies_[i];
+        if (!b.held) continue;
+        if (!b.enabled || !b.hasRigid || b.character || b.type != BodyType::Kinematic) {
+            b.vel = b.angVel = {};
+            continue;
+        }
+        const Quat pose = quat_of(b.rot);
+        const std::uint64_t stamp = bone_stamp(world, b.e);
+        Vec3 v{}, w{};
+        if (b.heldStep != 0 && b.heldStep + 1 == stepCounter_ && b.heldStamp == stamp && prevDt > 0.0f && dt > 0.0f) {
+            v = (b.center - b.heldCenter) / prevDt;
+            w = spin_between(b.heldQuat, pose, prevDt);
+            if (length_sq(v) > kBoneMaxSpeed * kBoneMaxSpeed || length_sq(w) > kBoneMaxSpin * kBoneMaxSpin) v = w = {};
+        }
+        b.heldStep = stepCounter_;
+        b.heldStamp = stamp;
+        b.heldCenter = b.center;
+        b.heldQuat = pose;
+        b.vel = v;
+        b.angVel = w;
+        if (v != Vec3{}) b.pendingCarry = {};  // its riders are carried by the velocity, not by the placement
+        boneBodies.push_back(i);
     }
     // One pass over the bodies: the short lists the stages below walk instead of every body (the sleeping ones and the
     // static ones are in none of the lists that drive the pair scans, the integration and the write back).
@@ -1743,6 +1850,14 @@ void Physics3D::step(World& world, float dt) {
             bodies_[i].center += dp;
             cover_one(i, tight_box(bodies_[i]));
         }
+    }
+    // Bodies on bones start the step where the last pose was and move to this one like any body with a velocity, so
+    // what they meet on the way is pushed.
+    for (const std::size_t i : boneBodies) {
+        Body& b = bodies_[i];
+        if (b.vel == Vec3{}) continue;
+        b.center -= b.vel * dt;
+        cover_one(i, tight_box(b));
     }
     // The partners of row i (indices, ascending, at least `from`): the tree's answer for `q`, filtered like the pair loop
     // was. Without a scope the rows are the awake bodies. Plain: every pair is visited from its lower body, so a row sees
@@ -2224,8 +2339,9 @@ void Physics3D::step(World& world, float dt) {
             b.vel += (g * b.gravityScale + b.force * b.invMass) * h;
             if (b.torque != Vec3{})
                 b.angVel += inv_inertia_mul(b, b.torque) * (kRadToDeg * h);  // (nothing for a body that does not turn)
-            if (b.damping + b.chainDrag > 0.0f) b.vel *= 1.0f / (1.0f + h * (b.damping + b.chainDrag));
-            if (b.angDamping + b.chainDrag > 0.0f) b.angVel *= 1.0f / (1.0f + h * (b.angDamping + b.chainDrag));
+            const float drag = b.chainDrag > 0.0f ? b.jointDrag : 0.0f;
+            if (b.damping + drag > 0.0f) b.vel *= 1.0f / (1.0f + h * (b.damping + drag));
+            if (b.angDamping + drag > 0.0f) b.angVel *= 1.0f / (1.0f + h * (b.angDamping + drag));
             if (b.rotDyn && b.kind != Body::Kind::Sphere &&
                 b.angVel != Vec3{}) {  // a box turning in the air precesses like a real one
                 const Vec3 w = world_to_frame(b.ax, b.angVel * kDegToRad);
@@ -2446,6 +2562,11 @@ void Physics3D::step(World& world, float dt) {
                 b.angVel *= keep;
             }
         }
+    }
+    for (const std::size_t i :
+         boneBodies) {  // exactly on this step's pose again, whatever the sum of the moves rounded
+        Body& b = bodies_[i];
+        b.center = b.lastCenter = b.heldCenter;
     }
     ensure_awake();  // (a force is only applied to a body that is awake)
     for (const std::size_t i : R.awake) bodies_[i].force = bodies_[i].torque = {};
@@ -2710,6 +2831,7 @@ void Physics3D::step(World& world, float dt) {
                     if (b.rotDirty) {
                         Vec3 r[3];
                         axes_of(b.orient, r);
+                        parent_axes(world, b.e, b.parentAx);
                         t->rotation = local_euler(world, b.e, r);
                         b.lastEuler = t->rotation;
                     }
@@ -2735,6 +2857,14 @@ void Physics3D::step(World& world, float dt) {
             rb->velocity = b.vel;
             b.lastVel = b.vel;
         }
+    }
+    // A dynamic body on a bone reports the bone's velocity, which is what it has when released.
+    for (const std::size_t i : boneBodies) {
+        Body& b = bodies_[i];
+        RigidBody3D* rb = world.get<RigidBody3D>(b.e);
+        if (!rb || rb->type != BodyType::Dynamic) continue;
+        rb->velocity = b.lastVel = b.vel;
+        rb->angularVelocity = b.lastAngVel = b.angVel;
     }
     if (fellAsleep) awakeStale_ = true;
     finish_joints(world, dt);

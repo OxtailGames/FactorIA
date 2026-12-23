@@ -32,7 +32,10 @@ void Physics3D::origin_shifted(World& world, Vec3 offset) {
         b.center -= offset;
         b.lastCenter -= offset;
         b.lastPos -= offset;
-        if (!world.alive(b.e)) continue;
+        b.heldCenter -= offset;  // (a shift is no movement of the bone)
+        // A body on a bone keeps the shifted value: its pose moved on after the last step (the animators run after the
+        // physics), and the next sync has to read it.
+        if (!world.alive(b.e) || (b.held && b.type != BodyType::Static)) continue;
         // What sync compares the Transform with is the world position it reads now (a child's is composed from its shifted
         // root, which can differ in the last bit from the old value minus the offset); a static body is re-derived from it.
         const Vec3 wp = world.world_position(b.e);

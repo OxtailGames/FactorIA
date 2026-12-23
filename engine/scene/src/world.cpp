@@ -104,8 +104,9 @@ struct World::Impl {
         std::uint32_t generation = 0;
         bool alive = false;
         bool pending = false;
-        bool pendingTree = false;  // pending, or an ancestor is: what pending_destroy() answers (set by destroy())
-        bool onBone = false;       // boneFrames has an entry for it: most entities answer without a lookup
+        bool pendingTree = false;     // pending, or an ancestor is: what pending_destroy() answers (set by destroy())
+        bool onBone = false;          // boneFrames has an entry for it: most entities answer without a lookup
+        std::uint32_t teleports = 0;  // interp_teleport calls (never reset: only a change is looked for)
         Entity parent;
         std::vector<Entity> children;
         std::uint64_t revision = 0;  // World::entity_revision: a value of `revClock`, see world.h
@@ -955,7 +956,10 @@ Mat4 World::drawn_local_matrix(Entity e, bool blended) const {
     return drawn_local(e, blended && interp_.poseCount > 0 ? &interp_ : nullptr);
 }
 
+std::uint32_t World::teleport_count(Entity e) const { return alive(e) ? impl_->slots[e.index].teleports : 0; }
+
 void World::interp_teleport(Entity e) {
+    if (alive(e)) ++impl_->slots[e.index].teleports;
     if (e.index < interp_.slots.size() && interp_.slots[e.index] != 0 &&
         interp_.records[interp_.slots[e.index] - 1].bits == e.bits())
         interp_.records[interp_.slots[e.index] - 1].teleport = true;
