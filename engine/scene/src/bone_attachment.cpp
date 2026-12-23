@@ -1,4 +1,5 @@
 #include "fa/scene/bone_attachment.h"
+#include "fa/scene/bone_constraints.h"
 
 #include <algorithm>
 #include <cmath>
@@ -301,9 +302,10 @@ const Pose* animator_final_pose(const World& world, Entity e) {
     const auto whole = [nodes](const Pose& p) {
         return p.translation.size() == nodes && p.rotation.size() == nodes && p.scale.size() == nodes;
     };
-    if (const SpringBones* sb = world.get<SpringBones>(e);
-        sb && sb->rt.started && sb->rt.serial == an->rt.poseSerial && whole(sb->rt.pose))
-        return &sb->rt.pose;
+    const SpringBones* sb = world.get<SpringBones>(e);
+    if (sb && sb->rt.started && sb->rt.serial == an->rt.poseSerial && whole(sb->rt.pose)) return &sb->rt.pose;
+    if (const BoneConstraints* bc = world.get<BoneConstraints>(e))
+        if (const Pose* constrained = bone_constraints_pose(*bc, *an, sb)) return constrained;
     if (whole(an->rt.solvedPose)) return &an->rt.solvedPose;
     return whole(an->rt.pose) ? &an->rt.pose : nullptr;
 }

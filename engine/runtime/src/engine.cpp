@@ -29,12 +29,13 @@
 #include "fa/runtime/validator_client.h"
 #include "fa/runtime/validator_clock.h"
 #include "fa/runtime/plugins.h"
+#include "fa/scene/bone_constraints.h"
 #include "fa/scene/camera_mask.h"
 #include "fa/scene/camera_query.h"
 #include "fa/scene/feel.h"
-#include "fa/scene/terrain_spline.h"
 #include "fa/scene/interpolation.h"
 #include "fa/scene/mesh_surface.h"
+#include "fa/scene/terrain_spline.h"
 #include "fa/script/script_budget.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/bone_attachment.h"
@@ -1108,6 +1109,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
                             });
             // The eye bones of a Face turn towards its look target on top of the clip and IK3D (docs/animation/ANIMATION_FACES.md).
             if (player_features().has(Feature::Mesh3D)) update_face_eyes(world, float(fixedDt * scale));
+            // Twist bones, eyes and helpers follow their source bones once the arm is solved and before anything hangs from
+            // them swings (docs/animation/ANIMATION_3D_CONSTRAINTS.md).
+            if (player_features().has(Feature::Mesh3D)) update_bone_constraints(world);
             // SpringBones swing the chains of the model on top of what the clip and IK3D posed (docs/animation/ANIMATION_3D.md,
             // "Spring bones"): the last writer of the 3D palettes.
             if (player_features().has(Feature::Mesh3D)) update_spring_bones(world, float(fixedDt * scale));

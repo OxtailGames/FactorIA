@@ -41,7 +41,7 @@ TEST_CASE("component features: each feature lists the components of its block") 
         return out;
     };
     CHECK(names_of(Feature::Mesh3D) ==
-          std::set<std::string>{"MeshRenderer",   "Billboard",     "Light",           "Decal",        "IK3D",
+          std::set<std::string>{"MeshRenderer",   "Billboard",     "Light",           "Decal",        "IK3D", "BoneConstraints",
                                 "BoneAttachment", "Crowd",         "MotionMatcher",   "MorphWeights", "LodGroup",
                                 "Occluder",       "OcclusionArea", "OcclusionPortal", "SpringBones",  "SplineMesh",
                                 "SplineJunction", "Water",         "Shells",          "VoxelVolume",  "LevelGeometry",

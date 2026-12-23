@@ -137,6 +137,7 @@ struct SpringBonesRuntime {
     bool asleep =
         false;  // every chain hung still and nothing moved: the next step does nothing until something changes
     std::uint64_t serial = 0;  // AnimatorRuntime::poseSerial after this system's own write (another write wakes it)
+    std::uint64_t input = 0;   // the BoneConstraints write the pose of that write started from; 0 = none
     Mat4 world;                // the entity's world matrix at the last step
 };
 

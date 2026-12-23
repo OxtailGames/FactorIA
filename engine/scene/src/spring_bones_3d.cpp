@@ -12,6 +12,7 @@
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/scene/animation.h"
+#include "fa/scene/bone_constraints.h"
 #include "fa/scene/components.h"
 #include "fa/scene/spring_bones.h"
 #include "fa/scene/wind.h"
@@ -672,11 +673,24 @@ const Pose& solved_pose(const Animator& an) {
     return an.rt.solvedPose.rotation.size() == nodes ? an.rt.solvedPose : an.rt.pose;
 }
 
+// What the chains start from: the pose with the BoneConstraints of the entity, when it has one that applies, else the
+// solved pose. `input` names the constraint write it came from.
+const Pose& spring_input(const World& world, Entity e, const SpringBones& sb, const Animator& an, std::uint64_t& input) {
+    input = 0;
+    if (const BoneConstraints* bc = world.get<BoneConstraints>(e))
+        if (const Pose* constrained = bone_constraints_pose(*bc, an, &sb)) {
+            input = bc->rt.serial;
+            return *constrained;
+        }
+    return solved_pose(an);
+}
+
 void step_entity(World& world, Entity e, SpringBones& sb, Animator& an, float dt) {
     SpringBonesRuntime& rt = sb.rt;
     const SkeletonAsset& sk = *an.rt.skeleton;
     const std::size_t nodes = sk.nodes.size();
-    const Pose& solved = solved_pose(an);
+    std::uint64_t input = 0;
+    const Pose& solved = spring_input(world, e, sb, an, input);
     if (solved.rotation.size() != nodes || solved.translation.size() != nodes || solved.scale.size() != nodes ||
         nodes == 0)
         return;
@@ -705,6 +719,7 @@ void step_entity(World& world, Entity e, SpringBones& sb, Animator& an, float dt
     if (!simulate_strands(rt, sk, solved, toWorld, dt, moved, settled)) return;
     animator_apply_pose(an, rt.pose);
     rt.serial = an.rt.poseSerial;
+    rt.input = input;
     const bool wasAsleep = rt.asleep;
     rt.asleep = settled && !moved;
     if (rt.asleep != wasAsleep) refresh_status(sb);
@@ -754,7 +769,9 @@ std::vector<SpringColliderShape> spring_bones_world_colliders(World& world, Enti
     std::vector<SpringIssue> issues;
     build_layout(skeleton.get(), Defaults{}, Json::array(), sb->colliders, nullptr, &bindings, issues);
     if (bindings.empty()) return out;
-    const Pose* solved = an && an->rt.skeleton == skeleton ? &solved_pose(*an) : nullptr;
+    std::uint64_t input = 0;
+    const Pose* solved =
+        an && an->rt.skeleton == skeleton ? &spring_input(world, e, *sb, *an, input) : nullptr;
     const Mat4 toWorld = world.world_matrix(e);
     const float scale = matrix_scale(toWorld);
     if (!(scale > 1e-6f) || !std::isfinite(scale)) return out;
@@ -779,7 +796,8 @@ void update_spring_bones(World& world, float dt) {
         if (!sb || !an || !an->rt.skeleton) continue;
         if (!world.active_in_hierarchy(e)) {
             // A deactivated entity gives the animated pose back (its Animator may be still, and would keep the swung palette).
-            const Pose& solved = solved_pose(*an);
+            std::uint64_t input = 0;
+            const Pose& solved = spring_input(world, e, *sb, *an, input);
             if (sb->rt.started && solved.rotation.size() == an->rt.skeleton->nodes.size()) release(*an, solved, *sb);
             continue;
         }
